@@ -129,6 +129,9 @@ not reveal. Before the first kernel build:
 - If it holds raw sites, list it in kernel/RAW_MINT_FILES with a reason and
   give it a row in scripts/raw_deref_budget.tsv; a file that leaves either
   loses its row in both.
+- If it calls an `extern fn`, the call needs `unsafe` with its reason. Call the
+  wrapper when there is one. A file whose `unsafe` only does this gets an
+  `extern <file>` entry in kernel/RAW_MINT_FILES.
 - If it prints boot output, add or update the kernel/tests view fixture
   (.expected and .filter) that checks those lines.
 

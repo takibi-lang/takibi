@@ -52,6 +52,8 @@ ALLOWED = {
         "strips objdump's `//` annotations from disassembled instructions, not source",
     "run_litmus_checks.py":
         "strips `//` from herd litmus assembly operands, not Takibi source",
+    "fuzz_compiler.py":
+        "skips the comments of a program that it mutates: a change there tests nothing",
     "find_stale_issue_workarounds.py":
         "finds comments on purpose: a workaround is named by an issue in a comment",
 }

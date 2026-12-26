@@ -175,6 +175,8 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `csrw_sstatus` | instruction |
 | `csrr_sie` | instruction |
 | `csrw_sie` | instruction |
+| `csrsi_sstatus_sie` | instruction |
+| `csrci_sstatus_sie` | instruction |
 | `read_tp` | instruction |
 | `csrr_sip` | instruction |
 | `csrw_sip` | instruction |
@@ -194,6 +196,8 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `csrw_stimecmph` | instruction |
 | `atomic_load_acquire` | atomic (atomic_spec.ml) |
 | `atomic_store_release` | atomic (atomic_spec.ml) |
+| `atomic_load_relaxed` | atomic (atomic_spec.ml) |
+| `atomic_store_relaxed` | atomic (atomic_spec.ml) |
 | `atomic_swap_acquire` | atomic (atomic_spec.ml) |
 | `atomic_fetch_add_relaxed` | atomic (atomic_spec.ml) |
 | `atomic_compare_exchange_acquire` | atomic (atomic_spec.ml) |
@@ -202,6 +206,8 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `atomic_compare_swap_acq_rel` | atomic (atomic_spec.ml) |
 | `atomic_word_load` | atomic (atomic_spec.ml) |
 | `atomic_word_store` | atomic (atomic_spec.ml) |
+| `atomic_word_load_relaxed` | atomic (atomic_spec.ml) |
+| `atomic_word_store_relaxed` | atomic (atomic_spec.ml) |
 | `atomic_word_swap` | atomic (atomic_spec.ml) |
 | `atomic_word_fetch_add` | atomic (atomic_spec.ml) |
 | `atomic_word_compare_exchange` | atomic (atomic_spec.ml) |
@@ -227,6 +233,7 @@ No user source may call or define these.
 | `__protocol_dma_span` | generated-only (device protocol wrappers) |
 | `__protocol_dma_own_lines` | generated-only (device protocol wrappers) |
 | `__protocol_dma_refresh_at` | generated-only (device protocol wrappers) |
+| `__protocol_dma_clean_at` | generated-only (device protocol wrappers) |
 | `stable_replace` | removed (a use gets a diagnostic) |
 
 ## Compiler-owned types
@@ -268,6 +275,7 @@ No user source may call or define these.
 | `struct packed, struct packed be` | type_layout.ml |
 | `io struct` | io_struct_registry.ml |
 | `private f: T guarded_by(lock)` | guarded_registry.ml |
+| `linear struct G[c: addr] guards(S.lock)` | guarded_registry.ml |
 | `let mut g: T owned_by(Token.f, S)` | owned_by_registry.ml |
 | `scratch let mut` | init_state.ml |
 | `region let mut` | region_backing.ml |

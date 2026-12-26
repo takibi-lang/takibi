@@ -30,7 +30,9 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
             ProcessSecondaryStart::Frame(started) => {
                 let (next, span) = started;
                 preempt_span_resume(span);
-                el0_context_resume(next);
+                // The start took this frame's process, made it current with its
+                // root, and the idle stack holds nothing.
+                unsafe { el0_context_resume(next); }
             }
             ProcessSecondaryStart::Ordinary(started) => {
                 let (next, span) = started;

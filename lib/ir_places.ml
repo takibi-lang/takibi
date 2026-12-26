@@ -246,7 +246,7 @@ let displaced state = function
   | Const _ -> Unknown None
 
 (* The place as the source names it, for a message. *)
-let text ctx (locals : (int, local) Hashtbl.t) place =
+let place_text defs (locals : (int, local) Hashtbl.t) place =
   let rec place_text (p : place) =
     let root = match p.root with
       | Local id -> (Hashtbl.find locals id).name
@@ -260,7 +260,7 @@ let text ctx (locals : (int, local) Hashtbl.t) place =
     | Const (Int n, _) -> Int64.to_string n
     | Const _ -> "..."
     | Value id ->
-        match Hashtbl.find_opt ctx.defs id with
+        match Hashtbl.find_opt defs id with
         | Some { op = Load (p, _, _) | Borrow (_, _, p); _ } -> place_text p
         | Some { op = Convert { operand; _ }; _ } -> value_text operand
         | Some { op = Call { callee = Direct key | Extern key; arguments; _ }

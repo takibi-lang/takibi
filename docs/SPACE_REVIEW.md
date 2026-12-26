@@ -3287,3 +3287,399 @@ BSS, 8296 are the one set of block_store that main keeps there, and 1544 are
 file_lock_cell. Main brought all of it. The deepest path of the RPi5 debug
 kernel is 10160 bytes of a budget of 10208. The join adds no page pool,
 allocation class or lifetime. Adopted.
+
+## Issue 2525: io behind a pointer, and exact constants (object comparison)
+
+The change is in the compiler, SPEC.md and tests. main.o and main-production.o
+of both kernels, and every object of linux_user, are byte-identical with the
+compiler before and after it, so the review above is reused; the RPi5 debug
+object differs in the path of the worktree only. The compiler allocates
+909.5 M words for the QEMU kernel, 903.6 M before. Adopted.
+
+## Issue 2104: owners in memory, lent arrays, protected casts (object comparison)
+
+The change is in the compiler, SPEC.md and tests, and one parameter of
+`ext2_lookup_root` is a `borrow` now. Every object of both kernels, main.o
+among them, and all 128 objects of linux_user are byte-identical with the
+compiler and the sources before it, so the review above is reused. The compiler
+allocates 910.7 M words for the QEMU kernel, 909.4 M before, and 1007.4 M for
+the RPi5, 1006.0 M before. Adopted.
+
+## Issue 2509: a guard type names its lock (object and image comparison)
+
+The change is in the compiler, SPEC.md, tests and kernel/lib/locked_cell.tkb.
+main.o and main-production.o of both kernels gain one function of 16 bytes,
+`locked_cell_end_unlocked`, which every caller inlines and the linker drops.
+In the linked release kernels the size of text, data and bss is the same;
+`.eh_frame` differs by 4 bytes, which moves `.got` and `.data` by 8 bytes in
+some images, and only those addresses in the code change. The debug kernels grow by 160
+bytes of text: the boot and reporter copies make and end a guard there. The
+eight objects of linux_user with a locked cell gain the same function, 6
+bytes; the others are byte-identical. No storage, pool or lifetime is added,
+so the review above is reused. The compiler allocates 910.9 M words for the
+QEMU kernel, 910.7 M before. Adopted.
+
+## stack-kernel-8: #2525, #2104 and #2509 on the kernel with the counted ASID state (linked images)
+
+Against stack-kernel-7, `1e7a6a646`; the compiler and the locked cell are the
+only sources of the three branches that reach an object.
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +100 | +92 |
+| text, production | +92 | +100 |
+| text, debug | +344 | +344 |
+| data, bss and `usable_ram_start` | 0 | 0 |
+
+In each changed object the only sections that differ are functions of
+`locked_cell.tkb` and `.eh_frame`. The review of #2509 found no change of text in
+a release kernel. Here `AsidState` has 88 bytes in place of 24, so
+`locked_cell_load_boot` and `locked_cell_load_reporter` copy it through the
+stack, because the guard ends between the load and the return: 96 more bytes of
+code and 96 of stack, at boot and in a report only. No storage, pool or lifetime
+is added. Adopted.
+
+## Issues #2494 and #1171: a type for each bus's DMA addresses (compiled objects)
+
+The kernel objects against those of 1e7a6a646 (`llvm-size`, before linking):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text | +752 | +1560 |
+| data and bss | 0 | 0 |
+
+Each new type is one integer in a struct: no table, descriptor or register
+block changes its size. The virtio and GEM descriptor writes compile to the
+same instructions as before. The text is mostly the out-of-line copies of small
+inline functions, which the link may drop; the setup functions of the virtio
+queues grow by 32 and 40 bytes. Nothing is allocated. Adopted.
+
+## Issue #2158, step 1: a write through a raw pointer needs `unsafe` (compiled objects)
+
+The kernel objects against those of the base, 0dcf863bf (`llvm-size` and the
+disassembly, before linking): every QEMU and RPi5 production object has the same
+size and the same instructions, except two line-number constants in the RPi5
+user payload. The RPi5 debug object, built without optimization, loses 88 bytes
+of text where a pointer variable was folded into its one use. No data, table or
+allocation changes. Adopted.
+
+## Issue 2138: root 0's record in a file of its own (linked images)
+
+Against `4f72e6828`. Two functions are new, `boot_root_activate` (104 bytes) and
+`boot_root_backing` (36 bytes), which each release caller inlines;
+`address_space_initialize_boot_root` loses 56 bytes.
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +92 | +68 |
+| text, production | +100 | +124 |
+| text, debug | +208 | not measured |
+| data, bss and `usable_ram_start` | 0 | 0 |
+
+In the release objects two more functions differ, `address_space_backing_read_checked`
+and `address_space_diagnostic_snapshot`: the same instructions with other
+registers and the same size. So no path but the boot does more work. No storage,
+pool or lifetime is added. Adopted.
+
+## stack-kernel-9: the DMA address types, #2158 and #2138 with main (linked images)
+
+`scripts/space_delta.py` against `b4ae88652`. The join holds the three compiler
+branches of stack-kernel-8, #2494 with #1171, step 1 of #2158, and #2138.
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +388 | +360 |
+| text, production | +396 | +416 |
+| loaded bytes, production | +112 | +96 |
+| data, bss and `usable_ram_start` | 0 | 0 |
+
+No data, bss or read-only symbol changes its size. The parts are those of the
+sections above: the two copies of `AsidState`, the setup functions of the DMA
+queues and root 0's record. The marks of #2158 add nothing. No storage, pool or
+lifetime is added. Adopted.
+
+## 2026-12-25: errors for wrong programs (#2529, #2461)
+
+The compiler refuses more programs, and holds match arms and enum values
+exactly. No kernel source changes. `main.o` and the linked development and
+production images of QEMU and RPi5 are byte for byte those of the base,
+a00ad4b11. No storage, allocation class or lifetime changes.
+
+## 2026-12-25: the compiler tests and the global protection rule (#2138)
+
+One comment of `bin/main.ml` changes, and no kernel source. `main.o`,
+`kernel.elf` and `kernel-production.elf` of QEMU and RPi5 are byte for byte
+those of the base, dcc1008f4. No storage, allocation class or lifetime changes.
+
+## Issue #2182: a per-CPU buffer is used through a claim (compiled objects)
+
+The kernel objects against those of the base, c8935c008 (`llvm-size` and the
+disassembly by function, before linking):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text | +301 | +297 |
+| data | 0 | 0 |
+| bss | +64 | +64 |
+
+The bss is one claim word for each CPU's trace copy and probe copy; the crash
+reader's word was there before. Only the crash snapshot and console functions,
+three boot probes and the instances of `claim_cell_*` change. The context
+switch, the syscall entry and exit and the timer interrupt have the same
+instructions. Test-only text falls by 8 bytes on QEMU and 40 on RPi5 against
+its ceilings. Nothing is allocated. Adopted.
+
+Joined onto stack-kernel-9 (`a00ad4b11`), linked images: text +264 QEMU and +280
+RPi5, production +216 and +268; data, bss and `usable_ram_start` 0, because the
+64 bytes of bss fall into padding.
+
+## Issue #1937: an nmi root reaches no lock class (compiled objects)
+
+The four kernel objects (QEMU and RPi5, test and production) have the same
+instructions and the same section sizes as before. Only effect rows changed in
+the kernel sources. Nothing to adopt or reject.
+
+## 2026-12-25: #2182 and #1937 joined, TaskMutex operations by reference (#2158)
+
+The commits of #2182 and #1937 stand on dbac86c85 now, whose compiler changes
+move no kernel object; their two reviews above hold. After the join, 22
+parameters of type `*TaskMutex` became `&TaskMutex`. `main.o`,
+`main-production.o`, `kernel.elf` and `kernel-production.elf` of QEMU and RPi5,
+the RPi5 debug object, four riscv32 kernels and the 127 linux_user objects are
+byte for byte the same before and after that. No storage, allocation class or
+lifetime changes.
+
+## Issue #2182: per-CPU flags as cells, and the proof of a count of zero (linked images)
+
+Against the base ada94d48b (`llvm-size`, and the disassembly by function):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, test image | +92 | +124 |
+| text, production | +220 | +220 |
+| data, bss, `usable_ram_start` | 0 | 0 |
+
+The flags grow from a byte to a word and each CPU's activity from 8 to 16 bytes,
+which falls into padding of the sections. The proof takes no storage and no
+register. Context switch: no change. Timer tick: the same or fewer
+instructions; the switch away from a kernel path is one call more. Syscall
+entry: one `and` more in `kernel_activity_set`, because its cell is a word.
+Nothing is allocated. Adopted.
+
+## 2026-12-25: #2182 joined onto #2158, and the rules of #2472 and #2560 (linked images)
+
+Against c68be35e4 the linked images grow by the numbers of the section above:
+text +92 (QEMU) and +124 (RPi5) for the test images and +220 for both production
+images; data, bss and `usable_ram_start` do not change. The two rules after the
+join change no object: `main.o` and `main-production.o` of QEMU and RPi5 are byte
+for byte the same before and after them. No storage or allocation class is added.
+
+## 2026-12-25: byte views of untracked storage and align(N) in variants and tuples (#2481, #2075)
+
+Compiler changes only. The commands of the QEMU, RPi5 and linux_user builds
+gave 205 objects that are byte for byte the same with the compiler before and
+after the change, and 21 riscv32 compiles did too. The one new object is the
+program linux_user/aggregate_align. A variant or a tuple with an over-aligned
+struct is larger now; no source of the kernel or linux_user has one.
+
+## 2026-12-25: virtqueues and the DCBAA as `device access write` owners (#2550)
+
+The linked images against those of the base (bfbb64eb6), in bytes of
+llvm-size:
+
+| Image | text | data | bss |
+| --- | --- | --- | --- |
+| QEMU test | +6620 | +88 | 0 |
+| QEMU production | +6028 | +88 | 0 |
+| RPi5 test | +5512 | +48 | -4096 |
+| RPi5 production | +5480 | +48 | -4096 |
+
+`usable_ram_start` does not change in any image. The text is the owners'
+take and put around each request, the generated wrappers and their cleans, and
+the start and reset of three queues; about 700 bytes are added on the submit
+paths. The descriptor tables and avail rings moved from three structs to
+globals of their own with whole cache lines. The DCBAA grew from 520 to 576
+bytes, aligned to 1024. No allocation class is added.
+
+The ceiling of test-only text on QEMU rises by 520 bytes: the receive
+capability lost its two avail counters, so it travels in registers, and the
+kernel's network probes spill and reload it.
+
+## 2026-12-25: calls of extern functions stand in unsafe (#2137)
+
+`unsafe` marks, inline wrappers and renamed assembly symbols. The 189 recorded
+compile commands of the arm64, riscv32 and linux_user builds were run on the
+tree before and after. In the optimized objects each function that existed
+before has the same instructions, with two kinds of constant changed: the line
+numbers that `src_loc()` passes in two EL0 programs, and the length of the
+embedded file system `ext2.tkz` in two functions of the RPi5 objects. An
+object gains the out-of-line body of its wrappers, 1264 bytes of text in the
+QEMU `main.o`, which `--gc-sections` removes from the kernel. The object of the
+EL0 payload grows by 272 bytes, and `ext2.tkz`, which holds the programs, by
+160. In the `-g` image 34 more functions differ, because an argument is a
+named local there, and the frames of 16 of them grow by 16 bytes. No data, bss
+or allocation class changes.
+
+## stack-kernel-10: the M2 line on the riscv32 line (linked images)
+
+arm64 against main 5f3b35b3b: text grows by 11976 bytes in the QEMU kernel and
+11376 in the RPi5 kernel, 11504 and 11500 in the production images; data by 96
+and 56 bytes. The new storage is that of the two lines, reviewed above:
+ext2_file_maps (4992), the virtio tables and their slots, and the owner words of
+the regions. The allocator starts at the same address in both test kernels and
+in the QEMU production kernel. The RPi5 production kernel's BSS grows by
+253952 bytes, 249856 more than its storage: its .bss begins at 0x601000 now, so the DMA
+arena, which is aligned to 256 KiB, moves from 0x600000 to 0x640000, and free
+memory begins 256 KiB (64 pages) later than on the riscv32 line. That is padding which depends on
+the size of the text and not a new object.
+
+riscv32 against the riscv32 line 361cd96d8, since main has no core image: the
+kernel image of the core lane grows by 2908 bytes of text and read-only data and
+the slides image by 2868; BSS by 32 bytes. The embedded viewer keeps its 16 KiB
+window on its stack now and not in its BSS. The deepest path of the RPi5 debug
+kernel is 10208 bytes, all of its budget: the lines together had 10256, and the
+record of a timed-out block request left the path of a read. Adopted.
+
+## 2026-12-25: the scheduler's published PIDs are one word each (#2562)
+
+The linked images against those of the base (180829cbc), in bytes of
+llvm-size:
+
+| Image | text | data | bss |
+| --- | --- | --- | --- |
+| QEMU test | -964 | -8 | 0 |
+| QEMU production | -964 | -8 | 0 |
+| RPi5 test | -908 | -8 | +4096 |
+| RPi5 production | -876 | -8 | 0 |
+
+`usable_ram_start` does not change in any image. The stop request's copy of the
+scheduler state is gone, 192 bytes for four CPUs, and so is the live bit beside
+each published PID, 8 bytes. In the RPi5 test image the shorter text lets bss
+start one page lower, and it ends where it did, before the stacks. Context switch: the two publishers are 4 and 2 instructions
+shorter on QEMU, 3 and 2 on RPi5. Timer interrupt: no change.
+
+## 2026-12-25: smaller frames on the deepest debug paths (#2561, joined with #2562)
+
+The linked images against those of the base (95ec0f594), in bytes of llvm-size.
+The figures hold #2562, reviewed above, and #2561:
+
+| Image | text | data | bss |
+| --- | --- | --- | --- |
+| QEMU test | -12 | -8 | 0 |
+| QEMU production | -36 | -8 | 0 |
+| RPi5 test | +132 | -8 | 0 |
+| RPi5 production | +156 | -8 | 0 |
+| riscv32 core | +232 | 0 | -96 |
+| riscv32 slides | +232 | 0 | -96 |
+
+#2561 alone adds 508 bytes of instructions to the QEMU kernel and 592 to the
+RPi5 kernel: ten functions for arms of the system call dispatcher have a
+prologue each. `usable_ram_start` does not change in any image and no
+allocation class is added.
+
+Deepest static path, in bytes:
+
+| Image | before | after | budget |
+| --- | --- | --- | --- |
+| RPi5 debug | 10208 | 9568 | 10080 (was 10208) |
+| QEMU debug | 10288 | 9600 | 10112 (was 10320) |
+| RPi5 test | 7248 | 6912 | 7168 (was 7296) |
+| QEMU test | 7344 | 7008 | 7264 (was 7408) |
+
+## 2026-12-25: a probed pool record ends with its lock (#2140)
+
+A change of the borrow analysis and of the IR interpreter, not of code
+generation or of kernel source. The kernel object of each platform
+(`main.o`) and the objects of the 128 linux_user programs, compiled by the
+compiler of the base (7474ba15e) and by this one, are byte for byte the same.
+No storage, allocation class or workload changes, so no image is measured.
+
+## #2444 and #2540, the checks of region_pool_grow (linked images)
+
+Against 361cd96d8. arm64: text grows by 880 bytes in the QEMU kernel and 800 in
+the RPi5 kernel, 688 and 608 in the production images. No data or BSS symbol
+changes its size, and the allocator starts at the same address. The riscv32
+core object grows by 832 bytes. The growth is the address test, the second size
+test and the callers' new arm in the functions that grow a pool. Every chunk
+holds as many records as before, at the same addresses. Adopted.
+
+## #2421, a generation word for each pool slot on 32-bit words
+
+Against 27ff41090. arm64: every function of the QEMU and RPi5 kernel objects,
+self-test and production, has the same instructions as before, so no image
+changes. riscv32: the core object loses 544 bytes of text, because an
+allocation and a hold no longer shift the generation into the slot's word; its
+data and BSS are the same. A chunk already counted 8 bytes a slot, of which
+riscv32 used 4, so every chunk holds as many records as before; the records
+start 4 bytes a slot later in the chunk, rounded to 16. Adopted.
+
+## #2418, #2489, #2228 and #2563, the riscv32 checks and the SIE instructions (linked images)
+
+Against fd9da482f. arm64: the kernel objects and images are the same bytes, so
+nothing changes. riscv32: each image of the linked core loses 148 bytes of text,
+because one csrsi or csrci replaces a read, an operation and a write of sstatus.
+A harness image loses 40 bytes for that and gains 212 or 228, its trap path
+being two functions and the assembly that parts them. The bare images are the
+same. Data and BSS keep their sizes. Adopted.
+
+## #2450, #2409, #2508: compiler source check and build rules (reuse)
+
+lib/byte_claim.ml and lib/function_value.ml gain attributes only, and
+lib/generic_scope.ml names the types that its last arm took. The Makefile
+changes are a check target and the prerequisites of the linux_user objects.
+`main.o` and `main-production.o` of both arm64 kernels are byte for byte those
+of 95ec0f594, so the measurement of stack-kernel-10 above stands.
+
+## 2026-12-25: #2140, the M4 line and the compiler source check joined (linked images)
+
+Against eb9696011, in bytes of llvm-size:
+
+| Image | text | data | bss |
+| --- | --- | --- | --- |
+| QEMU test | +880 | 0 | 0 |
+| QEMU production | +688 | 0 | 0 |
+| RPi5 test | +800 | 0 | 0 |
+| RPi5 production | +608 | 0 | 0 |
+| riscv32 core | +140 | 0 | 0 |
+
+These are the figures that the branches measured alone: region_pool_grow's
+checks on arm64, and on riscv32 those (832) less the generation word (544) and
+the SIE instructions (148). The allocator starts at the same address in each
+arm64 image. The deepest static paths are the same as before the join. Adopted.
+
+## #2568, #2452: rules of extern functions and declarations (reuse)
+
+Compiler checks, their documents and tests. The generated frame code changes
+only for an order of the fields that no kernel uses. `main.o` and
+`main-production.o` of both arm64 kernels are byte for byte those of 471ee89fb,
+so the measurement of the join above stands.
+
+## #2452, #2446, #2567: arm ranges, stack depth of instances, debug stack slots (reuse)
+
+A compiler rule, a build check with its table, and lifetime marks that the code
+generator emits with `-g` only. `main.o` and `main-production.o` of both arm64
+kernels are byte for byte those of 471ee89fb, so the measurement of the join
+above stands. The debug kernels, which are no linked image of this review, have
+a smaller deepest direct call path: 8704 bytes on QEMU and 8720 on RPi5, against
+9744 and 9664 with the frames of generic instances counted. Adopted.
+
+## The whole stack on main f5e480966 (linked images)
+
+arm64 against f5e480966 (`scripts/space_delta.py`), riscv32 against the stack
+before this join:
+
+| Image | text | data | bss |
+| --- | ---: | ---: | ---: |
+| QEMU test | +12492 | +88 | +8192 |
+| QEMU production | +11796 | +88 | +8192 |
+| RPi5 test | +11876 | +48 | -8192 |
+| RPi5 production | +11744 | +48 | -8192 |
+| riscv32 core | +16148 | 0 | +9856 |
+
+On arm64 this is what the branches of the stack brought and measured, with
+ext2_file_maps (4992 bytes, #2521) the largest object; the BSS figures are steps
+of page alignment. The first allocator page moves up by 8 pages on QEMU and not
+at all on the RPi5. On riscv32 it is what main brought: one set of block_store
+(8296 bytes) and file_lock_cell (1544). The deepest paths of the joined tree are
+7072 bytes (QEMU), 6976 (RPi5) and 8624 (RPi5 debug), each within its budget.
+The join adds no page pool, allocation class or lifetime. Adopted.

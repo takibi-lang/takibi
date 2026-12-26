@@ -6,11 +6,12 @@
    Constants must be declared before use: this table is populated
    incrementally as the parser consumes top-level items left to right, so a
    name is only resolvable if its `const` appeared earlier in the (possibly
-   multi-file, concatenated) source. No forward references and no constant
-   folding: only explicit `const` declarations with bare integer literal
-   initializers are recorded. *)
+   multi-file, concatenated) source. No forward references. The value is the
+   exact one that the constant has at its declared type (GitHub issue #2439):
+   0xFFFFFFFFFFFFFFFF as u64 is 2^64 - 1, and `0 - 4` as usize is
+   2^64 - 4 on a 64-bit target. *)
 
-let table : (string, int) Hashtbl.t = Hashtbl.create 8
+let table : (string, Exact_int.integer) Hashtbl.t = Hashtbl.create 8
 
 (* GitHub issue #960: each recorded constant's declared literal as its
    64-bit pattern, NOT the native reading [table] holds. A range
@@ -58,30 +59,94 @@ let reset () =
   Hashtbl.reset wrapped_names;
   wrapped_literals := [];
   Option.iter (fun n ->
-      Hashtbl.replace table "DMA_CACHE_LINE" n;
+      Hashtbl.replace table "DMA_CACHE_LINE" (Exact_int.of_int n);
       Hashtbl.replace raw_table "DMA_CACHE_LINE" (Int64.of_int n))
     (Target_info.dma_cache_line ())
 
 let is_builtin = Language_words.is_predeclared_name
 
-let define name n = Hashtbl.replace table name n
+let find_exact name = Hashtbl.find_opt table name
 
-let find name = Hashtbl.find_opt table name
+(* Whether the name is a constant. A constant whose value is too large for a
+   native int is one too, so [find name <> None] does not answer this. *)
+let mem name = Hashtbl.mem table name
 
-(* Record [name] as a compile-time constant iff its initializer is a bare
-   integer literal. Called only from the parser action for `const`. *)
-let define_if_literal name (init_opt : Ast.expr option) =
-  match init_opt with
-  | Some { Ast.desc = Ast.IntLit n; _ } ->
-      Hashtbl.replace raw_table name n;
-      (* IntLit's Int64.t payload can hold a genuinely 64-bit value, but
-         this table only ever backs small-number proof sites. A value too
-         large to narrow safely (see Ast.int_of_intlit) is simply not
-         recorded, exactly as if it were never a valid small constant. *)
-      (match Ast.int_of_intlit n with
-       | Some i -> define name i
-       | None -> ())
-  | _ -> ()
+(* GitHub issue #2519: the refusal of a constant's name where a static name is
+   bound or used. *)
+let not_a_static_name name = Printf.sprintf
+  "'%s' is a constant, and a static argument does not read it: here the \
+   name would bind a new static parameter, which any index matches; \
+   write the number, or use another name (GitHub issue #2519)" name
+
+(* The value when a native int holds it. None sends every caller to its
+   conservative case. *)
+let find name = Option.bind (find_exact name) Exact_int.to_int
+
+(* The integer types: signedness and width. isize and usize have the width of
+   the configured target, and 64 bits for a caller that configured none. *)
+let integer_type : Ast.type_expr -> (bool * int) option = function
+  | TypeI8 -> Some (true, 8) | TypeI16 -> Some (true, 16)
+  | TypeI32 -> Some (true, 32) | TypeI64 -> Some (true, 64)
+  | TypeU8 -> Some (false, 8) | TypeU16 | TypeU16Be -> Some (false, 16)
+  | TypeU32 | TypeU32Be -> Some (false, 32) | TypeU64 -> Some (false, 64)
+  | (TypeUsize | TypeIsize) as t ->
+      Some (t = TypeIsize, match Target_info.configured_triple () with
+        | None -> 64
+        | Some _ -> Target_info.pointer_bit_width ())
+  | _ -> None
+
+(* The value that a literal written alone stands for at type [ty]: at a signed
+   type of 64 bits a number above its range is a bit pattern (SPEC.md,
+   "Literals"), so 0xFFFFFFFFFFFFFFFF is -1 there. *)
+let literal_value ty (written : Exact_int.integer) =
+  match integer_type ty with
+  | Some (true, 64) when written.sign = Exact_int.Positive ->
+      Exact_int.of_signed_int64 (Exact_int.pattern written)
+  | _ -> written
+
+(* Whether a value written as [written] is one of a scalar type: every constant
+   of a declaration asks this (Declaration_rules, "Fits"). *)
+let holds ty (written : Exact_int.integer) =
+  match integer_type ty with
+  | Some (signed, bits) ->
+      Exact_int.(within (limits ~signed bits) (literal_value ty written))
+  | None -> ty = Ast.TypeBool && Exact_int.(within (zero, of_int 1) written)
+
+(* The value of each case of an enum over [base]: the written one, or one more
+   than the case before. None: past 2^64 - 1. The checker refuses every value
+   that does not fit [base], and a value that two cases share. *)
+let enum_case_values base cases =
+  let _, values = List.fold_left (fun (next, values) (name, written) ->
+    let value = match written with
+      | Some v -> Some (literal_value base v)
+      | None -> next in
+    let next = Option.bind value (Exact_int.add (Exact_int.of_int 1)) in
+    (next, (name, value) :: values)) (Some Exact_int.zero, []) cases in
+  List.rev values
+
+(* The same once the checker has accepted the declaration. *)
+let enum_values base cases =
+  List.filter_map (fun (name, value) -> Option.map (fun v -> (name, v)) value)
+    (enum_case_values base cases)
+
+(* Record `const name: ty = value;` and return the literal that stands for
+   it, or the reason why the type cannot hold the value. [literal]: the
+   initializer is one number, which at i64 and isize is a bit pattern
+   (SPEC.md, "Literals"). A type of less than 64 bits is judged with every
+   other literal (GitHub issue #1565). *)
+let define_const name ty ~literal (value : Exact_int.integer) =
+  let word = Exact_int.pattern value in
+  let record v = Hashtbl.replace raw_table name word; Hashtbl.replace table name v; Ok word in
+  match integer_type ty with
+  | Some (signed, bits) ->
+      let limits = Exact_int.limits ~signed bits in
+      if Exact_int.within limits value || bits < 64 then
+        record (if signed then value else Exact_int.wrap_negative bits value)
+      else if signed && literal then record (Exact_int.of_signed_int64 word)
+      else if not signed && value.sign = Negative then
+        record (Exact_int.wrap_negative bits value)
+      else Error (Exact_int.to_string value)
+  | None -> record value
 
 (* Resolve a for-loop bound to a compile-time integer when possible: a bare
    literal, or the name of a recorded constant. Shared by type_inf.ml (For's
@@ -152,63 +217,82 @@ let rec folded_value (e : Ast.expr) =
        | _ -> None)
   | _ -> None
 
-(* GitHub issue #952: folded_value computes on the checker's native ints,
-   and an integer literal is a 64-bit pattern (0xFFFFFFFFFFFFFFFF folds as
-   -1). That is the machine's value only when nothing wraps at the
-   operation's width. folded_value_within lo hi accepts a fold only when
-   every leaf and every intermediate result lies in [lo, hi), the values
-   the expression's base holds: then native and machine arithmetic agree
-   exactly (Div truncates toward zero on both). z3 found the difference:
-   on u64, `0xFFFFFFFFFFFFFFFF / 64` folded to 0, and an index proved by it
-   wrote 2^58 - 1 words past an array (scripts/buildcheck_range_obligations.py).
+(* Whether [e] is made of numbers and constants only, whatever its value. *)
+let rec is_constant (e : Ast.expr) =
+  match e.Ast.desc with
+  | Ast.IntLit _ | Ast.Call ("i32_min", []) -> true
+  | Ast.Var name -> mem name
+  | Ast.BinOp ((Ast.Add | Ast.Sub | Ast.Mul | Ast.Div), a, b) ->
+      is_constant a && is_constant b
+  | _ -> false
+
+(* GitHub issue #952: folded_value reads a literal's 64-bit pattern as a
+   signed number (0xFFFFFFFFFFFFFFFF folds as -1), and it knows no type. That
+   is the machine's value only when nothing wraps at the operation's width.
+   fold_exact ~signed (lo, hi) reads each leaf at the type and accepts a fold
+   only when every leaf and every intermediate result lies in lo..hi, the
+   values the type holds: then exact and machine arithmetic agree (Div
+   truncates toward zero on both). z3 found the difference: on u64,
+   `0xFFFFFFFFFFFFFFFF / 64` folded to 0, and an index proved by it wrote
+   2^58 - 1 words past an array (scripts/buildcheck_range_obligations.py).
 
    GitHub issue #2395: the operators whose result depends on the base (`~`,
    and `>>` of a negative number) or that only make sense at one (`<<`, `|`)
-   fold here and not in folded_value, which knows no base. lo < 0 says that
-   the base is signed. *)
-let folded_value_within lo hi (e : Ast.expr) =
-  let inside = function
-    | Some v when v >= lo && v < hi -> Some v
-    | _ -> None in
+   fold here and not in folded_value, which knows no base. *)
+let fold_exact ~signed ((least, hi) as span) (e : Ast.expr) =
+  let open Exact_int in
+  let inside v = Option.bind v (fun v -> if within span v then Some v else None) in
+  let read word = if signed then of_signed_int64 word else of_unsigned_int64 word in
+  let both f a b = match a, b with Some x, Some y -> f x y | _ -> None in
   let rec go (e : Ast.expr) =
     match e.Ast.desc with
-    | Ast.BinOp ((Ast.Add | Ast.Sub | Ast.Mul | Ast.Div) as op, a, b) ->
-        (match go a, go b with
-         | Some x, Some y ->
-             inside (match op with
-               | Ast.Add -> checked_add x y
-               | Ast.Sub -> checked_sub x y
-               | Ast.Mul -> checked_mul x y
-               | _ -> checked_div x y)
-         | _ -> None)
-    | Ast.BinOp ((Ast.Mod | Ast.Band | Ast.Bor | Ast.Bxor | Ast.Shl | Ast.Shr)
-                 as op, a, b) ->
-        (match go a, go b with
-         | Some x, Some y ->
-             Option.bind (match op with
-               (* The smallest value over -1 overflows the machine's division. *)
-               | Ast.Mod -> if y = 0 || (y = -1 && x = lo) then None else Some (x mod y)
-               | Ast.Band -> Some (x land y)
-               | Ast.Bor -> Some (x lor y)
-               | Ast.Bxor -> Some (x lxor y)
-               (* An amount outside the width has its own error (#1927). *)
-               | _ when y < 0 || y >= Sys.int_size - 1 -> None
-               | Ast.Shl -> checked_mul x (1 lsl y)
-               | _ -> Some (x asr y)) (fun v -> inside (Some v))
+    | Ast.IntLit n -> inside (Some (read n))
+    | Ast.Var name -> inside (find_exact name)
+    | Ast.Call ("i32_min", []) -> inside (Some (of_int (-2147483648)))
+    | Ast.BinOp (op, a, b) ->
+        let a = go a and b = go b in
+        let words f = both (fun x y -> inside (Some (read (f (pattern x) (pattern y))))) a b in
+        let amount y = match to_int y with
+          | Some y when y >= 0 && y < 64 -> Some y
+          | _ -> None in
+        (match op with
+         | Ast.Add -> inside (both add a b)
+         | Ast.Sub -> inside (both sub a b)
+         | Ast.Mul -> inside (both mul a b)
+         | Ast.Div -> inside (both div a b)
+         (* The smallest value over -1 overflows the machine's division. *)
+         | Ast.Mod -> both (fun x y ->
+             if equal_integer y (of_int (-1)) && equal_integer x least
+             then None else rem x y) a b
+         | Ast.Band -> words Int64.logand
+         | Ast.Bor -> words Int64.logor
+         | Ast.Bxor -> words Int64.logxor
+         (* An amount outside the width has its own error (#1927), and a
+            shift that discards bits is no multiplication. *)
+         | Ast.Shl -> inside (both (fun x y ->
+             Option.bind (amount y) (fun y -> mul x (positive (Int64.shift_left 1L y)))) a b)
+         | Ast.Shr -> both (fun x y ->
+             Option.map (fun y ->
+               read ((if signed then Int64.shift_right else Int64.shift_right_logical)
+                       (pattern x) y)) (amount y)) a b
          | _ -> None)
     | Ast.Bnot a ->
         Option.bind (go a) (fun x ->
-          if lo < 0 then inside (Some (lnot x))
-          (* The base's largest value is hi - 1 only when hi is a power of
-             two; for a 64-bit base hi is the limit of the native int. *)
-          else if hi land (hi - 1) = 0 then inside (Some (hi - 1 - x))
+          if signed then inside (Some (read (Int64.lognot (pattern x))))
+          (* [hi] is all ones, except in folded_value_unresolved. *)
+          else if Int64.logand hi.magnitude (Int64.succ hi.magnitude) = 0L then sub hi x
           else None)
     | Ast.Call (("min" | "max") as name, [a; b]) ->
-        (match go a, go b with
-         | Some x, Some y -> Some (if name = "min" then min x y else max x y)
-         | _ -> None)
-    | _ -> inside (folded_value e) in
+        both (fun x y -> Some (
+          if (compare_integer x y <= 0) = (name = "min") then x else y)) (go a) (go b)
+    | _ -> None in
   go e
+
+(* A fold for a range, whose bounds are native ints: the next value has to be
+   one, too. *)
+let native value =
+  Option.bind (Option.bind value Exact_int.to_int) (fun v ->
+    if v < max_int then Some v else None)
 
 (* GitHub issue #956: a fold whose base is not resolved yet (a literal-only
    operand in #791's refined-argument context) cannot be checked at the
@@ -228,7 +312,8 @@ let folded_value_unresolved (e : Ast.expr) =
     | _ -> folded_value e in
   match leaf_max e with
   | Some m when m >= 0 && m < 0x8000_0000 ->
-      folded_value_within 0 (max 128 (m + 1)) e
+      native (fold_exact ~signed:false
+                (Exact_int.zero, Exact_int.of_int (max 127 m)) e)
   | _ -> None
 
 (* A global whose first value names something that is not one yet. Code

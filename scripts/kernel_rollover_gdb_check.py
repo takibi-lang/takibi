@@ -355,8 +355,8 @@ def roll_over_in_commits() -> None:
     """Run to the shell while commits roll over."""
     breakpoints = [RollingCommit(commit) for commit in COMMITS]
     breakpoints += [ExitUnderStop(), Install(),
-                    InvariantStop("kernel_invariant_stop", internal=True),
-                    InvariantStop("kernel_invariant_stop_with_frame", internal=True)]
+                    InvariantStop("kernel_invariant_stop_asm", internal=True),
+                    InvariantStop("kernel_invariant_stop_with_frame_asm", internal=True)]
 
     def booted() -> bool:
         with output_lock:

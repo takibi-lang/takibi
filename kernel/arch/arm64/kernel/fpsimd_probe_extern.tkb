@@ -26,6 +26,7 @@ extern fn fpsimd_irq_clobber();
 // supply, so that only a test root links this fixture. A test root's is this
 // one, which reaches the clobber; a production root's
 // (kernel/init/production.tkb) does nothing.
-fn kernel_irq_entry_test_hook() {
-    fpsimd_irq_clobber();
+// The clobbered registers are in the frame, which the entry saved before this.
+fn kernel_irq_entry_test_hook() !{unsafe} {
+    unsafe { fpsimd_irq_clobber(); }
 }

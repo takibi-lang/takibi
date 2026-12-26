@@ -51,12 +51,34 @@ use "kernel/drivers/dma_address.tkb";
 const GEM_DESC_COUNT: usize = 4;
 
 // One 64-bit-addressing GEM descriptor: address low (with RX ownership and
-// WRAP bits), control/status, address high, reserved.
+// WRAP bits), control/status, address high, reserved. GEM writes word 0 back
+// and the driver reads its ownership bit first, so the word is a number here;
+// the private high word leaves only the three functions below to build a
+// descriptor, and each takes an address of RP1's bus.
 struct GemDesc {
     addr_lo: u32;
     ctrl: u32;
-    addr_hi: u32;
+    private addr_hi: Rp1DmaHigh;
     reserved: u32;
+}
+
+// The one-descriptor RX ring: WRAP, ownership bit clear (GEM's).
+inline fn gem_desc_rx(buffer: Rp1DmaAddress) -> GemDesc {
+    let mut desc: GemDesc = {
+        rp1_dma_low_bits(rp1_dma_low_flags(buffer, 2)), 0, rp1_dma_high(buffer), 0 };
+    return desc;
+}
+// The same descriptor without a buffer: WRAP, ownership bit set (the CPU's).
+inline fn gem_desc_rx_parked() -> GemDesc {
+    let mut desc: GemDesc = {
+        rp1_dma_low_bits(rp1_dma_low_flags(rp1_dma_none(), 3)), 0,
+        rp1_dma_high(rp1_dma_none()), 0 };
+    return desc;
+}
+inline fn gem_desc_tx(buffer: Rp1DmaAddress, ctrl: u32) -> GemDesc {
+    let mut desc: GemDesc = {
+        rp1_dma_low_bits(rp1_dma_low(buffer)), ctrl, rp1_dma_high(buffer), 0 };
+    return desc;
 }
 
 protocol GemRxRing[inst: usize] retains region(GemDesc)[b, GEM_DESC_COUNT] rx {
@@ -405,11 +427,11 @@ fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] 
 fn gem_pkt_recycle(s: borrow GemPkt_Filled[b, o, 1]) {}
 
 // The bus address a posted buffer gives its descriptor, from its owner.
-fn gem_pkt_rx_address(s: borrow GemPkt_RxPosted[b, o, 1, r]) -> usize !{unsafe} {
+fn gem_pkt_rx_address(s: borrow GemPkt_RxPosted[b, o, 1, r]) -> Rp1DmaAddress !{unsafe} {
     let mut span: DmaDeviceSpan = GemPkt_RxPosted_span(s);
     return rp1_span_bus_address(span);
 }
-fn gem_pkt_tx_address(s: borrow GemPkt_TxPosted[b, o, 1, r]) -> usize !{unsafe} {
+fn gem_pkt_tx_address(s: borrow GemPkt_TxPosted[b, o, 1, r]) -> Rp1DmaAddress !{unsafe} {
     let mut span: DmaDeviceSpan = GemPkt_TxPosted_span(s);
     return rp1_span_bus_address(span);
 }

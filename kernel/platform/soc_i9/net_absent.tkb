@@ -12,21 +12,18 @@
 // Room for a device: a driver for an Ethernet port or a serial link replaces
 // this file and answers the same names.
 //
-// Current limitations (2026-12-23). Keep this list current as call sites
+// Current limitations (2026-12-25). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
-// - Type-checked only (CORE_SET in scripts/buildcheck_riscv32_compile.py): no
-//   image links it until the riscv32 kernel links its process core.
 // - The protocol code above it is still linked. A kernel without it needs a
 //   socket layer that can be absent, which nothing here provides.
 use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
-use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/mm/user_memory.tkb";
 use "kernel/net/netconfig.tkb";
 
 // Only its address is used, as the static index of the capability.
-let mut net_absent: AtomicWord;
+let net_absent: usize = 0;
 
 private linear struct NetRxCanAcquire[net: addr] {
     private unused: usize;

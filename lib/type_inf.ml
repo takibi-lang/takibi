@@ -234,12 +234,68 @@ let active_binding_exclusions : Value_facts.integer list IntMap.t ref =
 let active_parameter_bindings = ref IntSet.empty
 let binding_fact_sources : (Local_bindings.id, Ast.expr * ty) Hashtbl.t =
   Hashtbl.create 64
+(* GitHub issue #2441: the initializer and the type of an immutable `let`
+   without a written type, when the initializer is made of numbers, constants
+   and such names only. *)
+let number_bindings : (Local_bindings.id, Ast.expr * ty) Hashtbl.t = Hashtbl.create 64
+(* GitHub issue #2452: the type of a binding as the program writes it: a
+   parameter's, an annotated `let`'s, a variant payload's. The type in the
+   environment may hold a range that only flow gives. *)
+let written_binding_types : (Local_bindings.id, ty) Hashtbl.t = Hashtbl.create 64
+let global_types : (ty * bool) StringMap.t ref = ref StringMap.empty
+
+(* [e] with the name of such a binding replaced by its initializer, when
+   [only] accepts the binding's type. None when there is none, or for more than 64 nodes: `b = a + a; c = b + b; ...`
+   doubles the size at each step. *)
+let with_number_bindings ?(only = fun _ -> true) (e : Ast.expr) =
+  if Hashtbl.length number_bindings = 0 then None else
+  let found = ref false and nodes = ref 0 in
+  let exception Too_large in
+  let rec go (e : Ast.expr) =
+    incr nodes;
+    if !nodes > 64 then raise Too_large;
+    match e.desc with
+    | Ast.Var _ ->
+        let initializer_ = Option.bind !active_local_bindings (fun bindings ->
+          Option.bind (Local_bindings.id_for_expr bindings e)
+            (Hashtbl.find_opt number_bindings)) in
+        (match initializer_ with
+         | Some (value, ty) when only (repr ty) -> found := true; go value
+         | _ -> e)
+    | Ast.BinOp (op, a, b) ->
+        let a = go a in { e with desc = Ast.BinOp (op, a, go b) }
+    | Ast.Bnot a -> { e with desc = Ast.Bnot (go a) }
+    | Ast.Call (("min" | "max") as name, [a; b]) ->
+        let a = go a in { e with desc = Ast.Call (name, [a; go b]) }
+    | _ -> e in
+  match go e with
+  | value when !found -> Some value
+  | _ | exception Too_large -> None
+
+let rec is_number (e : Ast.expr) =
+  match e.desc with
+  | Ast.IntLit _ -> true
+  | Ast.Var name -> Const_env.mem name
+  | Ast.BinOp (_, a, b) | Ast.Call (("min" | "max"), [a; b]) -> is_number a && is_number b
+  | Ast.Bnot a -> is_number a
+  | _ -> false
+
 (* A sizeof or alignof whose value is known only to be nonzero, by its node:
    `sizeof(S) * k` starts at the same position (#2095). *)
 let intrinsic_nonzero : unit Local_bindings.Expr_table.t =
   Local_bindings.Expr_table.create 32
 
+let void_value = "'void' is not a type of a value: it is only the result of a \
+  function or the target of a raw pointer (GitHub issue #2074)"
+
+let record_written_type (stmt : Ast.stmt) written ty =
+  if written <> None then
+    Option.iter (fun resolution ->
+      List.iter (fun id -> Hashtbl.replace written_binding_types id ty)
+        (Local_bindings.ids_for_stmt resolution stmt)) !active_local_bindings
+
 let record_stmt_binding_type (stmt : Ast.stmt) slot ty =
+  if repr ty = TVoid then raise (TypeError (stmt.loc, void_value));
   match !active_local_bindings with
   | None -> ()
   | Some resolution ->
@@ -402,34 +458,37 @@ let obligation_operand t = match repr t with
    derived from; every call in the refined-range rules passes it
    (scripts/check_refined_range_constructor.py), so each derived range is
    re-checked by z3 under --facts rangeobl (#952). *)
-(* GitHub issue #952: Const_env folds on the checker's native ints; a fold
-   is the machine's value only when nothing wraps at the base's width
-   (Const_env.folded_value_within). None for a base without one. *)
-let fold_limits_of_bits ~signed bits =
-  let limit = product_limit_of_base_bits ~signed bits in
-  if signed then (- limit, limit) else (0, limit)
-
-(* ?bound: [e] is an exclusive upper bound (a for-loop's hi), which may be
+(* GitHub issue #952: a fold is the machine's value only when nothing wraps
+   at the base's width (Const_env.fold_exact). None for a base without one.
+   ?bound: [e] is an exclusive upper bound (a for-loop's hi), which may be
    one past the base's largest value. *)
-let fold_at_base ?(bound = false) base e =
+let fold_exact_at_base ?(bound = false) base e =
+  let fold signed bits =
+    let lo, hi = Exact_int.limits ~signed bits in
+    let hi = if bound
+      then Option.value (Exact_int.add hi (Exact_int.of_int 1)) ~default:hi
+      else hi in
+    Const_env.fold_exact ~signed (lo, hi) e in
+  match repr base with
+  | TI8 -> fold true 8 | TI16 -> fold true 16
+  | TI32 -> fold true 32 | TI64 -> fold true 64
+  | TU8 -> fold false 8 | TU16 -> fold false 16
+  | TU32 -> fold false 32 | TU64 -> fold false 64
+  | TUsize -> fold false (Target_info.pointer_bit_width ())
+  | TIsize -> fold true (Target_info.pointer_bit_width ())
+  | _ -> None
+
+(* The same as a native int, which is what the bounds of a range are. *)
+let fold_at_base ?bound base e =
   (* fold-not-proof: fault control only (#960), plants #956's native fold
      so the range obligation control shows z3 refutes it. *)
   if !Range_obligation.fault_native_fold then Const_env.folded_value e else
   match repr base with
-  | TI8 | TI16 | TI32 | TI64 | TIsize | TU8 | TU16 | TU32 | TU64 | TUsize ->
-      (match product_limit_of_ty (repr base) with
-       | Some limit ->
-           let signed = (match repr base with
-             | TI8 | TI16 | TI32 | TI64 | TIsize -> true | _ -> false) in
-           Const_env.folded_value_within (if signed then - limit else 0)
-             (if bound && limit < max_int then limit + 1 else limit) e
-       | None -> None)
-  | TVar _ ->
-      (* A literal-only operand whose type is not resolved yet (#791's
-         refined-argument context): accept only a fold every base agrees
-         on (Const_env.folded_value_unresolved, #956). *)
-      Const_env.folded_value_unresolved e
-  | _ -> None
+  (* A literal-only operand whose type is not resolved yet (#791's
+     refined-argument context): accept only a fold every base agrees
+     on (Const_env.folded_value_unresolved, #956). *)
+  | TVar _ -> Const_env.folded_value_unresolved e
+  | base -> Const_env.native (fold_exact_at_base ?bound base e)
 
 (* GitHub issue #961: the compile-time value of a bare literal or const
    leaf (Const_env.bound_value's shapes) at [base]'s width. bound_value
@@ -1785,6 +1844,17 @@ let adapt_actual_to_expected (tyenv : tyenv) (e : Ast.expr)
       TSingleton (actual, n)
   | _ -> actual
 
+(* The identity that a function gets for the address of the struct [base], of
+   type [ty], as an argument of type `&S @ id`. *)
+let struct_address_identity tyenv (base : Ast.expr) ty =
+  let address, ty = match strip_singleton ty with
+    | TPtr _ | TAlignedPtr _ | TRef _ | TRefMut _ -> base, ty
+    | t -> { base with desc = AddrOf base }, TPtr t in
+  match adapt_actual_to_expected tyenv address ty
+          (TSingleton (strip_singleton ty, fresh_rigid_static ())) with
+  | TSingleton (_, identity) -> identity
+  | _ -> fresh_rigid_static ()
+
 (* -- Expression inference -------------------------------------------------- *)
 
 let bounds_expr_node tyenv (e : Ast.expr) =
@@ -2162,14 +2232,54 @@ let for_end_past_counter base (hi : Ast.expr) =
        | _ -> None)
 
 let int_value_fits_base v base =
-  let (lo, hi_opt) = int_base_value_range base in
-  v >= lo && (match hi_opt with Some hi -> v <= hi | None -> true)
+  let limits = match int_base_value_range base with
+    | (lo, Some hi) -> Exact_int.(of_int lo, of_int hi)
+    | (_, None) -> Exact_int.limits ~signed:(base = TI64) 64 in
+  Exact_int.within limits v
 
-let check_match_int_literal_range loc lit base =
-  let out_of_range = not (int_value_fits_base lit base) in
-  if out_of_range then
+(* The value that an arm's literal names at the base of the match. *)
+let match_int_literal loc written base =
+  let value = if base = TI64 then Const_env.literal_value Ast.TypeI64 written
+    else written in
+  if not (int_value_fits_base value base) then
     raise (TypeError (loc, Printf.sprintf
-      "match arm literal %d does not fit type '%s'" lit (to_string base)))
+      "match arm literal %s does not fit type '%s'"
+      (Exact_int.to_string written) (to_string base)));
+  value
+
+(* The range that the program states for a matched value (GitHub issue #2452):
+   the type written at its binding, field, element, function or cast. A range
+   that a condition, an operator or an initializer gives is not one: an arm
+   outside it is dead code of one path, not a mistake about the type. [ty] is
+   the type of the whole expression. *)
+let rec stated_range ~declared_function (disc : Ast.expr) ty =
+  let range = function
+    | TRefinedInt (lo, hi, base) -> Some (lo, hi, base)
+    | _ [@catch_all "only a range is asked about"] -> None in
+  match disc.desc with
+  | Var name ->
+      let local = Option.bind !active_local_bindings (fun bindings ->
+        Local_bindings.id_for_expr bindings disc) in
+      let written = match local with
+        | Some id -> Hashtbl.find_opt written_binding_types id
+        | None -> Option.map fst (StringMap.find_opt name !global_types) in
+      Option.bind written (fun ty -> range (repr ty))
+  | FieldGet _ | Index _ | Deref _ | Cast _ -> range (repr ty)
+  | Call (name, _) when declared_function name -> range (repr ty)
+  | Unsafe inner -> stated_range ~declared_function inner ty
+  | Call _ | BinOp _ | Bnot _ | Assign _ | IntLit _ | BoolLit _ | StringLit _
+  | ByteSliceLit _ | EnumVariant _ | VariantCtor _ | ViewLit _ | AddrOf _
+  | SliceOf _ | StructLit _ | TupleLit _ | SizeOf _ | ContainsStableOwner _
+  | AlignOf _ | OffsetOf _ | EmbedFile _ -> None
+
+let match_arm_value loc written base stated =
+  let value = match_int_literal loc written base in
+  Option.iter (fun (lo, hi, base) ->
+    if not (Exact_int.within Exact_int.(of_int lo, of_int (hi - 1)) value) then
+      raise (TypeError (loc, Printf.sprintf
+        "match arm literal %s is outside the declared type '{%d..<%d as %s}' of the matched value"
+        (Exact_int.to_string written) lo hi (to_string base)))) stated;
+  value
 
 (* The compile-time value of [e] as an operand of type [t]: literals,
    consts and checked arithmetic over them, folded at t's base width
@@ -2200,10 +2310,8 @@ let value_facts_base_of_ty t =
 (* GitHub issue #952: a folded constant is exact only when no step wraps
    at the base's width. *)
 let fold_within_facts_base (base : Value_facts.base) expr =
-  let (lo, hi) = fold_limits_of_bits
-      ~signed:(base.Value_facts.signedness = Value_facts.Signed)
-      base.Value_facts.bits in
-  Const_env.folded_value_within lo hi expr
+  let signed = base.Value_facts.signedness = Value_facts.Signed in
+  Const_env.fold_exact ~signed (Exact_int.limits ~signed base.Value_facts.bits) expr
 
 (* The type an operand has by itself. A literal has none: it takes the type
    of the place it stands in. A field, a call, a dereference or an element
@@ -2258,7 +2366,7 @@ let rec value_facts_of_expr ty (expr : Ast.expr) =
        | BinOp (Add, size, addend)
          when Local_bindings.Expr_table.mem intrinsic_nonzero size
               && (match fold_within_facts_base base addend with
-                  | Some k -> k >= 0 && k <= 0x7FFFFFFF | None -> false) ->
+                  | Some k -> within (zero, of_int 0x7FFFFFFF) k | None -> false) ->
            Some (prove_nonzero (unknown base))
        | BinOp (Mul, left, right) ->
            (match value_facts_of_expr ty left, value_facts_of_expr ty right with
@@ -2313,25 +2421,12 @@ let rec value_facts_of_expr ty (expr : Ast.expr) =
                            | None -> Some facts))
                  | None ->
                      (match fold_within_facts_base base expr with
-                      | Some value ->
-                          let mathematical = match base.signedness with
-                            | Signed -> of_signed_int64 (Int64.of_int value)
-                            | Unsigned -> of_unsigned_int64 (Int64.of_int value)
-                          in
-                          (try Some (exact base mathematical)
-                           with Invalid_argument _ -> Some (unknown base))
+                      | Some value -> Some (exact base value)
                       | None -> Some (unknown base)))
             | None -> Some (unknown base))
        | _ ->
            match fold_within_facts_base base expr with
-           | Some value ->
-               let value = Int64.of_int value in
-               let mathematical = match base.signedness with
-                 | Signed -> of_signed_int64 value
-                 | Unsigned -> of_unsigned_int64 value
-               in
-               (try Some (exact base mathematical)
-                with Invalid_argument _ -> Some (unknown base))
+           | Some value -> Some (exact base value)
            | None -> Some (unknown base))
 
 (* GitHub issue #103: validate refined destinations through the same
@@ -2364,9 +2459,8 @@ let check_expected_type_value loc (e : Ast.expr) (target : ty) =
               pattern the checker reads as negative) gives the unifier
               nothing to prove its range with; refuse it rather than let a
               type variable take the refined type unproven, as
-              `g(0 - 2 + 5)` did for `g(i: {0..<3 as u32})`.
-              fold-not-proof: the raw fold only detects a constant. *)
-           if Const_env.folded_value e <> None then
+              `g(0 - 2 + 5)` did for `g(i: {0..<3 as u32})`. *)
+           if Const_env.is_constant e then
              raise (TypeError (loc, Printf.sprintf
                "constant expression has no exact value at type '%s' (a step \
                 leaves the type's range), so it cannot be proved to fit the \
@@ -2543,10 +2637,11 @@ let check_owned_site tyenv (site : owned_site) =
            if Int64.compare n 0L < 0
               || Int64.compare n (Int64.of_int site.owned_stride) >= 0
            then fail ()
-       | Var c when Const_env.find c <> None
+       | Var c when Const_env.mem c
                     && not (StringMap.mem c tyenv) ->
-           let n = Option.get (Const_env.find c) in
-           if n < 0 || n >= site.owned_stride then fail ()
+           (match Const_env.find c with
+            | Some n when n >= 0 && n < site.owned_stride -> ()
+            | _ -> fail ())
        | Var v ->
            let ty = match StringMap.find_opt v tyenv with
              | Some (t, _) -> t
@@ -3507,11 +3602,61 @@ let reject_guarded_aggregate senv loc ty =
       "aggregate access contains guarded_by storage '%s' (lock %s); use the guarded field API, not a whole-value or bulk access"
       field lock))
 
+(* Whether a value of this type has registers in it: an `io struct`, or a
+   type with an `io` part. Its bytes are never read or written as one
+   value, since that copy would not be one volatile access per register
+   (GitHub issues #2522, #2525). *)
+let rec holds_io (senv : senv) (ty : Ast.type_expr) = match ty with
+  | Ast.TypeIo _ -> true
+  | Ast.TypeArray (t, _) -> holds_io senv t
+  | Ast.TypeTuple ts -> List.exists (holds_io senv) ts
+  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
+      Io_struct_registry.is_io name
+      || (match StringMap.find_opt name senv with
+          | Some (fields, _, _) -> List.exists (fun (_, t) -> holds_io senv t) fields
+          | None -> payloads_hold_io senv name)
+  | Ast.TypeVariant (name, _, targs) ->
+      payloads_hold_io senv name || List.exists (holds_io senv) targs
+  | Ast.TypeExists (_, _, t) [@catch_all "the sort is erased"] -> holds_io senv t
+  | Ast.TypeSingleton (t, _) | Ast.TypeBorrow t
+  | Ast.TypeBorrowMut t | Ast.TypeSink t -> holds_io senv t
+  | (Ast.TypePtr _ | Ast.TypeAlignedPtr _ | Ast.TypeRef _ | Ast.TypeRefMut _
+    | Ast.TypeSlice _ | Ast.TypeSliceSym _ | Ast.TypeFn _)
+      [@catch_all "a copy of an address copies no register"] -> false
+  | (Ast.TypeRefined _ | Ast.TypeMultiple _) [@catch_all "every base is an integer"]
+    -> false
+  | (Ast.TypeGenericInst _ | Ast.TypeArraySym _)
+      [@catch_all "resolved before this is asked"] -> false
+  | Ast.TypeView _ | Ast.TypeIntLit _ | Ast.TypeKind
+  | Ast.TypeBool | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
+  | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64 | Ast.TypeU16Be
+  | Ast.TypeU32Be | Ast.TypeSrcLoc | Ast.TypeIsize | Ast.TypeUsize
+  | Ast.TypeVoid -> false
+and payloads_hold_io senv name = match Hashtbl.find_opt variant_defs name with
+  | Some cases -> List.exists (fun (_, payload) ->
+      Option.fold ~none:false ~some:(holds_io senv) payload) cases
+  | None -> false
+
+(* The storage [ty] itself may be `io`: `x = v` on an `io u32` is one
+   volatile access. *)
+let reject_io_aggregate senv loc ty =
+  let ty = strip_singleton ty in
+  if holds_io senv (to_ast (match ty with TIo t -> repr t | t -> t)) then
+    raise (TypeError (loc, Printf.sprintf
+      "%s holds io storage and cannot be copied as a whole: the copy would \
+       not be one volatile access per register; read and write the registers \
+       one by one" (to_string ty)))
+
 (* Bulk reads can race too. A guard permits its payload API, not byte access
    to an enclosing lock's own representation. Fresh raw initialization stays
    an explicit trusted boundary, rather than an exemption for every &mut. *)
 let reject_bulk_access senv loc ty =
   reject_guarded_aggregate senv loc ty;
+  if holds_io senv (to_ast ty) then
+    raise (TypeError (loc, Printf.sprintf
+      "bulk access to %s, which is or holds io storage: it would not be one \
+       volatile access per register; read and write the registers one by one"
+      (to_string ty)));
   match no_copy_in_value_ty senv ty with
   | None -> ()
   | Some name -> raise (TypeError (loc, Printf.sprintf
@@ -3533,6 +3678,7 @@ let reject_bulk_write senv loc ty =
 
 let reject_no_copy_whole_store senv loc ty =
   reject_guarded_aggregate senv loc ty;
+  reject_io_aggregate senv loc ty;
   match no_copy_in_value_ty senv ty with
   | None -> ()
   | Some name -> raise (TypeError (loc, Printf.sprintf
@@ -3554,6 +3700,7 @@ let rec is_cell_ty (senv : senv) ty = match struct_instance (repr ty) with
 
 let reject_no_copy_value senv loc ty =
   reject_guarded_aggregate senv loc ty;
+  reject_io_aggregate senv loc ty;
   match no_copy_in_value_ty senv ty with
   | None -> ()
   | Some name -> raise (TypeError (loc, Printf.sprintf
@@ -3773,6 +3920,12 @@ let check_ptr_arith_complete (loc : Ast.loc) (t : ty) =
       raise (TypeError (loc, Printf.sprintf
         "pointer arithmetic/indexing on '*%s' is not allowed: '%s' is an \
          opaque (incomplete) type with no size" n n))
+  | TPtr target | TAlignedPtr (_, target)
+    when (match repr target with
+      | TVoid -> true | TIo t -> repr t = TVoid | _ -> false) ->
+      raise (TypeError (loc,
+        "pointer arithmetic/indexing on '*void' is not allowed: 'void' has no \
+         size (GitHub issue #2461)"))
   | _ -> ()
 
 (* Same "opaque struct has no known layout" reasoning as
@@ -4018,6 +4171,9 @@ let open_number_operands : unit Local_bindings.Expr_table.t =
 
 (* Numbers written as a side of a comparison (`k < 8`). They take the type of
    the other side but do not become a value of it, so no range is asked. *)
+let number_values : Ast.expr Local_bindings.Expr_table.t =
+  Local_bindings.Expr_table.create 64
+
 let compared_numbers : unit Local_bindings.Expr_table.t =
   Local_bindings.Expr_table.create 64
 
@@ -4047,6 +4203,8 @@ let record_open_number (e : Ast.expr) ty =
          | Ast.BinOp (_, a, b) -> [a; b]
          | Ast.Bnot a -> [a]
          | _ -> []);
+      Option.iter (Local_bindings.Expr_table.replace number_values e)
+        (with_number_bindings e);
       pending_pointer_width_checks :=
         Open_number (e, ty) :: !pending_pointer_width_checks
   | _ -> ()
@@ -4062,7 +4220,9 @@ let open_number_error (e : Ast.expr) ty =
      (GitHub issue #2145)" what (to_string target)) in
   let value target base holds claim =
     if Local_bindings.Expr_table.mem compared_numbers e then None else
-    match fold_at_base base e with
+    let known = Option.value ~default:e
+        (Local_bindings.Expr_table.find_opt number_values e) in
+    match fold_at_base base known with
     | Some k when holds k -> None
     | Some k -> Some (Printf.sprintf
         "%d is used where %s is expected, and it is not %s (GitHub issue #2144)"
@@ -4209,6 +4369,47 @@ let shift_amount_check ~bits err loc t1 t2 (amount : Ast.expr) =
                    (GitHub issue #1927)"
                   (to_string t) w w (w - 1))))
 
+(* GitHub issue #2439 (D47 at 64 bits): why the step [e] over constants has
+   no value in a 64-bit type or in a number whose type stays open, which is
+   an i32, or an i64 when a leaf needs one. Every step is judged by itself.
+   A result below zero at usize or u64 wraps, as in a const (#1567). *)
+let constant_step_overflows ~signed bits (e : Ast.expr) =
+  let open Exact_int in
+  let ones = positive Int64.minus_one in
+  (* `0 - 0x8000000000000000` is the smallest i64, not a step above it. *)
+  let rec minimum (e : Ast.expr) = match e.desc with
+    | Ast.BinOp (Ast.Sub, { desc = Ast.IntLit 0L; _ },
+                 ({ desc = Ast.IntLit k; _ } as literal))
+      when signed && Int64.equal k Int64.min_int -> literal
+    | Ast.BinOp (op, a, b) ->
+        { e with desc = Ast.BinOp (op, minimum a, minimum b) }
+    | _ -> e in
+  let value e = Const_env.fold_exact ~signed (neg ones, ones) e in
+  match (minimum e).desc with
+  | Ast.BinOp (op, a, b) ->
+      let step = match op with
+        | Ast.Add -> Some add | Ast.Sub -> Some sub | Ast.Mul -> Some mul
+        | _ -> None in
+      (match step, value a, value b with
+       | Some step, Some a, Some b ->
+           let lo, hi = limits ~signed bits in
+           let lo = if signed then lo else neg ones in
+           (match step a b with
+            | Some v when within (lo, hi) v -> None
+            | Some v -> Some ("folds to " ^ to_string v)
+            | None -> Some "leaves the 64-bit integers")
+       | _ -> None)
+  | _ -> None
+
+let open_number_bits (e : Ast.expr) =
+  let rec small (e : Ast.expr) = match e.desc with
+    | Ast.IntLit k -> width_literal_fits ~signed:true 32 k
+    | Ast.Var _ -> (match Const_env.folded_value_unresolved e with
+        | Some k -> k < 0x8000_0000 | None -> false)
+    | Ast.BinOp (_, a, b) -> small a && small b
+    | _ -> true in
+  if small e then 32 else 64
+
 let check_pointer_width_constants () =
   (* Inference-only callers configure no target and keep the historical
      width-agnostic acceptance, like #1548's instruction rows. *)
@@ -4255,6 +4456,19 @@ let check_pointer_width_constants () =
                     k (Types.to_string (repr (canon_ty (repr t)))))
               | _ -> ()))
     | Width_folded (e, t) ->
+        let wide = match repr (canon_ty (repr t)), bits with
+          | TU64, _ | TUsize, 64 -> Some (false, 64, false)
+          | TI64, _ | TIsize, 64 -> Some (true, 64, false)
+          | TVar _, _ -> Some (true, open_number_bits e, true)
+          | _ -> None in
+        Option.iter (fun (signed, bits, is_open) ->
+          Option.iter (fun why ->
+            err e.loc (Printf.sprintf
+              "constant expression %s, which does not fit %s (GitHub issue #2439)"
+              why (if is_open then Printf.sprintf
+                    "i%d, the type of a number that no other type decides" bits
+                  else Types.to_string (repr (canon_ty (repr t))))))
+            (constant_step_overflows ~signed bits e)) wide;
         (match pointer_sized_base t with
          | Some signed when bits < 64 && not (has_unfit_literal_leaf ~signed bits e) ->
              (* fold-not-proof: a rejection; a fold outside the width is refused. *)
@@ -4487,7 +4701,29 @@ let check_private_handle_field (senv : senv) loc pointee =
     | _ -> () in
   walk [] pointee
 
+(* GitHub issue #2525: a cast of a pointer to registers may not lose `io`,
+   and `unsafe` does not change that: the accesses through the result would
+   not be volatile. An address made from an integer keeps its own rule. *)
+let check_cast_keeps_io (senv : senv) loc (src_ty : ty) (tgt : ty) =
+  let pointee t = match strip_singleton t with
+    | TPtr p | TAlignedPtr (_, p) | TRef p | TRefMut p -> Some (repr p)
+    | TSlice (el, _, _) -> Some (repr el)
+    | _ -> None in
+  let volatile p = match p with
+    | TIo _ -> true
+    | TStruct name -> Io_struct_registry.is_io name
+    | _ -> false in
+  match pointee src_ty, pointee tgt with
+  | Some src, Some dst when holds_io senv (to_ast src) && not (volatile dst)
+                            && src <> dst ->
+      raise (TypeError (loc, Printf.sprintf
+        "casting %s to %s would silently drop io: accesses through the result \
+         are not volatile; keep `io` in the target type"
+        (to_string src_ty) (to_string tgt)))
+  | _ -> ()
+
 let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
+  check_cast_keeps_io senv loc src_ty tgt;
   let tgt_pointee = match tgt with
     | TPtr p | TAlignedPtr (_, p) -> Some p | _ -> None in
   (* `io` only changes how the bytes are accessed, not what they claim. *)
@@ -4520,11 +4756,23 @@ let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
       (match src_pointee with
        | None -> ()
        | Some sp ->
+           let protected_ t = no_copy_in_value_ty senv t <> None
+             || guarded_storage_in_ast senv [] (to_ast t) <> None
+             || contains_publish_value_ty senv t in
+           (* The other way needs the mark too (GitHub issue #2391): the record
+              would be used by its rules, and the owner of the bytes knows
+              none of them. *)
+           if protected_ p then
+             if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
+             else raise (TypeError (loc, Printf.sprintf
+               "casting %s to %s makes protected storage out of other storage; \
+                its no_copy, guarded_by or publish rules do not bind who else \
+                uses these bytes; write `unsafe { ... as %s }` to mark it \
+                (GitHub issue #2391)"
+               (to_string src_ty) (to_string tgt) (to_string tgt)));
            (* A reinterpretation must not silently erase the protection that
               the bulk-access gate reads from the pointee's type. *)
-           if no_copy_in_value_ty senv sp <> None
-              || guarded_storage_in_ast senv [] (to_ast sp) <> None
-              || contains_publish_value_ty senv sp then
+           if protected_ sp then
              if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
              else raise (TypeError (loc,
                "erasing protected storage through a raw-pointer cast requires unsafe; its no_copy, guarded_by or publish boundary would be lost"));
@@ -4565,6 +4813,15 @@ let check_scalar_cast_target loc (src_ty : ty) (tgt : ty) =
     | TSrcLoc | TVoid -> refuse "it is not a number or an address" in
   go tgt
 
+(* The type that a generated name such as `RegionPool__Node` ends in. *)
+let region_element_type = function
+  | "u8" -> Ast.TypeU8 | "u16" -> Ast.TypeU16 | "u32" -> Ast.TypeU32
+  | "u64" -> Ast.TypeU64 | "usize" -> Ast.TypeUsize
+  | "i8" -> Ast.TypeI8 | "i16" -> Ast.TypeI16 | "i32" -> Ast.TypeI32
+  | "i64" -> Ast.TypeI64 | "isize" -> Ast.TypeIsize
+  | "bool" -> Ast.TypeBool
+  | name -> Ast.TypeNamed name
+
 (* GitHub issue #2243: two region built-ins give a type to bytes that nobody
    stored as that type. region_bytes_typed__T reads existing bytes, so it
    follows the rule of the cast `bytes as *T` (#772). region_slot_zero stores
@@ -4576,15 +4833,7 @@ let check_region_claims senv eenv loc fname (param_tys : ty list) =
     let n = String.length prefix in
     if String.starts_with ~prefix name
     then Some (String.sub name n (String.length name - n)) else None in
-  let claim_of elem =
-    let ty = match elem with
-      | "u8" -> Ast.TypeU8 | "u16" -> Ast.TypeU16 | "u32" -> Ast.TypeU32
-      | "u64" -> Ast.TypeU64 | "usize" -> Ast.TypeUsize
-      | "i8" -> Ast.TypeI8 | "i16" -> Ast.TypeI16 | "i32" -> Ast.TypeI32
-      | "i64" -> Ast.TypeI64 | "isize" -> Ast.TypeIsize
-      | "bool" -> Ast.TypeBool
-      | name -> Ast.TypeNamed name in
-    byte_claim senv eenv ty in
+  let claim_of elem = byte_claim senv eenv (region_element_type elem) in
   match after "region_bytes_typed__" fname, param_tys with
   | Some elem, _ ->
       Option.iter (fun why ->
@@ -4608,6 +4857,65 @@ let check_region_claims senv eenv loc fname (param_tys : ty list) =
            initialize the slot field by field (GitHub issue #2243)" elem why)))
           (Byte_claim.zero_store (claim_of elem))) elem
   | None, _ -> ()
+
+(* GitHub issues #2444 and #2540: what a call of region_pool_grow shows of
+   its chunk. The size is the chunk's own count or the size the caller gives
+   beside it; one of the two must be there, so that a program whose record
+   never fits is refused here and not by every allocation at run time. The
+   address is known for a chunk cut out of a declared array: the array's
+   alignment and the offset must give what the pool's words need. A chunk
+   from anywhere else is answered `Misaligned` at run time. The built-in's
+   own call of the longer form passes its caller's chunk on. *)
+let declared_byte_arrays : (string, int) Hashtbl.t = Hashtbl.create 8
+
+let check_pool_grow loc (params : ty list) (args : Ast.expr list) =
+  let constant term =
+    match static_poly term with
+    | [], _ -> Some 0
+    | [ ([], n) ], _ -> Some n
+    | _ | exception Unify_error _ -> None in
+  let guard_prefix = "RegionPoolGuard__" in
+  match List.map strip_singleton params, args with
+  | TIndexedStruct (guard, _) :: TIndexedStruct ("region__u8", [ id; offset; count ]) :: _,
+    _ :: _ :: given
+    when String.starts_with ~prefix:guard_prefix guard
+         && Ast.source_file_of_loc loc <> Ast.builtin_region_file ->
+      let skip = String.length guard_prefix in
+      let elem = String.sub guard skip (String.length guard - skip) in
+      let elem_ty = region_element_type elem in
+      let known = Option.to_list (constant count)
+                  @ List.filter_map (fold_at_base TUsize) given in
+      if known = [] && given = [] then
+        raise (TypeError (loc, Printf.sprintf
+          "the size of this chunk is not known here, so nothing shows that a \
+           record of '%s' fits it; give the size as a third argument, as in \
+           region_pool_grow(pool, chunk, PAGES * PAGE_SIZE) (GitHub issue #2540)"
+          elem));
+      (match !Init_flow.layout_size elem_ty, !Init_flow.layout_align elem_ty with
+       | Some size, Some align ->
+           let least = Region_spec.pool_chunk_least ~size ~align in
+           List.iter (fun bytes -> if bytes < least then
+             raise (TypeError (loc, Printf.sprintf
+               "a chunk of %d bytes holds no record of '%s' (%d bytes, aligned \
+                to %d): with the pool's own words the smallest chunk is %d \
+                bytes (GitHub issue #2540)" bytes elem size align least))) known
+       | _ -> ());
+      let word = Target_info.pointer_bit_width () / 8 in
+      (match static_repr id, constant offset with
+       | SGlobal array, Some offset ->
+           (match Hashtbl.find_opt declared_byte_arrays array with
+            | Some align when align mod word <> 0 ->
+                raise (TypeError (loc, Printf.sprintf
+                  "this chunk is cut out of '%s', which is aligned to %d, and a \
+                   pool's words need %d; declare the array with align(%d) or \
+                   more (GitHub issue #2444)" array align word word))
+            | Some _ when offset mod word <> 0 ->
+                raise (TypeError (loc, Printf.sprintf
+                  "this chunk starts at byte %d of '%s', and a pool's words \
+                   need a multiple of %d (GitHub issue #2444)" offset array word))
+            | _ -> ())
+       | _ -> ())
+  | _ -> ()
 
 let check_nonliteral_ptr_cast_needs_unsafe loc (src_expr : Ast.expr) (tgt : ty) =
   if not (is_literal_derived src_expr) then
@@ -4768,6 +5076,11 @@ let index_resolved_ty : (Lexing.position, Ast.type_expr) Hashtbl.t = Hashtbl.cre
 let slice_cast_len : (Lexing.position, int) Hashtbl.t = Hashtbl.create 64
 (* GitHub issue #794: source location -> byte length of a pointer's byte view. *)
 let byte_view_len : (Lexing.position, int) Hashtbl.t = Hashtbl.create 16
+(* GitHub issue #2481: the pointer expression of a byte view -> its pointee.
+   Every byte view is entered here, so Init_flow asks its padding question of
+   all of them and recognizes none by its spelling. *)
+let byte_view_pointee : Ast.type_expr Local_bindings.Expr_table.t =
+  Local_bindings.Expr_table.create 16
 
 (* Collect per-variable bounds from a condition: v >= lo / v < hi / && chains.
    Returns name -> (lo_opt, hi_opt). Commutative forms (lo < v) are also handled. *)
@@ -5098,6 +5411,37 @@ let guarded_ref_permit : string option ref = ref None
 let guarded_ref_bases : Ast.expr list ref = ref []
 let guarded_ref_values : Ast.expr list ref = ref []
 
+(* GitHub issue #2509: the one address of a guarded_ref place that may leave
+   the function, `return &guarded_ref(g, r.f);`. The result type names an index
+   of the `borrow` parameter g, so the caller ends the result with the guard.
+   result_guards are those parameters of the current function; guarded_ref_result
+   is, physically, the returned address. *)
+let result_guards : string list ref = ref []
+let guarded_ref_result : Ast.expr option ref = ref None
+
+(* GitHub issue #2509: `linear struct G[c: addr] guards(S.lock)`. *)
+let check_guards_clause guard kind params
+    { Guarded_registry.of_struct; lock_field; written } =
+  let refuse fmt = Printf.ksprintf (fun why -> raise (TypeError (written,
+    Printf.sprintf "guards(%s.%s) on '%s': %s" of_struct lock_field guard why))) fmt in
+  if kind <> Ast.KindLinear then
+    refuse "a guard is a linear struct, so that it is given back";
+  if List.length (List.filter (fun (_, sort) -> sort = Ast.TypeNamed "addr") params) <> 1 then
+    refuse "a guard has exactly one addr index, the address of its '%s'" of_struct;
+  match Guarded_registry.record_of of_struct with
+  | None -> refuse "'%s' is not a plain or generic struct" of_struct
+  | Some record ->
+      if not (List.mem lock_field record.names) then
+        refuse "no field '%s' in struct '%s'" lock_field of_struct;
+      let file = Ast.source_file_of_loc record.at in
+      if List.mem lock_field record.hidden
+         && not (Module_scope.visible ~decl_file:file written) then
+        refuse "field '%s.%s' is private to '%s'" of_struct lock_field file;
+      if not (List.exists (fun field ->
+          Guarded_registry.lock_of of_struct field = Some (Own_field lock_field))
+          record.names) then
+        refuse "no field of '%s' is declared guarded_by(%s)" of_struct lock_field
+
 let is_guarded_plain_field sname fname =
   Guarded_registry.lock_of sname fname <> None
   && not (is_stable_owner_field sname fname)
@@ -5309,20 +5653,30 @@ let io_slice_message = Printf.sprintf
    silently drop io; read and write the registers one by one through `*io T` \
    or an IoHandle"
 
-(* Registers that a byte view of a value of this type would cover. *)
-let rec holds_io (senv : senv) (ty : Ast.type_expr) = match ty with
-  | Ast.TypeIo _ -> true
-  | Ast.TypeArray (t, _) -> holds_io senv t
-  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
-      (match StringMap.find_opt name senv with
-       | Some (fields, _, _) -> List.exists (fun (_, t) -> holds_io senv t) fields
-       | None -> false)
-  | _ -> false
-
 let refuse_io_slice loc ty = match repr (strip_singleton ty) with
   | TSlice (elem, _, _) when (match repr elem with TIo _ -> true | _ -> false) ->
       raise (TypeError (loc, io_slice_message ("`" ^ to_string elem ^ "` elements")))
   | _ -> ()
+
+(* GitHub issue #2441: the second check of a function (#2353) gives a `let`
+   the type that a later use settled, `{0..<8 as u32}` for `let a = 3;`. An
+   operator over it computes its range from that type, and `a + 1` could be
+   8. The value is known, so the result has the range of the value. *)
+let number_with_refined_operand (e : Ast.expr) ty =
+  let refined = function TRefinedInt _ -> true | _ -> false in
+  match e.desc, repr ty with
+  | (Ast.BinOp _ | Ast.Bnot _),
+    (TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64 | TIsize | TUsize
+    | TRefinedInt _ as t) ->
+      let base = match t with TRefinedInt (_, _, base) -> repr base | t -> t in
+      (match with_number_bindings ~only:refined e with
+       | None -> ty
+       | Some _ ->
+           let value = Option.value (with_number_bindings e) ~default:e in
+           match fold_at_base base value with
+           | Some k -> TRefinedInt (k, k + 1, base)
+           | None -> ty)
+  | _ -> ty
 
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
@@ -5335,6 +5689,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
         | _ -> ())
    | _ -> ());
   refuse_io_slice e.loc ty;
+  let ty = number_with_refined_operand e ty in
   Expr_types.record Expr_types.actual e ty;
   record_open_number e ty;
   ty
@@ -5407,6 +5762,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            | Some _ when Initializer_function.mem name ->
                raise (TypeError (e.loc, Printf.sprintf
                  "function '%s' has no run-time code, so it cannot be used as a value: its body is a struct literal, which only a global's initializer may ask for" name))
+           | Some _ when StringSet.mem name !extern_functions ->
+               raise (TypeError (e.loc, Printf.sprintf
+                 "extern function '%s' cannot be used as a value: its call needs `unsafe`, which a function type cannot state; use a function that calls it (GitHub issue #2137)"
+                 name))
            | Some [(target, ft)] ->
                resolved_function_values :=
                  StringMap.add (loc_key e.loc) target !resolved_function_values;
@@ -6819,6 +7178,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                 raise (TypeError (e.loc, io_slice_message
                   (Printf.sprintf "storage behind %s" (to_string (TPtr elem)))))
             | _ ->
+                check_ptr_arith_complete e.loc vt;
                 if !unsafe_depth = 0 then
                   raise (TypeError (e.loc,
                     Printf.sprintf
@@ -6891,6 +7251,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       let expected = with_variant_type_args vtype variant_targs
           (fun () -> instantiate_exists schema) in
       let _actual = check_expr senv eenv tyenv fenv payload expected in
+      if repr expected = TVoid then raise (TypeError (payload.loc, void_value));
       (* variant_args were bound into `scope` BEFORE the payload schema
          was resolved through it, so unifying the payload above has
          already resolved them to whatever the argument's own type
@@ -7134,6 +7495,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            let guard_lock =
              place_guard_lock op guard (infer_expr senv eenv tyenv fenv guard) in
            let bt = infer_expr senv eenv tyenv fenv base_expr in
+           check_place_write_needs_unsafe senv eenv tyenv fenv e.loc field_expr;
            let (sname, static_args) = match struct_instance (repr bt) with
              | Some x -> x
              | None -> raise (TypeError (base_expr.loc,
@@ -7241,6 +7603,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                 (op ^ " mutex and owner field must belong to the same \
                  syntactic container"))));
            let bt = infer_expr senv eenv tyenv fenv base_expr in
+           check_place_write_needs_unsafe senv eenv tyenv fenv e.loc field_expr;
            let (sname, static_args) = match struct_instance (repr bt) with
              | Some x -> x
              | None -> raise (TypeError (base_expr.loc,
@@ -7460,7 +7823,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  if is_owner_prefix_field sname fld then
                    raise (TypeError (place.loc,
                      "cannot change the stored owner of a prefix invariant; consume the whole packet"));
-                 if value <> None then check_place_writable senv eenv tyenv fenv base;
+                 if value <> None then begin
+                   check_place_writable senv eenv tyenv fenv base;
+                   check_place_write_needs_unsafe senv eenv tyenv fenv e.loc place
+                 end;
                  infer_field_access ~decay:false senv eenv tyenv fenv
                    place.Ast.loc base fld
              | _ -> raise (TypeError (place.Ast.loc, Printf.sprintf
@@ -7534,7 +7900,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                is not a pointer" fname what (to_string t)))
       in
       let record_of_ptr ?(wrap = `RefMut) arg what =
-        record_of_ty (infer_record_arg arg wrap) arg what
+        let t = infer_record_arg arg wrap in
+        let name = record_of_ty t arg what in
+        if wrap = `RefMut then
+          check_pointee_write_needs_unsafe senv eenv tyenv fenv arg t;
+        name
       in
       let check_copy_records src dst =
         let src_name = record_of_ptr ~wrap:`Ref src "a source" in
@@ -7544,34 +7914,51 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             "publish_copy copies '%s' into '%s': the operands must have the same record type" src_name dst_name));
         src_name
       in
-      (* Deliberately require separate by-value storage roots. Following a
-         pointer, a slice, or a returned place could hide overlap and would
-         require a different alias proof. *)
-      let rec copy_storage_root (place : Ast.expr) =
-        let not_owned () =
-          raise (TypeError (place.loc,
-            "staged publish_copy requires direct addresses with separate storage roots"))
-        in
+      (* Where an operand of a staged copy lies: the name it starts from, the
+         fields on the way, and whether the name is a `&mut` reference.
+         Following any other pointer, a slice, or a returned place could hide
+         overlap and would require a different alias proof. *)
+      let not_separate (at : Ast.expr) =
+        raise (TypeError (at.loc,
+          "staged publish_copy requires direct addresses with separate storage roots")) in
+      let rec copy_storage (place : Ast.expr) =
         match place.desc with
         | Var name ->
             (match repr (lookup place.loc name tyenv) with
-             | TStruct _ | TArray _ -> name
-             | _ -> not_owned ())
-        | FieldGet (base, _) ->
+             | TStruct _ | TArray _ -> (name, [], false)
+             | TRefMut t when (match repr t with TStruct _ -> true | _ -> false) ->
+                 (name, [], true)
+             | _ -> not_separate place)
+        | FieldGet (base, field) ->
+            let name, fields, through = copy_storage base in
             (match repr (infer_expr senv eenv tyenv fenv base) with
-             | TStruct _ -> copy_storage_root base
-             | _ -> not_owned ())
+             | TStruct _ -> ()
+             | TRefMut _ when through && fields = [] -> ()
+             | _ -> not_separate place);
+            (name, fields @ [field], through)
         | Index (base, _) ->
             (match repr (place_undecayed_type senv eenv tyenv fenv base) with
-             | TArray _ -> copy_storage_root base
-             | _ -> not_owned ())
-        | _ -> not_owned ()
+             | TArray _ -> copy_storage base
+             | _ -> not_separate place)
+        | _ -> not_separate place
       in
-      let copy_root (arg : Ast.expr) =
+      let copy_place (arg : Ast.expr) =
         match arg.desc with
-        | AddrOf place -> copy_storage_root place
-        | _ -> raise (TypeError (arg.loc,
-            "staged publish_copy requires direct addresses with separate storage roots"))
+        | AddrOf place -> copy_storage place
+        | _ -> not_separate arg
+      in
+      (* A record that is a field of what a reference refers to is not in a
+         variable that is only a record, or an array of them: that would put
+         the outer struct inside its own field (GitHub issue #2182). *)
+      let separate (a, a_fields, a_through) (b, b_fields, b_through) =
+        let rec diverge = function
+          | x :: xs, y :: ys -> x <> y || diverge (xs, ys)
+          | _ -> false in
+        match a_through, b_through with
+        | false, false -> a <> b
+        | true, true -> a = b && diverge (a_fields, b_fields)
+        | true, false -> a_fields <> [] && b_fields = []
+        | false, true -> b_fields <> [] && a_fields = []
       in
       let token_record arg =
         let t = infer_expr senv eenv tyenv fenv arg in
@@ -7610,6 +7997,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                     name field why)))
                     (Byte_claim.zero_store (byte_claim senv eenv ty))) fields
             | None -> ());
+           check_pointee_write_needs_unsafe senv eenv tyenv fenv record record_ty;
            let token = TStruct (Publish_registry.token_name name) in
            (match strip_singleton (repr record_ty) with
             | TRef _ | TRefMut _ -> TRefMut token
@@ -7619,6 +8007,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              "publish_begin expects one argument: publish_begin(&record)"))
        | "publish_commit", [token; seq] ->
            let _ = token_record token in
+           check_pointee_write_needs_unsafe senv eenv tyenv fenv token
+             (infer_expr senv eenv tyenv fenv token);
            let st = infer_expr senv eenv tyenv fenv seq in
            unify_at seq.loc st TUsize;
            TVoid
@@ -7646,8 +8036,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            if src_name <> scratch_name then
              raise (TypeError (scratch.loc,
                "publish_copy scratch must have the source publication record type"));
-           let roots = List.map copy_root [src; dst; scratch] in
-           if List.length (List.sort_uniq String.compare roots) <> 3 then
+           let source = copy_place src and target = copy_place dst
+           and stage = copy_place scratch in
+           if not (separate source target && separate source stage
+                   && separate target stage) then
              raise (TypeError (e.loc,
                "staged publish_copy requires direct addresses with separate storage roots"));
            TUsize
@@ -7718,8 +8110,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            "%s expects the protocol's region" name)));
       (match rest with
        | [] when name <> Device_protocol_registry.span
-                 && name <> Device_protocol_registry.refresh_at -> TVoid
-       | [ index ] when name = Device_protocol_registry.refresh_at ->
+                 && not (List.mem name Device_protocol_registry.of_one_element) -> TVoid
+       | [ index ] when List.mem name Device_protocol_registry.of_one_element ->
            require_usize_index index.loc (infer_expr senv eenv tyenv fenv index);
            TVoid
        | [ first; count ] when name = Device_protocol_registry.span ->
@@ -8274,6 +8666,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             | _ -> raise (TypeError (d.loc, Printf.sprintf
                 "%s expects a writable slice or a pointer (e.g. `%s(&v)` or \
                  `%s(buf as []u8)`)" fname fname fname)));
+           if fname = "zero_fill" then
+             check_pointee_write_needs_unsafe senv eenv tyenv fenv d dt;
            TVoid
        | _ -> raise (TypeError (e.loc, Printf.sprintf
            "%s expects 1 argument" fname)))
@@ -8364,11 +8758,24 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             | t -> raise (TypeError (e.loc, Printf.sprintf
                 "`%s` compares integers, and its operands have type %s"
                 fname (to_string t))));
+           (* GitHub issue #2440: a composed operand (`40 - 8`, or a `let` of
+              a number) has its value like a literal. Without it the result
+              has the operands' open type, and each operand is judged by the
+              range that the result has to be in. *)
+           let value (ae : Ast.expr) (aty : ty) =
+             match bound_at_base base ae, repr aty with
+             | Some k, _ -> Some (k, ae)
+             | None, t ->
+                 let known = match with_number_bindings ae, t with
+                   | None, TVar { contents = Unbound _ } -> Some ae
+                   | known, _ -> known in
+                 Option.bind known (fun known ->
+                   Option.map (fun k -> k, known) (fold_at_base base known)) in
            let range_of (ae : Ast.expr) (aty : ty) =
              (* #961: at the result's base, so max(x, 0xFFFFFFFFFFFFFFFF)
                 on u64 is not {..} below x's range. *)
-             match bound_at_base base ae with
-             | Some k -> Some (k, k + 1)
+             match value ae aty with
+             | Some (k, _) -> Some (k, k + 1)
              | None -> (match repr aty with TRefinedInt (x, y, _) -> Some (x, y) | _ -> None)
            in
            let ra = range_of a at and rb = range_of b bt in
@@ -8380,13 +8787,13 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               one its range, anything else any value of the base. *)
            (match min_max_range fname base ra rb with
             | Some (lo, hi) ->
-                let operand (ae : Ast.expr) r = match bound_at_base base ae, r with
-                  | Some _, _ -> Range_obligation.Const ae
+                let operand (ae : Ast.expr) aty r = match value ae aty, r with
+                  | Some (_, known), _ -> Range_obligation.Const known
                   | None, Some (x, y) -> Range_obligation.Range (x, y)
                   | None, None -> Range_obligation.Any in
                 let rule = if fname = "min" then Range_obligation.Min
                   else Range_obligation.Max in
-                refined_or_base ~ob:(e.loc, rule, operand a ra, Some (operand b rb))
+                refined_or_base ~ob:(e.loc, rule, operand a at ra, Some (operand b bt rb))
                   base (Some lo) (Some hi)
             | None -> base)
            (* refined-range rules end *)
@@ -8407,8 +8814,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
           fname));
       let ft_opt = match direct with
         | Some [(target, ft)] ->
-            if !unsafe_depth > 0 && StringSet.mem fname !extern_functions then
-              note_type_checker_unsafe_use ();
+            if StringSet.mem fname !extern_functions then
+              if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
+              else raise (TypeError (e.loc, Printf.sprintf
+                "'%s' is an extern function: the compiler does not see its body, so a call needs `unsafe { %s(...) }` where its condition is shown to hold, or a wrapper function that does this once (GitHub issue #2137)"
+                fname fname));
             record_call_target e.loc fname target;
             Some (instantiate_static_params ft)
         | Some candidates ->
@@ -8555,12 +8965,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                    | Ast.TypeSlice (_, _, Ast.SliceReadonly) -> false
                    | _ -> true))
              | Some (Ast.TypeBorrowMut _) -> mark_guarded_slice_arg arg; Some (arg, true)
-             | _ ->
-                 (* A subslice may also go to a plain slice parameter; what
-                    the callee keeps of it is a row of the borrow list. *)
-                 (match arg.desc with
-                  | Ast.SliceOf _ -> mark_guarded_slice_arg arg | _ -> ());
-                 None) (List.combine args modes) in
+             | _ -> None) (List.combine args modes) in
            check_guarded_slice_alias e.loc borrowed;
            let mutable_places = List.filter_map (fun ((arg : Ast.expr), mode) ->
              match mode, arg.desc with
@@ -8614,6 +9019,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              | StructLit _ -> infer_expr senv eenv tyenv fenv arg
              | _ -> check_expr senv eenv tyenv fenv arg pt
            ) args param_tys in
+           if fname = "region_pool_grow" then
+             check_pool_grow e.loc param_tys args;
            (match Hashtbl.find_opt function_where target with
             | None -> ()
             | Some (cmps, template) ->
@@ -8686,7 +9093,9 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
          is not itself a readable value in this language (see Ast.Assign's
          own comment for why). *)
       if guarded_ref_rooted lhs then mark_guarded_ref_bases lhs;
-      (match lhs.desc with
+      (* `guarded_ref(g, p.f) = v` comes back here as `p.f = v`. *)
+      let under_guard = !guarded_ref_permit <> None in
+      let assigned = match lhs.desc with
        | Call ("guarded_ref", args) ->
            (* GitHub issue #1159: `guarded_ref(g, r.f) = v` stores to r.f
               with the permit open for that one field check. *)
@@ -8983,7 +9392,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                "cannot store an indexed owner into a struct field: it would escape obligation tracking"));
            TVoid
        | _ ->
-           raise (TypeError (lhs.loc, "not an assignable expression")))
+           raise (TypeError (lhs.loc, "not an assignable expression")) in
+      (* Last, so that a more specific refusal of the store comes first. *)
+      if not under_guard then
+        check_place_write_needs_unsafe senv eenv tyenv fenv e.loc lhs;
+      assigned
 
 (* A by-value call produces an SSA aggregate, not writable storage.
    Follow embedded struct fields back to that root, but stop at pointers:
@@ -8997,6 +9410,10 @@ and check_no_temporary_field_place ~operation senv eenv tyenv fenv
        | Ast.Call _ ->
            raise (TypeError (base.loc, Printf.sprintf
              "cannot %s a field of a call's result: it is a temporary" operation))
+       | Ast.Unsafe _ when operation = "assign to" ->
+           raise (TypeError (base.loc,
+             "cannot assign to a field of the value of `unsafe { ... }`: it is \
+              a copy; write `unsafe { place.field = value; }`"))
        | Ast.FieldGet (parent, _) ->
            let parent_ty = infer_expr senv eenv tyenv fenv parent in
            check_no_temporary_field_place ~operation
@@ -9117,23 +9534,76 @@ and raw_pointer_behind_place senv eenv tyenv fenv (e : Ast.expr) : ty option =
       through (infer_expr senv eenv tyenv fenv pointer) (fun () -> None)
   | _ -> None
 
-(* The same for a slice of the place. A register block behind an IoHandle
-   counts as `*io Block`, whichever way the handle is reached (#2522). *)
+(* The `io` storage that the place [e] lies in: the pointer or register block
+   through which it is reached, and whether that is an IoHandle, whose address
+   nobody gets. An `io` type of [e] itself is not asked here: a pointer to it
+   carries `io` already. The one answer for an address, a decay and a slice
+   (GitHub issues #2522, #2525). *)
+and io_behind_place senv eenv tyenv fenv (e : Ast.expr)
+    : (ty * [`Handle | `Pointer]) option =
+  let block name = Some (TPtr (TIo (TStruct name)), `Pointer) in
+  (* [ty]: what the part of a place is selected from. *)
+  let within ?field ty inline =
+    let of_struct name otherwise =
+      match Option.bind field (io_block_behind name) with
+      | Some b -> Some (TPtr (TIo (TStruct b)), `Handle)
+      | None when Io_struct_registry.is_io name -> block name
+      | None -> otherwise () in
+    match strip_singleton ty with
+    | TPtr t | TAlignedPtr (_, t) | TRef t | TRefMut t ->
+        (match repr t with
+         | TIo _ -> Some (ty, `Pointer)
+         | TStruct name -> of_struct name (fun () -> None)
+         | _ -> None)
+    | TSlice _ -> None
+    | TIo _ -> Some (TPtr ty, `Pointer)
+    | TStruct name -> of_struct name inline
+    | _ -> inline () in
+  let base_place (base : Ast.expr) () = match base.desc with
+    | FieldGet _ | Index _ ->
+        (match io_behind_place senv eenv tyenv fenv base with
+         | Some _ as io -> io
+         | None ->
+             (match base.desc with
+              | FieldGet _ ->
+                  (match repr (place_undecayed_type senv eenv tyenv fenv base) with
+                   | TIo _ as ty -> Some (TPtr ty, `Pointer)
+                   | _ -> None)
+              | _ -> None))
+    | _ -> io_behind_place senv eenv tyenv fenv base in
+  match e.desc with
+  | FieldGet (base, field) ->
+      within ~field (infer_expr senv eenv tyenv fenv base) (base_place base)
+  | Index (base, _) ->
+      within (place_undecayed_type senv eenv tyenv fenv base) (base_place base)
+  | Deref pointer -> within (infer_expr senv eenv tyenv fenv pointer) (fun () -> None)
+  | Unsafe inner -> io_behind_place senv eenv tyenv fenv inner
+  | Var name ->
+      (match StringMap.find_opt name tyenv with
+       | Some (ty, _) ->
+           (match repr ty with TIo _ as ty -> Some (TPtr ty, `Pointer) | _ -> None)
+       | None -> None)
+  | _ -> None
+
 and pointer_behind_slice senv eenv tyenv fenv (e : Ast.expr) : ty option =
-  let rec block (e : Ast.expr) = match e.desc with
-    | FieldGet (base, field) ->
-        let rec named ty = match strip_singleton ty with
-          | TPtr t | TAlignedPtr (_, t) | TRef t | TRefMut t -> named t
-          | TStruct name -> io_block_behind name field
-          | _ -> None in
-        (match named (infer_expr senv eenv tyenv fenv base) with
-         | Some name -> Some (TPtr (TIo (TStruct name)))
-         | None -> block base)
-    | Index (base, _) -> block base
-    | _ -> None in
-  match block e with
-  | Some _ as io -> io
+  match io_behind_place senv eenv tyenv fenv e with
+  | Some (ty, _) -> Some ty
   | None -> raw_pointer_behind_place senv eenv tyenv fenv e
+
+(* What a pointer to the place [e] points to: a register is `io T`. An
+   `io struct` says so in its own declaration. *)
+and io_pointee senv eenv tyenv fenv loc (e : Ast.expr) (ty : ty) : ty =
+  match repr ty with
+  | TIo _ -> ty
+  | TStruct name when Io_struct_registry.is_io name -> ty
+  | _ ->
+      match io_behind_place senv eenv tyenv fenv e with
+      | None -> ty
+      | Some (_, `Pointer) -> TIo ty
+      | Some (block, `Handle) -> raise (TypeError (loc, Printf.sprintf
+          "a register of %s has no address here: the address in an IoHandle \
+           is private to it; read and write the register through the handle"
+          (to_string (match block with TPtr (TIo t) -> t | t -> t))))
 
 (* GitHub issue #2137: a reference or a slice claims that its storage is live
    and lent by the rules, and a raw pointer is no evidence of that. This is
@@ -9153,6 +9623,63 @@ and check_raw_lend_needs_unsafe loc what (raw : ty option) =
        it, or reach the place through a `&T` or `&mut T` (GitHub issue #2137)"
       what (to_string ty)))
 
+(* GitHub issue #2158: `&T` becomes `*T` freely, so a raw pointer says nothing
+   about who may write its storage. A write through one needs `unsafe`. *)
+and check_raw_write_needs_unsafe loc (raw : ty option) =
+  match raw with
+  | None -> ()
+  | Some _ when !unsafe_depth > 0 -> note_type_checker_unsafe_use ()
+  | Some ty -> raise (TypeError (loc, Printf.sprintf
+      "writing through the raw pointer type %s asserts live storage that the \
+       program may change, with no evidence: a `&T` becomes a raw pointer \
+       freely; write `unsafe { ... }` to mark the write, or reach the place \
+       through a `&mut T` or a slice (GitHub issue #2158)"
+      (to_string ty)))
+
+(* The same for the place [e]. A register has rules of its own: `*io T` is
+   made in `unsafe` only. *)
+and check_place_write_needs_unsafe senv eenv tyenv fenv loc (e : Ast.expr) =
+  match raw_pointer_behind_place senv eenv tyenv fenv e with
+  | None -> ()
+  | Some _ as raw ->
+      let is_io ty = match repr ty with TIo _ -> true | _ -> false in
+      (* The type of [e] from its base: to infer [e] would record a read. *)
+      let holds_register () = match e.desc with
+        | FieldGet (base, field) ->
+            (match struct_instance (infer_expr senv eenv tyenv fenv base) with
+             | Some (name, _) ->
+                 (match StringMap.find_opt name senv with
+                  | Some (fields, _, _) ->
+                      (match List.assoc_opt field fields with
+                       | Some (Ast.TypeIo _) -> true
+                       | _ -> false)
+                  | None -> false)
+             | None -> false)
+        | Index (base, _) ->
+            (match repr (place_undecayed_type senv eenv tyenv fenv base) with
+             | TArray (t, _) | TPtr t | TAlignedPtr (_, t) -> is_io t
+             | _ -> false)
+        | _ -> false in
+      let register = io_behind_place senv eenv tyenv fenv e <> None
+                     || holds_register () in
+      if not register then check_raw_write_needs_unsafe loc raw
+
+(* The same for a built-in that writes what its argument [arg] points to.
+   `&place` and an array as the argument are raw pointers only by their type,
+   so the place decides. *)
+and check_pointee_write_needs_unsafe senv eenv tyenv fenv (arg : Ast.expr) ty =
+  let is_array () = match repr (place_undecayed_type senv eenv tyenv fenv arg) with
+    | TArray _ -> true
+    | _ -> false in
+  match arg.desc, strip_singleton ty with
+  | AddrOf place, _ ->
+      check_place_write_needs_unsafe senv eenv tyenv fenv arg.loc place
+  | (Var _ | FieldGet _), _ when is_array () ->
+      check_place_write_needs_unsafe senv eenv tyenv fenv arg.loc arg
+  | _, (TPtr _ | TAlignedPtr _) when not (is_io_pointer_ty (strip_singleton ty)) ->
+      check_raw_write_needs_unsafe arg.loc (Some ty)
+  | _ -> ()
+
 and check_place_writable senv eenv tyenv fenv (e : Ast.expr) : unit =
   match readonly_place senv eenv tyenv fenv e with
   | Some (loc, _, message) -> raise (TypeError (loc, message))
@@ -9169,10 +9696,37 @@ and check_place_writable senv eenv tyenv fenv (e : Ast.expr) : unit =
    from a raw field is separately recorded as a trusted mint for confinement. *)
 and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
     (wrap : [`Ptr | `Ref | `RefMut]) : ty =
+  match inner.desc, !guarded_ref_result with
+  | Call ("guarded_ref", args), Some result when result == e && wrap <> `Ptr ->
+      let field = open_guarded_ref senv eenv tyenv fenv inner args in
+      Fun.protect ~finally:(fun () -> guarded_ref_permit := None)
+        (fun () -> infer_addrof_wrapped senv eenv tyenv fenv e field wrap)
+  | _ ->
+  let lent = infer_lent_address senv eenv tyenv fenv e inner wrap in
+  match inner.desc, lent with
+  | Var _, _ -> lent
+  | _, (TPtr t | TAlignedPtr (_, t) | TRef t | TRefMut t) ->
+      (match io_pointee senv eenv tyenv fenv e.loc inner t, lent with
+       | pointee, _ when pointee == t -> lent
+       | pointee, TPtr _ -> TPtr pointee
+       | pointee, TAlignedPtr (n, _) -> TAlignedPtr (n, pointee)
+       (* GitHub issue #2525: also inside `unsafe`, which does not make the
+          accesses through a reference volatile. *)
+       | _ -> raise (TypeError (e.loc, Printf.sprintf
+           "cannot make a reference to %s in io storage: accesses through \
+            `&T` and `&mut T` are non-volatile and would silently drop io; \
+            use the raw pointer, of type %s"
+           (to_string t) (to_string (TPtr (TIo t))))))
+  | _ -> lent
+
+and infer_lent_address senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
+    (wrap : [`Ptr | `Ref | `RefMut]) : ty =
   if guarded_ref_rooted inner then
     raise (TypeError (e.loc,
       "guarded_ref is a place for this expression only: its address would \
-       outlive the guard; read or assign it in place"));
+       outlive the guard; read or assign it in place. Only `return \
+       &guarded_ref(g, r.f);` may lend it, where g is a `borrow` parameter \
+       and the result is a reference `@` an index of g"));
   (* A raw field address exports a writable alias too. Shared storage must
      stay read-only even when the expected result is a raw pointer. *)
   (match wrap with
@@ -9181,6 +9735,10 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
    (* A bare variable has the errors of its own below. *)
    | `Ptr | `RefMut when (match inner.desc with Var _ -> true | _ -> false)
                          && immutable_global_array tyenv inner = None -> ()
+   | `RefMut when (match inner.desc with
+         | FieldGet (base, fname) ->
+             own_lock_held (infer_expr senv eenv tyenv fenv base) fname
+         | _ -> false) -> ()
    | `Ptr | `RefMut -> check_place_writable senv eenv tyenv fenv inner);
   let check_raw_lend () =
     if wrap <> `Ptr then
@@ -9454,7 +10012,11 @@ and infer_field_access ?(slice_source = false) ~decay senv eenv tyenv fenv
                       writable pointer" sname fname what)))
                      (readonly_place senv eenv tyenv fenv
                         { desc = FieldGet (base_expr, fname); loc });
-                 TPtr inner  (* array field decays to *elem *)
+                 (* Array field decays to *elem. A slice cast has its own
+                    message for registers. *)
+                 if slice_source then TPtr inner
+                 else TPtr (io_pointee senv eenv tyenv fenv loc
+                              { desc = FieldGet (base_expr, fname); loc } inner)
              | TIo    inner      -> inner        (* io field returns value type T (volatile handled in codegen) *)
              | t                 -> t)
        | None ->
@@ -9559,6 +10121,7 @@ and byte_view_cast senv eenv (e : Ast.expr) src_ty tgt el_want want_min want_acc
             (to_string src_ty) (to_string tgt) why (to_string tgt)))
   end;
   Hashtbl.replace byte_view_len e.loc n;
+  Local_bindings.Expr_table.replace byte_view_pointee e (to_ast pointee);
   TSlice (TU8, n, want_access)
 
 (* GitHub issue #941: an operand that names an array place (a variable or
@@ -9606,9 +10169,8 @@ and open_guarded_ref senv eenv tyenv fenv (e : Ast.expr) args : Ast.expr =
   match args with
   | [ ({ desc = Var _; _ } as guard);
       ({ desc = FieldGet (base_expr, fname); _ } as field_expr) ] ->
-      let guard_lock =
-        place_guard_lock "guarded_ref" guard
-          (infer_expr senv eenv tyenv fenv guard) in
+      let guard_ty = infer_expr senv eenv tyenv fenv guard in
+      let guard_lock = place_guard_lock "guarded_ref" guard guard_ty in
       let bt = infer_expr senv eenv tyenv fenv base_expr in
       let sname = match struct_instance (repr (strip_singleton bt)) with
         | Some (sname, _) -> sname
@@ -9624,8 +10186,10 @@ and open_guarded_ref senv eenv tyenv fenv (e : Ast.expr) args : Ast.expr =
             "guarded_ref: field '%s.%s' declares no guarded_by lock"
             sname fname))
       in
-      let place : Ast.expr_desc = match lock with
-        | Global lock -> Var lock
+      let place at desc = static_identity_for_place tyenv { field_expr with desc },
+        Option.value ~default:at (static_place_key { field_expr with desc }) in
+      let held, called = match lock with
+        | Global lock -> place lock (Var lock)
         | Own_field lock ->
             (* GitHub issue #2135: the lock lies in the same struct, and the
                guard's index is the address of that field. *)
@@ -9639,14 +10203,25 @@ and open_guarded_ref senv eenv tyenv fenv (e : Ast.expr) args : Ast.expr =
                  with unchanged locals as indices. Bind it to an immutable \
                  `let` first, and take the lock through that name"
                 lock sname fname));
-            FieldGet (base_expr, lock) in
-      let place = { field_expr with desc = place } in
-      (try unify_static guard_lock (static_identity_for_place tyenv place)
+            let _, called as beside = place lock (FieldGet (base_expr, lock)) in
+            (match Option.bind (struct_instance (repr guard_ty)) (fun (guard, _) ->
+                Option.map (fun clause -> guard, clause)
+                  (Guarded_registry.clause_for ~guard sname)) with
+             | None -> beside
+             | Some (guard_name, { of_struct; lock_field; _ }) ->
+                 (* GitHub issue #2509: the guard's index is the struct's
+                    address, and its type says which lock of it is held. *)
+                 if lock_field <> lock then
+                   raise (TypeError (guard.loc, Printf.sprintf
+                     "guarded_ref: a '%s' guards '%s.%s', not '%s', the lock \
+                      that guards '%s.%s'"
+                     guard_name of_struct lock_field lock sname fname));
+                 struct_address_identity tyenv base_expr bt, called) in
+      (try unify_static guard_lock held
        with Unify_error _ ->
          raise (TypeError (guard.loc, Printf.sprintf
            "guarded_ref guard does not hold '%s', the lock that guards '%s.%s'"
-           (match static_place_key place with
-            | Some key -> key | None -> Guarded_registry.lock_name lock) sname fname)));
+           called sname fname)));
       guarded_ref_permit := Some fname;
       field_expr
   | _ -> raise (TypeError (e.loc,
@@ -10099,7 +10674,7 @@ let check_loop_identities tyenv ~before loc =
 
 let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
     : tyenv * ty StringMap.t =
-  match s.desc with
+  at s.loc @@ fun () -> match s.desc with
   | Ast.While _ | Ast.For _ | Ast.ForEach _ ->
       let before = !next_static_id in
       let result = infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop s in
@@ -10131,8 +10706,14 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
            "bare `return;` requires a void return type; this function returns a value -- use `return e;`")));
       (tyenv, raw_locals)
   | Return (Some e) ->
-      let check () = ignore (check_expr senv eenv tyenv fenv e ret_ty) in
+      let check () = ignore (check_expr senv eenv tyenv fenv e ret_ty);
+        if ret_ty = TVoid then raise (TypeError (s.loc,
+          "`return e;` in a function that returns nothing; write the call, then `return;`")) in
       (match e.desc with
+       | AddrOf { desc = Call ("guarded_ref", [ { desc = Var g; _ }; _ ]); _ }
+         when List.mem g !result_guards ->
+           guarded_ref_result := Some e;
+           Fun.protect ~finally:(fun () -> guarded_ref_result := None) check
        | StructLit _ when !compile_time_value -> with_struct_literal_initializer true check
        | _ -> check ());
       (tyenv, raw_locals)
@@ -10280,6 +10861,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
        | None -> ());
       locally_bound_names := StringSet.add name !locally_bound_names;  (* issue #214 *)
       record_stmt_binding_type s 0 bind_ty;
+      record_written_type s ty_opt ty;
       (match is_mut, expr_opt, !active_local_bindings with
        | false, Some init, Some bindings ->
            (match Local_bindings.ids_for_stmt bindings s with
@@ -10297,7 +10879,11 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
       (match is_mut, expr_opt, !active_local_bindings with
        | false, Some init, Some bindings ->
            (match Local_bindings.ids_for_stmt bindings s with
-            | id :: _ -> Hashtbl.replace binding_fact_sources id (init, bind_ty)
+            | id :: _ ->
+                Hashtbl.replace binding_fact_sources id (init, bind_ty);
+                let value = Option.value (with_number_bindings init) ~default:init in
+                if ty_opt = None && is_number value then
+                  Hashtbl.replace number_bindings id (value, bind_ty)
             | [] -> ())
        | _ -> ());
       ( StringMap.add name (bind_ty, is_mut) tyenv,
@@ -10829,11 +11415,11 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
       List.iter (fun (vname, value) ->
         if not (int_value_fits_base value base) then
           raise (TypeError (inner.loc, Printf.sprintf
-            "'%s::%s' = %d does not fit '%s'; narrow or widen n first"
-            ename vname value (to_string base)))
+            "'%s::%s' = %s does not fit '%s'; narrow or widen n first"
+            ename vname (Exact_int.to_string value) (to_string base)))
       ) enum_variants;
+      Declaration_rules.(refuse_repeated_arms ~literal:Fun.id Conversion_arms s.loc arms);
       let covered = Hashtbl.create 4 in
-      let misses = ref 0 in
       let raw_locals' = List.fold_left (fun rl arm ->
         let body = match arm with
           | Ast.ArmVariant (aname, vname, binding, body) ->
@@ -10846,16 +11432,9 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
               if not (List.mem_assoc vname enum_variants) then
                 raise (TypeError (s.loc, Printf.sprintf
                   "unknown variant '%s::%s'" ename vname));
-              if Hashtbl.mem covered vname then
-                raise (TypeError (s.loc, Printf.sprintf
-                  "duplicate match arm '%s::%s'" ename vname));
               Hashtbl.replace covered vname ();
               body
-          | Ast.ArmMiss body ->
-              incr misses;
-              if !misses > 1 then
-                raise (TypeError (s.loc, "duplicate 'miss' match arm"));
-              body
+          | Ast.ArmMiss body -> body
           | Ast.ArmWild _ ->
               raise (TypeError (s.loc, Printf.sprintf
                 "`match n as %s` cannot use '_': name every variant and \
@@ -10902,6 +11481,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
       (match repr dt with
        | TStruct ename when StringMap.mem ename eenv ->
            let (_, enum_variants, is_ne) = StringMap.find ename eenv in
+           Declaration_rules.(refuse_repeated_arms ~literal:Fun.id Enum_arms s.loc arms);
            let has_wild = ref false in
            let covered = Hashtbl.create 4 in
            let raw_locals' = List.fold_left (fun rl arm ->
@@ -10929,7 +11509,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | Ast.ArmIntLit (lits, _) ->
                  raise (TypeError (s.loc, Printf.sprintf
                    "match arm literal '%s' cannot be used against enum discriminant '%s'"
-                   (String.concat " | " (List.map string_of_int lits)) ename))
+                   (String.concat " | " (List.map Exact_int.to_string lits)) ename))
              | Ast.ArmByteSliceLit _ ->
                  raise (TypeError (s.loc, Printf.sprintf
                    "byte-slice literal match arm cannot be used against enum discriminant '%s'"
@@ -10953,6 +11533,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | None -> raise (TypeError (disc.loc, Printf.sprintf
                  "unknown variant type '%s'" vtype))
            in
+           Declaration_rules.(refuse_repeated_arms ~literal:Fun.id Variant_arms s.loc arms);
            let has_wild = ref false in
            let covered = Hashtbl.create 4 in
            let open_payload schema =
@@ -11002,9 +11583,6 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                    raise (TypeError (s.loc, Printf.sprintf
                      "arm type '%s' does not match discriminant '%s'"
                      aname vtype));
-                 if Hashtbl.mem covered cname then
-                   raise (TypeError (s.loc, Printf.sprintf
-                     "duplicate match arm '%s::%s'" vtype cname));
                  Hashtbl.add covered cname ();
                  let payload = match List.assoc_opt cname cases with
                    | None -> raise (TypeError (s.loc, Printf.sprintf
@@ -11025,7 +11603,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                           vtype cname));
                       infer_arm_body tyenv rl body
                   | Some schema, Some (Ast.PayloadBind (name, is_mutable)) ->
-                      if Const_env.find name <> None then
+                      if Const_env.mem name then
                         raise (TypeError (s.loc, Printf.sprintf
                           "'%s' shadows a global constant of the same name" name));
                       if StringMap.mem name tyenv then
@@ -11044,10 +11622,13 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                             (match struct_instance (repr payload_ty) with
                              | Some _ -> TRef payload_ty
                              | None -> payload_ty) in
+                      let payload_id = Option.bind !active_local_bindings (fun bindings ->
+                        Local_bindings.id_for_arm bindings s.loc arm_index) in
                       let note_payload_type payload_ty =
-                        let id = Option.bind !active_local_bindings (fun bindings ->
-                          Local_bindings.id_for_arm bindings s.loc arm_index) in
-                        Option.iter (fun id -> Hashtbl.replace active_binding_types id payload_ty) id in
+                        Option.iter (fun id -> Hashtbl.replace active_binding_types id payload_ty)
+                          payload_id in
+                      Option.iter (fun id -> Hashtbl.replace written_binding_types id payload_ty)
+                        payload_id;
                       (* Init_flow asks for the type of a payload that it
                          tracks, or that is a reference. *)
                       (match struct_instance (repr payload_ty), repr payload_ty with
@@ -11069,9 +11650,6 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                  raise (TypeError (s.loc,
                    "a 'miss' arm is only legal in `match n as Enum`"))
              | Ast.ArmWild body ->
-                 if !has_wild then
-                   raise (TypeError (s.loc,
-                     "duplicate '_' wildcard match arm"));
                  has_wild := true;
                  if Hashtbl.find_opt variant_kinds vtype = Some Ast.KindLinear then
                    raise (TypeError (s.loc, Printf.sprintf
@@ -11081,7 +11659,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | Ast.ArmIntLit (lits, _) ->
                  raise (TypeError (s.loc, Printf.sprintf
                    "match arm literal '%s' cannot be used against variant discriminant '%s'"
-                   (String.concat " | " (List.map string_of_int lits)) vtype))
+                   (String.concat " | " (List.map Exact_int.to_string lits)) vtype))
              | Ast.ArmByteSliceLit _ ->
                  raise (TypeError (s.loc, Printf.sprintf
                    "byte-slice literal match arm cannot be used against variant discriminant '%s'"
@@ -11105,26 +11683,19 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | TRefinedInt (_, _, b) -> b
              | b -> b
            in
+           let stated = stated_range disc int_ty
+             ~declared_function:(fun name -> StringMap.mem name fenv) in
+           Declaration_rules.(refuse_repeated_arms Integer_arms s.loc arms
+             ~literal:(fun written -> match_arm_value s.loc written base_ty stated));
            let has_wild = ref false in
-           let seen = Hashtbl.create 4 in
            let raw_locals' = List.fold_left (fun rl arm ->
              match arm with
-             | Ast.ArmIntLit (lits, body) ->
-                 List.iter (fun lit ->
-                   if Hashtbl.mem seen lit then
-                     raise (TypeError (s.loc, Printf.sprintf
-                       "duplicate match arm literal '%d'" lit));
-                   Hashtbl.replace seen lit ();
-                   check_match_int_literal_range s.loc lit base_ty
-                 ) lits;
+             | Ast.ArmIntLit (_, body) ->
                  infer_arm_body tyenv rl body
              | Ast.ArmMiss _ ->
                  raise (TypeError (s.loc,
                    "a 'miss' arm is only legal in `match n as Enum`"))
              | Ast.ArmWild body ->
-                 if !has_wild then
-                   raise (TypeError (s.loc,
-                     "duplicate '_' wildcard match arm"));
                  has_wild := true;
                  infer_arm_body tyenv rl body
              | Ast.ArmVariant (aname, _, _, _) ->
@@ -11141,8 +11712,8 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                 (an integer's value space cannot be exhaustively listed)"));
            (tyenv, raw_locals')
        | TSlice (TU8, minimum, _) ->
+           Declaration_rules.(refuse_repeated_arms ~literal:Fun.id Bytes_arms s.loc arms);
            let has_wild = ref false in
-           let seen = Hashtbl.create 4 in
            let raw_locals' = List.fold_left (fun rl arm ->
              match arm with
              | Ast.ArmByteSliceLit (bytes, body) ->
@@ -11150,18 +11721,11 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                    raise (TypeError (s.loc, Printf.sprintf
                      "byte-slice pattern bs%S has length %d but the discriminant has proven minimum length %d"
                      bytes (String.length bytes) minimum));
-                 if Hashtbl.mem seen bytes then
-                   raise (TypeError (s.loc, Printf.sprintf
-                     "duplicate byte-slice match arm bs%S" bytes));
-                 Hashtbl.add seen bytes ();
                  infer_arm_body tyenv rl body
              | Ast.ArmMiss _ ->
                  raise (TypeError (s.loc,
                    "a 'miss' arm is only legal in `match n as Enum`"))
              | Ast.ArmWild body ->
-                 if !has_wild then
-                   raise (TypeError (s.loc,
-                     "duplicate '_' wildcard match arm"));
                  has_wild := true;
                  infer_arm_body tyenv rl body
              | Ast.ArmVariant (aname, _, _, _) ->
@@ -11231,6 +11795,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
         raise (TypeError (s.loc,
           "stable owner container storage must be a private mutable global, not a local value"));
       record_stmt_binding_type s 0 ty;
+      record_written_type s ty_opt ty;
       let tyenv''' =
         if is_mut then tyenv''
         else begin
@@ -11259,18 +11824,18 @@ let check_const_shadowing (fdef : Ast.func) =
        the local" name))
   in
   List.iter (fun (pname, _) ->
-    if Const_env.find pname <> None then reject fdef.def_loc pname
+    if Const_env.mem pname then reject fdef.def_loc pname
   ) fdef.params;
   let rec go_stmt (s : Ast.stmt) = match s.desc with
     | Ast.Let (_, name, _, _, _) ->
-        if Const_env.find name <> None then reject s.loc name
+        if Const_env.mem name then reject s.loc name
     | Ast.Block ss | Ast.UnsafeBlock ss | Ast.While (_, ss) -> List.iter go_stmt ss
     | Ast.If (_, t, e) -> List.iter go_stmt t; List.iter go_stmt e
     | Ast.For (name, _, _, _, body) ->
-        if Const_env.find name <> None then reject s.loc name;
+        if Const_env.mem name then reject s.loc name;
         List.iter go_stmt body
     | Ast.ForEach (name, _, body) ->
-        if Const_env.find name <> None then reject s.loc name;
+        if Const_env.mem name then reject s.loc name;
         List.iter go_stmt body
     | Ast.Match (_, arms) -> go_arms s.loc arms
     (* GitHub issue #1930 (#1713): tuple and let-match binders are locals
@@ -11278,9 +11843,9 @@ let check_const_shadowing (fdef : Ast.func) =
        compile error here rather than a silent `_` pass. *)
     | Ast.LetTuple (names, _) ->
         List.iter (fun name ->
-          if Const_env.find name <> None then reject s.loc name) names
+          if Const_env.mem name then reject s.loc name) names
     | Ast.LetMatch (_, name, _, _, arms) ->
-        if Const_env.find name <> None then reject s.loc name;
+        if Const_env.mem name then reject s.loc name;
         go_arms s.loc arms
     | Ast.Return _ | Ast.Expr _ | Ast.Yield _ | Ast.Break | Ast.Continue
     | Ast.StaticAssert _ -> ()
@@ -11288,7 +11853,7 @@ let check_const_shadowing (fdef : Ast.func) =
     List.iter (function
       | Ast.ArmVariant (_, _, binding, b) ->
           Option.iter (function Ast.PayloadBind (name, _) ->
-              if Const_env.find name <> None then reject loc name
+              if Const_env.mem name then reject loc name
             | Ast.PayloadIgnore -> ()) binding;
           List.iter go_stmt b
       | Ast.ArmWild b | Ast.ArmMiss b            -> List.iter go_stmt b
@@ -11476,6 +12041,11 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
         if List.mem name written then set else StringSet.add name set)
         StringSet.empty fdef.params);
     place_static_identities := StringMap.empty;
+    result_guards := (match Option.bind fdef.ret_type region_return_annotation with
+      | Some ((Ast.TypeRef _ | Ast.TypeRefMut _), index, _) ->
+          List.map (fun i -> fst (List.nth fdef.params i))
+            (region_return_authority_indices index fdef.params)
+      | _ -> []);
     Hashtbl.reset guard_narrow_hints;  (* GitHub issue #310, fresh per function *)
     var_align_bytes := !global_align_bytes_baseline;  (* see its own comment *)
     (* GitHub issue #214: reset per function, then seed with this
@@ -11508,13 +12078,18 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
     runtime_bounds := Runtime_bounds.without !address_taken_names !runtime_bounds;
     Hashtbl.reset active_binding_types;
     Hashtbl.reset binding_fact_sources;
+    Hashtbl.reset number_bindings;
+    Hashtbl.reset written_binding_types;
+    global_types := genv;
     Local_bindings.Expr_table.reset intrinsic_nonzero;
     active_overflow_audit_sites := [];
     pending_value_proofs := [];
     owned_pending := [];
     statement_abandoned := false;
     active_audit_function := fdef.name;
-    List.iter2 (fun id ty -> Hashtbl.replace active_binding_types id ty)
+    List.iter2 (fun id ty ->
+        Hashtbl.replace active_binding_types id ty;
+        Hashtbl.replace written_binding_types id ty)
       bindings.param_ids param_tys;
     (* Start with globals visible, then shadow them with params (params are mutable) *)
     let init_env  = List.fold_left2
@@ -11717,6 +12292,57 @@ let validate_stop_authority (prog : Ast.toplevel list) =
            linear struct with every field private" name))
     | _ -> ()) prog
 
+(* A type that holds itself by value has no size, and the walks over the
+   types would not end: called before them (GitHub issue #2461). *)
+let refuse_by_value_cycles (prog : Ast.toplevel list) =
+  let rec held acc (t : Ast.type_expr) = match t with
+    | TypeNamed n | TypeIndexed (n, _) -> n :: acc
+    | TypeVariant (n, _, ts) | TypeGenericInst (n, ts) ->
+        n :: List.fold_left held acc ts
+    | TypeIo t | TypeArray (t, _) | TypeRefined (_, _, t, _) | TypeMultiple (_, t)
+    | TypeSingleton (t, _) | TypeExists (_, _, t) -> held acc t
+    | TypeTuple ts -> List.fold_left held acc ts
+    | _ -> acc in
+  let holds = Hashtbl.create 64 in
+  List.iter (function
+    | Ast.StructDef (name, fields, _, _, _, loc)
+    | OwnedStructDef (name, _, _, fields, _, _, _, _, loc) ->
+        Hashtbl.replace holds name
+          (loc, List.fold_left (fun acc (_, t) -> held acc t) [] fields)
+    | VariantDef (name, _, cases, _, loc) ->
+        Hashtbl.replace holds name
+          (loc, List.fold_left (fun acc (_, t) -> Option.fold ~none:acc ~some:(held acc) t)
+             [] cases)
+    | _ -> ()) prog;
+  let finished = Hashtbl.create 64 in
+  let rec visit open_ name = match Hashtbl.find_opt holds name with
+    | Some (loc, _) when StringSet.mem name open_ ->
+        raise (TypeError (loc, Printf.sprintf
+          "type '%s' holds itself by value; a by-value cycle has no layout" name))
+    | Some (_, names) when not (Hashtbl.mem finished name) ->
+        List.iter (visit (StringSet.add name open_)) names;
+        Hashtbl.replace finished name ()
+    | _ -> () in
+  List.iter (function
+    | Ast.StructDef (name, _, _, _, _, _) | OwnedStructDef (name, _, _, _, _, _, _, _, _)
+    | VariantDef (name, _, _, _, _) -> visit StringSet.empty name
+      | _ -> ()) prog
+
+(* GitHub issue #2182: Ir_per_cpu takes a parameter of this type for the proof
+   that an interrupt took no preempt_off block, so no other file may make one. *)
+let validate_count_zero (prog : Ast.toplevel list) =
+  let name = Per_cpu_registry.count_zero_name in
+  let refuse loc = raise (TypeError (loc, Printf.sprintf
+    "%s is the proof that the code an interrupt took had a preempt count of zero: \
+     it must be a `private linear view`" name)) in
+  List.iter (function
+    | Ast.ViewDef (n, kind, _, is_private, loc) when n = name ->
+        if kind <> Ast.KindLinear || not is_private then refuse loc
+    | Ast.StructDef (n, _, _, _, _, loc) | Ast.OwnedStructDef (n, _, _, _, _, _, _, _, loc)
+    | Ast.OpaqueStructDef (n, _, _, loc) | Ast.VariantDef (n, _, _, _, loc)
+    | Ast.GenericVariantDef (n, _, _, _, _, loc) when n = name -> refuse loc
+    | _ -> ()) prog
+
 let validate_per_cpu (prog : Ast.toplevel list) =
   let stores = Hashtbl.fold (fun name () acc -> name :: acc)
       Per_cpu_registry.stores [] in
@@ -11738,6 +12364,11 @@ let validate_per_cpu (prog : Ast.toplevel list) =
     | _ -> false
   in
   let authority = Per_cpu_registry.authority_name () in
+  let declared_at name = Option.fold ~none:Lexing.dummy_pos ~some:Ast.toplevel_loc
+    (List.find_opt (function
+      | Ast.StructDef (n, _, _, _, _, _) | Ast.OwnedStructDef (n, _, _, _, _, _, _, _, _) ->
+          n = name
+      | _ -> false) prog) in
   let bound = match !Per_cpu_registry.authority with
     | None -> None
     | Some (name, fields) ->
@@ -11748,12 +12379,12 @@ let validate_per_cpu (prog : Ast.toplevel list) =
         (match fields with
          | [(field, Ast.TypeRefined (0, n, Ast.TypeUsize, _))]
            when List.mem field private_fields -> Some n
-         | _ -> fail Lexing.dummy_pos (Printf.sprintf
+         | _ -> fail (declared_at name) (Printf.sprintf
              "cpu_authority struct '%s' must have exactly one private field \
               of type {0..<N as usize}, N the number of CPUs" name))
   in
   if stores <> [] && bound = None then
-    fail Lexing.dummy_pos (Printf.sprintf
+    fail (declared_at (List.hd stores)) (Printf.sprintf
       "per_cpu struct '%s' needs a cpu_authority struct to index it"
       (List.hd stores));
   let authority_names = Option.to_list authority in
@@ -11798,6 +12429,12 @@ let validate_per_cpu (prog : Ast.toplevel list) =
                 "variant '%s' cannot carry the CPU authority or per-CPU storage"
                 vname)
           | _ -> ()) cases
+    (* The same question for a function without a body (GitHub issue #2568). *)
+    | Ast.ExternFuncDef (name, params, ret, _, loc) ->
+        if List.exists (mentions (authority_names @ stores))
+             (List.filter_map snd params @ Option.to_list ret) then
+          fail loc (Printf.sprintf
+            "extern function '%s' cannot carry the CPU authority or per-CPU storage" name)
     | Ast.FuncDef f ->
         (* GitHub issue #638: a CpuHere is minted only at the start of a
            `preempt_off` block and lives in locals and parameters inside it.
@@ -11871,6 +12508,8 @@ let reset_compilation_state () =
   guarded_ref_permit := None;
   guarded_ref_bases := [];
   guarded_ref_values := [];
+  result_guards := [];
+  guarded_ref_result := None;
   runtime_bounds_regions := StringSet.empty;
   active_runtime_bounds_key := "";
   pending_refined_field_stores := StringMap.empty;
@@ -11905,6 +12544,7 @@ let reset_compilation_state () =
   Hashtbl.reset publish_begin_record;  (* GitHub issue #476, same lifetime *)
   Hashtbl.reset slice_cast_len;
   Hashtbl.reset byte_view_len;     (* GitHub issue #372, same lifetime *)
+  Local_bindings.Expr_table.reset byte_view_pointee;
   Hashtbl.reset overflow_audit_table;
   Hashtbl.reset raw_deref_table;
   unsafe_site_table := UnsafeSites.empty;
@@ -11924,6 +12564,9 @@ let reset_compilation_state () =
   while_fact_drops := [];
   Local_bindings.Expr_table.reset refined_cast_proven;
   Hashtbl.reset binding_fact_sources;
+  Hashtbl.reset number_bindings;
+  Hashtbl.reset written_binding_types;
+  global_types := StringMap.empty;
   Local_bindings.Expr_table.reset intrinsic_nonzero;
   active_binding_exclusions := IntMap.empty;
   active_parameter_bindings := IntSet.empty;
@@ -11973,6 +12616,7 @@ let reset_compilation_state () =
     "type_checker_consumed_unsafe_at", Hashtbl.length type_checker_consumed_unsafe_at;
     "index_resolved_ty", Hashtbl.length index_resolved_ty;
     "slice_cast_len", Hashtbl.length slice_cast_len;
+    "byte_view_pointee", Local_bindings.Expr_table.length byte_view_pointee;
     "view_kinds", Hashtbl.length view_kinds;
     "view_params", Hashtbl.length view_params;
     "variant_defs", Hashtbl.length variant_defs;
@@ -12024,6 +12668,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         Hashtbl.replace layout_enum_underlying name
           (Option.value ty_opt ~default:Ast.TypeU32)
     | _ -> ()) prog;
+  Hashtbl.reset declared_byte_arrays;
+  List.iter (function
+    | Ast.LetDef (name, Some (Ast.TypeArray (Ast.TypeU8, _)), _, align, _, _, _) ->
+        Hashtbl.replace declared_byte_arrays name (Option.value align ~default:1)
+    | _ -> ()) prog;
   runtime_bounds_regions := List.fold_left (fun names -> function
     | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, loc)
       when Ast.source_file_of_loc loc = Ast.builtin_region_file
@@ -12037,6 +12686,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   validate_per_cpu prog;
   validate_owned_by prog;
   validate_stop_authority prog;
+  validate_count_zero prog;
   (* GitHub issue #79 follow-up: ONE flat namespace for every top-level
      name, not just functions and globals (the two kinds fixed earlier in
      this same follow-up) -- struct, opaque struct, and enum names now
@@ -12138,10 +12788,15 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               decl_kind decl_name frame rname))
         ) register_set
   in
-  (* GitHub issue #1423: the second definition's own position.
-     ExceptionEntry/RestoreDef and the generic struct carry none usable here,
-     so those keep dummy_pos. *)
-  let claim_toplevel_name ?(loc = Lexing.dummy_pos) name kind =
+  (* GitHub issue #1423: the second definition's own position. *)
+  let toplevel_locs = Hashtbl.create 64 in
+  let claim_toplevel_name ~loc name kind =
+    (* A declaration that the compiler adds has no line: the program's own
+       declaration of that name is the one to change. *)
+    let loc = match Hashtbl.find_opt toplevel_locs name with
+      | Some first when loc.Lexing.pos_lnum = 0 -> first
+      | _ -> loc in
+    Hashtbl.replace toplevel_locs name loc;
     if name = "addr" then
       raise (TypeError (loc,
         "'addr' is reserved for the checker-only static address sort"));
@@ -12160,20 +12815,21 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.ConstDef (n, _, _, loc) -> claim_toplevel_name ~loc n "constant"
     | Ast.LetDef (n, _, _, _, _, _, loc)  -> claim_toplevel_name ~loc n "global"
     | Ast.StructDef (n, _, _, _, _, loc)  -> claim_toplevel_name ~loc n "struct"
-    | Ast.OwnedStructDef (n, _, _, _, _, _, _, _, _) ->
-        claim_toplevel_name n "struct"
+    | Ast.OwnedStructDef (n, _, _, _, _, _, _, _, loc) ->
+        claim_toplevel_name ~loc n "struct"
     | Ast.OpaqueStructDef (n, _, _, loc)  -> claim_toplevel_name ~loc n "struct"
     | Ast.ViewDef (n, _, _, _, loc)       -> claim_toplevel_name ~loc n "view"
     | Ast.EnumDef (n, _, _, _, at) -> claim_toplevel_name ~loc:at.enum_loc n "enum"
     | Ast.VariantDef (n, _, _, _, loc)  -> claim_toplevel_name ~loc n "variant"
     | Ast.GenericVariantDef (n, _, _, _, _, loc) -> claim_toplevel_name ~loc n "generic variant"
-    | Ast.GenericStructDef (n, _, _, _, _, _, _) ->
-        claim_toplevel_name n "generic struct"
+    | Ast.GenericStructDef (n, _, _, _, _, _, loc) ->
+        claim_toplevel_name ~loc n "generic struct"
     | Ast.UseDef _ | Ast.ProtocolDef _ -> ()
     | Ast.VectorTableDef _      -> ()
-    | Ast.ExceptionEntryDef (n, _, _) -> claim_toplevel_name n "function"
-    | Ast.ExceptionRestoreDef (n, _, _) -> claim_toplevel_name n "function"
+    | Ast.ExceptionEntryDef (n, _, loc) -> claim_toplevel_name ~loc n "function"
+    | Ast.ExceptionRestoreDef (n, _, loc) -> claim_toplevel_name ~loc n "function"
   ) prog;
+  refuse_by_value_cycles prog;
   global_address_names := List.fold_left (fun names -> function
     | Ast.LetDef (name, _, _, _, _, _, _) -> StringSet.add name names
     | _ -> names) StringSet.empty prog;
@@ -12268,10 +12924,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     match ty with
     | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
         matches name ty || nested name
-    | Ast.TypeVariant (name, _, arguments) ->
+    | Ast.TypeView (name, _) -> matches name ty
+    | Ast.TypeVariant (name, _, arguments) | Ast.TypeGenericInst (name, arguments) ->
         matches name ty || nested name ||
         List.exists (type_contains_authority ~fields_by_name ~matches seen) arguments
     | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) | Ast.TypeIo t
+    | Ast.TypeRef t | Ast.TypeRefMut t
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
     | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t, _)
@@ -12283,10 +12941,17 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.TypeFn (args, ret, _) ->
         List.exists (type_contains_authority ~fields_by_name ~matches seen) args
         || type_contains_authority ~fields_by_name ~matches seen ret
-    | _ -> false
+    | Ast.TypeBool | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
+    | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64 | Ast.TypeU16Be
+    | Ast.TypeU32Be | Ast.TypeSrcLoc | Ast.TypeIsize | Ast.TypeUsize
+    | Ast.TypeVoid | Ast.TypeKind | Ast.TypeIntLit _ -> false
   in
+  let all_struct_fields = lazy (List.fold_left (fun fields -> function
+    | Ast.OwnedStructDef (name, _, _, declared, _, _, _, _, _) ->
+        StringMap.add name declared fields
+    | _ -> fields) ordinary_struct_fields prog) in
   let type_contains_fixed_dma_authority ty =
-    type_contains_authority ~fields_by_name:ordinary_struct_fields
+    type_contains_authority ~fields_by_name:(Lazy.force all_struct_fields)
       ~matches:(fun _ -> Dma_fixed_registry.type_mentions_token)
       StringSet.empty ty in
   dma_prefix_owner_candidates := List.fold_left (fun names -> function
@@ -12300,11 +12965,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let has_prefix_owners = Init_state.has_owner_prefixes () ||
     not (StringSet.is_empty !dma_prefix_owner_candidates) in
   let prefix_fields_by_name =
-    if not has_prefix_owners then StringMap.empty else
-    List.fold_left (fun fields -> function
-      | Ast.OwnedStructDef (name, _, _, declared, _, _, _, _, _) ->
-          StringMap.add name declared fields
-      | _ -> fields) ordinary_struct_fields prog in
+    if not has_prefix_owners then StringMap.empty
+    else Lazy.force all_struct_fields in
   let type_contains_owner_prefix ty =
     has_prefix_owners &&
     type_contains_authority ~fields_by_name:prefix_fields_by_name
@@ -12634,6 +13296,15 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     if not fits then raise (TypeError (loc, Printf.sprintf
       "static integer %d does not fit its declared sort" n))
   in
+  (* GitHub issue #2519: a new static name has no value, so `T[SIZE]` would
+     accept every index and not only the constant's. *)
+  let refuse_constant_as_static loc name =
+    if Const_env.mem name then
+      raise (TypeError (loc, Const_env.not_a_static_name name)) in
+  (* A static parameter that a declaration names with its sort. *)
+  let bind_static loc name sort =
+    refuse_constant_as_static loc name;
+    validate_static_sort loc sort in
   let rec check_static_arg loc sort = function
     | Ast.StaticGlobal (name, use_loc) ->
         if sort <> Ast.TypeNamed "addr" then
@@ -12699,7 +13370,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                   raise (TypeError (loc, Printf.sprintf
                     "static name '%s' would bind a new addr parameter that shadows the global '%s'; write '&%s' for the global, or rename the parameter"
                     name name name))
-              | None when !allow_implicit_static -> Hashtbl.add scope name sort
+              | None when !allow_implicit_static ->
+                  refuse_constant_as_static loc name; Hashtbl.add scope name sort
               | None -> raise (TypeError (loc, Printf.sprintf
                   "static name '%s' is not bound by this function signature or struct"
                   name))))
@@ -12762,8 +13434,28 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     List.iter2 (fun arg (_, sort) -> check_static_arg loc sort arg)
       args formals
   in
+  let declared_types = List.fold_left (fun names -> function
+    | Ast.StructDef (name, _, _, _, _, _) | Ast.OpaqueStructDef (name, _, _, _)
+    | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, _) | Ast.EnumDef (name, _, _, _, _)
+    | Ast.VariantDef (name, _, _, _, _) | Ast.GenericVariantDef (name, _, _, _, _, _)
+    | Ast.ViewDef (name, _, _, _, _) -> StringSet.add name names
+    | _ -> names) StringSet.empty prog in
+  (* The type parameters of the generic variant that is being validated. *)
+  let type_parameters = ref [] in
+  (* GitHub issue #2074: `void` says that a call gives no value, or that the
+     target of a raw pointer is not known. Nothing can hold one. *)
+  let no_value loc = function
+    | Ast.TypeVoid -> raise (TypeError (loc, void_value))
+    | _ -> () in
   let rec validate_static_type loc ty =
-    match ty with
+    at loc @@ fun () -> match ty with
+    (* `addr` has its own message below. *)
+    | Ast.TypeNamed name when not (name = "addr" || StringSet.mem name declared_types
+                                   || List.mem name !type_parameters) ->
+        raise (TypeError (loc, Printf.sprintf
+          "unknown type '%s' (GitHub issue #2461)" name))
+    | Ast.TypeKind | Ast.TypeGenericInst _ | Ast.TypeIntLit _
+    | Ast.TypeArraySym _ | Ast.TypeSliceSym _ -> ignore (of_ast ty)
     | Ast.TypeExists _ ->
         raise (TypeError (loc,
           "exists is only valid as the outermost payload type of a variant case in Slice 3"))
@@ -12820,23 +13512,30 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.TypeSlice (Ast.TypeIo _ as elem, _, _) ->
         raise (TypeError (loc, io_slice_message
           ("`" ^ to_string (of_ast elem) ^ "` elements")))
-    | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
+    | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) | Ast.TypeRef t
+    | Ast.TypeRefMut t -> no_value loc t; validate_static_type loc t
+    | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) ->
+        Types.reject_nested_pointer t; validate_static_type loc t
+    | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)
-    | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> validate_static_type loc t
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) -> validate_static_type loc t
     | Ast.TypeFn (args, ret, effects) ->
+        List.iter (no_value loc) args;
         Option.iter
           (validate_effects ~allow_declaration_only:false ~allow_noreturn:false loc "function pointer type" "fn")
           effects;
         List.iter (validate_static_type loc) args;
         validate_static_type loc ret
-    | Ast.TypeTuple ts -> List.iter (validate_static_type loc) ts
+    | Ast.TypeTuple ts ->
+        List.iter (fun t -> no_value loc t; validate_static_type loc t) ts
     | _ -> ()
   (* A type argument stands for a payload, so `exists` may be outermost in
      it. Its binder is known in its body only. *)
-  and validate_type_argument loc = function
+  and validate_type_argument loc argument =
+    no_value loc argument;
+    match argument with
     | Ast.TypeExists (name, sort, body) ->
-        validate_static_sort loc sort;
+        bind_static loc name sort;
         let saved = !validation_static_scope in
         let scope = match saved with
           | Some scope -> scope | None -> Hashtbl.create 4 in
@@ -13204,10 +13903,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            IoHandle(%s), a reference or a pointer, not as a value" s s))
     | Ast.TypeArray (t, _) | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t -> reject_io_value loc t
-    | Ast.TypeTuple ts -> List.iter (reject_io_value loc) ts
+    | Ast.TypeExists (_, _, t) [@catch_all "the sort is erased"] -> reject_io_value loc t
+    | Ast.TypeTuple ts | Ast.TypeVariant (_, _, ts) ->
+        List.iter (reject_io_value loc) ts
     | _ -> ()
   in
   let rec validate_param_type loc ty =
+    no_value loc ty;
     reject_io_value loc ty;
     validate_static_type loc ty;
     match ty with
@@ -13369,6 +14071,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      the rest of the enclosing function the way a function's own static
      parameters do. *)
   let validate_let_type loc ty =
+    no_value loc ty;
     match ty with
     | Ast.TypeExists _ ->
         let saved_scope = !validation_static_scope in
@@ -13376,7 +14079,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let scope = Hashtbl.create 8 in
         let rec bind_all = function
           | Ast.TypeExists (name, sort, body) ->
-              validate_static_sort loc sort;
+              bind_static loc name sort;
               if Hashtbl.mem scope name then
                 raise (TypeError (loc, Printf.sprintf
                   "duplicate existential '%s' in let binding" name));
@@ -13406,11 +14109,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             &/&mut of the same referent, may cast INTO &T/&mut T); allow it
             here too, same as validate_let_type already does for a `let`
             annotation. *)
+         no_value e.loc ty;
          validate_nonparam_type ~allow_ref:true e.loc ty; validate_expr_types x
      | Ast.SizeOf ty | Ast.AlignOf ty
      | Ast.OffsetOf (ty, _) ->
          if type_mentions_view ty then
            raise (TypeError (e.loc, erased_view_layout_error));
+         no_value e.loc ty;
          (* Naming a register block's size or layout makes no value. *)
          validate_nonparam_type ~names_only:true e.loc ty
      | Ast.ContainsStableOwner ty ->
@@ -13479,17 +14184,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      | Ast.StaticAssert _
      | Ast.Break | Ast.Continue -> ())
   in
-  (* GitHub issue #2215: a later one of the same name hides the first. *)
-  let reject_repeated loc describe names =
-    ignore (List.fold_left (fun seen name ->
-      if List.mem name seen then
-        raise (TypeError (loc, "duplicate " ^ describe name));
-      name :: seen) [] names) in
+  (* Declaration_rules has refused every name that stands twice. *)
   let rec validate_toplevel_def = function
     | Ast.FuncDef f ->
-        reject_repeated f.def_loc
-          (fun name -> Printf.sprintf "parameter '%s' of '%s'" name f.name)
-          (List.map fst f.params);
         Option.iter
           (validate_effects ~allow_declaration_only:true ~allow_noreturn:true f.def_loc "function" f.name)
           f.effects;
@@ -13571,12 +14268,16 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
              raise (TypeError (f.def_loc,
                "stable owner containers cannot be returned by value"))
          | None -> Option.iter (validate_nonparam_type f.def_loc) f.ret_type);
+        let rec refuse_constants = function
+          | Ast.StaticName name -> refuse_constant_as_static f.def_loc name
+          | Ast.StaticAdd (a, b) | Ast.StaticSub (a, b) | Ast.StaticMul (a, b) ->
+              refuse_constants a; refuse_constants b
+          | Ast.StaticInt _ | Ast.StaticEnum _ | Ast.StaticGlobal _ -> () in
+        List.iter (fun (a, _, b) -> refuse_constants a; refuse_constants b)
+          f.where_clauses;
         allow_implicit_static := false;
         List.iter validate_stmt_types f.body
     | Ast.ExternFuncDef (name, params, ret, effects, eloc) ->
-        reject_repeated eloc
-          (fun p -> Printf.sprintf "parameter '%s' of '%s'" p name)
-          (List.map fst params);
         if List.exists (fun (_, ty) -> Option.fold ~none:false ~some:type_contains_owner_prefix ty) params
            || Option.fold ~none:false ~some:type_contains_owner_prefix ret then
           raise (TypeError (eloc, "an extern function cannot carry an owner prefix invariant"));
@@ -13685,6 +14386,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             raise (TypeError (gloc, Printf.sprintf
               "global '%s' cannot hold a tuple: tuples are values, not \
                storage (OWNERSHIP_KERNEL.md 5.9)" gname));
+          no_value gloc t;
           validate_nonparam_type gloc t) ty;
         Option.iter validate_expr_types init
     | Ast.EnumDef (ename, base, cases, _, at) ->
@@ -13699,12 +14401,21 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
          | Some base -> raise (TypeError (at.enum_loc, Printf.sprintf
              "enum '%s' has the base '%s'; the base of an enum is a primitive \
               integer type" ename (to_string (of_ast base)))));
-        ignore (List.fold_left2 (fun seen (name, _) loc ->
-          reject_repeated loc (Printf.sprintf "case '%s::%s'" ename) (name :: seen);
-          name :: seen) [] cases at.case_locs)
+        (* GitHub issue #2439: 300 in an enum over u8 used to be 44. *)
+        let base = Option.value base ~default:Ast.TypeU32 in
+        List.iter2 (fun (name, value) loc ->
+          match value, Const_env.integer_type base with
+          | Some v, Some (signed, bits)
+            when Exact_int.(within (limits ~signed bits) v) -> ()
+          | _, None -> ()
+          | _ ->
+              raise (TypeError (loc, Printf.sprintf
+                "the value %s of '%s::%s' does not fit %s (GitHub issue #2439)"
+                (Option.fold ~none:"18446744073709551616"
+                   ~some:Exact_int.to_string value)
+                ename name (to_string (of_ast base)))))
+          (Const_env.enum_case_values base cases) at.case_locs
     | Ast.StructDef (sname, fields, _, _, _, sloc) ->
-        reject_repeated sloc (Printf.sprintf "field '%s.%s'" sname)
-          (List.map fst fields);
         validation_static_scope := None;
         allow_implicit_static := false;
         List.iter (fun (fname, ty) ->
@@ -13816,11 +14527,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "struct field '%s.%s' cannot hold a tuple: tuples are values, \
                not storage (OWNERSHIP_KERNEL.md 5.9)" sname fname));
           check_struct_field_pointer sname fname sloc ty;
+          no_value sloc ty;
           validate_nonparam_type sloc ty;
           holder_named_self := false) fields
     | Ast.OwnedStructDef (sname, okind, params, fields, _, _, private_fields, _, sloc) ->
-        reject_repeated sloc (Printf.sprintf "field '%s.%s'" sname)
-          (List.map fst fields);
         Option.iter (fun (prefix : Init_state.owner_prefix) ->
           if okind <> Ast.KindLinear || not (List.mem prefix.owner private_fields)
               || not (List.mem prefix.extent private_fields) || prefix.owner = prefix.extent then
@@ -13836,13 +14546,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            | _ -> raise (TypeError (prefix.loc,
                "an owner prefix extent field must have type usize"))))
           (Init_state.owner_prefix sname);
+        Option.iter (check_guards_clause sname okind params)
+          (Guarded_registry.clause_of sname);
         let owned = okind <> Ast.KindPlain in
         let scope = Hashtbl.create 8 in
         List.iter (fun (name, sort) ->
-          validate_static_sort sloc sort;
-          if Hashtbl.mem scope name then
-            raise (TypeError (sloc, Printf.sprintf
-              "duplicate static parameter '%s' on struct '%s'" name sname));
+          bind_static sloc name sort;
           Hashtbl.add scope name sort
         ) params;
         validation_static_scope := Some scope;
@@ -13900,7 +14609,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                 let inner = Hashtbl.copy scope in
                 let rec bind = function
                   | Ast.TypeExists (n, sort, body) ->
-                      validate_static_sort sloc sort;
+                      bind_static sloc n sort;
                       Hashtbl.replace inner n sort; bind body
                   | body -> body in
                 let body = bind ty in
@@ -13950,6 +14659,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "indexed owner field '%s.%s' cannot nest a singleton inside storage"
               sname fname));
           check_struct_field_pointer sname fname sloc ty;
+          no_value sloc ty;
           validate_nonparam_type sloc ty end) fields
     | Ast.VariantDef (vname, params, cases, _, vloc) ->
         if cases = [] then
@@ -13959,24 +14669,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            the same way ViewDef's are below (valid sorts, no duplicates)
            and then made visible to every case payload's own static-name
            validation -- which is the entire point of declaring them. *)
-        let param_seen = Hashtbl.create 8 in
-        List.iter (fun (name, sort) ->
-          validate_static_sort vloc sort;
-          if Hashtbl.mem param_seen name then
-            raise (TypeError (vloc, Printf.sprintf
-              "duplicate static parameter '%s' on variant '%s'" name vname));
-          Hashtbl.add param_seen name sort
-        ) params;
+        List.iter (fun (name, sort) -> bind_static vloc name sort) params;
         let seed_params scope =
           List.iter (fun (name, sort) -> Hashtbl.replace scope name sort) params
         in
-        let seen = Hashtbl.create 8 in
         List.iter (fun (cname, payload) ->
-          if Hashtbl.mem seen cname then
-            raise (TypeError (vloc, Printf.sprintf
-              "duplicate case '%s::%s'" vname cname));
-          Hashtbl.add seen cname ();
           Option.iter (fun schema ->
+            reject_io_value vloc schema;
             if ast_contains_stable_owner_value schema then
               raise (TypeError (vloc, Printf.sprintf
                 "variant payload '%s::%s' cannot contain stable owner storage"
@@ -14024,7 +14723,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                  seed_params scope;
                  let rec bind_all = function
                    | Ast.TypeExists (name, sort, body) ->
-                       validate_static_sort vloc sort;
+                       bind_static vloc name sort;
                        if Hashtbl.mem scope name then
                          raise (TypeError (vloc, Printf.sprintf
                            "duplicate existential '%s' in payload '%s::%s'"
@@ -14048,20 +14747,14 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                  seed_params scope;
                  validation_static_scope := Some scope;
                  allow_implicit_static := false;
+                 no_value vloc body;
                  validate_static_type vloc body;
                  validate_complete_type vloc false body)
           ) payload
         ) cases;
         validation_static_scope := None
-    | Ast.ViewDef (vname, _, params, _, vloc) ->
-        let seen = Hashtbl.create 8 in
-        List.iter (fun (name, sort) ->
-          validate_static_sort vloc sort;
-          if Hashtbl.mem seen name then
-            raise (TypeError (vloc, Printf.sprintf
-              "duplicate static parameter '%s' on view '%s'" name vname));
-          Hashtbl.add seen name ()
-        ) params;
+    | Ast.ViewDef (_, _, params, _, vloc) ->
+        List.iter (fun (name, sort) -> bind_static vloc name sort) params;
         validation_static_scope := None
     | Ast.VectorTableDef (entries, loc) ->
         (* GitHub issue #227 item 2: slot range/uniqueness/exhaustiveness are
@@ -14083,9 +14776,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             raise (TypeError (loc, Printf.sprintf
               "vector_table slot %d is out of range for this target (must be 0..<%d)"
               slot slot_count));
-          if Hashtbl.mem seen slot then
-            raise (TypeError (loc, Printf.sprintf
-              "vector_table slot %d is listed more than once" slot));
           Hashtbl.add seen slot ();
           check_private_function_access loc target;
           (match Hashtbl.find_opt toplevel_names target with
@@ -14265,20 +14955,16 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
        would be with every type parameter replaced by a plain stand-in;
        what a type argument may be is checked at each instance. *)
     | Ast.GenericVariantDef (vname, tparams, params, cases, must_use, vloc) ->
-        let seen = Hashtbl.create 4 in
-        List.iter (fun name ->
-          if Hashtbl.mem seen name then
-            raise (TypeError (vloc, Printf.sprintf
-              "duplicate type parameter '%s' on variant '%s'" name vname));
-          Hashtbl.add seen name ()) tparams;
         let rec stand_in = function
-          | Ast.TypeNamed name when Hashtbl.mem seen name -> Ast.TypeUsize
+          | Ast.TypeNamed name when List.mem name tparams -> Ast.TypeUsize
           | Ast.TypePtr t -> Ast.TypePtr (stand_in t)
           | Ast.TypeExists (n, sort, body) -> Ast.TypeExists (n, sort, stand_in body)
           | t -> t in
+        type_parameters := tparams;
         validate_toplevel_def (Ast.VariantDef (vname, params,
           List.map (fun (c, payload) -> (c, Option.map stand_in payload)) cases,
-          must_use, vloc))
+          must_use, vloc));
+        type_parameters := []
   in
   List.iter validate_toplevel_def prog;
     (* GenericStructDef (GitHub issue #207): nothing to validate here yet
@@ -14332,10 +15018,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let eenv = List.fold_left (fun m -> function
     | Ast.EnumDef (name, ty_opt, variants, is_ne, _) ->
         let underlying = match ty_opt with Some t -> t | None -> Ast.TypeU32 in
-        let (_, resolved) = List.fold_left (fun (next, acc) (vname, vopt) ->
-          let v = match vopt with Some v -> v | None -> next in
-          (v + 1, acc @ [(vname, v)])
-        ) (0, []) variants in
+        let resolved = Const_env.enum_values underlying variants in
         StringMap.add name (underlying, resolved, is_ne) m
     | _ -> m
   ) StringMap.empty prog in
@@ -14522,7 +15205,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let pts = List.map (fun (_, t) -> of_ast_opt_in_decl_scope scope t) params in
         let rt  = ret_of_ast_opt_in_decl_scope scope ret_ty in
         let key = overload_key name params in
-        register_definition Lexing.dummy_pos key name;
+        register_definition eloc key name;
         let old = Option.value (StringMap.find_opt name m) ~default:[] in
         let old = List.filter (fun (k, _) -> k <> key) old in
         let call_effects = match effects_for_extern with
@@ -15350,6 +16033,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     ~pointer_store_origin:(fun e -> Local_bindings.Expr_table.find_opt pointer_store_origins e)
     ~global_view_origin:(fun e -> !init_origin finfo fdef e)
     ~noreturn:checked_noreturn_call
+    ~byte_view_pointee:(Local_bindings.Expr_table.find_opt byte_view_pointee)
     ~note_unsafe:(fun loc -> if not !discovering_owner_facts then Hashtbl.replace type_checker_consumed_unsafe_at loc ())
     ~struct_fields:init_struct_fields
     ~callee:(fun name call ->
@@ -15944,7 +16628,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | _ -> slots) StringMap.empty prog in
   StringMap.iter (fun key _ ->
     if StringMap.exists (fun _ target -> target = key) !resolved_function_values then
-      raise (TypeError (Lexing.dummy_pos,
+      let loc = Option.fold ~none:Lexing.dummy_pos ~some:Ast.toplevel_loc
+        (List.find_opt (function
+          | Ast.FuncDef f -> overload_key f.name f.params = key
+          | _ -> false) prog) in
+      raise (TypeError (loc,
         "scoped-callback entrances cannot be used as runtime function pointers"))) callback_slots;
   let call_sites = ref [] in
   let rec visit_expr caller (e : Ast.expr) =
@@ -16214,7 +16902,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     match item with
     | Ast.FuncDef f -> add (overload_key f.name f.params) f.def_loc
         (Option.value f.effects ~default:[])
-    | Ast.ExternFuncDef (name, _, _, words, _) -> add name Lexing.dummy_pos
+    | Ast.ExternFuncDef (name, _, _, words, loc) -> add name loc
         (Option.value words ~default:[])
     | _ -> seeds) StringMap.empty prog in
   (* #1586: a preserving function stops the summary at itself. *)
@@ -16616,6 +17304,24 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             | Ast.Index _ -> base_taint taints place
             | Ast.Deref pointer -> expr_taint taints pointer
             | Ast.Unsafe inner -> address_origin inner
+            (* GitHub issue #2509: it lives no longer than the guard, nor
+               than the struct it lies in. A struct parameter `s: &S @ i`
+               outlives a guard with the index i, which holds a lock of that
+               struct, so the guard alone bounds the result. *)
+            | Ast.Call ("guarded_ref", [guard; field]) ->
+                let of_guard = Option.fold ~none:PathSet.empty
+                  ~some:PathSet.singleton (authority_argument_path guard) in
+                let struct_of_guard = match field.desc with
+                  | Ast.FieldGet ({ desc = Var name; _ }, _) ->
+                      (match List.assoc_opt name fdef.params,
+                             Option.bind fdef.ret_type region_return_annotation with
+                       | Some (Some (Ast.TypeSingleton
+                           ((Ast.TypeRef _ | Ast.TypeRefMut _), index))),
+                         Some (_, returned, _) -> index = returned
+                       | _ -> false)
+                  | _ -> false in
+                if struct_of_guard then of_guard
+                else PathSet.union of_guard (address_origin field)
             | _ -> PathSet.empty in
           let origins = address_origin place in
           if returns_indexed_reference then local_slice_origins origins
@@ -17906,11 +18612,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           (StringMap.add key f.effects effects,
            StringMap.add key f.name names,
            StringMap.add key f.def_loc locs)
-      | Ast.ExternFuncDef (name, params, _, effects_for_extern, _) ->
+      | Ast.ExternFuncDef (name, params, _, effects_for_extern, loc) ->
           let key = overload_key name params in
           (StringMap.add key effects_for_extern effects,
            StringMap.add key name names,
-           StringMap.add key Lexing.dummy_pos locs)
+           StringMap.add key loc locs)
       | _ -> (effects, names, locs)
     ) (StringMap.empty, StringMap.empty, StringMap.empty) prog
   in
@@ -17924,6 +18630,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     let indirect_effects = ref StringSet.empty in
     let contains_unsafe = ref false in
     let has_unknown_indirect_call = ref false in
+    let changes_mask word origin =
+      direct_effects := StringSet.add word !direct_effects;
+      direct_effect_origins := StringMap.add word origin !direct_effect_origins in
     let rec visit_expr (e : Ast.expr) =
       if Hashtbl.mem io_handle_accesses (loc_key e.loc) then begin
         direct_effects := StringSet.add "requires_devices" !direct_effects;
@@ -17948,8 +18657,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               StringSet.add "requires_mmu" !direct_effects;
             direct_effect_origins :=
               StringMap.add "requires_mmu" name !direct_effect_origins
-          end
-          else
+          end else if Instr_spec.may_mask name || Instr_spec.may_unmask name then begin
+            (* A whole write of a RISC-V mask register may do either (#2228). *)
+            if Instr_spec.may_mask name then
+              changes_mask Effect_rules.masks_irq_annotation name;
+            if Instr_spec.may_unmask name then
+              changes_mask Effect_rules.may_unmask name
+          end else
             let target = Option.value
               (StringMap.find_opt (loc_key e.loc) !resolved_call_targets)
               ~default:name in
@@ -17966,7 +18680,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                        List.iter (fun eff ->
                          indirect_effects := StringSet.add eff !indirect_effects
                        ) effects
-                   | Some None | None -> has_unknown_indirect_call := true)
+                   | Some None | None -> has_unknown_indirect_call := true);
+            (* GitHub issue #1937: an effect row does not say whether the
+               function masks interrupts, so a call through a value may. *)
+            (match StringMap.find_opt (loc_key e.loc)
+                     !resolved_indirect_call_effects with
+             | Some (Some _) -> changes_mask Effect_rules.masks_irq_annotation "<indirect call>"
+             | Some None | None -> ())
       | Ast.VariantCtor (_, _, payload) -> visit_expr payload
       | Ast.BinOp (_, left, right) -> visit_expr left; visit_expr right
       | Ast.Bnot x | Ast.Deref x | Ast.AddrOf x | Ast.Cast (_, x)
@@ -18024,7 +18744,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   ) StringMap.empty prog in
   let explicit_effect eff = StringMap.fold (fun key effects found ->
     match effects with
-    | Some effects when List.mem eff effects -> StringSet.add key found
+    | Some effects when List.exists (Effect_rules.states eff) effects ->
+        StringSet.add key found
+    (* GitHub issue #1937: an extern function with no row says nothing. *)
+    | None when eff = Effect_rules.masks_irq_annotation
+                && not (StringMap.mem key effect_summaries) ->
+        StringSet.add key found
     | _ -> found
   ) declared_effects StringSet.empty in
   let explicit_unsafe = StringMap.fold (fun key effects unsafe ->
@@ -18054,7 +18779,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     (eff, close_property (explicit_effect eff)
       (fun direct indirect _ _ ->
         StringSet.mem eff direct || StringSet.mem eff indirect))
-  ) compositional_effects in
+  ) (compositional_effects
+     @ [Effect_rules.any_lock_class; Effect_rules.masks_irq_annotation;
+        Effect_rules.may_unmask]) in
   let closed_effect eff = List.assoc eff closed_effects in
   let may_unsafe = close_property explicit_unsafe
     (fun _ indirect direct_unsafe _ ->
@@ -18442,9 +19169,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     if current = 0 then state
     else if StringSet.mem target mask_noreturn then mask_dead
     else if Instr_spec.is_irq_save target then mask_save state
-    else if target = Instr_spec.irq_mask
+    else if Instr_spec.is_irq_mask target
             || StringSet.mem target mask_primitives then (2, depth, saved)
-    else if target = Instr_spec.irq_unmask then (1, depth, saved)
+    else if Instr_spec.is_irq_unmask target then (1, depth, saved)
     else if StringSet.mem target mask_restorers then mask_restore state
     else if StringSet.mem target mask_guards then state
     else match StringMap.find_opt target !mask_summaries with
@@ -18459,8 +19186,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   (* Whether [mask_transfer target] keeps every state or drops every state. *)
   let mask_uniform target =
     StringSet.mem target mask_noreturn
-    || not (Instr_spec.is_irq_save target || target = Instr_spec.irq_mask
-            || target = Instr_spec.irq_unmask
+    || not (Instr_spec.is_irq_save target || Instr_spec.is_irq_mask target
+            || Instr_spec.is_irq_unmask target
             || StringSet.mem target mask_primitives
             || StringSet.mem target mask_restorers)
        && (StringSet.mem target mask_guards
@@ -18510,7 +19237,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let mask_walk body entry on_masked_call =
     let returned = ref mask_dead in
     let jumps = ref (mask_dead, mask_dead) in
-    let masker = ref Instr_spec.irq_mask in
+    let masker = ref (List.hd Instr_spec.(names_with_role Irq_mask)) in
     let rec expr state (e : Ast.expr) = match e.desc with
       | Ast.Call (name, args) ->
           let before = state in
@@ -18721,6 +19448,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           | "requires_irq_unmasked" ->
               "reaches a back-off that needs IRQs unmasked (#809), but \
                this root runs with IRQs masked,"
+          | "masks_irq" -> "may mask interrupts"
+          | fact when fact = Effect_rules.may_unmask -> "may unmask interrupts"
+          | fact when fact = Effect_rules.any_lock_class ->
+              "takes a ranked lock class"
           | other -> "has effect " ^ other
         in
         raise (TypeError (StringMap.find key effect_locs, Printf.sprintf

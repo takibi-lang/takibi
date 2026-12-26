@@ -16,6 +16,8 @@ let reset () = Hashtbl.reset marked
 let mark name loc = Hashtbl.replace marked name loc
 let is_marked name = Hashtbl.mem marked name
 let any () = Hashtbl.length marked > 0
+(* Where the program declares one of them. *)
+let declared_at () = Hashtbl.fold (fun _ loc _ -> Some loc) marked None
 
 let claim_calls = [ "region_of"; "region_of_unlocked"; "region_table_of"; "region_table_lock" ]
 

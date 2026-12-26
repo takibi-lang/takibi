@@ -41,8 +41,9 @@
 // writer capability to it. Cell limitations:
 // - A reader spins while a writer on another hart holds the sequence; the
 //   hold is two stores with the writer's interrupts masked. A reader on the
-//   writer's own hart cannot interleave: the writer masks first. No cell
-//   writer runs in an `nmi` root (checked 2026-12-20; DECISIONS.md).
+//   writer's own hart cannot interleave: the writer masks first. The
+//   compiler refuses a cell writer in an `nmi` root, because the store
+//   declares a lock class (GitHub issue #1937).
 // - The sequence wraps after 2^31 stores; a reader that slept across
 //   exactly that many stores could accept a torn pair. Not modelled.
 use "kernel/lib/atomic_word.tkb";
@@ -126,7 +127,10 @@ fn atomic_u64_cell_load(cell: &AtomicU64Cell) -> u64 {
     return 0;
 }
 
-fn atomic_u64_cell_store(cell: &AtomicU64Cell, value: u64) {
+// The sequence is a lock that is held for two stores, so the function declares
+// a lock class. It calls nothing that takes another one: the highest rank.
+fn atomic_u64_cell_store(cell: &AtomicU64Cell, value: u64)
+        !{acquires_lock_99_u64_cell} {
     let status: usize = csrr_sstatus();
     riscv_interrupts_mask();
     let mut held: usize = 0;

@@ -67,7 +67,8 @@ One borrow often gives several rows. Count distinct pairs of `function` and
   overlap is `certain`. After `let a: &mut Rec = &x; let b: &mut Rec = &x;` a
   use of `a` is an error, which names the line of `b` and the line of `a`. The
   forms are "call conflict", "local reborrow", "subslice overlap", "place used
-  by name" and "callee uses the place". For one borrow the first conflict is
+  by name" and "callee uses the place". The result of a function that returns
+  `&guarded_ref(g, r.f)` is a borrow of the caller's `r.f` (#2509). For one borrow the first conflict is
   reported.
 - **A borrow outlives its place** (#2085, #2143, #2245, #2277, #2413): it is
   returned, or stored outside the function, or kept by a callee, and what it

@@ -30,11 +30,13 @@ linear struct UserAccessWindow[window: usize] {
 }
 
 fn user_access_window_open() -> UserAccessWindow[0] !{unsafe} {
-    user_access_open();
+    // The window made here is linear, so a close is owed on every path.
+    unsafe { user_access_open(); }
     let mut window: UserAccessWindow[0] = { 1 };
     return window;
 }
 
 fn user_access_window_close(window: sink UserAccessWindow[0]) !{unsafe} {
-    user_access_close();
+    // The window is consumed: no copy of it is left to access through.
+    unsafe { user_access_close(); }
 }

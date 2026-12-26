@@ -34,7 +34,12 @@ evaluated whether or not it is called, so being compiled is its whole use.
 `-g` emits full DWARF debug information for source-level debugging. The
 current implementation prioritizes practical GDB value inspection, so it
 may preserve extra debug-only storage compared with an optimized build
-without `-g`.
+without `-g`. A block that declares locals is a scope of its own for the
+debugger, which finds a local by name while the program is inside its block.
+Locals of blocks that do not overlap may share stack storage, so a value is
+gone when its block ends; a local whose address is passed on, stored or made a
+slice keeps storage of its own (GitHub issue #2567). Where the compiler merged
+the equal ends of two blocks into one piece of code, neither block is open.
 
 For AArch64, the backend preserves each source access's scalar alignment but
 does not promise that a combined pair/vector instruction is aligned to its
@@ -85,6 +90,16 @@ is defined first, or which of the two (or more) files each comes from
 differ (a valid overload, see "Function Pointers, extern fn, and
 Overloading" below) -- only an identical name+signature pair, or a
 function colliding with a non-function kind, is rejected.
+
+## Declaration Rules
+
+[`DECLARATIONS.md`](DECLARATIONS.md) says for every declaration form, and for
+the arms of every kind of `match`, which name or value may not stand twice,
+which constants are checked, and which order is free. It is generated from
+`lib/declaration_rules.ml` by `takibi --generate declarations`, and
+`declaration-rules-control` in `make langcheck` keeps it current. For each rule
+`test/declaration_examples.txt` holds a program that is accepted and one that
+is refused.
 
 ## Compiler-Owned Words and Names
 
@@ -143,6 +158,17 @@ turn as many potential traps as possible into compile-time errors instead:
 `T @ n` (runtime integer or pointer singleton),
 `Name[n]` (indexed affine/linear runtime struct or erased view), and
 `SrcLoc` (an opaque source location; see "Source Locations").
+
+A type name must be declared, also behind a pointer, reference or slice.
+`void` is the type of no value: it stands only as the result of a function or
+as the target of a raw pointer. A parameter, variable, field, element or tuple
+component of type `void`, and a binding of a call that returns nothing, are
+compile errors (GitHub issue #2074). Arithmetic, indexing and slicing on a
+`*void` are errors too, since `void` has no size.
+
+A struct or variant that holds itself by value, directly, in an array, or
+through other types, has no layout and is a compile error. So is a generic
+struct whose instances do not end, as one that names `B(*T)` in `B(T)`.
 
 `addr` is a reserved checker-only static sort, not a runtime type. It may
 appear as a static parameter sort (`lock: addr`) but not as a variable, field,
@@ -234,8 +260,12 @@ parameter value, or top-level declaration name.
   That type is checked when it is known (GitHub issues #2145, #2144,
   #2146). It must be an integer type. If it is refined, the literal must be
   in the range, and an operator's result must be a constant that the
-  compiler can compute and that is in the range; a sum of two names is not,
-  so annotate the binding and test the range. A number written as a side of
+  compiler can compute and that is in the range. It knows the value of a
+  `let` name whose initializer is made of numbers, constants and such names
+  (GitHub issue #2441): `let a = 3; g(a + 1);` is right. The name itself has
+  the type of the result, so `let a = 100; g(a - 98);` is refused for
+  `{0..<8 as u32}`. It does not know a `let mut` or a name bound by a tuple
+  pattern; annotate the binding and test the range. A number written as a side of
   a comparison (`k < 8`) is not asked for the range. The rule covers a literal
   inside a tuple or a variant payload. A pointer takes a literal only where
   the literal is written, never through a name or an operator. At a
@@ -260,8 +290,8 @@ parameter value, or top-level declaration name.
   An operand of literals under a cast to `usize`/`isize` is such an
   expression, so `(65536 * 65536) as usize` and `(1 << 40) as usize` are
   refused there (GitHub issue #1716).
-  On 64-bit targets these rules accept every program (a `usize` shift by
-  64 or more stays a code generation error).
+  On 64-bit targets the rule for 64-bit constants below applies (a `usize`
+  shift by 64 or more stays a code generation error).
 - Fixed-width literals (GitHub issue #1565): on every target, a literal
   unified with `u8`/`u16`/`u32` (and `u16be`/`u32be`) outside
   `0..2^N-1`, or with `i8`/`i16`/`i32` outside `0..2^(N-1)-1`, is a type
@@ -273,6 +303,19 @@ parameter value, or top-level declaration name.
   these types whose folded value (or a folded sub-expression's) lies
   outside the type's range is also a type error (GitHub issue #1652):
   `let v: u8 = 200 + 100;` and `let w: u32 = 0 - 1;` are rejected.
+- 64-bit constants (GitHub issue #2439): the compiler computes constants
+  exactly. A literal of more than 64 bits is an error. So is a constant
+  `+`/`-`/`*` step above the largest value of `u64`, `i64`, or a 64-bit
+  `usize`/`isize`, or below the smallest value of `i64`/`isize`. A step
+  below zero at `u64` or `usize` wraps: `const M: usize = 0 - 8;` is
+  2^64 - 8 on a 64-bit target, and `M / 2` is 2^63 - 4. In an expression
+  whose type nothing else decides, a step has to fit `i32`, or `i64` if a
+  literal needs it. In an array size and in the bound of a range, every step
+  has to fit 64 bits and the result has to be below 2^62. The value of an
+  enum case has to fit the enum's base.
+- `sizeof` of an instance of a generic type (`sizeof(Maybe(u8))`) has no
+  value in a declaration (a `const`, an array size, a range bound); write it
+  in a function (GitHub issue #2438).
 - Character literals: `'a'`, `'\n'`, `'\r'`, `'\t'`, `'\0'`, `'\\'` --
   desugared to an integer literal (`Char.code c`).
   Array/slice indices and subslice bounds use `usize` exclusively; bare
@@ -332,7 +375,10 @@ parameter value, or top-level declaration name.
   readonly access even when spelled `as []T`. They cannot be stored through,
   passed as writable slices, or decay to writable raw pointers. A shared
   reference to a struct element is permitted; a writable reference or raw
-  element address is not. This adds no uninitialized immutable storage form
+  element address is not. The shared reference still becomes a `*T` freely.
+  A write through that pointer needs `unsafe` (GitHub issue #2158) and is wrong
+  there too: the element is read-only storage. The compiler does not refuse
+  the marked write yet. This adds no uninitialized immutable storage form
   and does not make a pointer stored in an element's value deeply readonly.
   The same rule applies when the array type is inferred from `embed_file`
   or an array value copy, including uses in later global initializers.
@@ -356,9 +402,10 @@ parameter value, or top-level declaration name.
   immediately discarded work.
   Reading it before it is written is a compile error; see "Definite
   Initialization" below.
+- A local variable may take at most 1 GiB (2^30 bytes).
 - `let mut x: T align(N);` -- N-byte-aligned global or (GitHub issue #27)
   **local** variable (N must be a power of two; a compile error otherwise,
-  for every `align(N)` form, GitHub issue #1581). Optional initializer
+  for every `align(N)` form, GitHub issue #1581; at most 2^30). Optional initializer
   (`let mut x: T align(N) = e;`). Local alignment requires `mut`: an
   immutable local is an SSA value with no memory location for LLVM's
   alignment attribute to attach to, unlike a global (always memory-backed
@@ -919,7 +966,8 @@ skips it; they do not count as effects on every path.
   `sizeof(struct) % N == 0` (GitHub issue #362). The alignment
   PROPAGATES: a struct holding an N-aligned member is itself N-aligned,
   since otherwise placing IT at a smaller boundary would misalign that
-  member. Use for DMA descriptor rings, cache-line-separated data, SIMD
+  member. The same holds for a variant with an N-aligned payload and for a
+  tuple with an N-aligned component (GitHub issue #2075). Use for DMA descriptor rings, cache-line-separated data, SIMD
   types.
   - **N can only raise alignment** (GitHub issue #1581): on a non-`packed`
     struct, an N below the alignment its fields need (the largest field
@@ -999,16 +1047,19 @@ Rules:
   so a struct whose bytes are viewed is cleared first and then filled field by
   field. A field store never writes padding, and does not undo a clear, except
   that storing a variant leaves the padding of that variant `uninit`.
-- A slice view of a struct reached through a `&T` or `&mut T` reference, such
-  as `s as []const u8` with `s: borrow &S` or `s: borrow init &S`, is an error
-  when the struct has padding (GitHub issue #2416): the reference does not say
-  whether the padding was written. Clear, fill and view the struct in one
-  function, or name the padding as a field, or declare the struct `packed`. A
-  `borrow uninit` parameter is a tracked place, so its padding is known.
-  `zero_fill`, the destination of `slice_copy` and a `borrow uninit` argument
-  only write the bytes, so they accept such a view. Views through a raw
-  pointer, of an element of an untracked slice and of a global that is not
-  `scratch` are not checked for padding.
+- A byte view (`p as []u8`, `p as []const u8`) of a struct or an array with
+  padding is an error when the storage is no tracked place (GitHub issues
+  #2416, #2481): nothing says there whether the padding was written. That is
+  storage behind a `&T` or `&mut T` reference, `borrow init &S` included,
+  behind a raw pointer, in an element of a slice, or in a global that is not
+  `scratch`; `unsafe` does not lift the rule. Clear, fill and view a local
+  struct in one function, or name the padding as a field, or declare the
+  struct `packed`. A `borrow uninit` parameter is a tracked place, so its
+  padding is known. `zero_fill`, the destination of `slice_copy` and a
+  `borrow uninit` argument only write the bytes, so they accept such a view.
+  A raw pointer cast is no byte view: reading through `p as *u8`, for `p: *S`,
+  or through a pointer cast to another struct type, is not checked for
+  padding. For a tracked place, `&p as *u8` is.
 - An array or slice leaf that is `uninit` also carries the set of its
   elements known `init` (GitHub issue #954). A slice leaf is a pointer/length
   descriptor, so only a `borrow uninit` slice parameter, whose descriptor the
@@ -1338,7 +1389,8 @@ fn path_view(slot: borrow SyscallSlot[0]) -> [u8; 256..]
   nothing, `return a == b` may use `a = b`, and `return g(...)` may use `g`'s
   own conditional ensures.
 - `ensures match result { K(x) => C, ..., _ => C }` needs a variant result.
-  The arms are checked like an ordinary match: every case once, or a `_`.
+  The arms are checked like an ordinary match: every case once, or a `_`,
+  which also stands once.
   Each arm means `tag == K and payload == x implies C`, which stays
   quantifier free. A `return K(e)` must show its arm's `C` with `x := e`;
   a `match g(...)` arm `K(x)` in the caller gets `C` with `x` the arm's
@@ -1485,6 +1537,11 @@ fn slot_unlease(lease: sink SlotLease[n]) {}
 - `Name[n]` has the declared struct fields at runtime. Its static arguments
   do not add fields or ABI words. Unbound static names in function signatures
   are implicitly universally quantified and instantiated freshly per call.
+- The name of a constant is refused as a static name (GitHub issue #2519), in
+  a signature, its `where` clause, in `exists`, as a declared static parameter
+  and as a name in a `protocol` (whose region count alone reads a constant).
+  `T[SIZE]` would bind a new name and accept every index, not only the
+  constant's value. Write the number.
 - Integer literals have their literal static identity. Reusing one immutable
   runtime variable preserves one hidden rigid identity; two independent
   unknown runtime expressions receive distinct identities. Slice 1 does not
@@ -1675,9 +1732,15 @@ allowing deliberate abandonment.
   be, when `h`'s field `t` has an affine pointer type. This closes a real
   hole: before Stage 3a, storing an affine handle in a struct field was
   legal but completely untracked (double-consuming the same field
-  compiled with no error). Any deeper or less direct access
-  (`f().t`, `arr[i].t`, `h.a.b`) still falls outside tracking -- these
-  have no stable syntactic identity in the current place analysis.
+  compiled with no error). A field of a field (`h.a.b`) is tracked the same
+  way.
+- **An owner is not moved out of other memory** (GitHub issue #2104). Reading
+  an affine value out of a global, an array or slice element, or a place
+  behind a reference or a pointer is an error, and so is a copy of a whole
+  struct that holds one: nothing would remember that the value is gone, and a
+  second read would give the same owner again. Such a value can be stored
+  there, lent to a `borrow` parameter, and dropped by a later store. To take it
+  out again, keep it in a local or in a field of a local.
   Two different local variables of the same struct type are always
   distinct paths (keyed by name, not a resolved address). LINEAR fields
   stay banned outright (see "Linear Opaque Structs" below) -- extending
@@ -1935,7 +1998,8 @@ A lockword is a private AtomicWord member of a no_copy plain struct. Its
 distinct literals specify the free and held states. The form
 `lockword(0, owner)` instead makes every word other than free a held one,
 so the word can name its holder and carry flags beside it (the TaskMutex
-owner word). The free value of this form must be 0. A linear owner can
+owner word). The free value of this form must be 0. Each written value must
+fit the target's word. A linear owner can
 declare one private pin field with owns_lock. The named generated pin
 projector must resolve to the field's RegionPin specialization. The
 projected member must have a declared lockword. The declaration relies on
@@ -2210,7 +2274,9 @@ The current Slice 3 ABI is explicit but provisional:
 - an `exists` binder is erased, but its indexed owner's ordinary runtime
   fields remain;
 - normal target alignment and padding apply, and `sizeof(VariantName)`
-  observes this layout.
+  observes this layout. A payload whose struct declares `align(N)` is placed
+  at a multiple of N, and the variant is itself N-aligned, as a struct that
+  holds such a member is (GitHub issue #2075).
 
 For example, `NetRxAcquire` retains the tag plus
 `NetRxCpuOwned`'s `{index, len}` runtime aggregate; `desc`, the singleton
@@ -2595,9 +2661,11 @@ to another call, no variable that names the place was written, and no put
 filled a place that may be the same one. The place is named by a global,
 fields, constants, variables, and calls of an accessor, a function whose result
 type names an index of a parameter (`record_of(owner).pin`). A place that is
-reached through a mutable global, or through a function without such a result
-type, has no name that can be proved. The
-exact rules are in [docs/OWNERSHIP_LIST.md](docs/OWNERSHIP_LIST.md), "The
+reached through a mutable global pointer (`rp.pin` with `let mut rp: *Rec;`),
+or through a function without such a result type, has no name that can be
+proved, also when nothing writes the pointer in between: a callee or another
+CPU could, and the name would then mean another record. Match both cases
+there. The exact rules are in [docs/OWNERSHIP_LIST.md](docs/OWNERSHIP_LIST.md), "The
 content of a place". Otherwise it is a type error,
 and the result has to be bound and matched as above. A `let` with a
 variant pattern and no `else` is accepted in no other form. The proof
@@ -2719,7 +2787,8 @@ let n: usize = guarded_ref(guard, ext2_mutation_state.fence_count);
 - The result is a place, not a value: an assignment to it, or an index or
   field below it, works on the field itself, with no copy. It lives for
   that one expression. It cannot be addressed (`&guarded_ref(...)`, also
-  through an index or field below it), and read as a value it must be a
+  through an index or field below it), except in the one `return` that "Which
+  lock a guard holds" below describes, and read as a value it must be a
   scalar or an enum, so no reference to the field and no aggregate copy
   outlives the guard.
 - A guarded array field (or an array below it) may become a slice, `as
@@ -2784,8 +2853,49 @@ differences:
   also a global. A Place field beside its lock declares nothing; it names the
   lock at each operation, `place_take(g, &r.lock, r.f)`.
 
-The guard must come from a lock taken in the same function. A signature
-cannot say yet that a guard holds the lock field of another parameter.
+#### Which lock a guard holds (GitHub issues #2135, #2509)
+
+```takibi
+private linear struct PipeGuard[p: addr] guards(Pipe.lock) { private flags: usize; }
+
+fn pipe_take(p: &Pipe @ i) -> PipeGuard[i] { ... }
+fn pipe_head(g: borrow PipeGuard[i], p: &Pipe @ i) -> &mut Header @ i {
+    return &guarded_ref(g, p.head);
+}
+```
+
+`guards(S.F)`, after the static parameters of a linear struct, says that each
+guard of this type holds the lock field `F` of an `S`. The index of the guard is
+then the address of the `S`, not of the lock, so a signature relates a guard to a
+struct that is another parameter. `guards` is an ordinary name everywhere else.
+
+- `guarded_ref(g, p.f)` with such a guard asks that `f` is `guarded_by(F)` and
+  that the guard's index is the address of `*p`. The guard of another `S`, and
+  a guard whose type names another lock of `S`, are refused. A struct with two
+  locks has two guard types.
+- `S` is a plain struct, or a generic one, and then the clause holds for every
+  instance. The guard's type is a linear struct with exactly one `addr` index.
+  Some field of `S` must be `guarded_by(F)`. A private `F` can be named only
+  where its file's fields can.
+- Two guard types may name the same lock, one of them for a time when the lock
+  cannot be taken (`LockedCellUnlocked`).
+- A guard type without the clause keeps the rule above: its index is the address
+  of the lock field.
+- A lock that lies in another struct than the data cannot be named.
+- Trusted: that the function that makes the guard has taken that lock of that
+  struct. So the guard's type is `private`.
+
+**The address of a guarded field** may leave a function in one form,
+`return &guarded_ref(g, r.f);`, where `g` is a `borrow` or `borrow mut`
+parameter and the result is `&T @ i` or `&mut T @ i` with an index `i` of `g`.
+The rules under "Guard-derived pointers" then end the result with the guard.
+`r` may be a parameter `&S @ i`, because a guard with the index `i` does not
+outlive that struct; `borrow &S` is lent for the call only and is refused. Any
+other address of a guarded field is refused as before.
+
+The result is an exclusive borrow of `r.f` in the caller. While it is used, a
+second result for the same field, an access to the field by name, and a new
+borrow of the struct are compile errors ([BORROW_LIST.md](docs/BORROW_LIST.md)).
 
 `linux_user/guarded_ref` stores through the place and reads it back under
 a later guard.
@@ -2868,6 +2978,35 @@ fn handoff_take(cpu: CpuHere) -> Place(exists page: usize. PageOwner[page]) {
   place rules then apply to `g[a].field` as to any container.
   The name `g` alone, `&g` and a slice of `g` reach every CPU's element, so
   they are rejected too.
+- A plain field of an element is read and written by value:
+  `store[cpu].count = store[cpu].count + 1;`. A reference, a pointer or a slice
+  into one is an error, also for one call and inside `unsafe`: an interrupt
+  handler, or a second `preempt_off` inside the first, has the same element,
+  so no borrow of it is exclusive (GitHub issue #2182).
+- `preempt_off` does not mask interrupts. An access of a plain field where
+  interrupts are not known to be masked is an error if a function that an
+  interrupt reaches accesses the same field and one of the two writes. Mask the
+  interrupt for the access, or make the field a cell. "Known to be masked"
+  means that a guard from an `irq_masking_guard` function is live, that this
+  function masked them, that the function is declared `interrupt`, or that
+  every caller is masked. "Reaches" follows all calls, and a function used as a
+  value counts as called (GitHub issue #2182).
+- An access is not counted for the interrupt if every way to it from the
+  interrupt goes through a function with a parameter of type
+  `PreemptCountZero`. The value proves that the interrupted code had no
+  `preempt_off` block open. The compiler knows the type by its name, as
+  `MachineStopped`, and requires a `private linear view`, so only the file that
+  declares it can make one. A function that switches the process from an
+  interrupt takes it.
+- A cell is borrowed with `&`: an `AtomicWord`, a struct or an array of cells,
+  such as a lock, and a struct whose other fields are all `guarded_by` a cell
+  beside them. The borrow ends with the block, or the parameter, that supplied
+  the CPU. What a guard gives (`guarded_ref`, a function that returns
+  `&guarded_ref(g, r.f)`, a place) may be used in place while the guard is
+  held. So a large buffer goes behind a claim: `ClaimCell(T)` of
+  `kernel/lib/claim_cell.tkb` in the kernel.
+- An `extern fn` cannot take or return the authority or per-CPU storage, by
+  value or behind a pointer or a reference: nobody checks its body.
 - The authority is never stored: a global, a struct field, a variant payload
   or a place cannot hold one, and neither can a local of a generic variant type
   such as `Maybe(CpuHere)`. It lives in locals, parameters and returns
@@ -2991,10 +3130,12 @@ diagnostics) is not expressible; such a diagnostic array holds atomic words.
 ## Mutable Globals (GitHub issue #2138)
 
 Any core and any interrupt can reach a `let mut` global, so its type or its
-declaration must state what protects it. With `--require-global-protection`,
-anything else is a compile error at the declaration. `linux_user` is compiled
-with it. The kernel is not yet: two of its globals have no agreed form, and its
-build check covers the rest (docs/GLOBAL_PROTECTION.md).
+declaration must state what protects it. Anything else is a compile error at
+the declaration, in every program that the `takibi` command compiles, and no
+flag turns it off (docs/GLOBAL_PROTECTION.md). The compiler's own unit tests
+(test/test_takibi.ml) meet the rule too, except those that
+test/plain_global_tests.tsv names. That list only shrinks, and it is emptied
+together with the syntax edition (#1009, #2551). An example elsewhere in this document may leave the protection out.
 
 ```takibi
 let mut ticks: usize;                         // error: nothing protects it
@@ -3182,6 +3323,29 @@ contain `locks`, `may_block`, `allocates`, `logs` or
 `requires_irq_unmasked`, and an unknown indirect call is rejected as for
 `interrupt`. `nmi` cannot be combined with `interrupt` or `exception`.
 
+Two more things are refused in that graph (GitHub issue #1937). One is a
+function that declares `acquires_lock_<rank>_<name>`, whether or not it also
+says `locks`. The other is a call that may mask interrupts: `msr_daifset_irq`,
+`csrci_sstatus_sie`, a write of the RISC-V `sstatus` or `sie` register, or a
+function that declares `masks_irq`. The save under a masking lock is such a call, so a lock that
+only tries and never waits is refused too. No function type says whether a
+function masks, so every call through a function value counts as one that may,
+whatever its effect row says. So does a call of an `extern fn` without an
+effect row; a row, `!{}` included, is trusted. A function value that the
+handler only stores or passes on is not a call.
+
+Nor may the graph contain a call that may unmask interrupts (GitHub issue
+#2560): `msr_daifclr_irq`, `csrsi_sstatus_sie`, a whole write of the RISC-V
+`sstatus` or `sie`, or a function that declares `restores_saved_irq`. An
+ordinary interrupt would run on top of the section that the handler
+interrupted. No function type says `nmi`, so the compiler does not know which
+function a non-maskable interrupt enters; in the kernel
+`scripts/buildcheck_nmi_entry.py` holds that place to `nmi` functions.
+
+A plain field of a `struct per_cpu` that an `nmi` function reaches may not be used
+by other code where one of the two writes, whether or not that code masks
+interrupts (GitHub issue #2562; docs/MEMORY_MODEL.md, P5). Make the field a cell.
+
 `debug_stopped` is the same rule for the side that STOPS the machine for a
 debugger or a crash report (GitHub issue #920). That stop escalates to the
 pseudo-NMI, so a core it holds may own any lock, and the stopping side must
@@ -3316,10 +3480,12 @@ function that restores exactly a state its caller saved -- the kernel's
 trusts that claim. While a marked guard is live, calling a function from
 which `msr_daifclr_irq` is reachable through resolved direct calls, without
 passing through a `restores_saved_irq` function, is a compile error naming
-the guard. On riscv32 the same holds for `csrw_sstatus` and `csrw_sie`
+the guard. On riscv32 the same holds for `csrsi_sstatus_sie`, which sets
+`sstatus.SIE`, and for `csrw_sstatus` and `csrw_sie`
 (#2228): one write masks or unmasks as its value says, which is not judged,
-so a function that only masks declares `masks_irq`. So is calling one of
-these instructions directly or calling through a
+so a function that only masks with one declares `masks_irq`.
+`csrci_sstatus_sie`, which clears `sstatus.SIE`, only masks. So is calling one of
+these unmasking instructions directly or calling through a
 function pointer whose target may be unknown. This also applies when a direct
 callee contains an indirect call. A guard passed to the
 call is being released rather than held across it, and is not counted. This
@@ -3355,10 +3521,25 @@ also under such a guard.
   (`mrs_daif`) is not yet restored must declare `irq_masking_guard`; otherwise
   its guard would escape the rule.
 
+A saved state in a plain integer has no place in that order, so it may not be
+given back under a guard that may be newer (GitHub issue #2472):
+
+```takibi
+let f = mutex_irq_save();
+let g = irq_mask_take();
+mutex_irq_restore(f);   // error: 'g' may have been taken after the save
+```
+
+- This holds for every call of a `restores_saved_irq` function, and of a
+  function that gives back a saved state that it got as an argument, from a
+  global or behind a pointer, or as a constant.
+- Accepted: a save after the guard was taken, on every path to the restore, and
+  a function that saves and gives back by itself.
+- The error advises to keep the saved state in a guard, too.
+
 Trusted: the file that declares a guard type, which builds it from the saved
-state and reads that state back. A saved state in a plain integer, with no
-guard, is not followed either. A target that saves the mask without `mrs_daif`
-gets no error for a missing word.
+state and reads that state back, and the claim of `restores_saved_irq`. A
+target that saves the mask without `mrs_daif` gets no error for a missing word.
 
 The IRQ mask the kernel uses need not be `DAIF.I` (GitHub issue #920). With
 a priority-mask pseudo-NMI, masking is a store to the interrupt controller's
@@ -3380,7 +3561,7 @@ row may carry it. Reaching it is a compile error in three places:
 - while an `irq_masking_guard` or `lock_guard_<rank>_<name>` guard is live,
   unless the guard is passed to the call (the callee holds it and is checked
   the same way);
-- after a bare mask on the same path: `msr_daifset_irq` or a `masks_irq`
+- after a bare mask on the same path: `msr_daifset_irq`, `csrci_sstatus_sie` or a `masks_irq`
   function reached with no guard, or a save (`mrs_daif`, as `mutex_irq_save` does,
   or `csrr_sstatus` outside a `csrw_sstatus` argument) whose
   `restores_saved_irq` restore has not yet run. Saves nest; an inner restore
@@ -3664,7 +3845,8 @@ private(net) fn shared_helper() -> u64 { ... }
   root belongs to the module, and so does every file it lists. Adding a
   member is an edit to the root.
 - Each member declares `module NAME;` before every item except its
-  leading `use` lines. A member `use`s its root, because a member whose
+  leading `use` lines. A `use` below a module declaration, or below any other
+  item, is an error. A member `use`s its root, because a member whose
   root is not in the compile set is refused.
 - In a member, `private` means visible to every file of the module. All
   six rules below take this scope (global, function, opaque, view,
@@ -3829,6 +4011,10 @@ enum Name: u16 { V1 = n1; ...; _; }             // non-exhaustive (trailing `_;`
   `u64`, `isize`, `usize`, `u16be` or `u32be`; without one it is `u32`.
   Anything else, `bool` and another enum included, is a compile error
   (GitHub issue #2463).
+- A case without a value has the value of the case before it plus one, the
+  first one 0. A written or counted value that does not fit the base, or that
+  another case has, is a compile error (GitHub issue #2073). `_;` stands once,
+  at any place in the list.
 - Comparisons are the only operators on an enum. Arithmetic, `&`, `|`, `^`,
   shifts, `~` and unary minus would give a value of the enum that no check has
   seen, so they are errors on every enum, open ones included: cast to the base
@@ -3838,6 +4024,7 @@ enum Name: u16 { V1 = n1; ...; _; }             // non-exhaustive (trailing `_;`
   of the named variants. `int as Enum` inserts a runtime switch + trap on
   an unrecognized value (unless the source's static range is already
   provably a subset of the variants, in which case no check is emitted).
+  A `match` names a case, and `_`, at most once.
   `match` requires either all variants covered or a `_` wildcard arm; an
   uncovered case with no `_` compiles to LLVM `unreachable`, not a
   runtime trap -- so on an exhaustive enum, the *cast*'s check is the only
@@ -3950,14 +4137,21 @@ arm, not once per literal.
 - **A literal is checked against the discriminant's own base type's
   width** (its full `i8`/.../`usize` range, both ends included:
   `2147483647` is a valid `i32` arm; `isize` and `usize` take their
-  narrowest supported width, 32 bits), not
-  against a `{lo..<hi as base}` discriminant's narrower proven range --
-  `200 => { ... }` type-checks against a `{0..<4 as u8}` discriminant
-  (200 fits `u8`) even though 200 is outside `{0..<4}`; the mandatory `_`
-  arm is what covers values outside the proven range, not a per-arm
-  literal-range restriction. A negative literal against an unsigned base
+  narrowest supported width, 32 bits). A negative literal against an unsigned base
   type is out of range and rejected (no wraparound-bit-pattern
-  reinterpretation).
+  reinterpretation). A literal names its exact value, up to 2^64 - 1 for
+  `u64` (GitHub issue #2529). Only at `i64` is a number above the range a
+  bit pattern, as in every other literal: `0xFFFFFFFFFFFFFFFF` is -1 there,
+  and a second arm of `-1` is a duplicate.
+- **A literal outside the declared range of the discriminant is a compile
+  error** (GitHub issue #2452): `9 => { ... }` for a value of type
+  `{0..<4 as u8}` can never run. The declared range is the one that the
+  program writes: in the type of the parameter, the annotated `let`, the
+  global or the variant payload that the discriminant names, or in the type
+  of the field, element, pointee, function result or cast that it is. A range
+  that only a condition, an operator or an initializer gives refuses nothing:
+  after `if (c < 4)`, an arm `9` on a `c: u8` compiles, and so does an arm on
+  a `let` without a written range.
 - Mixing a literal arm and an `enum`/`variant` case arm in the same
   `match` is a compile error: the discriminant's type picks one arm
   grammar, not both.
@@ -4695,7 +4889,7 @@ field-race exclusion or that an arbitrary remote free honors the protocol.
 - An uninitialized global array/variable (`let mut heap: [u8; 256];`) is
   emitted as LLVM `undef`, relying on `startup.S`'s BSS zero-clear for a
   well-defined runtime value.
-- `p[i]`, `p[i] = v`, and `unsafe { p[lo..<hi] }` on a raw pointer `*T`
+- `p[i]`, `unsafe { p[i] = v }`, and `unsafe { p[lo..<hi] }` on a raw pointer `*T`
   are low-level signed-displacement operations, distinct from array/slice
   indexing: they require `isize` (or a refined integer whose own base is
   `isize`), carry no array-length guarantee, and get no runtime bounds
@@ -4811,8 +5005,11 @@ fn f() {
   explicit `(*r).field` places. Their addresses may produce a shared
   reference, but cannot produce a mutable reference or a writable raw alias
   through a shared reference. Widening the shared reference itself to `*T` is
-  accepted, and the compiler does not stop a write through that pointer; the
-  write breaks the memory model.
+  accepted, since most such pointers only read. A write through any `*T` needs
+  `unsafe` (GitHub issue #2158; see "unsafe { ... }"), so safe code cannot
+  write what a `&T` names. Still open: inside `unsafe` the compiler does not
+  refuse a write through a pointer made from `&T`, although the write breaks
+  the memory model unless the storage is a cell.
   An inline array reached through a shared reference becomes a readonly
   slice (`[]const T`) when converted with `as []T` or subsliced, at any
   field, index, or `(*r)` depth (GitHub issue #724). The readonly type
@@ -4955,8 +5152,27 @@ project's usual practice.
   Use an atomic cell (`AtomicWord`) for a flag, or a lock guard that masks
   the interrupt. An `io` type protects nothing, so a mutable `io` global is
   refused as any unprotected global is ("Mutable Globals").
-- `p.field` where `p: *io Struct` is a volatile field load.
-- No slice covers `io` storage; see "Slices".
+- `p.field` where `p: *io Struct` is a volatile field load. So is every
+  access below it (`p.sub.field`, `p.regs[i]`, `p[i].field`).
+- **No access loses `io`** (GitHub issue #2525). A place is `io` storage when
+  it is reached through `*io T`, lies in an `io struct` or in a variable or
+  field of an `io` type. For such a place:
+  - `&p.field`, `&p.regs[i]` and an array field used as a pointer have the
+    type `*io T`. They take no `unsafe`, as `&io_var` takes none.
+  - A reference (`&T`, `&mut T`) is a compile error, also in `unsafe`:
+    accesses through a reference are not volatile. A reference to a whole
+    `io struct`, whose declaration makes each field volatile, is accepted.
+  - No slice covers it; see "Slices".
+  - A register behind an `IoHandle` has no address at all: `&h.reg`,
+    `&h.regs[i]` and `h.regs` as a pointer or a number are compile errors,
+    since the address is private to the handle.
+- A cast of a pointer to `io` storage must keep `io` (`p as *io u8`); a cast
+  to `*T` is a compile error, also in `unsafe`. `p as usize` is accepted, and
+  a pointer made from that number needs `unsafe` by its own rule.
+- A value that holds registers (an `io struct`, or a struct with an `io`
+  field) cannot be copied, assigned, passed or returned as a whole, because
+  that copy is not one volatile access per register. A plain struct behind
+  `*io Struct` can be: the copy of the whole struct is volatile.
 - An integer literal can be assigned directly to an MMIO pointer type
   (`let dr: *io u8 = unsafe { 0x09000000 };`) -- coerces via `inttoptr`.
   As of GitHub issue #316, this requires `unsafe` like any other `*io`
@@ -5021,7 +5237,8 @@ For each record, the compiler creates linear opaque `NameCpu` and
 and a `value` field of type `Place(NameAuthority)`. The global is created
 full: its place holds `Full(Cpu(token))`, the only initial CPU token. The
 token's runtime pointer payload is zero and must never be dereferenced. No claim function can mint a
-second token. Casts to either token, extern functions carrying a token, and
+second token. Casts to either token, extern functions carrying a token (by
+value, behind a pointer or a reference, or inside another type), and
 additional zero-initialized authority globals are rejected. The declaring
 program must provide a zero-initializable `TaskMutex` type for the slot's
 lock field (GitHub issue #1096): the kernel's `TaskMutex` does not mask and
@@ -5134,6 +5351,8 @@ translation), `sfence_vma_asid(asid)` (one address space's non-global
 translations) and `sfence_vma_va(va)` (one page, every address space; #1841); and one CSR read `csrr_<csr>() -> usize` or write
 `csrw_<csr>(v: usize)` per CSR, never a CSR chosen by an operand:
 `csrr_sstatus`, `csrw_sstatus`, `csrr_sie`, `csrw_sie`, `csrr_sip`, `csrw_sip`,
+`csrsi_sstatus_sie` and `csrci_sstatus_sie` (#2228: no argument; set and clear
+`sstatus.SIE` and no other bit, as `msr_daifclr_irq` and `msr_daifset_irq` do for `DAIF.I`),
 `read_tp` (#1675: `tp`, which names the hart), `csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
 `csrw_sepc`, `csrr_scause`, `csrr_stval`, `csrr_satp`, `csrw_satp`,
 `csrr_time`, `csrr_timeh`, `csrw_stimecmp`, `csrw_stimecmph` (Sstc, #1671).
@@ -5160,11 +5379,13 @@ it is a linear struct rather than an erased view.
 
 ### Atomic Operations (GitHub issues #17 and #450)
 
-Eight intrinsics, usable only inside `unsafe { ... }`:
+Ten intrinsics, usable only inside `unsafe { ... }`:
 
 ```
 atomic_load_acquire(addr: usize) -> usize
 atomic_store_release(addr: usize, value: usize)
+atomic_load_relaxed(addr: usize) -> usize
+atomic_store_relaxed(addr: usize, value: usize)
 atomic_swap_acquire(addr: usize, value: usize) -> usize
 atomic_fetch_add_relaxed(addr: usize, value: usize) -> usize
 atomic_compare_exchange_acquire(addr: usize, expected: usize,
@@ -5183,6 +5404,8 @@ Their target-independent contracts are:
 |---|---|---|
 | `atomic_load_acquire` | load | acquire |
 | `atomic_store_release` | store | release |
+| `atomic_load_relaxed` | load | relaxed |
+| `atomic_store_relaxed` | store | relaxed |
 | `atomic_swap_acquire` | exchange | acquire |
 | `atomic_fetch_add_relaxed` | fetch-add | relaxed |
 | `atomic_compare_exchange_acquire` | compare-exchange | acquire on success, relaxed on failure |
@@ -5246,12 +5469,14 @@ anything.
 
 **Atomic cells (GitHub issue #637 stage 3).** A word shared without a lock
 is declared as an `AtomicWord` (`struct no_copy AtomicWord { private value:
-usize; }`, kernel/lib/atomic_word.tkb) and reached only through eight
+usize; }`, kernel/lib/atomic_word.tkb) and reached only through ten
 built-in operations that take a pointer to one:
 
 ```
 atomic_word_load(cell: *AtomicWord) -> usize                  // acquire
 atomic_word_store(cell: *AtomicWord, value: usize)            // release
+atomic_word_load_relaxed(cell: *AtomicWord) -> usize          // relaxed
+atomic_word_store_relaxed(cell: *AtomicWord, value: usize)    // relaxed
 atomic_word_swap(cell: *AtomicWord, value: usize) -> usize    // acquire
 atomic_word_fetch_add(cell: *AtomicWord, value: usize) -> usize   // relaxed
 atomic_word_compare_exchange(cell: *AtomicWord, expected: usize,
@@ -5291,13 +5516,15 @@ code: AtomicWord; }`) is an `AtomicWord` holding an enum's code:
 ```
 atomic_enum_store(cell: &Atomic(E), value: E)   // release store of value as usize
 atomic_enum_load(cell: &Atomic(E)) -> E         // acquire load, read back as E
+atomic_enum_store_relaxed(cell: &Atomic(E), value: E)   // the same, relaxed
+atomic_enum_load_relaxed(cell: &Atomic(E)) -> E
 ```
 
 - `E` must be an enum whose underlying type is `u8`; `Atomic(usize)` or an
   `Atomic` of a wider enum is a compile error. An integer word stays an
   `AtomicWord`.
-- The word is private to atomic_enum.tkb and only `atomic_enum_store`
-  writes it, from an `E`, so the load's `(code as u8) as E` read-back in
+- The word is private to atomic_enum.tkb and only the two stores
+  write it, from an `E`, so the load's `(code as u8) as E` read-back in
   that file carries no runtime variant check. That one shape in that file
   is the only int-to-enum cast exempt from the check.
 - Load and store only. The layout is `AtomicWord`'s, so a debugger reads
@@ -5311,6 +5538,8 @@ selected `--cpu` picks the encoding. Measured on real objdump output:
 |---|---|---|
 | `atomic_load_acquire` | `ldar` | `ldar` |
 | `atomic_store_release` | `stlr` | `stlr` |
+| `atomic_load_relaxed` | `ldr` | `ldr` |
+| `atomic_store_relaxed` | `str` | `str` |
 | `atomic_swap_acquire` | `ldaxr`/`stxr` retry loop | `swpa` |
 | `atomic_fetch_add_relaxed` | `ldxr`/`add`/`stxr` retry loop | `ldadd` |
 | `atomic_compare_exchange_acquire` | `ldaxr`/`stxr` retry loop | `casa` |
@@ -5318,7 +5547,13 @@ selected `--cpu` picks the encoding. Measured on real objdump output:
 | `atomic_compare_swap_acquire` | `ldaxr`/`stxr` retry loop | `casa` |
 | `atomic_compare_swap_acq_rel` | `ldaxr`/`stlxr` retry loop | `casal` |
 
-The load and store are inline asm rather than LLVM atomics because the
+A relaxed load or store orders nothing. It is for a word that one CPU's
+interrupt shares with the code it takes (GitHub issue #2182), and it is the
+instruction of a plain access: what it adds is that the compiler neither
+splits nor repeats it. Another CPU that reads such a word learns nothing about
+other memory.
+
+The acquire load and the release store are inline asm rather than LLVM atomics because the
 OCaml bindings expose no ordering on `build_load`/`build_store` -- there is
 no `set_ordering` and no `build_fence` in LLVM 19's bindings. Nothing is
 lost by naming them: `ldar`/`stlr` are ARMv8.0 baseline and have no LSE
@@ -5494,7 +5729,11 @@ fn touch(arr: borrow places(Node)[b, n], i: usize @ k) {
   a stable static (`i: usize @ k`) for a take and a put to name the same
   element.
 - In a place_borrow arm the array cannot be used; the element is restored
-  when the arm ends.
+  when the arm ends. The arm could still reach the array by another parameter,
+  so a call may not give one array, or a struct and an array in it, to two
+  parameters when the callee lends an element of one of them with place_borrow,
+  itself or in a function that it gives both to (GitHub issue #2251). A call
+  through a function pointer or of an `extern fn` is judged as if it did.
 - `places_keep(arr)` keeps an array for the rest of the program.
 - `slots(P)[b, n]` (second phase) is an array whose elements are places
   holding a stored value of a named linear indexed struct `P`: element
@@ -5634,7 +5873,7 @@ global (`private let mut connections: RegionPool(Node);`), taken with
 `region_pool_lock(&connections)` and given back with `region_pool_unlock`.
 `region_pool_grow(pool, chunk)` takes a byte region (`region(u8)`, from the
 page allocator or a declared `[u8; N]`) as a new chunk, or gives it back as
-`TooSmall`; `region_pool_shrink(pool)` gives a chunk whose slots are all
+`TooSmall` or `Misaligned` (below); `region_pool_shrink(pool)` gives a chunk whose slots are all
 free back as a byte region. `region_alloc`, `region_give`, `region_take`
 and `region_free` are overloaded for a pool; a handle names its chunk, slot
 and generation. Pool allocation returns `RegionPoolAlloc(T)::Allocated(slot)`,
@@ -5642,21 +5881,45 @@ and generation. Pool allocation returns `RegionPoolAlloc(T)::Allocated(slot)`,
 continue to return `RegionAlloc(T)`. Callers must handle every outcome; growing
 a chunk cannot remedy `Exhausted`.
 
+A chunk holds the pool's own words and then the records, so it has a least
+size and an alignment (GitHub issues #2444, #2540):
+
+- The chunk must start at a multiple of `alignof(usize)`. A chunk cut out of
+  a declared array is checked at compile time: the array needs `align(8)`
+  (`align(4)` on a 32-bit target) or more, and the offset of the chunk must be
+  a multiple of that. For any other chunk `region_pool_grow` checks the
+  address and answers `RegionGrow(T)::Misaligned(chunk)`.
+- The records start at a multiple of `alignof(T)`, whatever the chunk's own
+  address is, so a `struct T align(64)` keeps its alignment in a pool. The
+  bytes that this skips are lost to the chunk.
+- The smallest chunk is `56 + max(alignof(T), 16) + sizeof(T)` bytes. A
+  smaller one is a compile error where the size is a constant, and
+  `TooSmall` at run time otherwise. The error names the record, its size and
+  the chunk's size.
+- The type of a region from the page allocator does not say its size. Such a
+  call gives the size as a third argument,
+  `region_pool_grow(pool, chunk, CHUNK_PAGES * PAGE_SIZE)`, and leaving it out
+  is a compile error. A constant is checked as above; a value known only at
+  run time is allowed. A chunk shorter than the third argument is `TooSmall`,
+  so a wrong constant is not trusted.
+
 A pool is `no_copy`: copying or replacing its whole value is a compile error,
 so its lock, membership and generation counter cannot be duplicated or rewound
 through ordinary value operations.
 
-On the supported 64-bit pool targets, the pool body is three words (24 bytes):
+The pool body is three words (24 bytes on a 64-bit target, 12 on a 32-bit one):
 lock, chunk-list head, and last-issued allocation generation. Successful
-allocation issues a fresh stamp from 1 through `2^46 - 1` under the pool guard;
+allocation issues a fresh stamp under the pool guard, from 1 through `2^46 - 1`
+on a 64-bit target and `2^32 - 1` on a 32-bit one (GitHub issue #2421);
 `Full` does not consume one. The counter survives shrinking every chunk and
 regrowing at the same address, and never wraps. Exhaustion is permanent for
 that pool's lifetime, including after shrink/grow. Existing live handles can
 still be taken, pinned, retired and freed. This is a pool-wide allocation
 budget, rather than a per-slot reuse budget.
 
-Per slot the pool keeps one word: state in bits 0-1, pin count in bits 2-17,
-and generation in bits 18-63. Freeing clears the state word; the next
+Per slot the pool keeps 8 bytes. The first word has the state in bits 0-1 and
+the pin count in bits 2-17. The generation is in bits 18-63 of a 64-bit word;
+with 32-bit words it is the second word. Freeing clears the state word; the next
 allocation supplies a fresh generation. Chunk layout, handle size and pin
 size are unchanged. Freshness is maintained by the trusted builtin; indexed
 linear ownership checks pool identity and consumes permissions, but does not
@@ -5712,9 +5975,8 @@ match region_unpin(p) {                          // no pool lock needed
   permission. `region_slot_abandon` also accepts it, retaining the memory.
 - `region_unpin` and `region_retire` are a compare-exchange on the slot's
   word with acquire-release ordering (`atomic_compare_exchange_acq_rel`):
-  the last holder sees every other holder's accesses. A slot's word keeps
-  its state in bits 0-1, its pin count in bits 2-17 and its generation
-  above; a slot at the pin limit refuses a new pin as `Stale`.
+  the last holder sees every other holder's accesses. A slot at the pin limit
+  (65535 pins) refuses a new pin as `Stale`.
 - A kernel table that keeps an object's identity as two numbers names it
   with `region_handle_from(guard, address, generation)` (a wrong pair is
   only ever `Stale` at the pin), reads them back from a pin with
@@ -5743,7 +6005,12 @@ so holding costs no storage. A Held slot is not Live: `region_take` and
 `region_pin` refuse it. `region_probe_held(guard, held)` answers
 `RegionHeldProbe(T)::Held(view)` while the slot is Held under that
 generation, else `Stale`; `region_held_record(view)` reads the record for
-the view's life and `region_held_view_drop` ends it.
+the view's life and `region_held_view_drop` ends it. The answer is a fact of
+that hold of the lock (GitHub issue #2140): neither the view nor a reference
+from it can be used after the guard is released, also when the lock is taken
+again; the caller probes again. An owner that keeps the slot Held by other
+means, such as a count that every `region_take_held` checks, is made by a
+function that takes the view by `sink` and returns a type of its own.
 `region_take_held(guard, held)` gives the permission back out as an Out
 slot (`RegionTake(T)::Taken`), once: a second take is `Stale`.
 `region_held_none__T()` is a reference no slot answers to;
@@ -5811,6 +6078,10 @@ and immutable, non-address-taken `usize` scalar bindings. Arithmetic
 that supplies a local value must already be proved free of machine wrap.
 Unresolved or unproved obligations remain errors. Accepted affine call
 proofs emit an obligation for the existing Z3 replay.
+
+The name of a generic struct belongs to it alone: no function, constant, global
+or type may share it. Its parameters differ from each other, its fields too, and
+a value argument must fit the integer type of its parameter.
 
 A function that takes a parameter of generic struct type with a bare name
 in a value position (`fn pick(b: &B(N))`) is generic over that value
@@ -6019,9 +6290,12 @@ For an unusually large record, use
 storage explicitly. All three operands must be direct addresses of records
 of the same publication type, rooted in three distinct by-value storage
 bindings. Field access through ordinary records and indexing fixed arrays
-preserve the root. Raw or borrowed references, slices, returned places,
-and multiple fields or elements of one root cannot establish this
-separation. The destination has the same guarantees as in the two-argument
+preserve the root. Instead, an operand may be a field of the struct that a
+`&mut` binding refers to. It is separate from another field of the same
+struct through the same binding, and from a variable that is only a record or
+an array of records (GitHub issue #2182). Other references, raw pointers,
+slices, returned places, and two fields or elements of one variable cannot
+establish this separation. The destination has the same guarantees as in the two-argument
 form. The scratch payload may be overwritten even when the copy returns
 zero. If the first sequence load was nonzero, the operation clears the
 scratch publication word before writing the payload, so a touched scratch
@@ -6089,10 +6363,11 @@ position; `protocol` itself is the one contextual keyword.
 
 - `state Name[params] attrs;` -- `access write` grants the CPU authority over
   the retained span, `device` makes the span device-accessible once entered
-  from a non-device state (publication). A state may not have both.
+  from a non-device state (publication). Only a device protocol's `tx` state may
+  have both (below, GitHub issue #2550).
 - `state Name[params] attrs { f: T = k; ... }` (GitHub issue #1395) -- the
   state's owner also carries data fields: a scalar type each and an integer
-  literal initial value. An edge into a state carries each field the input
+  literal initial value that fits it (0 or 1 for `bool`). An edge into a state carries each field the input
   state declares with the same name and type and gives every other field its
   initial value (`P_init` initialises them all). So a ring's cursor travels
   with the owner across publish and completion, and exclusivity over it is
@@ -6234,14 +6509,16 @@ Generated code rule (GitHub issue #786). Every function the compiler derives
    default, `.text.<name>` under `--no-frame-pointers`; `.rodata.`/`.data.`/`.bss.<name>` by kind), and
    the kernel links with `--gc-sections`.
 A generator that cannot meet all three is not accepted. Protocol code is
-internal; its element accessors (`_read`, `_write`), device spans (`_span`,
+internal; its element accessors (`_read`, `_write`, `_store`, `_push`), device spans (`_span`,
 `_span_at`), `_release`, witness `_spend` and snapshot `_value` are `inline`.
 `--generate protocol-source <dir>` writes each protocol's generated source as
 `<dir>/<Name>.tkb` and exits, so a diagnostic that points into `<protocol
 Name>` can be read against it; only the declaration is validated.
 
 Rejected: unknown or duplicate states, outcomes, actions or labels; arity
-mismatches; unbound or shadowing identities; witnesses no observation of the
+mismatches; unbound or shadowing identities; a name given twice among the
+protocol's parameters and the region's base, or a state parameter that has the
+base's name; witnesses no observation of the
 input state produces; a witness with no arguments (it carries no request
 identifier); a transition out of a `device` state to any non-device state
 without a `completes` or `quiesces` witness; states unreachable from `init` (they would need an
@@ -6282,9 +6559,10 @@ that no other code can split:
   never reads a dirty `tx` cell, never writes an `rx` cell with a dirty
   line, and the CPU never reads a stale copy. A protocol without a `split`
   holds every cell from its initial state on. `make modelcheck` checks
-  `TxTransfer`, `RxTransfer` and `PacketBuffer` under
+  `TxTransfer`, `RxTransfer`, `PacketBuffer`, `LiveTable` and `LiveRing` under
   `kernel/models/protocols/`, and as fault controls their models emitted
-  with `--internal-tla-omit-cache publish` or `finish`, which leave that step
+  with `--internal-tla-omit-cache publish`, `finish` or `store` (the clean of
+  what the CPU writes in a `device access write` state), which leave that step
   out of the model only (the generator always emits it); a control that
   would leave nothing out is an error. A `snapshot` observation (GitHub
   issue #801) is one model step per held cell: the generated per-element
@@ -6300,7 +6578,8 @@ that no other code can split:
   `DmaDeviceSpan` of protected fixed DMA allocations: tied to the borrowed
   owner, it cannot be stored, passed to a retaining parameter, or used after
   the owner moves, and `unsafe { dma_span_address(span) }` remains the only
-  address export. No device state has a write function, and only an `access
+  address export. No device state has a plain write function: a `device access
+  write` state (below) has publishing operations instead. Only an `access
   read` tx state (below) has a read function. A
   CPU-access state has a span only when it is declared `access write
   addressed`: for a structure that holds its own address (an xHCI Link TRB)
@@ -6356,6 +6635,45 @@ that no other code can split:
   a direction, a direction on any other edge or in any other protocol, and
   a device state published both `tx` and `rx`.
   `linux_user/protocol_txrx` runs the packet shape.
+- `state Live[req] device access write;` (GitHub issue #2550) is memory that
+  the device reads while the CPU writes it: a descriptor table, a ring with a
+  moving index, an array of pointers. It is accepted only where the device
+  reads the region (a `tx` state), and never with `addressed`. The state has
+  the spans of every device state, so its address comes from the owner. The
+  CPU has no `_write` and no `_read` there, only operations that the compiler
+  gives their order. There are two kinds.
+  - A table, which is a state without the ring edge below. `P_S_store(s: borrow
+    P_S[...], i: usize @ k, value: T) where k < N` stores one whole element,
+    cleans its cache lines and executes the publication barriers, so the
+    element is visible to the device when the call returns: before any index,
+    doorbell or command that the CPU writes later.
+  - A ring, whose device reads entries up to an index that the CPU moves. Its
+    state has one edge that says so: `transition kick(Live[req]) first ring
+    last idx -> Live[fresh again];`. The region is one element, a struct that
+    is not packed. `ring` is its array of entries, with a power of two of them
+    and at most 32768, and `idx` is a `u16`, the free-running count of entries
+    (virtio's avail ring). `P_S_push(s: borrow mut P_S[...], value: E)` stores
+    the entry at the count modulo the length and adds one to the count, which
+    is a private field of the owner. It moves no index and cleans nothing. The
+    edge `P_kick` cleans the region, so every pushed entry is visible, then
+    stores the count into `idx`, then cleans again, and only then calls the
+    lowering, which may ring a doorbell. `P_S_pushed(s)` reads the count. The
+    publishing edge into the state writes zero to `idx` before its clean.
+
+    So the driver never supplies an index, and there is no operation that
+    moves one before its entries. Rejected: `first` without `last`; a kick
+    whose input is not a `device access write` state or whose result is another
+    state; a second pair of fields in one protocol; a `device access write`
+    state of such a protocol without a kick; and an edge into the ring from a
+    device state that does not count.
+
+  The compiler cannot see, and the declaring file must state: that no more
+  entries are pushed than the device has consumed plus the ring's length; that
+  an element which is stored again is not in use by the device; that `idx` is
+  the field the device reads first; and that a structure with an index is
+  declared as a ring and not as a table. `linux_user/protocol_live` runs both
+  kinds, and `kernel/models/litmus/VirtioAvail` is the check of the order
+  between an entry and the index.
 - `access read` grants element reads only (`P_S_read`, no `P_S_write`).
   It is never combined with `access write`, so a read-only state stays
   distinct from writable ones. On a `device` state it is accepted only when
@@ -6412,7 +6730,22 @@ moved across functions.
 - `extern fn name(params) -> ret;` declares an externally-defined
   (assembly-implemented) function, emitting an LLVM `declare`. `extern
   fn` is **not** overloadable -- its unmangled symbol name is an external
-  ABI contract.
+  ABI contract. A call needs `unsafe` (GitHub issue #2137): the compiler sees
+  no body, so the caller shows that the function's condition holds. For the
+  same reason the name is no function value, inside `unsafe` either. An extern
+  that is safe for every argument gets one wrapper that says so, and the rest
+  of the program calls that:
+
+  ```takibi
+  extern fn cpu_offset_asm() -> usize !{};
+  // Safe for every caller: it reads one register.
+  inline fn cpu_offset() -> usize !{unsafe} {
+      return unsafe { cpu_offset_asm() };
+  }
+  ```
+
+  The wrapper says in its own effect row what the extern's row says. An extern
+  without a row may mask interrupts, and so may a wrapper of it.
 - A call of a function's name calls the function, whatever else has the
   name. It is a compile error while a function value of that name is in
   scope: a parameter, a local, a loop variable, a match payload or a global
@@ -6481,7 +6814,10 @@ moved across functions.
   needs none), `fpsr`, `fpcr` (`usize`). The generated stack allocation is
   rounded up to preserve AArch64's 16-byte SP alignment. Field declaration
   order is free -- offsets are
-  computed from whatever order the struct itself declares. `dispatch` is
+  computed from whatever order the struct itself declares. Each key stands
+  once, in any order. The declaration defines the symbol `name`, so no function
+  with a body and no other `exception_entry` or `exception_restore` may have
+  that name; an `extern fn` of the name is how a program calls it. `dispatch` is
   called with the frame's own stack address (as `usize`) after the save
   (and `before`, if given) and must return a `usize`, the frame address to
   resume from (unchanged from the hand-written convention it replaces).
@@ -6611,9 +6947,13 @@ moved across functions.
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding
   `always-inline` pass. Takibi does not otherwise inline ordinary `fn`
-  definitions implicitly. `-g` builds currently disable the inlining pass
-  to keep GDB stepping and local-variable visibility stable; use a
-  non-`-g` build when checking object-code inlining behavior.
+  definitions implicitly. A `-g` build inlines only a wrapper of an extern
+  function, that is, an `inline fn` whose whole body is one `unsafe` call of an
+  extern with plain arguments: names, literals, their fields and addresses
+  (GitHub issue #2137). The assembly behind it may read its return address or
+  its caller's frame, which must be the same caller in both builds. Every other
+  function keeps its call there, for GDB stepping and local-variable
+  visibility; use a non-`-g` build when checking object-code inlining behavior.
 - `noinline fn name(params) -> ret { ... }` is `inline`'s opposite: it
   emits LLVM's `noinline` function attribute, an explicit, permanent
   guarantee that this function keeps its own call site and its own stack
@@ -6710,14 +7050,11 @@ what its signature states.
   ```
 - Bounds are validated against the chosen base's own representable range
   at parse time (e.g. `{0..<300 as u8}` is a compile error; `i64`/`u64`
-  impose no upper-bound check, since their true range doesn't fit the
-  bound-storage representation anyway). Bounds themselves are stored as
-  native signed integers in the compiler. Within the language's 64-bit
-  literal representation, a non-negative value with its sign bit set is
-  rejected rather than reinterpreted as a negative bound. As elsewhere in
-  the language, a digit string wider than 64 bits has already wrapped to its
-  low 64 bits in the lexer before this bound-specific check. Negative bounds
-  remain available through arithmetic such as `0 - 1`.
+  impose no upper-bound check). A bound is stored as a native signed integer
+  of the compiler, so it has to be in `-2^62..<2^62` for every base: a range
+  such as `{0xF000000000000000..<0xF000000000000002 as u64}` cannot be
+  written (GitHub issue #2439). Negative bounds are available through
+  arithmetic such as `0 - 1`.
 - A range is a claim about the value the machine has. A cast is evaluated
   at its operand's type and then at its target, at every step of a nested
   one. A range over a counter whose type is still open must fit the type
@@ -7059,6 +7396,19 @@ Currently gates these categories:
   `unsafe` when the result is again a raw pointer, nor when the place is
   reached through a reference, a slice or a variable. In `unsafe { &p.f }` the
   expected type still decides which reference is made.
+- A write through a raw pointer `*T` or `*align(N) T` (GitHub issue #2158):
+  `*p = v`, `p.f = v`, `p[i] = v`, a part at any depth such as
+  `p.rows[i].f = v`, the compound forms, `zero_fill(p)`, `field_put`,
+  `place_take` and `place_put` on a field behind `p`, `publish_begin(p)`, the
+  target of `publish_copy`, and a store or a commit through a publish token
+  that is a raw pointer. A `&T` becomes a `*T` freely, so the pointer does not
+  show that the program may change the storage. No mark is needed for a place
+  reached through a `&mut T`, a slice or a variable, for `zero_fill(&v)` of
+  such a place, nor for `guarded_ref(g, p.f) = v`, where the guard is the
+  evidence. An `AtomicWord` keeps its operations without a mark: it is the
+  type for a word that changes while shared. Registers (`*io T`, `io struct`)
+  keep the rules below. Like any `unsafe`, the mark also covers an index
+  inside it whose bounds are not proved, so keep such an index out of it.
 - A literal written where a pointer is expected, without a cast, follows the
   rules of the literal with that cast: null, alignment, handles, private
   types and pointees that claim more than their bytes.
@@ -7123,18 +7473,22 @@ Currently gates these categories:
   source contains no_copy or guarded_by storage, or a publish record. This erases the type-level
   protection used by the bulk-access gate and requires an explicit trust
   boundary, even when the source's value bits have no restricted pattern.
+- The same cast in the other direction (GitHub issue #2391): a pointer,
+  reference or slice cast to a raw pointer to a different type that contains
+  such storage. Whoever else uses the bytes does not follow the record's
+  rules. A literal address keeps the rule for literal addresses.
 
 An integer, a `bool` or a pointer cannot be cast to a function pointer, a
 variant, an array or a struct at all, inside `unsafe` either (GitHub issue
 #2038). A function pointer comes from a function's name.
 
-The compiler does **not** yet ask for `unsafe` on a raw pointer dereference,
-on field access or indexing through a raw pointer, on a call of an `extern
-fn`, or on a literal that makes an authority. These still carry the
+The compiler does **not** yet ask for `unsafe` on a read through a raw
+pointer, on any access through an `*io T`, or on a literal that makes an
+authority. These still carry the
 obligations of [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 8, and
-#2137 makes `unsafe` required there. Until then `unsafe` around a raw access or
-a direct call of an `extern fn` is accepted and never reported as unnecessary,
-so code can be marked before the rule. Pointer arithmetic alone needs none and
+#2137 makes `unsafe` required there. Until then `unsafe` around a raw access
+is accepted and never reported as unnecessary, so code can be marked before the
+rule. Pointer arithmetic alone needs none and
 will not.
 
 `unsafe` is also not extended to an exhaustive enum's runtime variant check
@@ -7210,6 +7564,15 @@ propagated unsafe effects, so a safe caller can invoke a named trusted mint.
 Path spellings are normalized lexically, including absolute/relative paths,
 `.` and `..`. Generic instance positions retain the original source boundary.
 Compiler-generated region primitives have their own virtual trusted source.
+
+A file declared with repeatable `--extern-call-file <path>` (GitHub issue
+#2137) may use `unsafe` for one thing: a single call of an `extern fn` with
+plain arguments, which are names, literals, variants, their fields and
+addresses. Anything else in that `unsafe`, an index, a cast, another call or a
+second statement, is refused there, so listing a large file for its extern
+calls grants it no raw access. An entry that marks no extern call, or that is a
+mint file too, is an error. `--facts DIR` counts these calls per file in
+`DIR/externcalls.tsv`, apart from the raw sites of `rawsites.tsv`.
 
 This policy changes neither pointer representation nor runtime behavior. It
 confines trust, rather than proving the physical claims within a declared mint
@@ -7536,11 +7899,33 @@ uart.imsc = 0;
 ```
 
 - `name: type at OFFSET;` places a register; `at` is a word only in this
-  position. Types are fixed-width integers and arrays of them. A register
-  that is not naturally aligned, or that overlaps the one before it, is
-  refused; gaps are reserved bytes.
-- An `io struct` is never a value: a global, local, parameter or return of
-  that type is refused (a pointer, a reference, `sizeof` and `offsetof`
+  position. Types are fixed-width integers and arrays of them, and the
+  register words of the next item. A register that is not naturally
+  aligned, or that overlaps the one before it, is refused; gaps are
+  reserved bytes.
+- A register may have the type of a struct declared before the block whose
+  only field is one `private` `u32` (GitHub issue #2494). It is a 32-bit
+  register, read and written as a whole by one volatile access, and its
+  value is one that only the struct's own file can build: a number, or a
+  struct of another name, is a type error. Nothing wider is accepted. The
+  field must be exactly `u32` (no other integer, refinement, `io` type,
+  pointer, array or struct), it must be private, and the struct has no
+  second field, no `packed`, `be`, `align(N)`, `no_copy` or other modifier,
+  no static parameters and no `guarded_by`. An array of such words is
+  refused.
+
+  ```takibi
+  // dma_address.tkb; no other file can make a BusLow
+  struct BusLow { private word: u32; }
+  fn bus_low(span: borrow DmaDeviceSpan) -> BusLow !{unsafe} { ... }
+
+  // a driver
+  io struct DeviceRegs { ring_low: BusLow at 0x18; }
+  regs.ring_low = bus_low(span);
+  regs.ring_low = 0x1000;            // refused: an integer is not a BusLow
+  ```
+- An `io struct` is never a value: a global, local, parameter, return or
+  variant payload of that type is refused (a pointer, a reference, `sizeof` and `offsetof`
   are allowed). Every access to its fields is volatile.
 - `IoHandle(T)` is a copyable handle whose address is private to the
   built-in. `io_handle_attach(&h, window)` consumes a byte region and

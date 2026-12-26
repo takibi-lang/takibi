@@ -1,6 +1,6 @@
 /* GitHub issue #1844 slice 27: riscv_trap_entry's dispatch, called with the
  * saved frame's address in a0 and interrupts masked. It goes on to one of the
- * two roots of kernel_trap.tkb, which return the frame to resume.
+ * two roots of kernel_trap.tkb or trap.tkb, which return the frame to resume.
  *
  * AArch64 has a vector slot for each kind of trap. The takibi-hardware core's
  * stvec is direct mode only, so one entry takes both, and they are parted

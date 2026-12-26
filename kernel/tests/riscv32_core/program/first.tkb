@@ -15,7 +15,7 @@
 use "kernel/tests/riscv32_core/program/user.tkb";
 
 // In the data segment.
-let mut status: usize = 40;
+private let mut status: AtomicWord = atomic_word_initial(40);
 
 const TERMIOS_BYTES: usize = 36;
 const DEEP_BYTES: usize = 9000;
@@ -34,7 +34,7 @@ const DEEP_SUM: usize = 1142550;
 private fn deep_stack() -> usize !{unsafe} {
     let mut deep: [u8; DEEP_BYTES];
     for i: usize in 0..<DEEP_BYTES { deep[i] = (i & 0xFF) as u8; }
-    if (user_syscall(SYS_IOCTL, 0, TCGETS, (deep as *u8) as usize) != 0) { return 0; }
+    if (unsafe { user_syscall(SYS_IOCTL, 0, TCGETS, (deep as *u8) as usize) } != 0) { return 0; }
     let mut sum: usize = 0;
     for i: usize in TERMIOS_BYTES..<DEEP_BYTES { sum = sum + (deep[i] as usize); }
     return sum;
@@ -46,19 +46,20 @@ private fn read_key(name: *u8) !{unsafe} {
         UserKey::Key(received) => {
             put(name);
             put(": key ");
-            put_key();
+            put_key(received);
             put("\n");
-            status = status + 1;
+            atomic_word_store(&status, atomic_word_load(&status) + 1);
         }
     }
 }
 
 // Entry k is red 17 k, green 17 (15 - k), blue 17 (5 k modulo 16).
 private fn fb_colours(fd: usize) -> bool !{unsafe} {
+    let mut colours: [u32; 16];
     for k: usize in 0..<16 {
-        fb_colour_put(k, ((17 * k) << 16 | (17 * (15 - k)) << 8 | 17 * ((5 * k) & 15)) as u32);
+        colours[k] = ((17 * k) << 16 | (17 * (15 - k)) << 8 | 17 * ((5 * k) & 15)) as u32;
     }
-    return fb_colours_set(fd);
+    return fb_colours_set(fd, colours as [const u32; 16..]);
 }
 
 private fn fb_colour(x: usize, y: usize) -> usize {
@@ -72,7 +73,8 @@ private fn fb_draw(pixels: usize, width: usize, height: usize, line: usize) !{un
         let row: *u8 = bytes_at(pixels + y * line);
         let mut x: usize = 0;
         while (x < width) {
-            row[(x / 2) as isize] = (fb_colour(x, y) | (fb_colour(x + 1, y) << 4)) as u8;
+            // Inside the mapping of `height` lines.
+            unsafe { row[(x / 2) as isize] = (fb_colour(x, y) | (fb_colour(x + 1, y) << 4)) as u8; }
             x = x + 2;
         }
         y = y + 1;
@@ -112,8 +114,9 @@ private fn fb_picture(name: *u8) -> usize !{unsafe} {
     let pixels: usize = fb_map(fd, bytes, PROT_READ_WRITE, 0);
     if (pixels % PAGE_BYTES != 0) { return 10; }
     // The mapping stays when the descriptor goes.
-    if (user_syscall(SYS_CLOSE, fd, 0, 0) != 0) { return 11; }
-    if (user_syscall(SYS_MPROTECT, pixels, PAGE_BYTES, PROT_READ) != EACCES) { return 12; }
+    if (fd_close(fd) != 0) { return 11; }
+    // Refused, so the mapping can still be written.
+    if (unsafe { user_syscall(SYS_MPROTECT, pixels, PAGE_BYTES, PROT_READ) } != EACCES) { return 12; }
     fb_draw(pixels, shape.width, shape.height, shape.line);
     // The program's own view, which says nothing about the device's.
     let last: *u8 = bytes_at(pixels + (shape.height - 1) * shape.line + (shape.width - 1) / 2);
@@ -151,5 +154,5 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
     }
     read_key(name);
     read_key(name);
-    return status;
+    return atomic_word_load(&status);
 }

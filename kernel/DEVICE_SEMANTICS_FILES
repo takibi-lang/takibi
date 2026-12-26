@@ -11,6 +11,8 @@
 
 # The xHCI producer rings: completion events and the confirmed halt/reset.
 kernel/platform/rpi5/usb_xhci_rings.tkb
+# The xHCI device context base address array: a confirmed halt/reset quiesces.
+kernel/platform/rpi5/usb_xhci_bus.tkb
 
 # The virtio-net packet pool: a used RX entry or TX used-index advance ends device access.
 kernel/drivers/net/virtio_net_tx_dma.tkb
@@ -20,3 +22,5 @@ kernel/drivers/net/rp1_gem_desc.tkb
 
 # The modern virtio-mmio used rings: a copy grants nothing; a confirmed reset quiesces.
 kernel/drivers/virtio_used.tkb
+# Their descriptor tables and avail rings: an index moves only after its entries are visible.
+kernel/drivers/virtio_queue.tkb

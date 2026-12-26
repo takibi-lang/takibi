@@ -5,7 +5,7 @@ from buildcheck_asid_boot_config import (
     BOOT_READER, BOOT_WRITER, handoff_instruction_problems, image_problems,
     section_records, symbol_records,
 )
-from check_asid_boot_config import ASID, BOOT, ENTRIES, PATH, evidence_counts, layout_problems, read_sources, source_problems
+from check_asid_boot_config import ASID, BOOT, ENTRIES, PATH, ROOT_FILE, evidence_counts, layout_problems, read_sources, source_problems
 from control_patch import replace_in_function, replace_once
 from pass_line import CaseCount, report_pass
 
@@ -20,14 +20,17 @@ def expect(ok, label):
 def handoff_instruction_controls():
     storage = 0x8160
     writer = [
-        'adrp x26, 0x8000 <preceding_symbol+0x40>',
-        'add x26, x26, #0x160',
-        'ldr x24, [sp, #0x10]',
-        'mov x0, x26',
-        'stp x24, x25, [x26]',
+        'stp x29, x30, [sp, #-0x40]!',
+        'mov x29, sp',
+        'adrp x23, 0x8000 <preceding_symbol+0x40>',
+        'mov x21, x0',
+        'mov x20, x2',
+        'add x23, x23, #0x160',
+        'stp x0, x2, [x23]',
+        'mov x0, x23',
         'bl 0x2000 <kernel_boot_publish_secondary_root>',
-        'mov x0, x24',
-        'mov x1, x25',
+        'mov x0, x21',
+        'mov x1, x20',
         'bl 0x4000 <kernel_mmu_activate>',
     ]
     reader = [
@@ -37,24 +40,36 @@ def handoff_instruction_controls():
         'bl 0x4000 <kernel_mmu_activate>',
     ]
 
-    def problems(primary=writer, secondary=reader, base=storage):
+    def problems(primary=writer, secondary=reader, base=storage, got=0):
         instructions = [(pc + 4 * i, text, name)
                         for pc, name, body in ((0x1000, BOOT_WRITER, primary),
                                                (0x3000, BOOT_READER, secondary))
                         for i, text in enumerate(body)]
-        return handoff_instruction_problems(instructions, base)
+        return handoff_instruction_problems(
+            instructions, base, lambda address: got if address == 0x86b8 else None)
 
     expect(not problems(), 'linked handoff pair accesses')
-    reordered_setup = [*writer[:2], writer[4], writer[3], *writer[5:]]
-    expect(not problems(reordered_setup), 'same valid publish argument setup after store')
-    expect(problems(writer[:4] + writer[5:]), 'missing producer store')
-    expect(problems(writer[:4] + writer[5:] + writer[4:5]), 'store after activation')
-    expect(problems(writer[:4] + ['stp w24, w25, [x26]'] + writer[5:]), 'narrow store')
-    expect(problems(writer[:4] + ['stp x24, x25, [x26, #8]'] + writer[5:]), 'wrong store offset')
-    expect(problems(writer[:6] + ['mov x0, x25', 'mov x1, x24'] + writer[8:]), 'swapped primary inputs')
-    caller_saved = [word.replace('x24', 'x12') for word in writer]
+    expect(not problems([*writer[:2], writer[2], writer[5], *writer[3:5], *writer[6:]]),
+           'same accesses in another valid order')
+    through_got = [*writer[:5], 'ldr x23, [x23, #0x6b8]', *writer[6:]]
+    expect(not problems(through_got, got=storage), 'record address from its GOT slot')
+    expect(problems(through_got, got=storage + 16), 'GOT slot of another symbol')
+    expect(problems(through_got[:5] + ['ldr x23, [x23, #0x6c0]'] + through_got[6:], got=storage),
+           'load from outside the GOT slot')
+    expect(problems(writer[:6] + writer[7:]), 'missing producer store')
+    expect(problems(writer[:6] + writer[7:] + writer[6:7]), 'store after activation')
+    expect(problems(writer[:6] + writer[7:9] + ['stp x21, x20, [x23]'] + writer[9:]),
+           'store after publication')
+    expect(problems(writer[:6] + ['stp w0, w2, [x23]'] + writer[7:]), 'narrow store')
+    expect(problems(writer[:6] + ['stp x0, x2, [x23, #8]'] + writer[7:]), 'wrong store offset')
+    expect(problems(writer[:6] + ['stp x0, x0, [x23]'] + writer[7:]), 'one value stored twice')
+    expect(problems(writer[:6] + [writer[7], writer[6]] + writer[8:]), 'address stored as the L1 word')
+    expect(problems(writer[:7] + writer[8:]), 'publication gets another address')
+    expect(problems(writer[:9] + ['mov x0, x20', 'mov x1, x21'] + writer[11:]), 'swapped primary inputs')
+    expect(problems(writer[:7] + ['ldr x21, [sp, #0x10]'] + writer[7:]), 'instruction the check cannot follow')
+    caller_saved = [word.replace('x21', 'x12') for word in writer]
     expect(problems(caller_saved), 'published argument in caller-saved register')
-    expect(problems(writer + ['b 0x1014 <address_space_initialize_boot_root+0x14>']),
+    expect(problems(writer + ['b 0x1014 <boot_root_activate+0x14>']),
            'branch can bypass handoff stores')
     expect(problems(secondary=reader[:2] + ['ldp w0, w1, [x8]'] + reader[3:]), 'narrow load')
     expect(problems(secondary=reader[:2] + ['ldp x1, x0, [x8]'] + reader[3:]), 'swapped secondary inputs')
@@ -101,17 +116,22 @@ def main():
         (BOOT, replace_in_function(sources[BOOT], 'fn address_space_initialize_boot_root(',
                                   'page_run_owner_transfer(run);', '')),
         (BOOT, replace_in_function(sources[BOOT], 'fn address_space_initialize_boot_root(',
-                                  'kernel_mmu_activate(l1_physical, numeric_asid);\n            '
-                                  'address_space_backing_root0.backing.l1_physical = l1_physical;',
-                                  'address_space_backing_root0.backing.l1_physical = l1_physical;\n            '
-                                  'kernel_mmu_activate(l1_physical, numeric_asid);')),
-        (BOOT, replace_in_function(sources[BOOT], 'fn address_space_initialize_boot_root(',
-                                  'address_space_backing_root0.secondary.asid = numeric_asid;',
-                                  'address_space_backing_root0.backing.asid = numeric_asid;')),
-        (BOOT, replace_in_function(sources[BOOT], 'fn kernel_mmu_init_secondary(',
-                                  'address_space_backing_root0.secondary.l1_physical,',
-                                  'address_space_backing_root0.backing.l1_physical,')),
-        (BOOT, sources[BOOT] + '\nfn overwrite_handoff() { address_space_backing_root0.secondary.asid = 0; }\n'),
+                                  'boot_root_activate(l1_physical, branch_table_physical, numeric_asid, generation);',
+                                  'boot_root_activate(branch_table_physical, l1_physical, numeric_asid, generation);')),
+        (ROOT_FILE, replace_in_function(sources[ROOT_FILE], 'fn boot_root_activate(',
+                                       'address_space_backing_root0.secondary.asid = asid;',
+                                       'address_space_backing_root0.backing.asid = asid;')),
+        (ROOT_FILE, replace_in_function(sources[ROOT_FILE], 'fn boot_root_activate(',
+                                       'kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);', '')),
+        (ROOT_FILE, replace_in_function(sources[ROOT_FILE], 'fn boot_root_activate(',
+                                       'kernel_mmu_activate(l1_physical, asid);', '')),
+        (ROOT_FILE, replace_in_function(sources[ROOT_FILE], 'fn kernel_mmu_init_secondary(',
+                                       'address_space_backing_root0.secondary.l1_physical,',
+                                       'address_space_backing_root0.backing.l1_physical,')),
+        (ROOT_FILE, replace_once(sources[ROOT_FILE], 'private let mut address_space_backing_root0',
+                                 'let mut address_space_backing_root0')),
+        (ROOT_FILE, sources[ROOT_FILE] + '\nfn overwrite_handoff() !{unsafe} { unsafe { address_space_backing_root0.secondary.asid = 0; } }\n'),
+        (ROOT_FILE, sources[ROOT_FILE] + '\nprivate let mut another: usize;\n'),
     ]
     for path in ENTRIES:
         changes.extend([

@@ -1,0 +1,16 @@
+// GitHub issue #2182: an interrupt whose frame returns to the user interrupted
+// no kernel code, so no preempt_off block was open. The frame's type is the
+// evidence: frame_level makes an El0 frame after it has read the saved status
+// word. In a file of its own because the riscv32 harness kernel has frames and
+// no CPU authority.
+//
+// Current limitations (2026-12-25):
+// - It trusts the frame's type. A frame made at the wrong level would give a
+//   false proof; frame_ref.tkb is the only file that makes one.
+use "kernel/arch/@/kernel/frame_ref.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+
+inline fn frame_user_count_zero(frame: borrow FrameRef[process, ExceptionLevel::El0])
+        -> PreemptCountZero {
+    return preempt_count_zero_of_user();
+}

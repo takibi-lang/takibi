@@ -217,7 +217,8 @@ is touched only inside `unsafe`.
 | --- | --- |
 | owner of a value, `region(T)[b, n]`, `RegionSlot` | exclusive, on all of it |
 | guard of lock L | exclusive, on the places guarded by L only |
-| `RegionPin`, `RegionHeldView` | the element is live; shared permission only |
+| `RegionPin` | the element is live; shared permission only |
+| `RegionHeldView` | the element is live while the pool guard that it was probed under is held (F3); shared permission only |
 | `RegionInspection` | the element is live; shared, read only |
 | `CpuHere` (from `preempt_off` or a masked handler) | this core's per-CPU element, as in section 6 |
 | `MachineStopped` | read any core's data by value; write through `stopped_store` |
@@ -255,11 +256,77 @@ end of the block that supplied the CPU authority.
 
 **P3. A large per-CPU buffer is used in place only through a second, unique
 authority**: a linear token taken by an atomic claim on a cell of the same
-element, or a `Place`. The crash snapshot reader works this way.
+element, or a `Place`. `ClaimCell(T)` (`kernel/lib/claim_cell.tkb`) is the
+kernel's form of it; the crash snapshots and the trace probes use it.
 
-**P4. A plain per-CPU field that an interrupt handler also uses is accessed
-only with that interrupt masked.** Otherwise it must be a cell. Stopping
-preemption does not stop interrupts.
+**P4. An interrupt can come between two accesses of a plain per-CPU field.**
+Stopping preemption does not stop interrupts. So:
+
+1. A field that only the process switch writes may be read with preemption off.
+2. A field that an interrupt function writes itself is accessed with the
+   interrupt masked, or is a cell.
+3. A function that switches the process from an interrupt takes a value that
+   proves that the preempt count was zero.
+
+The compiler asks one question of every access that is not known to be masked:
+can an interrupt function reach another access of the same field, where one of
+the two writes? If so, it refuses the program. "Reach" follows every call. A
+function that is used as a value counts as called.
+
+What an interrupt reaches only behind the proof, a parameter of type
+`PreemptCountZero`, is not counted. The interrupted code had no `preempt_off`
+block open, so such an access cannot fall into one. This is why (1) holds: the
+switch writes the field, and it runs only when no such block is open. The same
+argument covers a write by the task and a read by the switch, so the compiler
+allows both.
+
+`PreemptCountZero` is a private linear view. `kernel/kernel/cpu_authority.tkb`
+makes it in three places:
+
+- `preempt_count_zero_at` reads the count of the interrupted stack. This is
+  the one run-time check.
+- `preempt_count_zero_of_user` is for a frame that returns to the user. The
+  user has no `preempt_off` block of the kernel open.
+- `preempt_count_zero_adopt` is for the hook after the switch. The tick had
+  the proof, and assembly cannot carry it.
+
+The state of the interrupt mask itself (`irq_pmr` in
+`kernel/arch/arm64/boot/cpu.tkb`) cannot be protected by the mask. It is made of
+cells, and the reason is written there.
+
+**P5. A mask does not stop an `nmi` function** (#2562). A plain per-CPU field
+that an `nmi` function reaches is used by `nmi` functions only, or nobody writes
+it. The compiler refuses every other access of the field, masked or not and
+with or without the proof, where one of the two writes. The repair is a cell.
+Values that must agree go into one cell: an `nmi` function that comes between two
+stores cannot wait for the second one, because the writer is the code under it.
+
+The debugger's stop request is such a function. It read the scheduler's two
+handles and their live bits. Address, generation and live bit of a handle must
+agree, and it could find a new generation beside an old address; the generation
+check then refused the handle, and the debugger showed no process. The
+scheduler now publishes one word for each of the two processes, the PID plus one
+(`ExecutionObservation` in `kernel/kernel/process.tkb`), and the stop request
+reads neither. The debugger reads the words when the machine has stopped.
+
+**What P4 and P5 trust.**
+
+- Which functions an interrupt enters: those declared `interrupt`, and the
+  parts of an exception entry that has one. The trap function of riscv32 serves
+  interrupts and system calls and is not declared so. That kernel has one
+  per-CPU field, and only its interrupt path uses it.
+- The three places that make the proof, assembly and `extern fn`.
+- That a function declared `irq_masking_guard`, `masks_irq` or
+  `restores_saved_irq` does what it says.
+- That one `nmi` function does not interrupt another. The kernel has one case: the
+  stop that is no debug stop runs the same handler as an ordinary interrupt, and
+  a debug stop can come on top of it. The handler's plain fields are only read
+  while the inner stop lasts, and the inner stop writes them all first.
+- The way of an `nmi` interrupt before its handler. `gic_irq_dispatch` is declared
+  `interrupt`, and the entry before it reads the current process's live bit and
+  generation (`kernel_process_entry_generation`). For the debug stop the answer is
+  only the frame's index in the type and decides nothing; the frame goes back as
+  it came. `scripts/buildcheck_nmi_entry.py` holds the calls of the dispatch.
 
 **Why.** A `CpuHere` is not unique. An interrupt handler, or a second
 `preempt_off` inside the first, makes another one for the same core. A borrow
@@ -314,6 +381,15 @@ and the packet buffer behind each one has its own owner that follows D2 and D3.
 **D6. The page-table walker reads live tables at any time.** An entry in a
 live table is written with one indivisible store. It is not reused until the
 translation has been invalidated on every core that may hold it.
+
+**D7. Some memory belongs to both sides for a whole session**: the device
+reads it while the CPU writes it (a virtqueue's descriptor table and avail
+ring, xHCI's table of device contexts). Its state is `device access write`
+(GitHub issue #2550). The CPU has no plain read or write there. It stores a
+whole element, or pushes an entry and then lets a transition move the index.
+The compiler emits the order: the entry is visible, then the index, and the
+index is visible before the doorbell. The element that is written must not be
+in use by the device; that is trusted.
 
 **Why these points.** They are what the kernel's drivers already do. The fixed
 buffers of xHCI and virtio-blk use the built-ins (8 `dma_begin_*` sites). The
@@ -414,14 +490,14 @@ and "goal" is the rule.
 | computed integer to pointer | none | nothing | now yes, goal yes |
 | literal address to `*T` | none | nothing | now no, goal no |
 | any address to `*io T`; `*T` to a type with a stricter claim | none | nothing | now yes, goal yes |
-| `*p`, `p.f`, `p[i]` for `*T` | the pointee is live, in bounds; shared or exclusive | on a write, facts about everything it may overlap | now no, goal yes |
+| `*p`, `p.f`, `p[i]` for `*T` | the pointee is live, in bounds; shared or exclusive | on a write, facts about everything it may overlap | a write: now yes (#2158); a read: now no; goal yes |
 | `*p`, `p.f` for `*io T` | the address is a device register | nothing; F4 | now no, goal yes |
 | `p[a..<b]`, `raw as &T`, `raw as &mut T`; `&p.f`, `p.f as []T` or `p as []const u8` as a reference or a slice, for `p: *T` | the pointee is live and initialized, and the borrow rules hold | nothing | now yes, goal yes |
 | **Calls** | | | |
 | direct call; `borrow mut` argument | what the signature says | F1, F2 | no |
 | call of an `unsafe fn` | what its comment says | F1, F2 | not in the language yet; goal yes |
 | call through a function pointer | as the pointer type says; a function that asks more is not a value (#2236) | every fact about places reachable by arguments or authorities; all moves of its arguments | no; an `unsafe fn` cannot become an ordinary pointer |
-| `extern fn` | what its declaration says | as an indirect call | now no, goal yes |
+| `extern fn` | what its declaration says | as an indirect call | now yes, goal yes; it is not a value |
 | `return`, `break`, `continue` | no borrow of a local leaves its scope | facts about ended places | no |
 | **Authorities** | | | |
 | `view V[...]`; literal of a private linear, `cpu_authority` or lock-guard type | the writer shows that no other exists | nothing | now no, goal yes if it gives access to memory |
@@ -441,11 +517,12 @@ and "goal" is the rule.
 | `region_bytes_assume`, `*_unproven` | the caller shows what the name claims | nothing | now no, goal yes |
 | `io_handle_attach` | consumes the byte region of the registers | nothing | no |
 | `region_table_lock`, `region_pool_lock`, `region_pool_unlock` | as any lock | F3 at the release | no |
-| `region_pool_grow`, `region_pool_shrink`, the pool's counts | the pool guard; growing consumes a region | the chunk that leaves the pool | no |
+| `region_pool_grow`, `region_pool_shrink`, the pool's counts | the pool guard; growing consumes a region, whose size and address are checked (SPEC.md) | the chunk that leaves the pool | no |
 | `region_handle_*`, `region_held_*` words | none; a handle is a number and gives no access | nothing | no |
 | `region_alloc` | the pool guard | the slot is uninitialized (S3) | no |
 | `region_give`, `region_hold` | the slot, initialized | borrows from the slot | no |
-| `region_take`, `region_take_held`, `region_probe_held`, `region_pin` | the pool guard, or the pool's own check | nothing | no |
+| `region_take`, `region_take_held`, `region_pin` | the pool guard, or the pool's own check | nothing | no |
+| `region_probe_held` | the pool guard | nothing; its answer ends at the release of that guard (F3) | no |
 | `region_unpin`, `region_retire`, `region_free` | the authority it consumes; no live borrow | facts and borrows from it; the place ends | no |
 | `region_slot_record` | the slot; exclusive | F1 | no |
 | `region_pin_record`, `region_held_record`, `region_inspection_record` | a pin, a held view, an inspection; shared (S2) | nothing | no |
@@ -478,6 +555,7 @@ and "goal" is the rule.
 | `P_init`, `P_release` | the whole region, exclusively; the initial state's owner | facts and borrows from the consumed authority | no |
 | `P_S_f`, `P_S_set_f`: data that a state's owner carries | the owner; shared or exclusive | `P_S_set_f`: facts about the field | no |
 | `dma_cpu_slice`, `P_S_read`, `P_S_write`, `P_S_bytes` | the CPU-side token; shared or exclusive | facts about what is written | no |
+| `P_S_store`, `P_S_push`, and the transition with `first`/`last` | the device token; writes elements the device is not using (D7) | facts about what is written | no; that the element is not in use is trusted |
 | `dma_device_span`, `P_S_span`, `P_S_span_at`, `dma_span_length` | the device token; no access to the bytes | nothing | no |
 | `dma_span_address` | the address leaves the checker | nothing | now yes, goal yes |
 | observation (`P_O`) | the device token; no access to the bytes, except for a snapshot (D4) | nothing | no; the function that asks the device is trusted |
@@ -508,15 +586,15 @@ Counts are from text searches at 27230cc5 and are approximate.
 
 | Pattern | Verdict |
 | --- | --- |
-| Scheduler and per-CPU state, about 400 uses | legal by value. 9 borrows of plain fields become illegal: 5 in `exception_evidence.tkb` (3467, 3468, 3506, 3573, 4013) and 4 probe traces in `process.tkb` (12962, 13538, 13588, 13804). They need the claim token of P3 |
+| Scheduler and per-CPU state, about 400 uses | legal by value. 9 borrows of plain fields were illegal, 5 in `exception_evidence.tkb` and 4 probe traces in `process.tkb`. Since #2182 their buffers are in a `ClaimCell`, the claim of P3 |
 | Spinlock guards, 451 `guarded_ref` | legal. The compiler already refuses two slices of one guarded field in one call |
 | Process, pipe, socket and descriptor records | **not legal as written**; see below |
 | Page tables, 2 raw accesses in `mmu.tkb` | legal inside `unsafe`. The entry write is a plain 8-byte store and must become an indivisible one (D6) |
 | User memory, 7 raw accesses in `user_memory.tkb` | legal inside `unsafe`. User bytes can change at any time, so they are copied once and give no facts |
 | Pools and slot reuse, about 26 allocation sites | legal. `region_slot_zero` covers the production records; the others fill the slot or are tests. The compiler checks each (#2139) |
-| DMA buffers and rings | legal; section 7 describes them. #2047 reports two virtio stores in the wrong order for D2 |
+| DMA buffers and rings | legal; section 7 describes them. The compiler orders the writes of the tables and rings that the device reads meanwhile (D7) |
 | Atomics, about 1,900 calls | legal. An operation on a cell takes `&` |
-| Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4, which nothing checks. `reschedule_pending` in `process.tkb` is one to check: the tick sets it, and the syscall return path reads and clears it under `preempt_off`, which does not mask interrupts |
+| Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4. Since #2182 the flags that a tick shares with the code it takes, such as `reschedule_pending`, are cells with relaxed access |
 | `slice_copy` within one buffer, about 14 | legal: all have constant ranges that do not overlap |
 | Packet headers, 14 functions | legal: the header view is made again after the slice below it was used, mostly for a checksum |
 | `syscall_scratch`, 10 functions | legal: each splits one buffer of the call's own slot into parts that do not overlap, or reads what it needs before the next slice |
@@ -550,10 +628,9 @@ comment lists the reads of the pair that still take no lock, and why.
 What the rules already fix: a pin or witness gives `&T` (S2), cells are used
 through it, and `&mut` covers only what a lock or an owner protects. What is
 **open** is how a program writes down which lock or owner protects each plain
-field of a record, when the lock is not taken in the same function.
-`guarded_by` can name a global lock or a lock in the same record, but a
-signature cannot say that a guard holds the lock of another parameter. See
-section 11.
+field of a record whose lock lies elsewhere. `guarded_by` can name a global lock
+or a lock in the same record, and a guard's type can say which lock of which
+record it holds, `guards(Pipe.lock)`. See section 11.
 
 ## 10. What is enforced today
 
@@ -565,30 +642,33 @@ still let some programs through; they are in the issue tracker, not here.
 | Rule | Today | Enforced by |
 | --- | --- | --- |
 | B1, B2 exclusive and frozen borrows | enforced for references and slices where the two places certainly overlap: `two(&p, &p)` and a write while lent are rejected. Not where they only may overlap, and not for a raw pointer made from the place | `lib/ir_borrow.ml` ([BORROW_LIST.md](BORROW_LIST.md)); the rest #2135 |
-| B2 cells through `&T` | enforced: `&p.word` through `&P` is accepted for a cell and for a struct of cells only, and refused for any other field. A type that keeps a plain value beside its cell (`LockedCell`, `SetOnce`, `BootOnce`, `InitOnce`) still takes `&mut` where it writes the value | #2135 |
+| B2 cells through `&T` | enforced: `&p.word` through `&P` is accepted for a cell and for a struct of cells only, and refused for any other field. `LockedCell` writes its value through `&` and the guard (`guarded_by`). The other types that keep a plain value beside a cell (`SetOnce`, `StopCell`, `BootOnce`, `InitOnce`) still take `&mut` where they write the value | #2135 |
 | B3, B4 length of a borrow, reborrow | enforced as B1 and B2 are. A use after the owner was consumed, got another value or left its scope is rejected, on every path and in every turn of a loop. A borrow of a local that is returned, stored outside the function or used after the local's scope is rejected (F5), and so is what a `borrow` parameter lent when it is stored | `lib/ir_borrow.ml`; the rest #2135 |
 | B5, B6 conflicts in a call | enforced where the places certainly overlap. Two indices that are not constants compile | `lib/ir_borrow.ml`; the rest #2135 |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
-| B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |
-| B9 `region_at`, `guarded_ref`, records | partly: two `&mut` to one slot or pin, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`, are rejected where they certainly overlap. A guard given to a call while a view is live compiles. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
+| B8 no write through a shared borrow | enforced. The cast to `*T` is free and a write through the pointer needs `unsafe`; inside `unsafe` a write through a pointer made from `&T` is not refused | `lib/type_inf.ml`, Alcotest group `raw-write`; the rest #2158 |
+| B9 `region_at`, `guarded_ref`, records | partly: two `&mut` to one slot or pin, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`, are rejected where they certainly overlap; so are two results of a function that returns `&guarded_ref(g, r.f)`, and an access to `r.f` beside one. A guard given to a call while a view is live compiles, if the call does not borrow the record too. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
 | E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated. The initialization, ownership, handle and lock checks walk the operands in this order (`Ast.operands`) and judge each when its operation runs (#2256) | code generation; `linux_user/index_base_order`; Alcotest group `operand-order` |
 | E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected, and so is a write or a second exclusive borrow of a place that certainly overlaps: `put(&v, set(&v, 6))` | `lib/ir_borrow.ml`; the rest #2135, #2136 |
-| S1 no plain globals | enforced with `--require-global-protection`, which `linux_user` is compiled with: a mutable global whose class is `none`, or a `scratch` one without `owned_by`, is refused unless every use of it is inside `unsafe`. The kernel has a build check instead, which refuses the class `none` outside its allow-list and grants one class the compiler does not: `boot_root_initializer`, to one record | the one kernel global (`address_space_backing_root0`), then the compiler's own test programs, #2138 |
+| S1 no plain globals | enforced in every program that the `takibi` command compiles, with no flag to turn it off: a mutable global whose class is `none`, or a `scratch` one without `owned_by`, is refused unless every use of it is inside `unsafe`. One kernel global has that form, `address_space_backing_root0`, and a build check refuses another. The compiler's own unit tests meet it too, except those that test/plain_global_tests.tsv names, a list that only shrinks and is emptied with the syntax edition (#1009) | #2551 |
 | S2 permission of each authority | not enforced: all give `&mut` | #2135; notation open |
 | S3 reused slots | enforced for the fields of a slot ([INIT_LIST.md](INIT_LIST.md)). Its padding is not followed | `lib/ir_init.ml`; Alcotest group `slot-init` |
 | S4 no duplicates | enforced after the mint. A second mint of the same `view` or guard compiles | #2136, #2137 |
-| no data race, in the region library itself | enforced for the slot words of a pool, which `region_unpin` and `region_retire` change without the pool's lock: every access is an acquire load, a release store or a compare-exchange, and the accessor that gives a plain pointer takes a header index only (`{0..<3}`). The first-chunk word is published with a release store, for the walk that takes no lock. `region_pool_lock_contended_hint` still reads the lock word plainly, as a count's hint that decides nothing | trusted; #2229, #953 |
-| P1 per-CPU by value | partly: a whole element cannot be passed to a function. A borrow of a field compiles, and can outlive the block | no issue yet |
-| P4 fields shared with a handler | not enforced: compiles without masking | no issue yet; #2138 covers plain globals |
+| no data race, in the region library itself | enforced for the slot words of a pool, which `region_unpin` and `region_retire` change without the pool's lock: every access is an acquire load, a release store or a compare-exchange, and the accessor that gives a plain pointer takes a header index only (`{0..<3}`). With 32-bit words a slot's generation is a word of its own with plain accesses: it is written only under the lock, to a Free slot, and read under the lock, under a pin or with the machine stopped (`kernel/models/PoolGeneration.tla`). The first-chunk word is published with a release store, for the walk that takes no lock. `region_pool_lock_contended_hint` still reads the lock word plainly, as a count's hint that decides nothing | trusted; #2229, #953, #2421 |
+| P1, P2 per-CPU by value | enforced: a borrow of a plain field is rejected, in every form and inside `unsafe`; a cell is lent with `&` and not after its block. What a guard gives is not looked at (P3) | `lib/ir_per_cpu.ml`, `lib/ir_borrow.ml`; Alcotest group `per-cpu-borrow` |
+| P4 fields shared with a handler | enforced: an access that is not known to be masked is refused when an interrupt function reaches another access of the field and one of the two writes. What is behind the proof `PreemptCountZero` is not counted. Both kernels have 326 accesses to plain fields and none is refused (`--facts percpu.tsv`). Section 6 lists what is trusted | `lib/ir_per_cpu.ml`; Alcotest group `per-cpu-interrupt` |
+| P5 fields shared with an `nmi` function | enforced: an access by other code is refused, masked or not, when a function that declares `nmi` reaches another access of the field and one of the two writes. Section 6 lists what is trusted | `lib/ir_per_cpu.ml`; Alcotest group `per-cpu-interrupt` |
 | D1 `io` only for registers | an `io` type protects nothing, so S1 refuses the global where S1 is enforced | #2138 |
-| D2 to D5 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Order of ring writes in hand-written drivers is not checked. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted; #2047, #2494 |
+| D2 to D5 and D7 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Writes: a table or ring in a `device access write` state has no plain write, and the compiler emits the order; that the element is not in use by the device is trusted. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted |
 | D6 page-table entries | trusted code | trusted |
 | F1, F2 facts and writes | enforced for ranges, nonzero divisors, slice minimum lengths, `i < s.len` facts, lock identities of an indexed place and scratch selectors: a name whose address the function takes, or a mutable global, keeps none of them. The rule is per function and by name, not by the borrow | #2136 |
-| F3 facts under a guard | range facts about a guarded field are not kept at all today. Other facts are not tied to the acquisition | #2140 |
+| F3 facts under a guard | a range, nonzero or variant fact about a guarded place is not kept at all; one about a copy is about the copy. References, slices and what was proved about their bounds, `Place::Empty`, a result tied to the guard by its signature (`-> V[l] @ l`), scratch data of an ended slot and the answer of `region_probe_held` end with the guard. Open: a witness that the program's own function makes under a lent guard says nothing about the guard and stays usable, and a function that is lent a guard may give the lock up inside without the caller knowing | #2140 |
 | F4 globals and cells | enforced: neither gives a fact | - |
 | uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
 | `unsafe` for a reference or a slice made through a raw pointer | enforced | - |
-| `unsafe` for raw access, `extern fn`, mints, `unsafe fn` | not enforced | #2137 |
+| `unsafe` for a write through `*T` | enforced; not for `*io T` | - |
+| `unsafe` for a call of an `extern fn` | enforced | - |
+| `unsafe` for a raw read, any `*io T` access, mints, `unsafe fn` | not enforced | #2137 |
 | `unsafe` for built-ins that depend on their arguments | not enforced: `msr_ttbr0_el1(0)`, `dma_finish_rx` and `region_bytes_assume` compile. The kernel limits translation instructions to named files | no issue yet |
 
 The common IR (#2133) must be able to express every row of the operation
@@ -611,7 +691,8 @@ Settled while writing:
 Open:
 
 - **The notation for a parameter that must be a view under a given lock**, or
-  a guard of the lock field of another parameter. That each field is declared,
+  a guard of a lock in another record than the data. A guard of a lock in the
+  same record is `guards(S.lock)` at its type. That each field is declared,
   and that pipes and sockets are split, is decided (#2135). A field beside its
   lock is declared `guarded_by(lock)`; until its record uses that, the field is
   the programmer's duty.

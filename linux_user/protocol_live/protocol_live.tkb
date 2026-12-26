@@ -1,0 +1,176 @@
+// GitHub issue #2550: the two kinds of `device access write` state, memory that
+// a device reads while the CPU writes. A table entry is stored whole and is
+// visible when the call returns; a ring entry is pushed beyond the index, and
+// the kick stores the index. The stand-in device reads the same memory through
+// the state's span, as its registers would name it, and the program shows that
+// the index stays behind until the kick, that it wraps with the ring, and that
+// a reset gives the memory back. Compiled with --device-semantics-file naming
+// this file.
+
+use "kernel/lib/atomic_word.tkb";
+
+const SLOTS: usize = 8;
+const ONE: usize = 1;
+
+struct Slot { address: usize; }
+struct Slots { all: [Slot; 8]; }
+struct Job { number: u16; }
+struct Queue {
+    flags: u16;
+    index: u16;
+    jobs: [Job; 4];
+    reserved: [u8; 52];
+}
+
+protocol Table[inst: usize] retains region(Slot)[b, SLOTS] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+    transition table_go(Ready) -> Live[fresh req];
+    observe table_reset(Live[req]) -> Quiet[req] quiesces | Busy;
+    transition table_reclaim(Live[req], Quiet[req]) -> Ready;
+    property disjoint;
+    model cells 2;
+}
+protocol Ring[inst: usize] retains region(Queue)[b, ONE] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+    transition ring_go(Ready) -> Live[fresh req];
+    transition ring_kick(Live[req], bell: usize) first jobs last index -> Live[fresh again];
+    observe ring_reset(Live[req]) -> Idle[req] quiesces | Running;
+    transition ring_reclaim(Live[req], Idle[req]) -> Ready;
+    property disjoint;
+    model cells 2;
+}
+
+let mut table_seen: AtomicWord;
+let mut ring_seen: AtomicWord;
+
+// The device: every address goes to it as a number.
+fn device_slot(i: usize) -> usize !{unsafe} {
+    let table: *Slots = unsafe { atomic_word_load(&table_seen) as *Slots };
+    return unsafe { table.all[i % 8].address };
+}
+fn device_ring() -> *Queue !{unsafe} {
+    return unsafe { atomic_word_load(&ring_seen) as *Queue };
+}
+fn device_index() -> usize !{unsafe} { return unsafe { device_ring().index } as usize; }
+fn device_job(i: usize) -> usize !{unsafe} {
+    return unsafe { device_ring().jobs[i % 4].number } as usize;
+}
+
+fn table_go(s: borrow Table_Live[b, o, 8, r]) {}
+fn table_reset(s: borrow Table_Live[b, o, 8, r]) -> Table_table_reset_Raw {
+    return Table_table_reset_Raw::Quiet;
+}
+fn table_reclaim(s: borrow Table_Live[b, o, 8, r]) {}
+fn ring_go(s: borrow Ring_Live[b, o, 1, r]) {}
+fn ring_kick(s: borrow Ring_Live[b, o, 1, r], bell: usize) !{unsafe} {
+    uart_puts("bell ");
+    uart_print(bell);
+    uart_puts(": index ");
+    uart_print(device_index());
+    uart_puts(", last job ");
+    uart_print(device_job(device_index() + 3));
+    uart_puts("\n");
+}
+fn ring_reset(s: borrow Ring_Live[b, o, 1, r]) -> Ring_ring_reset_Raw {
+    return Ring_ring_reset_Raw::Idle;
+}
+fn ring_reclaim(s: borrow Ring_Live[b, o, 1, r]) {}
+
+private region let mut slots: [Slot; 8] align(64);
+private region let mut queue: [Queue; 1] align(64);
+
+fn table_run() !{unsafe} {
+    let RegionOf(Slot)::Taken(memory) = region_of(slots) else {
+        RegionOf(Slot)::Gone => { return; }
+    };
+    let ready = Table_init(memory);
+    let mut empty: Slot = { 0 };
+    for i: usize in 0..<8 { Table_Ready_write(ready, i, empty); }
+    let Table_table_go_Result::Live(live) = Table_table_go(ready) else {};
+    let mut span: DmaDeviceSpan = Table_Live_span(live);
+    atomic_word_store(&table_seen, unsafe { dma_span_address(span) });
+    let mut entry: Slot = { 77 };
+    Table_Live_store(live, 3, entry);
+    uart_puts("slots 2, 3: ");
+    uart_print(device_slot(2));
+    uart_puts(", ");
+    uart_print(device_slot(3));
+    uart_puts("\n");
+    match Table_table_reset(live) {
+        Table_table_reset_Outcome::Quiet(quiet) => {
+            let again = Table_table_reclaim(live, quiet);
+            let mut kept: Slot = Table_Ready_read(again, 3);
+            uart_puts("back: ");
+            uart_print(kept.address);
+            uart_puts("\n");
+            region_release(Table_release(again));
+        }
+        Table_table_reset_Outcome::Busy => { table_run_lost(live); }
+    }
+}
+fn table_run_lost(live: Table_Live[b, o, 8, r]) {
+    match Table_table_reset(live) {
+        Table_table_reset_Outcome::Quiet(quiet) => {
+            region_release(Table_release(Table_table_reclaim(live, quiet)));
+        }
+        Table_table_reset_Outcome::Busy => { table_run_lost(live); }
+    }
+}
+
+fn push(live: Ring_Live[b, o, 1, r], number: usize) -> Ring_Live[b, o, 1, r] {
+    let mut ring = live;
+    let mut job: Job = { (number % 100) as u16 };
+    Ring_Live_push(ring, job);
+    return ring;
+}
+fn ring_drain(live: Ring_Live[b, o, 1, r]) {
+    match Ring_ring_reset(live) {
+        Ring_ring_reset_Outcome::Idle(idle) => {
+            region_release(Ring_release(Ring_ring_reclaim(live, idle)));
+        }
+        Ring_ring_reset_Outcome::Running => { ring_drain(live); }
+    }
+}
+fn ring_run() !{unsafe} {
+    let RegionOf(Queue)::Taken(memory) = region_of(queue) else {
+        RegionOf(Queue)::Gone => { return; }
+    };
+    let ready = Ring_init(memory);
+    // Whatever index the CPU left there, the publication starts it at zero.
+    let mut stale: Queue = Ring_Ready_read(ready, 0);
+    stale.index = 9;
+    Ring_Ready_write(ready, 0, stale);
+    let Ring_ring_go_Result::Live(live) = Ring_ring_go(ready) else {};
+    let mut span: DmaDeviceSpan = Ring_Live_span(live);
+    atomic_word_store(&ring_seen, unsafe { dma_span_address(span) });
+    let one = push(live, 11);
+    let two = push(one, 12);
+    uart_puts("pushed ");
+    uart_print(Ring_Live_pushed(two));
+    uart_puts(", index ");
+    uart_print(device_index());
+    uart_puts("\n");
+    let Ring_ring_kick_Result::Live(told) = Ring_ring_kick(two, 1) else {};
+    let three = push(told, 13);
+    let four = push(three, 14);
+    let five = push(four, 15);
+    uart_puts("pushed ");
+    uart_print(Ring_Live_pushed(five));
+    uart_puts(", index ");
+    uart_print(device_index());
+    uart_puts("\n");
+    let Ring_ring_kick_Result::Live(last) = Ring_ring_kick(five, 2) else {};
+    uart_puts("job 0: ");
+    uart_print(device_job(0));
+    uart_puts("\n");
+    ring_drain(last);
+}
+
+fn app_main() {
+    table_run();
+    ring_run();
+}

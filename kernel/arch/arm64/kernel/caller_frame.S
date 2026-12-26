@@ -22,16 +22,16 @@
 
     .section .text, "ax"
 
-/* caller_frame_address() -> usize: the caller's x29. */
-    .global caller_frame_address
-    .type caller_frame_address, %function
-caller_frame_address:
+/* caller_frame_address_asm() -> usize: the caller's x29. */
+    .global caller_frame_address_asm
+    .type caller_frame_address_asm, %function
+caller_frame_address_asm:
     mov     x0, x29
     ret
 
-/* caller_stack_address() -> usize: the caller's sp. */
-    .global caller_stack_address
-    .type caller_stack_address, %function
-caller_stack_address:
+/* caller_stack_address_asm() -> usize: the caller's sp. */
+    .global caller_stack_address_asm
+    .type caller_stack_address_asm, %function
+caller_stack_address_asm:
     mov     x0, sp
     ret

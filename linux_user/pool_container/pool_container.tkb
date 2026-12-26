@@ -72,13 +72,17 @@ fn app_main() !{unsafe} {
         match r {
             IntrusivePoolInsertResult::Allocated(o) => {
                 let node: *Node[&nodes] = intrusive_pool_ref(&nodes, o);
-                node.mutex = 0;
-                node.value = built + 1;
+                // Raw writes (#2158): a node is written while this test has it
+                // allocated.
+                unsafe {
+                    node.mutex = 0;
+                    node.value = built + 1;
+                }
                 let ng = node_lock(&node.mutex);
                 let displaced: Place(exists a: usize. IntrusiveOwner[&nodes, a]) =
                     match head {
-                        Place::Empty => { place_take(ng, &node.mutex, node.link) }
-                        Place::Full(next) => { place_put(ng, &node.mutex, node.link, next) }
+                        Place::Empty => { unsafe { place_take(ng, &node.mutex, node.link) } }
+                        Place::Full(next) => { unsafe { place_put(ng, &node.mutex, node.link, next) } }
                     };
                 node_unlock(ng, &node.mutex);
                 // A freshly zeroed node's slot must have been empty. If

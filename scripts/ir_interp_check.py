@@ -25,6 +25,7 @@ REFUSED = {
     "fdt": "limit of instructions",         # runs with --long
     "generic_variant": "a published record",
     "io_span": "external function 'linux_syscall'",
+    "protocol_live": "device memory",
     "protocol_snapshot": "device memory",
     "protocol_tx": "device memory",
     "protocol_txrx": "device memory",
@@ -33,6 +34,7 @@ REFUSED = {
     "virtio_net_reply": "device memory",
     "virtio_net_tx": "device memory",
     "wait_status": "external function 'linux_syscall'",
+    "xhci_regs": "device memory",  # its last two lines; the ones before are compared
 }
 # Programs that break a borrow rule nothing enforces yet (#2135), and the text
 # of the report. One that no longer does must leave this list.

@@ -68,6 +68,25 @@ let primitive_size_align ty =
 let align_up n a =
   if a <= 1 then n else ((n + a - 1) / a) * a
 
+(* Payloads as they are stored: an existential erases to its body, and an
+   erased view has no field (None). *)
+let rec stored_payload = function
+  | TypeExists (_, _, body) -> stored_payload body
+  | TypeView _ -> None
+  | (TypeNamed view | TypeIndexed (view, _)) when Hashtbl.mem views view -> None
+  | payload -> Some payload
+
+(* The parts of a variant in memory order: the tag, then the payloads. *)
+let variant_parts name cases =
+  (* Fault control only (GitHub issue #1580): llvm_gen's 64-bit tag. *)
+  let tag =
+    if !Range_obligation.fault_more_layouts
+       && (name = "Skew1580Variant"
+           || name = Generic_variant.instance_name "Skew1580Gen" [Ast.TypeU8]
+           || name = Generic_variant.instance_name "Place" [Ast.TypeU16])
+    then TypeI64 else TypeI32 in
+  tag :: List.filter_map (fun (_, payload) -> Option.bind payload stored_payload) cases
+
 let rec size_align_of_type pos seen ty =
   match ty with
   | TypeBool | TypeI8 | TypeI16 | TypeI32 | TypeI64
@@ -103,60 +122,26 @@ let rec size_align_of_type pos seen ty =
          on a bare tuple TYPE has no real use today (tuples are values,
          not named types), but this keeps size_align_of_type total rather
          than failing on a type that legitimately exists in the language. *)
-      let (off, max_align) = List.fold_left (fun (offset, max_align) t ->
-        let (tsz, talign) = size_align_of_type pos seen t in
-        let offset = align_up offset talign in
-        (offset + tsz, max max_align talign)
-      ) (0, 1) ts in
-      (align_up off max_align, max_align)
+      let (_, size, align) = aggregate_layout pos seen ts in
+      (size, align)
   (* GitHub issue #131: the built-in Place(T) is { i32 tag; T }, the same
      layout its lowered instance gets. A struct holding a place can be a
      generic struct's argument, so its size is asked for during
      monomorphization, before the instance is resolved or lowered. *)
   | TypeGenericInst ("Place", [arg]) | TypeVariant ("Place", _, [arg]) ->
-      let rec body = function TypeExists (_, _, b) -> body b | b -> b in
-      (* An erased view has no runtime field, as in any variant below. *)
-      (match body arg with
-       | TypeView _ -> size_align_of_type pos seen (TypeTuple [TypeI32])
-       | TypeNamed view | TypeIndexed (view, _) when Hashtbl.mem views view ->
-           size_align_of_type pos seen (TypeTuple [TypeI32])
-       (* Fault control only (GitHub issue #1580): llvm_gen's 64-bit tag
-          for Place(u16). *)
-       | TypeU16 when !Range_obligation.fault_more_layouts ->
-           size_align_of_type pos seen (TypeTuple [TypeI64; TypeU16])
-       | payload -> size_align_of_type pos seen (TypeTuple [TypeI32; payload]))
-  | TypeVariant (name, _, _) ->
+      let (_, size, align) = aggregate_layout pos seen
+          (variant_parts (Generic_variant.instance_name "Place" [arg])
+             ["Full", Some arg]) in
+      (size, align)
+  | TypeVariant (name, _, targs) ->
+      let instance = Generic_variant.instance_name name targs in
+      let name = if Hashtbl.mem variants instance then instance else name in
       (match Hashtbl.find_opt variants name with
        | None -> fail pos (Printf.sprintf "unknown variant '%s' in sizeof" name)
        | Some cases ->
-           let runtime_payload = function
-             | TypeExists (_, _, body) -> body
-             | payload -> payload
-           in
-           (* Fault control only (GitHub issue #1580): llvm_gen's 64-bit
-              tag. *)
-           let tag =
-             if !Range_obligation.fault_more_layouts
-                && (name = "Skew1580Variant"
-                    || name = Generic_variant.instance_name "Skew1580Gen"
-                                [Ast.TypeU8]) then TypeI64 else TypeI32 in
-           let fields = tag :: List.filter_map (fun (_, payload) ->
-             match payload with
-             | None -> None
-             | Some payload ->
-                 let payload = runtime_payload payload in
-                 (match payload with
-                  | TypeView _ -> None
-                  | TypeNamed view when Hashtbl.mem views view -> None
-                  | TypeIndexed (view, _) when Hashtbl.mem views view -> None
-                  | _ -> Some payload)
-           ) cases in
-           let (off, max_align) = List.fold_left (fun (offset, max_align) t ->
-             let (tsz, talign) = size_align_of_type pos seen t in
-             let offset = align_up offset talign in
-             (offset + tsz, max max_align talign)
-           ) (0, 1) fields in
-           (align_up off max_align, max_align))
+           let (_, size, align) =
+             aggregate_layout pos seen (variant_parts name cases) in
+           (size, align))
   | TypeNamed name | TypeIndexed (name, _) ->
       (match Hashtbl.find_opt enums name with
        | Some _ when !Range_obligation.fault_layout_shapes
@@ -233,8 +218,10 @@ let rec size_align_of_type pos seen ty =
         | _ -> Printf.sprintf " (as a field of %s)" (String.concat " <- " seen)
       in
       fail pos (Printf.sprintf
-        "generic instantiation '%s(...)' is not implemented yet \
-         (GitHub issue #207)%s" name where)
+        "the size of '%s(...)' is not known in a declaration: a generic type \
+         gets its layout after the constants, array sizes and range bounds \
+         are read; write `sizeof` in a function (GitHub issue #2438)%s"
+        name where)
   | TypeIntLit _ -> fail pos
       "BUG: a bare generic value argument reached layout unresolved -- \
        Monomorphize.run should have substituted it"
@@ -244,6 +231,15 @@ let rec size_align_of_type pos seen ty =
   | TypeSliceSym _ -> fail pos
       "BUG: a symbolic generic slice minimum reached layout unresolved -- \
        Monomorphize.run should have substituted it"
+
+(* The offset of each part of a tuple or a variant, the size and the
+   alignment: the parts of an unpacked struct in this order. *)
+and aggregate_layout pos seen parts =
+  let (offsets, last, align) = List.fold_left (fun (offsets, offset, align) ty ->
+    let (size, part_align) = size_align_of_type pos seen ty in
+    let at = align_up offset part_align in
+    (at :: offsets, at + size, max align part_align)) ([], 0, 1) parts in
+  (List.rev offsets, align_up last align, align)
 
 let sizeof_type pos ty =
   let (sz, _) = size_align_of_type pos [] ty in
@@ -387,7 +383,10 @@ let fold_instantiated_sizeof ty = fold_parser_sizeof Lexing.dummy_pos ty
    have padding, and cannot call this module itself. *)
 let () =
   Init_flow.layout_size := (fun ty ->
-    try Some (sizeof_type Lexing.dummy_pos ty) with _ -> None)
+    try Some (sizeof_type Lexing.dummy_pos ty) with _ -> None);
+  (* A chunk of a pool must be aligned for its records (#2444). *)
+  Init_flow.layout_align := (fun ty ->
+    try Some (snd (size_align_of_type Lexing.dummy_pos [] ty)) with _ -> None)
 
 (* The LLVM member list is part of the by-value ABI even when every declared
    field offset and sizeof stay unchanged. Compute the member count implied by
@@ -482,11 +481,58 @@ let expected_llvm_member_count name info dl =
    A struct this file cannot size at all (recursive, or mentioning a
    type it has no layout for) is skipped rather than failed: the point
    is to catch DISAGREEMENT, and "one side declined to answer" is not
-   that. *)
+   that.
+
+   GitHub issue #2075: variants and tuples are compared too, with the offset
+   of each part and the alignment, because a variant that is only passed by
+   value appears in no struct and in no folded `sizeof`. Every variant of the
+   program and every tuple type that was lowered is compared. *)
+let check_aggregate dl what parts llty members align =
+  match aggregate_layout Lexing.dummy_pos [] parts with
+  | exception Types.TypeError (pos, why) -> raise (Types.TypeError (pos,
+      Printf.sprintf "BUG: %s was emitted but lib/type_layout.ml cannot lay \
+        it out: %s (GitHub issue #2075)" what why))
+  | (offsets, size, our_align) ->
+      let differ field ours emitted =
+        if ours <> emitted then
+          raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+            "BUG: the %s of %s is %d by lib/type_layout.ml but %d in the \
+             emitted layout -- the two have diverged (GitHub issues #362, \
+             #2075)" field what ours emitted)) in
+      differ "size" size
+        (Int64.to_int (Llvm_target.DataLayout.abi_size llty dl));
+      differ "alignment" our_align align;
+      differ "number of parts" (List.length offsets) (List.length members);
+      List.iteri (fun i (ours, member) ->
+        differ (Printf.sprintf "offset of part %d" i) ours
+          (Int64.to_int (Llvm_target.DataLayout.offset_of_element llty member dl)))
+        (List.combine offsets members)
+
+let check_aggregates dl =
+  (* Generic instances exist only since monomorphization. *)
+  Hashtbl.iter (fun name cases ->
+    if not (Hashtbl.mem variants name) then register_variant name cases)
+    Llvm_gen.variant_defs;
+  Hashtbl.iter (fun name llty ->
+    let members = 0 :: List.filter_map (fun (_, layout) ->
+      layout.Llvm_gen.variant_payload_field)
+      (Hashtbl.find Llvm_gen.variant_cases_tbl name) in
+    check_aggregate dl (Printf.sprintf "variant '%s'" name)
+      (variant_parts name (Hashtbl.find variants name)) llty members
+      (Llvm_gen.effective_align dl (TypeNamed name) llty))
+    Llvm_gen.variant_lltypes;
+  Hashtbl.iter (fun parts () ->
+    let ty = TypeTuple parts in
+    let llty = Llvm_gen.ltype_of_ast ty in
+    check_aggregate dl (Printf.sprintf "tuple %s" (Llvm_gen.ty_str ty)) parts llty
+      (Array.to_list (Llvm_gen.tuple_members parts))
+      (Llvm_gen.effective_align dl ty llty)) (Hashtbl.copy Llvm_gen.lowered_tuples)
+
 let check_against_codegen () =
   match !Llvm_gen.target_data with
   | None -> ()
   | Some dl ->
+      check_aggregates dl;
       Hashtbl.iter (fun name info ->
         match Hashtbl.find_opt Llvm_gen.struct_lltypes name with
         | None -> ()
@@ -501,6 +547,14 @@ let check_against_codegen () =
                       size would use) but %d in the emitted layout -- the two \
                       have diverged, which is GitHub issue #362's bug class"
                      name ours codegen_size));
+                 let (_, ours) = size_align_of_type Lexing.dummy_pos []
+                     (Ast.TypeNamed name) in
+                 let emitted = Llvm_gen.effective_align dl (Ast.TypeNamed name) llty in
+                 if ours <> emitted then
+                   raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+                     "BUG: alignof(%s) is %d by lib/type_layout.ml but %d in \
+                      the emitted layout -- the two have diverged (GitHub \
+                      issue #2075)" name ours emitted));
                  let expected_members = expected_llvm_member_count name info dl in
                  let actual_members =
                    Array.length (Llvm_ext.Safe.struct_element_types llty)

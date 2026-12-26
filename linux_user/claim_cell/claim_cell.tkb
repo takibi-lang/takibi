@@ -1,0 +1,53 @@
+// GitHub issue #2182: kernel/lib/claim_cell.tkb, the same source the kernel
+// links. One claim is won, a second is answered Busy and does not touch the
+// value, and after the claim is given back the next one finds the value.
+//
+// An access without the claim does not compile; that half is
+// test/test_takibi.ml's (group per-cpu-borrow).
+//
+// Expected output (linux_user/claim_cell/claim_cell.expected):
+//   0x00000001   a free cell is claimed
+//   0x00000001   a second claim is Busy
+//   0x00000001   the cell is claimed again after the give
+//   0x00002182   the value that the first claim wrote
+
+use "kernel/lib/claim_cell.tkb";
+use "linux_user/common/print.tkb";
+
+struct Pair { first: usize; second: usize; }
+let mut cell_root: ClaimCell(Pair);
+
+fn report(flag: bool) {
+    if (flag) { uart_println_hex(1); } else { uart_println_hex(0); }
+}
+
+fn app_main() -> i32 !{unsafe} {
+    let cell: &ClaimCell(Pair) = &cell_root;
+    match claim_cell_take(cell) {
+        ClaimTake::Busy => { report(false); }
+        ClaimTake::Taken(claim) => {
+            report(true);
+            let pair = claim_cell_record(claim, cell);
+            pair.first = 0x2000;
+            pair.second = 0x182;
+            match claim_cell_take(cell) {
+                ClaimTake::Busy => { report(true); }
+                ClaimTake::Taken(second) => {
+                    report(false);
+                    claim_cell_give(cell, second);
+                }
+            }
+            claim_cell_give(cell, claim);
+        }
+    }
+    match claim_cell_take(cell) {
+        ClaimTake::Busy => { report(false); }
+        ClaimTake::Taken(claim) => {
+            report(true);
+            let pair = claim_cell_record(claim, cell);
+            uart_println_hex((pair.first + pair.second) as i32);
+            claim_cell_give(cell, claim);
+        }
+    }
+    return 0;
+}

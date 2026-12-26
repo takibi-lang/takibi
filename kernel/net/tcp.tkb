@@ -784,7 +784,7 @@ private fn tcp_frame_pool_return_empty(
 }
 
 
-fn tcp_frame_lock(m: *TaskMutex @ address) -> FrameGuard[address]
+fn tcp_frame_lock(m: &TaskMutex @ address) -> FrameGuard[address]
         !{no_handler_lock, acquires_lock_30_frame, lock_guard_30_frame} borrows(m) {
     let span = preempt_span_begin();
     task_mutex_acquire_short(m);
@@ -793,7 +793,7 @@ fn tcp_frame_lock(m: *TaskMutex @ address) -> FrameGuard[address]
 }
 
 fn tcp_frame_unlock(guard: sink FrameGuard[address],
-                    m: *TaskMutex @ address)  borrows(m) {
+                    m: &TaskMutex @ address)  borrows(m) {
     let span = guard.span;
     task_mutex_release(m);
     preempt_span_end(span);
@@ -858,9 +858,16 @@ fn tcp_frame_take() -> (Place(exists p: addr. exists k: usize. RegionSlot(NetFra
                     PageRunAllocResult::Allocated(run_owner) => {
                         let RegionBytes::Assumed(chunk) =
                             page_run_into_region(run_owner) else {};
-                        match region_pool_grow(guard, chunk) {
+                        match region_pool_grow(guard, chunk, TCP_FRAME_CHUNK_PAGES * PAGE_SIZE) {
                             RegionGrow(NetFrame)::Grown => {}
                             RegionGrow(NetFrame)::TooSmall(back) => {
+                                let base: usize = region_bytes_address(back);
+                                region_release(back);
+                                page_run_transferred_release_physical(
+                                    base, TCP_FRAME_CHUNK_PAGES);
+                                attempts = 2;
+                            }
+                            RegionGrow(NetFrame)::Misaligned(back) => {
                                 let base: usize = region_bytes_address(back);
                                 region_release(back);
                                 page_run_transferred_release_physical(
@@ -1532,9 +1539,16 @@ private fn tcp_connection_pool_grow(
         PageRunAllocResult::Allocated(run_owner) => {
             let RegionBytes::Assumed(chunk) =
                 page_run_into_region(run_owner) else {};
-            match region_pool_grow(guard, chunk) {
+            match region_pool_grow(guard, chunk, TCP_CONNECTION_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(TcpConnection)::Grown => { return true; }
                 RegionGrow(TcpConnection)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(
+                        base, TCP_CONNECTION_CHUNK_PAGES);
+                    return false;
+                }
+                RegionGrow(TcpConnection)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(
@@ -1949,8 +1963,14 @@ fn pin_sharing_setup() -> PinSharingSetupResult !{unsafe} {
     let base: usize = region_bytes_address(chunk);
     atomic_word_store(&pin_sharing_page, base);
     let guard = pin_sharing_lock();
-    match region_pool_grow(guard, chunk) {
+    match region_pool_grow(guard, chunk, PAGE_SIZE) {
         RegionGrow(PinSharingCell)::TooSmall(back) => {
+            region_release(back);
+            pin_sharing_unlock(guard);
+            page_run_transferred_release_physical(base, 1);
+            return PinSharingSetupResult::InvalidLayout;
+        }
+        RegionGrow(PinSharingCell)::Misaligned(back) => {
             region_release(back);
             pin_sharing_unlock(guard);
             page_run_transferred_release_physical(base, 1);
@@ -2179,7 +2199,7 @@ fn tcp_retx_pass_held() -> bool {
            atomic_word_load(&tcp_injected_data_recovery_observed) == 0;
 }
 
-fn retx_lock(m: *TaskMutex @ address) -> RetxGuard[address]
+fn retx_lock(m: &TaskMutex @ address) -> RetxGuard[address]
         !{no_handler_lock, acquires_lock_30_retx, lock_guard_30_retx} borrows(m) {
     let span = preempt_span_begin();
     task_mutex_acquire_short(m);
@@ -2188,7 +2208,7 @@ fn retx_lock(m: *TaskMutex @ address) -> RetxGuard[address]
 }
 
 fn retx_unlock(guard: sink RetxGuard[address],
-                    m: *TaskMutex @ address) borrows(m) {
+                    m: &TaskMutex @ address) borrows(m) {
     let span = guard.span;
     task_mutex_release(m);
     preempt_span_end(span);
@@ -2387,9 +2407,16 @@ fn tcp_retx_take() -> Place(exists p: addr. exists k: usize. RegionSlot(RetxEntr
                     PageRunAllocResult::Allocated(run_owner) => {
                         let RegionBytes::Assumed(chunk) =
                             page_run_into_region(run_owner) else {};
-                        match region_pool_grow(guard, chunk) {
+                        match region_pool_grow(guard, chunk, TCP_RETX_CHUNK_PAGES * PAGE_SIZE) {
                             RegionGrow(RetxEntry)::Grown => {}
                             RegionGrow(RetxEntry)::TooSmall(back) => {
+                                let base: usize = region_bytes_address(back);
+                                region_release(back);
+                                page_run_transferred_release_physical(
+                                    base, TCP_RETX_CHUNK_PAGES);
+                                attempts = 2;
+                            }
+                            RegionGrow(RetxEntry)::Misaligned(back) => {
                                 let base: usize = region_bytes_address(back);
                                 region_release(back);
                                 page_run_transferred_release_physical(

@@ -133,8 +133,9 @@ private fn frame_word(frame: borrow FrameRef[process, level], offset: usize) -> 
 
 private fn frame_word_set(frame: borrow FrameRef[process, ExceptionLevel::El0], offset: usize, value: usize)
         !{unsafe} {
-    let word: *usize = unsafe { (frame.sp + offset) as *usize };
-    *word = value;
+    // A FrameRef is the right to its saved frame; the callers' offsets are
+    // those of the frame's words.
+    unsafe { *((frame.sp + offset) as *usize) = value; }
 }
 
 // One word of the kernel stack a frame interrupted, or of the caller's own

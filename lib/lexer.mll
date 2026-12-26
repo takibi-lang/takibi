@@ -1,27 +1,28 @@
 {
 open Parser
 
-(* Accumulate an integer literal's digits directly in Int64 space, silently
-   wrapping past 64 bits exactly like the eventual const_int/const_of_int64
-   embedding at the literal's target width already does (see CLAUDE.md's
-   "64-bit Integer Literals" section) -- written by hand instead of via
-   Int64.of_string, which range-checks plain decimal digit strings against
-   Int64's SIGNED range (rejecting a perfectly valid u64 value like 2^63)
-   and raises Failure past 16 hex digits. Neither restriction matches what
-   an integer literal here means: a raw bit pattern, not a signed
-   magnitude, with wraparound (not a compile error) beyond 64 bits being an
-   already-accepted, astronomically unrealistic edge case for this
-   language's widest integer type. *)
-let int64_of_digits ~(base : int) (s : string) : Int64.t =
+(* An integer literal's digits as a 64-bit pattern. Int64.of_string is not
+   used, because it refuses decimal values from 2^63 on, which a u64 holds.
+   A number of more than 64 bits fits no type and is an error: it used to be
+   cut to its low 64 bits (GitHub issue #2439). *)
+let int64_of_digits lexbuf ~(base : int) (s : string) : Int64.t =
   let digit_val c =
     if c >= '0' && c <= '9' then Char.code c - Char.code '0'
     else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
     else Char.code c - Char.code 'A' + 10
   in
-  let base64 = Int64.of_int base in
-  String.fold_left
-    (fun acc c -> Int64.add (Int64.mul acc base64) (Int64.of_int (digit_val c)))
-    0L s
+  let add_digit value c =
+    Option.bind (Exact_int.mul value (Exact_int.of_int base)) (fun value ->
+      Exact_int.add value (Exact_int.of_int (digit_val c))) in
+  match String.fold_left (fun value c ->
+      Option.bind value (fun value -> add_digit value c)) (Some Exact_int.zero) s with
+  | Some value -> Exact_int.pattern value
+  | None -> raise (Types.TypeError (Lexing.lexeme_start_p lexbuf,
+      Printf.sprintf "integer literal %s does not fit in 64 bits (GitHub issue #2439)"
+        (Lexing.lexeme lexbuf)))
+
+(* GitHub issue #1756: a refusal names the place of the text it is about. *)
+let refuse at message = raise (Types.TypeError (at, message))
 
 (* Keep token construction local (so Language_words does not depend on the
    generated Parser module), but make the accepted key set authoritative: the
@@ -74,7 +75,7 @@ rule read = parse
   | [' ' '\t'] { read lexbuf }
   | '\n'       { Lexing.new_line lexbuf; read lexbuf }
   | "//" [^ '\n']* { read lexbuf }   (* Line comment: newline is processed in the next iteration *)
-  | "/*"           { read_block_comment lexbuf }
+  | "/*"           { read_block_comment (Lexing.lexeme_start_p lexbuf) lexbuf }
 
   (* GitHub issue #1669: `#[expect(...)]` and the file-level `#![...]`.
      `#` appears nowhere else in Takibi, so each opener is one token. *)
@@ -129,8 +130,8 @@ rule read = parse
                             ocamllex longest-match keeps "..<" winning when a '<' follows. *)
   | '.' { DOT }
 
-  | "0x" (['0'-'9' 'a'-'f' 'A'-'F']+ as h) { INT (int64_of_digits ~base:16 h) }
-  | (['0'-'9']+ as i) { INT (int64_of_digits ~base:10 i) }
+  | "0x" (['0'-'9' 'a'-'f' 'A'-'F']+ as h) { INT (int64_of_digits lexbuf ~base:16 h) }
+  | (['0'-'9']+ as i) { INT (int64_of_digits lexbuf ~base:10 i) }
 
   | '\'' '\\' 'n'  '\'' { INT 10L }
   | '\'' '\\' 'r'  '\'' { INT 13L }
@@ -140,29 +141,37 @@ rule read = parse
   | '\'' ([^ '\'' '\\' '\n'] as c) '\'' { INT (Int64.of_int (Char.code c)) }
 
   | '_' { UNDERSCORE }  (* wildcard for match. Longest-match: _foo -> IDENT, _ alone -> UNDERSCORE *)
-  | "bs\"" { read_string (fun s -> BS_STRING s) (Buffer.create 32) lexbuf }
+  | "bs\"" { read_string (Lexing.lexeme_start_p lexbuf) (fun s -> BS_STRING s) (Buffer.create 32) lexbuf }
 
   | ['a'-'z' 'A'-'Z' '_' ] ['a'-'z' 'A'-'Z' '0'-'9' '_' ]* as id
     { if Language_words.is_hard_keyword id then hard_keyword_token id
       else IDENT id }
 
-  | '"' { read_string (fun s -> STRING s) (Buffer.create 32) lexbuf }
+  | '"' { read_string (Lexing.lexeme_start_p lexbuf) (fun s -> STRING s) (Buffer.create 32) lexbuf }
 
   | eof { EOF }
+  | _ as c
+    { refuse (Lexing.lexeme_start_p lexbuf) (match c with
+        | '\r' -> "a carriage return; a source line ends in a line feed alone"
+        | '\'' -> "not a character literal; it is one character or \\n, \\r, \\t, \\0 or \\\\ between single quotes"
+        | ' ' .. '~' -> Printf.sprintf "the character '%c' starts no token" c
+        | _ -> Printf.sprintf "the byte 0x%02X starts no token" (Char.code c)) }
 
-and read_block_comment = parse
+and read_block_comment start = parse
   | "*/"   { read lexbuf }
-  | '\n'   { Lexing.new_line lexbuf; read_block_comment lexbuf }
-  | _      { read_block_comment lexbuf }
-  | eof    { failwith "unterminated block comment" }
+  | '\n'   { Lexing.new_line lexbuf; read_block_comment start lexbuf }
+  | _      { read_block_comment start lexbuf }
+  | eof    { refuse start "this block comment has no end" }
 
-and read_string token buf = parse
+and read_string start token buf = parse
   | '"'        { token (Buffer.contents buf) }
-  | '\\' 'n'  { Buffer.add_char buf '\n'; read_string token buf lexbuf }
-  | '\\' 'r'  { Buffer.add_char buf '\r'; read_string token buf lexbuf }
-  | '\\' 't'  { Buffer.add_char buf '\t'; read_string token buf lexbuf }
-  | '\\' '0'  { Buffer.add_char buf '\000'; read_string token buf lexbuf }
-  | '\\' '\\' { Buffer.add_char buf '\\'; read_string token buf lexbuf }
-  | '\\' '"'  { Buffer.add_char buf '"';  read_string token buf lexbuf }
-  | _ as c    { Buffer.add_char buf c;    read_string token buf lexbuf }
-  | eof       { failwith "unterminated string literal" }
+  | '\\' 'n'  { Buffer.add_char buf '\n'; read_string start token buf lexbuf }
+  | '\\' 'r'  { Buffer.add_char buf '\r'; read_string start token buf lexbuf }
+  | '\\' 't'  { Buffer.add_char buf '\t'; read_string start token buf lexbuf }
+  | '\\' '0'  { Buffer.add_char buf '\000'; read_string start token buf lexbuf }
+  | '\\' '\\' { Buffer.add_char buf '\\'; read_string start token buf lexbuf }
+  | '\\' '"'  { Buffer.add_char buf '"';  read_string start token buf lexbuf }
+  | '\n'       { Lexing.new_line lexbuf; Buffer.add_char buf '\n';
+                 read_string start token buf lexbuf }
+  | _ as c    { Buffer.add_char buf c;    read_string start token buf lexbuf }
+  | eof       { refuse start "this string literal has no end" }

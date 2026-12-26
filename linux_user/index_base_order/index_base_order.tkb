@@ -99,7 +99,8 @@ fn field_index(h: &mut Holder) -> {0..<4 as usize} {
     h.s = second(); return 1;
 }
 fn field_value(h: &mut Holder) -> u8 { field_index(h); return 9; }
-fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} { *s = second(); return 1; }
+// Raw writes (#2158): the callers pass the address of a local slice.
+fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} !{unsafe} { unsafe { *s = second(); } return 1; }
 fn local_value(s: *[u8; 4..]) -> u8 { local_index(s); return 9; }
 
 fn holder_reset(h: &mut Holder) { reset(); h.s = first(); }
@@ -148,7 +149,7 @@ fn elements() {
 
 // -- The proof and the access use one slice, a copy of `s` that `q` cannot
 // reach. `q` is made before the test.
-fn shrink(s: *[]Row) -> {0..<8 as usize} { *s = rows_short(); return 6; }
+fn shrink(s: *[]Row) -> {0..<8 as usize} !{unsafe} { unsafe { *s = rows_short(); } return 6; }
 fn min_length() {
     let long = rows_long();
     for i: usize in 0..<8 { long[i].n = 7; }

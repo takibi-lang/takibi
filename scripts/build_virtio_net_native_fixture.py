@@ -12,6 +12,10 @@ fixture never calls. The native support file declares that name.
 
 So are the copy of received bytes to a user (net_rx_copy_to_user, #1841) and
 the two kernel files it reaches: the fixture has no user memory.
+
+One call is added to virtio_queue_setup: the fixture notes the queue_driver
+registers there, and its virtio_fixture_avail_idx reads avail.idx from memory,
+as the device does (#2550).
 """
 import argparse
 from pathlib import Path
@@ -30,7 +34,8 @@ struct VirtioNetShadows {
 }
 fn virtio_net_shadows(r: borrow NetRxCanAcquire[net]) -> VirtioNetShadows {
     let mut v: VirtioNetShadows = {
-        r.rx_used_seen, r.tx_used_seen, r.rx_avail_idx, r.tx_avail_idx
+        r.rx_used_seen, r.tx_used_seen, virtio_fixture_avail_idx(0),
+        virtio_fixture_avail_idx(1)
     };
     return v;
 }
@@ -43,11 +48,24 @@ fn virtio_net_packet_shadows(p: borrow NetPacket[pb, po, net]) -> VirtioNetShado
 """
 
 
+QUEUE_READY = "    virtio_net_regs.queue_ready = 1;\n"
+AVAIL_NOTE = "    virtio_fixture_note_avail(queue);\n"
+
+
 USER_COPY_IMPORTS = '''use "kernel/kernel/process.tkb";
 use "kernel/mm/user_memory.tkb";
 '''
 USER_COPY_BEGIN = "// Keep the initialization requirement on the exact retained owner:"
 USER_COPY_END = "fn net_rx_restore("
+
+
+def note_avail(source):
+    """The driver with a call of virtio_fixture_note_avail, which the fixture's
+    support file defines beside virtio_fixture_avail_idx, once a queue's registers are written."""
+    try:
+        return layout_replace_once(source, QUEUE_READY, QUEUE_READY + AVAIL_NOTE)
+    except AnchorCountError:
+        raise SystemExit("virtio-net fixture: expected exactly one queue_ready anchor") from None
 
 
 def without_user_copy(source):
@@ -76,6 +94,7 @@ def main():
         source = layout_replace_once(source, 'use "kernel/lib/occupancy.tkb";\n', "")
     except AnchorCountError:
         raise SystemExit("virtio-net native fixture: expected exactly one occupancy import") from None
+    source = note_avail(source)
     source = without_user_copy(source)
     # GitHub issue #1416: the ring shadows are the capability's private
     # fields; the fixture's checks read them through these, which only the

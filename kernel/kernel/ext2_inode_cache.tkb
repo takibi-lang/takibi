@@ -191,9 +191,15 @@ private fn ext2_inode_pool_grow(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[records],
         owner: sink PageRunOwner[run]) -> bool !{unsafe} {
     let RegionBytes::Assumed(chunk) = page_run_into_region(owner) else {};
-    match region_pool_grow(guard, chunk) {
+    match region_pool_grow(guard, chunk, PAGE_SIZE) {
         RegionGrow(Ext2InodeLifetime)::Grown => { return true; }
         RegionGrow(Ext2InodeLifetime)::TooSmall(back) => {
+            let address: usize = region_bytes_address(back);
+            region_release(back);
+            page_run_transferred_release_physical(address, 1);
+            return false;
+        }
+        RegionGrow(Ext2InodeLifetime)::Misaligned(back) => {
             let address: usize = region_bytes_address(back);
             region_release(back);
             page_run_transferred_release_physical(address, 1);

@@ -26,6 +26,56 @@ let () =
             errors)))
     | _ -> None)
 
+(* GitHub issue #2138: a program that a case gives to the type checker meets
+   the global protection rule, like one that the `takibi` command compiles.
+   The modules below stand in front of the compiler's own, so every helper
+   applies the rule and none has a switch for it. A program that the type
+   checker refuses is held to the rule too: its case asks for another error.
+   [unprotected] holds the programs of the running case that break the rule:
+   the source, whether the type checker accepted it, and the rule's message.
+   [Plain_globals], near the end of this file, judges them. *)
+let unprotected : (Ast.toplevel list * bool * string) list ref = ref []
+
+(* The rule reads the source program, and Publish_record.run is the first
+   pass that rewrites it. *)
+let source_program = ref None
+
+module Compilation_state = struct
+  include Compilation_state
+  let reset () = source_program := None; reset ()
+end
+
+module Publish_record = struct
+  include Publish_record
+  let run prog = source_program := Some prog; run prog
+end
+
+let hold_to_global_rule infer prog =
+  let source = Option.value !source_program ~default:prog in
+  source_program := None;
+  let note accepted =
+    if List.exists (function Ast.LetDef (_, _, _, _, true, _, _) -> true | _ -> false) source
+       && not (List.exists (fun (p, a, _) -> a = accepted && p = source) !unprotected) then
+      match Global_protection.errors source with
+      | [] -> ()
+      | (_, message) :: _ -> unprotected := (source, accepted, message) :: !unprotected in
+  match infer prog with
+  | types -> note true; types
+  | exception refusal ->
+      let trace = Printexc.get_raw_backtrace () in
+      note false;
+      Printexc.raise_with_backtrace refusal trace
+
+module Type_inf = struct
+  include Type_inf
+  let infer_program prog = hold_to_global_rule infer_program prog
+end
+
+module Ir_check = struct
+  include Ir_check
+  let infer_program prog = hold_to_global_rule infer_program prog
+end
+
 (* -- Helpers --------------------------------------------------------------- *)
 
 (* GitHub issue #995: the region planner reads Ast_strings instead of the
@@ -200,7 +250,7 @@ let held_guard_sites files =
     let program, missing = Ir_lower.write ~tables:[] ~sources:[] ~entries:[] types prog in
     Ir_check.reject (Ir_check.missing_errors missing);
     let guards = Ir_guards.check ~sites:true program in
-    Ir_check.reject (Ir_check.errors ~guards program);
+    Ir_check.reject (Ir_check.errors ~guards ~per_cpu:(Ir_per_cpu.check program) program);
     guards.sites)
 
 (* Runs the full pipeline through LLVM codegen (no object-file emission).
@@ -2165,8 +2215,8 @@ let parser_tests = [
       match infer "fn probe() -> usize { return alignof(NoSuchType); }" with
       | _ -> Alcotest.fail "expected an unknown type to be rejected"
       | exception Types.TypeError (_, msg) ->
-          Alcotest.(check bool) "names the type and the operator" true
-            (contains_substring msg "NoSuchType" && contains_substring msg "alignof"));
+          Alcotest.(check string) "names the type"
+            "unknown type 'NoSuchType' (GitHub issue #2461)" msg);
 
   Alcotest.test_case
     "alignof of an erased view is rejected -- a view has no layout" `Quick
@@ -2719,7 +2769,7 @@ let parser_tests = [
   Alcotest.test_case "use \"path\"; parses to UseDef" `Quick (fun () ->
     match parse "use \"linux_user/common/netutil.tkb\";
                   fn f() {}" with
-    | [Ast.UseDef "linux_user/common/netutil.tkb"; Ast.FuncDef _] -> ()
+    | [Ast.UseDef ("linux_user/common/netutil.tkb", _); Ast.FuncDef _] -> ()
     | _ -> Alcotest.fail "expected [UseDef; FuncDef]"
   );
 
@@ -3308,7 +3358,8 @@ let parser_tests = [
         Alcotest.(check int) "3 variants" 3 (List.length variants);
         Alcotest.(check string) "variant0 name" "Red"   (fst (List.nth variants 0));
         Alcotest.(check string) "variant1 name" "Green" (fst (List.nth variants 1));
-        Alcotest.(check (option int)) "variant0 value" (Some 0) (snd (List.nth variants 0))
+        Alcotest.(check (option string)) "variant0 value" (Some "0")
+          (Option.map Exact_int.to_string (snd (List.nth variants 0)))
     | _ -> Alcotest.fail "expected EnumDef(Color, u8, 3 variants, false)"
   );
 
@@ -3363,7 +3414,8 @@ let parser_tests = [
     match parse "fn f(v: i32) { match v { 0 => { let x = 0; } _ => { let y = 1; } } }" with
     | [Ast.FuncDef { body = [s]; _ }] ->
         (match s.desc with
-         | Ast.Match (_, [Ast.ArmIntLit ([0], [_]); Ast.ArmWild [_]]) -> ()
+         | Ast.Match (_, [Ast.ArmIntLit (lits, [_]); Ast.ArmWild [_]])
+           when List.map Exact_int.to_int lits = List.map Option.some [0] -> ()
          | _ -> Alcotest.fail "expected Match(_, [ArmIntLit([0],_), ArmWild])")
     | _ -> Alcotest.fail "unexpected structure"
   );
@@ -3372,7 +3424,8 @@ let parser_tests = [
     match parse "fn f(v: i32) { match v { -1 => { let x = 0; } _ => { let y = 1; } } }" with
     | [Ast.FuncDef { body = [s]; _ }] ->
         (match s.desc with
-         | Ast.Match (_, [Ast.ArmIntLit ([-1], [_]); Ast.ArmWild [_]]) -> ()
+         | Ast.Match (_, [Ast.ArmIntLit (lits, [_]); Ast.ArmWild [_]])
+           when List.map Exact_int.to_int lits = List.map Option.some [-1] -> ()
          | _ -> Alcotest.fail "expected Match(_, [ArmIntLit([-1],_), ArmWild])")
     | _ -> Alcotest.fail "unexpected structure"
   );
@@ -3385,7 +3438,8 @@ let parser_tests = [
     match parse "fn f(v: i32) { match v { 1 | 2 | -3 => { let x = 0; } _ => { let y = 1; } } }" with
     | [Ast.FuncDef { body = [s]; _ }] ->
         (match s.desc with
-         | Ast.Match (_, [Ast.ArmIntLit ([1; 2; -3], [_]); Ast.ArmWild [_]]) -> ()
+         | Ast.Match (_, [Ast.ArmIntLit (lits, [_]); Ast.ArmWild [_]])
+           when List.map Exact_int.to_int lits = List.map Option.some [1; 2; -3] -> ()
          | _ -> Alcotest.fail "expected Match(_, [ArmIntLit([1;2;-3],_), ArmWild])")
     | _ -> Alcotest.fail "unexpected structure"
   );
@@ -3794,7 +3848,8 @@ let frame_handle_fixture =
    }
    fn owner_drop(owner: sink Owner[process]) {}
    extern fn set_x0(frame: borrow FrameRef[process], value: usize);
-   extern fn resume(frame: sink FrameRef[process]) !{noreturn};
+   extern fn resume_asm(frame: sink FrameRef[process]) !{noreturn};
+   fn resume(frame: sink FrameRef[process]) !{noreturn, unsafe} { unsafe { resume_asm(frame); } }
    "
 
 (* GitHub issue #992: the FrameRef level index, as frame_ref.tkb spells it. *)
@@ -3856,6 +3911,45 @@ let expect_backing_error fragment files () =
       if not (contains_substring msg fragment)
       then Alcotest.failf "TypeError %S does not contain %S" msg fragment
 
+(* GitHub issue #2444: a chunk from byte [at] of a declared array. *)
+let pool_chunk_2444 ?(length = 1024) ~align ~at grow = Printf.sprintf {|
+struct Node { key: usize; value: usize; }
+private let mut pool: RegionPool(Node);
+private region let mut pages: [u8; %d] %s;
+fn f() {
+    let RegionOf(u8)::Taken(whole) = region_of(pages) else {
+        RegionOf(u8)::Gone => { return; }
+    };
+    let (head, chunk) = region_split_static(whole, %d);
+    region_release(head);
+    let g = region_pool_lock(&pool);
+    match %s {
+        RegionGrow(Node)::Grown => {}
+        RegionGrow(Node)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); }
+    }
+    region_pool_unlock(g);
+}
+|} length align at grow
+
+(* GitHub issue #2540: a record of a page, and a chunk of one page whose
+   type does not say its size, as the kernel's page allocator gives it. *)
+let pool_page_2540 grow = Printf.sprintf {|
+struct Page { words: [u64; 512]; }
+const CHUNK_PAGES: usize = 1;
+private let mut pool: RegionPool(Page);
+fn f(address: usize, bytes: usize) {
+    let RegionBytes::Assumed(chunk) = region_bytes_assume(address, bytes) else {};
+    let g = region_pool_lock(&pool);
+    match %s {
+        RegionGrow(Page)::Grown => {}
+        RegionGrow(Page)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Page)::Misaligned(back) => { region_release(back); }
+    }
+    region_pool_unlock(g);
+}
+|} grow
+
 let claim_2419 effects claim = Printf.sprintf {|
 private region let mut bytes: [u8; 64];
 fn probe() %s {
@@ -3897,7 +3991,7 @@ let retained_region_api = {|
 
 let retained_region_consumer body = {|
   private region let mut bytes720: [u8; 8];
-  fn probe720() {
+  fn probe720() !{unsafe} {
     let RegionOf(u8)::Taken(memory) = region_of(bytes720) else {
       RegionOf(u8)::Gone => { return; }
     };
@@ -4239,7 +4333,7 @@ let slot_publication_tests = [
       "extern fn opaque1513(p: &mut Pipe1513);" ^ slot_publication_1513 {|
     region_slot_zero(slot);
     let alias = region_slot_record(slot);
-    opaque1513(alias);
+    unsafe { opaque1513(alias); }
     let mut h: RegionHandle(Pipe1513) = publish1513(g, slot);
 |}));
 ]
@@ -4306,7 +4400,7 @@ let table_use body =
   "struct Node { key: usize; value: usize; }
    region let mut pool_a: [Node; 4];
    region let mut pool_b: [Node; 4];
-   fn use_pools() {
+   fn use_pools() !{unsafe} {
      let RegionTableOf(Node)::Taken(a) = region_table_of(pool_a) else {
        RegionTableOf(Node)::Gone => { return; }
      };
@@ -4623,8 +4717,8 @@ extern fn foreign_aligned(record: *align(8) ProofRecord);
      (expect_region_error "external declaration cannot carry a protected owner, pin, or record"
         (projected_lock_fixture ^ {|
 extern fn foreign_pin(pin: borrow RegionPin(ProofRecord)[p,k]);
-fn forward_pin(pin: borrow RegionPin(ProofRecord)[p,k]) {
-    foreign_pin(pin);
+fn forward_pin(pin: borrow RegionPin(ProofRecord)[p,k]) !{unsafe} {
+    unsafe { foreign_pin(pin); }
 }
 fn inspect(owner: borrow ProofOwner[p,k]) {
     forward_pin(owner.pin);
@@ -4751,15 +4845,16 @@ let per_cpu_base = "
   }
   linear view SlotGuard704[lock: addr];
   linear struct Token704[n: usize] { private id: usize @ n; }
+  struct no_copy AtomicWord { private value: usize; }
   struct per_cpu Slot704 {
-    private mutex: i32;
+    private mutex: AtomicWord;
     private value: Place(exists n: usize. Token704[n]);
   }
   private let mut slots704: [Slot704; 4];
-  fn slot_lock704(m: *i32 @ lock) -> SlotGuard704[lock] {
+  fn slot_lock704(m: &AtomicWord @ lock) -> SlotGuard704[lock] {
     return view SlotGuard704[lock];
   }
-  fn slot_unlock704(g: sink SlotGuard704[lock], m: *i32 @ lock) {}
+  fn slot_unlock704(g: sink SlotGuard704[lock], m: &AtomicWord @ lock) {}
   fn token_drop704(t: sink Token704[n]) {}
 "
 
@@ -4899,6 +4994,30 @@ let own_cell_base = own_lock_base ^ "
     guarded_ref(g, c.value) = v; give2135(&c.lock, g); }
   "
 
+(* GitHub issue #2509: two locks in one struct, each with a guard's type that
+   names it and is indexed by the struct's address. *)
+let guards_base = "
+  struct Lock2509 { private word: usize; }
+  struct Rec2509 { a: usize; b: usize; }
+  struct Two2509 {
+    private x: Rec2509 guarded_by(la);
+    private y: usize guarded_by(lb);
+    private la: Lock2509;
+    private lb: Lock2509;
+  }
+  private linear struct GA2509[c: addr] guards(Two2509.la) { private f: usize; }
+  private linear struct GB2509[c: addr] guards(Two2509.lb) { private f: usize; }
+  fn ta2509(c: &Two2509 @ i) -> GA2509[i] { let mut g: GA2509[i] = { 0 }; return g; }
+  fn tb2509(c: &Two2509 @ i) -> GB2509[i] { let mut g: GB2509[i] = { 0 }; return g; }
+  fn ga2509(c: &Two2509 @ i, g: sink GA2509[i]) {}
+  fn gb2509(c: &Two2509 @ i, g: sink GB2509[i]) {}
+  fn part2509(g: borrow GA2509[i], c: &Two2509 @ i) -> &mut Rec2509 @ i {
+    return &guarded_ref(g, c.x); }
+  fn both2509(a: &mut Rec2509, b: &mut Rec2509) { a.a = 1; b.a = 2; }
+  let mut w2509: Two2509;
+  let mut v2509: Two2509;
+  "
+
 (* GitHub issue #1159 (2026-11-08): guarded_ref over guarded_by plain
    fields, with a guard indexed by the lock's address. *)
 let guarded_ref_base = "
@@ -5019,8 +5138,89 @@ let pool_slot_word_tests =
         String.split_on_char '\n' source |> List.iter (fun line ->
           let names name = contains_substring line name in
           if (names "pool_slot_word(" || names "pool_word_of(") && names "as *" then
-            Alcotest.failf "plain access to a slot word: %s" line))
+            Alcotest.failf "plain access to a slot word: %s" line;
+          (* #2421: with 64-bit words the word after a slot's is the next
+             slot's, so only a 32-bit branch may name the generation word. *)
+          if names "pool_generation_word(" && not (names "private inline fn")
+             && not (names "if (sizeof(usize) == 4)") then
+            Alcotest.failf "the generation word on every target: %s" line))
         [ Region_builtin.template; Region_builtin.common_source ]);
+    (* GitHub issue #2421: the functions that kernel/models/README.md lists
+       for PoolGeneration.tla. A new one needs the lock, a pin or a stopped
+       machine, and a look at the model. *)
+    Alcotest.test_case "pool words: the generation's readers and writers" `Quick (fun () ->
+      let rec head = function
+        | ("private" | "inline") :: rest -> head rest
+        | "fn" :: name :: _ ->
+            Some (List.hd (String.split_on_char '@'
+              (List.hd (String.split_on_char '(' name))))
+        | _ -> None in
+      let _, users = List.fold_left (fun (current, users) line ->
+        let named = head (String.split_on_char ' ' line) in
+        if named <> None then (Option.get named, users)
+        else if String.starts_with ~prefix:"//" (String.trim line) then (current, users)
+        else if List.exists (contains_substring line)
+            ["@POOLGENOF@"; "pool_generation__@T@("; "pool_generation_store("; "pool_generation_word("]
+        then (current, current :: users) else (current, users))
+        ("", [])
+        (String.split_on_char '\n'
+           (Region_builtin.template ^ "\n" ^ Region_builtin.common_source)) in
+      Alcotest.(check (list string)) "users of a generation"
+        ["pool_generation__"; "pool_generation_store"; "region_alloc"; "region_give";
+         "region_handle_current"; "region_held_at"; "region_hold"; "region_pin";
+         "region_pin_generation"; "region_pool_generation_unproven__";
+         "region_pool_grow"; "region_pool_inspect_unproven__"; "region_pool_next";
+         "region_probe_held"; "region_take"; "region_take_held"]
+        (List.sort_uniq String.compare users));
+    (* GitHub issue #2421: the orders of kernel/models/litmus/
+       PoolGeneration.litmus, in the code of a pool compiled for riscv32. They
+       alone keep the generation word and the state word together. *)
+    Alcotest.test_case "pool words: riscv32 lock order" `Quick (fun () ->
+      let text = Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
+        let features = "+m,+a" in
+        let machine = Llvm_gen.setup_target
+          ~triple:"riscv32-unknown-none-elf" ~features () in
+        let prog = Declared_type_resolver.run (Region_builtin.lower
+          (Monomorphize.run (Dma_fixed_record.run (Publish_record.run
+          (Region_builtin.run ~enabled:true (parse {|
+          struct Node { value: usize; }
+          let mut pool: RegionPool(Node);
+          fn use_pool(address: usize) -> bool !{unsafe} {
+            let g = region_pool_lock(&pool);
+            let held: bool = region_pool_holds(g, address);
+            region_pool_unlock(g);
+            return held;
+          }
+        |})))))) in
+        let prog_types = Ir_check.infer_program prog in
+        ignore (Llvm_gen.gen_program ~prog_types prog);
+        disassemble_module ~features machine) in
+      let body name =
+        let rec find = function
+          | [] -> Alcotest.failf "no function %s" name
+          | line :: rest when contains_substring line ("<_TK_" ^ name ^ "__")
+              && String.ends_with ~suffix:">:" line -> take rest
+          | _ :: rest -> find rest
+        and take = function
+          | line :: rest when String.trim line <> "" ->
+              String.concat " " (List.filter (( <> ) "")
+                (String.split_on_char ' ' (String.map (function '\t' -> ' ' | c -> c)
+                  (List.nth (String.split_on_char ':' line) 1)))) :: take rest
+          | _ -> [] in
+        find (String.split_on_char '\n' text) in
+      let in_order name wanted =
+        let rec go wanted lines = match wanted, lines with
+          | [], _ -> ()
+          | (first, _) :: _, [] ->
+              Alcotest.failf "%s has no %s in its place:\n%s" name first
+                (String.concat "\n" (body name))
+          | (first, operand) :: more, line :: rest ->
+              if String.starts_with ~prefix:first line
+                 && contains_substring line operand
+              then go more rest else go wanted rest in
+        go wanted (body name) in
+      in_order "region_pool_lock_saving" ["lr.w.aq ", ""; "sc.w ", ""];
+      in_order "region_pool_unlock_saved" ["fence rw, w", ""; "sw ", " 0x0("]);
   ]
 
 let region_inspection_tests =
@@ -5239,7 +5439,7 @@ let infer_tests = [
     (expect_type_error "retaining parameter" {|
       struct InferredRow { bytes: [u8; 2]; }
       extern fn retain_unknown(row: &mut InferredRow);
-      fn escape() { let mut local: InferredRow; zero_fill(&local); retain_unknown(&local); }
+      fn escape() !{unsafe} { let mut local: InferredRow; zero_fill(&local); unsafe { retain_unknown(&local); } }
     |});
   Alcotest.test_case "inferred loans: 1024 forward definitions converge without global rescans" `Quick
     (fun () ->
@@ -5611,6 +5811,33 @@ let infer_tests = [
       Alcotest.(check bool) "different RegionPool lock rows" true
         (check_lock "take_a" <> check_lock "take_b"));
 
+  (* GitHub issue #2446: the stack depth check adds the frames of the object
+     along these edges, so each instance needs its own symbol and calls. *)
+  Alcotest.test_case "symbol table has a line for each generic instance" `Quick
+    (fun () ->
+      let prog = Monomorphize.run (parse {|
+        extern fn outside();
+        fn small(x: u8) {}
+        fn large(x: usize) !{unsafe} { unsafe { outside(); } }
+        fn call(T: type, x: T, narrow: bool) { if (narrow) { small(1); } else { large(2); } }
+        fn root(a: u8, b: usize) { call(a, true); call(b, false); }
+      |}) in
+      let types = Ir_check.infer_program prog in
+      let table = Filename.temp_file "symbols" ".tsv" in
+      Out_channel.with_open_bin table (fun oc ->
+        Call_graph.write_symbols oc (Call_graph.collect prog types) types);
+      let lines = In_channel.with_open_bin table In_channel.input_lines in
+      Sys.remove table;
+      let cells = List.map (String.split_on_char '\t') (List.tl lines) in
+      Alcotest.(check (list (pair string string))) "symbols and callees"
+        ["call$u8", "large,small"; "call$usize", "large,small"; "large", "outside";
+         "root", "call$u8,call$usize"; "small", "-"]
+        (List.sort compare (List.map (fun row -> List.nth row 0, List.nth row 2) cells));
+      List.iter (fun row ->
+        let name = List.hd (String.split_on_char '$' (List.hd row)) in
+        Alcotest.(check bool) "names the row of the call graph" true
+          (String.starts_with ~prefix:(name ^ "@") (List.nth row 1))) cells);
+
   (* GitHub issue #1012: --facts globals.tsv classifies each `let mut` global by
      the protection its type shows; the ratchet reads this column. *)
   Alcotest.test_case "global protection table classes" `Quick
@@ -5658,8 +5885,8 @@ let infer_tests = [
           "fixed", "absent"; "owned", "slot_owned" ]);
 
   (* GitHub issue #2138: a mutable global that states no protection is refused
-     unless each use of it is inside `unsafe`. bin/main.ml reports these errors
-     with --require-global-protection. *)
+     unless each use of it is inside `unsafe`. bin/main.ml reports these errors;
+     the "strict defaults" case below covers that. *)
   Alcotest.test_case "issue #2138: a mutable global states what protects it, or is used only inside unsafe" `Quick
     (fun () ->
       let atomic = "struct no_copy AtomicWord { private value: usize; } " in
@@ -6111,9 +6338,9 @@ fn loan_use() { let f: fn([]u8) -> []u8 = prefix; }
     (fun () ->
       expect_type_error "opaque or indirect" (nested_slot_fixture ^ {|
 extern fn foreign_sink(image: []u8);
-fn loan_use() {
+fn loan_use() !{unsafe} {
   let slot = acquire_nested();
-  foreign_sink(nested_rows[slot.index].bytes as []u8);
+  unsafe { foreign_sink(nested_rows[slot.index].bytes as []u8); }
   release_nested(slot);
 }
 |}) ();
@@ -6481,10 +6708,8 @@ fn ordinary() -> usize {
          \  let z: i32 = r[1];\n\
          \  return x;\n\
          }\n\
-         fn writes(p: *S, q: *i32, r: *i32) {\n\
-         \  p.a = 1;\n\
-         \  *q = 2;\n\
-         \  r[3] = 4;\n\
+         fn writes(p: *S, q: *i32, r: *i32) !{unsafe} {\n\
+         \  unsafe { p.a = 1; *q = 2; r[3] = 4; }\n\
          }\n"]);
       let sites = Type_inf.raw_deref_sites () in
       let summary = List.map (fun site ->
@@ -6562,9 +6787,8 @@ fn ordinary() -> usize {
       ignore (infer {|
         struct publish Ev { seq: usize; a: usize; }
         fn write(p: *Ev) !{unsafe} {
-          let w = publish_begin(p);
-          w.a = 1;
-          publish_commit(w, 1);
+          let w = unsafe { publish_begin(p) };
+          unsafe { w.a = 1; publish_commit(w, 1); }
         }|});
       Alcotest.(check int) "the token's store is raw" 1
         (List.length (Type_inf.raw_deref_sites ())));
@@ -7028,10 +7252,10 @@ fn ordinary() -> usize {
     "authority pointer: access before guard consumption is accepted" `Quick
     (fun () ->
       ignore (infer (authority_pointer_fixture ^
-        "fn authority_pointer_ok() -> i32 {
+        "fn authority_pointer_ok() -> i32 !{unsafe} {
            let guard = authority_lock(&authority_lock_word);
            let data = authority_access(guard);
-           data.value = 7;
+           unsafe { data.value = 7; }
            let result: i32 = data.value;
            authority_unlock(guard, &authority_lock_word);
            return result;
@@ -7270,11 +7494,11 @@ fn f(r: &S, m: &mut S, p: *S) -> u8 !{unsafe} {
     (fun () -> ignore (infer {|enum Kind: u8 { Z = 0; A = 1; }
 struct packed P { a: u8; b: u16; }
 struct Q { ok: bool; n: {0..<4 as u8}; k: Kind; }
-fn f(p: *P, m: &mut P, q: &mut Q) -> u8 {
+fn f(p: *P, m: &mut P, q: &mut Q) -> u8 !{unsafe} {
     let b: *u8 = p as *u8;
     let w: []u8 = m as []u8;
     zero_fill(q);
-    zero_fill(p);
+    unsafe { zero_fill(p); }
     return b[0];
 }
 |}));
@@ -7407,12 +7631,12 @@ fn probe() {
       "consumer720.tkb", retained_region_consumer {|
         let (head, tail) = region_split_static(memory, 3);
         let stored = store720(retain720(tail));
-        *region_at(head, 0) = 7;
+        unsafe { *region_at(head, 0) = 7; }
         match stored {
           Place::Empty => { region_release(head); }
           Place::Full(pending) => {
             let back = restore720(pending);
-            *region_at(back, 0) = 9;
+            unsafe { *region_at(back, 0) = 9; }
             region_release(region_merge(head, back));
           }
         }
@@ -7420,14 +7644,14 @@ fn probe() {
   Alcotest.test_case "retained region: moved source is unavailable" `Quick
     (expect_retained_region_error "already consumed" {|
       let pending = retain720(memory);
-      *region_at(memory, 0) = 9;
+      unsafe { *region_at(memory, 0) = 9; }
       region_release(restore720(pending));
     |});
   Alcotest.test_case "retained region: old loan expires on move" `Quick
     (expect_retained_region_error "cannot be used after" {|
       let pointer = region_at(memory, 0);
       let pending = retain720(memory);
-      *pointer = 9;
+      unsafe { *pointer = 9; }
       region_release(restore720(pending));
     |});
   Alcotest.test_case "retained region: cannot restore twice" `Quick
@@ -7541,7 +7765,7 @@ fn probe() {
   Alcotest.test_case "region table: give, take by handle, free" `Quick
     (fun () -> ignore (infer_regions (table_use
       "region_slot_zero(slot);
-       region_slot_at(slot).key = 1;
+       unsafe { region_slot_at(slot).key = 1; }
        let mut h: RegionHandle(Node) = region_give(a, slot);
        match region_take(a, h) {
          RegionTake(Node)::Stale => {}
@@ -7562,7 +7786,7 @@ fn probe() {
     (expect_region_error "cannot be used after" (table_use
       "let node = region_slot_at(slot);
        let mut h: RegionHandle(Node) = region_give(a, slot);
-       node.key = 1;"));
+       unsafe { node.key = 1; }"));
 
   (* GitHub issue #677: the TCP frame shape. A connection parks each
      frame's slot permission in a field (an existential FrameLink), a user
@@ -7628,7 +7852,7 @@ fn probe() {
   Alcotest.test_case "region table: a slot freed and still used" `Quick
     (expect_region_error "already consumed" (table_use
       "region_free(a, slot);
-       region_slot_at(slot).key = 1;"));
+       unsafe { region_slot_at(slot).key = 1; }"));
 
   (* The hole the region table first fell into: a position `a + k` with k
      free used to be solved as the distance between two unrelated regions.
@@ -7781,11 +8005,40 @@ fn probe() {
          let stats = region_pool_space_stats(g);
        }");
 
+  (* #2444, #2540: what a chunk's type shows, a call of region_pool_grow is
+     refused for. *)
+  Alcotest.test_case "region pool: a chunk off its words' alignment" `Quick
+    (expect_region_error "starts at byte 9 of 'pages'"
+      (pool_chunk_2444 ~align:"align(64)" ~at:9 "region_pool_grow(g, chunk)"));
+  Alcotest.test_case "region pool: a chunk of an array with no alignment" `Quick
+    (expect_region_error "declare the array with align(8)"
+      (pool_chunk_2444 ~align:"" ~at:0 "region_pool_grow(g, chunk)"));
+  Alcotest.test_case "region pool: a chunk on its words' alignment" `Quick
+    (fun () -> ignore (infer_regions
+      (pool_chunk_2444 ~align:"align(8)" ~at:8 "region_pool_grow(g, chunk)")));
+  Alcotest.test_case "region pool: the smallest chunk that holds a record" `Quick
+    (fun () -> ignore (infer_regions
+      (pool_chunk_2444 ~length:88 ~align:"align(8)" ~at:0 "region_pool_grow(g, chunk)")));
+  Alcotest.test_case "region pool: a chunk one byte too small" `Quick
+    (expect_region_error
+      "a chunk of 87 bytes holds no record of 'Node' (16 bytes, aligned to 8)"
+      (pool_chunk_2444 ~length:87 ~align:"align(8)" ~at:0 "region_pool_grow(g, chunk)"));
+  Alcotest.test_case "region pool: a page holds no record of a page" `Quick
+    (expect_region_error
+      "a chunk of 4096 bytes holds no record of 'Page' (4096 bytes, aligned to 8)"
+      (pool_page_2540 "region_pool_grow(g, chunk, CHUNK_PAGES * 4096)"));
+  Alcotest.test_case "region pool: a chunk of a size nobody states" `Quick
+    (expect_region_error "the size of this chunk is not known here"
+      (pool_page_2540 "region_pool_grow(g, chunk)"));
+  Alcotest.test_case "region pool: a size known at run time only" `Quick
+    (fun () -> ignore (infer_regions
+      (pool_page_2540 "region_pool_grow(g, chunk, bytes)")));
+
   Alcotest.test_case "region pool: a chunk given and still used" `Quick
     (expect_region_error "already consumed"
       "struct Node { key: usize; value: usize; }
        let mut pool: RegionPool(Node);
-       region let mut pages: [u8; 1024];
+       region let mut pages: [u8; 1024] align(8);
        fn f() {
          let RegionOf(u8)::Taken(chunk) = region_of(pages) else {
            RegionOf(u8)::Gone => { return; }
@@ -7794,6 +8047,7 @@ fn probe() {
          match region_pool_grow(g, chunk) {
            RegionGrow(Node)::Grown => {}
            RegionGrow(Node)::TooSmall(back) => { region_release(back); }
+           RegionGrow(Node)::Misaligned(back) => { region_release(back); }
          }
          region_release(chunk);
          region_pool_unlock(g);
@@ -7813,11 +8067,11 @@ fn probe() {
          RegionUnpin(Node)::Unpinned => {}
          RegionUnpin(Node)::Last(s) => { region_slot_abandon(s); }
        }
-       node.key = 1;"));
+       unsafe { node.key = 1; }"));
 
   Alcotest.test_case "region pool: a pin never given up" `Quick
     (expect_region_error "is never consumed" (pin_use
-      "region_pin_at(p).key = 1;"));
+      "unsafe { region_pin_at(p).key = 1; }"));
 
   Alcotest.test_case "region pool: a last unpin's slot freed into another pool"
     `Quick
@@ -7855,7 +8109,7 @@ fn probe() {
 
   Alcotest.test_case "region pool: pin, read, unpin" `Quick
     (fun () -> ignore (infer_regions (pin_use
-      "region_pin_at(p).key = 1;
+      "unsafe { region_pin_at(p).key = 1; }
        match region_retire(p) {
          RegionRetire(Node)::Pending => {}
          RegionRetire(Node)::Retired(s) => {
@@ -8008,14 +8262,14 @@ fn probe() {
       linear opaque struct Token;
       extern fn token_drop(t: sink *Token);
       extern fn token_make() -> *Token;
-      fn f() { let m = Maybe::Just(token_make()); }|});
+      fn f() !{unsafe} { let m = Maybe::Just(unsafe { token_make() }); }|});
   Alcotest.test_case "generic variant: a linear payload bound in an arm must be consumed" `Quick
     (expect_type_error "never consumed" {|
       generic variant Maybe(T: type) { Nothing; Just(T); }
       linear opaque struct Token;
       extern fn token_drop(t: sink *Token);
       extern fn token_make() -> *Token;
-      fn f() { match Maybe::Just(token_make()) { Maybe::Nothing => {} Maybe::Just(t) => {} } }|});
+      fn f() !{unsafe} { match Maybe::Just(unsafe { token_make() }) { Maybe::Nothing => {} Maybe::Just(t) => {} } }|});
   Alcotest.test_case "generic variant: a must_use generic variant must be handled" `Quick
     (expect_type_error "must-use" {|
       generic variant Maybe(T: type) { Nothing; Just(T); }
@@ -8040,7 +8294,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k], t: sink *Token) -> usize { let old = field_take(h.a); field_put(h.a, t); let n = holder_peek(h); holder_drop(h); token_drop(old); return n; }|}));
+      fn f(h: sink Holder[k], t: sink *Token) -> usize !{unsafe} { let old = field_take(h.a); field_put(h.a, t); let n = unsafe { holder_peek(h) }; unsafe { holder_drop(h); } unsafe { token_drop(old); } return n; }|}));
   Alcotest.test_case "place: taking every field discharges the holder" `Quick
     (fun () -> ignore (infer {|
       linear opaque struct Token;
@@ -8053,7 +8307,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) { let x = field_take(h.a); let y = field_take(h.b); token_drop(x); token_drop(y); }|}));
+      fn f(h: sink Holder[k]) !{unsafe} { let x = field_take(h.a); let y = field_take(h.b); unsafe { token_drop(x); } unsafe { token_drop(y); } }|}));
   Alcotest.test_case "place: a field is borrowed through a borrowed holder" `Quick
     (fun () -> ignore (infer {|
       linear opaque struct Token;
@@ -8066,7 +8320,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: borrow Holder[k]) -> usize { return token_use(h.a); }|}));
+      fn f(h: borrow Holder[k]) -> usize !{unsafe} { return unsafe { token_use(h.a) }; }|}));
   Alcotest.test_case "place: double take" `Quick
     (expect_type_error "already taken out" {|
       linear opaque struct Token;
@@ -8079,7 +8333,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) { let x = field_take(h.a); let y = field_take(h.a); token_drop(x); token_drop(y); let z = field_take(h.b); token_drop(z); }|});
+      fn f(h: sink Holder[k]) !{unsafe} { let x = field_take(h.a); let y = field_take(h.a); unsafe { token_drop(x); } unsafe { token_drop(y); } let z = field_take(h.b); unsafe { token_drop(z); } }|});
   Alcotest.test_case "place: use of an empty field" `Quick
     (expect_type_error "'h.a' was already taken out" {|
       linear opaque struct Token;
@@ -8092,7 +8346,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) { let x = field_take(h.a); let n = token_use(h.a); token_drop(x); holder_drop(h); }|});
+      fn f(h: sink Holder[k]) !{unsafe} { let x = field_take(h.a); let n = unsafe { token_use(h.a) }; unsafe { token_drop(x); } unsafe { holder_drop(h); } }|});
   Alcotest.test_case "place: whole use while a field is out" `Quick
     (expect_type_error "put a value back with field_put" {|
       linear opaque struct Token;
@@ -8105,7 +8359,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) { let x = field_take(h.a); holder_drop(h); token_drop(x); }|});
+      fn f(h: sink Holder[k]) !{unsafe} { let x = field_take(h.a); unsafe { holder_drop(h); } unsafe { token_drop(x); } }|});
   Alcotest.test_case "place: borrow whole while a field is out" `Quick
     (expect_type_error "put a value back with field_put" {|
       linear opaque struct Token;
@@ -8118,7 +8372,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) -> usize { let x = field_take(h.a); let n = holder_peek(h); field_put(h.a, x); holder_drop(h); return n; }|});
+      fn f(h: sink Holder[k]) -> usize !{unsafe} { let x = field_take(h.a); let n = unsafe { holder_peek(h) }; field_put(h.a, x); unsafe { holder_drop(h); } return n; }|});
   Alcotest.test_case "place: put into a full field" `Quick
     (expect_type_error "may still hold its value" {|
       linear opaque struct Token;
@@ -8131,7 +8385,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k], t: sink *Token) { field_put(h.a, t); holder_drop(h); }|});
+      fn f(h: sink Holder[k], t: sink *Token) !{unsafe} { field_put(h.a, t); unsafe { holder_drop(h); } }|});
   Alcotest.test_case "place: put on one path only" `Quick
     (expect_type_error "put a value back with field_put" {|
       linear opaque struct Token;
@@ -8144,7 +8398,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k], c: bool) { let x = field_take(h.a); if (c) { field_put(h.a, x); } else { token_drop(x); } holder_drop(h); }|});
+      fn f(h: sink Holder[k], c: bool) !{unsafe} { let x = field_take(h.a); if (c) { field_put(h.a, x); } else { unsafe { token_drop(x); } } unsafe { holder_drop(h); } }|});
   Alcotest.test_case "place: a holder left with one field out" `Quick
     (expect_type_error "move its owner field out on every path" {|
       linear opaque struct Token;
@@ -8196,11 +8450,12 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) -> usize { let i = field_take(h.id); holder_drop(h); return i; }|});
+      fn f(h: sink Holder[k]) -> usize !{unsafe} { let i = field_take(h.id); unsafe { holder_drop(h); } return i; }|});
   (* #622's shape: a fixed-DMA CPU token held in a frame owner, borrowed in
      place to derive the frame's bytes, and refused once taken out. *)
   Alcotest.test_case "place: a DMA token borrowed in place derives its bytes" `Quick
     (fun () -> ignore (infer {|
+      struct no_copy SpinLock { private word: usize; }
       struct dma_fixed GemRx { private bytes: [u8; 2048]; }
       private let mut gem_rx: GemRx align(64);
       private linear struct Frame[desc: usize] {
@@ -8213,6 +8468,7 @@ fn probe() {
       }|}));
   Alcotest.test_case "place: derived bytes die when the token is taken out" `Quick
     (expect_type_error "cannot be used after" {|
+      struct no_copy SpinLock { private word: usize; }
       struct dma_fixed GemRx { private bytes: [u8; 2048]; }
       private let mut gem_rx: GemRx align(64);
       private linear struct Frame[desc: usize] {
@@ -8269,7 +8525,7 @@ fn probe() {
   Alcotest.test_case "stored owner: held, borrowed, moved out once" `Quick
     (fun () -> ignore (infer_regions (stored_owner_use
       "fn f(o: sink Owner[b, k]) -> RegionPin(Node)[b, k] !{unsafe} {
-         region_pin_at(o.pin).key = 1;
+         unsafe { region_pin_at(o.pin).key = 1; }
          return o.pin;
        }")));
 
@@ -8414,9 +8670,10 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
        fn f(address: usize) {
          let RegionBytes::Assumed(chunk) = region_bytes_assume(address, 4096) else {};
          let g = region_pool_lock(&pool);
-         match region_pool_grow(g, chunk) {
+         match region_pool_grow(g, chunk, 4096) {
            RegionGrow(Node)::Grown => {}
            RegionGrow(Node)::TooSmall(back) => { region_release(back); }
+           RegionGrow(Node)::Misaligned(back) => { region_release(back); }
          }
          region_pool_unlock(g);
        }"));
@@ -8600,9 +8857,9 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
       ignore (infer_files
         [ "frame.tkb", frame_handle_fixture;
           "user.tkb",
-          "fn deliver(owner: borrow Owner[process], saved: usize) {\n\
+          "fn deliver(owner: borrow Owner[process], saved: usize) !{unsafe} {\n\
            \  let parked = frame_from_saved(owner, saved);\n\
-           \  set_x0(parked, 1);\n\
+           \  unsafe { set_x0(parked, 1) };\n\
            \  resume(parked);\n\
            }\n" ]));
 
@@ -8617,8 +8874,8 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
          \  deliver_into(parent, child_frame);\n\
          }\n\
          fn deliver_into(owner: borrow Owner[process],\n\
-         \               frame: borrow FrameRef[process]) {\n\
-         \  set_x0(frame, 2);\n\
+         \               frame: borrow FrameRef[process]) !{unsafe} {\n\
+         \  unsafe { set_x0(frame, 2) };\n\
          }\n" ]);
 
   Alcotest.test_case "frame handle: code after resume, which never returns, is not judged"
@@ -8626,10 +8883,10 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
     (fun () -> ignore (infer_files
       [ "frame.tkb", frame_handle_fixture;
         "user.tkb",
-        "fn after(owner: borrow Owner[process], saved: usize) {\n\
+        "fn after(owner: borrow Owner[process], saved: usize) !{unsafe} {\n\
          \  let parked = frame_from_saved(owner, saved);\n\
          \  resume(parked);\n\
-         \  set_x0(parked, 1);\n\
+         \  unsafe { set_x0(parked, 1) };\n\
          }\n" ]));
 
   (* GitHub issue #992 (#638 stage 3): a frame also carries the level it
@@ -9396,12 +9653,12 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     (expect_type_error
       "pointer 'data' is derived from linear value 'guard' and cannot be used after 'guard' is consumed"
       (authority_pointer_fixture ^
-        "fn authority_guard_rebind_bad() {
+        "fn authority_guard_rebind_bad() !{unsafe} {
            let mut guard = authority_lock(&authority_lock_word);
            let data = authority_access(guard);
            authority_unlock(guard, &authority_lock_word);
            guard = authority_lock(&authority_lock_word);
-           data.value = 1;
+           unsafe { data.value = 1; }
            authority_unlock(guard, &authority_lock_word);
          }"));
 
@@ -9427,14 +9684,14 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
       "authority-derived pointer 'data' cannot be stored in a variant payload"
       (authority_pointer_fixture ^
         "variant AuthorityPointerBox { Empty; Data(*AuthorityData); }
-         fn authority_variant_launder_bad() {
+         fn authority_variant_launder_bad() !{unsafe} {
            let guard = authority_lock(&authority_lock_word);
            let data = authority_access(guard);
            let boxed: AuthorityPointerBox = AuthorityPointerBox::Data(data);
            authority_unlock(guard, &authority_lock_word);
            match boxed {
              AuthorityPointerBox::Empty => {}
-             AuthorityPointerBox::Data(again) => { again.value = 1; }
+             AuthorityPointerBox::Data(again) => { unsafe { again.value = 1; } }
            }
          }"));
 
@@ -10582,7 +10839,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   (* -- Pointer type inference ---------------------------------------- *)
 
   Alcotest.test_case "local pointer annotation type-checks" `Quick
-    (expect_ok "fn f() { let p: *i32 = 0x09000000; *p = 1; }");
+    (expect_ok "fn f() !{unsafe} { let p: *i32 = 0x09000000; unsafe { *p = 1; } }");
 
   Alcotest.test_case "deref yields element type" `Quick (fun () ->
     let pt = infer "fn f(p: *i32) i32 { return *p; }" in
@@ -10628,7 +10885,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
        "fn f(x: i32) { *x = 1; }");
 
   Alcotest.test_case "write through immutable pointer variable is allowed" `Quick
-    (expect_ok "fn f() { let p: *i32 = 0x09000000; *p = 1; }");
+    (expect_ok "fn f() !{unsafe} { let p: *i32 = 0x09000000; unsafe { *p = 1; } }");
 
   (* -- Unary minus --------------------------------------------- *)
 
@@ -10681,7 +10938,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     (expect_ok "fn f() { let mut buf: [u8; 8]; }");
 
   Alcotest.test_case "array write via pointer arith type-checks" `Quick
-    (expect_ok "fn f() { let mut buf: [u8; 8] = {0, 0, 0, 0, 0, 0, 0, 0}; *(buf + 0) = 'A'; }");
+    (expect_ok "fn f() !{unsafe} { let mut buf: [u8; 8] = {0, 0, 0, 0, 0, 0, 0, 0}; unsafe { *(buf + 0) = 'A'; } }");
 
   Alcotest.test_case "pointer minus isize returns a pointer" `Quick
     (expect_ok "fn f(p: *u8, offset: isize) *u8 { return p - offset; }");
@@ -10712,14 +10969,14 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
                 fn f() { let mut buf: [u8; 4] = {0, 0, 0, 0}; fill(buf, 4); }");
 
   Alcotest.test_case "array write arr[i]=v type-checks" `Quick
-    (expect_ok "fn f(arr: *u8) { arr[0] = 'A'; }");
+    (expect_ok "fn f(arr: *u8) !{unsafe} { unsafe { arr[0] = 'A'; } }");
 
   Alcotest.test_case "array write to non-pointer is a type error" `Quick
     (expect_type_error "non-array/pointer"
        "fn f(n: i32) { n[0] = 1; }");
 
   Alcotest.test_case "array write with deref index buf[*ptr]=val type-checks" `Quick
-    (expect_ok "fn f(buf: *i32, tail: *isize) { buf[*tail] = 42; }");
+    (expect_ok "fn f(buf: *i32, tail: *isize) !{unsafe} { unsafe { buf[*tail] = 42; } }");
 
   Alcotest.test_case "addrof mut var as function argument type-checks" `Quick
     (expect_ok "fn push(tail: *i32) {}
@@ -10765,8 +11022,8 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "pointer-indexed struct field write type-checks" `Quick
     (expect_ok "struct PointerPoint { x: i32; }
-                fn pointer_indexed_write(p: *PointerPoint, i: isize) {
-                  p[i].x = 3;
+                fn pointer_indexed_write(p: *PointerPoint, i: isize) !{unsafe} {
+                  unsafe { p[i].x = 3; }
                 }");
 
   Alcotest.test_case "struct passed by pointer type-checks" `Quick
@@ -11219,9 +11476,9 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     `Quick
     (expect_unnecessary_unsafe 1
        "affine opaque struct Token;
-        let mut unnecessary_unsafe_storage: u8;
-        fn make_from_address() -> *Token !{unsafe} {
-          return unsafe { &unnecessary_unsafe_storage as *Token };
+        fn make_from_address() !{unsafe} {
+          let mut storage: u8 = 0;
+          let token: *Token = unsafe { &storage as *Token };
         }");
 
   Alcotest.test_case "a non-literal cast to *io inside unsafe remains accepted" `Quick
@@ -11758,8 +12015,8 @@ fn packed_array_size_again() -> usize {
   Alcotest.test_case "aligned pointer arithmetic and indexing codegens correctly" `Quick
     (expect_codegen_ok
        "let mut bufs: [u8; 1536] align(32);
-        fn touch(p: *align(32) u8) {
-            p[0] = 1;
+        fn touch(p: *align(32) u8) !{unsafe} {
+            unsafe { p[0] = 1; }
         }
         fn app_main_align_codegen(i: isize) {
             touch(bufs + i * 32);
@@ -11772,11 +12029,11 @@ fn packed_array_size_again() -> usize {
 
   Alcotest.test_case "extern fn void can be called" `Quick
     (expect_ok "extern fn uart_putc(c: u8);
-                fn f() { uart_putc('A'); }");
+                fn f() !{unsafe} { unsafe { uart_putc('A'); } }");
 
   Alcotest.test_case "extern fn with return type propagates" `Quick
     (expect_ok "extern fn uart_getc() -> u8;
-                fn f() u8 { return uart_getc(); }");
+                fn f() u8 !{unsafe} { return unsafe { uart_getc() }; }");
 
   (* -- String literals -------------------------------------------- *)
 
@@ -11869,7 +12126,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
         struct TempPointerOuter { r: TempPointerInner; }
         let mut temp_storage: TempPointerOuter;
         fn temp_ptr() -> *TempPointerOuter { return &temp_storage; }
-        fn f() { temp_ptr().r.a = 1; }");
+        fn f() !{unsafe} { unsafe { temp_ptr().r.a = 1; } }");
 
   Alcotest.test_case "storing a call result in a mutable struct allows field assignment" `Quick
     (expect_codegen_ok
@@ -11925,7 +12182,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
 
   Alcotest.test_case "field assign via pointer receiver type-checks" `Quick
     (expect_ok "struct Point { x: i32; y: i32; }
-                fn f(p: *Point) { p.x = 1; p.y = 2; }");
+                fn f(p: *Point) !{unsafe} { unsafe { p.x = 1; } unsafe { p.y = 2; } }");
 
   (* -- let mut local variable (uninitialized) ----------------------- *)
 
@@ -12081,7 +12338,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
     (expect_ok "fn f(i: {0..<8 as i32}) i32 { return i; }");
 
   Alcotest.test_case "TypeRefined can be used as array index" `Quick
-    (expect_ok "fn f(i: {0..<8 as isize}, p: *u8) { p[i] = 'A'; }");
+    (expect_ok "fn f(i: {0..<8 as isize}, p: *u8) !{unsafe} { unsafe { p[i] = 'A'; } }");
 
   (* -- Step 3.3c: Range propagation ------------------------------------ *)
 
@@ -12236,7 +12493,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
      manual let-binding workaround (issue #217 Gap 1)" `Quick
     (expect_ok
       "struct Core217T2 { next_free: [usize; 8]; } \
-       fn f(core: *Core217T2, i: usize, v: usize) { core.next_free[i] = v; }");
+       fn f(core: &mut Core217T2, i: usize, v: usize) { core.next_free[i] = v; }");
 
   Alcotest.test_case
     "indexing another Index's result directly (a[i][j]) is a clear, \
@@ -12934,12 +13191,9 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
     (expect_type_error "match arm literal 300 does not fit type 'u8'"
       "fn f(v: u8) { match v { 300 => { let x = 0; } _ => { let y = 1; } } }");
 
-  Alcotest.test_case "int match literal within refined base but outside proven range type-checks" `Quick
-    (expect_ok
-      (* {0..<4 as u8}'s base is u8 (0..255): a literal outside the proven
-         {0..<4} range but inside u8's own width is accepted -- the
-         mandatory `_` arm is exactly what covers it, not a narrower
-         per-refinement literal-range check. *)
+  Alcotest.test_case "int match literal within refined base but outside declared range is a type error" `Quick
+    (expect_type_error
+      "match arm literal 200 is outside the declared type '{0..<4 as u8}'"
       "fn f(v: {0..<4 as u8}) { match v {
          0 => { let x: i32 = 0; }
          200 => { let y: i32 = 1; }
@@ -13057,9 +13311,9 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
            PlaceState::Ready => { return 1; }
          }
        }
-       fn place_matrix(p: *PlaceEntry, i: {0..<2 as usize}) -> usize {
+       fn place_matrix(p: *PlaceEntry, i: {0..<2 as usize}) -> usize !{unsafe} {
          place_entries[i].state = PlaceState::Ready;
-         (*p).value = place_entries[i].value;
+         unsafe { (*p).value = place_entries[i].value; }
          if ((*p).state == PlaceState::Ready) {
            return place_consume(place_entries[i].state);
          }
@@ -13223,7 +13477,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
                 fn offset_type() { let n: usize = offsetof(OffsetPoint, y); }");
 
   Alcotest.test_case "offsetof rejects an unknown struct" `Quick
-    (expect_type_error "unknown struct"
+    (expect_type_error "unknown type 'Bogus'"
        "fn offset_unknown_struct() { let n: usize = offsetof(Bogus, x); }");
 
   Alcotest.test_case "offsetof rejects an unknown field" `Quick
@@ -15084,8 +15338,8 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
        "struct VariantPair7b { left: i32; right: i32; }
         variant VariantStruct7b { None; Pair(VariantPair7b); }
         struct VariantSlot7b { value: VariantStruct7b; }
-        fn variant_slot_put7b(slot: *VariantSlot7b, value: VariantStruct7b) {
-          slot.value = value;
+        fn variant_slot_put7b(slot: *VariantSlot7b, value: VariantStruct7b) !{unsafe} {
+          unsafe { slot.value = value; }
         }
         fn variant_pair_sum7b(value: VariantStruct7b) -> i32 {
           match value {
@@ -15693,6 +15947,124 @@ fn use745(held: RegionHeld(Rec745)) -> usize !{unsafe} {
     return v;
 }|}));
 
+  (* What a probe answers holds for that hold of the lock only (F3, #2140). *)
+] @ (let program ?(release = "region_pool_unlock(g); g = region_pool_lock(&pool2140);") body =
+  {|struct Rec2140 { value: usize; count: usize; }
+private let mut pool2140: RegionPool(Rec2140);
+linear struct Counted2140[b: addr, k: usize] {
+    private seen: RegionHeldView(Rec2140)[b, k];
+}
+fn count2140(v: sink RegionHeldView(Rec2140)[b, k]) -> Counted2140[b, k] {
+    region_held_record(v).count = 1;
+    let mut c: Counted2140[b, k] = { v };
+    return c;
+}
+fn uncount2140(c: sink Counted2140[b, k]) {
+    let v = field_take(c.seen);
+    region_held_view_drop(v);
+}
+fn use2140(held: RegionHeld(Rec2140), handle: RegionHandle(Rec2140), flag: bool)
+        -> usize !{unsafe} {
+    let mut g = region_pool_lock(&pool2140);
+    let mut v: usize = 0;
+|} ^ Printf.sprintf (Scanf.format_from_string body "%s") release ^ {|
+    match region_take_held(g, held) {
+        RegionTake(Rec2140)::Stale => {}
+        RegionTake(Rec2140)::Taken(back) => { region_free(g, back); }
+    }
+    region_pool_unlock(g);
+    return v;
+}
+fn keep2140(v: sink RegionHeldView(Rec2140)[b, k]) { uncount2140(count2140(v)); }
+fn enter2140(r: RegionHeld(Rec2140), h: RegionHandle(Rec2140)) -> usize !{unsafe} {
+    let g = region_pool_lock(&pool2140);
+    match region_probe_held(g, r) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => { keep2140(found); }
+    }
+    region_pool_unlock(g);
+    return use2140(r, h, true);
+}|} in
+  let accepted name ?release body =
+    Alcotest.test_case ("(#2140) accepted: " ^ name) `Quick
+      (fun () -> ignore (infer_regions (program ?release body)))
+  and refused name ?release body =
+    Alcotest.test_case ("(#2140) refused: " ^ name) `Quick
+      (expect_region_error "cannot be used after 'g' is consumed" (program ?release body)) in
+  let view = {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => {
+            %s
+            v = region_held_record(found).value;
+            region_held_view_drop(found);
+        }
+    }|}
+  and record = {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => {
+            let record = region_held_record(found);
+            %s
+            v = record.value;
+            region_held_view_drop(found);
+        }
+    }|}
+  and one_path = "if (flag) { region_pool_unlock(g); g = region_pool_lock(&pool2140); }" in
+  [ accepted "a probed record under the same hold" ~release:"" view;
+    refused "a probed record after the lock was given up and taken again" view;
+    refused "a probed record after one path gave the lock up" ~release:one_path view;
+    refused "a reference to a probed record after the lock was given up" record;
+    refused "the end of a view after its lock was given up" {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => { %s region_held_view_drop(found); }
+    }|};
+    accepted "a new probe after the lock is taken again" {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => { region_held_view_drop(found); }
+    }
+    %s
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(again) => {
+            v = region_held_record(again).value;
+            region_held_view_drop(again);
+        }
+    }|};
+    accepted "a value copied from the record outlives the lock" {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => {
+            v = region_held_record(found).value;
+            region_held_view_drop(found);
+        }
+    }
+    %s
+    v = v + 1;|};
+    accepted "a pin outlives the lock" {|
+    match region_pin(g, handle) {
+        RegionPinned(Rec2140)::Stale => {}
+        RegionPinned(Rec2140)::Pinned(pin) => {
+            %s
+            v = region_pin_record(pin).value;
+            match region_unpin(pin) {
+                RegionUnpin(Rec2140)::Last(slot) => { region_free(g, slot); }
+                RegionUnpin(Rec2140)::Unpinned => {}
+            }
+        }
+    }|};
+    accepted "a function that counts the holder makes an authority that outlives the lock" {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => {
+            let c = count2140(found);
+            %s
+            uncount2140(c);
+        }
+    }|} ]) @ [
+
   (* Checked owner-relative initialization at publication. *)
   Alcotest.test_case "owner publication: inferred success follows the moved owner" `Quick
     (fun () -> ignore (infer_regions (owner_publication_1513 {|
@@ -15821,7 +16193,7 @@ fn local_pool_check746(slot: sink RegionSlot(PooledFrame746)[pool, index]) -> u8
     let bytes = pooled_bytes746(owner);
     zero_fill(bytes[0..<1]);
     let value = pooled_read746(owner);
-    return_slot746(owner.frame);
+    unsafe { return_slot746(owner.frame); }
     return value;
 }
 |})));
@@ -15868,7 +16240,7 @@ fn local_pool_check746(slot: sink RegionSlot(PooledFrame746)[pool, index]) -> u8
     (expect_region_error "required initialized by 'publish746'" (owner_publication_1513 {|
             let bytes = bytes746(o);
             for i: usize in 0..<64 { bytes[i] = 0; }
-            opaque746(bytes);
+            unsafe { opaque746(bytes); }
             publish746(o);
 |}));
   Alcotest.test_case "owner publication: a saved outcome cannot restore invalidated coverage" `Quick
@@ -15876,7 +16248,7 @@ fn local_pool_check746(slot: sink RegionSlot(PooledFrame746)[pool, index]) -> u8
             let result = fill_variant746(o, ready);
             let bytes = bytes746(o);
             for i: usize in 0..<64 { bytes[i] = 0; }
-            opaque746(bytes);
+            unsafe { opaque746(bytes); }
             match result {
                 Fill746::Ready => { publish746(o); }
                 Fill746::Skipped => { release746(o); }
@@ -15911,7 +16283,7 @@ fn local_pool_check746(slot: sink RegionSlot(PooledFrame746)[pool, index]) -> u8
             let bytes = bytes746(o);
             while (ready) {
                 for i: usize in 0..<64 { bytes[i] = 0; }
-                opaque746(bytes);
+                unsafe { opaque746(bytes); }
                 break;
             }
             match result {
@@ -16576,7 +16948,7 @@ linear struct Owner746b[page: usize] {
        (guarded_ref_base ^ "fn f() -> State1159 { return st1159; }"));
   Alcotest.test_case "guarded aggregate: argument" `Quick
     (expect_type_error "aggregate access contains guarded_by storage"
-       (guarded_ref_base ^ "extern fn take(s: State1159); fn f() { take(st1159); }"));
+       (guarded_ref_base ^ "extern fn take(s: State1159); fn f() !{unsafe} { unsafe { take(st1159); } }"));
   Alcotest.test_case "guarded aggregate: overwrite" `Quick
     (expect_type_error "aggregate access contains guarded_by storage"
        (guarded_ref_base ^ "let mut second1509: State1159; fn f() { st1159 = second1509; }"));
@@ -17461,10 +17833,10 @@ linear struct Owner746b[page: usize] {
               -> *GuardedState452 @ id {
             return &e.state;
           }
-          fn bump452(e: *Entry452) -> usize {
+          fn bump452(e: *Entry452) -> usize !{unsafe} {
             let guard = entry_lock452(&e.mutex);
             let s = entry_state452(guard, e);
-            s.count = s.count + 1;
+            unsafe { s.count = s.count + 1; }
             let seen: usize = s.count;
             entry_unlock452(guard, &e.mutex);
             return seen;
@@ -17743,12 +18115,12 @@ linear struct Owner746b[page: usize] {
     (fun () ->
       let types = infer
         "extern fn effect_wait14() !{may_block};
-         fn effect_leaf14() { effect_wait14(); }
+         fn effect_leaf14() !{unsafe} { unsafe { effect_wait14(); } }
          fn effect_top14() { effect_leaf14(); }" in
       let leaf = Types.StringMap.find "effect_leaf14" types.functions in
       let top = Types.StringMap.find "effect_top14" types.functions in
-      Alcotest.(check (list string)) "leaf effects" ["may_block"] leaf.effects;
-      Alcotest.(check (list string)) "caller effects" ["may_block"] top.effects);
+      Alcotest.(check (list string)) "leaf effects" ["may_block"; "unsafe"] leaf.effects;
+      Alcotest.(check (list string)) "caller effects" ["may_block"; "unsafe"] top.effects);
 
   Alcotest.test_case "unsafe effect requires a direct declaration and propagates" `Quick
     (fun () ->
@@ -17866,7 +18238,7 @@ linear struct Owner746b[page: usize] {
     (expect_type_error
        "effect_irq15 -> effect_helper15 -> effect_wait15"
        "extern fn effect_wait15() !{may_block};
-        fn effect_helper15() { effect_wait15(); }
+        fn effect_helper15() !{unsafe} { unsafe { effect_wait15(); } }
         fn effect_irq15() !{interrupt} { effect_helper15(); }");
 
   Alcotest.test_case "Slice 4: interrupt_wait is intrinsically blocking" `Quick
@@ -17915,15 +18287,15 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "#1350: a no_handler_lock function fills a may_block slot" `Quick
     (expect_ok
        "extern fn short1350a() !{no_handler_lock};
-        fn short_cb1350() !{no_handler_lock} { short1350a(); }
-        fn install1350(cb: fn !{may_block}() -> void) {}
+        fn short_cb1350() !{no_handler_lock, unsafe} { unsafe { short1350a(); } }
+        fn install1350(cb: fn !{may_block, unsafe}() -> void) {}
         fn use1350() { install1350(short_cb1350); }");
 
   Alcotest.test_case "#1350: a may_block function cannot fill a no_handler_lock slot" `Quick
     (expect_type_error "destination contract does not allow"
        "extern fn sleep1350b() !{may_block};
-        fn sleep_cb1350() !{may_block} { sleep1350b(); }
-        fn install1350b(cb: fn !{no_handler_lock}() -> void) {}
+        fn sleep_cb1350() !{may_block, unsafe} { unsafe { sleep1350b(); } }
+        fn install1350b(cb: fn !{no_handler_lock, unsafe}() -> void) {}
         fn use1350b() { install1350b(sleep_cb1350); }");
 
   Alcotest.test_case "Slice 5: blocking function cannot enter a non-blocking slot" `Quick
@@ -17956,7 +18328,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "Slice 5: explicit non-blocking function contract is checked" `Quick
     (expect_type_error "violates its explicit !{} effect-free contract"
        "extern fn effect_wait27() !{may_block};
-        fn effect_helper27() { effect_wait27(); }
+        fn effect_helper27() !{unsafe} { unsafe { effect_wait27(); } }
         fn effect_bad27() !{} { effect_helper27(); }");
 
   Alcotest.test_case "Slice 5: explicit non-blocking contract rejects unknown indirect effects" `Quick
@@ -17989,7 +18361,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "Exception: root rejects a transitive blocking call" `Quick
     (expect_type_error "sync_handler29e -> sync_helper29e -> sync_wait29e"
        "extern fn sync_wait29e() !{may_block};
-        fn sync_helper29e() { sync_wait29e(); }
+        fn sync_helper29e() !{unsafe} { unsafe { sync_wait29e(); } }
         fn sync_handler29e() !{exception} { sync_helper29e(); }");
 
   Alcotest.test_case "Exception: root rejects unknown indirect effects" `Quick
@@ -18024,8 +18396,8 @@ linear struct Owner746b[page: usize] {
        "linear struct Resume29k[elr: usize] { value: usize @ elr; }
         extern fn fail_stop29k() !{noreturn};
         fn sync_handler29k(elr: usize @ saved) -> Resume29k[saved]
-            !{exception} {
-          fail_stop29k();
+            !{exception, unsafe} {
+          unsafe { fail_stop29k(); }
         }");
 
   Alcotest.test_case "Explicit stop: borrowed indexed context generates code" `Quick
@@ -18033,20 +18405,20 @@ linear struct Owner746b[page: usize] {
        "affine struct StopFrame706[p: usize] { private sp: usize; }
         extern fn stop706() !{noreturn};
         extern fn stop_frame706(frame: borrow StopFrame706[p]) !{noreturn};
-        fn no_frame706() { stop706(); }
-        fn with_frame706(frame: borrow StopFrame706[p]) { stop_frame706(frame); }");
+        fn no_frame706() !{unsafe} { unsafe { stop706(); } }
+        fn with_frame706(frame: borrow StopFrame706[p]) !{unsafe} { unsafe { stop_frame706(frame); } }");
 
   Alcotest.test_case "Explicit stop: integer zero is not frame evidence" `Quick
     (expect_type_error "cannot use integer literal 0"
        "affine struct StopFrame706[p: usize] { private sp: usize; }
         extern fn stop_frame706(frame: borrow StopFrame706[p]) !{noreturn};
-        fn bad706() { stop_frame706(0); }");
+        fn bad706() !{unsafe} { unsafe { stop_frame706(0); } }");
 
   Alcotest.test_case "Explicit stop: indexed frame identity cannot be relabelled" `Quick
     (expect_type_error "static value mismatch"
        "affine struct StopFrame706[p: usize] { private sp: usize; }
         extern fn stop_frame706(frame: borrow StopFrame706[0]) !{noreturn};
-        fn bad706(frame: borrow StopFrame706[1]) { stop_frame706(frame); }");
+        fn bad706(frame: borrow StopFrame706[1]) !{unsafe} { unsafe { stop_frame706(frame); } }");
 
   Alcotest.test_case "Short-read contract cannot justify a whole-buffer comparison" `Quick
     (expect_type_error "initialized"
@@ -18086,7 +18458,7 @@ linear struct Owner746b[page: usize] {
       "fn f() { let mut s: [u8; 4..]; zero_fill(s); }");
   Alcotest.test_case "Out pointer to a slice local initializes its descriptor (#1786)" `Quick
     (expect_codegen_ok
-      "fn mk(out: borrow uninit *[u8; 4..], src: [u8; 4..]) { *out = src; } fn f(src: [u8; 4..]) -> usize { let mut s: [u8; 4..]; mk(&s, src); s[0] = 1; return s.len; }");
+      "fn mk(out: borrow uninit *[u8; 4..], src: [u8; 4..]) !{unsafe} { unsafe { *out = src; } } fn f(src: [u8; 4..]) -> usize { let mut s: [u8; 4..]; mk(&s, src); s[0] = 1; return s.len; }");
   Alcotest.test_case "Caller-supplied borrow uninit slice descriptor stays usable (#1786)" `Quick
     (expect_codegen_ok
       "fn f(s: borrow uninit [u8; 4..], v: u8) -> usize ensures init(s[0..<4]) { s[0] = v; s[1] = v; s[2] = v; s[3] = v; return s.len; } fn g(src: [u8; 4..], v: u8) -> usize { let mut s: [u8; 4..]; s = src; s[0] = v; return s.len; }");
@@ -18100,11 +18472,11 @@ linear struct Owner746b[page: usize] {
 
   Alcotest.test_case "#1787 init flow uses the resolved overload, plain-pointer overload first" `Quick
     (expect_type_error "'a.x' is uninitialized"
-      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 { return p.x; } fn setup(p: borrow uninit *A, k: u16) -> u64 { p.x = 0; return 0; }
+      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 { return p.x; } fn setup(p: borrow uninit *A, k: u16) -> u64 !{unsafe} { unsafe { p.x = 0; } return 0; }
        fn f() -> u64 { let mut a: A; let kk: u8 = 1; return setup(&a, kk); }");
   Alcotest.test_case "#1787 borrow uninit overload accepted, plain-pointer overload first" `Quick
     (expect_codegen_ok
-      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 { return p.x; } fn setup(p: borrow uninit *A, k: u16) -> u64 { p.x = 0; return 0; }
+      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 { return p.x; } fn setup(p: borrow uninit *A, k: u16) -> u64 !{unsafe} { unsafe { p.x = 0; } return 0; }
        fn f() -> u64 { let mut a: A; let kk: u16 = 1; let r: u64 = setup(&a, kk); return a.x + r; }");
   Alcotest.test_case "#1787 ensures of the resolved overload, short overload first" `Quick
     (expect_type_error "not shown initialized"
@@ -18112,11 +18484,11 @@ linear struct Owner746b[page: usize] {
        fn f() -> u8 { let mut buf: [u8; 8]; let k: u8 = 0x55; fill(buf as []u8, k); return buf[7]; }");
   Alcotest.test_case "#1787 init flow uses the resolved overload, plain-pointer overload second" `Quick
     (expect_type_error "'a.x' is uninitialized"
-      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 { p.x = 0; return 0; } fn setup(p: *A, k: u8) -> u64 { return p.x; }
+      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 !{unsafe} { unsafe { p.x = 0; } return 0; } fn setup(p: *A, k: u8) -> u64 { return p.x; }
        fn f() -> u64 { let mut a: A; let kk: u8 = 1; return setup(&a, kk); }");
   Alcotest.test_case "#1787 borrow uninit overload accepted, plain-pointer overload second" `Quick
     (expect_codegen_ok
-      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 { p.x = 0; return 0; } fn setup(p: *A, k: u8) -> u64 { return p.x; }
+      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 !{unsafe} { unsafe { p.x = 0; } return 0; } fn setup(p: *A, k: u8) -> u64 { return p.x; }
        fn f() -> u64 { let mut a: A; let kk: u16 = 1; let r: u64 = setup(&a, kk); return a.x + r; }");
   Alcotest.test_case "#1787 ensures of the resolved overload, short overload second" `Quick
     (expect_type_error "not shown initialized"
@@ -18203,7 +18575,7 @@ linear struct Owner746b[page: usize] {
     (expect_type_error "cannot take the address of singleton value"
       "struct A { data: [usize; 4]; }
        extern fn touch(p: borrow *usize);
-       fn f(a: &mut A, chunk: usize @ k) -> usize where k < 4 { touch(&chunk); return a.data[chunk]; }");
+       fn f(a: &mut A, chunk: usize @ k) -> usize !{unsafe} where k < 4 { unsafe { touch(&chunk); } return a.data[chunk]; }");
   Alcotest.test_case "Where arithmetic refuses a short fixed array" `Quick
     (expect_trap_sites 1
       "struct A { data: [usize; 5]; }
@@ -18288,7 +18660,7 @@ linear struct Owner746b[page: usize] {
   (* GitHub issue #2136: a declared stop of the kernel. *)
   Alcotest.test_case "kernel_stop: an extern stop and a body that ends in it or in a loop" `Quick
     (expect_codegen_ok "extern fn halt2136() !{noreturn, kernel_stop};
-      fn report2136(n: usize) !{noreturn, kernel_stop} { if (n == 0) { halt2136(); } while (true) {} }");
+      fn report2136(n: usize) !{noreturn, kernel_stop, unsafe} { if (n == 0) { unsafe { halt2136(); } } while (true) {} }");
   Alcotest.test_case "kernel_stop without noreturn is refused on a function" `Quick
     (expect_type_error "function 'halt2136' is declared 'kernel_stop' without 'noreturn'"
       "fn halt2136() !{kernel_stop} { while (true) {} }");
@@ -18301,11 +18673,11 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "kernel_stop: a body that goes on elsewhere is refused" `Quick
     (expect_type_error "it calls 'resume2136', which does not return and is not declared 'kernel_stop'"
       "extern fn resume2136() !{noreturn}; extern fn halt2136() !{noreturn, kernel_stop};
-       fn bad2136(c: bool) !{noreturn, kernel_stop} { if (c) { resume2136(); } halt2136(); }");
+       fn bad2136(c: bool) !{noreturn, kernel_stop, unsafe} { if (c) { unsafe { resume2136(); } } unsafe { halt2136(); } }");
   Alcotest.test_case "kernel_stop: a body that returns is refused" `Quick
     (expect_type_error "noreturn function has a reachable return"
       "extern fn halt2136() !{noreturn, kernel_stop};
-       fn bad2136(c: bool) !{noreturn, kernel_stop} { if (c) { halt2136(); } }");
+       fn bad2136(c: bool) !{noreturn, kernel_stop, unsafe} { if (c) { unsafe { halt2136(); } } }");
   Alcotest.test_case "Checked noreturn closes only the failing output path" `Quick
     (expect_codegen_ok "fn stop1456() !{noreturn} { while (true) {} } fn fill1456(out: borrow uninit []u8, ok: bool) ensures init(out) { if (ok) { zero_fill(out); } else { stop1456(); } } fn f() -> u8 { let mut a: [u8; 4]; fill1456(a as []u8, true); return a[0]; }");
   Alcotest.test_case "A returning failure helper cannot certify output" `Quick
@@ -18332,17 +18704,17 @@ linear struct Owner746b[page: usize] {
         "extern fn alloc_boundary298() !{allocates};
          extern fn lock_boundary298() !{locks};
          extern fn log_boundary298() !{logs};
-         fn all_effects298() {
-           alloc_boundary298(); lock_boundary298(); log_boundary298();
+         fn all_effects298() !{unsafe} {
+           unsafe { alloc_boundary298(); } unsafe { lock_boundary298(); } unsafe { log_boundary298(); }
          }" in
       let info = Types.StringMap.find "all_effects298" types.functions in
       Alcotest.(check (list string)) "inferred effects"
-        ["allocates"; "locks"; "logs"] info.effects);
+        ["allocates"; "locks"; "logs"; "unsafe"] info.effects);
 
   Alcotest.test_case "interrupt rejects transitive allocation" `Quick
     (expect_type_error "alloc_irq298 -> alloc_helper298 -> alloc_leaf298"
        "extern fn alloc_leaf298() !{allocates};
-        fn alloc_helper298() { alloc_leaf298(); }
+        fn alloc_helper298() !{unsafe} { unsafe { alloc_leaf298(); } }
         fn alloc_irq298() !{interrupt} { alloc_helper298(); }");
 
   (* GitHub issue #449: was "interrupt rejects transitive lock
@@ -18357,31 +18729,31 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "interrupt accepts transitive lock acquisition" `Quick
     (expect_ok
        "extern fn lock_leaf298() !{locks};
-        fn lock_helper298() { lock_leaf298(); }
+        fn lock_helper298() !{unsafe} { unsafe { lock_leaf298(); } }
         fn lock_irq298() !{interrupt} { lock_helper298(); }");
 
   Alcotest.test_case "interrupt rejects transitive logging" `Quick
     (expect_type_error "log_irq298 -> log_helper298 -> log_leaf298"
        "extern fn log_leaf298() !{logs};
-        fn log_helper298() { log_leaf298(); }
+        fn log_helper298() !{unsafe} { unsafe { log_leaf298(); } }
         fn log_irq298() !{interrupt} { log_helper298(); }");
 
   Alcotest.test_case "exception rejects transitive allocation" `Quick
     (expect_type_error "alloc_exception298 -> alloc_helper_e298 -> alloc_leaf_e298"
        "extern fn alloc_leaf_e298() !{allocates};
-        fn alloc_helper_e298() { alloc_leaf_e298(); }
+        fn alloc_helper_e298() !{unsafe} { unsafe { alloc_leaf_e298(); } }
         fn alloc_exception298() !{exception} { alloc_helper_e298(); }");
 
   Alcotest.test_case "exception accepts transitive lock acquisition" `Quick
     (expect_ok
        "extern fn lock_leaf_e298() !{locks};
-        fn lock_helper_e298() { lock_leaf_e298(); }
+        fn lock_helper_e298() !{unsafe} { unsafe { lock_leaf_e298(); } }
         fn lock_exception298() !{exception} { lock_helper_e298(); }");
 
   Alcotest.test_case "exception rejects transitive logging" `Quick
     (expect_type_error "log_exception298 -> log_helper_e298 -> log_leaf_e298"
        "extern fn log_leaf_e298() !{logs};
-        fn log_helper_e298() { log_leaf_e298(); }
+        fn log_helper_e298() !{unsafe} { unsafe { log_leaf_e298(); } }
         fn log_exception298() !{exception} { log_helper_e298(); }");
 
   Alcotest.test_case "interrupt rejects an effect-contracted logging callback" `Quick
@@ -18402,9 +18774,9 @@ linear struct Owner746b[page: usize] {
     (expect_type_error
        "logging_irq298 -> recursive_logger298 -> log_sink298"
        "extern fn log_sink298() !{logs};
-        fn recursive_logger298(n: i32) {
+        fn recursive_logger298(n: i32) !{unsafe} {
           if (n > 0) { recursive_logger298(n - 1); }
-          log_sink298();
+          unsafe { log_sink298(); }
         }
         fn logging_irq298() !{interrupt} { recursive_logger298(1); }");
 
@@ -18416,7 +18788,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "MMU-off root rejects an operation requiring the MMU" `Quick
     (expect_type_error "boot_root395 -> boot_helper395 -> mmu_leaf395"
        "extern fn mmu_leaf395() !{allocates, requires_mmu};
-        fn boot_helper395() { mmu_leaf395(); }
+        fn boot_helper395() !{unsafe} { unsafe { mmu_leaf395(); } }
         fn boot_root395() !{mmu_off} { boot_helper395(); }");
 
   Alcotest.test_case "MMU-off root rejects an MMU-requiring callback contract" `Quick
@@ -18434,7 +18806,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "MMU-off root accepts bootstrap-safe allocation" `Quick
     (expect_ok
        "extern fn boot_page_alloc395() !{allocates};
-        fn boot_leaf395() { boot_page_alloc395(); }
+        fn boot_leaf395() !{unsafe} { unsafe { boot_page_alloc395(); } }
         fn boot_root_ok395() !{mmu_off} { boot_leaf395(); }");
 
   Alcotest.test_case "MMU-off root rejects a raw atomic through a helper" `Quick
@@ -19192,6 +19564,61 @@ linear struct Owner746b[page: usize] {
         private let mut dma_fixed596: DmaFixed596 align(64);
         extern fn forge() -> DmaFixed596Authority;");
 
+  Alcotest.test_case "fixed DMA authority reaches an extern behind no other type" `Quick
+    (fun () -> List.iter (fun (declarations, signature) ->
+      expect_type_error "extern function 'give' cannot carry fixed DMA authority"
+        ("struct dma_fixed DmaFixed596 { private bytes: [u8; 64]; }
+          private let mut dma_fixed596: DmaFixed596 align(64);
+          linear struct Owner[n: usize] { token: *DmaFixed596Cpu; }
+          variant Carrier { Empty; Full(*DmaFixed596Cpu); }
+          generic variant Box(T: type) { Empty; Full(T); }
+          " ^ declarations ^ " extern fn give" ^ signature ^ ";") ())
+      [ "", "(t: &DmaFixed596Cpu)";
+        "", "(t: &mut DmaFixed596Cpu)";
+        "", "(t: borrow &DmaFixed596Device)";
+        "", "(t: borrow &DmaFixed596Authority)";
+        "", "(t: &DmaFixed596Slot)";
+        "", "() -> &DmaFixed596Cpu";
+        "", "(t: []DmaFixed596Cpu)";
+        "", "(t: fn(*DmaFixed596Cpu) -> void)";
+        "", "(t: fn() -> *DmaFixed596Cpu)";
+        "", "(t: Owner[n])";
+        "", "(t: borrow &Carrier)";
+        "", "(t: Box(&mut DmaFixed596Cpu))";
+        "struct Hooks { take: fn(*DmaFixed596Cpu) -> void; }", "(t: &Hooks)" ]);
+
+  Alcotest.test_case "an extern beside a fixed DMA record may take other references" `Quick
+    (expect_ok
+       "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+        struct dma_fixed DmaFixed596 { private bytes: [u8; 64]; }
+        private let mut dma_fixed596: DmaFixed596 align(64);
+        struct Plain { word: u32; }
+        extern fn give(t: &mut Plain, f: fn(u32) -> void) -> *Plain;");
+
+  Alcotest.test_case "an extern carries no CPU authority and no per-CPU storage" `Quick
+    (fun () -> List.iter (fun signature ->
+      expect_type_error
+        "extern function 'give' cannot carry the CPU authority or per-CPU storage"
+        ("struct cpu_authority Cpu2568 { private id: {0..<4 as usize}; }
+          struct per_cpu Store2568 { n: usize; }
+          private let mut store2568: [Store2568; 4];
+          extern fn give" ^ signature ^ ";") ())
+      [ "() -> Cpu2568"; "() -> *Cpu2568"; "(c: Cpu2568)"; "(c: &mut Cpu2568)";
+        "(s: *Store2568)" ]);
+
+  Alcotest.test_case "a register block is no variant payload" `Quick
+    (fun () -> List.iter (fun rest ->
+      expect_type_error "io struct 'Regs2568' is a register block"
+        ("io struct Regs2568 { a: u32 at 0; } " ^ rest) ())
+      [ "variant V { Empty; Full(Regs2568); }";
+        "generic variant Box(T: type) { Empty; Full(T); }
+         fn f(b: Box(Regs2568)) {}" ]);
+
+  Alcotest.test_case "a variant that holds io storage is not copied" `Quick
+    (expect_type_error "holds io storage and cannot be copied as a whole"
+       "struct Held { r: io u32; } variant V { Empty; Full(Held); }
+        fn f(p: V) -> V { return p; }");
+
   Alcotest.test_case "fixed DMA authority cannot be zero initialized in another global" `Quick
     (expect_type_error
        "global 'forged_cpu596' cannot carry fixed DMA authority"
@@ -19596,7 +20023,7 @@ linear struct NestedGuard[unit: usize] { private span: PreemptOff[0]; }
 struct NestedFrame { bytes: [u8; 2]; }
 private let mut frames: [NestedFrame; 1];
 extern fn sleep_nested() !{may_block};
-fn blocking_index() -> {0..<1 as usize} { sleep_nested(); return 0; }
+fn blocking_index() -> {0..<1 as usize} !{unsafe} { unsafe { sleep_nested(); } return 0; }
 fn short_index() -> {0..<1 as usize} { return 0; }
 fn begin_nested() -> NestedGuard[0] !{lock_guard_30_report} {
   let mut span: PreemptOff[0] = { 1 };
@@ -19690,8 +20117,8 @@ let codegen_tests = [
         struct dma_fixed DmaSlot1096 { private bytes: [u8; 64]; }
         private let mut dma_slot1096: DmaSlot1096 align(64);
         linear struct DmaGuard1096[lock: addr] { private held: usize; }
-        fn dma_lock1096(m: *SpinLock @ lock) -> DmaGuard1096[lock] {
-          spinlock_acquire(m);
+        fn dma_lock1096(m: *SpinLock @ lock) -> DmaGuard1096[lock] !{unsafe} {
+          unsafe { spinlock_acquire(m); }
           let mut guard: DmaGuard1096[lock] = { 1 };
           return guard;
         }
@@ -19843,11 +20270,11 @@ let codegen_tests = [
              !{unsafe} {
            if (flag) {
              let previous = byte_out;
-             previous[0 as isize] = 0;
+             unsafe { previous[0 as isize] = 0; }
            }
            if (flag) {
              let previous = word_out;
-             previous[0 as isize] = 0;
+             unsafe { previous[0 as isize] = 0; }
            }
          }" in
       ignore (gen_codegen src);
@@ -20243,7 +20670,7 @@ let codegen_tests = [
     (fun () ->
       ignore (gen_codegen
         "extern fn cg_exception_stop5() !{noreturn};
-         fn cg_exception_call5() { cg_exception_stop5(); }");
+         fn cg_exception_call5() !{unsafe} { unsafe { cg_exception_stop5(); } }");
       let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
       Alcotest.(check bool) "noreturn attribute" true
         (contains_substring ir "noreturn"));
@@ -20635,8 +21062,8 @@ let codegen_tests = [
            let mut args: CgRequestArgs3b = { left, right };
            return CgRequest3b::Add(args);
          }
-         fn cgr3b_put(slot: *CgRequestSlot3b, value: CgRequest3b) {
-           slot.value = value;
+         fn cgr3b_put(slot: *CgRequestSlot3b, value: CgRequest3b) !{unsafe} {
+           unsafe { slot.value = value; }
          }
          fn cgr3b_take(slot: *CgRequestSlot3b) -> CgRequest3b {
            return slot.value;
@@ -21430,6 +21857,104 @@ let codegen_tests = [
                   contains_substring msg "requires 2" &&
                   contains_substring msg "by-value ABI")));
 
+  (* GitHub issue #2075: a declared align(N) reaches the payload of a variant
+     and the part of a tuple, on every target. *)
+  Alcotest.test_case
+    "#2075: an align(N) payload keeps its place in a variant and a tuple" `Quick
+    (fun () ->
+       List.iter (fun triple ->
+         let (_ : Llvm_target.TargetMachine.t) = Llvm_gen.setup_target ~triple () in
+         let ir = gen_codegen
+           "struct Al2075 align(16) { x: u32; }
+            struct Wide2075 align(64) { x: u32; y: u32; }
+            variant One2075 { N; S(Al2075); K(u8); T(Wide2075); }
+            variant In2075 { N; S(One2075); }
+            generic variant Opt2075(T: type) { N; S(T); }
+            struct Hold2075 { n: u8; v: One2075; last: u8; }
+            struct packed Half2075 align(2) { a: u16; }
+            fn sizes() {
+              static_assert(sizeof(One2075) == 128);
+              static_assert(alignof(One2075) == 64);
+              static_assert(sizeof(In2075) == 192);
+              static_assert(alignof(In2075) == 64);
+              static_assert(offsetof(Hold2075, v) == 64);
+              static_assert(offsetof(Hold2075, last) == 192);
+              static_assert(sizeof((u8, Al2075)) == 32);
+              static_assert(alignof((u8, Al2075)) == 16);
+            }
+            fn al() -> Al2075 { let mut a: Al2075 = { 1 }; return a; }
+            fn tuple() -> (u8, Al2075) { return (1, al()); }
+            fn low() -> (Half2075, u32) { let mut h: Half2075 = { 1 }; return (h, 2); }
+            fn one() -> One2075 { return One2075::S(al()); }
+            fn opt() -> Opt2075(Al2075) { return Opt2075::S(al()); }
+            fn folded() -> usize { let mut b: [u8; sizeof((u8, Al2075))]; zero_fill(&b);
+              let mut v: One2075 = one(); v = one(); return (b as []const u8).len; }
+            fn call() -> u8 { let (n, h) = pair(); return n; }
+            fn pair() -> (u8, One2075) { return (1, one()); }" in
+         Alcotest.(check bool) (triple ^ ": a variant's local is aligned") true
+           (contains_substring (Llvm.string_of_llmodule !Llvm_gen.the_module) "align 64");
+         ignore ir;
+         match Type_layout.check_against_codegen () with
+         | () -> ()
+         | exception Types.TypeError (_, msg) ->
+             Alcotest.failf "%s: layouts disagree: %s" triple msg)
+         ["x86_64-unknown-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+
+  (* A part's declared align(2) is below the 4 that the other part needs. *)
+  Alcotest.test_case
+    "#2075: a small align(N) in a tuple does not lower the tuple's alignment" `Quick
+    (fun () ->
+       let (_ : Llvm_target.TargetMachine.t) =
+         Llvm_gen.setup_target ~triple:"aarch64-none-elf" () in
+       ignore (gen_codegen
+         "struct packed Low2075 align(2) { a: [u8; 8]; }
+          fn make() -> (Low2075, u32) { let mut h: Low2075; zero_fill(&h); return (h, 2); }
+          fn pass() -> (Low2075, u32) { return make(); }");
+       let lines = String.split_on_char '\n'
+           (Llvm.string_of_llmodule !Llvm_gen.the_module) in
+       let slots = List.filter (fun line ->
+         contains_substring line "%ret.slot" && contains_substring line "alloca") lines in
+       Alcotest.(check bool) "there is a result slot" true (slots <> []);
+       Alcotest.(check bool) (String.concat "; " slots) false
+         (List.exists (fun line -> String.ends_with ~suffix:"align 2" line) slots));
+
+  Alcotest.test_case
+    "#2075: the copy of a publish record's array field states its alignment" `Quick
+    (fun () ->
+       let (_ : Llvm_target.TargetMachine.t) =
+         Llvm_gen.setup_target ~triple:"aarch64-none-elf" () in
+       ignore (gen_codegen
+         "struct publish Rec2075 { seq: usize; words: [u32; 8]; }
+          fn copy(s: Rec2075) -> usize {
+            let mut d: Rec2075; let mut t: Rec2075;
+            return publish_copy(&s, &d, &t); }");
+       let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+       Alcotest.(check bool) "align 4" true
+         (contains_substring ir "ptr align 4 %publish.dst.words"));
+
+  Alcotest.test_case
+    "#2075: a variant or tuple layout that differs stops the build" `Quick
+    (fun () ->
+       let (_ : Llvm_target.TargetMachine.t) =
+         Llvm_gen.setup_target ~triple:"aarch64-none-elf" () in
+       let refused what source =
+         Range_obligation.fault_aggregate_align := true;
+         Fun.protect ~finally:(fun () -> Range_obligation.fault_aggregate_align := false)
+           (fun () ->
+             ignore (gen_codegen source);
+             match Type_layout.check_against_codegen () with
+             | () -> Alcotest.failf "%s: the difference was not detected" what
+             | exception Types.TypeError (_, msg) ->
+                 Alcotest.(check bool) (what ^ ": " ^ msg) true
+                   (contains_substring msg what && contains_substring msg "#2075")) in
+       refused "variant 'Lost2075'"
+         "struct Pad2075 align(16) { x: u32; }
+          variant Lost2075 { N; S(Pad2075); }
+          fn mk() -> Lost2075 { let mut a: Pad2075 = { 1 }; return Lost2075::S(a); }";
+       refused "tuple (u8, Pad2075b)"
+         "struct Pad2075b align(16) { x: u32; }
+          fn mk() -> (u8, Pad2075b) { let mut a: Pad2075b = { 1 }; return (1, a); }");
+
   (* GitHub issue #77: sizeof(...)/offsetof(...) from a packed struct must
      prove a subslice bound with zero trap sites, whether used directly or
      threaded through a local `let` -- reproduces the exact shapes reported
@@ -21578,8 +22103,8 @@ let codegen_tests = [
     `Quick
     (expect_codegen_ok
        "struct CodegenPair { a: usize; b: usize; }
-        fn codegen_deref_field_store(p: *CodegenPair) -> usize {
-          (*p).a = 1;
+        fn codegen_deref_field_store(p: *CodegenPair) -> usize !{unsafe} {
+          unsafe { (*p).a = 1; }
           return (*p).a;
         }");
 
@@ -21591,8 +22116,8 @@ let codegen_tests = [
     `Quick
     (expect_codegen_ok
        "struct CodegenPoolState { data: [usize; 4]; head: usize; }
-        fn codegen_deref_array_field_store(p: *CodegenPoolState) -> usize {
-          (*p).head = 1;
+        fn codegen_deref_array_field_store(p: *CodegenPoolState) -> usize !{unsafe} {
+          unsafe { (*p).head = 1; }
           return (*p).head;
         }");
 
@@ -21621,7 +22146,7 @@ let codegen_tests = [
      trap site (issue #217 Gap 2: was silently zero before this fix)" `Quick
     (expect_trap_sites 1
        "struct Core217 { next_free: [usize; 8]; free_head: usize; }
-        fn core217_push(core: *Core217, i: usize) {
+        fn core217_push(core: &mut Core217, i: usize) {
           core.next_free[i] = core.free_head;
         }");
 
@@ -21639,7 +22164,7 @@ let codegen_tests = [
      the bounds check (issue #217 does not regress existing elision)" `Quick
     (expect_trap_sites 0
        "struct Core217P { next_free: [usize; 8]; free_head: usize; }
-        fn core217_proven(core: *Core217P, i: {0..<8 as usize}) {
+        fn core217_proven(core: &mut Core217P, i: {0..<8 as usize}) {
           core.next_free[i] = core.free_head;
         }");
 
@@ -21685,11 +22210,11 @@ let codegen_tests = [
      kernel/lib/growable_pool.tkb shape (issue #296 codegen sync)" `Quick
     (expect_trap_sites 0
        "struct Pool296 { occ: [usize; 6]; }
-        fn f296b(pool: *Pool296, idx: usize) {
+        fn f296b(pool: *Pool296, idx: usize) !{unsafe} {
           let index: usize = idx;
           if (index >= 6) { return; }
           if (pool.occ[index] == 0) { return; }
-          pool.occ[index] = 0;
+          unsafe { pool.occ[index] = 0; }
         }");
 
   Alcotest.test_case
@@ -22764,10 +23289,10 @@ let codegen_tests = [
      through the pointer can change v after the condition was checked" `Quick
     (expect_trap_sites 1
        "let mut fkill_buf_b: [u8; 8];
-        fn fkill_alias(v: usize) -> u8 {
+        fn fkill_alias(v: usize) -> u8 !{unsafe} {
           if (v >= 0 && v < 8) {
             let p: *usize = &v;
-            *p = 100;
+            unsafe { *p = 100; }
             return fkill_buf_b[v];
           }
           return 0 as u8;
@@ -22811,17 +23336,17 @@ let codegen_tests = [
      leaves no range on v" `Quick
     (expect_trap_sites 1
        "let mut ab_buf: [u8; 8];
-        fn ab_index(v: usize) -> u8 {
+        fn ab_index(v: usize) -> u8 !{unsafe} {
           let p: *usize = &v;
-          if (v < 8) { *p = 100; return ab_buf[v]; }
+          if (v < 8) { unsafe { *p = 100; } return ab_buf[v]; }
           return 0 as u8;
         }");
   Alcotest.test_case
     "#1714: `&d` before the branch, divisor form: d is not proven nonzero" `Quick
     (expect_trap_sites 1
-       "fn ab_div(n: u32, d: u32) -> u32 {
+       "fn ab_div(n: u32, d: u32) -> u32 !{unsafe} {
           let p: *u32 = &d;
-          if (d != 0) { *p = 0; return n / d; }
+          if (d != 0) { unsafe { *p = 0; } return n / d; }
           return 0;
         }");
   Alcotest.test_case
@@ -22830,7 +23355,7 @@ let codegen_tests = [
     (expect_trap_sites 1
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_shrink(q: *[]u8) -> {0..<8 as usize} { *q = ab_b as []u8; return 6; }
+        fn ab_shrink(q: *[]u8) -> {0..<8 as usize} !{unsafe} { unsafe { *q = ab_b as []u8; } return 6; }
         fn ab_slice() -> u8 {
           let mut s: []u8 = ab_a as []u8;
           let q: *[]u8 = &s;
@@ -22842,7 +23367,7 @@ let codegen_tests = [
      pointer" `Quick
     (expect_trap_sites 2
        "let mut ab_buf: [u8; 8];
-        fn ab_set(p: *usize, k: usize) { *p = k; }
+        fn ab_set(p: *usize, k: usize) !{unsafe} { unsafe { *p = k; } }
         fn ab_call(v: usize) -> u8 {
           let p: *usize = &v;
           if (v < 8) { ab_set(p, 100); return ab_buf[v]; }
@@ -22859,23 +23384,23 @@ let codegen_tests = [
     (expect_trap_sites 3
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_ret_index(v: usize) -> u8 {
+        fn ab_ret_index(v: usize) -> u8 !{unsafe} {
           let p: *usize = &v;
           if (v >= 8) { return 0 as u8; }
-          *p = 100;
+          unsafe { *p = 100; }
           return ab_a[v];
         }
-        fn ab_ret_div(n: u32, d: u32) -> u32 {
+        fn ab_ret_div(n: u32, d: u32) -> u32 !{unsafe} {
           let p: *u32 = &d;
           if (d == 0) { return 0; }
-          *p = 0;
+          unsafe { *p = 0; }
           return n / d;
         }
-        fn ab_ret_slice() -> u8 {
+        fn ab_ret_slice() -> u8 !{unsafe} {
           let mut s: []u8 = ab_a as []u8;
           let q: *[]u8 = &s;
           if (s.len < 8) { return 0 as u8; }
-          *q = ab_b as []u8;
+          unsafe { *q = ab_b as []u8; }
           return s[6];
         }");
   Alcotest.test_case
@@ -22883,20 +23408,20 @@ let codegen_tests = [
     (expect_trap_sites 3
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_while_index(v: usize) -> u8 {
+        fn ab_while_index(v: usize) -> u8 !{unsafe} {
           let p: *usize = &v;
-          while (v < 8) { *p = 100; return ab_a[v]; }
+          while (v < 8) { unsafe { *p = 100; } return ab_a[v]; }
           return 0 as u8;
         }
-        fn ab_while_div(n: u32, d: u32) -> u32 {
+        fn ab_while_div(n: u32, d: u32) -> u32 !{unsafe} {
           let p: *u32 = &d;
-          while (d != 0) { *p = 0; return n / d; }
+          while (d != 0) { unsafe { *p = 0; } return n / d; }
           return 0;
         }
-        fn ab_while_slice() -> u8 {
+        fn ab_while_slice() -> u8 !{unsafe} {
           let mut s: []u8 = ab_a as []u8;
           let q: *[]u8 = &s;
-          while (s.len >= 8) { *q = ab_b as []u8; return s[6]; }
+          while (s.len >= 8) { unsafe { *q = ab_b as []u8; } return s[6]; }
           return 0 as u8;
         }");
   Alcotest.test_case
@@ -22904,8 +23429,8 @@ let codegen_tests = [
     (expect_trap_sites 4
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_put(p: *usize, k: usize) -> bool { *p = k; return true; }
-        fn ab_cut(q: *[]u8) -> bool { *q = ab_b as []u8; return true; }
+        fn ab_put(p: *usize, k: usize) -> bool !{unsafe} { unsafe { *p = k; } return true; }
+        fn ab_cut(q: *[]u8) -> bool !{unsafe} { unsafe { *q = ab_b as []u8; } return true; }
         fn ab_and_index(v: usize) -> bool {
           let p: *usize = &v;
           return v < 8 && (ab_put(p, 100) && ab_a[v] == 0);
@@ -22927,7 +23452,7 @@ let codegen_tests = [
     "#1714: `&v` inside the condition itself ends the fact too" `Quick
     (expect_trap_sites 2
        "let mut ab_buf: [u8; 8];
-        fn ab_bump(p: *usize, k: usize) -> bool { *p = k; return true; }
+        fn ab_bump(p: *usize, k: usize) -> bool !{unsafe} { unsafe { *p = k; } return true; }
         fn ab_cond_index(v: usize) -> u8 {
           if (v < 8 && ab_bump(&v, 100)) { return ab_buf[v]; }
           return 0 as u8;
@@ -22941,9 +23466,9 @@ let codegen_tests = [
      parameter" `Quick
     (expect_type_error "cannot pass unproven"
        "fn ab_need(i: {0..<8 as usize}) -> usize { return i; }
-        fn ab_arg(v: usize) -> usize {
+        fn ab_arg(v: usize) -> usize !{unsafe} {
           let p: *usize = &v;
-          if (v < 8) { *p = 100; return ab_need(v); }
+          if (v < 8) { unsafe { *p = 100; } return ab_need(v); }
           return 0;
         }");
   Alcotest.test_case
@@ -22952,9 +23477,9 @@ let codegen_tests = [
     (expect_trap_sites 1
        "let mut ab_buf: [u8; 8];
         let mut ab_g: usize;
-        fn ab_global() -> u8 {
+        fn ab_global() -> u8 !{unsafe} {
           let p: *usize = &ab_g;
-          if (ab_g < 8) { *p = 100; return ab_buf[ab_g]; }
+          if (ab_g < 8) { unsafe { *p = 100; } return ab_buf[ab_g]; }
           return 0 as u8;
         }");
   Alcotest.test_case
@@ -22962,23 +23487,23 @@ let codegen_tests = [
     (expect_trap_sites 0
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_copy_index(v: usize) -> u8 {
+        fn ab_copy_index(v: usize) -> u8 !{unsafe} {
           let p: *usize = &v;
           let at: usize = v;
-          if (at < 8) { *p = 100; return ab_a[at]; }
+          if (at < 8) { unsafe { *p = 100; } return ab_a[at]; }
           return 0 as u8;
         }
-        fn ab_copy_div(n: u32, d: u32) -> u32 {
+        fn ab_copy_div(n: u32, d: u32) -> u32 !{unsafe} {
           let p: *u32 = &d;
           let by: u32 = d;
-          if (by != 0) { *p = 0; return n / by; }
+          if (by != 0) { unsafe { *p = 0; } return n / by; }
           return 0;
         }
-        fn ab_copy_slice() -> u8 {
+        fn ab_copy_slice() -> u8 !{unsafe} {
           let mut s: []u8 = ab_a as []u8;
           let q: *[]u8 = &s;
           let held: []u8 = s;
-          if (held.len >= 8) { *q = ab_b as []u8; return held[6]; }
+          if (held.len >= 8) { unsafe { *q = ab_b as []u8; } return held[6]; }
           return 0 as u8;
         }");
   Alcotest.test_case
@@ -22991,10 +23516,10 @@ let codegen_tests = [
           if (d != 0) { return n / k; }
           return 0;
         }
-        fn ab_stale_alias(n: u32, d: u32) -> u32 {
+        fn ab_stale_alias(n: u32, d: u32) -> u32 !{unsafe} {
           let p: *u32 = &d;
           let k = d;
-          *p = 5;
+          unsafe { *p = 5; }
           if (d != 0) { return n / k; }
           return 0;
         }");
@@ -23012,8 +23537,8 @@ let codegen_tests = [
           if (ab_g < 8) { ab_bump(); return ab_buf[ab_g]; }
           return 0 as u8;
         }
-        fn ab_by_param(p: *usize) -> u8 {
-          if (ab_g < 8) { *p = 100; return ab_buf[ab_g]; }
+        fn ab_by_param(p: *usize) -> u8 !{unsafe} {
+          if (ab_g < 8) { unsafe { *p = 100; } return ab_buf[ab_g]; }
           return 0 as u8;
         }
         fn ab_hand() -> u8 { return ab_by_param(&ab_g); }
@@ -23066,7 +23591,7 @@ let codegen_tests = [
           let mut ab_gi: {0..<4 as usize};
           fn ab_lock(m: *i32 @ l) -> AbG[l] { return view AbG[l]; }
           fn ab_unlock(g: sink AbG[l], m: *i32 @ l) {}
-          fn ab_set(p: *{0..<4 as usize}) { *p = 3; }
+          fn ab_set(p: *{0..<4 as usize}) !{unsafe} { unsafe { *p = 3; } }
           fn ab_set_pos(p: &mut AbPos) { p.i = 3; }
           fn ab_set_global() { ab_gi = 3; }
           " in
@@ -23113,7 +23638,7 @@ let codegen_tests = [
           fn ab_pin(g: usize @ p) -> AbPin[p] { let mut x: AbPin[p] = { g }; return x; }
           fn ab_pin_end(x: sink AbPin[p]) {}
           fn ab_rec(o: borrow AbOwner[p], i: {0..<4 as usize}) -> &mut AbRec @ p { return &ab_recs[i]; }
-          fn ab_set(p: *{0..<4 as usize}) { *p = 1; }
+          fn ab_set(p: *{0..<4 as usize}) !{unsafe} { unsafe { *p = 1; } }
           fn ab_set_global() { ab_gi = 1; }
           " in
        let program ~decl ~index ~move =
@@ -23149,10 +23674,10 @@ let codegen_tests = [
           fn ab_set_pos(p: &mut AbPos) { p.i = 3; }
           " in
        expect_type_error "uninitialized" (base ^
-         "fn ab_f() -> u8 {
+         "fn ab_f() -> u8 !{unsafe} {
             let mut i: {0..<4 as usize} = 0;
             let p: *{0..<4 as usize} = &i;
-            ab_sb[i].x = 1; *p = 3;
+            ab_sb[i].x = 1; unsafe { *p = 3; }
             return ab_sb[i].x;
           }") ();
        expect_type_error "uninitialized" (base ^
@@ -24965,11 +25490,12 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
              frame: ExcFrameReordered;
            }"));
        let asm = Buffer.contents Llvm_gen.raw_asm_buf in
+       (* GitHub issue #2205: no `ldr` of a q register encodes sp + 280. *)
        Alcotest.(check bool) "q0 restored at the unaligned offset 280 (0x118)" true
-         (contains_substring asm "ldr\tq0, [sp, #280]");
+         (contains_substring asm "add\tx9, sp, #280\n\tldr\tq0, [x9]");
        Alcotest.(check bool)
          "q0 is NOT restored at the wrongly-realigned offset 288 (0x120)" false
-         (contains_substring asm "ldr\tq0, [sp, #288]");
+         (contains_substring asm "#288");
        Target_info.reset ());
 
   Alcotest.test_case "exception_restore rejects an unknown key" `Quick
@@ -25273,7 +25799,7 @@ fn hidden_witnessed() -> usize {
           }") ();
        (* #1714: nor one that a pointer can write. *)
        expect_type_error "may name a destroyed object" (base ^
-         "fn issue493_overwrite(p: *Issue493Handle) { p.slot = 9; }
+         "fn issue493_overwrite(p: *Issue493Handle) !{unsafe} { unsafe { p.slot = 9; } }
           fn issue493_aliased() -> usize {
             let c = issue493_take();
             let mut me: Issue493Handle = issue493_current(c);
@@ -25373,7 +25899,8 @@ fn hidden_witnessed() -> usize {
        expect_ok (base ^
          "fn issue528_ok() {
             let g = issue528_take(1);
-            issue528_restore(1);
+            let f: usize = mrs_daif();
+            issue528_restore(f);
             issue528_put(g);
             issue528_enable();
           }") ();
@@ -25404,7 +25931,10 @@ fn hidden_witnessed() -> usize {
        expect_type_error "'csrw_sstatus' reaches csrw_sstatus" (under "csrw_sstatus(2);") ();
        expect_type_error "'csrw_sie' reaches csrw_sie" (under "csrw_sie(0);") ();
        (* What masks and what puts a saved state back say so. *)
-       expect_ok (under "mask2228(); restore2228(0); let s = csrr_sstatus();") ();
+       expect_ok (under "mask2228(); let s = csrr_sstatus(); restore2228(s);") ();
+       (* #2472 holds here too: this state is from before the guard. *)
+       expect_type_error "gives back a saved interrupt mask that no guard holds"
+         (base ^ "fn f() { let s = csrr_sstatus(); let g = take2228(); restore2228(s); put2228(g); }") ();
        expect_ok (base ^ "fn f() { enable2228(); let g = take2228(); put2228(g); enable2228(); }") ();
        (* #809: csrr_sstatus saves, and a restore puts back what it found. *)
        expect_type_error "masked them with no guard"
@@ -25414,7 +25944,52 @@ fn hidden_witnessed() -> usize {
        (* The read inside a write is no save: the restore after it belongs to
           the save before the mask. *)
        expect_ok (base ^ "fn f() { let s = csrr_sstatus(); mask2228();
-                          csrw_sstatus(csrr_sstatus() | 256); restore2228(s); backoff2228(); }") ()));
+                          csrw_sstatus(csrr_sstatus() | 256); restore2228(s); backoff2228(); }") ();
+       (* SIE alone: the instruction says which, as msr_daifset_irq does. *)
+       expect_type_error "'csrsi_sstatus_sie' reaches csrsi_sstatus_sie"
+         (under "csrsi_sstatus_sie();") ();
+       expect_type_error "reaches csrsi_sstatus_sie (on2228 -> csrsi_sstatus_sie)"
+         ("fn on2228() { csrsi_sstatus_sie(); }" ^ under "on2228();") ();
+       expect_ok ("fn off2228() { csrci_sstatus_sie(); }"
+                  ^ under "csrci_sstatus_sie(); off2228();") ();
+       expect_type_error "masked them with no guard"
+         (base ^ "fn f() { csrci_sstatus_sie(); backoff2228(); }") ();
+       expect_ok (base ^ "fn f() { csrci_sstatus_sie(); csrsi_sstatus_sie(); backoff2228(); }") ();
+       (* An interrupt function's call needs a mask that nothing undid. *)
+       let tick = base ^ "fn tick2228() !{interrupt} {}
+         fn g() !{interrupt} { csrsi_sstatus_sie(); " in
+       expect_type_error "'tick2228' is an interrupt function" (tick ^ "tick2228(); }") ();
+       expect_ok (tick ^ "csrci_sstatus_sie(); tick2228(); }") ()));
+
+  (* The programs of the issue as they stand there. *)
+  Alcotest.test_case "issue #2228: the issue's two programs" `Quick
+    (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+       let program enable body = "linear struct G[unit: usize] { private flags: usize; }
+         fn restore(flags: usize) !{restores_saved_irq} { if (flags == 0) { csrw_sstatus(2); } }
+         fn take() -> G[0] !{irq_masking_guard} { csrw_sstatus(0); let mut g: G[0] = { 0 }; return g; }
+         fn give(g: sink G[0]) { restore(g.flags); }
+         fn enable() { " ^ enable ^ " }
+         fn f() { let a = take(); " ^ body ^ " give(a); }
+         fn main() -> i32 { f(); return 0; }" in
+       let refused = expect_type_error "cannot restore IRQs while 'a' (G) is live" in
+       List.iter (fun set ->
+         refused (program set "enable();") ();
+         refused (program "" set) ()) ["csrw_sstatus(2);"; "csrsi_sstatus_sie();"]));
+
+  Alcotest.test_case "issue #2228: every row that can write the interrupt mask has a role" `Quick
+    (fun () ->
+       let open Takibi.Instr_spec in
+       let writes (_, asm) =
+         let has = contains_substring asm in
+         (has "msr" && not (has "mrs") && has "DAIF" || has "msr daif")
+         || (has "csr" && not (has "csrr ") && (has "sstatus" || has " sie")) in
+       let writers = List.filter (fun spec -> List.exists writes spec.lowerings) all in
+       Alcotest.(check (list string)) "the rows"
+         ["csrci_sstatus_sie"; "csrsi_sstatus_sie"; "csrw_sie"; "csrw_sstatus";
+          "msr_daifclr_irq"; "msr_daifset_irq"]
+         (List.sort compare (List.map (fun spec -> spec.name) writers));
+       List.iter (fun spec -> Alcotest.(check bool) spec.name true
+         (is_irq_mask spec.name || may_unmask spec.name)) writers);
 
   (* GitHub issue #920: the kernel's IRQ mask moved from DAIF.I to the GIC
      priority mask, an MMIO store the #528/#809 checks cannot see. A
@@ -25460,11 +26035,11 @@ fn hidden_witnessed() -> usize {
     (fun () ->
        expect_type_error "nmi function 'stop920' may acquire a lock via stop920 -> helper920 -> lock920"
          "extern fn lock920() !{locks};
-          fn helper920() { lock920(); }
+          fn helper920() !{unsafe} { unsafe { lock920(); } }
           fn stop920() !{nmi} { helper920(); }" ();
        expect_type_error "nmi function 'stoplog920' may log via"
          "extern fn log920() !{logs};
-          fn stoplog920() !{nmi} { log920(); }" ();
+          fn stoplog920() !{nmi, unsafe} { unsafe { log920(); } }" ();
        expect_type_error "nmi function 'stopback920' reaches a back-off"
          "fn back920() !{requires_irq_unmasked} {}
           fn stopback920() !{nmi} { back920(); }" ();
@@ -25478,7 +26053,93 @@ fn hidden_witnessed() -> usize {
          "fn pen920(n: usize) !{nmi} { let mut i: usize = 0; while (i < n) { i = i + 1; } }" ();
        expect_ok
          "extern fn lock920b() !{locks};
-          fn irq920() !{interrupt} { lock920b(); }" ());
+          fn irq920() !{interrupt, unsafe} { unsafe { lock920b(); } }" ());
+
+  (* GitHub issue #1937: a lock class whose function does not say `locks`,
+     and anything that may mask interrupts, are out of an nmi root's reach. *)
+  Alcotest.test_case
+    "issue #1937: an nmi root reaches no lock class and no interrupt mask"
+    `Quick
+    (fun () ->
+       Fun.protect ~finally:Target_info.reset @@ fun () ->
+       Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+       let base =
+         "fn class1937() !{acquires_lock_99_cell} {}
+          fn dis1937() !{masks_irq} {}
+          fn try1937() !{unsafe} { dis1937(); }
+          fn call1937(f: fn !{unsafe}() -> void) { f(); }
+          fn keep1937(f: fn !{unsafe}() -> void) {}
+          fn plain1937() !{unsafe} {}
+          extern fn silent1937();
+          extern fn stated1937() !{};
+          extern fn masks1937() !{masks_irq};
+          " in
+       let bad message body = expect_type_error message
+         (base ^ "fn helper1937() !{unsafe} { " ^ body ^ " }
+                  fn stop1937() !{nmi} { helper1937(); }") () in
+       let good role body = expect_ok
+         (base ^ "fn helper1937() !{unsafe} { " ^ body ^ " }
+                  fn root1937() !{" ^ role ^ "} { helper1937(); }") () in
+       bad "nmi function 'stop1937' takes a ranked lock class via stop1937 -> helper1937 -> class1937"
+         "class1937();";
+       bad "nmi function 'stop1937' may mask interrupts via stop1937 -> helper1937 -> try1937 -> dis1937"
+         "try1937();";
+       expect_type_error "via stop1937 -> try1937 -> save1937 -> msr_daifset_irq"
+         "fn save1937() -> usize {
+            let f: usize = mrs_daif(); msr_daifset_irq(); return f; }
+          fn restore1937(f: usize) !{restores_saved_irq} {
+            if (f == 0) { msr_daifclr_irq(); } }
+          fn try1937() { let f: usize = save1937(); restore1937(f); }
+          fn stop1937() !{nmi, unsafe} { try1937(); }" ();
+       (* A function type does not say whether the function masks. *)
+       bad "helper1937 -> call1937 -> <indirect call>" "call1937(try1937);";
+       bad "helper1937 -> call1937 -> <indirect call>" "call1937(plain1937);";
+       bad "helper1937 -> <indirect call>"
+         "let mut f = plain1937; f = try1937; f();";
+       bad "may mask interrupts via stop1937 -> helper1937 -> silent1937" "unsafe { silent1937(); }";
+       bad "may mask interrupts via stop1937 -> helper1937 -> masks1937" "unsafe { masks1937(); }";
+       good "nmi" "unsafe { stated1937(); } plain1937();";
+       good "nmi" "keep1937(try1937);";
+       (* The other roots keep their rules. *)
+       good "interrupt" "class1937(); try1937(); call1937(plain1937); unsafe { silent1937(); }";
+       good "debug_stopped" "class1937(); try1937(); unsafe { silent1937(); }";
+       (* RV32 keeps the mask in a register that a write may set or clear. *)
+       Target_info.configure ~pointer_bits:32 "riscv32-unknown-none-elf";
+       List.iter (fun write -> expect_type_error
+         ("may mask interrupts via stop1937 -> hart1937 -> " ^ write)
+         ("fn hart1937(v: usize) { " ^ write ^ "(v); }
+           fn stop1937() !{nmi} { hart1937(0); }") ())
+         ["csrw_sstatus"; "csrw_sie"]);
+
+  Alcotest.test_case "issue #2560: an nmi root does not unmask interrupts" `Quick
+    (fun () -> with_codegen_target "aarch64-none-elf" (fun () ->
+       let program role body =
+         "fn open2560() { msr_daifclr_irq(); }
+          extern fn back2560(flags: usize) !{restores_saved_irq};
+          fn helper2560() !{unsafe} { " ^ body ^ " }
+          fn stop2560() !{" ^ role ^ "} { helper2560(); }" in
+       List.iter (fun (body, path) ->
+         expect_type_error ("nmi function 'stop2560' may unmask interrupts via \
+                             stop2560 -> helper2560 -> " ^ path) (program "nmi" body) ();
+         List.iter (fun role -> expect_ok (program role body) ())
+           ["interrupt"; "exception"; "debug_stopped"])
+         ["msr_daifclr_irq();", "msr_daifclr_irq";
+          "open2560();", "open2560 -> msr_daifclr_irq";
+          "unsafe { back2560(1); }", "back2560"];
+       expect_ok (program "nmi" "") ()));
+
+  (* A whole write may do either; the mask is named first. *)
+  Alcotest.test_case "issues #2228, #2560: the RISC-V mask instructions in an nmi root" `Quick
+    (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+       List.iter (fun (body, what) ->
+         let source role = "fn helper2560() { " ^ body ^ "; }
+           fn stop2560() !{" ^ role ^ "} { helper2560(); }" in
+         expect_type_error ("nmi function 'stop2560' may " ^ what) (source "nmi") ();
+         List.iter (fun role -> expect_ok (source role) ())
+           ["interrupt"; "exception"; "debug_stopped"])
+         ["csrsi_sstatus_sie()", "unmask interrupts via stop2560 -> helper2560 -> csrsi_sstatus_sie";
+          "csrci_sstatus_sie()", "mask interrupts via stop2560 -> helper2560 -> csrci_sstatus_sie";
+          "csrw_sstatus(0)", "mask interrupts via stop2560 -> helper2560 -> csrw_sstatus"]));
 
   (* GitHub issue #920 (decisions 2 and 3): the debug/crash stop escalates
      to the pseudo-NMI, so a held core may own any lock. Its caller is a
@@ -25502,7 +26163,7 @@ fn hidden_witnessed() -> usize {
          (base ^ "fn plain920() { let t = begin920(); end920(t); }") ();
        expect_type_error "debug_stopped function 'locked920' has effect locks via locked920 -> helper920 -> lock920"
          (base ^
-         "fn helper920() { lock920(); }
+         "fn helper920() !{unsafe} { unsafe { lock920(); } }
           fn locked920() !{interrupt, debug_stopped} {
             let t = begin920(); helper920(); end920(t);
           }") ();
@@ -25510,7 +26171,7 @@ fn hidden_witnessed() -> usize {
          (base ^
          "fn leak920() -> Tok920[1] !{debug_stopped} { return begin920(); }") ();
        (* An interrupt root may still lock; only the debug root may not. *)
-       expect_ok (base ^ "fn irq920c() !{interrupt} { lock920(); }") ());
+       expect_ok (base ^ "fn irq920c() !{interrupt, unsafe} { unsafe { lock920(); } }") ());
 
   (* GitHub issue #1780: the walk dropped the state at break/continue and
      walked a while condition once, before the loop. *)
@@ -25877,17 +26538,17 @@ fn span_begin() -> PreemptOff[0] { let mut span: PreemptOff[0] = { 1 }; return s
 fn span_end(span: sink PreemptOff[0]) { }
 extern fn sleep1350() !{may_block};
 extern fn short1350() !{no_handler_lock};
-fn wait_inside() { sleep1350(); }
-fn hand_over(span: sink PreemptOff[0]) { span_end(span); sleep1350(); }
+fn wait_inside() !{unsafe} { unsafe { sleep1350(); } }
+fn hand_over(span: sink PreemptOff[0]) !{unsafe} { span_end(span); unsafe { sleep1350(); } }
 variant Carry1350 { Stay; Go(PreemptOff[0]); }
 |} in
       (* After the span ends or is handed over, and a short lock inside it:
          accepted. *)
-      expect_ok (base ^ {|fn caller1350(flag: bool) {
+      expect_ok (base ^ {|fn caller1350(flag: bool) !{unsafe} {
   let span = span_begin();
-  short1350();
+  unsafe { short1350(); }
   if (flag) { span_end(span); } else { hand_over(span); }
-  sleep1350();
+  unsafe { sleep1350(); }
 }|}) ();
       expect_type_error "calls 'wait_inside' while PreemptOff 'span' is held"
         (base ^ {|fn held1350() {
@@ -25934,10 +26595,10 @@ variant Carry1350 { Stay; Go(PreemptOff[0]); }
   span_end(span);
 }|}) ();
       (* #1383: every rejected call is listed, not only the first. *)
-      let two = base ^ {|fn two1383() {
+      let two = base ^ {|fn two1383() !{unsafe} {
   let span = span_begin();
   wait_inside();
-  sleep1350();
+  unsafe { sleep1350(); }
   span_end(span);
 }|} in
       expect_type_error "calls 'wait_inside' while PreemptOff 'span' is held" two ();
@@ -26148,7 +26809,21 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
       let ok, output = run ["--forbid-trap"] in
       Alcotest.(check bool) "a removed flag is an error" false ok;
       Alcotest.(check bool) "unknown flag" true
-        (contains_substring output "unknown flag '--forbid-trap'"));
+        (contains_substring output "unknown flag '--forbid-trap'");
+      (* GitHub issue #2138: so is a mutable global that nothing protects, and
+         no flag accepts it. *)
+      let oc = open_out source in
+      output_string oc "let mut plain: usize;\n\
+                        fn main() -> u8 { plain = 1; return 0; }\n";
+      close_out oc;
+      let ok, output = run ["--external-entry"; "main"; "--internal-allow-unused"; "--allow-trap"] in
+      Alcotest.(check bool) "an unprotected global is refused by default" false ok;
+      Alcotest.(check bool) "names the global" true
+        (contains_substring output "nothing protects the mutable global 'plain'");
+      let ok, output = run ["--require-global-protection"] in
+      Alcotest.(check bool) "its old flag is an error" false ok;
+      Alcotest.(check bool) "unknown old flag" true
+        (contains_substring output "unknown flag '--require-global-protection'"));
 
   Alcotest.test_case
     "issue #466: live lock guards enforce transitive rank order"
@@ -26317,7 +26992,9 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
 
   Alcotest.test_case "issue #226: smc4 takes four usize and returns usize"
     `Quick
-    (fun () ->
+    (fun () -> Fun.protect ~finally:Llvm_gen.reset_target @@ fun () ->
+       ignore (ensure_default_target ());
+       Llvm_gen.configured_cpu := "cortex-a53";
        expect_ok
          "fn issue226_smc4(a: usize, b: usize, c: usize, d: usize) -> usize {
             return smc4(a, b, c, d);
@@ -26432,6 +27109,8 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        Alcotest.(check (list string)) "atomic contracts"
          ["atomic_load_acquire:load:acquire";
           "atomic_store_release:store:release";
+          "atomic_load_relaxed:load:relaxed";
+          "atomic_store_relaxed:store:relaxed";
           "atomic_swap_acquire:exchange:acquire";
           "atomic_fetch_add_relaxed:fetch_add:relaxed";
           "atomic_compare_exchange_acquire:compare_exchange:acquire";
@@ -26539,11 +27218,36 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          expect_type_error "compiler builtin"
            (Printf.sprintf "fn %s() {}" name) ())
          ["atomic_load_acquire"; "atomic_store_release";
+          "atomic_load_relaxed"; "atomic_store_relaxed";
+          "atomic_word_load_relaxed"; "atomic_word_store_relaxed";
           "atomic_swap_acquire"; "atomic_fetch_add_relaxed";
           "atomic_compare_exchange_acquire";
           "atomic_compare_exchange_acq_rel";
           "atomic_compare_swap_acquire"; "atomic_compare_swap_acq_rel";
           "atomic_word_compare_swap"; "atomic_word_compare_swap_acq_rel"]);
+
+  Alcotest.test_case
+    "issue #2182: a relaxed load and store are ordinary accesses that LLVM keeps whole"
+    `Quick
+    (fun () ->
+       List.iter (fun (triple, word) ->
+         with_codegen_target triple (fun () ->
+           expect_codegen_ok
+             "struct no_copy AtomicWord { private value: usize; }
+              let mut noted: AtomicWord;
+              fn issue2182_relaxed(v: usize) -> usize {
+                atomic_word_store_relaxed(&noted, v);
+                return atomic_word_load_relaxed(&noted);
+              }" ();
+           let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+           Alcotest.(check bool) (triple ^ ": load")
+             true (contains_substring ir ("load atomic " ^ word));
+           Alcotest.(check bool) (triple ^ ": store")
+             true (contains_substring ir ("store atomic " ^ word));
+           Alcotest.(check bool) (triple ^ ": no order")
+             true (contains_substring ir "monotonic, align"
+                   && not (contains_substring ir "ldar"))))
+         ["aarch64-none-elf", "i64"; "x86_64-pc-linux-gnu", "i64"]);
 
   (* ---- GitHub issue #613: compare-and-swap returns the value it observed
      on failure, so no second load stands in for the failed observation. *)
@@ -27245,7 +27949,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        match infer_files [
          "lock.tkb", "struct no_copy Mutex { private word: usize; }
                       let mut lock_a: Mutex; let mut lock_b: Mutex;
-                      fn mutex_init(m: *Mutex) { m.word = 0; }";
+                      fn mutex_init(m: &mut Mutex) { m.word = 0; }";
          "user.tkb", "fn overwrite() { lock_a = lock_b; }";
        ] with
        | _ -> Alcotest.fail "expected the whole lock store to be rejected"
@@ -27290,7 +27994,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          (lock ^ "fn inferred_copy() { let mut copied = source; }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be copied by value"
          (lock ^ "extern fn receive(value: Lock557);
-                  fn argument_copy() { receive(source); }") ();
+                  fn argument_copy() !{unsafe} { unsafe { receive(source); } }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be copied by value"
          (lock ^ "fn unreachable_value_parameter(value: Lock557) { }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be copied by value"
@@ -27309,7 +28013,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          (lock ^ "fn holder_copy() { let mut copied: Holder557 = source; }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be copied by value"
          (lock ^ "extern fn receive(value: Holder557);
-                  fn argument_copy() { receive(source); }") ();
+                  fn argument_copy() !{unsafe} { unsafe { receive(source); } }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be assigned as a whole"
          ("struct no_copy Lock557 { private word: usize; }
            generic struct Box557(T: type) { value: T; }
@@ -27323,7 +28027,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     (expect_codegen_ok
        "struct no_copy Lock557 { private word: usize; }
         let mut global_lock: Lock557;
-        fn init_lock(lock: *Lock557) { lock.word = 0; }
+        fn init_lock(lock: *Lock557) !{unsafe} { unsafe { lock.word = 0; } }
         fn fresh_lock() {
           let mut local_lock: Lock557 = {0};
           init_lock(&local_lock);
@@ -27694,27 +28398,43 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        let storage =
          "struct publish Ev { seq: usize; count: usize; }
           struct publish Other { seq: usize; count: usize; }
-          let mut source: Ev;
-          let mut destination: Ev;
-          let mut stage: Ev;
-          let mut other: Other;
-          let mut shared: [Ev; 2];
+          struct Two { a: Ev; b: Ev; } struct Wide { two: Two; ev: Ev; }
+         " in
+       let places =
+         "let mut source: Ev = { 0, 0 };
+          let mut destination: Ev = { 0, 0 };
+          let mut other: Other = { 0, 0 };
+          let mut shared: [Ev; 2] = { { 0, 0 }, { 0, 0 } };
+          let mut wide: Wide = { { { 0, 0 }, { 0, 0 } }, { 0, 0 } };
          " in
        List.iter (fun args ->
          expect_type_error "direct addresses with separate storage roots"
-           (storage ^ "fn copy() -> usize { return publish_copy(" ^ args ^ "); }") ())
+           (storage ^ "fn copy() -> usize { " ^ places ^ "return publish_copy(" ^ args ^ "); }") ())
          ["&source, &destination, &source";
           "&source, &destination, &destination";
           "&source, &shared[0], &shared[1]"];
        expect_type_error "direct addresses with separate storage roots"
          (storage ^
-          "fn copy(p: &mut Ev) -> usize { return publish_copy(&source, &destination, p); }") ();
+          "fn copy(p: &mut Ev) -> usize { " ^ places
+          ^ "return publish_copy(&source, &destination, p); }") ();
+       (* GitHub issue #2182: two fields of what one `&mut` refers to. *)
+       let two = storage ^ "fn copy(p: &mut Two, q: &mut Two, r: &mut Ev, s: &Two) -> usize { "
+                 ^ places ^ "return publish_copy(" in
+       expect_ok (two ^ "&source, &p.a, &p.b); }") ();
+       expect_ok (two ^ "&shared[1], &p.b, &p.a); }") ();
+       expect_ok (two ^ "&source, &destination, &p.a); }") ();
+       List.iter (fun args ->
+         expect_type_error "direct addresses with separate storage roots" (two ^ args ^ "); }") ())
+         [ "&source, &p.a, &p.a"; "&source, &p.a, &q.b"; "&wide.ev, &p.a, &p.b";
+           "&wide.two.a, &p.a, &p.b"; "&p.a, &p.b, &p.a"; "&source, &*r, &destination" ];
+       expect_type_error "" (two ^ "&source, &s.a, &s.b); }") ();
        expect_type_error "scratch must have the source publication record type"
          (storage ^
-          "fn copy() -> usize { return publish_copy(&source, &destination, &other); }") ();
+          "fn copy() -> usize { " ^ places
+          ^ "return publish_copy(&source, &destination, &other); }") ();
        expect_type_error "uninitialized"
          (storage ^
-          "fn copy() -> usize {
+          "fn copy() -> usize { " ^ places ^ "
              let mut mine: Ev;
              let taken = publish_copy(&source, &mine);
              if (taken == 0) { return 0; }
@@ -27903,7 +28623,9 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
 
   Alcotest.test_case "issue #226: smc4 pins the real SMCCC x0-x3/x0 ABI"
     `Quick
-    (fun () ->
+    (fun () -> Fun.protect ~finally:Llvm_gen.reset_target @@ fun () ->
+       ignore (ensure_default_target ());
+       Llvm_gen.configured_cpu := "cortex-a53";
        let _ = gen_codegen
          "fn codegen_issue226_smc4(a: usize, b: usize, c: usize, d: usize)
                -> usize {
@@ -28610,31 +29332,32 @@ fn check() {
      operand's base width (Type_inf.fold_at_base). Each case below read
      0xFFFFFFFFFFFFFFFF / 64 as -1 / 64 = 0 through a raw
      Const_env.folded_value and proved a range the machine value (2^58 - 1
-     and its neighbours) breaks; each refined argument is now unproven. *)
+     and its neighbours) breaks. The folds are exact (#2439), so most
+     messages name the range that the value has. *)
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: Band mask" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { return f(x & (0xFFFFFFFFFFFFFFFF / 64)); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: Mod divisor" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { return f(x % (0xFFFFFFFFFFFFFFFF / 0x2000000000000000 + 1)); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: Add constant" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { let i = x & 0; return f(i + 0xFFFFFFFFFFFFFFFF / 64); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: constant Add" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
@@ -28648,28 +29371,28 @@ fn check() {
         fn h(x: u64) -> u64 { let i = x & 0; return f(i - 0xFFFFFFFFFFFFFFFF / 64); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: constant Sub" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { let i = x & 0; return g((0xFFFFFFFFFFFFFFFF / 64 + 1) - i); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: Mul factor" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { let i = x & 1; return f2(i * (0xFFFFFFFFFFFFFFFF / 64 + 1)); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: comparison narrowing" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { if (x < 0xFFFFFFFFFFFFFFFF / 64 + 1) { return f(x); } return 0; }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: annotated for-loop bound" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
@@ -28988,9 +29711,8 @@ fn check() {
      an unsafe { } scope is flagged even though sibling statements in the \
      same scope genuinely need it" `Quick
     (expect_unnecessary_unsafe 1
-       "let mut funsafe315_lint_a: [u8; 4];
-        let mut funsafe315_lint_b: [u8; 4];
-        fn funsafe315_lint_nested(s: []u8, n: usize, proven: {0..<4 as usize}) !{unsafe} {
+       "fn funsafe315_lint_nested(s: []u8, n: usize, proven: {0..<4 as usize}) !{unsafe} {
+          let mut funsafe315_lint_a: [u8; 4] = {0, 0, 0, 0};
           unsafe {
             for i: usize in 0..<n {
               if (s[i] != 0) {
@@ -29045,6 +29767,9 @@ fn check() {
             Busy = 3;
           }
 
+          enum DwarfWide: u64 { Bit31 = 0x80000000; Bit62 = 0x4000000000000000; }
+          let mut dwarf_global_wide: DwarfWide = DwarfWide::Bit62;
+
           struct DwarfPair {
             state: DwarfState;
             count: u32;
@@ -29072,12 +29797,73 @@ fn check() {
          true (contains_substring ir "!DICompositeType(tag: DW_TAG_enumeration_type, name: \"DwarfState\"");
        Alcotest.(check bool) "enum variants are symbolic"
          true (contains_substring ir "!DIEnumerator(name: \"DwarfState::Busy\", value: 3");
+       Alcotest.(check bool) "an enum value keeps all 64 bits (#2529)"
+         true (contains_substring ir "\"DwarfWide::Bit31\", value: 2147483648"
+               && contains_substring ir "\"DwarfWide::Bit62\", value: 4611686018427387904");
        Alcotest.(check bool) "struct DIType is named"
          true (contains_substring ir "!DICompositeType(tag: DW_TAG_structure_type, name: \"DwarfPair\"");
        Alcotest.(check bool) "struct member state is present"
          true (contains_substring ir "!DIDerivedType(tag: DW_TAG_member, name: \"state\"");
        Alcotest.(check bool) "slice fat-value members are present"
          true (contains_substring ir "!DIDerivedType(tag: DW_TAG_member, name: \"len\"")));
+
+  Alcotest.test_case
+    "#2567: -g marks the life of a block's local on every way out, and none whose address may leave"
+    `Quick
+    (fun () ->
+       let source = {|
+         struct Pair { a: usize; b: usize; }
+         noinline fn fill(p: &mut Pair) { p.a = 1; }
+         noinline fn total(bytes: []const u8) -> usize { return bytes.len; }
+         fn lives(arm: usize, n: usize) -> usize {
+           match arm {
+             1 => { let first: usize = n; return first; }
+             2 => { let second: usize = n; if (second == 7) { let inner: usize = second; } }
+             _ => { let mut lent: Pair = { 0, 0 }; fill(&lent); }
+           }
+           let mut sum: usize = 0;
+           for turn: usize in 0..<8 {
+             let twice: usize = turn * 2;
+             if (twice == 4) { continue; }
+             if (twice == 8) { break; }
+             let mut own: Pair = { twice, twice };
+             let mut buffer: [u8; 16];
+             buffer[0] = 1; buffer[1] = 2;
+             sum = own.b + total(buffer[0..<2]);
+           }
+           return sum;
+         }|} in
+       let machine = ensure_default_target () in
+       let marks debug =
+         (* The IR as it is generated; the passes remove what became a value. *)
+         let prog = Declared_type_resolver.run (Monomorphize.run (parse source)) in
+         let prog_types = Ir_check.infer_program prog in
+         if debug then Llvm_gen.enable_debug_info "test.tkb"
+         else Llvm_gen.disable_debug_info ();
+         ignore (Llvm_gen.gen_program ~prog_types prog);
+         let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+         emit_default_object machine;
+         let lines = List.filter (fun line ->
+           contains_substring line "call void @llvm.lifetime.") (String.split_on_char '\n' ir) in
+         fun name ->
+           let count edge = List.length (List.filter (fun line ->
+             contains_substring line ("lifetime." ^ edge ^ ".")
+             && contains_substring line ("ptr %" ^ name ^ ")")) lines) in
+           (count "start", count "end") in
+       let debug = Fun.protect ~finally:Llvm_gen.disable_debug_info (fun () -> marks true) in
+       List.iter (fun (what, name, expected) ->
+         Alcotest.(check (pair int int)) what expected (debug name))
+         [ "a return needs no end", "first.dbg", (1, 0);
+           "the end of an arm", "second.dbg", (1, 1);
+           "the end of a nested block", "inner.dbg", (1, 1);
+           "continue, break and the end of the body", "twice.dbg", (1, 3);
+           "a local below the early exits", "own", (1, 1);
+           "an address that a callee gets", "lent", (0, 0);
+           "an address that a slice holds", "buffer", (0, 0) ];
+       let release = marks false in
+       List.iter (fun name ->
+         Alcotest.(check (pair int int)) "no mark without -g" (0, 0) (release name))
+         [ "own"; "lent"; "buffer"; "sum" ]);
 
   Alcotest.test_case
     "#893: the release pipeline splits aggregate selects and phis, so a variant match branches on the condition and no payload is selected against undef"
@@ -29099,21 +29885,21 @@ fn check() {
             let mut s: OwnerSlot = { word };
             return Owner::Process(s);
           }
-          fn owner_valid(word: usize) -> bool {
+          fn owner_valid(word: usize) -> bool !{unsafe} {
             match owner_of(word) {
               Owner::Kernel => { return true; }
-              Owner::Process(p) => { return slot_valid(p); }
+              Owner::Process(p) => { return unsafe { slot_valid(p) }; }
             }
           }
-          fn read_snap(x: usize) -> Rd {
-            match io_read(x) {
+          fn read_snap(x: usize) -> Rd !{unsafe} {
+            match unsafe { io_read(x) } {
               Io::Invalid => { return Rd::Invalid; }
               Io::Ok => { return Rd::Read(1024); }
               Io::Retry => { return Rd::Invalid; }
             }
           }
-          fn three_snap(x: usize) -> Rd {
-            match io_read(x) {
+          fn three_snap(x: usize) -> Rd !{unsafe} {
+            match unsafe { io_read(x) } {
               Io::Invalid => { return Rd::Invalid; }
               Io::Ok => { return Rd::Read(x); }
               Io::Retry => { return Rd::Read(x + 1); }
@@ -29205,8 +29991,8 @@ fn check() {
           fn abi_boxed(v: AbiBoxed) -> AbiBoxed { return v; }
           fn abi_pass(end: AbiEnd) -> AbiEnd { return end; }
           fn abi_entry(end: AbiEnd) -> AbiEnd { return abi_pass(end); }
-          fn abi_code(end: AbiEnd) -> u8 {
-            match abi_pass(abi_extern(end)) {
+          fn abi_code(end: AbiEnd) -> u8 !{unsafe} {
+            match abi_pass(unsafe { abi_extern(end) }) {
               AbiEnd::Exited(c) => { return c; }
               AbiEnd::Signaled(s) => { return s; }
             }
@@ -29242,7 +30028,7 @@ fn check() {
           fn arr_take(r: ArrRec) -> usize { let b: u8 = r.command[3]; return r.pid + (b as usize); }
           fn arr_plain(p: ArrPlain) -> usize { return p.a; }
           fn arr_entry(r: ArrRec) -> usize { return arr_take(r); }
-          fn arr_call(r: ArrRec) -> usize { return arr_take(r) + arr_extern(r); }" in
+          fn arr_call(r: ArrRec) -> usize !{unsafe} { return arr_take(r) + unsafe { arr_extern(r) }; }" in
        let result = (try ignore (gen_codegen src); None
                      with Llvm_gen.Error msg -> Some msg) in
        Llvm_gen.set_external_entries [];
@@ -30292,23 +31078,23 @@ fn check() {
     (expect_type_error "already consumed"
        "linear opaque struct Wc;
         extern fn wc_end(t: sink *Wc) -> bool;
-        fn wc_loop(t: sink *Wc) { while (wc_end(t)) { } }");
+        fn wc_loop(t: sink *Wc) !{unsafe} { while (unsafe { wc_end(t) }) { } }");
   Alcotest.test_case "while condition consumes a linear view" `Quick
     (expect_type_error "already consumed"
        "linear view WcPerm;
         extern fn wc_end(t: sink WcPerm) -> bool;
-        fn wc_loop(t: sink WcPerm) { while (wc_end(t)) { } }");
+        fn wc_loop(t: sink WcPerm) !{unsafe} { while (unsafe { wc_end(t) }) { } }");
   Alcotest.test_case "while condition consumes a linear indexed owner" `Quick
     (expect_type_error "already consumed"
        "linear struct WcLease[n: usize] { slot: usize @ n; }
         extern fn wc_end(l: sink WcLease[n]) -> bool;
-        fn wc_loop(l: sink WcLease[n]) { while (wc_end(l)) { } }");
+        fn wc_loop(l: sink WcLease[n]) !{unsafe} { while (unsafe { wc_end(l) }) { } }");
   Alcotest.test_case "while condition that borrows an owner is accepted" `Quick
     (fun () -> ignore (infer
        "linear struct WcLease[n: usize] { slot: usize @ n; }
         extern fn wc_more(l: borrow WcLease[n]) -> bool;
         extern fn wc_end(l: sink WcLease[n]) -> bool;
-        fn wc_loop(l: sink WcLease[n]) -> bool { while (wc_more(l)) { } return wc_end(l); }"));
+        fn wc_loop(l: sink WcLease[n]) -> bool !{unsafe} { while (unsafe { wc_more(l) }) { } return unsafe { wc_end(l) }; }"));
 
   Alcotest.test_case
     "while conditional break retains outer affine consumption" `Quick
@@ -30675,15 +31461,15 @@ fn check() {
        "struct I184Counter { n: usize; }
         must_use variant I184MixedResult { Cleanup; Value(usize); }
         fn i184_mixed_arm(r: I184MixedResult, c: *I184Counter,
-                          arr: [usize; 4], i: {0..<4 as usize}) -> usize {
+                          arr: [usize; 4], i: {0..<4 as usize}) -> usize !{unsafe} {
             let mut text: usize = match r {
                 I184MixedResult::Cleanup => {
-                    c.n = 0;
+                    unsafe { c.n = 0; }
                     arr[i] = 0;
                     return 0;
                 }
                 I184MixedResult::Value(v) => {
-                    c.n = v;
+                    unsafe { c.n = v; }
                     arr[i] = v;
                     v
                 }
@@ -31240,6 +32026,8 @@ fn check() {
          "csrw_sstatus", "csrw\tsstatus, a0";
          "csrr_sie", "csrr\ta0, sie";
          "csrw_sie", "csrw\tsie, a0";
+         "csrsi_sstatus_sie", "csrsi\tsstatus, 0x2";
+         "csrci_sstatus_sie", "csrci\tsstatus, 0x2";
          "csrr_sip", "csrr\ta0, sip";
          "csrw_sip", "csrw\tsip, a0";
          "read_tp", "mv\ta0, tp";
@@ -31755,13 +32543,13 @@ fn check() {
                (contains_substring body text)) texts) rows) in
        List.iter (fun triple ->
          check triple
-           "noinline fn wu8(p: *align(16) u8, v: u8) { *p = v; }
-            noinline fn wi8(p: *align(16) i8, v: i8) { *p = v; }
-            noinline fn wu16(p: *align(16) u16, v: u16) { *p = v; }
-            noinline fn wbe(p: *align(16) u16be, v: u16be) { *p = v; }
-            noinline fn wr(p: *align(16) {1..<9 as u8}) { *p = 3; }
-            noinline fn wsum(p: *align(16) u8, v: u8) { *(p + 16) = v; }
-            noinline fn wat(p: *u8 @ l, v: u8) { *p = v; }
+           "noinline fn wu8(p: *align(16) u8, v: u8) !{unsafe} { unsafe { *p = v; } }
+            noinline fn wi8(p: *align(16) i8, v: i8) !{unsafe} { unsafe { *p = v; } }
+            noinline fn wu16(p: *align(16) u16, v: u16) !{unsafe} { unsafe { *p = v; } }
+            noinline fn wbe(p: *align(16) u16be, v: u16be) !{unsafe} { unsafe { *p = v; } }
+            noinline fn wr(p: *align(16) {1..<9 as u8}) !{unsafe} { unsafe { *p = 3; } }
+            noinline fn wsum(p: *align(16) u8, v: u8) !{unsafe} { unsafe { *(p + 16) = v; } }
+            noinline fn wat(p: *u8 @ l, v: u8) !{unsafe} { unsafe { *p = v; } }
             noinline fn wio(p: *align(16) io u32) { *p = 1; *p = 2; *p = 3; }
             noinline fn wio8(p: *align(16) io u8, v: u8) { *p = v; }"
            ["wu8", ["store i8 %trunc"]; "wi8", ["store i8 %trunc"];
@@ -31802,7 +32590,7 @@ fn check() {
          expect_codegen_ok
            "noinline fn memcmp(p: *u8, q: *u8, k: usize) -> i32 { return 9; }
             extern fn bcmp(p: *u8, q: *u8, k: usize) -> i32;
-            noinline fn other(p: *u8) -> i32 { return memcmp(p, p, 1) + bcmp(p, p, 1); }" ();
+            noinline fn other(p: *u8) -> i32 !{unsafe} { return memcmp(p, p, 1) + unsafe { bcmp(p, p, 1) }; }" ();
          let has name attr = match Llvm.lookup_function name !Llvm_gen.the_module with
            | Some f -> Array.exists (fun a -> Llvm.repr_of_attr a = attr)
                          (Llvm_ext.Safe.function_attrs f Llvm.AttrIndex.Function)
@@ -32777,8 +33565,8 @@ fn check() {
          with_codegen_target triple (fun () ->
            expect_type_error message
              "struct Refnum100Foo { idx: {0..<8 as usize}; }
-              fn refnum100_unproven(f: *Refnum100Foo, n: usize) {
-                f.idx = n;
+              fn refnum100_unproven(f: *Refnum100Foo, n: usize) !{unsafe} {
+                unsafe { f.idx = n; }
               }" ()))
          [ ("aarch64-none-elf", "cannot prove refined field store lies in [0, 8)");
            ("riscv32-unknown-none-elf", "cannot prove refined field store lies in [0, 8)") ]);
@@ -33106,10 +33894,10 @@ fn check() {
          "generic struct FixedBufCg10(N: usize) {
             data: [usize; N];
           }
-          fn fixedbufcg10_init(target: *FixedBufCg10(N)) {
+          fn fixedbufcg10_init(target: *FixedBufCg10(N)) !{unsafe} {
             let next = target.data;
             for i: isize in 0..<N {
-              next[i] = i as usize;
+              unsafe { next[i] = i as usize; }
             }
           }
           fn fixedbufcg10_use() {
@@ -33145,12 +33933,12 @@ fn check() {
             data: [usize; N];
             dummy: usize;
           }
-          fn regr_inner_init(target: *RegrInner(N)) {
+          fn regr_inner_init(target: *RegrInner(N)) !{unsafe} {
             let d = target.data;
             for i: isize in 0..<N {
-              d[i] = i as usize + 1;
+              unsafe { d[i] = i as usize + 1; }
             }
-            target.dummy = 0;
+            unsafe { target.dummy = 0; }
           }
           generic struct RegrOuter(T: type, N: usize) {
             inner: RegrInner(N);
@@ -33557,8 +34345,93 @@ let use_closure_tests =
       ]));
   ]
 
+(* GitHub issue #2452: a program that is accepted, and one that is refused with
+   its file and line, for each rule of lib/declaration_rules.ml. *)
+let declaration_rule_tests =
+  let module Rules = Declaration_rules in
+  let title form =
+    String.concat "" (String.split_on_char '`' (Rules.row_of form).Rules.name) in
+  let blocks = lazy (
+    let read acc line =
+      if String.starts_with ~prefix:"=== " line then
+        (String.sub line 4 (String.length line - 4), []) :: acc
+      else match acc with
+        | (header, body) :: rest -> (header, line :: body) :: rest
+        | [] -> [] in
+    let texts = List.rev_map (fun (header, body) -> (header, List.rev body))
+      (List.fold_left read [] (In_channel.with_open_bin "declaration_examples.txt"
+         In_channel.input_lines)) in
+    let shared = List.filter_map (fun (header, body) ->
+      match String.split_on_char ' ' header with
+      | ["define"; name] -> Some ("@" ^ name, body)
+      | _ -> None) texts in
+    List.filter_map (fun (header, body) ->
+      match List.map String.trim (String.split_on_char '|' header) with
+      | form :: question :: verdict :: rest ->
+          let message, flags = match rest with
+            | [message; flags] -> message, flags
+            | [message] -> message, ""
+            | _ -> Alcotest.failf "bad header %S" header in
+          let body = List.concat_map (fun line ->
+            Option.value (List.assoc_opt line shared) ~default:[line]) body in
+          Some (form, question, verdict, message, flags, String.concat "\n" body ^ "\n")
+      | _ -> None) texts) in
+  let compile dir flags source =
+    let write name text = Out_channel.with_open_bin (Filename.concat dir name)
+      (fun oc -> output_string oc text) in
+    write "x.tkb" source;
+    write "helper.tkb" "fn helper() {}\n";
+    write "root.tkb" "module m { \"x.tkb\" }\n";
+    let compiler = takibi_cli_path () in
+    let args = Array.of_list ([compiler; "x.tkb"; "-o"; "x.o"; "--internal-allow-unused"]
+      @ List.filter (( <> ) "") (String.split_on_char ' ' flags)) in
+    let cwd = Sys.getcwd () in
+    Sys.chdir dir;
+    let o, i, e = Fun.protect ~finally:(fun () -> Sys.chdir cwd) (fun () ->
+      Unix.open_process_args_full compiler args (Unix.environment ())) in
+    close_out_noerr i;
+    let _ = read_all o in
+    let err = read_all e in
+    (Unix.close_process_full (o, i, e), err) in
+  let judge dir (_, question, verdict, message, flags, source) =
+    match compile dir flags source with
+    | Unix.WEXITED 0, _ when verdict = "ok" -> ()
+    | Unix.WEXITED 1, err when verdict <> "ok" && message <> "" ->
+        let place = Printf.sprintf "File \"x.tkb\", line %s, " verdict in
+        if not (List.exists (fun line ->
+            contains_substring line place && contains_substring line message)
+            (String.split_on_char '\n' err)) then
+          Alcotest.failf "%s: expected %S at line %s, got:\n%s\n%s"
+            question message verdict err source
+    | _, err -> Alcotest.failf "%s: expected %s, got:\n%s\n%s" question verdict err source in
+  Alcotest.test_case "every example belongs to a rule" `Quick (fun () ->
+    let titles = List.map title Rules.forms in
+    let questions = List.map (fun (short, _, _) -> short) Rules.questions in
+    List.iter (fun (form, question, _, _, _, _) ->
+      if not (List.mem form titles && List.mem question questions) then
+        Alcotest.failf "no rule for the example %S, %S" form question)
+      (Lazy.force blocks))
+  :: List.map (fun form -> Alcotest.test_case (title form) `Quick (fun () ->
+    let mine = List.filter (fun (f, _, _, _, _, _) -> f = title form) (Lazy.force blocks) in
+    List.iter (fun (question, _, answer) ->
+      let has accepted = List.exists (fun (_, q, verdict, _, _, _) ->
+        q = question && (verdict = "ok") = accepted) mine in
+      let need what present =
+        if not present then Alcotest.failf "%s: no program that is %s" question what in
+      match answer (Rules.row_of form) with
+      | Rules.Rule _ -> need "accepted" (has true); need "refused" (has false)
+      | Rules.Free _ -> need "accepted" (has true)
+      | Rules.Not_asked _ ->
+          if has true || has false then Alcotest.failf "%s is not asked" question)
+      Rules.questions;
+    let dir = Filename.temp_dir "takibi-declaration-" "" in
+    Fun.protect ~finally:(fun () ->
+        Array.iter (fun f -> Sys.remove (Filename.concat dir f)) (Sys.readdir dir);
+        Unix.rmdir dir)
+      (fun () -> List.iter (judge dir) mine))) Rules.forms
+
 let use_resolver_tests =
-  let uses_of items = List.filter_map (function Ast.UseDef p -> Some p | _ -> None) items in
+  let uses_of items = List.filter_map (function Ast.UseDef (p, _) -> Some p | _ -> None) items in
   let make_fs pairs =
     let table = List.map (fun (path, src) -> (path, parse src)) pairs in
     let parse_file path =
@@ -33637,10 +34510,11 @@ let use_resolver_tests =
            "b.tkb", "fn early() {}\nuse \"a.tkb\";";
          ] in
          match Use_resolver.resolve ~parse_file ~prescan ["a.tkb"] with
-         | _ -> Alcotest.fail "expected Use_resolver.Use_error"
-         | exception Use_resolver.Use_error msg ->
-             Alcotest.(check bool) "mentions the offending file" true
-               (contains_substring msg "b.tkb"));
+         | _ -> Alcotest.fail "expected a TypeError"
+         | exception Types.TypeError (loc, msg) ->
+             Alcotest.(check int) "at the late `use`" 2 loc.Lexing.pos_lnum;
+             Alcotest.(check bool) "says where a `use` stands" true
+               (contains_substring msg "must appear before any other item"));
 
     (* GitHub issue #1561: the reserved `@` segment. *)
     Alcotest.test_case "resolve: --arch-dir rewrites a use path's @ segment" `Quick
@@ -33780,7 +34654,7 @@ let depfile_tests =
       let write name text =
         let oc = open_out (Filename.concat dir name) in
         output_string oc text; close_out oc in
-      write "root.tkb" "module m { \"member.tkb\" }\nuse \"member.tkb\";\n";
+      write "root.tkb" "use \"member.tkb\";\nmodule m { \"member.tkb\" }\n";
       let member_with_mint =
         "module m;\nstruct Inner { value: usize; }\nstruct Outer { inner: Inner; }\n\
          fn read(raw: *Outer) -> usize !{unsafe} { let c: &Inner = unsafe { &raw.inner }; return c.value; }\n\
@@ -33821,7 +34695,7 @@ let depfile_tests =
       write "member.tkb" "module m;\nfn helper() {}\n";
       write "joined.tkb" ("module m;\n" ^ String.concat "\n"
         (List.tl (String.split_on_char '\n' member_with_mint)));
-      write "root.tkb" "module m { \"member.tkb\", \"joined.tkb\" }\nuse \"member.tkb\";\nuse \"joined.tkb\";\n";
+      write "root.tkb" "use \"member.tkb\";\nuse \"joined.tkb\";\nmodule m { \"member.tkb\", \"joined.tkb\" }\n";
       write "main.tkb" "use \"root.tkb\";\nuse \"joined.tkb\";\nuse \"other.tkb\";\n\
                         fn main() -> i32 { probe(); return 0; }\n";
       let ok, err = run ["--confine-raw-authority"; "--raw-mint-file"; "m"] in
@@ -33858,7 +34732,7 @@ let depfile_tests =
 
     Alcotest.test_case "depfile_contents: output composed directly with \
                          Use_resolver.resolve's own result" `Quick (fun () ->
-      let uses_of items = List.filter_map (function Ast.UseDef p -> Some p | _ -> None) items in
+      let uses_of items = List.filter_map (function Ast.UseDef (p, _) -> Some p | _ -> None) items in
       let table = [
         "a.tkb", parse "use \"b.tkb\";\nfn a_fn() {}";
         "b.tkb", parse "fn b_fn() {}";
@@ -34233,9 +35107,9 @@ let record_loan_contract_tests = [
   Alcotest.test_case "record checking preserves checked indexing and the runtime ABI" `Quick
     (fun () ->
       ignore (gen_codegen (record_loan_fixture ^ {|
-        fn probe() -> usize {
+        fn probe() -> usize !{unsafe} {
           let a = mint(0); let b = mint(1); let mut value: usize = 0;
-          { let ptr = access(a); destroy(b); ptr.value = 42; value = ptr.value; }
+          { let ptr = access(a); destroy(b); unsafe { ptr.value = 42; } value = ptr.value; }
           destroy(a); return value;
         }|}));
       Alcotest.(check int) "no remaining index trap" 0
@@ -34432,8 +35306,9 @@ fn f() !{unsafe} {
     RegionTyped(W)::Typed(r) => { region_release(r); }
   }
 }|} call in
-  [ each "bytes cast to a pointer" (fun row w ~bytes ~zero:_ ~publish:_ ->
-      cell "cast" bytes "#772" row (w ^ "fn f(p: *u8) { let q = p as *W; }"));
+  [ each "bytes cast to a pointer" (fun row w ~bytes ~zero:_ ~publish ->
+      cell "cast" (bytes && not publish) (if publish then "#2391" else "#772") row
+        (w ^ "fn f(p: *u8) { let q = p as *W; }"));
     each "writable byte view" (fun row w ~bytes ~zero:_ ~publish ->
       cell "view" (bytes && not publish) (if publish then "#2237" else "#794") row
         (w ^ "fn f(p: &mut W) { let b = p as []u8; }"));
@@ -34523,7 +35398,7 @@ let mut p1: P; let mut p2: P;
         [ "fn f(p: *W[3], q: *W[3]) { *p = *q; }"; "fn f() { g = V::A(src); }";
           "fn f() { h = h2; }"; "fn f() { h.v = h2.v; }" ];
       List.iter (fun body -> ignore (infer (decls ^ body)))
-        [ "fn f(p: *Q[3], q: *Q[3]) { *p = *q; }"; "fn f() { p1 = p2; }" ]);
+        [ "fn f(p: *Q[3], q: *Q[3]) !{unsafe} { unsafe { *p = *q; } }"; "fn f() { p1 = p2; }" ]);
     t "a zeroed tuple payload (#2272)" `Quick (fun () ->
       let global payload =
         "struct S { a: u32; }\nvariant V { A(" ^ payload ^ "); N; }\nlet mut g: V;" in
@@ -35028,7 +35903,8 @@ let open_end_tests =
   let types = {|struct S { a: [u8; 64]; }
 enum E: u8 { A = 1; B = 2; }
 variant V { X; Y; }
-extern fn stop() !{noreturn};
+extern fn stop_asm() !{noreturn};
+fn stop() !{noreturn, unsafe} { unsafe { stop_asm(); } }
 |} in
   let bad name src = Alcotest.test_case (name ^ " is refused") `Quick
     (expect_type_error "can reach its end without a return" (types ^ src)) in
@@ -35174,6 +36050,9 @@ linear struct G[unit: usize] { private flags: usize; }
 fn cond() -> bool { return true; }
 must_use variant TryG { Busy; Taken(G[0]); }
 |} in
+  let s = g ^ {|fn save() -> usize { let flags: usize = mrs_daif(); msr_daifset_irq(); return flags; }
+|} in
+  let plain name src = refused "(#2472)" name (s ^ src) in
   [
     bad "the first guard given back under the second"
       (g ^ {|fn f() { let a = take(); let b = take(); give(a); handler(); give(b); }|});
@@ -35246,7 +36125,7 @@ must_use variant TryG { Busy; Taken(G[0]); }
     bad "a function that is given two guards"
       (g ^ {|fn f(a: G[0], b: G[0]) { give(b); give(a); }|});
     bad "an external function that is given two"
-      (g ^ {|fn f() { let a = take(); let b = take(); two(a, b); }|});
+      (g ^ {|fn f() !{unsafe} { let a = take(); let b = take(); unsafe { two(a, b); } }|});
     bad "a parameter given back under a local guard"
       (g ^ {|fn f(a: G[0]) { let b = take(); give(a); give(b); }|});
     ok "a parameter given back last"
@@ -35314,6 +36193,57 @@ fn f(l: borrow Pg[&lock]) { let old = place_put(l, store.kept, take());
       (saves ^ {|fn take() -> G[0] !{irq_masking_guard} { let mut g: G[0] = { save() }; return g; }
 fn try_take() -> TryG !{irq_masking_guard} { let flags = save(); if (cond()) { restore(flags); return TryG::Busy; }
   let mut g: G[0] = { flags }; return TryG::Taken(g); }|});
+    (* GitHub issue #2472: a saved mask in a plain integer. *)
+    plain "the issue's program"
+      "fn f() { let s = save(); let g = take(); restore(s); handler(); give(g); }";
+    ok "the plain mask given back last"
+      (s ^ "fn f() { let s = save(); let g = take(); handler(); give(g); restore(s); }");
+    ok "a plain mask saved and given back under a guard"
+      (s ^ "fn f() { let g = take(); let s = save(); restore(s); handler(); give(g); }");
+    ok "a function that does both, under a guard"
+      (s ^ "fn both() { let s = save(); restore(s); } fn f() { let g = take(); both(); give(g); }");
+    plain "a plain mask given back by a function"
+      "fn back(s: usize) { restore(s); } fn back2(n: usize, s: usize) { back(s); }
+       fn f() { let s = save(); let g = take(); back2(1, s); give(g); }";
+    plain "a plain mask in a struct"
+      "struct S { s: usize; n: usize; } fn back(p: S) { restore(p.s); }
+       fn f() { let mut p: S = { save(), 1 }; let g = take(); back(p); give(g); }";
+    plain "a plain mask behind a reference"
+      "struct S { s: usize; n: usize; } fn back(p: &S) { restore(p.s); }
+       fn f() { let mut p: S = { save(), 1 }; let g = take(); back(&p); give(g); }";
+    plain "a plain mask in a variant"
+      "variant V { None; Some(usize); } fn f() { let v = V::Some(save()); let g = take();
+         match v { V::None => {} V::Some(s) => { restore(s); } } give(g); }";
+    plain "a plain mask in a global cell"
+      "struct no_copy AtomicWord { private value: usize; } let mut kept: AtomicWord;
+       fn back() { restore(atomic_word_load(&kept)); }
+       fn f() { atomic_word_store(&kept, save()); let g = take(); back(); give(g); }";
+    plain "a part of a plain mask"
+      "fn f() { let s = save(); let g = take(); restore(s & 128); give(g); }";
+    plain "a plain mask through a function"
+      "fn same(s: usize) -> usize { return s; }
+       fn f() { let s = save(); let g = take(); restore(same(s)); give(g); }";
+    plain "a plain mask of the caller"
+      "fn f(s: usize) { let g = take(); restore(s); give(g); }";
+    plain "a plain mask under a borrowed guard"
+      "fn f(g: borrow G[0], s: usize) { restore(s); }";
+    plain "a constant in place of a saved mask"
+      "fn back() { restore(0); } fn f() { let g = take(); back(); give(g); }";
+    plain "a plain mask while a variant may hold a guard"
+      "fn f() { let s = save(); let r = try_take(); restore(s);
+         match r { TryG::Busy => {} TryG::Taken(g) => { give(g); } } }";
+    plain "a guard taken after the save on one path"
+      "fn f() { let mut g = take(); let s = save(); if (cond()) { give(g); g = take(); }
+         restore(s); give(g); }";
+    plain "a guard taken again in a loop"
+      "fn f() { let mut g = take(); let mut s = save(); while (cond()) { restore(s); s = save(); give(g); g = take(); }
+         restore(s); give(g); }";
+    ok "a save in each turn of a loop"
+      (s ^ "fn f() { let g = take(); while (cond()) { let s = save(); restore(s); } give(g); }");
+    ok "a guard that is renamed after the save"
+      (s ^ "fn f() { let g = take(); let s = save(); let h = g; restore(s); give(h); }");
+    plain "a newer guard that is renamed"
+      "fn f() { let s = save(); let g = take(); let h = g; restore(s); give(h); }";
     ok "a linear value made under a save that is restored"
       (saves ^ {|fn make() -> G[0] { let flags = save(); let mut g: G[0] = { 0 }; restore(flags); return g; }|});
   ]
@@ -35643,15 +36573,15 @@ fn second_owner(device: *RxBufDevice) -> *RxBufDevice !{unsafe} {
     end(dma_begin_rx(cpu, RxBuf));
     return device;
 }
-fn end(d: sink *RxBufDevice) {}|});
+fn end(d: sink *RxBufDevice) !{unsafe} {}|});
     t "a literal must be in the range that its type gets" `Quick (fun () ->
       List.iter (fun body -> refused body "#2144"
         (Printf.sprintf "%s%sfn f() -> usize { %s }" decls get body))
         [ "let p = 100; return get(p);";
           "let mut p = 1; p = 100; return get(p);";
-          "let mut p = 1; if (ext(1) == 3) { p = 100; } return get(p);";
+          "let mut p = 1; if (unsafe { ext(1) } == 3) { p = 100; } return get(p);";
           "let (p, q) = (100, 1); return get(p);";
-          "let p = match ext(1) { 0 => { 1 } _ => { 100 } }; return get(p);";
+          "let p = match unsafe { ext(1) } { 0 => { 1 } _ => { 100 } }; return get(p);";
           "let a = 100; let b = a + 1; return get(b);";
           "let a = 6; let b = 6; return get(a + b);";
           "let p = 1 << 6; return get(p);";
@@ -35732,11 +36662,12 @@ let settled_late_tests =
     t "alignment after pointer arithmetic (#2353)" `Quick (fun () ->
       refused "" (loop "let mut m: [u8; 16] align(8);\n\
         fn base() -> *align(8) u8 !{unsafe} { return unsafe { &m as *align(8) u8 }; }\n\
-        fn low(p: *align(8) u8) {}\n" (bind "low(v + 1);") "base()"));
+        fn low(p: *align(8) u8) !{unsafe} {}\n" (bind "low(v + 1);") "base()"));
     t "zero_fill (#2355)" `Quick (fun () ->
       let slice elem = Printf.sprintf
         "enum Kind: u8 { A = 1; B = 2; }\nstruct no_copy P { seq: u32; }\n\
-         extern fn all() -> []%s;\n" elem in
+         extern fn all_ext() -> []%s;\n\
+         fn all() -> []%s !{unsafe} { return unsafe { all_ext() }; }\n" elem elem in
       List.iter (fun (elem, fragment) ->
         both fragment (slice elem) ("[]" ^ elem) (bind "zero_fill(v);") "all()")
         [ "{1..<9 as u32}", "makes a claim zero breaks";
@@ -35745,7 +36676,7 @@ let settled_late_tests =
     t "a dropped linear payload (#2356)" `Quick (fun () ->
       let decls = "linear struct Tok[n: usize] { v: usize @ n; }\n\
         fn mint() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }\n\
-        fn done(t: sink Tok[1]) {}\n" in
+        fn done(t: sink Tok[1]) !{unsafe} {}\n" in
       let program annotation arm = Printf.sprintf "%s%sfn f() {\n\
           let mut o%s = Maybe::Nothing;\n  for i: i32 in 0..<3 {\n\
             match o { %s Maybe::Nothing => {} }\n    o = Maybe::Just(mint());\n  }\n\
@@ -35762,7 +36693,7 @@ let settled_late_tests =
         struct Plain { a: usize; }\nlet mut plain: Plain;\n\
         extern fn all() -> []Lock;\nextern fn some() -> []const Lock;\n\
         let mut l: Lock; let mut b: Box; let mut r: Rec;\n" in
-      let copy ?source annotation body value = Printf.sprintf "%s%sfn f() {\n\
+      let copy ?source annotation body value = Printf.sprintf "%s%sfn f() !{unsafe} {\n\
           let mut src%s = Maybe::Nothing; let mut dst%s = Maybe::Nothing;\n\
           for i: i32 in 0..<2 {\n\
             match src { Maybe::Just(p) => { match dst {\n\
@@ -35775,25 +36706,28 @@ let settled_late_tests =
         refused fragment (copy (": Maybe(" ^ ty ^ ")") body value);
         refused fragment (copy "" body value) in
       List.iter (fun (value, ty, fragment) ->
-        both fragment ty "*q = *p;" value;
+        both fragment ty "unsafe { *q = *p; }" value;
         (* `let x` also needs `mut`, or an address: any of the messages. *)
-        both "" ty "let x = *p; *q = x;" value)
+        both "" ty "let x = *p; unsafe { *q = x; }" value)
         [ "&l", "*Lock", "no_copy 'Lock'"; "&b", "*Box", "no_copy"; "&r", "*Rec", "publish record" ];
       refused "contains no_copy storage"
-        (copy ~source:"some()" "" "slice_copy(q, p);" "all()");
-      accepted (copy "" "*q = *p;" "&plain"));
+        (copy ~source:"unsafe { some() }" "" "slice_copy(q, p);" "unsafe { all() }");
+      accepted (copy "" "unsafe { *q = *p; }" "&plain"));
     t "wire-order integers (#2358)" `Quick (fun () ->
       List.iter (fun ty ->
-        let decls = Printf.sprintf "extern fn port() -> %s;\nlet mut r: u32;\n" ty in
+        let decls = Printf.sprintf "extern fn port_ext() -> %s;\n\
+          fn port() -> %s !{unsafe} { return unsafe { port_ext() }; }\nlet mut r: u32;\n" ty ty in
         List.iter (fun body ->
           both "wire" decls ty (bind body) "port()")
           [ "if (v < 256) { r = 1; }"; "if (v >= 256) { r = 1; }";
             "let x = v + 1;"; "let x = v * 200;" ];
         accepted (loop decls (bind "if (v == 3) { r = 1; }") "port()"))
         [ "u16be"; "u32be" ];
-      both "cannot cast u16be to u32" "extern fn port() -> u16be;\n" "u16be"
+      both "cannot cast u16be to u32" "extern fn port_ext() -> u16be;\n\
+        fn port() -> u16be !{unsafe} { return unsafe { port_ext() }; }\n" "u16be"
         (bind "let x = v as u32;") "port()";
-      accepted (loop "extern fn port() -> u16be;\nlet mut r: u32;\n"
+      accepted (loop "extern fn port_ext() -> u16be;\n\
+        fn port() -> u16be !{unsafe} { return unsafe { port_ext() }; }\nlet mut r: u32;\n"
         (bind "if ((v as u16) < 256) { r = 1; }") "port()");
       refused "#2358" "fn wire(x: u16be) {}\nfn f() { wire(255 + 1); }";
       refused "#2358"
@@ -36054,9 +36988,9 @@ let min_max_operand_tests =
         "fn g(x: {0..<9 as u16be}) {}\nfn f() { g(min(5, 8)); }";
       refused "wire order" "generic variant Maybe(T: type) { Nothing; Just(T); }\n\
         extern fn port() -> u16be;\n\
-        fn f() { let mut o = Maybe::Nothing; for i: i32 in 0..<2 {\n\
+        fn f() !{unsafe} { let mut o = Maybe::Nothing; for i: i32 in 0..<2 {\n\
         match o { Maybe::Just(v) => { let z = min(v, 5); } Maybe::Nothing => {} }\n\
-        o = Maybe::Just(port()); } }");
+        o = Maybe::Just(unsafe { port() }); } }");
     t "handles and other values (#2346)" `Quick (fun () ->
       List.iter (both "compares integers")
         [ "*F"; "*G"; "*u8"; "&P"; "P"; "E"; "bool"; "borrow []u8";
@@ -36193,6 +37127,85 @@ let execution_model_policy_tests = [
       (List.exists (fun (_, m) -> contains_substring m "does not exist") errors));
 ]
 
+(* GitHub issue #2158, step 1. `&T` becomes `*T` freely, so a write through a
+   raw pointer needs `unsafe`, in every form that writes. *)
+let raw_write_tests =
+  let program f = "struct In { x: usize; }
+    struct S { a: usize; inn: In; arr: [u8; 4]; rows: [In; 2]; }
+    io struct Regs { ctrl: u32 at 0; }
+    struct publish Ev { seq: usize; code: usize; }
+    let ros: [In; 2] = { { 5 }, { 6 } };
+    let mut gs: S;
+    " ^ f in
+  let message = "writing through the raw pointer type" in
+  let refused name f =
+    Alcotest.test_case name `Quick (expect_type_error message (program f)) in
+  let accepted name f =
+    Alcotest.test_case name `Quick (expect_codegen_ok (program f)) in [
+  (* The three programs of the issue. *)
+  refused "through_ref: a shared reference to .rodata" "fn put(q: *In) { q.x = 9; }
+    fn through_ref(r: &In) { put(r); }
+    fn f() -> usize { through_ref(&ros[0]); return ros[0].x; }";
+  refused "nested: a shared reference to a field" "fn put(q: *In) { q.x = 9; }
+    fn nested(r: &S) { let i: &In = &r.inn; put(i); }";
+  refused "whole: a shared reference as a raw local"
+    "fn whole(r: &S) { let q: *S = r; q.a = 9; }";
+  (* The same three with an exclusive reference. *)
+  accepted "through_ref with &mut T" "fn put(q: &mut In) { q.x = 9; }
+    fn through_ref(r: &mut In) { put(r); }
+    fn f() -> usize { through_ref(&gs.inn); return gs.inn.x; }";
+  accepted "nested with &mut T" "fn put(q: &mut In) { q.x = 9; }
+    fn nested(r: &mut S) { let i: &mut In = &r.inn; put(i); }";
+  accepted "whole with &mut T" "fn whole(r: &mut S) { let q: &mut S = r;
+    q.a = 9; q.inn.x = 1; q.arr[1] = 2; q.rows[1].x = 3; q.a += 1; }";
+  accepted "the step from &T and &mut T to *T, and reads, stay free"
+    "fn get(q: *In) -> usize { return q.x + (*q).x; }
+     fn f(r: &In, m: &mut In) -> usize { let q: *In = r; return get(r) + get(m) + get(q); }";
+  refused "*p" "fn f(p: *usize) { *p = 1; }";
+  refused "p.f through a pointer made from &mut T"
+    "fn f(r: &mut S) { let p: *S = r; p.a = 1; }";
+  refused "(*p).f" "fn f(p: *S) { (*p).a = 1; }";
+  refused "p[i]" "fn f(p: *u8) { p[3] = 1; }";
+  refused "p[i].f" "fn f(p: *In) { p[1].x = 1; }";
+  refused "a nested field" "fn f(p: *S) { p.inn.x = 1; }";
+  refused "an element of an array field" "fn f(p: *S) { p.arr[1] = 1; }";
+  refused "a field of an element of an array field" "fn f(p: *S) { p.rows[1].x = 1; }";
+  refused "a compound assignment to p.f" "fn f(p: *S) { p.a += 1; }";
+  refused "a compound assignment to p[i]" "fn f(p: *u8) { p[0] |= 1; }";
+  refused "an aligned raw pointer" "fn f(p: *align(8) usize) { *p = 1; }";
+  refused "a pointer that a call returns"
+    "fn at(p: *S) -> *S { return p; } fn f(p: *S) { at(p).a = 1; }";
+  refused "a raw pointer in a global" "let mut kept: *In; fn f() { kept.x = 1; }";
+  refused "zero_fill of a pointee" "fn f(p: *S) { zero_fill(p); }";
+  refused "zero_fill of a part of a pointee" "fn f(p: *S) { zero_fill(&p.inn); }";
+  refused "publish_begin" "fn f(p: *Ev) { let w = publish_begin(p); publish_abandon(w); }";
+  refused "publish_copy's destination"
+    "fn f(s: *Ev, d: *Ev) -> usize { return publish_copy(s, d); }";
+  refused "the mark ends with the block"
+    "fn f(p: *S) !{unsafe} { unsafe { p.a = 1; } p.a = 2; }";
+  Alcotest.test_case "a mark around the struct only" `Quick
+    (expect_type_error "cannot assign to a field of the value of `unsafe" (program
+      "fn f(p: *S) !{unsafe} { (unsafe { p.inn }).x = 1; }"));
+  refused "a generic function's instance"
+    "fn set(T: type, p: *T, v: T) { *p = v; } fn f(p: *usize) { set(p, 1); }";
+  accepted "the writes in unsafe" "fn f(p: *S, b: *u8, e: *Ev) !{unsafe} {
+      unsafe { p.a = 1; p.inn.x = 1; p.arr[1] = 1; p.rows[1].x = 1; p.a += 1;
+               *b = 1; b[2] = 1; zero_fill(p); zero_fill(&p.inn); }
+      let w = unsafe { publish_begin(e) };
+      publish_abandon(w); }";
+  accepted "zero_fill of a local, a &mut T and a slice" "fn f(r: &mut S, b: []u8) {
+      let mut v: S; zero_fill(&v); zero_fill(r); zero_fill(&r.inn); zero_fill(b);
+      let mut a: [u8; 4]; zero_fill(a); zero_fill(r.arr); }";
+  refused "zero_fill of an array field of a pointee" "fn f(p: *S) { zero_fill(p.arr); }";
+  accepted "a register has rules of its own" "fn f(p: *io u32, r: *Regs) {
+      *p = 1; p[1] = 2; r.ctrl = 1; r.ctrl |= 2; }";
+  Alcotest.test_case "each mark is needed" `Quick (fun () ->
+    ignore (gen_codegen (program "fn f(p: *S) !{unsafe} {
+      unsafe { p.inn.x = 5; zero_fill(p); } unsafe { p.arr[0] = 1; } }"));
+    Alcotest.(check int) "unnecessary marks" 0
+      (List.length !Llvm_gen.unnecessary_unsafe_sites));
+]
+
 (* GitHub issue #2137. A reference or a slice made through a raw pointer
    claims what `raw as &T` claims, and needs `unsafe` in every spelling. A
    result that is again a raw pointer claims nothing. *)
@@ -36259,12 +37272,119 @@ let raw_lend_tests =
     "fn f(p: *Out, r: &Out) -> u32 !{unsafe} {
       let q: *u32 = unsafe { &p.a };
       return *q + unsafe { r.a }; }";
-  Alcotest.test_case "the mark ends with the block" `Quick
+  Alcotest.test_case "the mark ends with the block, for a reference" `Quick
     (expect_type_error "making a reference through the raw pointer" (program
       "fn f(p: *Out) -> u32 !{unsafe} {
          unsafe { p.a = 1; }
          return use_in(&p.q); }"));
 ]
+
+(* GitHub issue #2137: a call of an extern function needs `unsafe`. *)
+let extern_call_tests =
+  let accepted name src = Alcotest.test_case name `Quick (expect_ok src) in
+  let refused name src = Alcotest.test_case name `Quick
+    (expect_type_error "is an extern function: the compiler does not see its body" src) in
+  let ext = "extern fn poke2137(word: usize) -> usize; extern fn quiet2137() !{};
+    " in
+  let policy name ~mints ~calls files expected =
+    Alcotest.test_case name `Quick (fun () ->
+      let source_program = List.concat_map (fun (file, src) ->
+        let lexbuf = Lexing.from_string src in
+        Lexing.set_filename lexbuf file;
+        Parser.program Lexer.read lexbuf) files in
+      ignore (infer_files files);
+      let errors = Raw_authority_policy.check ~source_program ~mint_files:mints
+          ~extern_call_files:calls () in
+      Alcotest.(check int) "refusals" (List.length expected) (List.length errors);
+      List.iter2 (fun part (_, message) ->
+        if not (contains_substring message part) then
+          Alcotest.failf "expected '%s' in: %s" part message) expected errors) in
+  let caller = "extern fn poke2137(word: usize) -> usize;
+    fn call2137(word: usize) -> usize !{unsafe} { return unsafe { poke2137(word) }; }
+    fn stop2137(word: usize) !{unsafe} { unsafe { poke2137(word); } }" in
+  [ refused "a bare call" (ext ^ "fn f() -> usize { return poke2137(1); }");
+    refused "a bare call as a statement" (ext ^ "fn f() !{unsafe} { quiet2137(); }");
+    refused "a bare call after a marked one"
+      (ext ^ "fn f() !{unsafe} { unsafe { quiet2137(); } quiet2137(); }");
+    refused "a bare call in a generic function"
+      (ext ^ "fn g(T: type, value: T) -> T { quiet2137(); return value; }
+              fn f() -> usize { let n: usize = 3; return g(n); }");
+    refused "a bare call as an argument of a marked one's neighbour"
+      (ext ^ "fn id(n: usize) -> usize { return n; }
+              fn f() !{unsafe} { id(poke2137(1)); unsafe { quiet2137(); } }");
+    accepted "the expression form and the block form"
+      (ext ^ "fn f() -> usize !{unsafe} { unsafe { quiet2137(); } return unsafe { poke2137(1) }; }");
+    accepted "a wrapper has callers without unsafe"
+      (ext ^ "inline fn poke(word: usize) -> usize !{unsafe} { return unsafe { poke2137(word) }; }
+              fn f() -> usize { return poke(1); }");
+    Alcotest.test_case "the marked call must stand in a function that says unsafe" `Quick
+      (expect_type_error "contains an unsafe expression but does not declare !{unsafe}"
+        (ext ^ "fn f() { unsafe { quiet2137(); } }"));
+    Alcotest.test_case "an extern function is no value, marked or not" `Quick (fun () ->
+      List.iter (fun value -> expect_type_error "cannot be used as a value"
+          (ext ^ "fn f() !{unsafe} { let g: fn !{}() -> void = " ^ value ^ "; g(); }") ())
+        ["quiet2137"; "unsafe { quiet2137 }"]);
+    Alcotest.test_case "the mark on an extern call is never unnecessary" `Quick
+      (expect_unnecessary_unsafe 0
+        (ext ^ "fn f() !{unsafe} { unsafe { quiet2137(); } }"));
+    policy "a file listed for extern calls may make them" ~mints:[] ~calls:["calls.tkb"]
+      ["calls.tkb", caller] [];
+    policy "a mint file may make them" ~mints:["calls.tkb"] ~calls:[]
+      ["calls.tkb", caller] [];
+    policy "a file on no list may not" ~mints:[] ~calls:["other.tkb"]
+      ["calls.tkb", caller] ["raw-authority confinement"; "raw-authority confinement"];
+    policy "a file listed for extern calls may do nothing else" ~mints:[] ~calls:["calls.tkb"]
+      ["calls.tkb", caller ^ "
+        fn read2137(address: usize) -> usize !{unsafe} { let p: *usize = unsafe { address as *usize }; return 1; }"]
+      ["only for one call of an extern function"];
+    policy "nor hide an access in an argument" ~mints:[] ~calls:["calls.tkb"]
+      ["calls.tkb", "extern fn poke2137(word: usize) -> usize; let mut plain2137: [usize; 2];
+        fn f(i: usize) -> usize !{unsafe} { return unsafe { poke2137(plain2137[i]) }; }"]
+      ["only for one call of an extern function"];
+    policy "nor put a second statement beside the call" ~mints:[] ~calls:["calls.tkb"]
+      ["calls.tkb", "extern fn poke2137(word: usize) -> usize; let mut word2137: usize;
+        fn f() !{unsafe} { unsafe { poke2137(1); word2137 = 1; } }"]
+      ["only for one call of an extern function"];
+    Alcotest.test_case "a listed file must call one, and be on one list" `Quick (fun () ->
+      let dir = Filename.concat (Filename.get_temp_dir_name ())
+          (Printf.sprintf "takibi-2137-%d" (Unix.getpid ())) in
+      (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+      let file name src =
+        let path = Filename.concat dir name in
+        let out = open_out path in output_string out src; close_out out; path in
+      let quiet_src = "fn safe2137() -> usize { return 42; }" in
+      let calls = file "calls.tkb" caller and quiet = file "quiet.tkb" quiet_src in
+      let source_program = List.concat_map (fun (path, src) ->
+        let lexbuf = Lexing.from_string src in
+        Lexing.set_filename lexbuf path;
+        Parser.program Lexer.read lexbuf) [calls, caller; quiet, quiet_src] in
+      let stale ?(mint_files = []) entries = List.map fst
+          (Raw_authority_policy.stale_extern_call_entries ~source_program
+             ~compiled_files:[calls; quiet] ~mint_files entries) in
+      Alcotest.(check (list string)) "used" [] (stale [calls]);
+      Alcotest.(check (list string)) "no call" [quiet] (stale [calls; quiet]);
+      Alcotest.(check (list string)) "both lists" [calls] (stale ~mint_files:[calls] [calls]);
+      Alcotest.(check (list (pair string int))) "counts" [calls, 2]
+        (Raw_authority_policy.extern_call_counts source_program));
+    Alcotest.test_case "-g inlines a wrapper of one extern call and nothing else" `Quick
+      (fun () ->
+        let machine = Llvm_gen.setup_target ~triple:"aarch64-none-elf" () in
+        Fun.protect ~finally:(fun () -> Llvm_gen.disable_debug_info ();
+            Llvm_gen.set_external_entries []) (fun () ->
+          Llvm_gen.enable_debug_info "test.tkb";
+          Llvm_gen.set_external_entries ["f"];
+          ignore (gen_codegen (ext ^ "
+            inline fn wrapper(word: usize) -> usize !{unsafe} { return unsafe { poke2137(word) }; }
+            inline fn plain(word: usize) -> usize { return word + 1; }
+            fn f() -> usize { return wrapper(plain(1)); }"));
+          Llvm_gen.run_optimizations machine;
+          let ir = match Llvm.lookup_function "f" !Llvm_gen.the_module with
+            | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f" in
+          List.iter (fun (what, text, expected) ->
+            Alcotest.(check bool) what expected (contains_substring ir text))
+            [ "calls the extern itself", "@poke2137(", true;
+              "no call of the wrapper", "@wrapper(", false;
+              "the other inline function stays a call", "@plain(", true ])) ]
 
 let raw_authority_policy_tests = [
   Alcotest.test_case "implicit raw field reference mint requires its source file" `Quick
@@ -36673,19 +37793,19 @@ let init_record_contract_tests =
   [
     t "raw output slice address does not initialize storage"
       (expect_type_error "ensures clause"
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; write_words(raw); }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } }");
     t "raw output slice assertion transfers only the audited prefix"
       (expect_codegen_ok
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; write_words(raw); unsafe { assume_init(p[0..<4]); } } fn f() -> usize !{unsafe} { let mut a: [usize; 8]; fill(a as []usize); return a[3]; }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } unsafe { assume_init(p[0..<4]); } } fn f() -> usize !{unsafe} { let mut a: [usize; 8]; fill(a as []usize); return a[3]; }");
     t "raw output slice assertion does not fill the caller tail"
       (expect_type_error "not shown initialized"
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; write_words(raw); unsafe { assume_init(p[0..<4]); } } fn f() -> usize !{unsafe} { let mut a: [usize; 8]; fill(a as []usize); return a[4]; }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } unsafe { assume_init(p[0..<4]); } } fn f() -> usize !{unsafe} { let mut a: [usize; 8]; fill(a as []usize); return a[4]; }");
     t "raw output address export consumes its unsafe justification"
       (expect_unnecessary_unsafe 0
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; write_words(raw); unsafe { assume_init(p[0..<4]); } }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } unsafe { assume_init(p[0..<4]); } }");
     t "raw output slice export still requires unsafe"
       (expect_type_error "uninitialized"
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) ensures init(p[0..<4]) { let raw: *usize = p as *usize; write_words(raw); }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = p as *usize; unsafe { write_words(raw); } }");
     t "record array typed fields can be initialized without padding"
       (expect_codegen_ok (record ^ "fn fill(p: borrow uninit [P1511; 2..]) ensures init_fields(p[0..<1]) { let mut v: P1511 = {1, 2}; p[0] = v; } fn f() -> usize { let mut a: [P1511; 2]; fill(a as []P1511); return a[0].b; }"));
     t "record array typed copy cannot certify whole bytes"
@@ -36872,9 +37992,9 @@ let affine_call_where_tests =
     t "guarded snapshots prove a directly resolved affine call"
       (expect_trap_sites 0 (guarded "fit(offset, count);"));
     t "a missing path premise keeps the call error"
-      (reject (fit ^ "fn use_fit(offset: usize, count: usize) { fit(offset, count); }"));
+      (reject (fit ^ "fn use_fit(offset: usize, count: usize) !{unsafe} { fit(offset, count); }"));
     t "an opaque result is outside deferred affine calls"
-      (reject ("extern fn unknown() -> usize; " ^ guarded "fit(offset, unknown());"));
+      (reject ("extern fn unknown() -> usize; " ^ guarded "fit(offset, unsafe { unknown() });"));
     t "mutable actuals are outside deferred affine calls"
       (reject (guarded "let mut changed: usize = count; fit(offset, changed);"));
     t "strict affine preconditions do not include the endpoint"
@@ -37449,11 +38569,11 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
     t "issue #2017: a while invariant names no binding of the body"
       (expect_type_error "'b' is uninitialized"
          "extern fn next_start(off: usize) -> {0..<64 as usize};
-          fn collect(x: usize) -> u8 {
+          fn collect(x: usize) -> u8 !{unsafe} {
             let mut b: [u8; 64];
             let mut end: usize = 0;
             while (end < 60) {
-              let start: usize = next_start(end);
+              let start: usize = unsafe { next_start(end) };
               if (start < end) { return b[start]; }
               end = end + 4;
               for i: usize in start..<end { if (i >= 64) { return 0; } b[i] = 1; } }
@@ -37462,11 +38582,11 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
       (expect_type_error "'b' is uninitialized"
          "variant O { N; S({0..<64 as usize}); }
           extern fn next_start(off: usize) -> O;
-          fn collect(x: usize) -> u8 {
+          fn collect(x: usize) -> u8 !{unsafe} {
             let mut b: [u8; 64];
             let mut end: usize = 0;
             while (end < 60) {
-              match next_start(end) {
+              match unsafe { next_start(end) } {
                 O::N => { return 0; }
                 O::S(start) => {
                   if (start < end) { return b[start]; }
@@ -37476,11 +38596,11 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
     t "issue #2017: a for invariant names no binding of the body"
       (expect_type_error "'b' is uninitialized"
          "extern fn next_start(off: usize) -> {0..<64 as usize};
-          fn collect(x: usize) -> u8 {
+          fn collect(x: usize) -> u8 !{unsafe} {
             let mut b: [u8; 64];
             let mut end: usize = 0;
             for k: usize in 0..<15 {
-              let start: usize = next_start(end);
+              let start: usize = unsafe { next_start(end) };
               if (start < end) { return b[start]; }
               end = end + 4;
               for i: usize in start..<end { if (i >= 64) { return 0; } b[i] = 1; } }
@@ -37488,12 +38608,12 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
     t "issue #2017: a for invariant does not name its own counter"
       (expect_type_error "'b' is uninitialized"
          "extern fn next_end(off: usize) -> {0..<64 as usize};
-          fn collect(x: usize) -> u8 {
+          fn collect(x: usize) -> u8 !{unsafe} {
             let mut b: [u8; 64];
             let mut end: usize = 0;
             for i: usize in 0..<60 {
               if (i < end) { return b[i]; }
-              end = next_end(i);
+              end = unsafe { next_end(i) };
               for k: usize in i..<end { b[k] = 1; } }
             return 0; }");
     (* GitHub issue #2280: a loop bound and an arm's condition speak of the
@@ -38376,8 +39496,8 @@ let indexed_reference_tests = [
       struct GlobalRecord { other: usize; }
       struct LocalRecord { words: [usize; 2]; }
       private let mut record: GlobalRecord;
-      fn probe(input: *LocalRecord) -> usize {
-        let record = input; record.words[0] = 42; return record.words[0];
+      fn probe(input: *LocalRecord) -> usize !{unsafe} {
+        let record = input; unsafe { record.words[0] = 42; } return record.words[0];
       }|}));
   Alcotest.test_case "ordinary reference widens without an integer mint" `Quick
     (fun () -> ignore (gen_codegen {|
@@ -38387,9 +39507,9 @@ let indexed_reference_tests = [
 
   Alcotest.test_case "reference widening codegen retains address representation" `Quick
     (fun () -> ignore (gen_codegen (indexed_reference_fixture ^ {|
-      fn probe() -> usize { let owner = ref_new(); let mut value: usize = 0;
+      fn probe() -> usize !{unsafe} { let owner = ref_new(); let mut value: usize = 0;
         { let record = ref_at(owner); let pointer = record as *RefRecord;
-          pointer.value = 42; value = pointer.value; }
+          unsafe { pointer.value = 42; } value = pointer.value; }
         ref_end(owner); return value; }|})));
 
   Alcotest.test_case "indexed reference blocks destructive mutation" `Quick
@@ -38570,9 +39690,9 @@ let loan_transfer_tests = [
   Alcotest.test_case "erased transfer lowers to an ordinary pointer return" `Quick
     (fun () ->
       ignore (gen_codegen (loan_transfer_fixture ^ {|
-        fn read(source: borrow PoolLive[g], destination: borrow Running[g]) -> usize {
+        fn read(source: borrow PoolLive[g], destination: borrow Running[g]) -> usize !{unsafe} {
           let ptr = transfer(source, destination);
-          ptr.value = 121; return ptr.value;
+          unsafe { ptr.value = 121; } return ptr.value;
         }|}));
       match Llvm.lookup_function "transfer" !Llvm_gen.the_module with
       | Some fn ->
@@ -38748,7 +39868,7 @@ let witness_change_tests =
         fn changed() -> usize { replace(); return 0; }
         fn probe() { take(Hold::Held(mint(1)), changed()); }|};
     bad "external replacement obeys the same local boundary"
-      {|extern fn foreign() !{changes_witness_Current}; fn probe(current: Current[g]) { foreign(); end(current); }|};
+      {|extern fn foreign() !{changes_witness_Current}; fn probe(current: Current[g]) !{unsafe} { unsafe { foreign(); } end(current); }|};
     good "a loan of an erased witness ends with its last use" {|
       private let mut cell: usize;
       private fn access(current: borrow Current[g]) -> *usize @ g { return &cell; }
@@ -38790,7 +39910,7 @@ private fn partial(controller: *Stop @ s) -> Partial[s] {
     let mut stopped: Partial[s] = { 0 }; return stopped;
 }
 private fn physical_resume(controller: *Stop @ s)
-        !{changes_witness_Stopped, changes_witness_Partial} { controller.word = 0; }
+        !{unsafe, changes_witness_Stopped, changes_witness_Partial} { unsafe { controller.word = 0; } }
 private inline fn stopped_end(stopped: sink Stopped[s]) {}
 private inline fn partial_end(stopped: sink Partial[s]) {}
 fn release(stopped: sink Stopped[s], controller: *Stop @ s) {
@@ -38994,7 +40114,7 @@ let infer_production_spinlock code =
   let authority_private = parse_at "kernel/kernel/cpu_authority.tkb"
       {| private inline fn preempt_off_exit() {} |} in
   let span = select "kernel/kernel/cpu_authority.tkb" ["PreemptOff"]
-      ["preempt_span_begin"; "preempt_span_end"] in
+      ["preempt_count_raise"; "preempt_span_begin"; "preempt_span_end"] in
   let lock = select "kernel/kernel/spin_lock_class.tkb"
       ["SpinLock"; "SpinLockGuard"]
       ["spinlock_acquire"; "spinlock_release"] in
@@ -39023,25 +40143,25 @@ let production_spinlock_tests =
     Alcotest.test_case "#638 R2: a short hold under a real SpinLock compiles" `Quick
       (fun () -> ignore (infer_production_spinlock (fixture ^ {|
         fn probe() !{unsafe} {
-          let guard = spinlock_acquire(&probe_lock);
-          probe_short();
+          let guard = unsafe { spinlock_acquire(&probe_lock) };
+          unsafe { probe_short(); }
           spinlock_release(guard, &probe_lock);
-          probe_sleep();
+          unsafe { probe_sleep(); }
         }
       |})));
     bad "#638 R2: sleeping under a real SpinLock guard is refused"
       "while PreemptOff 'guard' is held" (fixture ^ {|
         fn probe() !{unsafe} {
-          let guard = spinlock_acquire(&probe_lock);
-          probe_sleep();
+          let guard = unsafe { spinlock_acquire(&probe_lock) };
+          unsafe { probe_sleep(); }
           spinlock_release(guard, &probe_lock);
         }
       |});
     bad "#638 R2: a callee that may sleep is refused under a real SpinLock guard"
       "while PreemptOff 'guard' is held" (fixture ^ {|
-        fn waits() { probe_sleep(); }
+        fn waits() !{unsafe} { unsafe { probe_sleep(); } }
         fn probe() !{unsafe} {
-          let guard = spinlock_acquire(&probe_lock);
+          let guard = unsafe { spinlock_acquire(&probe_lock) };
           waits();
           spinlock_release(guard, &probe_lock);
         }
@@ -39050,7 +40170,7 @@ let production_spinlock_tests =
       "while PreemptOff 'guard' is held" (fixture ^ {|
         linear struct WrapGuard[lock: addr] { private held: SpinLockGuard[lock]; }
         fn wrap_lock(lock: *SpinLock @ a) -> WrapGuard[a] !{unsafe} {
-          let held = spinlock_acquire(lock);
+          let held = unsafe { spinlock_acquire(lock) };
           let mut guard: WrapGuard[a] = { held };
           return guard;
         }
@@ -39059,19 +40179,19 @@ let production_spinlock_tests =
         }
         fn probe() !{unsafe} {
           let guard = wrap_lock(&probe_lock);
-          probe_sleep();
+          unsafe { probe_sleep(); }
           wrap_unlock(guard, &probe_lock);
         }
       |});
     bad "#638 R2: a SpinLock guard cannot be dropped" "linear value 'guard' is never consumed" (fixture ^ {|
         fn probe() !{unsafe} {
-          let guard = spinlock_acquire(&probe_lock);
+          let guard = unsafe { spinlock_acquire(&probe_lock) };
         }
       |});
     bad "#638 R2: an interrupt handler cannot take a SpinLock" "takes a lock no handler may reach via probe -> spinlock_acquire"
       (fixture ^ {|
         fn probe() !{interrupt, unsafe} {
-          let guard = spinlock_acquire(&probe_lock);
+          let guard = unsafe { spinlock_acquire(&probe_lock) };
           spinlock_release(guard, &probe_lock);
         }
       |});
@@ -39153,7 +40273,7 @@ let infer_production_retx code =
     extern fn retx_test_wait() !{may_block};
   |} in
   let span = select "kernel/kernel/cpu_authority.tkb" ["CpuHere"; "PreemptOff"]
-      ["preempt_span_begin"; "preempt_span_end"] in
+      ["preempt_count_raise"; "preempt_span_begin"; "preempt_span_end"] in
   let mutex = select "kernel/lib/task_mutex.tkb" ["TaskMutex"]
       ["TASK_MUTEX_WAITERS"; "TASK_MUTEX_LOCKED"; "task_mutex_word_owner";
        "task_mutex_acquire_frameless"; "task_mutex_acquire_short"; "task_mutex_release"] in
@@ -39201,17 +40321,17 @@ let production_retx_guard_tests =
         ]);
     Alcotest.test_case "real retransmit guard releases before blocking" `Quick
       (fun () -> ignore (infer_production_retx (prefix ^ {|
-        fn probe() {
+        fn probe() !{unsafe} {
           let guard = retx_lock(&retx_test_mutex);
           retx_unlock(guard, &retx_test_mutex);
-          retx_test_wait();
+          unsafe { retx_test_wait(); }
         }
       |})));
     bad "real retransmit guard excludes blocking"
       "while PreemptOff 'guard' is held" (prefix ^ {|
-        fn probe() {
+        fn probe() !{unsafe} {
           let guard = retx_lock(&retx_test_mutex);
-          retx_test_wait();
+          unsafe { retx_test_wait(); }
           retx_unlock(guard, &retx_test_mutex);
         }
       |});
@@ -39899,7 +41019,7 @@ let runtime_bounds_tests =
       if (k < n) { k = n; return bounded(n, k); } return 0; }|});
     bad "shadowed scalar is rejected" (bounded ^ {|fn bad(n: usize, k: usize) -> usize {
       if (k < n) { let k: usize = n; return bounded(n, k); } return 0; }|});
-    bad "escaped scalar alias invalidates proof" (bounded ^ {|fn change(p: *usize) { *p = 100; }
+    bad "escaped scalar alias invalidates proof" (bounded ^ {|fn change(p: *usize) !{unsafe} { unsafe { *p = 100; } }
       fn bad(n: usize, k: usize) -> usize {
         let p: *usize = &k;
         if (k < n) { change(p); return bounded(n, k); } return 0; }|});
@@ -39945,7 +41065,7 @@ let runtime_bounds_tests =
       }|});
     Alcotest.test_case "previously escaped slice alias retains bounds check" `Quick
       (expect_trap_sites 1 {|
-        fn replace(p: *[]usize, shorter: []usize) { *p = shorter; }
+        fn replace(p: *[]usize, shorter: []usize) !{unsafe} { unsafe { *p = shorter; } }
         fn bad(data: []usize, index: usize) -> usize {
           let alias: *[]usize = &data;
           if (index < data.len) {
@@ -39954,7 +41074,7 @@ let runtime_bounds_tests =
         }|});
     Alcotest.test_case "escaped slice alias also invalidates loop evidence" `Quick
       (expect_trap_sites 1 {|
-        fn replace(p: *[]usize, shorter: []usize) { *p = shorter; }
+        fn replace(p: *[]usize, shorter: []usize) !{unsafe} { unsafe { *p = shorter; } }
         fn bad(data: []usize) -> usize {
           let alias: *[]usize = &data;
           for index: usize in 0..<data.len {
@@ -39963,7 +41083,7 @@ let runtime_bounds_tests =
         }|});
     Alcotest.test_case "escaped slice alias invalidates early-return endpoint" `Quick
       (expect_trap_sites 1 {|
-        fn replace(p: *[]usize, shorter: []usize) { *p = shorter; }
+        fn replace(p: *[]usize, shorter: []usize) !{unsafe} { unsafe { *p = shorter; } }
         fn bad(data: []usize, endpoint: usize) -> usize {
           let alias: *[]usize = &data;
           if (endpoint > data.len) { return 0; }
@@ -40257,22 +41377,23 @@ let preempt_off_tests =
   [
     bad "block refuses no_handler_lock (#1350)" "may block via"
       "extern fn short1350() !{no_handler_lock};
-       fn bad1350() { preempt_off (cpu) { short1350(); } }";
+       fn bad1350() !{unsafe} { preempt_off (cpu) { unsafe { short1350(); } } }";
     bad "interrupt root refuses no_handler_lock (#1350)" "short1350"
       "extern fn short1350() !{no_handler_lock};
-       fn bad1350() !{interrupt} { short1350(); }";
+       fn bad1350() !{interrupt, unsafe} { unsafe { short1350(); } }";
     bad "bare contract refuses no_handler_lock (#1350)" "short1350"
       "extern fn short1350() !{no_handler_lock};
-       fn bad1350() !{} { short1350(); }";
+       fn helper1350() !{unsafe} { unsafe { short1350(); } }
+       fn bad1350() !{} { helper1350(); }";
     good "ordinary code reaches no_handler_lock (#1350)"
       "extern fn short1350() !{no_handler_lock};
-       fn good1350() { short1350(); }";
+       fn good1350() !{unsafe} { unsafe { short1350(); } }";
     good "block mints the authority for per-CPU access" "fn good638() {
       preempt_off (cpu) { bump638(cpu); }
     }";
-    good "blocking outside the block is allowed" "fn good638() {
+    good "blocking outside the block is allowed" "fn good638() !{unsafe} {
       preempt_off (cpu) { bump638(cpu); }
-      sleep638();
+      unsafe { sleep638(); }
     }";
     good "early return inside the block" "fn good638(flag: bool) -> usize {
       preempt_off (cpu) { if (flag) { return 1; } bump638(cpu); }
@@ -40296,10 +41417,10 @@ let preempt_off_tests =
            }
          }"));
     Alcotest.test_case "a span ended before a noreturn resume compiles" `Quick
-      (fun () -> ignore (infer (span1323 ^ "fn good1323(flag: bool) {
+      (fun () -> ignore (infer (span1323 ^ "fn good1323(flag: bool) !{unsafe} {
            match choose1323(flag) {
              Switch1323::Stay => {}
-             Switch1323::Switch(span) => { span_end(span); resume1323(); }
+             Switch1323::Switch(span) => { span_end(span); unsafe { resume1323(); } }
            }
          }")));
     Alcotest.test_case "a span overwritten by assignment is rejected" `Quick
@@ -40315,14 +41436,14 @@ let preempt_off_tests =
          }"));
     bad "direct blocking call inside the block"
       "preempt_off block in function 'bad638' may block via sleep638"
-      "fn bad638() { preempt_off (cpu) { bump638(cpu); sleep638(); } }";
+      "fn bad638() !{unsafe} { preempt_off (cpu) { bump638(cpu); unsafe { sleep638(); } } }";
     bad "blocking reached through a callee given the authority"
       "may block via deep638 -> sleep638"
-      "fn deep638(cpu: Cpu638) { bump638(cpu); sleep638(); }
+      "fn deep638(cpu: Cpu638) !{unsafe} { bump638(cpu); unsafe { sleep638(); } }
        fn bad638() { preempt_off (cpu) { deep638(cpu); } }";
     bad "blocking in a nested block" "may block via sleep638"
-      "fn bad638(flag: bool) {
-         preempt_off (cpu) { if (flag) { while (flag) { sleep638(); } } }
+      "fn bad638(flag: bool) !{unsafe} {
+         preempt_off (cpu) { if (flag) { while (flag) { unsafe { sleep638(); } } } }
        }";
     bad "indirect call with unknown effects"
       "reaches a call with unknown effects"
@@ -40343,12 +41464,12 @@ let preempt_off_tests =
       (expect_type_error "function 'escape638' cannot return the CPU authority"
         (mint ^ "private fn escape638() -> Cpu638 { preempt_off (cpu) { return cpu; } }"));
     Alcotest.test_case "a block lowers through the mint to per-CPU access" `Quick
-      (expect_codegen_ok (mint ^ "fn good638(flag: bool) -> usize {
+      (expect_codegen_ok (mint ^ "fn good638(flag: bool) -> usize !{unsafe} {
         preempt_off (cpu) {
           if (flag) { return stores638[cpu].value; }
           bump638(cpu);
         }
-        sleep638();
+        unsafe { sleep638(); }
         return 0;
       }"));
     bad "the private mint cannot be called directly"
@@ -40415,9 +41536,9 @@ let preempt_off_tests =
       "fn bad638() { preempt_off (cpu) { } else { bump638(cpu); } }";
     bad "blocking in the region of a fallible block is still refused"
       "may block via sleep638"
-      "fn bad638() { preempt_off (cpu) { sleep638(); } else { } }";
-    good "the else arm may block: it is not a region" "fn good638() {
-      preempt_off (cpu) { bump638(cpu); } else { sleep638(); }
+      "fn bad638() !{unsafe} { preempt_off (cpu) { unsafe { sleep638(); } } else { } }";
+    good "the else arm may block: it is not a region" "fn good638() !{unsafe} {
+      preempt_off (cpu) { bump638(cpu); } else { unsafe { sleep638(); } }
     }";
     bad "the availability test cannot be called directly"
       "'preempt_off_available' is a private function"
@@ -40711,7 +41832,7 @@ let stopped_store_tests =
     Alcotest.test_case "borrowed stop cannot be consumed before a store" `Quick
       (expect_type_error "borrow" (base ^
         "extern fn drop1159(stopped: sink MachineStopped[&controller1159]); " ^
-        "fn bad1159(" ^ ordinary ^ ") { drop1159(stopped); " ^
+        "fn bad1159(" ^ ordinary ^ ") !{unsafe} { unsafe { drop1159(stopped); } " ^
         "stopped_store(stopped, store1159[core].word, 1); }"));
     Alcotest.test_case "stop does not grant private field access" `Quick
       (expect_type_error_files "is private to" [
@@ -40810,7 +41931,7 @@ let immutable_global_array_tests =
         "fn bad1489() { if (true) { let mut bytes1489: [u8; 1]; bytes1489[0] = 0; } bytes1489[0] = 7; }"));
     Alcotest.test_case "raw parameter cannot receive immutable decay" `Quick
       (expect_type_error "immutable global array" (root ^
-        "extern fn raw1489(p: *u8); fn bad1489() { raw1489(bytes1489); }"));
+        "extern fn raw1489(p: *u8); fn bad1489() !{unsafe} { unsafe { raw1489(bytes1489); } }"));
     bad "bare decay cannot export writable pointer" "immutable global array"
       "let pointer: *u8 = bytes1489;";
     bad "element address cannot export writable pointer" "immutable global array"
@@ -41160,9 +42281,9 @@ let protocol_tests = [
         "transition repost(Filled[g]) -> Fly[fresh req, g];");
       (* The identity comes back to its place two publications later. *)
       refused "swap" (done_req ^ take ^
-        "state Held[a, b] access write;
+        "state Held[a, c] access write;
          transition hold(Fly[r, p], Done[r]) -> Held[r, p];
-         transition swap(Held[a, b]) -> Fly[b, a];");
+         transition swap(Held[a, c]) -> Fly[c, a];");
       (* A witness that names two identities needs only one of them new. *)
       accepted "observe arrival(Fly[r, p]) -> Done[r, p] completes | Not;
          transition take(Fly[r, p], Done[r, p]) -> Filled[r];
@@ -42713,6 +43834,195 @@ let check_snapshot_order ~triple ~features isa () =
       "nothing is read", without is_load, "the element is not read";
       "the record is read first", without ((=) first), "the first load is at 0x0" ]
 
+(* GitHub issue #2550: memory that the device reads while the CPU writes, a
+   table and a ring. *)
+let live_table_protocol = {|const SLOTS: usize = 8;
+struct Slot { address: usize; }
+protocol Tab[inst: usize] retains region(Slot)[b, SLOTS] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+    transition tab_go(Ready) -> Live[fresh req];
+    observe tab_reset(Live[req]) -> Quiet[req] quiesces | Busy;
+    transition tab_reclaim(Live[req], Quiet[req]) -> Ready;
+    property disjoint;
+    model cells 2;
+}
+fn tab_go(s: borrow Tab_Live[b, o, 8, r]) {}
+fn tab_reset(s: borrow Tab_Live[b, o, 8, r]) -> Tab_tab_reset_Raw { return Tab_tab_reset_Raw::Quiet; }
+fn tab_reclaim(s: borrow Tab_Live[b, o, 8, r]) {}
+|}
+
+let live_table_use = {|
+fn put(live: borrow Tab_Live[b, o, 8, r], i: {0..<8 as usize}, at: usize) {
+    let mut slot: Slot = { at };
+    Tab_Live_store(live, i, slot);
+}
+|}
+
+let live_ring_protocol = {|const ONE: usize = 1;
+struct Ring { flags: u16; index: u16; jobs: [u16; 8]; tail: [u8; 44]; }
+protocol Rng[inst: usize] retains region(Ring)[b, ONE] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+    transition rng_go(Ready) -> Live[fresh req];
+    transition rng_kick(Live[req]) first jobs last index -> Live[fresh again];
+    observe rng_reset(Live[req]) -> Quiet[req] quiesces | Busy;
+    transition rng_reclaim(Live[req], Quiet[req]) -> Ready;
+    property disjoint;
+    model cells 2;
+}
+fn rng_go(s: borrow Rng_Live[b, o, 1, r]) {}
+fn rng_kick(s: borrow Rng_Live[b, o, 1, r]) {}
+fn rng_reset(s: borrow Rng_Live[b, o, 1, r]) -> Rng_rng_reset_Raw { return Rng_rng_reset_Raw::Quiet; }
+fn rng_reclaim(s: borrow Rng_Live[b, o, 1, r]) {}
+|}
+
+let live_ring_use = {|
+fn offer(live: Rng_Live[b, o, 1, r], job: u16) -> Rng_rng_kick_Result[b, o, r] {
+    let mut ring = live;
+    Rng_Live_push(ring, job);
+    return Rng_rng_kick(ring);
+}
+fn start(ready: Rng_Ready[b, o, 1]) -> Rng_rng_go_Result[b, o] { return Rng_rng_go(ready); }
+|}
+
+let expect_live_error ~proto ~use ?(in_proto = true) ~sub ~by fragment () =
+  let proto, use =
+    if in_proto then replace_once ~sub ~by proto, use
+    else proto, replace_once ~sub ~by use in
+  let check msg =
+    if not (contains_substring msg fragment)
+    then Alcotest.failf "error %S does not contain %S" msg fragment in
+  match compile_device ~proto ~use () with
+  | _ -> Alcotest.failf "expected an error containing %S" fragment
+  | exception Types.TypeError (_, msg) -> check msg
+  | exception Llvm_gen.Error msg -> check msg
+  | exception Types.MultiTypeError errors ->
+      if not (List.exists (fun (_, msg) -> contains_substring msg fragment) errors)
+      then Alcotest.failf "no entry contains %S: %s" fragment
+          (String.concat " | " (List.map snd errors))
+
+let table_error = expect_live_error ~proto:live_table_protocol ~use:live_table_use
+let ring_error = expect_live_error ~proto:live_ring_protocol ~use:live_ring_use
+let table_use_error = table_error ~in_proto:false
+let ring_use_error = ring_error ~in_proto:false
+
+(* The steps of a generated writer that its order is judged by. A store that
+   goes through the stack or frame pointer is not one. *)
+let live_steps ~stored ~clean ~barriers code =
+  List.filter_map (fun x ->
+    if stored x then Some "store"
+    else if String.starts_with ~prefix:clean x then Some "clean"
+    else if List.mem x barriers then Some "barrier"
+    else None) code
+
+(* A run of one step counts once. *)
+let rec one_of_each = function
+  | a :: (b :: _ as rest) when a = b -> one_of_each rest
+  | a :: rest -> a :: one_of_each rest
+  | [] -> []
+
+let check_live_order ~triple ~features ~stored ~clean ~barriers () =
+  let steps ~proto ~use name =
+    one_of_each (live_steps ~stored ~clean ~barriers
+      (function_instructions
+        (compile_device_to (disassemble_module ~features) ~triple ~features
+           ~proto ~use ()) name)) in
+  Alcotest.(check (list string)) "a table entry is visible on return"
+    [ "store"; "clean"; "barrier" ]
+    (steps ~proto:live_table_protocol ~use:live_table_use "Tab_Live_store");
+  Alcotest.(check (list string)) "the entries, then the index"
+    [ "clean"; "barrier"; "store"; "clean"; "barrier" ]
+    (steps ~proto:live_ring_protocol ~use:live_ring_use "Rng_rng_kick");
+  Alcotest.(check (list string)) "the ring starts at index zero"
+    [ "store"; "clean"; "barrier" ]
+    (steps ~proto:live_ring_protocol ~use:live_ring_use "Rng_rng_go")
+
+let live_state_tests = [
+  Alcotest.test_case "a table store cleans its entry, a push cleans nothing" `Quick
+    (fun () ->
+      let put = function_ir (compile_device ~proto:live_table_protocol
+                               ~use:live_table_use ()) "Tab_Live_store" in
+      Alcotest.(check bool) "clean" true (contains_substring put "dc cvac");
+      let push = function_ir (compile_device ~proto:live_ring_protocol
+                                ~use:live_ring_use ()) "Rng_Live_push" in
+      Alcotest.(check bool) "no clean" false (contains_substring push "dc cvac"));
+  Alcotest.test_case "aarch64: entry, clean, barrier; then the index" `Quick
+    (check_live_order ~triple:"aarch64-none-elf" ~features:""
+       ~stored:(fun x -> String.starts_with ~prefix:"st" x
+                 && not (contains_substring x "[sp") && not (contains_substring x "[x29"))
+       ~clean:"dc cvac" ~barriers:[ "dsb sy" ]);
+  Alcotest.test_case "model: a store and a push, and the fault controls" `Quick
+    (fun () ->
+      let has tla frag =
+        if not (contains_substring tla frag) then
+          Alcotest.failf "generated TLA+ lacks %S:\n%s" frag tla in
+      let model proto = List.hd (snd (Protocol_decl.extract (parse proto))) in
+      let table = model live_table_protocol and ring = model live_ring_protocol in
+      List.iter (has (Protocol_decl.to_tla table))
+        [ "Store(cell) =="; "generated __protocol_dma_clean_at(s.memory, i)";
+          "/\\ dirty' = dirty \\ {cell}"; "\\E cell \\in Cells : Store(cell)" ];
+      List.iter (has (Protocol_decl.to_tla ring))
+        [ "Push(cell) =="; "/\\ deviceActive' = deviceActive \\ {cell}";
+          "rng_kick =="; "/\\ deviceActive' = held" ];
+      List.iter (fun p ->
+        has (Protocol_decl.to_tla ~omit:Protocol_decl.Omit_store p) "FAULT CONTROL")
+        [ table; ring ]);
+  Alcotest.test_case "a posted state has no plain write" `Quick
+    (table_use_error ~sub:"Tab_Live_store" ~by:"Tab_Live_write" "Tab_Live_write");
+  Alcotest.test_case "a ring has no store" `Quick
+    (ring_use_error ~sub:"Rng_Live_push(ring, job)"
+       ~by:"Rng_Live_store(ring, 0, job)" "Rng_Live_store");
+  Alcotest.test_case "the count of a ring is not the driver's to set" `Quick
+    (ring_use_error ~sub:"Rng_Live_push(ring, job)" ~by:"ring.pushed = 4"
+       "is private");
+  Alcotest.test_case "only of a region the device reads" `Quick
+    (table_error ~sub:"region(Slot)[b, SLOTS] tx" ~by:"region(Slot)[b, SLOTS] rx"
+       "but the device writes it");
+  Alcotest.test_case "not without a device protocol" `Quick
+    (table_error ~sub:"region(Slot)[b, SLOTS] tx" ~by:"region(Slot)[b, SLOTS]"
+       "which only a device protocol");
+  Alcotest.test_case "not 'addressed' too" `Quick
+    (table_error ~sub:"device access write;" ~by:"device access write addressed;"
+       "already yields its span");
+  Alcotest.test_case "an index without its entries" `Quick
+    (ring_error ~sub:"first jobs last index" ~by:"last index" "both sides");
+  Alcotest.test_case "the edge starts at a state the CPU writes" `Quick
+    (ring_error ~sub:"state Live[req] device access write" ~by:"state Live[req] device"
+       "must be a 'device access write' state");
+  Alcotest.test_case "the edge ends where it starts" `Quick
+    (ring_error ~sub:"first jobs last index -> Live[fresh again];"
+       ~by:"first jobs last index -> Ready;" "result must be 'Live' again");
+  Alcotest.test_case "one ring has one index" `Quick
+    (ring_error ~sub:"    observe rng_reset"
+       ~by:"    transition rng_other(Live[req]) first jobs last flags -> Live[fresh again];\n    observe rng_reset"
+       "one ring has one of each");
+  Alcotest.test_case "every posted writer of a ring is counted" `Quick
+    (ring_error ~sub:"    init Ready;\n"
+       ~by:"    state Side[req] device access write;\n    init Ready;\n    transition rng_side(Live[req]) -> Side[req];\n"
+       "no transition of it moves the index");
+  Alcotest.test_case "a ring is not entered from outside the count" `Quick
+    (ring_error ~sub:"    init Ready;\n"
+       ~by:"    state Side[req] device;\n    init Ready;\n    transition rng_side(Live[req]) -> Side[req];\n    transition rng_in(Side[req]) -> Live[req];\n"
+       "from 'Side', which does not");
+  Alcotest.test_case "a ring is one element" `Quick
+    (ring_error ~sub:"const ONE: usize = 1;" ~by:"const ONE: usize = 2;"
+       "the region must be one element");
+  Alcotest.test_case "the index is a u16" `Quick
+    (ring_error ~sub:"flags: u16; index: u16;" ~by:"index: u32;"
+       "the index must be a u16");
+  Alcotest.test_case "the entries are an array" `Quick
+    (ring_error ~sub:"first jobs last" ~by:"first flags last"
+       "must be the array of entries");
+  Alcotest.test_case "the ring's length divides 65536" `Quick
+    (ring_error ~sub:"jobs: [u16; 8]; tail: [u8; 44];" ~by:"jobs: [u16; 6]; tail: [u8; 48];"
+       "power of two");
+  Alcotest.test_case "a field the element has" `Quick
+    (ring_error ~sub:"last index" ~by:"last head" "has no field 'head'");
+]
+
 let snapshot_tests = [
   Alcotest.test_case "snapshot: emitted model reads after the generated refresh" `Quick
     (fun () ->
@@ -43108,7 +44418,7 @@ let function_value_effect_tests =
          fn probe1493() !{interrupt, unsafe} {
            let mut broad = hidden1493; let mut narrow = safe1493;
            let mut alias = &broad; alias = &narrow;
-           *alias = hidden1493; narrow(0); }"));
+           unsafe { *alias = hidden1493; } narrow(0); }"));
     Alcotest.test_case "nested function rows retain actual writable invariance" `Quick
       (expect_type_error "invariant behind writable pointers"
         "fn wait1493() !{may_block} {}
@@ -43132,8 +44442,8 @@ let function_value_effect_tests =
            let mut array: [fn !{unsafe}(u8) -> void; 1] = { hidden1493 }; }"));
     accept "equal actual inferred rows admit writable pointer aliases"
       (prefix ^ "fn other1493(c: u8) !{unsafe} { wait1493(); }
-       fn probe1493() { let mut first = hidden1493; let mut second = other1493;
-         let mut alias = &first; alias = &second; *alias = hidden1493; }");
+       fn probe1493() !{unsafe} { let mut first = hidden1493; let mut second = other1493;
+         let mut alias = &first; alias = &second; unsafe { *alias = hidden1493; } }");
     accept "actual inferred row matches a written writable pointer row"
       (prefix ^ "fn probe1493() { let mut callback = hidden1493;
          let alias: *fn !{may_block, unsafe}(u8) -> void = &callback; }");
@@ -43206,7 +44516,7 @@ let function_value_effect_tests =
     Alcotest.test_case "hidden no_handler_lock cannot enter unsafe slot" `Quick
       (expect_type_error "destination contract does not allow"
         "extern fn lock1493() !{no_handler_lock};
-         fn wrapper1493() !{unsafe} { lock1493(); }
+         fn wrapper1493() !{unsafe} { unsafe { lock1493(); } }
          fn probe1493() { let callback: fn !{unsafe}() -> void = wrapper1493; }");
     accept "transitive effects fit destination"
       (prefix ^ "fn probe1493() {
@@ -43219,11 +44529,12 @@ let function_value_effect_tests =
       (prefix ^ "fn probe1493() { let callback: fn(u8) -> void = hidden1493; }");
     accept "hidden no_handler_lock is a subeffect of may_block"
       "extern fn lock1493() !{no_handler_lock};
-       fn wrapper1493() !{unsafe} { lock1493(); }
+       fn wrapper1493() !{unsafe} { unsafe { lock1493(); } }
        fn probe1493() { let callback: fn !{may_block, unsafe}() -> void = wrapper1493; }";
-    accept "unannotated extern remains trusted effect-free"
-      "extern fn external1493();
-       fn probe1493() { let callback: fn !{}() -> void = external1493; }";
+    Alcotest.test_case "an extern has no function value: its call needs unsafe (#2137)" `Quick
+      (expect_type_error "extern function 'external1493' cannot be used as a value"
+        "extern fn external1493();
+         fn probe1493() { let callback: fn !{}() -> void = external1493; }");
     Alcotest.test_case "valid contracted callback erases through LLVM" `Quick
       (expect_codegen_ok
         "fn leaf1493() !{locks} {}
@@ -43300,7 +44611,7 @@ let init_link_tests = [
   Alcotest.test_case "Opaque external calls still invalidate linked frames" `Quick
     (expect_type_error "init_links cannot prove" (origin_fixture ^
       "extern fn foreign_touch();
-       fn wrapper() { let mut p: Links; empty(&p); foreign_touch(); accept(&p); }"));
+       fn wrapper() !{unsafe} { let mut p: Links; empty(&p); unsafe { foreign_touch(); } accept(&p); }"));
 
   Alcotest.test_case "Separation discharges distinct inline fields" `Quick
     (expect_codegen_ok (separation_fixture ^
@@ -43384,24 +44695,24 @@ let init_link_tests = [
   Alcotest.test_case "Write footprints follow immutable field reference aliases" `Quick
     (expect_codegen_ok
       "struct Links { next: [usize; 3]; head: usize; count: usize; }
-       fn metadata(p: borrow uninit &mut Links) requires init(p.count) {
-         let alias = &p.count; *alias = 1;
+       fn metadata(p: borrow uninit &mut Links) !{unsafe} requires init(p.count) {
+         let alias = &p.count; unsafe { *alias = 1; }
        }
        fn keep(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
          requires init(p.count) ensures init_links(p.next, p.head) { metadata(p); }");
   Alcotest.test_case "Alias writes to a linked head invalidate its certificate" `Quick
     (expect_type_error "init_links cannot prove"
       "struct Links { next: [usize; 3]; head: usize; count: usize; }
-       fn change(p: borrow uninit &mut Links) requires init(p.head) {
-         let alias = &p.head; *alias = 0;
+       fn change(p: borrow uninit &mut Links) !{unsafe} requires init(p.head) {
+         let alias = &p.head; unsafe { *alias = 0; }
        }
        fn bad(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
          ensures init_links(p.next, p.head) { change(p); }");
   Alcotest.test_case "Rebound reference aliases cannot retain an earlier write destination" `Quick
     (expect_type_error "init_links cannot prove"
       "struct Links { next: [usize; 3]; head: usize; count: usize; }
-       fn change(p: borrow uninit &mut Links) requires init(p.head) requires init(p.count) {
-         let mut alias = &p.count; alias = &p.head; *alias = 0;
+       fn change(p: borrow uninit &mut Links) !{unsafe} requires init(p.head) requires init(p.count) {
+         let mut alias = &p.count; alias = &p.head; unsafe { *alias = 0; }
        }
        fn bad(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
          requires init(p.count) ensures init_links(p.next, p.head) { change(p); }");
@@ -43444,7 +44755,7 @@ let init_link_tests = [
   Alcotest.test_case "Linked contracts do not permit partial storage address erasure" `Quick
     (expect_type_error "uninitialized"
       "struct Links { next: [usize; 3]; head: usize; }
-       fn overwrite(address: usize) !{unsafe} { let p: *usize = unsafe { address as *usize }; *p = 0; }
+       fn overwrite(address: usize) !{unsafe} { let p: *usize = unsafe { address as *usize }; unsafe { *p = 0; } }
        fn bad(p: borrow uninit &mut Links) !{unsafe}
          requires init_links(p.next, p.head) ensures init_links(p.next, p.head) {
            let raw: *Links = unsafe { p as *Links }; overwrite((raw as usize) + 8);
@@ -43597,7 +44908,7 @@ let init_link_tests = [
     (expect_type_error "init_links cannot prove"
       "struct Links { next: [usize; 3]; head: usize; }
        extern fn external_write();
-       fn relay(p: borrow uninit &mut Links) requires init(p.head) { external_write(); }
+       fn relay(p: borrow uninit &mut Links) !{unsafe} requires init(p.head) { unsafe { external_write(); } }
        fn bad(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
          ensures init_links(p.next, p.head) { relay(p); }");
   Alcotest.test_case "Empty linked constructor transfers a checked contract" `Quick
@@ -43634,6 +44945,240 @@ let init_link_tests = [
        fn f() -> usize { let mut p: Links; empty(&p); return p.next[0]; }");
 
 ]
+
+(* GitHub issues #2494, #1171: an address that a device is given has a type
+   of its bus, which only kernel/drivers/dma_address.tkb makes. These cases
+   use the kernel's real maker file and its real registers and descriptors:
+   a field that goes back to u32 fails the first case. A driver's functions
+   are left out; the native test linux_user/xhci_regs runs the makers. *)
+let dma_address_files = [
+  "kernel/drivers/dma_address.tkb"; "kernel/drivers/virtio_ring.tkb";
+  "kernel/drivers/virtio_queue.tkb";
+  "kernel/drivers/net/rp1_gem_desc.tkb"; "kernel/drivers/net/rp1_gem.tkb";
+  "kernel/drivers/usb/xhci_regs.tkb"; "kernel/drivers/usb/xhci_trb.tkb";
+  "kernel/platform/rpi5/usb_xhci_rings.tkb";
+  "kernel/platform/rpi5/firmware_property_dma.tkb" ]
+
+(* Each word type and an expression that makes one. *)
+let dma_word_makers = [
+  "VirtioDmaAddress", "virtio_dma_none()";
+  "VirtioDmaLow", "virtio_dma_low(virtio_dma_none())";
+  "VirtioDmaHigh", "virtio_dma_high(virtio_dma_none())";
+  "Rp1DmaLow", "rp1_dma_low(rp1_dma_none())";
+  "Rp1DmaHigh", "rp1_dma_high(rp1_dma_none())";
+  "Rp1DmaAddress", "rp1_dma_none()";
+  "FirmwareMailboxWord", "" ]
+
+(* Every field of the kernel that has such a type; `private` ones are written
+   only by the file that declares them. *)
+let dma_address_fields = [
+  "VirtioMmioRegs", "queue_desc_low", "VirtioDmaLow";
+  "VirtioMmioRegs", "queue_desc_high", "VirtioDmaHigh";
+  "VirtioMmioRegs", "queue_driver_low", "VirtioDmaLow";
+  "VirtioMmioRegs", "queue_driver_high", "VirtioDmaHigh";
+  "VirtioMmioRegs", "queue_device_low", "VirtioDmaLow";
+  "VirtioMmioRegs", "queue_device_high", "VirtioDmaHigh";
+  "VirtqDesc", "addr", "VirtioDmaAddress";
+  "Rp1GemRegs", "rbqp", "Rp1DmaLow"; "Rp1GemRegs", "tbqp", "Rp1DmaLow";
+  "Rp1GemRegs", "tbqph", "Rp1DmaHigh"; "Rp1GemRegs", "rbqph", "Rp1DmaHigh";
+  "XhciOperationalRegs", "crcr_lo", "Rp1DmaLow";
+  "XhciOperationalRegs", "crcr_hi", "Rp1DmaHigh";
+  "XhciOperationalRegs", "dcbaap_lo", "Rp1DmaLow";
+  "XhciOperationalRegs", "dcbaap_hi", "Rp1DmaHigh";
+  "XhciRuntimeRegs", "erstba_lo", "Rp1DmaLow";
+  "XhciRuntimeRegs", "erstba_hi", "Rp1DmaHigh";
+  "XhciRuntimeRegs", "erdp_lo", "Rp1DmaLow";
+  "XhciRuntimeRegs", "erdp_hi", "Rp1DmaHigh";
+  "ErstEntry", "base_lo", "Rp1DmaLow"; "ErstEntry", "base_hi", "Rp1DmaHigh";
+  "Rpi5MailboxRegs", "write", "FirmwareMailboxWord" ]
+let dma_address_private_fields = [
+  "GemDesc", "addr_hi", "Rp1DmaHigh";
+  "XhciPtr", "lo", "Rp1DmaLow"; "XhciPtr", "hi", "Rp1DmaHigh" ]
+
+(* The real declarations: the word types and their makers, the structs that
+   hold them, and the TRB's file. *)
+let parse_dma_address_files () =
+  let parse_at file source =
+    let lexbuf = Lexing.from_string source in
+    Lexing.set_filename lexbuf file;
+    Parser.program Lexer.read lexbuf in
+  let wanted = "Trb" :: List.map (fun (s, _, _) -> s)
+      (dma_address_fields @ dma_address_private_fields) in
+  let is_maker (f : Ast.func) =
+    List.exists (fun prefix -> String.starts_with ~prefix f.name)
+      ["virtio_dma_"; "rp1_dma_"; "xhci_trb_"; "xhci_ptr"] in
+  (* The firmware file declares a dma_fixed record of module `dma`, which a
+     compile set must have whole: only its register block is read. *)
+  let declaration_only file source =
+    if Filename.basename file <> "firmware_property_dma.tkb" then source
+    else
+      let start = Option.get (substring_position source "io struct ") in
+      let tail = String.sub source start (String.length source - start) in
+      String.sub tail 0 (Option.get (substring_position tail "\n}") + 2) in
+  let stubs = parse_at "dma-address-stubs.tkb"
+    "let mut rp1_dma_pci_offset: usize;
+     fn boot_once_get(cell: borrow *usize) -> usize { return *cell; }" in
+  stubs @ List.concat_map (fun file ->
+    let path = List.find Sys.file_exists ["../" ^ file; file] in
+    let words = file = "kernel/drivers/dma_address.tkb" in
+    List.filter (function
+      | Ast.StructDef (name, _, _, _, _, _) ->
+          List.mem name wanted || words && List.mem_assoc name dma_word_makers
+      | Ast.FuncDef f -> is_maker f
+      | _ -> false)
+      (parse_at file (declaration_only file
+         (In_channel.with_open_bin path In_channel.input_all))))
+    dma_address_files
+
+let infer_dma_address code =
+  Compilation_state.reset ();
+  ensure_inference_target ();
+  (* Before the files, so that a probe's own `io struct` can name a type. *)
+  let real = parse_dma_address_files () in
+  let lexbuf = Lexing.from_string code in
+  Lexing.set_filename lexbuf "dma-address-probe.tkb";
+  let probe = Parser.program Lexer.read lexbuf in
+  Ir_check.infer_program (Declared_type_resolver.run
+    (Monomorphize.run (Dma_fixed_record.run (Publish_record.run (real @ probe)))))
+
+let refuse_dma_address part code =
+  let has message = contains_substring message part in
+  match infer_dma_address code with
+  | _ -> Alcotest.failf "accepted, expected %S: %s" part code
+  | exception Types.TypeError (_, message) ->
+      if not (has message) then Alcotest.failf "%S is not in %S: %s" part message code
+  | exception Types.MultiTypeError errors ->
+      if not (List.exists (fun (_, message) -> has message) errors) then
+        Alcotest.failf "%S is not in %S: %s" part
+          (String.concat " | " (List.map snd errors)) code
+
+let production_dma_address_tests =
+  let case name run = Alcotest.test_case name `Quick run in
+  let store holder field value =
+    Printf.sprintf "fn probe(r: &mut %s) { r.%s = %s; }" holder field value in
+  [
+    case "the kernel's address fields are exactly these" (fun () ->
+      Compilation_state.reset ();
+      ensure_inference_target ();
+      let found = List.concat_map (function
+        | Ast.StructDef (holder, fields, _, _, _, _) ->
+            List.filter_map (function
+              | (field, Ast.TypeNamed ty) when List.mem_assoc ty dma_word_makers ->
+                  Some (holder ^ "." ^ field ^ ": " ^ ty)
+              | _ -> None) fields
+        | _ -> []) (parse_dma_address_files ()) in
+      Alcotest.(check (slist string compare)) "typed fields"
+        (List.map (fun (s, f, t) -> s ^ "." ^ f ^ ": " ^ t)
+           (dma_address_fields @ dma_address_private_fields)) found);
+    case "a field takes the word its maker gives" (fun () ->
+      List.iter (fun (holder, field, ty) ->
+        match List.assoc ty dma_word_makers with
+        | "" -> ()
+        | value -> ignore (infer_dma_address (store holder field value)))
+        dma_address_fields);
+    case "a field refuses a number" (fun () ->
+      List.iter (fun (holder, field, _) ->
+        refuse_dma_address "cannot use integer literal 4096" (store holder field "4096");
+        refuse_dma_address "cannot unify"
+          (Printf.sprintf "fn probe(r: &mut %s, n: u32) { r.%s = n; }" holder field))
+        dma_address_fields);
+    case "a field refuses every other bus and the other half" (fun () ->
+      List.iter (fun (holder, field, ty) ->
+        List.iter (fun (other, value) ->
+          if other <> ty && value <> "" then
+            refuse_dma_address "mismatch" (store holder field value))
+          dma_word_makers) dma_address_fields);
+    case "no other file makes an address or a word from a number" (fun () ->
+      List.iter (fun (ty, _) ->
+        refuse_dma_address "private"
+          (Printf.sprintf "fn probe() { let mut made: %s = { 4096 }; }" ty);
+        let field = if String.ends_with ~suffix:"Address" ty then "address" else "word" in
+        refuse_dma_address "private"
+          (Printf.sprintf "fn probe(made: *%s) { made.%s = 4096; }" ty field))
+        dma_word_makers);
+    case "no other file writes a private address field" (fun () ->
+      List.iter (fun (holder, field, ty) ->
+        refuse_dma_address "private"
+          (store holder field (List.assoc ty dma_word_makers)))
+        dma_address_private_fields);
+    case "a TRB takes an address or a packet, not a number for an address" (fun () ->
+      ignore (infer_dma_address
+        "fn probe() -> Trb { return xhci_trb_address(rp1_dma_none(), 1, 8, 9); }");
+      refuse_dma_address "private" "fn probe() { let mut trb: Trb = { 1, 2, 3, 4 }; }";
+      refuse_dma_address "private" "fn probe(trb: *Trb) { trb.dw0 = 4096; }";
+      refuse_dma_address "cannot use integer literal 4096"
+        "fn probe() -> Trb { return xhci_trb_address(4096, 0, 8, 9); }";
+      refuse_dma_address "mismatch"
+        "fn probe() -> Trb { return xhci_trb_address(virtio_dma_none(), 0, 8, 9); }");
+    case "the flags beside an address are four bits" (fun () ->
+      refuse_dma_address "16"
+        "fn probe() -> Rp1DmaLow { return rp1_dma_low_flags(rp1_dma_none(), 16); }");
+  ]
+
+(* The rule of the language under it: what a register's type may be. *)
+let register_word_tests =
+  let case name run = Alcotest.test_case name `Quick run in
+  let refused name before ty =
+    case ("refused: " ^ name) (expect_region_error "must be a fixed-width integer"
+      (Printf.sprintf "%s io struct Regs { a: u32 at 0x0; w: %s at 0x4; }" before ty)) in
+  let word = "struct Word { private bits: u32; } " in
+  [
+    case "a struct of one private u32 is a register's type" (fun () ->
+      ignore (infer_regions (word ^
+        "fn word_of(n: u32) -> Word { let mut w: Word = { n }; return w; }
+         io struct Regs { a: u32 at 0x0; w: Word at 0x4; }
+         fn copy(h: IoHandle(Regs)) { h.w = word_of(3); let mut w: Word = h.w; h.w = w; }")));
+    refused "two fields" "struct Word { private bits: u32; private more: u32; }" "Word";
+    refused "a public field" "struct Word { bits: u32; }" "Word";
+    refused "a wider field" "struct Word { private bits: u64; }" "Word";
+    refused "a narrower field" "struct Word { private bits: u8; }" "Word";
+    refused "a signed field" "struct Word { private bits: i32; }" "Word";
+    refused "an array of one u32" "struct Word { private bits: [u32; 1]; }" "Word";
+    refused "a pointer" "struct Word { private bits: *u32; }" "Word";
+    refused "an io field" "struct Word { private bits: io u32; }" "Word";
+    refused "a refined field" "struct Word { private bits: {0..<9 as u32}; }" "Word";
+    refused "packed" "struct packed Word { private bits: u32; }" "Word";
+    refused "big-endian" "struct packed be Word { private bits: u32; }" "Word";
+    refused "an alignment" "struct Word align(8) { private bits: u32; }" "Word";
+    refused "no_copy" "struct no_copy Word { private bits: u32; }" "Word";
+    refused "linear" "linear struct Word[id: addr] { private bits: u32; }" "Word";
+    refused "a guarded field"
+      "let mut lock: i32; struct Word { private bits: u32 guarded_by(lock); }" "Word";
+    refused "a struct in a struct"
+      (word ^ "struct Outer { private inner: Word; }") "Outer";
+    refused "an array of words" word "[Word; 2]";
+    case "refused: declared after the register block"
+      (expect_region_error "declared before it"
+         ("io struct Regs { w: Word at 0x0; } " ^ word));
+    case "a register word is aligned and does not overlap" (fun () ->
+      expect_region_error "is not 4-byte aligned"
+        (word ^ "io struct Regs { w: Word at 0x2; }") ();
+      expect_region_error "overlaps the field before it"
+        (word ^ "io struct Regs { w: Word at 0x0; a: u32 at 0x0; }") ());
+    case "a register word refuses a number and another word" (fun () ->
+      let regs = word ^ "struct Other { private bits: u32; }
+          io struct Regs { w: Word at 0x0; } " in
+      expect_type_error "cannot use integer literal 5"
+        (regs ^ "fn f(r: *Regs) { r.w = 5; }") ();
+      expect_type_error "mismatch"
+        (regs ^ "fn f(r: *Regs, o: Other) { r.w = o; }") ());
+    case "a register word is volatile in LLVM: no store and no load is dropped" (fun () ->
+      List.iter (fun triple -> with_codegen_target triple (fun () ->
+        expect_codegen_ok (word ^
+          "io struct Regs { a: u32 at 0x0; w: Word at 0x4; }
+           noinline fn twice(r: *Regs, w: Word) { r.w = w; r.w = w; }
+           noinline fn drop_one(r: *Regs) -> Word {
+             let mut first: Word = r.w; let mut second: Word = r.w; return second; }") ();
+        let count name access =
+          match Llvm.lookup_function name !Llvm_gen.the_module with
+          | None -> Alcotest.failf "no function %s" name
+          | Some f ->
+              Alcotest.(check int) (triple ^ " " ^ name) 2
+                (count_substring (Llvm.string_of_llvalue f) access) in
+        count "twice" "store volatile";
+        count "drop_one" "load volatile"))
+        ["x86_64-pc-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+  ]
 
 (* #1159: compile the real UART registration boundary and its real cell API.
    Only the platform primitives are hosted stubs; these are static contracts,
@@ -43759,8 +45304,8 @@ let unlocked_cell_guard_tests =
   ]
 
 (* GitHub issue #2476: locked_cell_record lends a cell's struct as `&mut`. Its
-   one cast is inside the cell's file; the compiler ties the result to the
-   guard of that cell. *)
+   file has no cast since #2509; the compiler ties the result to the guard of
+   that cell. *)
 let locked_cell_record_tests =
   let files code =
     List.filter (fun (file, _) ->
@@ -43786,8 +45331,98 @@ let locked_cell_record_tests =
       "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); locked_cell_give(&cell, g); r.count = 1; }";
     bad "a part of the record is not used after the give" "is derived from linear value 'g'"
       "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); let l: &mut Links = &r.links; locked_cell_give(&cell, g); bump(l); }";
+    good "neither the accessor nor its caller is unsafe"
+      "fn f() { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); bump(&r.links); locked_cell_give(&cell, g); }";
+    bad "a second record while the first is used" "is borrowed exclusively here while"
+      "fn f() { let c: &LockedCell(Rec) = &cell; let g = locked_cell_take(c); let r = locked_cell_record(g, c); let s = locked_cell_record(g, c); r.count = 1; s.count = 2; locked_cell_give(c, g); }";
     bad "the unlocked guard does not open the locked record" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
       "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); let r = locked_cell_record(g, &cell); r.count = 1; locked_cell_give_unlocked(&cell, g); }";
+  ]
+
+(* GitHub issue #2509: `guards(S.lock)` at a guard's type, and the one address
+   of a guarded place that a function may return. *)
+let guards_clause_tests =
+  let ok name code = Alcotest.test_case name `Quick
+    (expect_codegen_ok (guards_base ^ code)) in
+  let bad name message code = Alcotest.test_case name `Quick
+    (expect_type_error message (guards_base ^ code)) in
+  let clause name message text = bad name message
+    (text ^ " { private f: usize; }") in
+  let no_address = "its address would outlive the guard" in
+  let not_held = "guarded_ref guard does not hold 'c.la', the lock that guards 'Two2509.x'" in
+  [
+    ok "each guard opens what its lock guards"
+      "fn f(c: &Two2509 @ i) -> usize { let g = ta2509(c); let h = tb2509(c);
+         guarded_ref(h, c.y) = 3; let r = part2509(g, c); r.a = guarded_ref(h, c.y);
+         let n = r.a; gb2509(c, h); ga2509(c, g); return n; }";
+    ok "the guard names a global struct"
+      "fn r(g: borrow GA2509[&w2509]) -> &mut Rec2509 @ &w2509 { return &guarded_ref(g, w2509.x); }
+       fn f() { let g = ta2509(&w2509); let r1 = r(g); r1.a = 1; ga2509(&w2509, g); }";
+    ok "a shared reference to the place"
+      "fn r(g: borrow GA2509[i], c: &Two2509 @ i) -> &Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    ok "two structs, two guards"
+      "fn f() { let g = ta2509(&w2509); let h = ta2509(&v2509);
+         both2509(part2509(g, &w2509), part2509(h, &v2509)); ga2509(&v2509, h); ga2509(&w2509, g); }";
+    bad "the guard of the other lock of the struct"
+      "a 'GB2509' guards 'Two2509.lb', not 'la', the lock that guards 'Two2509.x'"
+      "fn f(g: borrow GB2509[i], c: &Two2509 @ i) { guarded_ref(g, c.x).a = 1; }";
+    bad "the guard of another struct, inside the accessor" not_held
+      "fn f(g: borrow GA2509[i], c: &Two2509 @ j) -> &mut Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    bad "the guard of another struct, at the call" "static value mismatch"
+      "fn f() { let g = ta2509(&w2509); let r = part2509(g, &v2509); r.a = 1; ga2509(&w2509, g); }";
+    bad "a guard's type without a clause holds the lock, not the struct"
+      "guarded_ref guard does not hold 'c.la'"
+      "linear struct GP2509[l: addr] { private f: usize; }
+       fn f(g: borrow GP2509[i], c: &Two2509 @ i) { guarded_ref(g, c.x).a = 1; }";
+    bad "the result after its guard" "is derived from linear value 'g'"
+      "fn f() { let c: &Two2509 = &w2509; let g = ta2509(c); let r = part2509(g, c); ga2509(c, g); r.a = 1; }";
+    bad "a guard that the function took itself" no_address
+      "fn f(c: &Two2509 @ i, h: borrow GA2509[i]) -> &mut Rec2509 @ i {
+         let g = ta2509(c); return &guarded_ref(g, c.x); }";
+    bad "a local that has the name of the guard" no_address
+      "fn f(c: &Two2509 @ i, g: borrow GA2509[i]) -> &mut Rec2509 @ i {
+         let g = ta2509(c); return &guarded_ref(g, c.x); }";
+    bad "the address in a local first" no_address
+      "fn f(g: borrow GA2509[i], c: &Two2509 @ i) -> &mut Rec2509 @ i {
+         let r = &guarded_ref(g, c.x); return r; }";
+    bad "a raw pointer as the result" no_address
+      "fn f(g: borrow GA2509[i], c: &Two2509 @ i) -> *Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    bad "a struct that was lent for the call only" "cannot be returned from this function"
+      "fn f(g: borrow GA2509[i], c: borrow &Two2509 @ i) -> &mut Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    bad "the struct behind a raw pointer" "through the raw pointer type"
+      "fn f(g: borrow GA2509[i], c: *Two2509 @ i) -> &mut Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    bad "a global lock does not make `&` to the struct writable" "cannot write"
+      "let mut far2509: Lock2509;
+       struct Far2509 { private x: Rec2509 guarded_by(far2509); }
+       linear struct GF2509[l: addr] { private f: usize; }
+       fn f(g: borrow GF2509[&far2509], c: &Far2509) -> &mut Rec2509 @ &far2509 { return &guarded_ref(g, c.x); }";
+    bad "two results in one call" "one call may not use a place in conflicting ways"
+      "fn f(c: &Two2509 @ i) { let g = ta2509(c); both2509(part2509(g, c), part2509(g, c)); ga2509(c, g); }";
+    bad "a second result while the first is used" "is borrowed exclusively here while"
+      "fn f(c: &Two2509 @ i) { let g = ta2509(c); let r = part2509(g, c); let s = part2509(g, c);
+         r.a = 1; s.a = 2; ga2509(c, g); }";
+    bad "the field by name while a result is used" "is written here while the exclusive borrow"
+      "fn f(c: &Two2509 @ i) { let g = ta2509(c); let r = part2509(g, c);
+         guarded_ref(g, c.x).a = 1; r.a = 2; ga2509(c, g); }";
+    clause "the guard is not linear" "a guard is a linear struct"
+      "affine struct GC2509[c: addr] guards(Two2509.la)";
+    clause "two addr indices" "a guard has exactly one addr index"
+      "linear struct GC2509[c: addr, d: addr] guards(Two2509.la)";
+    clause "no such struct" "'Three2509' is not a plain or generic struct"
+      "linear struct GC2509[c: addr] guards(Three2509.la)";
+    clause "no such field" "no field 'lc' in struct 'Two2509'"
+      "linear struct GC2509[c: addr] guards(Two2509.lc)";
+    clause "a field that guards nothing" "no field of 'Two2509' is declared guarded_by(x)"
+      "linear struct GC2509[c: addr] guards(Two2509.x)";
+    clause "another word" "expected 'guards(Struct.lock)' or '{' here, found 'holds'"
+      "linear struct GC2509[c: addr] holds(Two2509.la)";
+    Alcotest.test_case "a private lock of another file" `Quick
+      (expect_type_error_files "field 'LockedCell.lock' is private to"
+         (List.filter (fun (file, _) ->
+            file <> "kernel/drivers/serial/platform_uart_common.tkb")
+            (production_uart_registration_files "")
+          @ [("guards-probe.tkb",
+              "linear struct Forged[c: addr] guards(LockedCell.lock) { private f: usize; }")]));
   ]
 
 (* GitHub issue #1567: an untyped constant expression beside a 64-bit
@@ -44278,7 +45913,7 @@ fn arch_b(i: {0..<BIT as u64}) -> u64 { return helper() + BIT + i; }|}]);
 
 (* GitHub issue #1008 s2: an allowed_callers.tsv row marked `direct`
    refuses a function-value use of its target by a listed caller too. *)
-let caller_policy_result ~direct value_use =
+let caller_policy_result ?home ?caller ~direct value_use =
   Compilation_state.reset ();
   ensure_inference_target ();
   let a = "kernel/kernel/cpu_authority.tkb" and b = "kernel/kernel/profile_samples.tkb" in
@@ -44289,8 +45924,9 @@ let caller_policy_result ~direct value_use =
     let lexbuf = Lexing.from_string src in
     Lexing.set_filename lexbuf filename;
     Parser.program Lexer.read lexbuf)
-    [a, "fn guarded() -> u64 { return 1; }\nfn other() -> u64 { return 2; }";
-     b, caller_body] in
+    [Option.value home ~default:a,
+     "fn guarded() -> u64 { return 1; }\nfn other() -> u64 { return 2; }";
+     Option.value caller ~default:b, caller_body] in
   let prog = Declared_type_resolver.run
       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))) in
   let types = Ir_check.infer_program prog in
@@ -44327,6 +45963,18 @@ let caller_policy_tests = [
   Alcotest.test_case "allowed callers: a plain row admits a value use by its listed caller" `Quick (fun () ->
     match caller_policy_result ~direct:false true with
     | Ok _ -> ()
+    | Error e -> Alcotest.failf "refused: %s" (String.concat "; " e));
+  (* GitHub issue #2489: a riscv32 test root is held to the table. *)
+  Alcotest.test_case "allowed callers: an unlisted caller in a test root is refused" `Quick (fun () ->
+    match caller_policy_result ~caller:"kernel/tests/riscv32_core/core_boot.tkb" ~direct:false false with
+    | Ok _ -> Alcotest.fail "accepted a caller without a row"
+    | Error e -> Alcotest.(check bool) "names the caller" true
+        (List.exists (fun m -> contains_substring m "core_boot.tkb: listed uses guarded") e));
+  Alcotest.test_case "allowed callers: a test file's own function of a guarded name is no target" `Quick (fun () ->
+    match caller_policy_result ~home:"kernel/tests/riscv32_bare/hello.tkb"
+            ~caller:"kernel/tests/riscv32_bare/virt.tkb" ~direct:false false with
+    | Ok (0, 0) -> ()
+    | Ok _ -> Alcotest.fail "counted a row that guards nothing here"
     | Error e -> Alcotest.failf "refused: %s" (String.concat "; " e));
 ]
 
@@ -44398,7 +46046,8 @@ let dma_module_check files =
   Module_scope.check_record_module ~name:"dma"
     ~record_files:(Hashtbl.fold (fun r f acc -> (r, f) :: acc)
                      Dma_fixed_registry.decl_files [])
-let dma_record = "struct dma_fixed GemRx { private bytes: [u8; 2048]; }\nprivate let mut gem_rx: GemRx align(64);"
+(* The owner slot that a dma_fixed record adds holds a SpinLock. *)
+let dma_record = "struct no_copy SpinLock { private word: usize; } struct dma_fixed GemRx { private bytes: [u8; 2048]; }\nprivate let mut gem_rx: GemRx align(64);"
 let dma_root = "drv/dma.tkb", {|module dma { "a_dma.tkb" }|}
 let dma_module_tests = [
   Alcotest.test_case "dma module: a record in a member is accepted" `Quick (fun () ->
@@ -44596,7 +46245,8 @@ fn run(h: fn(usize) -> usize) -> usize { return h(3); }
   @ [ bad "a linear handle result" (not_a_value "that its result must be handled")
         (token "linear" ^ "fn f() { let g = make; g(); }");
       bad "an extern consumer" (not_a_value "whether parameter 't' consumes")
-        "linear opaque struct Token; extern fn rel(t: sink *Token); fn f() { let g = rel; }";
+        "linear opaque struct Token; extern fn rel_ext(t: sink *Token);
+         fn rel(t: sink *Token) !{unsafe} { unsafe { rel_ext(t); } } fn f() { let g = rel; }";
       bad "a must-use result" (not_a_value "that its result must be handled")
         "must_use variant M { Ok; Err(usize); } fn m() -> M { return M::Ok; } fn f() { let g = m; g(); }" ]
   @ List.map (fun (name, what) -> bad ("indexed owner: " ^ name) (not_a_value what)
@@ -44707,17 +46357,17 @@ noinline fn in_branch(n: u32, k: u32) -> u32 {
 }|};
   trap "#2148: a copy of a parameter tested after it changed (after_return)" "division by zero check remains"
     {|extern fn ext(x: usize) -> usize;
-noinline fn after_return(n: u32, k: u32) -> u32 {
+noinline fn after_return(n: u32, k: u32) -> u32 !{unsafe} {
     let d: u32 = k;
-    k = ext(5) as u32;
+    k = unsafe { ext(5) } as u32;
     if (k == 0) { return 1; }
     return n / d;
 }|};
   trap "#2148: a copy of a parameter tested after it changed (signed_div)" "division by zero check remains"
     {|extern fn ext(x: usize) -> usize;
-noinline fn signed_div(n: i32, k: i32) -> i32 {
+noinline fn signed_div(n: i32, k: i32) -> i32 !{unsafe} {
     let d: i32 = k;
-    k = ext(5) as i32;
+    k = unsafe { ext(5) } as i32;
     if (k > 0) { return n / d; }
     return 1;
 }|};
@@ -44860,6 +46510,228 @@ fn main() -> i32 {
    of every operation in the order they run, and judges each when the operation
    uses it (#2256, #2257, #2254, #2248, #2184, #1747, #1778, #2200). Each
    program has its operands in one expression. *)
+(* GitHub issue #2182: a plain field of a per-CPU element is read and written
+   by value, and only a cell is lent (docs/MEMORY_MODEL.md, P1 to P3). *)
+let per_cpu_borrow_tests =
+  let prelude = {|struct no_copy Word { private w: AtomicWord; }
+    struct no_copy AtomicWord { private value: usize; }
+    struct In { v: u64; w: u64; }
+    struct cpu_authority Cpu { private id: {0..<1 as usize}; }
+    struct Kept { private data: In guarded_by(held); private held: AtomicWord; }
+    struct Loose { data: In; held: AtomicWord; }
+    struct per_cpu Slot {
+      value: u64; inner: In; rows: [In; 2]; bytes: [u8; 8];
+      word: AtomicWord; words: [AtomicWord; 2]; lock: Word;
+      kept: Kept; loose: Loose;
+    }
+    private let mut slots: [Slot; 1];
+    let mut elsewhere: AtomicWord;
+    private linear struct Held[k: addr] guards(Kept.held) { private unit: usize; }
+    fn take(k: &Kept @ i) -> Held[i] { let mut h: Held[i] = { 0 }; return h; }
+    fn give(h: sink Held[i]) {}
+    fn data_of(h: borrow Held[i], k: &Kept @ i) -> &mut In @ i {
+      return &guarded_ref(h, k.data);
+    }
+    private fn preempt_off_enter() -> Cpu { let mut c: Cpu = { 0 }; return c; }
+    private fn preempt_off_exit() {}
+    fn look(p: borrow &In) -> u64 { return p.v; }
+    fn sum(s: borrow []const u8) -> usize { return s.len; }
+    fn bump(p: &AtomicWord) { atomic_word_store(p, 1); }
+    |} in
+  let refused name field body = Alcotest.test_case name `Quick
+      (expect_type_error ("the plain per-CPU field 'slots[cpu]." ^ field ^ "'") (prelude ^ body)) in
+  let accepted name body = Alcotest.test_case name `Quick (expect_ok (prelude ^ body)) in
+  [ refused "the issue's first program" "inner"
+      {|fn f() {
+          let mut spare: In = { 0, 0 };
+          let mut q: &mut In = &spare;
+          preempt_off (c) { q = &slots[c].inner; }
+          q.v = 1;
+        }|};
+    refused "a borrow that stays in the block" "inner"
+      "fn f() { preempt_off (c) { let q: &mut In = &slots[c].inner; q.v = 1; } }";
+    refused "a shared borrow" "inner"
+      "fn f() { preempt_off (c) { let q: &In = &slots[c].inner; look(q); } }";
+    refused "an argument" "inner" "fn f() { preempt_off (c) { look(&slots[c].inner); } }";
+    refused "stored in a struct of the caller" "bytes"
+      {|struct Box { s: []u8; }
+        fn f(b: &mut Box) { preempt_off (c) { b.s = slots[c].bytes as []u8; } }|};
+    refused "returned as a slice" "bytes" "fn f(c: Cpu) -> []u8 { return slots[c].bytes as []u8; }";
+    refused "returned as a raw pointer" "inner"
+      "fn f(c: Cpu) -> *In { return &slots[c].inner; }";
+    refused "kept in a local struct" "bytes"
+      {|struct Box { s: []u8; }
+        fn f() { preempt_off (c) { let mut b: Box = { slots[c].bytes as []u8 }; b.s[0] = 1; } }|};
+    refused "a nested per-CPU field" "inner.v"
+      "fn f() { preempt_off (c) { let q: *u64 = &slots[c].inner.v; } }";
+    refused "an element" "rows"
+      "fn f() { preempt_off (c) { let q: &mut In = &slots[c].rows[1]; q.v = 1; } }";
+    refused "a slice" "bytes" "fn f() { preempt_off (c) { sum(slots[c].bytes as []u8); } }";
+    refused "a part of a slice" "bytes"
+      "fn f() { preempt_off (c) { sum(slots[c].bytes[2..<4]); } }";
+    refused "inside unsafe" "value"
+      "fn f() !{unsafe} { preempt_off (c) { unsafe { let q = &slots[c].value as *u64; *q = 1; } } }";
+    refused "plain data beside a cell that does not guard it" "loose"
+      "fn f() { preempt_off (c) { let q: &Loose = &slots[c].loose; bump(&q.held); } }";
+    accepted "by value"
+      {|fn f() -> u64 {
+          preempt_off (c) {
+            let mut whole: In = slots[c].inner;
+            slots[c].inner = whole;
+            slots[c].inner.v = slots[c].value + 1;
+            slots[c].rows[1].w = 2;
+            slots[c].bytes[3] = 4;
+          }
+          return 0;
+        }|};
+    accepted "cells"
+      {|fn f() { preempt_off (c) {
+          bump(&slots[c].word); bump(&slots[c].words[1]);
+          let l: &Word = &slots[c].lock;
+        } }|};
+    Alcotest.test_case "a cell is not lent exclusively" `Quick
+      (expect_type_error "is borrowed with `&` only"
+        (prelude ^ "fn f() { preempt_off (c) { let q: &mut AtomicWord = &slots[c].word; bump(q); } }"));
+    Alcotest.test_case "a cell after the block" `Quick
+      (expect_type_error "cannot be used after"
+        (prelude ^ {|fn f() {
+            let mut q: &AtomicWord = &elsewhere;
+            preempt_off (c) { q = &slots[c].word; }
+            bump(q);
+          }|}));
+    accepted "data behind a claim"
+      {|fn f() { preempt_off (c) {
+          let k: &Kept = &slots[c].kept;
+          let h = take(k);
+          let d = data_of(h, k);
+          d.v = 1;
+          give(h);
+        } }|};
+  ]
+
+(* GitHub issue #2182, rule P4: a plain field that an interrupt uses too. *)
+let per_cpu_interrupt_tests =
+  let prelude = {|struct no_copy AtomicWord { private value: usize; }
+    struct cpu_authority Cpu { private id: {0..<1 as usize}; }
+    struct per_cpu Slot { value: u64; other: u64; note: AtomicWord; }
+    private let mut slots: [Slot; 1];
+    private fn preempt_off_enter() -> Cpu { let mut c: Cpu = { 0 }; return c; }
+    private fn preempt_off_exit() {}
+    let mut masked: AtomicWord;
+    private linear struct Mask[unit: usize] { private flags: usize; }
+    fn mask() -> Mask[0] !{irq_masking_guard} {
+      let mut m: Mask[0] = { atomic_word_load(&masked) }; atomic_word_store(&masked, 1); return m;
+    }
+    private fn word(m: sink Mask[0]) -> usize { return m.flags; }
+    fn unmask(m: sink Mask[0]) !{restores_saved_irq} {
+      atomic_word_store(&masked, word(m));
+    }
+    private linear view PreemptCountZero;
+    must_use variant PreemptCount { Open; Zero(PreemptCountZero); }
+    fn count_zero(count: usize) -> PreemptCount {
+      if (count != 0) { return PreemptCount::Open; }
+      return PreemptCount::Zero(view PreemptCountZero);
+    }
+    inline fn spent(proof: sink PreemptCountZero) {}
+    |} in
+  (* Each program has only the helpers that it uses: an unused one is an
+     unmasked access too. *)
+  let bump = "fn bump() { preempt_off (c) { slots[c].value = 1; } }\n"
+  and reader = "fn read() -> u64 { preempt_off (c) { return slots[c].value; } }\n"
+  and switch = "fn switch_to(proof: sink PreemptCountZero, v: u64) {
+      preempt_off (c) { slots[c].value = v; } spent(proof); }\n"
+  and proven = {|match count_zero(0) {
+      PreemptCount::Open => {} PreemptCount::Zero(p) => { switch_to(p, 1); } }|} in
+  let tick body = "fn tick() !{interrupt} { " ^ body ^ " }\n" in
+  let refused name message body = Alcotest.test_case name `Quick
+      (expect_type_error message (prelude ^ body)) in
+  let accepted name body = Alcotest.test_case name `Quick (expect_ok (prelude ^ body)) in
+  let written = "'slots[cpu].value' is written here while interrupts are not known"
+  and read = "'slots[cpu].value' is read here while interrupts are not known" in
+  let stop body = "fn stop() !{nmi} { preempt_off (c) { " ^ body ^ " } }\n"
+  and nmi_meets here other does = Printf.sprintf
+      "'slots[cpu].value' is %s here, and '%s' %s it from an nmi function" here other does in
+  [ refused "the issue's second program" "'slots[cpu].value' is"
+      {|fn handler(cpu: Cpu) !{interrupt} { slots[cpu].value = slots[cpu].value + 1; }
+        fn g() { preempt_off (c) { slots[c].value = slots[c].value + 1; } }|};
+    refused "through helpers on both sides" written
+      (bump ^ tick "bump();" ^ "fn g() { bump(); }");
+    refused "written by the handler, read with preemption off only" read
+      (reader ^ tick "preempt_off (c) { slots[c].value = 1; }" ^ "fn g() -> u64 { return read(); }");
+    refused "read by the handler, written with preemption off only" written
+      (reader ^ tick "let v = read();" ^ "fn g() { preempt_off (c) { slots[c].value = 1; } }");
+    refused "the handler hands on the function" written
+      (bump ^ "fn none() {}\n" ^ tick "let mut hook: fn() = none; hook = bump;");
+    refused "a switch from an interrupt without the proof" read
+      ("fn switch_bare(v: u64) { preempt_off (c) { slots[c].value = v; } }\n"
+       ^ reader ^ "fn quiet() -> u64 { let m = mask(); let v = read(); unmask(m); return v; }\n"
+       ^ "fn g() -> u64 { return read(); } fn masked_tick() !{interrupt} { switch_bare(1); }");
+    refused "the proof of one call does not cover another" read
+      (switch ^ reader ^ tick (proven ^ " preempt_off (c) { slots[c].value = 2; }")
+       ^ "fn g() -> u64 { return read(); }");
+    refused "one of two callers is not masked" written
+      (bump ^ tick "bump();"
+       ^ "fn g() { let m = mask(); bump(); unmask(m); } fn h() { bump(); }");
+    refused "after the mask is given back" read
+      (bump ^ tick "bump();"
+       ^ "fn g() -> u64 { let m = mask(); unmask(m); preempt_off (c) { return slots[c].value; } }");
+    accepted "what only a proven switch writes is read with preemption off"
+      (switch ^ reader ^ tick proven ^ "fn g() -> u64 { return read(); }");
+    accepted "masked, also through a helper"
+      (bump ^ tick "bump();" ^ "fn g() { let m = mask(); bump(); unmask(m); }");
+    accepted "both sides read"
+      (reader ^ tick "let v = read();" ^ "fn g() -> u64 { return read(); }");
+    accepted "another field"
+      (bump ^ tick "bump();" ^ "fn g() { preempt_off (c) { slots[c].other = 1; } }");
+    accepted "a cell"
+      (tick "preempt_off (c) { atomic_word_store_relaxed(&slots[c].note, 1); }"
+       ^ "fn g() -> usize { preempt_off (c) { return atomic_word_load_relaxed(&slots[c].note); } }");
+    accepted "no interrupt" (bump ^ "fn g() { bump(); }");
+    (* GitHub issue #2562: a mask does not stop an nmi function. *)
+    refused "read by an nmi function, written masked" (nmi_meets "written" "stop" "reads")
+      (stop "let v = slots[c].value;" ^ "fn g() { let m = mask(); preempt_off (c) { slots[c].value = 1; } unmask(m); }");
+    refused "written by an nmi function, read masked" (nmi_meets "read" "stop" "writes")
+      (stop "slots[c].value = 1;"
+       ^ "fn g() -> u64 { let m = mask(); let mut v: u64 = 0; preempt_off (c) { v = slots[c].value; } unmask(m); return v; }");
+    refused "an interrupt function's access" (nmi_meets "written" "read" "reads")
+      (reader ^ "fn stop() !{nmi} { let v = read(); }\n" ^ tick "preempt_off (c) { slots[c].value = 1; }");
+    refused "the proof of a zero count does not stop an nmi function" (nmi_meets "written" "read" "reads")
+      (switch ^ reader ^ "fn stop() !{nmi} { let v = read(); }\n" ^ tick proven);
+    refused "one function that an nmi function and other code enter" (nmi_meets "written" "bump" "writes")
+      (bump ^ "fn stop() !{nmi} { bump(); }\n" ^ "fn g() { let m = mask(); bump(); unmask(m); }");
+    refused "one helper on the way of both" (nmi_meets "written" "bump" "writes")
+      (bump ^ "fn via() { bump(); }\nfn stop() !{nmi} { via(); }\n" ^ tick "via();");
+    accepted "a field that only nmi functions use"
+      (bump ^ reader ^ "fn stop() !{nmi} { bump(); let v = read(); }\n"
+       ^ tick "stop();" ^ "fn g() { preempt_off (c) { slots[c].other = 1; } }");
+    accepted "an nmi function and other code both read"
+      (reader ^ "fn stop() !{nmi} { let v = read(); }\n" ^ "fn g() -> u64 { return read(); }");
+    accepted "an nmi function reads a cell"
+      (stop "let v = atomic_word_load_relaxed(&slots[c].note);"
+       ^ "fn g() { preempt_off (c) { atomic_word_store_relaxed(&slots[c].note, 1); } }");
+    (* #2228: csrci_sstatus_sie masks for this rule too, csrsi_sstatus_sie
+       ends it, and a whole write shows nothing. *)
+    Alcotest.test_case "RISC-V: SIE cleared, set and written" `Quick (fun () ->
+      with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+        let program body = prelude ^ bump ^ tick "bump();" ^ "fn g() { " ^ body ^ " }" in
+        ignore (held_guard_sites
+          [("p.tkb", program "csrci_sstatus_sie(); bump(); csrsi_sstatus_sie();")]);
+        List.iter (fun body -> expect_type_error written (program body) ())
+          ["csrci_sstatus_sie(); csrsi_sstatus_sie(); bump();"; "csrw_sstatus(0); bump();"]));
+    Alcotest.test_case "a forged proof" `Quick (fun () ->
+      (* The view is made in its own file only. *)
+      let judge use = ignore (held_guard_sites [("cpu.tkb", prelude ^ switch); ("driver.tkb", use)]) in
+      judge (tick proven);
+      match judge (tick "switch_to(view PreemptCountZero, 1);") with
+      | () -> Alcotest.fail "a proof made in another file was accepted"
+      | exception Types.TypeError (_, message) ->
+          Alcotest.(check bool) message true (contains_substring message "PreemptCountZero"));
+    Alcotest.test_case "the proof must be a private linear view" `Quick (fun () ->
+      List.iter (fun declared -> expect_type_error "must be a `private linear view`" declared ())
+        ["linear view PreemptCountZero;"; "private affine view PreemptCountZero;";
+         "struct PreemptCountZero { a: u8; }"; "variant PreemptCountZero { A; }"]);
+  ]
+
 let operand_order_tests =
   let owned = {|let mut pool: [u8; 8]; let mut zeros: [u8; 8]; let mut tab: [usize; 8];
 struct Rec { k: usize; b: [u8; 8]; arr: [Rec2; 4]; } struct Rec2 { k: usize; q: [u8; 8]; }
@@ -44986,7 +46858,7 @@ fn wants(x: usize, g: sink Irq[k]) !{interrupt} { let r = unmask(g); }
       {|fn f() { let o = own(1); let r = node(o); r.arr[0].q[1] = give(o) as u8; }|};
     refused owned "an owner, deref store"
       "after 'o' is consumed"
-      {|fn f() { let o = own(1); let p = node(o) as *Rec as *usize; *p = give(o); }|};
+      {|fn f() !{unsafe} { let o = own(1); let p = node(o) as *Rec as *usize; unsafe { *p = give(o); } }|};
     refused owned "an owner, accessor store"
       "after 'o' is consumed"
       {|fn f() { let o = own(1); node(o).k = give(o); }|};
@@ -45215,7 +47087,8 @@ fn finish(a: sink GA[l], n: usize) { give_a(a); }
   let irqs = {|linear view Irq[l: addr];
 private let mut word: usize;
 fn mask() -> Irq[&word] !{irq_masking_guard} { return view Irq[&word]; }
-extern fn finish(g: sink Irq[l], n: usize) !{restores_saved_irq};
+extern fn finish_asm(g: sink Irq[l], n: usize) !{restores_saved_irq};
+fn finish(g: sink Irq[l], n: usize) !{restores_saved_irq, unsafe} { unsafe { finish_asm(g, n); } }
 fn sleepy() -> usize !{requires_irq_unmasked} { return 1; }
 |} in
   [
@@ -45259,8 +47132,9 @@ let ir_interp_tests =
         let outcome = Ir_interp.run ~limit program ~entry
             ~output:(fun _ text -> Buffer.add_string out text) in
         (outcome, Buffer.contents out)) in
-  let prelude = "extern fn linux_exit(code: i32) -> void;
+  let prelude = "extern fn linux_exit_asm(code: i32) -> void;
     extern fn linux_write(fd: i32, buf: *u8, len: usize) -> isize;
+    inline fn linux_exit(code: i32) !{unsafe} { unsafe { linux_exit_asm(code); } }
     " in
   let exits ?(output = "") ?broken_checker name status src =
     Alcotest.test_case name `Quick (fun () ->
@@ -45312,7 +47186,7 @@ let ir_interp_tests =
     fn f() -> u8 { if (i < 8) { bump(); return buf[i]; } return 1; }
     fn main() !{unsafe} { linux_exit(f() as i32); }" in
   let earlier store = "let mut buf: [u8; 8];
-    fn f() -> u8 { let mut v: usize = 0; let p: *usize = &v;
+    fn f() -> u8 !{unsafe} { let mut v: usize = 0; let p: *usize = &v;
       if (v < 8) { " ^ store ^ " return buf[v]; } return 1; }
     fn main() !{unsafe} { linux_exit(f() as i32); }" in
   let token second = "linear struct Tok[n: usize] { slot: usize @ n; }
@@ -45323,6 +47197,18 @@ let ir_interp_tests =
     fn main() !{unsafe} { let t = make(3); " ^ second ^ " }" in
   let copy target = "fn main() !{unsafe} { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
       slice_copy(a[" ^ target ^ "], a[0..<4]); linux_exit(a[7] as i32); }" in
+  (* #2468: reads the byte [at] bytes after the byte [from] in memory. *)
+  let byte_after ?(decls = "") body from at = Printf.sprintf "struct P { a: u8; b: u64; }
+    struct Q { a: u32; b: u32; } struct Outer { n: u64; p: P; }
+    variant V { Y(P); Small(u8); N; } %s
+    fn cleared() -> P { let mut s: P; zero_fill(&s as []u8); s.a = 1; s.b = 2; return s; }
+    fn main() !{unsafe} { let mut v: P; zero_fill(&v as []u8); v.a = 3; v.b = 2;
+      let mut n: u8 = 0; %s let q: usize = (&%s as *u8 as usize) + %d;
+      unsafe { n = *(q as *u8); } linux_exit(n as i32); }" decls body from at in
+  let element body = byte_after ~decls:"fn peek(s: borrow []P) -> u8 !{unsafe} {
+      let mut n: u8 = 0; if (1 < s.len) { let q: usize = (&s[1].a as *u8 as usize) + 1;
+        unsafe { n = *(q as *u8); } } return n; }"
+    ("let mut w: [P; 2]; zero_fill(&w as []u8); " ^ body ^ " n = peek(w as []P);") "v.a" 0 in
   let vector body = "struct V { len: usize; other: usize; }
     fn both(a: &mut V, b: &mut V) { a.len = 1; b.other = 2; }
     fn push(a: &mut V, n: usize) { a.len = a.len + n; }
@@ -45350,10 +47236,10 @@ let ir_interp_tests =
       deliver(); let n: usize = me.slot; leave(c); linux_exit(n as i32); }" in
   let lock_of between = "linear view G[l: addr]; struct Slot { m: i32; }
     let mut slots: [Slot; 4];
-    fn add(p: *i32, d: i32) { *p = *p + d; }
+    fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
     fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
     fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
-    fn set(p: *{0..<4 as usize}) { *p = 3; }
+    fn set(p: *{0..<4 as usize}) !{unsafe} { unsafe { *p = 3; } }
     fn main() !{unsafe} { let mut i: {0..<4 as usize} = 0;
       let g = lock(&slots[i].m); " ^ between ^ " unlock(g, &slots[i].m);
       linux_exit(slots[0].m); }" in
@@ -45379,7 +47265,7 @@ let ir_interp_tests =
     fn read_last(n: usize, h: Handle) -> usize { return h.slot; }
     fn main() !{unsafe} { let mut me: Handle = { 5 }; linux_exit(" ^ use ^ " as i32); }" in
   let condition body = "let mut buf: [u8; 8];
-    fn bump(p: *usize) -> bool { *p = 100; return true; }
+    fn bump(p: *usize) -> bool !{unsafe} { unsafe { *p = 100; } return true; }
     fn same(p: *usize) -> bool { return true; }
     fn f(v0: usize) -> u8 { let mut v: usize = v0; " ^ body ^ " }
     fn main() !{unsafe} { linux_exit(f(1) as i32); }" in
@@ -45412,6 +47298,13 @@ let ir_interp_tests =
        fn poke(out: borrow []u8) { if (out.len > 1) { out[1] = 9; } }
        fn main() { let a: &Pipe2135 = &p2135; let b: &Pipe2135 = &p2135;
          let n = work(a); let m = work(b); linux_exit((n + m + work(a)) as i32); }");
+    (* #2509: what a guard lends through a function. *)
+    exits "a reference that a guard lends" 12
+      (guards_base ^ "fn work(c: &Two2509 @ i) -> usize { let g = ta2509(c);
+         let r = part2509(g, c); r.a = r.a + 4; r.b = 2; let n = r.a + r.b; ga2509(c, g); return n; }
+       fn main() { work(&w2509); linux_exit((work(&w2509) + guards_rest(&w2509)) as i32); }
+       fn guards_rest(c: &Two2509 @ i) -> usize { let g = tb2509(c); guarded_ref(g, c.y) = 2;
+         let n = guarded_ref(g, c.y); gb2509(c, g); return n; }");
     exits "for over a slice of refined elements" 23
       "let z: [{0..<2 as u64}; 3] = { 1, 0, 1 };
        let y: [{5..<9 as u8}; 3] = { 7, 8, 5 };
@@ -45488,7 +47381,7 @@ let ir_interp_tests =
       (fact "i = 100;");
     exits ~broken_checker:true "control: the fact still holds" 0 (fact "i = 7;");
     checker_misses unproven "a fact that a store through an earlier pointer made false (#1714)"
-      "which had ended: a read" (earlier "*p = 100;");
+      "which had ended: a read" (earlier "unsafe { *p = 100; }");
     exits ~broken_checker:true "control: a store by name keeps the fact" 0 (earlier "v = 7;");
     checker_misses unproven "a divisor copied before its source changed (#1714)"
       "a division by zero"
@@ -45532,7 +47425,7 @@ let ir_interp_tests =
       (raw "let p: *u8 = buf; p[3] = 1; buf[3] = 2; p[3] = 3;");
     violates "a raw pointer to an element reaches past it" "outside what was borrowed"
       (raw "let p: *u8 = &buf[0]; p[3] = 1;");
-    exits "control: a raw pointer that is not used again" 2
+    exits "control: a raw pointer that is not used again, run" 2
       (raw "let p: *u8 = &buf[0]; *p = 1; buf[0] = 2;");
     exits "control: a raw pointer made from a raw pointer" 5
       ("struct P { a: u8; b: u8; }
@@ -45576,7 +47469,7 @@ let ir_interp_tests =
     checker_misses unproven "the same: a guard (#2015)" "'{0..<8 as usize}'"
       (condition "if (v >= 8 || bump(&v) == false) { return 0; } return buf[v];");
     checker_misses unproven "the same: a divisor (#2015)" "a division by zero"
-      "fn zero(p: *u32) -> bool { *p = 0; return true; }
+      "fn zero(p: *u32) -> bool !{unsafe} { unsafe { *p = 0; } return true; }
        fn quot(n: u32, k: u32) -> u32 {
          if (k != 0 && zero(&k)) { return n / k; } return 7; }
        fn main() !{unsafe} { linux_exit(quot(4, 2) as i32); }";
@@ -45627,6 +47520,44 @@ let ir_interp_tests =
       (position "let q = p.r[0..<fill(&p)]; g[3] = q[0];");
     exits ~broken_checker:true "control: the value is computed first" 5
       (position "let v = fill(&p) as u8; g[p.n] = v;");
+    (* GitHub issue #2468: a stored value brings no padding. *)
+    violates "the padding of a struct copy (#2468)" "before it was written"
+      (byte_after "let mut w: P; w = v;" "w.a" 1);
+    violates "the same over a cleared struct (#2468)" "before it was written"
+      (byte_after "let mut w: P; zero_fill(&w as []u8); w = v;" "w.a" 7);
+    violates "the padding of a declared copy (#2468)" "before it was written"
+      (byte_after "let mut w: P = v;" "w.a" 1);
+    violates "the padding of a call result (#2468)" "before it was written"
+      (byte_after "let mut w: P = cleared();" "w.a" 1);
+    violates "the padding of a by-value argument (#2468)" "before it was written"
+      (byte_after ~decls:"fn look(p: P) -> u8 !{unsafe} { let mut c: P = p; let mut n: u8 = 0;
+           let q: usize = (&p.a as *u8 as usize) + 1; unsafe { n = *(q as *u8); } return n; }"
+         "n = look(v);" "v.a" 0);
+    violates "the padding of a struct in a struct (#2468)" "before it was written"
+      (byte_after "let mut w: Outer; zero_fill(&w as []u8); w.p = v;" "w.p.a" 1);
+    violates "the padding of an array element (#2468)" "before it was written"
+      (element "w[1] = v;");
+    violates "the padding of a variant payload (#2468)" "before it was written"
+      (byte_after "let x: V = V::Y(v); match (x) { V::Y(mut w) => {
+           let q: usize = (&w.a as *u8 as usize) + 1; unsafe { n = *(q as *u8); } }
+         V::Small(b) => { n = b; } V::N => {} }" "v.a" 0);
+    violates "the padding of a tuple part (#2468)" "before it was written"
+      (byte_after ~decls:"fn two(p: P) -> (V, u8) { return (V::Y(p), 1); }"
+         "let (x, k) = two(v); n = k; match (x) { V::Y(mut w) => {
+           let q: usize = (&w.a as *u8 as usize) + 1; unsafe { n = *(q as *u8); } }
+         V::Small(b) => { n = b; } V::N => {} }" "v.a" 0);
+    violates "the padding of what slice_copy wrote (#2468)" "before it was written"
+      (element "let mut s: [P; 2]; zero_fill(&s as []u8); slice_copy(w as []P, s as []const P);");
+    exits "control: array elements that were cleared (#2468)" 3 (element "");
+    exits "control: padding that was cleared (#2468)" 0 (byte_after "" "v.a" 1);
+    exits "control: a field store leaves cleared padding (#2468)" 0
+      (byte_after "v.a = 9; v.b = 8;" "v.a" 1);
+    exits "control: a copy has every field (#2468)" 3
+      (byte_after "let mut w: P; w = v;" "w.a" 0);
+    exits "control: a copied struct without padding (#2468)" 7
+      (byte_after "let mut s: Q = { 5, 7 }; let mut w: Q; w = s;" "w.a" 4);
+    exits "control: a struct cleared again after the copy (#2468)" 0
+      (byte_after "let mut w: P = v; zero_fill(&w as []u8);" "w.a" 1);
     checker_misses (expect_type_error "after 'f' is consumed")
       "a slice whose bound releases its owner (#2257)" "had ended"
       (frame "let q = bytes(f); n = first(q[finish(f)..<16]); }" "n");
@@ -45647,7 +47578,7 @@ let ir_interp_tests =
        fn main() !{unsafe} { linux_exit(get(9) as i32); }";
     (* What it cannot run stops it. *)
     stops Refused "an external function" "external function 'other'"
-      "extern fn other() -> i32; fn main() !{unsafe} { linux_exit(other()); }";
+      "extern fn other() -> i32; fn main() !{unsafe} { linux_exit(unsafe { other() }); }";
     stops Refused "a device register" "device register at 0x9000000"
       "fn main() !{unsafe} { unsafe { let r: *io u8 = 0x09000000 as *io u8; *r = 1; } }";
     stops Refused "a published record" "a published record"
@@ -45656,7 +47587,7 @@ let ir_interp_tests =
     stops Refused ~limit:1000 "a program that is too long" "limit of instructions"
       "fn main() { while (true) { } }";
     (* The lowering, checked by running it *)
-    exits "output" 0 ~output:"hi" "fn main() !{unsafe} { linux_write(1, \"hi\", 2); }";
+    exits "output" 0 ~output:"hi" "fn main() !{unsafe} { unsafe { linux_write(1, \"hi\", 2); } }";
     exits "a byte view has every byte of a layout only the target knows (D3010)" 16
       "struct W { a: usize; b: usize; }
        fn count(b: []const u8) -> usize { return b.len; }
@@ -45821,7 +47752,7 @@ fn take() -> Slot[0] { let mut s: Slot[0] = {0}; return s; }
 fn give(s: sink Slot[0]) {}
 fn row_of(s: borrow Slot[u]) -> &mut Row @ u { return &rows[s.index]; }
 fn retain(l: *Lock) { kept = l; }
-fn late() { kept.value = 5; }
+fn late() !{unsafe} { unsafe { kept.value = 5; } }
 fn main() -> i32 {|} ~after:{|  late();
   let s2 = take(); let v = row_of(s2).lock.value; give(s2);
   return v as i32;
@@ -45839,7 +47770,7 @@ fn migrate(to: {0..<4 as usize}) { current = to; }
 struct per_cpu Store { v: u32; }
 private let mut store: [Store; 4];
 fn see(k: {0..<4 as usize}) -> usize { migrate(k); preempt_off (c) { return store[c].v as usize; } }|} ~after:{||} [
-      "by_name", {|fn by_name() -> usize { let p = store; p[2].v = 7; return see(2); }|}, Some "is reached only as `store[cpu]`";
+      "by_name", {|fn by_name() -> usize !{unsafe} { let p = store; unsafe { p[2].v = 7; } return see(2); }|}, Some "is reached only as `store[cpu]`";
       "by_slice", {|fn by_slice() -> usize { let s = store[0..<4]; s[3].v = 8; return see(3); }|}, Some "is reached only as `store[cpu]`";
       "by_loop", {|fn by_loop() -> usize { let mut t: usize = 0; for x in store[0..<4] { t = t + (x.v as usize); } return t; }|}, Some "is reached only as `store[cpu]`";
       "by_fill", {|fn by_fill() -> usize { zero_fill(store); return see(1); }|}, Some "is reached only as `store[cpu]`";
@@ -45849,10 +47780,12 @@ fn see(k: {0..<4 as usize}) -> usize { migrate(k); preempt_off (c) { return stor
     ];
     (* #2188 *)
     issue 2188 ~before:{|struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
-let mut current: {0..<4 as usize} = 0;
-private fn preempt_off_enter() -> CpuHere { let mut c: CpuHere = { current }; return c; }
+struct no_copy AtomicWord { private value: usize; }
+let mut current: AtomicWord;
+private fn preempt_off_enter() -> CpuHere {
+  let mut c: CpuHere = { atomic_word_load(&current) & 3 }; return c; }
 private fn preempt_off_exit() {}
-fn migrate(to: {0..<4 as usize}) { current = to; }
+fn migrate(to: {0..<4 as usize}) { atomic_word_store(&current, to); }
 struct per_cpu Store { v: u32; }
 private let mut store: [Store; 4];
 fn see(k: {0..<4 as usize}) -> usize { migrate(k); preempt_off (c) { return store[c].v as usize; } }
@@ -45866,12 +47799,12 @@ fn may_sleep() !{may_block} { migrate(2); }|} ~after:{||} [
     store[k].v = 7;                 // writes the element of CPU 0
     return see(0) * 16 + see(2);
 }|}, Some "after the scope of";
-      "slot_kept", {|fn slot_kept() -> usize {
+      "slot_kept", {|fn slot_kept() -> usize !{unsafe} {
     migrate(1);
     let mut p: *u32;
     preempt_off (c) { p = &store[c].v; }
     may_sleep();
-    *p = 5;
+    unsafe { *p = 5; }
     return see(1) * 16 + see(2);
 }|}, Some "pointer 'p' is derived from linear value 'c' and cannot be used after ";
       "leak out param", {|fn leak(o: *CpuHere, c: CpuHere) { *o = c; }|}, Some "function 'leak' cannot take a pointer to the CPU authority: a store th";
@@ -45884,8 +47817,9 @@ fn may_sleep() !{may_block} { migrate(2); }|} ~after:{||} [
     store[k].v = 7;                 // writes the element of CPU 0
     return see(0) * 16 + see(2);
 }|}, Some "after the scope of";
-      "field to helper in block", {|fn bump(p: borrow *u32) { *p = *p + 1; }
-fn g() { preempt_off (c) { bump(&store[c].v); } }|}, None;
+      "field to helper in block", {|fn bump(p: borrow *u32) !{unsafe} { unsafe { *p = *p + 1; } }
+fn g() { preempt_off (c) { bump(&store[c].v); } }|},
+        Some "the plain per-CPU field 'store[cpu].v' is read and written by value";
     ];
     (* #2245 *)
     issue 2245 ~before:{|struct Rec { value: usize; next: usize; }
@@ -45969,7 +47903,7 @@ fn f() -> usize { let mut s: P = {3, 4}; let v: V = V::A(&s); match v { V::A(q) 
       "back", {|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];
-noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn drop(g: sink G[l]) { }
@@ -46021,7 +47955,7 @@ fn main() -> i32 { fill(); f(); return got; }|}, Some "static value mismatch";
       "back without write", {|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];
-noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn drop(g: sink G[l]) { }
@@ -46043,7 +47977,7 @@ fn main() -> i32 {
       "write first", {|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];
-noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn drop(g: sink G[l]) { }
@@ -46068,7 +48002,7 @@ fn main() -> i32 {
     issue 2291 ~before:{|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];|} ~after:{||} [
-      "base", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+      "base", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn f(i: {0..<2 as usize}) {
@@ -46083,7 +48017,7 @@ fn main() -> i32 {
   return 0;
 }|}, Some "static value mismatch";
       "global", {|let mut cur: *Slot;
-noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn next() { cur = &slots[2]; }
@@ -46095,43 +48029,43 @@ fn main() -> i32 {
   if (slots[0].m == 1 && slots[2].m == 0 - 1) { return 90; }
   return 0;
 }|}, Some "static value mismatch";
-      "raw pointer", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+      "raw pointer", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn f(i: {0..<2 as isize}) { let mut q: *Slot = &slots[0]; let g = lock(&q[i].m); q = &slots[2]; unlock(g, &q[i].m); }|}, Some "static value mismatch";
-      "shadow", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+      "shadow", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn f(s: [Slot; 2..], t: [Slot; 2..], i: {0..<2 as usize}) { let g = lock(&s[i].m); { let s = t; unlock(g, &s[i].m); } }|}, Some "static value mismatch";
-      "sets(&s)", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+      "sets(&s)", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 fn sets(p: *[Slot; 2..]) { *p = slots[2..<4]; }
 noinline fn f(i: {0..<2 as usize}) { let mut s: [Slot; 2..] = slots[0..<2]; let g = lock(&s[i].m); sets(&s); unlock(g, &s[i].m); }|}, Some "static value mismatch";
-      "global slice", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+      "global slice", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 let mut gs: [Slot; 2..] = slots[0..<2];
 fn nx() { gs = slots[2..<4]; }
 noinline fn f(i: {0..<2 as usize}) { let g = lock(&gs[i].m); nx(); unlock(g, &gs[i].m); }|}, Some "static value mismatch";
-      "local struct", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+      "local struct", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 struct H { s: [Slot; 2..]; }
 noinline fn f(i: {0..<2 as usize}) { let mut h: H = { slots[0..<2] }; let g = lock(&h.s[i].m); h.s = slots[2..<4]; unlock(g, &h.s[i].m); }|}, Some "static value mismatch";
-      "global struct", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+      "global struct", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 struct H { s: [Slot; 2..]; }
 let mut gh: H = { slots[0..<2] };
 fn nx() { gh.s = slots[2..<4]; }
 noinline fn f(i: {0..<2 as usize}) { let g = lock(&gh.s[i].m); nx(); unlock(g, &gh.s[i].m); }|}, Some "static value mismatch";
-      "no write", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+      "no write", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn f(i: {0..<2 as usize}) { let mut s: [Slot; 2..] = slots[0..<2]; let g = lock(&s[i].m); unlock(g, &s[i].m); }|}, None;
       "let c = cur", {|let mut cur: *Slot;
-noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn next() { cur = &slots[2]; }
@@ -46203,7 +48137,10 @@ fn main() -> i32 {
   let v = guarded_ref(k, rec.arr)[1];
   give(k);
   return v as i32;
-}|}, Some "'rec.arr[1]' is written here while the exclusive borrow of 'rec.arr[0.";
+}|}, Some "a guarded_ref array becomes a slice only as";
+      "a plain slice parameter", {|fn look(s: []const u8) -> usize { return s.len; }
+fn f() { let g = take(); let n = look(guarded_ref(g, rec.arr)[0..<4]); give(g); }|},
+        Some "a guarded_ref array becomes a slice only as";
       "bound, used only under guard", {|fn f() { let g = take(); let s = guarded_ref(g, rec.arr)[0..<4]; s[1] = 9; give(g); }|}, Some "a guarded_ref array becomes a slice only as";
       "borrowed", {|fn put(s: borrow [u8; 4..]) { s[0] = 1; }
 fn f() { let g = take(); put(guarded_ref(g, rec.arr)[0..<4]); give(g); }|}, None;
@@ -46514,8 +48451,8 @@ let mut regs: [io u32; 4];|} [
       "a field behind *io, range", "fn f(p: *io Plain) -> usize !{unsafe} { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
       "a register array, cast", "fn f(p: *io Rg) -> usize !{unsafe} { let s = unsafe { p.ar as []u32 }; return s.len; }", Some io;
       "a register array, range", "fn f(p: *io Rg) -> usize !{unsafe} { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
-      "a register array of a handle, cast", "fn f(h: &IoHandle(Rg)) -> usize { let s = h.ar as []u32; return s.len; }", Some io;
-      "a register array of a handle, range", "fn f(h: &IoHandle(Rg)) -> usize { let s = h.ar[0..<2]; return s.len; }", Some io;
+      "a register array of a handle, cast", "struct IoHandle__Rg { private address: usize; }\nfn f(h: &IoHandle(Rg)) -> usize { let s = h.ar as []u32; return s.len; }", Some io;
+      "a register array of a handle, range", "struct IoHandle__Rg { private address: usize; }\nfn f(h: &IoHandle(Rg)) -> usize { let s = h.ar[0..<2]; return s.len; }", Some io;
       "the bytes of a record", "fn f(p: &One) -> usize { let s = p as []const u8; return s.len; }", Some io;
       "control: ordinary elements", "fn f(s: []u32, p: &mut Plain) -> usize { let n = p.ar[0..<2].len; let t = p.ar as []u32; return s.len + n + t.len; }", None;
       "control: pointers to registers", "fn f(s: []*io u32) -> usize { return s.len; }", None;
@@ -46525,10 +48462,10 @@ let mut regs: [io u32; 4];|} [
 noinline fn f(s: []One) -> u32 { if (0 < s.len) { return s[0].a; } return 0; }|};
       body "#2499: publish_begin of *align(N) T" ["stlr"; "store i64 0"]
         {|struct publish Ev { seq: usize; a: usize; }
-noinline fn f(r: *align(8) Ev) { let w = publish_begin(r); w.a = 3; publish_commit(w, 1); }|};
+noinline fn f(r: *align(8) Ev) !{unsafe} { unsafe { let w = publish_begin(r); w.a = 3; publish_commit(w, 1); } }|};
       body "#2499: publish_copy of *align(N) T" ["ldar"]
         {|struct publish Ev { seq: usize; a: usize; }
-noinline fn f(r: *align(8) Ev, d: *align(8) Ev) -> usize { return publish_copy(r, d); }|};
+noinline fn f(r: *align(8) Ev, d: *align(8) Ev) -> usize !{unsafe} { return unsafe { publish_copy(r, d) }; }|};
       body "#2499: the bytes of *T @ place" ["i64 8"]
         {|struct H { a: u32; b: u32; }
 noinline fn f(p: *H @ l) -> usize !{unsafe} { let s = unsafe { p as []const u8 }; return s.len; }|} ];
@@ -46543,6 +48480,575 @@ struct H { a: u32; b: u32; }|} [
       "a shared reference with a place is not writable", "fn f(p: &H @ l) { let s = p as []u8; if (0 < s.len) { s[0] = 1; } }",
         Some "shared";
       "too short", "fn f(p: *H @ l) !{unsafe} { let s = unsafe { p as [const u8; 9..] }; }", Some "sizeof(H) is not provable" ] ]
+
+(* #2525: every way by which an access to a register can lose `io`. *)
+(* GitHub issues #2438 to #2441: the compiler computes with exact integers. *)
+(* GitHub issue #2461: an error names a file and a line. [codegen]: the code
+   generator reports it, for that target. *)
+let located_error_tests =
+  let case ?codegen name line fragment source = Alcotest.test_case name `Quick (fun () ->
+    let check loc message =
+      Alcotest.(check string) ("file of: " ^ message) "e.tkb" loc.Lexing.pos_fname;
+      Alcotest.(check int) ("line of: " ^ message) line loc.Lexing.pos_lnum;
+      if not (contains_substring message fragment) then
+        Alcotest.failf "%S does not contain %S" message fragment in
+    match codegen with
+    | None -> (match infer_files ["e.tkb", source] with
+        | _ -> Alcotest.fail "the program was accepted"
+        | exception Types.TypeError (loc, message)
+        | exception Types.MultiTypeError ((loc, message) :: _) -> check loc message)
+    | Some target -> with_codegen_target target @@ fun () ->
+        Compilation_state.reset ();
+        let lexbuf = Lexing.from_string source in
+        Lexing.set_filename lexbuf "e.tkb";
+        let prog = Declared_type_resolver.run (Monomorphize.run (Dma_fixed_record.run
+            (Publish_record.run (Parser.program Lexer.read lexbuf)))) in
+        match Llvm_gen.gen_program ~prog_types:(Ir_check.infer_program prog) prog with
+        | _ -> Alcotest.fail "the program was accepted"
+        | exception Llvm_gen.Error message ->
+            (match !Llvm_gen.error_loc with
+             | Some loc -> check loc message
+             | None -> Alcotest.failf "no location: %s" message)) in
+  let accepted name source = Alcotest.test_case name `Quick (fun () ->
+    ignore (infer_files ["e.tkb", source])) in
+  let void name line source = case ("#2074: void as " ^ name) line "'void' is not a type of a value" source in
+  let unknown name line source = case ("#2461: an unknown type as " ^ name) line "unknown type 'Nope'" source in
+  [
+    case "#1756: a character that starts no token" 2 "'$'" "fn p() -> u8 {\n  return 1 $ 2;\n}";
+    case "#1756: an escape that does not exist" 2 "not a character literal"
+      "fn p() -> u8 {\n  return '\\'';\n}";
+    case "#1756: a string without an end" 2 "this string literal has no end"
+      "fn p() -> *u8 {\n  return \"abc;\n}\n";
+    case "#1756: a block comment without an end" 2 "this block comment has no end"
+      "fn p() -> u8 {\n  /* never closed\n  return 1;\n}\n";
+    case "#1756: the line after a string of two lines" 3 "Unbound variable: y"
+      "fn p() -> *u8 { return \"a\n\"; }\nfn q() -> u8 { return y; }";
+    void "a parameter" 1 "fn g(e: void) { }";
+    void "a global" 2 "\nlet mut z: void;";
+    void "a binding" 2 "fn v() -> void { return; }\nfn m() -> void { let x = v(); }";
+    void "a field" 1 "struct S { a: void; }\nfn sz() -> usize { return sizeof(S); }";
+    void "a mutable binding" 2 "fn v() {}\nfn m() { let mut x = v(); }";
+    void "a tuple component" 1 "fn m() -> (void, u8) { return m(); }";
+    accepted "#2074: void as a result and as a pointer target"
+      "fn v() -> void { return; }\nfn m() -> void { v(); }\nfn p(p: *void) {}";
+    unknown "a parameter" 2 "\nfn f(p: Nope) {}";
+    unknown "a pointer target" 2 "\nfn f(p: *Nope) {}";
+    unknown "a slice element" 1 "fn f(p: []Nope) {}";
+    unknown "a field" 2 "\nstruct S { p: []Nope; }";
+    unknown "a result" 1 "extern fn f() -> *Nope;";
+    case "#2461: a pointer to a pointer" 2 "pointer" "\nfn f(p: **u8) {}";
+    case "#1873: the second definition of a linear struct" 2 "already defined as"
+      "struct G { v: usize; }\nlinear struct G[id: addr] { private flag: usize; }";
+    case "#1873: a cpu_authority struct of another shape" 2 "cpu_authority struct 'C' must have"
+      "\nstruct cpu_authority C { private id: u32; }\nfn f() {}";
+    case "#2461: a global that names itself" 2 "'a' is not a compile-time constant"
+      "\nlet a: u32 = a;";
+    accepted "#2461: a type T beside the built-in Place(T)"
+      "must_use variant T { A; B(u8); }\nfn f() {}";
+    case "#2461: an alignment that LLVM cannot hold" 2 "at most 1073741824"
+      "fn f() {\n  let mut y: u8 align(4294967296); y = 1; }";
+    case "#2224: an enum case with two arms" 3 "duplicate match arm 'C::A'"
+      "enum C { A; B; }\nfn f(c: C) -> i32 {\n match c {\n C::A => { return 1; }\n C::A => { return 2; }\n C::B => { return 3; } } }";
+    void "the payload of a generic case" 3
+      "generic variant M(T: type) { N; J(T); }\nfn v() {}\nfn f() { match M::J(v()) { M::N => {} M::J(x) => {} } }";
+    case "#2074: return of a call without a result" 2 "in a function that returns nothing"
+      "fn v() {}\nfn f() { return v(); }";
+    void "the argument of a generic variant" 2
+      "generic variant G(T: type) { N; S(T); }\nfn f() -> usize { return sizeof(G(void)); }";
+    case "#2461: arithmetic on *void" 1 "'void' has no size"
+      "fn f(p: *void, n: isize) { let r = p + n; }";
+    case "#2461: a slice of *void" 1 "'void' has no size"
+      "fn f(p: *void) !{unsafe} { let b = unsafe { p[0..<8] }; }";
+    case "#2461: a struct that holds itself" 1 "type 'P' holds itself by value"
+      "struct P { h: P; }\nfn f(b: P) {}";
+    case "#2461: a struct that holds itself through others" 3 "holds itself by value"
+      "\n\nstruct P { h: Q; }\nstruct Q { a: [P; 2]; }\nfn f(b: Q) {}";
+    case "#2461: a struct that holds itself in a Place" 1 "type 'P' holds itself by value"
+      "struct P { h: Place(P); }\nfn f(b: P) {}";
+    case "#2461: a generic struct that holds itself" 1 "holds itself by value"
+      "generic struct B(T: type) { x: B(T); }\nfn f(b: B(u8)) {}";
+    case "#2461: a generic struct without a last instance" 2 "do not end"
+      "\ngeneric struct B(T: type) { x: B(*T); }\nfn f(b: *B(u8)) {}";
+    accepted "#2461: a struct with a reference to itself"
+      "struct P { h: []P; }\nfn f(b: P) {}";
+    case "#2461: a value parameter as a type" 1 "a number stands where a type is needed"
+      "generic struct B(T: type, N: usize) { d: [N; N..]; }\nlet mut g: [usize; 3];\nfn f() { let mut a: B(usize, 3); a.d = g as []usize; }";
+    case "#1873: a generic type argument that is not supported" 2 "a generic type argument is not supported yet"
+      "generic struct P(T: type, N: usize) { a: [T; N]; }\nfn q(T: type, x: *q(T, N), y: *P(T, N)) -> T { return y.a[0]; }\nfn u() {\n  let mut p: P(usize, 3);\n  q(&p, &p); }";
+    case "#2461: & on a number of unknown width" 1 "cannot determine a concrete type for 'x'"
+      "fn f() { let mut x = 0; x &= 1; }";
+    accepted "#2461: & on a number whose width a later use gives"
+      "fn f() -> i32 { let mut x = 0; x = x & 1; return x; }";
+    case "#2073: two enum cases of one value" 1 "'E::B' has the value 1 of 'E::A'"
+      "enum E: u8 { A = 1; B = 1; }";
+    case "#2073: a counted value that is taken" 1 "'E::C' has the value 1 of 'E::A'"
+      "enum E: u8 { A = 1; B = 0; C; }";
+    case "#2073: an enum value over the base" 1 "the value 300 of 'E::B' does not fit u8"
+      "enum E: u8 { A = 1; B = 300; }";
+    case ~codegen:"aarch64-none-elf" "#2461: a local above the limit" 1 "a local may take at most"
+      "fn f() {\n  let mut a: [u8; 1073741825]; a[0] = 1; }";
+    case ~codegen:"aarch64-none-elf" "#2461: smc4 for a core without EL3" 2 "smc4 needs a target with EL3"
+      "fn f() -> usize {\n  return smc4(1, 2, 3, 4); }";
+    case ~codegen:"riscv32-none-elf" "#2461: DMA without Zicbom" 3 "needs the Zicbom extension"
+      "let mut b: [u8; 64] align(64);\nfn f() {\n  dma_prepare_tx(&b, 64); }";
+  ]
+
+let exact_constant_tests =
+  (* The value of the constant N, or what [f] returns. *)
+  let value ?(decl = "") name ty expr expected = Alcotest.test_case name `Quick (fun () ->
+    with_codegen_target "aarch64-none-elf" @@ fun () ->
+    expect_codegen_ok (Printf.sprintf "%s\nfn f() -> %s { return %s; }" decl ty expr) ();
+    let text = match Llvm.lookup_global "N" !Llvm_gen.the_module with
+      | Some n -> Llvm.string_of_llvalue (Option.get (Llvm.global_initializer n))
+      | None -> (match Llvm.lookup_function "f" !Llvm_gen.the_module with
+        | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f") in
+    (* A debug location may follow the value. *)
+    if text <> expected
+       && List.for_all (fun after ->
+            Text_search.find_sub text 0 ("ret " ^ expected ^ after) < 0) ["\n"; ","] then
+      Alcotest.failf "expected %s in %s" expected text) in
+  let const ty init = Printf.sprintf "const N: %s = %s;" ty init in
+  let g range = Printf.sprintf "fn g(k: {%s}) {}\n" range in
+  List.concat [
+    [ value "#2439: 2^31 * 2^32" "u64" "N" ~decl:(const "u64" "2147483648 * 4294967296")
+        "i64 -9223372036854775808";
+      value "#2439: 2^62 - 1 + 1" "u64" "N" ~decl:(const "u64" "4611686018427387903 + 1")
+        "i64 4611686018427387904";
+      value "#2439: a const of 2^62" "u64" "N" ~decl:(const "u64" "0x4000000000000000")
+        "i64 4611686018427387904";
+      value "#2439: (2^64 - 1) / 64" "u64" "N" ~decl:(const "u64" "0xFFFFFFFFFFFFFFFF / 64")
+        "i64 288230376151711743";
+      value "#2439: a const over 2^63 divided" "u64" "N"
+        ~decl:"const M: u64 = 0xFFFFFFFFFFFFFFFF;\nconst N: u64 = M / 64;"
+        "i64 288230376151711743";
+      value "#2439: a wrapped const divided" "usize" "N"
+        ~decl:"const M: usize = 0 - 8;\nconst N: usize = M / 2;"
+        "i64 9223372036854775804";
+      value "control: a negative i64 const divided" "i64" "N"
+        ~decl:"const M: i64 = 0 - 8;\nconst N: i64 = M / 2;" "i64 -4";
+      value "control: the smallest i64" "i64" "0 - 0x8000000000000000"
+        "i64 -9223372036854775808";
+      value "control: a usize below zero wraps" "usize" "0 - 4 + 8" "i64 4";
+      value "control: an enum value of 2^64 - 1" "u64" "E::A as u64"
+        ~decl:"enum E: u64 { A = 0xFFFFFFFFFFFFFFFF; B = 1; }" "i64 -1" ];
+    issue 2439 ~before:"" ~after:"" [
+      "2^32 * 2^32 in a const", const "u64" "4294967296 * 4294967296",
+        Some "leaves the 64-bit integers";
+      "2^63 at i64", const "i64" "4611686018427387904 + 4611686018427387904",
+        Some "does not fit i64";
+      "an array size", "struct S { a: [u8; 4294967296 * 4294967296 + 4]; }",
+        Some "leaves the 64-bit integers";
+      "an array size of 0 - 1", "struct S { a: [u8; 0 - 1]; }", Some "is below zero";
+      "an array size above 2^62", "const N: u64 = 0 - 1;\nstruct S { a: [u8; N]; }",
+        Some "too large to represent";
+      "a bound that wrapped to 4", g "0..<4294967296 * 4294967296 + 4 as u64",
+        Some "leaves the 64-bit integers";
+      "a bound that wrapped below zero",
+        g "4611686018427387903 + 4611686018427387903..<8 as i64",
+        Some "too large to represent";
+      "a bound from 2^62 on", g "0xF000000000000000..<0xF000000000000002 as u64",
+        Some "too large to represent";
+      "a literal of 65 bits", "fn f() -> u64 { return 18446744073709551616; }",
+        Some "does not fit in 64 bits";
+      "a hexadecimal literal of 65 bits", "fn f() -> u64 { return 0x10000000000000000; }",
+        Some "does not fit in 64 bits";
+      "a product above u64", "fn f() -> u64 { return 4294967296 * 4294967296; }",
+        Some "does not fit u64";
+      "a sum above u64", "fn f() -> u64 { return 0xFFFFFFFFFFFFFFFF + 1; }",
+        Some "does not fit u64";
+      "a sum above i64", "fn f() -> i64 { return 0x7FFFFFFFFFFFFFFF + 1; }",
+        Some "does not fit i64";
+      "a sum above i32 that nothing types",
+        "fn f() -> bool { return 2147483647 + 1 > 0; }", Some "does not fit i32";
+      "an enum value above u8", "enum E: u8 { A = 300; B = 1; }", Some "does not fit u8";
+      "an enum value of 64 bits at u8", "enum E: u8 { A = 0xFFFFFFFFFFFFFFFF; }",
+        Some "does not fit u8";
+      "a local with the name of a const above 2^62",
+        "const N: u64 = 0x8000000000000000;\nfn f(N: u64) -> u64 { return N; }",
+        Some "shadows a global constant";
+      "a shift of a number above 2^63",
+        g "0..<4 as u64" ^ "fn f() { g(0xC000000000000000 >> 62); }", None;
+      "a shift of a const above 2^63",
+        g "0..<4 as u64" ^ const "u64" "0xC000000000000000" ^ "fn f() { g(N >> 62); }", None;
+      "the same shift out of range",
+        g "0..<3 as u64" ^ "fn f() { g(0xC000000000000000 >> 62); }",
+        Some "does not fit" ];
+    (let arms ty lits = Printf.sprintf
+       "fn f(x: %s) -> i32 { match x { %s _ => { return 0; } } }" ty
+       (String.concat " " (List.map (fun l -> l ^ " => { return 1; }") lits)) in
+     let enum base cases = Printf.sprintf
+       "enum E: %s { %s }\nfn f(e: E) -> E { return e; }" base cases in
+     issue 2529 ~before:"" ~after:"" [
+      "both ends of u64", arms "u64" ["0"; "0xFFFFFFFFFFFFFFFF"; "0x4000000000000000";
+        "0x3FFFFFFFFFFFFFFF"; "0x8000000000000000"], None;
+      "both ends of i64", arms "i64" ["-9223372036854775808"; "9223372036854775807";
+        "-1"; "4611686018427387904"], None;
+      "a pattern at i64", arms "i64" ["0xFFFFFFFFFFFFFFFE"], None;
+      "one arm twice", arms "u64" ["0xFFFFFFFFFFFFFFFF"; "18446744073709551615"],
+        Some "duplicate match arm literal '18446744073709551615'";
+      "-1 and its pattern at i64", arms "i64" ["-1"; "0xFFFFFFFFFFFFFFFF"],
+        Some "duplicate match arm literal '18446744073709551615'";
+      "one below i64", arms "i64" ["-9223372036854775809"],
+        Some "match arm literal -9223372036854775809 does not fit type 'i64'";
+      "a negated pattern at i64", arms "i64" ["-0xFFFFFFFFFFFFFFFF"],
+        Some "match arm literal -18446744073709551615 does not fit type 'i64'";
+      "below zero at u64", arms "u64" ["-1"],
+        Some "match arm literal -1 does not fit type 'u64'";
+      "a pattern of 64 bits at i32 was -1", arms "i32" ["0xFFFFFFFFFFFFFFFF"],
+        Some "match arm literal 18446744073709551615 does not fit type 'i32'";
+      "a negated pattern at i32 was 1", arms "i32" ["-0xFFFFFFFFFFFFFFFF"],
+        Some "match arm literal -18446744073709551615 does not fit type 'i32'";
+      "enum values from 2^62 on", enum "u64" "A = 0x4000000000000000; B; C = 0xFFFFFFFFFFFFFFFF;", None;
+      "an enum pattern at i64", enum "i64" "A = 0xFFFFFFFFFFFFFFFF; B;", None;
+      "a counted enum value above u64", enum "u64" "A = 0xFFFFFFFFFFFFFFFF; B;",
+        Some "the value 18446744073709551616 of 'E::B' does not fit u64";
+      "a counted enum value above u8", enum "u8" "A = 255; B;",
+        Some "the value 256 of 'E::B' does not fit u8";
+      "a case that the matched integer cannot name",
+        "enum E: u64 { A = 0; B = 0xFFFFFFFFFFFFFFFF; }\n\
+         fn f(n: i64) { match n as E { E::A => { } E::B => { } miss => { } } }",
+        Some "'E::B' = 18446744073709551615 does not fit 'i64'" ]);
+    issue 2440 ~before:(g "0..<8 as usize" ^ "fn h(k: {7..<8 as usize}) {}\nfn f() {")
+      ~after:"}" [
+      "min of a composed operand", "g(min(40 - 8, 7));", None;
+      "max of a composed operand", "h(max(4 - 3, 7));", None;
+      "a nested min", "h(max(min(40 - 8, 3), 7));", None;
+      "the result is out of range", "g(min(40 - 8, 9));", Some "range mismatch";
+      "a max out of range", "g(max(40 - 8, 7));", Some "range mismatch" ];
+    issue 2441 ~before:(g "0..<8 as usize" ^ "fn f() {") ~after:"}" [
+      "a sum", "let a = 3; let b = a + 1; g(b);", None;
+      "a sum as the argument", "let a = 3; g(a + 1);", None;
+      "a chain", "let a = 3; let b = a + 1; let c = b * 2 - 1; g(c);", None;
+      "a shift", "let a = 1; let k = a << 2; g(k);", None;
+      "a shift amount", "let a = 2; let k = 1 << a; g(k);", None;
+      "a name twice", "let a = 3; g(a + a);", None;
+      "both uses", "let a = 3; g(a); g(a + 1);", None;
+      "min of a name", "let a = 40; g(min(a, 7));", None;
+      "an inner scope", "let a: usize = 100; { let b = 3; g(b + 1); }", None;
+      "one above the range", "let a = 7; g(a + 1);", Some "8 is used where";
+      "below zero", "let a = 0; g(a - 1);", Some "not known here";
+      "a mutable name", "let mut a = 3; a = a + 9; g(a + 1);", Some "not known here";
+      "a division by a name of zero", "let a = 0; g(5 / a);", Some "not known here" ];
+    issue 2438 ~before:"generic variant Maybe(T: type) { Nothing; Just(T); }" ~after:"" [
+      "the size of a generic instance in a const", "const N: usize = sizeof(Maybe(u8));",
+        Some "write `sizeof` in a function (GitHub issue #2438)";
+      "control: in a function", "fn f() -> usize { return sizeof(Maybe(u8)); }", None ];
+  ]
+
+(* GitHub issue #2519: a constant's name is no static name. *)
+let constant_index_tests =
+  issue 2519 ~before:{|const SIZE: usize = 8;
+linear struct T[n: usize] { private id: usize @ n; }
+affine struct U[n: usize] { private id: usize @ n; }|} ~after:"" [
+    "a parameter", "fn f(t: sink T[SIZE]) { let c = t.id; }", Some "'SIZE' is a constant";
+    "a borrowed parameter", "fn f(t: borrow U[SIZE]) {}", Some "'SIZE' is a constant";
+    "a singleton", "fn f(i: usize @ SIZE) {}", Some "'SIZE' is a constant";
+    "in arithmetic", "fn f(t: sink U[k + SIZE]) {}", Some "'SIZE' is a constant";
+    "an extern fn", "extern fn f(t: borrow U[SIZE]);", Some "'SIZE' is a constant";
+    "a result", "extern fn f(i: usize @ k) -> U[SIZE];", Some "'SIZE' is a constant";
+    "a constant above 2^62", "const BIG: u64 = 0xFFFFFFFFFFFFFFFF;\nfn f(i: u64 @ BIG) {}",
+      Some "'BIG' is a constant";
+    "a constant declared later", "fn f(i: usize @ LATE) {}\nconst LATE: usize = 1;",
+      Some "'LATE' is a constant";
+    "a struct's own parameter", "affine struct V[SIZE: usize] { private id: usize @ SIZE; }",
+      Some "'SIZE' is a constant";
+    "a view's own parameter", "affine view V[SIZE: usize];", Some "'SIZE' is a constant";
+    "a variant's own parameter", "variant V[SIZE: usize] { A(U[SIZE]); B; }",
+      Some "'SIZE' is a constant";
+    "exists in a payload", "variant V { A(exists SIZE: usize. U[SIZE]); B; }",
+      Some "'SIZE' is a constant";
+    "a private view's own parameter", "private linear view V[SIZE: usize];",
+      Some "'SIZE' is a constant";
+    "an ordinary struct's own parameter", "struct V[SIZE: usize] { id: usize @ SIZE; }",
+      Some "'SIZE' is a constant";
+    "a function type", "fn f(g: fn(borrow U[SIZE])) {}", Some "'SIZE' is a constant";
+    "a generic variant's payload",
+      "generic variant V(X: type) { N; J(X); K(exists SIZE: usize. U[SIZE]); }\n\
+       fn f(m: sink V(u8)) {}", Some "'SIZE' is a constant";
+    "a pointer's address name", "fn f(p: *u8 @ SIZE) {}", Some "'SIZE' is a constant";
+    "a where clause", "fn f(i: usize @ k) where k < SIZE {}", Some "'SIZE' is a constant";
+    "a sum in a where clause", "fn f(i: usize @ k) where k + SIZE <= 9 {}",
+      Some "'SIZE' is a constant";
+    "control: the number", "fn f(t: sink T[8]) { let c = t.id; }", None;
+    "control: a new name", "fn f(t: sink T[size]) { let c = t.id; }", None;
+    "control: the constant in an array and a bound",
+      "fn f(t: borrow U[n], i: {0..<SIZE as usize}) -> u8 { let mut a: [u8; SIZE]; \
+       for k in 0..<SIZE { a[k] = 0; } return a[i]; }", None;
+  ]
+  @ [ Alcotest.test_case "#2519 control: a protocol whose count is a constant" `Quick (fun () ->
+        let source = "const RING_BYTES: usize = 64;
+          protocol Ring[inst: usize] retains region(u8)[b, RING_BYTES] {
+            state Ready access write; init Ready; property disjoint; model cells 2; }" in
+        let program, generated = Protocol_decl.extract (parse source) in
+        ignore program;
+        if generated = [] then Alcotest.fail "nothing generated") ]
+  @ List.map (fun (label, inst, base, state, used) ->
+      Alcotest.test_case ("#2519 a protocol: " ^ label) `Quick (fun () ->
+        let source = Printf.sprintf "const RING_BYTES: usize = 64;
+          const SIZE: usize = 8;
+          protocol Ring[%s: usize] retains region(u8)[%s, RING_BYTES] {
+            state Ready access write; state Busy[%s] access write; init Ready;
+            transition go(Ready) -> Busy[fresh r];
+            transition back(Busy[%s]) -> Ready;
+            property disjoint; model cells 2; }" inst base state used in
+        match Protocol_decl.extract (parse source) with
+        | _ -> Alcotest.fail "accepted"
+        | exception Types.TypeError (_, message) ->
+            Alcotest.(check bool) message true
+              (contains_substring message "'SIZE' is a constant")))
+      [ "its own parameter", "SIZE", "b", "r", "r";
+        "the region's name", "inst", "SIZE", "r", "r";
+        "a state's parameter", "inst", "b", "SIZE", "r";
+        "a transition's argument", "inst", "b", "r", "SIZE" ]
+
+(* GitHub issue #2104: an affine value is read once, or not at all. *)
+let owner_memory_tests =
+  issue 2104 ~before:{|affine opaque struct Tok;
+struct Holder { t: *Tok; n: usize; }
+struct Outer { h: Holder; n: usize; }
+let mut byte: u8;
+let mut g: *Tok;
+let mut gh: Holder;
+let mut cells: [*Tok; 2];
+extern fn release_ext(t: sink *Tok);
+extern fn look_ext(t: borrow *Tok);
+fn release(t: sink *Tok) !{unsafe} { unsafe { release_ext(t); } }
+fn look(t: borrow *Tok) !{unsafe} { unsafe { look_ext(t); } }
+fn make() -> *Tok { return &byte as *Tok; }|} ~after:"" [
+    "a global", "fn f() { g = make(); release(g); release(g); }",
+      Some "'g' cannot be moved out of a global";
+    "a global once", "fn f() { release(g); }", Some "'g' cannot be moved out of a global";
+    "a field of a global", "fn f() { release(gh.t); }",
+      Some "'gh.t' cannot be moved out of a global";
+    "an element of a global", "fn f() { release(cells[0]); }",
+      Some "'cells[0]' cannot be moved out of an array or slice element";
+    "a copy of a global struct", "fn f() { let mut h: Holder = gh; release(h.t); }",
+      Some "'gh' cannot be moved out of a global";
+    "from global to global", "fn f() { g = gh.t; }", Some "'gh.t' cannot be moved out";
+    "returned from a global", "fn f() -> *Tok { return g; }", Some "'g' cannot be moved out";
+    "an element of a slice",
+      "fn f(s: []*Tok) { if (s.len > 0) { release(s[0]); release(s[0]); } }",
+      Some "'s[0]' cannot be moved out of an array or slice element";
+    "through a reference", "fn f(h: &Holder) { release(h.t); release(h.t); }",
+      Some "'h.t' cannot be moved out of what a pointer or reference leads to";
+    "through a mutable reference", "fn f(h: &mut Holder) { release(h.t); }",
+      Some "'h.t' cannot be moved out of what a pointer or reference leads to";
+    "through a raw pointer", "fn f(h: *Holder) { release(h.t); }",
+      Some "'h.t' cannot be moved out of what a pointer or reference leads to";
+    "a copy of a referenced struct",
+      "fn f(h: &Holder) { let mut x: Holder = *h; release(x.t); }",
+      Some "cannot be moved out of what a pointer or reference leads to";
+    "a literal", "fn f() { let t = make(); let mut h: Holder = { t, 1 }; release(t); release(h.t); }",
+      Some "'t' was already consumed";
+    "a struct copy", "fn f() { let mut a: Holder = { make(), 1 }; let mut b: Holder = a; \
+       release(a.t); release(b.t); }", Some "'a.t' was already taken out";
+    "a struct by value", "fn use_(h: Holder) { release(h.t); }\n\
+       fn f() { let mut a: Holder = { make(), 1 }; use_(a); use_(a); }",
+      Some "'a.t' was already taken out";
+    "a field of a field twice",
+      "fn f() { let mut o: Outer = { { make(), 1 }, 2 }; release(o.h.t); release(o.h.t); }",
+      Some "'o.h.t' was already taken out";
+    "control: a field of a field",
+      "fn f() { let mut o: Outer = { { make(), 1 }, 2 }; release(o.h.t); }", None;
+    "control: stored and dropped", "fn f() { g = make(); g = make(); gh.t = make(); }", None;
+    "control: lent from memory",
+      "fn f(h: &Holder, s: []*Tok) { look(g); look(g); look(gh.t); look(cells[0]); look(h.t); \
+       if (s.len > 0) { look(s[0]); } }", None;
+    "control: a plain field beside it",
+      "fn f(h: &Holder) -> usize { return gh.n + h.n; }", None;
+    "control: a parameter and a local",
+      "fn f(t: *Tok) { let mut h: Holder = { t, 1 }; release(h.t); }", None;
+  ]
+
+(* GitHub issue #2251: the array of a lent element has one name. *)
+let lent_array_tests =
+  let source text = {|
+linear struct Tok[k: usize] { private id: usize; }
+private region let mut cells: [u8; 512] align(16);
+private let mut live: usize = 0;
+fn mk(x: usize @ g) -> Tok[g] { live = live + 1; let mut t: Tok[g] = { x }; return t; }
+fn end_(t: sink Tok[g]) { live = live - 1; }
+fn store(a: borrow slots(Tok)[b, n], i: usize @ k, t: sink Tok[g]) !{unsafe} {
+    if (i < places_count(a)) {
+        match place_put(a[i], t) { Place::Empty => {} Place::Full(o) => { end_(o); } }
+    } else { end_(t); }
+}
+fn lend(a: borrow slots(Tok)[b, n], i: usize @ k) !{unsafe} {
+    if (i < places_count(a)) { match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => {} } }
+}
+fn in_arm(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m], i: usize @ k) !{unsafe} {
+    if (i < places_count(a)) {
+        match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => { store(z, 0, mk(2)); } }
+    }
+}
+fn forward(z: borrow slots(Tok)[c, m], a: borrow slots(Tok)[b, n]) !{unsafe} { in_arm(a, z, 0); }
+fn one_by_one(z: borrow slots(Tok)[c, m], a: borrow slots(Tok)[b, n]) !{unsafe} {
+    lend(a, 0); store(z, 0, mk(1)); lend(z, 0);
+}
+linear struct Holder[c: addr, c__off: usize, n: usize] { private s: slots(Tok)[c, n]; }
+fn held(h: borrow Holder[c, c__off, n], a: borrow slots(Tok)[b, m], i: usize @ k) !{unsafe} {
+    if (i < places_count(a)) {
+        match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => { store(h.s, 0, mk(2)); } }
+    }
+}
+extern fn outside(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m]);
+fn made() !{unsafe} {
+    let RegionOf(u8)::Taken(c) = region_of(cells) else { RegionOf(u8)::Gone => { return; } };
+    let SlotsFrom(Tok)::Made(a) = slots_from_bytes__Tok(c) else {
+        SlotsFrom(Tok)::Misaligned(k) => { region_release(k); return; } };
+    places_keep(a);
+}
+|} ^ text in
+  let lent = "are given one array of places ('" in
+  let refused name part text =
+    Alcotest.test_case ("#2251: " ^ name) `Quick (expect_region_error part (source text)) in
+  let accepted name text =
+    Alcotest.test_case ("#2251 control: " ^ name) `Quick (fun () ->
+      ignore (infer_regions (source text))) in
+  [ refused "both parameters" (lent ^ "a')")
+      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { in_arm(a, a, 0); }";
+    refused "forwarded" "parameters 1 and 2 of 'forward' are given one array"
+      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { forward(a, a); }";
+    refused "forwarded by one parameter" "parameters 1 and 2 of 'in_arm' are given one array"
+      "fn f(z: borrow slots(Tok)[b, n]) !{unsafe} { in_arm(z, z, 0); }
+       fn g(z: borrow slots(Tok)[b, n]) !{unsafe} { f(z); }";
+    refused "an owner's array" (lent ^ "a')")
+      "fn f(a: sink slots(Tok)[b, n]) !{unsafe} { in_arm(a, a, 0); places_keep(a); }";
+    refused "a struct and the array in it" (lent ^ "h')")
+      "fn f(h: borrow Holder[c, c__off, n]) !{unsafe} { held(h, h.s, 0); }";
+    refused "the array in a struct twice" (lent ^ "h.s')")
+      "fn f(h: borrow Holder[c, c__off, n]) !{unsafe} { in_arm(h.s, h.s, 0); }";
+    refused "an extern function" "the callee may lend an element"
+      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { unsafe { outside(a, a); } }";
+    refused "control: the array's own name in the arm" "the arm cannot use 'a'"
+      "fn f(a: borrow slots(Tok)[b, n], i: usize @ k) !{unsafe} { if (i < places_count(a)) {
+         match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => { store(a, 0, mk(2)); } } } }";
+    accepted "two arrays" "fn f(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m]) !{unsafe} {
+         in_arm(a, z, 0); forward(a, z); unsafe { outside(a, z); } }";
+    accepted "a callee that lends each alone"
+      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { one_by_one(a, a); }";
+    accepted "one array and another struct"
+      "fn f(h: borrow Holder[c, c__off, n], a: borrow slots(Tok)[b, m]) !{unsafe} { held(h, a, 0); }";
+  ]
+
+(* GitHub issue #2391: protected storage out of plain bytes. *)
+let protected_cast_tests =
+  let mark = Some "makes protected storage out of other storage" in
+  issue 2391 ~before:{|struct no_copy Rec { a: usize; }
+struct publish Ev { seq: usize; a: usize; }
+private let mut lk: usize;
+struct Gr { private v: usize guarded_by(lk); w: usize; }
+struct Wrap { r: Rec; }
+struct Rows { r: [Rec; 2]; }
+struct Plain { a: usize; }
+let mut bytes: [u8; 64] align(8);|} ~after:"" [
+    "no_copy", "fn f(p: *u8) -> *Rec { return p as *Rec; }", mark;
+    "publish", "fn f(p: *u8) -> *Ev { return p as *Ev; }", mark;
+    "guarded_by", "fn f(p: *u8) -> *Gr { return p as *Gr; }", mark;
+    "in a field", "fn f(p: *u8) -> *Wrap { return p as *Wrap; }", mark;
+    "in an array", "fn f(p: *u8) -> *Rows { return p as *Rows; }", mark;
+    "an aligned pointer", "fn f(p: *align(8) u8) -> *align(8) Rec { return p as *align(8) Rec; }", mark;
+    "from another record", "fn f(p: *Plain) -> *Rec { return p as *Rec; }", mark;
+    "from the address of a variable", "fn f() -> *Rec { return &bytes as *Rec; }", mark;
+    "from one protected record to another", "fn f(p: *Rec) -> *Ev { return p as *Ev; }", mark;
+    "control: marked", "fn f(p: *u8) -> *Rec !{unsafe} { return unsafe { p as *Rec }; }", None;
+    "control: the same record", "fn f(p: *Rec, q: &Rec) -> *Rec { let r = q as *Rec; return p as *Rec; }", None;
+    "control: a plain record", "fn f(p: *u8) -> *Plain { return p as *Plain; }", None;
+    "control: a literal address", "fn f() -> *Rec { return 0x9000 as *Rec; }", None;
+  ]
+
+let io_place_tests =
+  let types = {|struct Sub { a: u32; b: u32; }
+struct G { dr: u32; s: Sub; ar: [u32; 4]; subs: [Sub; 2]; }
+struct F { r: io u32; k: u32; }
+struct FF { f: F; n: u32; }
+enum Mode: u32 { Off = 0; On = 1; }
+struct Modes { m: [Mode; 2]; }
+struct Branded[n: usize] { x: u32; s: Sub; }
+io struct Rg { dr: u32 at 0x00; ar: [u32; 4] at 0x10; }
+struct Held { s: io Sub; k: u32; }
+|} in
+  let count text part =
+    let n = String.length part in
+    let rec go from total =
+      let i = Text_search.find_sub text from part in
+      if i < 0 then total else go (i + n) (total + 1) in
+    go 0 0 in
+  (* The function [f] makes exactly [n] accesses, all of them volatile. *)
+  let volatile name n src = Alcotest.test_case name `Quick (fun () ->
+    with_codegen_target "aarch64-none-elf" @@ fun () ->
+    expect_codegen_ok (types ^ src) ();
+    let text = match Llvm.lookup_function "f" !Llvm_gen.the_module with
+      | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f" in
+    Alcotest.(check int) "volatile accesses" n
+      (count text "load volatile" + count text "store volatile")) in
+  let ref_ = "&mut T` are non-volatile and would silently drop io" in
+  let cast = "would silently drop io: accesses through the result" in
+  let copy = "holds io storage and cannot be copied as a whole" in
+  let handle = "has no address here: the address in an IoHandle is private" in
+  let take = "fn g(x: &mut Sub) { x.a = 1; }\nfn s(x: &Sub) -> u32 { return x.a; }\n" in
+  List.concat [
+    issue 2525 ~after:"" ~before:types [
+      "&mut T of a field", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &p.s }); }", Some ref_;
+      "&T of a field", take ^ "fn f(p: *io G) -> u32 !{unsafe} { return s(unsafe { &p.s }); }", Some ref_;
+      "&mut T of an element", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &p.subs[1] }); }", Some ref_;
+      "&mut T below an index", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &p[1].s }); }", Some ref_;
+      "&mut T below a dereference", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &(*p).s }); }", Some ref_;
+      "&mut T of a branded struct's field", take ^ "fn f(p: *io Branded[n]) !{unsafe} { g(unsafe { &p.s }); }", Some ref_;
+      "&mut T of an io field", take ^ "fn f(p: &mut Held) { g(&p.s); }", Some "cannot unify io Sub with Sub";
+      "&p.s is not *Sub", "fn f(p: *io G) { let q: *Sub = &p.s; }", Some "cannot unify io Sub with Sub";
+      "&p.dr is not *u32", "fn f(p: *io G) { let q: *u32 = &p.dr; }", Some "cannot unify io u32 with u32";
+      "an array does not decay to *u32", "fn f(p: *io G) { let q: *u32 = p.ar; }", Some "cannot unify io u32 with u32";
+      "nor as an argument", "fn g(q: *u32) {}\nfn f(p: *io G) { g(p.ar); }", Some "cannot unify io u32 with u32";
+      "nor in an io struct", "fn f(p: &mut Rg) { let q: *u32 = p.ar; }", Some "cannot unify io u32 with u32";
+      "a slice of an io struct's array", "fn f(p: &mut Rg) { let q = p.ar as []u32; }", Some "non-volatile and would silently drop io";
+      "an array of a handle does not decay", "struct IoHandle__Rg { private address: usize; }\nlet mut h: IoHandle(Rg);\nfn f() !{requires_devices} { let q = h.ar; }", Some handle;
+      "an array of a handle as a number", "struct IoHandle__Rg { private address: usize; }\nlet mut h: IoHandle(Rg);\nfn f() -> usize !{requires_devices} { return h.ar as usize; }", Some handle;
+      "the address of an element of a handle", "struct IoHandle__Rg { private address: usize; }\nlet mut h: IoHandle(Rg);\nfn f() !{requires_devices} { let q = &h.ar[1]; }", Some handle;
+      "a cast of *io Struct", "fn f(p: *io G) { let q = p as *G; }", Some cast;
+      "a cast in unsafe", "fn f(p: *io u32) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
+      "a cast to another type", "fn f(p: *io G) !{unsafe} { let q = unsafe { p as *u8 }; }", Some cast;
+      "a cast of a register block", "fn f(p: *Rg) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
+      "a cast of a struct with a register", "fn f(p: *F) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
+      "a copy out", "fn f(q: &F) -> u32 { let mut z: F = *q; return z.k; }", Some copy;
+      "a copy of a field", "fn f(q: &FF) -> u32 { let mut z: F = q.f; return z.k; }", Some copy;
+      "a copy in", "fn f(p: &mut F, q: &F) { *p = *q; }", Some copy;
+      "a copy of a register block", "fn f(p: &mut Rg, q: &Rg) { *p = *q; }", Some copy;
+      "an argument by value", "fn f(q: F) -> u32 { return q.k; }", Some copy;
+      "a result by value", "fn f(q: &F) -> F { return *q; }", Some copy;
+      "a loop over elements", "fn f(s: []F) -> u32 { let mut t: u32 = 0; for x in s { t = t | x.k; } return t; }", Some copy;
+      "control: a reference to an ordinary field", take ^ "fn f(p: &mut G) { g(&p.s); g(&p.subs[1]); }", None;
+      "control: a reference through an ordinary pointer", take ^ "fn f(p: *G) !{unsafe} { g(unsafe { &p.s }); }", None;
+      "control: a reference to a register block", "fn g(p: &mut Rg) { p.dr = 1; }\nfn f(p: &mut Rg) { g(&*p); }", None;
+      "control: a reference to a struct with a register", "fn g(p: &mut F) { p.r = 1; }\nfn f(p: &mut FF) { g(&p.f); }", None;
+      "control: a cast that keeps io", "fn f(p: *io G) !{unsafe} { let q = unsafe { p as *io u32 }; }", None;
+      "control: the address as a number", "fn f(p: *io G) -> usize { return p as usize; }", None;
+      "control: ordinary decay and address", "fn f(p: &mut G) { let q: *u32 = p.ar; let r: *u32 = &p.dr; }", None;
+      "control: a new struct with a register", "fn f() -> u32 { let mut z: F = { 1, 2 }; z.r = 3; return z.r; }", None ];
+    [ volatile "#2525: the address of a field" 2
+        "fn f(p: *io G) !{unsafe} { let q: *io Sub = &p.s; unsafe { q.a = 1; q.a = 2; } }";
+      volatile "#2525: the address of a register" 2
+        "fn f(p: *io G) !{unsafe} { let q = &p.dr; unsafe { *q = 1; *q = 2; } }";
+      volatile "#2525: the address of an element" 2
+        "fn f(p: *io G) !{unsafe} { let q = &p.ar[1]; unsafe { *q = 1; *q = 2; } }";
+      volatile "#2525: a decayed array" 2
+        "fn f(p: *io G) !{unsafe} { let q = p.ar; unsafe { q[0] = 1; q[0] = 2; } }";
+      volatile "#2525: the address of a dereference" 2
+        "fn f(p: *io G) !{unsafe} { let q = &*p; unsafe { q.dr = 1; q.dr = 2; } }";
+      volatile "#2525: used without a name" 2
+        "fn f(p: *io G) !{unsafe} { unsafe { *(&p.dr) = 1; *(&p.ar[1]) = 2; } }";
+      volatile "#2525: a register of a block behind a reference" 2
+        "fn f(p: &mut Rg) !{unsafe} { let q = &p.dr; let r = p.ar; unsafe { *q = 1; r[1] = 2; } }";
+      volatile "#2525: a branded struct" 4
+        "fn f(p: *io Branded[n]) !{unsafe} { unsafe { p.x = 1; p.x = 2; p.s.a = 1; p.s.a = 2; } }";
+      volatile "#2525: a pointer with a place" 2
+        "fn f(p: *io G @ l) { p.dr = 1; p.s.a = 2; }";
+      volatile "#2525: a struct element is copied out" 1
+        "fn f(p: *io G) -> u32 !{unsafe} { let mut z: Sub = unsafe { p.subs[1] }; return z.a; }";
+      volatile "#2525: an enum element" 1
+        "fn f(p: *io Modes) -> bool !{unsafe} { return unsafe { p.m[1] } == Mode::On; }";
+      volatile "#2525: a field of type io Struct" 2
+        "fn f(p: &mut Held) { p.s.a = 1; p.s.a = 2; }" ] ]
 
 let value_rule_tests =
   let ro = "cannot write to a part of immutable" in
@@ -46575,7 +49081,7 @@ fn get(p: &H) -> u32 { return p.v; }|} [
       "a mutable pattern binding", "fn f() { match mv() { V::A(mut s) => { s.h.v = 5; set(&s.h); } V::B => {} } }", None;
       "a loop binding", "let mut b: [S; 2]; fn f() { for s in b as []S { s.x = 5; } }", Some ro;
       "a parameter", "fn f(s: S) { s.x = 5; set(&s.h); }", None;
-      "behind an immutable pointer", "fn f(p: *S, r: &mut S) { let q = p; q.x = 1; q.y[0] = 2; let e = r; e.h.v = 3; }", None ];
+      "behind an immutable pointer", "fn f(p: *S, r: &mut S) !{unsafe} { let q = p; unsafe { q.x = 1; } unsafe { q.y[0] = 2; } let e = r; e.h.v = 3; }", None ];
     issue 2327 ~after:"" ~before:{|struct In { v: usize; w: [usize; 2]; }
 private linear struct O[k: usize] { private id: usize @ k; private n: usize; private nn: In; }
 fn h(p: &mut In) { p.v = 9; }
@@ -46745,9 +49251,12 @@ let ir_ownership_tests =
     generic variant Maybe(T: type) { Nothing; Just(T); }
     fn try_take() -> Maybe(exists n: usize. Tok[n]) { return Maybe::Just(tok()); }
     linear view Perm; fn perm_end(p: sink Perm) -> bool { return false; }
-    linear opaque struct Token; extern fn token_end(t: sink *Token) -> bool;
+    linear opaque struct Token; extern fn token_end_asm(t: sink *Token) -> bool;
+    fn token_end(t: sink *Token) -> bool !{unsafe} { return unsafe { token_end_asm(t) }; }
     affine opaque struct Hint; extern fn hint_end(t: sink *Hint); extern fn hint() -> *Hint;
-    extern fn stop() -> void !{noreturn}; extern fn halt() -> void !{noreturn, kernel_stop};
+    extern fn stop_asm() -> void !{noreturn}; extern fn halt_asm() -> void !{noreturn, kernel_stop};
+    fn stop() !{noreturn, unsafe} { unsafe { stop_asm(); } }
+    fn halt() !{noreturn, kernel_stop, unsafe} { unsafe { halt_asm(); } }
     let mut bytes: [u8; 4];
     " in
   let accepted name text = Alcotest.test_case name `Quick (fun () ->
@@ -46806,7 +49315,7 @@ let ir_ownership_tests =
           (List.length (borrow_rows good));
         (* v.a is read after the release: a copy is no value from the entry. *)
         Alcotest.(check (list string)) (order ^ ": errors") []
-          (List.map snd (Ir_check.errors ~guards good));
+          (List.map snd (Ir_check.errors ~guards ~per_cpu:(Ir_per_cpu.check good) good));
         (* The wrapper calls the lowering in both orders, so a lock that the
            lowering takes is seen at the poll. *)
         let under rank = List.filter_map (fun (x : Ir_guards.finding) ->
@@ -46998,10 +49507,10 @@ private let mut resets" rank) proto))
     refused "a borrowed parameter is given away" "borrow" ["borrowed value moved: t, all paths"]
       "fn f(t: borrow Tok[n]) { done(t); }";
     accepted "control: an affine value may be dropped"
-      "fn f(c: bool) { let t = hint(); if (c) { hint_end(t); } }";
+      "fn f(c: bool) !{unsafe} { let t = unsafe { hint() }; if (c) { unsafe { hint_end(t); } } }";
     refused "an affine value used after one branch gave it away" "already consumed"
       ["used after move: t, some paths"]
-      "fn f(c: bool) { let t = hint(); if (c) { hint_end(t); } hint_end(t); }";
+      "fn f(c: bool) !{unsafe} { let t = unsafe { hint() }; if (c) { unsafe { hint_end(t); } } unsafe { hint_end(t); } }";
     (* Handles: a call that may destroy objects, and what vouches for one *)
     refused "#1779: the witness's local holds another witness" "may name a destroyed object"
       [stale "me"]
@@ -47133,7 +49642,7 @@ let ir_place_tests =
   let put = "let Place::Empty = place_put(g, rec.pin, pin_new());" in
   let checked = "let k = end_old(place_put(g, rec.pin, pin_new()));" in
   let empty = "let n = end_old(place_take(g, rec.pin));" in
-  let source ?(helper = "") body = base ^ helper ^ "fn main() -> i32 { rp = &rec; let mut g = take(); " ^ body ^
+  let source ?(helper = "") body = base ^ helper ^ "fn main() -> i32 !{unsafe} { rp = &rec; let mut g = take(); " ^ body ^
     " let e = end_old(place_take(g, rec.pin)); let f = end_old(place_take(g, rec2.pin));
       give(g); return live as i32; }" in
   let lowered src =
@@ -47191,24 +49700,24 @@ let ir_place_tests =
       ("let mut i: usize = 0; while (" ^ bound ^ " + i < 6) { i = i + 1; " ^ put ^ " }");
     (* #2311: the name means another record at the put *)
     full ~place:"rp.pin" "#2311: a global pointer changes in a call"
-      "let n = end_old(place_put(g, rec2.pin, pin_new())); let m = end_old(place_take(g, rp.pin));
-       move_rp(); let Place::Empty = place_put(g, rp.pin, pin_new());";
+      "let n = end_old(place_put(g, rec2.pin, pin_new())); let m = end_old(unsafe { place_take(g, rp.pin) });
+       move_rp(); unsafe { let Place::Empty = place_put(g, rp.pin, pin_new()); }";
     full ~place:"rp.pin" "#2311: a global pointer is assigned"
-      "let n = end_old(place_put(g, rec2.pin, pin_new())); let m = end_old(place_take(g, rp.pin));
-       rp = &rec2; let Place::Empty = place_put(g, rp.pin, pin_new());";
+      "let n = end_old(place_put(g, rec2.pin, pin_new())); let m = end_old(unsafe { place_take(g, rp.pin) });
+       rp = &rec2; unsafe { let Place::Empty = place_put(g, rp.pin, pin_new()); }";
     full ~place:"cur().pin" "#2311: an accessor reads a global"
-      "let n = end_old(place_put(g, rec2.pin, pin_new())); let m = end_old(place_take(g, cur().pin));
-       sel = 1; let Place::Empty = place_put(g, cur().pin, pin_new());";
+      "let n = end_old(place_put(g, rec2.pin, pin_new())); let m = end_old(unsafe { place_take(g, cur().pin) });
+       sel = 1; unsafe { let Place::Empty = place_put(g, cur().pin, pin_new()); }";
     full ~place:"rp.pin" "#2311: place_borrow through a global pointer"
       "let n = end_old(place_put(g, rec2.pin, pin_new()));
-       let m = end_old(place_put(g, rp.pin, pin_new()));
-       match place_borrow(g, rp.pin) { Place::Empty => {} Place::Full(x) => { move_rp(); } }";
+       let m = end_old(unsafe { place_put(g, rp.pin, pin_new()) });
+       unsafe { match place_borrow(g, rp.pin) { Place::Empty => {} Place::Full(x) => { move_rp(); } } }";
     full ~place:"lp.pin" "a local pointer is assigned"
       "let mut lp: *Rec = &rec; let n = end_old(place_put(g, rec2.pin, pin_new()));
-       let m = end_old(place_take(g, lp.pin)); lp = &rec2;
-       let Place::Empty = place_put(g, lp.pin, pin_new());";
+       let m = end_old(unsafe { place_take(g, lp.pin) }); lp = &rec2;
+       unsafe { let Place::Empty = place_put(g, lp.pin, pin_new()); }";
     ok "a local pointer that stays" "let mut lp: *Rec = &rec2; lp = &rec;
-       let m = end_old(place_take(g, lp.pin)); let Place::Empty = place_put(g, lp.pin, pin_new());";
+       let m = end_old(unsafe { place_take(g, lp.pin) }); unsafe { let Place::Empty = place_put(g, lp.pin, pin_new()); }";
     full ~place:"recs[i].pin" "an index is assigned"
       "let mut i: {0..<4 as usize} = 1; let n = end_old(place_put(g, recs[2].pin, pin_new()));
        let m = end_old(place_take(g, recs[i].pin)); i = 2;
@@ -47218,8 +49727,8 @@ let ir_place_tests =
       "let i: {0..<4 as usize} = 1; let m = end_old(place_take(g, recs[i].pin));
        let Place::Empty = place_put(g, recs[i].pin, pin_new());
        let k = end_old(place_take(g, recs[i].pin));";
-    ok "#2311 control: matched" "let m = end_old(place_take(g, rp.pin)); move_rp();
-       let n = end_old(place_put(g, rp.pin, pin_new()));";
+    ok "#2311 control: matched" "let m = end_old(unsafe { place_take(g, rp.pin) }); move_rp();
+       let n = end_old(unsafe { place_put(g, rp.pin, pin_new()) });";
     ok "#2311 control: a global struct" (empty ^ put);
     (* #2310: the guard is another one at the put *)
     full "#2310: the guard is given up and taken again"
@@ -47247,7 +49756,7 @@ let ir_place_tests =
     (* #2249: two names for one place *)
     full ~place:"recs[1].pin" "a put through an index into a part of the array"
       "let n = end_old(place_take(g, recs[1].pin)); let part: *Rec = &recs[1];
-       let m = end_old(place_put(g, part[0].pin, pin_new()));
+       let m = end_old(unsafe { place_put(g, part[0].pin, pin_new()) });
        let Place::Empty = place_put(g, recs[1].pin, pin_new());";
     ok "a put at another constant index"
       "let n = end_old(place_take(g, recs[1].pin));
@@ -47332,7 +49841,7 @@ let ir_borrow_tests =
     let mut kept: []u8;
     " in
   let body ?riscv32 name expected text = case ?riscv32 name expected
-      (base ^ "fn f(k: usize, m: usize) -> usize {
+      (base ^ "fn f(k: usize, m: usize) -> usize !{unsafe} {
          let mut v: V = { 1, 2 }; let mut u: V = { 1, 2 };
          " ^ text ^ "
          return v.len + u.len; }") in
@@ -47387,7 +49896,8 @@ let ir_borrow_tests =
   let record_2510 text = "struct Rec { v: usize; }\n\nfn f() {\nlet mut x: Rec = { 1 };\n"
     ^ text ^ " }" in
   let row text = "struct Row { bytes: [u8; 2]; } let mut kept: []u8; let mut kept_row: *Row;
-    let mut still: Row; extern fn unknown(row: &mut Row); extern fn known(row: borrow &mut Row);
+    let mut still: Row; extern fn unknown(row: &mut Row); extern fn known_ext(row: borrow &mut Row);
+    fn known(row: borrow &mut Row) !{unsafe} { unsafe { known_ext(row); } }
     fn keep(row: &mut Row) { kept_row = row as *Row; }
     fn pass_on(row: &mut Row) { keep(row); }
     fn look(row: borrow &mut Row) -> u8 { return row.bytes[0]; }
@@ -47443,7 +49953,8 @@ let ir_borrow_tests =
       ("struct Node { key: usize; value: usize; }
         fn f(r: borrow region(Node)[b, 4]) { " ^ text ^ " }") in
   let dma name expected text = case name expected
-      ("struct dma_fixed GemRx { private bytes: [u8; 2048]; }
+      ("struct no_copy SpinLock { private word: usize; }
+        struct dma_fixed GemRx { private bytes: [u8; 2048]; }
         private let mut gem_rx: GemRx align(64);
         fn f(t: borrow *GemRxCpu) { " ^ text ^ " }") in
   let protocol name expected text = case ~regions:true name expected
@@ -47779,13 +50290,13 @@ let ir_borrow_tests =
        fn f() { let p: Perm = view Perm; two(p, p); }";
     owner_twice "B6: one handle as borrow and as sink"
       "linear opaque struct Token; extern fn give(t: sink *Token);
-       fn two(keep: borrow *Token, last: sink *Token) { give(last); }
+       fn two(keep: borrow *Token, last: sink *Token) !{unsafe} { unsafe { give(last); } }
        fn f(t: sink *Token) { two(t, t); }";
     body "B7: a slice from a global with another borrow"
       ["B7 call conflict, unproven"] "w(kept, buf as []u8);";
     body "B7 control: a slice from a global alone" [] "if (kept.len > 0) { kept[0] = 1; }";
     body "B8: a write through a shared borrow" ["B8 write through a shared borrow, certain"]
-      "let r: &V = &v; let q: *V = r as *V; q.len = 3;";
+      "let r: &V = &v; let q: *V = r as *V; unsafe { q.len = 3; }";
     body "B9: two records from one owner"
       ["B9 local reborrow, certain, authority"; "B9 local reborrow, unproven, authority";
        "B9 place used by name, certain, authority"]
@@ -47886,7 +50397,7 @@ let ir_borrow_tests =
       (row "fn f() { let mut r: Row; zero_fill(&r); pass_on(&r); }");
     refused "F5: an extern can keep a pointer to a local" "retaining parameter"
       ["F5 outlives its place, certain"]
-      (row "fn f() { let mut r: Row; zero_fill(&r); unknown(&r); }");
+      (row "fn f() !{unsafe} { let mut r: Row; zero_fill(&r); unsafe { unknown(&r); } }");
     case "F5 control: a callee or an extern that only borrows" []
       (row "fn f() -> u8 { let mut r: Row; zero_fill(&r); known(&r); return look(&r); }");
     refused "B3: a borrow parameter is stored" "cannot be stored"
@@ -48013,7 +50524,7 @@ let ir_borrow_tests =
       (live "fn f() -> usize { let p = get(pass(live(1))); return p.v; }");
     refused "B3: the same through a loan_transfer" "directly tracked"
       ["B3 outlives its place, certain, authority"]
-      (live "fn f(l: borrow Live[1]) { let p = move_loan(l, live(1)); p.v = 1; }");
+      (live "fn f(l: borrow Live[1]) !{unsafe} { let p = move_loan(l, live(1)); unsafe { p.v = 1; } }");
     case "B3: a pointer after the scope of its affine authority"
       ["B3 outlives its place, certain, authority"]
       (live "fn f() -> usize { let mut p: *Rec = &rec;
@@ -48061,8 +50572,8 @@ let ir_borrow_tests =
       (record "fn f(a: borrow Owner[x], b: sink Owner[y]) -> usize { let n: usize = access(a).value;
          destroy(b); return n; }");
     case "B9 control: two raw pointers from one owner" []
-      (record "fn f(a: borrow Owner[x]) -> usize { let p = access(a); let q = access(a);
-         p.value = 1; q.value = 2; return p.value; }");
+      (record "fn f(a: borrow Owner[x]) -> usize !{unsafe} { let p = access(a); let q = access(a);
+         unsafe { p.value = 1; } unsafe { q.value = 2; } return p.value; }");
     case "control: a header and the slice after it" []
       "struct packed Hdr { a: u8; b: u8; c: u16; }
        fn f(s: borrow [u8; 8..]) { let h: &mut Hdr = s as &mut Hdr; h.a = 1;
@@ -48372,7 +50883,9 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         fn enable() { csrw_sstatus(csrr_sstatus() | 2); }
         fn f() { enable(); let a = take(); give(a); csrw_sstatus(csrr_sstatus()); }"
         [ "[interrupts not known, may unmask]";
-          "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ());
+          "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ();
+      contains "f" "fn f() { csrci_sstatus_sie(); csrsi_sstatus_sie(); }"
+        [ "[interrupts not known, masks]"; "[interrupts masked by instruction, unmasks]" ] ());
     Alcotest.test_case "every public region operation has a row, and no other" `Quick (fun () ->
       let public = Hashtbl.create 64 in
       List.iter (function
@@ -48429,6 +50942,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
       (on_arm64 (fun () ->
         with_ir "enum Color: u8 { Red = 2; Green; }
           struct Pair { a: u32; b: Color; }
+          struct no_copy SpinLock { private word: usize; }
           struct dma_fixed Rx { private bytes: [u8; 64]; }
           private let mut rx: Rx align(64);
           linear opaque struct Token;
@@ -48518,7 +51032,8 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         contains "r" src [ "borrow shared @slot"; "publish_copy %"; " := %" ] ()));
     Alcotest.test_case "DMA tokens change hands and give memory" `Quick
       (on_arm64 (fun () ->
-        let src = "struct dma_fixed Rx { private bytes: [u8; 64]; }
+        let src = "struct no_copy SpinLock { private word: usize; }
+          struct dma_fixed Rx { private bytes: [u8; 64]; }
           private let mut rx: Rx align(64);
           fn begin_(t: sink *RxCpu) -> *RxDevice !{unsafe} { return dma_begin_rx(t, Rx); }
           fn back(t: sink *RxDevice) -> *RxCpu !{unsafe} { return dma_finish_owned_rx(t, Rx); }
@@ -48546,6 +51061,20 @@ fn push(h: &mut H, n: usize) { h.len = n; }
                     Alcotest.failf "no %S in:\n%s" w text)
                   [ ".address : usize"; "store volatile (*%"; ").status := 1 u32";
                     "load copy volatile (*%" ]));
+    Alcotest.test_case "a register word is a volatile access in the common IR" `Quick (fun () ->
+      with_ir ~regions:true
+        "struct Word { private bits: u32; }
+         io struct Regs { w: Word at 0x0; }
+         fn f(h: IoHandle(Regs), w: Word) -> Word { h.w = w; return h.w; }"
+        (fun types prog ->
+          match List.find (fun ((f : Ast.func), _) -> f.name = "f")
+                  (Ir_lower.lower_program types prog) with
+          | _, Error _ -> Alcotest.fail "no lowering"
+          | _, Ok f ->
+              let text = Ir.func_text f in
+              List.iter (fun part -> if not (contains_substring text part) then
+                  Alcotest.failf "no %S in:\n%s" part text)
+                [ "store volatile (*%"; "load copy volatile (*%" ]));
     Alcotest.test_case "device protocol operations say what they do" `Quick (fun () ->
       Compilation_state.reset ();
       Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
@@ -48757,7 +51286,7 @@ fn two_matches() -> usize {
     {|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];
-noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn two() -> ({0..<4 as usize}, bool) { return (2, true); }
@@ -49245,11 +51774,11 @@ let padding_loss_tests =
 let mut gl: P;
 let mut word: usize;
 fn put(p: &mut P) { let mut q: P; q.a = 1; q.b = 2; *p = q; }
-fn putp(p: *P) { let mut q: P; q.a = 1; q.b = 2; *p = q; }
+fn putp(p: *P) !{unsafe} { let mut q: P; q.a = 1; q.b = 2; unsafe { *p = q; } }
 fn putb(p: &mut P) -> bool { put(p); return true; }
 fn first(s: []P) { let mut q: P; q.a = 1; q.b = 2; if (0 < s.len) { s[0] = q; } }
 fn look(p: &P) -> u8 { return p.a; }
-fn num(p: *usize) { *p = 1; }
+fn num(p: *usize) !{unsafe} { unsafe { *p = 1; } }
 fn big(n: usize) -> bool { return n > 4; }
 fn bytes(v: borrow []const u8) -> u8 { if (1 < v.len) { return v[1]; } return 0; }
 variant R { Ok; No; }
@@ -49262,7 +51791,7 @@ fn fill(o: borrow uninit &mut P, k: usize) -> R
   let clear = "let mut v: P; zero_fill(&v as []u8); zero_fill(&v); " in
   let q = "let mut q: P; q.a = 1; q.b = 2; " in
   let use = " return bytes(&v as []const u8); }" in
-  let f body = base ^ "fn f(n: usize) -> u8 { " ^ clear ^ q ^ body ^ use in
+  let f body = base ^ "fn f(n: usize) -> u8 !{unsafe} { " ^ clear ^ q ^ body ^ use in
   let bad name src = Alcotest.test_case (name ^ " leaves padding undefined") `Quick
       (expect_type_error "is used as bytes here, but the padding of" src) in
   let ok name src = Alcotest.test_case (name ^ " keeps padding") `Quick (expect_ok src) in
@@ -49313,7 +51842,7 @@ fn fill(o: borrow uninit &mut P, k: usize) -> R
         fn f() -> u8 { zero_fill(&sc as []u8); zero_fill(&sc); w();
           return bytes(&sc as []const u8); }");
     ok "#2287: a shared reference" (f "let r: &P = &v; look(r);");
-    ok "#2287: a pointer to a scalar" (f "let p: *usize = &word; num(p); *p = 3;");
+    ok "#2287: a pointer to a scalar" (f "let p: *usize = &word; num(p); unsafe { *p = 3; }");
     ok "#2287: a store to a global struct" (f "put(&gl); gl.a = 3; gl = q;");
     ok "#2287: a field store through a reference" (f "let r: &mut P = &v; r.b = 7;");
     (* GitHub issue #2442: only what the store may reach. *)
@@ -49395,6 +51924,11 @@ fn clear(o: borrow uninit []u8) { zero_fill(o); }
       (expect_type_error "is used as bytes here, but the padding of") in
   let through name = case (name ^ " says nothing of the padding")
       (expect_type_error "viewed as bytes through a reference here") in
+  let untracked how name = case (name ^ " says nothing of the padding")
+      (expect_type_error ("viewed as bytes " ^ how ^ " here, but")) in
+  let raw = untracked "through a raw pointer"
+  and element = untracked "in an element of a slice"
+  and global = untracked "in a global" in
   let ok name = case (name ^ " is accepted") expect_ok in
   [ bad "#2288: a struct assigned from a cleared one"
       "fn f() -> u8 { let mut v: P; zero_fill(&v as []u8); let mut w: P; w = v;
@@ -49486,6 +52020,60 @@ fn clear(o: borrow uninit []u8) { zero_fill(o); }
     ok "a borrow uninit parameter cleared, filled and viewed"
       "fn f(s: borrow uninit &mut P) -> u8 { zero_fill(s as []u8); s.a = 1; s.b = 2;
          return bytes(s as []const u8); }";
+    raw "#2481: a raw pointer parameter"
+      "fn f(x: *P) -> u8 !{unsafe} { return bytes(unsafe { x as []const u8 }); }";
+    raw "#2481: a struct inside the one a raw pointer names"
+      "fn f(x: *Outer) -> u8 !{unsafe} { return bytes(unsafe { &x.p as []const u8 }); }";
+    raw "#2481: a local that holds the address of a struct"
+      "fn f() -> u8 !{unsafe} { let mut s: P = mk(); let r = &s;
+         return bytes(unsafe { r as []const u8 }); }";
+    raw "#2481: a tracked local that holds a pointer"
+      "fn f() -> u8 !{unsafe} { let mut s: P = mk(); let mut r: *P; r = &s;
+         return bytes(unsafe { r as []const u8 }); }";
+    raw "#2481: a pointer cast to the struct"
+      "fn f(x: usize) -> u8 !{unsafe} { return bytes(unsafe { (x as *P) as []const u8 }); }";
+    raw "#2481: a pointer of a generic function"
+      "fn g(T: type, x: &T, k: *T) -> u8 !{unsafe} { return bytes(unsafe { k as []const u8 }); }
+       fn f(y: borrow &P, x: borrow &Tight) -> u8 !{unsafe} { return g(x, x) + g(y, y); }";
+    untracked "through a pointer" "#2481: the result of a call through a function value"
+      "fn f(g: fn() -> *P) -> u8 !{unsafe} { return bytes(unsafe { g() as []const u8 }); }";
+    element "#2481: an element of a slice"
+      "fn f(v: borrow [P; 1..]) -> u8 { return bytes(&v[0] as []const u8); }";
+    element "#2481: a struct inside an element"
+      "fn f(v: borrow [Outer; 1..]) -> u8 { return bytes(&v[0].p as []const u8); }";
+    element "#2481: a view that is bound first"
+      "fn f(v: borrow [P; 1..]) -> u8 { let b = &v[0] as []const u8; return bytes(b); }";
+    global "#2481: a global"
+      "private let mut G: A;
+       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G as []const u8 }); }";
+    global "#2481: a global array"
+      "private let mut G: [P; 4];
+       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G as []const u8 }); }";
+    global "#2481: an element of a global array"
+      "private let mut G: [P; 4];
+       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G[1] as []const u8 }); }";
+    global "#2481: a field of a global"
+      "private let mut G: Outer;
+       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G.p as []const u8 }); }";
+    bad "#2481: an element of an output slice that was assigned"
+      "fn f(v: borrow uninit [P; 1..]) -> u8 { zero_fill(v); v[0] = mk();
+         return bytes(&v[0] as []const u8); }";
+    ok "#2481: an element of an output slice that was cleared"
+      "fn f(v: borrow uninit [P; 1..]) -> u8 { zero_fill(v); return bytes(&v[0] as []const u8); }";
+    ok "#2481: an element of a cleared local array"
+      "fn f() -> u8 { let mut v: [P; 4]; zero_fill(&v as []u8); return bytes(&v[1] as []const u8); }";
+    ok "#2481: structs without padding in the three places"
+      "private let mut G: Named;
+       fn f(x: *Named, v: borrow [Tight; 1..]) -> u8 !{unsafe} {
+         return bytes(unsafe { x as []const u8 }) + bytes(&v[0] as []const u8)
+           + bytes(unsafe { &G as []const u8 }); }";
+    ok "#2481: bytes in the three places that are only written"
+      "private let mut G: A;
+       fn f(x: *P, v: [P; 1..], b: borrow []const u8) !{unsafe} {
+         zero_fill(unsafe { x as []u8 }); clear(unsafe { x as []u8 });
+         slice_copy(unsafe { x as []u8 }, b);
+         zero_fill(&v[0] as []u8); clear(&v[0] as []u8); slice_copy(&v[0] as []u8, b);
+         unsafe { zero_fill(&G as []u8); clear(&G as []u8); } }";
     ok "bytes behind a reference that are only written"
       "fn f(s: borrow &mut P, b: borrow []const u8) { zero_fill(s as []u8);
          clear(s as []u8); slice_copy(s as []u8, b); }";
@@ -49498,10 +52086,10 @@ let partial_fill_tests =
 struct R { ar: [usize; 4]; }
 fn sum(s: []const usize) -> usize { let mut t: usize = 0; for x in s { t = t + x; } return t; }
 fn add(s: &S) -> usize { return s.x + s.y + s.z; }
-fn one(p: borrow uninit *usize) { *p = 1; }
-fn onee(p: borrow uninit *usize) ensures init(p) { *p = 1; }
-fn one8(p: borrow uninit *u8) { *p = 1; }
-fn whole(p: borrow uninit *S) { p.x = 1; p.y = 1; p.z = 1; }
+fn one(p: borrow uninit *usize) !{unsafe} { unsafe { *p = 1; } }
+fn onee(p: borrow uninit *usize) !{unsafe} ensures init(p) { unsafe { *p = 1; } }
+fn one8(p: borrow uninit *u8) !{unsafe} { unsafe { *p = 1; } }
+fn whole(p: borrow uninit *S) !{unsafe} { unsafe { p.x = 1; } unsafe { p.y = 1; } unsafe { p.z = 1; } }
 |} in
   let bad name message src = Alcotest.test_case (name ^ " is one part only") `Quick
       (expect_type_error message src) in
@@ -49518,14 +52106,23 @@ fn whole(p: borrow uninit *S) { p.x = 1; p.y = 1; p.z = 1; }
     bad "#2342: an array field as the only write of an output" "'o' must be initialized on every return" (base ^
       {|fn g(o: borrow uninit &mut R) { zero_fill(o.ar); }|});
     bad "#2342: a struct cast to *u8" "'s.x' is uninitialized" (base ^
-      {|fn g() -> usize { let mut s: S; zero_fill(&s as *u8); return add(&s); }|});
+      {|fn g() -> usize !{unsafe} { let mut s: S; unsafe { zero_fill(&s as *u8); } return add(&s); }|});
     bad "#2342: a struct cast to the pointer of its first field" "'s.x' is uninitialized" (base ^
-      {|fn g() -> usize { let mut s: S; zero_fill(&s as *usize); return add(&s); }|});
+      {|fn g() -> usize !{unsafe} { let mut s: S; unsafe { zero_fill(&s as *usize); } return add(&s); }|});
     bad "#2342: a struct cast to *u8 as an out pointer" "'s.x' is uninitialized" (base ^
       {|fn g() -> usize { let mut s: S; one8(&s as *u8); return add(&s); }|});
     bad "#2342: a scratch array passed to zero_fill" "'buf[literal:3]' is uninitialized" (base ^
       {|scratch let mut buf: [usize; 4];
 fn g() -> usize { zero_fill(buf); return buf[3]; }|});
+    bad "#2481: a pointer that was never assigned, passed to zero_fill" "'r' is uninitialized" (base ^
+      {|fn g() -> usize !{unsafe} { let mut r: *S; unsafe { zero_fill(r); } return r.x; }|});
+    bad "#2481: a pointer that was never assigned, passed as an out pointer" "'r' is uninitialized" (base ^
+      {|fn g() !{unsafe} { let mut r: *S; unsafe { whole(r); } }|});
+    bad "#2481: a pointer that was never assigned, viewed as bytes" "'r' is uninitialized" (base ^
+      {|fn g() !{unsafe} { let mut r: *S; unsafe { zero_fill(r as []u8); } }|});
+    ok "#2481: an assigned pointer passed to zero_fill and as an out pointer" (base ^
+      {|fn g(p: *S) -> usize !{unsafe} { let mut r: *S; r = p;
+         unsafe { zero_fill(r); whole(r); zero_fill(r as []u8); } return r.x; }|});
     ok "#2342: the first element after zero_fill" (base ^
       {|fn g() -> usize { let mut s: [usize; 4]; zero_fill(s); return s[0]; }|});
     ok "#2342: the first element after an out pointer" (base ^
@@ -49539,7 +52136,7 @@ fn g() -> usize { zero_fill(buf); return buf[3]; }|});
     ok "#2342: the address of the struct" (base ^
       {|fn g() -> usize { let mut s: S; zero_fill(&s); return add(&s); }|});
     ok "#2342: a cast to the same pointer type" (base ^
-      {|fn g() -> usize { let mut s: S; zero_fill(&s as *S); return add(&s); }|});
+      {|fn g() -> usize !{unsafe} { let mut s: S; unsafe { zero_fill(&s as *S); } return add(&s); }|});
     ok "#2342: an out pointer to the struct" (base ^
       {|fn g() -> usize { let mut s: S; whole(&s); return add(&s); }|});
     ok "#2342: a slice of an output field" (base ^
@@ -49774,8 +52371,6 @@ let packed_alignment_tests =
               struct Inner { a: u32; b: u32; }\n\
               struct packed Outer { t: u8; inner: Inner; }\n\
               struct packed Row align(4) { rows: [H; 2]; }\n\
-              let mut g: H; let mut al: A; let mut p: P; let mut pa: PA;\n\
-              let mut l: L; let mut o: Outer; let mut row: Row;\n\
               fn word(s: *u32) -> u32 { return *s; }\n\
               fn sum(s: borrow []u16) -> u16 { let mut n: u16 = 0; for x in s { n = x; } return n; }\n\
               fn bytes(s: borrow []u8) -> usize { return s.len; }\n" in
@@ -49835,23 +52430,23 @@ let packed_alignment_tests =
     on rv "align(8) keeps whole words" (a ^ half) [ "lw" ];
     on a64 "align(8) keeps whole words" (a ^ half) [ "ldr" ];
     refused "the address of a field" "the address of field 'w' needs 4-byte"
-      "fn f() -> u32 { return word(&g.w); }";
+      "fn f(g: &mut H) -> u32 { return word(&g.w); }";
     refused "an atomic on a field" "the address of field 'w'"
-      "fn f() -> usize { return atomic_word_load(&p.w); }";
+      "fn f(p: &mut P) -> usize { return atomic_word_load(&p.w); }";
     refused "a slice of an array field" "array field 'a' needs 2-byte"
-      "fn f() -> u16 { return sum(l.a as []u16); }";
+      "fn f(l: &mut L) -> u16 { return sum(l.a as []u16); }";
     refused "a subslice of an array field" "a slice of this array needs 2-byte"
-      "fn f() -> u16 { return sum(l.a[0..<2]); }";
+      "fn f(l: &mut L) -> u16 { return sum(l.a[0..<2]); }";
     refused "an array field as a pointer" "array field 'a' needs 2-byte"
-      "fn first(s: *u16) -> u16 { return *s; }\nfn f() -> u16 { return first(l.a); }";
+      "fn first(s: *u16) -> u16 { return *s; }\nfn f(l: &mut L) -> u16 { return first(l.a); }";
     refused "the address of an element" "the address of an element needs 2-byte"
-      "fn first(s: *u16) -> u16 { return *s; }\nfn f() -> u16 { return first(&l.a[1]); }";
+      "fn first(s: *u16) -> u16 { return *s; }\nfn f(l: &mut L) -> u16 { return first(&l.a[1]); }";
     refused "a plain struct in a packed one" "the address of field 'inner'"
-      "fn rd(s: &Inner) -> u32 { return s.b; }\nfn f() -> u32 { return rd(&o.inner); }";
+      "fn rd(s: &Inner) -> u32 { return s.b; }\nfn f(o: &mut Outer) -> u32 { return rd(&o.inner); }";
     refused "a field of a plain struct in a packed one" "the address of field 'b'"
-      "fn f() -> u32 { return word(&o.inner.b); }";
+      "fn f(o: &mut Outer) -> u32 { return word(&o.inner.b); }";
     refused "a field at an offset that align(N) does not cover"
-      "but only 1 is proven" "fn f() -> u32 { return word(&al.r); }";
+      "but only 1 is proven" "fn f(al: &mut A) -> u32 { return word(&al.r); }";
     refused "an io field" "`io` field 'R.w' at offset 1 needs 4-byte"
       "struct packed R { t: u8; w: io u32; }";
     refused "an io field that align(N) does not cover" "at offset 2 needs 4-byte"
@@ -49863,20 +52458,122 @@ let packed_alignment_tests =
     refused "an io field of a plain struct in a packed one"
       "a volatile (`io`) access needs 4-byte"
       "struct Reg { v: io u32; }\nstruct packed R { t: u8; reg: Reg; }\n\
-       let mut r: R;\nfn f() -> u32 { return r.reg.v; }";
+       fn f(r: &mut R) -> u32 { return r.reg.v; }";
     accepted "every form with align(N)"
-      "fn f() -> u32 { atomic_word_store(&pa.w, 1); return word(&al.w) + (sum(al.h as []u16) as u32) + (sum(al.h[0..<2]) as u32); }";
+      "fn f(al: &mut A, pa: &mut PA) -> u32 { atomic_word_store(&pa.w, 1); return word(&al.w) + (sum(al.h as []u16) as u32) + (sum(al.h[0..<2]) as u32); }";
     accepted "bytes of any packed struct"
-      "fn f() -> usize { return bytes(l.b as []u8) + bytes(l.b[1..<3]); }\n\
-       fn t(s: *u8) -> u8 { return *s; }\nfn k() -> u8 { return t(&g.t); }";
+      "fn f(l: &mut L) -> usize { return bytes(l.b as []u8) + bytes(l.b[1..<3]); }\n\
+       fn t(s: *u8) -> u8 { return *s; }\nfn k(g: &mut H) -> u8 { return t(&g.t); }";
     accepted "the address of a packed struct in a packed one"
-      "fn rd(s: &H) -> u32 { return s.w; }\nfn f() -> u32 { return rd(&row.rows[1]); }";
+      "fn rd(s: &H) -> u32 { return s.w; }\nfn f(row: &mut Row) -> u32 { return rd(&row.rows[1]); }";
     accepted "io fields with align(N), and io bytes"
-      "struct packed R align(4) { w: io u32; t: io u8; }\nlet mut r: R;\n\
-       fn f() -> u32 { r.t = 1; return r.w; }\n\
-       struct packed B { a: u8; b: io u8; }\nlet mut b: B;\nfn k() -> u8 { return b.b; }\n\
+      "struct packed R align(4) { w: io u32; t: io u8; }\n\
+       fn f(r: &mut R) -> u32 { r.t = 1; return r.w; }\n\
+       struct packed B { a: u8; b: io u8; }\nfn k(b: &B) -> u8 { return b.b; }\n\
        fn m(x: *io A) -> u32 { return x.w; }";
   ]
+
+
+(* GitHub issue #2138: test/plain_global_tests.tsv lists the cases that broke
+   the global protection rule when it became the default here, by name, each
+   with the number of its programs that the type checker accepts and refuses.
+   A case outside the list has no such program, and a listed one has exactly
+   the number in its row. scripts/check_plain_global_tests.py refuses a new
+   row and a larger number, so the list only shrinks; #2551 empties it. *)
+module Plain_globals = struct
+  module M = Map.Make (String)
+
+  let file = "test/plain_global_tests.tsv"
+
+  (* A case name on one line. *)
+  let name doc =
+    String.split_on_char ' ' (String.map (function '\n' | '\t' -> ' ' | c -> c) doc)
+    |> List.filter (( <> ) "") |> String.concat " "
+
+  let listed =
+    let path = Filename.concat (Filename.dirname Sys.executable_name)
+        (Filename.basename file) in
+    In_channel.with_open_bin path In_channel.input_all
+    |> String.split_on_char '\n'
+    |> List.filter (fun line -> line <> "" && line.[0] <> '#')
+    |> List.fold_left (fun rows line ->
+        match String.split_on_char '\t' line with
+        | [accepted; refused; case] ->
+            M.add case (int_of_string accepted, int_of_string refused) rows
+        | _ -> failwith (file ^ ": not three columns: " ^ line)) M.empty
+
+  (* What is wrong with the case [doc], which gave the programs [found]. *)
+  let verdict listed doc found =
+    let accepted, refused = List.partition (fun (_, accepted, _) -> accepted) found in
+    let have = (List.length accepted, List.length refused) in
+    match M.find_opt (name doc) listed, found with
+    | None, [] -> None
+    | None, (_, _, message) :: _ ->
+        Some (Printf.sprintf "%d program(s) of this test break the global \
+          protection rule. Protect the global or use a local; %s takes no new \
+          test. %s" (List.length found) file message)
+    | Some row, _ when row = have && found <> [] -> None
+    | Some (a, r), _ ->
+        Some (Printf.sprintf "%s says that %d accepted and %d refused programs \
+          of this test have an unprotected global, and it has %d and %d. Fewer: \
+          write the new numbers in the row, or delete the row when both are 0. \
+          More: protect the new global (#2138). The row: %s"
+          file a r (fst have) (snd have) (name doc))
+
+  (* The rows that do not name exactly one of the cases [docs]. *)
+  let misnamed listed docs =
+    let count = List.fold_left (fun m doc ->
+      M.update (name doc) (fun n -> Some (1 + Option.value n ~default:0)) m) M.empty docs in
+    M.bindings listed |> List.filter_map (fun (case, _) ->
+      match M.find_opt case count with
+      | Some 1 -> None
+      | None -> Some ("no test has this name, delete the row: " ^ case)
+      | Some n -> Some (Printf.sprintf "%d tests have this name: %s" n case))
+
+  (* [fn], then the verdict on the programs it gave to the type checker. *)
+  let run listed doc fn arg =
+    unprotected := [];
+    fn arg;
+    let found = !unprotected in
+    unprotected := [];
+    verdict listed doc found
+
+  (* The riscv32 rerun refuses other programs than the default run, so the
+     numbers hold for the default run only. *)
+  let hold doc fn arg =
+    match run listed doc fn arg with
+    | Some problem when not emit_default -> Alcotest.fail problem
+    | _ -> ()
+
+  let tests docs = [
+    Alcotest.test_case "each row of the list of tests with plain globals names one test" `Quick
+      (fun () -> Alcotest.(check (list string)) file [] (misnamed listed docs));
+
+    Alcotest.test_case "a new test with a plain global fails, and so does a stale row" `Quick
+      (fun () ->
+        let expect what want listed fn =
+          Alcotest.(check bool) what want (run listed "planted" fn () <> None) in
+        let row numbers = M.singleton "planted" numbers in
+        let plain = "let mut g: usize; fn f() { g = 1; }" in
+        let wrong = "let mut g: usize; fn f() { g = true; }" in
+        let clean = "fn f() -> usize { return 1; }" in
+        let ok src () = ignore (infer src) in
+        let error src () = match infer src with
+          | _ -> Alcotest.fail "the type checker accepted it"
+          | exception (Types.TypeError _ | Types.MultiTypeError _) -> () in
+        expect "new, accepted" true M.empty (ok plain);
+        expect "new, another error" true M.empty (error wrong);
+        expect "new, no global" false M.empty (ok clean);
+        expect "listed" false (row (1, 1)) (fun () -> ok plain (); error wrong ());
+        expect "listed, one program more" true (row (1, 0))
+          (fun () -> ok plain (); error wrong ());
+        expect "listed, accepted instead of refused" true (row (0, 1)) (ok plain);
+        expect "stale" true (row (1, 0)) (ok clean);
+        expect "stale, no number" true (row (0, 0)) (ok clean);
+        Alcotest.(check int) "a row without a test, and one with two" 2
+          (List.length (misnamed (M.add "twice" (1, 0) (row (1, 0))) ["twice"; "twice"])));
+  ]
+end
 
 let named_groups_unisolated = [
   "interface-decl", interface_decl_tests;
@@ -49887,6 +52584,8 @@ let named_groups_unisolated = [
   "binding-names", binding_name_tests;
   "common-ir", common_ir_tests;
   "operand-order", operand_order_tests;
+  "per-cpu-borrow", per_cpu_borrow_tests;
+  "per-cpu-interrupt", per_cpu_interrupt_tests;
   "settled-programs", settled_program_tests;
   "function-value", function_value_tests;
   "ir-interp", ir_interp_tests;
@@ -49894,6 +52593,13 @@ let named_groups_unisolated = [
   "issue-programs", issue_program_tests;
   "value-rules", value_rule_tests;
   "pointer-forms", pointer_form_tests;
+  "io-places", io_place_tests;
+  "constant-index", constant_index_tests;
+  "owner-memory", owner_memory_tests;
+  "lent-array", lent_array_tests;
+  "protected-cast", protected_cast_tests;
+  "exact-constants", exact_constant_tests;
+  "located-errors", located_error_tests;
   "private-names", private_name_tests;
   "two-bindings", two_bindings_tests;
   "ir-ownership", ir_ownership_tests;
@@ -49908,6 +52614,8 @@ let named_groups_unisolated = [
   "llvm-major", llvm_major_tests;
   "pointer-width-fold", pointer_width_fold_tests;
   "uart-registration", production_uart_registration_tests;
+  "dma-address", production_dma_address_tests;
+  "register-word", register_word_tests;
   "linked-init-domain", init_link_tests;
   "function-value-effects", function_value_effect_tests;
   "operator-kinds", operator_kind_tests;
@@ -49927,6 +52635,8 @@ let named_groups_unisolated = [
   "parser",   parser_tests;
   "type_inf", infer_tests;
   "raw-lend", raw_lend_tests;
+  "raw-write", raw_write_tests;
+  "declaration-rules", declaration_rule_tests;
   "use_resolver", use_resolver_tests;
   "use_closure", use_closure_tests;
   "depfile",      depfile_tests;
@@ -49942,6 +52652,7 @@ let named_groups_unisolated = [
   "init-contracts", init_publish_output_tests @ init_result_field_tests @ init_slot_identity_tests @ init_record_contract_tests @ init_contract_tests;
   "init-path-facts", init_path_fact_tests;
   "raw-authority-policy", raw_authority_policy_tests;
+  "extern-call", extern_call_tests;
   "execution-model-policy", execution_model_policy_tests;
   "witness-changes", witness_change_tests;
   "record-loan-contracts", record_loan_contract_tests;
@@ -49961,6 +52672,7 @@ let named_groups_unisolated = [
   "protocol-declarations", protocol_tests;
   "device-protocols", device_protocol_tests;
   "protocol-snapshots", snapshot_tests;
+  "protocol-live-states", live_state_tests;
   "protocol-sealed-owners", sealed_protocol_tests;
   "protocol-action-values", protocol_value_tests;
   "net-capability", net_capability_tests;
@@ -49982,6 +52694,7 @@ let named_groups_unisolated = [
   "irq-guard-order", irq_order_tests;
   "unlocked-cell-guard", unlocked_cell_guard_tests;
   "locked-cell-record", locked_cell_record_tests;
+  "guards-clause", guards_clause_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
@@ -49999,14 +52712,16 @@ let named_groups_unisolated = [
    contracts, or lowering in a later case when SHUFFLE_TESTS changes their
    order. Target-specific cases select their own target after this reset. *)
 let named_groups =
+  let docs = List.concat_map (fun (_, cases) ->
+    List.map (fun (doc, _, _) -> doc) cases) named_groups_unisolated in
   List.map (fun (group, cases) ->
     (group, List.map (fun (doc, speed, fn) ->
        (doc, speed, fun arg ->
          Llvm_gen.reset_target ();
          inference_follows_default := true;
-         fn arg)
+         Plain_globals.hold doc fn arg)
      ) cases)
-  ) named_groups_unisolated
+  ) (("plain-globals", Plain_globals.tests docs) :: named_groups_unisolated)
 
 (* GitHub issue #329: proactively surfaces cross-test state-leak bugs like
    issue #326's un-reset Hashtables, which sat dormant until a new test

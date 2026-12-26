@@ -6,22 +6,24 @@
 // one to the other walks the page table.
 //
 // Current limitations (2026-12-24):
-// - The caller answers for both addresses: raw memory, `bytes` long.
+// - The caller answers for the screen's address: raw memory, a line long.
 // - Words only when both addresses are multiples of 4, as the core has no
 //   unaligned access; else, and for what is left of a line, bytes.
 private fn byte_ref(address: usize) -> *io u8 !{unsafe} { return unsafe { address as *io u8 }; }
 
 private fn word_ref(address: usize) -> *io u32 !{unsafe} { return unsafe { address as *io u32 }; }
 
-fn line_copy(to: usize, from: usize, bytes: usize) !{unsafe} {
+fn line_copy(to: usize, line: borrow []const u8) !{unsafe} {
+    let bytes: usize = line.len;
     let mut at: usize = 0;
-    if (to % 4 == 0 && from % 4 == 0) {
+    let words: *io u32 = unsafe { line as *u8 as *io u32 };
+    if (to % 4 == 0 && words as usize % 4 == 0) {
         while (bytes - at >= 16) {
-            let source: *io u32 = word_ref(from + at);
-            let a: u32 = source[0];
-            let b: u32 = source[1];
-            let c: u32 = source[2];
-            let d: u32 = source[3];
+            let k: isize = (at / 4) as isize;
+            let a: u32 = words[k];
+            let b: u32 = words[k + 1];
+            let c: u32 = words[k + 2];
+            let d: u32 = words[k + 3];
             let target: *io u32 = word_ref(to + at);
             target[0] = a;
             target[1] = b;
@@ -30,12 +32,12 @@ fn line_copy(to: usize, from: usize, bytes: usize) !{unsafe} {
             at = at + 16;
         }
         while (bytes - at >= 4) {
-            *word_ref(to + at) = *word_ref(from + at);
+            *word_ref(to + at) = words[(at / 4) as isize];
             at = at + 4;
         }
     }
     while (at < bytes) {
-        *byte_ref(to + at) = *byte_ref(from + at);
+        *byte_ref(to + at) = line[at];
         at = at + 1;
     }
 }

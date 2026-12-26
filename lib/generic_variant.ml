@@ -210,8 +210,11 @@ let instance_defs (prog : toplevel list)
 let place_name = "Place"
 
 let place_def =
-  GenericVariantDef (place_name, ["T"], [],
-    [("Empty", None); ("Full", Some (TypeNamed "T"))], false, Lexing.dummy_pos)
+  (* No program can write this name, so its own type `T` stays apart from the
+     parameter (GitHub issue #2461). *)
+  let content = "the content" in
+  GenericVariantDef (place_name, [content], [],
+    [("Empty", None); ("Full", Some (TypeNamed content))], false, Lexing.dummy_pos)
 
 (* `let Place::Empty = place_put(...);` (GitHub issue #131, slice 3): a
    put the checker must prove lands in an empty place, so the displaced

@@ -54,6 +54,7 @@
 //   touches no GIC register, which is what boot code before the device map
 //   needs.
 use "kernel/lib/execution_model.tkb";
+use "kernel/lib/atomic_word.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/arm64/kernel/gicv2.tkb";
 
@@ -64,8 +65,15 @@ use "kernel/arch/arm64/kernel/gicv2.tkb";
 // else arm is the DAIF-only fallback an unnamed CPU (an MPIDR past
 // KERNEL_MAX_CORES) has always had.
 struct per_cpu IrqPmrShadow {
-    private masked: usize;
-    private ready: usize;
+    // GitHub issue #2182: the mask's own state. No mask can protect it: the
+    // code that raises or lowers the mask runs before it is raised or while it
+    // is lowered, and an interrupt then opens and closes its own. So the
+    // compiler's rule for plain per-CPU fields has its one exception here, and
+    // it is written as cells: a relaxed load or store, the instruction of a
+    // plain one. What makes it right is the order given at the top of this
+    // file, and that an interrupt puts back the mask it found.
+    private masked: AtomicWord;
+    private ready: AtomicWord;
     // GitHub issue #638 stage 9: the mask the latest irq_nest_open on this
     // core found, for the IRQ-return consult (irq_nest_interrupted_masked_here).
     private interrupted: usize;
@@ -77,16 +85,16 @@ private let mut irq_pmr: [IrqPmrShadow; KERNEL_MAX_CORES];
 // priority mask, starting unmasked. DAIF.I is unchanged.
 fn irq_mask_cpu_interface_ready() {
     preempt_off (cpu) {
-        irq_pmr[cpu].masked = 0;
+        atomic_word_store_relaxed(&irq_pmr[cpu].masked, 0);
         irq_priority_mask_write(false);
-        irq_pmr[cpu].ready = 1;
+        atomic_word_store_relaxed(&irq_pmr[cpu].ready, 1);
     } else { }
 }
 
 fn enable_irq() {
     preempt_off (cpu) {
-        if (irq_pmr[cpu].ready != 0) {
-            irq_pmr[cpu].masked = 0;
+        if (atomic_word_load_relaxed(&irq_pmr[cpu].ready) != 0) {
+            atomic_word_store_relaxed(&irq_pmr[cpu].masked, 0);
             irq_priority_mask_write(false);
         }
     } else { }
@@ -96,8 +104,8 @@ fn enable_irq() {
 fn disable_irq() !{masks_irq} {
     let mut pmr: bool = false;
     preempt_off (cpu) {
-        if (irq_pmr[cpu].ready != 0) {
-            irq_pmr[cpu].masked = 1;
+        if (atomic_word_load_relaxed(&irq_pmr[cpu].ready) != 0) {
+            atomic_word_store_relaxed(&irq_pmr[cpu].masked, 1);
             irq_priority_mask_write(true);
             pmr = true;
         }
@@ -122,9 +130,9 @@ fn irq_save() -> usize {
     let mut flags: usize = (mrs_daif() >> 7) & 1;
     let mut pmr: bool = false;
     preempt_off (cpu) {
-        flags = flags | irq_pmr[cpu].masked;
-        if (flags == 0 && irq_pmr[cpu].ready != 0) {
-            irq_pmr[cpu].masked = 1;
+        flags = flags | atomic_word_load_relaxed(&irq_pmr[cpu].masked);
+        if (flags == 0 && atomic_word_load_relaxed(&irq_pmr[cpu].ready) != 0) {
+            atomic_word_store_relaxed(&irq_pmr[cpu].masked, 1);
             irq_priority_mask_write(true);
             pmr = true;
         }
@@ -142,9 +150,9 @@ fn irq_nest_open() -> usize !{masks_irq} {
     let mut interrupted: usize = 1;
     let mut named: bool = false;
     preempt_off (cpu) {
-        interrupted = irq_pmr[cpu].masked;
+        interrupted = atomic_word_load_relaxed(&irq_pmr[cpu].masked);
         irq_pmr[cpu].interrupted = interrupted;
-        irq_pmr[cpu].masked = 1;
+        atomic_word_store_relaxed(&irq_pmr[cpu].masked, 1);
         named = true;
     } else { }
     if (named == false) { return 1; }
@@ -158,7 +166,7 @@ fn irq_nest_open() -> usize !{masks_irq} {
 fn irq_nest_close(interrupted: usize) !{restores_saved_irq} {
     msr_daifset_irq();
     preempt_off (cpu) {
-        irq_pmr[cpu].masked = interrupted;
+        atomic_word_store_relaxed(&irq_pmr[cpu].masked, interrupted);
         irq_priority_mask_write(interrupted != 0);
     } else { }
 }
@@ -168,7 +176,7 @@ fn irq_nest_close(interrupted: usize) !{restores_saved_irq} {
 fn irq_pmr_masked_here() -> bool {
     let mut masked: bool = false;
     preempt_off (cpu) {
-        masked = irq_pmr[cpu].masked != 0;
+        masked = atomic_word_load_relaxed(&irq_pmr[cpu].masked) != 0;
     } else { }
     return masked;
 }
@@ -192,8 +200,8 @@ fn irq_nest_interrupted_masked_here() -> bool {
 // kernel path before it left in the priority mask.
 fn irq_mask_reset_el0() {
     preempt_off (cpu) {
-        if (irq_pmr[cpu].ready != 0) {
-            irq_pmr[cpu].masked = 0;
+        if (atomic_word_load_relaxed(&irq_pmr[cpu].ready) != 0) {
+            atomic_word_store_relaxed(&irq_pmr[cpu].masked, 0);
             irq_priority_mask_write(false);
         }
     } else { }

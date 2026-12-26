@@ -53,6 +53,27 @@ def read(path) -> list[dict]:
     return parse(path.read_text(encoding="utf-8"), str(path))
 
 
+def parse_symbols(text: str, origin: str = "symbols") -> dict[str, tuple[str, list[str]]]:
+    """symbols.tsv: symbol -> (its row in the call graph, the symbols it calls)."""
+    lines = text.splitlines()
+    if not lines or lines[0] != "symbol\tdefinition\tcallees":
+        raise TableError(f"{origin}: not a takibi symbol table")
+    table = {}
+    for number, line in enumerate(lines[1:], start=2):
+        cells = line.split("\t")
+        if len(cells) != 3 or cells[0] in table:
+            raise TableError(f"{origin}:{number}: malformed or repeated symbol")
+        table[cells[0]] = (cells[1], [] if cells[2] == "-" else cells[2].split(","))
+    if not table:
+        raise TableError(f"{origin}: no symbols")
+    return table
+
+
+def read_symbols(path) -> dict[str, tuple[str, list[str]]]:
+    path = pathlib.Path(path)
+    return parse_symbols(path.read_text(encoding="utf-8"), str(path))
+
+
 def callee_name(entry: str) -> str:
     """`name@file:line` -> name; `*` (an indirect call) stays `*`."""
     return entry.split("@", 1)[0]

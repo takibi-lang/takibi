@@ -47,8 +47,9 @@ on the path, so a later write is a use of a consumed linear value.
 
 ```takibi
 linear struct BootPhase[phase: addr] { private held: usize; }
-private let mut boot_phase_flag: usize;
-struct BootCell { private value: usize; }
+struct no_copy AtomicWord { private value: usize; }
+private let mut boot_phase_flag: AtomicWord;
+generic struct BootOnce(T: type) { private value: T; }
 
 private fn boot_phase_mint() -> BootPhase[&boot_phase_flag] {
     let mut phase: BootPhase[&boot_phase_flag] = { 1 };
@@ -59,30 +60,31 @@ fn boot_phase_end(phase: sink BootPhase[boot]) {
     let held: usize = phase.held;
 }
 
-fn boot_cell_set(cell: &mut BootCell, phase: borrow BootPhase[boot], value: usize) {
+fn boot_once_set(T: type, cell: &mut BootOnce(T), phase: borrow BootPhase[boot], value: T) {
     (*cell).value = value;
 }
 
-let mut uart_base: BootCell;
+let mut uart_base: BootOnce(usize);
 
 fn main() {
     let mut phase = boot_phase_mint();
-    boot_cell_set(&uart_base, phase, 0x09000000);
+    boot_once_set(&uart_base, phase, 0x09000000);
     boot_phase_end(phase);
-    boot_cell_set(&uart_base, phase, 0x08000000);
+    boot_once_set(&uart_base, phase, 0x08000000);
 }
 ```
 
 ```text
-linear value 'phase' was already consumed at line 23
+linear value 'phase' was already consumed at line 24
 ```
 
 ## Code that does compile
 
 ```takibi
 linear struct BootPhase[phase: addr] { private held: usize; }
-private let mut boot_phase_flag: usize;
-struct BootCell { private value: usize; }
+struct no_copy AtomicWord { private value: usize; }
+private let mut boot_phase_flag: AtomicWord;
+generic struct BootOnce(T: type) { private value: T; }
 
 private fn boot_phase_mint() -> BootPhase[&boot_phase_flag] {
     let mut phase: BootPhase[&boot_phase_flag] = { 1 };
@@ -93,16 +95,16 @@ fn boot_phase_end(phase: sink BootPhase[boot]) {
     let held: usize = phase.held;
 }
 
-fn boot_cell_set(cell: &mut BootCell, phase: borrow BootPhase[boot], value: usize) {
+fn boot_once_set(T: type, cell: &mut BootOnce(T), phase: borrow BootPhase[boot], value: T) {
     (*cell).value = value;
 }
 
-let mut uart_base: BootCell;
+let mut uart_base: BootOnce(usize);
 
 fn main() {
     let mut phase = boot_phase_mint();
-    boot_cell_set(&uart_base, phase, 0x09000000);
-    boot_cell_set(&uart_base, phase, 0x08000000);
+    boot_once_set(&uart_base, phase, 0x09000000);
+    boot_once_set(&uart_base, phase, 0x08000000);
     boot_phase_end(phase);
 }
 ```
@@ -122,5 +124,5 @@ mints the phase before `kernel_boot_prologue` and ends it just before
 The mint is trusted: a second `boot_phase_mint` call would open a second
 phase (TRUSTED_BASE.md). A read of a cell before its write is refused at run
 time, by a named stop, not at compile time (#732 would give the cell a
-`Sealed` index). The sample stands in for the library with a plain struct;
-the library's own cell is generic.
+`Sealed` index). The sample stands in for the library with short types of the
+same names; the library's own cell also records that it was written.

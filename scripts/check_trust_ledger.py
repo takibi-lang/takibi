@@ -23,9 +23,9 @@ the check needs no kernel build:
 - explicit `kernel_invariant_stop` call sites (#1031: containment, not trust
   removed, so a separate row);
 - the frame API ratchet (buildcheck_frame_api.py RATCHET, #1018), when present;
-- the unprotected globals (scripts/global_protection_allowlist.tsv rows,
-  which buildcheck_global_protection.py holds to the compiler's
-  --facts globals.tsv tables, #1012);
+- the production globals that no type protects and that are reached only
+  inside `unsafe` (buildcheck_global_protection.py UNSAFE_FORM, which it holds
+  to the compiler's --facts globals.tsv tables, #1012, #2138);
 - the premises no ratchet of its own counts (#1157): build checks named in
   TRUSTED_BASE.md (scripts/trust_checks.tsv, each with its successor), TLA+
   review stamps in kernel/models/README.md, production static_asserts naming
@@ -57,7 +57,10 @@ Modes:
                                         every category, its count and its date
                                         (make trustedbasecheck)
   check_trust_ledger.py --append [--reason CAT=TEXT ...] [--build-dir DIR]
-                                        append today's entry
+                                        append today's entry; without a build
+                                        it refuses when a file of
+                                        kernel/RAW_MINT_FILES changed since the
+                                        last entry with raw-site rows (#2409)
 
 The check refuses: an entry whose changed category has no reason; a fallen
 trust count whose reason names no rule in RULES; a risen trust count whose
@@ -70,6 +73,7 @@ ordinary checks. Publication requires an attributed entry for the fall.
 
 import ast
 import datetime
+import hashlib
 import json
 import re
 import subprocess
@@ -77,7 +81,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_only, kernel_tree, policy_list
+from source_scan import code_only, kernel_tree, extern_call_files, policy_list
 
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -89,6 +93,7 @@ JUDGE = "judge"   # should only rise; a fall needs a reason
 # category -> (kind, what it counts)
 CATEGORIES = {
     "raw_mint_files": (TRUST, "files in kernel/RAW_MINT_FILES (the frame, #1017)"),
+    "extern_call_files": (TRUST, "`extern <file>` entries of kernel/RAW_MINT_FILES, whose unsafe may only call an extern function (#2137)"),
     "frame_lines": (TRUST, "non-blank lines of the RAW_MINT_FILES files"),
     "device_semantics_files": (TRUST, "files in kernel/DEVICE_SEMANTICS_FILES"),
     "raw_deref_plain": (TRUST, "plain raw dereference budget, kernel files"),
@@ -101,7 +106,7 @@ CATEGORIES = {
     "raw_cpu_id_calls": (TRUST, "raw cpu_id() calls outside the CpuHere mint (check_raw_cpu_id_sites)"),
     "invariant_stop_sites": (TRUST, "kernel_invariant_stop call sites outside kernel/tests (#1031; containment)"),
     "frame_api_ratchet": (TRUST, "buildcheck_frame_api.py RATCHET entries (#1018)"),
-    "unprotected_globals": (TRUST, "production let mut globals whose type shows no protection (scripts/global_protection_allowlist.tsv rows, #1012)"),
+    "unprotected_globals": (TRUST, "production let mut globals whose type shows no protection (buildcheck_global_protection.py UNSAFE_FORM; until 2026-12-25 the rows of an allow-list, #1012)"),
     "trust_build_checks": (TRUST, "scripts TRUSTED_BASE.md names as carrying trust (scripts/trust_checks.tsv)"),
     "tla_review_stamps": (TRUST, "review stamps in kernel/models/README.md"),
     "static_assert_premises": (TRUST, "production static_asserts naming KERNEL_PREEMPTIBLE or the core count"),
@@ -235,6 +240,7 @@ def measure_tree():
     counts = {}
     mints = mint_list(KERNEL / "RAW_MINT_FILES")
     counts["raw_mint_files"] = len(mints)
+    counts["extern_call_files"] = len(extern_call_files(KERNEL / "RAW_MINT_FILES"))
     counts["frame_lines"] = sum(
         sum(1 for line in (ROOT / m).read_text().splitlines() if line.strip())
         for m in mints)
@@ -296,8 +302,8 @@ def measure_tree():
     for judge in ("range", "init", "region_overlay"):
         counts[f"judge_defects_{judge}"] = judges.count(judge)
 
-    counts["unprotected_globals"] = len(mint_list(
-        ROOT / "scripts" / "global_protection_allowlist.tsv"))
+    counts["unprotected_globals"] = len(literal_assignment(
+        ROOT / "scripts" / "buildcheck_global_protection.py", "UNSAFE_FORM").elts)
 
     frame_api = ROOT / "scripts" / "buildcheck_frame_api.py"
     if frame_api.exists():
@@ -385,6 +391,62 @@ def last_recorded(series, index, category):
         if category in entry["counts"]:
             return entry["counts"][category]
     return None
+
+
+def mint_digests():
+    """What each mint file held when an entry was measured from a build."""
+    return {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest()[:12]
+            for path in sorted(mint_list(KERNEL / "RAW_MINT_FILES"))}
+
+
+def has_raw_sites(counts):
+    return "raw_sites_qemu" in counts and "raw_sites_rpi5" in counts
+
+
+def files_changed_since(head):
+    """The files that differ from commit `head`, or None when it is not here."""
+    diff = subprocess.run(["git", "diff", "--name-only", head, "--"], cwd=ROOT,
+                          capture_output=True, text=True)
+    return None if diff.returncode else set(diff.stdout.splitlines())
+
+
+def unbuilt_mint_problems(series, counts, digests, changed_since=files_changed_since):
+    """GitHub issue #2409: the raw sites of a changed mint file can have grown,
+    and only a build counts them. Without this the first check to see it was
+    the land's --check-raw-sites. An entry before #2409 has no digests, so its
+    commit answers; a commit that a rebase replaced leaves every file open."""
+    if has_raw_sites(counts):
+        return []
+    last = next((e for e in reversed(series) if has_raw_sites(e["counts"])), None)
+    if last is None:
+        return []
+    if "mint_files" in last:
+        changed = [path for path in digests if last["mint_files"].get(path) != digests[path]]
+    else:
+        names = changed_since(last["head"])
+        changed = [path for path in digests if names is None or path in names]
+    if not changed:
+        return []
+    return [f"{path} is in kernel/RAW_MINT_FILES and differs from the last entry with "
+            f"raw-site rows ({last['date']}, {last['head']})" for path in changed] + [
+        "its raw sites are counted only from a build: run `make kernelbuild`, then "
+        "--append with --build-dir kernel/build"]
+
+
+def stale_raw_site_problems(build_dir, paths):
+    """Facts older than a mint file that the kernel compiles measure the file
+    as it was."""
+    problems = []
+    for target in ("qemu", "rpi5"):
+        tsv = build_dir / target / "main.o.facts" / "rawsites.tsv"
+        if not tsv.exists():
+            problems.append(f"{tsv} is missing; run `make kernelbuild`")
+            continue
+        used = (tsv.parent / "deps.d").read_text().split()
+        problems += [f"{path} is newer than {tsv}; run `make kernelbuild`"
+                     for path in paths if path in used
+                     and (ROOT / path).stat().st_mtime > tsv.stat().st_mtime]
+    return problems
 
 
 def raw_site_growth_problems(series, counts):
@@ -618,6 +680,24 @@ def controls():
             "append the built measurement and its reason",
             "raw_sites_qemu grew from 9 to 10; append the built measurement and its reason"]:
         sys.exit("ERROR trust-ledger: control: raw growth missed across a source-only row")
+    # #2409: a changed mint file, with and without a build.
+    mint = "kernel/mm/memory_map.tkb"
+    built = {"raw_sites_qemu": 9, "raw_sites_rpi5": 10}
+    old = [entry(built, {}), entry({"per_cpu_stores": 3}, {})]
+    new = [dict(old[0], mint_files={mint: "1"}), old[1]]
+    for label, series, counts, digest, names, refused in (
+            ("changed, no build", new, {}, "2", None, True),
+            ("changed, one kernel built", new, {"raw_sites_qemu": 9}, "2", None, True),
+            ("changed, built", new, built, "2", None, False),
+            ("unchanged, no build", new, {}, "1", None, False),
+            ("changed since the commit, no build", old, {}, "2", {mint}, True),
+            ("another file changed, no build", old, {}, "2", {"Makefile"}, False),
+            ("commit gone, no build", old, {}, "2", None, True)):
+        problems = unbuilt_mint_problems(series, counts, {mint: digest}, lambda head: names)
+        text = "\n".join(problems)
+        if bool(problems) != refused or refused and not (
+                mint in text and "--build-dir kernel/build" in text):
+            sys.exit(f"ERROR trust-ledger: control: mint file {label}: {problems}")
     planted = dict(base["counts"], raw_mint_files=15)
     receipt = "python3 scripts/check_trust_ledger.py --require-attributed-falls\n"
     if not tree_problems(base, planted, require_attributed_falls=strict_flag(
@@ -630,7 +710,7 @@ def controls():
         sys.exit("ERROR trust-ledger: control: the strict receipt was refused")
     if not receipt_problems({"worker.md": "python3 scripts/check_trust_ledger.py\n"}):
         sys.exit("ERROR trust-ledger: control: a permissive receipt was accepted")
-    return len(cases) + 18
+    return len(cases) + 25
 
 
 def append(args):
@@ -648,13 +728,23 @@ def append(args):
             sys.exit(f"usage: unknown argument {arg}")
     data = json.loads(LEDGER.read_text()) if LEDGER.exists() else {"series": []}
     counts = measure_tree()
+    digests = mint_digests()
+    refused = []
     if build_dir is not None:
         counts.update(measure_build(build_dir))
+        refused = stale_raw_site_problems(build_dir, digests)
+    refused = refused or unbuilt_mint_problems(data["series"], counts, digests)
+    if refused:
+        for problem in refused:
+            print(f"ERROR trust-ledger: {problem}")
+        sys.exit("ERROR trust-ledger: nothing appended")
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
                           capture_output=True, text=True, check=True).stdout.strip()
     changes = reasons if data["series"] else {"*": reasons.get("*", "first entry")}
     data["series"].append({"date": date, "head": head, "counts": counts,
                            "changes": changes})
+    if has_raw_sites(counts):
+        data["series"][-1]["mint_files"] = digests
     problems = series_problems(data["series"])
     if problems:
         for problem in problems:

@@ -21,6 +21,7 @@ use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/profile_samples.tkb";
 use "kernel/kernel/profile_session.tkb";
 use "kernel/arch/@/kernel/pmu_extern.tkb";
@@ -114,21 +115,21 @@ private fn workload_profile_transition_masked(next: WorkloadCpuMode) {
     // Syscall handling runs with IRQs enabled. Without one critical section,
     // a timer IRQ can charge from the same last_tick before this transition
     // stores its new boundary, making the classified total exceed wall time.
-    let before_irq_masked: usize = irq_save();
+    let before_irq_masked = irq_mask_take_unsampled();
     if (stop_cell_get(&workload_profile_active) == false) {
-        mutex_irq_restore(before_irq_masked);
+        irq_mask_give(before_irq_masked);
         return;
     }
     let cpu: usize = cpu_id();
     if (cpu >= kernel_online_core_count() || cpu >= KERNEL_MAX_CORES) {
-        mutex_irq_restore(before_irq_masked);
+        irq_mask_give(before_irq_masked);
         return;
     }
     let bounded_cpu: {0..<KERNEL_MAX_CORES as usize} = cpu;
     workload_profile_charge(bounded_cpu, counter_read());
     let mode_cell: &Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].mode;
     atomic_enum_store(mode_cell, next);
-    mutex_irq_restore(before_irq_masked);
+    irq_mask_give(before_irq_masked);
 }
 
 private fn workload_profile_transition(next: WorkloadCpuMode) {
@@ -137,9 +138,9 @@ private fn workload_profile_transition(next: WorkloadCpuMode) {
     // code (user_entry.S), so these transitions are not inherently atomic.
     // Save and restore DAIF.I rather than unconditionally enabling it: the
     // same helpers are also valid at callers that arrived already masked.
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     workload_profile_transition_masked(next);
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn workload_profile_el1_enter() { workload_profile_transition(WorkloadCpuMode::El1); }
@@ -214,7 +215,7 @@ fn workload_profile_capture_current_pid(pid: usize) {
 }
 
 fn workload_profile_note_syscall(number: usize) {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     workload_profile_el1_enter();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
@@ -225,11 +226,11 @@ fn workload_profile_note_syscall(number: usize) {
                 atomic_word_load(&workload_profile_cores[cpu].syscalls) + 1);
         }
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn workload_profile_syscall_wait(number: usize) {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
         profile_timeline_syscall_wait(
@@ -237,91 +238,91 @@ fn workload_profile_syscall_wait(number: usize) {
         atomic_word_store(&workload_profile_cores[cpu].syscall_retrying, 1);
     }
     workload_profile_idle_enter();
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 // A committed departure abandons this CPU's retry accounting. The next
 // admission on its destination is a new diagnostic attempt.
 fn workload_profile_syscall_depart() {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
         atomic_word_store(&workload_profile_cores[cpu].syscall_retrying, 0);
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn workload_profile_syscall_complete(number: usize) {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
         profile_timeline_syscall_exit(
             workload_profile_selected_pid(cpu), number);
         atomic_word_store(&workload_profile_cores[cpu].syscall_retrying, 0);
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn workload_profile_note_block(pid: usize) {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
         profile_timeline_block(pid);
         atomic_word_store(&workload_profile_cores[cpu].blocks,
             atomic_word_load(&workload_profile_cores[cpu].blocks) + 1);
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn workload_profile_note_wakeup(pid: usize) {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
         profile_timeline_wakeup(pid);
         atomic_word_store(&workload_profile_cores[cpu].wakeups,
             atomic_word_load(&workload_profile_cores[cpu].wakeups) + 1);
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn workload_profile_note_block_read(bytes: usize) {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
         atomic_word_store(&workload_profile_cores[cpu].block_read_bytes,
             atomic_word_load(&workload_profile_cores[cpu].block_read_bytes) + bytes);
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn workload_profile_note_block_write(bytes: usize) {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
         atomic_word_store(&workload_profile_cores[cpu].block_write_bytes,
             atomic_word_load(&workload_profile_cores[cpu].block_write_bytes) + bytes);
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn workload_profile_note_network_rx(bytes: usize) {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
         atomic_word_store(&workload_profile_cores[cpu].network_rx_bytes,
             atomic_word_load(&workload_profile_cores[cpu].network_rx_bytes) + bytes);
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn workload_profile_note_network_tx(bytes: usize) {
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: usize = workload_profile_current_cpu();
     if (cpu < KERNEL_MAX_CORES) {
         atomic_word_store(&workload_profile_cores[cpu].network_tx_bytes,
             atomic_word_load(&workload_profile_cores[cpu].network_tx_bytes) + bytes);
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 // Whether an interval is open: the workload probe's own tick and selection

@@ -20,6 +20,8 @@
 // linux_user/xhci_regs runs it; the device-map file that turns the answer
 // into handles is the only place an address is made.
 
+use "kernel/drivers/dma_address.tkb";
+
 io struct XhciCapabilityRegs {
     caplength_hciversion: u32 at 0x00;
     hcsparams1: u32 at 0x04;
@@ -35,10 +37,10 @@ const XHCI_PORT_WORDS: usize = 1020;
 io struct XhciOperationalRegs {
     usbcmd: u32 at 0x00;
     usbsts: u32 at 0x04;
-    crcr_lo: u32 at 0x18;
-    crcr_hi: u32 at 0x1C;
-    dcbaap_lo: u32 at 0x30;
-    dcbaap_hi: u32 at 0x34;
+    crcr_lo: Rp1DmaLow at 0x18;
+    crcr_hi: Rp1DmaHigh at 0x1C;
+    dcbaap_lo: Rp1DmaLow at 0x30;
+    dcbaap_hi: Rp1DmaHigh at 0x34;
     config: u32 at 0x38;
     ports: [u32; 1020] at 0x400;
 }
@@ -48,10 +50,10 @@ io struct XhciRuntimeRegs {
     iman: u32 at 0x20;
     imod: u32 at 0x24;
     erstsz: u32 at 0x28;
-    erstba_lo: u32 at 0x30;
-    erstba_hi: u32 at 0x34;
-    erdp_lo: u32 at 0x38;
-    erdp_hi: u32 at 0x3C;
+    erstba_lo: Rp1DmaLow at 0x30;
+    erstba_hi: Rp1DmaHigh at 0x34;
+    erdp_lo: Rp1DmaLow at 0x38;
+    erdp_hi: Rp1DmaHigh at 0x3C;
 }
 
 io struct XhciDoorbellRegs {

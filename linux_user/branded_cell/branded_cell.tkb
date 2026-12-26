@@ -21,9 +21,11 @@ fn cell_lock(mutex: *Mutex @ lock) -> CellGuard[lock] borrows(mutex) {
 fn cell_unlock(mutex: *Mutex @ lock, guard: sink CellGuard[lock]) borrows(mutex) {
     mutex_release(mutex, guard.flags);
 }
-fn cell_exchange(cell: borrow *Cell[p], next: CellLink[p]) -> CellLink[p] {
+fn cell_exchange(cell: borrow *Cell[p], next: CellLink[p]) -> CellLink[p] !{unsafe} {
     let guard = cell_lock(&cell.mutex);
-    let old: Place(CellLink[p]) = place_put(guard, &cell.mutex, cell.owner, next);
+    // Raw writes (#2158): a cell's storage is written while its pool or guard
+    // makes it this test's own.
+    let old: Place(CellLink[p]) = unsafe { place_put(guard, &cell.mutex, cell.owner, next) };
     cell_unlock(&cell.mutex, guard);
     match old {
         Place::Empty => { return CellLink::Empty; }
@@ -59,7 +61,7 @@ fn app_main() !{unsafe} {
         IntrusivePoolInsertResult::Exhausted => { uart_puts("connection allocation failed\n"); }
         IntrusivePoolInsertResult::Allocated(owner) => {
             let connection: *Connection = intrusive_pool_ref(&connections, owner);
-            connection.value = 42;
+            unsafe { connection.value = 42; }
             let guard = intrusive_pool_lock(&cells);
             let result = intrusive_pool_insert_zeroed(&cells, guard);
             intrusive_pool_unlock(&cells, guard);

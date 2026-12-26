@@ -36,6 +36,8 @@ main.exe FILES ... --internal-ir-ownership list.tsv -o out.o
 | held at a call that does not return | and that is not declared `kernel_stop` |
 | held in a loop without an exit | see below |
 | put into a place that may be full | `let Place::Empty = place_put(...)` that is not proved, see below |
+| moved out of memory | an owner is read out of a global, an element, or a place behind a pointer or a reference, where nothing records that it is gone (#2104) |
+| one array lent twice | a call gives one array of places to two parameters, and the callee lends an element of one of them with `place_borrow` (#2251) |
 
 Only linear and `must_use` values can be lost. An affine value may be dropped.
 
@@ -62,7 +64,8 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
 ## What a missing row does not mean
 
 - An owner in a global, behind a pointer or in an array element is not
-  followed: a pool, the slot of a DMA record. Of a `Place` only whether it is
+  followed: a pool, the slot of a DMA record. A plain read of it is refused
+  instead. Of a `Place` only whether it is
   empty is known, see below.
 - Bodies that the compiler generates for regions and protocols are left out.
 - A slice or a pointer that outlives its owner is a matter of borrows

@@ -52,6 +52,14 @@ let lock_acquire_annotation =
 let lock_guard_annotation =
   parse_lock_annotation "lock_guard_"
 
+(* Stands for every acquires_lock_<rank>_<name> word in a rule. *)
+let any_lock_class = "acquires_lock_<rank>_<name>"
+
+(* Stands for a call that may unmask interrupts (GitHub issue #2560): an
+   instruction of Instr_spec.may_unmask. A declared `restores_saved_irq` states
+   it too. *)
+let may_unmask = "<unmasks interrupts>"
+
 (* GitHub issue #528: the two checker-only words of the IRQ-restoration rule.
    `irq_masking_guard` marks a function returning a linear guard whose
    acquire saved and masked the interrupt state; `restores_saved_irq` marks
@@ -143,7 +151,7 @@ let exact word name = String.equal name word
 let some f name = f name <> None
 
 let checker_words = [
-  { pattern = "acquires_lock_<rank>_<name>";
+  { pattern = any_lock_class;
     matches = some lock_acquire_annotation;
     marks = "a function that acquires the ranked lock class <name>";
     read_by = "lock rank order";
@@ -210,6 +218,11 @@ let checker_words = [
     replaced_by = "witness and authority types (#850)" };
 ]
 
+(* Whether a declared word states [fact], a name in [excludes_reachable]. *)
+let states fact word =
+  word = fact || (fact = any_lock_class && lock_acquire_annotation word <> None)
+  || (fact = may_unmask && word = restores_saved_irq_annotation)
+
 let dynamic_rule name =
   let checker_only = List.exists (fun w -> w.matches name) checker_words in
   if not checker_only then None else Some {
@@ -263,13 +276,17 @@ let rules = [
      IRQs are masked, including one hung inside an IRQ handler. It can
      interrupt a holder of any lock on its own core, so it may take none:
      besides what an `interrupt` root may not reach, an `nmi` root may not
-     reach `locks`. *)
+     reach `locks`. Nor may it reach a ranked lock class, whose word does not
+     imply `locks`, or anything that may mask interrupts: the save of every
+     masking lock, and the RV32 writer of a 64-bit cell (GitHub issue #1937).
+     Nor anything that may unmask them: an ordinary interrupt would then run on
+     top of the section that this handler interrupted (GitHub issue #2560). *)
   { name = "nmi"; declaration = Required; declaration_role = true;
     as_value = Body_only "restricts what the handler reaches"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["may_block"; "no_handler_lock"; "allocates"; "logs"; "locks"; "interrupt";
                          "exception"; "mmu_off"];
     excludes_reachable = ["locks"; "may_block"; "no_handler_lock"; "allocates"; "logs";
-                          "requires_irq_unmasked"];
+                          "requires_irq_unmasked"; any_lock_class; masks_irq_annotation; may_unmask];
     rejects_unknown_indirect = true; forbids_reentry = false };
   (* GitHub issue #920 (maintainer decision 3): a function that begins the
      debug/crash stop. Once the machine is stopped that way a held core may

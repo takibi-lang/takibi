@@ -32,8 +32,8 @@ the normalized usable-memory inventory supplied by the boot DTB; no
 compile-time constant sizes the runtime page pool.
 
 Built-in `RegionPool(T)` allocators also have a lifetime allocation budget of
-`2^46 - 1` successful allocations per pool on the 64-bit kernel. Their
-24-byte body stores a durable counter, and generations never wrap. The
+`2^46 - 1` successful allocations per pool on the 64-bit kernel and
+`2^32 - 1` on riscv32. Their three-word body stores a durable counter, and generations never wrap. The
 builtin returns `RegionPoolAlloc(T)::Exhausted` at that limit even when free
 slots or pages remain; maintained callers map this to their existing resource
 failure and do not grow another chunk. Chunk release does not reset the

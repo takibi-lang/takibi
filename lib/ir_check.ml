@@ -7,10 +7,11 @@
 let missing_errors = List.map (fun (what, { Ir_lower.construct; at }) ->
   (at, Printf.sprintf "%s has no common IR: %s has no lowering yet" what construct))
 
-(* [guards] is what Ir_guards.check found in the program. *)
-let errors ~guards program =
+(* [guards] and [per_cpu] are what the two checks found in the program. *)
+let errors ~guards ~per_cpu program =
   List.sort_uniq compare (Ir_ownership.errors program @ Ir_borrow.errors ~changes:guards.Ir_guards.changes program
-    @ Ir_guards.errors guards @ Ir_init.errors program)
+    @ Ir_guards.errors guards @ Ir_init.errors program @ Ir_per_cpu.borrow_errors program
+    @ Ir_per_cpu.conflict_errors per_cpu)
 
 let reject = function
   | [] -> ()
@@ -29,6 +30,7 @@ let infer_program prog =
       let program, missing =
         Ir_lower.write ~tables:[] ~sources:[] ~entries:[] types prog in
       reject (missing_errors missing);
-      reject (errors ~guards:(Ir_guards.check program) program)
+      reject (errors ~guards:(Ir_guards.check program)
+        ~per_cpu:(Ir_per_cpu.check program) program)
     end;
     types)

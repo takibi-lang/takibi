@@ -25,6 +25,7 @@ SETTERS = {
 PUBLICATION_FUNCTIONS = {
     'execution_current_publish', 'execution_stack_publish',
     'execution_observed_current_pid', 'execution_observed_stack_pid',
+    'kernel_process_cpu_current_pid', 'kernel_process_cpu_stack_pid',
 }
 FIELDS = '|'.join(field for field, _ in SETTERS.values())
 WRITE = re.compile(r'\.\s*(' + FIELDS + r')\s*(?:[-+*/%|&^]|<<|>>)?=(?!=)')
@@ -73,35 +74,46 @@ def problems(text):
         body = re.sub(r'\s+', '', bodies.get(name, ''))
         if 'cpu_here_index(cpu)' not in body or 'cpu:CpuHere)' not in body:
             errors.append(f'{name}: derive its index internally from CpuHere')
-        if f'execution_observation.{kind}_live)' not in body:
-            errors.append(f'{name}: publish the live bit independently of PID zero')
-        reader = re.sub(r'\s+', '', bodies.get(f'execution_observed_{kind}_pid', ''))
-        if (f'if(guarded_ref(guard,execution_observation.{kind}_live)[core])' not in reader
-                or f'returnguarded_ref(guard,execution_observation.{kind}_pid)[core];' not in reader
-                or 'returnPROTOCOL_TRACE_NONE;' not in reader):
-            errors.append(f'{kind} reader: preserve live PID zero and absent separately')
+        # One word, PID plus one, so that no reader sees half of a change: the
+        # debugger's stop request comes also inside the run lock (#2562).
+        stores = re.findall(r'atomic_word_store_relaxed\(&execution_observation\.(\w+)\[index\],shown\);', body)
+        if (stores != [kind] or body.count('execution_observation.') != 1
+                or f'if(execution_state[cpu].{kind}_live){{' not in body
+                or f'shown=scheduled_process_pid_of_handle(execution_state[cpu].{kind}_handle)+1;' not in body):
+            errors.append(f'{name}: publish one word, the PID plus one, or 0 for none')
+        load = f'atomic_word_load_relaxed(&execution_observation.{kind}[core])'
+        for reader, none in ((f'execution_observed_{kind}_pid', 'PROTOCOL_TRACE_NONE'),
+                             (f'kernel_process_cpu_{kind}_pid', '0')):
+            text_of = re.sub(r'\s+', '', bodies.get(reader, ''))
+            if f'returnexecution_shown_pid({load},{none});' not in text_of:
+                errors.append(f'{reader}: read the one word through execution_shown_pid')
+    decoder = re.sub(r'\s+', '', bodies.get('execution_shown_pid', ''))
+    if not decoder.endswith('{if(word==0){returnnone;}returnword-1;}'):
+        errors.append('execution_shown_pid: preserve live PID zero and absent separately')
     return errors
 
 
 def controls(text):
     # The full source is checked once in main. Run each mutation on the
     # actual functions it exercises without rescanning unrelated bodies.
-    control_names = SETTERS.keys() | PUBLICATION_FUNCTIONS
+    control_names = SETTERS.keys() | PUBLICATION_FUNCTIONS | {'execution_shown_pid'}
     text = '\n\n'.join(body for name, body in functions(text) if name in control_names)
     if problems(text):
         raise ValueError('unmodified control functions were refused')
     cases = [
         ('foreign writer', text + '\nfn foreign() { execution_state[index].current_live = false; }'),
         ('alias writer', text + '\nfn foreign() { state.stack_live = false; }'),
-        ('foreign publication', text + '\nfn foreign() { guarded_ref(guard, execution_observation.current_pid)[core] = 0; }'),
+        ('foreign publication', text + '\nfn foreign() { atomic_word_store_relaxed(&execution_observation.current[core], 0); }'),
         ('compound writer', text + '\nfn foreign() { state.current_live |= true; }'),
         ('omitted publication', text.replace('execution_current_publish(guard, cpu);', '', 1)),
         ('conditional publication', text.replace('execution_stack_publish(guard, cpu);',
                                                'if (live) { execution_stack_publish(guard, cpu); }', 1)),
         ('independent index', text.replace('let index: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);',
                                          'let index: {0..<KERNEL_MAX_CORES as usize} = core;', 1)),
-        ('zero sentinel', text.replace('if (guarded_ref(guard, execution_observation.current_live)[core])',
-                                      'if (guarded_ref(guard, execution_observation.current_pid)[core] != 0)', 1)),
+        ('zero sentinel', text.replace('if (word == 0)', 'if (word <= 1)', 1)),
+        ('PID zero published as none', text.replace('.stack_handle) + 1;', '.stack_handle);', 1)),
+        ('a second word', text.replace('task_mutex_cpu_owner_publish(index, tag);',
+                                       'atomic_word_store_relaxed(&execution_observation.stack[index], tag);', 1)),
     ]
     for label, planted in cases:
         if planted == text or not problems(planted):

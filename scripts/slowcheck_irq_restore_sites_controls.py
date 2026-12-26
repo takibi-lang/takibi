@@ -97,7 +97,7 @@ def main() -> int:
     failures += case(
         "a guard dropped from a restore that had one",
         planted("kernel/kernel/profile_timeline.tkb",
-                "    mutex_irq_restore(irq_was_masked);\n"
+                "    irq_mask_give(irq_was_masked);\n"
                 "}",
                 "    enable_irq();\n}"),
         "profile_timeline.tkb")

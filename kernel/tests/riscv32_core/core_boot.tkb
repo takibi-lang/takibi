@@ -25,8 +25,9 @@ private let program_file = embed_file("kernel/build/riscv32_core/program.elf");
 const CORE_SLEEP_PASSES: usize = 200;
 
 let mut core_keys: AtomicWord;
-let mut core_passes: usize;
-let mut core_keys_seen: usize;
+// Only the idle loop's.
+let mut core_passes: AtomicWord;
+let mut core_keys_seen: AtomicWord;
 
 fn core_key(received: u8) !{unsafe} {
     let before: usize = atomic_word_fetch_add(&core_keys, 1);
@@ -34,16 +35,18 @@ fn core_key(received: u8) !{unsafe} {
 }
 
 fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
-    core_passes = core_passes + 1;
-    if (atomic_word_load(&core_keys) == core_keys_seen) { return; }
-    core_keys_seen = core_keys_seen + 1;
-    if (core_keys_seen == 1) {
-        core_passes = 0;
+    atomic_word_fetch_add(&core_passes, 1);
+    let mut seen: usize = atomic_word_load(&core_keys_seen);
+    if (atomic_word_load(&core_keys) == seen) { return; }
+    seen = seen + 1;
+    atomic_word_store(&core_keys_seen, seen);
+    if (seen == 1) {
+        atomic_word_store(&core_passes, 0);
         kernel_boot_log("core: first key\n");
         return;
     }
-    if (core_keys_seen != 2) { return; }
-    if (core_passes < CORE_SLEEP_PASSES) {
+    if (seen != 2) { return; }
+    if (atomic_word_load(&core_passes) < CORE_SLEEP_PASSES) {
         kernel_boot_log("PASS riscv32 core: a key wakes the sleeping hart\n");
     } else {
         kernel_boot_log("FAIL riscv32 core: the idle hart did not sleep\n");
@@ -105,14 +108,18 @@ fn stack_overflow_asked() !{unsafe} {
         FdtDeviceRegionResult::Invalid => { return; }
     };
     if (node.base == 1) {
-        core_stack_descend(kernel_stack_read_sp(), boot_stack_run_bottom + PAGE_SIZE / 2);
+        // From its own sp down its own stack: the fault is what is asked for.
+        unsafe { core_stack_descend(kernel_stack_read_sp(), boot_stack_run_bottom + PAGE_SIZE / 2); }
     } else {
         match kernel_process_init_create() {
             InitProcessCreateResult::Full => {}
             InitProcessCreateResult::Created(init) => {
-                core_stack_descend(KERNEL_STACK_ALIAS_BASE + KERNEL_STACK_RUN_BYTES
-                                       - KERNEL_STACK_TOP_RESERVE,
-                                   KERNEL_STACK_ALIAS_BASE + PAGE_SIZE / 2);
+                // The new process has not run, so nothing uses its stack.
+                unsafe {
+                    core_stack_descend(KERNEL_STACK_ALIAS_BASE + KERNEL_STACK_RUN_BYTES
+                                           - KERNEL_STACK_TOP_RESERVE,
+                                       KERNEL_STACK_ALIAS_BASE + PAGE_SIZE / 2);
+                }
             }
         }
     }

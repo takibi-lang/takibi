@@ -28,6 +28,7 @@ use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/usb/xhci_trb.tkb";
 use "kernel/lib/set_once.tkb";
 
 const XHCI_RING_TRBS: usize = 16;
@@ -89,6 +90,9 @@ struct XhciResetState { private quiesced: bool guarded_by(block_device_lock); }
 private let mut xhci_reset_state: XhciResetState;
 fn xhci_rings_set_quiesced(device: borrow BlockDeviceGuard[&block_device_lock], quiesced: bool) {
     guarded_ref(device, xhci_reset_state.quiesced) = quiesced;
+}
+fn xhci_rings_quiesced(device: borrow BlockDeviceGuard[&block_device_lock]) -> bool {
+    return guarded_ref(device, xhci_reset_state.quiesced);
 }
 
 // The doorbell: runs after the clean and the state change.
@@ -176,7 +180,7 @@ private fn xhci_ring_park(i: usize, held: XhciRingHeld) {
 }
 
 // The ring's bus address, from its own span.
-private fn xhci_ring_base_dma(r: borrow XhciRing_Ready[b, o, 16]) -> usize !{unsafe} {
+private fn xhci_ring_base_dma(r: borrow XhciRing_Ready[b, o, 16]) -> Rp1DmaAddress !{unsafe} {
     let mut span: DmaDeviceSpan = XhciRing_Ready_span(r);
     return rp1_span_bus_address(span);
 }
@@ -185,13 +189,10 @@ private fn xhci_ring_base_dma(r: borrow XhciRing_Ready[b, o, 16]) -> usize !{uns
 // pointing back at index 0 with Cycle=1 and Toggle Cycle.
 private fn xhci_ring_format(r: borrow XhciRing_Ready[b, o, 16]) !{unsafe} {
     for k: usize in 0..<15 {
-        let mut zero: Trb = { 0, 0, 0, 0 };
+        let mut zero: Trb = xhci_trb_plain(0, 0);
         XhciRing_Ready_write(r, k, zero);
     }
-    let dma: usize = xhci_ring_base_dma(r);
-    let mut link: Trb = {
-        (dma & 0xFFFFFFFF) as u32, ((dma >> 32) & 0xFFFFFFFF) as u32, 0, 0x00001803
-    };
+    let mut link: Trb = xhci_trb_address(xhci_ring_base_dma(r), 0, 0, 0x00001803);
     XhciRing_Ready_write(r, 15, link);
 }
 
@@ -349,26 +350,29 @@ fn xhci_rings_restart(device: borrow BlockDeviceGuard[&block_device_lock]) -> bo
     return cmd_ok && ep0_ok && in_ok && out_ok;
 }
 
-variant XhciRingAddress {
-    Known(usize);
+// Where a ring or a session table lies on RP1's bus; Busy while the
+// controller may own it, or when there is none.
+must_use variant XhciBusAddress {
+    Known(Rp1DmaAddress);
     Busy;
 }
 
-// A Ready ring's bus address (for CRCR, an endpoint context or a Set TR
-// Dequeue Pointer command); Busy while the controller may own it.
-fn xhci_ring_dma(i: usize) -> XhciRingAddress !{unsafe} {
+// The bus address of TRB `index` of a Ready ring (for CRCR, an endpoint
+// context or a Set TR Dequeue Pointer command).
+fn xhci_ring_dma(i: usize, index: {0..<16 as usize}) -> XhciBusAddress !{unsafe} {
     match xhci_ring_take(i) {
-        Place::Empty => { return XhciRingAddress::Busy; }
+        Place::Empty => { return XhciBusAddress::Busy; }
         Place::Full(held) => {
             match held {
                 XhciRingHeld::Ready(ready) => {
-                    let dma: usize = xhci_ring_base_dma(ready);
+                    let mut span: DmaDeviceSpan = XhciRing_Ready_span_at(ready, index);
+                    let mut dma: Rp1DmaAddress = rp1_span_bus_address(span);
                     xhci_ring_park(i, XhciRingHeld::Ready(ready));
-                    return XhciRingAddress::Known(dma);
+                    return XhciBusAddress::Known(dma);
                 }
                 XhciRingHeld::InFlight(flight) => {
                     xhci_ring_park(i, XhciRingHeld::InFlight(flight));
-                    return XhciRingAddress::Busy;
+                    return XhciBusAddress::Busy;
                 }
             }
         }
@@ -387,15 +391,12 @@ fn xhci_ring_close(i: usize, from: usize, cycle: u32,
                 XhciRingHeld::Ready(ready) => {
                     for k: usize in 0..<15 {
                         if (k >= from) {
-                            let mut noop: Trb = { 0, 0, 0, cycle | (noop_type << 10) };
+                            let mut noop: Trb = xhci_trb_plain(0, cycle | (noop_type << 10));
                             XhciRing_Ready_write(ready, k, noop);
                         }
                     }
-                    let dma: usize = xhci_ring_base_dma(ready);
-                    let mut link: Trb = {
-                        (dma & 0xFFFFFFFF) as u32, ((dma >> 32) & 0xFFFFFFFF) as u32,
-                        0, cycle | (1 << 1) | (6 << 10)
-                    };
+                    let mut link: Trb = xhci_trb_address(
+                        xhci_ring_base_dma(ready), 0, 0, cycle | (1 << 1) | (6 << 10));
                     XhciRing_Ready_write(ready, 15, link);
                     xhci_ring_park(i, XhciRingHeld::Ready(ready));
                     return true;
@@ -449,7 +450,7 @@ fn xhci_ring_submit_status(device: borrow BlockDeviceGuard[&block_device_lock], 
                             XhciRing_Ready_write(ready, at, td[k]);
                         }
                     }
-                    let base: usize = xhci_ring_base_dma(ready);
+                    let base: usize = rp1_dma_number(xhci_ring_base_dma(ready));
                     let mut want: XhciEventWant = xhci_event_want_command(base + first * 16);
                     if (i != XHCI_RING_CMD) {
                         want = xhci_event_want_transfer(
@@ -507,12 +508,11 @@ const XHCI_ERST_ENTRIES: usize = 4;
 const XHCI_SCRATCH_BYTES: usize = 4096;
 const XHCI_INPUT_WORDS: usize = 528;
 
-// A 64-bit bus pointer as the controller reads it (scratchpad array).
-struct XhciPtr { lo: u32; hi: u32; }
 // One Event Ring Segment Table entry.
-struct ErstEntry { base_lo: u32; base_hi: u32; size: u32; reserved: u32; }
-// One 32-bit word of the input context.
-struct CtxWord { v: u32; }
+struct ErstEntry { base_lo: Rp1DmaLow; base_hi: Rp1DmaHigh; size: u32; reserved: u32; }
+// One 32-bit word of the input or output context. Private: an endpoint
+// context holds the ring's address, so only the functions here write one.
+struct CtxWord { private v: u32; }
 
 protocol XhciErst[inst: usize] retains region(ErstEntry)[b, XHCI_ERST_ENTRIES] tx {
     state Ready access write addressed;
@@ -700,114 +700,113 @@ private fn xhci_input_park(held: XhciInputHeld) {
 }
 
 // Publish a Ready table and keep its Live owner; answers its bus address.
-private fn xhci_erst_go(r: XhciErst_Ready[b, o, 4]) -> usize !{unsafe} {
+private fn xhci_erst_go(r: XhciErst_Ready[b, o, 4]) -> Rp1DmaAddress !{unsafe} {
     match XhciErst_xhci_erst_publish(r) {
         XhciErst_xhci_erst_publish_Result::Live(live) => {
             let mut span: DmaDeviceSpan = XhciErst_Live_span(live);
-            let dma: usize = rp1_span_bus_address(span);
+            let mut dma: Rp1DmaAddress = rp1_span_bus_address(span);
             xhci_erst_park(live);
             return dma;
         }
     }
 }
-private fn xhci_scratch_array_go(r: XhciScratchArray_Ready[b, o, 8]) -> usize !{unsafe} {
+private fn xhci_scratch_array_go(r: XhciScratchArray_Ready[b, o, 8]) -> Rp1DmaAddress !{unsafe} {
     match XhciScratchArray_xhci_scratch_array_publish(r) {
         XhciScratchArray_xhci_scratch_array_publish_Result::Live(live) => {
             let mut span: DmaDeviceSpan = XhciScratchArray_Live_span(live);
-            let dma: usize = rp1_span_bus_address(span);
+            let mut dma: Rp1DmaAddress = rp1_span_bus_address(span);
             xhci_scratch_array_park(live);
             return dma;
         }
     }
 }
-private fn xhci_scratch_buf_go(i: usize, r: XhciScratchBuf_Ready[b, o, 4096]) -> usize !{unsafe} {
+private fn xhci_scratch_buf_go(i: usize, r: XhciScratchBuf_Ready[b, o, 4096]) -> Rp1DmaAddress !{unsafe} {
     match XhciScratchBuf_xhci_scratch_buf_publish(r) {
         XhciScratchBuf_xhci_scratch_buf_publish_Result::Live(live) => {
             let mut span: DmaDeviceSpan = XhciScratchBuf_Live_span(live);
-            let dma: usize = rp1_span_bus_address(span);
+            let mut dma: Rp1DmaAddress = rp1_span_bus_address(span);
             xhci_scratch_buf_park(i, live);
             return dma;
         }
     }
 }
 
-private fn xhci_erst_fill(r: XhciErst_Ready[b, o, 4], evt_ring_dma: usize) -> usize !{unsafe} {
+private fn xhci_erst_fill(r: XhciErst_Ready[b, o, 4], evt_ring_dma: Rp1DmaAddress) -> Rp1DmaAddress !{unsafe} {
     let mut entry: ErstEntry = {
-        (evt_ring_dma & 0xFFFFFFFF) as u32, ((evt_ring_dma >> 32) & 0xFFFFFFFF) as u32,
-        16, 0
+        rp1_dma_low(evt_ring_dma), rp1_dma_high(evt_ring_dma), 16, 0
     };
     XhciErst_Ready_write(r, 0, entry);
     return xhci_erst_go(r);
 }
-private fn xhci_scratch_array_fill(r: XhciScratchArray_Ready[b, o, 8], buf0: usize,
-                                   buf1: usize) -> usize !{unsafe} {
-    let mut first: XhciPtr = { (buf0 & 0xFFFFFFFF) as u32, ((buf0 >> 32) & 0xFFFFFFFF) as u32 };
-    let mut second: XhciPtr = { (buf1 & 0xFFFFFFFF) as u32, ((buf1 >> 32) & 0xFFFFFFFF) as u32 };
+private fn xhci_scratch_array_fill(r: XhciScratchArray_Ready[b, o, 8], buf0: Rp1DmaAddress,
+                                   buf1: Rp1DmaAddress) -> Rp1DmaAddress !{unsafe} {
+    let mut first: XhciPtr = xhci_ptr(buf0);
+    let mut second: XhciPtr = xhci_ptr(buf1);
     XhciScratchArray_Ready_write(r, 0, first);
     XhciScratchArray_Ready_write(r, 1, second);
     return xhci_scratch_array_go(r);
 }
 
 // A Live table back to Ready on a confirmed reset, then filled and
-// republished. Answers 0 when the controller may still use it.
-private fn xhci_erst_restart(device: borrow BlockDeviceGuard[&block_device_lock], evt_ring_dma: usize) -> usize !{unsafe} {
+// republished. Busy when the controller may still use it.
+private fn xhci_erst_restart(device: borrow BlockDeviceGuard[&block_device_lock], evt_ring_dma: Rp1DmaAddress) -> XhciBusAddress !{unsafe} {
     let guard = xhci_ring_lock(&xhci_erst_slot.mutex);
     let taken = place_take(guard, &xhci_erst_slot.mutex, xhci_erst_slot.value);
     xhci_ring_unlock(guard, &xhci_erst_slot.mutex);
     match taken {
-        Place::Empty => { return 0; }
+        Place::Empty => { return XhciBusAddress::Busy; }
         Place::Full(live) => {
             match XhciErst_xhci_erst_reset(live, device) {
                 XhciErst_xhci_erst_reset_Outcome::ErstQuiet(q) => {
                     let ready = XhciErst_xhci_erst_reclaim(live, q);
-                    return xhci_erst_fill(ready, evt_ring_dma);
+                    return XhciBusAddress::Known(xhci_erst_fill(ready, evt_ring_dma));
                 }
                 XhciErst_xhci_erst_reset_Outcome::ErstLive => {
                     xhci_erst_park(live);
-                    return 0;
+                    return XhciBusAddress::Busy;
                 }
             }
         }
     }
 }
-private fn xhci_scratch_array_restart(device: borrow BlockDeviceGuard[&block_device_lock], buf0: usize, buf1: usize) -> usize !{unsafe} {
+private fn xhci_scratch_array_restart(device: borrow BlockDeviceGuard[&block_device_lock], buf0: Rp1DmaAddress, buf1: Rp1DmaAddress) -> XhciBusAddress !{unsafe} {
     let guard = xhci_ring_lock(&xhci_scratch_array_slot.mutex);
     let taken = place_take(guard, &xhci_scratch_array_slot.mutex,
                            xhci_scratch_array_slot.value);
     xhci_ring_unlock(guard, &xhci_scratch_array_slot.mutex);
     match taken {
-        Place::Empty => { return 0; }
+        Place::Empty => { return XhciBusAddress::Busy; }
         Place::Full(live) => {
             match XhciScratchArray_xhci_scratch_array_reset(live, device) {
                 XhciScratchArray_xhci_scratch_array_reset_Outcome::ArrayQuiet(q) => {
                     let ready = XhciScratchArray_xhci_scratch_array_reclaim(live, q);
-                    return xhci_scratch_array_fill(ready, buf0, buf1);
+                    return XhciBusAddress::Known(xhci_scratch_array_fill(ready, buf0, buf1));
                 }
                 XhciScratchArray_xhci_scratch_array_reset_Outcome::ArrayLive => {
                     xhci_scratch_array_park(live);
-                    return 0;
+                    return XhciBusAddress::Busy;
                 }
             }
         }
     }
 }
-private fn xhci_scratch_buf_restart(device: borrow BlockDeviceGuard[&block_device_lock], i: usize) -> usize !{unsafe} {
-    if (i >= 2) { return 0; }
+private fn xhci_scratch_buf_restart(device: borrow BlockDeviceGuard[&block_device_lock], i: usize) -> XhciBusAddress !{unsafe} {
+    if (i >= 2) { return XhciBusAddress::Busy; }
     let guard = xhci_ring_lock(&xhci_scratch_buf_slots[i].mutex);
     let taken = place_take(guard, &xhci_scratch_buf_slots[i].mutex,
                            xhci_scratch_buf_slots[i].value);
     xhci_ring_unlock(guard, &xhci_scratch_buf_slots[i].mutex);
     match taken {
-        Place::Empty => { return 0; }
+        Place::Empty => { return XhciBusAddress::Busy; }
         Place::Full(live) => {
             match XhciScratchBuf_xhci_scratch_buf_reset(live, device) {
                 XhciScratchBuf_xhci_scratch_buf_reset_Outcome::BufQuiet(q) => {
                     let ready = XhciScratchBuf_xhci_scratch_buf_reclaim(live, q);
-                    return xhci_scratch_buf_go(i, ready);
+                    return XhciBusAddress::Known(xhci_scratch_buf_go(i, ready));
                 }
                 XhciScratchBuf_xhci_scratch_buf_reset_Outcome::BufLive => {
                     xhci_scratch_buf_park(i, live);
-                    return 0;
+                    return XhciBusAddress::Busy;
                 }
             }
         }
@@ -856,19 +855,18 @@ private fn xhci_input_recover(device: borrow BlockDeviceGuard[&block_device_lock
 }
 
 struct XhciTableAddresses {
-    ok: bool;
-    scratch_array: usize;
-    erst: usize;
+    scratch_array: Rp1DmaAddress;
+    erst: Rp1DmaAddress;
 }
 
-private fn xhci_tables_fail() -> XhciTableAddresses {
-    let mut failed: XhciTableAddresses = { false, 0, 0 };
-    return failed;
+must_use variant XhciTables {
+    Failed;
+    Started(XhciTableAddresses);
 }
 
 // The session tables for a new controller session: claimed at the first
 // one, otherwise reclaimed on the confirmed reset; written and published.
-fn xhci_tables_start(device: borrow BlockDeviceGuard[&block_device_lock], evt_ring_dma: usize) -> XhciTableAddresses !{unsafe} {
+fn xhci_tables_start(device: borrow BlockDeviceGuard[&block_device_lock], evt_ring_dma: Rp1DmaAddress) -> XhciTables !{unsafe} {
     let mut first_tables: bool = false;
     match set_once_claim(&xhci_tables_claimed) {
         SetOnceBegin::Taken => {}
@@ -879,38 +877,46 @@ fn xhci_tables_start(device: borrow BlockDeviceGuard[&block_device_lock], evt_ri
     }
     if (first_tables) {
         let RegionOf(u8)::Taken(b0) = region_of(xhci_scratchpad_buf0) else {
-            RegionOf(u8)::Gone => { return xhci_tables_fail(); }
+            RegionOf(u8)::Gone => { return XhciTables::Failed; }
         };
-        let buf0: usize = xhci_scratch_buf_go(0, XhciScratchBuf_init(b0));
+        let mut buf0: Rp1DmaAddress = xhci_scratch_buf_go(0, XhciScratchBuf_init(b0));
         let RegionOf(u8)::Taken(b1) = region_of(xhci_scratchpad_buf1) else {
-            RegionOf(u8)::Gone => { return xhci_tables_fail(); }
+            RegionOf(u8)::Gone => { return XhciTables::Failed; }
         };
-        let buf1: usize = xhci_scratch_buf_go(1, XhciScratchBuf_init(b1));
+        let mut buf1: Rp1DmaAddress = xhci_scratch_buf_go(1, XhciScratchBuf_init(b1));
         let RegionOf(XhciPtr)::Taken(arr) = region_of(xhci_scratchpad_array) else {
-            RegionOf(XhciPtr)::Gone => { return xhci_tables_fail(); }
+            RegionOf(XhciPtr)::Gone => { return XhciTables::Failed; }
         };
-        let array: usize = xhci_scratch_array_fill(XhciScratchArray_init(arr), buf0, buf1);
+        let mut array: Rp1DmaAddress =
+            xhci_scratch_array_fill(XhciScratchArray_init(arr), buf0, buf1);
         let RegionOf(ErstEntry)::Taken(er) = region_of(xhci_erst) else {
-            RegionOf(ErstEntry)::Gone => { return xhci_tables_fail(); }
+            RegionOf(ErstEntry)::Gone => { return XhciTables::Failed; }
         };
-        let erst: usize = xhci_erst_fill(XhciErst_init(er), evt_ring_dma);
+        let mut erst: Rp1DmaAddress = xhci_erst_fill(XhciErst_init(er), evt_ring_dma);
         let RegionOf(CtxWord)::Taken(inp) = region_of(xhci_input_ctx) else {
-            RegionOf(CtxWord)::Gone => { return xhci_tables_fail(); }
+            RegionOf(CtxWord)::Gone => { return XhciTables::Failed; }
         };
         xhci_input_park(XhciInputHeld::Ready(XhciInput_init(inp)));
-        let mut started: XhciTableAddresses = { true, array, erst };
-        return started;
+        let mut started: XhciTableAddresses = { array, erst };
+        return XhciTables::Started(started);
     }
-    let buf0: usize = xhci_scratch_buf_restart(device, 0);
-    let buf1: usize = xhci_scratch_buf_restart(device, 1);
-    let array: usize = xhci_scratch_array_restart(device, buf0, buf1);
-    let erst: usize = xhci_erst_restart(device, evt_ring_dma);
-    let input_ok: bool = xhci_input_recover(device);
-    if (buf0 == 0 || buf1 == 0 || array == 0 || erst == 0 || input_ok == false) {
-        return xhci_tables_fail();
-    }
-    let mut restarted: XhciTableAddresses = { true, array, erst };
-    return restarted;
+    // A table that stays with the controller fails the whole start; the ones
+    // after it are taken back at the next confirmed reset.
+    let XhciBusAddress::Known(buf0) = xhci_scratch_buf_restart(device, 0) else {
+        XhciBusAddress::Busy => { return XhciTables::Failed; }
+    };
+    let XhciBusAddress::Known(buf1) = xhci_scratch_buf_restart(device, 1) else {
+        XhciBusAddress::Busy => { return XhciTables::Failed; }
+    };
+    let XhciBusAddress::Known(array) = xhci_scratch_array_restart(device, buf0, buf1) else {
+        XhciBusAddress::Busy => { return XhciTables::Failed; }
+    };
+    let XhciBusAddress::Known(erst) = xhci_erst_restart(device, evt_ring_dma) else {
+        XhciBusAddress::Busy => { return XhciTables::Failed; }
+    };
+    if (xhci_input_recover(device) == false) { return XhciTables::Failed; }
+    let mut restarted: XhciTableAddresses = { array, erst };
+    return XhciTables::Started(restarted);
 }
 
 variant XhciInputTake {
@@ -938,10 +944,51 @@ fn xhci_input_take(device: borrow BlockDeviceGuard[&block_device_lock]) -> XhciI
     }
 }
 
-fn xhci_input_set(r: borrow XhciInput_Ready[b, o, 528], i: usize @ k, value: u32)
+private fn xhci_input_set(r: borrow XhciInput_Ready[b, o, 528], i: usize @ k, value: u32)
         where k < 528 {
     let mut word: CtxWord = { value };
     XhciInput_Ready_write(r, i, word);
+}
+
+// The Input Control Context (xHCI 1.2, 6.2.5.1): nothing dropped, and the
+// contexts that `add` names.
+inline fn xhci_input_control(r: borrow XhciInput_Ready[b, o, 528], add: u32) {
+    xhci_input_set(r, 0, 0);
+    xhci_input_set(r, 1, add);
+}
+
+// Dwords 0 and 1 of the Slot Context, at word `at` (6.2.2). It holds no
+// address.
+inline fn xhci_input_slot_head(r: borrow XhciInput_Ready[b, o, 528], at: {8..<17 as usize},
+                               dw0: u32) {
+    xhci_input_set(r, at, dw0);
+}
+inline fn xhci_input_slot_port(r: borrow XhciInput_Ready[b, o, 528], at: {8..<17 as usize},
+                               dw1: u32) {
+    xhci_input_set(r, at + 1, dw1);
+}
+
+// Dwords 1 to 3 of an Endpoint Context at word `at` (6.2.3): its type and
+// sizes, and the ring it starts at with Dequeue Cycle State 1.
+inline fn xhci_input_endpoint(r: borrow XhciInput_Ready[b, o, 528], at: {16..<513 as usize},
+                              dw1: u32, dequeue: Rp1DmaAddress) {
+    xhci_input_set(r, at + 1, dw1);
+    xhci_input_set(r, at + 2, rp1_dma_low_bits(rp1_dma_low_flags(dequeue, 1)));
+    xhci_input_set(r, at + 3, rp1_dma_high_bits(rp1_dma_high(dequeue)));
+}
+// Its dword 4, Average TRB Length.
+inline fn xhci_input_endpoint_length(r: borrow XhciInput_Ready[b, o, 528],
+                                     at: {16..<513 as usize}, bytes: u32) {
+    xhci_input_set(r, at + 4, bytes);
+}
+
+// Eight words of the controller's output context, copied to the input
+// context at word `at`.
+fn xhci_input_copy_output(r: borrow XhciInput_Ready[b, o, 528], at: {8..<33 as usize},
+                          from: {0..<17 as usize}) {
+    for i: usize in 0..<8 {
+        xhci_input_set(r, at + i, xhci_output_word(from + i));
+    }
 }
 
 fn xhci_input_get(r: borrow XhciInput_Ready[b, o, 528], i: usize @ k) -> u32
@@ -953,11 +1000,11 @@ fn xhci_input_get(r: borrow XhciInput_Ready[b, o, 528], i: usize @ k) -> u32
 // Publish the input context for the command about to be issued and keep
 // it in its slot; answers its bus address.
 fn xhci_input_submit(device: borrow BlockDeviceGuard[&block_device_lock],
-                     r: XhciInput_Ready[b, o, 528]) -> usize !{unsafe} {
+                     r: XhciInput_Ready[b, o, 528]) -> Rp1DmaAddress !{unsafe} {
     match XhciInput_xhci_input_publish(r, device) {
         XhciInput_xhci_input_publish_Result::Read(read) => {
             let mut span: DmaDeviceSpan = XhciInput_Read_span(read);
-            let dma: usize = rp1_span_bus_address(span);
+            let mut dma: Rp1DmaAddress = rp1_span_bus_address(span);
             xhci_input_park(XhciInputHeld::Read(read));
             return dma;
         }
@@ -1026,15 +1073,14 @@ fn xhci_evt_poll(s: borrow XhciEvents_Live[b, o, 16, r], control: u32)
 // Past the entry just copied: the next index (with the cycle toggled at the
 // wrap), and ERDP with EHB written 1 to clear it (GitHub issue #187).
 fn xhci_evt_poll_release(s: borrow mut XhciEvents_Live[b, o, 16, r]) !{unsafe} {
-    let mut idx: usize = XhciEvents_Live_idx(s) + 1;
-    if (idx >= XHCI_RING_TRBS) {
-        idx = 0;
+    let idx: {0..<16 as usize} = (XhciEvents_Live_idx(s) + 1) % XHCI_RING_TRBS;
+    if (idx == 0) {
         let cycle: u32 = 1 - XhciEvents_Live_cycle(s);
         XhciEvents_Live_set_cycle(s, cycle);
     }
     XhciEvents_Live_set_idx(s, idx);
-    let mut span: DmaDeviceSpan = XhciEvents_Live_span(s);
-    xhci_event_dequeue_release(rp1_span_bus_address(span) + idx * 16);
+    let mut span: DmaDeviceSpan = XhciEvents_Live_span_at(s, idx);
+    xhci_event_dequeue_release(rp1_span_bus_address(span));
 }
 fn xhci_evt_reset(s: borrow XhciEvents_Live[b, o, 16, r],
         device: borrow BlockDeviceGuard[&block_device_lock]) -> XhciEvents_xhci_evt_reset_Raw {
@@ -1097,15 +1143,15 @@ private fn xhci_output_park(live: XhciOutput_Live[b, o, 512, r]) {
 
 // Zero every TRB (no stale Cycle bit survives a reset), publish the ring to
 // the controller, keep the Live owner; answers its bus address.
-private fn xhci_events_go(r: XhciEvents_Ready[b, o, 16]) -> usize !{unsafe} {
+private fn xhci_events_go(r: XhciEvents_Ready[b, o, 16]) -> Rp1DmaAddress !{unsafe} {
     for k: usize in 0..<16 {
-        let mut zero: Trb = { 0, 0, 0, 0 };
+        let mut zero: Trb = xhci_trb_plain(0, 0);
         XhciEvents_Ready_write(r, k, zero);
     }
     match XhciEvents_xhci_evt_publish(r) {
         XhciEvents_xhci_evt_publish_Result::Live(live) => {
             let mut span: DmaDeviceSpan = XhciEvents_Live_span(live);
-            let dma: usize = rp1_span_bus_address(span);
+            let mut dma: Rp1DmaAddress = rp1_span_bus_address(span);
             xhci_events_park(live);
             return dma;
         }
@@ -1113,9 +1159,9 @@ private fn xhci_events_go(r: XhciEvents_Ready[b, o, 16]) -> usize !{unsafe} {
 }
 
 // The event ring for a new controller session: claimed at the first one,
-// otherwise reclaimed on the confirmed reset. 0 while the controller may
+// otherwise reclaimed on the confirmed reset. Busy while the controller may
 // still write it.
-fn xhci_events_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> usize !{unsafe} {
+fn xhci_events_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> XhciBusAddress !{unsafe} {
     let mut first_events: bool = false;
     match set_once_claim(&xhci_events_claimed) {
         SetOnceBegin::Taken => {}
@@ -1126,23 +1172,23 @@ fn xhci_events_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> usi
     }
     if (first_events) {
         let RegionOf(Trb)::Taken(memory) = region_of(xhci_evt_ring) else {
-            RegionOf(Trb)::Gone => { return 0; }
+            RegionOf(Trb)::Gone => { return XhciBusAddress::Busy; }
         };
-        return xhci_events_go(XhciEvents_init(memory));
+        return XhciBusAddress::Known(xhci_events_go(XhciEvents_init(memory)));
     }
     let guard = xhci_ring_lock(&xhci_events_slot.mutex);
     let taken = place_take(guard, &xhci_events_slot.mutex, xhci_events_slot.value);
     xhci_ring_unlock(guard, &xhci_events_slot.mutex);
     match taken {
-        Place::Empty => { return 0; }
+        Place::Empty => { return XhciBusAddress::Busy; }
         Place::Full(live) => {
             match XhciEvents_xhci_evt_reset(live, device) {
                 XhciEvents_xhci_evt_reset_Outcome::EvtQuiet(q) => {
-                    return xhci_events_go(XhciEvents_xhci_evt_reclaim(live, q));
+                    return XhciBusAddress::Known(xhci_events_go(XhciEvents_xhci_evt_reclaim(live, q)));
                 }
                 XhciEvents_xhci_evt_reset_Outcome::EvtLive => {
                     xhci_events_park(live);
-                    return 0;
+                    return XhciBusAddress::Busy;
                 }
             }
         }
@@ -1184,19 +1230,19 @@ fn xhci_event_next() -> XhciEventPoll {
             // otherwise leave EHB set and the next event silent. The
             // value is the consumer's own dequeue pointer, not a
             // read-modify-write, so no other core's write is lost.
-            let mut span: DmaDeviceSpan = XhciEvents_Live_span(live);
-            xhci_event_dequeue_release(rp1_span_bus_address(span) + index * 16);
+            let mut span: DmaDeviceSpan = XhciEvents_Live_span_at(live, index);
+            xhci_event_dequeue_release(rp1_span_bus_address(span));
             xhci_events_park(live);
             return XhciEventPoll::NoEvent;
         }
     }
 }
 
-private fn xhci_output_go(r: XhciOutput_Ready[b, o, 512]) -> usize !{unsafe} {
+private fn xhci_output_go(r: XhciOutput_Ready[b, o, 512]) -> Rp1DmaAddress !{unsafe} {
     match XhciOutput_xhci_out_publish(r) {
         XhciOutput_xhci_out_publish_Result::Live(live) => {
             let mut span: DmaDeviceSpan = XhciOutput_Live_span(live);
-            let dma: usize = rp1_span_bus_address(span);
+            let mut dma: Rp1DmaAddress = rp1_span_bus_address(span);
             xhci_output_park(live);
             return dma;
         }
@@ -1204,8 +1250,8 @@ private fn xhci_output_go(r: XhciOutput_Ready[b, o, 512]) -> usize !{unsafe} {
 }
 
 // The output device context for a new Address Device: published once per
-// controller session; 0 while the controller may still write it.
-fn xhci_output_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> usize !{unsafe} {
+// controller session; Busy when there is no context to give.
+fn xhci_output_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> XhciBusAddress !{unsafe} {
     let mut first_output: bool = false;
     match set_once_claim(&xhci_output_claimed) {
         SetOnceBegin::Taken => {}
@@ -1216,27 +1262,27 @@ fn xhci_output_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> usi
     }
     if (first_output) {
         let RegionOf(CtxWord)::Taken(memory) = region_of(xhci_device_ctx) else {
-            RegionOf(CtxWord)::Gone => { return 0; }
+            RegionOf(CtxWord)::Gone => { return XhciBusAddress::Busy; }
         };
-        return xhci_output_go(XhciOutput_init(memory));
+        return XhciBusAddress::Known(xhci_output_go(XhciOutput_init(memory)));
     }
     let guard = xhci_ring_lock(&xhci_output_slot.mutex);
     let taken = place_take(guard, &xhci_output_slot.mutex, xhci_output_slot.value);
     xhci_ring_unlock(guard, &xhci_output_slot.mutex);
     match taken {
-        Place::Empty => { return 0; }
+        Place::Empty => { return XhciBusAddress::Busy; }
         Place::Full(live) => {
             match XhciOutput_xhci_out_reset(live, device) {
                 XhciOutput_xhci_out_reset_Outcome::OutQuiet(q) => {
-                    return xhci_output_go(XhciOutput_xhci_out_reclaim(live, q));
+                    return XhciBusAddress::Known(xhci_output_go(XhciOutput_xhci_out_reclaim(live, q)));
                 }
                 XhciOutput_xhci_out_reset_Outcome::OutLive => {
                     // Still the controller's: the same context serves the
                     // same slot again.
                     let mut span: DmaDeviceSpan = XhciOutput_Live_span(live);
-                    let dma: usize = rp1_span_bus_address(span);
+                    let mut dma: Rp1DmaAddress = rp1_span_bus_address(span);
                     xhci_output_park(live);
-                    return dma;
+                    return XhciBusAddress::Known(dma);
                 }
             }
         }

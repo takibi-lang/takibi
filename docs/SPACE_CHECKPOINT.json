@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-25",
+  "date": "2026-12-26",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e471e21c8c8ddf235e4a6703cfb597562c50848d2f18ac9d75fe73239eaddb71",
-  "workload": "The riscv32 line on main f5e480966: linked QEMU and RPi5 kernels, self-test and production, against f5e480966 (scripts/space_delta.py), and the riscv32 core lane's images against the line before the join.",
+  "source_sha256": "6488fd3e1f58f483faed9dcdfbfbb6514f0533757a52d6dea78754d4c57c6a21",
+  "workload": "The whole stack on main f5e480966: linked QEMU and RPi5 kernels, self-test and production, against f5e480966 (scripts/space_delta.py), and the riscv32 core lane's images against the stack before the join.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. arm64: text +4800 bytes (QEMU) and +4968 (RPi5), BSS +4992 for ext2_file_maps (1248 for each of four ext2 slots). riscv32: text and read-only data +16860 bytes and BSS +9856 in the kernel image, all of it main's: one set of block_store, and file_lock_cell. The join adds no page pool, allocation class or lifetime.",
-  "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
+  "assessment": "Accepted. arm64: text +12492 bytes (QEMU) and +11876 (RPi5), ext2_file_maps (4992 bytes) the largest new object. riscv32 core image: text and read-only data +16148 bytes and BSS +9856, all of it main's: one set of block_store, and file_lock_cell. The join adds no page pool, allocation class or lifetime.",
+  "next_trigger": "A block device on the SoC's board, a second hart, the page cache of #2369, or another change that adds storage, an allocation class or a feature."
 }

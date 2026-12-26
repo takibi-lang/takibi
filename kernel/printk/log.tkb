@@ -32,6 +32,7 @@ use "kernel/arch/@/kernel/console.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/lib/pool_lock.tkb";
 
 // GitHub issue #613 (docs/LOG_RING_DESIGN.md, option B): the retained ring is
 // fixed slots with one state word each, written through a reservation token
@@ -3324,7 +3325,7 @@ fn uart_terminal_write_chunk(bytes: borrow []const u8, convert: bool) -> usize {
     if (kernel_log_tx_is_live() == false) {
         // Before the queue is live the bytes spin one at a time through
         // uart_putc, which takes the console lock itself; hold only the mask.
-        let flags: usize = mutex_irq_save();
+        let mask = irq_mask_take();
         match terminal_encode_onlcr(bytes, encoded as [u8; 512..],
                                     KERNEL_LOG_TX_QUEUE_BYTES) {
             TerminalEncodeResult::NoRoom => { }
@@ -3336,7 +3337,7 @@ fn uart_terminal_write_chunk(bytes: borrow []const u8, convert: bool) -> usize {
                 }
             }
         }
-        mutex_irq_restore(flags);
+        irq_mask_give(mask);
         return accepted;
     }
     // Room, encoding and the write are one hold: nothing can take the room

@@ -30,8 +30,7 @@ private const PXN_BIT: usize = 0x20000000000000;
 private fn mmu_table_entry_write(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
     // `base` is a resolved physical page-table address.  The architecture
     // boundary, rather than ordinary memory, establishes that it is mapped.
-    let entry: *usize = unsafe { (base + index * 8) as *usize };
-    *entry = value;
+    unsafe { *((base + index * 8) as *usize) = value; }
 }
 
 private fn mmu_table_entry_read(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {

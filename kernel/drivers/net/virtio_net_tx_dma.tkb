@@ -33,6 +33,7 @@ use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/virtio_used.tkb";
+use "kernel/drivers/virtio_queue.tkb";
 
 const VIRTIO_NET_HDR_LEN: usize = 12;
 const VIRTIO_PKT_ONE: usize = 1;
@@ -147,11 +148,11 @@ fn virtio_pkt_recycle(s: borrow VirtioPkt_Filled[b, o, 1]) {}
 
 // The bus address a posted buffer gives its descriptor, from the owner
 // itself (GitHub issue #1159: no global relays it).
-fn virtio_pkt_rx_address(s: borrow VirtioPkt_RxPosted[b, o, 1, r]) -> usize !{unsafe} {
+fn virtio_pkt_rx_address(s: borrow VirtioPkt_RxPosted[b, o, 1, r]) -> VirtioDmaAddress !{unsafe} {
     let mut span: DmaDeviceSpan = VirtioPkt_RxPosted_span(s);
     return virtio_span_address(span);
 }
-fn virtio_pkt_tx_address(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) -> usize !{unsafe} {
+fn virtio_pkt_tx_address(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) -> VirtioDmaAddress !{unsafe} {
     let mut span: DmaDeviceSpan = VirtioPkt_TxPosted_span(s);
     return virtio_span_address(span);
 }
@@ -278,6 +279,31 @@ fn virtio_pkt_finish_rx() {
     let guard = virtio_pkt_lock(&net_rx_handoff.mutex);
     atomic_word_store(&net_rx_handoff.reading, 0);
     virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
+}
+
+// The descriptor tables and avail rings (virtio_queue.tkb, GitHub issue #2550).
+private region let mut virtio_net_rx_desc_table: [VirtqDesc; 8] align(64);
+private region let mut virtio_net_rx_avail_ring: [VirtqAvail; 1] align(64);
+private region let mut virtio_net_tx_desc_table: [VirtqDesc; 8] align(64);
+private region let mut virtio_net_tx_avail_ring: [VirtqAvail; 1] align(64);
+
+// The RX and TX queues, parked Idle. A later call finds their memory gone and
+// changes nothing.
+fn virtio_queue_claim_net(guard: borrow BlockDeviceGuard[&block_device_lock]) {
+    let RegionOf(VirtqDesc)::Taken(rx_table) = region_of(virtio_net_rx_desc_table) else {
+        RegionOf(VirtqDesc)::Gone => { return; }
+    };
+    let RegionOf(VirtqAvail)::Taken(rx_ring) = region_of(virtio_net_rx_avail_ring) else {
+        RegionOf(VirtqAvail)::Gone => { region_release(rx_table); return; }
+    };
+    virtio_queue_claim(guard, VIRTIO_USED_NET_RX, rx_table, rx_ring);
+    let RegionOf(VirtqDesc)::Taken(tx_table) = region_of(virtio_net_tx_desc_table) else {
+        RegionOf(VirtqDesc)::Gone => { return; }
+    };
+    let RegionOf(VirtqAvail)::Taken(tx_ring) = region_of(virtio_net_tx_avail_ring) else {
+        RegionOf(VirtqAvail)::Gone => { region_release(tx_table); return; }
+    };
+    virtio_queue_claim(guard, VIRTIO_USED_NET_TX, tx_table, tx_ring);
 }
 
 // The pool, claimed once by net_init: every buffer Free, and both used

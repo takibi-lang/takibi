@@ -37,6 +37,7 @@ type program = {
   owners : Ir_ownership.program;
   witness_kinds : string list;
   known : (Ast.type_expr, kinds) Hashtbl.t;
+  loose : (string, Ir_saved_mask.loose) Hashtbl.t Lazy.t;
 }
 
 (* What a struct or view of this name is by itself. A struct that only stores a
@@ -232,6 +233,7 @@ type reach = {
   single : string -> (string, unit) Hashtbl.t;     (* by lock class *)
   through_pointer : (string, unit) Hashtbl.t Lazy.t;
   given_back : string list;     (* restores_saved_irq and masks_irq: no restore *)
+  restorers : string list;     (* declared restores_saved_irq *)
   masking : string list;     (* declared masks_irq *)
   unmasks : (string, unit) Hashtbl.t Lazy.t;
   needs_open : string list * (string, unit) Hashtbl.t Lazy.t;
@@ -246,7 +248,8 @@ let reach_of program =
     fun x -> match Hashtbl.find_opt known x with
       | Some y -> y | None -> let y = f x in Hashtbl.replace known x y; y in
   let masking = declaring graph Effect_rules.masks_irq_annotation in
-  let given_back = declaring graph Effect_rules.restores_saved_irq_annotation @ masking in
+  let restorers = declaring graph Effect_rules.restores_saved_irq_annotation in
+  let given_back = restorers @ masking in
   let open_seeds = declaring graph "requires_irq_unmasked" in
   let kinds_of word = List.sort_uniq compare
       (List.concat_map (fun (_, words) -> List.filter_map word words) graph.words) in
@@ -257,7 +260,7 @@ let reach_of program =
               | Some l -> l.label = label | None -> false) words
       then Some key else None) graph.words));
     through_pointer = lazy (reaching graph [unknown]);
-    given_back; masking;
+    given_back; restorers; masking;
     unmasks = lazy (reaching graph Instr_spec.unmasking
       ~skip:(fun key -> List.mem key given_back));
     needs_open = (open_seeds, lazy (reaching graph open_seeds));
@@ -281,7 +284,8 @@ type state = {
   held : bool Parts.t;     (* where one may be; true: on every path to here *)
   newer : Pairs.t;
       (* (b, a): b may have been taken while a was held. Only for guards of the
-         interrupt mask, which are given back newest first (#2227). *)
+         interrupt mask, which are given back newest first (#2227). [a] is also
+         a call that saved the mask in a plain integer (#2472). *)
   opened : bool;
       (* interrupts may have been unmasked since the function began. Asked for
          only where the declaration says that it begins masked. *)
@@ -311,6 +315,7 @@ type form =
   | Taken_twice           (* a lock class with one instance *)
   | Unknown_call          (* what it acquires cannot be seen *)
   | Mask_restored
+  | Plain_restore         (* of a saved mask that no guard holds *)
   | Needs_open
   | Not_masked            (* an interrupt function called with interrupts open *)
   | Given_back_early      (* a guard of the mask while a newer one is held *)
@@ -324,6 +329,7 @@ let form_text = function
   | Taken_twice -> "single-instance lock taken again"
   | Unknown_call -> "unknown call under a lock"
   | Mask_restored -> "interrupts restored under a mask guard"
+  | Plain_restore -> "plain saved mask given back under a mask guard"
   | Needs_open -> "needs interrupts open"
   | Not_masked -> "interrupt function called unmasked"
   | Given_back_early -> "mask guard given back before a newer one"
@@ -388,6 +394,25 @@ let analyse p reach (f : func) ~report ~visit =
   let whole place = List.filter_map (fun (key, _, exact) ->
     if exact && follows key then Some key else None) (covered place) in
 
+  (* GitHub issue #2472: the saved masks that a call gives back and no guard
+     holds, and the calls of this function that such a mask comes from. *)
+  let sources = lazy (Ir_saved_mask.tracer f
+    ~is_guard:(fun t -> (content p t).masks <> [])) in
+  let plain_masks (i : instr) callee =
+    match Hashtbl.find_opt (Lazy.force p.loose) callee with
+    | None -> []
+    | Some loose -> Lazy.force sources loose i.op in
+  let saves = lazy (
+    let found = Hashtbl.create 4 in
+    if Hashtbl.length (Lazy.force p.loose) > 0 then
+      List.iter (fun (b : block) -> List.iter (fun (i : instr) ->
+        Option.iter (fun callee ->
+          List.iter (fun (s : Ir_saved_mask.source) ->
+            List.iter (fun id -> Hashtbl.replace found (Ir_ownership.value_part id) ()) s.calls)
+            (plain_masks i callee)) (node f locals defs i)) b.instrs) f.blocks;
+    found) in
+  let is_save key = Hashtbl.mem (Lazy.force saves) key in
+
   (* ---- Changes of the state ---- *)
   (* A new value: the newest guard of the mask. *)
   let fresh key s =
@@ -396,8 +421,12 @@ let analyse p reach (f : func) ~report ~visit =
     { s with held = Parts.add key true s.held;
       newer = if (kinds key).masks = [] then s.newer
         else Parts.fold (fun other _ newer ->
-          if (kinds other).masks = [] then newer else Pairs.add (key, other) newer)
+          if (kinds other).masks = [] && not (is_save other) then newer
+          else Pairs.add (key, other) newer)
           s.held s.newer } in
+  (* From here on, what is taken is newer than this save. *)
+  let saved key s =
+    let s = drop key s in { s with held = Parts.add key true s.held } in
   (* What was in [from] is now in each of [into], and keeps its age. *)
   let carry ?(keep = false) from into s =
     let from = List.filter (fun key -> Parts.mem key s.held) from in
@@ -523,9 +552,35 @@ let analyse p reach (f : func) ~report ~visit =
                 let keys = path reach.graph callee Instr_spec.may_unmask
                     ~skip:(fun k -> List.mem k reach.given_back) in
                 let instruction = match List.rev keys with
-                  | last :: _ -> last | [] -> Instr_spec.irq_unmask in
+                  | last :: _ -> last | [] -> List.hd Instr_spec.unmasking in
                 " reaches " ^ instruction ^ chain_text keys)
          | None -> ());
+      if first_across mask <> None then
+        List.iter (fun (source : Ir_saved_mask.source) ->
+          let in_order key =
+            (* The file of a guard's type reads the saved state back, or knows
+               it, and gives it back in the function that ends the guard. *)
+            let id = local_of key in
+            let kind = Option.map (fun (l : local) -> l.kind) (Hashtbl.find_opt locals id) in
+            let ends = List.mem callee reach.restorers && (match kind with
+              | Some (Param (Borrowed | Borrowed_mut)) | None -> false
+              | Some (Param (Owned | Sunk)) ->
+                  List.mem id source.guards || source = Ir_saved_mask.outside
+              | Some (Binding | Slot) -> List.mem id source.guards) in
+            ends || (source.from = Ir_saved_mask.none && source.guards = []
+                     && not (List.exists (fun call ->
+                          Pairs.mem (key, Ir_ownership.value_part call) s.newer) source.calls)) in
+          match List.find_opt (fun key -> (kinds key).masks <> [] && not (in_order key))
+                  (Lazy.force across) with
+          | None -> ()
+          | Some key -> add Plain_restore (name_of key)
+              "'%s' gives back a saved interrupt mask that no guard holds, while '%s' (%s) \
+               is held: '%s' may have been taken after the mask was saved, and then \
+               interrupts are unmasked under it. Keep the saved mask in a guard too (a \
+               function marked irq_masking_guard returns one) and give the guards back \
+               newest first (#2472)"
+              (Lazy.force name) (name_of key) (Option.get (mask (kinds key))) (name_of key))
+          (plain_masks i callee);
       let seeds, needs = reach.needs_open in
       if seeds <> [] && Hashtbl.mem (Lazy.force needs) callee then
         (match first_across (fun k -> match mask k, k.locks with
@@ -635,12 +690,13 @@ let analyse p reach (f : func) ~report ~visit =
         let given = judge s i callee (op_operands i.op) in
         let s = nowhere s given in
         let s = if not mask_context then s
-          else if callee = Instr_spec.irq_mask || List.mem callee reach.masking then
+          else if Instr_spec.is_irq_mask callee || List.mem callee reach.masking then
             { s with opened = false }
           else if Instr_spec.may_unmask callee
                || Hashtbl.mem (Lazy.force reach.unmasks) callee then { s with opened = true }
           else s in
-        if follows result then fresh result s else s
+        if follows result then fresh result s
+        else if is_save result then saved result s else s
     | _ ->
         let s = nowhere s (Lazy.force taken) in
         if follows result && not (match i.op with Borrow _ | Subslice _ -> true | _ -> false)
@@ -731,7 +787,16 @@ let witness_changes program = (reach_of program).changes
 let check ?(sites = false) (program : Ir.program) =
   let owners = Ir_ownership.tables program in
   let reach = reach_of program in
-  let p = { owners; witness_kinds = List.map fst reach.changes; known = Hashtbl.create 256 } in
+  let known = Hashtbl.create 256 and witness_kinds = List.map fst reach.changes in
+  let graph = reach.graph in
+  let rec p = { owners; witness_kinds; known; loose = lazy (
+    if Hashtbl.length Expr_types.irq_guards = 0 then Hashtbl.create 1
+    else Ir_saved_mask.table program ~restorers:reach.restorers
+      ~is_guard:(fun t -> (content p t).masks <> [])
+      ~node:(fun f -> let locals, defs = definitions f in node f locals defs)
+      ~callers:(Hashtbl.find_all graph.callers)
+      ~scoped:(fun key -> Option.value ~default:[]
+        (Hashtbl.find_opt Expr_types.scoped_targets key))) } in
   let found = Hashtbl.create 16 and calls = ref [] in
   List.iter (fun (f : func) -> if f.blocks <> [] && (sites || concerns p reach f) then begin
     let final = ref false in

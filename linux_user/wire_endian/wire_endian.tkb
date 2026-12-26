@@ -123,7 +123,9 @@ fn test_wire_endian() !{unsafe} {
 
     // The newest view of the bytes: `hdr` may not be used after it, nor this
     // one after `wire_bytes` itself is read below.
-    let written: *WireHdr = unsafe { wire_bytes as *WireHdr };
+    // Raw writes (#2158): the bytes are this file's global, and nothing else
+    // names them now.
+    let written: &mut WireHdr = unsafe { wire_bytes as *WireHdr as &mut WireHdr };
 
     // GitHub issue #2351: a number made of several literals, and one on the
     // left, are swapped as a single literal on the right is.

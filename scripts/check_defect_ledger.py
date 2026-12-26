@@ -168,11 +168,13 @@ def parse(text):
 # Columns a relog may rewrite in a re-appended copy (#1895): the id is
 # renumbered, the date raised to the row above, the commits remapped.
 TWIN_IGNORED = ("id", "date", "commits", "duplicate_of")
+NAMED_ID = re.compile(r"\bD\d{4}\b")
 
 
 def twin_key(row):
-    """What two rows share when one is a copy of the other (#1895)."""
-    return tuple(row[name] for name in COLUMNS if name not in TWIN_IGNORED)
+    """What two rows share when one is a copy of the other (#1895). A relog
+    also rewrites the ids that the text names (#2566)."""
+    return tuple(NAMED_ID.sub("D#", row[name]) for name in COLUMNS if name not in TWIN_IGNORED)
 
 
 def counted(rows):

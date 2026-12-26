@@ -5,6 +5,10 @@
 // faults; user_access_open sets it and user_access_close clears it.
 // user_access_open/close are called only from kernel/mm/user_access.tkb
 // (scripts/allowed_callers.tsv).
-extern fn user_access_pan_enable() -> usize;
+extern fn user_access_pan_enable_asm() -> usize;
+// Safe for every caller: it only takes access to user memory away.
+inline fn user_access_pan_enable() -> usize !{unsafe} {
+    return unsafe { user_access_pan_enable_asm() };
+}
 extern fn user_access_open();
 extern fn user_access_close();

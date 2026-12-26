@@ -12,15 +12,16 @@ let normalize file =
     | part -> part :: parts) [] components in
   "/" ^ String.concat "/" (List.rev reversed)
 
-(* Inspect parsed source before monomorphization drops dormant templates. *)
-let source_assertions program =
+(* The `unsafe` scopes that [in_expr] or [in_block] picks by what they hold,
+   from the parsed source before monomorphization drops dormant templates. *)
+let unsafe_scopes ~in_expr ~in_block program =
   let sites = ref [] in
   let add name loc = sites := (loc, name) :: !sites in
   let rec expr name (e : Ast.expr) =
     let open Ast in
     match e.desc with
     | Unsafe inner ->
-        if not (Init_state.assume_init_only_expr inner) then add name e.loc;
+        if in_expr inner then add name e.loc;
         expr name inner
     | Call (_, xs) | StructLit xs | TupleLit xs -> List.iter (expr name) xs
     | VariantCtor (_, _, x) | Bnot x | Deref x | AddrOf x
@@ -34,7 +35,7 @@ let source_assertions program =
     let open Ast in
     match s.desc with
     | UnsafeBlock body ->
-        if not (Init_state.assume_init_only_stmts body) then add name s.loc;
+        if in_block body then add name s.loc;
         List.iter (stmt name) body
     | Block body -> List.iter (stmt name) body
     | Return x | Let (_, _, _, x, _) -> Option.iter (expr name) x
@@ -53,6 +54,10 @@ let source_assertions program =
     | Ast.LetDef (name, _, x, _, _, _, _) -> Option.iter (expr name) x
     | _ -> ()) program;
   !sites
+
+let source_assertions = unsafe_scopes
+    ~in_expr:(fun e -> not (Init_state.assume_init_only_expr e))
+    ~in_block:(fun body -> not (Init_state.assume_init_only_stmts body))
 
 (* GitHub issue #637 stage 3: the built-in that turns an address into a
    byte region is a mint wherever it is called. Its `unsafe` effect makes a
@@ -135,9 +140,26 @@ module Sites = Map.Make (struct
   let compare = compare
 end)
 
-let check ?(source_program = []) ~mint_files () =
+(* GitHub issue #2137: the second kind of list entry. A file named by
+   --extern-call-file may use `unsafe` only for a call of an extern function
+   (Extern_call), so listing a large file grants nothing else in it. *)
+let extern_call_assertions program =
+  let externs = Extern_call.declared program in
+  unsafe_scopes ~in_expr:(Extern_call.is_call externs)
+    ~in_block:(Extern_call.only_call_block externs) program
+  |> List.fold_left (fun sites ((loc : Ast.loc), _) ->
+    Sites.add (Ast.source_file_of_loc loc, loc.Lexing.pos_lnum, loc.pos_cnum) () sites)
+    Sites.empty
+
+let is_extern_call sites loc =
+  Sites.mem (Ast.source_file_of_loc loc, loc.Lexing.pos_lnum, loc.pos_cnum) sites
+
+let check ?(source_program = []) ?(extern_call_files = []) ~mint_files () =
   let allowed = List.fold_left (fun paths file -> Paths.add (normalize file) paths)
       Paths.empty mint_files in
+  let calling = List.fold_left (fun paths file -> Paths.add (normalize file) paths)
+      Paths.empty extern_call_files in
+  let extern_calls = extern_call_assertions source_program in
   (* Compiler-generated region operations belong to the compiler's explicit
      trusted boundary; their virtual source is not an application mint. *)
   let declared file = file = Ast.builtin_region_file ||
@@ -156,8 +178,13 @@ let check ?(source_program = []) ~mint_files () =
       (loc, name) sites) Sites.empty
       (Type_inf.unsafe_authority_sites () @ source_assertions source_program) in
   let unsafe = Sites.bindings assertions |> List.map snd |> List.filter_map (fun (loc, name) ->
-    if declared (Ast.source_file_of_loc loc) then None else
-      Some (Ast.source_loc loc, Printf.sprintf
+    let file = Ast.source_file_of_loc loc in
+    let listed = Paths.mem (normalize file) calling in
+    if declared file || (listed && is_extern_call extern_calls loc) then None else
+      Some (Ast.source_loc loc, if listed then Printf.sprintf
+        "raw-authority confinement: '%s' may use unsafe only for one call of an extern function with plain arguments; the unsafe in '%s' holds something else"
+        (Filename.basename file) name
+      else Printf.sprintf
         "raw-authority confinement: local unsafe assertion in '%s' is outside a declared mint file"
         name)) in
   let references = Type_inf.raw_reference_mint_sites () |> List.filter_map (fun (loc, name) ->
@@ -192,14 +219,17 @@ let check ?(source_program = []) ~mint_files () =
 
 (* GitHub issue #739: every counted raw site, declared or not, keyed by its
    normalized source file. The compiler's own virtual files are left out:
-   they are never a mint-list entry. *)
+   they are never a mint-list entry. An `unsafe` that only calls an extern
+   function is counted by [extern_call_counts], not here. *)
 let site_counts ?(source_program = []) () =
+  let extern_calls = extern_call_assertions source_program in
   let files =
     List.map (fun site -> site.Type_inf.raw_file) (Type_inf.raw_deref_sites ())
     @ List.map (fun (loc, _) -> Ast.source_file_of_loc loc)
         (Type_inf.raw_reference_mint_sites ())
     @ List.map (fun (loc, _) -> Ast.source_file_of_loc loc)
         (Type_inf.unsafe_authority_sites () @ source_assertions source_program
+         |> List.filter (fun (loc, _) -> not (is_extern_call extern_calls loc))
          |> List.fold_left (fun sites (loc, name) ->
               Sites.add (Ast.source_file_of_loc loc, loc.Lexing.pos_lnum, loc.pos_cnum)
                 (loc, name) sites) Sites.empty
@@ -245,3 +275,26 @@ let stale_entries ?(source_program = []) ~compiled_files ~mint_files () =
   stale_list_entries ~entry_kind:"raw-authority confinement: mint file"
     ~list_name:"mint list" ~no_grant:"holds no raw site" ~compiled_files
     ~granted_files:(List.map fst (site_counts ~source_program ())) mint_files
+
+(* The marked extern calls of each source file. *)
+let extern_call_counts source_program =
+  Sites.fold (fun (file, _, _) () counts ->
+      let key = normalize file in
+      let n = Option.value ~default:0 (List.assoc_opt key counts) in
+      (key, n + 1) :: List.remove_assoc key counts)
+    (extern_call_assertions source_program) []
+  |> List.sort compare
+
+let stale_extern_call_entries ~source_program ~compiled_files ~mint_files
+    extern_call_files =
+  let mints = List.map normalize mint_files in
+  List.filter_map (fun entry ->
+    if List.mem (normalize entry) mints then
+      Some (entry, Printf.sprintf
+        "raw-authority confinement: '%s' is listed as a mint file and for extern calls; the mint entry covers both"
+        entry)
+    else None) (List.sort_uniq compare extern_call_files)
+  @ stale_list_entries ~entry_kind:"raw-authority confinement: extern-call file"
+    ~list_name:"mint list" ~no_grant:"marks no extern call" ~compiled_files
+    ~granted_files:(List.map fst (extern_call_counts source_program))
+    extern_call_files

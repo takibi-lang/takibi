@@ -958,8 +958,7 @@ def arch_compile(takibi, roots, cwd=None, extra=(), facts=None):
         [takibi] + roots + list(extra) + ["--target", TRIPLE, "--arch-dir", ARCH_DIR,
          # The image's ISA (rv32ima, as llvm-mc assembles ARCH_ASM): the
          # atomics need +a (#1601, atomic_u64.tkb).
-         "--features", "+m,+a",
-         "--internal-no-object", "--internal-report-phase",
+         "--features", "+m,+a", "--internal-no-object", "--internal-report-phase",
          "--internal-allow-unused"],
         capture_output=True, text=True, cwd=cwd)
     return proc, proc.stdout + "\n" + proc.stderr

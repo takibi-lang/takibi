@@ -6,14 +6,28 @@ Each accepted program also runs in the reference interpreter of the common IR
 
 Generated sources and rejection logs stay below the requested output directory.
 This is bounded testing, not a proof of compiler soundness.
+
+The mutated family (GitHub issue #2461) has no expected result. It takes the
+programs in the strings of test/test_takibi.ml, most of them small and many of
+them wrong, replaces one type, number, operator or name in each, and compiles
+it for one of TARGETS. The compiler must accept the program or refuse it with
+a file and a line. A crash, a signal, an uncaught exception, an internal error
+or a message without a line fails the campaign, unless KNOWN_FAILURES names it
+with its issue. An accepted program is not run.
+
+A program and its mutation are chosen by a hash of the seed and the program's
+own text. So a change of one test changes that program only, and an unrelated
+branch does not meet a new one.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+from typing import Callable
 import random
 import re
 import subprocess
@@ -25,6 +39,11 @@ FAMILIES = ("refined", "arithmetic", "array", "slice", "loop", "variant", "inclu
             "ownership", "borrow")
 # Families whose every program the checker rejects.
 REJECTED_FAMILIES = {"inclusive"}
+# The oracle: a C function (see driver) behind a wrapper that is safe for every
+# value, since it only compares numbers.
+OBSERVE = """extern fn fuzz_observe_c(value: i32, lo: i32, hi: i32);
+inline fn fuzz_observe(value: i32, lo: i32, hi: i32) !{unsafe} { unsafe { fuzz_observe_c(value, lo, hi); } }
+"""
 
 
 OWNER = """linear struct Tok[n: usize] { slot: usize @ n; }
@@ -125,7 +144,7 @@ def generate(rng: random.Random, family: str) -> tuple[str, list[tuple[int, int]
     values = [bias + i * 3 for i in range(size)]
     prefix = (
         "// Generated compiler soundness probe.\n"
-        "extern fn fuzz_observe(value: i32, lo: i32, hi: i32);\n"
+        + OBSERVE +
         f"fn checked(x: {{0..<{size} as i32}}) -> i32 {{\n"
         f"    fuzz_observe(x, 0, {size});\n"
         "    return x;\n}\n"
@@ -214,7 +233,7 @@ def driver(pairs: list[tuple[int, int]]) -> str:
 #include <stdio.h>
 #include <stdlib.h>
 extern int32_t fuzz_entry(int32_t);
-void fuzz_observe(int32_t value, int32_t lo, int32_t hi) {
+void fuzz_observe_c(int32_t value, int32_t lo, int32_t hi) {
     if (value < lo || value >= hi) {
         fprintf(stderr, "refinement violated: %d outside [%d,%d)\\n", value, lo, hi);
         exit(90);
@@ -238,13 +257,13 @@ int main(void) {
 def interpreted(source: str, pairs: list[tuple[int, int]]) -> str:
     """The same program with the oracle's work written in Takibi: the
     interpreter runs no C."""
-    observe = "extern fn fuzz_observe(value: i32, lo: i32, hi: i32);\n"
     calls = "\n".join(f"    if (fuzz_entry({x}) != {y}) {{ linux_exit(91); }}"
                       for x, y in pairs)
-    return (source.replace(observe, """fn fuzz_observe(value: i32, lo: i32, hi: i32) !{unsafe} {
+    return (source.replace(OBSERVE, """fn fuzz_observe(value: i32, lo: i32, hi: i32) !{unsafe} {
     if (value < lo || value >= hi) { linux_exit(90); }
 }
-""") + "extern fn linux_exit(code: i32) -> void;\n"
+""") + "extern fn linux_exit_asm(code: i32) -> void;\n"
+       "inline fn linux_exit(code: i32) !{unsafe} { unsafe { linux_exit_asm(code); } }\n"
         + f"fn main() !{{unsafe}} {{\n{calls}\n}}\n")
 
 
@@ -318,8 +337,21 @@ def minimize(compiler: Path, source: str, harness: str, directory: Path,
     Syntax/type errors and link failures cannot justify a reduction. The C
     harness is retained verbatim, so the input and oracle do not move.
     """
-    lines = source.splitlines(keepends=True)
     diagnosis = failure_detail.split(":", 1)[0]
+
+    def same(candidate: str) -> bool:
+        status, detail = evaluate(compiler, candidate, harness, directory, timeout, pairs)
+        return status == failure and detail.split(":", 1)[0] == diagnosis
+
+    result = delete_lines(source, same, budget)
+    (directory.parent / "minimized.tkb").write_text(result)
+    return result
+
+
+def delete_lines(source: str, same: Callable[[str], bool], budget: int = 64) -> str:
+    """[source] without the lines that [same] does not need, in at most
+    [budget] calls of it."""
+    lines = source.splitlines(keepends=True)
     attempts = 0
     width = max(1, len(lines) // 2)
     while width and attempts < budget:
@@ -327,9 +359,7 @@ def minimize(compiler: Path, source: str, harness: str, directory: Path,
         for start in range(0, len(lines), width):
             candidate = lines[:start] + lines[start + width:]
             attempts += 1
-            status, detail = evaluate(compiler, "".join(candidate), harness,
-                                      directory, timeout, pairs)
-            if status == failure and detail.split(":", 1)[0] == diagnosis:
+            if same("".join(candidate)):
                 lines = candidate
                 changed = True
                 break
@@ -337,9 +367,7 @@ def minimize(compiler: Path, source: str, harness: str, directory: Path,
                 break
         if not changed:
             width //= 2
-    result = "".join(lines)
-    (directory.parent / "minimized.tkb").write_text(result)
-    return result
+    return "".join(lines)
 
 
 # GitHub issue #1432: a command timeout under host load is not a finding. A
@@ -385,6 +413,193 @@ def campaign(compiler: Path, seed: int, cases: int, output: Path,
     return summary
 
 
+CORPUS = ROOT / "test/test_takibi.ml"
+TYPES = ("i8 i16 i32 i64 u8 u16 u32 u64 usize isize bool void u16be u32be").split()
+OPERATORS = "+ - * / % & | ^ << >> == != < <= > >= && ||".split()
+NUMBERS = ("0 1 2 3 7 8 63 64 127 128 255 256 65536 2147483647 2147483648 4294967296 "
+           "0x7FFFFFFFFFFFFFFF 0x8000000000000000 0xFFFFFFFFFFFFFFFF").split()
+KEYWORDS = set("""fn let mut struct enum variant return if else while for in match as
+    const unsafe linear affine opaque extern""".split())
+TARGETS = ((), ("--target", "aarch64-none-elf"), ("--target", "aarch64-none-elf", "-g"),
+           ("--target", "riscv32-none-elf"))
+# Fewer programs than this in the corpus: the extraction no longer works.
+CORPUS_FLOOR = 1000
+
+# (issue, pattern of the verdict and the source, flags, a program that shows
+# it). The program is compiled in every run: once it is refused with a line, or
+# accepted, the entry is stale and fails the campaign. None: showing it takes
+# too long.
+KNOWN_FAILURES = (
+    # A large array: only a program that has a number of that size.
+    (2549, r"^timeout\n[\s\S]*\b(?:\d{5,}|0x[0-9a-fA-F]{4,})\b", (), None),
+)
+
+
+def corpus(text: str) -> list[str]:
+    """The Takibi programs in the string literals of an OCaml file. One that
+    names another file, or that is a format, is left out."""
+    token = re.compile(r"""\(\*|\*\)|"(?:[^"\\]|\\.)*"|\{([a-z_]*)\|.*?\|\1\}"""
+                       r"""|'(?:[^'\\\n]|\\[^\n]{1,3})'""", re.S)
+    escapes = {"n": "\n", "t": "\t", "r": "\r"}
+    found, depth = set(), 0
+    for match in token.finditer(text):
+        word = match.group()
+        if word in ("(*", "*)"):
+            depth = max(0, depth + (1 if word == "(*" else -1))
+            continue
+        if depth or word[0] == "'":
+            continue
+        if word[0] == "{":
+            source = word[word.index("|") + 1:word.rindex("|")]
+        else:
+            source = re.sub(r"\\\n[ \t]*", "", word[1:-1])
+            source = re.sub(r"\\(.)", lambda m: escapes.get(m[1], m[1]), source, flags=re.S)
+        if (re.search(r"\bfn \w+\s*\(", source) and "{" in source
+                and source.rstrip()[-1:] in ("}", ";")
+                and 'use "' not in source and not re.search(r"%[a-zA-Z.]", source)):
+            found.add(source)
+    return sorted(found)
+
+
+def mutate(rng: random.Random, source: str) -> str | None:
+    """[source] with one type, number, operator or name replaced by another.
+    None: it has none."""
+    word = re.compile(r'''"(?:[^"\\]|\\.)*"|//[^\n]*|[A-Za-z_]\w*|\d\w*'''
+                      r"""|->|=>|::|\.\.<|<<|>>|[=!<>]=|&&|\|\||\S""")
+    sites: dict[str, list] = {"type": [], "number": [], "operator": [], "name": []}
+    for match in word.finditer(source):
+        text = match.group()
+        if text in TYPES:
+            sites["type"].append(match)
+        elif text[0].isdigit():
+            sites["number"].append(match)
+        elif text in OPERATORS:
+            sites["operator"].append(match)
+        elif re.match(r"[A-Za-z_]", text) and text not in KEYWORDS:
+            sites["name"].append(match)
+    kinds = [kind for kind, found in sites.items() if found]
+    if not kinds:
+        return None
+    kind = rng.choice(kinds)
+    site = rng.choice(sites[kind])
+    pool = {"type": TYPES, "number": NUMBERS, "operator": OPERATORS,
+            "name": sorted({m.group() for m in sites["name"]} | {"i32", "u8"})}[kind]
+    new = rng.choice([text for text in pool if text != site.group()])
+    return source[:site.start()] + new + source[site.end():]
+
+
+def judge(code: int, output: str) -> str:
+    """"accepted", "refused", or the line that says what went wrong."""
+    broken = re.search(r"^.*(?:BUG|Fatal error|LLVM ERROR|internal compiler error).*$",
+                       output, re.M)
+    if code in (0, 1) and not broken:
+        if code == 0:
+            return "accepted"
+        if re.search(r'^File "[^"<]+", line [1-9]\d*, character \d+: '
+                     r"|^Error: [^ :]+\.tkb:[1-9]\d*: ", output, re.M):
+            return "refused"
+    if code < 0:
+        return f"signal {-code}: " + (output.splitlines() or ["no message"])[0]
+    verifier = re.search(r"-- verifier report --\s*(.*)", output)
+    if verifier:
+        return "invalid LLVM IR: " + verifier[1]
+    if broken:
+        return broken.group()
+    return "no file and line: " + (output.strip().splitlines() or [f"exit={code}"])[0]
+
+
+def compile_only(compiler: Path, source: str, flags: tuple[str, ...], directory: Path,
+                 timeout: float) -> tuple[str, str]:
+    directory.mkdir(parents=True, exist_ok=True)
+    program, target = directory / "case.tkb", directory / "case.o"
+    program.write_text(source)
+    args = [str(compiler), str(program), "--internal-allow-unused", *flags, "-o", str(target)]
+    for bound in (timeout, timeout * TIMEOUT_RETRY_FACTOR):
+        try:
+            result = command(args, bound)
+        except subprocess.TimeoutExpired:
+            continue
+        output = result.stdout + result.stderr
+        (directory / "compile.log").write_text(" ".join(flags) + "\n" + output)
+        verdict = judge(result.returncode, output)
+        if verdict == "accepted" and not target.exists():
+            verdict = "exit 0 without an object file"
+        target.unlink(missing_ok=True)
+        return verdict, output
+    return "timeout", f"no result within {timeout * TIMEOUT_RETRY_FACTOR} s"
+
+
+def mutations(programs: list[str], seed: int, cases: int):
+    """[cases] pairs of a mutated program and its flags, each chosen by a hash
+    of the seed and the program's text."""
+    turn = made = 0
+    while made < cases:
+        key = {p: hashlib.sha256(f"{seed}/{turn}/{p}".encode()).hexdigest() for p in programs}
+        for program in sorted(programs, key=key.__getitem__):
+            rng = random.Random(key[program])
+            changed = mutate(rng, program)
+            if changed is None:
+                continue
+            yield changed, rng.choice(TARGETS)
+            made += 1
+            if made == cases:
+                return
+        turn += 1
+
+
+def signature(verdict: str) -> str:
+    """What two failures of one cause have in common."""
+    return re.sub(r"'[^']*'|\"[^\"]*\"|0x[0-9a-fA-F]+|\d+", "#", verdict)
+
+
+def mutated_campaign(compiler: Path, seed: int, cases: int, output: Path, seconds: float,
+                     timeout: float, *, known=KNOWN_FAILURES, reduce: bool = True) -> dict:
+    """Compile [cases] mutated programs. Raises on a failure that is not known,
+    on a stale entry of [known], and when no program reached code generation."""
+    started = time.monotonic()
+    summary = {"seed": seed, "accepted": 0, "refused": 0, "known": {}}
+    for issue, pattern, flags, program in known:
+        if program is None:
+            continue
+        verdict, _ = compile_only(compiler, program, flags, output / f"known-{issue}", timeout)
+        if not re.search(pattern, verdict):
+            raise RuntimeError(f"known failure #{issue} is stale: its program gives "
+                               f"\"{verdict}\"; remove the entry")
+    programs = corpus(CORPUS.read_text())
+    if len(programs) < CORPUS_FLOOR:
+        raise RuntimeError(f"only {len(programs)} programs found in {CORPUS}")
+    failures: dict[str, dict] = {}
+    for index, (source, flags) in enumerate(mutations(programs, seed, cases)):
+        if time.monotonic() - started > seconds:
+            raise RuntimeError(f"mutated programs: {seconds} s passed after {index} of {cases}")
+        directory = output / f"{index:05d}"
+        verdict, _ = compile_only(compiler, source, flags, directory, timeout)
+        if verdict in ("accepted", "refused"):
+            summary[verdict] += 1
+            continue
+        issue = next((i for i, pattern, _, _ in known
+                      if re.search(pattern, verdict + "\n" + source)), None)
+        if issue:
+            summary["known"][str(issue)] = summary["known"].get(str(issue), 0) + 1
+            continue
+        same = signature(verdict)
+        if same not in failures:
+            failures[same] = {"case": index, "status": verdict, "flags": flags,
+                              "directory": str(directory)}
+            if reduce and len(failures) <= 4 and verdict != "timeout":
+                kept = delete_lines(source, lambda text: signature(compile_only(
+                    compiler, text, flags, directory / "reduction", timeout)[0]) == same)
+                (directory / "minimized.tkb").write_text(kept)
+    summary["seconds"] = round(time.monotonic() - started, 1)
+    summary["failures"] = list(failures.values())
+    (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    if failures:
+        raise RuntimeError("mutated programs: " + json.dumps(summary["failures"], indent=2))
+    if not summary["accepted"]:
+        raise RuntimeError("no mutated program reached code generation")
+    return summary
+
+
 MUTANT = ROOT / "_build/compiler-fuzz-mutant"
 MUTANT_COMMIT = "fuzz-mutant-commit"
 
@@ -395,8 +610,9 @@ def head_commit() -> str:
 
 
 def build_mutant(scratch: Path) -> None:
-    """Build an isolated compiler with two rules broken: the <= upper bound is
-    off by one, and a consumed owner may be used again.
+    """Build an isolated compiler with three rules broken: the <= upper bound
+    is off by one, a consumed owner may be used again, and an unknown name ends
+    in an uncaught exception.
 
     Untimed on purpose: a build's duration follows the machine's load, not
     a hang, and a wall-clock limit here failed a land under a parallel build
@@ -422,6 +638,10 @@ def build_mutant(scratch: Path) -> None:
          "(Some d)", "(Some (d - 1))"),
         ("lib/ir_ownership.ml", "| Some ({ moved = Some at; _ } as s) ->",
          "->", "when false ->"),
+        ("lib/type_inf.ml", '| None   -> raise (TypeError (loc, Printf.sprintf '
+         '"Unbound variable: %s" name))',
+         'raise (TypeError (loc, Printf.sprintf "Unbound variable: %s" name))',
+         "ignore loc; failwith name"),
     ):
         path = scratch / file
         text = path.read_text()
@@ -499,12 +719,29 @@ def ownership_control(compiler: Path, seed: int, output: Path, timeout: float,
           f"interpreter at case {failure['case']}")
 
 
+def mutated_control(seed: int, output: Path, timeout: float, scratch: Path = MUTANT) -> None:
+    """The exception planted by build_mutant must fail the mutated family. The
+    caller has run seeded_control, which checks that the mutant is current."""
+    try:
+        mutated_campaign(scratch / "_build/default/bin/main.exe", seed, 40,
+                         output / "mutant-mutated", 60, timeout, reduce=False)
+    except RuntimeError as exc:
+        if "Fatal error: exception Failure" in str(exc):
+            print("PASS compiler-fuzz control: planted exception found by the mutated programs")
+            return
+        raise RuntimeError(f"mutated control failed for another reason: {exc}") from exc
+    raise RuntimeError("mutated control: the planted exception was not found")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, default=ROOT / "_build/default/bin/main.exe")
     parser.add_argument("--seed", type=int, default=646)
     parser.add_argument("--cases", type=int, default=42)
     parser.add_argument("--seconds", type=float, default=60)
+    parser.add_argument("--mutated", type=int, default=200,
+                        help="mutated programs of the test suite to compile (default 200)")
+    parser.add_argument("--mutated-seconds", type=float, default=120)
     parser.add_argument("--command-timeout", type=float, default=5)
     parser.add_argument("--output", type=Path, help="exact artifact directory (default: a fresh run directory)")
     parser.add_argument("--control", action="store_true")
@@ -518,8 +755,10 @@ def main() -> int:
         except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
             print(f"FAIL compiler-fuzz: {exc}")
             return 1
-    if args.cases < len(FAMILIES) or args.seconds <= 0 or args.command_timeout <= 0:
-        parser.error(f"require at least {len(FAMILIES)} cases and positive time bounds")
+    if args.cases < len(FAMILIES) or args.mutated < 1 or min(
+            args.seconds, args.mutated_seconds, args.command_timeout) <= 0:
+        parser.error(f"require at least {len(FAMILIES)} cases, one mutated program "
+                     "and positive time bounds")
     try:
         if args.output is None:
             base = ROOT / "_build/compiler-fuzz"
@@ -536,8 +775,15 @@ def main() -> int:
         missing = set(FAMILIES) - REJECTED_FAMILIES - result["executed_families"].keys()
         if missing:
             raise RuntimeError(f"no executed program for families: {sorted(missing)}")
+        mutated = mutated_campaign(args.compiler.resolve(), args.seed, args.mutated,
+                                   args.output / "mutated", args.mutated_seconds,
+                                   args.command_timeout)
+        print(f"PASS compiler-fuzz mutated: {mutated['accepted']} accepted, "
+              f"{mutated['refused']} refused with a line, known failures {mutated['known']}, "
+              f"{mutated['seconds']} s")
         if args.control:
             seeded_control(args.compiler.resolve(), args.seed, args.output, args.command_timeout)
+            mutated_control(args.seed, args.output, args.command_timeout)
         print(f"PASS compiler-fuzz: seed={args.seed}, {result['accepted']} accepted, executed and interpreted, "
               f"{result['rejected']} rejected; {len(result['families'])} families; logs={args.output}")
         return 0

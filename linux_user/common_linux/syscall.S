@@ -31,8 +31,8 @@ linux_alignment_check:
 1:  popfq
     ret
 
-    .global linux_exit
-linux_exit:
+    .global linux_exit_asm
+linux_exit_asm:
     mov $60, %rax
     syscall
 

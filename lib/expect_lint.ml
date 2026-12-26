@@ -315,7 +315,7 @@ let window_sites (items : toplevel list) : loc list =
     | None -> true
     | Some region ->
         let loads = List.filter_map (fun (e : expr) -> match e.desc with
-          | Call ("atomic_word_load", [ arg ]) when not (Text_search.contains (shown arg) "armed") -> Some arg
+          | Call (("atomic_word_load" | "atomic_word_load_relaxed"), [ arg ]) when not (Text_search.contains (shown arg) "armed") -> Some arg
           | _ -> None) (exprs_of_stmts region) in
         loads = [] || List.for_all (indexes_by peer) loads
         || (match peer.desc with Var v -> List.mem v peers | _ -> false) in

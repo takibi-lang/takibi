@@ -33,6 +33,7 @@ with the lock guards that are held there.
 | needs interrupts open | it reaches a function marked `requires_irq_unmasked`, and a mask guard or a lock is held |
 | interrupt function called unmasked | an `interrupt` function is called where the mask is not surely set |
 | mask guard given back before a newer one | the call is given a mask guard while one is held that may have been taken later |
+| plain saved mask given back under a mask guard | the call gives back a saved mask that no guard holds, while a mask guard is held that may have been taken after the save (`lib/ir_saved_mask.ml`, #2472) |
 | several mask guards in one value | a local, a tuple, a parameter list, a result or the arguments of a call can hold more than one |
 | mask guard in a place | a mask guard is stored by `place_put` |
 | may block under PreemptOff | the call may block, or it cannot be seen that it does not, and a PreemptOff token is held |

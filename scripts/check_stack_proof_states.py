@@ -96,6 +96,9 @@ FRAME_USIZE_SEAMS = {
     # kernel_process_stack_switch_complete (GitHub issue #846).
     "kernel_irq_return_complete",
     "kernel_irq_el1_return_complete",
+    # The half of the hook above that takes the proof (#2182): it hands
+    # frame_sp straight on and never reads it.
+    "kernel_irq_el1_switched_complete",
     # Its address compared, never dereferenced: which return owes the hook.
     "el1_preempt_switch_note", "el1_preempt_switch_take",
     # The IRQ-return consult reads the count word of the frame's stack run
@@ -112,10 +115,7 @@ FRAME_USIZE_SEAMS = {
     "kernel_invariant_evidence",
     "kernel_process_crash_frame_usable", "ddb_stopped_root_check",
     "ddb_bt_test_stopped_check", "kernel_ddb_enter_stopped",
-    # riscv32 (#1671): the generated trap entry's dispatch, which wraps the
-    # address in a RiscvTrapFrameRef before any access.
-    "riscv_trap_dispatch",
-    # riscv32 harness hook (#1892): riscv_trap_dispatch's address, handed on
+    # riscv32 harness hook (#1892): riscv_trap_exception's address, handed on
     # to frame_ref_from_entry before any access.
     "riscv_trap_breakpoint_frame",
     # riscv32 (#1841 slice 25): the trap entry's synchronous dispatch, which
@@ -123,7 +123,8 @@ FRAME_USIZE_SEAMS = {
     # keeps the address to compare it.
     "riscv_user_sync",
     # riscv32 (#1844 slice 27): the two roots kernel_trap.S enters with the
-    # saved frame's address, which each wraps into a LeveledFrame first.
+    # saved frame's address, which each wraps into a LeveledFrame first, or in
+    # the harness's trap.tkb (#1671) into a RiscvTrapFrameRef.
     "riscv_trap_exception",
     "riscv_trap_interrupt",
     "context_after_switch",
