@@ -2,7 +2,7 @@
   "date": "2026-12-25",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8e068d88d39cd2c042dd9b7cb76b324246e419371b1af4394c095b41a3b9b09b",
+  "source_sha256": "e471e21c8c8ddf235e4a6703cfb597562c50848d2f18ac9d75fe73239eaddb71",
   "workload": "The riscv32 line on main f5e480966: linked QEMU and RPi5 kernels, self-test and production, against f5e480966 (scripts/space_delta.py), and the riscv32 core lane's images against the line before the join.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
