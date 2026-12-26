@@ -1,3 +1,4 @@
+use "kernel/mm/device_window.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/mm/memory_map.tkb";
@@ -6,6 +7,7 @@ use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/mm/asid.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/arch/@/mm/user_sigreturn.tkb";
 use "kernel/printk/number.tkb";
 use "kernel/kernel/process_backing_state.tkb";
 
@@ -1813,6 +1815,65 @@ inline fn address_space_map_retained(root: AddressSpaceRoot, index: usize,
     }
 }
 
+// GitHub issue #1563: maps a device frame. Only a frame of a driver's window
+// (kernel/mm/device_window.tkb) can be named, and one that the page allocator
+// manages is refused. The leaf holds no mapping reference: what clears a leaf
+// releases by physical address, and the page allocator passes over a frame
+// that is not its own.
+fn address_space_map_device(root: AddressSpaceRoot, index: usize,
+        frame: UserDeviceFrame, writable: bool) -> AddressSpacePteWriteResult !{unsafe} {
+    let physical: usize = user_device_frame_physical(frame);
+    match user_device_pte_flags(writable) {
+        UserDevicePteFlags::NoMemoryType => { return AddressSpacePteWriteResult::Invalid; }
+        UserDevicePteFlags::Flags(flags) => {
+            if (page_physical_is_managed(physical)) {
+                return AddressSpacePteWriteResult::Invalid;
+            }
+            return address_space_device_leaf_write(root, index,
+                                                   user_pte_compose(physical, flags));
+        }
+    }
+}
+
+private fn address_space_device_leaf_write(root: AddressSpaceRoot, index: usize,
+        value: usize) -> AddressSpacePteWriteResult {
+    // A leaf that is there may hold a reference, which would be lost.
+    if (address_space_pte_read(root, index) != 0) {
+        return AddressSpacePteWriteResult::Invalid;
+    }
+    let reservation = page_allocation_ordinary();
+    let mut slots: AddressSpaceLeafTableExecSlots[0] =
+        address_space_leaf_table_slots_ordinary();
+    let address: usize = root.backing.address;
+    let generation: usize = root.backing.generation;
+    let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
+    let result = address_space_pte_write(&root, address, generation, index, value,
+                                         permit, reservation, slots);
+    address_space_leaf_table_slots_ordinary_end(slots);
+    page_allocation_ordinary_end(reservation);
+    return result;
+}
+
+// GitHub issue #1563: maps the page that signal handlers return to, where the
+// architecture has one. It needs no memory once the page's leaf table is there.
+fn address_space_map_sigreturn(root: AddressSpaceRoot, index: usize)
+        -> AddressSpacePteWriteResult {
+    match user_sigreturn_leaf() {
+        UserSigreturnLeaf::Restorer => { return AddressSpacePteWriteResult::Written; }
+        UserSigreturnLeaf::Page(leaf) => {
+            return address_space_device_leaf_write(root, index, leaf);
+        }
+    }
+}
+
+// GitHub issue #1563: a fork gives the child the parent's device leaf `pte` as
+// it is, as Linux does with a shared mapping. There is no reference to count.
+fn address_space_copy_device(dest: AddressSpaceRoot, index: usize,
+        pte: usize) -> AddressSpacePteWriteResult {
+    if (user_pte_is_device(pte) == false) { return AddressSpacePteWriteResult::Invalid; }
+    return address_space_device_leaf_write(dest, index, pte);
+}
+
 fn address_space_pte_is_shared(pte: usize) -> bool {
     return user_pte_is_shared(pte);
 }
@@ -2751,3 +2812,6 @@ fn user_pte_is_cow(pte: usize) -> bool;
 fn user_pte_make_cow(pte: usize) -> usize;
 fn user_pte_is_shared(pte: usize) -> bool;
 fn user_pte_make_shared(pte: usize) -> usize;
+fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags;
+fn user_pte_is_device(pte: usize) -> bool;
+fn user_sigreturn_leaf() -> UserSigreturnLeaf;

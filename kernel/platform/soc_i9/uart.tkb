@@ -1,17 +1,19 @@
 // platform_init() for the takibi-hardware SoC (GitHub issue #1841 slice 21):
 // the console UART, an ns16550 at 0x10000000, where QEMU `virt` has one too,
-// and the ACLINT SSWI window the DTB names, which the world stop writes.
+// and the ACLINT SSWI window the DTB names, which the world stop writes. A
+// machine with one hart has no other to ring and may have no window.
 //
 // Current limitations (2026-12-23):
 // - The UART window is the platform constant; the DTB's is not read yet.
 // - No line setup: the divisor and FIFO mode are the boot ROM's
 //   (kernel/drivers/serial/ns16550.tkb).
-// - No riscv32 image links this file yet: it is type-checked only.
+// - Run on QEMU only (riscv32-core-qemu).
 use "kernel/lib/boot_once.tkb";
 use "kernel/drivers/serial/ns16550.tkb";
 use "kernel/drivers/serial/platform_uart_common.tkb";
 use "kernel/kernel/ddb_output.tkb";
 use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/arch/@/kernel/ipi.tkb";
 
@@ -28,9 +30,17 @@ fn platform_init(phase: borrow BootPhase[boot]) !{unsafe} {
     // Every UART interrupt off, whatever the boot ROM left; receive stays
     // masked until irq_uart_rx_unmask().
     uart.ier = 0;
-    if (soc_i9_sswi_attach(phase) == false) {
+    if (soc_i9_sswi_attach(phase) == false && soc_i9_one_hart() == false) {
         ddb_puts("ipi: no usable riscv,aclint-sswi in the DTB; halting\n");
         kernel_invariant_stop();
+    }
+}
+
+private fn soc_i9_one_hart() -> bool !{unsafe} {
+    match fdt_count_harts(boot_dtb_address_read()) {
+        FdtHartCountResult::Found(harts) => { return harts == 1; }
+        FdtHartCountResult::NotFound => { return false; }
+        FdtHartCountResult::Invalid => { return false; }
     }
 }
 

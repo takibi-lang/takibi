@@ -1,0 +1,30 @@
+// The boot that the images of the linked riscv32 core share, from the boot
+// ROM's hand-over to a kernel with memory, a console and the UART's interrupt
+// (GitHub issues #1841, #1628). Interrupts are still masked when it returns:
+// the idle loop opens them.
+use "kernel/kernel/process.tkb";
+use "kernel/arch/@/kernel/kernel_trap.tkb";
+use "kernel/arch/@/kernel/idle.tkb";
+use "kernel/arch/@/boot/fdt_timebase.tkb";
+use "kernel/init/boot_prologue.tkb";
+use "kernel/init/boot_memory.tkb";
+use "kernel/platform/soc_i9/intc.tkb";
+use "kernel/platform/soc_i9/timer.tkb";
+
+fn core_start(phase: borrow BootPhase[boot], dtb: usize) !{logs, unsafe} {
+    match fdt_find_timebase_frequency(dtb) {
+        FdtTimebaseResult::Found(hz) => { soc_i9_timebase_record(phase, hz as u64); }
+        // No console yet: the runner's timeout reports it.
+        FdtTimebaseResult::NotFound => { while (true) {} }
+        FdtTimebaseResult::Invalid => { while (true) {} }
+    }
+    kernel_mmu_init();
+    kernel_boot_prologue(phase);
+    kernel_boot_memory_apply();
+    if (platform_irq_init(phase, dtb) == false) {
+        kernel_boot_log("FAIL riscv32 core: no PLIC or UART source in the DTB\n");
+    }
+}
+
+// One hart boots.
+fn secondary_main(hartid: usize) {}

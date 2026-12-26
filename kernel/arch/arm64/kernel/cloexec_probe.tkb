@@ -29,6 +29,7 @@ const EXIT_SYSCALL: usize = 93;
 const EXECVE_SYSCALL: usize = 221;
 const PRLIMIT64_SYSCALL: usize = 261;
 const RLIMIT_NOFILE: usize = 7;
+const DUP_SYSCALL: usize = 23;
 const F_DUPFD: usize = 0;
 const F_GETFD: usize = 1;
 const F_SETFD: usize = 2;
@@ -68,6 +69,19 @@ fn cloexec_probe() {
         svc5(FCNTL_SYSCALL, cloexec, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
         svc5(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != 0) {
         cloexec_say(bs"cloexec: duplicate has the wrong initial descriptor flag\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    // GitHub issue #2530: dup(2) takes the lowest free number and leaves the
+    // flag of the descriptor that it copies behind.
+    let lowest: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, 0, 0, 0);
+    svc5(CLOSE_SYSCALL, lowest, 0, 0, 0, 0);
+    let twin: usize = svc5(DUP_SYSCALL, cloexec, 0, 0, 0, 0);
+    if (twin != lowest || svc5(FCNTL_SYSCALL, twin, F_GETFD, 0, 0, 0) != 0 ||
+        svc5(LSEEK_SYSCALL, twin, 2, SEEK_SET, 0, 0) != 2 ||
+        svc5(LSEEK_SYSCALL, cloexec, 0, SEEK_CUR, 0, 0) != 2 ||
+        svc5(CLOSE_SYSCALL, twin, 0, 0, 0, 0) != 0 ||
+        svc5(DUP_SYSCALL, twin, 0, 0, 0, 0) != LINUX_EBADF) {
+        cloexec_say(bs"cloexec: dup is not the lowest descriptor for the same file\n");
         svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     if (svc5(LSEEK_SYSCALL, kept, 1, SEEK_SET, 0, 0) != 1 ||

@@ -11617,6 +11617,46 @@
       "changes": {
         "unsafe_blocks": "#2433 the file attribute probe names its shared buffer and its message by address"
       }
+    },
+    {
+      "date": "2026-12-26",
+      "head": "910d5ddea",
+      "counts": {
+        "raw_mint_files": 17,
+        "frame_lines": 14222,
+        "device_semantics_files": 4,
+        "raw_deref_plain": 78,
+        "raw_deref_io": 8,
+        "raw_deref_builtin_region": 113,
+        "raw_deref_generated": 0,
+        "unsafe_blocks": 222,
+        "extern_fns": 138,
+        "invariant_stop_sites": 173,
+        "static_assert_premises": 10,
+        "assembly_lines": 4451,
+        "per_cpu_ordinary_arrays": 47,
+        "per_cpu_stores": 20,
+        "raw_cpu_id_calls": 128,
+        "trust_build_checks": 23,
+        "tla_review_stamps": 273,
+        "judge_defects_range": 1,
+        "judge_defects_init": 0,
+        "judge_defects_region_overlay": 0,
+        "unprotected_globals": 0,
+        "frame_api_ratchet": 6
+      },
+      "changes": {
+        "assembly_lines": "#1841 core_probe.S and four comment lines on the resume of a kernel context; #1844 kernel_trap.S parts interrupts from exceptions; #1563 start.S of the first riscv32 user program, which runs in U; code removed: the accessors of the first riscv32 program's data in start.S, since it is linked at a fixed address; moving.S, a small position-independent program, is new (#2495); #2501 the stack test before the riscv32 trap entry (kernel_trap.S) and the test overflow in core_probe.S; #2511 takes the first one out again; #1563 the page that a riscv32 signal handler returns to (user_sigreturn.S), and the register checks of the test program family.S, which runs in U; #2514 riscv32 entry.S zeroes the preempt word of every static stack run; assembly is a leaf: #2511 the stack test of the riscv32 trap entry left kernel_trap.S for the generated entry; #2063 and #2064 add two routines to the test program family.S; assembly is a leaf: #2511 comments and the per-core divide of user_entry.S, the offset symbol of entry.S, and two stride symbols of the test context_probe.S; #2531: 23 lines of the riscv32 core lane's user program, a signal handler that returns through a frame at an odd address; no kernel assembly changes.",
+        "extern_fns": "#1844 riscv_trap_split, the dispatch of the one direct-mode vector; #1563 the system calls and data items of the riscv32 user program; code removed: the eleven functions that gave the first riscv32 program the addresses of its data (#2495); #2501 core_stack_descend, the planted stack overflow of the riscv32 core lane; #1563 family.tkb, the riscv32 test program that takes signals, calls signal_registers in family.S; #2063 call_without_stack and #2064 reservation_after_call, of the riscv32 test program family.tkb, which runs in U",
+        "frame_lines": "#1844 fdt.tkb reads a one-cell interrupt, the UART source of a PLIC; #1563 mmap of /dev/fb0 reads its offset, the sixth argument, from the entry frame; category split: the rule for a static stack guard page moved from the arm64 mm/mmu.tkb to kernel/kernel/stack_symbols.tkb, for both architectures (#2501); #2201 fdt.tkb joins DTB cells as u64, compares them and clips RAM; #2511 the one reader of tp; #2160: one more comment line at VirtqNetQueue in virtio_net.tkb, which says why it has align(16); no code line was added; #2531: 13 more lines in mm/user_memory.tkb, two packed structs of one word and the comment that says why user words go through them; the four casts name them where they named *u32 and *u64.",
+        "invariant_stop_sites": "#1844 an external interrupt on a hart whose PLIC context has no source enabled",
+        "judge_obligations_init": "#1563 one load plan for both ELF classes (elf_plan.tkb, less what left elf64.tkb), the device window and the device leaf; #1563 the functions that wait4 and waitid share in syscall.tkb; #2063 found it, did not cause it: the build of its base b25604fb1 has the same count; which earlier commit moved it was not looked up; moved with #2201's u64 cells in fdt.tkb and #2206's u64 timer in syscall.tkb",
+        "judge_obligations_range": "#1563 the multiplications of elf64.tkb left with the common load plan; #1563 the same offsets and the stack top page; #2063 found it, did not cause it: the build of its base b25604fb1 has the same count; which earlier commit moved it was not looked up; moved with #2201's u64 cells in fdt.tkb and #2206's u64 timer in syscall.tkb; #2160: ExceptionFrame has align(8) now, and offsetof in a packed struct with align(N) has the type usize, not one exact value (const_field_offset). The two sums offsetof(ExceptionFrame, x0) + index * 8 in frame_ref.tkb (claims 0..<241 and 240..<241) are plain usize now and make no range claim. frame_word takes a plain usize, so nothing used them. The offset itself is still compared with its recount at code generation.",
+        "judge_obligations_region_overlay": "#1563 elf32.tkb is linked: the overlays of the ELF32 headers and their sizes",
+        "range_obligations_qemu": "#1563 the ELF files, the device window and the /dev/fb0 arms of syscall.tkb; #1844 fdt.tkb; by file, comparing the obligation tables with those of 5489b005c; #1563 offsets of siginfo and the size of rusage by user ABI (user_abi_layout.tkb), and the stack top page below the return page (process_image.tkb); #2063 found it, did not cause it: the build of its base b25604fb1 has the same count; which earlier commit moved it was not looked up; moved with #2201's u64 cells in fdt.tkb and #2206's u64 timer in syscall.tkb; #2160: ExceptionFrame has align(8) now, and offsetof in a packed struct with align(N) has the type usize, not one exact value (const_field_offset). The two sums offsetof(ExceptionFrame, x0) + index * 8 in frame_ref.tkb (claims 0..<241 and 240..<241) are plain usize now and make no range claim. frame_word takes a plain usize, so nothing used them. The offset itself is still compared with its recount at code generation.",
+        "raw_cpu_id_calls": "#1844 the riscv32 idle loop, the interrupt root and the PLIC dispatch, each reviewed in check_raw_cpu_id_sites.py",
+        "unprotected_globals": "AtomicWord: stack_slots_open of the riscv32 stack window (#1841)"
+      }
     }
   ]
 }

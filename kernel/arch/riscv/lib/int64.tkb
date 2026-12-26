@@ -1,0 +1,8 @@
+// GitHub issue #1841 slice 26: the names the compiler's riscv32 back end
+// calls for a u64 division and remainder. An image that divides one names
+// both as external entries.
+use "kernel/lib/u64_div.tkb";
+
+fn __udivdi3(n: u64, d: u64) -> u64 { return u64_div(n, d); }
+
+fn __umoddi3(n: u64, d: u64) -> u64 { return u64_rem(n, d); }

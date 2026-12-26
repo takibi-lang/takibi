@@ -140,6 +140,17 @@ fn stack_window_open(slots: usize) {
     atomic_word_store(&stack_slots_open, slots);
 }
 
+// The slots open and the slots taken.
+#[test_only]
+fn stack_window_counts() -> (usize, usize) {
+    let mut taken: usize = 0;
+    for word: usize in 0..<STACK_SLOT_WORDS {
+        let bits: usize = atomic_word_load(&stack_slots_taken[word]);
+        for bit: usize in 0..<32 { taken = taken + ((bits >> bit) & 1); }
+    }
+    return (atomic_word_load(&stack_slots_open), taken);
+}
+
 // The index of the leaf entry that maps `va`, in the table
 // mmu_stack_window_leaf names (0 where none is linked).
 private fn stack_window_index(va: usize) -> {0..<SV32_TABLE_ENTRY_COUNT as usize} {

@@ -1,0 +1,62 @@
+// GitHub issue #1841 slice 26: unsigned 64-bit division from 32-bit steps,
+// for riscv32, which has no instruction for it. The compiler calls
+// __udivdi3 and __umoddi3 there for a u64 `/` and `%`
+// (kernel/arch/riscv/lib/int64.tkb); on arm64 they are one instruction and
+// nothing uses this file.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - A shift and a subtract for each bit of the quotient, 64 at most, unless
+//   both values fit in 32 bits. The callers are deadlines, log timestamps
+//   and overflow checks, not per-packet work.
+// - A zero divisor answers a quotient of all ones and the dividend as the
+//   remainder, as RISC-V's own divu and remu do. It does not trap.
+
+const U64_DIV_LOW: u64 = 0xFFFFFFFF;
+
+// The bits of the quotient left to find, with the dividend moved up so that
+// its first set bit is the next one down.
+inline fn u64_div_step(rest: u64, high: u64) -> u64 {
+    return (rest << 1) | (high >> 63);
+}
+
+fn u64_div(n: u64, d: u64) -> u64 {
+    if (n < d) { return 0; }
+    if (n <= U64_DIV_LOW) {
+        // d <= n here, so both fit.
+        let divisor: u32 = d as u32;
+        if (divisor == 0) { return 0xFFFFFFFFFFFFFFFF; }
+        return ((n as u32) / divisor) as u64;
+    }
+    let (quotient, remainder) = u64_div_long(n, d);
+    return quotient;
+}
+
+fn u64_rem(n: u64, d: u64) -> u64 {
+    if (n < d) { return n; }
+    if (n <= U64_DIV_LOW) {
+        let divisor: u32 = d as u32;
+        if (divisor == 0) { return n; }
+        return ((n as u32) % divisor) as u64;
+    }
+    let (quotient, remainder) = u64_div_long(n, d);
+    return remainder;
+}
+
+private fn u64_div_long(n: u64, d: u64) -> (u64, u64) {
+    let mut shifted: u64 = n;
+    let mut remainder: u64 = 0;
+    let mut quotient: u64 = 0;
+    for bit: usize in 0..<64 {
+        // What the shift pushes out when the divisor has its top bit set.
+        let carried: bool = (remainder >> 63) != 0;
+        remainder = u64_div_step(remainder, shifted);
+        shifted = shifted << 1;
+        quotient = quotient << 1;
+        if (carried || remainder >= d) {
+            remainder = remainder - d;
+            quotient = quotient | 1;
+        }
+    }
+    return (quotient, remainder);
+}

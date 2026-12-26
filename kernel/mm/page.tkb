@@ -2760,6 +2760,28 @@ private fn page_physical_managed(pool: borrow &mut BootPagePool,
     }
 }
 
+// Whether `physical` is in a page this allocator hands out. A device frame
+// must not be: its leaf holds no reference, so its page could be given to
+// another owner while a process still reaches it (GitHub issue #1563).
+fn page_physical_is_managed(physical: usize) -> bool !{unsafe} {
+    let guard = locked_cell_take(&boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
+    let managed: bool = match place_borrow(guard, page_meta_store.metas) {
+        Place::Empty => { false }
+        Place::Full(metas) => {
+            let inner: bool = match place_borrow(guard, page_meta_store.extents) {
+                Place::Empty => { false }
+                Place::Full(extents) => {
+                    page_physical_managed(pool, metas, extents, physical)
+                }
+            };
+            inner
+        }
+    };
+    locked_cell_give(&boot_page_pool_cell, guard);
+    return managed;
+}
+
 // The source stays mapped through the copy; the destination retains its
 // PageOwner. The old descriptor is tied to the caller's mapping loan.
 fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, index, pte],

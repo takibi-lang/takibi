@@ -78,6 +78,17 @@ inline fn user_pte_make_shared(pte: usize) -> usize {
     return pte | USER_SHARED_BIT;
 }
 
+// GitHub issue #1563: no user leaf for a device frame. The attribute words
+// above are cacheable memory's, which is wrong for a device, and no arm64
+// platform has one to map (decision D69 on #1628). One that gets a
+// framebuffer needs a device or non-cacheable encoding here, and
+// user_pte_protection must know it.
+inline fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags {
+    return UserDevicePteFlags::NoMemoryType;
+}
+
+inline fn user_pte_is_device(pte: usize) -> bool { return false; }
+
 // GitHub issue #1841 slice 5: the frame a user leaf names, and the leaf for
 // a frame with an attribute word. Neutral code no longer masks or ORs a
 // descriptor itself: an Sv32 PTE holds the frame number at bit 10, not the

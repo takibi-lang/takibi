@@ -22,6 +22,9 @@
 #                            test slides) in the harness kernel, written as
 #                            hdmi-fb does; every slide is asked for over the
 #                            UART, captured and compared
+#   fpga_i9.sh hdmi-core-slides [FILE.tks]  the same check of the viewer
+#                            in U (riscv32_core/program/viewer.tkb) that the
+#                            linked kernel runs
 #   fpga_i9.sh hw-ci [CHECK...]  takibi-hardware's make ci set and the extra
 #                            checks its docs/WORKFLOW.md names, pass/fail each
 #
@@ -124,6 +127,16 @@ slides_kernel_image() {
   echo "$out/kernel.bin"
 }
 
+# The same for the linked kernel (kernel/tests/riscv32_core/soc_i9_slides.tkb).
+core_slides_kernel_image() {
+  local out=$root/kernel/build/riscv32_core/fpga-i9-slides
+  make --no-print-directory -C "$root" build >&2
+  ( cd "$root" && TAKIBI_SLIDES=$1 PYTHONPATH=$root/scripts python3 -c \
+    'import shutil, sys, run_riscv32_core_qemutest as r; r.slides_build(sys.argv[1], sys.argv[2]); shutil.copyfile(r.SLIDES_FILE, sys.argv[2] + "/deck.tks")' \
+    "$root/_build/default/bin/main.exe" "$out" ) >&2
+  echo "$out/kernel.bin"
+}
+
 flash_refusal() {
   echo "FAIL fpga-i9-$1: this writes the board's SPI flash (kernel slot" \
        "at $FLASH_KERNEL, replacing whatever is there). Set" \
@@ -154,8 +167,8 @@ flash_kernel_slot() {
 FLASH_KERNEL=0x210000
 
 case "$cmd" in
-  prog|kernel-prog|kernel-smoke|mcu-smoke|term|hw-ci|hdmi-dvi|hdmi-fb|hdmi-slides) ;;
-  *) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  prog|kernel-prog|kernel-smoke|mcu-smoke|term|hw-ci|hdmi-dvi|hdmi-fb|hdmi-slides|hdmi-core-slides) ;;
+  *) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
 
 hw=$("$root/scripts/fetch_hardware.sh")
@@ -240,17 +253,21 @@ case "$cmd" in
     ( hw_env; make --no-print-directory -C designs/soc_i9 FB=1 BUILD="$fb_out" \
         -o "$fb_out/top.bit" FPGA_I9_LEASE_HELD=1 hdmi-check )
     ;;
-  hdmi-slides)
+  hdmi-slides|hdmi-core-slides)
     # GitHub issue #1628 stage a. The flash slot keeps the slides afterwards.
     [ "${FPGA_I9_FLASH_KERNEL:-0}" = 1 ] || flash_refusal "$cmd"
     file=${1:-}
     [ -z "$file" ] || file=$(realpath -e "$file")
-    image=$(slides_kernel_image "$file")
+    if [ "$cmd" = hdmi-core-slides ]; then
+      image=$(core_slides_kernel_image "$file")
+    else
+      image=$(slides_kernel_image "$file")
+    fi
     fb_out=$root/_build/fpga-i9/$commit/soc-fb
     soc_build "$commit" "$fb_out" FB=1
     tty=$(uart_tty)
-    lease fpga-i9 fpga-i9-hdmi-slides
-    echo "fpga-i9: hdmi-slides, hardware $commit" >&2
+    lease fpga-i9 "fpga-i9-$cmd"
+    echo "fpga-i9: $cmd, hardware $commit" >&2
     slides_load() {
       flash_kernel_slot "$image" && load_checked "$fb_out/top.bit" "$commit"
     }

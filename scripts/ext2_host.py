@@ -51,6 +51,9 @@ Modes:
                     one to the next, and a rejected write in an operation
                     that touches two leaves both right
   holes             writes past end of file leave holes, as on Linux (#1087)
+  readcost          a sequential read copies the inode once and each pointer
+                    block a bounded number of times (#2521), and a read after
+                    a write, a truncate or an unlink sees what they left
   self-test         the parsers and the oracle, without the program
 
 The default sizes are the linuxcheck member's; the long campaign is
@@ -157,9 +160,11 @@ def run_program(image, lines, exe=EXE):
     return (status, mount_free, results, stdout)."""
     script = f"mkdir {ROOT}\n" + "".join(line + "\n" for line in lines) + "sync\n"
     fd = os.open(image, os.O_RDWR)
+    # 3 is named too: a caller that holds fd 3 makes fd another number, and
+    # what pass_fds does not name is closed after the dup2.
     try:
         done = subprocess.run([exe], input=script.encode(), capture_output=True,
-                              pass_fds=(fd,), timeout=TIMEOUT,
+                              pass_fds=(fd, 3), timeout=TIMEOUT,
                               preexec_fn=lambda: os.dup2(fd, 3))
     finally:
         os.close(fd)
@@ -461,7 +466,7 @@ def run_mount_driver_controls(image):
     fd = os.open(image, os.O_RDWR)
     try:
         done = subprocess.run([EXE], input=b"mount-driver\n", capture_output=True,
-                              pass_fds=(fd,), timeout=TIMEOUT,
+                              pass_fds=(fd, 3), timeout=TIMEOUT,
                               preexec_fn=lambda: os.dup2(fd, 3))
     finally:
         os.close(fd)
@@ -820,11 +825,18 @@ PLANT_FROM = """    for index: usize in 0..<EXT2_MAX_WRITE_ALLOCATIONS {
                 settled = false;"""
 PLANT_TO = PLANT_FROM.replace("if (index < allocations.count) {",
                               "if (index + 1 < allocations.count) {", 1)
+ROLLBACK_PLANT = ("kernel/fs/ext2/ext2.tkb", PLANT_FROM, PLANT_TO)
+
+# Mutation control: what ext2's file map keeps outlives a write (#2521).
+STALE_FROM = """           block_cache_epoch_holds(device.backend, stamp.block, stamp.epoch);"""
+STALE_PLANT = ("kernel/drivers/block/memory.tkb", STALE_FROM, "           true;")
 
 
-def build_mutant(work):
-    """ext2_host.exe with ext2_write_allocations_rollback forgetting the last
-    staged block, built from a copy of the tree's .tkb sources."""
+def build_mutant(work, plant=ROLLBACK_PLANT):
+    """ext2_host.exe with PLANT's change, built from a copy of the tree's .tkb
+    sources. The default makes ext2_write_allocations_rollback forget the last
+    staged block."""
+    planted, plant_from, plant_to = plant
     root = os.path.join(work, "tree")
     for top in ("kernel", "linux_user"):
         for dirpath, _dirs, files in os.walk(os.path.join(REPO, top)):
@@ -834,12 +846,12 @@ def build_mutant(work):
                     target = os.path.join(root, os.path.relpath(source, REPO))
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     shutil.copyfile(source, target)
-    ext2 = os.path.join(root, "kernel/fs/ext2/ext2.tkb")
-    text = open(ext2).read()
-    if text.count(PLANT_FROM) != 1:
-        raise HostError("the planted rollback bug no longer applies to ext2.tkb: "
-                        "update PLANT_FROM to the rollback's first loop")
-    open(ext2, "w").write(text.replace(PLANT_FROM, PLANT_TO))
+    path = os.path.join(root, planted)
+    text = open(path).read()
+    if text.count(plant_from) != 1:
+        raise HostError(f"a planted bug no longer applies to {planted}: update "
+                        f"the plant that begins {plant_from.strip()[:60]!r}")
+    open(path, "w").write(text.replace(plant_from, plant_to))
     obj = os.path.join(work, "mutant.o")
     exe = os.path.join(work, "mutant.exe")
     takibi = os.path.join(REPO, "_build/default/bin/main.exe")
@@ -879,6 +891,11 @@ def run_control(seeds, ops, every):
         raise HostError(f"the planted rollback bug passed {checks} checks: "
                         "neither the campaign nor the fault run reaches the "
                         "rollback, or sees a leaked block")
+    with tempfile.TemporaryDirectory(prefix="ext2_host_control.") as work:
+        stale, _costs = read_cost_problems(work, build_mutant(work, STALE_PLANT))
+    if not any("read as" in problem for problem in stale):
+        raise HostError("a file map that outlives a write passed readcost: no "
+                        f"read there meets a stale map ({stale})")
     seed, prefix, problems = failure
     report_pass("ext2-host control",
                 f"a rollback that forgets one block fails seed {seed} at {prefix}: "
@@ -1109,6 +1126,107 @@ TIMES_OPS = (
     f"pwrite {ROOT}/d/g 5000 10 2", f"rename {ROOT}/d/g {ROOT}/d/k")
 
 
+COST_RE = re.compile(r"^readcost (\S+) bytes=(\d+) sum=(\d+) reads=(\d+) errors=(\d+)$", re.M)
+
+
+def walk_sum(data):
+    """ext2_host.tkb's walk_sum of a file's bytes."""
+    total = 0
+    for byte in data:
+        total = (total * 33 + byte) & 0xFFFFFFFF
+    return total
+
+
+def read_cost_limit(size):
+    """The most blocks a sequential read of a dense file may copy (#2521): its
+    data, the group descriptor and the inode's table block once, the singly
+    indirect block once, and for each pointer block under the doubly indirect
+    one, that block and the entry that names it."""
+    data = (size + 1023) // 1024
+    second = max(0, data - (12 + 256) + 255) // 256
+    return data + 2 + (1 if data > 12 else 0) + 2 * second
+
+
+def read_cost_problems(work, exe=EXE):
+    """What is wrong with READ_COST's reads, and (path, blocks, copies) each.
+    The second half is what a kept inode or pointer block must not survive: a
+    replaced block, a longer file, a truncate, a freed inode and freed blocks
+    that another file takes, and another file read in between."""
+    pristine = os.path.join(work, "readcost.img")
+    make_image(pristine, blocks=8192)
+    held = {"/dind": pattern(0, 700 * 1024 + 5, 1), "/tiny": pattern(0, 900, 2)}
+    for path, data in held.items():
+        planted = os.path.join(work, "planted")
+        with open(planted, "wb") as handle:
+            handle.write(data)
+        subprocess.run(["debugfs", "-w", "-R", f"write {planted} {path}", pristine],
+                       check=True, capture_output=True)
+    lines, want = [], []
+
+    def read(path):
+        lines.append(f"readcost {path[1:]}")
+        want.append((path, held[path]))
+
+    def write(path, offset, length, seed):
+        lines.append(f"pwrite {path[1:]} {offset} {length} {seed}")
+        old = held.get(path, b"")
+        held[path] = old[:offset] + pattern(offset, length, seed) + old[offset + length:]
+
+    one, two = f"/{ROOT}/one", f"/{ROOT}/two"
+    read("/dind")
+    read("/tiny")
+    read("/dind")
+    write(one, 0, 200 * 1024, 3)
+    read(one)
+    write(one, 100 * 1024, 1024, 4)
+    read(one)
+    write(one, 3 * 1024, 1024, 5)
+    read(one)
+    write(one, 200 * 1024, 30 * 1024, 6)
+    read(one)
+    lines.append(f"trunc {one[1:]}")
+    held[one] = b""
+    read(one)
+    write(one, 0, 50 * 1024, 7)
+    read(one)
+    lines.append(f"unlink {one[1:]}")
+    write(two, 0, 60 * 1024, 8)
+    read(two)
+    lines.append("unlink dind")
+    write(one, 0, 260 * 1024, 9)
+    read(one)
+    read(two)
+    status, _free, results, out = run_program(pristine, lines, exe)
+    problems = [f"`{r['op']}` answered {r['errno']}" for r in results if r["errno"] != "0"]
+    if status != 0:
+        problems.append(f"the program ended with {status}: {out[-300:]}")
+    seen = COST_RE.findall(out)
+    if len(seen) != len(want):
+        problems.append(f"{len(seen)} of {len(want)} reads answered: {out[-300:]}")
+    costs = []
+    for (path, data), (name, size, total, reads, errors) in zip(want, seen):
+        limit = read_cost_limit(len(data))
+        if (name, int(size), int(total), int(errors)) != (path[1:], len(data), walk_sum(data), 0):
+            problems.append(f"{path}, {len(data)} bytes with sum {walk_sum(data)}, was "
+                            f"read as {size} bytes with sum {total}, {errors} errors")
+        elif int(reads) > limit:
+            problems.append(f"reading {path} copied {reads} blocks; {limit} is the "
+                            f"most for {len(data)} bytes (#2521)")
+        costs.append((path, (len(data) + 1023) // 1024, int(reads)))
+    return problems, costs
+
+
+def run_read_cost():
+    with tempfile.TemporaryDirectory(prefix="ext2_host_readcost.") as work:
+        problems, costs = read_cost_problems(work)
+    if problems:
+        raise HostError("readcost (#2521): " + "; ".join(problems))
+    path, blocks, reads = costs[0]
+    report_pass("ext2-host readcost", f"a sequential read of {path}'s {blocks} blocks copies "
+                f"{reads}; {len(costs)} reads between writes, truncates and unlinks each "
+                "within their limit and right to the byte (#2521)", reads=len(costs))
+
+
 def tree_times(tree):
     """{path: (change, modification)} of ROOT in a host directory, in ns."""
     top = os.path.join(tree, ROOT)
@@ -1277,6 +1395,7 @@ def main(argv):
     sub.add_parser("nearfull")
     sub.add_parser("fullgroup")
     sub.add_parser("holes")
+    sub.add_parser("readcost")
     p = sub.add_parser("groups")
     p.add_argument("--seeds", type=int, default=2)
     p.add_argument("--ops", type=int, default=100)
@@ -1292,6 +1411,8 @@ def main(argv):
             run_fullgroup()
         elif args.mode == "holes":
             run_holes()
+        elif args.mode == "readcost":
+            run_read_cost()
         elif args.mode == "groups":
             run_groups(args.seeds, args.ops, args.fault_ops)
         elif args.mode == "times":

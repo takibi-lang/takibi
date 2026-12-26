@@ -8,8 +8,8 @@
 // listed here; every other rv32 number is Absent and answers ENOSYS. Both
 // ABIs number from asm-generic/unistd.h, so most entries are the same
 // number; rv32 has only the time64 variants of the time syscalls (403
-// clock_gettime64 for 113, 407 clock_nanosleep_time64 for 115, 414
-// ppoll_time64 for 73), so the time32 numbers are Absent on rv32 even
+// clock_gettime64 for 113, 407 clock_nanosleep_time64 for 115, 413
+// pselect6_time64 for 72, 414 ppoll_time64 for 73), so the time32 numbers are Absent on rv32 even
 // though AArch64 serves them. 451-453 are Linux's cachestat, fchmodat2 and
 // map_shadow_stack, which this kernel does not implement: they are Absent,
 // as they now are on AArch64. Takibi's private calls are not in this table:
@@ -23,23 +23,25 @@
 // pair (kernel_syscall_dispatch combines it); mmap2 differs from mmap only
 // in its offset unit, which an anonymous-only mmap never reads. llseek (62)
 // shares lseek's handler, which takes its arguments and writes the result
-// per user_abi_seek_arguments; execve waits for the ELF32
-// mapper, clone and rt_sigreturn for an rv32 kernel (#1671).
+// per user_abi_seek_arguments. waitid stands where arm64 has wait4, which rv32
+// Linux lacks, and statx where arm64 has fstat and newfstatat.
 //
-// Current limitations (2026-12-23):
-// - No rv32 kernel runs a syscall yet: kernel/arch/riscv/kernel/
-//   syscall_number.tkb calls syscall_number_rv32 and no image links it.
-//   linux_user/syscall_rv32 checks the table. AArch64's map is the identity
+// Current limitations (2026-12-24):
+// - riscv32-core-qemu's programs (kernel/tests/riscv32_core/program/) use the
+//   terminal's, the framebuffer's, pipe2, sched_yield, getpid, clone, waitid and
+//   exit_group, and execve and the calls for files. linux_user/syscall_rv32 checks the table. AArch64's map is the identity
 //   (kernel/arch/arm64/kernel/syscall_number.tkb).
 // - The list is hand-maintained against asm-generic/unistd.h; the test
 //   checks that no rv32 or canonical number appears twice and that the
 //   colliding and time32 numbers are Absent, not that the list is complete.
+//   scripts/check_guest_syscalls_dispatched.py checks that the dispatcher has
+//   an arm for every canonical number here.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 51;
+const SYSCALL_RV32_ENTRIES: usize = 55;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 102] = {
+let SYSCALL_RV32_TABLE: [u16; 110] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -62,16 +64,17 @@ let SYSCALL_RV32_TABLE: [u16; 102] = {
     78, 78,      // readlinkat
     93, 93,      // exit
     94, 94,      // exit_group
+    95, 95,      // waitid (siginfo and rusage per user ABI); no wait4 on rv32
     96, 96,      // set_tid_address
     102, 102,    // getitimer (itimerval per user ABI)
     103, 103,    // setitimer
     124, 124,    // sched_yield
     129, 129,    // kill
-    130, 130,    // tkill
-    131, 131,    // tgkill
     132, 132,    // sigaltstack (stack_t per user ABI)
+    133, 133,    // rt_sigsuspend (8-byte sigset on both)
     134, 134,    // rt_sigaction (struct sigaction per user ABI)
     135, 135,    // rt_sigprocmask (8-byte sigset on both)
+    139, 139,    // rt_sigreturn (the frame per architecture, signal_frame.tkb)
     160, 160,    // uname
     166, 166,    // umask
     172, 172,    // getpid
@@ -83,14 +86,18 @@ let SYSCALL_RV32_TABLE: [u16; 102] = {
     178, 178,    // gettid
     214, 214,    // brk
     215, 215,    // munmap
-    222, 222,    // mmap2: only anonymous mappings, so its page-unit
-                 // offset is never read
+    220, 220,    // clone(flags, stack, ptid, tls, ctid)
+    221, 221,    // execve (argv is an array of user words)
+    222, 222,    // mmap2: its offset is in pages, not bytes
+                 // (user_abi_mmap_offset)
     226, 226,    // mprotect
     261, 261,    // prlimit64 (rlimit64: same layout)
     278, 278,    // getrandom
     291, 291,    // statx
     403, 113,    // clock_gettime64 -> clock_gettime
     407, 115,    // clock_nanosleep_time64 -> clock_nanosleep
+    413, 72,     // pselect6_time64 -> pselect6 (sets and the sigmask pair
+                 // per user ABI)
     414, 73      // ppoll_time64 -> ppoll
 };
 

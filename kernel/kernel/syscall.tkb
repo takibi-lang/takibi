@@ -16,11 +16,16 @@ use "kernel/arch/@/kernel/signal_frame.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/arch/@/kernel/arch_frame.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
+use "kernel/fs/elf_plan.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/kernel/ext2_inode_cache.tkb";
 use "kernel/fs/ext2/ext2_syscall.tkb";
 use "kernel/fs/procfs.tkb";
 use "kernel/drivers/serial/uart_rx_ring.tkb";
+use "kernel/arch/@/kernel/framebuffer.tkb";
+use "kernel/arch/@/kernel/root_medium.tkb";
+use "kernel/drivers/video/framebuffer_answer.tkb";
+use "kernel/mm/device_window.tkb";
 use "kernel/drivers/serial/terminal.tkb";
 use "kernel/drivers/serial/terminal_state.tkb";
 use "kernel/net/socket_capability.tkb";
@@ -106,6 +111,7 @@ const AARCH64_NR_OPENAT: usize = 56;
 const AARCH64_NR_CLOSE: usize = 57;
 const AARCH64_NR_READLINKAT: usize = 78;
 const AARCH64_NR_NEWFSTATAT: usize = 79;
+const AARCH64_NR_STATX: usize = 291;
 const AARCH64_NR_CHDIR: usize = 49;
 const AARCH64_NR_GETITIMER: usize = 102;
 const AARCH64_NR_SETITIMER: usize = 103;
@@ -144,6 +150,7 @@ const AARCH64_NR_CLONE3: usize = 435;
 const AARCH64_NR_EXECVE: usize = 221;
 const AARCH64_NR_EXECVEAT: usize = 281;
 const AARCH64_NR_WAIT4: usize = 260;
+const AARCH64_NR_WAITID: usize = 95;
 const AARCH64_NR_FCNTL: usize = 25;
 // GitHub issue #1042: pipe2. AArch64 has no pipe(2); musl's pipe() is
 // pipe2(fds, 0).
@@ -988,7 +995,7 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
 // GitHub issue #591: decide an ELF's interpreter at syscall time, where a
 // refusal can still be an errno. Past this point the exec is committed and
 // a failure to map fail-stops the caller.
-// GitHub issue #1040: an ELF this validator rejects (ET_EXEC, or a PT_LOAD
+// GitHub issue #1040: an ELF this validator rejects (ET_EXEC on arm64, or a PT_LOAD
 // span over DISTRO_ELF_SPAN_MAX, 2 MiB before #1041) is ENOEXEC here. It used to be
 // passed on as Executable, and the mapping path, which runs the same
 // validator over the same 1 KiB window and could not tell "invalid" from
@@ -1009,14 +1016,14 @@ fn exec_interpreter_is_musl(plan: DistroElfLoadPlan) -> bool borrows(plan) {
     if (plan.interpreter_length < EXEC_MUSL_INTERPRETER_LENGTH) {
         return false;
     }
-    let image: []u8 = plan.image;
+    let image: []const u8 = plan.image;
     let offset: usize = plan.interpreter_offset;
     if (offset > image.len ||
         EXEC_MUSL_INTERPRETER_LENGTH > image.len - offset) {
         return false;
     }
     let expected: [const u8; EXEC_MUSL_INTERPRETER_LENGTH..] = exec_musl_interpreter();
-    let actual: []u8 = image[offset..<image.len];
+    let actual: []const u8 = image[offset..<image.len];
     for index: usize in 0..<EXEC_MUSL_INTERPRETER_LENGTH {
         if (index < actual.len) {
             if (actual[index] != expected[index]) { return false; }
@@ -1055,7 +1062,7 @@ private fn syscall_exec_loader_check(mount: borrow &Ext2Mount, inode: usize,
         return SyscallExecLoaderResult::Unreadable;
     }
     let bounded: {0..<SYSCALL_EXEC_ELF_WINDOW_SIZE + 1 as usize} = length;
-    match distro_elf_validate_with_length(window[0..<bounded], file_length) {
+    match distro_elf_validate_loader(window[0..<bounded], file_length) {
         DistroElfResult::Invalid => {
             return SyscallExecLoaderResult::Invalid;
         }
@@ -1618,6 +1625,15 @@ private fn syscall_mmap_file(reader: borrow &SyscallExt2Reader,
     return SyscallAction::Resume(address);
 }
 
+// The byte offset of a file mapping's page `count`. The offset of mmap2 (ilp32)
+// is in pages and can name one that no usize reaches. That page is past the end
+// of every file here, and so is the last page a usize reaches.
+private inline fn syscall_mmap_file_offset(count: usize) -> usize {
+    let last: usize = ~(0 as usize) / PAGE_SIZE;
+    if (count > last) { return last * PAGE_SIZE; }
+    return count * PAGE_SIZE;
+}
+
 // The descriptor and the mode of a file mapping, in Linux's order (mm/mmap.c
 // ksys_mmap_pgoff and do_mmap): a closed descriptor is EBADF, a zero length
 // EINVAL, one not open for reading EACCES, and a kind with nothing to map
@@ -1639,6 +1655,8 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
         UnifiedFdKind::PipeWrite => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::ZeroDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::NullDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
+        // syscall_mmap_framebuffer maps it, on a machine that has one.
+        UnifiedFdKind::Framebuffer => { return SyscallAction::Resume(LINUX_ENODEV); }
     }
     let write_execute: usize = LINUX_PROT_WRITE | LINUX_PROT_EXEC;
     if (len == 0 || len > ~(0xFFF as usize) ||
@@ -1657,6 +1675,75 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
     return syscall_mmap_file(reader, current_authority, addr,
         (len + PAGE_SIZE - 1) & ~(0xFFF as usize),
         (flags & LINUX_MAP_FIXED) != 0, protection, inode, off);
+}
+
+private fn syscall_framebuffer_ioctl(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        request: usize, address: usize) -> SyscallAction !{unsafe} {
+    match framebuffer_ioctl(current_authority, request, address) {
+        FramebufferIoctl::Done => { return SyscallAction::Resume(0); }
+        FramebufferIoctl::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+        FramebufferIoctl::Invalid => { return SyscallAction::Resume(LINUX_EINVAL); }
+        FramebufferIoctl::Unknown => { return SyscallAction::Resume(LINUX_ENOTTY); }
+    }
+}
+
+// GitHub issue #1563: mmap of /dev/fb0. The pages are the device's own, all
+// mapped here, so no fault maps one later. As Linux's vm_iomap_memory
+// (mm/memory.c), a range that leaves the buffer is EINVAL. A private or fixed
+// mapping is EINVAL too, where Linux has both.
+private fn syscall_mmap_framebuffer(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        fd: usize, length: usize, prot: usize, flags: usize, raw_offset: usize)
+        -> SyscallAction !{unsafe} {
+    if ((flags & LINUX_MAP_TYPE) != LINUX_MAP_SHARED || (flags & LINUX_MAP_FIXED) != 0 ||
+        (prot & LINUX_PROT_EXEC) != 0 || length == 0 || length > ~(0xFFF as usize)) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    // Linux's do_mmap: a shared mapping needs a descriptor open for reading,
+    // and for writing when it asks to write.
+    let process: usize = kernel_syscall_process_key();
+    let writable: bool = (prot & LINUX_PROT_WRITE) != 0;
+    if (unified_device_allows(process, fd, false) == false ||
+        (writable && unified_device_allows(process, fd, true) == false)) {
+        return SyscallAction::Resume(LINUX_EACCES);
+    }
+    let skipped: usize = match user_abi_mmap_offset(user_abi_current(), raw_offset) {
+        UserAbiMmapOffset::Misaligned => { return SyscallAction::Resume(LINUX_EINVAL); }
+        UserAbiMmapOffset::Pages(count) => { count }
+    };
+    let pages: usize = (length + PAGE_SIZE - 1) / PAGE_SIZE;
+    let whole: usize = framebuffer_pages();
+    if (skipped > whole || pages > whole - skipped) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
+    let root: usize = root_slot_word(address_space_root_slot(root_space));
+    // Marked as a file's pages are: none of them is anonymous memory, so no
+    // fault and no madvise may put a zeroed page there (#2371).
+    match mmap_region_take(root, pages, true) {
+        MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
+        MmapRegionTake::Taken(first) => {
+            for k: usize in 0..<pages {
+                let mut mapped: bool = false;
+                match framebuffer_frame(skipped + k) {
+                    UserDeviceFrameResult::Outside => {}
+                    UserDeviceFrameResult::Frame(page) => {
+                        match address_space_map_device(root_space, first + k, page, writable) {
+                            AddressSpacePteWriteResult::Invalid => {}
+                            AddressSpacePteWriteResult::OutOfMemory => {}
+                            AddressSpacePteWriteResult::Written => { mapped = true; }
+                        }
+                    }
+                }
+                if (mapped == false) {
+                    mmap_region_unmap(root_space, first, first + pages - 1);
+                    return SyscallAction::Resume(LINUX_ENOMEM);
+                }
+            }
+            return SyscallAction::Resume(USER_TEXT_VA + first * PAGE_SIZE);
+        }
+    }
 }
 
 // GitHub issue #1151: madvise(2) advice values (include/uapi/asm-generic/
@@ -1802,7 +1889,7 @@ private fn getrusage_write_timeval(current_authority: borrow ProcessCurrent[proc
         range: borrow UserWriteRange[process], offset: usize,
                                    ticks: usize) -> UserWriteResult !{unsafe} {
     let seconds: usize = ticks / PROCESS_CPU_TICKS_PER_SECOND;
-    let micros: usize = (ticks % PROCESS_CPU_TICKS_PER_SECOND) * (MICROS_PER_SECOND / PROCESS_CPU_TICKS_PER_SECOND);
+    let micros: usize = (ticks % PROCESS_CPU_TICKS_PER_SECOND) * (MICROS_PER_SECOND as usize / PROCESS_CPU_TICKS_PER_SECOND);
     let written = user_write_u64(current_authority, range, offset, seconds as u64);
     return user_write_join(written, user_write_u64(current_authority, range, offset + 8, micros as u64));
 }
@@ -2568,6 +2655,7 @@ private fn kernel_dup_target_close(new_fd: usize) -> KernelDupTarget !{unsafe} {
         UnifiedFdKind::PipeWrite => { return kernel_dup_target_drop(new_fd); }
         UnifiedFdKind::ZeroDevice => { return kernel_dup_target_drop(new_fd); }
         UnifiedFdKind::NullDevice => { return kernel_dup_target_drop(new_fd); }
+        UnifiedFdKind::Framebuffer => { return kernel_dup_target_drop(new_fd); }
     }
 }
 
@@ -3946,7 +4034,8 @@ private inline fn syscall_seek_offset(base: usize, offset: usize) -> SyscallSeek
 // accepts a rewind or a current-position query, both with displacement 0;
 // a pipe, socket or terminal is ESPIPE (their files are not FMODE_LSEEK);
 // /dev/null and /dev/zero answer 0 for any offset and whence, as
-// null_lseek (drivers/char/mem.c). An unused descriptor is EBADF.
+// null_lseek (drivers/char/mem.c); /dev/fb0, which has no position here, is
+// ESPIPE. An unused descriptor is EBADF.
 fn syscall_lseek(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
     match unified_fd_kind(kernel_syscall_process_key(), fd) {
         UnifiedFdKind::Empty => { return LINUX_EBADF; }
@@ -3959,6 +4048,7 @@ fn syscall_lseek(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, wh
         UnifiedFdKind::PipeWrite => { return LINUX_ESPIPE; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
+        UnifiedFdKind::Framebuffer => { return LINUX_ESPIPE; }
     }
 }
 
@@ -4347,6 +4437,8 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
                 }
                 return SyscallIoResult::Transferred(length);
             }
+            // GitHub issue #1563: the pixels are reached through mmap alone.
+            UnifiedFdKind::Framebuffer => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::ZeroDevice => {
                 if (unified_device_allows(process, fd, true) == false) {
                     return SyscallIoResult::Errno(LINUX_EBADF);
@@ -5179,6 +5271,8 @@ fn syscall_read_segment_with(reader: borrow &SyscallExt2Reader, slot: borrow Sys
                 }
                 return SyscallIoResult::Transferred(0);
             }
+            // GitHub issue #1563: the pixels are reached through mmap alone.
+            UnifiedFdKind::Framebuffer => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             // GitHub issue #1978: a write-only /dev/zero is EBADF to read,
             // vfs_read's FMODE_READ check.
             UnifiedFdKind::ZeroDevice => {
@@ -5469,6 +5563,7 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
         // DEFAULT_POLLMASK whatever the access mode.
         UnifiedFdKind::ZeroDevice => { return (true, POLLIN | POLLOUT); }
         UnifiedFdKind::NullDevice => { return (true, POLLIN | POLLOUT); }
+        UnifiedFdKind::Framebuffer => { return (true, POLLIN | POLLOUT); }
         UnifiedFdKind::PipeRead => { return syscall_poll_pipe(process, fd); }
         UnifiedFdKind::PipeWrite => { return syscall_poll_pipe(process, fd); }
     }
@@ -6090,19 +6185,31 @@ private fn syscall_ppoll_pipe_register(table: sink PollTable[waiter],
 variant SyscallPollSource { Array(usize); Sets((usize, usize, usize)); }
 
 // One descriptor set of a pselect6: the words the caller gave and the words
-// the call answers. A set is at most POLL_MAX bits.
+// the call answers. A set is at most POLL_MAX bits. The caller's set is an
+// array of its own words (user_abi_fd_set_bytes); both ABIs are little endian,
+// so two words of ilp32 lie as one u64 here, and an odd last one is read and
+// written alone, never the bytes after it.
 const SELECT_SET_WORDS: usize = POLL_MAX / 64;
+
+private inline fn syscall_select_half_word(bytes: usize, offset: usize) -> bool {
+    return user_abi_word_bytes(user_abi_current()) == 4 && bytes - offset == 4;
+}
 
 private fn syscall_select_set_read(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, words: usize, given: borrow [u64; SELECT_SET_WORDS..])
+        address: usize, bytes: usize, given: borrow [u64; SELECT_SET_WORDS..])
         -> bool !{unsafe} {
     if (address == 0) { return true; }
-    match user_range_check_read(current_authority, address, words * 8) {
+    match user_range_check_read(current_authority, address, bytes) {
         UserReadRangeResult::Fault => { return false; }
         UserReadRangeResult::Ok(range) => {
             for index: usize in 0..<SELECT_SET_WORDS {
-                if (index >= words) { break; }
+                if (index * 8 >= bytes) { break; }
+                if (syscall_select_half_word(bytes, index * 8)) {
+                    let (half_ok, half) = user_read_u32(range, index * 8);
+                    given[index] = half as u64;
+                    return half_ok;
+                }
                 let (read_ok, value) = user_read_u64(range, index * 8);
                 if (read_ok == false) { return false; }
                 given[index] = value;
@@ -6114,14 +6221,21 @@ private fn syscall_select_set_read(
 
 private fn syscall_select_set_write(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, words: usize, answer: borrow [u64; SELECT_SET_WORDS..])
+        address: usize, bytes: usize, answer: borrow [u64; SELECT_SET_WORDS..])
         -> bool !{unsafe} {
     if (address == 0) { return true; }
-    match user_range_check_write(current_authority, address, words * 8) {
+    match user_range_check_write(current_authority, address, bytes) {
         UserWriteRangeResult::Fault => { return false; }
         UserWriteRangeResult::Ok(range) => {
             for index: usize in 0..<SELECT_SET_WORDS {
-                if (index >= words) { break; }
+                if (index * 8 >= bytes) { break; }
+                if (syscall_select_half_word(bytes, index * 8)) {
+                    match user_write_u32(current_authority, range, index * 8,
+                                         answer[index] as u32) {
+                        UserWriteResult::Fault => { return false; }
+                        UserWriteResult::Written => { return true; }
+                    }
+                }
                 match user_write_u64(current_authority, range, index * 8, answer[index]) {
                     UserWriteResult::Fault => { return false; }
                     UserWriteResult::Written => {}
@@ -6154,18 +6268,18 @@ private fn syscall_select_scan(
         { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     let mut except: [u64; SELECT_SET_WORDS] =
         { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-    let words: usize = (nfds + 63) / 64;
-    if (syscall_select_set_read(current_authority, read_address, words,
+    let bytes: usize = user_abi_fd_set_bytes(user_abi_current(), nfds);
+    if (syscall_select_set_read(current_authority, read_address, bytes,
                                 read as [u64; SELECT_SET_WORDS..]) == false ||
-        syscall_select_set_read(current_authority, write_address, words,
+        syscall_select_set_read(current_authority, write_address, bytes,
                                 write as [u64; SELECT_SET_WORDS..]) == false ||
-        syscall_select_set_read(current_authority, except_address, words,
+        syscall_select_set_read(current_authority, except_address, bytes,
                                 except as [u64; SELECT_SET_WORDS..]) == false) {
         return SyscallAction::Resume(LINUX_EFAULT);
     }
     let mut ready_count: usize = 0;
     for index: usize in 0..<SELECT_SET_WORDS {
-        if (index >= words) { break; }
+        if (index * 64 >= nfds) { break; }
         let mut named: u64 = read[index] | write[index] | except[index];
         // Bits at and past nfds are not looked at and answer 0.
         if (nfds - index * 64 < 64) {
@@ -6208,11 +6322,11 @@ private fn syscall_select_scan(
         except[index] = 0;
     }
     if (ready_count == 0) { return SyscallAction::Resume(0); }
-    if (syscall_select_set_write(current_authority, read_address, words,
+    if (syscall_select_set_write(current_authority, read_address, bytes,
                                  read as [u64; SELECT_SET_WORDS..]) == false ||
-        syscall_select_set_write(current_authority, write_address, words,
+        syscall_select_set_write(current_authority, write_address, bytes,
                                  write as [u64; SELECT_SET_WORDS..]) == false ||
-        syscall_select_set_write(current_authority, except_address, words,
+        syscall_select_set_write(current_authority, except_address, bytes,
                                  except as [u64; SELECT_SET_WORDS..]) == false) {
         return SyscallAction::Resume(LINUX_EFAULT);
     }
@@ -6228,14 +6342,14 @@ private fn syscall_poll_expired(
         SyscallPollSource::Array(_) => { return 0; }
         SyscallPollSource::Sets(sets) => {
             let (read_address, write_address, except_address) = sets;
-            let words: usize = (nfds + 63) / 64;
+            let bytes: usize = user_abi_fd_set_bytes(user_abi_current(), nfds);
             let mut none: [u64; SELECT_SET_WORDS] =
                 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-            if (syscall_select_set_write(current_authority, read_address, words,
+            if (syscall_select_set_write(current_authority, read_address, bytes,
                                          none as [u64; SELECT_SET_WORDS..]) &&
-                syscall_select_set_write(current_authority, write_address, words,
+                syscall_select_set_write(current_authority, write_address, bytes,
                                          none as [u64; SELECT_SET_WORDS..]) &&
-                syscall_select_set_write(current_authority, except_address, words,
+                syscall_select_set_write(current_authority, except_address, bytes,
                                          none as [u64; SELECT_SET_WORDS..])) {
                 return 0;
             }
@@ -6247,47 +6361,50 @@ private fn syscall_poll_expired(
 // pselect6(nfds, read, write, except, timeout, {sigmask, sigsetsize}), on
 // ppoll's in-place sleep. An nfds past POLL_MAX is looked at up to POLL_MAX,
 // as Linux clips it to the size of the caller's descriptor table.
-private noinline fn syscall_pselect(reader: borrow &mut SyscallExt2Reader, called: MaybeFrame,
+private noinline fn syscall_pselect(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
         current_authority: sink ProcessCurrent[process, ProcessState::Running],
         n: usize, inp: usize, outp: usize, exp: usize, tsp: usize)
         -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
-    // The sixth argument is read from the frame, which every EL0 call has.
-    let MaybeFrame::Frame(entry) = called else {
+    // The sixth argument is read from the frame, which every EL0 call has, and
+    // here, not in the dispatcher: an argument past the registers would make
+    // its frame larger, and that lies under every nested exec.
+    let MaybeFrame::Frame(entry) = frame else {
         MaybeFrame::NoFrame => {
             return syscall_finish_current(MaybeFrame::NoFrame,
                 SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
     };
     let sig: usize = frame_syscall_argument(entry, 5);
-    let frame: MaybeFrame = MaybeFrame::Frame(entry);
     let mut nfds: usize = n & 0xFFFFFFFF;
     if (nfds >= 0x80000000) {
-        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+        return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EINVAL), current_authority);
     }
     if (nfds > POLL_MAX) { nfds = POLL_MAX; }
     let mut sigmask_address: usize = 0;
     if (sig != 0) {
-        match user_range_check_read(current_authority, sig, 16) {
+        // The pair is two user words: a pointer and a size_t.
+        let word: usize = user_abi_word_bytes(user_abi_current());
+        match user_range_check_read(current_authority, sig, 2 * word) {
             UserReadRangeResult::Fault => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT),
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EFAULT),
                                               current_authority);
             }
             UserReadRangeResult::Ok(range) => {
-                let (address_ok, address) = user_read_u64(range, 0);
-                let (size_ok, size) = user_read_u64(range, 8);
+                let (address_ok, address) = user_read_word(range, 0);
+                let (size_ok, size) = user_read_word(range, word);
                 if (address_ok == false || size_ok == false) {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT),
+                    return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EFAULT),
                                                   current_authority);
                 }
                 if (address != 0 && size != 8) {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL),
+                    return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EINVAL),
                                                   current_authority);
                 }
-                sigmask_address = address as usize;
+                sigmask_address = address;
             }
         }
     }
-    return syscall_ppoll_in_place(reader, frame, current_authority,
+    return syscall_ppoll_in_place(reader, MaybeFrame::Frame(entry), current_authority,
         SyscallPollSource::Sets((inp, outp, exp)), nfds, tsp, sigmask_address);
 }
 
@@ -6475,6 +6592,16 @@ private fn syscall_ppoll_in_place(reader: borrow &mut SyscallExt2Reader, frame: 
         }
     }
     return SyscallAction::Unreachable;
+}
+
+// ppoll's own way in. The variant is built here, not in the dispatcher, whose
+// frame lies under every nested exec.
+private noinline fn syscall_ppoll_array(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        fds_address: usize, nfds: usize, timeout_address: usize, sigmask_address: usize)
+        -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
+    return syscall_ppoll_in_place(reader, frame, current, SyscallPollSource::Array(fds_address),
+                                  nfds, timeout_address, sigmask_address);
 }
 
 // Results from -4095 to -1 are errnos.
@@ -7013,6 +7140,109 @@ private fn kernel_syscall_exit_current_process_maybe_frame(
 // first one woke would silently overwrite the first parent's still-pending
 // status pointer with its own. scheduled_process_record_wait4_status_ptr
 // is keyed by parent_slot the same way reaped_pid/parent_slot already are.
+// GitHub issue #1563: waitid(2), where the user ABI has it instead of wait4;
+// the two share one handler. On arm64 waitid is not implemented (#1824).
+inline fn syscall_is_waitid(number: usize) -> bool {
+    return user_abi_waits_by_waitid(user_abi_current()) && number == AARCH64_NR_WAITID;
+}
+
+// GitHub issue #1563: statx(2), where the user ABI has it instead of fstat and
+// newfstatat. On arm64 it is not implemented.
+inline fn syscall_is_statx(number: usize) -> bool {
+    return user_abi_stats_by_statx(user_abi_current()) && number == AARCH64_NR_STATX;
+}
+
+const LINUX_P_ALL: usize = 0;
+const LINUX_P_PID: usize = 1;
+const LINUX_WEXITED: usize = 4;
+// Up to si_status.
+const WAITID_INFO_BYTES: usize = 32;
+
+// The child waitid asks for, ~0 for any, and wait4's options word.
+must_use variant SyscallWaitidRequest { Refused; Asked((usize, usize)); }
+
+private fn syscall_waitid_request(kind: usize, id: usize, options: usize)
+        -> SyscallWaitidRequest {
+    if (options != LINUX_WEXITED && options != (LINUX_WEXITED | LINUX_WNOHANG)) {
+        return SyscallWaitidRequest::Refused;
+    }
+    let nohang: usize = options & LINUX_WNOHANG;
+    if (kind == LINUX_P_ALL) {
+        return SyscallWaitidRequest::Asked((~(0 as usize), nohang));
+    }
+    // A pid is a positive int.
+    if (kind != LINUX_P_PID || id == 0 || id > 0x7FFFFFFF) {
+        return SyscallWaitidRequest::Refused;
+    }
+    return SyscallWaitidRequest::Asked((id, nohang));
+}
+
+// What waitid says about the child `pid`: the six fields that Linux writes,
+// all 0 for pid 0, when no child has ended. si_uid is 0, as in SIGCHLD's
+// siginfo (syscall_signal_frame_write).
+private fn syscall_waitid_info_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, pid: usize, end: ProcessEnd) -> UserWriteResult !{unsafe} {
+    if (address == 0) { return UserWriteResult::Written; }
+    match user_range_check_write(current, address, WAITID_INFO_BYTES) {
+        UserWriteRangeResult::Fault => { return UserWriteResult::Fault; }
+        UserWriteRangeResult::Ok(range) => {
+            let mut signum: u32 = 0;
+            let mut code: u32 = 0;
+            let mut status: u32 = 0;
+            if (pid != 0) {
+                signum = LINUX_SIGCHLD as u32;
+                code = syscall_sigchld_code(end);
+                status = syscall_sigchld_status(end);
+            }
+            let at: usize = user_abi_siginfo_pid_offset(user_abi_current());
+            let mut written = user_write_u32(current, range, 0, signum);
+            written = user_write_join(written, user_write_u32(current, range, 4, 0));
+            written = user_write_join(written, user_write_u32(current, range, 8, code));
+            written = user_write_join(written, user_write_u32(current, range, at, pid as u32));
+            written = user_write_join(written, user_write_u32(current, range, at + 4, 0));
+            return user_write_join(written, user_write_u32(current, range, at + 8, status));
+        }
+    }
+}
+
+// WNOHANG and no child has ended: zeros and 0, or ECHILD without a child.
+private fn syscall_waitid_none_ended(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, has_live_child: bool) -> usize !{unsafe} {
+    if (has_live_child == false) { return LINUX_ECHILD; }
+    match syscall_waitid_info_write(current, address, 0, ProcessEnd::Exited(0)) {
+        UserWriteResult::Fault => { return LINUX_EFAULT; }
+        UserWriteResult::Written => { return 0; }
+    }
+}
+
+// The answer about the ended child `pid`, before it is reaped: wait4's status
+// word, or waitid's siginfo.
+private fn syscall_wait_answer_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+        by_info: bool, address: usize, pid: usize, status_word: u32)
+        -> UserWriteResult !{unsafe} {
+    if (by_info) {
+        return syscall_waitid_info_write(current, address, pid,
+            kernel_process_child_exit_status_for(kernel_syscall_process_slot(), pid));
+    }
+    if (address == 0) { return UserWriteResult::Written; }
+    match user_range_check_write(current, address, 4) {
+        UserWriteRangeResult::Fault => { return UserWriteResult::Fault; }
+        UserWriteRangeResult::Ok(range) => {
+            return user_write_u32(current, range, 0, status_word);
+        }
+    }
+}
+
+// A zeroed struct rusage at `address`, unless it is null.
+private fn syscall_wait_rusage_clear(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize) -> UserWriteResult !{unsafe} {
+    if (address == 0) { return UserWriteResult::Written; }
+    match user_range_check_write(current, address, user_abi_rusage_bytes(user_abi_current())) {
+        UserWriteRangeResult::Fault => { return UserWriteResult::Fault; }
+        UserWriteRangeResult::Ok(range) => { return user_zero_fill(current, range); }
+    }
+}
+
 // GitHub issue #652: every value wait4 returns from the syscall itself
 // passes the lifecycle trace on its way to syscall_finish_current; the
 // blocked case is traced in kernel_syscall_wait4_deliver.
@@ -7024,6 +7254,186 @@ private fn syscall_wait4_resume(frame: MaybeFrame, value: usize,
                                   current_authority);
 }
 
+// wait4 and waitid, for the child `upid` or any (~0) and wait4's options word.
+// The answer goes to `address`: a status word or, by_info, a siginfo_t.
+private fn syscall_wait_child(frame: MaybeFrame,
+        current_authority: ProcessCurrent[process, ProcessState::Running],
+        by_info: bool, upid: usize, options: usize, stat_addr: usize,
+        ru: usize) -> SyscallAction !{unsafe} {
+    // GitHub issue #244: x0's expected pid is the live child's own
+    // pid if it hasn't exited yet, or the last reaped child's pid if
+    // it has -- the live child's pid alone would wrongly read back
+    // 0 once reaped (has_child cleared), and a fixed
+    // literal (this used to be the literal 2, the only pid the old
+    // two-process model could ever produce) is wrong for any process
+    // other than the original root.
+    // GitHub issue #437: a SEARCH, not a comparison. This asked
+    // first_child's pid and fell back to the last reaped one, which
+    // was exact while a parent could have one child. With several,
+    // wait4(pid) for any of them but the newest would have been
+    // -EINVAL.
+    let selecting: bool = upid != ~(0 as usize);
+    let known_child: bool =
+        kernel_process_current_has_child_pid(upid) ||
+        (upid != 0 &&
+         upid == kernel_process_last_reaped_pid(current_authority));
+    // GitHub issue #248: no longer rejects a child-status caller here
+    // (kernel_process_is_child() used to gate this to the tree root
+    // only) -- kernel_process_current_has_child_pid()/_last_reaped_pid()
+    // above are already relative to whichever slot is calling, and
+    // kernel/kernel/process.tkb's own child-exit/wait bookkeeping is
+    // now per-slot too, so any live process may legitimately wait4()
+    // for its own live child, not just the root.
+    if (by_info && selecting && known_child == false) {
+        return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
+    }
+    if ((selecting && known_child == false) ||
+        (options != 0 && options != LINUX_WNOHANG)) {
+        return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
+    }
+    // GitHub issue #1314: a non-null rusage (ru) gets a zeroed
+    // struct rusage, written before any wait so the blocked wake path
+    // needs no second pointer. An unwritable one is EFAULT here, with
+    // nothing reaped, where Linux reaps first and then faults.
+    match syscall_wait_rusage_clear(current_authority, ru) {
+        UserWriteResult::Fault => {
+            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
+        }
+        UserWriteResult::Written => {}
+    }
+    // GitHub issue #571: ONE decision, not two unlocked walks with a gap
+    // between them. "Is there a zombie to collect" and "is there a live
+    // child to wait for" are separate walks of the same child list, and
+    // kernel_process_child_exit moves a child from Running to Exited
+    // under this lock on another CPU. A child that crossed that
+    // transition between the two walks was a zombie to neither question
+    // -- the first walk saw it Running, so not collectable, and the
+    // second saw it Exited, so not live -- and this arm answered ECHILD
+    // for a child that a second wait4 collected a few instructions
+    // later. Under the lock the peer's exit lands wholly before both
+    // walks or wholly after them, so the "neither" answer does not
+    // exist: Running means block, exactly as before, and Exited means
+    // reap. No case that used to block answers differently.
+    let decision_guard = process_run_lock();
+    let mut collectable: bool = kernel_process_child_waitable(decision_guard);
+    if (selecting) {
+        collectable = kernel_process_child_waitable_pid(decision_guard,
+                                                        upid);
+    }
+    let has_live_child: bool =
+        kernel_process_current_has_live_child(decision_guard);
+    let mut requested_for_held: usize = ~(0 as usize);
+    if (selecting) { requested_for_held = upid; }
+    let zombie_stack_held: bool =
+        kernel_process_current_child_zombie_stack_held(decision_guard,
+                                                       requested_for_held);
+    process_run_unlock(decision_guard);
+    // GitHub issue #609: the awaited child has exited, but its CPU has
+    // not yet left its stack. Neither collectable nor worth sleeping
+    // for; ask again after an interrupt, by which time it has.
+    if (collectable == false && zombie_stack_held) {
+        return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
+    }
+    if (collectable) {
+        // GitHub issue #633: one zombie, named once. Its status is written
+        // before it is reaped, so a faulting status pointer loses no child,
+        // and the pid returned is the pid reaped -- not last_child_pid read
+        // afterwards, which another child's exit on a peer can overwrite.
+        match kernel_process_current_zombie_pick(selecting, upid) {
+            ProcessChildZombieResult::Missing => {
+                // Decided collectable above, in an earlier hold; a deferred
+                // reap of an ignored child can have taken it since. Ask again.
+                return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
+            }
+            ProcessChildZombieResult::Found(picked) => {
+                let (zombie_pid, status_word) = picked;
+                match syscall_wait_answer_write(current_authority, by_info, stat_addr,
+                                                zombie_pid, status_word) {
+                    UserWriteResult::Fault => {
+                        return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
+                    }
+                    UserWriteResult::Written => {}
+                }
+                let reaped_status: ProcessEnd =
+                    kernel_process_current_reap_pid(zombie_pid);
+                // GitHub issue #270: PID 1 reaping its first child is where
+                // the bounded boot fixture ends now. The hook is a no-op for
+                // every other reaper and after the first one.
+                kernel_init_boot_fixture_reaped(kernel_process_current_pid(),
+                                                reaped_status);
+                workload_peer_wait_note(false);
+                if (by_info) {
+                    return syscall_wait4_resume(frame, 0, current_authority, status_word as usize);
+                }
+                return syscall_wait4_resume(frame, zombie_pid, current_authority, status_word as usize);
+            }
+        }
+    }
+    if (options == LINUX_WNOHANG) {
+        if (by_info) {
+            return syscall_wait4_resume(frame,
+                syscall_waitid_none_ended(current_authority, stat_addr, has_live_child),
+                current_authority, 0);
+        }
+        return syscall_wait4_resume(frame, 0, current_authority, 0);
+    }
+    // GitHub issue #244: block for real instead of returning
+    // -ECHILD immediately -- only reached when the scheduler
+    // preempted the child and switched back to this parent
+    // before the child's own exit did so on its own. A parent
+    // with no child at all (never forked, or already reaped and
+    // not waited on again) still fails fast.
+    if (has_live_child) {
+        // GitHub issue #244 bug fix: the block/wake trampoline
+        // (kernel_syscall_block_return) only injects a return
+        // value via el0_context_set_x0 -- there is no way back
+        // into this handler's own code once the syscall took the
+        // Block path (a one-way tail branch, same as the UART-wait
+        // syscall this trampoline was built for). stat_addr (the status
+        // pointer) has to be remembered here and re-applied at wake
+        // time by kernel_syscall_wait4_deliver() -- issue #302
+        // moved that memory into the blocking parent's own
+        // ProcessRecord (kernel/kernel/process.tkb) instead of a
+        // module global, or a woken wait4() would resume with a
+        // stale x0/no status written.
+        // GitHub issue #448: blocking with no runnable successor
+        // used to fail-stop, and until this kernel had more than
+        // one thing wanting the CPU it could not happen -- the
+        // process this one is waiting for was always either
+        // running or spinning inside the kernel. Now that a UART
+        // waiter really yields, "every process is blocked" is a
+        // state a healthy boot reaches: the shell waits for a
+        // keystroke and its parent waits for the shell. Wait for
+        // an interrupt and ask again instead.
+        // GitHub issue #550: and now it blocks with or without a
+        // successor. A block with none publishes Blocked and idles
+        // this CPU, as every other wait already did; the child's
+        // exit re-check in kernel_process_block_would_miss is what
+        // made that safe for ChildExit.
+        kernel_process_current_set_pending_block(current_authority,
+            ProcessWaitReason::ChildExit, stat_addr);
+        kernel_process_current_set_wait4_pid(current_authority, upid);
+        workload_peer_wait_note(true);
+        return syscall_finish_current(frame, SyscallAction::Block, current_authority);
+    }
+    return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
+}
+
+private fn syscall_waitid(frame: MaybeFrame,
+        current_authority: ProcessCurrent[process, ProcessState::Running],
+        which: usize, upid: usize, infop: usize, options: usize,
+        ru: usize) -> SyscallAction !{unsafe} {
+    match syscall_waitid_request(which, upid, options) {
+        SyscallWaitidRequest::Refused => {
+            return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
+        }
+        SyscallWaitidRequest::Asked(asked) => {
+            let (child, nohang) = asked;
+            return syscall_wait_child(frame, current_authority, true, child, nohang, infop, ru);
+        }
+    }
+}
+
 fn kernel_syscall_wait4_deliver(
         parent: borrow ScheduledProcessOwner[process],
         resuming: borrow ProcessCurrent[process, ProcessState::Running],
@@ -7032,6 +7442,18 @@ fn kernel_syscall_wait4_deliver(
     let wait4_status_ptr: usize =
         scheduled_process_record_wait4_status_ptr_owned(parent);
     let mut status_word: usize = 0;
+    if (syscall_is_waitid(syscall_number_canonical(frame_syscall_number(frame)))) {
+        let end: ProcessEnd = kernel_process_child_exit_status_for(parent_slot, reaped_pid);
+        let mut answer: usize = 0;
+        match syscall_waitid_info_write(resuming, wait4_status_ptr, reaped_pid, end) {
+            UserWriteResult::Fault => { answer = LINUX_EFAULT; }
+            UserWriteResult::Written => {}
+        }
+        kernel_process_trace_wait4_deliver(parent, reaped_pid,
+                                           syscall_wait_status_word(end) as usize);
+        el0_context_set_x0(frame, answer);
+        return;
+    }
     if (wait4_status_ptr != 0) {
         // The status buffer belongs to the parent being resumed.
         // user_write_u32 dereferences the user VA directly. The waking exit
@@ -7920,6 +8342,13 @@ private fn syscall_mkdirat_under_with(slot: borrow SyscallSlot[0],
         kernel_syscall_leaf_is_dot_dot(leaf)) {
         return LINUX_EEXIST;
     }
+    if (root_medium_read_only()) {
+        match ext2_lookup_directory(&mount, parent.inode, leaf) {
+            Ext2LookupResult::Found(existing) => { return LINUX_EEXIST; }
+            Ext2LookupResult::Invalid => { return LINUX_EIO; }
+            Ext2LookupResult::NotFound => { return LINUX_EROFS; }
+        }
+    }
     return
         ext2_syscall_mkdir(&mount, guard, parent.inode, leaf, permissions);
 }
@@ -8107,6 +8536,8 @@ private fn syscall_unlinkat_under_with(slot: borrow SyscallSlot[0],
     let leaf: []u8 = kernel_syscall_leaf(path_name, parent);
     if (leaf.len == 0) { return LINUX_ENOENT; }
     if (x2 == 0) {
+        // Linux asks for write access before it looks the name up.
+        if (root_medium_read_only()) { return LINUX_EROFS; }
         return syscall_ext2_unlink_retaining(&mount, guard, parent.inode, leaf);
     }
     // Linux's own answers: rmdir(".") is EINVAL, rmdir("..") ENOTEMPTY.
@@ -8116,6 +8547,7 @@ private fn syscall_unlinkat_under_with(slot: borrow SyscallSlot[0],
     if (kernel_syscall_leaf_is_dot_dot(leaf)) {
         return LINUX_ENOTEMPTY;
     }
+    if (root_medium_read_only()) { return LINUX_EROFS; }
     return
         ext2_syscall_rmdir(&mount, guard, parent.inode, leaf);
 }
@@ -8714,7 +9146,7 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize)
         number == AARCH64_NR_NEWFSTATAT || number == AARCH64_NR_EXECVE ||
         number == AARCH64_NR_EXECVEAT || number == 21 || number == 48 ||
         number == 439 || number == AARCH64_NR_LISTXATTR ||
-        number == AARCH64_NR_LLISTXATTR || number == AARCH64_NR_STATFS ||
+        number == AARCH64_NR_LLISTXATTR || number == AARCH64_NR_STATFS || syscall_is_statx(number) ||
         (number == 80 && (kernel_syscall_file_is_open(fd) ||
                           kernel_syscall_directory_is_open(fd))) ||
         (number == AARCH64_NR_LSEEK && kernel_syscall_file_is_open(fd))) {
@@ -8793,6 +9225,7 @@ fn syscall_fcntl_admits(fd: usize, cmd: usize) -> usize {
         UnifiedFdKind::PipeWrite => { return 0; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
+        UnifiedFdKind::Framebuffer => { return 0; }
     }
 }
 
@@ -8800,6 +9233,45 @@ private fn syscall_fcntl_socket_admits(cmd: usize) -> usize {
     if (cmd == LINUX_F_SETFD || cmd == LINUX_F_DUPFD ||
         cmd == LINUX_F_DUPFD_CLOEXEC) { return 0; }
     return LINUX_EBADF;
+}
+
+// F_DUPFD and dup(2): the lowest free descriptor at or above `first`, sharing
+// the open file of `fd`, or the errno.
+private fn syscall_fd_duplicate_from(fd: usize, first: usize, close_on_exec: bool)
+        -> usize !{unsafe} {
+    if (unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Empty) {
+        return LINUX_EBADF;
+    }
+    match unified_fd_alloc(kernel_syscall_process_key(), first) {
+        UnifiedFdAllocResult::Full => {
+            kernel_boot_log_resource_exhausted("process fd table",
+                                               kernel_syscall_fd_limit_soft());
+            return LINUX_EMFILE;
+        }
+        UnifiedFdAllocResult::Allocated(new_fd) => {
+            match unified_fd_duplicate(kernel_syscall_process_key(), fd, new_fd) {
+                UnifiedFdInstallResult::Invalid => { return LINUX_EBADF; }
+                // Issue #401: fd_table has already named this an invariant
+                // break -- more references than descriptor slots -- so there is
+                // nothing to report as exhaustion here. The errno stays EMFILE:
+                // refusing the operation is what keeps a broken invariant from
+                // becoming a broken kernel.
+                UnifiedFdInstallResult::RefOverflow => { return LINUX_EMFILE; }
+                UnifiedFdInstallResult::NoMemory => {
+                    kernel_boot_log_resource_exhausted("descriptor block (out of pages)", 0);
+                    return LINUX_ENOMEM;
+                }
+                UnifiedFdInstallResult::Ok => {}
+            }
+            if (close_on_exec) {
+                match unified_fd_set_close_on_exec(kernel_syscall_process_key(), new_fd, true) {
+                    UnifiedFdResult::Invalid => { return LINUX_EBADF; }
+                    UnifiedFdResult::Ok => {}
+                }
+            }
+            return new_fd;
+        }
+    }
 }
 
 // struct flock of both user ABIs: l_type and l_whence (16 bits each) at 0,
@@ -8927,7 +9399,9 @@ private fn syscall_fcntl_lock_held(
 // mcontext carries x0..x30, sp, pc, pstate and one fpsimd_context record
 // followed by the empty terminator record. There is no vDSO, so the return
 // path is the caller's SA_RESTORER trampoline (musl always supplies one);
-// installing a handler without one is refused.
+// installing a handler without one is refused. On rv32 the frame is that
+// architecture's, and the return path is a page of the kernel's (#1563,
+// kernel/arch/riscv/kernel/signal_frame.tkb).
 let LINUX_EINTR: usize = 0 - 4;
 const LINUX_SIGSEGV: usize = 11;
 // siginfo si_code of a signal the kernel raised itself (GitHub issue #895).
@@ -8953,54 +9427,54 @@ const LINUX_SS_AUTODISARM: usize = 0x80000000;
 // ITIMER_PROF would need per-process CPU-time accounting this kernel does
 // not keep, so they are EINVAL, as is any other `which`.
 const LINUX_ITIMER_REAL: usize = 0;
-const MICROS_PER_SECOND: usize = 1000000;
-// A time too large to count in ticks is never reached; a saturated due
-// time stands for it.
-let ITIMER_NEVER: usize = 0 - 1;
-// The same in counter ticks, which are u64 at every pointer width (#1560).
-const ITIMER_NEVER_TICKS: u64 = 0xFFFFFFFFFFFFFFFF;
+// Microseconds and counter ticks are u64 at every pointer width: 32 bits of
+// microseconds end after 4294 s (#2206, #1560).
+const MICROS_PER_SECOND: u64 = 1000000;
+// A time too large to count is never reached; a saturated due time stands for
+// it, in microseconds and in ticks.
+const ITIMER_NEVER: u64 = 0xFFFFFFFFFFFFFFFF;
 
 // One struct timeval of a user itimerval as microseconds, saturated; false
 // when it is not a valid timeval (negative, or tv_usec past a second), as
 // Linux's timeval_valid.
 fn itimer_timeval_us(range: borrow UserReadRange[process], offset: usize)
-        -> (bool, usize) !{unsafe} {
+        -> (bool, u64) !{unsafe} {
     // GitHub issue #1563: a timeval is two user words (long).
     let (seconds_ok, seconds) = user_read_word(range, offset);
     let (micros_ok, micros) = user_read_word(
         range, offset + user_abi_word_bytes(user_abi_current()));
     if (seconds_ok == false || micros_ok == false) { return (false, 0); }
-    if (seconds >= ~(~(0 as usize) >> 1) || micros >= MICROS_PER_SECOND) {
+    if (seconds >= ~(~(0 as usize) >> 1) || micros as u64 >= MICROS_PER_SECOND) {
         return (false, 0);
     }
-    let mut whole: usize = ITIMER_NEVER;
-    match checked_mul_usize(seconds, MICROS_PER_SECOND) {
-        CheckedUsize::Overflow => {}
-        CheckedUsize::Value(value) => { whole = value; }
+    let mut whole: u64 = ITIMER_NEVER;
+    match u64_checked_mul(seconds as u64, MICROS_PER_SECOND) {
+        CheckedU64::Overflow => {}
+        CheckedU64::Value(value) => { whole = value; }
     }
-    match checked_add_usize(whole, micros) {
-        CheckedUsize::Overflow => { return (true, ITIMER_NEVER); }
-        CheckedUsize::Value(value) => { return (true, value); }
+    match u64_checked_add(whole, micros as u64) {
+        CheckedU64::Overflow => { return (true, ITIMER_NEVER); }
+        CheckedU64::Value(value) => { return (true, value); }
     }
 }
 
 // Microseconds as generic-counter ticks, rounded up so a timer never fires
 // early; saturated.
-fn itimer_us_ticks(micros: usize) -> u64 {
+fn itimer_us_ticks(micros: u64) -> u64 {
     let frequency: u64 = counter_frequency();
-    let per_second: u64 = MICROS_PER_SECOND as u64;
-    let whole: u64 = match u64_checked_mul((micros as u64) / per_second, frequency) {
-        CheckedU64::Overflow => { return ITIMER_NEVER_TICKS; }
+    let per_second: u64 = MICROS_PER_SECOND;
+    let whole: u64 = match u64_checked_mul(micros / per_second, frequency) {
+        CheckedU64::Overflow => { return ITIMER_NEVER; }
         CheckedU64::Value(value) => { value }
     };
     // Below 10^6 * 2^32, so the product does not overflow for any counter
     // frequency under 2^32 Hz; checked all the same.
-    let part: u64 = match u64_checked_mul((micros as u64) % per_second, frequency) {
-        CheckedU64::Overflow => { return ITIMER_NEVER_TICKS; }
+    let part: u64 = match u64_checked_mul(micros % per_second, frequency) {
+        CheckedU64::Overflow => { return ITIMER_NEVER; }
         CheckedU64::Value(value) => { value }
     };
     match u64_checked_add(whole, (part + per_second - 1) / per_second) {
-        CheckedU64::Overflow => { return ITIMER_NEVER_TICKS; }
+        CheckedU64::Overflow => { return ITIMER_NEVER; }
         CheckedU64::Value(value) => { return value; }
     }
 }
@@ -9009,7 +9483,7 @@ fn itimer_us_ticks(micros: usize) -> u64 {
 // until the next expiry (0 when disarmed).
 fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                       address: usize, timer: ProcessItimerReal) -> bool !{unsafe} {
-    let mut remaining_us: usize = 0;
+    let mut remaining_us: u64 = 0;
     if (timer.due != 0) {
         let now: u64 = counter_read();
         if (timer.due > now) {
@@ -9018,17 +9492,17 @@ fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, 
             if (frequency == 0) { return false; }
             let seconds: u64 = left / frequency;
             // The remainder is below the frequency, so the product fits.
-            let mut part: usize = 0;
-            match u64_checked_mul(left % frequency, MICROS_PER_SECOND as u64) {
+            let mut part: u64 = 0;
+            match u64_checked_mul(left % frequency, MICROS_PER_SECOND) {
                 CheckedU64::Overflow => {}
-                CheckedU64::Value(value) => { part = (value / frequency) as usize; }
+                CheckedU64::Value(value) => { part = value / frequency; }
             }
             remaining_us = ITIMER_NEVER - MICROS_PER_SECOND;
-            match u64_checked_mul(seconds, MICROS_PER_SECOND as u64) {
+            match u64_checked_mul(seconds, MICROS_PER_SECOND) {
                 CheckedU64::Overflow => {}
                 CheckedU64::Value(value) => {
-                    if (value < (ITIMER_NEVER - MICROS_PER_SECOND) as u64) {
-                        remaining_us = (value as usize) + part;
+                    if (value < ITIMER_NEVER - MICROS_PER_SECOND) {
+                        remaining_us = value + part;
                     }
                 }
             }
@@ -9040,10 +9514,10 @@ fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, 
                                  user_abi_itimerval_bytes(abi)) {
         UserWriteRangeResult::Fault => { return false; }
         UserWriteRangeResult::Ok(range) => {
-            let mut written = user_write_word(current_authority, range, 0, timer.interval_us / MICROS_PER_SECOND);
-            written = user_write_join(written, user_write_word(current_authority, range, word, timer.interval_us % MICROS_PER_SECOND));
-            written = user_write_join(written, user_write_word(current_authority, range, 2 * word, remaining_us / MICROS_PER_SECOND));
-            written = user_write_join(written, user_write_word(current_authority, range, 3 * word, remaining_us % MICROS_PER_SECOND));
+            let mut written = user_write_word(current_authority, range, 0, (timer.interval_us / MICROS_PER_SECOND) as usize);
+            written = user_write_join(written, user_write_word(current_authority, range, word, (timer.interval_us % MICROS_PER_SECOND) as usize));
+            written = user_write_join(written, user_write_word(current_authority, range, 2 * word, (remaining_us / MICROS_PER_SECOND) as usize));
+            written = user_write_join(written, user_write_word(current_authority, range, 3 * word, (remaining_us % MICROS_PER_SECOND) as usize));
             match written {
                 UserWriteResult::Fault => { return false; }
                 UserWriteResult::Written => { return true; }
@@ -9060,8 +9534,8 @@ fn syscall_setitimer(current_authority: borrow ProcessCurrent[current_process, P
                      which: usize, value_address: usize, old_address: usize)
         -> SyscallAction !{unsafe} {
     if (which != LINUX_ITIMER_REAL) { return SyscallAction::Resume(LINUX_EINVAL); }
-    let mut interval_us: usize = 0;
-    let mut value_us: usize = 0;
+    let mut interval_us: u64 = 0;
+    let mut value_us: u64 = 0;
     if (value_address != 0) {
         let abi: UserAbi = user_abi_current();
         match user_range_check_read(current_authority, value_address,
@@ -9081,7 +9555,7 @@ fn syscall_setitimer(current_authority: borrow ProcessCurrent[current_process, P
     }
     let mut timer: ProcessItimerReal = { 0, 0, 0 };
     if (value_us != 0) {
-        timer.due = ITIMER_NEVER_TICKS;
+        timer.due = ITIMER_NEVER;
         match u64_checked_add(counter_read(), itimer_us_ticks(value_us)) {
             CheckedU64::Overflow => {}
             CheckedU64::Value(value) => { timer.due = value; }
@@ -9239,31 +9713,34 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
             // it (the terminal's ^C, ^\ and ^Z; no process has pid 0), which
             // Linux reports as SI_KERNEL with si_pid and si_uid 0 (GitHub
             // issue #895).
+            // The offsets are lp64's; ilp32's lie 4 lower (#1563).
+            let pid_at: usize = user_abi_siginfo_pid_offset(user_abi_current());
             written = user_write_join(written, user_write_u32(current_authority, range, 0, signum as u32));
             if (signum == LINUX_SIGCHLD && child_pid != 0) {
                 written = user_write_join(written, user_write_u32(current_authority, range, 8,
                     syscall_sigchld_code(child_status)));
-                written = user_write_join(written, user_write_u32(current_authority, range, 16,
+                written = user_write_join(written, user_write_u32(current_authority, range, pid_at,
                     child_pid as u32));
-                written = user_write_join(written, user_write_u32(current_authority, range, 24,
+                written = user_write_join(written, user_write_u32(current_authority, range, pid_at + 8,
                     syscall_sigchld_status(child_status)));
             } else if (sender_pid == 0) {
                 written = user_write_join(written, user_write_u32(current_authority, range, 8,
                     LINUX_SI_KERNEL));
             } else {
-                written = user_write_join(written, user_write_u32(current_authority, range, 16,
+                written = user_write_join(written, user_write_u32(current_authority, range, pid_at,
                     sender_pid as u32));
             }
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_SIGMASK,
                                       restore_mask));
             // uc_stack, as Linux's __save_altstack: the stack as set, which
             // rt_sigreturn installs again.
-            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_STACK,
-                                      altstack.sp as u64));
-            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_UC_STACK + 8,
-                                      altstack.flags as u32));
-            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_STACK + 16,
-                                      altstack.size as u64));
+            let abi: UserAbi = user_abi_current();
+            written = user_write_join(written, user_write_word(current_authority, range, SIGFRAME_UC_STACK,
+                                      altstack.sp));
+            written = user_write_join(written, user_write_u32(current_authority, range,
+                SIGFRAME_UC_STACK + user_abi_stack_flags_offset(abi), altstack.flags as u32));
+            written = user_write_join(written, user_write_word(current_authority, range,
+                SIGFRAME_UC_STACK + user_abi_stack_size_offset(abi), altstack.size));
             written = signal_context_write(current_authority, range, frame,
                                            value, user_sp, written);
             match written {
@@ -9909,9 +10386,12 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
         UserReadRangeResult::Ok(range) => {
             let mut context: SignalContext = signal_context_read(range);
             let (mask_ok, mask) = user_read_u64(range, SIGFRAME_UC_SIGMASK);
-            let (stack_sp_ok, stack_sp) = user_read_u64(range, SIGFRAME_UC_STACK);
-            let (stack_flags_ok, stack_flags) = user_read_u32(range, SIGFRAME_UC_STACK + 8);
-            let (stack_size_ok, stack_size) = user_read_u64(range, SIGFRAME_UC_STACK + 16);
+            let abi: UserAbi = user_abi_current();
+            let (stack_sp_ok, stack_sp) = user_read_word(range, SIGFRAME_UC_STACK);
+            let (stack_flags_ok, stack_flags) =
+                user_read_u32(range, SIGFRAME_UC_STACK + user_abi_stack_flags_offset(abi));
+            let (stack_size_ok, stack_size) =
+                user_read_word(range, SIGFRAME_UC_STACK + user_abi_stack_size_offset(abi));
             if (stack_sp_ok == false || stack_flags_ok == false ||
                 stack_size_ok == false) {
                 return kernel_syscall_exit_current_process_frame(here, current_authority,
@@ -9928,8 +10408,8 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
             // it, and a refusal (EPERM on that stack, EINVAL, ENOMEM) is
             // ignored as Linux ignores it.
             let restored: usize = signal_altstack_change(current_authority,
-                signal_context_stack(context), stack_sp as usize, stack_flags as usize,
-                stack_size as usize);
+                signal_context_stack(context), stack_sp, stack_flags as usize,
+                stack_size);
             return syscall_signal_deliver_into(current_authority, here, x0);
         }
     }
@@ -10258,11 +10738,22 @@ private fn syscall_openat_procfs(node: ProcfsNode, flags: usize)
     return kernel_syscall_procfs_open(node, fd, access_mode as u32);
 }
 
+// GitHub issue #1563: what Linux answers to an open for writing of an inode on
+// a file system that is mounted read only (may_open, then sb_permission).
+private fn syscall_read_only_errno(mount: borrow &Ext2Mount, inode_number: usize)
+        -> usize !{unsafe} {
+    if ((ext2_inode_mode(mount, inode_number) & 0xF000) == 0x4000) { return LINUX_EISDIR; }
+    return LINUX_EROFS;
+}
+
 // The descriptor half of openat, once the path has named an ext2 inode --
 // found by lookup, or just made by O_CREAT (GitHub issue #967).
 private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
         flags: usize) -> SyscallAction !{unsafe} {
     let access_mode: usize = flags & 3;
+    if (root_medium_read_only() && (access_mode != 0 || (flags & LINUX_O_TRUNC) != 0)) {
+        return SyscallAction::Resume(syscall_read_only_errno(mount, inode_number));
+    }
     match unified_fd_alloc(kernel_syscall_process_key(), 0) {
         UnifiedFdAllocResult::Full => {
             kernel_boot_log_resource_exhausted(
@@ -10322,12 +10813,13 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
     }
 }
 
-// The zero device needs no inode or file position. Its object participates
-// in the same descriptor reference lifecycle as other stateless objects.
-// GitHub issue #1978: any of the three access modes opens it, as Linux's
-// zero_fops (drivers/char/mem.c), whose writes are write_null's; it was
-// EACCES for O_WRONLY and O_RDWR.
-private fn syscall_open_zero_device(flags: usize) -> SyscallAction !{unsafe} {
+// Opens a device that has no inode and no file position: /dev/zero, /dev/null
+// (GitHub issue #1846) and /dev/fb0 (#1563). Its object takes part in the same
+// descriptor reference lifecycle as other stateless objects. Any of the three
+// access modes opens it, as Linux's zero_fops (drivers/char/mem.c; #1978), and
+// O_CREAT and O_TRUNC change nothing.
+private fn syscall_open_device(kind: UnifiedFdKind, flags: usize)
+        -> SyscallAction !{unsafe} {
     let access_mode: usize = flags & 3;
     if (access_mode == 3) { return SyscallAction::Resume(LINUX_EACCES); }
     let process: usize = kernel_syscall_process_key();
@@ -10335,11 +10827,12 @@ private fn syscall_open_zero_device(flags: usize) -> SyscallAction !{unsafe} {
         UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
         UnifiedFdAllocResult::Allocated(allocated) => { allocated }
     };
-    match unified_zero_device_open(process, fd, access_mode as u32) {
+    match unified_device_open(process, fd, kind, access_mode as u32) {
         UnifiedOpenResult::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
         UnifiedOpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
         UnifiedOpenResult::Ok => {}
     }
+    if (framebuffer_present() && kind == UnifiedFdKind::Framebuffer) { framebuffer_opened(); }
     if ((flags & LINUX_O_CLOEXEC) != 0) {
         match unified_fd_set_close_on_exec(process, fd, true) {
             UnifiedFdResult::Ok => {}
@@ -10349,28 +10842,24 @@ private fn syscall_open_zero_device(flags: usize) -> SyscallAction !{unsafe} {
     return SyscallAction::Resume(fd);
 }
 
-// GitHub issue #1846: /dev/null, like the zero device, has no inode. Any
-// of the three access modes opens it; O_CREAT and O_TRUNC change nothing.
-private fn syscall_open_null_device(flags: usize) -> SyscallAction !{unsafe} {
-    let access_mode: usize = flags & 3;
-    if (access_mode == 3) { return SyscallAction::Resume(LINUX_EACCES); }
-    let process: usize = kernel_syscall_process_key();
-    let fd: usize = match unified_fd_alloc(process, 0) {
-        UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
-        UnifiedFdAllocResult::Allocated(allocated) => { allocated }
-    };
-    match unified_null_device_open(process, fd, access_mode as u32) {
-        UnifiedOpenResult::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
-        UnifiedOpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
-        UnifiedOpenResult::Ok => {}
-    }
-    if ((flags & LINUX_O_CLOEXEC) != 0) {
-        match unified_fd_set_close_on_exec(process, fd, true) {
-            UnifiedFdResult::Ok => {}
-            UnifiedFdResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
+must_use variant SyscallDeviceName { None; Device(UnifiedFdKind); }
+
+// The devices that openat knows by their absolute path. Their names need no
+// file system, so they are looked at before one is asked for: a machine
+// without a block device has them too.
+private fn syscall_device_name(start: usize, path_name: borrow []u8) -> SyscallDeviceName {
+    if (start != 1) { return SyscallDeviceName::None; }
+    match path_name[0..<path_name.len] {
+        bs"dev/zero" => { return SyscallDeviceName::Device(UnifiedFdKind::ZeroDevice); }
+        bs"dev/null" => { return SyscallDeviceName::Device(UnifiedFdKind::NullDevice); }
+        bs"dev/fb0" => {
+            if (framebuffer_present()) {
+                return SyscallDeviceName::Device(UnifiedFdKind::Framebuffer);
+            }
         }
+        _ => {}
     }
-    return SyscallAction::Resume(fd);
+    return SyscallDeviceName::None;
 }
 
 private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
@@ -10380,10 +10869,6 @@ private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow S
     // openat(dirfd, pathname, flags) without O_CREAT: absolute paths start
     // at the ext2 root; relative paths use an open directory fd (or
     // AT_FDCWD, whose unsigned value lies outside the descriptor namespace).
-    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
-        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
-        SyscallFilesystemReady::Configured(found) => { found }
-    };
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
         SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
@@ -10392,19 +10877,14 @@ private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow S
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
     let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
-    match path_name {
-        bs"dev/zero" => {
-            if (path_name_span.start == 1) {
-                return syscall_open_zero_device(x2);
-            }
-        }
-        bs"dev/null" => {
-            if (path_name_span.start == 1) {
-                return syscall_open_null_device(x2);
-            }
-        }
-        _ => {}
+    match syscall_device_name(path_name_span.start, path_name) {
+        SyscallDeviceName::None => {}
+        SyscallDeviceName::Device(kind) => { return syscall_open_device(kind, x2); }
     }
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
+        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
     let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallPathStart::Inode(inode) => { inode }
@@ -10463,10 +10943,6 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     let create: bool = (x2 & LINUX_O_CREAT) != 0;
     let exclusive: bool = create && (x2 & LINUX_O_EXCL) != 0;
     let truncate: bool = (x2 & LINUX_O_TRUNC) != 0;
-    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
-        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
-        SyscallFilesystemReady::Configured(found) => { found }
-    };
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
         SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
@@ -10479,21 +10955,17 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     // O_CREAT|O_TRUNC; the device exists, so only O_EXCL refuses it.
     // #1978: `>/dev/zero` and `<>/dev/zero` likewise; they fell through
     // to the ext2 lookup.
-    match path_name {
-        bs"dev/null" => {
-            if (path_name_span.start == 1) {
-                if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
-                return syscall_open_null_device(x2);
-            }
+    match syscall_device_name(path_name_span.start, path_name) {
+        SyscallDeviceName::None => {}
+        SyscallDeviceName::Device(kind) => {
+            if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
+            return syscall_open_device(kind, x2);
         }
-        bs"dev/zero" => {
-            if (path_name_span.start == 1) {
-                if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
-                return syscall_open_zero_device(x2);
-            }
-        }
-        _ => {}
     }
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
+        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
     let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallPathStart::Inode(inode) => { inode }
@@ -10526,9 +10998,16 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
         if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
         return SyscallAction::Resume(LINUX_EISDIR);
     }
+    // On a read-only medium the name is only looked up: one that is missing
+    // cannot be made, and syscall_openat_inode refuses to truncate.
+    let writable: bool = root_medium_read_only() == false;
     match ext2_syscall_open_leaf(&mount, guard, parent.inode, leaf,
-                                 create, exclusive, truncate, permissions) {
+                                 create && writable, exclusive, truncate && writable,
+                                 permissions) {
         Ext2SyscallOpenResult::Errno(errno) => {
+            if (create && writable == false && errno == LINUX_ENOENT) {
+                return SyscallAction::Resume(LINUX_EROFS);
+            }
             return SyscallAction::Resume(errno);
         }
         Ext2SyscallOpenResult::Opened(inode_number) => {
@@ -10899,10 +11378,11 @@ private fn syscall_truncate_under_with(slot: borrow SyscallSlot[0],
 private fn syscall_ext2_truncate_inode(
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
         inode_number: usize, length: usize) -> usize !{unsafe} {
-    if (length != 0) { return LINUX_EINVAL; }
+    if (length != 0 && root_medium_read_only() == false) { return LINUX_EINVAL; }
     let mode: usize = ext2_inode_mode(mount, inode_number) & 0xF000;
     if (mode == 0x4000) { return LINUX_EISDIR; }
     if (mode != 0x8000) { return LINUX_EINVAL; }
+    if (root_medium_read_only()) { return LINUX_EROFS; }
     match ext2_truncate_regular_file(guard, mount, inode_number) {
         Ext2TruncateResult::Invalid => { return LINUX_EIO; }
         Ext2TruncateResult::Truncated => { return 0; }
@@ -10964,6 +11444,10 @@ private fn syscall_faccessat_with(reader: borrow &SyscallExt2Reader, slot: borro
         Ext2LookupResult::Found(inode_number) => {
             let inode_mode: usize =
                 ext2_inode_mode(&mount, inode_number);
+            // Every inode of ext2 here is a file, a directory or a link.
+            if (root_medium_read_only() && (requested_mode & 2) != 0) {
+                return SyscallAction::Resume(LINUX_EROFS);
+            }
             if (syscall_inode_mode_allows(inode_mode, requested_mode)) {
                 return SyscallAction::Resume(0);
             }
@@ -11031,12 +11515,80 @@ private fn syscall_newfstatat_with(reader: borrow &SyscallExt2Reader, slot: borr
     }
 }
 
+const LINUX_AT_NO_AUTOMOUNT: usize = 0x800;
+const LINUX_AT_STATX_SYNC_TYPE: usize = 0x6000;
+const LINUX_STATX_RESERVED: usize = 0x80000000;
+// STATX_TYPE, MODE, NLINK, UID, GID, INO, SIZE and BLOCKS: what the record
+// below fills. The device and the three times, which struct stat has (#2165), are
+// not in it: the record's mask says so for the times.
+const STATX_FILLED: u32 = 0x71F;
+const STATX_BYTES: usize = 256;
+
+// statx(dirfd, path, flags, mask, buffer): the answers of fstat and newfstatat
+// in another record. The mask asks for nothing that would cost more here, so
+// after its reserved bit it is not looked at.
+private fn syscall_statx(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        dirfd: usize, path: usize, flags: usize, mask: usize, buffer: usize)
+        -> SyscallAction !{unsafe} {
+    let known: usize = LINUX_AT_SYMLINK_NOFOLLOW | LINUX_AT_NO_AUTOMOUNT |
+        LINUX_AT_EMPTY_PATH | LINUX_AT_STATX_SYNC_TYPE;
+    if ((mask & LINUX_STATX_RESERVED) != 0 || (flags & ~known) != 0 ||
+        (flags & LINUX_AT_STATX_SYNC_TYPE) == LINUX_AT_STATX_SYNC_TYPE) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    if ((flags & LINUX_AT_EMPTY_PATH) != 0) {
+        let mut first: [u8; 1];
+        first[0] = 0;
+        match user_range_check_read(current_authority, path, 1) {
+            UserReadRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+            UserReadRangeResult::Ok(range) => {
+                if (copy_from_user(range, first as []u8) == false) {
+                    return SyscallAction::Resume(LINUX_EFAULT);
+                }
+            }
+        }
+        if (first[0] == 0) {
+            // The working directory is the root (getcwd).
+            if (dirfd == LINUX_AT_FDCWD) {
+                return syscall_fstat_inode(reader, current_authority, buffer, EXT2_ROOT_INODE, true);
+            }
+            return syscall_fstat(reader, current_authority, dirfd, buffer);
+        }
+    }
+    return syscall_newfstatat(reader, current_authority, dirfd, path, buffer);
+}
+
+private fn syscall_statx_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
+        size: usize, block_size: usize, sectors: usize) -> SyscallAction !{unsafe} {
+    match user_range_check_write(current_authority, address, STATX_BYTES) {
+        UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+        UserWriteRangeResult::Ok(range) => {
+            let mut written = user_zero_fill(current_authority, range);
+            written = user_write_join(written, user_write_u32(current_authority, range, 0, STATX_FILLED));
+            written = user_write_join(written, user_write_u32(current_authority, range, 4, block_size as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, 16, links as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, 28, mode as u32));
+            written = user_write_join(written, user_write_u64(current_authority, range, 32, inode as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 40, size as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 48, sectors as u64));
+            // The caller's device number is major << 8 | minor.
+            written = user_write_join(written, user_write_u32(current_authority, range, 128, (rdev >> 8) as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, 132, (rdev & 0xFF) as u32));
+            match written {
+                UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+                UserWriteResult::Written => { return SyscallAction::Resume(0); }
+            }
+        }
+    }
+}
+
 // The device and the times of a struct stat; whole seconds, whose nanosecond
 // fields stay 0 as on a Linux ext2 with 128-byte inodes.
 struct SyscallStatOrigin { device: usize; accessed: u32; modified: u32; changed: u32; }
 
-// The asm-generic AArch64 struct stat: every field this kernel fills,
-// the rest zero.
+// The record of stat, by the user ABI: struct statx on rv32, else the
+// asm-generic AArch64 struct stat. Every field this kernel fills, the rest zero.
 private fn syscall_stat_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
         size: usize, block_size: usize, sectors: usize) -> SyscallAction !{unsafe} {
@@ -11049,6 +11601,10 @@ private fn syscall_stat_write_from(current_authority: borrow ProcessCurrent[proc
         address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
         size: usize, block_size: usize, sectors: usize,
         origin: SyscallStatOrigin) -> SyscallAction !{unsafe} {
+    if (user_abi_stats_by_statx(user_abi_current())) {
+        return syscall_statx_write(current_authority, address, inode, mode, links, rdev,
+            size, block_size, sectors);
+    }
     match user_range_check_write(current_authority, address, 128) {
         UserWriteRangeResult::Fault => {
             return SyscallAction::Resume(LINUX_EFAULT);
@@ -11172,6 +11728,10 @@ private fn syscall_fstat(reader: borrow &SyscallExt2Reader, current_authority: b
         }
         UnifiedFdKind::NullDevice => {
             return syscall_stat_write_special(current_authority, address, 0x21B6, 0x103);
+        }
+        // Char 29:0, as Linux's fb0 (Documentation/admin-guide/devices.txt).
+        UnifiedFdKind::Framebuffer => {
+            return syscall_stat_write_special(current_authority, address, 0x2180, 0x1D00);
         }
     }
 }
@@ -11453,6 +12013,7 @@ private fn syscall_attributes_fd_target(fd: usize) -> SyscallAttributeTarget {
         UnifiedFdKind::PipeWrite => { 0 }
         UnifiedFdKind::ZeroDevice => { 0 }
         UnifiedFdKind::NullDevice => { 0 }
+        UnifiedFdKind::Framebuffer => { 0 }
     };
     if (inode == 0) { return SyscallAttributeTarget::Errno(LINUX_EINVAL); }
     if (procfs_inode_is_ours(inode)) { return SyscallAttributeTarget::Errno(LINUX_EPERM); }
@@ -12383,6 +12944,8 @@ private noinline fn syscall_positioned_target(fd: usize, pos: usize, high: usize
         }
         UnifiedFdKind::NullDevice => { return SyscallPositioned::Device; }
         UnifiedFdKind::ZeroDevice => { return SyscallPositioned::Device; }
+        // No position, as for lseek (#1563).
+        UnifiedFdKind::Framebuffer => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::OpenFile => {
             if (procfs_inode_is_ours(kernel_syscall_file_inode(fd))) {
                 return SyscallPositioned::Refused(LINUX_ESPIPE);
@@ -12424,6 +12987,7 @@ private fn syscall_fsync(fd: usize) -> usize {
         UnifiedFdKind::PipeWrite => { return LINUX_EINVAL; }
         UnifiedFdKind::ZeroDevice => { return LINUX_EINVAL; }
         UnifiedFdKind::NullDevice => { return LINUX_EINVAL; }
+        UnifiedFdKind::Framebuffer => { return LINUX_EINVAL; }
     }
 }
 
@@ -12525,8 +13089,11 @@ private noinline fn syscall_rt_sigaction(current_authority: borrow ProcessCurren
                     return LINUX_EFAULT;
                 }
                 // GitHub issue #627: a handler returns through the
-                // caller's restorer; there is no vDSO to fall back on.
+                // caller's restorer, where the ABI has one; there is no
+                // vDSO to fall back on. rv32's has none, and the kernel
+                // maps the page it returns to (#1563).
                 if (handler > 1 &&
+                    user_abi_sigaction_has_restorer(user_abi_current()) &&
                     (((flags as usize) & LINUX_SA_RESTORER) == 0 ||
                      restorer == 0)) {
                     return LINUX_EINVAL;
@@ -12999,6 +13566,22 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_ext2_reader(ext2_reader, frame, syscall_fstat(ext2_reader, current_authority, fd, statbuf), current_authority);
     }
 
+    if (syscall_is_statx(number)) {
+        let dfd: usize = x0;
+        let filename: usize = x1;
+        let flags: usize = x2;
+        let mask: usize = x3;
+        let buffer: usize = x4;
+        return syscall_finish_ext2_reader(ext2_reader, frame,
+            syscall_statx(ext2_reader, current_authority, dfd, filename, flags, mask, buffer),
+            current_authority);
+    }
+
+    if (number == AARCH64_NR_IOCTL && framebuffer_present() &&
+        unified_fd_kind(kernel_syscall_process_key(), x0) == UnifiedFdKind::Framebuffer) {
+        return syscall_finish_current(frame,
+            syscall_framebuffer_ioctl(current_authority, x1, x2), current_authority);
+    }
     if (number == AARCH64_NR_IOCTL) {
         // GitHub issue #2368: do_vfs_ioctl (fs/ioctl.c) answers these two
         // for every kind of descriptor before the file's own ioctl.
@@ -13150,52 +13733,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
         }
         if (cmd == LINUX_F_DUPFD || cmd == LINUX_F_DUPFD_CLOEXEC) {
-            match unified_fd_alloc(kernel_syscall_process_key(), arg) {
-                UnifiedFdAllocResult::Full => {
-                    let limit: usize = kernel_syscall_fd_limit_soft();
-                    if (arg >= limit) {
-                        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-                    }
-                    kernel_boot_log_resource_exhausted("process fd table", limit);
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EMFILE), current_authority);
-                }
-                UnifiedFdAllocResult::Allocated(new_fd) => {
-                    match unified_fd_duplicate(
-                            kernel_syscall_process_key(), fd, new_fd) {
-                        UnifiedFdInstallResult::Invalid => {
-                            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
-                        }
-                        UnifiedFdInstallResult::RefOverflow => {
-                            // Issue #401: fd_table has already named this
-                            // an invariant break -- more references than
-                            // descriptor slots -- so there is nothing to
-                            // report as exhaustion here. The errno stays
-                            // EMFILE: refusing the operation is what keeps
-                            // a broken invariant from becoming a broken
-                            // kernel.
-                            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EMFILE), current_authority);
-                        }
-                        UnifiedFdInstallResult::NoMemory => {
-                            kernel_boot_log_resource_exhausted(
-                                "descriptor block (out of pages)", 0);
-                            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOMEM), current_authority);
-                        }
-                        UnifiedFdInstallResult::Ok => {
-                            if (cmd == LINUX_F_DUPFD_CLOEXEC) {
-                                match unified_fd_set_close_on_exec(
-                                        kernel_syscall_process_key(),
-                                        new_fd, true) {
-                                    UnifiedFdResult::Invalid => {
-                                        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
-                                    }
-                                    UnifiedFdResult::Ok => {}
-                                }
-                            }
-                            return syscall_finish_current(frame, SyscallAction::Resume(new_fd), current_authority);
-                        }
-                    }
-                }
+            if (arg >= kernel_syscall_fd_limit_soft()) {
+                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
             }
+            return syscall_finish_current(frame, SyscallAction::Resume(
+                syscall_fd_duplicate_from(fd, arg, cmd == LINUX_F_DUPFD_CLOEXEC)), current_authority);
         }
         if ((cmd == LINUX_F_GETLK || cmd == LINUX_F_SETLK || cmd == LINUX_F_SETLKW) &&
             kernel_syscall_file_is_open(fd) &&
@@ -13204,6 +13746,14 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 syscall_fcntl_lock(current_authority, fd, cmd, arg)), current_authority);
         }
         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOSYS), current_authority);
+    }
+
+    if (number == 23) {
+        // GitHub issue #2530: dup(2) is F_DUPFD from 0 on, but no lowest
+        // number is asked for, so a limit of 0 is EMFILE here too.
+        let fildes: usize = x0;
+        return syscall_finish_current(frame, SyscallAction::Resume(
+            syscall_fd_duplicate_from(fildes, 0, false)), current_authority);
     }
 
     if (number == 24) {
@@ -13317,6 +13867,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
             UnifiedFdKind::NullDevice => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::Framebuffer => {
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
         }
@@ -13560,174 +14113,20 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         }
     }
+    if (number == AARCH64_NR_WAITID && user_abi_waits_by_waitid(user_abi_current())) {
+        let which: usize = x0;
+        let upid: usize = x1;
+        let infop: usize = x2;
+        let options: usize = x3;
+        let ru: usize = x4;
+        return syscall_waitid(frame, current_authority, which, upid, infop, options, ru);
+    }
     if (number == AARCH64_NR_WAIT4) {
         let upid: usize = x0;
-        let options: usize = x2;
         let stat_addr: usize = x1;
+        let options: usize = x2;
         let ru: usize = x3;
-        // GitHub issue #244: x0's expected pid is the live child's own
-        // pid if it hasn't exited yet, or the last reaped child's pid if
-        // it has -- the live child's pid alone would wrongly read back
-        // 0 once reaped (has_child cleared), and a fixed
-        // literal (this used to be the literal 2, the only pid the old
-        // two-process model could ever produce) is wrong for any process
-        // other than the original root.
-        // GitHub issue #437: a SEARCH, not a comparison. This asked
-        // first_child's pid and fell back to the last reaped one, which
-        // was exact while a parent could have one child. With several,
-        // wait4(pid) for any of them but the newest would have been
-        // -EINVAL.
-        let selecting: bool = upid != ~(0 as usize);
-        let known_child: bool =
-            kernel_process_current_has_child_pid(upid) ||
-            (upid != 0 &&
-             upid == kernel_process_last_reaped_pid(current_authority));
-        // GitHub issue #248: no longer rejects a child-status caller here
-        // (kernel_process_is_child() used to gate this to the tree root
-        // only) -- kernel_process_current_has_child_pid()/_last_reaped_pid()
-        // above are already relative to whichever slot is calling, and
-        // kernel/kernel/process.tkb's own child-exit/wait bookkeeping is
-        // now per-slot too, so any live process may legitimately wait4()
-        // for its own live child, not just the root.
-        if ((selecting && known_child == false) ||
-            (options != 0 && options != LINUX_WNOHANG)) {
-            return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
-        }
-        // GitHub issue #1314: a non-null rusage (ru) gets a zeroed 144-byte
-        // struct rusage, written before any wait so the blocked wake path
-        // needs no second pointer. An unwritable one is EFAULT here, with
-        // nothing reaped, where Linux reaps first and then faults.
-        if (ru != 0) {
-            match user_range_check_write(current_authority, ru, 144) {
-                UserWriteRangeResult::Fault => {
-                    return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                }
-                UserWriteRangeResult::Ok(range) => {
-                    match user_zero_fill(current_authority, range) {
-                        UserWriteResult::Fault => {
-                            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                        }
-                        UserWriteResult::Written => {}
-                    }
-                }
-            }
-        }
-        // GitHub issue #571: ONE decision, not two unlocked walks with a gap
-        // between them. "Is there a zombie to collect" and "is there a live
-        // child to wait for" are separate walks of the same child list, and
-        // kernel_process_child_exit moves a child from Running to Exited
-        // under this lock on another CPU. A child that crossed that
-        // transition between the two walks was a zombie to neither question
-        // -- the first walk saw it Running, so not collectable, and the
-        // second saw it Exited, so not live -- and this arm answered ECHILD
-        // for a child that a second wait4 collected a few instructions
-        // later. Under the lock the peer's exit lands wholly before both
-        // walks or wholly after them, so the "neither" answer does not
-        // exist: Running means block, exactly as before, and Exited means
-        // reap. No case that used to block answers differently.
-        let decision_guard = process_run_lock();
-        let mut collectable: bool = kernel_process_child_waitable(decision_guard);
-        if (selecting) {
-            collectable = kernel_process_child_waitable_pid(decision_guard,
-                                                            upid);
-        }
-        let has_live_child: bool =
-            kernel_process_current_has_live_child(decision_guard);
-        let mut requested_for_held: usize = ~(0 as usize);
-        if (selecting) { requested_for_held = upid; }
-        let zombie_stack_held: bool =
-            kernel_process_current_child_zombie_stack_held(decision_guard,
-                                                           requested_for_held);
-        process_run_unlock(decision_guard);
-        // GitHub issue #609: the awaited child has exited, but its CPU has
-        // not yet left its stack. Neither collectable nor worth sleeping
-        // for; ask again after an interrupt, by which time it has.
-        if (collectable == false && zombie_stack_held) {
-            return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
-        }
-        if (collectable == false) {
-            if (options == LINUX_WNOHANG) {
-                return syscall_wait4_resume(frame, 0, current_authority, 0);
-            }
-            // GitHub issue #244: block for real instead of returning
-            // -ECHILD immediately -- only reached when the scheduler
-            // preempted the child and switched back to this parent
-            // before the child's own exit did so on its own. A parent
-            // with no child at all (never forked, or already reaped and
-            // not waited on again) still fails fast.
-            if (has_live_child) {
-                // GitHub issue #244 bug fix: the block/wake trampoline
-                // (kernel_syscall_block_return) only injects a return
-                // value via el0_context_set_x0 -- there is no way back
-                // into this handler's own code once the syscall took the
-                // Block path (a one-way tail branch, same as the UART-wait
-                // syscall this trampoline was built for). stat_addr (the status
-                // pointer) has to be remembered here and re-applied at wake
-                // time by kernel_syscall_wait4_deliver() -- issue #302
-                // moved that memory into the blocking parent's own
-                // ProcessRecord (kernel/kernel/process.tkb) instead of a
-                // module global, or a woken wait4() would resume with a
-                // stale x0/no status written.
-                // GitHub issue #448: blocking with no runnable successor
-                // used to fail-stop, and until this kernel had more than
-                // one thing wanting the CPU it could not happen -- the
-                // process this one is waiting for was always either
-                // running or spinning inside the kernel. Now that a UART
-                // waiter really yields, "every process is blocked" is a
-                // state a healthy boot reaches: the shell waits for a
-                // keystroke and its parent waits for the shell. Wait for
-                // an interrupt and ask again instead.
-                // GitHub issue #550: and now it blocks with or without a
-                // successor. A block with none publishes Blocked and idles
-                // this CPU, as every other wait already did; the child's
-                // exit re-check in kernel_process_block_would_miss is what
-                // made that safe for ChildExit.
-                kernel_process_current_set_pending_block(current_authority,
-                    ProcessWaitReason::ChildExit, stat_addr);
-                kernel_process_current_set_wait4_pid(current_authority, upid);
-                workload_peer_wait_note(true);
-                return syscall_finish_current(frame, SyscallAction::Block, current_authority);
-            }
-            return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
-        }
-        // GitHub issue #633: one zombie, named once. Its status is written
-        // before it is reaped, so a faulting status pointer loses no child,
-        // and the pid returned is the pid reaped -- not last_child_pid read
-        // afterwards, which another child's exit on a peer can overwrite.
-        match kernel_process_current_zombie_pick(selecting, upid) {
-            ProcessChildZombieResult::Missing => {
-                // Decided collectable above, in an earlier hold; a deferred
-                // reap of an ignored child can have taken it since. Ask again.
-                return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
-            }
-            ProcessChildZombieResult::Found(picked) => {
-                let (zombie_pid, status_word) = picked;
-                if (stat_addr != 0) {
-                    match user_range_check_write(current_authority, stat_addr, 4) {
-                        UserWriteRangeResult::Fault => {
-                            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                        }
-                        UserWriteRangeResult::Ok(range) => {
-                            match user_write_u32(current_authority, range, 0, status_word) {
-                                UserWriteResult::Fault => {
-                                    return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                                }
-                                UserWriteResult::Written => {}
-                            }
-                        }
-                    }
-                }
-                let reaped_status: ProcessEnd =
-                    kernel_process_current_reap_pid(zombie_pid);
-                // GitHub issue #270: PID 1 reaping its first child is where
-                // the bounded boot fixture ends now. The hook is a no-op for
-                // every other reaper and after the first one.
-                kernel_init_boot_fixture_reaped(kernel_process_current_pid(),
-                                                reaped_status);
-                workload_peer_wait_note(false);
-                return syscall_wait4_resume(frame, zombie_pid, current_authority, status_word as usize);
-            }
-        }
+        return syscall_wait_child(frame, current_authority, false, upid, options, stat_addr, ru);
     }
     if (number == AARCH64_NR_GETCWD) {
         // This kernel exposes only the root cwd. The raw syscall's result
@@ -14065,18 +14464,27 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let fd: usize = x4;
         // GitHub issue #2371: the sixth argument is in the entry frame; an
         // in-kernel probe has none and maps from 0.
-        let mut off: usize = 0;
+        let mut raw_offset: usize = 0;
         let entered: MaybeFrame = match frame {
             MaybeFrame::NoFrame => { MaybeFrame::NoFrame }
             MaybeFrame::Frame(entry) => {
-                off = frame_syscall_argument_five(entry);
+                raw_offset = frame_syscall_argument_five(entry);
                 MaybeFrame::Frame(entry)
             }
         };
         if ((flags & LINUX_MAP_ANONYMOUS) == 0) {
-            if (off % PAGE_SIZE != 0) {
-                return syscall_finish_ext2_reader(ext2_reader, entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            if (framebuffer_present() &&
+                unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Framebuffer) {
+                return syscall_finish_current(entered,
+                    syscall_mmap_framebuffer(current_authority, fd, len, prot, flags, raw_offset),
+                    current_authority);
             }
+            let off: usize = match user_abi_mmap_offset(user_abi_current(), raw_offset) {
+                UserAbiMmapOffset::Misaligned => {
+                    return syscall_finish_ext2_reader(ext2_reader, entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+                }
+                UserAbiMmapOffset::Pages(count) => { syscall_mmap_file_offset(count) }
+            };
             return syscall_finish_ext2_reader(ext2_reader, entered, syscall_mmap_descriptor(
                 ext2_reader, current_authority, addr, len, prot, flags, fd, off), current_authority);
         }
@@ -14178,8 +14586,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         };
         if (syscall_ppoll_in_place_wanted(current_authority, x0, x1, x3)) {
-            return syscall_ppoll_in_place(ext2_reader, MaybeFrame::Frame(entry), current_authority,
-                                          SyscallPollSource::Array(x0), x1, x2, x3);
+            return syscall_ppoll_array(ext2_reader, MaybeFrame::Frame(entry), current_authority,
+                                       x0, x1, x2, x3);
         }
         return syscall_ppoll_rewound(ext2_reader, MaybeFrame::Frame(entry), current_authority,
                                      x0, x1, x2, x3);
@@ -15615,10 +16023,10 @@ private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
                 }
                 let mut total: usize = 0;
                 for index: usize in 0..<iovcnt {
-                    let (base_ok, iov_base) = user_read_u64(
+                    let (base_ok, iov_base) = user_read_word(
                         array_range,
                         index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-                    let (len_ok, iov_len) = user_read_u64(
+                    let (len_ok, iov_len) = user_read_word(
                         array_range,
                         index * sizeof(Iovec) + offsetof(Iovec, iov_len));
                     if (base_ok == false || len_ok == false) {
@@ -15627,7 +16035,7 @@ private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
                     }
                     if (iov_len == 0) { continue; }
                     match syscall_read_segment(reader, current_authority,
-                        fd, iov_base as usize, iov_len as usize) {
+                        fd, iov_base, iov_len) {
                         SyscallIoResult::Errno(e) => {
                             if (total == 0) { return SyscallAction::Resume(e); }
                             return SyscallAction::Resume(total);
@@ -15662,7 +16070,7 @@ private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
                                 CheckedUsize::Value(v) => { total = v; }
                             }
                             // A short read ends the vector, including EOF.
-                            if (n < iov_len as usize) { return SyscallAction::Resume(total); }
+                            if (n < iov_len) { return SyscallAction::Resume(total); }
                         }
                     }
                 }
@@ -15687,9 +16095,9 @@ private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_p
     let mut change = pipe_change_none(owner);
     let mut total: usize = 0;
     for index: usize in 0..<iovcnt {
-        let (base_ok, iov_base) = user_read_u64(
+        let (base_ok, iov_base) = user_read_word(
             array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-        let (len_ok, iov_len) = user_read_u64(
+        let (len_ok, iov_len) = user_read_word(
             array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
         if (base_ok == false || len_ok == false) {
             pipe_put_changed(owner, change);
@@ -15708,7 +16116,7 @@ private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_p
                 return SyscallAction::Resume(total);
             }
             let SyscallPipeCopy::Copied(delivered) = syscall_pipe_copy_out(
-                    current_authority, owner, iov_base as usize, iov_len as usize) else {
+                    current_authority, owner, iov_base, iov_len) else {
                 SyscallPipeCopy::Fault => {
                     pipe_put_changed(owner, change);
                     if (total == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
@@ -15724,7 +16132,7 @@ private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_p
                 }
                 CheckedUsize::Value(v) => { total = v; }
             }
-            if (delivered < iov_len as usize) {
+            if (delivered < iov_len) {
                 pipe_put_changed(owner, change);
                 return SyscallAction::Resume(total);
             }
@@ -15747,9 +16155,9 @@ private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_
     let mut change = pipe_change_none(owner);
     let mut total: usize = 0;
     for index: usize in 0..<iovcnt {
-        let (base_ok, iov_base) = user_read_u64(
+        let (base_ok, iov_base) = user_read_word(
             array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-        let (len_ok, iov_len) = user_read_u64(
+        let (len_ok, iov_len) = user_read_word(
             array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
         if (base_ok == false || len_ok == false) {
             pipe_put_changed(owner, change);
@@ -15762,7 +16170,7 @@ private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_
                 if (total != 0) { return SyscallAction::Resume(total); }
                 return syscall_io_action(current_authority, SyscallIoResult::PipeBroken);
             }
-            let amount: usize = pipe_write_amount(pipe_of(owner), iov_len as usize);
+            let amount: usize = pipe_write_amount(pipe_of(owner), iov_len);
             if (amount == 0) {
                 if (total == 0) {
                     if (pipe_put_waiting_unchanged(owner, change)) {
@@ -15774,7 +16182,7 @@ private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_
                 return SyscallAction::Resume(total);
             }
             let SyscallPipeCopy::Copied(accepted) = syscall_pipe_copy_in(
-                    current_authority, owner, iov_base as usize, amount) else {
+                    current_authority, owner, iov_base, amount) else {
                 SyscallPipeCopy::Fault => {
                     pipe_put_changed(owner, change);
                     if (total == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
@@ -15790,7 +16198,7 @@ private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_
                 }
                 CheckedUsize::Value(v) => { total = v; }
             }
-            if (accepted < iov_len as usize) {
+            if (accepted < iov_len) {
                 pipe_put_changed(owner, change);
                 return SyscallAction::Resume(total);
             }
@@ -15830,10 +16238,10 @@ private inline fn syscall_writev_current(
                 }
                 let mut total: usize = 0;
                 for index: usize in 0..<iovcnt {
-                    let (base_ok, iov_base) = user_read_u64(
+                    let (base_ok, iov_base) = user_read_word(
                         array_range,
                         index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-                    let (len_ok, iov_len) = user_read_u64(
+                    let (len_ok, iov_len) = user_read_word(
                         array_range,
                         index * sizeof(Iovec) + offsetof(Iovec, iov_len));
                     if (base_ok == false || len_ok == false) {
@@ -15842,7 +16250,7 @@ private inline fn syscall_writev_current(
                     }
                     if (iov_len == 0) { continue; }
                     match syscall_write_segment(current_authority,
-                        fd, iov_base as usize, iov_len as usize) {
+                        fd, iov_base, iov_len) {
                         SyscallIoResult::Errno(e) => {
                             if (total == 0) { return SyscallAction::Resume(e); }
                             return SyscallAction::Resume(total);
@@ -15878,7 +16286,7 @@ private inline fn syscall_writev_current(
                             }
                             // A short segment ends the call: what is left
                             // goes in the caller's next writev.
-                            if (n < iov_len as usize) {
+                            if (n < iov_len) {
                                 return SyscallAction::Resume(total);
                             }
                         }

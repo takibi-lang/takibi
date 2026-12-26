@@ -1,0 +1,490 @@
+// The load plan of an ELF image: which images execve and the kernel's own
+// loader accept, and the segments the mapper maps. The rules are one copy for
+// both ELF classes; the packed records are in elf64.tkb and elf32.tkb (GitHub
+// issue #1563).
+//
+// Current limitations (2026-12-24):
+// - An ET_EXEC file is taken where user_fixed_images() says so: on riscv32,
+//   not on arm64 (GitHub issue #2495). Its image lies in the first
+//   DISTRO_ELF_SPAN_MAX bytes of the user window, 0x40000000 to 0x50000000,
+//   so one that a Linux linker places by default, at 0x10000, is refused.
+// - An ET_EXEC file with an interpreter, and an interpreter that is one, are
+//   refused. Linux takes both.
+use "kernel/fs/elf32.tkb";
+use "kernel/fs/elf64.tkb";
+use "kernel/arch/@/kernel/user_abi_current.tkb";
+use "kernel/lib/user_abi.tkb";
+
+const ELF_ET_EXEC: u16 = 2;
+const ELF_ET_DYN: u16 = 3;
+const ELF_PT_LOAD: u32 = 1;
+const ELF_PT_INTERP: u32 = 3;
+// GitHub issue #1041: the largest PT_LOAD span execve maps, 256 MiB, a
+// quarter of the 1 GiB user space, so a dynamic pair of two such images, the
+// heap end below the mmap region (process_layout_assumption). It was
+// 2 MiB, one leaf table, a leftover of the address space before #254; static
+// stress-ng spans 8 MiB. Every PT_LOAD page is still allocated at exec, so
+// a span near this bound is refused by the page allocator (ENOMEM) first.
+const DISTRO_ELF_SPAN_MAX: usize = 0x10000000;
+
+// What the rules below read from an ELF header and from a program header, in
+// one shape for both classes.
+struct DistroElfHeader {
+    object_type: u16;
+    machine: u16;
+    version: u32;
+    header_size: u16;
+    program_entry_size: u16;
+    program_count: u16;
+    program_offset: usize;
+    entry: usize;
+}
+
+struct DistroElfProgramHeader {
+    segment_type: u32;
+    flags: u32;
+    offset: usize;
+    virtual_address: usize;
+    file_size: usize;
+    memory_size: usize;
+    alignment: usize;
+}
+
+// GitHub issue #1563: the ELF class is the user ABI's: ELF64 for AArch64 on
+// lp64, ELF32 for RV32 on ilp32 (user_abi_current). These functions are all
+// that depends on it; they are inline, so a kernel keeps one class only.
+private inline fn distro_elf_header_bytes() -> usize {
+    match user_abi_current() {
+        UserAbi::Lp64 => { return sizeof(KernelElf64Header); }
+        UserAbi::Ilp32 => { return sizeof(KernelElf32Header); }
+    }
+}
+
+private inline fn distro_elf_program_header_bytes() -> usize {
+    match user_abi_current() {
+        UserAbi::Lp64 => { return sizeof(KernelElf64ProgramHeader); }
+        UserAbi::Ilp32 => { return sizeof(KernelElf32ProgramHeader); }
+    }
+}
+
+private inline fn distro_elf_machine() -> u16 {
+    match user_abi_current() {
+        UserAbi::Lp64 => { return ELF_EM_AARCH64; }
+        UserAbi::Ilp32 => { return ELF32_EM_RISCV; }
+    }
+}
+
+// GitHub issue #2495: what a file's p_vaddr and e_entry count from. A plan
+// holds offsets from the start of the user window for both kinds of file: an
+// ET_DYN file's addresses are offsets already, an ET_EXEC file's are not.
+must_use variant DistroElfBase { Refused; At(usize); }
+
+private inline fn distro_elf_base(object_type: u16) -> DistroElfBase {
+    if (object_type == ELF_ET_DYN) { return DistroElfBase::At(0); }
+    match user_fixed_images() {
+        UserFixedImages::Refused => { return DistroElfBase::Refused; }
+        UserFixedImages::From(start) => {
+            if (object_type == ELF_ET_EXEC) { return DistroElfBase::At(start); }
+            return DistroElfBase::Refused;
+        }
+    }
+}
+
+must_use variant DistroElfHeaderRead { Invalid; Read(DistroElfHeader); }
+must_use variant DistroElfProgramHeaderRead {
+    Truncated;
+    Read(DistroElfProgramHeader);
+}
+
+// The header at the start of `image`, if it is there whole and its ident is
+// this kernel's class, byte order and version.
+private inline fn distro_elf_header_read(image: borrow []const u8) -> DistroElfHeaderRead {
+    match user_abi_current() {
+        UserAbi::Lp64 => {
+            let end: usize = sizeof(KernelElf64Header);
+            if (end > image.len) { return DistroElfHeaderRead::Invalid; }
+            let bytes = image[0..<end];
+            let mut item: KernelElf64Header = kernel_elf_header_copy(bytes);
+            if (slice_eq(bytes[0..<7], ELF_IDENT_MAGIC as []u8) == false) {
+                return DistroElfHeaderRead::Invalid;
+            }
+            let mut header: DistroElfHeader = {
+                item.object_type, item.machine, item.version, item.header_size,
+                item.program_entry_size, item.program_count,
+                item.program_offset as usize, item.entry as usize
+            };
+            return DistroElfHeaderRead::Read(header);
+        }
+        UserAbi::Ilp32 => {
+            let end: usize = sizeof(KernelElf32Header);
+            if (end > image.len) { return DistroElfHeaderRead::Invalid; }
+            let bytes = image[0..<end];
+            if (slice_eq(bytes[0..<7], ELF32_IDENT_MAGIC as []u8) == false) {
+                return DistroElfHeaderRead::Invalid;
+            }
+            let mut item: KernelElf32Header = kernel_elf32_header_copy(bytes);
+            let mut header: DistroElfHeader = {
+                item.object_type, item.machine, item.version, item.header_size,
+                item.program_entry_size, item.program_count,
+                item.program_offset as usize, item.entry as usize
+            };
+            return DistroElfHeaderRead::Read(header);
+        }
+    }
+}
+
+private inline fn distro_elf_program_header_read(image: borrow []const u8, offset: usize)
+        -> DistroElfProgramHeaderRead {
+    if (offset > image.len) { return DistroElfProgramHeaderRead::Truncated; }
+    let tail = image[offset..<image.len];
+    match user_abi_current() {
+        UserAbi::Lp64 => {
+            if (tail.len < sizeof(KernelElf64ProgramHeader)) {
+                return DistroElfProgramHeaderRead::Truncated;
+            }
+            let mut item: KernelElf64ProgramHeader = kernel_elf_program_header_copy(
+                tail[0..<sizeof(KernelElf64ProgramHeader)]);
+            let mut header: DistroElfProgramHeader = {
+                item.segment_type, item.flags, item.offset as usize,
+                item.virtual_address as usize, item.file_size as usize,
+                item.memory_size as usize, item.alignment as usize
+            };
+            return DistroElfProgramHeaderRead::Read(header);
+        }
+        UserAbi::Ilp32 => {
+            if (tail.len < sizeof(KernelElf32ProgramHeader)) {
+                return DistroElfProgramHeaderRead::Truncated;
+            }
+            let mut item: KernelElf32ProgramHeader = kernel_elf32_program_header_copy(
+                tail[0..<sizeof(KernelElf32ProgramHeader)]);
+            let mut header: DistroElfProgramHeader = {
+                item.segment_type, item.flags, item.offset as usize,
+                item.virtual_address as usize, item.file_size as usize,
+                item.memory_size as usize, item.alignment as usize
+            };
+            return DistroElfProgramHeaderRead::Read(header);
+        }
+    }
+}
+
+// GitHub issue #1081: a PT_LOAD's permission set, closed to the three the
+// mapper installs. There is no case for any other p_flags value, so the
+// mapper has nothing to refuse: distro_elf_load_accept is the only place an
+// ELF's permission bits are judged.
+variant DistroElfAccess { Read; ReadExecute; ReadWrite; }
+
+// GitHub issue #1081: one PT_LOAD as distro_elf_load_accept accepted it.
+// Only that function produces one from program-header bytes; the validator
+// and the mapper both obtain their segments through it, so an acceptance
+// rule is written once. distro_elf_segment_pages gives the page span the
+// validator proved disjoint from every other segment's.
+// virtual_address counts from the start of the user window (DistroElfBase).
+struct DistroElfSegment {
+    offset: usize;
+    file_size: usize;
+    virtual_address: usize;
+    memory_size: usize;
+    access: DistroElfAccess;
+}
+
+// GitHub issue #1081: the plan stays small on purpose. It is copied by
+// value along the exec path, and every copy is a stack temporary: a first
+// version that carried the 16 accepted segments inline (+520 B a copy)
+// overflowed the 16 KiB boot stack in the debug images. The segments are
+// therefore decoded on demand from the plan's metadata window, through the
+// same accept function the validator ran.
+struct DistroElfLoadPlan {
+    image: []const u8;
+    image_length: usize;
+    program_offset: usize;
+    program_count: usize;
+    // Both count from the start of the user window (DistroElfBase).
+    entry: usize;
+    extent: usize;
+    load_segments: usize;
+    // GitHub issue #591: the PT_INTERP string's file offset and length,
+    // including its NUL. Zero length means a static image.
+    interpreter_offset: usize;
+    interpreter_length: usize;
+}
+
+must_use variant DistroElfResult { Invalid; Valid(DistroElfLoadPlan); }
+
+must_use variant DistroElfLoadAccept { Refused; Accepted(DistroElfSegment); }
+
+// GitHub issue #1081: what program-header slot `index` of a plan holds.
+// Refused is reachable only if the plan's metadata window no longer holds
+// the bytes the validator accepted; a slot that is not PT_LOAD is NotLoad.
+must_use variant DistroElfPlanSegment {
+    Refused;
+    NotLoad;
+    Load(DistroElfSegment);
+}
+
+// A PT_LOAD's page span as process_image_map_segments maps it: from the
+// page holding p_vaddr to the page after p_vaddr + p_memsz. The one
+// definition both the validator's disjointness check and the mapper use.
+// Accepted segments end at or below DISTRO_ELF_SPAN_MAX, so the sum cannot
+// wrap.
+fn distro_elf_segment_pages(segment: DistroElfSegment) -> (usize, usize) {
+    let start: usize = segment.virtual_address;
+    let end: usize = start + segment.memory_size;
+    return (start / 4096, (end + 4095) / 4096);
+}
+
+// GitHub issue #1081: every per-segment PT_LOAD rule, in one place. The
+// validator calls it while it accepts an image and the mapper calls it
+// (through distro_elf_plan_segment) for each segment it maps, so the mapper
+// cannot refuse a segment the validator accepted.
+private fn distro_elf_load_accept(item: DistroElfProgramHeader, base: usize,
+                                  length: usize) -> DistroElfLoadAccept {
+    // GitHub issue #1058: the mapper installs only these three permission
+    // sets (PF_R, PF_R|PF_X, PF_R|PF_W); any other is refused here, before
+    // execve's point of no return.
+    let mut access: DistroElfAccess = DistroElfAccess::Read;
+    if (item.flags == 5) {
+        access = DistroElfAccess::ReadExecute;
+    } else if (item.flags == 6) {
+        access = DistroElfAccess::ReadWrite;
+    } else if (item.flags != 4) {
+        return DistroElfLoadAccept::Refused;
+    }
+    let offset: usize = item.offset;
+    let file_size: usize = item.file_size;
+    // GitHub issue #2495: an address below the base wraps to an offset near
+    // the top of usize, which the span bound below refuses; so does an entry.
+    let virtual_address: usize = item.virtual_address - base;
+    let memory_size: usize = item.memory_size;
+    let alignment: usize = item.alignment;
+    if (file_size > memory_size || offset > length ||
+        file_size > length - offset ||
+        memory_size > ~(0 as usize) - virtual_address) {
+        return DistroElfLoadAccept::Refused;
+    }
+    // ELF permits 0/1 (no requirement); otherwise the file and virtual
+    // offsets must agree modulo a power-of-two alignment.
+    if (alignment > 1) {
+        let mask: usize = alignment - 1;
+        if ((alignment & mask) != 0 ||
+            (item.virtual_address & mask) != (offset & mask)) {
+            return DistroElfLoadAccept::Refused;
+        }
+    }
+    // The image extent bound, DISTRO_ELF_SPAN_MAX (#1041), applied per
+    // segment so that every accepted segment's page span is small; the
+    // validator applies it to the maximum again, which this implies.
+    if (virtual_address + memory_size > DISTRO_ELF_SPAN_MAX) {
+        return DistroElfLoadAccept::Refused;
+    }
+    let mut segment: DistroElfSegment = {
+        offset, file_size, virtual_address, memory_size, access
+    };
+    return DistroElfLoadAccept::Accepted(segment);
+}
+
+// The base of the file that a plan was made from, read again as its segments
+// are. A kernel that takes one kind of file has nothing to read.
+private inline fn distro_elf_plan_base(plan: borrow &DistroElfLoadPlan) -> DistroElfBase {
+    match user_fixed_images() {
+        UserFixedImages::Refused => { return DistroElfBase::At(0); }
+        UserFixedImages::From(start) => {
+            match distro_elf_header_read(plan.image) {
+                DistroElfHeaderRead::Invalid => { return DistroElfBase::Refused; }
+                DistroElfHeaderRead::Read(header) => {
+                    return distro_elf_base(header.object_type);
+                }
+            }
+        }
+    }
+}
+
+// GitHub issue #1081: program-header slot `index` of a plan, decoded and
+// judged by distro_elf_load_accept. Slots at or past program_count are
+// NotLoad.
+fn distro_elf_plan_segment(plan: borrow &DistroElfLoadPlan,
+                           index: usize) -> DistroElfPlanSegment {
+    if (index >= plan.program_count || index >= 16) {
+        return DistroElfPlanSegment::NotLoad;
+    }
+    let image = plan.image;
+    let offset: usize = plan.program_offset + index * distro_elf_program_header_bytes();
+    let mut item: DistroElfProgramHeader =
+        match distro_elf_program_header_read(image, offset) {
+            DistroElfProgramHeaderRead::Truncated => {
+                return DistroElfPlanSegment::Refused;
+            }
+            DistroElfProgramHeaderRead::Read(found) => { found }
+        };
+    if (item.segment_type != ELF_PT_LOAD) {
+        return DistroElfPlanSegment::NotLoad;
+    }
+    let base: usize = match distro_elf_plan_base(plan) {
+        DistroElfBase::Refused => { return DistroElfPlanSegment::Refused; }
+        DistroElfBase::At(found) => { found }
+    };
+    match distro_elf_load_accept(item, base, plan.image_length) {
+        DistroElfLoadAccept::Refused => { return DistroElfPlanSegment::Refused; }
+        DistroElfLoadAccept::Accepted(segment) => {
+            return DistroElfPlanSegment::Load(segment);
+        }
+    }
+}
+
+// GitHub issue #1058: no two PT_LOAD segments may share a page. The mapper
+// refuses a page that is already mapped, and it does so after execve's point
+// of no return, where a refusal can only stop the kernel; an image whose
+// segments overlap is refused here instead, while execve can still answer
+// ENOEXEC. GitHub issue #1081: decided over the segments
+// distro_elf_plan_segment yields, the same ones the mapper maps.
+private fn distro_elf_load_pages_disjoint(plan: DistroElfLoadPlan) -> bool borrows(plan) {
+    for i: usize in 0..<16 {
+        match distro_elf_plan_segment(&plan, i) {
+            DistroElfPlanSegment::Refused => { return false; }
+            DistroElfPlanSegment::NotLoad => {}
+            DistroElfPlanSegment::Load(i_segment) => {
+                let (i_first, i_last) = distro_elf_segment_pages(i_segment);
+                for j: usize in 0..<16 {
+                    if (j < i) {
+                        match distro_elf_plan_segment(&plan, j) {
+                            DistroElfPlanSegment::Refused => { return false; }
+                            DistroElfPlanSegment::NotLoad => {}
+                            DistroElfPlanSegment::Load(j_segment) => {
+                                let (j_first, j_last) =
+                                    distro_elf_segment_pages(j_segment);
+                                if (i_first < j_last && j_first < i_last) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// A successful plan retains this exact metadata view through its result.
+// The checked summary ties that result to the caller's source lifetime.
+// Stack- and owner-derived inputs are allowed only while their storage is
+// live; the mapper borrows the plan without retaining its metadata.
+fn distro_elf_validate_with_length(image: []const u8,
+                                   logical_length: usize) -> DistroElfResult borrows(image -> image) {
+    // `image` contains the ELF header and program table. A streaming
+    // source may keep the rest of the file on ext2, so its logical file
+    // length can be larger than this metadata window.
+    let length: usize = logical_length;
+    let mut header: DistroElfHeader = match distro_elf_header_read(image) {
+        DistroElfHeaderRead::Invalid => { return DistroElfResult::Invalid; }
+        DistroElfHeaderRead::Read(found) => { found }
+    };
+    let base: usize = match distro_elf_base(header.object_type) {
+        DistroElfBase::Refused => { return DistroElfResult::Invalid; }
+        DistroElfBase::At(found) => { found }
+    };
+    if (header.machine != distro_elf_machine() || header.version != 1 ||
+        header.header_size as usize != distro_elf_header_bytes() ||
+        header.program_entry_size as usize != distro_elf_program_header_bytes()) {
+        return DistroElfResult::Invalid;
+    }
+
+    let program_offset: usize = header.program_offset;
+    let program_count: usize = header.program_count as usize;
+    if (program_count == 0 || program_count > 16 || program_offset > length) {
+        return DistroElfResult::Invalid;
+    }
+    let table_size: usize = program_count * distro_elf_program_header_bytes();
+    if (table_size > length - program_offset) { return DistroElfResult::Invalid; }
+    if (program_offset > image.len) { return DistroElfResult::Invalid; }
+
+    let mut maximum: usize = 0;
+    let mut load_count: usize = 0;
+    let mut interpreter_offset: usize = 0;
+    let mut interpreter_length: usize = 0;
+    for i: usize in 0..<program_count {
+        let item_offset: usize = program_offset + i * distro_elf_program_header_bytes();
+        let mut item: DistroElfProgramHeader =
+            match distro_elf_program_header_read(image, item_offset) {
+                DistroElfProgramHeaderRead::Truncated => {
+                    return DistroElfResult::Invalid;
+                }
+                DistroElfProgramHeaderRead::Read(found) => { found }
+            };
+        if (item.segment_type == ELF_PT_LOAD) {
+            match distro_elf_load_accept(item, base, length) {
+                DistroElfLoadAccept::Refused => {
+                    return DistroElfResult::Invalid;
+                }
+                DistroElfLoadAccept::Accepted(segment) => {
+                    let end_address: usize =
+                        segment.virtual_address + segment.memory_size;
+                    if (end_address > maximum) { maximum = end_address; }
+                    load_count = load_count + 1;
+                }
+            }
+        }
+        if (item.segment_type == ELF_PT_INTERP) {
+            let offset: usize = item.offset;
+            let file_size: usize = item.file_size;
+            if (base != 0 || interpreter_length != 0 || file_size == 0 ||
+                offset > length || file_size > length - offset) {
+                return DistroElfResult::Invalid;
+            }
+            interpreter_offset = offset;
+            interpreter_length = file_size;
+        }
+    }
+    let entry: usize = header.entry - base;
+    if (load_count == 0 || entry >= maximum || maximum > DISTRO_ELF_SPAN_MAX) {
+        return DistroElfResult::Invalid;
+    }
+    let mut plan: DistroElfLoadPlan = {
+        image, length, program_offset, program_count,
+        entry, maximum, load_count,
+        interpreter_offset, interpreter_length
+    };
+    if (distro_elf_load_pages_disjoint(plan) == false) {
+        return DistroElfResult::Invalid;
+    }
+    return DistroElfResult::Valid(plan);
+}
+
+// GitHub issue #2495: the same for an interpreter, which the pair mapper puts
+// above the program, so a file with a place of its own is Invalid.
+inline fn distro_elf_validate_loader(image: []const u8,
+                                     logical_length: usize) -> DistroElfResult borrows(image -> image) {
+    match distro_elf_validate_with_length(image, logical_length) {
+        DistroElfResult::Invalid => { return DistroElfResult::Invalid; }
+        DistroElfResult::Valid(mut plan) => {
+            match distro_elf_plan_base(&plan) {
+                DistroElfBase::Refused => { return DistroElfResult::Invalid; }
+                DistroElfBase::At(base) => {
+                    if (base != 0) { return DistroElfResult::Invalid; }
+                    return DistroElfResult::Valid(plan);
+                }
+            }
+        }
+    }
+}
+
+// GitHub issue #2495: where a loaded image holds its program header table,
+// from the start of the user window: in the segment that has the table's first
+// byte in the file, or nowhere.
+must_use variant DistroElfTablePlace { Unmapped; At(usize); }
+
+inline fn distro_elf_plan_table(plan: borrow &DistroElfLoadPlan) -> DistroElfTablePlace {
+    for index: usize in 0..<16 {
+        match distro_elf_plan_segment(plan, index) {
+            DistroElfPlanSegment::Refused => {}
+            DistroElfPlanSegment::NotLoad => {}
+            DistroElfPlanSegment::Load(segment) => {
+                if (plan.program_offset >= segment.offset &&
+                    plan.program_offset - segment.offset < segment.file_size) {
+                    return DistroElfTablePlace::At(segment.virtual_address +
+                        (plan.program_offset - segment.offset));
+                }
+            }
+        }
+    }
+    return DistroElfTablePlace::Unmapped;
+}

@@ -1,0 +1,35 @@
+use "kernel/kernel/syscall.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
+use "kernel/arch/@/kernel/frame_ref.tkb";
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/mm/page.tkb";
+fn uart_irq_hang_active_cpu() -> usize { return 0; }
+fn platform_shutdown() {}
+fn kernel_ext2_reclaim_drained_note() {
+}
+fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
+}
+fn kernel_syscall_persistent_shell_active() -> bool {
+    return false;
+}
+fn kernel_syscall_persistent_shell_checkpoint_selected() {
+}
+fn kernel_syscall_private(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        number: usize, x0: usize, x1: usize, x2: usize, x3: usize) -> TestControlAnswer {
+    return TestControlAnswer::Resume(LINUX_EINVAL);
+}
+fn syscall_test_lifecycle_listener_ready_label() -> ListenerReadyLabel {
+    return ListenerReadyLabel::Persistent;
+}
+fn syscall_test_lifecycle_persistent_shell_clear() {
+}
+fn kernel_syscall_persistent_shell_checkpoint_exec_prepare(pid: usize) {
+}
+fn kernel_syscall_persistent_shell_checkpoint_exec_commit(pid: usize) {
+}
+fn syscall_test_lifecycle_extras_exec() {
+}
+fn kernel_syscall_persistent_shell_checkpoint_fork(pid: usize) {
+}

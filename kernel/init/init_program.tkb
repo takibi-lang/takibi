@@ -1,0 +1,66 @@
+// PID 1 from a program that lies in the kernel image, for a machine without a
+// root file system (GitHub issue #1563): the riscv32 kernel, which has no block
+// device. exec.tkb starts PID 1 from ext2.
+//
+// Current limitations (2026-12-24):
+// - When it fails the record stays Constructing: the caller has nothing else
+//   to run.
+// - A static program only: there is no file to take an interpreter from.
+use "kernel/kernel/process.tkb";
+use "kernel/fs/elf_plan.tkb";
+use "kernel/mm/page.tkb";
+use "kernel/mm/address_space.tkb";
+use "kernel/mm/exec_args.tkb";
+use "kernel/mm/process_image.tkb";
+use "kernel/printk/log.tkb";
+use "kernel/init/init_process.tkb";
+
+// Start `init`, which kernel_process_init_create made, from `file`, a whole ELF
+// file in the kernel image. `argv` holds `argc` strings, each with its NUL.
+// The caller makes the record, since a record may not be made while a slice
+// such as `file` is lent.
+fn kernel_init_program_start(init: ProcessHandle, file: []const u8, argv: borrow []const u8, argc: usize)
+        -> KernelInitStartResult !{unsafe} {
+    let mut plan: DistroElfLoadPlan =
+        match distro_elf_validate_with_length(file, file.len) {
+            DistroElfResult::Invalid => {
+                kernel_boot_log("init: the program is no ELF this kernel maps\n");
+                return KernelInitStartResult::NotStarted;
+            }
+            DistroElfResult::Valid(valid) => { valid }
+        };
+    if (plan.interpreter_length != 0) {
+        kernel_boot_log("init: the program asks for an interpreter\n");
+        return KernelInitStartResult::NotStarted;
+    }
+    let mut args = match exec_args_of_strings(argv, argc) {
+        ExecArgsAlloc::OutOfMemory => {
+            kernel_boot_log("init: no page for argv\n");
+            return KernelInitStartResult::NotStarted;
+        }
+        ExecArgsAlloc::Allocated(made) => { made }
+    };
+    let reservation = page_allocation_ordinary();
+    let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] =
+        address_space_leaf_table_slots_ordinary();
+    let mut source: ProcessImageSourceState = ProcessImageSourceState::Absent;
+    let mapped = process_image_map_in_root(&plan, &source, args,
+        scheduled_process_address_space_root_lookup(kernel_process_init_slot(init)),
+        reservation, leaf_table_slots);
+    address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
+    page_allocation_ordinary_end(reservation);
+    exec_args_free(args);
+    match mapped {
+        ProcessImageMapResult::InvalidImage => {
+            kernel_boot_log("init: the program could not be mapped\n");
+            return KernelInitStartResult::NotStarted;
+        }
+        ProcessImageMapResult::OutOfMemory => {
+            kernel_boot_log("init: no memory for the program\n");
+            return KernelInitStartResult::NotStarted;
+        }
+        ProcessImageMapResult::Mapped(pages) => {
+            return kernel_init_image_publish(init, pages);
+        }
+    }
+}

@@ -36,6 +36,7 @@
 const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const FCNTL_SYSCALL: usize = 25;
+const DUP_SYSCALL: usize = 23;
 const F_DUPFD: usize = 0;
 const CLOSE_SYSCALL: usize = 57;
 const OPENAT_SYSCALL: usize = 56;
@@ -155,7 +156,8 @@ private fn syscall_fixture_fd_emfile() -> bool !{unsafe} {
             }
         }
     }
-    if (refusal != LINUX_EMFILE) {
+    // dup(2) too (#2530).
+    if (refusal != LINUX_EMFILE || svc5(DUP_SYSCALL, 0, 0, 0, 0, 0) != LINUX_EMFILE) {
         syscall_fixture_say(bs"syscall-fixture: dup past RLIMIT_NOFILE was not EMFILE\n");
         ok = false;
     }

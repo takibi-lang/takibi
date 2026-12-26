@@ -43,7 +43,7 @@ SHIM = re.compile(
     r"""["']?[^"'\s#]*scripts/qemu\.sh["']?(?:\s|$)"""
     r"""|\[\s*(?:[\w.]+\([^)\n]*)?["'][^"'\n]*scripts/qemu\.sh["']"""
     r"""|^\s*from qemu_vcpu_lease import""", re.M)
-LEASE = re.compile(r"resource_lease_vcpu_acquire|\blease\(")
+LEASE = re.compile(r"resource_lease_vcpu_acquire|\b(?:build_then_)?lease\(")
 
 
 def problems(name, text):

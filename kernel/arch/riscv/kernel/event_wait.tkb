@@ -60,22 +60,22 @@ fn arch_event_notify() {
 // May return early; the caller looks at its predicate again. The hart is
 // read after SIE is clear, when nothing can move the caller to another one.
 fn arch_event_wait() !{may_block} {
-    let found: usize = csrr_sstatus() & RISCV_SSTATUS_SIE;
-    csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
-    let hart: usize = read_tp() & 3;
+    let found: usize = csrr_sstatus();
+    riscv_interrupts_mask();
+    let hart: {0..<RISCV_MAX_HARTS as usize} = riscv_hart_id();
     atomic_word_store(&event_sleeping[hart], 1);
     fence();
     if (atomic_word_load(&event_pending[hart]) == 0) { wfi(); }
     atomic_word_store(&event_sleeping[hart], 0);
     atomic_word_store(&event_pending[hart], 0);
     fence();
-    csrw_sstatus(csrr_sstatus() | found);
+    riscv_interrupts_restore(found);
 }
 
 // Every trap return on this hart, as arm64's ERET does
 // (kernel/arch/riscv/kernel/trap.tkb).
 inline fn riscv_event_trap_return() {
-    atomic_word_store(&event_pending[read_tp() & 3], 1);
+    atomic_word_store(&event_pending[riscv_hart_id()], 1);
 }
 
 // Whether `hart` is between the two stores of `sleeping`.

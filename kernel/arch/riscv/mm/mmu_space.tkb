@@ -18,11 +18,9 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 // and sfence.vma orders it before this hart's later walks. Unlike arm64, a
 // hart may also cache an INVALID entry, so a new leaf is flushed too.
 //
-// Current limitations (2026-12-22):
-// - TYPE-CHECKED, NOT EXECUTED. No riscv image links this file. It is
-//   compiled only in CORE_SET (scripts/buildcheck_riscv32_compile.py), whose
-//   compile stops after type-checking, so no code is generated for it
-//   either. The first image that links the process core runs it first.
+// Current limitations (2026-12-24):
+// - Only the images of kernel/tests/riscv32_core/ link and run this file, with
+//   one hart; what their one program does not reach is only type-checked.
 // - The signatures are those that kernel/mm/address_space.tkb declares
 //   (GitHub issue #2209), and the compiler refuses any other. That a body
 //   does what its signature says is still trusted: nothing derives
@@ -32,7 +30,7 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 //   fence exists.
 // - After mmu_user_leaf_remove, address_space.tkb skips the ASID flush when
 //   the root's ASID is 0. That holds while asid.tkb never gives a live root
-//   0; a mode for harts without ASID bits must keep it or flush there.
+//   0, on a hart without ASID bits too (mm/mmu.tkb's sv32_asid_number_bits).
 // - The process stacks' slots, tables and raw entries are mm/stack_slot.tkb's,
 //   which riscv32-kernel-qemu runs; the mmu_process_stack_* functions here
 //   only take them out of a StackBacking.

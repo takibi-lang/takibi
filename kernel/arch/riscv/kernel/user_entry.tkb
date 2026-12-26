@@ -4,10 +4,11 @@
 // exception_frame.tkb's two exception_restore. The frame carries scause and
 // stval, so nothing here reads either register after interrupts are open.
 //
-// Current limitations (2026-12-23). Keep this list current as call sites
+// Current limitations (2026-12-24). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
-// - Type-checked only: no trap entry calls riscv_user_sync until the vector
-//   that also takes this kernel's interrupts exists (#1844).
+// - riscv32-core-qemu runs programs through it (#1563): system calls, blocking
+//   reads, stack page faults, forks, waits, signals, faults that end a child,
+//   and exits. No program there execs.
 // - One hart runs user programs (user_entry.S).
 // - An instruction page fault is not resolved, as on arm64: it ends the
 //   process with SIGSEGV.

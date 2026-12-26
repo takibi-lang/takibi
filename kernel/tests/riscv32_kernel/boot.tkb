@@ -109,6 +109,7 @@ let mut user_trap_stack: [AtomicWord; 2048] align(16);
 
 // The user program, assembled from this source with llvm-mc-20
 // (--mattr=+m,+a, no C extension) and linked at USER_BASE:
+//     li    sp, 0           ; it uses no stack, and a trap must not care (#2063)
 //     li    a0, 1
 // 1:  auipc a1, %pcrel_hi(msg)
 //     addi  a1, a1, %pcrel_lo(1b)
@@ -118,19 +119,18 @@ let mut user_trap_stack: [AtomicWord; 2048] align(16);
 //     li    a0, 0
 //     li    a7, 93          ; exit(0)
 //     ecall
-// 2:  j     2b
 // msg: .ascii "user: hello from U-mode\n"
 let USER_PROGRAM: [u32; 16] = {
+    0x00000113, // li sp, 0
     0x00100513, // li a0, 1
     0x00000597, // auipc a1, 0
-    0x02458593, // addi a1, a1, 36
+    0x02058593, // addi a1, a1, 32
     0x01800613, // li a2, 24
     0x04000893, // li a7, 64
     0x00000073, // ecall (write)
     0x00000513, // li a0, 0
     0x05d00893, // li a7, 93
     0x00000073, // ecall (exit)
-    0x0000006f, // j .
     0x72657375, 0x6568203a, 0x206f6c6c, 0x6d6f7266, 0x6d2d5520, 0x0a65646f
 };
 // The user page's mapping; the runner's control plants UserCodeWithoutU.
@@ -167,6 +167,10 @@ fn trap_return_address_fail_line() -> []const u8 {
 
 fn trap_saved_state_fail_line() -> []const u8 {
     return bs"FAIL riscv32 frames: frame_saved_state is not the trapped sstatus\n";
+}
+
+fn trap_window_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 frames: a trap left the user-access window open\n";
 }
 
 fn traps_fail_line() -> []const u8 {
@@ -441,8 +445,11 @@ let mut breakpoint_frame_pointer: AtomicWord;
 // SPP 0x100 | SPIE 0x20 | SUM 0x40000, and SPP | SUM (folded: #1645).
 const PROBE_BREAKPOINT_STATE_MASK: usize = 0x40120;
 const PROBE_BREAKPOINT_STATE: usize = 0x40100;
+const PROBE_WINDOW_OPEN: usize = 0x40000;
 let mut breakpoint_return_address: AtomicWord;
 let mut breakpoint_saved_state: AtomicWord;
+// sstatus itself in the handler: the entry has closed the window (#2065).
+let mut breakpoint_live_state: AtomicWord;
 // frame_ref.tkb's stack-word readers name the process core's kernel stack
 // size (kernel/kernel/process.tkb), which the harness does not link; the
 // same value, for them to compile (the harness never calls them).
@@ -458,6 +465,7 @@ fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
     if (atomic_word_load(&riscv_trap_breakpoints) != 1) {
         return;
     }
+    atomic_word_store(&breakpoint_live_state, csrr_sstatus());
     match frame_ref_from_entry(frame_sp, 0) {
         LeveledFrame::El1(frame) => {
             atomic_word_store(&breakpoint_frame_pointer, frame_interrupted_frame_pointer(frame));
@@ -496,6 +504,10 @@ fn traps_check(dtb: usize) {
     if ((atomic_word_load(&breakpoint_saved_state) & PROBE_BREAKPOINT_STATE_MASK)
             != PROBE_BREAKPOINT_STATE) {
         uart_puts(trap_saved_state_fail_line());
+        stop();
+    }
+    if ((atomic_word_load(&breakpoint_live_state) & PROBE_WINDOW_OPEN) != 0) {
+        uart_puts(trap_window_fail_line());
         stop();
     }
     rv_probe_illegal();
@@ -1142,7 +1154,10 @@ fn mmu_check() {
     let satp: usize = csrr_satp();
     if (mmu_root_table_of(satp) != sv32_root_physical()
             || ((satp >> 22) & 0x1FF) != HARNESS_ASID
-            || mmu_asid_bits() != QEMU_ASID_BITS || csrr_satp() != satp) {
+            || mmu_asid_bits() != QEMU_ASID_BITS || csrr_satp() != satp
+            // D4303: QEMU keeps all nine bits, the takibi-hardware core none.
+            || sv32_asid_number_bits(0) != 9 || sv32_asid_number_bits(0x1FF) != 9
+            || sv32_asid_number_bits(0xF) != 4) {
         uart_puts(mmu_satp_fail_line());
         stop();
     }

@@ -1,0 +1,6 @@
+// The boot's first console line, which names the mode the kernel runs in
+// (GitHub issue #2434).
+//
+// Current limitations (2026-12-24):
+// - A name, not a check: nothing here reads CurrentEL.
+inline fn kernel_mode_boot_line() -> *u8 { return "takibi kernel: EL1\n"; }

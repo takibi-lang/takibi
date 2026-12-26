@@ -8,12 +8,16 @@
 // the boot stack, the secondary cores' stacks, then one overflow/IRQ pair
 // per CPU, up to percpu_stack_end.
 //
-// Current limitations (2026-12-22):
-// - Only the arm64 linker scripts (kernel/arch/arm64/boot/link.ld,
-//   link_qemu.ld) define these symbols. No riscv linker script does, so a
-//   riscv image that reaches a user of one fails to link.
-// - Declaring them says nothing about guard pages: process.tkb's
-//   KERNEL_STACK_GUARD_BYTES says which architecture maps one.
+// The lowest page of every run is its guard: the kernel identity of both
+// architectures leaves it unmapped (#1032 point 5, #2501), by the one rule at
+// the end of this file.
+//
+// Current limitations (2026-12-24):
+// - The arm64 linker scripts and the two of kernel/tests/riscv32_core/ lay out
+//   the block. The two of the riscv32 harness have stacks without runs: they
+//   define boot_stack_run_bottom and percpu_stack_end alone, as an empty
+//   block, so nothing is guarded there.
+// - A guard is a guard only once the MMU is on.
 
 // Where entry.S puts SP before any Takibi code runs.
 extern symbol boot_stack_run_bottom;
@@ -35,3 +39,14 @@ extern symbol irq_stack_bottom;
 extern symbol irq_stack_top;
 // The end of the last CPU's overflow/IRQ pair.
 extern symbol percpu_stack_end;
+
+// process.tkb asserts that this is KERNEL_STACK_RUN_BYTES.
+const KERNEL_STATIC_STACK_RUN_BYTES: usize = 0x8000;
+
+// Whether a physical page is a static stack's guard.
+fn static_stack_page_is_guard(pa: usize) -> bool {
+    let low: usize = boot_stack_run_bottom;
+    let high: usize = percpu_stack_end;
+    return pa >= low && pa < high
+        && (pa - low) % KERNEL_STATIC_STACK_RUN_BYTES == 0;
+}

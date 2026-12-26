@@ -8,14 +8,15 @@ stack keeps its whole range. That holds only while every stack's top, where
 SP stands when the stack is empty, is the run's end less 16 and no frame is
 placed above it:
 
-- in both linker scripts, each of boot_stack_top, secondary_stack_top,
+- in each linker script, each of boot_stack_top, secondary_stack_top,
   overflow_stack_top and irq_stack_top is defined once, as `. - 16`, at
   the end of its run;
 - kernel/kernel/process.tkb defines KERNEL_STACK_TOP_RESERVE as 16, places
   a process's first saved SP and its first frames below it, and zeroes the
   word when it fills a fresh stack with poison;
-- both entry files zero the word of each stack a core stands on before
-  anything runs on it;
+- both arm64 entry files zero the word of each stack a core stands on before
+  anything runs on it, and riscv's zeroes the word of every static run before
+  it takes a stack (#2514: only the board's RAM is not 0 at power-on);
 - (no longer here: every idle entry resetting the idle stack's word before
   the loop is the compiler's since #1380 -- kernel_idle_loop takes the
   linear IdleStackClean that only preempt_count_idle_reset mints);
@@ -36,9 +37,21 @@ from pass_line import report_pass
 
 ROOT = Path(__file__).resolve().parent.parent
 LINKERS = ("kernel/arch/arm64/boot/link.ld",
-           "kernel/arch/arm64/boot/link_qemu.ld")
+           "kernel/arch/arm64/boot/link_qemu.ld",
+           "kernel/tests/riscv32_core/link_core_qemu.ld",
+           "kernel/tests/riscv32_core/link_core_soc_i9.ld")
 ENTRIES = ("kernel/arch/arm64/boot/entry.S",
            "kernel/arch/arm64/boot/entry_qemu.S")
+RISCV_ENTRY = "kernel/arch/riscv/boot/entry.S"
+RISCV_CLEAR = """    la    t0, boot_stack_run_bottom
+    la    t1, percpu_stack_end
+    li    t2, 0x8000
+4:  bgeu  t0, t1, 5f
+    add   t0, t0, t2
+    sw    zero, -16(t0)
+    j     4b
+5:
+"""
 PROCESS = "kernel/kernel/process.tkb"
 EXCEPTION_FRAME = "kernel/arch/arm64/kernel/exception_frame.tkb"
 CODEGEN = "lib/llvm_gen.ml"
@@ -89,6 +102,14 @@ def entry_errors(name, text):
     return errors
 
 
+def riscv_entry_errors(text):
+    clear, stack = text.find(RISCV_CLEAR), text.find("    la    sp, ")
+    if clear < 0 or stack < clear:
+        return [f"{RISCV_ENTRY}: the static stacks' preempt words are not all "
+                "zeroed before a stack is taken"]
+    return []
+
+
 def irq_entry_errors(frame_text, codegen_text):
     errors = []
     entries = re.findall(r"exception_entry (\w+) \{(.*?)\n\}", frame_text, re.S)
@@ -112,13 +133,16 @@ def check(files):
     errors += process_errors(files[PROCESS])
     for name in ENTRIES:
         errors += entry_errors(name, files[name])
-    return errors
+    return errors + riscv_entry_errors(files[RISCV_ENTRY])
 
 
 def self_test(files):
     plants = [
         (LINKERS[0], "boot_stack_top = . - 16;", "boot_stack_top = .;"),
         (LINKERS[1], "irq_stack_top = . - 16;", "irq_stack_top = . - 8;"),
+        (LINKERS[3], "overflow_stack_top = . - 16;", "overflow_stack_top = .;"),
+        (RISCV_ENTRY, "    sw    zero, -16(t0)\n", ""),
+        (RISCV_ENTRY, "_start:\n", "_start:\n    la    sp, stack_top\n"),
         (PROCESS, "KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - "
                   "EXC_CONTEXT_SIZE",
          "KERNEL_PROCESS_STACK_SIZE - EXC_CONTEXT_SIZE"),
@@ -142,7 +166,7 @@ def self_test(files):
 
 def main():
     files = {name: (ROOT / name).read_text()
-             for name in LINKERS + ENTRIES + (PROCESS, EXCEPTION_FRAME, CODEGEN)}
+             for name in LINKERS + ENTRIES + (RISCV_ENTRY, PROCESS, EXCEPTION_FRAME, CODEGEN)}
     errors = check(files)
     for error in errors:
         print(f"ERROR kernel-stack-top-reserve: {error}")

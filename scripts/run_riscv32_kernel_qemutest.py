@@ -36,6 +36,8 @@ run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc
     globals, read through QEMU's gdbstub before the guest is killed
     (#1880).
 
+    A misaligned access ends the run (qemu_alignment.py, #2531).
+
 --controls first runs the passing case, then must refuse within its bound:
 a wrong expected line, a kernel start that never reaches main (hung; its refusal must carry
 all four harts' registers with hart 0's pc at _start, #1880), and
@@ -88,16 +90,19 @@ interval and assembly's declared entries, checked on the disassembled
 image. --controls also runs that check's own planted shapes.
 """
 import os
+import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 
+import qemu_alignment
 import slides
 from pass_line import report_pass
-from qemu_vcpu_lease import QEMU, lease
+from qemu_vcpu_lease import QEMU, build_then_lease
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.join(ROOT, "kernel", "tests", "riscv32_kernel")
@@ -178,6 +183,12 @@ TRAP_RETURN_ADDRESS_FAIL = BOOT + (b"FAIL riscv32 frames: frame_return_address"
                                    b" is not the ebreak\n")
 TRAP_SAVED_STATE_FAIL = BOOT + (b"FAIL riscv32 frames: frame_saved_state"
                                 b" is not the trapped sstatus\n")
+# GitHub issue #2065: the breakpoint hook planted to open the user-access
+# window, as a trap entry that leaves SUM alone would hand it over.
+WINDOW_READ = "    atomic_word_store(&breakpoint_live_state, csrr_sstatus());\n"
+WINDOW_OPEN = "    csrw_sstatus(csrr_sstatus() | PROBE_WINDOW_OPEN);\n" + WINDOW_READ
+TRAP_WINDOW_FAIL = BOOT + (b"FAIL riscv32 frames: a trap left the user-access"
+                           b" window open\n")
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
@@ -202,7 +213,7 @@ TRAP = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel", "trap.tkb")
 TRAP_USE = 'use "kernel/arch/@/kernel/trap.tkb";\n'
 TRAP_MASKED = "irq_ordinary_masked());"
 TRAP_ACK = "            riscv_ipi_acknowledge();\n"
-TRAP_SERVE = ("                if (reasons != 0) { "
+TRAP_SERVE = ("            if (reasons != 0) { "
               "riscv_trap_stop_requested(reasons); }\n")
 # GitHub issue #85: arch_event_wait and arch_event_notify
 # (kernel/arch/riscv/kernel/event_wait.tkb). QEMU runs every store in order,
@@ -218,7 +229,7 @@ EVENT_SIE = EVENT_FAIL + b"the wait changed sstatus.SIE\n"
 EVENT_WAIT = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
                           "event_wait.tkb")
 EVENT_USE = 'use "kernel/arch/@/kernel/event_wait.tkb";\n'
-EVENT_RESTORE = "    csrw_sstatus(csrr_sstatus() | found);\n"
+EVENT_RESTORE = "    riscv_interrupts_restore(found);\n"
 # name, what, the text in event_wait.tkb, its plant, the expected line.
 EVENT_PLANTS = [
     ("event-not-set", "a notify that sets no event",
@@ -230,7 +241,8 @@ EVENT_PLANTS = [
      "    csrw_sip(csrr_sip() & (RISCV_WORD_ONES ^ RISCV_SIP_SSIP));\n"
      + EVENT_RESTORE, EVENT_STOP),
     ("event-sets-sie", "a wait that always ends with SIE set",
-     "csrr_sstatus() & RISCV_SSTATUS_SIE;", "RISCV_SSTATUS_SIE;", EVENT_SIE)]
+     "found: usize = csrr_sstatus();", "found: usize = RISCV_SSTATUS_SIE;",
+     EVENT_SIE)]
 # trap.tkb plant: a trap return that sets no event.
 TRAP_EVENT = "    riscv_event_trap_return();\n"
 # GitHub issue #1841 slice 19: one tick inside el1_preempt_spin's loop.
@@ -495,8 +507,8 @@ ROM_MRET = "    mret\n"
 ROM_STAY_M = "    csrr  t0, mepc\n    jr    t0\n"
 
 
-def run(cmd):
-    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
+def run(cmd, cwd=ROOT):
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout + proc.stderr)
         raise SystemExit("FAIL riscv32-kernel-qemu: exit %d: %s"
@@ -755,6 +767,48 @@ def hart_dump(kernel, sock, smp):
     return "\n".join(["hart state at the timeout (gdbstub):"] + lines + rest)
 
 
+# QEMU's RAM is all 0 at power-on; the board's SDRAM is not, and a kernel that
+# read a word before writing it stopped there alone (GitHub issue #2514).
+RAM_BASE, RAM_BYTES = 0x80000000, 8 << 20
+DTB_AT = 0x80600000     # where QEMU 8.2 puts its DTB with -m 8M
+DTB_ROOM = 0x4000       # QEMU refuses to start if a loader's file reaches it
+
+
+def used_bytes():
+    """What each byte of RAM holds at the start; none is 0."""
+    return random.Random(2514).randbytes(RAM_BYTES).replace(b"\0", b"\xa5")
+
+
+def used_ram(kernel):
+    """QEMU arguments that start the ELF `kernel` in RAM that has been used:
+    no byte is 0 from the end of what the file holds, so in .bss, the stacks
+    and every page above, except near QEMU's DTB (used_bytes). The ELF that is booted is a copy whose segments end with the
+    file's bytes, since QEMU zeroes the rest of a segment itself."""
+    with open(kernel, "rb") as f:
+        image = bytearray(f.read())
+    phoff, = struct.unpack_from("<I", image, 28)
+    phentsize, phnum = struct.unpack_from("<HH", image, 42)
+    end = 0
+    for at in range(phoff, phoff + phnum * phentsize, phentsize):
+        kind, _, _, paddr, filesz, _ = struct.unpack_from("<6I", image, at)
+        if kind == 1:  # PT_LOAD
+            struct.pack_into("<I", image, at + 20, filesz)
+            end = max(end, paddr + filesz)
+    if not RAM_BASE < end < DTB_AT:
+        raise SystemExit("FAIL riscv32: %s ends at %#x" % (kernel, end))
+    booted = kernel + ".used-ram"
+    with open(booted, "wb") as f:
+        f.write(image)
+    arguments = []
+    for low, high in ((end, DTB_AT), (DTB_AT + DTB_ROOM, RAM_BASE + RAM_BYTES)):
+        path = "%s.%x" % (booted, low)
+        with open(path, "wb") as f:
+            f.write(used_bytes()[low - RAM_BASE:high - RAM_BASE])
+        arguments += ["-device", "loader,file=%s,addr=%#x,force-raw=on"
+                      % (path, low)]
+    return arguments + ["-kernel", booted]
+
+
 def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
          smp=SMP, cpu=CPU):
     """Return (refusal or None, transcript, seconds). With parks, the
@@ -768,7 +822,8 @@ def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
     t0 = time.monotonic()
     proc = subprocess.Popen(
         [QEMU, "-machine", machine, "-cpu", cpu,
-         "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom, "-kernel", kernel,
+         "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom] + used_ram(kernel)
+        + qemu_alignment.arguments(kernel) + [
          "-nographic", "-monitor", "none", "-serial", "stdio",
          "-chardev", "socket,id=gdb0,path=%s,server=on,wait=off" % sock,
          "-gdb", "chardev:gdb0"],
@@ -863,9 +918,12 @@ def main(argv):
     if platform:
         return main_soc(takibi, out, platform, controls)
     lane = "riscv32-kernel-qemu"
-    lease(SMP)
-    rom = build_rom(os.path.join(out, "rom"))
-    kernel = build_kernel(takibi, os.path.join(out, "kernel"))
+    # The lane's images before the lease (#2486); --controls builds its
+    # plants under it, between their boots.
+    rom, kernel = build_then_lease(
+        lambda: [build_rom(os.path.join(out, "rom")),
+                 build_kernel(takibi, os.path.join(out, "kernel"))],
+        os.path.join(out, "images.json"), SMP)
     bad, text, secs = boot(rom, kernel, EXPECTED, TIMEOUT)
     sys.stdout.write(text.decode(errors="replace"))
     if bad:
@@ -1032,6 +1090,11 @@ def main(argv):
     sepc_next = build_planted_arch(takibi, lane, out, "frame-resume-sepc",
                                    FRAME_RESUME, FRAME_RESUME_USE, main_text,
                                    FRAME_RESUME_SEPC, FRAME_RESUME_SEPC_NEXT)
+    if main_text.count(WINDOW_READ) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, WINDOW_READ, MAIN))
+    window_open = build_kernel(takibi, os.path.join(out, "window-open"),
+                               main_text=main_text.replace(WINDOW_READ, WINDOW_OPEN))
     sstatus_next = build_planted_arch(takibi, lane, out,
                                       "frame-resume-sstatus", FRAME_RESUME,
                                       FRAME_RESUME_USE, main_text,
@@ -1117,6 +1180,8 @@ def main(argv):
              sepc_next, TRAP_RETURN_ADDRESS_FAIL, TIMEOUT, False),
             ("a saved state read from s0 prints its FAIL line", rom,
              sstatus_next, TRAP_SAVED_STATE_FAIL, TIMEOUT, False),
+            ("a handler with the user-access window open prints its FAIL line",
+             rom, window_open, TRAP_WINDOW_FAIL, TIMEOUT, False),
             ("an unhandled S-mode access fault prints the exception "
              "evidence and parks", rom, access_fault, access_fault_evidence,
              TIMEOUT, True),

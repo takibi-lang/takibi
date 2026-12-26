@@ -11174,7 +11174,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "a cast reinterpreting an existing pointer as *io Struct records zero unnecessary-unsafe sites" `Quick
     (expect_unnecessary_unsafe 0
-       "struct packed Used { idx: u16; }
+       "struct packed Used align(2) { idx: u16; }
         fn used_idx_get(queue_mem: *u8) -> u16 !{unsafe} {
             let used: *io Used = unsafe { (queue_mem + 4096) as *io Used };
             return used.idx;
@@ -20758,6 +20758,49 @@ let codegen_tests = [
            (contains_substring body "store i8 0" &&
             not (contains_substring body "store i64 0"))) ["tail"; "dynamic"; "shadow"]);
 
+  (* GitHub issue #2517: the byte loops were half of the riscv32 kernel's
+     instructions. What the loops do is linux_user/range_words' question. *)
+  Alcotest.test_case "slice_copy and zero_fill move narrow integers by words" `Quick
+    (fun () ->
+       let shapes ~triple ~features word =
+         ignore (Llvm_gen.setup_target ~triple ~features ());
+         ignore (gen_codegen {|
+           struct Pair { a: u16; b: u8; }
+           fn bytes(d: []u8, s: []const u8) { slice_copy(d, s); }
+           fn halves(d: []u16, s: []const u16) { slice_copy(d, s); }
+           fn ranged(d: []{0..<9 as u8}, s: []const {0..<9 as u8}) { slice_copy(d, s); }
+           fn wides(d: []u64, s: []const u64) { slice_copy(d, s); }
+           fn bools(d: []bool, s: []const bool) { slice_copy(d, s); }
+           fn pairs(d: []Pair, s: []const Pair) { slice_copy(d, s); }
+           fn clear_bytes(d: []u8) { zero_fill(d); }
+           fn clear_halves(d: []u16) { zero_fill(d); }
+           fn clear_wides(d: []u64) { zero_fill(d); }
+         |});
+         let ir name =
+           match Hashtbl.find_opt Llvm_gen.functions name with
+           | Some (_, fn) -> Llvm.string_of_llvalue fn
+           | None -> Alcotest.failf "missing function %s" name in
+         (* The word access says its alignment, and a test stands before it. *)
+         let words name =
+           let body = ir name in
+           contains_substring body (Printf.sprintf "store i%d " word) &&
+           contains_substring body (Printf.sprintf ", align %d" (word / 8)) &&
+           contains_substring body "_long = icmp uge" in
+         let check expected name =
+           Alcotest.(check bool) (triple ^ " " ^ name) expected (words name) in
+         let by_words = not (String.starts_with ~prefix:"aarch64" triple) in
+         List.iter (check by_words)
+           ["bytes"; "halves"; "ranged"; "clear_bytes"; "clear_halves"];
+         List.iter (check false)
+           ["wides"; "bools"; "pairs"; "clear_wides"];
+         List.iter (fun name ->
+           Alcotest.(check bool) (triple ^ " offsets compared: " ^ name) by_words
+             (contains_substring (ir name) "sc_same = icmp eq"))
+           ["bytes"; "halves"; "ranged"] in
+       shapes ~triple:"riscv32-unknown-none-elf" ~features:"+m,+a" 32;
+       shapes ~triple:"x86_64-pc-linux-gnu" ~features:"" 64;
+       shapes ~triple:"aarch64-none-elf" ~features:"" 64);
+
   Alcotest.test_case
     "offsetof uses the target DataLayout for normal and packed structs"
     `Quick
@@ -25341,6 +25384,37 @@ fn hidden_witnessed() -> usize {
           }") ();
        expect_type_error "irq_masking_guard annotation requires a linear returned guard type"
          "fn issue528_not_guard() -> usize !{irq_masking_guard} { return 0; }" ());
+
+  Alcotest.test_case
+    "issue #2228: a write of sstatus or sie may restore IRQs"
+    `Quick
+    (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+       let base =
+         "linear view G2228[id: usize];
+          fn enable2228() { csrw_sstatus(csrr_sstatus() | 2); }
+          fn mask2228() !{masks_irq} { csrw_sie(csrr_sie() & 1); }
+          fn restore2228(old: usize) !{restores_saved_irq} { csrw_sstatus(old); }
+          fn take2228() -> G2228[1] !{irq_masking_guard} { mask2228(); return view G2228[1]; }
+          fn put2228(g: sink G2228[1]) { restore2228(2); }
+          fn backoff2228() !{requires_irq_unmasked} {}
+          " in
+       let under what = base ^ "fn f() { let g = take2228(); " ^ what ^ " put2228(g); }" in
+       expect_type_error "reaches csrw_sstatus (enable2228 -> csrw_sstatus)"
+         (under "enable2228();") ();
+       expect_type_error "'csrw_sstatus' reaches csrw_sstatus" (under "csrw_sstatus(2);") ();
+       expect_type_error "'csrw_sie' reaches csrw_sie" (under "csrw_sie(0);") ();
+       (* What masks and what puts a saved state back say so. *)
+       expect_ok (under "mask2228(); restore2228(0); let s = csrr_sstatus();") ();
+       expect_ok (base ^ "fn f() { enable2228(); let g = take2228(); put2228(g); enable2228(); }") ();
+       (* #809: csrr_sstatus saves, and a restore puts back what it found. *)
+       expect_type_error "masked them with no guard"
+         (base ^ "fn f() { mask2228(); backoff2228(); }") ();
+       expect_ok (base ^ "fn f() { let s = csrr_sstatus(); mask2228();
+                          restore2228(s); backoff2228(); }") ();
+       (* The read inside a write is no save: the restore after it belongs to
+          the save before the mask. *)
+       expect_ok (base ^ "fn f() { let s = csrr_sstatus(); mask2228();
+                          csrw_sstatus(csrr_sstatus() | 256); restore2228(s); backoff2228(); }") ()));
 
   (* GitHub issue #920: the kernel's IRQ mask moved from DAIF.I to the GIC
      priority mask, an MMIO store the #528/#809 checks cannot see. A
@@ -31589,6 +31663,15 @@ fn check() {
          (* #1675: the kernel tp is reloaded from kernel_tp on a trap from
             U and stored there on a return to U. *)
          "lw\ttp, 0x8c(sp)"; "sw\ttp, 0x8c(sp)" ];
+       List.iter (fun (what, want) ->
+         if not (contains_substring (String.concat "\n" lines) (String.concat "\n" want)) then
+           Alcotest.failf "%s: expected %s in:\n%s" what (String.concat "; " want) text) [
+         (* #2065: SUM is closed and the interrupted value kept in one step. *)
+         "SUM", ["lui\tt1, 0x40"; "csrrc\tt1, sstatus, t1"; "sw\tt1, 0x80(sp)"];
+         (* #2063: SPP answers "from U", not the user's sp. *)
+         "SPP", ["csrrw\tt0, sscratch, zero"; "andi\tt1, t1, 0x100"];
+         (* #2064 *)
+         "reservation", ["lw\tt0, 0x0(sp)"; "sc.w\tzero, t0, (sp)"] ];
        (* sp is reloaded immediately before every sret, and nothing
           writes a CSR after the sstatus write but loads. *)
        let rec scan = function
@@ -31601,6 +31684,36 @@ fn check() {
        scan lines;
        Alcotest.(check int) "two sret paths" 2
          (List.length (List.filter (( = ) "sret") lines)));
+
+  Alcotest.test_case "issue #2511: riscv32 exception_entry tests its stack before it writes to it" `Quick
+    (fun () ->
+       let entry ?(shift = 12) keys = Printf.sprintf
+         "%s const SHIFT: usize = %d;
+          extern symbol spare_top;
+          fn d(frame_sp: usize) -> usize { return frame_sp; }
+          fn over(sp: usize) {}
+          exception_entry e { frame: RvFrame; dispatch: d; %s }"
+         rv_frame_src shift keys in
+       let all = "stack_guard_shift: SHIFT; stack_guard_stack: spare_top;
+          stack_guard_handler: over;" in
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         ignore (gen_codegen (entry all));
+         let asm = Buffer.contents Llvm_gen.raw_asm_buf in
+         List.iter (fun (what, text) ->
+           Alcotest.(check bool) what true (contains_substring asm text)) [
+           "bit 12 of sp less the frame, with no store before the test",
+           "e:\n\tcsrrw\tsp, sscratch, sp\n\tbnez\tsp, .Le_from_u\n\tcsrr\tsp, sscratch\n\taddi\tsp, sp, -144\n\tslli\tsp, sp, 19\n\tbgez\tsp, .Le_stack_overflow\n\tcsrrw\tsp, sscratch, zero\n";
+           "the hart's own spare stack, and the refused sp in a0",
+           ".Le_stack_overflow:\n\tcsrrw\ta0, sscratch, zero\n\taddi\ta0, a0, -144\n\tlla\tsp, spare_top\n\tadd\tsp, sp, tp\n\tmv\ts0, zero\n\tcall\tover\n\tj\t.\n" ];
+         ignore (gen_codegen (entry ""));
+         Alcotest.(check bool) "no keys, no test" false
+           (contains_substring (Buffer.contents Llvm_gen.raw_asm_buf) "stack_overflow");
+         expect_type_error "must give all three"
+           (entry "stack_guard_shift: SHIFT;") ();
+         expect_type_error "unknown key 'stack_guard_hart_shift'"
+           (entry (all ^ " stack_guard_hart_shift: SHIFT;")) ();
+         expect_type_error "not a bit position in a 32-bit address"
+           (entry ~shift:32 all) ()));
 
   (* GitHub issue #1841: after_switch on riscv32 runs on the selected frame's
      stack with SIE clear -- cleared again after dispatch, which may have set
@@ -31619,8 +31732,8 @@ fn check() {
            Alcotest.(check bool) what true (contains_substring asm text)) [
            "entry: dispatch, mask, switch, hook, restore",
            "\tcall\td\n\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n\tmv\ta0, sp\n\tcall\thook\n\tcsrci\tsstatus, 2\n\tlw\tt0, ";
-           "entry without the hook: dispatch, switch, restore",
-           "\tcall\td\n\tmv\tsp, a0\n\tlw\tt0, ";
+           "entry without the hook: dispatch, mask, switch, restore",
+           "\tcall\td\n\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n\tlw\tt0, ";
            "restore: mask, switch, hook, restore",
            "r:\n\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n\tmv\ta0, sp\n\tcall\thook\n\tcsrci\tsstatus, 2\n\tlw\tt0, " ];
          expect_type_error "after_switch"
@@ -48254,10 +48367,11 @@ fn push(h: &mut H, n: usize) { h.len = n; }
       contains "f" "linear struct Irq[unit: usize] { private flags: usize; }
         fn take() -> Irq[0] !{irq_masking_guard} {
           let old = csrr_sie(); csrw_sie(0); let mut g: Irq[0] = { old }; return g; }
-        fn give(g: sink Irq[0]) !{restores_saved_irq} { csrw_sie(g.flags); }
+        fn put_back(flags: usize) !{restores_saved_irq} { csrw_sie(flags); }
+        fn give(g: sink Irq[0]) { put_back(g.flags); }
         fn enable() { csrw_sstatus(csrr_sstatus() | 2); }
-        fn f() { let a = take(); enable(); give(a); csrw_sstatus(csrr_sstatus()); }"
-        [ "[interrupts masked by guard, may unmask]";
+        fn f() { enable(); let a = take(); give(a); csrw_sstatus(csrr_sstatus()); }"
+        [ "[interrupts not known, may unmask]";
           "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ());
     Alcotest.test_case "every public region operation has a row, and no other" `Quick (fun () ->
       let public = Hashtbl.create 64 in
@@ -49647,6 +49761,123 @@ fn op_find(at: usize) -> bool;
         ("fn op_fill(b: borrow [u8; 8..]) ensures init(b[0..<8]) {}\n" ^ sum));
   ]
 
+(* GitHub issue #2160: a struct packed has the alignment that its own
+   align(N) declares, 1 without one. The refusals come from code generation,
+   which knows the layout of the target. *)
+let packed_alignment_tests =
+  let decl = "struct packed H { t: u8; w: u32; h: u16; q: u64; }\n\
+              struct packed A align(8) { q: u64; w: u32; h: [u16; 2]; b: u8; r: u32; }\n\
+              struct no_copy AtomicWord { private value: usize; }\n\
+              struct packed P { t: u8; w: AtomicWord; }\n\
+              struct packed PA align(8) { t: usize; w: AtomicWord; }\n\
+              struct packed L { t: u16; a: [u16; 4]; b: [u8; 3]; }\n\
+              struct Inner { a: u32; b: u32; }\n\
+              struct packed Outer { t: u8; inner: Inner; }\n\
+              struct packed Row align(4) { rows: [H; 2]; }\n\
+              let mut g: H; let mut al: A; let mut p: P; let mut pa: PA;\n\
+              let mut l: L; let mut o: Outer; let mut row: Row;\n\
+              fn word(s: *u32) -> u32 { return *s; }\n\
+              fn sum(s: borrow []u16) -> u16 { let mut n: u16 = 0; for x in s { n = x; } return n; }\n\
+              fn bytes(s: borrow []u8) -> usize { return s.len; }\n" in
+  let targets = [ "riscv32-unknown-none-elf", "+m,+a"; "aarch64-none-elf", "" ] in
+  let with_target (triple, features) f =
+    Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
+      ignore (Llvm_gen.setup_target ~triple ~features ()); f ()) in
+  let refused name fragment src =
+    Alcotest.test_case ("refused: " ^ name) `Quick (fun () ->
+      List.iter (fun target -> with_target target (fun () ->
+        match gen_codegen (decl ^ src) with
+        | _ -> Alcotest.failf "%s accepted on %s" name (fst target)
+        | exception Types.TypeError (_, msg) ->
+            if not (contains_substring msg fragment) then
+              Alcotest.failf "%S does not contain %S" msg fragment)) targets) in
+  let accepted name src =
+    Alcotest.test_case ("accepted: " ^ name) `Quick (fun () ->
+      List.iter (fun target ->
+        with_target target (expect_codegen_ok (decl ^ src))) targets) in
+  (* The accesses of one function of the riscv32 or strict AArch64 object. *)
+  let accesses name triple features src expected =
+    Alcotest.test_case ("accesses: " ^ name) `Quick (fun () ->
+      let seen = disassembled_instructions (disassemble ~features triple src)
+        |> List.filter_map (fun i ->
+             match String.split_on_char '\t' i with
+             | op :: args when List.exists (contains_substring op)
+                   [ "lb"; "lh"; "lw"; "sb"; "sh"; "sw"; "ld"; "st" ]
+                 && not (List.exists (fun a -> contains_substring a "sp") args) ->
+                 Some (String.trim op)
+             | _ -> None)
+        |> List.sort_uniq compare in
+      Alcotest.(check (list string)) name expected seen) in
+  let rv = "riscv32-unknown-none-elf", "+m,+a" in
+  let a64 = "aarch64-none-elf", "" in
+  let h = "struct packed H { t: u8; w: u32; h: u16; q: u64; }\n" in
+  let a = "struct packed A align(8) { q: u64; w: u32; }\n" in
+  let on (triple, features) name src expected =
+    accesses (name ^ ", " ^ triple) triple features src expected in
+  let load = "fn f(p: &H) -> u32 !{mmu_off} { return p.w; }" in
+  let store = "fn f(p: &mut H, v: u64) !{mmu_off} { p.q = v; }" in
+  let elem = "struct packed E { t: u8; a: [u32; 4]; }\n\
+              fn f(p: &mut E, i: {0..<4 as usize}) !{mmu_off} { p.a[i] = p.a[3 - i] + 1; }" in
+  let nested = "struct In { a: u32; }\nstruct packed Out { t: u8; i: In; }\n\
+                fn f(p: &Out) -> u32 !{mmu_off} { return p.i.a; }" in
+  let copied = "struct In { a: u32; b: u32; }\nstruct packed Out { t: u8; i: In; }\n\
+                fn f(p: &Out, q: &mut In) !{mmu_off} { *q = p.i; }" in
+  let half = "fn f(p: &A) -> u32 !{mmu_off} { return p.w; }" in
+  [
+    on rv "load of a field at offset 1" (h ^ load) [ "lbu" ];
+    on a64 "load of a field at offset 1" (h ^ load) [ "ldrb" ];
+    on rv "store of a field at offset 7" (h ^ store) [ "sb" ];
+    on a64 "store of a field at offset 7" (h ^ store) [ "strb" ];
+    on rv "an element of an array field" elem [ "lbu"; "sb" ];
+    on a64 "an element of an array field" elem [ "ldrb"; "strb" ];
+    on rv "a field of a plain struct in a packed one" nested [ "lbu" ];
+    on rv "a plain struct copied out of a packed one" copied [ "lbu"; "sw" ];
+    on rv "align(8) keeps whole words" (a ^ half) [ "lw" ];
+    on a64 "align(8) keeps whole words" (a ^ half) [ "ldr" ];
+    refused "the address of a field" "the address of field 'w' needs 4-byte"
+      "fn f() -> u32 { return word(&g.w); }";
+    refused "an atomic on a field" "the address of field 'w'"
+      "fn f() -> usize { return atomic_word_load(&p.w); }";
+    refused "a slice of an array field" "array field 'a' needs 2-byte"
+      "fn f() -> u16 { return sum(l.a as []u16); }";
+    refused "a subslice of an array field" "a slice of this array needs 2-byte"
+      "fn f() -> u16 { return sum(l.a[0..<2]); }";
+    refused "an array field as a pointer" "array field 'a' needs 2-byte"
+      "fn first(s: *u16) -> u16 { return *s; }\nfn f() -> u16 { return first(l.a); }";
+    refused "the address of an element" "the address of an element needs 2-byte"
+      "fn first(s: *u16) -> u16 { return *s; }\nfn f() -> u16 { return first(&l.a[1]); }";
+    refused "a plain struct in a packed one" "the address of field 'inner'"
+      "fn rd(s: &Inner) -> u32 { return s.b; }\nfn f() -> u32 { return rd(&o.inner); }";
+    refused "a field of a plain struct in a packed one" "the address of field 'b'"
+      "fn f() -> u32 { return word(&o.inner.b); }";
+    refused "a field at an offset that align(N) does not cover"
+      "but only 1 is proven" "fn f() -> u32 { return word(&al.r); }";
+    refused "an io field" "`io` field 'R.w' at offset 1 needs 4-byte"
+      "struct packed R { t: u8; w: io u32; }";
+    refused "an io field that align(N) does not cover" "at offset 2 needs 4-byte"
+      "struct packed R align(4) { t: u16; w: io u32; }";
+    refused "a field through *io" "a volatile (`io`) access needs 4-byte"
+      "fn f(r: *io H) -> u32 { return r.w; }";
+    refused "a store through *io" "a volatile (`io`) access needs 4-byte"
+      "fn f(r: *io H) { r.w = 1; }";
+    refused "an io field of a plain struct in a packed one"
+      "a volatile (`io`) access needs 4-byte"
+      "struct Reg { v: io u32; }\nstruct packed R { t: u8; reg: Reg; }\n\
+       let mut r: R;\nfn f() -> u32 { return r.reg.v; }";
+    accepted "every form with align(N)"
+      "fn f() -> u32 { atomic_word_store(&pa.w, 1); return word(&al.w) + (sum(al.h as []u16) as u32) + (sum(al.h[0..<2]) as u32); }";
+    accepted "bytes of any packed struct"
+      "fn f() -> usize { return bytes(l.b as []u8) + bytes(l.b[1..<3]); }\n\
+       fn t(s: *u8) -> u8 { return *s; }\nfn k() -> u8 { return t(&g.t); }";
+    accepted "the address of a packed struct in a packed one"
+      "fn rd(s: &H) -> u32 { return s.w; }\nfn f() -> u32 { return rd(&row.rows[1]); }";
+    accepted "io fields with align(N), and io bytes"
+      "struct packed R align(4) { w: io u32; t: io u8; }\nlet mut r: R;\n\
+       fn f() -> u32 { r.t = 1; return r.w; }\n\
+       struct packed B { a: u8; b: io u8; }\nlet mut b: B;\nfn k() -> u8 { return b.b; }\n\
+       fn m(x: *io A) -> u32 { return x.w; }";
+  ]
+
 let named_groups_unisolated = [
   "interface-decl", interface_decl_tests;
   "partial-fill", partial_fill_tests;
@@ -49760,6 +49991,7 @@ let named_groups_unisolated = [
   "result-range", result_range_tests;
   "text-search", text_search_tests;
   "wait-queue", wait_queue_tests;
+  "packed-alignment", packed_alignment_tests;
 ]
 
 (* Each Alcotest case represents a fresh compiler invocation. In particular,

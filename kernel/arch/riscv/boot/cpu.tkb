@@ -27,14 +27,15 @@ use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/kernel/csr_bits.tkb";
 use "kernel/arch/@/kernel/irq_ordinary.tkb";
 
-// This hart's index, from tp (#1675: entry.S sets it to the ROM's hart id
+// This hart's index, from tp (#1675: entry.S sets it from the ROM's hart id
 // and parks any hart past the fourth, D58; the generated trap entry reloads
-// it on a trap from U). Masked to two bits and returned refined so per-core
-// arrays index with no check; for every hart that gets here the mask
-// changes nothing. On arm64 this is per platform (which MPIDR field); on
-// riscv the hart id is the arch's own contract.
+// it on a trap from U), refined so that per-core arrays index with no check.
+// On arm64 this is per platform (which MPIDR field); on riscv the hart id is
+// the arch's own contract.
 inline fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} {
-    return read_tp() & 3;
+    static_assert(RISCV_HART_OFFSET_SHIFT == PERCPU_STACK_GROUP_SHIFT,
+                  "tp and kernel_cpu_offset must count the same stack groups");
+    return riscv_hart_id();
 }
 
 // Per core: the mask the latest irq_nest_open found, for the IRQ-return
@@ -111,7 +112,7 @@ inline fn irq_cpu_masked() -> bool {
     return (csrr_sstatus() & RISCV_SSTATUS_SIE) == 0;
 }
 
-inline fn irq_cpu_mask() {
+inline fn irq_cpu_mask() !{masks_irq} {
     csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
 }
 
@@ -134,7 +135,10 @@ inline fn irq_mask_reset_user() {
     irq_ordinary_unmask();
 }
 
-// Waits for an interrupt (`wfi`); callers loop.
-inline fn cpu_wait_for_interrupt() {
+// A park: neutral code's `while (true)` after a terminal report. It waits for
+// nothing, since a wait that tests a flag around it could miss its wake
+// (kernel/arch/riscv/AGENTS.md). Not inline: the image check knows the
+// functions that may hold a wfi by name.
+fn cpu_wait_for_interrupt() {
     wfi();
 }

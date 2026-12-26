@@ -38,8 +38,12 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 
 # HTTP protocol text a driver sends or matches on the wire, and lines host
 # runners print themselves. Not kernel output. "httpd bridge:" is printed by
-# run_kernel_shell_qemu.sh on the host.
-NOT_KERNEL_OUTPUT = ("HTTP/", "Content-Length:", "Host:", "httpd bridge:")
+# run_kernel_shell_qemu.sh on the host. "first: " and "moving: " start the
+# lines of the programs in kernel/tests/riscv32_core/program/: the first gets
+# its name from argv[0], the string of moving.S is in assembly, and the
+# others put their lines together (part() in user.tkb).
+NOT_KERNEL_OUTPUT = ("HTTP/", "Content-Length:", "Host:", "httpd bridge:",
+                     "first: ", "moving: ", "family: ", "files: ", "exec: ")
 
 # A kernel literal shorter than this cannot establish that an expectation
 # names a real line; see this file's header.

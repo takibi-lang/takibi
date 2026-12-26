@@ -176,11 +176,9 @@ const KERNEL_STACK_RUN_PAGES: usize = KERNEL_STACK_PAGES * 2;
 const KERNEL_STACK_RUN_BYTES: usize = KERNEL_STACK_RUN_PAGES * PAGE_SIZE;
 // The guard page at the bottom of every run. This is layout, not a mapping:
 // the poison and its readers leave the page out on every architecture, and
-// only the arch's page tables make an access to it fault. arm64 unmaps it
-// (mm/mmu.tkb). riscv does not yet: its identity maps all of RAM, it has no
-// process stack aliases, and its trap entry has no stack test. There the
-// poison between the guard and the stack would be the only witness, and a
-// write that lands in the guard page would not be seen at all.
+// only the arch's page tables make an access to it fault: mm/mmu.tkb of each
+// architecture leaves out a static stack's, and the process stacks' aliases
+// have none.
 const KERNEL_STACK_GUARD_BYTES: usize = PAGE_SIZE;
 
 // WHICH bit, for the generated exception-entry check. log2 of
@@ -414,7 +412,7 @@ struct ProcessRecord {
     // Linux.
     itimer_real_due: u64;
     itimer_real_interval_ticks: u64;
-    itimer_real_interval_us: usize;
+    itimer_real_interval_us: u64;
     // GitHub issue #1309: CPU time for getrusage and /proc/<pid>/stat, in
     // timer ticks (PROCESS_CPU_TICKS_PER_SECOND). Sampled: the tick charges
     // whichever process it interrupted, by the level it interrupted, so a
@@ -3507,6 +3505,8 @@ fn scheduled_process_table_init() !{unsafe} {
     // exception this kernel takes.
     static_assert(1 << KERNEL_STACK_SHIFT == KERNEL_PROCESS_STACK_SIZE,
                   "KERNEL_STACK_SHIFT must be log2(KERNEL_PROCESS_STACK_SIZE)");
+    static_assert(KERNEL_STATIC_STACK_RUN_BYTES == KERNEL_STACK_RUN_BYTES,
+                  "the static stacks' guard rule must use the run's size");
     // GitHub issue #367: a process slot index is ONE identity, used as the
     // array key by four separate tables. Three files carried prose saying
     // their constant "must match" this one, and nothing checked it -- so
@@ -10761,7 +10761,7 @@ private let mut kernel_process_itimer_due: AtomicU64Cell;
 struct ProcessItimerReal {
     due: u64;
     interval_ticks: u64;
-    interval_us: usize;
+    interval_us: u64;
 }
 
 // Replace the caller's ITIMER_REAL with `timer` (due 0 disarms) and answer

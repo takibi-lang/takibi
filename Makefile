@@ -466,8 +466,11 @@ KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # #1630) are compiled only into the production images, which run no unused
 # check: production files keep functions only the test root calls.
 # kernel/lib/private_syscall.tkb (#1726) holds constants only, which the
-# unused check does not read.
+# unused check does not read. kernel/mm/device_window.tkb (#1563): no arm64
+# platform has a device window; kernel/drivers/video/fbdev.tkb, on riscv32,
+# makes the one there is.
 KERNEL_UNUSED_EXEMPT := \
+	kernel/mm/device_window.tkb \
 	kernel/lib/private_syscall.tkb \
 	kernel/init/production.tkb \
 	kernel/init/production_workload.tkb \
@@ -508,8 +511,12 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/lib/slotmap.tkb \
 	kernel/mm/user_fault_kind.tkb \
 	kernel/mm/user_protection.tkb \
+	kernel/drivers/video/framebuffer_answer.tkb \
+	kernel/arch/arm64/kernel/framebuffer.tkb \
 	kernel/net/netconfig.tkb
 KERNEL_UNUSED_CHECKED := \
+	kernel/drivers/video/framebuffer_absent.tkb \
+	kernel/arch/arm64/kernel/root_medium.tkb \
 	kernel/arch/arm64/boot/cpu.tkb \
 	kernel/arch/arm64/kernel/user_abi_current.tkb \
 	kernel/arch/arm64/kernel/syscall_number.tkb \
@@ -521,6 +528,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/kernel/arch_frame.tkb \
 	kernel/arch/arm64/kernel/frame_record.tkb \
 	kernel/arch/arm64/kernel/barrier.tkb \
+	kernel/arch/arm64/kernel/kernel_mode.tkb \
 	kernel/arch/arm64/kernel/cache_geometry.tkb \
 	kernel/arch/arm64/kernel/exception_evidence.tkb \
 	kernel/arch/arm64/kernel/el1_resume_probe.tkb \
@@ -533,6 +541,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/mm/asid.tkb \
 	kernel/mm/asid_boot_config.tkb \
 	kernel/arch/arm64/mm/user_pte.tkb \
+	kernel/arch/arm64/mm/user_sigreturn.tkb \
 	kernel/arch/arm64/mm/user_fault.tkb \
 	kernel/arch/arm64/mm/stack_slot.tkb \
 	kernel/arch/arm64/mm/mmu.tkb \
@@ -546,8 +555,11 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/drivers/serial/terminal_echo_ring.tkb \
 	kernel/drivers/serial/terminal_io.tkb \
 	kernel/drivers/serial/terminal_state.tkb \
+	kernel/fs/elf32.tkb \
 	kernel/fs/elf64.tkb \
+	kernel/fs/elf_plan.tkb \
 	kernel/fs/ext2/ext2.tkb \
+	kernel/fs/ext2/file_map.tkb \
 	kernel/fs/ext2/mutation_lock.tkb \
 	kernel/fs/ext2/ext2_syscall.tkb \
 	kernel/fs/procfs.tkb \
@@ -555,6 +567,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/init/boot_prologue.tkb \
 	kernel/init/contention_probes.tkb \
 	kernel/init/exec.tkb \
+	kernel/init/init_process.tkb \
 	kernel/init/ext2_fixture.tkb \
 	kernel/init/pool_space.tkb \
 	kernel/init/secondary_boot.tkb \
@@ -750,7 +763,7 @@ COMMON_LINUX_PRINT_BASE  := $(LINUX_USER_DIR)/common/print.tkb $(LINUX_USER_DIR)
 # native process starts in a few milliseconds, so batching buys nothing.
 # This split-not-batched shape is the template to follow when adding new
 # linux_user/ tests for a new algorithm or data structure.
-LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32_validate user_abi syscall_rv32 bump percpu page_pool \
+LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32_validate u64_div user_abi syscall_rv32 bump percpu page_pool \
                              freelist_pool freelist_generic slotmap refcount_slotmap growable_pool \
                              intrusive_pool intrusive_pool_portable pool_container branded_cell page_run tcp_pool_shape \
                              hello print_int print_hex print_ptr mem array struct struct_refined \
@@ -758,7 +771,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              sizeof_offsetof int64 bitops indexed_view tcp_conn_view \
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
-                             callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
+                             callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice range_words slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
                              bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
@@ -781,8 +794,12 @@ LINUX_USER_OBJS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIV
 # these transitively at compile time) for the tests above that `use` a shared file
 # outside their own directory.
 $(LINUX_USER_DIR)/checked_usize/checked_usize_exe.o: $(LINUX_USER_DIR)/common/checked_usize.tkb
-$(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: $(LINUX_USER_DIR)/common/elf64_validate.tkb $(LINUX_USER_DIR)/common/checked_usize.tkb kernel/fs/elf64.tkb
-$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: kernel/fs/elf32.tkb
+# GitHub issue #1563: the kernel's ELF rules, tested once in each class.
+ELF_PLAN_TKB := kernel/fs/elf_plan.tkb kernel/fs/elf64.tkb kernel/fs/elf32.tkb kernel/lib/user_abi.tkb
+$(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: $(LINUX_USER_DIR)/common/elf64_validate.tkb $(LINUX_USER_DIR)/common/checked_usize.tkb $(ELF_PLAN_TKB)
+$(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
+$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: $(ELF_PLAN_TKB) kernel/arch/riscv/kernel/user_abi_current.tkb kernel/platform/soc_i9/mmu_layout.tkb
+$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
 $(LINUX_USER_DIR)/user_abi/user_abi_exe.o: kernel/lib/user_abi.tkb kernel/lib/user_abi_layout.tkb kernel/lib/user_abi_words.tkb
 $(LINUX_USER_DIR)/syscall_rv32/syscall_rv32_exe.o: kernel/lib/syscall_number_rv32.tkb
 $(LINUX_USER_DIR)/page_pool/page_pool_exe.o: $(LINUX_USER_DIR)/page_pool/page_pool_core.tkb
@@ -808,7 +825,7 @@ $(LINUX_USER_DIR)/lz4/lz4_exe.o: kernel/lib/lz4.tkb kernel/lib/lz4_image.tkb $(L
 LINUX_USER_SLIDES_FIXTURE := $(LINUX_USER_BUILD_DIR)/slides/deck.tks
 $(LINUX_USER_SLIDES_FIXTURE): scripts/slides.py
 	python3 scripts/slides.py test-deck $@
-$(LINUX_USER_DIR)/slide_deck/slide_deck_exe.o: kernel/lib/slide_deck.tkb $(LINUX_USER_SLIDES_FIXTURE)
+$(LINUX_USER_DIR)/slide_deck/slide_deck_exe.o: kernel/lib/slide_deck.tkb kernel/tests/riscv32_core/program/fb_line.tkb $(LINUX_USER_SLIDES_FIXTURE)
 $(LINUX_USER_DIR)/wait_status/wait_status_exe.o: kernel/kernel/wait_status.tkb
 $(LINUX_USER_DIR)/wait_status/wait_status_exe.o: LINUX_USER_EXTRA_SRCS := kernel/kernel/wait_status.tkb
 $(LINUX_USER_DIR)/signal_probe_gate/signal_probe_gate_exe.o: kernel/lib/signal_probe_gate.tkb
@@ -900,6 +917,9 @@ $(LINUX_USER_DIR)/checked_u64/checked_u64_exe.o: LINUX_USER_EXTRA_SRCS := kernel
 $(LINUX_USER_DIR)/riscv_user_pte/riscv_user_pte_exe.o: kernel/arch/riscv/arch.tkb kernel/arch/riscv/mm/user_pte.tkb kernel/arch/riscv/mm/user_fault.tkb kernel/mm/user_protection.tkb kernel/mm/user_fault_kind.tkb
 $(LINUX_USER_DIR)/riscv_user_pte/riscv_user_pte_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
 
+# GitHub issue #2517: the ranges check that riscv32-bare-qemu also runs.
+$(LINUX_USER_DIR)/range_words/range_words_exe.o: kernel/tests/riscv32_bare/range_words_test.tkb
+
 # GitHub issue #1227: SipHash-2-4 against the reference vector.
 $(LINUX_USER_DIR)/chacha20/chacha20_exe.o: kernel/lib/chacha20.tkb
 $(LINUX_USER_DIR)/siphash/siphash_exe.o: kernel/lib/siphash.tkb
@@ -965,7 +985,7 @@ EXT2_HOST_DIR := $(LINUX_USER_DIR)/ext2_host
 EXT2_HOST_OBJECT := $(EXT2_HOST_DIR)/ext2_host_exe.o
 EXT2_HOST_CALLGRAPH := _build/ext2-host.facts/callgraph.tsv
 EXT2_HOST_EXTRA_SRCS := kernel/lib/execution_model.tkb $(EXT2_HOST_DIR)/host_support.tkb $(EXT2_HOST_DIR)/ram_disk.tkb
-EXT2_HOST_PREREQS := kernel/lib/wall_clock.tkb kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/drivers/block/block_store.tkb kernel/arch/arm64/kernel/block_store_size.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
+EXT2_HOST_PREREQS := kernel/lib/wall_clock.tkb kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/file_map.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/drivers/block/block_store.tkb kernel/arch/arm64/kernel/block_store_size.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
 # The host object and its signature evidence are one build. Its depfile is
 # kept as the source-coverage record of an up-to-date build (#1976). A missing
 # callgraph rebuilds just this host object, including during an upgrade
@@ -1231,6 +1251,7 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/ext2_host.py nearfull
 	@python3 scripts/ext2_host.py fullgroup
 	@python3 scripts/ext2_host.py holes
+	@python3 scripts/ext2_host.py readcost
 	@python3 scripts/ext2_host.py groups
 	@python3 scripts/ext2_host.py times
 	@python3 scripts/ext2_host.py hostile
@@ -1432,7 +1453,7 @@ KERNEL_PROCESS_IMAGE_TKB := $(KERNEL_DIR)/mm/process_image.tkb
 KERNEL_PROCESS_TKB      := $(KERNEL_DIR)/kernel/process.tkb
 KERNEL_FD_TABLE_TKB     := $(KERNEL_DIR)/kernel/fd_table.tkb
 KERNEL_SYSCALL_TKB      := $(KERNEL_DIR)/kernel/syscall.tkb
-KERNEL_ELF64_TKB        := $(KERNEL_DIR)/fs/elf64.tkb
+KERNEL_ELF64_TKB        := $(KERNEL_DIR)/fs/elf_plan.tkb $(KERNEL_DIR)/fs/elf64.tkb $(KERNEL_DIR)/fs/elf32.tkb
 KERNEL_MEMORY_BLOCK_TKB := $(KERNEL_DIR)/drivers/block/memory.tkb
 KERNEL_EXT2_TKB         := $(KERNEL_DIR)/fs/ext2/ext2.tkb
 KERNEL_EXT2_MUTATION_LOCK_TKB := $(KERNEL_DIR)/fs/ext2/mutation_lock.tkb
@@ -4454,6 +4475,11 @@ fpga-i9-hdmi-fb:
 fpga-i9-hdmi-slides:
 	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh hdmi-slides $(SLIDES)
+## The same check of the linked kernel, whose keys arrive as interrupts.
+.PHONY: fpga-i9-hdmi-core-slides
+fpga-i9-hdmi-core-slides:
+	@$(WORKER_LAND_WAIT)
+	scripts/fpga_i9.sh hdmi-core-slides $(SLIDES)
 fpga-i9-term:
 	scripts/fpga_i9.sh term
 fpga-hw-ci:
@@ -4486,7 +4512,7 @@ riscv-tier:
 
 ## riscvcheck: allcheck's RISC-V lane (maintainer decision D54, #1668).
 ## When scripts/riscv_tier.py classifies origin/main...HEAD as software or
-## full, it runs riscv32-bare-qemu and riscv32-kernel-qemu (#1671) under run_lane.sh (the full tier's RTL
+## full, it runs riscv32-bare-qemu, riscv32-kernel-qemu (#1671) and riscv32-core-qemu (#1841) under run_lane.sh (the full tier's RTL
 ## lanes and the FPGA lanes stay weekly / on request, docs/RISCV_TIERS.md).
 ## At tier none, under GitHub Actions (whose image installs no
 ## qemu-system-riscv32), or with no origin/main to classify against,
@@ -4502,9 +4528,9 @@ riscvcheck:
 	else tier="none (no origin/main)"; fi; \
 	echo "riscvcheck: RISC-V tier $$tier"; \
 	case "$$tier" in \
-	  software|full) bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory riscv32-bare-qemu riscv32-kernel-qemu ;; \
+	  software|full) bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory riscv32-bare-qemu riscv32-kernel-qemu riscv32-core-qemu ;; \
 	  none*) bash scripts/lane_timing.sh record $@ "$$(bash scripts/lane_timing.sh now)" 0 0 || exit 1; \
-	    echo "SKIP riscvcheck: RISC-V tier $$tier, riscv32-bare-qemu and riscv32-kernel-qemu not run (skip receipt written)" ;; \
+	    echo "SKIP riscvcheck: RISC-V tier $$tier, riscv32-bare-qemu, riscv32-kernel-qemu and riscv32-core-qemu not run (skip receipt written)" ;; \
 	  *) echo "FAIL riscvcheck: unexpected tier '$$tier'" >&2; exit 1 ;; \
 	esac
 
@@ -4579,6 +4605,22 @@ riscv32-kernel-qemu: build
 riscv32-kernel-qemu-controls: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --controls $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu-controls
 
+## The first riscv32 image that links the memory and process core (#1841),
+## on the same QEMU machine with one hart. riscvcheck runs it; the -controls
+## target plants its faults.
+.PHONY: riscv32-core-qemu riscv32-core-qemu-controls
+riscv32-core-qemu: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/qemu
+riscv32-core-qemu-controls: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --controls $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/qemu-controls
+## #1628: slides from the linked kernel on the takibi-hardware SoC's
+## simulation. Minutes; in no aggregate, as riscv32-kernel-soc-slides.
+.PHONY: riscv32-core-soc-slides riscv32-core-soc-slides-controls
+riscv32-core-soc-slides: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --soc $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/soc-slides
+riscv32-core-soc-slides-controls: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --soc --controls $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/soc-slides-controls
+
 ## The same harness on the takibi-hardware SoC's Verilator simulation, one
 ## hart (#1628 W1), and with the framebuffer driver attached in the kernel
 ## (W2). Minutes each; in no aggregate.
@@ -4614,3 +4656,4 @@ riscv32-roots-compile: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu-compile
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform soc $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-compile
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform soc-slides $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-slides-compile
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --compile-only $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/compile

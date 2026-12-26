@@ -1,0 +1,7 @@
+// The boot's first console line, which names the mode the kernel runs in
+// (GitHub issue #2434).
+//
+// Current limitations (2026-12-24):
+// - A name, not a check: S-mode code cannot read its own mode. entry.S proves
+//   it, by a trap that only S-mode takes, before main.
+inline fn kernel_mode_boot_line() -> *u8 { return "takibi kernel: S-mode\n"; }

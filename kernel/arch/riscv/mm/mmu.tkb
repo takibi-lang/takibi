@@ -1,6 +1,7 @@
 use "kernel/arch/@/arch.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/platform/soc_i9/mmu_layout.tkb";
+use "kernel/kernel/stack_symbols.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
 
 // GitHub issue #1841: the riscv32 MMU operations neutral code names as
@@ -12,17 +13,16 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 // are in mm/mmu_space.tkb, since the harness links this file without
 // kernel/mm; the process stack window's slots are in mm/stack_slot.tkb.
 //
-// Current limitations (2026-12-22):
-// - mmu_asid_bits may only run with translation on. The privileged spec
-//   leaves a nonzero satp field with MODE = Bare UNSPECIFIED, but
-//   kernel/mm/asid.tkb's asid_init calls it before the first root exists;
-//   no riscv image runs asid_init yet.
-// - The takibi-hardware core implements no ASID bits (ASIDLEN 0), and
-//   kernel/mm/asid.tkb has no mode for that yet. mmu_activate_root is
-//   ready for it: it flushes when satp did not keep the ASID, and always
-//   for ASID 0. mm/mmu_space.tkb names what else such a mode must settle.
-// - The static stacks have no guard pages: no riscv linker script lays out
-//   the stack runs arm64's mmu_identity_page_is_stack_guard names.
+// Current limitations (2026-12-24):
+// - kernel/mm/asid.tkb's asid_init calls mmu_asid_bits before the first root
+//   exists. The privileged spec leaves a nonzero satp field with MODE = Bare
+//   UNSPECIFIED, so the width it reads there is what QEMU and the
+//   takibi-hardware core do, not what the spec promises.
+// - On a hart without ASID bits (ASIDLEN 0, the takibi-hardware core) the
+//   numbers are software's only and every switch flushes this hart's TLB. A
+//   hart with exactly one ASID bit has no number to give a second root:
+//   kernel/mm/asid.tkb starts at 2, so its first process start would ask for
+//   a rollover for ever. No hart this kernel runs on has one.
 // - Every flush here is THIS hart only (mmu_tlb_invalidate_all, the
 //   per-page and per-ASID flushes). arm64's tlbi ... is forms reach every
 //   core; on riscv a page released after an unmap may still be cached by
@@ -34,28 +34,41 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 //   them all; on riscv each stopped hart must sfence.vma before it runs
 //   user code again (D58: a remote fence is an IPI plus a local
 //   sfence.vma). That step belongs to the riscv world-stop path (#1841
-//   plan slice 8) and is not built yet; no riscv image runs asid.tkb.
+//   plan slice 8) and is not built yet; the riscv images
+//   that run asid.tkb have one hart.
 
 private const SV32_SATP_ASID_SHIFT: usize = 22;
 private const SV32_SATP_ASID_MASK: usize = 0x1FF;
+private const SV32_SATP_ASID_BITS: usize = 9;
 
-// The ASID width this hart implements, from 0 to 9 bits on Sv32 (ASIDLEN):
-// write ones to satp.ASID, read back which bits stuck, restore satp, as
-// Linux's riscv asids_init does. The root and mode are unchanged, so the
-// translation in use is the same; the flush drops entries the probe's
-// ASID may have tagged.
-fn mmu_asid_bits() -> usize {
-    let old: usize = csrr_satp();
-    csrw_satp(old | (SV32_SATP_ASID_MASK << SV32_SATP_ASID_SHIFT));
-    let mut field: usize = (csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK;
-    csrw_satp(old);
-    sfence_vma();
+// The width of the numbers kernel/mm/asid.tkb hands out, from the satp.ASID
+// bits that stuck. A hart that keeps none still gets the full field's
+// numbers: with a width of 0 the allocator had no number for any process, and
+// each start asked for a rollover until the stack ran into .bss (defect
+// D4303). Such a number never reads back from satp, so mmu_activate_root
+// flushes on every switch, as Linux does when it has too few ASIDs.
+fn sv32_asid_number_bits(kept: usize) -> usize {
+    if (kept == 0) { return SV32_SATP_ASID_BITS; }
+    let mut field: usize = kept;
     let mut bits: usize = 0;
     while ((field & 1) != 0) {
         bits = bits + 1;
         field = field >> 1;
     }
     return bits;
+}
+
+// Write ones to satp.ASID, read back which bits stuck, restore satp, as
+// Linux's riscv asids_init does. The root and mode are unchanged, so the
+// translation in use is the same; the flush drops entries the probe's
+// ASID may have tagged.
+fn mmu_asid_bits() -> usize {
+    let old: usize = csrr_satp();
+    csrw_satp(old | (SV32_SATP_ASID_MASK << SV32_SATP_ASID_SHIFT));
+    let kept: usize = (csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK;
+    csrw_satp(old);
+    sfence_vma();
+    return sv32_asid_number_bits(kept);
 }
 
 // Every TLB entry on this hart, every ASID (see the limitation above).
@@ -130,13 +143,16 @@ fn mmu_tlb_invalidate_asid(asid: usize) {
 // (kernel/arch/arm64/mm/mmu.tkb): RAM is an identity of 4 MiB megapages,
 // read-write and never executable, except the megapage that holds the
 // kernel text. That one is a leaf table of 4 KiB pages, shared by every
-// root, whose text pages are read-execute and never writable. RISC-V has no
+// root, whose text pages are read-execute and never writable. The guard pages
+// of the static stacks (#2501, kernel/kernel/stack_symbols.tkb) are left out of
+// it, and of a second leaf table for the next megapage when the stacks reach
+// into that one. RISC-V has no
 // SCTLR_EL1.WXN: these flags alone keep a page from being both writable and
 // executable. Kernel leaves are global (G), the same in every root, never U,
 // and have A and D set, so no hart has to fault to update them.
 //
 // The linker script page-aligns both ends of the text and asserts that it
-// lies in one megapage.
+// lies in one megapage, and that the stacks end in that one or the next.
 extern symbol kernel_text_start;
 extern symbol kernel_text_end;
 
@@ -147,8 +163,25 @@ private const SV32_KERNEL_ROOT_FIRST: usize = KERNEL_RAM_VA / 0x400000;
 // part of it the machine has, as on arm64.
 private const SV32_KERNEL_ROOT_END: usize = KERNEL_STACK_ALIAS_BASE / 0x400000;
 
-// The page-table walker reads it.
-private let mut kernel_identity_text_leaf: [AtomicWord; 1024] align(4096);
+// The two leaf tables, the text's megapage first. The page-table walker reads
+// them.
+private let mut kernel_identity_leaves: [AtomicWord; 2048] align(4096);
+
+// The megapage the static stacks end in; the text's when the image has none
+// that are guarded.
+private fn mmu_stack_megapage() -> usize {
+    if (percpu_stack_end == boot_stack_run_bottom) { return kernel_text_start >> 22; }
+    return (percpu_stack_end - 1) >> 22;
+}
+
+// The identity's leaf entry for one page of a megapage that has a leaf table.
+private fn mmu_identity_page_entry(pa: usize) -> usize {
+    if (pa >= kernel_text_start && pa < kernel_text_end) {
+        return (pa >> 2) | SV32_KERNEL_RX_FLAGS;
+    }
+    if (static_stack_page_is_guard(pa)) { return 0; }
+    return (pa >> 2) | SV32_KERNEL_RW_FLAGS;
+}
 
 // The leaf tables of the process stack window (mm/stack_slot.tkb), one per
 // root entry from SV32_KERNEL_ROOT_END, 0 where none is linked. Written at
@@ -177,16 +210,17 @@ fn mmu_stack_window_link(index: usize, leaf_physical: usize) {
     }
 }
 
-// Built once, translation off, before the first root.
+// Built once, translation off, before the first root. The atomic accessors
+// need the MMU, so this and mmu_init_root_physical, which also builds root 0,
+// use the raw entry helpers.
 fn mmu_init_kernel_identity_tables() {
-    let block: usize = (kernel_text_start >> 22) << 22;
+    let leaves: usize = (&kernel_identity_leaves[0]) as usize;
+    let text_block: usize = (kernel_text_start >> 22) << 22;
+    let stack_block: usize = mmu_stack_megapage() << 22;
     for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
-        let pa: usize = block + (i << 12);
-        if (pa >= kernel_text_start && pa < kernel_text_end) {
-            atomic_word_store(&kernel_identity_text_leaf[i], (pa >> 2) | SV32_KERNEL_RX_FLAGS);
-        } else {
-            atomic_word_store(&kernel_identity_text_leaf[i], (pa >> 2) | SV32_KERNEL_RW_FLAGS);
-        }
+        sv32_entry_write(leaves, i, mmu_identity_page_entry(text_block + (i << 12)));
+        sv32_entry_write(leaves + SV32_TABLE_ENTRY_COUNT * sizeof(usize), i,
+                         mmu_identity_page_entry(stack_block + (i << 12)));
     }
 }
 
@@ -202,10 +236,15 @@ fn mmu_init_root_physical(root_physical: usize) {
                   SV32_KERNEL_ROOT_END + SV32_STACK_ROOT_COUNT <= SV32_TABLE_ENTRY_COUNT,
                   "the kernel identity follows the user window, and the stack window it, inside the root");
     let text_index: usize = kernel_text_start >> 22;
-    let text_leaf: usize = (&kernel_identity_text_leaf[0]) as usize;
+    let text_leaf: usize = (&kernel_identity_leaves[0]) as usize;
+    let window_leaves: usize = (&stack_window_leaves[0]) as usize;
+    let stack_index: usize = mmu_stack_megapage();
+    let stack_leaf: usize = text_leaf + SV32_TABLE_ENTRY_COUNT * sizeof(usize);
     for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
         if (i == text_index) {
             sv32_entry_write(root_physical, i, (text_leaf >> 2) | SV32_ENTRY_VALID);
+        } else if (i == stack_index) {
+            sv32_entry_write(root_physical, i, (stack_leaf >> 2) | SV32_ENTRY_VALID);
         } else if ((i >= SV32_KERNEL_ROOT_FIRST && i < SV32_KERNEL_ROOT_END)
                    || platform_device_megapage(i)) {
             sv32_entry_write(root_physical, i, (i << 20) | SV32_KERNEL_RW_FLAGS);
@@ -214,7 +253,7 @@ fn mmu_init_root_physical(root_physical: usize) {
         }
     }
     for i: usize in 0..<SV32_STACK_ROOT_COUNT {
-        let window_leaf: usize = atomic_word_load(&stack_window_leaves[i]);
+        let window_leaf: usize = sv32_entry_read(window_leaves, i);
         if (window_leaf != 0) {
             sv32_entry_write(root_physical, (SV32_KERNEL_ROOT_END + i) % SV32_TABLE_ENTRY_COUNT,
                              (window_leaf >> 2) | SV32_ENTRY_VALID);

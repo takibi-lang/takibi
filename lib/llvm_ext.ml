@@ -21,6 +21,11 @@ external allocated_type : Llvm.llvalue -> Llvm.lltype
 external enable_stack_size_section : Llvm_target.TargetMachine.t -> unit
   = "takibi_llvm_enable_stack_size_section" [@@noalloc]
 
+(* #2155: the ConstantHoisting pass of every later code generation in this
+   process, so each compilation says what it wants. *)
+external set_constant_hoisting : bool -> unit
+  = "takibi_llvm_set_constant_hoisting"
+
 (* #1596: lib/llvm_target_stubs.cpp writes TargetOptions at the offsets of
    the LLVM headers it was compiled against.  If the opam bindings link a
    different LLVM major, those writes land at wrong offsets (an unpinned

@@ -13,10 +13,8 @@
 // interrupt again, as uart_irq_affinity.tkb requires of PL011.
 //
 // Current limitations (2026-12-20):
-// - Only QEMU virt's ns16550 has run this, and only its register
-//   operations (riscv32-bare-qemu's console probe); the service itself
-//   runs in no riscv lane until the riscv kernel takes interrupts from a
-//   PLIC (#50).
+// - Only QEMU virt's ns16550 has run this: receive and transmit, through
+//   the PLIC (riscv32-core-qemu, #1844 slice 27). No lane sends a BREAK.
 // - No overrun, parity or framing count: OE/PE/FE are cleared by the LSR
 //   read and the byte, if any, is delivered as received.
 use "kernel/lib/diagnostic_ring.tkb";

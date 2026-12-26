@@ -4,8 +4,8 @@ Maintainer decision on #1556 (2026-12-09): an RTL change runs the full
 set (Verilator RTL run, FPGA board, QEMU); a compiler or software change
 runs only qemu-system-riscv32 and the FPGA board; the full set also runs
 weekly beside the #1158 measurement notice, as a separate job and never
-inside land. This note maps change classes to lanes. Only riscv32-bare-qemu
-and riscv32-kernel-qemu (#1671) are in an aggregate: allcheck runs them as `riscvcheck` when the tier is not
+inside land. This note maps change classes to lanes. Only riscv32-bare-qemu,
+riscv32-kernel-qemu (#1671) and riscv32-core-qemu (#1841) are in an aggregate: allcheck runs them as `riscvcheck` when the tier is not
 none (D54, #1668, "Lane cache and lane budget" below); other placement
 stays with the maintainer (#908, D10, D14).
 
@@ -51,6 +51,9 @@ Always, in langcheck (so cicheck and allcheck) whatever the tier:
 | `riscv32-bare-qemu-controls` | yes | yes | 4.0 s (3 s hang timeout) |
 | `riscv32-kernel-qemu` (#1671, D58) | yes | yes | 0.11 s boot (one leased vCPU) |
 | `riscv32-kernel-qemu-controls` | yes | yes | 9.3 s (three 3 s timeouts) |
+| `riscv32-core-qemu` (#1841) | yes | yes | eight boots of two compiled images: the first 2.8 s, the slide viewer (#1628), programs that fork (4.1 s), use files (0.3 s) and run others (5.6 s) (#1563), one of the other ELF type, two stack overflows (#2501); 55 s wall and 54 CPU-s on a busy host, each image compiled before the vCPU lease (#2486, 2026-12-24) |
+| `riscv32-core-qemu-controls` | yes | yes | thirty-six planted faults; 10 min 49 s wall with the thirty of 2026-12-24 (#1563) |
+| `riscv32-core-soc-slides` (Verilator, #1628) | no | no | in no aggregate; 56 min: a program that draws through `/dev/fb0`, 28 min (193 million cycles), then the slides, 28 min (2026-12-24, with the slides drawn by the kernel; the viewer in U has not run there) |
 | `hardware-linux-sim` (Verilator) | no | yes | about 42 min |
 | `riscv32-bare-soc` (Verilator) | no | yes | 25.5 s (20 s model build) |
 | `riscv32-bare-soc-controls` | no | yes | 78 s |
@@ -202,6 +205,11 @@ allcheck's prebuild, the lane took 0.9 s wall and 0.9 CPU-s; the skip
 receipt 0 CPU-s. From a cold `build` the lane took 15.7 s wall and 58 CPU-s,
 nearly all the compiler build that the prebuild does once. Against the
 15000 CPU-s budget (recent lands about 13500) the addition is about 1 CPU-s.
+Since #1841 slice 26 the lane also runs `riscv32-core-qemu`. Its receipt went
+from 6.2 to 49.4 CPU-s (2026-12-24), nearly all of it compiling the linked core;
+with `/dev/fb0` in the image the whole lane measured 43 CPU-s and 39 s wall.
+langcheck's `riscv32-roots-compile` also compiles the core's three roots and its
+program, 25 CPU-s with two roots, so that a gate that skips `riscvcheck` compiles them too.
 
 `riscvcheck` is not in the lane cache allowlist (#1555), so it runs on
 every land whose tier is not none. It compiles its program with the

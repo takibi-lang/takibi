@@ -2,11 +2,10 @@
 // way into the kernel and the saved registers of a syscall, over scause, ecall
 // and a0-a7; the counterpart of kernel/arch/arm64/kernel/syscall_entry.tkb.
 //
-// Current limitations (2026-12-23). Keep this list current as call sites
+// Current limitations (2026-12-24). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
-// - Type-checked only: nothing enters the kernel through it until a trap
-//   vector calls riscv_user_sync (user_entry.tkb, #1844). That function moves
-//   the saved sepc past the ecall, which a retried syscall takes back.
+// - riscv_user_sync (user_entry.tkb) moves the saved sepc past the ecall,
+//   which a retried syscall takes back; nothing here checks that it did.
 // - The word passed as the syndrome is taken as it is: nothing here checks
 //   that it is this trap's scause.
 use "kernel/arch/riscv/kernel/frame_ref.tkb";

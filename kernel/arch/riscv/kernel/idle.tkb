@@ -1,0 +1,72 @@
+// The riscv32 idle loop and the re-entries user_entry.S lands on (GitHub
+// issue #1844 slice 27), the counterpart of the same names in
+// kernel/arch/arm64/kernel/secondary.tkb, whose comments say what each
+// re-entry has left to release.
+//
+// THE WAIT IS interrupt_wait, NOT wfi. arm64 ends the loop with a plain wfi:
+// an interrupt that lands after the look at the process table and before the
+// wfi leaves the core asleep with work to do, until the next tick. There is
+// no tick here. Every trap return sets this hart's event (event_wait.tkb), so
+// the wait returns at once when anything ran since the look.
+//
+// Current limitation (2026-12-23): hart 0 alone idles here, and no stall
+// probe or peer log probe runs.
+use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/syscall.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
+use "kernel/platform/soc_i9/fan_absent.tkb";
+
+fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
+    idle_stack_clean_enter(clean);
+    let core_id: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
+    enable_irq();
+    while (true) {
+        kernel_idle_test_probes(core_id);
+        match kernel_process_secondary_start() {
+            ProcessSecondaryStart::Idle => {}
+            ProcessSecondaryStart::Frame(started) => {
+                let (next, span) = started;
+                preempt_span_resume(span);
+                el0_context_resume(next);
+            }
+            ProcessSecondaryStart::Ordinary(started) => {
+                let (next, span) = started;
+                preempt_span_resume(span);
+                ordinary_resume_from_process(next);
+            }
+        }
+        kernel_net_retransmit_pass();
+        kernel_ext2_reclaim_idle_pass();
+        platform_fan_report_pass();
+        kernel_activity_set(KernelActivity::IdleLoop);
+        interrupt_wait();
+    }
+}
+
+fn kernel_idle_boot_reenter() {
+    kernel_idle_loop(preempt_count_idle_reset());
+}
+
+fn kernel_idle_exit_reenter() {
+    kernel_process_stack_idle_complete();
+    kernel_idle_loop(preempt_count_idle_reset());
+}
+
+fn kernel_idle_block_reenter() {
+    kernel_process_stack_idle_blocked();
+    kernel_idle_loop(preempt_count_idle_reset());
+}
+
+fn kernel_idle_yield_reenter() {
+    kernel_process_stack_idle_yield();
+    kernel_idle_loop(preempt_count_idle_reset());
+}
+
+fn kernel_idle_tick_reenter() {
+    let clean: IdleStackClean[0] = preempt_count_idle_reset();
+    workload_profile_idle_enter();
+    kernel_idle_loop(clean);
+}

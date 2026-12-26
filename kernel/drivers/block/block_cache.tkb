@@ -6,6 +6,9 @@
 // single- or double-indirect blocks, and only then the data. Exec streams a
 // 1.09 MB BusyBox that way, so a boot read about 140 MiB of 1 KiB blocks from
 // a 2.75 MiB filesystem (as it was then), nearly all of it blocks it had just read.
+// Since GitHub issue #2521 a file's read keeps the inode and a pointer block
+// itself (kernel/fs/ext2/file_map.tkb), held to the write epochs below, and
+// does not ask for them here at every block.
 //
 // Deliberately small, and write-through:
 //
@@ -231,6 +234,12 @@ fn block_cache_epoch_of(backend: u8, block: usize) -> BlockCacheEpoch {
     let mut epoch: BlockCacheEpoch = {
         block_cache_bucket_epoch(block_cache_bucket(block)) };
     return epoch;
+}
+
+// Whether `epoch`, taken for (backend, block), is still the block's: no write
+// to its bucket has been counted since.
+fn block_cache_epoch_holds(backend: u8, block: usize, epoch: BlockCacheEpoch) -> bool {
+    return block_cache_bucket_epoch(block_cache_bucket(block)) == epoch.value;
 }
 
 // After a device read: keep what was read, at the epoch taken before it.

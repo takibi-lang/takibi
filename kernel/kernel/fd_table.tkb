@@ -129,6 +129,8 @@ enum UnifiedFdKind: u8 {
     // GitHub issue #1846: /dev/null, path-matched as /dev/zero is; the
     // ext2 image holds no inode for it.
     NullDevice;
+    // GitHub issue #1563: /dev/fb0, on a machine that has a framebuffer.
+    Framebuffer;
 }
 enum UnifiedListenerState: u8 { Closed; Created; Bound; Listening; }
 // GitHub issue #1945: a listener's accept queue, as Linux's request and
@@ -1958,13 +1960,13 @@ fn unified_terminal_is_open(process: usize, fd: usize) -> bool !{unsafe} {
     return unified_stateless_is_open(process, fd, UnifiedFdKind::Terminal);
 }
 
-// GitHub issue #1846: the null device. Its status flags keep the open's
-// access mode (0, FD_STATUS_WRONLY or FD_STATUS_RDWR), which read and
-// write check as for an ext2 file; it has no other state. #1978: the zero
-// device keeps it the same way.
-fn unified_null_device_open(process: usize, fd: usize, access: u32)
+// A device that has no state but the open's access mode (0, FD_STATUS_WRONLY
+// or FD_STATUS_RDWR), kept in the open file's status flags: /dev/null (GitHub
+// issue #1846), /dev/zero (#1978) and /dev/fb0 (#1563). read, write and mmap
+// check it as for an ext2 file.
+fn unified_device_open(process: usize, fd: usize, kind: UnifiedFdKind, access: u32)
         -> UnifiedOpenResult !{unsafe} {
-    match unified_object_alloc_with_status(UnifiedFdKind::NullDevice,
+    match unified_object_alloc_with_status(kind,
             FD_STATUS_LARGEFILE | access) {
         UnifiedObjectResult::Invalid => { return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { return UnifiedOpenResult::Full; }
@@ -1988,7 +1990,7 @@ fn unified_null_device_open(process: usize, fd: usize, access: u32)
     }
 }
 
-// True when the /dev/null or /dev/zero descriptor `fd` was opened for
+// True when the device descriptor `fd` was opened for
 // reading (want_write false) or for writing (want_write true), as Linux's
 // vfs_read and vfs_write check FMODE_READ and FMODE_WRITE.
 fn unified_device_allows(process: usize, fd: usize, want_write: bool)
@@ -1999,34 +2001,6 @@ fn unified_device_allows(process: usize, fd: usize, want_write: bool)
             let access: u32 = flags & 3;
             if (want_write) { return access != 0; }
             return access != FD_STATUS_WRONLY;
-        }
-    }
-}
-
-// GitHub issue #1978: any access mode, as /dev/null; the open file
-// description keeps it for the read and write checks.
-fn unified_zero_device_open(process: usize, fd: usize, access: u32)
-        -> UnifiedOpenResult !{unsafe} {
-    match unified_object_alloc_with_status(UnifiedFdKind::ZeroDevice,
-            FD_STATUS_LARGEFILE | access) {
-        UnifiedObjectResult::Invalid => { return UnifiedOpenResult::Invalid; }
-        UnifiedObjectResult::Full => { return UnifiedOpenResult::Full; }
-        UnifiedObjectResult::Allocated(handle) => {
-            match unified_fd_install(process, fd, handle.slot, handle.generation) {
-                UnifiedFdInstallResult::Ok => { return UnifiedOpenResult::Ok; }
-                UnifiedFdInstallResult::NoMemory => {
-                    unified_object_free(handle.slot, handle.generation);
-                    return UnifiedOpenResult::Full;
-                }
-                UnifiedFdInstallResult::Invalid => {
-                    unified_object_free(handle.slot, handle.generation);
-                    return UnifiedOpenResult::Invalid;
-                }
-                UnifiedFdInstallResult::RefOverflow => {
-                    unified_object_free(handle.slot, handle.generation);
-                    return UnifiedOpenResult::Invalid;
-                }
-            }
         }
     }
 }
@@ -2094,6 +2068,7 @@ fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult !{unsa
         UnifiedFdKind::Directory => { FD_STATUS_LARGEFILE }
         UnifiedFdKind::ZeroDevice => { FD_STATUS_LARGEFILE }
         UnifiedFdKind::NullDevice => { FD_STATUS_LARGEFILE }
+        UnifiedFdKind::Framebuffer => { FD_STATUS_LARGEFILE }
         UnifiedFdKind::Empty => { 0 }
     };
     return unified_object_alloc_with_status(kind, flags);

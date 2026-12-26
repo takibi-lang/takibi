@@ -1,0 +1,45 @@
+// A framebuffer of the takibi-hardware contract, made of memory, for a machine
+// that has no such device (GitHub issue #1563 slice 30). No display of QEMU
+// 8.2.2 scans out packed 4 bit indexed pixels, so riscv32-core-qemu gives the
+// driver a register block and pixels in the kernel image, which
+// link_core_qemu.ld lays out before the page allocator's first page, and reads
+// both out of the guest's memory to see what a display would show.
+//
+// Current limitations (2026-12-24):
+// - Registers are memory: STATUS does not count frames, nothing is read-only,
+//   and a partial write is not ignored, unlike the device's.
+// - Memory type is not shown here: a cached access and an uncached one give the
+//   same answer in these pages. That is the SoC's to show.
+use "kernel/lib/boot_once.tkb";
+use "kernel/drivers/video/fb.tkb";
+
+extern symbol fb_standin_registers;
+extern symbol fb_standin_pixels;
+extern symbol fb_standin_end;
+
+let mut fb_standin: IoHandle(FbRegs);
+
+fn fb_standin_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+    let RegionBytes::Assumed(own) =
+        region_bytes_assume(fb_standin_registers, FB_REGS_BYTES) else {};
+    match io_handle_attach(&fb_standin, own) {
+        IoAttach::TooSmall => { return false; }
+        IoAttach::Attached => {}
+    }
+    fb_standin.id = FB_ID;
+    fb_standin.format = FB_STAGE1_FORMAT;
+    fb_standin.width = FB_STAGE1_WIDTH;
+    fb_standin.height = FB_STAGE1_HEIGHT;
+    fb_standin.stride = FB_STAGE1_STRIDE;
+    fb_standin.base = fb_standin_pixels as u32;
+    fb_standin.size = FB_STAGE1_SIZE;
+    match fb_attach_registers(phase, fb_standin_registers, fb_standin_pixels,
+                              fb_standin_end - fb_standin_pixels) {
+        FbAttach::Attached => { return true; }
+        FbAttach::NoRegisters => { return false; }
+        FbAttach::WrongId(id) => { return false; }
+        FbAttach::UnknownFormat(format) => { return false; }
+        FbAttach::BadGeometry => { return false; }
+        FbAttach::NoPixelMemory => { return false; }
+    }
+}

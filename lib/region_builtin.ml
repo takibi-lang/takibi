@@ -512,7 +512,8 @@ fn region_free(t: borrow @TBL@[b, n], s: sink @SL@[b, k]) !{unsafe} {
 //   words 3 .. 3 + count: each slot's word: state (bits 0-1), pin count
 //     (bits 2-17, region_pin below) and generation (bits 18 and up)
 //   then the slots, from the first multiple of 16 after that.
-// Eight bytes per slot (#675).
+// One word per slot (#675). A word is a usize: the pool struct below is
+// reached by word number too, so the step is its size (#2420).
 struct no_copy @P@ {
     private lock: usize;
     private first: usize;
@@ -1345,13 +1346,13 @@ fn region_bytes_assume(address: usize, bytes: usize) -> RegionBytes !{unsafe} {
 // The index type stops before word 3, the first slot's word, so a plain
 // pointer to a slot's word cannot be had here (#2229).
 private fn pool_word(address: usize, i: {0..<3 as usize}) -> *usize !{unsafe} {
-    return unsafe { (address + i * 8) as *usize };
+    return unsafe { (address + i * sizeof(usize)) as *usize };
 }
 
 // Slot `i`'s word. region_unpin and region_retire change it without the
 // pool's lock, so every access is atomic, under the lock too (#2229).
 private inline fn pool_slot_word(chunk: usize, i: usize) -> usize {
-    return chunk + (3 + i) * 8;
+    return chunk + (3 + i) * sizeof(usize);
 }
 
 private inline fn pool_slot_load(chunk: usize, i: usize) -> usize !{unsafe} {
@@ -1364,7 +1365,7 @@ private inline fn pool_slot_store(chunk: usize, i: usize, value: usize) !{unsafe
 
 private fn pool_slots_base(chunk: usize) -> usize !{unsafe} {
     let count: usize = *pool_word(chunk, 1);
-    return (chunk + (3 + count) * 8 + 15) & ~(15 as usize);
+    return (chunk + (3 + count) * sizeof(usize) + 15) & ~(15 as usize);
 }
 
 

@@ -1,0 +1,136 @@
+// GitHub issue #2517: slice_copy and zero_fill move integer elements narrower
+// than a machine word a word at a time where source and destination have the
+// same offset within a word. Every pair of offsets within two 4-byte words and
+// every length from none to a few words, with the bytes around the range
+// watched: a wrong head, tail or step, or a store outside the range, leaves a
+// wrong byte. Two overlapping ranges of one buffer must give what an element
+// by element forward copy gives. linux_user/range_words runs the same on
+// AMD64, with the processor's alignment check on; QEMU's riscv32 does not trap
+// on a misaligned access.
+//
+// range_words_line returns the line to print.
+
+const RANGE_BYTES: usize = 64;
+const RANGE_OFFSETS: usize = 9;
+const RANGE_LENGTHS: usize = 41;
+
+// Aligned for u64, so that an offset here is the offset within a word.
+struct RangeBuffer align(8) { bytes: [u8; RANGE_BYTES]; }
+struct RangeHalves align(8) { items: [u16; RANGE_BYTES]; }
+struct RangeWords align(8) { items: [u32; RANGE_BYTES]; }
+
+struct RangeState {
+    source: RangeBuffer;
+    target: RangeBuffer;
+    model: RangeBuffer;
+    half_source: RangeHalves;
+    half_target: RangeHalves;
+    word_source: RangeWords;
+    word_target: RangeWords;
+}
+
+private fn range_reset(state: borrow &mut RangeState) {
+    for i: usize in 0..<RANGE_BYTES {
+        state.source.bytes[i] = (i + 1) as u8;
+        state.target.bytes[i] = (i + 101) as u8;
+        state.model.bytes[i] = (i + 101) as u8;
+    }
+}
+
+private fn range_as_model(state: borrow &mut RangeState) -> bool {
+    for i: usize in 0..<RANGE_BYTES {
+        if (state.target.bytes[i] != state.model.bytes[i]) { return false; }
+    }
+    return true;
+}
+
+private fn range_copy_bytes(state: borrow &mut RangeState, to: {0..<9 as usize}, from: {0..<9 as usize}, count: {0..<41 as usize}) -> bool {
+    range_reset(state);
+    for i: usize in 0..<count { state.model.bytes[to + i] = state.source.bytes[from + i]; }
+    // The shorter slice decides: once it is the source, once the target.
+    let longer = count + 3;
+    if (slice_copy(state.target.bytes[to..<to + longer], state.source.bytes[from..<from + count]) != count) { return false; }
+    if (range_as_model(state) == false) { return false; }
+    range_reset(state);
+    for i: usize in 0..<count { state.model.bytes[to + i] = state.source.bytes[from + i]; }
+    if (slice_copy(state.target.bytes[to..<to + count], state.source.bytes[from..<from + longer]) != count) { return false; }
+    return range_as_model(state);
+}
+
+private fn range_clear_bytes(state: borrow &mut RangeState, to: {0..<9 as usize}, count: {0..<41 as usize}) -> bool {
+    range_reset(state);
+    for i: usize in 0..<count { state.model.bytes[to + i] = 0; }
+    zero_fill(state.target.bytes[to..<to + count]);
+    return range_as_model(state);
+}
+
+// Overlap in one buffer.
+private fn range_move_bytes(state: borrow &mut RangeState, to: {0..<9 as usize}, from: {0..<9 as usize}, count: {0..<41 as usize}) -> bool {
+    range_reset(state);
+    for i: usize in 0..<count { state.model.bytes[to + i] = state.model.bytes[from + i]; }
+    slice_copy(state.target.bytes[to..<to + count], state.target.bytes[from..<from + count]);
+    return range_as_model(state);
+}
+
+private fn range_halves(state: borrow &mut RangeState, to: {0..<9 as usize}, from: {0..<9 as usize}, count: {0..<41 as usize}) -> bool {
+    for i: usize in 0..<RANGE_BYTES {
+        state.half_source.items[i] = (i + 0x1201) as u16;
+        state.half_target.items[i] = (i + 0x3401) as u16;
+    }
+    slice_copy(state.half_target.items[to..<to + count], state.half_source.items[from..<from + count]);
+    for i: usize in 0..<RANGE_BYTES {
+        let mut want: u16 = (i + 0x3401) as u16;
+        if (i >= to && i < to + count) { want = (i - to + from + 0x1201) as u16; }
+        if (state.half_target.items[i] != want) { return false; }
+    }
+    zero_fill(state.half_target.items[to..<to + count]);
+    for i: usize in 0..<RANGE_BYTES {
+        let mut want: u16 = (i + 0x3401) as u16;
+        if (i >= to && i < to + count) { want = 0; }
+        if (state.half_target.items[i] != want) { return false; }
+    }
+    return true;
+}
+
+private fn range_whole(state: borrow &mut RangeState, to: {0..<9 as usize}, from: {0..<9 as usize}, count: {0..<41 as usize}) -> bool {
+    for i: usize in 0..<RANGE_BYTES {
+        state.word_source.items[i] = (i + 0x12345601) as u32;
+        state.word_target.items[i] = (i + 0x76543201) as u32;
+    }
+    slice_copy(state.word_target.items[to..<to + count], state.word_source.items[from..<from + count]);
+    for i: usize in 0..<RANGE_BYTES {
+        let mut want: u32 = (i + 0x76543201) as u32;
+        if (i >= to && i < to + count) { want = (i - to + from + 0x12345601) as u32; }
+        if (state.word_target.items[i] != want) { return false; }
+    }
+    zero_fill(state.word_target.items[to..<to + count]);
+    for i: usize in 0..<RANGE_BYTES {
+        let mut want: u32 = (i + 0x76543201) as u32;
+        if (i >= to && i < to + count) { want = 0; }
+        if (state.word_target.items[i] != want) { return false; }
+    }
+    return true;
+}
+
+fn range_words_line() -> []const u8 {
+    let mut state: RangeState;
+    zero_fill(state.source.bytes as []u8);
+    zero_fill(state.target.bytes as []u8);
+    zero_fill(state.model.bytes as []u8);
+    zero_fill(state.half_source.items as []u16);
+    zero_fill(state.half_target.items as []u16);
+    zero_fill(state.word_source.items as []u32);
+    zero_fill(state.word_target.items as []u32);
+    for to: usize in 0..<RANGE_OFFSETS {
+        for count: usize in 0..<RANGE_LENGTHS {
+            if (range_clear_bytes(&state, to, count) == false) { return bs"FAIL range_words clear u8\n"; }
+            for from: usize in 0..<RANGE_OFFSETS {
+                if (range_copy_bytes(&state, to, from, count) == false) { return bs"FAIL range_words copy u8\n"; }
+                if (range_move_bytes(&state, to, from, count) == false) { return bs"FAIL range_words overlap u8\n"; }
+                if (range_halves(&state, to, from, count) == false) { return bs"FAIL range_words u16\n"; }
+                if (range_whole(&state, to, from, count) == false) { return bs"FAIL range_words u32\n"; }
+            }
+        }
+    }
+    return bs"PASS range_words copy clear overlap u8 u16 u32\n";
+}

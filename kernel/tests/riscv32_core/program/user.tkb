@@ -1,0 +1,252 @@
+// What the riscv32 user programs of this directory share (GitHub issues #1563,
+// #1628): the system calls of start.S, text and keys on the terminal, and
+// /dev/fb0. The numbers and records are the Linux rv32 ABI's.
+//
+// Current limitations (2026-12-24):
+// - Not a library for programs in general: one thread, one framebuffer, and a
+//   write to the terminal that fails is not noticed.
+extern fn user_syscall(number: usize, a: usize, b: usize, c: usize) -> usize;
+extern fn user_syscall6(number: usize, a: usize, b: usize, c: usize, d: usize,
+                        e: usize, f: usize) -> usize;
+
+const SYS_IOCTL: usize = 29;
+const SYS_OPENAT: usize = 56;
+const SYS_CLOSE: usize = 57;
+const SYS_LLSEEK: usize = 62;
+const SYS_READ: usize = 63;
+const SYS_WRITE: usize = 64;
+const SYS_MMAP2: usize = 222;
+const TCGETS: usize = 0x5401;
+const TCSETS: usize = 0x5402;
+const AT_FDCWD: usize = 0xFFFFFF9C;
+const O_RDWR: usize = 2;
+const PROT_READ: usize = 1;
+const PROT_READ_WRITE: usize = 3;
+const MAP_SHARED: usize = 1;
+const PAGE_BYTES: usize = 4096;
+const FBIOGET_VSCREENINFO: usize = 0x4600;
+const FBIOGET_FSCREENINFO: usize = 0x4602;
+const FBIOPUTCMAP: usize = 0x4605;
+const TEXT_MAX: usize = 64;
+const SYS_EXIT_GROUP: usize = 94;
+const SYS_WAITID: usize = 95;
+const SYS_CLONE: usize = 220;
+const SIGCHLD: usize = 17;
+
+private let mut termios: [u32; 9];
+// loff_t, as llseek fills it.
+private let mut file_position: [u32; 2];
+// siginfo_t, as waitid fills it.
+private let mut ended_info: [u32; 32];
+private let mut key: [u8; 1];
+// The longer record of the framebuffer has 160 bytes.
+private let mut fb_record: [u32; 64];
+// struct fb_cmap, and its three channels of 16 values.
+private let mut fb_cmap: [u32; 6];
+private let mut fb_values: [u16; 48];
+
+// The program's own memory: a string, its record of the stack, or its mapping
+// of the framebuffer.
+fn bytes_at(address: usize) -> *u8 !{unsafe} { return unsafe { address as *u8 }; }
+
+fn words_at(address: usize) -> *u32 !{unsafe} { return unsafe { address as *u32 }; }
+
+// A buffer for records at an address that is not a multiple of 4 (GitHub issue
+// #2531). Only bytes are read and written here: the program must not make a
+// misaligned access either.
+const ODD_BYTES: usize = 320;
+const ODD_UNTOUCHED: u8 = 0x55;
+private let mut odd: [u8; ODD_BYTES] align(16);
+
+fn odd_address(at: usize) -> usize { return (odd as *u8) as usize + at; }
+
+fn odd_clear() { for k: usize in 0..<ODD_BYTES { odd[k] = ODD_UNTOUCHED; } }
+
+fn odd_byte(at: usize) -> u8 {
+    if (at < ODD_BYTES) { return odd[at]; }
+    return 0;
+}
+
+fn odd_put(at: usize, value: u32) {
+    let mut rest: u32 = value;
+    for k: usize in 0..<4 {
+        let place: usize = at + k;
+        if (place < ODD_BYTES) { odd[place] = (rest & 0xFF) as u8; }
+        rest = rest >> 8;
+    }
+}
+
+fn odd_word(at: usize) -> u32 {
+    return (odd_byte(at) as u32) | ((odd_byte(at + 1) as u32) << 8) |
+           ((odd_byte(at + 2) as u32) << 16) | ((odd_byte(at + 3) as u32) << 24);
+}
+
+// Of a string, for a system call.
+fn address_of(text: *u8) -> usize { return text as usize; }
+
+// At most TEXT_MAX bytes of a string that ends in a NUL.
+fn put(text: *u8) !{unsafe} {
+    let mut length: usize = 0;
+    while (length < TEXT_MAX && text[length as isize] != 0) { length = length + 1; }
+    let written: usize = user_syscall(SYS_WRITE, 1, text as usize, length);
+}
+
+// In base 10 or 16, with zeros before it up to `least` digits.
+fn put_digits(value: usize, base: {2..<17 as usize}, least: usize) !{unsafe} {
+    let mut digits: [u8; 12];
+    let mut at: usize = 11;
+    let mut rest: usize = value;
+    for k: usize in 0..<12 { digits[k] = 0; }
+    while (at > 0 && at < 12 && (rest != 0 || 11 - at < least)) {
+        at = at - 1;
+        let digit: usize = rest % base;
+        if (at < 12) {
+            if (digit < 10) { digits[at] = (0x30 + digit) as u8; }
+            else { digits[at] = (0x57 + digit) as u8; }
+        }
+        rest = rest / base;
+    }
+    put(bytes_at((digits as *u8) as usize + at));
+}
+
+fn put_number(value: usize) !{unsafe} { put_digits(value, 10, 1); }
+
+// The line of one part of a test: its name, or the step that failed.
+fn part(program: *u8, name: *u8, failed: usize) -> bool !{unsafe} {
+    put(program);
+    put(": ");
+    put(name);
+    if (failed == 0) {
+        put("\n");
+        return true;
+    }
+    put(" failed at ");
+    put_number(failed);
+    put("\n");
+    return false;
+}
+
+fn fork() -> usize !{unsafe} { return user_syscall(SYS_CLONE, SIGCHLD, 0, 0); }
+
+fn leave(status: usize) !{unsafe} {
+    let never: usize = user_syscall(SYS_EXIT_GROUP, status, 0, 0);
+}
+
+// Waits until the child has ended. Its exit status, or 1000 and more when it was
+// not a child or did not exit by itself.
+fn child_status(pid: usize) -> usize !{unsafe} {
+    if (user_syscall6(SYS_WAITID, 1, pid, (ended_info as *u32) as usize, 4, 0, 0) != 0) {
+        return 1000;
+    }
+    // si_code CLD_EXITED, si_pid and si_status.
+    if (ended_info[2] != 1 || ended_info[3] != pid as u32) { return 1000 + (ended_info[5] as usize); }
+    return ended_info[5] as usize;
+}
+
+// A descriptor, or an error's number.
+fn file_open(path: *u8, flags: usize) -> usize !{unsafe} {
+    return user_syscall6(SYS_OPENAT, AT_FDCWD, path as usize, flags, 0x1ED, 0, 0);
+}
+
+const SEEK_SET: usize = 0;
+const SEEK_END: usize = 2;
+const NO_POSITION: usize = 0xFFFFFFFF;
+
+// The new position in the file, or NO_POSITION.
+fn file_seek(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
+    if (user_syscall6(SYS_LLSEEK, fd, 0, offset, (file_position as *u32) as usize, whence, 0) != 0 ||
+        file_position[1] != 0) {
+        return NO_POSITION;
+    }
+    return file_position[0] as usize;
+}
+
+// ICANON (2) and ECHO (8) of c_lflag off.
+fn single_keys() -> bool !{unsafe} {
+    let settings: usize = (termios as *u32) as usize;
+    if (user_syscall(SYS_IOCTL, 0, TCGETS, settings) != 0) { return false; }
+    termios[3] = termios[3] & 0xFFFFFFF5;
+    return user_syscall(SYS_IOCTL, 0, TCSETS, settings) == 0;
+}
+
+must_use variant UserKey {
+    Key(u8);
+    // The end of the input, or an error.
+    Ended;
+}
+
+private fn key_address() -> usize { return (key as *u8) as usize; }
+
+// Sleeps until there is one.
+fn key_read() -> UserKey !{unsafe} {
+    if (user_syscall(SYS_READ, 0, key_address(), 1) != 1) { return UserKey::Ended; }
+    return UserKey::Key(key[0]);
+}
+
+// The key that was read last.
+fn put_key() !{unsafe} {
+    let written: usize = user_syscall(SYS_WRITE, 1, key_address(), 1);
+}
+
+struct FbShape {
+    width: usize;
+    height: usize;
+    // Bits a pixel.
+    depth: usize;
+    // From one line to the next, and in all.
+    line: usize;
+    bytes: usize;
+}
+
+must_use variant FbShapeResult {
+    Shape(FbShape);
+    NoVariable;
+    NoFixed;
+}
+
+// A descriptor, or an error's number, which is above 100.
+fn fb_open() -> usize !{unsafe} {
+    return user_syscall(SYS_OPENAT, AT_FDCWD, ("/dev/fb0" as *u8) as usize, O_RDWR);
+}
+
+fn fb_shape(fd: usize) -> FbShapeResult !{unsafe} {
+    let record: usize = (fb_record as *u32) as usize;
+    if (user_syscall(SYS_IOCTL, fd, FBIOGET_VSCREENINFO, record) != 0) {
+        return FbShapeResult::NoVariable;
+    }
+    let width: usize = fb_record[0] as usize;
+    let height: usize = fb_record[1] as usize;
+    let depth: usize = fb_record[6] as usize;
+    if (user_syscall(SYS_IOCTL, fd, FBIOGET_FSCREENINFO, record) != 0) {
+        return FbShapeResult::NoFixed;
+    }
+    let bytes: usize = fb_record[5] as usize;
+    let line: usize = fb_record[11] as usize;
+    let mut shape: FbShape = { width, height, depth, line, bytes };
+    return FbShapeResult::Shape(shape);
+}
+
+// Entry k of the next fb_colours_set, 0x00RRGGBB. A channel is the upper byte
+// of 16 bits. The lower byte is 0x55, which must not be shown.
+fn fb_colour_put(k: {0..<16 as usize}, rgb: u32) {
+    fb_values[k] = (((rgb >> 16) & 0xFF) * 256 + 0x55) as u16;
+    fb_values[16 + k] = (((rgb >> 8) & 0xFF) * 256 + 0x55) as u16;
+    fb_values[32 + k] = ((rgb & 0xFF) * 256 + 0x55) as u16;
+}
+
+fn fb_colours_set(fd: usize) -> bool !{unsafe} {
+    let values: usize = (fb_values as *u16) as usize;
+    fb_cmap[0] = 0;
+    fb_cmap[1] = 16;
+    fb_cmap[2] = values as u32;
+    fb_cmap[3] = (values + 32) as u32;
+    fb_cmap[4] = (values + 64) as u32;
+    fb_cmap[5] = 0;
+    return user_syscall(SYS_IOCTL, fd, FBIOPUTCMAP, (fb_cmap as *u32) as usize) == 0;
+}
+
+// The mapping's address, which is a whole number of pages, or an error's
+// number, which is not.
+fn fb_map(fd: usize, bytes: usize, prot: usize, offset_pages: usize) -> usize !{unsafe} {
+    return user_syscall6(SYS_MMAP2, 0, bytes, prot, MAP_SHARED, fd, offset_pages);
+}

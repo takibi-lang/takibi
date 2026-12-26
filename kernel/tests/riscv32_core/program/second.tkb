@@ -1,0 +1,69 @@
+// GitHub issue #1563: the program that program/exec.tkb runs by its path,
+// /bin/second. It looks at what execve left it: its arguments, its
+// environment, its own memory, the descriptors and the signals. It ends with 50,
+// or with the step that failed. With two arguments it runs itself again with one,
+// and then it only ends, with 51.
+//
+// Current limitations (2026-12-24): those of exec.tkb.
+use "kernel/tests/riscv32_core/program/user.tkb";
+
+const SYS_EXECVE: usize = 221;
+const SYS_RT_SIGACTION: usize = 134;
+const SYS_RT_SIGPROCMASK: usize = 135;
+const EBADF: usize = 0xFFFFFFF7;
+const ZEROS: usize = 2500;
+
+private let mut zeros: [u32; ZEROS];
+private let mut given: [u32; 2] = { 0x12345678, 0x9ABCDEF0 };
+private let mut record: [u32; 4];
+private let mut byte: [u8; 1];
+private let mut vector: [u32; 2];
+
+private fn same(text: *u8, other: *u8) -> bool !{unsafe} {
+    for k: usize in 0..<16 {
+        if (text[k as isize] != other[k as isize]) { return false; }
+        if (text[k as isize] == 0) { return true; }
+    }
+    return false;
+}
+
+private fn action_is(number: usize, handler: u32) -> bool !{unsafe} {
+    record[0] = 0x55555555;
+    return user_syscall6(SYS_RT_SIGACTION, number, 0, (record as *u32) as usize, 8, 0, 0) == 0 &&
+           record[0] == handler;
+}
+
+fn program_main(stack: *usize) -> usize !{unsafe} {
+    if (stack[0] == 1) { return 51; }
+    if (stack[0] == 2) {
+        vector[0] = stack[1] as u32;
+        vector[1] = 0;
+        return user_syscall(SYS_EXECVE, address_of("/bin/second"), (vector as *u32) as usize, 0);
+    }
+    if ((stack as usize) % 16 != 0 || stack[0] != 3 || stack[4] != 0) { return 10; }
+    if (same(bytes_at(stack[1]), "second") == false ||
+        same(bytes_at(stack[2]), "two words") == false || same(bytes_at(stack[3]), "") == false) {
+        return 11;
+    }
+    // The environment that exec.tkb gave, one string (#2091).
+    if (stack[5] == 0) { return 12; }
+    if (same(bytes_at(stack[5]), "PLACE=here") == false || stack[6] != 0) { return 12; }
+    for k: usize in 0..<ZEROS {
+        if (zeros[k] != 0) { return 13; }
+    }
+    if (given[0] != 0x12345678 || given[1] != 0x9ABCDEF0) { return 14; }
+    given[0] = 0;
+    // Descriptors 3 and 4 were to be closed; 5 stays where it was.
+    if (user_syscall(SYS_CLOSE, 3, 0, 0) != EBADF || user_syscall(SYS_CLOSE, 4, 0, 0) != EBADF) {
+        return 15;
+    }
+    if (user_syscall(SYS_READ, 5, (byte as *u8) as usize, 1) != 1 || byte[0] != 0x23) { return 16; }
+    // A handler goes, SIG_IGN and the mask stay.
+    if (action_is(10, 0) == false) { return 17; }
+    if (action_is(12, 1) == false) { return 18; }
+    if (user_syscall6(SYS_RT_SIGPROCMASK, 0, 0, (record as *u32) as usize, 8, 0, 0) != 0 ||
+        record[0] != 0x4000 || record[1] != 0) {
+        return 19;
+    }
+    return 50;
+}

@@ -3,10 +3,12 @@
 #include <llvm-c/TargetMachine.h>
 #include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/Config/llvm-config.h>
+#include <llvm/Support/CommandLine.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
 
 #include <caml/custom.h>
+#include <caml/fail.h>
 #include <caml/mlvalues.h>
 
 static_assert(LLVM_VERSION_MAJOR == 20, "review the LLVM TargetMachine ABI");
@@ -42,4 +44,15 @@ extern "C" CAMLprim value takibi_llvm_is_c_library_name(value triple,
   llvm::LibFunc known;
   return Val_bool(info.getLibFunc(
       llvm::StringRef(String_val(name), caml_string_length(name)), known));
+}
+
+// #2155: turn LLVM's ConstantHoisting pass on or off for the code generation
+// that follows. LLVM has no per-machine switch, only this process-wide option.
+extern "C" CAMLprim value takibi_llvm_set_constant_hoisting(value on) {
+  auto &options = llvm::cl::getRegisteredOptions();
+  auto found = options.find("disable-constant-hoisting");
+  if (found == options.end())
+    caml_failwith("LLVM has no option disable-constant-hoisting (#2155)");
+  static_cast<llvm::cl::opt<bool> *>(found->second)->setValue(!Bool_val(on));
+  return Val_unit;
 }

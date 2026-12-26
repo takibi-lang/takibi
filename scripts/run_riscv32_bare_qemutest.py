@@ -7,13 +7,17 @@ run_riscv32_bare_qemutest.py qemu|soc|soc-fb --compile-only <takibi> <build-dir>
 
 run_riscv32_bare_qemutest.py qemu [--controls] <takibi> <build-dir>
     Compile kernel/tests/riscv32_bare/virt.tkb (which uses hello.tkb and
-    atomic_test.tkb, the AtomicWord operations) for riscv32 with +a, assemble start.S, link with link.ld, boot the image
+    atomic_test.tkb, the AtomicWord operations, range_words_test.tkb, the
+    word loops of slice_copy and zero_fill, #2517, mul_const_test.tkb, u64
+    products by constants, #2155, and fdt_high_test.tkb, addresses above 4 GiB
+    in a device tree, #2201) for riscv32 with +m,+a, assemble start.S, link with link.ld, boot the image
     on QEMU virt riscv32 (-M virt -bios none), and require exactly the
     expected UART transcript and a clean exit (the SiFive test finisher's
     pass command) within the timeout. The guest takes one vCPU through
     scripts/qemu.sh under the host-wide lease (#719). The console is a
     stdio mux, and stdin carries C-a b: one serial BREAK, which
-    console_test.tkb's ns16550 check (GitHub issue #1934) must see first.
+    console_test.tkb's ns16550 check (GitHub issue #1934) must see first. A
+    misaligned access ends the run (qemu_alignment.py, #2531).
 
 run_riscv32_bare_qemutest.py soc [--controls] <takibi> <build-dir>
     The same lines from soc_i9.tkb, after console_test.tkb's SoC check
@@ -53,6 +57,7 @@ import subprocess
 import sys
 import time
 
+import qemu_alignment
 from pass_line import report_pass
 from qemu_vcpu_lease import QEMU, lease
 
@@ -66,6 +71,12 @@ EXPECTED = ATOMIC_PASS + HELLO
 WRONG = ATOMIC_PASS + b"takibi riscv32 hellO\n"
 # QEMU only (#1934): the ns16550 console check prints first.
 CONSOLE_PASS = b"PASS ns16550 iir lsr break ier\n"
+# QEMU only (#2517): the second line of every boot, range_words_test.tkb's.
+RANGE_PASS = b"PASS range_words copy clear overlap u8 u16 u32\n"
+# QEMU only (#2155): the third line, mul_const_test.tkb's.
+MUL_PASS = b"PASS mul_const u64 by 2^32 - 2^k in both halves\n"
+# QEMU only (#2201): the fourth line, fdt_high_test.tkb's.
+FDT_PASS = b"PASS fdt above 4 GiB: ram device reservation seed\n"
 # The SoC's UART has no line-status source, so its check has no BREAK
 # part (#1942); it prints first there too.
 SOC_CONSOLE_PASS = b"PASS ns16550 iir ier thre\n"
@@ -110,6 +121,9 @@ _start:
 3:  j 3b
 line:
     .ascii "PASS ns16550 iir lsr break ier\\n"
+    .ascii "PASS range_words copy clear overlap u8 u16 u32\\n"
+    .ascii "PASS mul_const u64 by 2^32 - 2^k in both halves\\n"
+    .ascii "PASS fdt above 4 GiB: ram device reservation seed\\n"
     .ascii "PASS atomic_word load store cas fetch-add\\n"
     .asciz "takibi riscv32 hello\\n"
 """
@@ -232,10 +246,13 @@ def compile_main(takibi, platform, out, main_path=None):
                   os.path.join(os.path.dirname(main_path), ATOMIC_SRC)]
         if platform == "qemu":
             # The SoC uses only console_test_tx (#1942).
-            unused.append(os.path.join(SRC, "console_test.tkb"))
+            unused += [os.path.join(SRC, name) for name in
+                       ("console_test.tkb", "range_words_test.tkb",
+                        "mul_const_test.tkb", "fdt_high_test.tkb")]
     run([takibi, main_path, "--target", TRIPLE,
-         # soc_i9's core is RV32IMA; the framebuffer driver multiplies
-        "--features", "+m,+a" if platform == "soc-fb" else "+a",
+         # The core is RV32IMA; the framebuffer driver and the QEMU image's
+         # mul_const_test.tkb multiply
+        "--features", "+a" if platform == "soc" else "+m,+a",
         "--regions", "--external-entry", "main"]
         + [a for u in unused for a in ("--check-unused-file", u)]
         + ["-o", obj])
@@ -266,12 +283,15 @@ def boot_qemu(image, expected, timeout, send_break=True):
     """Return (refusal or None, transcript, seconds)."""
     env = dict(os.environ, TAKIBI_QEMU_ARCH="riscv32")
     expected = CONSOLE_PASS + expected if send_break else expected
+    first, rest = expected.split(b"\n", 1)
+    expected = first + b"\n" + RANGE_PASS + MUL_PASS + FDT_PASS + rest
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
             [QEMU, "-M", "virt", "-bios", "none", "-nographic",
              "-monitor", "none", "-chardev", "stdio,id=con,mux=on",
-             "-serial", "chardev:con", "-kernel", image],
+             "-serial", "chardev:con", "-kernel", image]
+            + qemu_alignment.arguments(image),
             env=env, input=MUX_BREAK if send_break else b"",
             capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
@@ -314,13 +334,14 @@ OUT_OF_CYCLES = "simulator exit"
 
 
 def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
-             console=False, typed=None, stop=None):
+             console=False, typed=None, stop=None, besides=None):
     """Return (refusal or None, transcript, seconds). console: soc_i9.tkb
     prints SOC_CONSOLE_PASS first (#1942); the riscv32 kernel lanes, which
     also call this, do not. typed: lines, each ending in \\r, that the
     simulator types one after each prompt "> " on the UART (#1628). stop: the
     line that ends the run, when it is not expected's last one: a control
-    that prints another line ends at it, not at the timeout."""
+    that prints another line ends at it, not at the timeout. besides: text
+    that may stand among the expected lines, and is taken out first."""
     hw = hardware_checkout()
     sim = os.path.join(hw, "_build/default/designs/soc_i9/sim/main.exe")
     rom = os.path.join(hw, "_build/default/sw/linux/boot/boot.bin")
@@ -371,7 +392,8 @@ def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
     # newline, and the UART text comes last on stdout after the model
     # build's output: the expected lines must be the whole last lines.
     want = expected.rstrip(b"\n").split(b"\n")
-    got = proc.stdout.split(b"\n")[-len(want):]
+    got = (proc.stdout.replace(besides, b"") if besides else proc.stdout
+           ).split(b"\n")[-len(want):]
     if got != want:
         return (WRONG_LINES + " %r, expected %r (log %s)"
                 % ([g[-80:] for g in got], want, log), proc.stdout, secs)

@@ -1,0 +1,8 @@
+// Whether the medium of the root file system can only be read (GitHub issue
+// #1563): not on arm64, whose platforms have a disk. kernel/kernel/syscall.tkb
+// asks before it creates, removes or truncates a file; the answer is a
+// constant, so nothing of the refusals is left in an arm64 image.
+//
+// Current limitations (2026-12-24):
+// - One answer for the architecture, not a mount option: there is no `ro`.
+inline fn root_medium_read_only() -> bool { return false; }

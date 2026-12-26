@@ -39,12 +39,15 @@ fn platform_layout_ok() -> bool {
 
 // The 4 MiB megapages (root entries) that hold the devices the kernel has
 // drivers for; mm/mmu.tkb maps them identity in every root. The boot ROM at
-// 0 stays unmapped, so a null pointer faults, and so does the flash, which
-// has no driver yet.
+// 0 stays unmapped, so a null pointer faults. The flash window's first
+// megapage is here for the DTB: the SoC's boot ROM leaves it in the flash,
+// at 0x20200000, and passes that address, where QEMU's lies in RAM. It is
+// mapped read-write like the devices, but nothing writes to it.
 fn platform_device_megapage(index: usize) -> bool {
     // 0x02000000: the CLINT, and on QEMU virt the ACLINT, whose SSWI is at
-    // 0x02F00000. 0x0C000000: the PLIC. 0x10000000: the UART. 0x30000000: the
-    // framebuffer's pixels, then its registers at 0x31000000.
+    // 0x02F00000. 0x0C000000: the PLIC. 0x10000000: the UART. 0x20000000:
+    // the flash window. 0x30000000: the framebuffer's pixels, then its registers at 0x31000000.
     return (index >= 8 && index < 12) || index == 48 || index == 64
+        || index == 128
         || (index >= 192 && index <= PLATFORM_DEVICE_END / 0x400000);
 }

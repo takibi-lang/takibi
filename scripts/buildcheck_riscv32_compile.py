@@ -108,7 +108,8 @@ SOURCES = [
 # riscv32 image names the functions that stand for those callers, so the
 # unused-function check still runs on the rest of it.
 ENTRIES = {
-    "kernel/fs/elf32.tkb": ["elf32_validate_with_length"],
+    "kernel/fs/elf32.tkb": ["kernel_elf32_header_copy",
+                            "kernel_elf32_program_header_copy"],
     "kernel/lib/user_abi.tkb": ["user_abi_word_bytes"],
     "kernel/lib/user_abi_layout.tkb": [
         "user_abi_timespec_bytes", "user_abi_timespec_seconds_offset",
@@ -118,9 +119,13 @@ ENTRIES = {
         "user_abi_sigaction_has_restorer", "user_abi_sigaction_restorer_offset",
         "user_abi_itimerval_bytes", "user_abi_stack_bytes",
         "user_abi_stack_flags_offset", "user_abi_stack_size_offset",
+        "user_abi_fd_set_bytes",
+        "user_abi_siginfo_pid_offset", "user_abi_rusage_bytes",
+        "user_abi_waits_by_waitid", "user_abi_stats_by_statx",
         "user_abi_elf_program_header_bytes", "user_abi_u64_argument",
         "user_abi_seek_arguments", "user_abi_seek_writes_result",
         "user_abi_file_position",
+        "user_abi_mmap_offset",
     ],
     "kernel/lib/syscall_number_rv32.tkb": ["syscall_number_rv32"],
     "kernel/lib/user_abi_words.tkb": [
@@ -710,7 +715,8 @@ ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
             "kernel/arch/riscv/kernel/cpu_stop.S",
             "kernel/arch/riscv/kernel/caller_frame.S",
             "kernel/arch/riscv/kernel/el1_preempt_spin.S",
-            "kernel/arch/riscv/kernel/user_entry.S"]
+            "kernel/arch/riscv/kernel/user_entry.S",
+            "kernel/arch/riscv/kernel/user_sigreturn.S"]
 
 # Coordinator decisions D5 and the #1841 slice 2 exception: every
 # `riscv stub:` marker under kernel/arch/riscv, with the issue that removes
@@ -766,6 +772,8 @@ CORE_SET = [
     "kernel/platform/soc_i9/net_absent.tkb",
     "kernel/platform/soc_i9/fan_absent.tkb",
     "kernel/kernel/syscall.tkb",
+    # #1563 slice 34: execve's image from ext2.
+    "kernel/init/exec.tkb",
     # #1841 slice 25: what user_entry.S and the generated entries call.
     "kernel/arch/riscv/kernel/user_entry.tkb",
 ]
@@ -781,10 +789,10 @@ CORE_FRONTIER = ("type-check", "Undefined function: "
 # exec.tkb define; the second is the platform's shutdown and the hang report.
 CORE_UNDEFINED = frozenset("""
 kernel_ext2_reclaim_drained_note kernel_init_boot_fixture_poll
-kernel_process_child_exec_prepare kernel_process_child_exec_reap
 kernel_syscall_persistent_shell_active
 kernel_syscall_persistent_shell_checkpoint_selected
 kernel_syscall_private
+syscall_test_lifecycle_extras_exec
 syscall_test_lifecycle_listener_ready_label
 syscall_test_lifecycle_persistent_shell_clear
 

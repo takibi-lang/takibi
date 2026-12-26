@@ -1,0 +1,13 @@
+// What an ioctl on /dev/fb0 answers, for kernel/drivers/video/fbdev.tkb, its
+// absent stand-in and kernel/kernel/syscall.tkb, which owns the errnos
+// (GitHub issue #1563).
+//
+// Current limitations (2026-12-24):
+// - One type; no function and no state.
+must_use variant FramebufferIoctl {
+    Done;
+    Fault;
+    Invalid;
+    // A request this device does not answer (ENOTTY).
+    Unknown;
+}

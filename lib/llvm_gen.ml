@@ -1250,6 +1250,13 @@ let setup_target ?(triple = "") ?(cpu = "") ?(features = "") () =
   let machine = Llvm_target.TargetMachine.create ~triple ~cpu ~features target in
   (* The maintained AArch64 kernel build checks the final static frame sizes. *)
   if triple = "aarch64-none-elf" then Llvm_ext.enable_stack_size_section machine;
+  (* #2155: LLVM 20's RISC-V back end turns a 32-bit multiplication by
+     2^32 - 2^k into a shift by 32 when ConstantHoisting has hidden the
+     constant from the folds that run first; a u64 one contains such parts.
+     That pass is the only source of hidden constants. Repaired in LLVM by
+     d361f7b3f594 (2026-11-21), which 20.1.2 lacks. *)
+  Llvm_ext.set_constant_hoisting
+    (not (String.starts_with ~prefix:"riscv32" triple));
   let layout  = Llvm_target.TargetMachine.data_layout machine in
   (* GitHub issue #1547: the checker's usize width is the data layout's. *)
   Target_info.configure
@@ -1495,6 +1502,99 @@ let usize_lltype () =
   | None    -> i64_type context
 
 let isize_lltype () = usize_lltype ()
+
+(* The loops of slice_copy ([src] given) and zero_fill ([src] absent) over [n]
+   elements of [el] at [dst]. Phi loops, not allocas, so that one inside a
+   while loop does not grow the stack; explicit loops, not llvm.memcpy or
+   llvm.memset, because with a dynamic length those become libcalls, a link
+   error on bare metal, and because a memcpy may not overlap.
+
+   GitHub issue #2517: elements that are integers narrower than the machine
+   word move a word at a time where that needs no luck: at least two words
+   long, and source and destination at the same offset within a word. Both are
+   tested at run time. The elements before the first aligned address and after
+   the last whole word move one by one, so no access is misaligned and none
+   leaves the slice. The result is that of the element loop even when the two
+   overlap: at the same offset their distance is 0 or at least a word.
+   AArch64 keeps the element loop: its images were measured and accepted with
+   it. No slice covers io storage (#2522), so every element may move with others.
+   [unaligned] is zero_fill's own aarch64 case. *)
+let emit_element_loop ?src ?(unaligned = false) prefix el dst n =
+  let usz = usize_lltype () in
+  let name s = prefix ^ "_" ^ s in
+  let loop ~start ~stop ~step ty ~align =
+    let cur_f   = block_parent (insertion_block builder) in
+    let pre_bb  = insertion_block builder in
+    let cond_bb = append_block context (name "cond") cur_f in
+    let body_bb = append_block context (name "body") cur_f in
+    let exit_bb = append_block context (name "exit") cur_f in
+    ignore (build_br cond_bb builder);
+    position_at_end cond_bb builder;
+    let i_phi = build_phi [ (start, pre_bb) ] (name "i") builder in
+    let cmp = build_icmp Icmp.Ult i_phi stop (name "cmp") builder in
+    ignore (build_cond_br cmp body_bb exit_bb builder);
+    position_at_end body_bb builder;
+    let aligned i = Option.iter (fun a -> set_alignment a i) align in
+    let v = match src with
+      | None -> const_null ty
+      | Some src ->
+          let sp = build_gep el src [| i_phi |] (name "sp") builder in
+          let v = build_load ty sp (name "v") builder in
+          aligned v; v in
+    let dp = build_gep el dst [| i_phi |] (name "dp") builder in
+    aligned (build_store v dp builder);
+    let i_next = build_add i_phi (const_int usz step) (name "next") builder in
+    add_incoming (i_next, insertion_block builder) i_phi;
+    ignore (build_br cond_bb builder);
+    position_at_end exit_bb builder in
+  let elements start stop =
+    loop ~start ~stop ~step:1 el ~align:(if unaligned then Some 1 else None) in
+  let zero = const_int usz 0 in
+  let word_bits = integer_bitwidth usz in
+  let narrow = match classify_type el with
+    | TypeKind.Integer ->
+        let bits = integer_bitwidth el in
+        bits >= 8 && bits < word_bits && bits land (bits - 1) = 0
+    | _ -> false in
+  if not narrow || starts_with (target_triple !the_module) "aarch64" then
+    elements zero n
+  else begin
+    let bytes = word_bits / 8 and size = integer_bitwidth el / 8 in
+    let per_word = bytes / size in
+    let mask = const_int usz (bytes - 1) in
+    let long = build_icmp Icmp.Uge n (const_int usz (2 * per_word))
+      (name "long") builder in
+    let at = build_ptrtoint dst usz (name "at") builder in
+    let by_words = match src with
+      | None -> long
+      | Some src ->
+          let from = build_ptrtoint src usz (name "from") builder in
+          let apart = build_and (build_xor at from (name "xor") builder) mask
+            (name "apart") builder in
+          build_and long (build_icmp Icmp.Eq apart zero (name "same") builder)
+            (name "by_words") builder in
+    let pre_bb  = insertion_block builder in
+    let cur_f   = block_parent pre_bb in
+    let word_bb = append_block context (name "words") cur_f in
+    let rest_bb = append_block context (name "rest") cur_f in
+    ignore (build_cond_br by_words word_bb rest_bb builder);
+    position_at_end word_bb builder;
+    (* The elements before the first word boundary: fewer than per_word. *)
+    let head = build_udiv
+      (build_and (build_neg at (name "neg") builder) mask (name "gap") builder)
+      (const_int usz size) (name "head") builder in
+    elements zero head;
+    let whole = build_and (build_sub n head (name "left") builder)
+      (const_int usz (- per_word)) (name "whole") builder in
+    let words_end = build_add head whole (name "words_end") builder in
+    loop ~start:head ~stop:words_end ~step:per_word usz ~align:(Some bytes);
+    let done_bb = insertion_block builder in
+    ignore (build_br rest_bb builder);
+    position_at_end rest_bb builder;
+    let start = build_phi [ (zero, pre_bb); (words_end, done_bb) ]
+      (name "start") builder in
+    elements start n
+  end
 
 type dma_cache_op = CacheClean | CacheInvalidate
 
@@ -3615,7 +3715,7 @@ type index_storage =
    binding boundary, not in Takibi's lowering API: an addressable place must
    be explicitly loaded (or have its address requested) before a value-only
    operation can consume it. *)
-and llvm_place = Place of llvalue
+and llvm_place = Place of llvalue * int option
 and llvm_value = Value of llvalue
 
 type field_access =
@@ -3623,14 +3723,72 @@ type field_access =
       (* declared field type, address, volatile-through-base *)
   | FieldValue of Ast.type_expr * llvm_value
 
-let place_ptr (Place ptr) = ptr
+let place_ptr (Place (ptr, _)) = ptr
 let value_ll (Value value) = value
 
-let load_place ?(name="place") ty (Place ptr) is_volatile =
-  let storage_ty = match ty with TypeIo inner -> inner | _ -> ty in
+(* The alignment of a place (GitHub issue #2160). [Place (ptr, None)] is
+   aligned as its type asks. [Place (ptr, Some n)] was reached through a
+   field: n is what the struct's own alignment and the offsets on the path
+   prove, which is less than the type asks in a `struct packed`. *)
+let data_layout () = match !target_data with
+  | Some dl -> dl
+  | None -> raise (Error "BUG: a place before the data layout")
+
+let rec type_align ty =
+  let natural t = Llvm_target.DataLayout.abi_align (ltype_of_ast t) (data_layout ()) in
+  match ty with
+  | TypeIo t -> type_align t
+  | TypeArray (t, _) -> type_align t
+  | TypeNamed n | TypeIndexed (n, _) ->
+      max (natural ty) (Option.value ~default:1 (Hashtbl.find_opt struct_alignments n))
+  | _ -> natural ty
+
+(* The largest power of two that divides both; [offset] 0 changes nothing. *)
+let align_at_offset align offset =
+  if offset = 0 then align else min align (offset land (- offset))
+
+let field_place_align base_align base_ty llty idx =
+  let base = match base_align with Some n -> n | None -> type_align base_ty in
+  let offset = Llvm_target.DataLayout.offset_of_element llty idx (data_layout ()) in
+  Some (align_at_offset base (Int64.to_int offset))
+
+let element_place_align array_align elem_ty =
+  Option.map (fun n ->
+    align_at_offset n (Int64.to_int
+      (Llvm_target.DataLayout.abi_size (ltype_of_ast elem_ty) (data_layout ()))))
+    array_align
+
+(* An address of its own (`&p.f`, a decayed or sliced array) is a pointer
+   to [ty], and every user of it relies on [ty]'s alignment. *)
+let require_place_align loc what ty (Place (_, align)) =
+  match align with
+  | Some n when n < type_align ty ->
+      raise (Types.TypeError (loc, Printf.sprintf
+        "%s needs %d-byte alignment for %s, but only %d is proven here: a \
+         struct packed has the alignment that its own align(N) declares, 1 \
+         without one; declare align(%d) or larger on the struct if the \
+         field's offset allows it, or copy the value"
+        what (type_align ty) (ty_str ty) n (type_align ty)))
+  | _ -> ()
+
+(* Give a load or store the alignment of its place when that is below the
+   type's. A volatile access is one access of a device or of shared memory
+   and must stay whole, so it is refused instead of split. *)
+let align_access loc ty (Place (_, align) as place) is_volatile inst =
+  if is_volatile then
+    require_place_align loc "a volatile (`io`) access" ty place;
+  (match align with
+   | Some n when n < Llvm_target.DataLayout.abi_align
+                       (ltype_of_ast ty) (data_layout ()) ->
+       set_alignment n inst
+   | _ -> ());
+  if is_volatile then set_volatile true inst
+
+let load_place ?(name="place") loc ty (Place (ptr, _) as place) is_volatile =
+  let storage_ty, is_volatile = match ty with
+    | TypeIo inner -> inner, true | _ -> ty, is_volatile in
   let loaded = build_load (ltype_of_ast storage_ty) ptr name builder in
-  if is_volatile || (match ty with TypeIo _ -> true | _ -> false) then
-    set_volatile true loaded;
+  align_access loc storage_ty place is_volatile loaded;
   Value (to_arith_width storage_ty loaded)
 
 (* A function's name as a value: the function pointer and its type. *)
@@ -3901,6 +4059,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
        | FieldGet (base_expr, fname) ->
            (match gen_field_access locals base_expr fname with
             | FieldPlace (field_ty, place, _) ->
+                require_place_align e.loc
+                  (Printf.sprintf "the address of field '%s'" fname) field_ty place;
                 (TypePtr field_ty, place_ptr place)
             | FieldValue _ ->
                 raise (Error (Printf.sprintf
@@ -3910,6 +4070,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            gen_expr locals pointer
        | Index (base, idx) ->
            let (elem_ty, place, _) = gen_index_place locals base idx inner.loc in
+           require_place_align e.loc "the address of an element" elem_ty place;
            (TypePtr elem_ty, place_ptr place)
        | _ ->
            raise (Error
@@ -4736,7 +4897,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            (target_ty, to_arith_width target_ty (coerce ~src:src_ty v target_ty))))
 
   | FieldGet (base_expr, fname) ->
-      field_access_value ~decay:true
+      field_access_value ~decay:true e.loc
         (gen_field_access locals base_expr fname) fname
 
   | Index (base, idx) ->
@@ -4773,7 +4934,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       (* Array load [T; N]: type inference records the ValueFacts bounds
          decision for this exact index expression. An unsafe access remains
          an explicit "trust me" when that proof is absent. *)
-      let load_from_array ?(is_volatile = false) elem_ty n arr_ptr =
+      let load_from_array ~is_volatile elem_ty n (Place (arr_ptr, arr_align)) =
         let checker_proven =
           Hashtbl.mem Type_inf.array_index_proven_in_bounds_at idx.loc
           || Hashtbl.mem Type_inf.arithmetic_array_index_proven_at (!current_runtime_bounds_key, idx.loc) in
@@ -4783,6 +4944,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         let arr_ll = array_type (ltype_of_ast elem_ty) n in
         let zero   = const_int (i32_type context) 0 in
         let ep = build_in_bounds_gep arr_ll arr_ptr [|zero; idx_v|] "idx_ptr" builder in
+        let place = Place (ep, element_place_align arr_align elem_ty) in
         match elem_ty with
         | TypeNamed sname when Hashtbl.mem enum_underlying sname ->
             (* Enum array element: load the integer value (unlike struct,
@@ -4796,14 +4958,16 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                crashing the compiler instead of miscompiling. *)
             let ut = Hashtbl.find enum_underlying sname in
             let v  = build_load (ltype_of_ast ut) ep "idx_val" builder in
+            align_access e.loc elem_ty place false v;
             (elem_ty, v)
         | TypeNamed _ ->
             let v = build_load (ltype_of_ast elem_ty) ep "idx_val" builder in
+            align_access e.loc elem_ty place false v;
             (elem_ty, v)
         | _ ->
             let v = build_load (ltype_of_ast elem_ty) ep "idx_val" builder in
             (* An io struct's register array (#637 step A). *)
-            if is_volatile then set_volatile true v;
+            align_access e.loc elem_ty place is_volatile v;
             (elem_ty, to_arith_width elem_ty v)
       in
       let load_through_ptr elem_ty ptr_v is_volatile =
@@ -4846,7 +5010,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       in
       (match storage with
        | IdxArray (elem_ty, n, arr_place, is_volatile) ->
-           load_from_array ~is_volatile elem_ty n (place_ptr arr_place)
+           load_from_array ~is_volatile elem_ty n arr_place
        | IdxSlice (elem_ty, min_len, fat) ->
            load_from_slice elem_ty min_len (value_ll fat)
        | IdxPtr (elem_ty, ptr_v, is_volatile) ->
@@ -5054,7 +5218,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       in
       (match resolve_index_storage ~op:"SliceOf" locals base with
        | IdxSlice (el, m, fat) -> sub_of_slice el m (value_ll fat)
-       | IdxArray (el, n, place, _) -> sub_of_array el n (place_ptr place)
+       | IdxArray (el, n, place, _) ->
+           require_place_align e.loc "a slice of this array" el place;
+           sub_of_array el n (place_ptr place)
        | IdxPtr (el, ptr_v, _is_volatile) -> sub_of_ptr el (value_ll ptr_v))
 
   | Unsafe e1 ->
@@ -5838,7 +6004,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       let tag_ptr = build_struct_gep (ltype_of_ast value_ty)
         (place_ptr field_place) 0 (fname ^ ".tag.ptr") builder in
       let tag = build_load (i32_type context) tag_ptr (fname ^ ".tag") builder in
-      if is_volatile then set_volatile true tag;
+      align_access e.loc TypeI32 field_place is_volatile tag;
       (TypeBool, build_icmp Icmp.Ne tag (const_int (i32_type context) 0)
          (fname ^ ".full") builder)
 
@@ -5870,9 +6036,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          slot, matching ordinary left-to-right call evaluation. *)
       let old_value = build_load (ltype_of_ast value_ty) field_ptr
         (fname ^ ".stable_old") builder in
-      if is_volatile then set_volatile true old_value;
+      align_access e.loc value_ty field_place is_volatile old_value;
       let store = build_store (coerce ~src replacement_v value_ty) field_ptr builder in
-      if is_volatile then set_volatile true store;
+      align_access e.loc value_ty field_place is_volatile store;
       (value_ty, old_value)
 
   | Call ("guarded_ref", [_; place]) ->
@@ -5889,24 +6055,23 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       (* No authority value escapes or executes. Compute a checked inline
          destination even inside unsafe; the RHS keeps its ordinary context. *)
       let previous = !unsafe_depth in
-      let ty, ptr, volatile = Fun.protect
+      let ty, stored, volatile = Fun.protect
           ~finally:(fun () -> unsafe_depth := previous)
           (fun () ->
             unsafe_depth := 0;
             match place.desc with
             | FieldGet (base, field) ->
                 (match gen_field_access locals base field with
-                 | FieldPlace (ty, p, io) -> ty, place_ptr p, io
+                 | FieldPlace (ty, p, io) -> ty, p, io
                  | FieldValue _ -> raise (Error "BUG: stopped_store temporary"))
             | Index (base, index) ->
-                let ty, p, io = gen_index_place locals base index place.loc in
-                ty, place_ptr p, io
+                gen_index_place locals base index place.loc
             | _ -> raise (Error "BUG: invalid stopped_store place")) in
       let target = match ty with TypeIo t -> t | t -> t in
       let src, v = gen_expr ~expected_ty:target locals value in
-      let store = build_store (coerce ~src v target) ptr builder in
-      if volatile || (match ty with TypeIo _ -> true | _ -> false)
-      then set_volatile true store;
+      let store = build_store (coerce ~src v target) (place_ptr stored) builder in
+      align_access place.loc target stored
+        (volatile || (match ty with TypeIo _ -> true | _ -> false)) store;
       (TypeVoid, const_null (i1_type context))
 
   | Call ("src_loc", []) ->
@@ -6043,42 +6208,18 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
   | Call ("slice_copy", [d_e; s_e]) ->
       (* Builtin (see type_inf.ml's Call case for the full semantics
          contract): copy min(dst.len, src.len) elements forward, return the
-         count as usize. The loop is built with a phi, NOT an alloca, so a
-         slice_copy inside a while loop does not grow the stack per
-         iteration. An explicit loop rather than llvm.memcpy: with a
-         dynamic length the intrinsic lowers to a memcpy libcall, a link
-         error on bare-metal (same reason run_optimizations excludes the
-         loop-idiom pass). *)
+         count as usize. *)
       let (dt, dv) = gen_expr locals d_e in
-      let (_,  sv) = gen_expr locals s_e in
+      let (_, sv) = gen_expr locals s_e in
       let elem_ty = match dt with
         | TypeSlice (el, _, _) -> el
         | _ -> raise (Error "BUG: slice_copy on non-slice (type_inf should reject)")
       in
-      let usz  = usize_lltype () in
       let dptr = slice_ptr dv and dlen = slice_len dv in
       let sptr = slice_ptr sv and slen = slice_len sv in
       let lt = build_icmp Icmp.Ult dlen slen "sc_lt" builder in
       let n  = build_select lt dlen slen "sc_n" builder in
-      let cur_f   = block_parent (insertion_block builder) in
-      let pre_bb  = insertion_block builder in
-      let cond_bb = append_block context "sc_cond" cur_f in
-      let body_bb = append_block context "sc_body" cur_f in
-      let exit_bb = append_block context "sc_exit" cur_f in
-      ignore (build_br cond_bb builder);
-      position_at_end cond_bb builder;
-      let i_phi = build_phi [ (const_int usz 0, pre_bb) ] "sc_i" builder in
-      let cmp = build_icmp Icmp.Ult i_phi n "sc_cmp" builder in
-      ignore (build_cond_br cmp body_bb exit_bb builder);
-      position_at_end body_bb builder;
-      let sp = build_gep (ltype_of_ast elem_ty) sptr [| i_phi |] "sc_sp" builder in
-      let v  = build_load (ltype_of_ast elem_ty) sp "sc_v" builder in
-      let dp = build_gep (ltype_of_ast elem_ty) dptr [| i_phi |] "sc_dp" builder in
-      ignore (build_store v dp builder);
-      let i_next = build_add i_phi (const_int usz 1) "sc_next" builder in
-      add_incoming (i_next, insertion_block builder) i_phi;
-      ignore (build_br cond_bb builder);
-      position_at_end exit_bb builder;
+      emit_element_loop ~src:sptr "sc" (ltype_of_ast elem_ty) dptr n;
       (TypeUsize, n)
 
   | Call ("assume_init", [_]) ->
@@ -6090,9 +6231,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
   | Call ("zero_fill", [d_e]) ->
       (* GitHub issue #203 (sync rule with type_inf.ml's Call case): store
          zero over every byte of the destination, padding included. A
-         slice is cleared element by element in a phi loop, as slice_copy
-         is, so a dynamic length never becomes a memset libcall on bare
-         metal; a pointee is one store of its LLVM zero value.
+         slice is cleared by emit_element_loop, as slice_copy copies; a
+         pointee is one store of its LLVM zero value.
          GitHub issue #2282: such a store writes the fields only. A type
          with bytes between or after its fields is cleared by integer
          stores of its alignment's width over its whole size instead. *)
@@ -6115,28 +6255,10 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
             Some (integer_type context (8 * width),
                   Int64.div (Llvm_target.DataLayout.abi_size t dl) (Int64.of_int width))
         | _ -> None in
+      (* Slicing makes no new alignment promise. The backend can split an
+         unaligned store in the existing MMU-off strict-align closure. *)
       let clear_loop el dptr n ~unaligned =
-        let usz = usize_lltype () in
-        let cur_f   = block_parent (insertion_block builder) in
-        let pre_bb  = insertion_block builder in
-        let cond_bb = append_block context "zf_cond" cur_f in
-        let body_bb = append_block context "zf_body" cur_f in
-        let exit_bb = append_block context "zf_exit" cur_f in
-        ignore (build_br cond_bb builder);
-        position_at_end cond_bb builder;
-        let i_phi = build_phi [ (const_int usz 0, pre_bb) ] "zf_i" builder in
-        let cmp = build_icmp Icmp.Ult i_phi n "zf_cmp" builder in
-        ignore (build_cond_br cmp body_bb exit_bb builder);
-        position_at_end body_bb builder;
-        let dp = build_gep el dptr [| i_phi |] "zf_dp" builder in
-        let zero_store = build_store (const_null el) dp builder in
-        (* Slicing makes no new alignment promise. The backend can
-           split the store in the existing MMU-off strict-align closure. *)
-        if unaligned then set_alignment 1 zero_store;
-        let i_next = build_add i_phi (const_int usz 1) "zf_next" builder in
-        add_incoming (i_next, insertion_block builder) i_phi;
-        ignore (build_br cond_bb builder);
-        position_at_end exit_bb builder in
+        emit_element_loop ~unaligned "zf" el dptr n in
       (match strip dt with
        | TypeSlice (elem_ty, min_len, access) ->
            let usz = usize_lltype () in
@@ -6455,7 +6577,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            in
            let elem_ty_hint = peek_index_elem_ty locals base in
            let (src, rhs_v) = gen_expr ?expected_ty:elem_ty_hint locals rhs in
-           let store_to_array ?(is_volatile = false) elem_ty n arr_ptr =
+           let store_to_array ~is_volatile elem_ty n (Place (arr_ptr, arr_align)) =
              let checker_proven =
                Hashtbl.mem Type_inf.array_index_proven_in_bounds_at idx.loc
           || Hashtbl.mem Type_inf.arithmetic_array_index_proven_at (!current_runtime_bounds_key, idx.loc) in
@@ -6467,7 +6589,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              let zero   = const_int (i32_type context) 0 in
              let ep = build_in_bounds_gep arr_ll arr_ptr [|zero; idx_v|] "idx_ptr" builder in
              let inst = build_store (coerce ~src rhs_v elem_ty) ep builder in
-             if is_volatile then set_volatile true inst
+             align_access e.loc elem_ty
+               (Place (ep, element_place_align arr_align elem_ty)) is_volatile inst
            in
            let store_through_ptr elem_ty ptr_v is_volatile =
              let ep = build_gep (ltype_of_ast elem_ty) ptr_v [|idx_v|] "idx_ptr" builder in
@@ -6490,7 +6613,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            in
            (match storage with
             | IdxArray (elem_ty, n, arr_place, is_volatile) ->
-                store_to_array ~is_volatile elem_ty n (place_ptr arr_place)
+                store_to_array ~is_volatile elem_ty n arr_place
             | IdxSlice (elem_ty, min_len, fat) ->
                 store_to_slice elem_ty min_len (value_ll fat)
             | IdxPtr (elem_ty, ptr_v, is_volatile) ->
@@ -6506,8 +6629,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            in
            let (src, val_v) = gen_expr ~expected_ty:field_ty locals rhs in
            let inst = build_store (coerce ~src val_v field_ty) (place_ptr place) builder in
-           if through_io || (match field_ty with TypeIo _ -> true | _ -> false)
-           then set_volatile true inst;
+           align_access e.loc
+             (match field_ty with TypeIo t -> t | t -> t) place
+             (through_io || (match field_ty with TypeIo _ -> true | _ -> false)) inst;
            (TypeVoid, const_null (i1_type context))
        | _ ->
            raise (Error "BUG: not an assignable expression (should have been rejected by type_inf.ml)"))
@@ -6548,47 +6672,52 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
   match base_expr.desc with
   | Call ("guarded_ref", [_; place]) -> gen_field_access locals place fname
   | _ ->
-  let (base_ty, base_v, inherited_volatile) = match base_expr.desc with
+  let (base_ty, base_v, base_align, inherited_volatile) = match base_expr.desc with
     | Deref inner ->
         let (ty, value) = gen_expr locals inner in
         (match ty with
          | TypePtr (TypeSlice _ as slice_ty)
          | TypeRef (TypeSlice _ as slice_ty)
          | TypeRefMut (TypeSlice _ as slice_ty) ->
-             let fat = load_place ~name:"slice_field" slice_ty (Place value) false in
-             (slice_ty, value_ll fat, false)
-         | _ -> (ty, value, snd (pointee_access inner.loc ty)))
+             let fat = load_place ~name:"slice_field" inner.loc slice_ty
+                 (Place (value, None)) false in
+             (slice_ty, value_ll fat, None, false)
+         | _ -> (ty, value, None, snd (pointee_access inner.loc ty)))
     | FieldGet (parent, parent_field) ->
         (match gen_field_access locals parent parent_field with
          | FieldPlace ((TypeSlice _ as ty), place, is_volatile) ->
-             let fat = load_place ~name:parent_field ty place is_volatile in
-             (ty, value_ll fat, is_volatile)
-         | FieldPlace (ty, place, is_volatile) ->
-             (ty, place_ptr place, is_volatile)
-         | FieldValue (ty, value) -> (ty, value_ll value, false))
+             let fat = load_place ~name:parent_field base_expr.loc ty place
+                 is_volatile in
+             (ty, value_ll fat, None, is_volatile)
+         | FieldPlace (ty, Place (ptr, align), is_volatile) ->
+             (ty, ptr, align, is_volatile)
+         | FieldValue (ty, value) -> (ty, value_ll value, None, false))
     | Index (indexed_base, index) ->
         let (ty, place, is_volatile) =
           gen_index_place locals indexed_base index base_expr.loc in
         (match ty with
          | TypeSlice _ ->
-             let fat = load_place ~name:"indexed_slice" ty place is_volatile in
-             (ty, value_ll fat, is_volatile)
-         | _ -> (ty, place_ptr place, is_volatile))
+             let fat = load_place ~name:"indexed_slice" base_expr.loc ty place
+                 is_volatile in
+             (ty, value_ll fat, None, is_volatile)
+         | _ ->
+             let Place (ptr, align) = place in
+             (ty, ptr, align, is_volatile))
     | Var name ->
         (match local_find_opt locals name with
          | Some (Mut (((TypeNamed _ | TypeIndexed _) as ty), ptr)) ->
-             (ty, ptr, false)
+             (ty, ptr, None, false)
          | Some _ ->
              let (ty, value) = gen_expr locals base_expr in
-             (ty, value, false)
+             (ty, value, None, false)
          | None ->
              (match Hashtbl.find_opt global_vars name with
               | Some (((TypeNamed _ | TypeIndexed _) as ty), ptr) ->
-                  (ty, ptr, false)
+                  (ty, ptr, None, false)
               | _ -> let (ty, value) = gen_expr locals base_expr in
-                     (ty, value, false)))
+                     (ty, value, None, false)))
     | _ -> let (ty, value) = gen_expr locals base_expr in
-           (ty, value, false)
+           (ty, value, None, false)
   in
   match base_ty, fname with
   | TypeSlice _, "len" ->
@@ -6604,7 +6733,9 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
         let field_ptr = build_in_bounds_gep llty base_v
           [| const_int (i32_type context) 0; const_int (i32_type context) idx |]
           (fname ^ "_ptr") builder in
-        FieldPlace (field_ty, Place field_ptr, false)
+        FieldPlace (field_ty,
+          Place (field_ptr, field_place_align base_align (TypeNamed sname) llty idx),
+          false)
       end
   | _ ->
       let (sname, through_io) = match base_ty with
@@ -6643,7 +6774,9 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
         let field_ptr = build_in_bounds_gep block_llty block_ptr
           [| const_int (i32_type context) 0; const_int (i32_type context) idx |]
           (fname ^ "_reg") builder in
-        FieldPlace (field_ty, Place field_ptr, true)
+        FieldPlace (field_ty,
+          Place (field_ptr, field_place_align None (TypeNamed block) block_llty idx),
+          true)
       end else
       let (idx, field_ty) = field_info sname fname in
       let llty = Hashtbl.find struct_lltypes sname in
@@ -6658,21 +6791,25 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
         in
         (* An io struct is a register block: every field access is
            volatile, however the struct was reached (#637 step A). *)
-        FieldPlace (field_ty, Place field_ptr,
+        FieldPlace (field_ty,
+                    Place (field_ptr, field_place_align base_align
+                             (TypeNamed sname) llty idx),
                     through_io || Io_struct_registry.is_io sname)
       end
 
-and field_access_value ~decay access name : Ast.type_expr * llvalue =
+and field_access_value ~decay loc access name : Ast.type_expr * llvalue =
   match access with
   | FieldValue (ty, value) -> (ty, value_ll value)
   | FieldPlace (TypeArray (elem_ty, n), place, _) when decay ->
+      require_place_align loc
+        (Printf.sprintf "a pointer or slice to array field '%s'" name) elem_ty place;
       let arr_ty = array_type (ltype_of_ast elem_ty) n in
       let zero = const_int (i32_type context) 0 in
       let ptr = build_in_bounds_gep arr_ty (place_ptr place) [| zero; zero |]
         (name ^ "_decay") builder in
       (TypePtr elem_ty, ptr)
   | FieldPlace (ty, place, is_volatile) ->
-      let value = load_place ~name ty place is_volatile |> value_ll in
+      let value = load_place ~name loc ty place is_volatile |> value_ll in
       let value_ty = match ty with TypeIo inner -> inner | _ -> ty in
       (value_ty, value)
 
@@ -6704,9 +6841,10 @@ and gen_index_place locals (base : Ast.expr) (idx : Ast.expr) loc
       else if needs_check then note_unsafe_use ();
       let arr_ty = array_type (ltype_of_ast elem_ty) n in
       let zero = const_int (i32_type context) 0 in
-      let ptr = build_in_bounds_gep arr_ty (place_ptr array_place)
+      let Place (array_ptr, array_align) = array_place in
+      let ptr = build_in_bounds_gep arr_ty array_ptr
         [| zero; idx_v |] "idx_ptr" builder in
-      (elem_ty, Place ptr, is_volatile)
+      (elem_ty, Place (ptr, element_place_align array_align elem_ty), is_volatile)
   | IdxSlice (elem_ty, min_len, fat_value) ->
       let fat = value_ll fat_value in
       let proven =
@@ -6721,11 +6859,11 @@ and gen_index_place locals (base : Ast.expr) (idx : Ast.expr) loc
       else if not proven then note_unsafe_use ();
       let ptr = build_gep (ltype_of_ast elem_ty) (slice_ptr fat)
         [| idx_v |] "idx_ptr" builder in
-      (elem_ty, Place ptr, false)
+      (elem_ty, Place (ptr, None), false)
   | IdxPtr (elem_ty, ptr_value, is_volatile) ->
       let ptr = build_gep (ltype_of_ast elem_ty) (value_ll ptr_value)
         [| idx_v |] "idx_ptr" builder in
-      (elem_ty, Place ptr, is_volatile)
+      (elem_ty, Place (ptr, None), is_volatile)
 
 (* GitHub issue #217: resolve an Index/SliceOf base -- a bare variable
    (the ONLY shape possible before this issue; exact same lookup/error
@@ -6743,7 +6881,7 @@ and resolve_index_storage ~op locals (base : Ast.expr) : index_storage =
   | Ast.Var id ->
       (match local_find_opt locals id with
        | Some (Mut (TypeArray (elem_ty, n), ptr)) ->
-           IdxArray (elem_ty, n, Place ptr, false)
+           IdxArray (elem_ty, n, Place (ptr, None), false)
        | Some (Mut (TypeSlice (elem_ty, m, acc), alloca_ptr)) ->
            let fat = build_load (ltype_of_ast (TypeSlice (elem_ty, m, acc))) alloca_ptr id builder in
            IdxSlice (elem_ty, effective_slice_min id m, Value fat)
@@ -6768,7 +6906,7 @@ and resolve_index_storage ~op locals (base : Ast.expr) : index_storage =
        | None ->
            (match Hashtbl.find_opt global_vars id with
             | Some (TypeArray (elem_ty, n), gptr) ->
-                IdxArray (elem_ty, n, Place gptr, false)
+                IdxArray (elem_ty, n, Place (gptr, None), false)
             | Some (TypeSlice (elem_ty, m, acc), gptr) ->
                 let fat = build_load (ltype_of_ast (TypeSlice (elem_ty, m, acc))) gptr id builder in
                 IdxSlice (elem_ty, effective_slice_min id m, Value fat)
@@ -6790,14 +6928,14 @@ and resolve_index_storage ~op locals (base : Ast.expr) : index_storage =
            (* A register array in an io struct stays volatile per element. *)
            IdxArray (elem_ty, n, place, is_volatile)
        | FieldPlace (TypeSlice (elem_ty, m, _) as ty, place, is_volatile) ->
-           IdxSlice (elem_ty, m, load_place ~name:fname ty place is_volatile)
+           IdxSlice (elem_ty, m, load_place ~name:fname base.loc ty place is_volatile)
        | FieldPlace ((TypePtr (TypeIo elem_ty)
                     | TypeAlignedPtr (_, TypeIo elem_ty)) as ty,
                     place, is_volatile) ->
-           IdxPtr (elem_ty, load_place ~name:fname ty place is_volatile, true)
+           IdxPtr (elem_ty, load_place ~name:fname base.loc ty place is_volatile, true)
        | FieldPlace ((TypePtr elem_ty | TypeAlignedPtr (_, elem_ty)) as ty,
                     place, is_volatile) ->
-           IdxPtr (elem_ty, load_place ~name:fname ty place is_volatile, false)
+           IdxPtr (elem_ty, load_place ~name:fname base.loc ty place is_volatile, false)
        | FieldValue (TypeSlice (elem_ty, m, _), fat) ->
            IdxSlice (elem_ty, m, fat)
        | FieldValue (TypePtr (TypeIo elem_ty), ptr_v)
@@ -9205,10 +9343,10 @@ let gen_aarch64_exception_restore name frame after_switch =
     a "\tmov\tx0, sp\n\tbl\t%s\n" hook) after_switch;
   emit_exception_restore off total
 
-(* GitHub issue #1671: the riscv32 lowering, frame, dispatch and after_switch
-   (the type checker refuses every other key on riscv32). The trap has already
-   cleared sstatus.SIE, and nothing here sets it, so the whole sequence
-   runs masked. x2 (sp) is saved as the interrupted value (sp + total) and
+(* GitHub issue #1671: the riscv32 lowering: frame, dispatch, after_switch and
+   the stack guard (the type checker refuses every other key on riscv32). The trap has already
+   cleared sstatus.SIE; dispatch may set it (a syscall runs with interrupts
+   open), so the entry clears it again before it leaves dispatch's stack. x2 (sp) is saved as the interrupted value (sp + total) and
    restored last, since every other load is sp-relative; t0 (x5) is the
    CSR shuffle scratch and is reloaded from the frame afterwards.
 
@@ -9216,15 +9354,20 @@ let gen_aarch64_exception_restore name frame after_switch =
    the csrw of sepc and sstatus, and only loads follow them before sret.
    The saved sstatus was captured with SIE = 0 (the trap cleared it; SPIE
    holds the interrupted value), so writing it back keeps the mask. *)
-let riscv32_frame_csrs = ["sepc"; "sstatus"; "scause"; "stval"]
+let riscv32_frame_csrs = ["sepc"; "scause"; "stval"]
 
-(* GitHub issue #1675: tp is the hart's kernel tp (its hart id) while the
+(* GitHub issue #1675: tp is the hart's kernel tp while the
    hart runs in S. A return to U leaves it in the frame's kernel_tp word --
    the frame at the top of the kernel stack, where the next trap from U
    builds its frame -- and that trap reloads tp from there. The store comes
    before the return interval, which stays loads-only. *)
 let emit_riscv32_exception_restore name off total =
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  (* GitHub issue #2064: end a load reservation of the interrupted context.
+     sret need not do it, and whoever ran since may have stored to the word;
+     an SC to any address does. If this one succeeds, it writes what is
+     there. *)
+  a "\tlw\tt0, 0(sp)\n\tsc.w\tzero, t0, (sp)\n";
   a "\tlw\tt0, %d(sp)\n\tandi\tt0, t0, 0x100\n\tbnez\tt0, .L%s_keep_tp\n"
     (off "sstatus") name;
   a "\tsw\ttp, %d(sp)\n.L%s_keep_tp:\n" (off "kernel_tp") name;
@@ -9253,19 +9396,36 @@ let emit_riscv32_after_switch after_switch =
    runs in U and 0 while it runs in S. The first swap gives a trap from U
    its kernel stack; a trap from S finds 0 and swaps back. After the save,
    sscratch is read and zeroed in one csrrw: it holds the interrupted user
-   sp (from U) or 0 (from S, where the interrupted sp is the frame's top). *)
-let gen_riscv32_exception_entry name frame dispatch after_switch =
+   sp (from U) or 0 (from S, where the interrupted sp is the frame's top).
+
+   GitHub issue #2063: that value is no test for "from U": a program may set
+   sp to 0. The second question is put to sstatus.SPP, which the trap sets.
+
+   GitHub issue #2511: the stack guard, as gen_aarch64_exception_entry has
+   it: bit [shift] of sp less the frame is set on a stack and clear below
+   one. A trap from U starts at the top of its stack and needs no test. From
+   S sp itself is the scratch register while sscratch holds it, so nothing is
+   written to memory. *)
+let gen_riscv32_exception_entry name frame dispatch after_switch guard =
   let (off, total) = exception_frame_offsets ~word:4 "exception_entry" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\t.section .text, \"ax\"\n\t.balign 4\n\t.global %s\n%s:\n" name name;
   a "\tcsrrw\tsp, sscratch, sp\n\tbnez\tsp, .L%s_from_u\n" name;
-  a "\tcsrrw\tsp, sscratch, sp\n.L%s_from_u:\n\taddi\tsp, sp, -%d\n" name total;
+  Option.iter (fun (shift, _, _) ->
+    a "\tcsrr\tsp, sscratch\n\taddi\tsp, sp, -%d\n" total;
+    a "\tslli\tsp, sp, %d\n\tbgez\tsp, .L%s_stack_overflow\n" (31 - shift) name) guard;
+  a "\tcsrrw\tsp, sscratch, zero\n.L%s_from_u:\n\taddi\tsp, sp, -%d\n" name total;
   for i = 1 to 31 do
     if i <> 2 then a "\tsw\tx%d, %d(sp)\n" i (off (Printf.sprintf "x%d" i))
   done;
+  (* GitHub issue #2065: a trap leaves SUM as it was, so an interrupt in a
+     user copy would run its handler with user pages open. One csrrc closes
+     them and reads the interrupted value, which the frame keeps and the
+     return writes back. *)
+  a "\tli\tt1, 0x40000\n\tcsrrc\tt1, sstatus, t1\n\tsw\tt1, %d(sp)\n" (off "sstatus");
   (* From U (t0 is the user sp): reload the kernel tp the return to U left
      in kernel_tp (#1675). From S, tp already is the kernel's. *)
-  a "\tcsrrw\tt0, sscratch, zero\n\tbeqz\tt0, .L%s_from_s\n" name;
+  a "\tcsrrw\tt0, sscratch, zero\n\tandi\tt1, t1, 0x100\n\tbnez\tt1, .L%s_from_s\n" name;
   a "\tlw\ttp, %d(sp)\n\tj\t.L%s_sp_saved\n" (off "kernel_tp") name;
   a ".L%s_from_s:\n\taddi\tt0, sp, %d\n.L%s_sp_saved:\n\tsw\tt0, %d(sp)\n"
     name total name (off "x2");
@@ -9274,12 +9434,21 @@ let gen_riscv32_exception_entry name frame dispatch after_switch =
   (* Dispatch is a new call-chain root: clear the frame pointer (s0) as
      the AArch64 entry clears x29. *)
   a "\tmv\ts0, zero\n\tmv\ta0, sp\n\tcall\t%s\n" dispatch;
-  (* GitHub issue #1841: the hook gives the departed stack to other harts and
-     must run masked on the selected one, whatever dispatch left in SIE. *)
-  if after_switch <> None then a "\tcsrci\tsstatus, 2\n";
-  a "\tmv\tsp, a0\n";
+  (* GitHub issues #1841, #1844: the restore, and the hook before it, run
+     masked whatever dispatch left in SIE, as the AArch64 entry masks DAIF.I
+     here. An interrupt after the csrw of sepc would overwrite it. *)
+  a "\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n";
   emit_riscv32_after_switch after_switch;
-  emit_riscv32_exception_restore name off total
+  emit_riscv32_exception_restore name off total;
+  (* Nothing is resumed from here, so a0 and t0 are free. The trap cleared
+     SIE. The handler gets the sp that failed the test, and runs on this
+     hart's copy of the named stack: the trap came from S, so tp is this
+     hart's distance from hart 0's stacks. If it ever returned, there would be nothing to go back to. *)
+  Option.iter (fun (_, stack, handler) ->
+    a ".L%s_stack_overflow:\n\tcsrrw\ta0, sscratch, zero\n\taddi\ta0, a0, -%d\n"
+      name total;
+    a "\tlla\tsp, %s\n\tadd\tsp, sp, tp\n" stack;
+    a "\tmv\ts0, zero\n\tcall\t%s\n\tj\t.\n" handler) guard
 
 (* Reached by an ordinary call with the frame address in a0. SIE is masked
    before sp moves to the frame, for the same reason the AArch64 restore
@@ -9307,12 +9476,11 @@ let gen_exception_entry name frame dispatch tail before after_switch guard dispa
       if (tail <> None && not (lowered "tail"))
          || (before <> None && not (lowered "before"))
          || (after_switch <> None && not (lowered "after_switch"))
-         || (guard <> None && not (lowered "stack_guard_shift"))
          || (dispatch_stack <> None && not (lowered "dispatch_stack")) then
         raise (Error (Printf.sprintf
           "BUG: exception_entry '%s' uses a key riscv32 has no lowering for \
            -- type_inf.ml should have already rejected this" name));
-      gen_riscv32_exception_entry name frame dispatch after_switch
+      gen_riscv32_exception_entry name frame dispatch after_switch guard
 
 let gen_exception_restore name frame after_switch =
   match exception_frame_kind "exception_restore" with

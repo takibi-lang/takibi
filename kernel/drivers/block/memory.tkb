@@ -334,6 +334,60 @@ fn block_read(device: KernelBlockDevice, block: usize,
     return result;
 }
 
+// GitHub issue #2521: what a copy of a block's contents that is kept outside
+// the block layer (kernel/fs/ext2/file_map.tkb) is held to: the block, and its
+// write epoch from before the read. block_read_stamped is the only source of
+// one that can hold, so an epoch taken after the read cannot be written. It
+// goes stale with the block cache's own copies, by the same count: at any
+// write to the block (or to one that shares its bucket), and at
+// block_forget_all. As for those copies, a write that is still in progress is
+// not counted yet; ext2's readers and writers exclude each other.
+struct BlockStamp {
+    private device: KernelBlockDevice;
+    private block: usize;
+    private epoch: BlockCacheEpoch;
+}
+
+must_use variant BlockStampedRead { Invalid; Read(BlockStamp); }
+
+// block_read, and the stamp of what it read.
+fn block_read_stamped(device: KernelBlockDevice, block: usize,
+                      destination: borrow [u8; KERNEL_BLOCK_SIZE..])
+        -> BlockStampedRead !{unsafe} {
+    if (block >= device.length / KERNEL_BLOCK_SIZE) {
+        return BlockStampedRead::Invalid;
+    }
+    let mut stamp: BlockStamp = { device, block, block_cache_epoch_of(device.backend, block) };
+    let slot: BlockSlot[0] = block_slot_acquire();
+    let result: BlockIoResult = block_read_with(slot, device, block, destination);
+    block_slot_release(slot);
+    match result {
+        BlockIoResult::Invalid => { return BlockStampedRead::Invalid; }
+        BlockIoResult::Ok => { return BlockStampedRead::Read(stamp); }
+    }
+}
+
+// A stamp that holds for no block, as zeroed storage does: no device has
+// backend 0.
+fn block_stamp_none() -> BlockStamp {
+    let mut nowhere: KernelBlockDevice = { 0, 0 };
+    let mut stamp: BlockStamp = { nowhere, 0, block_cache_epoch_of(0, 0) };
+    return stamp;
+}
+
+// Whether what was read under `stamp` is what a block_read of (device, block)
+// would give now.
+fn block_stamp_holds(stamp: borrow &BlockStamp, device: KernelBlockDevice,
+                     block: usize) -> bool {
+    return stamp.block == block && block_stamp_current(stamp, device);
+}
+
+// The same for whichever block the stamp names.
+fn block_stamp_current(stamp: borrow &BlockStamp, device: KernelBlockDevice) -> bool {
+    return stamp.device.backend != 0 && block_device_same(stamp.device, device) &&
+           block_cache_epoch_holds(device.backend, stamp.block, stamp.epoch);
+}
+
 private inline fn block_read_with(slot: borrow BlockSlot[0],
                                   device: KernelBlockDevice, block: usize,
                                   destination: borrow [u8; KERNEL_BLOCK_SIZE..])

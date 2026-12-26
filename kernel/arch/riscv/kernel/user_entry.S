@@ -9,8 +9,8 @@
  * - user_code_sync reaches this hart alone. Another hart that runs the new
  *   code needs a fence.i of its own (an IPI, as for sfence.vma, D58), so
  *   this kernel runs user programs on one hart until that exists (#1844).
- * - The five idle entries branch to kernel_idle_*_reenter, and the tick's to
- *   a path no riscv timer takes yet: both are the idle loop's (#1844). */
+ * - The five idle entries branch to kernel_idle_*_reenter (idle.tkb); no
+ *   riscv timer takes the tick's yet (#1844). */
     .section .text, "ax"
 
     .macro LEAF name
@@ -108,6 +108,10 @@ LEAF ordinary_resume_from_irq
     j       ordinary_context_resume
     .size ordinary_resume_from_irq, . - ordinary_resume_from_irq
 
+/* No fence here. The departed hart set the task's stack_owner_cpu to unowned
+ * under the run lock, after its save and from its next stack, and
+ * process_resume_admit read that under the run lock before it gave out this
+ * address: that release and that acquire order the loads below. */
     .type ordinary_context_resume, %function
 ordinary_context_resume:
     csrci   sstatus, 2
@@ -155,15 +159,19 @@ LEAF kernel_idle_exit_enter
     j       idle_stack_enter
     .size kernel_idle_exit_enter, . - kernel_idle_exit_enter
 
-/* sp = boot_stack_top + hart * the idle stacks' stride, as on arm64; s0 = 0
- * starts a new call chain. */
+/* sp = boot_stack_top + (tp / per-core stride) * the idle stacks' stride, as on
+ * arm64: the two strides differ. s0 = 0 starts a new call chain. */
     .type idle_stack_enter, %function
 idle_stack_enter:
     csrci   sstatus, 2
     lla     t0, secondary_stack_group_end
     lla     t1, secondary_stack_base
     sub     t0, t0, t1
-    mul     t0, t0, tp
+    lla     t1, percpu_stack_group_end
+    lla     t3, percpu_stack_base
+    sub     t1, t1, t3
+    divu    t1, tp, t1
+    mul     t0, t0, t1
     lla     t1, boot_stack_top
     add     sp, t1, t0
     mv      s0, zero

@@ -75,6 +75,45 @@ inline fn user_abi_stack_bytes(abi: UserAbi) -> usize {
     return 3 * user_abi_word_bytes(abi);
 }
 
+// siginfo's si_pid; si_uid and si_status are the next two ints. The union they
+// lie in has pointers, so on lp64 it starts at 16, after three ints and padding.
+inline fn user_abi_siginfo_pid_offset(abi: UserAbi) -> usize {
+    match abi {
+        UserAbi::Lp64 => { return 16; }
+        UserAbi::Ilp32 => { return 12; }
+    }
+}
+
+// The bytes pselect6 reads and writes of a descriptor set of `nfds` bits: a
+// set is an array of unsigned long, so whole user words (Linux's FDS_BYTES).
+inline fn user_abi_fd_set_bytes(abi: UserAbi, nfds: usize) -> usize {
+    let word: usize = user_abi_word_bytes(abi);
+    return (nfds + 8 * word - 1) / (8 * word) * word;
+}
+
+// struct rusage: two timevals and 14 longs.
+inline fn user_abi_rusage_bytes(abi: UserAbi) -> usize {
+    return 18 * user_abi_word_bytes(abi);
+}
+
+// Whether a parent waits with waitid: rv32 has no wait4, whose rusage would
+// hold 32-bit times, and its libcs build wait4 from waitid.
+inline fn user_abi_waits_by_waitid(abi: UserAbi) -> bool {
+    match abi {
+        UserAbi::Lp64 => { return false; }
+        UserAbi::Ilp32 => { return true; }
+    }
+}
+
+// Whether a program asks about a file with statx: rv32 has neither fstat nor
+// newfstatat, whose record would hold 32-bit times.
+inline fn user_abi_stats_by_statx(abi: UserAbi) -> bool {
+    match abi {
+        UserAbi::Lp64 => { return false; }
+        UserAbi::Ilp32 => { return true; }
+    }
+}
+
 // e_phentsize of the user ABI's ELF class, for AT_PHENT: Elf64_Phdr on
 // lp64, Elf32_Phdr on ilp32.
 inline fn user_abi_elf_program_header_bytes(abi: UserAbi) -> usize {
@@ -93,6 +132,21 @@ inline fn user_abi_u64_argument(abi: UserAbi, low: usize, high: usize) -> u64 {
         UserAbi::Ilp32 => {
             return ((low as u64) & 0xFFFFFFFF) | ((high as u64) << 32);
         }
+    }
+}
+
+// mmap's offset in pages. lp64 passes it in bytes, and one that is not whole
+// pages is EINVAL; ilp32 has only mmap2, which passes it in 4096-byte units
+// whatever the page size.
+must_use variant UserAbiMmapOffset { Misaligned; Pages(usize); }
+
+inline fn user_abi_mmap_offset(abi: UserAbi, raw: usize) -> UserAbiMmapOffset {
+    match abi {
+        UserAbi::Lp64 => {
+            if (raw % 4096 != 0) { return UserAbiMmapOffset::Misaligned; }
+            return UserAbiMmapOffset::Pages(raw / 4096);
+        }
+        UserAbi::Ilp32 => { return UserAbiMmapOffset::Pages(raw); }
     }
 }
 

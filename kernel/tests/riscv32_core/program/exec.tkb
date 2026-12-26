@@ -1,0 +1,183 @@
+// GitHub issue #1563: a riscv32 program that runs others by path. PID 1 forks a
+// child, which execve gives program/second.tkb of the ext2 image that
+// scripts/run_riscv32_core_qemutest.py makes; second.tkb checks what it finds
+// and ends with 50. Every file that execve must refuse is tried by PID 1 itself,
+// which must then still be the same program. The lane riscv32-core-qemu puts
+// this program in the viewer's place. Each part prints one line, or the step
+// that failed, and the program ends with 62 when every part passed.
+//
+// Current limitations (2026-12-24):
+// - The descriptors to close are a pipe's: openat ignores O_CLOEXEC (#1728).
+use "kernel/tests/riscv32_core/program/user.tkb";
+
+const SYS_EXECVE: usize = 221;
+const SYS_PIPE2: usize = 59;
+const SYS_RT_SIGACTION: usize = 134;
+const SYS_RT_SIGPROCMASK: usize = 135;
+const O_CLOEXEC: usize = 0x80000;
+const SIGUSR1: usize = 10;
+const SIGUSR2: usize = 12;
+const SIGTERM: u32 = 15;
+const SIG_IGN: u32 = 1;
+const SIG_SETMASK: usize = 2;
+const ENOENT: usize = 0xFFFFFFFE;
+const E2BIG: usize = 0xFFFFFFF9;
+const ENOEXEC: usize = 0xFFFFFFF8;
+const ENOMEM: usize = 0xFFFFFFF4;
+const EACCES: usize = 0xFFFFFFF3;
+const EFAULT: usize = 0xFFFFFFF2;
+// Not a function of this program: no signal is sent here.
+const HANDLER: u32 = 0x40010100;
+
+// argv or envp: at most 17 strings and the null word.
+private let mut vector: [u32; 18];
+// Sixteen of these are more than ARG_MAX, 128 KiB.
+private let mut long: [u8; 8193];
+private let mut environment: [u32; 2];
+private let mut action: [u32; 4];
+private let mut sigset: [u32; 2];
+private let mut ends: [u32; 2];
+private let mut byte: [u8; 1];
+private let mut kept: u32 = 0;
+
+private fn execve(path: *u8, argv: usize) -> usize !{unsafe} {
+    environment[0] = address_of("PLACE=here") as u32;
+    environment[1] = 0;
+    return user_syscall(SYS_EXECVE, path as usize, argv, (environment as *u32) as usize);
+}
+
+private fn vector_address() -> usize { return (vector as *u32) as usize; }
+
+private fn action_set(number: usize, handler: u32) -> bool !{unsafe} {
+    action[0] = handler;
+    action[1] = 0;
+    action[2] = 0;
+    action[3] = 0;
+    return user_syscall6(SYS_RT_SIGACTION, number, (action as *u32) as usize, 0, 8, 0, 0) == 0;
+}
+
+private fn action_is(number: usize, handler: u32) -> bool !{unsafe} {
+    action[0] = 0x55555555;
+    return user_syscall6(SYS_RT_SIGACTION, number, 0, (action as *u32) as usize, 8, 0, 0) == 0 &&
+           action[0] == handler;
+}
+
+// What second.tkb looks for: descriptors 3 and 4 closed by the exec, 5 to stay
+// at byte 100, a handler to go, SIG_IGN and the mask to stay.
+private fn state_made() -> bool !{unsafe} {
+    if (user_syscall(SYS_PIPE2, (ends as *u32) as usize, O_CLOEXEC, 0) != 0 || ends[0] != 3 ||
+        ends[1] != 4 || file_open("/data", 0) != 5) {
+        return false;
+    }
+    if (file_seek(5, 100, SEEK_SET) != 100) { return false; }
+    sigset[0] = (1 as u32) << (SIGTERM - 1);
+    sigset[1] = 0;
+    return action_set(SIGUSR1, HANDLER) && action_set(SIGUSR2, SIG_IGN) &&
+           user_syscall6(SYS_RT_SIGPROCMASK, SIG_SETMASK, (sigset as *u32) as usize, 0, 8, 0, 0) == 0;
+}
+
+private fn second_runs() -> usize !{unsafe} {
+    let pid: usize = fork();
+    if (pid == 0) {
+        if (state_made() == false) { leave(1); }
+        vector[0] = address_of("second") as u32;
+        vector[1] = address_of("two words") as u32;
+        vector[2] = address_of("") as u32;
+        vector[3] = 0;
+        // argv at an odd address (#2531).
+        for k: usize in 0..<4 { odd_put(1 + 4 * k, vector[k]); }
+        let refused: usize = execve("/bin/second", odd_address(1));
+        leave(2);
+    }
+    let status: usize = child_status(pid);
+    if (status != 50) { return 100 + status; }
+    return 0;
+}
+
+// An executable of the other ELF type, which places itself.
+private fn moving_runs() -> usize !{unsafe} {
+    let pid: usize = fork();
+    if (pid == 0) {
+        vector[0] = address_of("moving") as u32;
+        vector[1] = 0;
+        let refused: usize = execve("/bin/moving", vector_address());
+        leave(2);
+    }
+    let status: usize = child_status(pid);
+    if (status != 21) { return 100 + status; }
+    return 0;
+}
+
+private fn refused_with(path: *u8, errno: usize) -> bool !{unsafe} {
+    vector[0] = address_of("x") as u32;
+    vector[1] = 0;
+    return execve(path, vector_address()) == errno;
+}
+
+// Nothing of the caller may have changed when execve comes back.
+private fn refusals() -> usize !{unsafe} {
+    kept = 0x1234;
+    if (state_made() == false) { return 1; }
+    if (refused_with("/bin/none", ENOENT) == false || refused_with("", ENOENT) == false) {
+        return 2;
+    }
+    // No execute bit, and a directory.
+    if (refused_with("/data", EACCES) == false || refused_with("/dir", EACCES) == false) {
+        return 3;
+    }
+    if (refused_with("/bin/text", ENOEXEC) == false || refused_with("/bin/empty", ENOEXEC) == false) {
+        return 4;
+    }
+    // #2495: linked where a linker puts a program when nobody says otherwise.
+    if (refused_with("/bin/low", ENOEXEC) == false) { return 5; }
+    if (refused_with("/bin/wraps", ENOEXEC) == false) { return 6; }
+    if (refused_with("/bin/wide", ENOEXEC) == false) { return 7; }
+    // More pages of zeros than the machine has.
+    if (refused_with("/bin/large", ENOMEM) == false) { return 8; }
+    if (user_syscall(SYS_EXECVE, 0x80200000, vector_address(), 0) != EFAULT) { return 9; }
+    if (execve("/bin/second", 0x80200000) != EFAULT) { return 10; }
+    vector[0] = 0x80200000;
+    if (execve("/bin/second", vector_address()) != EFAULT) { return 11; }
+    for k: usize in 0..<8192 { long[k] = 120; }
+    for k: usize in 0..<16 { vector[k] = ((long as *u8) as usize) as u32; }
+    vector[16] = 0;
+    if (execve("/bin/second", vector_address()) != E2BIG) { return 12; }
+    if (kept != 0x1234 || action_is(SIGUSR1, HANDLER) == false) { return 13; }
+    // The pipe is there, though an exec would close it, and 5 has not moved.
+    byte[0] = 7;
+    if (user_syscall(SYS_WRITE, 4, (byte as *u8) as usize, 1) != 1) { return 14; }
+    byte[0] = 0;
+    if (user_syscall(SYS_READ, 3, (byte as *u8) as usize, 1) != 1 || byte[0] != 7) { return 15; }
+    if (user_syscall(SYS_READ, 5, (byte as *u8) as usize, 1) != 1 || byte[0] != 0x23) { return 16; }
+    for fd: usize in 3..<6 {
+        if (user_syscall(SYS_CLOSE, fd, 0, 0) != 0) { return 17; }
+    }
+    return 0;
+}
+
+// More than the machine has room for, if one of them kept its pages. Each child
+// runs second.tkb twice: in the place of its copy of this program, then in the
+// place of the program itself.
+const RUNS: usize = 100;
+private fn execs_come_back() -> usize !{unsafe} {
+    vector[0] = address_of("quick") as u32;
+    vector[1] = vector[0];
+    vector[2] = 0;
+    for i: usize in 0..<RUNS {
+        let pid: usize = fork();
+        if (pid == 0) {
+            let refused: usize = execve("/bin/second", vector_address());
+            leave(2);
+        }
+        if (child_status(pid) != 51) { return i + 1; }
+    }
+    return 0;
+}
+
+fn program_main(stack: *usize) -> usize !{unsafe} {
+    if (part("exec", "a program by its path", second_runs()) == false) { return 1; }
+    if (part("exec", "one that places itself", moving_runs()) == false) { return 2; }
+    if (part("exec", "refusals leave the caller", refusals()) == false) { return 3; }
+    if (part("exec", "execs come back", execs_come_back()) == false) { return 4; }
+    return 62;
+}

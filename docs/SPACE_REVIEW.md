@@ -3014,3 +3014,276 @@ RPi5, 10198 bytes of the text are the USB provisioning image. An exec's
 environment uses the page that the exec already owns; the new image's first
 stack page has room for 3456 bytes of strings and vectors, and what a program
 does not use goes back to its stack. Adopted, as a stopgap.
+
+## #1841 slice 26 the first image with the process core (measured)
+
+arm64: the RegionPool step is written as the size of a usize (#2420) and the
+four kernel objects are byte-identical, so the pool measurement of the
+previous review is reused.
+
+riscv32, the test image of 8 MiB on QEMU: 865 KB of text, 24 KB of constants,
+201 KB of unwind tables, 727 KB of BSS and 393 KB of boot, interrupt and
+overflow stacks. 990 pages are left for the allocator. A process with nothing
+mapped takes about 8.6 pages, 7 of them its kernel stack: 113 fit.
+
+## #1844 and #1628 slices 27 and 28 traps, idle and slides on riscv32 (object comparison)
+
+arm64: the compiler changes (the RegionPool step, the riscv32 trap entry)
+leave the four kernel objects byte-identical. `kernel/boot/fdt.tkb` gains one
+function that no arm64 image calls; `--gc-sections` drops its 172 bytes. The
+pool measurement of the previous review is reused.
+
+riscv32, the slide image of the FPGA board: 1,565,896 bytes in flash, 460 KB
+of them the three test slides. Pages start at 0x80298000, which leaves
+5.4 MiB of the 8 MiB for the allocator.
+
+## #1563 slice 29 ELF32 images and the first riscv32 program (object comparison)
+
+arm64: the load plan reads both ELF classes through one record, and PID 1's
+start is split between two files. Only the ELF readers, execve's commit and
+PID 1's start change code. Linked text grows by 532 bytes on QEMU and by 588
+(production) and 652 on the RPi5; data and BSS keep their sizes. No storage,
+pool or allocation changes, so the pool measurement of the previous review is
+reused.
+
+riscv32: the program is 9 KB in the kernel image. Mapped, it takes 3 pages of
+its file, 128 of heap that are allocated at the start as on arm64, one stack
+page and what its stack touches.
+
+## #1563 slice 30 /dev/fb0 on riscv32 (object comparison)
+
+arm64 has no framebuffer: the descriptor kind has its arms in the system
+calls, everything behind `framebuffer_present` folds away, and /dev/null and
+/dev/zero now open through one function. Linked text falls by 296 bytes
+(312 production) on QEMU and by 232 (248 production) on the RPi5; data and BSS
+keep their sizes. No storage, pool or allocation changes there, so the pool
+measurement of the previous review is reused.
+
+riscv32: a mapping of the framebuffer takes leaf entries and no page of the
+allocator's but the leaf tables they need. The test image holds a framebuffer
+made of memory, 39 pages (156 KiB) that the allocator does not get.
+
+## #1628 slice 31 /dev/fb0 on the takibi-hardware SoC (linked image comparison)
+
+arm64: the boot line comes from a function of the architecture. Against
+slice 30 the linked text changes by -4 bytes on QEMU and +4 on the RPi5, the
+debug images by 0; data and BSS keep their sizes. No storage, pool or
+allocation changes, so the pool measurement of the previous review is reused.
+
+riscv32: the SoC image maps the hardware's framebuffer window, so no page of
+RAM holds pixels there. A hart without ASID bits flushes its TLB on every
+address space switch; it stores nothing for it.
+
+## #2420, #1841, #1844, #1563 and #1628 the riscv32 core on the kernel branches (linked images)
+
+The five sections above as one tree on the ProcessRecord slices, against those
+(linked images, `llvm-size`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +232 | +328 |
+| text, production | +216 | +280 |
+| data and `usable_ram_start` | 0 | 0 |
+
+No data, BSS or read-only symbol changes size; the BSS of the RPi5 test image
+starts one page later. By symbol the text is what the sections name: the ELF
+plan for two classes, PID 1's start in two files, and one open for the devices.
+No storage, pool or allocation changes on arm64, so the measurements of the
+sections before are reused.
+
+riscv32, the test image of 8 MiB on QEMU: 845 KB of text, 34 KB of constants,
+208 KB of unwind tables, 727 KB of BSS, 393 KB of stacks and the 156 KiB
+framebuffer. 951 pages are left for the allocator, 8 more than before the
+rebase, and 109 processes fit, one more. After each reset every page and stack
+slot is back. Adopted.
+
+## #2495 riscv32 programs at fixed addresses (linked images)
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | -68 | -60 |
+| text, production | -68 | -60 |
+| data and BSS | 0 | 0 |
+
+arm64: six functions of the ELF loader change size; the largest change is
+`distro_elf_validate_with_length`, 68 bytes less on QEMU. No storage, pool or
+allocation changes, so the measurements of the sections before are reused.
+
+riscv32: the kernel's text grows by 1740 bytes, for the base of a file at fixed
+addresses and the search for the program header table; constants and unwind
+tables change by 12 bytes in sum. 951 pages for the allocator and 109 processes
+in 8 MiB are as before, and every page and stack slot comes back. The first
+program's own text and constants are 3526 bytes instead of 3881, although it
+does one check more: its strings and data need no functions that return their
+addresses. Its 12 KiB of pages stay.
+
+## #1628 the slide viewer in U (linked images)
+
+arm64: the four linked kernels (`kernel.elf` and `kernel-production.elf` for QEMU
+and RPi5) are byte for byte those of the previous review, compared with `cmp`.
+
+riscv32: the first image of `riscv32-core-qemu` keeps its 951 pages and 109
+processes. The viewer is a second image. Its ELF file has 475616 bytes, of which
+three slides are 461024, and maps 117 pages; the file also lies in the kernel's
+image, which leaves 839 pages for the allocator. So a slide costs 153664 bytes
+twice. Each process also gets 128 pages of heap at its start. Run on QEMU in 8
+MiB, 10 slides start and 11 are refused for lack of memory. For the
+takibi-hardware SoC a calculation from the linked image, which agrees with both
+QEMU runs, gives 17; it was not run. With one copy the link script and the flash
+slot would each allow 33, also calculated. Accepted for this slice; another
+source for the slides is a decision of its own (#1628).
+
+## #2501 guard pages below the riscv32 static stacks (linked images)
+
+arm64: no function, data, BSS or read-only symbol changes size, and
+`usable_ram_start` does not move. The rule for a guard page moved to a file that
+both architectures use; on RPi5 the text section is 32 bytes shorter, which is
+padding.
+
+riscv32: the guards cost no RAM. Each of the 12 runs in the stack block, 384
+KiB, already keeps its lower 16 KiB free, and the guard is the lowest page of
+that. New are 4 KiB of BSS, a second leaf table for the megapage after the
+text's, and about 1.5 KB of text and constants, the test's code included. On
+QEMU the block spans two megapages and the second table is used; in the two SoC
+images it lies in the first. The 4 KiB fall into the gap before the block's
+32 KiB alignment in all four images, so `usable_ram_start` does not move there
+either: 951 pages for the allocator and 109 processes in 8 MiB, as before. An
+image whose gap is smaller would lose 32 KiB.
+
+Of the 12 runs one hart uses two, the boot stack and the overflow stack. The
+other ten, 320 KiB or 80 pages of the SoC's 8 MiB, are kept for harts that these
+images never start and for interrupt stacks that riscv32 does not use yet. That
+is as before this change; giving them back is a decision of its own. Adopted.
+
+## #1563 more than one process and signals on riscv32 (linked images)
+
+arm64: no data, BSS or read-only symbol changes size and `usable_ram_start` does
+not move. Text grows by about 1.1 KiB in each image: waitid's code, which arm64
+does not reach (#1824), the ABI's offsets, and the copy of a device leaf in a
+fork. The deepest call path is the 10320 bytes that it was.
+
+riscv32: the page that signal handlers return to is one page of the kernel's
+text, mapped into every process under the leaf table that the stack has already,
+so a process costs no page more. The page's two instructions leave 4088 bytes of
+it unused, which is the price of showing a program nothing else of the kernel.
+With the code of waitid and of the frame, the text segment is 8 KiB longer, and
+that carries the stack block over its 32 KiB alignment: `usable_ram_start` moves
+by 32 KiB in the slides image, whose allocator has 831 pages where it had 839.
+Adopted.
+
+## #1563 files and execve on riscv32 (linked images)
+
+arm64: no data, BSS or read-only symbol changes size, and text grows by 100
+bytes in each of the four images: rt_sigaction is a function of its own, and
+openat, access and the like ask whether the root is read-only, which is false
+there. The frame of the dispatcher is 32 bytes smaller in the debug kernels.
+
+riscv32: exec.tkb is linked, which costs the core image about 10.8 KB of text and
+8.2 KB of BSS, the four path and argument windows of exec. The ext2 image lies
+once in the kernel's read-only data and is read through the block caches that
+were there: their 256 KiB of read-ahead gain nothing over memory, and stay
+because the block layer is shared.
+
+The slides were in RAM twice, in the kernel's image and in the viewer's pages,
+and are there once now. On the SoC 32 slides fit in the image and its flash
+slot, where 17 was the number by calculation before; the linker refuses 33. On
+QEMU it stays at 10, where its loader puts the device tree. The image of 32
+slides was linked and not run. Adopted.
+
+## #2514 the riscv32 preempt words of the static stacks (reused evidence)
+
+arm64: no source of the four linked kernels changes. riscv32: `entry.S` grows by
+nine instructions; no data, BSS, stack or allocation changes, and the core image
+on QEMU keeps its 943 allocator pages and 108 processes. The measurements of the
+section before are reused.
+
+## #2517 word loops for slice_copy and zero_fill (linked riscv32 images)
+
+arm64: code generation is unchanged there, so the four linked kernels stay as
+they are. riscv32: a copy of bytes takes about 120 bytes of text more at each of
+its places. The text of the core image grows by 6916 bytes and that of the
+slides image by 7044, 0.4 percent of an image that may have 6225920 bytes in the
+flash. No data, BSS or stack object changes size. The core image keeps its 943
+allocator pages; in the slides image the longer text carries the stack block
+over its 32 KiB alignment again, and the allocator has 791 pages where it had
+799. One shared routine would be smaller and was not chosen: it costs a call for
+the many short copies and a symbol that the call graph and stack checks would
+have to know. For that, boot and five slides take 61.0 million instructions on
+QEMU where they took 90.1. Adopted.
+
+## #2155, #2201, #2206 and #2511 on riscv32 (linked images)
+
+arm64: text grows by 80 bytes in the QEMU kernel and by 144 in the RPi5 kernel,
+from fdt.tkb and setitimer; no data or BSS object is added, and the RPi5 BSS is
+4096 bytes smaller by where its padding falls. riscv32: u64 arithmetic in setitimer and fdt.tkb, and constants
+that the ConstantHoisting pass no longer shares, take 1732 bytes of text more in
+the core image and in the slides image (measured on the linked files). BSS and
+data keep their size. The timer interval in a process record is 8 bytes for 4;
+the pool still puts 7 records in a chunk of 4 pages, and the core image keeps its
+943 allocator pages and 108 processes. The stack offset in tp (#2511) replaces a shift in the overflow path.
+Adopted.
+
+## #2160, the alignment of packed fields (linked images)
+
+arm64: no function of the QEMU and RPi5 kernels changes. riscv32: 11 functions
+that build or read network headers, which are packed and start at any address,
+take bytes for a word; the core image and the slides image are 92 bytes of text
+smaller, because loading bytes in wire order also saves the swap. No data or BSS
+changes. Adopted.
+
+## #2531, #2530 and #2537: user words, dup, iovec fields (linked images)
+
+arm64: the functions take 88 bytes of text more in all, a new one for dup and
+F_DUPFD against 136 bytes less in the dispatcher; the text of the linked files
+grows by 112 bytes (QEMU) and 320 (RPi5) with its padding. riscv32: 48 bytes of
+kernel text more. The core image also grows by 4112 bytes of read-only data,
+which is its larger embedded test program. No data or BSS changes. Adopted.
+
+## The join of the riscv32 line with main (linked images)
+
+Measured against b4ae88652 (arm64) and against the line before the join
+(riscv32). arm64: 1280 bytes of text more on QEMU and 1312 on the RPi5; data
+and BSS keep their size. riscv32: the core image and the slides image each grow
+by 22548 bytes of text and read-only data and 2000 bytes of BSS. That is what
+main brought: private file mappings, getrandom, ext2 with several block groups,
+the timer wheels. No page pool, allocation class or lifetime is added by the
+join itself. Adopted.
+
+## #2521, a file's read keeps the inode and a pointer block (linked images)
+
+arm64: ext2_file_maps is 4992 bytes of BSS, 1248 for each of the four ext2
+slots: the inode, its 14 block names, one pointer block of 1024 bytes and three
+stamps. Text grows by 2812 bytes (QEMU) and 2772 (RPi5). The maps are fixed
+storage beside the slots' scratch buffers; no page pool, allocation class,
+lifetime or large stack frame is added. For it, a sequential read of BusyBox
+(1116408 bytes) copies 1102 blocks for 6268. Extents would be smaller for most
+files and have no bound for a fragmented one. Adopted.
+
+## The riscv32 line on main 5f3b35b3b (linked images)
+
+The whole line against 5f3b35b3b (arm64), and the joined line against the line
+before this join (riscv32). arm64: text grows by 4512 bytes in the QEMU kernel
+and 4792 in the RPi5 kernel, 4544 and 4808 in the production images; data by 8
+bytes. BSS grows by ext2_file_maps, 4992 bytes (#2521), no other object, and the
+allocator starts at the same address. riscv32, the images of the core lane: the
+kernel image grows by 9532 bytes of text and read-only data and the slides image
+by 12728, 4096 of them its larger embedded program; BSS keeps its size, and the
+stacks and the framebuffer their addresses, so the allocator keeps its pages.
+That is pselect6, FIONREAD, the walk of a user range and the checks by page,
+which main brought. The deepest path of the RPi5 debug kernel is 10208 bytes,
+which is all of its budget. Adopted.
+
+## The riscv32 line on main f5e480966 (linked images)
+
+The whole line against f5e480966 (arm64, `scripts/space_delta.py`), and the
+joined line against the line before this join (riscv32). arm64: text grows by
+4800 bytes in the QEMU kernel and 4968 in the RPi5 kernel, 4800 and 4952 in the
+production images; data by 8 bytes. ext2_file_maps (4992 bytes, #2521) is the
+only new object in BSS; with page alignment it moves the first allocator page
+of the QEMU kernel up by 8 pages, and that of the RPi5 kernel not at all.
+riscv32, the images of the core lane: 16860 bytes of text and read-only data
+and 9856 bytes of BSS more in the kernel image and in the slides image. Of the
+BSS, 8296 are the one set of block_store that main keeps there, and 1544 are
+file_lock_cell. Main brought all of it. The deepest path of the RPi5 debug
+kernel is 10160 bytes of a budget of 10208. The join adds no page pool,
+allocation class or lifetime. Adopted.
