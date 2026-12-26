@@ -167,6 +167,7 @@ RULES = {
     "guarded_ref": "#1159",
     "TestDriverPhase": "#1462",
     "reference, not a raw pointer": "#2137",
+    "typed system call": "#2137",
     "code removed": "dead code deleted with no replacement",
     "duplicates merged": "#1841: copies of the same code became one; the copy "
                          "that is left keeps its trusted site",

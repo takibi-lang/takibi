@@ -3926,3 +3926,14 @@ path grows; `profile_core_allocate` is 16 bytes longer and the two functions
 that arm a stack's poison 4 bytes. Data and BSS are unchanged. No pool,
 allocation class or lifetime changes, so the measurement of the stack stands.
 Adopted.
+
+## #2137: wrappers for the system calls of the EL0 programs (linked images)
+
+Against the section above. No kernel source changes: QEMU's production image
+keeps its size to the byte. RPi5's grows by 3,456 bytes of text, since it holds
+the fixture image, and that is 3,449 bytes longer after compression. Each
+program gets a copy of each wrapper that it uses, 32 to 64 bytes and a symbol,
+which nothing calls: the calls themselves are inlined. The payload grows by 720
+bytes of text. Free blocks of the image: 147 before, 143 now; the floor is 128.
+Two calls keep their mark because the wrapper would take a block in each of two
+programs. Adopted.

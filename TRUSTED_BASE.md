@@ -1045,7 +1045,8 @@ rules globally.
   table of built-ins marks those that count as
   one (WORDS.md); that the others are safe for every argument is trusted. So is
   the list of system calls in `kernel/arch/arm64/kernel/el0_plain.tkb` that name
-  no memory of the caller.
+  no memory of the caller, and that the one call in each other `el0_*.tkb` file
+  there reaches no memory outside the slice that it is given.
 - Boot, exception entry, context switching, user entry, and architectural
   probe assembly trust instruction semantics, register-save conventions,
   stack setup, privilege transitions, and linker placement. Generated layout
