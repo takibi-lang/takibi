@@ -5107,6 +5107,70 @@ let region_inspection_fixture code = {|
   fn same_controller(inspected: borrow RegionInspection(Node)[p, &controller]) {}
 |} ^ code
 
+(* A pool's functions as riscv32 code: as generated, or after the passes of a
+   release build. *)
+let pool_code_riscv32 ~optimize =
+  Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
+    let features = "+m,+a" in
+    let machine = Llvm_gen.setup_target
+      ~triple:"riscv32-unknown-none-elf" ~features () in
+    let prog = Declared_type_resolver.run (Region_builtin.lower
+      (Monomorphize.run (Dma_fixed_record.run (Publish_record.run
+      (Region_builtin.run ~enabled:true (parse {|
+      struct Node { value: usize; }
+      let mut pool: RegionPool(Node);
+      fn use_pool(address: usize) -> bool !{unsafe} {
+        let g = region_pool_lock(&pool);
+        let held: bool = region_pool_holds(g, address);
+        region_pool_unlock(g);
+        return held;
+      }
+    |})))))) in
+    let prog_types = Ir_check.infer_program prog in
+    ignore (Llvm_gen.gen_program ~prog_types prog);
+    if optimize then Llvm_gen.run_optimizations machine;
+    disassemble_module ~features machine)
+
+(* GitHub issue #2593: SPEC.md, "Generated code rule", rule 2. *)
+let generated_inline_tests =
+  let marked source = match Region_builtin.parse_source source with
+    | [Ast.FuncDef f] -> f.is_inline
+    | _ -> Alcotest.fail "one function expected" in
+  let case name wanted source =
+    Alcotest.test_case ("generated code: " ^ name) `Quick (fun () ->
+      Alcotest.(check bool) "inline" wanted (marked source)) in
+  [
+    case "a small function is inline without the word" true
+      "fn planted(a: usize) -> usize { let b: usize = a + 1; let c: usize = b * 2; return c; }";
+    case "statements in a block count" false
+      "fn planted(a: usize) { let b: usize = a; unsafe { *(a as *usize) = b; *(a as *usize) = 1; } return; }";
+    case "a loop is not small" false
+      "fn planted(a: usize) { while (a != 0) { } }";
+    case "a branch is not small" false
+      "fn planted(a: usize) -> usize { if (a == 0) { return 1; } return a; }";
+    case "a longer function keeps its own word" true
+      "inline fn planted(a: usize) -> usize { if (a == 0) { return 1; } return a; }";
+    case "noinline stays" false
+      "noinline fn planted(a: usize) -> usize { return a; }";
+    Alcotest.test_case "generated code: a protocol's functions follow the rule too" `Quick
+      (fun () ->
+        match Protocol_decl.parse_generated "P" "fn planted(a: usize) -> usize { return a; }" with
+        | [Ast.FuncDef f] -> Alcotest.(check bool) "inline" true f.is_inline
+        | _ -> Alcotest.fail "one function expected");
+    Alcotest.test_case "generated code: no small pool helper survives" `Quick (fun () ->
+      let text = pool_code_riscv32 ~optimize:true in
+      let has name = contains_substring text ("<" ^ name) in
+      Alcotest.(check bool) "the lock has a loop and stays" true
+        (has "_TK_region_pool_lock_saving__");
+      List.iter (fun (item : Ast.toplevel) -> match item with
+        | Ast.FuncDef f when Generated_inline.small f ->
+            if has (f.name ^ ">:") || has ("_TK_" ^ f.name ^ "__") then
+              Alcotest.failf "%s is a function of its own" f.name
+        | _ -> ())
+        (Region_builtin.parse_source (Region_builtin.instance ~record:true "Node")
+         @ Region_builtin.parse_source Region_builtin.common_source));
+  ]
+
 (* GitHub issue #2229: region_unpin and region_retire change a pool slot's
    word without the pool's lock, so the library reads and writes it only with
    atomics. pool_word, which gives a plain pointer, takes a header index: the
@@ -5176,25 +5240,7 @@ let pool_slot_word_tests =
        PoolGeneration.litmus, in the code of a pool compiled for riscv32. They
        alone keep the generation word and the state word together. *)
     Alcotest.test_case "pool words: riscv32 lock order" `Quick (fun () ->
-      let text = Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
-        let features = "+m,+a" in
-        let machine = Llvm_gen.setup_target
-          ~triple:"riscv32-unknown-none-elf" ~features () in
-        let prog = Declared_type_resolver.run (Region_builtin.lower
-          (Monomorphize.run (Dma_fixed_record.run (Publish_record.run
-          (Region_builtin.run ~enabled:true (parse {|
-          struct Node { value: usize; }
-          let mut pool: RegionPool(Node);
-          fn use_pool(address: usize) -> bool !{unsafe} {
-            let g = region_pool_lock(&pool);
-            let held: bool = region_pool_holds(g, address);
-            region_pool_unlock(g);
-            return held;
-          }
-        |})))))) in
-        let prog_types = Ir_check.infer_program prog in
-        ignore (Llvm_gen.gen_program ~prog_types prog);
-        disassemble_module ~features machine) in
+      let text = pool_code_riscv32 ~optimize:false in
       let body name =
         let rec find = function
           | [] -> Alcotest.failf "no function %s" name
@@ -52681,6 +52727,7 @@ let named_groups_unisolated = [
   "production-nic-rx-look", production_nic_rx_look_tests;
   "region-inspection", region_inspection_tests;
   "pool-slot-words", pool_slot_word_tests;
+  "generated-inline", generated_inline_tests;
   "slot-publication", slot_publication_tests;
   "projected-lock", projected_lock_tests;
   "protocol-declarations", protocol_tests;

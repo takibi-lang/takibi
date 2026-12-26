@@ -8,3 +8,14 @@ other still held: 42
 none: 0
 handle take of held: stale
 release other: 1
+probe while out: stale
+take while out: stale
+held at its address: 0
+out while held, while out: no yes
+generation while out: 0
+old reference: probe 0, take 0
+foreign slot: refused
+full pin count: refused
+chunk that left: refused
+slot past a smaller chunk: refused
+addresses: 38 slots, 0 wrong

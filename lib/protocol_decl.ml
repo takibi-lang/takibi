@@ -1697,7 +1697,7 @@ let source_of ?bytes_field ?ring ?(record = true) (d : protocol_decl) (p : t) : 
 let parse_generated (name : string) (src : string) : toplevel list =
   let lexbuf = Lexing.from_string src in
   Lexing.set_filename lexbuf (generated_file name);
-  try Parser.program Lexer.read lexbuf
+  try List.map Generated_inline.mark (Parser.program Lexer.read lexbuf)
   with Parser.Error ->
     let pos = Lexing.lexeme_start_p lexbuf in
     failwith (Printf.sprintf

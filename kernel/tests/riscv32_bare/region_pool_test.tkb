@@ -1,19 +1,24 @@
 // GitHub issue #2421: with 32-bit words a RegionPool slot keeps its
 // generation in a word of its own. More allocations than the 14 bits of the
 // shared word had (16383), an old handle refused after many reuses of its
-// slot, slots side by side, the held and pinned paths, and the end of the
-// generation, reached from a planted counter. linux_user/region_proto and
+// slot, slots side by side, the held and pinned paths, which addresses are
+// slots (GitHub issue #2593: a 32-bit inverse of the slot's size), and the end
+// of the generation, reached from a planted counter. linux_user/region_proto and
 // region_held run the pool on AMD64, where one word holds everything.
 //
 // region_pool_line returns the line to print.
 
 
 struct PoolNode { key: usize; other: usize; }
+// Three words: a size with an odd part.
+struct PoolTriple { words: [usize; 3]; }
 
 private let mut pool_reused: RegionPool(PoolNode);
 private let mut pool_last: RegionPool(PoolNode);
+private let mut pool_triples: RegionPool(PoolTriple);
 private region let mut pool_reused_bytes: [u8; 256] align(16);
 private region let mut pool_last_bytes: [u8; 256] align(16);
+private region let mut pool_triples_bytes: [u8; 256] align(16);
 
 const POOL_REUSES: usize = 40000;
 const POOL_LAST_GENERATION: usize = 0xFFFFFFFF;
@@ -163,6 +168,38 @@ private fn pool_test_held(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool !{
     return true;
 }
 
+// Every address in and around a chunk of three-word records, against a walk
+// that adds a record's size. (256 - 48) / (12 + 8) slots.
+private fn pool_test_addresses(bytes: sink region(u8)[c, n]) -> bool
+        !{unsafe, acquires_lock_40_pool_test, single_instance_lock} {
+    let low: usize = region_bytes_address(bytes) - 40;
+    let guard = region_pool_lock_saving(&pool_triples, mutex_irq_save());
+    match region_pool_grow(guard, bytes, 256) {
+        RegionGrow(PoolTriple)::Grown => {}
+        RegionGrow(PoolTriple)::TooSmall(back) => { region_release(back); }
+        RegionGrow(PoolTriple)::Misaligned(back) => { region_release(back); }
+    }
+    let mut slot: usize = region_pool_first_unproven(&pool_triples);
+    let mut slots: usize = 0;
+    let mut wrong: usize = 0;
+    for at: usize in 0..<340 {
+        let is_slot: bool = slot != 0 && low + at == slot;
+        if (region_pool_holds_slot(guard, low + at) != is_slot) { wrong = wrong + 1; }
+        if (is_slot) {
+            slots = slots + 1;
+            slot = region_pool_next_unproven(&pool_triples, slot);
+        }
+    }
+    match region_alloc(guard) {
+        RegionPoolAlloc(PoolTriple)::Full => { wrong = wrong + 1; }
+        RegionPoolAlloc(PoolTriple)::Exhausted => { wrong = wrong + 1; }
+        RegionPoolAlloc(PoolTriple)::Allocated(fresh) => { region_free(guard, fresh); }
+    }
+    if (region_pool_live_count(guard) != 0) { wrong = wrong + 1; }
+    mutex_irq_restore(region_pool_unlock_saved(guard));
+    return slots == 10 && wrong == 0;
+}
+
 // The last generation is handed out, works, and is the last.
 private fn pool_test_end(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool !{unsafe} {
     let mut last: RegionHandle(PoolNode) = pool_test_new(guard, 7);
@@ -190,6 +227,11 @@ fn region_pool_line() -> []const u8 !{unsafe} {
     if (pool_test_held(guard) == false) { pool_test_unlock(guard); return bs"FAIL region_pool held\n"; }
     pool_test_unlock(guard);
 
+    let RegionOf(u8)::Taken(triples_bytes) = region_of(pool_triples_bytes) else {
+        RegionOf(u8)::Gone => { return bs"FAIL region_pool bytes\n"; }
+    };
+    if (pool_test_addresses(triples_bytes) == false) { return bs"FAIL region_pool addresses\n"; }
+
     let RegionOf(u8)::Taken(last_bytes) = region_of(pool_last_bytes) else {
         RegionOf(u8)::Gone => { return bs"FAIL region_pool bytes\n"; }
     };
@@ -203,5 +245,5 @@ fn region_pool_line() -> []const u8 !{unsafe} {
     let ended: bool = pool_test_end(last);
     pool_test_unlock(last);
     if (ended == false) { return bs"FAIL region_pool last generation\n"; }
-    return bs"PASS region_pool 39999 reuses, neighbours, held, last generation\n";
+    return bs"PASS region_pool 39999 reuses, neighbours, held, addresses, last generation\n";
 }

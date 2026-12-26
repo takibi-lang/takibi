@@ -6502,7 +6502,9 @@ Generated code rule (GitHub issue #786). Every function the compiler derives
 1. on demand: emitted only when referenced;
 2. internal linkage, and `inline` (LLVM `alwaysinline`) when it is small
    (address arithmetic, an index check), so it does not survive as a
-   function of its own in the image;
+   function of its own in the image. The compiler marks each derived function
+   whose body is at most three statements without a loop or a branch (GitHub
+   issue #2593); a generator says `inline` itself for a longer one;
 3. removable by the linker when still unreferenced: by default (without
    `--no-function-sections`) every defined function and data object is in a
    section of its own (`.text.takibi.<name>` with frame pointers, the
