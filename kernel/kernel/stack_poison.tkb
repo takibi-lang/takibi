@@ -15,7 +15,7 @@
 //
 // Current limitations (2026-10-13):
 // - The linker-bounded ranges are plain integers: a wrong range from a
-//   caller is not caught here.
+//   caller is not caught here, so the stack_poison_* functions are unsafe.
 // - Not synchronized: a range is measured while its stack may be in use;
 //   callers read their own stack or a stopped one, as they did before the
 //   split.
@@ -41,7 +41,8 @@ fn stack_run_poison_fill(run: borrow StackBacking[r], offset: usize,
             if (offset > base) { first = offset - base; }
             let mut last: usize = PAGE_SIZE;
             if (end < base + PAGE_SIZE) { last = end - base; }
-            stack_poison_fill(pages.pages[i] + first, pages.pages[i] + last, poison);
+            // Inside this page of the run, whose owner is lent.
+            unsafe { stack_poison_fill(pages.pages[i] + first, pages.pages[i] + last, poison); }
         }
     }
 }
@@ -59,7 +60,8 @@ fn stack_run_poison_depth(run: borrow StackBacking[r], offset: usize,
             if (offset > base) { first = offset - base; }
             let mut last: usize = PAGE_SIZE;
             if (end < base + PAGE_SIZE) { last = end - base; }
-            let depth: usize = stack_poison_depth(pages.pages[i] + first, last - first, poison);
+            // Inside this page of the run, whose owner is lent.
+            let depth: usize = unsafe { stack_poison_depth(pages.pages[i] + first, last - first, poison) };
             if (depth != 0) { return depth + end - (base + last); }
         }
     }
@@ -67,9 +69,12 @@ fn stack_run_poison_depth(run: borrow StackBacking[r], offset: usize,
 }
 
 // Fill [from, to) with `poison`.
-fn stack_poison_fill(from: usize, to: usize, poison: u8) !{unsafe} {
+//
+// Unsafe: the caller shows that [from, to) is stack memory that holds nothing in
+// use.
+unsafe fn stack_poison_fill(from: usize, to: usize, poison: u8) !{unsafe} {
     if (from >= to) { return; }
-    // The callers name stack memory that holds nothing in use.
+    // The caller's condition.
     unsafe {
         let bytes: *u8 = from as *u8;
         for i: isize in 0..<((to - from) as isize) { bytes[i] = poison; }
@@ -79,18 +84,23 @@ fn stack_poison_fill(from: usize, to: usize, poison: u8) !{unsafe} {
 // Scanning [base, base + size) upward, the distance from the first byte that
 // is no longer `poison` to the end of the range; 0 when all of it is poison.
 // For a stack growing down from base + size this is its deepest use.
-fn stack_poison_depth(base: usize, size: usize, poison: u8) -> usize !{unsafe} {
+//
+// Unsafe: the caller shows that the range is mapped stack memory.
+unsafe fn stack_poison_depth(base: usize, size: usize, poison: u8) -> usize !{unsafe} {
     let bytes: *u8 = unsafe { base as *u8 };
     let count: isize = size as isize;
     for i: isize in 0..<count {
-        // The callers name `size` bytes of mapped stack memory. Its owner may
-        // run on it: any value of the byte answers the question.
+        // The caller's condition. The owner of the stack may run on it: any
+        // value of the byte answers the question.
         if (unsafe { bytes[i] } != poison) { return size - (i as usize); }
     }
     return 0;
 }
 
 // Whether any byte of [base, base + count) is no longer `poison`.
-fn stack_poison_disturbed(base: usize, count: usize, poison: u8) -> bool !{unsafe} {
-    return stack_poison_depth(base, count, poison) != 0;
+//
+// Unsafe: as stack_poison_depth.
+unsafe fn stack_poison_disturbed(base: usize, count: usize, poison: u8) -> bool !{unsafe} {
+    // The caller's condition, passed on.
+    return unsafe { stack_poison_depth(base, count, poison) } != 0;
 }

@@ -229,8 +229,11 @@ private fn profile_core_release(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} 
         Place::Full(records) => {
             let RegionBytes::Assumed(bytes) = region_into_bytes(records) else {};
             region_release(bytes);
-            page_run_transferred_release_physical(
-                atomic_word_load(&profile_core_state[cpu].base), atomic_word_load(&profile_core_state[cpu].pages));
+            let base: usize = atomic_word_load(&profile_core_state[cpu].base);
+            let pages: usize = atomic_word_load(&profile_core_state[cpu].pages);
+            // The run of this buffer: the records just released, and the slack
+            // that was released when they were made.
+            unsafe { page_run_transferred_release_physical(base, pages); }
         }
     }
     atomic_word_store(&profile_core_state[cpu].pages, 0);
@@ -275,8 +278,7 @@ private fn profile_core_allocate(cpu: {0..<KERNEL_MAX_CORES as usize}, samples: 
                                 sizeof(ProfileRecord);
             let RegionSplit(u8)::Split(split) = region_split(run_bytes, usable) else {
                 RegionSplit(u8)::TooShort(whole) => {
-                    region_release(whole);
-                    page_run_transferred_release_physical(base, pages);
+                    page_run_release_region(whole);
                     return false;
                 }
             };
@@ -286,7 +288,8 @@ private fn profile_core_allocate(cpu: {0..<KERNEL_MAX_CORES as usize}, samples: 
                     region_bytes_typed__ProfileRecord(bytes) else {
                 RegionTyped(ProfileRecord)::Misaligned(back) => {
                     region_release(back);
-                    page_run_transferred_release_physical(base, pages);
+                    // The whole run: this region and the slack above.
+                    unsafe { page_run_transferred_release_physical(base, pages); }
                     return false;
                 }
             };

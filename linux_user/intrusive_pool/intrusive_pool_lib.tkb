@@ -1439,7 +1439,8 @@ fn intrusive_pool_release_chunk(T: type, pool: &mut IntrusivePool(T) @ pool_id,
     // provider's transferred-run release entry point takes -- this pool
     // gave up its PageRunOwner at grow time, keeping only the address and
     // knowing the count from T (GitHub issue #350).
-    page_run_transferred_release_physical(base, intrusive_pool_chunk_pages(pool));
+    // The chunk was taken off the pool, which held its run.
+    unsafe { page_run_transferred_release_physical(base, intrusive_pool_chunk_pages(pool)); }
 }
 
 private fn intrusive_pool_scrub_chunk(T: type, pool: &mut IntrusivePool(T) @ pool_id,

@@ -137,9 +137,7 @@ private fn pipe_pool_return_empty(guard: borrow RegionPoolGuard(Pipe)[pipes])
         match region_pool_shrink(guard) {
             RegionShrink(Pipe)::Nothing => { more = false; }
             RegionShrink(Pipe)::Chunk(bytes) => {
-                let address: usize = region_bytes_address(bytes);
-                region_release(bytes);
-                page_run_transferred_release_physical(address, PIPE_CHUNK_PAGES);
+                page_run_release_region(bytes);
             }
         }
     }
@@ -185,13 +183,11 @@ private fn pipe_pool_grow(guard: borrow RegionPoolGuard(Pipe)[pipes]) -> bool !{
             match region_pool_grow(guard, chunk, PIPE_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(Pipe)::Grown => { return true; }
                 RegionGrow(Pipe)::TooSmall(back) => {
-                    region_release(back);
-                    page_run_transferred_release_physical(base, PIPE_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(Pipe)::Misaligned(back) => {
-                    region_release(back);
-                    page_run_transferred_release_physical(base, PIPE_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
             }

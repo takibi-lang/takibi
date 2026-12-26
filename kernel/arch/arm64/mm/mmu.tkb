@@ -459,7 +459,8 @@ fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe} {
         let l3: usize = unsafe { mmu_process_stack_l3(va) };
         // The table that is linked for the slot, whose stack ends here.
         if (l3 != 0 && unsafe { mmu_process_stack_remove(va, l3) }) {
-            page_transferred_release_physical(l3);
+            // The table that was just removed, which the arena held.
+            unsafe { page_transferred_release_physical(l3); }
         }
     }
     page_stack_backing_free(run);

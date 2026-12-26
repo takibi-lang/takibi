@@ -598,10 +598,14 @@ private fn page_frames_give(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fs
 // page_mapping_install) goes back by address: its permission is minted
 // again from the address the holder kept (kernel/mm/memory_map.tkb) and put
 // back, which refuses it when the page is already back.
-private fn page_frames_reclaim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn],
+//
+// Unsafe: the caller shows that it holds these pages, or gives back pages that may
+// be back already, which is refused.
+private unsafe fn page_frames_reclaim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn],
         pool: borrow &mut BootPagePool, extents: borrow region(PageExtent)[eb, en],
         physical: usize, count: usize) -> bool !{unsafe} {
-    // page_extent_frames_give refuses pages whose permission is in place.
+    // The caller's condition; page_extent_frames_give refuses pages whose
+    // permission is in place.
     match unsafe { memory_map_frames(physical, count) } {
         RegionTyped(PageFrame)::Misaligned(bytes) => {
             region_release(bytes);
@@ -839,8 +843,7 @@ fn page_run_count(owner: borrow PageRunOwner[run]) -> usize {
 
 // A run's bytes as a byte region, the run's ownership moving into it
 // (#637 step B1): the run's own permission, as bytes (#746). The region's
-// eventual owner gives the pages back with
-// page_run_transferred_release_physical, as with a transferred run.
+// eventual owner gives the pages back with page_run_release_region.
 fn page_run_into_region(owner: sink PageRunOwner[run]) -> RegionBytes !{unsafe} {
     return region_into_bytes(owner.frames);
 }
@@ -1304,6 +1307,17 @@ private fn page_run_free_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc
     page_run_release_indices(pool, metas, extents, first, count);
 }
 
+// Give back the pages that `bytes` covers, whose permission it is: the way
+// back from page_run_into_region. Nothing is left to show: a region that
+// covers no whole managed page gives nothing back.
+fn page_run_release_region(bytes: sink region(u8)[c, n]) !{unsafe} {
+    let physical: usize = region_bytes_address(bytes);
+    let count: usize = region_count(bytes) / PAGE_SIZE;
+    region_release(bytes);
+    // The region was the permission to these pages, and it is gone.
+    unsafe { page_run_transferred_release_physical(physical, count); }
+}
+
 // Give back a run whose linear owner was consumed at allocation, named by
 // its base ADDRESS and page count. The run-sized twin of
 // page_transferred_release_physical, and for the same reason: a holder
@@ -1312,7 +1326,10 @@ private fn page_run_free_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc
 // is not recorded as a unit anywhere, so a caller passing the wrong count
 // releases the wrong pages, exactly as the single-page entry point trusts
 // the caller's address.
-fn page_run_transferred_release_physical(physical: usize, count: usize)
+//
+// Unsafe: the caller shows that it holds the run's pages, all `count` of them, and
+// uses none of them after this.
+unsafe fn page_run_transferred_release_physical(physical: usize, count: usize)
         !{unsafe} {
     if (physical % PAGE_SIZE != 0) {
         return;
@@ -1359,7 +1376,8 @@ private fn page_run_reclaim_frames(frames: borrow PageFrameStore[fbc, fbo, fbn, 
             match page_physical_for_index(pool, metas, extents, index) {
                 PagePhysicalResult::NotManaged => {}
                 PagePhysicalResult::Found(physical) => {
-                    let _back: bool = page_frames_reclaim(frames, pool, extents, physical, 1);
+                    // A page of the run that the caller gives back.
+                    let _back: bool = unsafe { page_frames_reclaim(frames, pool, extents, physical, 1) };
                 }
             }
         }
@@ -1580,7 +1598,8 @@ unsafe fn page_allocator_apply_memory(memory: FdtMemoryMap)
     };
     let (tag_bytes, padding) = tag_split;
     region_release(padding);
-    let RegionTyped(PageMeta)::Typed(metas) = memory_map_metadata_records(meta_bytes) else {
+    // page_allocator_fill_metadata stores every record below.
+    let RegionTyped(PageMeta)::Typed(metas) = unsafe { memory_map_metadata_records(meta_bytes) } else {
         RegionTyped(PageMeta)::Misaligned(back) => {
             region_release(back);
             region_release(extent_bytes);
@@ -2207,7 +2226,8 @@ fn page_run_probe() -> bool !{unsafe} {
     // and proves nothing. This one still fails if a page of a run is ever
     // reserved again: the write is at PAGE_SIZE - 8, which is inside what
     // the reservation used to claim.
-    let payload_only: bool = memory_map_run_tail_probe(base, count);
+    // The run that was just allocated.
+    let payload_only: bool = unsafe { memory_map_run_tail_probe(base, count) };
 
     // Every page of the run must be withheld: allocate singles until one
     // would have to come from inside the run, and check none does. Four
@@ -2825,7 +2845,8 @@ fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, ind
     };
     locked_cell_give(&boot_page_pool_cell, guard);
     if (managed == false) { return false; }
-    memory_map_copy_managed_page(source, descriptor, destination);
+    // Checked just above.
+    unsafe { memory_map_copy_managed_page(source, descriptor, destination); }
     return true;
 }
 
@@ -2993,7 +3014,8 @@ inline fn page_mapping_install_retained(retained: sink RetainedUserMapping[frame
 
 inline fn page_mapping_cancel_retained(physical: usize @ frame,
         retained: sink RetainedUserMapping[frame]) !{unsafe, changes_witness_CowMappingLoan} {
-    page_mapping_release_physical(physical);
+    // The reference that `retained` stands for, never used by a mapping.
+    unsafe { page_mapping_release_physical(physical); }
 }
 
 // GitHub issue #295 boundary test, reworked by issue #406. It used to
@@ -3157,7 +3179,9 @@ private fn page_mapping_refcount_physical_locked(
     return 0;
 }
 
-fn page_mapping_release_physical(physical: usize) !{unsafe, changes_witness_CowMappingLoan} {
+// Unsafe: the caller shows that a mapping of this page has just gone, and gives
+// back the reference of that mapping once.
+unsafe fn page_mapping_release_physical(physical: usize) !{unsafe, changes_witness_CowMappingLoan} {
     if (physical % PAGE_SIZE != 0) {
         return;
     }
@@ -3186,7 +3210,8 @@ fn page_mapping_release_physical(physical: usize) !{unsafe, changes_witness_CowM
                             if (next == 0) {
                                 match place_borrow(guard, page_meta_store.frames) {
                                     Place::Empty => {}
-                                    Place::Full(frames) => { page_transferred_release_locked(frames, pool, metas, extents, index, physical); }
+                                    // That was the last mapping, and the mappings held the page.
+                                    Place::Full(frames) => { unsafe { page_transferred_release_locked(frames, pool, metas, extents, index, physical) }; }
                                 }
                             }
                         }
@@ -3206,7 +3231,9 @@ fn page_mapping_release_physical(physical: usize) !{unsafe, changes_witness_CowM
 // use this. page_mapping_release_physical and
 // page_transferred_release_physical both call THIS, which is why the split
 // exists.
-private fn page_transferred_release_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
+//
+// Unsafe: as page_transferred_release_physical.
+private unsafe fn page_transferred_release_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
                                            index: usize, physical: usize) !{unsafe} {
     if (index >= page_capacity(pool, metas, extents)) { return; }
     let meta: &mut PageMeta = page_meta_at(metas, index);
@@ -3216,7 +3243,8 @@ private fn page_transferred_release_locked(frames: borrow PageFrameStore[fbc, fb
     }
     // The page's permission back to its place (#746); refused when the
     // place already holds it, which is a double release.
-    if (page_frames_reclaim(frames, pool, extents, physical, 1) == false) {
+    // The caller's condition, passed on.
+    if (unsafe { page_frames_reclaim(frames, pool, extents, physical, 1) } == false) {
         pool.double_remove_count = pool.double_remove_count + 1;
         return;
     }
@@ -3226,7 +3254,8 @@ private fn page_transferred_release_locked(frames: borrow PageFrameStore[fbc, fb
     page_freelist_push(pool, metas, extents, index, 0);
 }
 
-fn page_transferred_release_physical(physical: usize) !{unsafe, changes_witness_CowMappingLoan} {
+// Unsafe: the caller shows that it holds this page and does not use it after this.
+unsafe fn page_transferred_release_physical(physical: usize) !{unsafe, changes_witness_CowMappingLoan} {
     if (physical % PAGE_SIZE != 0) {
         return;
     }
@@ -3243,7 +3272,8 @@ fn page_transferred_release_physical(physical: usize) !{unsafe, changes_witness_
                     PageIndexResult::Found(index) => {
                         match place_borrow(guard, page_meta_store.frames) {
                             Place::Empty => {}
-                            Place::Full(frames) => { page_transferred_release_locked(frames, pool, metas, extents, index, physical); }
+                            // The caller's condition, passed on.
+                            Place::Full(frames) => { unsafe { page_transferred_release_locked(frames, pool, metas, extents, index, physical) }; }
                         }
                     }
                 }

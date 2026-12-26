@@ -281,10 +281,7 @@ private fn address_space_backing_return_empty(
         match region_pool_shrink(guard) {
             RegionShrink(AddressSpaceBacking)::Nothing => { more = false; }
             RegionShrink(AddressSpaceBacking)::Chunk(bytes) => {
-                let address: usize = region_bytes_address(bytes);
-                region_release(bytes);
-                page_run_transferred_release_physical(
-                    address, ADDRESS_SPACE_BACKING_CHUNK_PAGES);
+                page_run_release_region(bytes);
             }
         }
     }
@@ -394,8 +391,10 @@ must_use variant AddressSpaceBackingReady {
 
 private fn address_space_backing_evidence(slot: usize @ identity,
         root: AddressSpaceRoot, value: AddressSpaceTables)
-        -> AddressSpaceBackingExists[identity] {
-    let mut evidence: AddressSpaceBackingExists[identity] = { slot, root, value };
+        -> AddressSpaceBackingExists[identity] !{unsafe} {
+    // Each caller in this file read `value` from the record of this slot, or
+    // has just made the record so.
+    let mut evidence: AddressSpaceBackingExists[identity] = unsafe { { slot, root, value } };
     return evidence;
 }
 
@@ -475,17 +474,11 @@ private fn address_space_backing_grow(
             match region_pool_grow(guard, chunk, ADDRESS_SPACE_BACKING_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(AddressSpaceBacking)::Grown => { return true; }
                 RegionGrow(AddressSpaceBacking)::TooSmall(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(
-                        base, ADDRESS_SPACE_BACKING_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(AddressSpaceBacking)::Misaligned(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(
-                        base, ADDRESS_SPACE_BACKING_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
             }
@@ -994,7 +987,7 @@ private fn address_space_allocate_root(evidence: borrow AddressSpaceBackingExist
 // Nothing to exclude here anyway: PSCI has not been asked to start a second
 // core yet.
 private fn address_space_initialize_boot_root()
-        -> AddressSpaceAllocateResult !{mmu_off, changes_witness_CowMappingLoan} {
+        -> AddressSpaceAllocateResult !{mmu_off, changes_witness_CowMappingLoan, unsafe} {
     match page_alloc_contiguous_boot(MMU_ROOT_PAGE_COUNT, PageOwnerTag::PageTable) {
         PageRunAllocResult::OutOfMemory => {
             return AddressSpaceAllocateResult::OutOfMemory;
@@ -1009,7 +1002,8 @@ private fn address_space_initialize_boot_root()
             let (numeric_asid, generation) = asid_assign_boot();
             mmu_init_kernel_identity_tables();
             mmu_init_root(run);
-            boot_root_activate(l1_physical, branch_table_physical, numeric_asid, generation);
+            // The tables were filled just above, and the number was just taken.
+            unsafe { boot_root_activate(l1_physical, branch_table_physical, numeric_asid, generation); }
             page_run_owner_transfer(run);
             return AddressSpaceAllocateResult::Ok;
         }
@@ -1330,9 +1324,7 @@ private fn address_space_leaf_table_pool_unlock(
 }
 
 private fn address_space_leaf_table_pool_return_chunk(bytes: sink region(u8)[b, n]) !{unsafe} {
-    let physical = region_bytes_address(bytes);
-    region_release(bytes);
-    page_run_transferred_release_physical(physical, 1);
+    page_run_release_region(bytes);
 }
 
 private fn address_space_leaf_table_pool_grow(
@@ -1701,7 +1693,9 @@ fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witne
             // The same entry; the address and the number are those of the page
             // and the root.
             unsafe { mmu_pte_clear(leaf_table_physical, entry, asid, va); }
-            page_mapping_release_physical(user_pte_physical(pte));
+            let mapped: usize = user_pte_physical(pte);
+            // The entry that mapped it was just cleared.
+            unsafe { page_mapping_release_physical(mapped); }
         }
     }
 }
@@ -1903,7 +1897,8 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
                 AddressSpacePteWriteResult::Invalid => { return false; }
                 AddressSpacePteWriteResult::OutOfMemory => { return false; }
                 AddressSpacePteWriteResult::Written => {
-                    page_mapping_release_physical(old_physical);
+                    // The entry that mapped it was just replaced.
+                    unsafe { page_mapping_release_physical(old_physical); }
                     return true;
                 }
             }
@@ -2059,7 +2054,9 @@ fn address_space_replace_with_zero(
                 AddressSpacePteWriteResult::Invalid => { return false; }
                 AddressSpacePteWriteResult::OutOfMemory => { return false; }
                 AddressSpacePteWriteResult::Written => {
-                    page_mapping_release_physical(user_pte_physical(old_pte));
+                    let mapped: usize = user_pte_physical(old_pte);
+                    // The entry that mapped it was just replaced.
+                    unsafe { page_mapping_release_physical(mapped); }
                     return true;
                 }
             }
@@ -2219,7 +2216,9 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
                         (branch * USER_LEAF_ENTRY_COUNT + entry) * PAGE_SIZE;
                     // The same entry, its address and its root's number.
                     unsafe { mmu_pte_clear(leaf_table_physical, entry, asid, va); }
-                    page_mapping_release_physical(user_pte_physical(pte));
+                    let mapped: usize = user_pte_physical(pte);
+                    // The entry that mapped it was just cleared.
+                    unsafe { page_mapping_release_physical(mapped); }
                 }
             }
             // Every entry was just cleared, everywhere.
@@ -2407,7 +2406,7 @@ fn address_space_release_root(root: AddressSpaceRoot) {
     address_space_release_root_tables(evidence);
 }
 
-private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackingExists[slot]) {
+private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackingExists[slot]) !{unsafe} {
     let mut root: AddressSpaceRoot = evidence.target;
     let checked: usize = root.backing.address;
     if (address_space_active_slot_here() == checked) {
@@ -2421,7 +2420,8 @@ private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackin
     address_space_backing_write(evidence, cleared);
     // GitHub issue #1610: the root's tables are one run of
     // MMU_ROOT_PAGE_COUNT pages starting at l1_physical.
-    page_run_transferred_release_physical(l1_physical, MMU_ROOT_PAGE_COUNT);
+    // The root is dead, and no CPU has it active.
+    unsafe { page_run_transferred_release_physical(l1_physical, MMU_ROOT_PAGE_COUNT); }
     // GitHub issue #402: nothing gives an ASID back any more. The number
     // this root held is simply abandoned; it becomes assignable again at
     // the next rollover, which is also the moment every TLB entry tagged

@@ -62,10 +62,10 @@ fn memory_map_empty_extents() -> RegionTyped(PageExtent) !{unsafe} {
 
 // The metadata bytes as page records. The bytes are whatever RAM held at
 // boot, and `occupied` and `owner` are not valid for every byte, so this is
-// an assertion (GitHub issue #2243): the caller stores every record before
+// an assertion (GitHub issue #2243). Unsafe: the caller stores every record before
 // it reads one. page_allocator_fill_metadata does, and answers false when it
 // did not reach the last page; the region is then given up unread.
-fn memory_map_metadata_records(bytes: sink region(u8)[c, n])
+unsafe fn memory_map_metadata_records(bytes: sink region(u8)[c, n])
         -> RegionTyped(PageMeta) !{unsafe} {
     return unsafe { region_bytes_typed__PageMeta(bytes) };
 }
@@ -81,8 +81,8 @@ unsafe fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame)
     return region_bytes_typed__PageFrame(bytes);
 }
 
-// The caller has checked that the borrowed mapping names a managed page.
-fn memory_map_copy_managed_page(
+// Unsafe: the caller has checked that the borrowed mapping names a managed page.
+unsafe fn memory_map_copy_managed_page(
         source: borrow CowMappingLoan[slot, backing, table, index, pte],
         descriptor: usize @ pte, destination: borrow PageOwner[page]) !{unsafe} {
     let source_physical: usize = user_pte_physical(descriptor);
@@ -95,8 +95,10 @@ fn memory_map_copy_managed_page(
 
 // page_run_probe only: every page of a run it was just given is payload to
 // its last bytes. Writes a pattern at the end of each page and reads it back.
+//
+// Unsafe: the caller shows that it holds the run and has put nothing in it.
 #[test_only]
-fn memory_map_run_tail_probe(base: usize, count: usize) -> bool !{unsafe} {
+unsafe fn memory_map_run_tail_probe(base: usize, count: usize) -> bool !{unsafe} {
     let mut payload_only: bool = true;
     for k: usize in 0..<count {
         // The run was just allocated, and only this function knows of it.

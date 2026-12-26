@@ -165,14 +165,10 @@ private fn pool_walk_init() -> bool !{unsafe} {
             match region_pool_grow(guard, chunk, POOL_WALK_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(PoolWalkItem)::Grown => { grown = true; }
                 RegionGrow(PoolWalkItem)::TooSmall(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, POOL_WALK_CHUNK_PAGES);
+                    page_run_release_region(back);
                 }
                 RegionGrow(PoolWalkItem)::Misaligned(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, POOL_WALK_CHUNK_PAGES);
+                    page_run_release_region(back);
                 }
             }
             pool_walk_unlock(guard);

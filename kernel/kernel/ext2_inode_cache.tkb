@@ -195,15 +195,11 @@ private fn ext2_inode_pool_grow(
     match region_pool_grow(guard, chunk, PAGE_SIZE) {
         RegionGrow(Ext2InodeLifetime)::Grown => { return true; }
         RegionGrow(Ext2InodeLifetime)::TooSmall(back) => {
-            let address: usize = region_bytes_address(back);
-            region_release(back);
-            page_run_transferred_release_physical(address, 1);
+            page_run_release_region(back);
             return false;
         }
         RegionGrow(Ext2InodeLifetime)::Misaligned(back) => {
-            let address: usize = region_bytes_address(back);
-            region_release(back);
-            page_run_transferred_release_physical(address, 1);
+            page_run_release_region(back);
             return false;
         }
     }
@@ -428,9 +424,7 @@ private fn ext2_inode_discard(
         match region_pool_shrink(guard) {
             RegionShrink(Ext2InodeLifetime)::Nothing => {}
             RegionShrink(Ext2InodeLifetime)::Chunk(chunk) => {
-                let address: usize = region_bytes_address(chunk);
-                region_release(chunk);
-                page_run_transferred_release_physical(address, 1);
+                page_run_release_region(chunk);
             }
         }
     }

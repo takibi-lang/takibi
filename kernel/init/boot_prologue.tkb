@@ -29,7 +29,8 @@ fn kernel_boot_prologue(phase: borrow BootPhase[boot]) !{logs, unsafe} {
     kernel_boot_stack_arm();
     // Nothing is standing on the IRQ stack yet, so the whole run can be
     // poisoned outright (issue #378).
-    kernel_irq_stack_arm();
+    // No interrupt was taken yet: boot opens them later.
+    unsafe { kernel_irq_stack_arm(); }
     platform_init(phase);
     kernel_log_init(phase);
     let log_bounds_ok: bool = kernel_log_bounds_probe(phase);

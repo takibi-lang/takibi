@@ -112,6 +112,7 @@ call kernel/arch/arm64/kernel/gicv2.tkb
 call kernel/arch/arm64/kernel/irq_finish.tkb
 call kernel/arch/arm64/kernel/secondary.tkb
 call kernel/init/boot_memory.tkb
+call kernel/init/boot_prologue.tkb
 call kernel/kernel/el1_preempt_scenario.tkb
 call kernel/kernel/ext2_file_position.tkb
 call kernel/kernel/ext2_inode_cache.tkb

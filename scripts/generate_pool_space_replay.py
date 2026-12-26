@@ -6,6 +6,18 @@ import re
 from pathlib import Path
 
 
+RELEASE_REGION = '''\
+// The real provider's page_run_release_region, same name and shape.
+private fn page_run_release_region(bytes: sink region(u8)[c, n]) !{unsafe} {
+    let physical: usize = region_bytes_address(bytes);
+    let count: usize = region_count(bytes) / PAGE_SIZE;
+    region_release(bytes);
+    // The region was the permission to these pages, and it is gone.
+    unsafe { page_run_transferred_release_physical(physical, count); }
+}
+'''
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
@@ -33,7 +45,8 @@ def main():
     out = ['// Derived payload types and concrete region replay bodies.\n',
            'const REPLAY_MAX: usize = 128;\n',
            'struct ReplayWords { address: usize; generation: usize; }\n',
-           'must_use variant ReplayAllocation { Failed; Ready(ReplayWords); }\n']
+           'must_use variant ReplayAllocation { Failed; Ready(ReplayWords); }\n',
+           RELEASE_REGION]
     for row in rows:
         name = row['name']
         size = int(row['object_bytes'])

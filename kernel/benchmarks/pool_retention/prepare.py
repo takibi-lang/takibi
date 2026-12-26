@@ -29,8 +29,8 @@ def instrument(text, retain):
         if body.count('region_pool_empty_chunks(guard) > 1') != 2:
             raise ValueError('retention premise changed')
         body = body.replace('region_pool_empty_chunks(guard) > 1', f'region_pool_empty_chunks(guard) > {retain}')
-        body = replace_once(body, 'let address: usize = region_bytes_address(bytes);', 'let started: u64 = counter_read();\n                let address: usize = region_bytes_address(bytes);')
-        anchor = f'page_run_transferred_release_physical(address, {pages});'
+        body = replace_once(body, 'page_run_release_region(bytes);', 'let started: u64 = counter_read();\n                page_run_release_region(bytes);')
+        anchor = 'page_run_release_region(bytes);'
         body = replace_once(body, anchor, anchor+f'\n                {prefix}_shrinks = {prefix}_shrinks + 1;\n                {prefix}_shrink_ticks = {prefix}_shrink_ticks + ((counter_read() - started) as usize);')
         text = text[:start]+body+text[stop:]
         start = text.index(f'private fn {pool}_pool_grow(')

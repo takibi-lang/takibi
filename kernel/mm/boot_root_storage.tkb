@@ -49,7 +49,10 @@ extern fn kernel_boot_publish_secondary_root(handoff: borrow *SecondaryBootstrap
 // backing follows once it is on, `live` last. One function, so that the order
 // is in one place, in the linked image too
 // (scripts/buildcheck_asid_boot_config.py).
-fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
+//
+// Unsafe: the caller shows that these are the tables of root 0, filled, and that
+// its number belongs to it.
+unsafe fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
                       asid: usize, asid_generation: usize) !{mmu_off, unsafe} {
     unsafe {
         address_space_backing_root0.secondary.l1_physical = l1_physical;
@@ -74,7 +77,9 @@ inline fn boot_root_backing() -> BootRootBacking !{unsafe} {
 }
 
 // Called from the secondary's entry assembly, with its MMU off.
-fn kernel_mmu_init_secondary() !{mmu_off, unsafe} {
+//
+// Unsafe: only that assembly calls it, once on each CPU.
+unsafe fn kernel_mmu_init_secondary() !{mmu_off, unsafe} {
     unsafe {
         kernel_mmu_activate(address_space_backing_root0.secondary.l1_physical,
                             address_space_backing_root0.secondary.asid);

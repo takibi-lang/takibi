@@ -13,9 +13,7 @@ private fn replay_region_trim(T: type, guard: borrow RegionPoolGuard(T)[identity
         match region_pool_shrink(guard) {
             RegionShrink(T)::Nothing => { trimming = false; }
             RegionShrink(T)::Chunk(chunk) => {
-                let address: usize = region_bytes_address(chunk);
-                region_release(chunk);
-                page_run_transferred_release_physical(address, pages);
+                page_run_release_region(chunk);
                 trimming = region_pool_empty_chunks(guard) > retain;
             }
         }
@@ -46,13 +44,11 @@ private fn replay_region_allocate(T: type,
                 unsafe { region_bytes_assume(address, pages * PAGE_SIZE) } else {};
             match region_pool_grow(guard, chunk, pages * PAGE_SIZE) {
                 RegionGrow(T)::TooSmall(back) => {
-                    region_release(back);
-                    page_run_transferred_release_physical(address, pages);
+                    page_run_release_region(back);
                     return ReplayAllocation::Failed;
                 }
                 RegionGrow(T)::Misaligned(back) => {
-                    region_release(back);
-                    page_run_transferred_release_physical(address, pages);
+                    page_run_release_region(back);
                     return ReplayAllocation::Failed;
                 }
                 RegionGrow(T)::Grown => {}

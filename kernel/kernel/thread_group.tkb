@@ -67,9 +67,7 @@ private fn thread_group_pool_return_empty(guard: borrow RegionPoolGuard(ThreadGr
         match region_pool_shrink(guard) {
             RegionShrink(ThreadGroup)::Nothing => { more = false; }
             RegionShrink(ThreadGroup)::Chunk(bytes) => {
-                let address: usize = region_bytes_address(bytes);
-                region_release(bytes);
-                page_run_transferred_release_physical(address, THREAD_GROUP_CHUNK_PAGES);
+                page_run_release_region(bytes);
             }
         }
     }
@@ -80,18 +78,15 @@ private fn thread_group_pool_grow(guard: borrow RegionPoolGuard(ThreadGroup)[gro
     match page_alloc_contiguous(THREAD_GROUP_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {
-            let base: usize = page_run_physical_address(run_owner);
             let RegionBytes::Assumed(chunk) = page_run_into_region(run_owner) else {};
             match region_pool_grow(guard, chunk, THREAD_GROUP_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(ThreadGroup)::Grown => { return true; }
                 RegionGrow(ThreadGroup)::TooSmall(back) => {
-                    region_release(back);
-                    page_run_transferred_release_physical(base, THREAD_GROUP_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(ThreadGroup)::Misaligned(back) => {
-                    region_release(back);
-                    page_run_transferred_release_physical(base, THREAD_GROUP_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
             }

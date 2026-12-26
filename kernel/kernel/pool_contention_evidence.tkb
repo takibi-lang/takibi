@@ -118,14 +118,10 @@ private fn contention_pool_init() !{unsafe} {
             match region_pool_grow(guard, chunk, CONTENTION_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(ContentionItem)::Grown => { atomic_word_store(&contention_pool_grown, 1); }
                 RegionGrow(ContentionItem)::TooSmall(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, CONTENTION_CHUNK_PAGES);
+                    page_run_release_region(back);
                 }
                 RegionGrow(ContentionItem)::Misaligned(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, CONTENTION_CHUNK_PAGES);
+                    page_run_release_region(back);
                 }
             }
             contention_pool_unlock(guard);

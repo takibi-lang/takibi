@@ -636,15 +636,11 @@ private fn process_pool_grow(
             match region_pool_grow(guard, chunk, PROCESS_POOL_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(ProcessRecord)::Grown => { return true; }
                 RegionGrow(ProcessRecord)::TooSmall(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, PROCESS_POOL_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(ProcessRecord)::Misaligned(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, PROCESS_POOL_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
             }
@@ -9032,12 +9028,6 @@ private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 !{unsafe} {
 // SP without adjusting it.
 const KERNEL_BOOT_STACK_MARGIN_BYTES: usize = 512;
 
-// A byte range of the boot stack, filled with poison. Both ends are linker
-// symbols, so the bytes are written by kernel/kernel/stack_poison.tkb.
-private fn kernel_boot_stack_fill(from: usize, to: usize) !{unsafe} {
-    stack_poison_fill(from, to, KERNEL_STACK_POISON);
-}
-
 // Poison everything below the caller's frame. Meant to be main()'s first
 // statement, where "below the caller's frame" is nearly the whole stack.
 // Whatever is left unpoisoned above it reads back as used, so the
@@ -9059,8 +9049,10 @@ fn kernel_boot_stack_arm() !{unsafe} {
     // rather than merely harmless.
     // Above the guard page (#1032 point 5): on arm64 the run's lowest page
     // is unmapped once the identity is built.
-    kernel_boot_stack_fill(boot_stack_run_bottom + KERNEL_STACK_GUARD_BYTES,
-                           sp - KERNEL_BOOT_STACK_MARGIN_BYTES);
+    let from: usize = boot_stack_run_bottom + KERNEL_STACK_GUARD_BYTES;
+    let to: usize = sp - KERNEL_BOOT_STACK_MARGIN_BYTES;
+    // Between the bottom of the run and this frame, checked above.
+    unsafe { stack_poison_fill(from, to, KERNEL_STACK_POISON); }
 }
 
 // How far the boot stack has ever gone past its own bottom, into the
@@ -9070,8 +9062,9 @@ fn kernel_boot_stack_overflow_bytes() -> usize !{unsafe} {
     let run_bottom: usize = boot_stack_run_bottom + KERNEL_STACK_GUARD_BYTES;
     let bottom: usize = boot_stack_bottom;
     if (bottom <= run_bottom) { return 0; }
-    return stack_poison_depth(run_bottom, bottom - run_bottom,
-                              KERNEL_STACK_POISON);
+    let bytes: usize = bottom - run_bottom;
+    // The reserved half of the run, between its linker symbols.
+    return unsafe { stack_poison_depth(run_bottom, bytes, KERNEL_STACK_POISON) };
 }
 
 // Has the boot stack written below its own bottom? Read on the same
@@ -9082,24 +9075,32 @@ fn kernel_boot_stack_overflow_bytes() -> usize !{unsafe} {
 private fn kernel_boot_stack_witness_disturbed() -> bool !{unsafe} {
     let bottom: usize = boot_stack_bottom;
     if (bottom <= boot_stack_run_bottom) { return false; }
-    return stack_poison_disturbed(bottom - KERNEL_STACK_WITNESS_BYTES,
-                                  KERNEL_STACK_WITNESS_BYTES, KERNEL_STACK_POISON);
+    let witness: usize = bottom - KERNEL_STACK_WITNESS_BYTES;
+    // The bytes below the boot stack, in the reserved half of its run.
+    return unsafe {
+        stack_poison_disturbed(witness, KERNEL_STACK_WITNESS_BYTES, KERNEL_STACK_POISON)
+    };
 }
 
 // How deep a poisoned stack has ever been: the lowest byte that is no
 // longer poison, measured from the top. Shared by the boot stack and the
 // IRQ stack, which are measured the same way and differ only in which
 // pair of linker symbols bound them.
+//
+// Unsafe: the caller shows that both are the linker symbols of one stack.
 #[test_only]
-private fn kernel_linker_stack_used_bytes(bottom: usize, top: usize)
+private unsafe fn kernel_linker_stack_used_bytes(bottom: usize, top: usize)
         -> usize !{unsafe} {
     if (top <= bottom) { return 0; }
-    return stack_poison_depth(bottom, top - bottom, KERNEL_STACK_POISON);
+    let bytes: usize = top - bottom;
+    // The caller's condition, passed on.
+    return unsafe { stack_poison_depth(bottom, bytes, KERNEL_STACK_POISON) };
 }
 
 #[test_only]
 fn kernel_boot_stack_used_bytes() -> usize !{unsafe} {
-    return kernel_linker_stack_used_bytes(boot_stack_bottom, boot_stack_top);
+    // The linker symbols of the boot stack.
+    return unsafe { kernel_linker_stack_used_bytes(boot_stack_bottom, boot_stack_top) };
 }
 
 // GitHub issue #378's own acceptance: the interrupt path's depth, reported
@@ -9111,20 +9112,25 @@ fn kernel_boot_stack_used_bytes() -> usize !{unsafe} {
 // kernel_boot_stack_arm): nothing is standing on it when the kernel arms
 // it, so there is no frame to preserve and the measurement has no
 // unpoisoned margin counted as used.
-fn kernel_irq_stack_arm() !{unsafe} {
-    kernel_boot_stack_fill(irq_stack_run_bottom + KERNEL_STACK_GUARD_BYTES,
-                           irq_stack_top);
+//
+// Unsafe: the caller shows that no interrupt was taken yet on this CPU.
+unsafe fn kernel_irq_stack_arm() !{unsafe} {
+    let from: usize = irq_stack_run_bottom + KERNEL_STACK_GUARD_BYTES;
+    // The IRQ stack, which nothing stands on (the caller's condition).
+    unsafe { stack_poison_fill(from, irq_stack_top, KERNEL_STACK_POISON); }
 }
 
 #[test_only]
 fn kernel_irq_stack_used_bytes() -> usize !{unsafe} {
-    return kernel_linker_stack_used_bytes(irq_stack_bottom, irq_stack_top);
+    // The linker symbols of the IRQ stack.
+    return unsafe { kernel_linker_stack_used_bytes(irq_stack_bottom, irq_stack_top) };
 }
 
 #[test_only]
 fn kernel_irq_stack_overflow_bytes() -> usize !{unsafe} {
-    let used: usize = kernel_linker_stack_used_bytes(
-        irq_stack_run_bottom + KERNEL_STACK_GUARD_BYTES, irq_stack_bottom);
+    let from: usize = irq_stack_run_bottom + KERNEL_STACK_GUARD_BYTES;
+    // The lower half of its run, between two linker symbols.
+    let used: usize = unsafe { kernel_linker_stack_used_bytes(from, irq_stack_bottom) };
     return used;
 }
 
@@ -9232,12 +9238,15 @@ private fn kernel_stack_guard_timing_report() !{unsafe} {
     for round: usize in 0..<STACK_GUARD_TIMING_ROUNDS {
         let bottom: usize = kernel_stack_bottom(chosen);
         if (bottom != 0) {
-            if (stack_poison_disturbed(bottom - KERNEL_STACK_WITNESS_BYTES,
-                    KERNEL_STACK_WITNESS_BYTES, KERNEL_STACK_POISON)) {
+            let below: usize = bottom - KERNEL_STACK_WITNESS_BYTES;
+            // The stack of a live process, and the bytes below it in its run.
+            if (unsafe { stack_poison_disturbed(below, KERNEL_STACK_WITNESS_BYTES,
+                    KERNEL_STACK_POISON) }) {
                 disturbed = disturbed + 1;
             }
-            if (stack_poison_disturbed(bottom, KERNEL_STACK_WITNESS_BYTES,
-                    KERNEL_STACK_POISON)) {
+            // As above.
+            if (unsafe { stack_poison_disturbed(bottom, KERNEL_STACK_WITNESS_BYTES,
+                    KERNEL_STACK_POISON) }) {
                 disturbed = disturbed + 1;
             }
         }

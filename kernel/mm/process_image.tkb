@@ -312,10 +312,7 @@ private fn process_image_pool_return_empty(
         match region_pool_shrink(guard) {
             RegionShrink(ProcessImageRecord)::Nothing => { more = false; }
             RegionShrink(ProcessImageRecord)::Chunk(bytes) => {
-                let address: usize = region_bytes_address(bytes);
-                region_release(bytes);
-                page_run_transferred_release_physical(
-                    address, PROCESS_IMAGE_CHUNK_PAGES);
+                page_run_release_region(bytes);
             }
         }
     }
@@ -839,17 +836,11 @@ private fn process_image_pool_grow(
             match region_pool_grow(guard, chunk, PROCESS_IMAGE_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(ProcessImageRecord)::Grown => { return true; }
                 RegionGrow(ProcessImageRecord)::TooSmall(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(
-                        base, PROCESS_IMAGE_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(ProcessImageRecord)::Misaligned(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(
-                        base, PROCESS_IMAGE_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
             }
@@ -3182,10 +3173,7 @@ private fn mmap_region_pool_return_empty(
         match region_pool_shrink(guard) {
             RegionShrink(VmaTable)::Nothing => { more = false; }
             RegionShrink(VmaTable)::Chunk(bytes) => {
-                let address: usize = region_bytes_address(bytes);
-                region_release(bytes);
-                page_run_transferred_release_physical(
-                    address, MMAP_REGION_CHUNK_PAGES);
+                page_run_release_region(bytes);
             }
         }
     }
@@ -3235,17 +3223,11 @@ private fn mmap_region_pool_grow(
             match region_pool_grow(guard, chunk, MMAP_REGION_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(VmaTable)::Grown => { return true; }
                 RegionGrow(VmaTable)::TooSmall(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(
-                        base, MMAP_REGION_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(VmaTable)::Misaligned(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(
-                        base, MMAP_REGION_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
             }

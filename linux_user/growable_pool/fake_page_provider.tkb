@@ -198,7 +198,10 @@ fn page_owner_transfer_index(owner: sink PageOwner[page])
 // page_transferred_release_physical, same name and same
 // plain-physical-address argument. Added for GitHub issue #346, the first
 // caller that ever gives a page back.
-fn page_transferred_release_physical(physical: usize) !{unsafe} {
+//
+// Unsafe, as in the real provider: the caller shows that it holds this page and
+// does not use it after this.
+unsafe fn page_transferred_release_physical(physical: usize) !{unsafe} {
     fake_irq_mask();
     preempt_off (cpu) {
         let base: usize = unsafe { (fake_pages as *u8) as usize };
@@ -407,7 +410,10 @@ fn page_run_free(owner: sink PageRunOwner[run]) {
 // Give back a run whose linear owner was consumed at allocation, named by
 // base address and page count. The real provider's
 // page_run_transferred_release_physical, same name and shape.
-fn page_run_transferred_release_physical(physical: usize, count: usize)
+//
+// Unsafe, as there: the caller shows that it holds the run and uses none of it
+// after this.
+unsafe fn page_run_transferred_release_physical(physical: usize, count: usize)
         !{unsafe} {
     let base: usize = unsafe { (fake_pages as *u8) as usize };
     let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;

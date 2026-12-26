@@ -50,15 +50,11 @@ private fn ext2_position_pool_grow(guard: borrow RegionPoolGuard(Ext2FilePositio
             match region_pool_grow(guard, chunk, PAGE_SIZE) {
                 RegionGrow(Ext2FilePosition)::Grown => { return true; }
                 RegionGrow(Ext2FilePosition)::TooSmall(back) => {
-                    let address: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(address, 1);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(Ext2FilePosition)::Misaligned(back) => {
-                    let address: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(address, 1);
+                    page_run_release_region(back);
                     return false;
                 }
             }
@@ -184,9 +180,7 @@ private fn ext2_position_free(
         match region_pool_shrink(guard) {
             RegionShrink(Ext2FilePosition)::Nothing => {}
             RegionShrink(Ext2FilePosition)::Chunk(chunk) => {
-                let address: usize = region_bytes_address(chunk);
-                region_release(chunk);
-                page_run_transferred_release_physical(address, 1);
+                page_run_release_region(chunk);
             }
         }
     }

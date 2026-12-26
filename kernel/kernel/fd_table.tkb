@@ -220,9 +220,7 @@ private fn fd_block_return_empty(guard: borrow RegionPoolGuard(FdBlock)[blocks])
         match region_pool_shrink(guard) {
             RegionShrink(FdBlock)::Nothing => { more = false; }
             RegionShrink(FdBlock)::Chunk(bytes) => {
-                let address: usize = region_bytes_address(bytes);
-                region_release(bytes);
-                page_run_transferred_release_physical(address, FD_BLOCK_CHUNK_PAGES);
+                page_run_release_region(bytes);
                 more = region_pool_empty_chunks(guard) > 1;
             }
         }
@@ -350,9 +348,7 @@ private fn fd_context_return_empty(
         match region_pool_shrink(guard) {
             RegionShrink(ProcessFdContext)::Nothing => { more = false; }
             RegionShrink(ProcessFdContext)::Chunk(bytes) => {
-                let address: usize = region_bytes_address(bytes);
-                region_release(bytes);
-                page_run_transferred_release_physical(address, FD_CONTEXT_CHUNK_PAGES);
+                page_run_release_region(bytes);
             }
         }
     }
@@ -510,15 +506,11 @@ private fn fd_block_pool_grow(guard: borrow RegionPoolGuard(FdBlock)[blocks])
             match region_pool_grow(guard, chunk, FD_BLOCK_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(FdBlock)::Grown => { return true; }
                 RegionGrow(FdBlock)::TooSmall(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, FD_BLOCK_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(FdBlock)::Misaligned(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, FD_BLOCK_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
             }
@@ -895,15 +887,11 @@ private fn fd_context_pool_grow(
             match region_pool_grow(guard, chunk, FD_CONTEXT_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(ProcessFdContext)::Grown => { return true; }
                 RegionGrow(ProcessFdContext)::TooSmall(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, FD_CONTEXT_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(ProcessFdContext)::Misaligned(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, FD_CONTEXT_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
             }
@@ -1087,9 +1075,7 @@ private fn object_return_empty(guard: borrow RegionPoolGuard(SharedObject)[objec
         match region_pool_shrink(guard) {
             RegionShrink(SharedObject)::Nothing => { more = false; }
             RegionShrink(SharedObject)::Chunk(bytes) => {
-                let address: usize = region_bytes_address(bytes);
-                region_release(bytes);
-                page_run_transferred_release_physical(address, OBJECT_CHUNK_PAGES);
+                page_run_release_region(bytes);
                 more = region_pool_empty_chunks(guard) > 1;
             }
         }
@@ -2207,15 +2193,11 @@ private fn object_pool_grow(guard: borrow RegionPoolGuard(SharedObject)[objects]
             match region_pool_grow(guard, chunk, OBJECT_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(SharedObject)::Grown => { return true; }
                 RegionGrow(SharedObject)::TooSmall(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, OBJECT_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
                 RegionGrow(SharedObject)::Misaligned(back) => {
-                    let base: usize = region_bytes_address(back);
-                    region_release(back);
-                    page_run_transferred_release_physical(base, OBJECT_CHUNK_PAGES);
+                    page_run_release_region(back);
                     return false;
                 }
             }

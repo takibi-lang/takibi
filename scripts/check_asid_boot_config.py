@@ -68,7 +68,7 @@ BOOT_BODY = '''{
     }
 }'''
 BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
-        -> AddressSpaceAllocateResult !{mmu_off, changes_witness_CowMappingLoan} {
+        -> AddressSpaceAllocateResult !{mmu_off, changes_witness_CowMappingLoan, unsafe} {
     match page_alloc_contiguous_boot(MMU_ROOT_PAGE_COUNT, PageOwnerTag::PageTable) {
         PageRunAllocResult::OutOfMemory => {
             return AddressSpaceAllocateResult::OutOfMemory;
@@ -79,7 +79,7 @@ BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
             let (numeric_asid, generation) = asid_assign_boot();
             mmu_init_kernel_identity_tables();
             mmu_init_root(run);
-            boot_root_activate(l1_physical, branch_table_physical, numeric_asid, generation);
+            unsafe { boot_root_activate(l1_physical, branch_table_physical, numeric_asid, generation); }
             page_run_owner_transfer(run);
             return AddressSpaceAllocateResult::Ok;
         }
@@ -107,7 +107,7 @@ struct no_copy BootRootStorage {
 }
 private let mut address_space_backing_root0: BootRootStorage align(16);
 extern fn kernel_boot_publish_secondary_root(handoff: borrow *SecondaryBootstrapHandoff);
-fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
+unsafe fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
                       asid: usize, asid_generation: usize) !{mmu_off, unsafe} {
     unsafe {
         address_space_backing_root0.secondary.l1_physical = l1_physical;
@@ -126,7 +126,7 @@ fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
 inline fn boot_root_backing() -> BootRootBacking !{unsafe} {
     return unsafe { address_space_backing_root0.backing };
 }
-fn kernel_mmu_init_secondary() !{mmu_off, unsafe} {
+unsafe fn kernel_mmu_init_secondary() !{mmu_off, unsafe} {
     unsafe {
         kernel_mmu_activate(address_space_backing_root0.secondary.l1_physical,
                             address_space_backing_root0.secondary.asid);
