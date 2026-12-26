@@ -295,10 +295,13 @@ WINDOWS = {
              "        scheduled_process_pid_of_handle(child);\n",
              "    execution_state[execution_cpu].last_exited_child_pid =\n"
              "        scheduled_process_pid_of_handle(child);\n"
-             "    let reverted_guard = process_run_guard_forge_unlocked();\n"
+             "    let reverted_guard = unsafe { process_run_guard_forge_unlocked() };\n"
              "    scheduled_process_record_live_locked(reverted_guard, parent).last_reaped_pid =\n"
              "        scheduled_process_pid_of_handle(child);\n"
              "    process_run_guard_discard_unlocked(reverted_guard);\n"),
+            ("kernel/process.tkb",
+             "status: ProcessEnd) -> ExitSwitch !{changes_witness_ProcessCurrent} {\n",
+             "status: ProcessEnd) -> ExitSwitch !{unsafe, changes_witness_ProcessCurrent} {\n"),
         ],
     },
 }

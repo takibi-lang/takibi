@@ -190,7 +190,7 @@ TRAP_SAVED_STATE_FAIL = BOOT + (b"FAIL riscv32 frames: frame_saved_state"
 # GitHub issue #2065: the breakpoint hook planted to open the user-access
 # window, as a trap entry that leaves SUM alone would hand it over.
 WINDOW_READ = "    atomic_word_store(&breakpoint_live_state, csrr_sstatus());\n"
-WINDOW_OPEN = "    csrw_sstatus(csrr_sstatus() | PROBE_WINDOW_OPEN);\n" + WINDOW_READ
+WINDOW_OPEN = "    unsafe { csrw_sstatus(csrr_sstatus() | PROBE_WINDOW_OPEN); }\n" + WINDOW_READ
 TRAP_WINDOW_FAIL = BOOT + (b"FAIL riscv32 frames: a trap left the user-access"
                            b" window open\n")
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
@@ -294,19 +294,19 @@ MMU_SATP_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: satp does not name the root "
 # writable and executable (the walk must see it), satp switched to ASID 2
 # (the satp check must), one store to the kernel text and one jump into
 # kernel data (the hart must refuse both; probes.S has the probes).
-MMU_ACTIVATE = "    kernel_mmu_activate(root_physical, HARNESS_ASID);\n"
+MMU_ACTIVATE = "    unsafe { kernel_mmu_activate(root_physical, HARNESS_ASID); }\n"
 MMU_PLANT_RWX = ("    sv32_mapped(sv32_map_megapage(&sv32_root, "
                  "0x80400000, 0x80400000, Sv32Mapping::KernelRwx));\n"
                  + MMU_ACTIVATE)
-MMU_PLANT_ASID = "    kernel_mmu_activate(root_physical, 2);\n"
+MMU_PLANT_ASID = "    unsafe { kernel_mmu_activate(root_physical, 2); }\n"
 # A bare write of the same satp value in place of the second activation: no
 # flush, so the stale leaf must show (#1841 slice 18). Not a second call to
 # mmu_activate_root's old rule by name: a copy of mm/mmu.tkb cannot join
 # `module arch`.
 MMU_ASID0_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: activating a root under "
                               b"ASID 0 kept a stale translation\n")
-MMU_ASID0_ACTIVATE = "    mmu_activate_root(root, 0);\n"
-MMU_ASID0_BARE = "    csrw_satp(csrr_satp());\n"
+MMU_ASID0_ACTIVATE = "    unsafe { mmu_activate_root(root, 0); }\n"
+MMU_ASID0_BARE = "    unsafe { csrw_satp(csrr_satp()); }\n"
 MMU_CHECK = "    mmu_check();\n"
 MMU_STORE_TEXT = MMU_CHECK + "    unsafe { rv_probe_store(rv_probe_breakpoint_address()); }\n"
 MMU_JUMP_DATA = MMU_CHECK + "    unsafe { rv_probe_jump(sv32_root_physical()); }\n"
@@ -320,7 +320,7 @@ STACKS_PASS = MMU_PASS + (b"PASS riscv32 stacks: 129 slots, two mapped, "
                           b"guard empty, all given back\n")
 STACKS_FAIL = MMU_PASS + (b"FAIL riscv32 stacks: the window's slots or "
                           b"mappings are wrong\n")
-STACKS_LINK = "    mmu_stack_window_link(1, stack_test_page(STACK_TEST_LEAVES + 1));\n"
+STACKS_LINK = "    unsafe { mmu_stack_window_link(1, stack_test_page(STACK_TEST_LEAVES + 1)); }\n"
 STACKS_OPEN = "    stack_window_open(slots);\n"
 STACKS_OPEN_MORE = "    stack_window_open(slots + 1);\n"
 STACKS_GUARD = "    return stack_slot_guard_ok(slot)\n"
@@ -900,6 +900,18 @@ def check_hang_dump(refusal, kernel):
     return None
 
 
+def check_main_anchors(main_text):
+    """Each text of boot.tkb that --controls replaces stands in it once."""
+    for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
+                   PLIC_ENABLE, SPIN_ARM, MMU_ACTIVATE, MMU_CHECK, TRAPS_WAIT,
+                   FRAME_POINTER_USE, FRAME_RESUME_USE, MMU_ASID0_ACTIVATE,
+                   STACKS_LINK, STACKS_OPEN, STACKS_GUARD, WINDOW_READ,
+                   STOPS_UNMASK_CALL, EVENT_USE):
+        if main_text.count(needle) != 1:
+            raise SystemExit("FAIL riscv32-kernel-qemu-controls: %r not once "
+                             "in %s" % (needle, MAIN))
+
+
 def main(argv):
     args = argv[1:]
     # GitHub issue #1972: --compile-only runs only the takibi step of a SoC
@@ -925,6 +937,11 @@ def main(argv):
         if controls:
             print(__doc__, file=sys.stderr)
             return 2
+        # GitHub issue #2137: a change of boot.tkb that a plant's anchor does
+        # not follow is seen here, not first in the slow controls lane.
+        if not platform:
+            with open(MAIN) as f:
+                check_main_anchors(f.read())
         os.makedirs(out, exist_ok=True)
         main_src = SOC_PLATFORMS[platform]["main"] if platform else MAIN
         compile_main(takibi, main_src, os.path.join(out, "boot.o"),
@@ -985,11 +1002,7 @@ def main(argv):
         access_fault, "rv_probe_illegal", 5, 0)
     with open(MAIN) as f:
         main_text = f.read()
-    for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
-                   PLIC_ENABLE, SPIN_ARM, MMU_ACTIVATE, MMU_CHECK, TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
-        if main_text.count(needle) != 1:
-            raise SystemExit("FAIL %s-controls: %r not once in %s"
-                             % (lane, needle, MAIN))
+    check_main_anchors(main_text)
     for name, text, want in [
             ("SIE set around a flag loop (#1875)",
              main_text.replace(TRAPS_WAIT, TRAPS_WAIT_SIE_SET),
@@ -1081,9 +1094,6 @@ def main(argv):
 
     mmu_rwx = mmu_plant("mmu-rwx", MMU_ACTIVATE, MMU_PLANT_RWX)
     mmu_asid = mmu_plant("mmu-asid", MMU_ACTIVATE, MMU_PLANT_ASID)
-    if main_text.count(MMU_ASID0_ACTIVATE) != 1:
-        raise SystemExit("FAIL %s-controls: %r not once in %s"
-                         % (lane, MMU_ASID0_ACTIVATE, MAIN))
     mmu_asid0 = mmu_plant("mmu-asid0", MMU_ASID0_ACTIVATE, MMU_ASID0_BARE)
     mmu_store = mmu_plant("mmu-store-text", MMU_CHECK, MMU_STORE_TEXT)
     mmu_jump = mmu_plant("mmu-jump-data", MMU_CHECK, MMU_JUMP_DATA)
@@ -1092,10 +1102,6 @@ def main(argv):
                                 "rv_probe_breakpoint_ebreak")
     mmu_jump_evidence = MMU_PASS + UNEXPECTED[len(BOOT):] + \
         exception_evidence_line(mmu_jump, "sv32_root", 12, "sv32_root")
-    for needle in (STACKS_LINK, STACKS_OPEN, STACKS_GUARD):
-        if main_text.count(needle) != 1:
-            raise SystemExit("FAIL %s-controls: %r not once in %s"
-                             % (lane, needle, MAIN))
     stacks_unlinked = mmu_plant("stacks-unlinked", STACKS_LINK, "")
     stacks_more = mmu_plant("stacks-more", STACKS_OPEN, STACKS_OPEN_MORE)
     stacks_guard = mmu_plant("stacks-guard", STACKS_GUARD, STACKS_GUARD_STORE)
@@ -1108,9 +1114,6 @@ def main(argv):
     sepc_next = build_planted_arch(takibi, lane, out, "frame-resume-sepc",
                                    FRAME_RESUME, FRAME_RESUME_USE, main_text,
                                    FRAME_RESUME_SEPC, FRAME_RESUME_SEPC_NEXT)
-    if main_text.count(WINDOW_READ) != 1:
-        raise SystemExit("FAIL %s-controls: %r not once in %s"
-                         % (lane, WINDOW_READ, MAIN))
     window_open = build_kernel(takibi, os.path.join(out, "window-open"),
                                main_text=main_text.replace(WINDOW_READ, WINDOW_OPEN))
     sstatus_next = build_planted_arch(takibi, lane, out,
@@ -1136,18 +1139,12 @@ def main(argv):
                                   main_text, needle, plant),
          expected, MACHINE, SMP)
         for name, source, use, needle, plant, what, expected in stops_plants]
-    if main_text.count(STOPS_UNMASK_CALL) != 1:
-        raise SystemExit("FAIL %s-controls: %r not once in %s"
-                         % (lane, STOPS_UNMASK_CALL, MAIN))
     stops_cases.append(
         ("an unmask that does not look at deferred reasons",
          build_kernel(takibi, os.path.join(out, "stops-no-recheck"),
                       main_text=main_text.replace(STOPS_UNMASK_CALL,
                                                   STOPS_UNMASK_BARE)),
          STOPS_UNMASK, MACHINE, SMP))
-    if main_text.count(EVENT_USE) != 1:
-        raise SystemExit("FAIL %s-controls: %r not once in %s"
-                         % (lane, EVENT_USE, MAIN))
     event_cases = [
         (what, build_planted_event(takibi, lane, out, name, main_text,
                                    needle, plant), expected, MACHINE, SMP)

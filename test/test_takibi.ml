@@ -46127,17 +46127,17 @@ let unlocked_cell_guard_tests =
     good "an interrupt call under the locked guard is accepted"
       "fn f() { let g = locked_cell_take(&cell); handler(); locked_cell_give(&cell, g); }";
     bad "an interrupt call under the unlocked guard is refused" "holds no irq_masking_guard guard"
-      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); handler(); locked_cell_give_unlocked(&cell, g); }";
+      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; handler(); locked_cell_give_unlocked(&cell, g); }";
     good "the unlocked guard is given back by its own function"
-      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); locked_cell_give_unlocked(&cell, g); }";
+      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; locked_cell_give_unlocked(&cell, g); }";
     bad "the unlocked guard cannot be given back as a locked one" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
-      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); locked_cell_give(&cell, g); }";
+      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; locked_cell_give(&cell, g); }";
     bad "a locked guard cannot be given back as an unlocked one" "struct type mismatch: LockedCellGuard vs LockedCellUnlocked"
       "fn f() !{unsafe} { let g = locked_cell_take(&cell); locked_cell_give_unlocked(&cell, g); }";
     bad "the unlocked guard does not open the locked accessor" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
-      "fn f() -> usize !{unsafe} { let g = locked_cell_take_unlocked(&cell); let v: usize = locked_cell_load(g, &cell); locked_cell_give_unlocked(&cell, g); return v; }";
-    bad "the unlocked taker needs unsafe" "does not declare !{unsafe}"
-      "fn f() { let g = locked_cell_take_unlocked(&cell); unsafe { locked_cell_give_unlocked(&cell, g); } }";
+      "fn f() -> usize !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; let v: usize = locked_cell_load(g, &cell); locked_cell_give_unlocked(&cell, g); return v; }";
+    bad "the unlocked taker needs unsafe" "'locked_cell_take_unlocked' is an `unsafe fn`"
+      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); unsafe { locked_cell_give_unlocked(&cell, g); } }";
     bad "another file cannot build the unlocked guard" "cannot construct struct 'LockedCellUnlocked'"
       "fn f() !{unsafe} { let mut g: LockedCellUnlocked[&cell] = unsafe { { 0 } }; locked_cell_give_unlocked(&cell, g); }";
   ]
@@ -46163,7 +46163,7 @@ let locked_cell_record_tests =
     good "a part of the record goes to a callee by &mut"
       "fn f() -> usize !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); bump(&r.links); r.count = 1; let n = r.links.next[2]; locked_cell_give(&cell, g); return n; }";
     good "the same under the unlocked guard"
-      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); let r = locked_cell_record_unlocked(g, &cell); bump(&r.links); locked_cell_give_unlocked(&cell, g); }";
+      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; let r = locked_cell_record_unlocked(g, &cell); bump(&r.links); locked_cell_give_unlocked(&cell, g); }";
     bad "another cell's guard is refused" "static value mismatch: &other vs &cell"
       "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &other); r.count = 1; locked_cell_give(&cell, g); }";
     bad "the record is not used after the give" "pointer 'r' is derived from linear value 'g'"
@@ -46175,7 +46175,7 @@ let locked_cell_record_tests =
     bad "a second record while the first is used" "is borrowed exclusively here while"
       "fn f() { let c: &LockedCell(Rec) = &cell; let g = locked_cell_take(c); let r = locked_cell_record(g, c); let s = locked_cell_record(g, c); r.count = 1; s.count = 2; locked_cell_give(c, g); }";
     bad "the unlocked guard does not open the locked record" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
-      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); let r = locked_cell_record(g, &cell); r.count = 1; locked_cell_give_unlocked(&cell, g); }";
+      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; let r = locked_cell_record(g, &cell); r.count = 1; locked_cell_give_unlocked(&cell, g); }";
   ]
 
 (* GitHub issue #2509: `guards(S.lock)` at a guard's type, and the one address

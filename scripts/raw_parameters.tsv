@@ -1,0 +1,93 @@
+# Raw pointer parameters of functions that are not `unsafe fn` (GitHub issue
+# #2137), checked by scripts/check_raw_parameters.py. A new one should take a
+# reference, a slice or a typed handle, or be an `unsafe fn`; a row here is a
+# reviewed exception. Tab-separated:
+# FILE	FUNCTION	PARAMETERS	REASON
+kernel/arch/arm64/kernel/exception_evidence.tkb	ddb_bt_stop	reason	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/arch/arm64/kernel/exception_evidence.tkb	ddb_guarded_fault_verdict	label	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/arch/arm64/kernel/exception_evidence.tkb	ddb_bt_test_stopped_check	label	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/arch/arm64/kernel/exception_evidence.tkb	ddb_render_blk_timeout	label	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/arch/arm64/kernel/exception_evidence.tkb	crash_snapshot_trace_render	prefix	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/arch/arm64/kernel/exception_evidence.tkb	crash_snapshot_put_page_owner	what	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/arch/arm64/kernel/user_payload.tkb	altstack_probe_set	base	an EL0 program: memory or text of its own, which no other program shares
+kernel/arch/arm64/kernel/user_payload.tkb	altstack_probe_expect_run	record_base	an EL0 program: memory or text of its own, which no other program shares
+kernel/arch/arm64/kernel/user_payload.tkb	sigchld_probe_expect	record_base	an EL0 program: memory or text of its own, which no other program shares
+kernel/arch/arm64/kernel/user_payload.tkb	path_slash_open	path	an EL0 program: memory or text of its own, which no other program shares
+kernel/arch/arm64/kernel/user_payload.tkb	path_slash_is	path	an EL0 program: memory or text of its own, which no other program shares
+kernel/arch/arm64/kernel/user_payload.tkb	positioned_probe_open	path	an EL0 program: memory or text of its own, which no other program shares
+kernel/arch/arm64/kernel/user_payload.tkb	ptr_of	base	an EL0 program: memory or text of its own, which no other program shares
+kernel/arch/arm64/kernel/user_payload.tkb	payload_read_u64	base	an EL0 program: memory or text of its own, which no other program shares
+kernel/arch/arm64/kernel/user_payload.tkb	payload_write_u64	base	an EL0 program: memory or text of its own, which no other program shares
+kernel/drivers/block/virtio_blk.tkb	virtio_blk_submit_owned	receive_cpu	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_receive_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_receive_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_request_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_request_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_data_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_data_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_receive_settle_used	device	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_receive_settle_reset	device	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/init/pool_space.tkb	kernel_pool_space_row	name	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/init/pool_space.tkb	kernel_pool_space_report	phase	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/asid_contention_evidence.tkb	asid_contention_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/ddb_output.tkb	ddb_puts	text	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/ext2_mutation_contention_evidence.tkb	ext2_mutation_probe_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/fd_refcount_contention_evidence.tkb	fd_refcount_contention_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/freelist_contention_evidence.tkb	freelist_contention_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/init_once_contention_evidence.tkb	init_once_probe_abandon	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/occupancy_drain_evidence.tkb	occupancy_drain_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/page_contention_evidence.tkb	page_contention_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/pid_contention_evidence.tkb	pid_contention_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/pool_contention_evidence.tkb	contention_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/pool_lock_wait.tkb	pool_lock_wait_log_one	label	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/pool_walk_contention_evidence.tkb	pool_walk_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/process.tkb	kernel_process_trace_render	prefix	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/process.tkb	kernel_stack_guard_fail	reason	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/schedule_contention_evidence.tkb	schedule_contention_report	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/syscall.tkb	syscall_system_stop	marker	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/syscall.tkb	syscall_system_stop_stopped	marker	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/kernel/tcp_fixture_claim_contention_evidence.tkb	tcp_claim_probe_abandon	stage	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/platform/rpi5/firmware_property_dma.tkb	firmware_property_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/firmware_property_dma.tkb	firmware_property_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	msc_csw_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	msc_csw_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	xhci_control_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	xhci_control_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	msc_cbw_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	msc_cbw_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_out_fail_cpu	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_out_fail_device	stale	the DMA handle itself, a linear or affine owner that the function consumes or settles; its bytes are reached only through the generated operations
+kernel/printk/log.tkb	uart_puts	s	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/printk/log.tkb	kernel_boot_log	message	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/printk/log.tkb	kernel_boot_log_resource_exhausted	resource	text: a literal, which the compiler ends with a NUL; the printers move in the second slice of the judgment
+kernel/tests/debug_return_abi/fixture.tkb	debug_abi_puts	text	text of a test kernel: a literal, which the compiler ends with a NUL
+kernel/tests/debug_return_abi/fixture.tkb	debug_abi_report	name,round	text of a test kernel: a literal, which the compiler ends with a NUL
+kernel/tests/debug_return_abi/fixture.tkb	debug_abi_round	round	text of a test kernel: a literal, which the compiler ends with a NUL
+kernel/tests/qemu/dma/virtio_blk_fixture.tkb	dma_fixture_print	text	text of a test kernel: a literal, which the compiler ends with a NUL
+kernel/tests/qemu/dma/virtio_blk_fixture.tkb	dma_fixture_require	reason	text of a test kernel: a literal, which the compiler ends with a NUL
+kernel/tests/riscv32_bare/range_words_test.tkb	range_slide	source	the source as a pointer: two slices of one buffer that may overlap are refused, and the test is about that overlap
+kernel/tests/riscv32_core/core_boot.tkb	stack_expect	what	text of a test kernel: a literal, which the compiler ends with a NUL
+kernel/tests/riscv32_core/core_boot.tkb	stack_round	name	text of a test kernel: a literal, which the compiler ends with a NUL
+kernel/tests/riscv32_core/program/exec.tkb	refused_with	path	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/exec.tkb	program_main	stack	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/family.tkb	program_main	stack	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/files.tkb	statx	path	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/files.tkb	at_path	path	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/files.tkb	truncate	path	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/files.tkb	program_main	stack	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/first.tkb	read_key	name	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/first.tkb	fb_picture	name	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/first.tkb	header_table_found	stack	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/first.tkb	program_main	stack	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/second.tkb	same	text,other	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/second.tkb	program_main	stack	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/user.tkb	address_of	text	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/user.tkb	put	text	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/user.tkb	part	program,name	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/user.tkb	file_open_at	path	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/user.tkb	file_open	path	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/viewer.tkb	stop	why	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/riscv32_core/program/viewer.tkb	program_main	stack	an EL0 program: memory or text of its own, which no other program shares
+kernel/tests/rpi5/gem_tx/fixture.tkb	gem_fixture_require	reason	text of a test kernel: a literal, which the compiler ends with a NUL
