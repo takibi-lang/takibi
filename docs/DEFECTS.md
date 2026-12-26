@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2912 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2931 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 456 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 370 |
+| class `worker-slip` (a slip in a worker's own procedure) | 374 |
 | class `not-a-defect` (the row records no defect) | 83 |
 | `duplicate_of` set (a later copy of an earlier row) | 167 |
 
@@ -79,12 +79,12 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 617 |
-| kernel | 747 |
+| compiler | 624 |
+| kernel | 749 |
 | linux_user | 25 |
 | model | 53 |
 | test | 543 |
-| tooling | 636 |
+| tooling | 642 |
 | docs | 104 |
 | hardware | 13 |
 | other | 34 |
@@ -96,23 +96,23 @@ every total and trend below leaves them out.
 | found_by | counted rows |
 | --- | --- |
 | type-error | 73 |
-| compiler-lint | 31 |
+| compiler-lint | 35 |
 | runtime-check | 11 |
 | test | 832 |
-| qemu | 58 |
+| qemu | 59 |
 | hardware | 63 |
-| review | 1693 |
+| review | 1703 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 524 |
+| type system | 528 |
 | compiler lint | 31 |
 | model check | 69 |
-| build check | 824 |
-| test | 686 |
+| build check | 832 |
+| test | 689 |
 | none | 638 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 364 | 198 | 7 | 10 | 142 | 262 | 28 | 5 | 9 | 0 | 0 | 1025 |
+| 2026-12 | 371 | 200 | 7 | 10 | 142 | 268 | 28 | 5 | 9 | 0 | 0 | 1040 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 15 | 2 | 219 | 13 | 27 | 738 | 1 | 1025 |
+| 2026-12 | 10 | 19 | 2 | 219 | 14 | 27 | 748 | 1 | 1040 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 258 | 20 | 12 | 274 | 307 | 154 | 1025 |
+| 2026-12 | 262 | 20 | 12 | 282 | 310 | 154 | 1040 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -966,3 +966,22 @@ every total and trend below leaves them out.
 | D4426 | 2026-12-25 | worker-slip | a new control of check_execution_state_publication.py replaced a statement together with its indentation, so it failed on a relaid source | build check | #2562 |
 | D4427 | 2026-12-25 | kernel | the deepest path of both debug kernels had used up its stack budget: a copy of the whole used ring passed through three frames, a landing copied the root's record to read one word, and each named local of the dispatcher's arms had a slot in the frame under every call | build check | #2561 |
 | D4428 | 2026-12-25 | docs | docs/MEMORY_SAFETY_CONTRACT.md said that the dispatcher writes to the user in 13 places; the source had nine | none | #2561 |
+| D4682 | 2026-12-25 | tooling | the IR interpreter copied the padding of a struct with its value, so a byte read of the target's padding was not reported after a copy, a call result or a by-value argument | test | #2468 |
+| D4683 | 2026-12-25 | compiler | the view that region_probe_held answers stayed usable after the pool lock was released, so a record could be read while another CPU freed its slot; no kernel site did | type system | #2140 |
+| D4684 | 2026-12-25 | compiler | region_pool_grow took a chunk at any address, and a pool reaches its words by atomics, which fault off their alignment | type system | #2444 |
+| D4685 | 2026-12-25 | compiler | a pool rounded its first record up to 16 whatever the alignment of the record type, so an align(64) record was handed out off its alignment | test | #2444 |
+| D4686 | 2026-12-25 | compiler | a pool whose chunk is shorter than one record compiled, and every allocation then failed at run time | type system | #2540 |
+| D4687 | 2026-12-25 | compiler | a riscv32 region pool refused every allocation for good after 16383, because its generation had only 14 bits of a 32-bit word that also holds the state and the pins | test | #2421 |
+| D4688 | 2026-12-25 | kernel | the SoC platform with no network kept its answer in a mutable word that no code read; a comment kept it because every kernel global was to be a cell | build check | #2418 |
+| D4689 | 2026-12-25 | tooling | the global protection and unread-global checks read the riscv32 harness kernels but not the four roots of the linked core nor the three bare ones, which came later, so five globals were in no checked table | build check | #2418,#2138 |
+| D4690 | 2026-12-25 | tooling | the allowed-caller table was applied to the arm64 kernels only, so 36 callers of guarded functions in riscv32 roots had no row | build check | #2489 |
+| D4691 | 2026-12-25 | kernel | the trap path of the riscv32 harness served interrupts and system calls in one function that was not declared interrupt, so no rule for interrupt functions applied to it | type system | #2563 |
+| D4692 | 2026-12-25 | worker-slip | two checks refused the first form of this work: one walked the kernel tree by itself instead of through the shared list, and the reviewed callers of mmu_activate_root are also named in check_root_held_entries.py | build check | #2489,#2418 |
+| D4693 | 2026-12-25 | tooling | the shared list of kernel sources walked kernel/build and then dropped what it found, so every source check slowed with the size of the build output, and one went over its CPU budget in a worktree with 225000 build files | build check | #2418 |
+| D4720 | 2026-12-25 | tooling | 45 of the 131 native programs compiled a kernel file that their Makefile rules did not name, atomic_word.tkb most often, so an incremental linuxbuild kept objects of the old file | build check | #2508 |
+| D4721 | 2026-12-25 | tooling | the deps.d of ext2_host named the temporary object that its recipe compiles to, so a make that includes the file would take no prerequisite from it, in silence | build check | #2508 |
+| D4722 | 2026-12-25 | worker-slip | a new build check ran ocamlc without the row that says where CI gets it | build check | #2450 |
+| D4723 | 2026-12-25 | worker-slip | the new source reader links compiler-libs, which the map from library to opam package did not know | build check | #2450 |
+| D4724 | 2026-12-25 | worker-slip | kernelbuild-check runs the trust ledger check now, and the scan of what a lane runs followed the name of land.sh in it, so every lane seemed to use the same ports | build check | #2409 |
+| D4760 | 2026-12-25 | compiler | the allowed-caller table walked every compiled function once for each of its rows to find test doubles, 55 million words in the compile of the QEMU kernel | build check | #2489 |
+| D4761 | 2026-12-25 | compiler | the lists of the interrupt mask instructions were made again at each question, which the mask rules ask at every call of a program, 48 million words in the compile of the joined QEMU kernel | build check | #2228 |
