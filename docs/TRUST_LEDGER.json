@@ -12344,9 +12344,9 @@
         "frame_api_ratchet": 7
       },
       "changes": {
-        "assembly_lines": "#2495 fixed_address_probe.S, the test program at a fixed address (+101); #2536 the case of an unaligned SP in signal_boundary_asm.S",
+        "assembly_lines": "#2495 fixed_address_probe.S, the test program at a fixed address (+101); #2536 the case of an unaligned SP in signal_boundary_asm.S (+12); #2373 thread_clone in kernel/tests/riscv32_core/program/family.S (+20), the clone(2) of a thread for the riscv32 test program",
         "extern_call_files": "#1841 the idle loop and the tick of secondary.tkb are two files that both architectures use, kernel/kernel/idle.tkb and kernel/kernel/tick.tkb, each with the one extern call that it had there",
-        "extern_fns": "#1844 riscv_irq_el0_resume and riscv_irq_el1_resume in kernel_trap.tkb: the assembly exits of the riscv32 trap path, one for a frame of U and one for a frame of S, now that its tick can switch processes",
+        "extern_fns": "#1844 riscv_irq_el0_resume and riscv_irq_el1_resume in kernel_trap.tkb: the assembly exits of the riscv32 trap path, one for a frame of U and one for a frame of S, now that its tick can switch processes; #2373 thread_clone, the riscv32 test program's clone(2) for a thread, which must be assembly because the thread returns on another stack",
         "raw_cpu_id_calls": "duplicates merged: #1841 the idle loops of arm64 and riscv32 are one, kernel/kernel/idle.tkb, which keeps the one reviewed cpu_id() read",
         "unsafe_blocks": "#1841 #2137 the two resumes from the riscv32 timer interrupt in kernel_trap.tkb (+2), whose tick can switch processes now; the idle loops of arm64 and riscv32 are one (-1)"
       }
