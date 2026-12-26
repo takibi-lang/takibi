@@ -1,12 +1,12 @@
 {
   "date": "2026-12-25",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "60c499105e8abeabdd3ca0d52cc0b59a0b2f7e728c3d54da1f4a611b04d86c4e",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ea9a97dc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). The join of #2140, the M4 line (#2444, #2540, #2421, #2418, #2489, #2228, #2563) and #2450: the linked QEMU and RPi5 images, self-test and production, and the riscv32 core image, against eb9696011.",
+  "decision": "reuse",
+  "source_sha256": "6488fd3e1f58f483faed9dcdfbfbb6514f0533757a52d6dea78754d4c57c6a21",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 9f2f31a7: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). A match arm rule, the stack depth of generic instances and shared stack slots with -g (#2452, #2446, #2567): the main.o and main-production.o objects of both arm64 kernels against 471ee89fb.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. Text +880 (QEMU), +800 (RPi5), +688 and +608 in the production images, +140 in the riscv32 core; data, BSS and the start of the allocator are unchanged. The sum of what each branch measured alone.",
-  "next_trigger": "A block device on the SoC's board, a second hart, or another change that adds storage, an allocation class or a feature."
+  "assessment": "Accepted. All four optimized objects are byte-identical to the base, so the measurement of the join is reused. The debug kernels' deepest path falls to 8704 (QEMU) and 8720 (RPi5) bytes.",
+  "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
