@@ -149,6 +149,7 @@ re-exec-ok
 env: [1] [a b]
 env: []
 env: [2] []
+args: 301 4096 201 300 4096
 spawn: 3
 spawn: piped
 spawn: written

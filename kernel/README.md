@@ -2231,12 +2231,13 @@ script name, replacing the preceding interpreter name. The deepest
 interpreter therefore precedes all script names and the caller's arguments
 from argv[1]. A sixth script or a cycle returns `ELOOP`. A missing,
 unexecutable, or non-image interpreter returns `ENOENT`, `EACCES`, or
-`ENOEXEC` before image replacement. The full argv must fit fifteen entries
-and 512 bytes, including NUL terminators; overflow returns `E2BIG`.
+`ENOEXEC` before image replacement. The strings of these levels must fit 512
+bytes, and all of argv and envp 128 KiB, with NUL terminators and eight bytes
+per pointer; overflow returns `E2BIG`.
 
-The normal integration boot checks a five-level chain and the fifteen-entry
-boundary. A syscall probe runs on core 0 and a peer, checks refused chains
-and both argv limits, checks that an `ET_EXEC` ELF and one with a PT_LOAD
+The normal integration boot checks a five-level chain, alone and with seven
+arguments. A syscall probe runs on core 0 and a peer, checks refused chains
+and the 128 KiB limit, checks that an `ET_EXEC` ELF and one with a PT_LOAD
 span over 256 MiB are each `ENOEXEC` (#1040), then, through `sh -c`,
 runs a generated static PIE whose PT_LOAD span is 3 MiB, past the 2 MiB
 bound before #1041, and execs echo to prove its child lifecycle survived.

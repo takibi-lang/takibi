@@ -637,7 +637,7 @@ fn httpd_image_mapping_check(mount: borrow &Ext2Mount, httpd: Ext2ExecImage,
         -> HttpdImageMapCheckResult borrows(httpd,musl) {
     match process_image_map_ext2(
             httpd.plan, mount, httpd.inode, httpd.file_length,
-            bs"check\0", process_exec_counts(1, 0)) {
+            bs"check\0", 1) {
         ProcessImageMapResult::InvalidImage => {
             return HttpdImageMapCheckResult::Invalid;
         }
@@ -664,7 +664,7 @@ fn httpd_image_mapping_check(mount: borrow &Ext2Mount, httpd: Ext2ExecImage,
     }
     match process_image_map_ext2(
             musl.plan, mount, musl.inode, musl.file_length,
-            bs"check\0", process_exec_counts(1, 0)) {
+            bs"check\0", 1) {
         ProcessImageMapResult::InvalidImage => {
             return HttpdImageMapCheckResult::Invalid;
         }
@@ -976,8 +976,7 @@ private noinline fn kernel_test_httpd_images_probe() {
                         let ordinary_reservation = page_allocation_ordinary();
                         let stack_probe = process_stack_boot_probe(
                                 images.primary.plan,
-                                kernel_exec_interpreter_bias(&images.primary.plan),
-                                ordinary_reservation);
+                                kernel_exec_interpreter_bias(&images.primary.plan));
                         let stack_ok: bool = match stack_probe {
                             ProcessStackBootProbeResult::OutOfMemory => {
                                 kernel_boot_log("httpd map: auxv scratch allocation failed\n");
@@ -995,7 +994,11 @@ private noinline fn kernel_test_httpd_images_probe() {
                         };
                         let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] =
                             address_space_leaf_table_slots_ordinary();
-                        let mapped = process_image_pair_map_ext2_in_root(
+                        let mapped: ProcessImagePairProbeResult =
+                                match exec_args_of_strings(bs"check\0", 1) {
+                            ExecArgsAlloc::OutOfMemory => { ProcessImagePairProbeResult::Invalid }
+                            ExecArgsAlloc::Allocated(mut args) => {
+                                let pair = process_image_pair_map_ext2_in_root(
                                 &images.primary.plan,
                                 &mount,
                                 images.primary.inode,
@@ -1005,7 +1008,11 @@ private noinline fn kernel_test_httpd_images_probe() {
                                 images.interpreter.inode,
                                 images.interpreter.file_length,
                                 kernel_exec_interpreter_bias(&images.primary.plan),
-                                bs"check\0", process_exec_counts(1, 0), address_space_boot_root(), ordinary_reservation, leaf_table_slots);
+                                args, address_space_boot_root(), ordinary_reservation, leaf_table_slots);
+                                exec_args_free(args);
+                                pair
+                            }
+                        };
                         address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
                         page_allocation_ordinary_end(ordinary_reservation);
                         match mapped {

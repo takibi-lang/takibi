@@ -1202,9 +1202,9 @@ CONTROLS += [
     ("kernel_state.gdb", "_tk_enum('UnifiedFdKind'",
      "_tk_enum('FdKind'", "FdKind"),
     ("kernel_exec_enomem_check.py",
-     "takibi-force-variant-return PageAllocResult OutOfMemory",
-     "takibi-force-variant-return PageAllocOutcome OutOfMemory",
-     "PageAllocOutcome"),
+     "takibi-force-variant-return PageRunAllocResult OutOfMemory",
+     "takibi-force-variant-return PageRunAllocOutcome OutOfMemory",
+     "PageRunAllocOutcome"),
 ]
 
 # --controls for the #891 sites: GDB Python a runner embeds in a string

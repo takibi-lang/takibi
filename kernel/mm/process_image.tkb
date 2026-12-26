@@ -1,4 +1,5 @@
 use "kernel/mm/page.tkb";
+use "kernel/mm/exec_args.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/lib/execution_model.tkb";
@@ -1028,43 +1029,6 @@ fn process_layout_assumption() {
     static_assert(MMAP_REGION_PAGES == MMAP_REGION_WORDS * 64,
                   "#1151: the mmap bitmap has one bit per region page");
 }
-// BYTES, not pages: how much room at the very top of the initial stack
-// page is reserved for the argv/envp/auxv block. Unrelated to the address
-// space's own page count despite both having been 512 (see
-// kernel/mm/address_space.tkb's USER_SPACE_PAGE_COUNT comment -- issue
-// #253 briefly conflated the two by reusing this name as a table bound;
-// issue #258 separated them again).
-// GitHub issue #1039: execve admits at most PROCESS_EXEC_ARGC_MAX strings
-// totalling PROCESS_EXEC_ARGV_BYTES (NULs included), and the layout below
-// is derived from those two limits, so every argv execve admits fits in
-// both builders' stack blocks. Before, the layout was a separate 512 that
-// left the strings only 512 minus the header, and an admitted argv
-// fail-stopped the kernel after execve's point of no return.
-const PROCESS_EXEC_ARGV_BYTES: usize = 512;
-const PROCESS_EXEC_ARGC_MAX: usize = 15;
-// GitHub issue #2091: the environment has limits of its own, so a long one
-// does not take room from argv. An exec's strings are one run, argv's and
-// then envp's, in the page the exec owns; the counts say where it splits.
-const PROCESS_EXEC_ENV_BYTES: usize = 2048;
-const PROCESS_EXEC_ENVC_MAX: usize = 64;
-const PROCESS_EXEC_STRINGS_BYTES: usize = PROCESS_EXEC_ARGV_BYTES + PROCESS_EXEC_ENV_BYTES;
-struct ProcessExecCounts { arguments: usize; variables: usize; }
-fn process_exec_counts(arguments: usize, variables: usize) -> ProcessExecCounts {
-    let mut counts: ProcessExecCounts = { arguments, variables };
-    return counts;
-}
-// Words before the auxv vector: argc and the two NULL terminators (argv[]
-// and envp[] themselves are counted per string).
-const PROCESS_STACK_HEAD_WORDS: usize = 3;
-// auxv words, AT_NULL included: static image, dynamic image.
-const PROCESS_STACK_AUXV_WORDS_STATIC: usize = 18;
-const PROCESS_STACK_AUXV_WORDS_DYNAMIC: usize = 28;
-const PROCESS_STACK_RANDOM_BYTES: usize = 16;
-const PROCESS_STACK_LAYOUT_BYTES: usize =
-    (PROCESS_EXEC_ARGC_MAX + PROCESS_EXEC_ENVC_MAX + PROCESS_STACK_HEAD_WORDS +
-     PROCESS_STACK_AUXV_WORDS_DYNAMIC) * 8 +
-    PROCESS_STACK_RANDOM_BYTES + PROCESS_EXEC_STRINGS_BYTES;
-const PROCESS_STACK_WORDS: usize = PROCESS_STACK_LAYOUT_BYTES / 8;
 // Seed for ProcessImageRecord.heap_page_count (see PROCESS_STACK_LOW_*
 // above): consulted only where an image is mapped, never as a
 // decision point elsewhere.
@@ -1084,59 +1048,6 @@ const AT_EUID: usize = 12;
 const AT_GID: usize = 13;
 const AT_EGID: usize = 14;
 const AT_EXECFN: usize = 31;
-
-// Keep the stack as the byte slice carried by PageOwner and encode words
-// explicitly; this avoids discarding the page view's bounds/ownership
-// evidence by minting a u64*. GitHub issue #1563: a word is the user ABI's
-// (kernel/lib/user_abi.tkb): 8 bytes on lp64, 4 on ilp32. The block is
-// sized for 8-byte words, so an ilp32 word index is in range too.
-fn process_stack_store_word(stack: borrow [u8; PROCESS_STACK_LAYOUT_BYTES..],
-                            index: {0..<PROCESS_STACK_WORDS as usize},
-                            value: u64) {
-    match user_abi_current() {
-        UserAbi::Lp64 => {}
-        UserAbi::Ilp32 => {
-            let narrow: usize = index * 4;
-            stack[narrow] = value as u8;
-            stack[narrow + 1] = (value >> 8) as u8;
-            stack[narrow + 2] = (value >> 16) as u8;
-            stack[narrow + 3] = (value >> 24) as u8;
-            return;
-        }
-    }
-    let offset: usize = index * 8;
-    stack[offset] = value as u8;
-    stack[offset + 1] = (value >> 8) as u8;
-    stack[offset + 2] = (value >> 16) as u8;
-    stack[offset + 3] = (value >> 24) as u8;
-    stack[offset + 4] = (value >> 32) as u8;
-    stack[offset + 5] = (value >> 40) as u8;
-    stack[offset + 6] = (value >> 48) as u8;
-    stack[offset + 7] = (value >> 56) as u8;
-}
-
-fn process_stack_load_word(stack: borrow [u8; PROCESS_STACK_LAYOUT_BYTES..],
-                           index: {0..<PROCESS_STACK_WORDS as usize}) -> u64 {
-    match user_abi_current() {
-        UserAbi::Lp64 => {}
-        UserAbi::Ilp32 => {
-            let narrow: usize = index * 4;
-            return (stack[narrow] as u64) |
-                   ((stack[narrow + 1] as u64) << 8) |
-                   ((stack[narrow + 2] as u64) << 16) |
-                   ((stack[narrow + 3] as u64) << 24);
-        }
-    }
-    let offset: usize = index * 8;
-    return (stack[offset] as u64) |
-           ((stack[offset + 1] as u64) << 8) |
-           ((stack[offset + 2] as u64) << 16) |
-           ((stack[offset + 3] as u64) << 24) |
-           ((stack[offset + 4] as u64) << 32) |
-           ((stack[offset + 5] as u64) << 40) |
-           ((stack[offset + 6] as u64) << 48) |
-           ((stack[offset + 7] as u64) << 56);
-}
 
 // Give back everything a clone into `dest` had taken, and leave that
 // root describing no clone. Safe to call on a root whose clone never got
@@ -1727,9 +1638,6 @@ must_use variant ProcessImageMapResult {
 }
 
 must_use variant ProcessImagePageLoadResult { Invalid; Loaded; }
-// Ready: how far the block was raised above PROCESS_STACK_LAYOUT_BYTES from
-// the page's end, where the stack pointer starts.
-must_use variant ProcessImageStackResult { Invalid; Ready(usize); }
 must_use variant ProcessImageSegmentsResult {
     Invalid;
     OutOfMemory;
@@ -1935,296 +1843,154 @@ fn process_image_exec_resume_root() {
     kernel_process_activate_root_here();
 }
 
-// GitHub issue #2091: the block has room for the most strings, and most
-// programs have few. It is written at the low end of its room and then
-// raised, so that its strings end where the page ends and the program's own
-// stack starts as high as it can. `head` is the bytes before the strings.
-private fn process_stack_raise_of(strings: borrow []const u8, count: usize, head: usize) -> usize {
-    let mut used: usize = head;
-    let mut ended: usize = 0;
-    for byte in strings {
-        if (ended >= count) { break; }
-        used = used + 1;
-        if (byte == 0) { ended = ended + 1; }
-    }
-    if (used > PROCESS_STACK_LAYOUT_BYTES) { return 0; }
-    // The stack pointer is a multiple of 16, as the block's size is.
-    static_assert(PROCESS_STACK_LAYOUT_BYTES % 16 == 0, "the raised stack pointer's alignment");
-    return (PROCESS_STACK_LAYOUT_BYTES - used) / 16 * 16;
+// Offset `offset` of an exec's pages, as an address in the new image: the
+// pages are the top of its stack.
+private fn process_stack_address(args: borrow ExecArgs[run], offset: usize) -> usize {
+    return USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE -
+           exec_args_page_count(args) * PAGE_SIZE + offset;
 }
 
-private fn process_stack_raise(stack: borrow [u8; PROCESS_STACK_LAYOUT_BYTES..], raise: usize) {
-    for index: usize in 0..<PROCESS_STACK_LAYOUT_BYTES {
-        let to: {0..<PROCESS_STACK_LAYOUT_BYTES as usize} = PROCESS_STACK_LAYOUT_BYTES - 1 - index;
-        let mut value: u8 = 0;
-        if (to >= raise) {
-            let from: usize = to - raise;
-            if (from < stack.len) { value = stack[from]; }
-        }
-        stack[to] = value;
-    }
+struct ProcessStackHead {
+    // Offsets in the exec's pages: argc, where the stack pointer starts; the
+    // first auxv word; AT_RANDOM's bytes.
+    start: usize;
+    auxv: usize;
+    random: usize;
 }
 
-// A flat, NUL-terminated argv blob is deliberately used instead of an array
-// of `[]u8` owners: it is plain immutable data, so one builder can consume
-// literal argv values now and a script/path-derived argv later without an
-// ownership transfer per element. `counts` names exactly how many strings the
-// blob contains.
-fn process_image_prepare_stack(page: borrow PageOwner[page],
-                               plan: borrow &DistroElfLoadPlan,
-                               argv: borrow []const u8,
-                               counts: ProcessExecCounts)
-        -> ProcessImageStackResult !{unsafe} {
-    static_assert((PROCESS_EXEC_ARGC_MAX + PROCESS_EXEC_ENVC_MAX + PROCESS_STACK_HEAD_WORDS +
-                   PROCESS_STACK_AUXV_WORDS_STATIC) * 8 +
-                  PROCESS_STACK_RANDOM_BYTES + PROCESS_EXEC_STRINGS_BYTES <=
-                  PROCESS_STACK_LAYOUT_BYTES,
-                  "#1039, #2091: every argv and envp execve admits fits the static stack block");
-    static_assert((PROCESS_EXEC_ARGC_MAX + PROCESS_EXEC_ENVC_MAX + PROCESS_STACK_HEAD_WORDS +
-                   PROCESS_STACK_AUXV_WORDS_DYNAMIC) * 8 +
-                  PROCESS_STACK_RANDOM_BYTES + PROCESS_EXEC_STRINGS_BYTES <=
-                  PROCESS_STACK_LAYOUT_BYTES,
-                  "#1039, #2091: every argv and envp execve admits fits the dynamic stack block");
-    let argc: usize = counts.arguments;
-    let envc: usize = counts.variables;
-    if (argc < 1 || argc > PROCESS_EXEC_ARGC_MAX || envc > PROCESS_EXEC_ENVC_MAX) {
-        return ProcessImageStackResult::Invalid;
-    }
-    let argument_count: {1..<16 as usize} = argc;
-    let variable_count: {0..<PROCESS_EXEC_ENVC_MAX + 1 as usize} = envc;
-    let string_count: {1..<PROCESS_EXEC_ARGC_MAX + PROCESS_EXEC_ENVC_MAX + 1 as usize} =
-        argument_count + variable_count;
-    let bytes = page_bytes(page);
-    zero_fill(bytes[0..<4096]);
-    let stack = bytes[PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES..<PAGE_SIZE];
-
-    let page_base: usize = USER_TEXT_VA +
-                           process_stack_top_page() * PAGE_SIZE +
-                           PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES;
-    // argc, argv[], its terminator, envp[], its terminator, then eight auxv
-    // key/value pairs and AT_NULL. The random bytes immediately follow.
-    let auxv_start: usize = string_count + PROCESS_STACK_HEAD_WORDS;
-    let random_offset: usize = (auxv_start + PROCESS_STACK_AUXV_WORDS_STATIC) *
-        user_abi_word_bytes(user_abi_current());
-    let mut string_offset: usize = random_offset + PROCESS_STACK_RANDOM_BYTES;
-    if (string_offset > PROCESS_STACK_LAYOUT_BYTES) {
-        return ProcessImageStackResult::Invalid;
-    }
-    let raise: usize = process_stack_raise_of(argv, string_count, string_offset);
-    let virtual_base: usize = page_base + raise;
-    let random_address: usize = virtual_base + random_offset;
-    process_stack_store_word(stack, 0, argument_count as u64);
-
-    let mut arg: usize = 0;
-    process_stack_store_word(stack, 1,
-                             (virtual_base + string_offset) as u64);
-    // `for byte in argv` is the slice-safe iterator form: argv may later be
-    // runtime data, but no unproved index is introduced while scanning it.
-    for byte in argv {
-        if (arg >= string_count) { break; }
-        let write_offset: usize = string_offset;
-        if (write_offset < stack.len) {
-            stack[write_offset] = byte;
-        } else {
-            return ProcessImageStackResult::Invalid;
+// Everything below the strings but auxv: argc, a pointer to each of argv's
+// strings and NULL, one to each of envp's and NULL, and AT_RANDOM's bytes.
+// `auxv_words` is left free between them. The strings are already there.
+private fn process_stack_head(args: borrow ExecArgs[run], auxv_words: usize,
+                              seed: u8) -> ProcessStackHead !{unsafe} {
+    let word: usize = user_abi_word_bytes(user_abi_current());
+    let arguments: usize = exec_args_arguments(args);
+    let count: usize = arguments + exec_args_variables(args);
+    let strings: usize = exec_args_strings(args);
+    let end: usize = exec_args_page_count(args) * PAGE_SIZE;
+    // exec_args_alloc made room for the longer auxv, so this stays inside.
+    let start: usize = (strings - PROCESS_STACK_RANDOM_BYTES -
+        (count + PROCESS_STACK_HEAD_WORDS + auxv_words) * word) /
+        PROCESS_STACK_ALIGNMENT * PROCESS_STACK_ALIGNMENT;
+    let auxv: usize = start + (count + PROCESS_STACK_HEAD_WORDS) * word;
+    let random: usize = auxv + auxv_words * word;
+    exec_args_store_word(args, start, arguments as u64);
+    // The page is zero, so both terminators are there.
+    let mut string: usize = 0;
+    let mut starts: bool = true;
+    for offset: usize in strings..<end {
+        if (starts && string < count) {
+            // envp's pointers stand past argv's terminator.
+            let mut slot: usize = string + 1;
+            if (string >= arguments) { slot = string + 2; }
+            exec_args_store_word(args, start + slot * word,
+                                 process_stack_address(args, offset) as u64);
+            string = string + 1;
         }
-        string_offset = string_offset + 1;
-        if (byte == 0) {
-            arg = arg + 1;
-            if (arg < string_count) {
-                // envp's words stand past argv's terminator.
-                let address: u64 = (virtual_base + string_offset) as u64;
-                if (arg < argument_count) {
-                    process_stack_store_word(stack, arg + 1, address);
-                } else {
-                    process_stack_store_word(stack, arg + 2, address);
-                }
-            }
-        }
+        starts = exec_args_byte(args, offset) == 0;
     }
-    if (arg != string_count) { return ProcessImageStackResult::Invalid; }
-    process_stack_store_word(stack, argument_count + 1, 0);
-    process_stack_store_word(stack, string_count + 2, 0);
+    for index: usize in 0..<PROCESS_STACK_RANDOM_BYTES {
+        exec_args_store_byte(args, random + index, seed ^ (index as u8));
+    }
+    let mut head: ProcessStackHead = { start, auxv, random };
+    return head;
+}
 
+// One auxv pair at `offset`; answers where the next one goes.
+private fn process_stack_auxv(args: borrow ExecArgs[run], offset: usize, key: usize,
+                              value: usize) -> usize !{unsafe} {
+    let word: usize = user_abi_word_bytes(user_abi_current());
+    exec_args_store_word(args, offset, key as u64);
+    exec_args_store_word(args, offset + word, value as u64);
+    return offset + 2 * word;
+}
+
+// The initial stack of a static image, in the exec's pages. Answers the
+// offset the stack pointer starts at.
+fn process_image_prepare_stack(args: borrow ExecArgs[run],
+                               plan: borrow &DistroElfLoadPlan) -> usize !{unsafe} {
+    let mut head: ProcessStackHead = process_stack_head(args, PROCESS_STACK_AUXV_WORDS_STATIC, 0xA5);
     // The static PIE has no interpreter (AT_BASE=0). The ELF header and
     // program table are in the first PT_LOAD, so AT_PHDR is directly based
     // on the process load address.
-    process_stack_store_word(stack, auxv_start, AT_PAGESZ as u64);
-    process_stack_store_word(stack, auxv_start + 1, PAGE_SIZE as u64);
-    process_stack_store_word(stack, auxv_start + 2, AT_PHDR as u64);
-    process_stack_store_word(stack, auxv_start + 3,
-                             (USER_TEXT_VA + plan.program_offset) as u64);
-    process_stack_store_word(stack, auxv_start + 4, AT_PHENT as u64);
-    process_stack_store_word(stack, auxv_start + 5,
-                             
-        user_abi_elf_program_header_bytes(user_abi_current()) as u64);
-    process_stack_store_word(stack, auxv_start + 6, AT_PHNUM as u64);
-    process_stack_store_word(stack, auxv_start + 7,
-                             plan.program_count as u64);
-    process_stack_store_word(stack, auxv_start + 8, AT_BASE as u64);
-    process_stack_store_word(stack, auxv_start + 9, 0);
-    process_stack_store_word(stack, auxv_start + 10, AT_ENTRY as u64);
-    process_stack_store_word(stack, auxv_start + 11,
-                             (USER_TEXT_VA + plan.entry) as u64);
-    process_stack_store_word(stack, auxv_start + 12, AT_RANDOM as u64);
-    process_stack_store_word(stack, auxv_start + 13, random_address as u64);
-    process_stack_store_word(stack, auxv_start + 14, AT_SECURE as u64);
-    process_stack_store_word(stack, auxv_start + 15, 0);
-    process_stack_store_word(stack, auxv_start + 16, 0);
-    process_stack_store_word(stack, auxv_start + 17, 0);
-    for i: usize in 0..<16 {
-        let random_index: usize = random_offset + i;
-        if (random_index < stack.len) {
-            stack[random_index] = (0xA5 ^ i) as u8;
-        } else {
-            return ProcessImageStackResult::Invalid;
-        }
-    }
-
-    if (process_stack_load_word(stack, 0) != argument_count as u64 ||
-        process_stack_load_word(stack, argument_count + 1) != 0 ||
-        process_stack_load_word(stack, string_count + 2) != 0 ||
-        process_stack_load_word(stack, auxv_start + 1) != PAGE_SIZE as u64 ||
-        process_stack_load_word(stack, auxv_start + 3) !=
-            (USER_TEXT_VA + plan.program_offset) as u64 ||
-        process_stack_load_word(stack, auxv_start + 11) !=
-            (USER_TEXT_VA + plan.entry) as u64 ||
-        process_stack_load_word(stack, auxv_start + 17) != 0) {
-        return ProcessImageStackResult::Invalid;
-    }
-    process_stack_raise(stack, raise);
-    return ProcessImageStackResult::Ready(raise);
+    let mut at: usize = process_stack_auxv(args, head.auxv, AT_PAGESZ, PAGE_SIZE);
+    at = process_stack_auxv(args, at, AT_PHDR, USER_TEXT_VA + plan.program_offset);
+    at = process_stack_auxv(args, at, AT_PHENT,
+                            user_abi_elf_program_header_bytes(user_abi_current()));
+    at = process_stack_auxv(args, at, AT_PHNUM, plan.program_count);
+    at = process_stack_auxv(args, at, AT_BASE, 0);
+    at = process_stack_auxv(args, at, AT_ENTRY, USER_TEXT_VA + plan.entry);
+    at = process_stack_auxv(args, at, AT_RANDOM, process_stack_address(args, head.random));
+    at = process_stack_auxv(args, at, AT_SECURE, 0);
+    // AT_NULL
+    process_stack_auxv(args, at, 0, 0);
+    return head.start;
 }
 
-fn process_dynamic_prepare_stack(page: borrow PageOwner[page],
+// The same for a program and its interpreter.
+fn process_dynamic_prepare_stack(args: borrow ExecArgs[run],
                                  application: borrow &DistroElfLoadPlan,
-                                 interpreter_bias: usize,
-                                 argv: borrow []const u8,
-                                 counts: ProcessExecCounts)
-        -> ProcessImageStackResult !{unsafe} {
-    static_assert((PROCESS_EXEC_ARGC_MAX + PROCESS_EXEC_ENVC_MAX + PROCESS_STACK_HEAD_WORDS +
-                   PROCESS_STACK_AUXV_WORDS_STATIC) * 8 +
-                  PROCESS_STACK_RANDOM_BYTES + PROCESS_EXEC_STRINGS_BYTES <=
-                  PROCESS_STACK_LAYOUT_BYTES,
-                  "#1039, #2091: every argv and envp execve admits fits the static stack block");
-    static_assert((PROCESS_EXEC_ARGC_MAX + PROCESS_EXEC_ENVC_MAX + PROCESS_STACK_HEAD_WORDS +
-                   PROCESS_STACK_AUXV_WORDS_DYNAMIC) * 8 +
-                  PROCESS_STACK_RANDOM_BYTES + PROCESS_EXEC_STRINGS_BYTES <=
-                  PROCESS_STACK_LAYOUT_BYTES,
-                  "#1039, #2091: every argv and envp execve admits fits the dynamic stack block");
-    let argc: usize = counts.arguments;
-    let envc: usize = counts.variables;
-    if (argc < 1 || argc > PROCESS_EXEC_ARGC_MAX || envc > PROCESS_EXEC_ENVC_MAX) {
-        return ProcessImageStackResult::Invalid;
-    }
-    let argument_count: {1..<16 as usize} = argc;
-    let variable_count: {0..<PROCESS_EXEC_ENVC_MAX + 1 as usize} = envc;
-    let string_count: {1..<PROCESS_EXEC_ARGC_MAX + PROCESS_EXEC_ENVC_MAX + 1 as usize} =
-        argument_count + variable_count;
-    let bytes = page_bytes(page);
-    zero_fill(bytes[0..<4096]);
-    let stack = bytes[PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES..<PAGE_SIZE];
+                                 interpreter_bias: usize) -> usize !{unsafe} {
+    let mut head: ProcessStackHead = process_stack_head(args, PROCESS_STACK_AUXV_WORDS_DYNAMIC, 0x5A);
+    let mut at: usize = process_stack_auxv(args, head.auxv, AT_PAGESZ, PAGE_SIZE);
+    at = process_stack_auxv(args, at, AT_PHDR, USER_TEXT_VA + application.program_offset);
+    at = process_stack_auxv(args, at, AT_PHENT,
+                            user_abi_elf_program_header_bytes(user_abi_current()));
+    at = process_stack_auxv(args, at, AT_PHNUM, application.program_count);
+    at = process_stack_auxv(args, at, AT_BASE, USER_TEXT_VA + interpreter_bias);
+    at = process_stack_auxv(args, at, AT_ENTRY, USER_TEXT_VA + application.entry);
+    at = process_stack_auxv(args, at, AT_RANDOM, process_stack_address(args, head.random));
+    at = process_stack_auxv(args, at, AT_SECURE, 0);
+    at = process_stack_auxv(args, at, AT_UID, 0);
+    at = process_stack_auxv(args, at, AT_EUID, 0);
+    at = process_stack_auxv(args, at, AT_GID, 0);
+    at = process_stack_auxv(args, at, AT_EGID, 0);
+    at = process_stack_auxv(args, at, AT_EXECFN,
+                            process_stack_address(args, exec_args_strings(args)));
+    // AT_NULL
+    process_stack_auxv(args, at, 0, 0);
+    return head.start;
+}
 
-    let page_base: usize = USER_TEXT_VA +
-                           process_stack_top_page() * PAGE_SIZE +
-                           PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES;
-    let auxv_start: usize = string_count + PROCESS_STACK_HEAD_WORDS;
-    let random_offset: usize = (auxv_start + PROCESS_STACK_AUXV_WORDS_DYNAMIC) *
-        user_abi_word_bytes(user_abi_current());
-    let mut string_offset: usize = random_offset + PROCESS_STACK_RANDOM_BYTES;
-    if (string_offset > PROCESS_STACK_LAYOUT_BYTES) {
-        return ProcessImageStackResult::Invalid;
-    }
-    let raise: usize = process_stack_raise_of(argv, string_count, string_offset);
-    let virtual_base: usize = page_base + raise;
-    let random_address: usize = virtual_base + random_offset;
-    process_stack_store_word(stack, 0, argument_count as u64);
-    let mut arg: usize = 0;
-    let execfn_address: usize = virtual_base + string_offset;
-    process_stack_store_word(stack, 1, execfn_address as u64);
-    for byte in argv {
-        if (arg >= string_count) { break; }
-        let write_offset: usize = string_offset;
-        if (write_offset < stack.len) {
-            stack[write_offset] = byte;
-        } else {
-            return ProcessImageStackResult::Invalid;
+// The leaf entry of the lowest page that an exec's strings and words take.
+private fn process_stack_first_page(args: borrow ExecArgs[run]) -> usize {
+    return USER_SPACE_PAGE_COUNT - exec_args_page_count(args);
+}
+
+must_use variant ProcessInitialStackResult { Occupied; OutOfMemory; Mapped; }
+
+// Maps the pages that the new image's stack starts with, copied from the
+// exec's from `start` up. Below it the first page is zero, whatever the
+// exec keeps there.
+private fn process_initial_stack_map(target: AddressSpaceRoot, args: borrow ExecArgs[run],
+                             start: usize, reservation: borrow PageReservation[mode],
+                             leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process])
+        -> ProcessInitialStackResult !{unsafe} {
+    let first: usize = process_stack_first_page(args);
+    for index: usize in 0..<exec_args_page_count(args) {
+        if (process_image_pte_read(target, first + index) != 0) {
+            return ProcessInitialStackResult::Occupied;
         }
-        string_offset = string_offset + 1;
-        if (byte == 0) {
-            arg = arg + 1;
-            if (arg < string_count) {
-                // envp's words stand past argv's terminator.
-                let address: u64 = (virtual_base + string_offset) as u64;
-                if (arg < argument_count) {
-                    process_stack_store_word(stack, arg + 1, address);
-                } else {
-                    process_stack_store_word(stack, arg + 2, address);
+        match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
+            PageAllocResult::OutOfMemory => { return ProcessInitialStackResult::OutOfMemory; }
+            PageAllocResult::Allocated(page) => {
+                let bytes: [u8; PAGE_SIZE..] = page_bytes(page);
+                let source: [u8; PAGE_SIZE..] = exec_args_page(args, index);
+                slice_copy(bytes[0..<4096], source[0..<4096]);
+                if (index == 0) {
+                    for below: usize in 0..<PAGE_SIZE {
+                        if (below < start) { bytes[below] = 0; }
+                    }
+                }
+                if (process_image_install_page(target, page, first + index,
+                        user_protection_pte_flags(UserProtection::RwXn), reservation,
+                        leaf_table_slots) == false) {
+                    return ProcessInitialStackResult::OutOfMemory;
                 }
             }
         }
     }
-    if (arg != string_count) { return ProcessImageStackResult::Invalid; }
-    process_stack_store_word(stack, argument_count + 1, 0);
-    process_stack_store_word(stack, string_count + 2, 0);
-    process_stack_store_word(stack, auxv_start, AT_PAGESZ as u64);
-    process_stack_store_word(stack, auxv_start + 1, PAGE_SIZE as u64);
-    process_stack_store_word(stack, auxv_start + 2, AT_PHDR as u64);
-    process_stack_store_word(
-        stack, auxv_start + 3,
-        (USER_TEXT_VA + application.program_offset) as u64);
-    process_stack_store_word(stack, auxv_start + 4, AT_PHENT as u64);
-    process_stack_store_word(stack, auxv_start + 5,
-                             
-        user_abi_elf_program_header_bytes(user_abi_current()) as u64);
-    process_stack_store_word(stack, auxv_start + 6, AT_PHNUM as u64);
-    process_stack_store_word(stack, auxv_start + 7,
-                             application.program_count as u64);
-    process_stack_store_word(stack, auxv_start + 8, AT_BASE as u64);
-    process_stack_store_word(stack, auxv_start + 9,
-                             (USER_TEXT_VA + interpreter_bias) as u64);
-    process_stack_store_word(stack, auxv_start + 10, AT_ENTRY as u64);
-    process_stack_store_word(stack, auxv_start + 11,
-                             (USER_TEXT_VA + application.entry) as u64);
-    process_stack_store_word(stack, auxv_start + 12, AT_RANDOM as u64);
-    process_stack_store_word(stack, auxv_start + 13, random_address as u64);
-    process_stack_store_word(stack, auxv_start + 14, AT_SECURE as u64);
-    process_stack_store_word(stack, auxv_start + 15, 0);
-    process_stack_store_word(stack, auxv_start + 16, AT_UID as u64);
-    process_stack_store_word(stack, auxv_start + 17, 0);
-    process_stack_store_word(stack, auxv_start + 18, AT_EUID as u64);
-    process_stack_store_word(stack, auxv_start + 19, 0);
-    process_stack_store_word(stack, auxv_start + 20, AT_GID as u64);
-    process_stack_store_word(stack, auxv_start + 21, 0);
-    process_stack_store_word(stack, auxv_start + 22, AT_EGID as u64);
-    process_stack_store_word(stack, auxv_start + 23, 0);
-    process_stack_store_word(stack, auxv_start + 24, AT_EXECFN as u64);
-    process_stack_store_word(stack, auxv_start + 25, execfn_address as u64);
-    process_stack_store_word(stack, auxv_start + 26, 0);
-    process_stack_store_word(stack, auxv_start + 27, 0);
-    for i: usize in 0..<16 {
-        let random_index: usize = random_offset + i;
-        if (random_index < stack.len) {
-            stack[random_index] = (0x5A ^ i) as u8;
-        } else {
-            return ProcessImageStackResult::Invalid;
-        }
-    }
-
-    if (process_stack_load_word(stack, 0) != argument_count as u64 ||
-        process_stack_load_word(stack, argument_count + 1) != 0 ||
-        process_stack_load_word(stack, string_count + 2) != 0 ||
-        process_stack_load_word(stack, auxv_start + 3) !=
-            (USER_TEXT_VA + application.program_offset) as u64 ||
-        process_stack_load_word(stack, auxv_start + 9) !=
-            (USER_TEXT_VA + interpreter_bias) as u64 ||
-        process_stack_load_word(stack, auxv_start + 11) !=
-            (USER_TEXT_VA + application.entry) as u64 ||
-        process_stack_load_word(stack, auxv_start + 27) != 0) {
-        return ProcessImageStackResult::Invalid;
-    }
-    process_stack_raise(stack, raise);
-    return ProcessImageStackResult::Ready(raise);
+    return ProcessInitialStackResult::Mapped;
 }
 
 must_use variant ProcessStackBootProbeResult {
@@ -2234,64 +2000,53 @@ must_use variant ProcessStackBootProbeResult {
     Verified;
 }
 
-// Both stack builders clear the same owned scratch page before writing it.
+// A stack builder on one string. `payload` is where AT_RANDOM's bytes stand
+// above the stack pointer.
 #[test_only]
-fn process_stack_boot_probe(application: DistroElfLoadPlan,
-        interpreter_bias: usize, reservation: borrow PageReservation[mode])
-        -> ProcessStackBootProbeResult borrows(application) {
-    match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
-        PageAllocResult::OutOfMemory => {
-            return ProcessStackBootProbeResult::OutOfMemory;
-        }
-        PageAllocResult::Allocated(page) => {
-            let dynamic_ok: bool = match process_dynamic_prepare_stack(
-                    page, &application, interpreter_bias, bs"check\0", process_exec_counts(1, 0)) {
-                ProcessImageStackResult::Invalid => { false }
-                ProcessImageStackResult::Ready(raise) => {
-                    let bytes = page_bytes(page);
-                    let stack = bytes[PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES..<PAGE_SIZE];
-                    static_assert(1 + PROCESS_STACK_HEAD_WORDS == 4 &&
-                                  4 + PROCESS_STACK_AUXV_WORDS_DYNAMIC == 32,
-                                  "the one-argument fixture has its payload at word 32");
-                    let stack_base: usize =
-                        USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE -
-                        288;
-                    let low: {0..<PROCESS_STACK_WORDS - 33 as usize} = (PROCESS_STACK_LAYOUT_BYTES - 288) / 8;
-                    raise == PROCESS_STACK_LAYOUT_BYTES - 288 &&
-                    process_stack_load_word(stack, low + 16) == 25 &&
-                    process_stack_load_word(stack, low + 17) == (stack_base + 256) as u64 &&
-                    process_stack_load_word(stack, low + 32) == 0x5d5c5f5e59585b5a &&
-                    process_stack_load_word(stack, low + 33) == 0x5554575651505352
-                }
-            };
-            if (dynamic_ok == false) {
-                page_free(page);
-                return ProcessStackBootProbeResult::DynamicInvalid;
+private fn process_stack_boot_probe_one(application: borrow &DistroElfLoadPlan, dynamic: bool,
+        interpreter_bias: usize, payload: usize, first: u64, second: u64)
+        -> ProcessStackBootProbeResult !{unsafe} {
+    match exec_args_of_strings(bs"check\0", 1) {
+        ExecArgsAlloc::OutOfMemory => { return ProcessStackBootProbeResult::OutOfMemory; }
+        ExecArgsAlloc::Allocated(args) => {
+            let mut start: usize = 0;
+            if (dynamic) {
+                start = process_dynamic_prepare_stack(args, application, interpreter_bias);
+            } else {
+                start = process_image_prepare_stack(args, application);
             }
-            let static_ok: bool = match process_image_prepare_stack(
-                    page, &application, bs"check\0", process_exec_counts(1, 0)) {
-                ProcessImageStackResult::Invalid => { false }
-                ProcessImageStackResult::Ready(raise) => {
-                    let bytes = page_bytes(page);
-                    let stack = bytes[PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES..<PAGE_SIZE];
-                    static_assert(1 + PROCESS_STACK_HEAD_WORDS == 4 &&
-                                  4 + PROCESS_STACK_AUXV_WORDS_STATIC == 22,
-                                  "the one-argument fixture has its payload at word 22");
-                    let stack_base: usize =
-                        USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE -
-                        208;
-                    let low: {0..<PROCESS_STACK_WORDS - 23 as usize} = (PROCESS_STACK_LAYOUT_BYTES - 208) / 8;
-                    raise == PROCESS_STACK_LAYOUT_BYTES - 208 &&
-                    process_stack_load_word(stack, low + 16) == 25 &&
-                    process_stack_load_word(stack, low + 17) == (stack_base + 176) as u64 &&
-                    process_stack_load_word(stack, low + 22) == 0xa2a3a0a1a6a7a4a5 &&
-                    process_stack_load_word(stack, low + 23) == 0xaaaba8a9aeafacad
-                }
-            };
-            page_free(page);
-            if (static_ok) { return ProcessStackBootProbeResult::Verified; }
+            // argc, argv[1], envp[0], AT_RANDOM's address and its bytes.
+            let random: usize = process_stack_address(args, start + payload);
+            let ok: bool = start == PAGE_SIZE - payload - 32 &&
+                exec_args_load_word(args, start) == 1 &&
+                exec_args_load_word(args, start + 16) == 0 &&
+                exec_args_load_word(args, start + 24) == 0 &&
+                exec_args_load_word(args, start + 17 * 8) == random as u64 &&
+                exec_args_load_word(args, start + payload) == first &&
+                exec_args_load_word(args, start + payload + 8) == second;
+            exec_args_free(args);
+            if (ok) { return ProcessStackBootProbeResult::Verified; }
+            if (dynamic) { return ProcessStackBootProbeResult::DynamicInvalid; }
             return ProcessStackBootProbeResult::StaticInvalid;
         }
+    }
+}
+#[test_only]
+fn process_stack_boot_probe(application: DistroElfLoadPlan, interpreter_bias: usize)
+        -> ProcessStackBootProbeResult borrows(application) {
+    static_assert(1 + PROCESS_STACK_HEAD_WORDS == 4 &&
+                  4 + PROCESS_STACK_AUXV_WORDS_DYNAMIC == 32 &&
+                  4 + PROCESS_STACK_AUXV_WORDS_STATIC == 22,
+                  "the one-argument fixtures have their payloads at words 32 and 22");
+    match process_stack_boot_probe_one(&application, true, interpreter_bias, 256,
+            0x5d5c5f5e59585b5a, 0x5554575651505352) {
+        ProcessStackBootProbeResult::Verified => {
+            return process_stack_boot_probe_one(&application, false, 0, 176,
+                0xa2a3a0a1a6a7a4a5, 0xaaaba8a9aeafacad);
+        }
+        ProcessStackBootProbeResult::OutOfMemory => { return ProcessStackBootProbeResult::OutOfMemory; }
+        ProcessStackBootProbeResult::DynamicInvalid => { return ProcessStackBootProbeResult::DynamicInvalid; }
+        ProcessStackBootProbeResult::StaticInvalid => { return ProcessStackBootProbeResult::StaticInvalid; }
     }
 }
 
@@ -2726,8 +2481,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                             primary: borrow &DistroElfLoadPlan,
                             interpreter: borrow &DistroElfLoadPlan,
                             interpreter_bias: usize,
-                            argv: borrow []const u8,
-                            counts: ProcessExecCounts, reservation: borrow PageReservation[mode],
+                            args: borrow mut ExecArgs[run], reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process])
         -> ProcessImagePairProbeResult {
     // GitHub issue #258 step 2: this path's own layout, seeded before any
@@ -2783,7 +2537,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                 ProcessImageSegmentsResult::Mapped(total) => {
                     return process_image_pair_finish(target, primary,
                         interpreter_bias, interpreter.extent, interpreter.entry,
-                        argv, counts, root, evidence, total, reservation,
+                        args, root, evidence, total, reservation,
                         leaf_table_slots);
                 }
             }
@@ -2800,8 +2554,7 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
                             interpreter_bias: usize,
                             interpreter_extent: usize,
                             interpreter_entry: usize,
-                            argv: borrow []const u8,
-                            counts: ProcessExecCounts,
+                            args: borrow mut ExecArgs[run],
                             root: usize @ identity,
                             evidence: borrow ProcessImageRecordExists[identity],
                             total: usize, reservation: borrow PageReservation[mode],
@@ -2823,7 +2576,7 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
     // the measured numbers for that pair.
     if (heap_last_page > MMAP_REGION_FIRST_PAGE ||
         process_image_record_read(root, evidence).stack_low_page >=
-            process_stack_top_page() -
+            process_stack_first_page(args) -
             PROCESS_DYNAMIC_STACK_INITIAL_PAGES) {
         process_image_cleanup_root(target, reservation);
         return ProcessImagePairProbeResult::Invalid;
@@ -2853,14 +2606,13 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
         }
     }
     // musl and BusyBox httpd use more than one page while
-    // parsing a request. Keep eight pages immediately below
-    // the top mapped; the much larger reservation below
-    // remains demand-faulted rather than eagerly consuming
+    // parsing a request. Keep eight pages mapped, the one the stack
+    // pointer starts in and those below it; the much larger reservation
+    // below remains demand-faulted rather than eagerly consuming
     // every page in the 1 GiB address-space slot.
-    for leaf_table_index: usize in
-            process_stack_top_page() -
-            (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1)..<
-            process_stack_top_page() {
+    let lowest: usize = process_stack_first_page(args) -
+                        (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1);
+    for leaf_table_index: usize in lowest..<process_stack_first_page(args) {
         if (process_image_pte_read(target, leaf_table_index) != 0) {
             process_image_cleanup_root(target, reservation);
             return ProcessImagePairProbeResult::Invalid;
@@ -2883,43 +2635,25 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
             }
         }
     }
-    let mut stack_raise: usize = 0;
-    match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
-        PageAllocResult::OutOfMemory => {
+    let stack_start: usize = process_dynamic_prepare_stack(args, primary, interpreter_bias);
+    match process_initial_stack_map(target, args, stack_start, reservation, leaf_table_slots) {
+        ProcessInitialStackResult::Occupied => {
             process_image_cleanup_root(target, reservation);
             return ProcessImagePairProbeResult::Invalid;
         }
-        PageAllocResult::Allocated(stack) => {
-            match process_dynamic_prepare_stack(
-                    stack, primary, interpreter_bias,
-                    argv, counts) {
-                ProcessImageStackResult::Invalid => {
-                    page_free(stack);
-                    process_image_cleanup_root(target, reservation);
-                    return ProcessImagePairProbeResult::Invalid;
-                }
-                ProcessImageStackResult::Ready(raise) => {
-                        stack_raise = raise;
-                        if (process_image_install_page(target,
-                                stack, process_stack_top_page(),
-                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
-                            process_image_cleanup_root(target, reservation);
-                            return ProcessImagePairProbeResult::Invalid;
-                        }
-                        mapped = mapped + 1;
-                }
-            }
+        ProcessInitialStackResult::OutOfMemory => {
+            process_image_cleanup_root(target, reservation);
+            return ProcessImagePairProbeResult::Invalid;
         }
+        ProcessInitialStackResult::Mapped => { mapped = mapped + exec_args_page_count(args); }
     }
     if (mapped == total +
             process_image_record_read(root, evidence).heap_page_count +
-            PROCESS_DYNAMIC_STACK_INITIAL_PAGES) {
+            exec_args_page_count(args) + PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1) {
         let image: usize @ 1 = 1;
         let entry: usize = USER_TEXT_VA + interpreter_bias +
                            interpreter_entry;
-        let stack_pointer: usize = USER_TEXT_VA +
-            process_stack_top_page() * PAGE_SIZE + PAGE_SIZE -
-            PROCESS_STACK_LAYOUT_BYTES + stack_raise;
+        let stack_pointer: usize = process_stack_address(args, stack_start);
         let heap_start: usize =
             USER_TEXT_VA + heap_first_page * PAGE_SIZE;
         let heap_limit: usize =
@@ -2930,8 +2664,7 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
         };
         process_image_set_active_page_count(root, evidence, mapped);
         // GitHub issue #2080: growth starts below the pages mapped here.
-        process_image_set_stack_lowest_leaf_table(root, evidence,
-            process_stack_top_page() - (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1));
+        process_image_set_stack_lowest_leaf_table(root, evidence, lowest);
         process_image_set_stack_growth_active(root, evidence, true);
         return ProcessImagePairProbeResult::Ready(pages);
     }
@@ -2968,8 +2701,7 @@ fn process_image_pair_map_ext2_in_root(
         interpreter_inode: usize,
         interpreter_length: usize,
         interpreter_bias: usize,
-        argv: borrow []const u8,
-        counts: ProcessExecCounts,
+        args: borrow mut ExecArgs[run],
         target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImagePairProbeResult {
     let root: usize = root_slot_word(address_space_root_slot(target));
@@ -2983,7 +2715,7 @@ fn process_image_pair_map_ext2_in_root(
     process_image_set_pair_source(
         slot, interpreter_mount, interpreter_inode, interpreter_length);
     let result = process_image_pair_probe(
-        slot, target, primary, interpreter, interpreter_bias, argv, counts, reservation, leaf_table_slots);
+        slot, target, primary, interpreter, interpreter_bias, args, reservation, leaf_table_slots);
     process_image_slot_release(slot);
     return result;
 }
@@ -2992,11 +2724,10 @@ fn process_image_pair_map_ext2_in_root(
 private inline fn process_image_map_current_ordinary(slot: borrow ProcessImageSlot[0],
                              target: AddressSpaceRoot,
                              plan: DistroElfLoadPlan,
-                             argv: borrow []const u8,
-                             counts: ProcessExecCounts) -> ProcessImageMapResult borrows(plan) {
+                             args: borrow mut ExecArgs[run]) -> ProcessImageMapResult borrows(plan) {
     let reservation = page_allocation_ordinary();
     let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
-    let result = process_image_map_current(slot, target, &plan, argv, counts, reservation, leaf_table_slots);
+    let result = process_image_map_current(slot, target, &plan, args, reservation, leaf_table_slots);
     address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
     page_allocation_ordinary_end(reservation);
     return result;
@@ -3005,8 +2736,7 @@ private inline fn process_image_map_current_ordinary(slot: borrow ProcessImageSl
 private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                              target: AddressSpaceRoot,
                              plan: borrow &DistroElfLoadPlan,
-                             argv: borrow []const u8,
-                             counts: ProcessExecCounts, reservation: borrow PageReservation[mode],
+                             args: borrow mut ExecArgs[run], reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
     // GitHub issue #516: the same refusal, through this function's own
     // "cannot map" case.
@@ -3051,7 +2781,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
     mmap_region_clear_with_reservation(root, evidence, reservation);
     if (heap_last_page > MMAP_REGION_FIRST_PAGE ||
         process_image_record_read(root, evidence).stack_low_page >=
-            process_stack_top_page()) {
+            process_stack_first_page(args)) {
         process_image_cleanup_root(target, reservation);
         return ProcessImageMapResult::OutOfMemory;
     }
@@ -3077,47 +2807,28 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
             }
         }
     }
-    if (process_image_pte_read(target, process_stack_top_page()) != 0) {
-        process_image_cleanup_root(target, reservation);
-        return ProcessImageMapResult::InvalidImage;
-    }
-    let mut stack_raise: usize = 0;
-    match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
-        PageAllocResult::OutOfMemory => {
+    let stack_start: usize = process_image_prepare_stack(args, plan);
+    match process_initial_stack_map(target, args, stack_start, reservation, leaf_table_slots) {
+        ProcessInitialStackResult::Occupied => {
+            process_image_cleanup_root(target, reservation);
+            return ProcessImageMapResult::InvalidImage;
+        }
+        ProcessInitialStackResult::OutOfMemory => {
             process_image_cleanup_root(target, reservation);
             return ProcessImageMapResult::OutOfMemory;
         }
-        PageAllocResult::Allocated(stack) => {
-            match process_image_prepare_stack(stack, plan, argv, counts) {
-                ProcessImageStackResult::Invalid => {
-                    page_free(stack);
-                    process_image_cleanup_root(target, reservation);
-                    return ProcessImageMapResult::InvalidImage;
-                }
-                ProcessImageStackResult::Ready(raise) => {
-                        stack_raise = raise;
-                        if (process_image_install_page(target,
-                                stack, process_stack_top_page(),
-                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
-                            process_image_cleanup_root(target, reservation);
-                            return ProcessImageMapResult::OutOfMemory;
-                        }
-                        mapped = mapped + 1;
-                }
-            }
-        }
+        ProcessInitialStackResult::Mapped => { mapped = mapped + exec_args_page_count(args); }
     }
     let image: usize @ 0 = 0;
     let entry: usize = USER_TEXT_VA + plan.entry;
-    let stack_pointer: usize = USER_TEXT_VA +
-                               process_stack_top_page() * PAGE_SIZE +
-                               PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES + stack_raise;
+    let stack_pointer: usize = process_stack_address(args, stack_start);
     let heap_start: usize = USER_TEXT_VA + heap_first_page * PAGE_SIZE;
     let heap_limit: usize = USER_TEXT_VA + heap_last_page * PAGE_SIZE;
     let mut pages: ProcessImagePages[0] = {
         image, target, mapped, entry, stack_pointer, heap_start, heap_limit
     };
     process_image_set_active_page_count(root, evidence, mapped);
+    process_image_set_stack_lowest_leaf_table(root, evidence, process_stack_first_page(args));
     process_image_set_stack_growth_active(root, evidence, true);
     return ProcessImageMapResult::Mapped(pages);
 }
@@ -3132,11 +2843,18 @@ fn process_image_map_ext2(plan: DistroElfLoadPlan,
                           inode: usize,
                           file_length: usize,
                           argv: borrow []const u8,
-                          counts: ProcessExecCounts) -> ProcessImageMapResult borrows(plan) {
+                          arguments: usize) -> ProcessImageMapResult borrows(plan) {
     let mut target: AddressSpaceRoot = address_space_boot_root();
     let slot: ProcessImageSlot[0] = process_image_slot_acquire();
     process_image_set_source(slot, mount, inode, file_length);
-    let result = process_image_map_current_ordinary(slot, target, plan, argv, counts);
+    let result: ProcessImageMapResult = match exec_args_of_strings(argv, arguments) {
+        ExecArgsAlloc::OutOfMemory => { ProcessImageMapResult::OutOfMemory }
+        ExecArgsAlloc::Allocated(mut args) => {
+            let mapped = process_image_map_current_ordinary(slot, target, plan, args);
+            exec_args_free(args);
+            mapped
+        }
+    };
     process_image_slot_release(slot);
     return result;
 }
@@ -3145,8 +2863,7 @@ fn process_image_map_ext2_in_root(plan: borrow &DistroElfLoadPlan,
                                   mount: borrow &Ext2Mount,
                                   inode: usize,
                                   file_length: usize,
-                                  argv: borrow []const u8,
-                                  counts: ProcessExecCounts,
+                                  args: borrow mut ExecArgs[run],
                                   target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
     let root: usize = root_slot_word(address_space_root_slot(target));
@@ -3156,7 +2873,7 @@ fn process_image_map_ext2_in_root(plan: borrow &DistroElfLoadPlan,
     }
     let slot: ProcessImageSlot[0] = process_image_slot_acquire();
     process_image_set_source(slot, mount, inode, file_length);
-    let result = process_image_map_current(slot, target, plan, argv, counts, reservation, leaf_table_slots);
+    let result = process_image_map_current(slot, target, plan, args, reservation, leaf_table_slots);
     process_image_slot_release(slot);
     return result;
 }
@@ -3166,8 +2883,8 @@ fn process_image_map_ext2_in_root(plan: borrow &DistroElfLoadPlan,
 // page the static and pair mappers allocate is a page of one of these
 // spans -- each PT_LOAD span, the heap, the eager stack -- plus at most one
 // lazily allocated leaf table per 2 MiB branch a span touches (a branch two
-// spans share is counted twice, which only over-reserves). The argv page
-// is reserved by execve itself (#700), and the image record exists before
+// spans share is counted twice, which only over-reserves). The exec's own
+// pages are taken by execve itself (#700), and the image record exists before
 // the exec (clone_vm_begin or an earlier exec made it). Every PT_LOAD page
 // is reserved: .bss is still allocated eagerly (#1084).
 private fn process_image_span_bound(first: usize, last: usize) -> (usize, usize) {
@@ -3211,18 +2928,20 @@ private fn process_image_heap_bound(extent: usize) -> (usize, usize) {
         heap_first_page + PROCESS_HEAP_PAGES_DEFAULT);
 }
 
-fn process_image_exec_bound_static(plan: borrow &DistroElfLoadPlan) -> (usize, usize) {
+fn process_image_exec_bound_static(plan: borrow &DistroElfLoadPlan,
+                                   args: borrow mut ExecArgs[run]) -> (usize, usize) {
     let (segment_pages, segment_tables) = process_image_segments_bound(plan, 0);
     let (heap_pages, heap_tables) = process_image_heap_bound(plan.extent);
     let (stack_pages, stack_tables) = process_image_span_bound(
-        process_stack_top_page(), process_stack_top_page() + 1);
+        process_stack_first_page(args), process_stack_top_page() + 1);
     return (segment_pages + heap_pages + stack_pages,
             segment_tables + heap_tables + stack_tables);
 }
 
 fn process_image_exec_bound_pair(primary: borrow &DistroElfLoadPlan,
                                  interpreter: borrow &DistroElfLoadPlan,
-                                 interpreter_bias: usize) -> (usize, usize) {
+                                 interpreter_bias: usize,
+                                 args: borrow mut ExecArgs[run]) -> (usize, usize) {
     if (interpreter_bias > USER_SPACE_BYTES ||
         interpreter.extent > USER_SPACE_BYTES - interpreter_bias) {
         return (0, 0);
@@ -3232,7 +2951,7 @@ fn process_image_exec_bound_pair(primary: borrow &DistroElfLoadPlan,
         process_image_segments_bound(interpreter, interpreter_bias);
     let (heap_pages, heap_tables) = process_image_heap_bound(interpreter_bias + interpreter.extent);
     let (stack_pages, stack_tables) = process_image_span_bound(
-        process_stack_top_page() - (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1),
+        process_stack_first_page(args) - (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1),
         process_stack_top_page() + 1);
     return (primary_pages + interpreter_pages + heap_pages + stack_pages,
             primary_tables + interpreter_tables + heap_tables + stack_tables);

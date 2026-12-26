@@ -646,6 +646,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/lib/spinlock.tkb \
 	kernel/mm/address_space.tkb \
 	kernel/mm/process_image.tkb \
+	kernel/mm/exec_args.tkb \
 	kernel/mm/memory_map.tkb \
 	kernel/mm/user_access.tkb \
 	kernel/mm/user_memory.tkb \

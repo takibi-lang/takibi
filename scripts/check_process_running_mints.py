@@ -41,7 +41,6 @@ ALLOWED = {
         # 1307: one more, the negative control with no process current.
         "kernel_process_scheduler_probe": 2,
         "kernel_syscall_block_return": 1,
-        "kernel_syscall_child_exec_return": 1,
         "kernel_syscall_dispatch_action": 1,
         # GitHub issue #628: the signal check every return to EL0 makes, at
         # the end of the stack-switch hook that has just made the process

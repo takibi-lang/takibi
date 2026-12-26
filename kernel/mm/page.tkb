@@ -814,7 +814,19 @@ fn page_run_physical_address(owner: borrow PageRunOwner[run]) -> usize {
     return owner.physical;
 }
 
-#[test_only]
+// The bytes of the run's page `index`. An index past the run is a broken
+// caller, so it stops.
+fn page_run_page_bytes(owner: borrow PageRunOwner[run], index: usize)
+        -> [u8; PAGE_SIZE..] @ run !{unsafe} {
+    return page_frame_bytes_at(owner.frames, index);
+}
+
+private fn page_frame_bytes_at(frames: borrow region(PageFrame)[c, n], index: usize)
+        -> [u8; PAGE_SIZE..] @ c !{unsafe} {
+    if (index < region_count(frames)) { return region_at(frames, index).bytes[0..<4096]; }
+    kernel_invariant_stop();
+}
+
 fn page_run_count(owner: borrow PageRunOwner[run]) -> usize {
     return owner.count;
 }
@@ -3341,7 +3353,7 @@ private fn page_owner_description_locked(pool: borrow &mut BootPagePool, metas: 
         return "physical page allocator metadata";
     }
     if (owner == PageOwnerTag::ExecArgs) {
-        return "an exec's argv copy";
+        return "an exec's argv and envp copy";
     }
     if (owner == PageOwnerTag::ProfileBuffer) {
         return "a sampling profile buffer";
