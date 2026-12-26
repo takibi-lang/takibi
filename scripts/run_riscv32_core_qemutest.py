@@ -172,7 +172,7 @@ NOT_STARTED = b"the program was not started"
 
 def call_of(name):
     """A plant's needle: a call of name, whatever its arguments and the line
-    around it (D5116)."""
+    around it (D5153)."""
     return re.compile(r"\b%s\([^()]*\)" % name)
 
 
@@ -810,7 +810,7 @@ def all_plants():
 
 def plants_fit():
     """Every plant finds its text once. It takes no build, so the compile-only
-    lane asks too: a moved line shows there and not in the controls (D5116)."""
+    lane asks too: a moved line shows there and not in the controls (D5153)."""
     plants = all_plants()
     for _, files in plants:
         planted_texts(files)
