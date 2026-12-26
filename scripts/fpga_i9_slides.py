@@ -60,7 +60,9 @@ class Board:
                 return found
             if time.monotonic() >= deadline:
                 return None
-            chunk = self.port.read(4096)
+            # What is there, or the first byte to come: a read of more waits for
+            # the port's whole timeout, which delay() would measure (#2591).
+            chunk = self.port.read(self.port.in_waiting or 1)
             self.log.write(chunk)
             self.log.flush()
             self.received += chunk
