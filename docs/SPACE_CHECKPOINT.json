@@ -2,11 +2,11 @@
   "date": "2026-12-25",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "cf92a213612fc03af583ac0466055dfad2d3037adf1688d0d674ae12a3beab09",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 12c3f6c4: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). #2561 with #2562 joined: linked QEMU, RPi5 and riscv32 core kernels against those of the base 95ec0f594, and the deepest static path of each arm64 image.",
+  "source_sha256": "60c499105e8abeabdd3ca0d52cc0b59a0b2f7e728c3d54da1f4a611b04d86c4e",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ea9a97dc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). The join of #2140, the M4 line (#2444, #2540, #2421, #2418, #2489, #2228, #2563) and #2450: the linked QEMU and RPi5 images, self-test and production, and the riscv32 core image, against eb9696011.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. Text -36 to +232 bytes, data -8 on arm64, bss 0 on arm64 and -96 on riscv32; usable_ram_start does not change. The deepest path is 640 to 688 bytes shorter in the debug kernels and 336 in the optimized ones. No allocation class is added.",
-  "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
+  "assessment": "Accepted. Text +880 (QEMU), +800 (RPi5), +688 and +608 in the production images, +140 in the riscv32 core; data, BSS and the start of the allocator are unchanged. The sum of what each branch measured alone.",
+  "next_trigger": "A block device on the SoC's board, a second hart, or another change that adds storage, an allocation class or a feature."
 }
