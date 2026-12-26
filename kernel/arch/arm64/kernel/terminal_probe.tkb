@@ -4,6 +4,7 @@ use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_fail.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_sigmask_set.tkb";
 // Exercise termios through the real EL0 boundary and host-driven UART input.
 // The same entry point repeats on CPU 0 and CPU 1, restoring the original
 // terminal settings before returning to the persistent BusyBox shell.
@@ -255,7 +256,7 @@ fn terminal_probe() !{unsafe} {
         for index: usize in 0..<8 { mask[index] = 0; }
         mask[0] = 6;
         mask[2] = 8;
-        if (unsafe { svc5(135, 0, mask as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
+        if (el0_sigmask_set(0, mask as []u8) != 0) { terminal_probe_fail(src_loc()); }
         terminal_probe_write(bs"termios: masked signals input\n");
         terminal_probe_pin(cpu);
         terminal_probe_expect(bs"\n", cpu);
@@ -276,7 +277,7 @@ fn terminal_probe() !{unsafe} {
         waited[0] = 4;
         if (unsafe { svc5(137, waited as *u8 as usize, 0, 0, 8, 0) } != 3 ||
             unsafe { svc5(137, waited as *u8 as usize, 0, 0, 8, 0) } != 20) { terminal_probe_fail(src_loc()); }
-        if (unsafe { svc5(135, 1, mask as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
+        if (el0_sigmask_set(1, mask as []u8) != 0) { terminal_probe_fail(src_loc()); }
         // Linux: a signal the tty raises is SI_KERNEL (0x80), si_pid 0.
         if (terminal_probe_read_u64(record as [u8; 40..], 0) != 1 ||
             terminal_probe_read_u64(record as [u8; 40..], 1) != 2 ||
@@ -293,7 +294,7 @@ fn terminal_probe() !{unsafe} {
         // foreground group before the host sees the fatal-input marker.
         mask[0] = 0;
         mask[2] = 1;
-        if (unsafe { svc5(135, 0, mask as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
+        if (el0_sigmask_set(0, mask as []u8) != 0) { terminal_probe_fail(src_loc()); }
         for signum: usize in 2..<4 {
             let child: usize = svc5_plain(220, 0x11, 0, 0, 0, 0);
             if (child == 0) {
@@ -315,7 +316,7 @@ fn terminal_probe() !{unsafe} {
             if (signum == 2) { terminal_probe_write(bs"termios: fatal INT PASS\n"); }
             else { terminal_probe_write(bs"termios: fatal QUIT PASS\n"); }
         }
-        if (unsafe { svc5(135, 1, mask as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
+        if (el0_sigmask_set(1, mask as []u8) != 0) { terminal_probe_fail(src_loc()); }
         terminal_probe_set(original as [u8; 40..], 0x5404);
     }
     terminal_probe_write(bs"termios: every check PASS\n");

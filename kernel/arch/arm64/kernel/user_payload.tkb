@@ -9,6 +9,7 @@ use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 use "kernel/arch/arm64/kernel/el0_unlinkat.tkb";
 use "kernel/arch/arm64/kernel/el0_mkdirat.tkb";
+use "kernel/arch/arm64/kernel/el0_sigmask_set.tkb";
 use "kernel/lib/private_syscall.tkb";
 /* GitHub issue #228: the EL0 syscall-ABI test payload that used to be
  * hand-written AArch64 assembly in user_entry.S. Only the two register-level
@@ -446,7 +447,7 @@ fn initial_user_payload() !{unsafe} {
     let mut signal_set: [u8; 8];
     payload_put_u64(signal_set[0..<8], 1 << 16);
     let signal_base: *u8 = signal_set as *u8;
-    fail_if(src_loc(), unsafe { svc5(135, 2, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(2, signal_set as []u8) != 0);
     fail_if(src_loc(), svc5_plain(129, my_pid, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(129, my_pid, 17, 0, 0, 0) != 0);
     fail_if(src_loc(), unsafe { svc5(137, ptr_of(signal_base, 0), 0, 0, 8, 0) } != 17);
@@ -458,7 +459,7 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), unsafe { svc5(137, ptr_of(signal_base, 0), 0,
                             ptr_of(time_base, 0), 8, 0) } != EAGAIN_RC);
     payload_write_u64(signal_base, 0, 0);
-    fail_if(src_loc(), unsafe { svc5(135, 2, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(2, signal_set as []u8) != 0);
 
     // Reboot validation cannot stop the machine: every destructive command
     // below has an invalid magic or unsupported command. CAD is a no-op.
@@ -635,7 +636,7 @@ fn initial_user_payload() !{unsafe} {
     // the SIGPIPE stays pending for rt_sigtimedwait; sendto's MSG_NOSIGNAL
     // keeps the EPIPE and raises none, so the last wait finds nothing.
     payload_write_u64(signal_base, 0, 1 << 12);
-    fail_if(src_loc(), unsafe { svc5(135, 2, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(2, signal_set as []u8) != 0);
     fail_if(src_loc(), svc5_buffer(64, 4, user_payload_large_buf[0..<LARGE_LEN], 1, 0, 0) != EPIPE_RC);
     fail_if(src_loc(), unsafe { svc5(137, ptr_of(signal_base, 0), 0, 0, 8, 0) } != 13);
     fail_if(src_loc(), svc5_buffer(64, 4, user_payload_large_buf[0..<LARGE_LEN], 0, 0, 0) != EPIPE_RC);
@@ -646,7 +647,7 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), unsafe { svc5(137, ptr_of(signal_base, 0), 0,
                             ptr_of(time_base, 0), 8, 0) } != EAGAIN_RC);
     payload_write_u64(signal_base, 0, 0);
-    fail_if(src_loc(), unsafe { svc5(135, 2, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(2, signal_set as []u8) != 0);
     // GitHub issue #1116: a read or readv on the listening fd 4 is Linux's
     // ENOTCONN (it was EBADF), and a zero-length read on the connected fd 5
     // returns 0 without waiting (it was EBADF).
@@ -778,11 +779,11 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x15);
     payload_write_u64(signal_base, 0, 0);
     payload_write_u64(signal_base, 0, 1 << 12);
-    fail_if(src_loc(), unsafe { svc5(135, 2, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(2, signal_set as []u8) != 0);
     fail_if(src_loc(), svc5_buffer(64, 5, user_payload_rx_buf[0..<8], 1, 0, 0) != EPIPE_RC);
     fail_if(src_loc(), unsafe { svc5(137, ptr_of(signal_base, 0), 0, 0, 8, 0) } != 13);
     payload_write_u64(signal_base, 0, 0);
-    fail_if(src_loc(), unsafe { svc5(135, 2, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(2, signal_set as []u8) != 0);
     let peer_close_success: []const u8 =
         bs"userspace socket read: EOF after FIN, ECONNRESET then EOF after reset ok\n";
     fail_if(src_loc(), el0_write(1, peer_close_success) != peer_close_success.len);
@@ -1459,7 +1460,7 @@ fn sigchld_siginfo_probe() !{unsafe} {
 
     // Standard signals do not queue: a second exit while SIGCHLD is
     // pending keeps the first child's siginfo, and the handler runs once.
-    fail_if(src_loc(), unsafe { svc5(135, 0, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(0, signal_set as []u8) != 0);
     let first: usize = sigchld_probe_child(5);
     sigchld_probe_reap(first);
     let second: usize = sigchld_probe_child(6);
@@ -1475,18 +1476,18 @@ fn sigchld_siginfo_probe() !{unsafe} {
     // sender (GitHub issue #894), and a child exiting while it is pending
     // does not rename it.
     let my_pid: usize = svc5_plain(172, 0, 0, 0, 0, 0);
-    fail_if(src_loc(), unsafe { svc5(135, 0, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(0, signal_set as []u8) != 0);
     fail_if(src_loc(), svc5_plain(129, my_pid, SIGCHLD, 0, 0, 0) != 0);
     let late: usize = sigchld_probe_child(7);
     sigchld_probe_reap(late);
-    fail_if(src_loc(), unsafe { svc5(135, 1, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(1, signal_set as []u8) != 0);
     sigchld_probe_expect(record_base, 4, SI_USER, my_pid, SIGINFO_UNDEFINED);
     // And unmasked, the kill's own return delivers it.
     fail_if(src_loc(), svc5_plain(129, my_pid, SIGCHLD, 0, 0, 0) != 0);
     sigchld_probe_expect(record_base, 5, SI_USER, my_pid, SIGINFO_UNDEFINED);
     // GitHub issue #894: another process's kill names that process, and
     // a later kill while it is pending keeps the first sender.
-    fail_if(src_loc(), unsafe { svc5(135, 0, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(0, signal_set as []u8) != 0);
     let sender: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
     if (sender == 0) {
         svc5_plain(129, my_pid, SIGCHLD, 0, 0, 0);
@@ -1495,7 +1496,7 @@ fn sigchld_siginfo_probe() !{unsafe} {
     fail_if(src_loc(), sender >= 0x8000000000000000);
     sigchld_probe_reap(sender);
     fail_if(src_loc(), svc5_plain(129, my_pid, SIGCHLD, 0, 0, 0) != 0);
-    fail_if(src_loc(), unsafe { svc5(135, 1, ptr_of(signal_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(1, signal_set as []u8) != 0);
     sigchld_probe_expect(record_base, 6, SI_USER, sender, SIGINFO_UNDEFINED);
 
     payload_put_u64(action[0..<8], 0);
@@ -2232,7 +2233,7 @@ private fn maps_probe_child(child: usize, status: usize) !{unsafe} {
     let mut word: [u8; 8];
     payload_put_u64(word[0..<8], 0xFF);
     let base: *u8 = word as *u8;
-    fail_if(src_loc(), unsafe { svc5(260, child, ptr_of(base, 0), 0, 0, 0) } != child);
+    fail_if(src_loc(), el0_wait4(child, word[0..<8], 0) != child);
     // Without the core-dump flag: a host whose core_pattern is a pipe sets it
     // whatever the core limit is, and this kernel writes no core.
     fail_if(src_loc(), (payload_read_u64(base, 0) & 0xFFFFFF7F) != status);
@@ -2381,7 +2382,7 @@ private fn thread_nap(milliseconds: usize) !{unsafe} {
     let mut time: [u8; 16];
     payload_put_u64(time[0..<8], 0);
     payload_put_u64(time[8..<16], milliseconds * 1000000);
-    unsafe { svc5(101, ptr_of(time as *u8, 0), 0, 0, 0, 0) };
+    el0_nanosleep(time[0..<16]);
 }
 
 // The thread that thread_probe_clone made; `block` is its own.
@@ -2423,7 +2424,7 @@ fn thread_probe_run(block: usize) -> usize !{unsafe} {
         let mut now: [u8; 16];
         payload_put_u64(now[0..<8], 0);
         payload_put_u64(now[8..<16], 0);
-        unsafe { svc5(135, 0, set_at, 0, 8, 0) };
+        el0_sigmask_set(0, set[0..<8]);
         thread_put(block, THREAD_RESULT, unsafe { svc5(64, thread_get(block, 72), block, 1, 0, 0) });
         thread_put(block, 80, unsafe { svc5(137, set_at, 0, ptr_of(now as *u8, 0), 8, 0) });
     } else if (operation == THREAD_SIGNAL_WAITS) {
@@ -2437,7 +2438,7 @@ fn thread_probe_run(block: usize) -> usize !{unsafe} {
         payload_put_u64(time[8..<16], 5000000);
         let short: usize = ptr_of(time as *u8, 0);
         let other: usize = shared + THREAD_WORD + 8;
-        unsafe { svc5(135, 0, set_at, 0, 8, 0) };
+        el0_sigmask_set(0, set[0..<8]);
         thread_put(block, 72, unsafe { svc5(FUTEX_SYSCALL, other, FUTEX_WAIT_PRIVATE, 0, short, 0) });
         thread_put(block, THREAD_RESULT, unsafe { svc5(137, set_at, 0, 0, 8, 0) });
         unsafe { svc5(FUTEX_SYSCALL, other, FUTEX_WAIT_PRIVATE, 0, short, 0) };
@@ -2449,11 +2450,11 @@ fn thread_probe_run(block: usize) -> usize !{unsafe} {
         payload_put_u64(set[0..<8], 1 << (SIGUSR1 - 1));
         let set_at: usize = ptr_of(set as *u8, 0);
         let word: usize = shared + THREAD_WORD;
-        unsafe { svc5(135, 0, set_at, 0, 8, 0) };
+        el0_sigmask_set(0, set[0..<8]);
         thread_put(block, 72, svc5_plain(130, svc5_plain(178, 0, 0, 0, 0, 0), SIGUSR1, 0, 0, 0));
         thread_put(block, THREAD_RESULT, 1);
         while (thread_word(word) == 0) { unsafe { svc5(FUTEX_SYSCALL, word, FUTEX_WAIT_PRIVATE, 0, 0, 0) }; }
-        unsafe { svc5(135, 1, set_at, 0, 8, 0) };
+        el0_sigmask_set(1, set[0..<8]);
     } else if (operation == THREAD_NAME) {
         thread_put(block, THREAD_RESULT, unsafe { svc5(167, 16, block + 80, 0, 0, 0) });
         thread_put(block, 104, unsafe { svc5(167, 15, block + 72, 0, 0, 0) });
@@ -2587,7 +2588,7 @@ fn thread_probe() !{unsafe} {
     thread_probe_start(shared, 0, THREAD_WAIT);
     let mut mask: [u8; 8];
     payload_put_u64(mask[0..<8], 1 << (SIGUSR1 - 1));
-    fail_if(src_loc(), unsafe { svc5(135, 0, ptr_of(mask as *u8, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(0, mask[0..<8]) != 0);
     fail_if(src_loc(), svc5_plain(129, my_pid, SIGUSR1, 0, 0, 0) != 0);
     // Taken before the wait began, it has not ended it.
     while (thread_word(shared + THREAD_TID_WORDS) != 0) {
@@ -2595,7 +2596,7 @@ fn thread_probe() !{unsafe} {
         thread_nap(1);
     }
     fail_if(src_loc(), thread_get(shared, 0) != 1 || thread_get(shared, 8) != SIGUSR1);
-    fail_if(src_loc(), unsafe { svc5(135, 1, ptr_of(mask as *u8, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(1, mask[0..<8]) != 0);
     for index: usize in 0..<32 { action[index] = 0; }
     fail_if(src_loc(), svc5_buffer(134, SIGUSR1, action[0..<32], 0, 8, 0) != 0);
 
@@ -4521,7 +4522,7 @@ fn signal_xfail_timedwait_filled() -> bool !{unsafe} {
     let mut set: [u8; 8];
     payload_put_u64(set[0..<8], 1 << (SIGUSR1 - 1));
     let set_base: *u8 = set as *u8;
-    fail_if(src_loc(), unsafe { svc5(135, 0, ptr_of(set_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(0, set as []u8) != 0);
     let me: usize = svc5_plain(172, 0, 0, 0, 0, 0);
     fail_if(src_loc(), svc5_plain(129, me, SIGUSR1, 0, 0, 0) != 0);
     let mut info: [u8; 128];
@@ -4540,7 +4541,7 @@ fn signal_xfail_timedwait_filled() -> bool !{unsafe} {
     let drained: usize = unsafe { svc5(RT_SIGTIMEDWAIT_SYSCALL, ptr_of(set_base, 0), 0,
                               ptr_of(zero_base, 0), 8, 0) };
     fail_if(src_loc(), drained != SIGUSR1 && drained != EAGAIN_RC);
-    fail_if(src_loc(), unsafe { svc5(135, 1, ptr_of(set_base, 0), 0, 8, 0) } != 0);
+    fail_if(src_loc(), el0_sigmask_set(1, set as []u8) != 0);
     return filled;
 }
 

@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_sigmask_set.tkb";
 /* Session inheritance and creation through the real EL0 syscall boundary.
  * Two entry points let an exec prove that session leadership survives image
  * replacement. init.sh runs the parent on CPU 0 and CPU 1.
@@ -33,7 +34,7 @@ fn session_probe() !{unsafe} {
     let mut signals: [u8; 8];
     for index: usize in 0..<8 { signals[index] = 0; }
     signals[2] = 1;
-    if (unsafe { svc5(135, 0, signals as *u8 as usize, 0, 8, 0) } != 0) {
+    if (el0_sigmask_set(0, signals as []u8) != 0) {
         session_fail(bs"session: FAIL signal mask\n");
     }
     // Each fresh child must inherit the parent's session, even after a
