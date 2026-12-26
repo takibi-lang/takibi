@@ -211,3 +211,19 @@ fn futex_requeue(current: borrow ProcessCurrent[process, ProcessState::Running],
     process_run_unlock(guard);
     return FutexRequeue::Moved(done + moved);
 }
+
+// A sleep until `deadline`, or less.
+fn futex_nap(current: borrow ProcessCurrent[process, ProcessState::Running], deadline: u64)
+        !{unsafe, may_block} {
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return; }
+    };
+    // No word has the address 0, so nobody wakes it.
+    let mut none: FutexKey = { false, 0 };
+    futex_queue(current, none, 0, deadline);
+    match kernel_process_futex_park(original) {
+        ProcessExt2Park::RetryAcquire => {}
+        ProcessExt2Park::NoOrdinaryStack => {}
+    }
+    let queued: bool = futex_unqueue(current);
+}

@@ -83,7 +83,7 @@ fn secondary_tick_value() -> usize !{unsafe} {
 
 // Any core's tick count, core 0's included (GitHub issue #649): a measured
 // interval that took a tick on its own CPU is not measuring only itself.
-#[test_only]
+// membarrier waits for them too (GitHub issue #2375).
 fn kernel_tick_count_of(core: {0..<KERNEL_MAX_CORES as usize}) -> usize
         !{unsafe} {
     return secondary_tick_value_for(core);

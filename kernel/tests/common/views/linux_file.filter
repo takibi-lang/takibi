@@ -16,6 +16,7 @@
 ^userspace file mmap: 
 ^userspace maps:
 ^userspace threads:
+^userspace thread signals:
 ^userspace thread exit:
 ^userspace mmap region limits: 
 ^userspace clocks:

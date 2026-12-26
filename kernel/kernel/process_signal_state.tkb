@@ -84,6 +84,9 @@ struct ProcessSignals {
     unkillable: bool;
 }
 
+// In own_sender, above every pid: tkill or tgkill sent it.
+const PROCESS_SENDER_TKILL: usize = 0x80000000;
+
 struct ProcessRunPart {
     // Linux signal sets use bit (signum - 1), and are u64 on every target:
     // 64 signals, as Linux's sigset_t (#1931).
@@ -91,6 +94,9 @@ struct ProcessRunPart {
     // Signals for this thread and no other (GitHub issue #2373). An exit of
     // the whole group is one: SIGKILL here, which nothing masks or handles.
     own_pending: u64;
+    // Who sent each of them, as ProcessSignals.signal_sender, and
+    // PROCESS_SENDER_TKILL.
+    own_sender: [u32; PROCESS_SIGNAL_ACTIONS];
     // The thread ends whatever the group does: another thread, or its own
     // exit, decided so. It takes no signal of the process any more.
     ending: bool;
