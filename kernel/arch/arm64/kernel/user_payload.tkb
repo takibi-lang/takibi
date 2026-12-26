@@ -6,6 +6,7 @@ use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 use "kernel/lib/private_syscall.tkb";
 /* GitHub issue #228: the EL0 syscall-ABI test payload that used to be
  * hand-written AArch64 assembly in user_entry.S. Only the two register-level
@@ -405,7 +406,7 @@ fn initial_user_payload() !{unsafe} {
     let mut before_buf: [u8; 16];
     payload_clock(src_loc(), 1, before_buf as []u8);
     let before_base: *u8 = before_buf as *u8;
-    fail_if(src_loc(), unsafe { svc5(101, ptr_of(time_base, 0), 0, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_nanosleep(time_buf as []u8) != 0);
     fail_if(src_loc(), unsafe { svc5(113, 1, ptr_of(time_base, 0), 0, 0, 0) } != 0);
     let before_ns: usize = payload_read_u64(before_base, 0) * 1000000000 +
                            payload_read_u64(before_base, 8);
@@ -2808,7 +2809,6 @@ fn mmap_region_kernel_probe() !{unsafe} {
  * past 2001 (10^9 s). `realtime_clock_probe_alone` runs under qemu-aarch64
  * in `make linuxcheck` against this line of the linux_file view. */
 const CLOCK_GETTIME_SYSCALL: usize = 113;
-const NANOSLEEP_SYSCALL: usize = 101;
 const REALTIME_PROBE_SLEEP_NS: usize = 20000000;
 const REALTIME_PROBE_MIN_NS: usize = 10000000;
 
@@ -2839,7 +2839,7 @@ fn realtime_clock_probe() !{unsafe} {
     payload_put_u64(request[0..<8], 0);
     payload_put_u64(request[8..<16], REALTIME_PROBE_SLEEP_NS);
     let request_base: *u8 = request as *u8;
-    fail_if(src_loc(), unsafe { svc5(NANOSLEEP_SYSCALL, ptr_of(request_base, 0), 0, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_nanosleep(request as []u8) != 0);
     let real_after: usize = realtime_probe_read_ns(0);
     let mono_after: usize = realtime_probe_read_ns(1);
     fail_if(src_loc(), real_after < real_before + REALTIME_PROBE_MIN_NS);
@@ -2989,7 +2989,7 @@ fn itimer_probe() !{unsafe} {
         payload_put_u64(sleep[0..<8], 2);
         payload_put_u64(sleep[8..<16], 0);
         let sleep_base: *u8 = sleep as *u8;
-        unsafe { svc5(NANOSLEEP_SYSCALL, ptr_of(sleep_base, 0), 0, 0, 0, 0); }
+        el0_nanosleep(sleep as []u8);
         svc5_plain(93, 1, 0, 0, 0, 0);
     }
     fail_if(src_loc(), child >= 0x8000000000000000);
@@ -4407,7 +4407,7 @@ fn signal_conformance_probe() !{unsafe} {
         payload_put_u64(pause[0..<8], 0);
         payload_put_u64(pause[8..<16], 200000000);
         let pause_base: *u8 = pause as *u8;
-        unsafe { svc5(101, ptr_of(pause_base, 0), 0, 0, 0, 0); }
+        el0_nanosleep(pause as []u8);
         byte[0] = 0x72;
         unsafe { svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0); }
         svc5_plain(93, 0, 0, 0, 0, 0);

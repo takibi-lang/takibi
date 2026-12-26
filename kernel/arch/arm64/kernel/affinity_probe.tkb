@@ -6,6 +6,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* sched_setaffinity and sched_getaffinity, the affinity ABI (GitHub issue
@@ -53,7 +54,6 @@ const RT_SIGPROCMASK_SYSCALL: usize = 135;
 const SIGSET_BYTES: usize = 8;
 const SIG_BLOCK: usize = 0;
 const GETCPU_SYSCALL: usize = 168;
-const NANOSLEEP_SYSCALL: usize = 101;
 const CLONE_SYSCALL: usize = 220;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const SIGTERM: usize = 15;
@@ -644,7 +644,7 @@ fn affinity_probe() !{unsafe} {
                 == 8 && affinity_mask_is(mask as []u8, 2)) {
             pinned = true;
         } else {
-            unsafe { svc5(NANOSLEEP_SYSCALL, pin_nap as *u8 as usize, 0, 0, 0, 0); }
+            el0_nanosleep(pin_nap as []u8);
         }
     }
     if (pinned == false) {
@@ -707,7 +707,7 @@ fn affinity_probe() !{unsafe} {
             affinity_mask_is(mask as []u8, 3)) {
             target_on_peer = true;
         } else {
-            unsafe { svc5(NANOSLEEP_SYSCALL, pin_nap as *u8 as usize, 0, 0, 0, 0); }
+            el0_nanosleep(pin_nap as []u8);
         }
     }
     if (target_on_peer == false) {

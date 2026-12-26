@@ -3,6 +3,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 /* The EL0-visible half of the in-kernel syscall probes (GitHub issue #1801
  * S3, option (ii) for G1a/G1b). A static-PIE EL0 program, kept free of
  * writable globals; the base test disk carries it at /lib/syscall-fixture
@@ -69,7 +70,6 @@ const PROT_EXEC: usize = 0x4;
 const MAP_PRIVATE_ANONYMOUS: usize = 0x22;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const CLONE_VM: usize = 0x100;
-const NANOSLEEP_SYSCALL: usize = 101;
 const PIPE2_SYSCALL: usize = 59;
 const PPOLL_SYSCALL: usize = 73;
 const RT_SIGACTION_SYSCALL: usize = 134;
@@ -273,7 +273,7 @@ private fn syscall_fixture_reap(pid: usize, code: usize) -> bool !{unsafe} {
 private fn syscall_fixture_settle() !{unsafe} {
     let mut delay: [u8; 24];
     syscall_fixture_words(delay as []u8, 0, 200000000, 0);
-    unsafe { svc5(NANOSLEEP_SYSCALL, delay as *u8 as usize, 0, 0, 0, 0); }
+    el0_nanosleep(delay as []u8);
 }
 
 // One round of fan-out and wait4 by pid, the middle child first. With
@@ -325,7 +325,7 @@ private fn syscall_fixture_say_to(fd: usize, line: borrow []const u8) !{unsafe} 
 private fn syscall_fixture_nap(milliseconds: usize) !{unsafe} {
     let mut delay: [u8; 24];
     syscall_fixture_words(delay as []u8, 0, milliseconds * 1000000, 0);
-    unsafe { svc5(NANOSLEEP_SYSCALL, delay as *u8 as usize, 0, 0, 0, 0); }
+    el0_nanosleep(delay as []u8);
 }
 
 // ppoll for a byte on the pipe `fd`, two seconds at most.

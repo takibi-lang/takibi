@@ -6,6 +6,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* GitHub issue #533: a bounded read-only filesystem workload admitted to
@@ -43,7 +44,6 @@ const PEER_CONSOLE_POLL_PAUSE: usize = 1048576;
 const PEER_CONSOLE_ABANDONED: usize = 0xDEAD;
 const PEER_CONSOLE_CHILD_POLLS: usize = 10000;
 const PEER_TTY_TAG: usize = 5;
-const NANOSLEEP_SYSCALL: usize = 101;
 const PEER_TTY_LINE_MAX: usize = 64;
 const UNAME_SYSCALL: usize = 160;
 const SYSINFO_SYSCALL: usize = 179;
@@ -119,7 +119,7 @@ fn peer_read() !{unsafe} {
             peers_ready = true;
             break;
         }
-        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
+        el0_nanosleep(nap as []u8);
     }
     if (peers_ready == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
 
@@ -185,7 +185,7 @@ fn core_read() !{unsafe} {
             peer_ready = true;
             break;
         }
-        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
+        el0_nanosleep(nap as []u8);
     }
     if (peer_ready == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
     for attempt: usize in 0..<64 {
@@ -292,7 +292,7 @@ fn peer_console() !{unsafe} {
         peer_cpu = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
                               0, 0, 0, 0);
         if (peer_cpu == 0) {
-            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
+            el0_nanosleep(nap as []u8);
         }
     }
     if (peer_cpu == PEER_CONSOLE_ABANDONED) {
@@ -323,7 +323,7 @@ fn peer_console() !{unsafe} {
             if (polls >= PEER_CONSOLE_CHILD_POLLS) {
                 peer_console_say(bs"peer console: the child never saw its parent's fourth write\n");
             }
-            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
+            el0_nanosleep(nap as []u8);
         }
         if (peer_console_order_write(bs"console order: 5 child core0\n", 0, 5) == false) { peer_console_refused(0); }
         svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
@@ -367,7 +367,7 @@ fn peer_console() !{unsafe} {
             // GitHub issue #657: the debugger half has not asked for the hold
             // yet. Sleep rather than spin; the spin below is for the late
             // BREAK, which lands only after the hold is armed.
-            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
+            el0_nanosleep(nap as []u8);
             action = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
                                 0, 0, spin, 0);
         } else {

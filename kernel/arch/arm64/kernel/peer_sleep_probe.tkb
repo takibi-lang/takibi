@@ -3,6 +3,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep_words.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* A peer sleeper wakes on time while core 0 is masked (GitHub issue #829).
@@ -26,7 +27,6 @@ use "kernel/lib/private_syscall.tkb";
 
 const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
-const NANOSLEEP_SYSCALL: usize = 101;
 const CLONE_SYSCALL: usize = 220;
 const GETCPU_SYSCALL: usize = 168;
 const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
@@ -37,7 +37,7 @@ const PEER_SLEEP_MASK: usize = 1;
 const PEER_SLEEP_COMPETITOR: usize = 2;
 const PEER_SLEEP_COMPETITOR_POLLS: usize = 50000000;
 const PEER_SLEEP_WOKE: usize = 1;
-const PEER_SLEEP_NS: u64 = 200000000;
+const PEER_SLEEP_NS: usize = 200000000;
 const PEER_SLEEP_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
 const PEER_SLEEP_ARRIVAL_POLLS: usize = 1000000;
 
@@ -112,10 +112,10 @@ private fn peer_sleep_child() !{unsafe} {
     if (registered != 1) {
         peer_sleep_fail(bs"peer-sleep: the sleeper was not registered\n");
     }
-    let mut request: [u64; 2];
+    let mut request: [usize; 2];
     request[0] = 0;
     request[1] = PEER_SLEEP_NS;
-    if (unsafe { svc5(NANOSLEEP_SYSCALL, request as *u64 as usize, 0, 0, 0, 0) } != 0) {
+    if (el0_nanosleep_words(request as []usize) != 0) {
         peer_sleep_fail(bs"peer-sleep: nanosleep failed\n");
     }
     let mut status: [u8; 4];

@@ -5,6 +5,7 @@ use "kernel/arch/arm64/kernel/el0_clock.tkb";
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep_words.tkb";
 
 /* EL0 signal-frame and anonymous-memory boundary fixture. Each destructive
  * signal case runs in a child; the parent checks the exact wait4 status.
@@ -146,11 +147,11 @@ private fn interrupt_sender(target: usize, signum: usize, delay_ms: usize,
     let mut pause: [usize; 2];
     pause[0] = 0;
     pause[1] = delay_ms * 1000000;
-    unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+    el0_nanosleep_words(pause as []usize);
     svc5_plain(129, target, signum, 0, 0, 0);
     if (linger_ms != 0) {
         pause[1] = linger_ms * 1000000;
-        unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+        el0_nanosleep_words(pause as []usize);
     }
     svc5_plain(93, 0, 0, 0, 0, 0);
     return 0;
@@ -338,11 +339,11 @@ private fn spin_sender(target: usize, signum: usize, linger_ms: usize) -> usize 
     let mut pause: [usize; 2];
     pause[0] = 0;
     pause[1] = 100000000;
-    unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+    el0_nanosleep_words(pause as []usize);
     if (signum != 0) { svc5_plain(129, target, signum, 0, 0, 0); }
     if (linger_ms != 0) {
         pause[1] = linger_ms * 1000000;
-        unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+        el0_nanosleep_words(pause as []usize);
     }
     svc5_plain(93, 0, 0, 0, 0, 0);
     return 0;
@@ -426,7 +427,7 @@ private fn spin_end_status(child: usize) -> usize !{unsafe} {
         if (el0_wait4(child, status as []u8, 1) == child) {
             return (status[0] as usize) | ((status[1] as usize) << 8);
         }
-        unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+        el0_nanosleep_words(pause as []usize);
     }
     return 0xFFFF;
 }
@@ -470,7 +471,7 @@ private fn boundary_spin_end() !{unsafe} {
     let mut pause: [usize; 2];
     pause[0] = 0;
     pause[1] = 100000000;
-    unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+    el0_nanosleep_words(pause as []usize);
     svc5_plain(129, spinner, 15, 0, 0, 0);
     if (spin_end_status(spinner) != 15) {
         boundary_fail(bs"boundary: FAIL spinning process outlived SIGTERM\n");
@@ -499,7 +500,7 @@ private fn boundary_spin_end() !{unsafe} {
                 boundary_fail(bs"boundary: FAIL spin-end fork\n");
                 return;
             }
-            unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+            el0_nanosleep_words(pause as []usize);
             svc5_plain(129, child, 10, 0, 0, 0);
             let status: usize = spin_end_status(child);
             if (status == 11) {
@@ -525,7 +526,7 @@ private fn wait_named_child(delay_ms: usize, code: usize) -> usize !{unsafe} {
     let mut pause: [usize; 2];
     pause[0] = 0;
     pause[1] = delay_ms * 1000000;
-    unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+    el0_nanosleep_words(pause as []usize);
     svc5_plain(93, code, 0, 0, 0, 0);
     return 0;
 }
@@ -643,7 +644,7 @@ fn signal_terminal_probe() !{unsafe} {
         let mut pause: [usize; 2];
         pause[0] = 0;
         pause[1] = 100000000;
-        unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+        el0_nanosleep_words(pause as []usize);
         svc5_plain(129, me, 12, 0, 0, 0);
         svc5_plain(93, 0, 0, 0, 0, 0);
         return;

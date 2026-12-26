@@ -1,0 +1,11 @@
+// nanosleep(2) of the EL0 fixtures from a request in words (GitHub issue
+// #2137): the seconds and the nanoseconds. An array of words is no byte slice,
+// so el0_nanosleep.tkb does not take it.
+//
+// Current limitations (2026-12-26):
+// - The kernel's side is trusted, as in el0_write.tkb.
+
+inline fn el0_nanosleep_words(request: borrow [const usize; 2..]) -> usize !{unsafe} {
+    // The request's two words lie in the slice; nothing is written back.
+    return unsafe { svc5(101, request as *usize as usize, 0, 0, 0, 0) };
+}

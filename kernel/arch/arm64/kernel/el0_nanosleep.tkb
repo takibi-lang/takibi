@@ -1,0 +1,11 @@
+// nanosleep(2) of the EL0 fixtures from a request in bytes (GitHub issue
+// #2137): two 64-bit words, the seconds and the nanoseconds. The time that is
+// left after a signal is not asked for.
+//
+// Current limitations (2026-12-26):
+// - The kernel's side is trusted, as in el0_write.tkb.
+
+inline fn el0_nanosleep(request: borrow [const u8; 16..]) -> usize !{unsafe} {
+    // The request's 16 bytes lie in the slice; nothing is written back.
+    return unsafe { svc5(101, request as *u8 as usize, 0, 0, 0, 0) };
+}

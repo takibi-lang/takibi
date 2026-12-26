@@ -5,6 +5,7 @@ use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep_words.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* The window scripts/validate_protocol_trace.py replays against
@@ -30,7 +31,6 @@ const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const CLONE_SYSCALL: usize = 220;
 const WAIT4_SYSCALL: usize = 260;
-const NANOSLEEP_SYSCALL: usize = 101;
 const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const GETCPU_SYSCALL: usize = 168;
 const YIELD_SYSCALL: usize = 124;
@@ -91,7 +91,7 @@ private fn protocol_trace_lifecycle(child_cpus: u8) !{unsafe} {
         let mut nap: [usize; 2];
         nap[0] = 0;
         nap[1] = 100000000;
-        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0); }
+        el0_nanosleep_words(nap as []usize);
         svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     if (child >= PROTOCOL_TRACE_ERROR_FLOOR) {
@@ -435,7 +435,7 @@ private fn protocol_trace_deferred_reclaim() !{unsafe} {
             let mut nap: [usize; 2];
             nap[0] = 0;
             nap[1] = 10000000;
-            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0); }
+            el0_nanosleep_words(nap as []usize);
         }
     }
     if (reclaimed == false) {
@@ -476,7 +476,7 @@ private fn protocol_trace_open_rollback() !{unsafe} {
             let mut nap: [usize; 2];
             nap[0] = 0;
             nap[1] = 10000000;
-            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0); }
+            el0_nanosleep_words(nap as []usize);
         }
     }
     if (reclaimed == false) {

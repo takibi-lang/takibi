@@ -3,6 +3,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 
 /* A ppoll on the terminal beside a runnable process. A static-PIE EL0
  * program, kept free of writable globals and compiled with trap sites rejected.
@@ -47,7 +48,6 @@ const EXIT_SYSCALL: usize = 93;
 const CLONE_SYSCALL: usize = 220;
 const CLOSE_SYSCALL: usize = 57;
 const PIPE2_SYSCALL: usize = 59;
-const NANOSLEEP_SYSCALL: usize = 101;
 const KILL_SYSCALL: usize = 129;
 const SIGTERM: usize = 15;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
@@ -195,7 +195,7 @@ private fn ppoll_probe_timed() !{unsafe} {
         let mut nap: [u8; 16];
         for index: usize in 0..<16 { nap[index] = 0; }
         nap[8] = 0x80; nap[9] = 0xF0; nap[10] = 0xFA; nap[11] = 0x02;
-        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
+        el0_nanosleep(nap as []u8);
         let mut byte: [u8; 1];
         byte[0] = 0x61;
         unsafe { svc5(WRITE_SYSCALL, write_fd, byte as *u8 as usize, 1, 0, 0); }

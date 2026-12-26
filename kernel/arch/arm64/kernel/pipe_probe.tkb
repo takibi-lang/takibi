@@ -5,6 +5,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 
 /* pipe2(2) from EL0 (GitHub issue #1042): two static-PIE programs linked
  * from this one object, kept free of writable globals and compiled with
@@ -49,7 +50,6 @@ const PIPE2_SYSCALL: usize = 59;
 const FCNTL_SYSCALL: usize = 25;
 const PPOLL_SYSCALL: usize = 73;
 const EXIT_SYSCALL: usize = 93;
-const NANOSLEEP_SYSCALL: usize = 101;
 const CLOCK_GETTIME_SYSCALL: usize = 113;
 const RT_SIGACTION_SYSCALL: usize = 134;
 const GETCPU_SYSCALL: usize = 168;
@@ -403,7 +403,7 @@ private fn pipe_probe_wake_child(read_end: usize, write_end: usize) !{unsafe} {
     let mut delay: [u8; 16];
     for index: usize in 0..<16 { delay[index] = 0; }
     delay[8] = 0x80; delay[9] = 0xF0; delay[10] = 0xFA; delay[11] = 0x02;
-    unsafe { svc5(NANOSLEEP_SYSCALL, delay as *u8 as usize, 0, 0, 0, 0); }
+    el0_nanosleep(delay as []u8);
     if (pipe_probe_write(write_end, bs"R") != 1) {
         svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
     }

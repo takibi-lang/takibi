@@ -5,6 +5,7 @@ use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
+use "kernel/arch/arm64/kernel/el0_nanosleep_words.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* The three ext2 directory mutations on a peer (GitHub issue #597). A
@@ -35,7 +36,6 @@ const READ_SYSCALL: usize = 63;
 const LINUX_O_WRONLY: usize = 1;
 const PEER_MUTATE_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
 const CLONE_SYSCALL: usize = 220;
-const NANOSLEEP_SYSCALL: usize = 101;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const PEER_WAIT_TAG: usize = 15;
 const GETCPU_SYSCALL: usize = 168;
@@ -86,7 +86,7 @@ private fn peer_mutate_wait() !{unsafe} {
         let mut nap: [usize; 2];
         nap[0] = 0;
         nap[1] = 300000000;
-        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0); }
+        el0_nanosleep_words(nap as []usize);
         svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     if (child >= PEER_MUTATE_ERROR_FLOOR) {
