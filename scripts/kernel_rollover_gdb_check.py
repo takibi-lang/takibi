@@ -9,7 +9,8 @@ A real boot assigns a few hundred address-space numbers and never rolls over.
 So gdb makes it happen: in up to ROLLS commits of each caller that installs a
 process's address space, it voids every number (the generation moves on) and
 exhausts the counter, which is what the 65,535th assignment of a generation
-finds. Two things are judged, until the boot's shell is there:
+finds. This is judged, through the boot and then a program with threads that is
+started from the shell:
 
 - #1738: at every install, the number is not the one that another core has in
   TTBR0_EL1 for another address space. A rollover restarts the numbers at 2
@@ -18,7 +19,8 @@ finds. Two things are judged, until the boot's shell is there:
 - #2373: threads of one process run on several cores with one address space,
   and a TLBI names it by one number. So the number is also the one that every
   other core has in TTBR0_EL1 for the same address space. Rollovers are added
-  for this while a core runs an address space that several cores have run.
+  for this while a core runs an address space that several cores have run. The
+  boot itself never has two threads on two cores: its fixtures run on core 0.
 - #1737, #632, #2026: no caller stops the kernel. An exit has no later try, so
   its rollover happens while the world stop is held, as by another core: the
   kernel that needed the stop for a rollover stopped for good there.
@@ -62,6 +64,10 @@ LABEL = "kernel/qemu affinity-rollover"
 STRUCTS = Path(__file__).resolve().parent.parent / "kernel/build/qemu/main.o.facts/structs.tsv"
 # The boot reached the persistent shell.
 BOOT_DONE = b"interactive shell: uart blocked\n"
+# Six threads of one process that wake each other through pipes, and what the
+# program says when they are done.
+THREADS = b"/bin/hackbench -T -p -g 1 -f 3 -l 20\n"
+THREADS_DONE = b"\nTime: "
 FAILED = b"oops: "
 CORE1 = b"smp bringup: core1 "
 CORE1_OK = CORE1 + b"psci+el1+takibi+own-timer ok\n"
@@ -88,7 +94,7 @@ WAITS = (
 ROLLS = 8
 # Commits that roll over because threads run, and how many installs beside a
 # running thread of the same process, under a void number, the lane needs.
-THREAD_ROLLS = 24
+THREAD_ROLLS = 12
 THREAD_INSTALLS = 1
 EXIT = "kernel_process_exit_reserved"
 TTBR_TABLE = 0x0000_FFFF_FFFF_FFFE
@@ -405,23 +411,44 @@ def hold_core0_in_waits() -> None:
         print(f"held core 0 in the {name} wait for {ticks} ticks of core 1")
 
 
-def roll_over_in_commits() -> None:
-    """Run to the shell while commits roll over."""
+def roll_over_in_commits(connection) -> None:
+    """Run to the shell, and then a program with threads, while commits roll over."""
     breakpoints = [RollingCommit(commit) for commit in COMMITS]
     breakpoints += [ExitUnderStop(), Install(),
                     InvariantStop("kernel_invariant_stop_asm", internal=True),
                     InvariantStop("kernel_invariant_stop_with_frame_asm", internal=True)]
 
-    def booted() -> bool:
+    run_until(BOOT_DONE)
+    run_threads(connection)
+    for breakpoint_ in breakpoints:
+        breakpoint_.delete()
+    ExitUnderStop.release()
+    missing = [name for name, rolls in RollingCommit.rolls.items() if rolls == 0]
+    if missing:
+        raise RuntimeError(f"no commit from {', '.join(missing)}")
+
+
+def run_threads(connection) -> None:
+    connection.sendall(THREADS)
+    run_until(THREADS_DONE)
+    if Install.thread_installs < THREAD_INSTALLS:
+        raise RuntimeError(
+            "no thread was installed after a rollover beside another one of its "
+            f"process: {Install.thread_rolls} rollovers, "
+            f"{len(Install.threaded)} threaded roots")
+
+
+def run_until(line: bytes) -> None:
+    def reached() -> bool:
         with output_lock:
             return (Install.shared is not None or InvariantStop.chain is not None or
-                    BOOT_DONE in bytes(output).replace(b"\r", b""))
+                    line in bytes(output).replace(b"\r", b""))
 
     while True:
         with output_lock:
             written = len(output)
         # gdb-stage-span: spans the boot's fixtures and init, so each renews while the guest writes UART (#1855)
-        outcome, _ = continue_by_ticks(booted, (CORE0_THREAD,), STEP_TICKS)
+        outcome, _ = continue_by_ticks(reached, (CORE0_THREAD,), STEP_TICKS)
         with output_lock:
             text, advanced = bytes(output), len(output) > written
         if Install.shared is not None:
@@ -438,17 +465,6 @@ def roll_over_in_commits() -> None:
                 f"{ExitUnderStop.exits}, held now: {bool(ExitUnderStop.held)}, "
                 f"next number {read_word(asid_word('next'))}, "
                 f"generation {read_word(asid_word('generation'))}")
-    for breakpoint_ in breakpoints:
-        breakpoint_.delete()
-    ExitUnderStop.release()
-    missing = [name for name, rolls in RollingCommit.rolls.items() if rolls == 0]
-    if missing:
-        raise RuntimeError(f"no commit from {', '.join(missing)}")
-    if Install.thread_installs < THREAD_INSTALLS:
-        raise RuntimeError(
-            "no thread was installed after a rollover beside another one of its "
-            f"process: {Install.thread_rolls} rollovers, "
-            f"{len(Install.threaded)} threaded roots")
 
 
 def main() -> None:
@@ -470,12 +486,12 @@ def run(timing) -> None:
     # stub answers from then on. Attaching stops the machine within
     # milliseconds, long before the boot's first stable activation, which
     # comes after its early fixtures.
-    threading.Thread(target=reader, args=(connect(capture_timeout.deadline),),
-                     daemon=True).start()
+    connection = connect(capture_timeout.deadline)
+    threading.Thread(target=reader, args=(connection,), daemon=True).start()
     gdb.execute(f"target remote :{os.environ['AFFINITY_GDB_GDB_PORT']}")
     hold_core0_in_waits()
     timing.record("bring-up holds", True, time.monotonic())
-    roll_over_in_commits()
+    roll_over_in_commits(connection)
     timing.record("rolled-over commits", True, time.monotonic())
     gdb.execute("detach")
     refuse_false_report()
