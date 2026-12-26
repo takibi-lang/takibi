@@ -12049,6 +12049,7 @@ private fn syscall_attributes_fd_target(fd: usize) -> SyscallAttributeTarget {
         UnifiedFdKind::PipeWrite => { 0 }
         UnifiedFdKind::ZeroDevice => { 0 }
         UnifiedFdKind::NullDevice => { 0 }
+        UnifiedFdKind::Framebuffer => { 0 }
     };
     if (inode == 0) { return SyscallAttributeTarget::Errno(LINUX_EINVAL); }
     if (procfs_inode_is_ours(inode)) { return SyscallAttributeTarget::Errno(LINUX_EPERM); }
@@ -12979,6 +12980,8 @@ private noinline fn syscall_positioned_target(fd: usize, pos: usize, high: usize
         }
         UnifiedFdKind::NullDevice => { return SyscallPositioned::Device; }
         UnifiedFdKind::ZeroDevice => { return SyscallPositioned::Device; }
+        // No position, as for lseek (#1563).
+        UnifiedFdKind::Framebuffer => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::OpenFile => {
             if (procfs_inode_is_ours(kernel_syscall_file_inode(fd))) {
                 return SyscallPositioned::Refused(LINUX_ESPIPE);
@@ -13020,6 +13023,7 @@ private fn syscall_fsync(fd: usize) -> usize {
         UnifiedFdKind::PipeWrite => { return LINUX_EINVAL; }
         UnifiedFdKind::ZeroDevice => { return LINUX_EINVAL; }
         UnifiedFdKind::NullDevice => { return LINUX_EINVAL; }
+        UnifiedFdKind::Framebuffer => { return LINUX_EINVAL; }
     }
 }
 

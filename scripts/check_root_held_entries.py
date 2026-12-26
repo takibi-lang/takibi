@@ -91,6 +91,7 @@ IMAGE_ROOT_READERS = {
 }
 IMAGE_CALLS = {
     'process_image_map_in_root': {'process_image_map_current': 'slot,target,'},
+    'process_image_map_ext2_in_root': {'process_image_map_current': 'slot,target,'},
     'process_image_pair_map_ext2_in_root': {'process_image_pair_probe': 'slot,target,'},
     'process_image_map_current': {'process_image_map_segments': 'slot,target,',
                                   'process_image_install_page': 'target,'},

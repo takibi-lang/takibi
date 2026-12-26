@@ -75,6 +75,8 @@ def main():
                      'let mut target: AddressSpaceRoot = address_space_boot_root();'),
         replace_in_function(image, 'fn process_image_map_in_root(', 'process_image_map_current(slot, target, plan, argv, counts, reservation, leaf_table_slots)',
                      'process_image_map_current(slot, address_space_boot_root(), plan, argv, counts, reservation, leaf_table_slots)'),
+        replace_in_function(image, 'fn process_image_map_ext2_in_root(', 'process_image_map_current(slot, target, plan, argv, counts, reservation, leaf_table_slots)',
+                     'process_image_map_current(slot, address_space_boot_root(), plan, argv, counts, reservation, leaf_table_slots)'),
         replace_in_function(image, 'fn process_image_map_in_root(', 'process_image_map_current(slot, target, plan, argv, counts, reservation, leaf_table_slots)',
                      'process_image_map_current(slot, address_space_boot_root(), plan, argv, counts, reservation, leaf_table_slots); process_image_map_current(slot, target, plan, argv, counts, reservation, leaf_table_slots)'),
     ]

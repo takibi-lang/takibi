@@ -3215,6 +3215,29 @@ fn process_image_map_in_root(plan: borrow &DistroElfLoadPlan,
     return result;
 }
 
+// The same for execve, whose source is always an ext2 file. The file is three
+// arguments: a ProcessImageSourceState in the caller's frame would lie under
+// the rest of the exec path, which is the deepest of a debug kernel.
+fn process_image_map_ext2_in_root(plan: borrow &DistroElfLoadPlan,
+                                  mount: borrow &Ext2Mount,
+                                  inode: usize,
+                                  file_length: usize,
+                                  argv: borrow []const u8,
+                                  counts: ProcessExecCounts,
+                                  target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
+    let root: usize = root_slot_word(address_space_root_slot(target));
+    if (address_space_root_key_valid(root) == false ||
+        address_space_is_live(target) == false) {
+        return ProcessImageMapResult::InvalidImage;
+    }
+    let slot: ProcessImageSlot[0] = process_image_slot_acquire();
+    process_image_set_source(slot, mount, inode, file_length);
+    let result = process_image_map_current(slot, target, plan, argv, counts, reservation, leaf_table_slots);
+    process_image_slot_release(slot);
+    return result;
+}
+
 // GitHub issue #1079: how many pages an exec's map can allocate, so execve
 // can reserve them (page_reserve) before the old image is torn down. Every
 // page the static and pair mappers allocate is a page of one of these

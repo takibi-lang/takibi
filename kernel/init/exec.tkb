@@ -579,11 +579,9 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
             return KernelChildExecPrepareResult::DynamicResolveInvalid;
         }
         ExecImageResolveResult::Static(image) => {
-            let mut source: ProcessImageSourceState =
-                process_image_ext2_source(mount, image.inode, image.file_length);
             return kernel_process_child_exec_map_result(current_authority,
-                process_image_map_in_root(
-                    &image.plan, &source, argv,
+                process_image_map_ext2_in_root(
+                    &image.plan, mount, image.inode, image.file_length, argv,
                     counts, child_space, reservation, leaf_table_slots), child_space, reservation);
         }
         ExecImageResolveResult::Dynamic(images) => {
