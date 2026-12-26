@@ -100,7 +100,8 @@ unsafe fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
             let cause: usize = frame_scause(frame);
             let at: usize = frame_sepc(frame);
             if (user_copy_fault_is_ours(cause, frame_stval(frame), at)) {
-                frame_user_copy_give_up(frame, user_copy_fault);
+                // Asked in the line above.
+                unsafe { frame_user_copy_give_up(frame, user_copy_fault); }
             } else {
                 riscv_exception_evidence(cause, at, frame_stval(frame));
             }

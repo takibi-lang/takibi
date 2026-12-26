@@ -232,7 +232,10 @@ fn frame_sepc_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: u
 
 // GitHub issue #2372: a page fault of user_copy goes on at its end, which
 // reports to its caller how much was copied. Nothing else moves a frame of S.
-fn frame_user_copy_give_up(frame: borrow FrameRef[process, ExceptionLevel::El1], end: usize) !{unsafe} {
+//
+// Unsafe: the caller shows that the frame's fault was in user_copy and that `end`
+// is its end.
+unsafe fn frame_user_copy_give_up(frame: borrow FrameRef[process, ExceptionLevel::El1], end: usize) !{unsafe} {
     frame_word_set(frame, offsetof(TrapFrame, sepc), end);
 }
 

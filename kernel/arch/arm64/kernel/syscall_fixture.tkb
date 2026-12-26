@@ -584,9 +584,13 @@ const CLONE_ARGS_EXIT_SIGNAL: usize = 4;
 
 // One call of a number that the kernel does not serve. It must answer ENOSYS
 // and must not come back in a second process.
-private fn svc5_unlisted(number: usize, a: usize, b: usize, c: usize,
+//
+// Unsafe, as svc5: an address among the arguments is that of a live buffer, or
+// one that the test wants the kernel to refuse.
+private unsafe fn svc5_unlisted(number: usize, a: usize, b: usize, c: usize,
         name: borrow []const u8) -> bool !{unsafe} {
     let own: usize = svc5_plain(GETPID_SYSCALL, 0, 0, 0, 0, 0);
+    // The caller's condition.
     let answer: usize = unsafe { svc5(number, a, b, c, 0, 0) };
     if (svc5_plain(GETPID_SYSCALL, 0, 0, 0, 0, 0) != own) {
         svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
@@ -606,13 +610,13 @@ fn syscall_unlisted() !{unsafe} {
     let mut arguments: [usize; 8];
     for k: usize in 0..<CLONE_ARGS_WORDS { arguments[k] = 0; }
     arguments[CLONE_ARGS_EXIT_SIGNAL] = SIGCHLD;
-    let mut ok: bool = svc5_unlisted(VHANGUP_SYSCALL, 0, 0, 0, bs"vhangup");
-    ok = svc5_unlisted(TIMER_CREATE_SYSCALL, 0, 0, timer as *u8 as usize,
-                       bs"timer_create") && ok;
+    let mut ok: bool = unsafe { svc5_unlisted(VHANGUP_SYSCALL, 0, 0, 0, bs"vhangup") };
+    ok = unsafe { svc5_unlisted(TIMER_CREATE_SYSCALL, 0, 0, timer as *u8 as usize,
+                                bs"timer_create") } && ok;
     ok = syscall_fixture_get_u64(timer[0..<8]) == 0x5A5A && ok;
-    ok = svc5_unlisted(CLONE3_SYSCALL, 1, 0, 0, bs"clone3 with a bad pointer") && ok;
-    ok = svc5_unlisted(CLONE3_SYSCALL, arguments as *usize as usize,
-                       CLONE_ARGS_WORDS * 8, 0, bs"clone3 that asks for a fork") && ok;
+    ok = unsafe { svc5_unlisted(CLONE3_SYSCALL, 1, 0, 0, bs"clone3 with a bad pointer") } && ok;
+    ok = unsafe { svc5_unlisted(CLONE3_SYSCALL, arguments as *usize as usize,
+                                CLONE_ARGS_WORDS * 8, 0, bs"clone3 that asks for a fork") } && ok;
     if (ok) { svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0); }
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }

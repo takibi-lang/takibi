@@ -47,11 +47,14 @@ fn user_access_window_close(window: sink UserAccessWindow[0]) !{unsafe} {
 }
 
 // How many bytes at the end are not known to be copied; 0 when all are.
-fn user_access_copy(destination: borrow *u8, source: borrow *u8, length: usize) -> usize
+//
+// Unsafe: the caller shows that one of the two is the start of `length` of its
+// own bytes, and that the other is an address in the user range.
+unsafe fn user_access_copy(destination: borrow *u8, source: borrow *u8, length: usize) -> usize
         !{unsafe} {
     let window: UserAccessWindow[0] = user_access_window_open();
-    // The two calls in user_memory.tkb pass one address of a checked user
-    // range and one of the kernel's own bytes; a fault at the first ends it.
+    // The caller's condition, and the window is open; a fault at the user
+    // address ends the copy.
     let left: usize = unsafe { user_copy(destination, source, length) };
     user_access_window_close(window);
     return left;
