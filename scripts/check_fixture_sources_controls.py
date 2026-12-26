@@ -25,6 +25,7 @@ BASE = "https://example.invalid/alpine/v3.24/main/aarch64/"
 UPSTREAM = b"upstream archive"
 PATCH = b"a patch\n"
 LIBRARY = b"library archive"
+ARCHIVE_URL = "https://example.invalid/v1.2/tool-1.2.3.tar.gz"
 LINKED = {"tool": (("main/lib", "a reason"),)}
 
 
@@ -44,6 +45,8 @@ options="suid" # a comment
 if [ -z "$BOOTSTRAP" ]; then
 	subpackages="$pkgname-doc"
 fi
+: "${{LANG_CXX:=true}}"
+$_libtool && subpackages="$subpackages tool-libs"
 case $pkgver in
 	*.*.*) _v=${{pkgver%.*}};;
 	*.*) _v=$pkgver;;
@@ -100,7 +103,7 @@ class World:
     def __init__(self) -> None:
         self.web = {BASE + f"{name}-1.2.3-r4.apk": apk(name) for name in ("tool", "tool-extra")}
         self.pins = [(url, hashlib.sha256(data).hexdigest()) for url, data in self.web.items()]
-        self.web["https://example.invalid/v1.2/tool-1.2.3.tar.gz"] = UPSTREAM
+        self.web[ARCHIVE_URL] = UPSTREAM
         self.web["https://example.invalid/lib-2.0.tar.gz"] = LIBRARY
         self.library = {"APKBUILD": ("0644", library_text().encode())}
         self.aports = {"APKBUILD": ("0644", apkbuild_text().encode()),
@@ -242,8 +245,8 @@ APKBUILD_CASES = (
     ("a command", "cannot read '. ./common'", "builddir=", ". ./common\nbuilddir="),
     ("eval", "cannot read 'eval", "builddir=", "eval x=1\nbuilddir="),
     ("a second command on the line", "cannot read", "pkgrel=4", "pkgrel=4; pkgver=9"),
-    ("command substitution", "cannot read source", "$_files", "$(cat list)"),
-    ("unknown variable", "cannot read source", "$_files", "$_other"),
+    ("a default sets the version", "cannot read pkgver", "LANG_CXX:=true", "pkgver:=true"),
+    ("no source", "has no source", "source=\"https", "sources=\"https"),
     ("a branch sets the version", "cannot read pkgver", "\tsubpackages=", "\tpkgver="),
     ("source without a hash", "has no sha512sums line", "$_files", "$_files more.patch"),
     ("hash without a source", "which source does not", "\n\ttool.confd\"", "\""),
@@ -253,14 +256,27 @@ APKBUILD_CASES = (
     ("unclosed function", "closes this block", "\n}\n", "\n"),
 )
 
+MIRRORED = [("tool-1.2.3.tar.gz", f"{sources.MIRROR}/tool-1.2.3.tar.gz"),
+            ("fix.patch", None), ("tool.confd", None)]
+UNREAD_SOURCES = (
+    ("command substitution", "$_files", "$(cat list)"),
+    ("unknown variable", "$_files", "$_other"),
+    ("replacement", "/v$_v/", "/${pkgver//./_}/"),
+    ("a loop adds a source", "builddir=",
+     "while [ $_i -le 3 ]; do\n\tsource=\"$source x.patch\"\ndone\nbuilddir="),
+)
+
 UPSTREAM_CASES = (
     ("wrong package bytes", "does not have the sha256",
      lambda w: w.web.update({w.pins[0][0]: apk("tool", "1.2.3-r5")})),
     ("package removed upstream", "cannot fetch", lambda w: w.web.pop(w.pins[0][0])),
     ("wrong upstream bytes", "does not have the sha512",
-     lambda w: w.web.update({"https://example.invalid/v1.2/tool-1.2.3.tar.gz": b"other"})),
+     lambda w: w.web.update({ARCHIVE_URL: b"other"})),
     ("linked archive removed upstream", "cannot fetch",
      lambda w: w.web.pop("https://example.invalid/lib-2.0.tar.gz")),
+    ("wrong bytes on the mirror", "does not have the sha512",
+     lambda w: w.web.update({f"{sources.MIRROR}/tool-1.2.3.tar.gz":
+                             w.web.pop(ARCHIVE_URL) + b"other"})),
     ("changed patch", "fix.patch does not have the sha512",
      lambda w: w.aports.update({"fix.patch": ("0644", b"other")})),
     ("APKBUILD of another version", "the APKBUILD is of 1.2.4-r4",
@@ -301,6 +317,11 @@ def main() -> int:
                    f"expected {message!r}, got {found}")
             shutil.rmtree(copy.parent)
 
+        world = World()
+        world.web[f"{sources.MIRROR}/tool-1.2.3.tar.gz"] = world.web.pop(ARCHIVE_URL)
+        expect("archive from the mirror", world.collect(root / "mirror") == manifest,
+               "the same bytes from the mirror gave another manifest")
+
         newer = [(world.pins[0][0], "1" * 64), world.pins[1]]
         found = sources.check(good, newer, LINKED)[1]
         expect("another pin", len(found) == 2 and "is not in the manifest" in found[0]
@@ -330,6 +351,12 @@ def main() -> int:
         refused(name, message, sources.apkbuild,
                 replace_once(apkbuild_text(), old, new, name).encode())
 
+    for name, old, new in UNREAD_SOURCES:
+        data = replace_once(apkbuild_text(), old, new, name).encode()
+        version, found = sources.apkbuild(data, ("fix.patch", "tool.confd"))
+        expect(name, version == "1.2.3-r4" and [item[:2] for item in found] == MIRRORED,
+               f"got {version} {found}")
+
     for operator, want in (("%", "a.b"), ("%%", "a"), ("#", "b.c"), ("##", "c")):
         pattern = ".*" if "%" in operator else "*."
         got = sources.expand(f"${{v{operator}{pattern}}}", {"v": "a.b.c"})
@@ -351,7 +378,8 @@ def main() -> int:
     report_pass("fixture-sources-controls",
                 f"{CASES.ran} cases: a collected directory passes and is the same "
                 "from the same input; missing, changed and extra files, a package "
-                "or a linked library without its source, and unread APKBUILD forms are refused",
+                "or a linked library without its source, and unread APKBUILD forms are refused; "
+                "Alpine's mirror gives an archive that its own URL does not",
                 cases=CASES.ran)
     return 0
 

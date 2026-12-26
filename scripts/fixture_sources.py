@@ -19,7 +19,7 @@ release has no directories:
     written the same way every time. git transfers it, so each file is bound
     to that commit by its hashes;
   * the upstream archives that the APKBUILD names, checked against its
-    sha512sums;
+    sha512sums. One that its URL does not give comes from Alpine's mirror;
   * the same two for each origin that LINKED names, a library linked into a
     package. Nothing in a package records the revision that was linked, so it
     is taken from the package's own aports commit, and the manifest says
@@ -33,7 +33,9 @@ compares, and compares the packages with the pins. --manifest-only leaves
 the pins out, for a directory older than the current ones.
 
 Everything downloaded is data. No APKBUILD is sourced or run: `apkbuild()`
-reads the few forms it knows and refuses the others. Archives are read in
+reads the few forms it knows and refuses the others. sha512sums names every
+source, so where the script cannot read `source` (it is made in a loop, say),
+the names come from there and the URLs are the mirror's. Archives are read in
 memory, never extracted.
 
 What it does not see: a static library that LINKED does not name. A new
@@ -59,7 +61,12 @@ from pathlib import Path
 from pass_line import report_pass
 
 ROOT = Path(__file__).resolve().parent.parent
-APORTS = "https://gitlab.alpinelinux.org/alpine/aports.git"
+# Alpine's own mirror. gitlab.alpinelinux.org, the origin, stops a client that
+# runs no JavaScript, git included (seen 2026-12-26). git names each object by
+# its hash, so the commit of the package gives the same files from both.
+APORTS = "https://github.com/alpinelinux/aports.git"
+# Alpine keeps a copy of every source of the branch that the pins are from.
+MIRROR = "https://distfiles.alpinelinux.org/distfiles/v3.24"
 CLIENT = "fixture-sources/1"
 MANIFEST = "manifest.json"
 LIMIT = 256 << 20  # bytes of one download
@@ -128,8 +135,9 @@ def package_file(url: str) -> tuple[str, str]:
 # ---- APKBUILD, read as text --------------------------------------------
 
 ASSIGN_RE = re.compile(r"([A-Za-z_]\w*)=")
-SEGMENT_RE = re.compile(r'"((?:[^"\\]|\\.)*)"|\'([^\']*)\'|([^\s"\';&|()<>`#]+)', re.S)
+SEGMENT_RE = re.compile(r'"((?:[^"\\]|\\.)*)"|\'([^\']*)\'|(\$\{[^\s{}]*\}|[^\s"\';&|()<>`#]+)', re.S)
 EXPAND_RE = re.compile(r"\\(.)|\$(\w+)|\$\{(\w+)(?:(%%?|##?)([^{}$\"'\\]*))?\}|([$`])", re.S)
+DEFAULT_RE = re.compile(r"\$\{(\w+):?=")  # ${v:=value} sets v
 FUNCTION_RE = re.compile(r"[\w-]+\(\)\s*\{")
 
 
@@ -222,12 +230,14 @@ def apkbuild_variables(text: str) -> dict:
             index += rest[:end].count("\n") + 1
         elif FUNCTION_RE.match(line):
             index = index + 1 if line.rstrip().endswith("}") else skip_to(lines, index, r"\}")
-        elif match := re.match(r"(if|for|case)\s|\[ ", line):
-            closer = {"if": r"fi\b", "for": r"done\b", "case": r"esac\b"}.get(match.group(1))
+        elif match := re.match(r"(if|for|while|case)\s|\[ |: |\$\w+ && ", line):
+            closer = {"if": r"fi\b", "for": r"done\b", "while": r"done\b",
+                      "case": r"esac\b"}.get(match.group(1))
             index = skip_to(lines, index, closer) if closer else index + 1
             block = lines[start:index]
             chosen = case_value(block, variables) if match.group(1) == "case" else None
-            for name in ASSIGN_RE.findall("\n".join(block)):
+            body = "\n".join(block)
+            for name in ASSIGN_RE.findall(body) + DEFAULT_RE.findall(body):
                 variables[name] = None
             if chosen:
                 variables[chosen[0]] = chosen[1]
@@ -236,8 +246,8 @@ def apkbuild_variables(text: str) -> dict:
     return variables
 
 
-def apkbuild(data: bytes) -> tuple[str, list[tuple[str, str | None, str]]]:
-    """(version, sources) of an APKBUILD.
+def apkbuild(data: bytes, beside=()) -> tuple[str, list[tuple[str, str | None, str]]]:
+    """(version, sources) of an APKBUILD; `beside` names the files of its directory.
 
     A source is (file name, URL or None for a file of the aports directory,
     sha512). `source` and `sha512sums` must name the same files.
@@ -246,7 +256,7 @@ def apkbuild(data: bytes) -> tuple[str, list[tuple[str, str | None, str]]]:
         variables = apkbuild_variables(data.decode())
     except UnicodeDecodeError as error:
         raise Problem("the APKBUILD is not UTF-8") from error
-    for name in ("pkgver", "pkgrel", "source", "sha512sums"):
+    for name in ("pkgver", "pkgrel", "sha512sums"):
         if variables.get(name) is None:
             raise Problem(f"cannot read {name} in the APKBUILD")
     sums: dict[str, str] = {}
@@ -257,6 +267,12 @@ def apkbuild(data: bytes) -> tuple[str, list[tuple[str, str | None, str]]]:
         if not match or match.group(2) in sums:
             raise Problem(f"cannot read the sha512sums line {line!r}")
         sums[safe(match.group(2))] = match.group(1)
+    version = f"{variables['pkgver']}-r{variables['pkgrel']}"
+    if "source" not in variables:
+        raise Problem("the APKBUILD has no source")
+    if variables["source"] is None:
+        return version, [(name, None if name in beside else f"{MIRROR}/{name}", sha512)
+                         for name, sha512 in sums.items()]
     sources: list[tuple[str, str | None, str]] = []
     for item in variables["source"].split():
         name, url = item, None
@@ -271,7 +287,7 @@ def apkbuild(data: bytes) -> tuple[str, list[tuple[str, str | None, str]]]:
         sources.append((name, url, sums.pop(name)))
     if sums:
         raise Problem(f"sha512sums names {sorted(sums)}, which source does not")
-    return f"{variables['pkgver']}-r{variables['pkgrel']}", sources
+    return version, sources
 
 
 # ---- The files of a directory ------------------------------------------
@@ -383,7 +399,7 @@ def aports_sources(data: bytes) -> tuple[str, dict, list]:
     files = unpack(data)
     if "APKBUILD" not in files:
         raise Problem("no APKBUILD")
-    version, sources = apkbuild(files["APKBUILD"][1])
+    version, sources = apkbuild(files["APKBUILD"][1], files)
     upstream = []
     for name, url, sha512 in sources:
         if url:
@@ -578,7 +594,12 @@ def fetch_checked(directory: Path, name: str, url: str, kind: str, pin: str, fet
     path = directory / safe(name)
     if path.is_file() and not path.is_symlink() and digest(kind, path.read_bytes()) == pin:
         return
-    data = fetch(url)
+    try:
+        data = fetch(url)
+    except Problem:
+        if kind != "sha512" or url.startswith(MIRROR):
+            raise
+        data = fetch(f"{MIRROR}/{name}")
     if digest(kind, data) != pin:
         raise Problem(f"{url} does not have the {kind} {pin}")
     keep(directory, name, data)

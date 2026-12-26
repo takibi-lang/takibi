@@ -378,7 +378,9 @@ is never changed, so a new pin needs a new one:
 1. Change `X_URL` and `X_SHA256`. The build now takes that package from its
    URL, and `check_pinned_downloads.py` fails until step 4.
 2. Run `python3 scripts/fixture_sources.py collect DIR`. It needs the network
-   and fills DIR with the packages, their source and `manifest.json`. A new
+   and fills DIR with the packages, their source and `manifest.json`. The
+   aports files come from Alpine's GitHub mirror, and an upstream archive that
+   is gone from its URL comes from `distfiles.alpinelinux.org`. A new
    package may contain static libraries; the script's `LINKED` table names
    them.
 3. Ask the maintainer to approve DIR as the release `fixtures-<date>`. Only
