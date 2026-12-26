@@ -3885,3 +3885,16 @@ the embedded user payload reports: a comment line was added above it. In
 the two debug kernels, built without optimization, four accessors no longer keep
 a pointer in a local and text falls by 32 bytes. Text, data and BSS of the
 others are unchanged, so the measurement of the stack stands. Adopted.
+
+## #2137: making an authority, and an access through `*io T`, need `unsafe` (linked images)
+
+Against 569498372, function by function. The rules are ones of the checker and
+emit no code. Three constructors that several sites now share are inline or
+small: the one of the unlocked cell guard was a call before, and so was the
+function that reads the level of a frame. Text falls by 344 bytes in the QEMU
+and RPi5 kernels, and by 240 and 256 in their production images.
+`frame_level` is 28 bytes longer and makes one call less,
+`virtio_queue_reclaim_block` is 20 bytes longer and gives its reset token back
+later, and `frame_handmade_kernel`, a test function, is 20 bytes longer. Data,
+BSS and the end of the image are unchanged. No pool, allocation class or
+lifetime changes, so the measurement of the stack stands. Adopted.
