@@ -14,15 +14,19 @@ open Ir
 
 let raw_pointer ty = match Ir_lower.shape ty with
   | TypePtr t | TypeAlignedPtr (_, t) -> not (Ir_lower.is_io t)
-  | _ -> false
+  | _ [@catch_all "no raw pointer"] -> false
 
 (* `&T` is for structs. *)
 let advice (place : place) pointer_ty =
-  let first = List.find_opt (function View_as _ -> false | _ -> true) place.path in
-  match first, Option.bind (Ir_lower.pointee pointer_ty) Ir_lower.struct_name with
-  | Some (Index _), _ -> "take a slice (`[]const T`), whose length is checked"
-  | _, Some name -> Printf.sprintf "take a `&%s`" name
-  | _, None -> "take the value, or a slice (`[]const T`) of it"
+  let indexed = match List.find_opt (function
+      | View_as _ -> false
+      | _ [@catch_all "a view is no step"] -> true) place.path with
+    | Some (Index _) -> true
+    | Some _ [@catch_all "a field, not an element"] | None -> false in
+  match Option.bind (Ir_lower.pointee pointer_ty) Ir_lower.struct_name with
+  | _ when indexed -> "take a slice (`[]const T`), whose length is checked"
+  | Some name -> Printf.sprintf "take a `&%s`" name
+  | None -> "take the value, or a slice (`[]const T`) of it"
 
 let message defs locals place pointer_ty =
   let text = Ir_places.place_text defs locals in
@@ -45,7 +49,7 @@ let function_errors (f : func) =
     | Discriminant ({ root = Pointee pointer; _ } as place)
       when i.scope = None && not (under_guard place) ->
         candidates := (i.loc, place, pointer) :: !candidates
-    | _ -> ());
+    | _ [@catch_all "only a load and a discriminant read a place"] -> ());
   if !candidates = [] then [] else begin
     let defs = Hashtbl.create 64 and locals = Hashtbl.create 16 in
     let wanted = Hashtbl.create 16 in

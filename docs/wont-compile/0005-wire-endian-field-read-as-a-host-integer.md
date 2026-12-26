@@ -83,7 +83,7 @@ order at once is where the reasoning gets lost.
 
 ```takibi
 struct packed WireHdr { magic: u16be; flags: u16be; }
-fn bad_cmp(h: *WireHdr) -> bool { return h.magic < h.flags; }
+fn bad_cmp(h: &WireHdr) -> bool { return h.magic < h.flags; }
 ```
 
 ```text
@@ -96,7 +96,7 @@ cannot use a wire-endian (u16be/u32be) value with this operator; convert with
 ```takibi
 struct packed WireHdr { magic: u16be; flags: u16be; }
 
-fn ordered(h: *WireHdr) -> bool {
+fn ordered(h: &WireHdr) -> bool {
     return (h.magic as u16) < (h.flags as u16);
 }
 ```

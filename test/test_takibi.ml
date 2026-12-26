@@ -37350,6 +37350,10 @@ let raw_read_tests =
   refused "read: a whole struct" "fn f(p: *In) -> usize { let mut v: In = *p; return v.x; }";
   refused "read: a struct field as a value" "fn f(p: *S) -> usize { let mut v: In = p.inn; return v.x; }";
   refused "read: the length of a slice field" "fn f(p: *Text) -> usize { return p.text.len; }";
+  refused "read: an element of a slice field" "fn f(p: *Text) -> u8 { if (p.text.len > 0) { return p.text[0]; } return 0; }";
+  refused "read: a part of a slice field" "fn f(p: *Text) -> usize { let t = p.text[0..<0]; return t.len; }";
+  refused "read: a loop over a slice field"
+    "fn f(p: *Text) -> u32 { let mut n: u32 = 0; for c in p.text { n = c as u32; } return n; }";
   refused "read: an aligned raw pointer" "fn f(p: *align(8) usize) -> usize { return *p; }";
   refused "read: a pointer with an identity" "fn f(p: *S @ id) -> usize { return p.a; }";
   refused "read: a pointer that a call returns" "fn f(p: *S) -> usize { return at(p).a; }";
@@ -37433,10 +37437,11 @@ let raw_write_tests =
     fn nested(r: &mut S) { let i: &mut In = &r.inn; put(i); }";
   accepted "whole with &mut T" "fn whole(r: &mut S) { let q: &mut S = r;
     q.a = 9; q.inn.x = 1; q.arr[1] = 2; q.rows[1].x = 3; q.a += 1; }";
-  accepted "the step from &mut T to *T stays free"
-    "fn get(q: *In) -> usize { return q as usize; }
+  Alcotest.test_case "the step from &mut T to *T stays free" `Quick (expect_codegen_ok
+    "struct In { x: usize; }
+     fn get(q: *In) -> usize { return q as usize; }
      fn f(m: &mut In) -> usize { let q: *In = m; let n: usize = get(q);
-       return n + get(m) + get(m as *In); }";
+       return n + get(m) + get(m as *In); }");
   refused "*p" "fn f(p: *usize) { *p = 1; }";
   refused "p.f through a pointer made from &mut T"
     "fn f(r: &mut S) { let p: *S = r; p.a = 1; }";

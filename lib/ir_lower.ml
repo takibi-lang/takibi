@@ -220,7 +220,7 @@ let emit st loc ?ty op =
     | Ir.Load ({ root = Pointee (Value p); _ }, _, _)
     | Discriminant { root = Pointee (Value p); _ } when Hashtbl.mem st.named_in p ->
         Hashtbl.find_opt st.named_in p
-    | _ -> st.scope in
+    | _ [@catch_all "only a load and a discriminant read a place"] -> st.scope in
   st.instrs <- { Ir.id; loc; scope; ty; op; irq = None } :: st.instrs;
   id
 
@@ -512,7 +512,7 @@ let rec place_of st (e : expr) : Ir.place * Ir.access =
       (match place.root, st.scope with
        | Pointee (Value p), Some scope when not (Hashtbl.mem st.named_in p) ->
            Hashtbl.replace st.named_in p scope
-       | _ -> ());
+       | _ [@catch_all "only a place behind a pointer is named"] -> ());
       (place, access))
   | _ -> spill st e
 

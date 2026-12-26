@@ -3708,7 +3708,6 @@
 
 1	0	the same: while (#2015)
 
-1	0	the step from &mut T to *T stays free
 
 0	1	the store of a fresh lock over a live one is refused
 

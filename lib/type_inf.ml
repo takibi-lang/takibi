@@ -7938,16 +7938,15 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
         let name = record_of_ty t arg what in
         if wrap = `RefMut then
           check_pointee_write_needs_unsafe senv eenv tyenv fenv arg t
-        else (match strip_singleton (repr t) with
-          | TPtr _ | TAlignedPtr _ when !unsafe_depth > 0 ->
-              note_type_checker_unsafe_use ()
-          | TPtr _ | TAlignedPtr _ ->
-              raise (TypeError (arg.loc, Printf.sprintf
-                "publish_copy reads its source through the raw pointer type %s, \
-                 and nothing shows that it leads to live storage; pass a `&T` or \
-                 `&place` instead, or write `unsafe { ... }` around the source and \
-                 say why the pointer is valid (GitHub issue #2137)" (to_string t)))
-          | _ -> ());
+        else if is_raw_pointer_ty (strip_singleton t) then begin
+          if !unsafe_depth = 0 then
+            raise (TypeError (arg.loc, Printf.sprintf
+              "publish_copy reads its source through the raw pointer type %s, \
+               and nothing shows that it leads to live storage; pass a `&T` or \
+               `&place` instead, or write `unsafe { ... }` around the source and \
+               say why the pointer is valid (GitHub issue #2137)" (to_string t)));
+          note_type_checker_unsafe_use ()
+        end;
         name
       in
       let check_copy_records src dst =
