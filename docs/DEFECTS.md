@@ -22,7 +22,7 @@ Each row records where it came from. The periods are not equally complete:
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
 | `audit` | 2967 | 2026-10-12 .. 2026-12-26 | a row of a session audit's defect table (complete from 2026-10-11) |
-| `issue+commit` | 456 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
+| `issue+commit` | 459 | 2026-08-27 .. 2026-12-26 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 642 |
-| kernel | 753 |
+| kernel | 756 |
 | linux_user | 25 |
 | model | 53 |
 | test | 545 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 835 |
 | qemu | 60 |
 | hardware | 63 |
-| review | 1727 |
+| review | 1730 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 32 |
 | model check | 69 |
 | build check | 836 |
-| test | 695 |
+| test | 698 |
 | none | 640 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 389 | 204 | 7 | 10 | 144 | 272 | 28 | 6 | 9 | 0 | 0 | 1069 |
+| 2026-12 | 389 | 207 | 7 | 10 | 144 | 272 | 28 | 6 | 9 | 0 | 0 | 1072 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 11 | 19 | 2 | 222 | 15 | 27 | 772 | 1 | 1069 |
+| 2026-12 | 11 | 19 | 2 | 222 | 15 | 27 | 775 | 1 | 1072 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 278 | 21 | 12 | 286 | 316 | 156 | 1069 |
+| 2026-12 | 278 | 21 | 12 | 286 | 319 | 156 | 1072 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1021,3 +1021,6 @@ every total and trend below leaves them out.
 | D4961 | 2026-12-26 | tooling | the slides board check read the serial port in blocks that wait for the port's whole timeout, so its delay from key to line was rounded up to steps of 50 ms | none | #2591 |
 | D4962 | 2026-12-26 | kernel | the write count that the read-ahead run is checked against was summed over every core's 64 buckets, 256 atomic loads at each block read | test | #2591 |
 | D4963 | 2026-12-26 | kernel | every descriptor lookup asked for the process's context, which pins and unpins it, and then pinned it again; the walk to the descriptor's block did the same with each block | test | #2591 |
+| D5080 | 2026-12-26 | kernel | mmap refused MAP_FIXED for a shared mapping and took no address hint, so a program that places shared memory got EINVAL or another address | test | #1150 |
+| D5081 | 2026-12-26 | kernel | a syscall whose buffer lay on a stack page not touched yet answered EFAULT where Linux grows the stack, so the getcwd of ash's first prompt failed | test | #1170 |
+| D5082 | 2026-12-26 | kernel | every path and execve argument was copied through a buffer of 256 bytes, and a longer one was ENOENT or E2BIG though the file was there | test | #2120 |
