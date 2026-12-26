@@ -1,5 +1,6 @@
-(* Boots a Linux image on takibi-hardware's instruction-level model of the SoC,
-   with the framebuffer that the model does not have (GitHub issue #2588).
+(* Boots an image, Linux or Takibi (#2591), on takibi-hardware's
+   instruction-level model of the SoC, with the framebuffer that the model does
+   not have (GitHub issue #2588).
 
      slides_model.exe BOOT.bin SOC.dtb IMAGE --keys K1,K2.. --out DIR --max N
 
@@ -12,8 +13,9 @@
    device's memory goes to DIR/screen-<n>, n from 1: the 256 bytes of registers,
    then the whole pages of the pixels. Then the next group of keys is typed, one
    key per 20,000 instructions. After the last group's prompt the run ends with
-   status 0. A kernel panic, a trap that nothing handles and N instructions end it
-   with status 1.
+   status 0. After each group it says how many instructions passed between its
+   first key and the prompt that follows. A kernel panic, a trap that nothing
+   handles and N instructions end it with status 1.
 
    What it does not show: caches, bus and pixel timing, the scan-out, and the
    real UART's rate. Nothing here is RTL.
@@ -28,7 +30,8 @@ module Contract = Fb.Fb_contract
 
 let page = 4096
 let pixel_bytes = (Contract.size Contract.stage1 + page - 1) / page * page
-let prompt = "\n> \r\n"
+(* As Linux ends its lines, and as Takibi does. *)
+let prompts = [ "\n> \r\n"; "\n> \n" ]
 let panic = "Kernel panic"
 
 type framebuffer =
@@ -145,11 +148,15 @@ let () =
   and seen = ref 0
   and typed = ref []
   and next_key = ref 0
+  and first_key = ref None
   and groups =
     ref (if String.is_empty !keys then [] else String.split !keys ~on:',')
   in
   let at_prompt () =
     Int.incr screens;
+    Option.iter !first_key ~f:(fun first ->
+      eprintf "[model] draw %d: %d instructions\n" !screens (soc.retired - first));
+    first_key := None;
     Out_channel.write_all
       (Printf.sprintf "%s/screen-%d" !out !screens)
       ~data:(Bytes.to_string fb.registers ^ Bytes.to_string fb.pixels);
@@ -171,6 +178,7 @@ let () =
     (match !typed with
      | key :: rest when soc.retired >= !next_key ->
        Soc.receive soc (String.of_char key);
+       if Option.is_none !first_key then first_key := Some soc.retired;
        typed := rest;
        next_key := soc.retired + 20_000
      | _ -> ());
@@ -183,6 +191,6 @@ let () =
       Out_channel.flush stdout;
       seen := length;
       if ends_in panic then finish 1 "a kernel panic";
-      if ends_in prompt then at_prompt ())
+      if List.exists prompts ~f:ends_in then at_prompt ())
   done
 ;;

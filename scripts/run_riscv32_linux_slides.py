@@ -19,18 +19,24 @@ run_riscv32_linux_slides.py [--build-only | --controls] <takibi> <build-dir>
     Keys change the slides, and at each prompt the registers and the pixels that
     the model holds must be that slide of the slide file, to the pixel, palette
     and output enable included; then the program's lines must be the file's.
+    Then Takibi's own slides image boots on the same model, with the same viewer
+    and keys. It must show the same slides, and no draw may take more than
+    TAKIBI_DRAW instructions from the key to the prompt (#2591).
 
 --controls also boots images that must be refused: a slide with one wrong pixel
 that the viewer's sum does not cover, two slides exchanged, a slide file with a
-wrong magic number, no /dev/mem, and a program that says nothing.
+wrong magic number, no /dev/mem, and a program that says nothing; and a Takibi
+kernel whose lock sampler is left on, which takes more instructions.
 
 What this does not show: that the HDMI pins carry the picture, that no store
 stays in a cache on its way to the pixels, and any timing. The model has no
 caches and no scan-out. The board run has them all.
 """
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import time
 
 import run_riscv32_core_qemutest as core
@@ -62,6 +68,13 @@ FIXED = {"KBUILD_BUILD_TIMESTAMP": "2026-12-26", "KBUILD_BUILD_USER": "takibi",
 REGISTER_BYTES = 0x100  # as slides_model.ml writes them
 WAY = b"slides: the screen is mapped through /dev/mem\n"
 MAX_INSTRUCTIONS = 400000000
+# Measured on 2026-12-26: 4868863, and 7042880 before #2591; Linux takes 838659.
+# A limit against waste that nobody sees, such as a sampler that is left on: raise
+# it for a reason that the commit names, lower it when a draw gets cheaper.
+TAKIBI_DRAW = 5300000
+SAMPLER = "kernel/kernel/profile_session.tkb"
+SAMPLER_STOP = "fn irqsoff_standing_stop() { atomic_word_store(&irqsoff_standing_stopped, %d); }"
+DRAWN = re.compile(r"\[model\] draw \d+: (\d+) instructions")
 TIMEOUT = 600.0
 
 
@@ -135,7 +148,8 @@ def model_build(hardware, out):
 
 
 def model_boot(model, image, limit=MAX_INSTRUCTIONS):
-    """(refusal of the model or None, UART text, screens, seconds)."""
+    """(refusal of the model or None, UART text, screens, seconds, the
+    instructions of each draw after the first)."""
     out = image + ".screens"
     os.makedirs(out, exist_ok=True)
     for name in os.listdir(out):
@@ -148,7 +162,7 @@ def model_boot(model, image, limit=MAX_INSTRUCTIONS):
              ",".join(keys for keys, _ in harness.SLIDES_TYPED)],
             stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired as e:
-        return "the model did not end", e.stdout or b"", [], TIMEOUT
+        return "the model did not end", e.stdout or b"", [], TIMEOUT, []
     screens = []
     for n in range(1, len(os.listdir(out)) + 1):
         with open(os.path.join(out, "screen-%d" % n), "rb") as f:
@@ -157,10 +171,11 @@ def model_boot(model, image, limit=MAX_INSTRUCTIONS):
     said = done.stderr.decode(errors="replace").strip()
     print(said)
     return (said if done.returncode else None, done.stdout.replace(b"\r", b""),
-            screens, time.monotonic() - start)
+            screens, time.monotonic() - start,
+            [int(count) for count in DRAWN.findall(said)])
 
 
-def fault(bad, text, screens, deck):
+def fault(bad, text, screens, deck, way=WAY):
     """What is wrong with a run, or None. The pixels go first."""
     numbers = [1] + [number for _, number in harness.SLIDES_TYPED]
     for draw, (number, (registers, window)) in enumerate(zip(numbers, screens), 1):
@@ -174,7 +189,7 @@ def fault(bad, text, screens, deck):
         return bad
     if len(screens) != len(numbers):
         return "%d screens, not %d" % (len(screens), len(numbers))
-    if not text.endswith(WAY + core.slides_lines(deck) + b"> \n"):
+    if not text.endswith(way + core.slides_lines(deck) + b"> \n"):
         return "wrong lines"
     return None
 
@@ -202,7 +217,7 @@ def controls(takibi, hardware, model, out, deck):
          "wrong lines", WAY)]
     for name, what, change, refusal, line in runs:
         image = image_build(takibi, hardware, out, name=name, **{"deck": good, **change})
-        bad, text, screens, _ = model_boot(model, image)
+        bad, text, screens, _, _ = model_boot(model, image)
         seen = fault(bad, text, screens, deck)
         if seen is None or not seen.startswith(refusal) or line not in text:
             sys.stdout.write(text.decode(errors="replace"))
@@ -210,6 +225,32 @@ def controls(takibi, hardware, model, out, deck):
         print("control: %s: refused: %s" % (what, seen))
         sys.stdout.flush()
     return len(runs)
+
+
+def takibi_boot(takibi, model, out, deck, cwd=ROOT):
+    """Takibi's kernel on the same model: (what is wrong or None, the UART text,
+    the instructions of its dearest draw)."""
+    image = core.slides_build(takibi, out, cwd)
+    bad, text, screens, _, draws = model_boot(model, image)
+    seen = fault(bad, text.replace(core.KERNEL_WAITS, b""), screens, deck, b"")
+    if seen is None and len(draws) != len(harness.SLIDES_TYPED):
+        seen = "%d draws counted" % len(draws)
+    if seen is None and max(draws) > TAKIBI_DRAW:
+        seen = "a draw takes %d instructions and may take %d" % (max(draws), TAKIBI_DRAW)
+    return seen, text, max(draws, default=0)
+
+
+def takibi_control(takibi, model, out, deck):
+    """The sampler left on must be refused, by the limit and nothing else."""
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        tree = core.planted_tree(tmp, core.planted_texts(
+            {SAMPLER: (SAMPLER_STOP % 1, SAMPLER_STOP % 0)}))
+        seen, text, _ = takibi_boot(takibi, model, os.path.join(out, "sampler"), deck, tree)
+    if seen is None or not seen.startswith("a draw takes"):
+        sys.stdout.write(text.decode(errors="replace"))
+        fail("control: the lock sampler left on: %s" % (seen or "accepted"))
+    print("control: the lock sampler left on: refused: %s" % seen)
+    return 1
 
 
 def main(argv):
@@ -228,19 +269,25 @@ def main(argv):
     deck = slides.test_deck()
     image = image_build(takibi, hardware, out, slides.pack_deck(deck))
     model = model_build(hardware, os.path.join(out, "model"))
-    bad, text, screens, seconds = model_boot(model, image)
+    bad, text, screens, seconds, _ = model_boot(model, image)
     sys.stdout.write(text.decode(errors="replace"))
     seen = fault(bad, text, screens, deck)
     if seen:
         fail(seen)
+    seen, text, dearest = takibi_boot(takibi, model, os.path.join(out, "takibi"), deck)
+    if seen:
+        sys.stdout.write(text.decode(errors="replace"))
+        fail("Takibi's kernel: " + seen)
     if "--controls" in argv[1:]:
-        count = controls(takibi, hardware, model, out, deck)
-        report_pass(LANE + "-controls", "wrong pictures, a missing /dev/mem and a "
-                    "silent program are refused", refusals=count)
+        count = (controls(takibi, hardware, model, out, deck)
+                 + takibi_control(takibi, model, out, deck))
+        report_pass(LANE + "-controls", "wrong pictures, a missing /dev/mem, a "
+                    "silent program and a sampler left on are refused", refusals=count)
         return 0
     report_pass(LANE, "a Takibi program on Linux drew the slides through /dev/mem, "
                 "changed by typed keys, and the model's framebuffer held those of "
-                "the slide file to the pixel, in %.1fs" % seconds, screens=len(screens))
+                "the slide file to the pixel, in %.1fs; so does Takibi's kernel, "
+                "in %d instructions a draw" % (seconds, dearest), screens=len(screens))
     return 0
 
 

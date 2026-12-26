@@ -94,6 +94,10 @@ Takibi's kernel reads the same one.
 takibi-hardware's instruction-level model of the SoC with a framebuffer added.
 It compares the pixels, the palette and the output enable that the device holds
 with the slide file. It does not show the scan-out, the caches or any timing.
+Takibi's slides image then boots on the same model (#2591), and the lane counts
+the instructions from a key to the next prompt. On 2026-12-26 a slide took
+4.4 to 4.9 million on Takibi and 0.8 million on Linux; more than half of
+Takibi's are in `read`, which returns a file 1 KiB at a time.
 
 ### Showing the slides through a laptop
 
