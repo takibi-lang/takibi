@@ -158,12 +158,12 @@ def run():
         execute.condition = f"$x1 == 221 && $x7 == {frame} && $_thread == {cpu + 1}"
         reach(execute, f"cpu-{cpu}-execve")
         execute.delete()
-        allocated = gdb.Breakpoint("page_alloc")
+        allocated = gdb.Breakpoint("page_alloc_contiguous")
         allocated.thread = cpu + 1
         allocated.condition = f"(int)owner == {owner_tag}"
         reach(allocated, f"cpu-{cpu}-argv-allocation")
         allocated.delete()
-        gdb.execute("takibi-force-variant-return PageAllocResult OutOfMemory")
+        gdb.execute("takibi-force-variant-return PageRunAllocResult OutOfMemory")
         returned = gdb.Breakpoint("*kernel_syscall_resume_return")
         returned.condition = f"$x0 == {frame} && $_thread == {cpu + 1}"
         reach(returned, f"cpu-{cpu}-caller-return")

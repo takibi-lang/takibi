@@ -74,45 +74,33 @@ fn nested_exec_probe() !{unsafe} {
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
     if (svc5(NESTED_EXEC, "/nested/wide-span" as *u8 as usize,
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
-    for index: usize in 1..<9 {
-        args[index] = "extra" as *u8 as usize;
-    }
-    if (svc5(NESTED_EXEC, "/nested/4.sh" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
+    // GitHub issue #2382: 527 strings of 241 bytes, with their pointers,
+    // are 131223 bytes, past the 131072 that argv and envp may take
+    // together. A vector with no NULL before the end of the stack is
+    // refused at that limit too, or is EFAULT at an unmapped page.
     let mut large: [u8; 241];
     for index: usize in 0..<240 { large[index] = 0x78; }
     large[240] = 0;
-    args[1] = large as *u8 as usize;
-    args[2] = large as *u8 as usize;
-    for index: usize in 3..<10 { args[index] = 0; }
+    let mut many: [usize; 528];
+    for index: usize in 0..<527 { many[index] = large as *u8 as usize; }
+    many[527] = 0;
+    let past_limit: usize = many as *usize as usize;
     if (svc5(NESTED_EXEC, "/nested/4.sh" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
+             past_limit, 0, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
     // GitHub issue #2091: envp is checked as argv is. An unreadable vector
-    // and an unreadable string are EFAULT; one string past the 2048 bytes
-    // kept, and one variable past the 64, are E2BIG. args[1] is the script's
-    // argument above; from here args[4] on is the environment.
-    args[1] = 0;
-    args[2] = 0;
+    // and an unreadable string are EFAULT. args[4] on is the environment.
     args[4] = 0x7FFFFFFFF000;
     let environment: usize = vector + 32;
     if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
              vector, 0x7FFFFFFFF000, 0, 0) != 0xFFFFFFFFFFFFFFF2 ||
         svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
              vector, environment, 0, 0) != 0xFFFFFFFFFFFFFFF2) { nested_fail(src_loc()); }
-    let mut variables: [usize; 66];
-    for index: usize in 0..<65 { variables[index] = "" as *u8 as usize; }
-    variables[65] = 0;
     if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
-             vector, variables as *usize as usize, 0, 0) != 0xFFFFFFFFFFFFFFF9) {
-        nested_fail(src_loc());
-    }
-    // Nine strings of 241 bytes are 2169.
-    for index: usize in 0..<9 { variables[index] = large as *u8 as usize; }
-    variables[9] = 0;
-    if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
-             vector, variables as *usize as usize, 0, 0) != 0xFFFFFFFFFFFFFFF9) {
-        nested_fail(src_loc());
-    }
+             vector, past_limit, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
+    // argv and envp share the limit: neither half of the strings is past it.
+    many[264] = 0;
+    if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize, past_limit,
+             past_limit, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
     args[4] = 0;
     if (nested_check_executable_link(32) == false ||
         nested_check_executable_link(4) == false) { nested_fail(src_loc()); }
@@ -152,8 +140,8 @@ fn nested_exec_probe() !{unsafe} {
     }
     let line: []const u8 = bs"nested: executable link survives refused exec and fork; short copy leaves tail intact\nnested: zero device copied zeros through duplicate and inherited descriptors\nnested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok\n";
     svc5(NESTED_WRITE, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    // GitHub issue #1039: keep roughly 470 argv bytes within execve's
-    // limits but past the old initial stack's 288 bytes for strings.
+    // GitHub issue #1039: roughly 470 argv bytes, past the 288 bytes that
+    // the initial stack once had for strings.
     // The two pads are $0 and $1 of the -c script.
     let mut pad: [u8; 163];
     for index: usize in 0..<162 { pad[index] = 0x70; }

@@ -1,0 +1,184 @@
+use "kernel/mm/page.tkb";
+use "kernel/lib/byte_slice.tkb";
+use "kernel/lib/user_abi.tkb";
+use "kernel/lib/user_abi_layout.tkb";
+use "kernel/arch/@/kernel/user_abi_current.tkb";
+
+// What an exec carries from the caller's image to the new one: the path that
+// names the program, argv's strings and envp's (GitHub issues #2382, #2091).
+//
+// The pages are the top of the new image's initial stack, at the same
+// offsets. The strings are packed against their end, as they stand at the
+// end of the stack, and the room below takes the words that the mapper
+// writes once it knows the image: argc, the pointers, auxv and AT_RANDOM's
+// bytes. The path is at the very start, below anything the image gets.
+//
+// The run is as long as this exec needs. One page holds an ordinary one.
+//
+// Current limitations (2026-12-26):
+// - The pages are contiguous, so an exec with long arguments is ENOMEM when
+//   no run of that length is free.
+
+// Linux's ARG_MAX, which is what musl's sysconf(_SC_ARG_MAX) answers: the
+// strings with their NULs, and eight bytes for each one's pointer.
+const EXEC_ARGS_BYTES_MAX: usize = 131072;
+const EXEC_ARGS_POINTER_BYTES: usize = 8;
+const EXEC_ARGS_PATH_BYTES: usize = 256;
+
+// Words before the auxv vector: argc and the two NULL terminators (argv[]
+// and envp[] themselves are counted per string).
+const PROCESS_STACK_HEAD_WORDS: usize = 3;
+// auxv words, AT_NULL included: static image, dynamic image.
+const PROCESS_STACK_AUXV_WORDS_STATIC: usize = 18;
+const PROCESS_STACK_AUXV_WORDS_DYNAMIC: usize = 28;
+const PROCESS_STACK_RANDOM_BYTES: usize = 16;
+// The stack pointer is a multiple of 16.
+const PROCESS_STACK_ALIGNMENT: usize = 16;
+
+linear struct ExecArgs[run: usize] {
+    private pages: PageRunOwner[run];
+    private arguments: usize;
+    private variables: usize;
+    private argument_bytes: usize;
+    // Where the first string starts.
+    private strings: usize;
+}
+
+must_use variant ExecArgsAlloc {
+    OutOfMemory;
+    Allocated(exists run: usize. ExecArgs[run]);
+}
+
+private fn exec_args_new(pages: sink PageRunOwner[run], arguments: usize, variables: usize,
+                         argument_bytes: usize, strings: usize) -> ExecArgs[run] {
+    let mut args: ExecArgs[run] = { pages, arguments, variables, argument_bytes, strings };
+    return args;
+}
+
+// Room for argv's strings and envp's, how many there are and their bytes
+// with the NULs. The caller has held them all to EXEC_ARGS_BYTES_MAX.
+fn exec_args_alloc(arguments: usize, variables: usize, argument_bytes: usize,
+                   variable_bytes: usize)
+        -> ExecArgsAlloc !{allocates, requires_mmu, unsafe} {
+    static_assert(PROCESS_STACK_AUXV_WORDS_STATIC <= PROCESS_STACK_AUXV_WORDS_DYNAMIC,
+                  "#1039: the block is sized for the longer auxv");
+    if (argument_bytes > EXEC_ARGS_BYTES_MAX || variable_bytes > EXEC_ARGS_BYTES_MAX ||
+        arguments > EXEC_ARGS_BYTES_MAX / EXEC_ARGS_POINTER_BYTES ||
+        variables > EXEC_ARGS_BYTES_MAX / EXEC_ARGS_POINTER_BYTES) {
+        return ExecArgsAlloc::OutOfMemory;
+    }
+    let bytes: usize = argument_bytes + variable_bytes;
+    let words: usize = arguments + variables + PROCESS_STACK_HEAD_WORDS +
+                       PROCESS_STACK_AUXV_WORDS_DYNAMIC;
+    let used: usize = EXEC_ARGS_PATH_BYTES + words * EXEC_ARGS_POINTER_BYTES +
+                      PROCESS_STACK_RANDOM_BYTES + PROCESS_STACK_ALIGNMENT + bytes;
+    let page_count: usize = (used + PAGE_SIZE - 1) / PAGE_SIZE;
+    match page_alloc_contiguous(page_count, PageOwnerTag::ExecArgs) {
+        PageRunAllocResult::OutOfMemory => { return ExecArgsAlloc::OutOfMemory; }
+        PageRunAllocResult::Allocated(pages) => {
+            for index: usize in 0..<page_count {
+                zero_fill(page_run_page_bytes(pages, index) as []u8);
+            }
+            let strings: usize = page_count * PAGE_SIZE - bytes;
+            return ExecArgsAlloc::Allocated(
+                exec_args_new(pages, arguments, variables, argument_bytes, strings));
+        }
+    }
+}
+
+fn exec_args_free(args: sink ExecArgs[run]) !{unsafe} {
+    page_run_free(args.pages);
+}
+
+fn exec_args_page_count(args: borrow ExecArgs[run]) -> usize { return page_run_count(args.pages); }
+fn exec_args_arguments(args: borrow ExecArgs[run]) -> usize { return args.arguments; }
+fn exec_args_variables(args: borrow ExecArgs[run]) -> usize { return args.variables; }
+fn exec_args_strings(args: borrow ExecArgs[run]) -> usize { return args.strings; }
+
+fn exec_args_page(args: borrow ExecArgs[run], index: usize) -> [u8; PAGE_SIZE..] @ run !{unsafe} {
+    return page_run_page_bytes(args.pages, index);
+}
+
+fn exec_args_path(args: borrow ExecArgs[run]) -> [u8; 256..] @ run !{unsafe} {
+    static_assert(EXEC_ARGS_PATH_BYTES == 256, "the path's room");
+    let page: [u8; PAGE_SIZE..] = page_run_page_bytes(args.pages, 0);
+    return page[0..<256];
+}
+
+// The offset behind the last string, which is the pages' end.
+fn exec_args_end(args: borrow ExecArgs[run]) -> usize {
+    return exec_args_page_count(args) * PAGE_SIZE;
+}
+
+// Puts kernel bytes at offset `at`, or answers false when they do not fit.
+fn exec_args_store(args: borrow ExecArgs[run], at: usize, source: borrow []const u8)
+        -> bool !{unsafe} {
+    let end: usize = exec_args_end(args);
+    if (at > end || source.len > end - at) { return false; }
+    for index: usize in 0..<source.len {
+        exec_args_store_byte(args, at + index, source[index]);
+    }
+    return true;
+}
+
+// argv for an image that the kernel starts itself, one run of
+// NUL-terminated strings, with an empty environment.
+fn exec_args_of_strings(strings: borrow []const u8, arguments: usize)
+        -> ExecArgsAlloc !{allocates, requires_mmu, unsafe} {
+    match exec_args_alloc(arguments, 0, strings.len, 0) {
+        ExecArgsAlloc::OutOfMemory => { return ExecArgsAlloc::OutOfMemory; }
+        ExecArgsAlloc::Allocated(args) => {
+            if (exec_args_store(args, args.strings, strings) == false) {
+                exec_args_free(args);
+                return ExecArgsAlloc::OutOfMemory;
+            }
+            return ExecArgsAlloc::Allocated(args);
+        }
+    }
+}
+
+// argv's strings as a command line, or their start with a NUL at its end.
+// Answers how many bytes it is.
+fn exec_args_command_line(args: borrow ExecArgs[run], destination: borrow []u8)
+        -> usize !{unsafe} {
+    let length: usize = min(args.argument_bytes, destination.len);
+    for index: usize in 0..<length {
+        destination[index] = exec_args_byte(args, args.strings + index);
+    }
+    if (args.argument_bytes > destination.len && destination.len > 0) {
+        destination[destination.len - 1] = 0;
+    }
+    return length;
+}
+
+fn exec_args_byte(args: borrow ExecArgs[run], offset: usize) -> u8 !{unsafe} {
+    let within: {0..<PAGE_SIZE as usize} = offset % PAGE_SIZE;
+    let page: [u8; PAGE_SIZE..] = exec_args_page(args, offset / PAGE_SIZE);
+    return page[within];
+}
+
+fn exec_args_store_byte(args: borrow ExecArgs[run], offset: usize, value: u8) !{unsafe} {
+    let within: {0..<PAGE_SIZE as usize} = offset % PAGE_SIZE;
+    let page: [u8; PAGE_SIZE..] = exec_args_page(args, offset / PAGE_SIZE);
+    page[within] = value;
+}
+
+// GitHub issue #1563: a word is the user ABI's (kernel/lib/user_abi.tkb):
+// 8 bytes on lp64, 4 on ilp32, the low byte first.
+fn exec_args_store_word(args: borrow ExecArgs[run], offset: usize, value: u64) !{unsafe} {
+    let mut rest: u64 = value;
+    for index: usize in 0..<user_abi_word_bytes(user_abi_current()) {
+        exec_args_store_byte(args, offset + index, rest as u8);
+        rest = rest >> 8;
+    }
+}
+
+#[test_only]
+fn exec_args_load_word(args: borrow ExecArgs[run], offset: usize) -> u64 !{unsafe} {
+    let mut value: u64 = 0;
+    let bytes: usize = user_abi_word_bytes(user_abi_current());
+    for index: usize in 0..<bytes {
+        value = (value << 8) | (exec_args_byte(args, offset + bytes - 1 - index) as u64);
+    }
+    return value;
+}

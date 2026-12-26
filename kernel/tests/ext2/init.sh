@@ -108,12 +108,10 @@ if [ -e /lib/ext2-eq.enable ]; then
     # under the same marker, because these 98 directory operations cost
     # seconds per boot and only the comparing lane's postcheck reads it
     # (#1085).
-    # Absolute paths, one per exec: execve admits 15 argv entries and 512
-    # bytes, chdir accepts only `/` and `.`, and a path is at most 255 bytes
-    # (kernel/SYSCALLS.md, the syscall path buffer), so "/grow/" plus a
-    # 202-byte name fits. A 38-argument mkdir was E2BIG, and a `cd /grow`
-    # was ENOENT: they left /grow unmade, then empty, in #968's first two
-    # lands.
+    # Absolute paths, one per exec: chdir accepts only `/` and `.`, and a
+    # path is at most 255 bytes (kernel/SYSCALLS.md, the syscall path
+    # buffer), so "/grow/" plus a 202-byte name fits. A `cd /grow` was
+    # ENOENT and left /grow empty in one of #968's first lands.
     g=nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn
     /bin/mkdir /grow 2>/dev/null
     # GitHub issue #1405: each of these 98 execs maps busybox from ext2
@@ -224,7 +222,7 @@ if [ "$?" -ne 0 ]; then
 fi
 /nested/4.sh USERARG A B C D E F
 if [ "$?" -ne 0 ]; then
-    echo "nested: FAIL fifteen arguments"
+    echo "nested: FAIL seven arguments"
     exit 1
 fi
 for cpu in 0 1; do

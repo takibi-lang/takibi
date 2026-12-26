@@ -380,30 +380,27 @@ fn kernel_process_child_exec_map_result(current_authority: borrow ProcessCurrent
     }
 }
 
-// GitHub issue #693 step 5: the exec owns a page holding its argv for its
-// whole duration, allocated before anything is torn down -- by execve itself
-// since #700, before it decides ChildExec. The map path
-// takes the run lock, so argv cannot be the process record's command line
-// read under a guard held across it.
-// GitHub issue #1080: the page is the one execve allocated, carried here in
+// GitHub issue #693 step 5: the exec owns its strings for its whole
+// duration (kernel/mm/exec_args.tkb), allocated before anything is torn
+// down -- by execve itself since #700, before it decides ChildExec. The map
+// path takes the run lock, so argv cannot be the process record's command
+// line read under a guard held across it.
+// GitHub issue #1080: they are the ones execve allocated, carried here in
 // ChildExec. Only execve builds one, and it does so after setting the
-// pending mark, so neither a missing page nor a missing mark can reach here.
+// pending mark, so neither missing pages nor a missing mark can reach here.
 fn kernel_process_child_exec_prepare(reader: borrow &SyscallExt2Reader,
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        args_page: sink PageOwner[page]) -> KernelChildExecPrepareResult {
-    let args: [u8; PAGE_SIZE..] = page_bytes(args_page);
-    let mut counts: ProcessExecCounts = process_exec_counts(
-        kernel_syscall_exec_argc(), syscall_exec_args_variables(args));
+        args: borrow mut ExecArgs[run]) -> KernelChildExecPrepareResult {
     let slot: ExecWindowSlot[0] = exec_window_slot_acquire();
     let result: KernelChildExecPrepareResult =
         kernel_process_child_exec_prepare_with(reader,
-            current_authority, args[0..<PROCESS_EXEC_STRINGS_BYTES], counts,
+            current_authority, args,
             exec_windows[slot.index].bytes as []u8);
     exec_window_slot_release(slot);
     let published: KernelChildExecPrepareResult = match result {
         KernelChildExecPrepareResult::Prepared(entry) => {
             scheduled_process_publish_executable_path(
-                current_authority, args[EXEC_ARGS_PATH_OFFSET..<EXEC_ARGS_PATH_END]);
+                current_authority, exec_args_path(args));
             KernelChildExecPrepareResult::Prepared(entry)
         }
         KernelChildExecPrepareResult::CloneVmMissing => {
@@ -440,13 +437,12 @@ fn kernel_process_child_exec_prepare(reader: borrow &SyscallExt2Reader,
             KernelChildExecPrepareResult::ReserveOutOfMemory
         }
     };
-    page_free(args_page);
     return published;
 }
 
 private fn kernel_process_child_exec_prepare_with(reader: borrow &SyscallExt2Reader,
-        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        counts: ProcessExecCounts, windows: [u8; EXEC_WINDOWS_SIZE..])
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], args: borrow mut ExecArgs[run],
+        windows: [u8; EXEC_WINDOWS_SIZE..])
         -> KernelChildExecPrepareResult borrows(windows) {
     kernel_process_trace_exec_prepare();
     if (kernel_syscall_persistent_shell_active()) {
@@ -469,7 +465,7 @@ private fn kernel_process_child_exec_prepare_with(reader: borrow &SyscallExt2Rea
     let mut resolved: ExecImageResolveResult =
         kernel_exec_resolve_ext2_exec(&mount, windows);
     let result: KernelChildExecPrepareResult =
-        kernel_process_child_exec_reserved(current_authority, argv, counts, &mount,
+        kernel_process_child_exec_reserved(current_authority, args, &mount,
             &resolved);
     match resolved {
         ExecImageResolveResult::NoInode => {}
@@ -483,25 +479,26 @@ private fn kernel_process_child_exec_prepare_with(reader: borrow &SyscallExt2Rea
 
 // The page and leaf-table bounds of the resolved images; (0, 0) when nothing
 // was resolved (the caller has already returned for those cases).
-private fn kernel_process_child_exec_bound(resolved: borrow &ExecImageResolveResult)
+private fn kernel_process_child_exec_bound(resolved: borrow &ExecImageResolveResult,
+                                           args: borrow mut ExecArgs[run])
         -> (usize, usize) {
     match *resolved {
         ExecImageResolveResult::NoInode => { return (0, 0); }
         ExecImageResolveResult::Unreadable => { return (0, 0); }
         ExecImageResolveResult::Invalid => { return (0, 0); }
         ExecImageResolveResult::Static(image) => {
-            return process_image_exec_bound_static(&image.plan);
+            return process_image_exec_bound_static(&image.plan, args);
         }
         ExecImageResolveResult::Dynamic(images) => {
             return process_image_exec_bound_pair(
                 &images.primary.plan, &images.interpreter.plan,
-                kernel_exec_interpreter_bias(&images.primary.plan));
+                kernel_exec_interpreter_bias(&images.primary.plan), args);
         }
     }
 }
 
-private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        counts: ProcessExecCounts, mount: borrow &Ext2Mount, resolved: borrow &ExecImageResolveResult)
+private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], args: borrow mut ExecArgs[run],
+        mount: borrow &Ext2Mount, resolved: borrow &ExecImageResolveResult)
         -> KernelChildExecPrepareResult {
     // From the pathname's inode only (#1065).
     match *resolved {
@@ -517,7 +514,7 @@ private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessC
         ExecImageResolveResult::Static(_) => {}
         ExecImageResolveResult::Dynamic(_) => {}
     }
-    let (bound, leaf_table_bound) = kernel_process_child_exec_bound(resolved);
+    let (bound, leaf_table_bound) = kernel_process_child_exec_bound(resolved, args);
     match page_reserve(bound) {
         PageReserveResult::Refused => {
             return KernelChildExecPrepareResult::ReserveOutOfMemory;
@@ -532,7 +529,7 @@ private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessC
                 AddressSpaceLeafTableExecReserve::Reserved(held) => { held }
             };
             let result: KernelChildExecPrepareResult =
-                kernel_process_child_exec_commit(current_authority, argv, counts,
+                kernel_process_child_exec_commit(current_authority, args,
                     mount, resolved, reservation, slots);
             address_space_leaf_table_exec_reserve_end(current_authority, slots);
             if (page_reservation_release(reservation) != 0) {
@@ -555,8 +552,8 @@ fn kernel_exec_reserve_undercount_value() -> usize {
 
 // Past the reservation: the point of no return is the teardown below, and
 // every failure after it ends the process (kernel_syscall_child_exec_return).
-private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        counts: ProcessExecCounts, mount: borrow &Ext2Mount, resolved: borrow &ExecImageResolveResult,
+private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], args: borrow mut ExecArgs[run],
+        mount: borrow &Ext2Mount, resolved: borrow &ExecImageResolveResult,
         reservation: borrow PageReservation[0],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[current_process])
         -> KernelChildExecPrepareResult {
@@ -581,8 +578,8 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
         ExecImageResolveResult::Static(image) => {
             return kernel_process_child_exec_map_result(current_authority,
                 process_image_map_ext2_in_root(
-                    &image.plan, mount, image.inode, image.file_length, argv,
-                    counts, child_space, reservation, leaf_table_slots), child_space, reservation);
+                    &image.plan, mount, image.inode, image.file_length, args,
+                    child_space, reservation, leaf_table_slots), child_space, reservation);
         }
         ExecImageResolveResult::Dynamic(images) => {
             match process_image_pair_map_ext2_in_root(
@@ -595,8 +592,7 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
                     images.interpreter.inode,
                     images.interpreter.file_length,
                     kernel_exec_interpreter_bias(&images.primary.plan),
-                    argv,
-                    counts,
+                    args,
                     child_space, reservation, leaf_table_slots) {
                 ProcessImagePairProbeResult::Invalid => {
                     return KernelChildExecPrepareResult::DynamicPairInvalid;
@@ -723,14 +719,23 @@ fn kernel_init_process_start(mount: borrow &Ext2Mount)
     };
     kernel_boot_log("rootfs image: ext2 /bin/busybox.static ready\n");
     let mut init_slot: ProcessSlot = kernel_process_init_slot(init);
+    let mut args = match exec_args_of_strings(bs"bin/busybox.static\0init\0", 2) {
+        ExecArgsAlloc::OutOfMemory => {
+            exec_window_slot_release(window);
+            kernel_boot_log("init: no page for argv\n");
+            return KernelInitStartResult::NotStarted;
+        }
+        ExecArgsAlloc::Allocated(made) => { made }
+    };
     let ordinary_reservation = page_allocation_ordinary();
     let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
     let mut source: ProcessImageSourceState =
         process_image_ext2_source(mount, image.inode, image.file_length);
     let mapped = process_image_map_in_root(
             &image.plan, &source,
-            bs"bin/busybox.static\0init\0", process_exec_counts(2, 0),
+            args,
             scheduled_process_address_space_root_lookup(init_slot), ordinary_reservation, leaf_table_slots);
+    exec_args_free(args);
     exec_window_slot_release(window);
     address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
     page_allocation_ordinary_end(ordinary_reservation);

@@ -10,6 +10,7 @@ use "kernel/kernel/process.tkb";
 use "kernel/fs/elf_plan.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
+use "kernel/mm/exec_args.tkb";
 use "kernel/mm/process_image.tkb";
 use "kernel/printk/log.tkb";
 use "kernel/init/init_process.tkb";
@@ -32,16 +33,23 @@ fn kernel_init_program_start(init: ProcessHandle, file: []const u8, argv: borrow
         kernel_boot_log("init: the program asks for an interpreter\n");
         return KernelInitStartResult::NotStarted;
     }
+    let mut args = match exec_args_of_strings(argv, argc) {
+        ExecArgsAlloc::OutOfMemory => {
+            kernel_boot_log("init: no page for argv\n");
+            return KernelInitStartResult::NotStarted;
+        }
+        ExecArgsAlloc::Allocated(made) => { made }
+    };
     let reservation = page_allocation_ordinary();
     let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] =
         address_space_leaf_table_slots_ordinary();
     let mut source: ProcessImageSourceState = ProcessImageSourceState::Absent;
-    let mapped = process_image_map_in_root(&plan, &source, argv,
-        process_exec_counts(argc, 0),
+    let mapped = process_image_map_in_root(&plan, &source, args,
         scheduled_process_address_space_root_lookup(kernel_process_init_slot(init)),
         reservation, leaf_table_slots);
     address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
     page_allocation_ordinary_end(reservation);
+    exec_args_free(args);
     match mapped {
         ProcessImageMapResult::InvalidImage => {
             kernel_boot_log("init: the program could not be mapped\n");

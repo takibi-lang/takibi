@@ -129,7 +129,11 @@ private fn refusals() -> usize !{unsafe} {
     if (execve(second, 0x80200000) != EFAULT) { return 10; }
     vector[0] = 0x80200000;
     if (execve(second, argv) != EFAULT) { return 11; }
-    for k: usize in 0..<16 { vector[k] = address_of("x") as u32; }
+    // Sixteen of these are more than ARG_MAX, 128 KiB.
+    let mut long: [u8; 8193];
+    for k: usize in 0..<8192 { long[k] = 120; }
+    long[8192] = 0;
+    for k: usize in 0..<16 { vector[k] = ((long as *u8) as usize) as u32; }
     vector[16] = 0;
     if (execve(second, argv) != E2BIG) { return 12; }
     if (atomic_word_load(&kept) != 0x1234 || action_is(SIGUSR1, HANDLER) == false) { return 13; }
