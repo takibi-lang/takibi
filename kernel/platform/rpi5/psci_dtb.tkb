@@ -1,3 +1,4 @@
+use "kernel/arch/@/boot/boot_extern.tkb";
 must_use variant Rpi5PsciDtbResult {
     Invalid;
     Missing;
@@ -9,7 +10,7 @@ must_use variant Rpi5PsciDtbResult {
 let mut rpi5_psci_use_hvc: BootOnce(bool);
 
 fn rpi5_psci_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5PsciDtbResult !{unsafe} {
-    match fdt_find_psci_method(boot_dtb_address_read()) {
+    match fdt_find_psci_method(boot_dtb()) {
         FdtPsciMethodResult::Invalid => {
             return Rpi5PsciDtbResult::Invalid;
         }

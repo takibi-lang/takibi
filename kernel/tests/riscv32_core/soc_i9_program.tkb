@@ -3,6 +3,7 @@
 // riscv32-core-soc-slides decodes what the SoC's HDMI pins then send.
 //
 // Current limitations (2026-12-24): those of soc_i9_run.tkb.
+use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/tests/riscv32_core/soc_i9_run.tkb";
 use "kernel/tests/riscv32_core/core_program.tkb";
 use "kernel/kernel/process.tkb";
@@ -12,7 +13,7 @@ private let program_file = embed_file("kernel/build/riscv32_core/program.elf");
 
 #[test_only]
 fn main(hartid: usize, dtb: usize) !{unsafe} {
-    soc_i9_start(dtb);
+    soc_i9_start(boot_dtb());
     core_program_start(kernel_process_init_create(), program_file as []const u8, bs"first\0");
     core_program_run();
 }

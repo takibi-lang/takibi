@@ -6,7 +6,7 @@ use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/boot_extern.tkb";
 
 fn platform_memory_detect() -> PlatformMemoryResult !{unsafe} {
-    match fdt_detect_memory(boot_dtb_address_read()) {
+    match fdt_detect_memory(boot_dtb()) {
         FdtMemoryResult::Invalid => {
             return PlatformMemoryResult::InvalidDtb;
         }

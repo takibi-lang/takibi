@@ -2,6 +2,9 @@
 // describes three controllers with the same compatible string; status
 // selects PCIe2, the one connected to RP1.
 
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+
 must_use variant Rpi5PcieDtbResult {
     Invalid;
     Missing;
@@ -9,7 +12,7 @@ must_use variant Rpi5PcieDtbResult {
 }
 
 fn rpi5_pcie2_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5PcieDtbResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(dtb, bs"brcm,bcm2712-pcie") {
         FdtDeviceRegionResult::Invalid => {
             boot_once_set(&rpi5_pcie2_dtb_status, phase, 1);

@@ -5,6 +5,7 @@
 // registers through them; nothing else here is meant to grow. Each `unsafe`
 // says that the window is that device's and is attached here only.
 
+use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
 use "kernel/platform/qemu/fan_absent.tkb";
@@ -73,7 +74,7 @@ must_use variant QemuVirtioDtbResult {
 // GitHub issue #1013: the DTB's PSCI method, read by every CPU_ON.
 let mut qemu_psci_use_hvc: BootOnce(bool);
 
-fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: usize)
+fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: FdtBlob)
         -> QemuVirtioDtbResult !{unsafe} {
     let mut index: usize = 0;
     let mut net_found: bool = false;
@@ -145,7 +146,7 @@ fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: usize)
 }
 
 fn qemu_boot_devices_apply_dtb(phase: borrow BootPhase[boot]) -> QemuBootDevicesResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(dtb, bs"arm,pl011") {
         FdtDeviceRegionResult::Invalid => {
             return QemuBootDevicesResult::Invalid;

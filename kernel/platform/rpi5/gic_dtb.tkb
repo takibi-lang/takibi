@@ -1,3 +1,5 @@
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
 must_use variant Rpi5GicDtbResult {
     Invalid;
     Missing;
@@ -5,7 +7,7 @@ must_use variant Rpi5GicDtbResult {
 }
 
 fn rpi5_gic_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5GicDtbResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_gicv2_regions(dtb, bs"arm,gic-400") {
         FdtGicV2RegionsResult::Invalid => {
             boot_once_set(&rpi5_gic_dtb_status, phase, 1);

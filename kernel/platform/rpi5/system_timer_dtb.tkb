@@ -3,6 +3,9 @@
 // the first SoC-direct device a real DTB consumer without changing that
 // established driver choice.
 
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+
 const RPI5_SYSTEM_TIMER_BASE: usize = 0x107c003000;
 const RPI5_SYSTEM_TIMER_CLO_OFFSET: usize = 0x04;
 const RPI5_SYSTEM_TIMER_SAMPLE_TICKS: usize = 10000;
@@ -22,7 +25,7 @@ must_use variant Rpi5SystemTimerDtbResult {
 
 fn rpi5_system_timer_verify_boot_dtb(phase: borrow BootPhase[boot])
         -> Rpi5SystemTimerDtbResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(
             dtb, bs"brcm,bcm2835-system-timer") {
         FdtDeviceRegionResult::Invalid => {

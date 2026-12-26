@@ -4,8 +4,10 @@
 // A usable DTB is part of this platform's boot contract, exactly as it is on
 // RPi5. The page allocator applies this normalized map after bootstrap page
 // tables have brought the MMU up and before any workload allocation.
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
 fn platform_memory_detect() -> PlatformMemoryResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     let detected: FdtMemoryResult = fdt_detect_memory(dtb);
     match detected {
         FdtMemoryResult::Invalid => {

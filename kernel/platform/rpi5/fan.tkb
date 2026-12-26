@@ -1,3 +1,4 @@
+use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/kernel/fan_policy.tkb";
 use "kernel/kernel/online_cores.tkb";
@@ -109,7 +110,7 @@ must_use variant Rpi5AvsDtbResult {
 // Compares the boot DTB's AVS monitor with the board's address and attaches
 // its window. A refusal is not fatal: the kernel only loses the sensor.
 fn rpi5_avs_verify_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5AvsDtbResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(dtb, bs"brcm,bcm2711-avs-monitor") {
         FdtDeviceRegionResult::Invalid => { return Rpi5AvsDtbResult::Invalid; }
         FdtDeviceRegionResult::NotFound => { return Rpi5AvsDtbResult::Missing; }

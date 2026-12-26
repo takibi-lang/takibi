@@ -68,7 +68,7 @@ private fn random_key_set(phase: borrow BootPhase[boot], seed0: u64, seed1: u64)
 
 // Boot core only, before the secondaries.
 fn random_key_init(phase: borrow BootPhase[boot]) !{unsafe} {
-    match fdt_find_boot_seed(boot_dtb_address_read()) {
+    match fdt_find_boot_seed(boot_dtb()) {
         FdtBootSeedResult::Found(seed) => {
             random_key_set(phase, seed.word0 as u64, seed.word1 as u64);
         }

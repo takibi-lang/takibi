@@ -3,8 +3,11 @@
 // passes that physical address to the injected kernel in x0. A usable DTB is
 // therefore part of this platform's boot contract, just as it is for QEMU.
 
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+
 fn platform_memory_detect() -> PlatformMemoryResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     let detected: FdtMemoryResult = fdt_detect_memory(dtb);
     match detected {
         FdtMemoryResult::Invalid => {

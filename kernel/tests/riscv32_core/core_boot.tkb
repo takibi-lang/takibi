@@ -96,21 +96,28 @@ fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
 const SOC_DTB_ADDRESS: usize = 0x20200000;
 
 #[test_only]
+fn soc_dtb() -> FdtBlob !{unsafe} {
+    // The runner puts a whole tree there, and nobody writes the flash.
+    return unsafe { fdt_blob_at(SOC_DTB_ADDRESS) };
+}
+
+#[test_only]
 fn soc_dtb_check() !{unsafe} {
+    let mut tree: FdtBlob = soc_dtb();
     let mut uart_source: usize = 0;
-    match fdt_find_compatible_one_cell_interrupt(SOC_DTB_ADDRESS, bs"ns16550a") {
+    match fdt_find_compatible_one_cell_interrupt(tree, bs"ns16550a") {
         FdtOneCellInterruptResult::Found(source) => { uart_source = source; }
         FdtOneCellInterruptResult::NotFound => {}
         FdtOneCellInterruptResult::Invalid => {}
     }
     let mut context: usize = 0;
-    match fdt_find_plic_s_context(SOC_DTB_ADDRESS, 0) {
+    match fdt_find_plic_s_context(tree, 0) {
         FdtPlicContextResult::Found(index) => { context = index; }
         FdtPlicContextResult::NotFound => {}
         FdtPlicContextResult::Invalid => {}
     }
     let mut harts: usize = 0;
-    match fdt_count_harts(SOC_DTB_ADDRESS) {
+    match fdt_count_harts(tree) {
         FdtHartCountResult::Found(count) => { harts = count; }
         FdtHartCountResult::NotFound => {}
         FdtHartCountResult::Invalid => {}
@@ -138,8 +145,9 @@ extern fn core_stack_descend(sp: usize, low: usize) !{unsafe};
 // a return is the failure.
 #[test_only]
 fn stack_overflow_asked() !{unsafe} {
+    let mut tree: FdtBlob = soc_dtb();
     let FdtDeviceRegionResult::Found(node) =
-        fdt_find_compatible_reg(SOC_DTB_ADDRESS, bs"takibi-test,stack-overflow") else {
+        fdt_find_compatible_reg(tree, bs"takibi-test,stack-overflow") else {
         FdtDeviceRegionResult::NotFound => { return; }
         FdtDeviceRegionResult::Invalid => { return; }
     };

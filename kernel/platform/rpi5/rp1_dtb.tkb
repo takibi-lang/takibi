@@ -2,6 +2,9 @@
 // address remains only as a validation boundary and as the emergency output
 // path used to explain an invalid DTB before the kernel halts.
 
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+
 must_use variant Rpi5Rp1UartDtbResult {
     Invalid;
     Missing;
@@ -9,7 +12,7 @@ must_use variant Rpi5Rp1UartDtbResult {
 }
 
 fn rpi5_rp1_uart_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5Rp1UartDtbResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_pcie_reg(dtb, bs"arm,pl011-axi") {
         FdtDeviceRegionResult::Invalid => {
             boot_once_set(&rpi5_uart_dtb_status, phase, 1);

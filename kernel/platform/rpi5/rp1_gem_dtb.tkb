@@ -1,3 +1,5 @@
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
 must_use variant Rpi5GemDtbResult {
     Invalid;
     Missing;
@@ -5,7 +7,7 @@ must_use variant Rpi5GemDtbResult {
 }
 
 fn rpi5_gem_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5GemDtbResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     let mut gem_base: usize = 0;
     let mut clocks_base: usize = 0;
 

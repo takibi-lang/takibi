@@ -50,11 +50,13 @@ fn sweep(first: sink region(u8)[a, n],
         }
     }
     let mut walked: [usize; MIXED_SLOTS];
-    let mut slot: usize = region_pool_first_unproven(&mixed);
+    // Nobody else uses this program's pools, and no slot is freed in the walk;
+    // the read of a generation further down stands on the same.
+    let mut slot: usize = unsafe { region_pool_first_unproven(&mixed) };
     for i: usize in 0..<MIXED_SLOTS {
         walked[i] = slot;
         if (slot != 0) {
-            slot = region_pool_next_unproven(&mixed, slot);
+            slot = unsafe { region_pool_next_unproven(&mixed, slot) };
         }
     }
     let mut wrong: usize = 0;
@@ -245,7 +247,7 @@ fn test_held_out() !{unsafe} {
                     if (is_out) { uart_puts("yes"); } else { uart_puts("no"); }
                     if (region_pool_holds(guard, at)) { uart_puts(" yes\n"); } else { uart_puts(" no\n"); }
                     uart_puts("generation while out: ");
-                    uart_print(region_pool_generation_unproven__Rec(&pool, at));
+                    uart_print(unsafe { region_pool_generation_unproven__Rec(&pool, at) });
                     uart_puts("\n");
                     region_free(guard, out);
                 }

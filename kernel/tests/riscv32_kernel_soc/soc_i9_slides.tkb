@@ -12,6 +12,7 @@
 // It never returns, so the harness's Sv32 and user steps do not run here;
 // soc_i9.tkb and soc_i9_fb.tkb run them.
 
+use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/tests/riscv32_kernel_soc/harness.tkb";
 use "kernel/drivers/video/slide_view.tkb";
 use "kernel/tests/riscv32_bare/fb_check.tkb";
@@ -86,7 +87,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     }
     let fb: FbAttach = fb_attach(phase);
     boot_phase_end(phase);
-    harness_start(dtb);
+    harness_start(boot_dtb());
     if (fb_check_attached(fb) == false) {
         stop();
     }

@@ -68,7 +68,7 @@ must_use variant RiscvPlicContextResult[hart: usize] {
     Found(RiscvPlicContext[hart]);
 }
 
-fn riscv_plic_context(dtb: usize, hart: {0..<RISCV_MAX_HARTS as usize})
+fn riscv_plic_context(dtb: FdtBlob, hart: {0..<RISCV_MAX_HARTS as usize})
         -> RiscvPlicContextResult[hart] !{unsafe} {
     match fdt_find_plic_s_context(dtb, hart) {
         FdtPlicContextResult::Invalid => { return RiscvPlicContextResult::Invalid; }

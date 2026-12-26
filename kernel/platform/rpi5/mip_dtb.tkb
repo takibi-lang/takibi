@@ -1,3 +1,5 @@
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
 must_use variant Rpi5MipDtbResult {
     Invalid;
     Missing;
@@ -5,7 +7,7 @@ must_use variant Rpi5MipDtbResult {
 }
 
 fn rpi5_mip0_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5MipDtbResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_mip_regions(
             dtb, bs"brcm,bcm2712-mip", 0x1000130000) {
         FdtMipRegionsResult::Invalid => {

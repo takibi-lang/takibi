@@ -35,6 +35,7 @@
 // A user page fault prints a FAIL line naming scause and stops the same
 // way, so the runner's controls can require it.
 
+use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/arch/@/kernel/trap.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
@@ -485,7 +486,7 @@ fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
     }
 }
 
-fn traps_check(dtb: usize) !{unsafe} {
+fn traps_check(dtb: FdtBlob) !{unsafe} {
     let mut ticks: usize = 0;
     match fdt_find_timebase_frequency(dtb) {
         FdtTimebaseResult::Found(hz) => { ticks = hz / TIMER_MS_PER_SECOND; }
@@ -908,7 +909,7 @@ fn memory_check(dtb: usize) !{unsafe} {
     uart_puts(memory_pass_line());
 }
 
-fn ipi_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
+fn ipi_attach(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsafe} {
     match fdt_find_compatible_reg(dtb, bs"riscv,aclint-sswi") {
         FdtDeviceRegionResult::Found(region) => {
             return riscv_sswi_attach(phase, region.base, region.size);
@@ -918,7 +919,7 @@ fn ipi_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
     }
 }
 
-fn ring_check(dtb: usize, ipi_ready: bool) {
+fn ring_check(dtb: FdtBlob, ipi_ready: bool) {
     if (ipi_ready == false) {
         uart_puts(ipi_no_sswi_line());
         stop();
@@ -1009,7 +1010,7 @@ fn dma_check() !{unsafe} {
 // GitHub issue #1844 slice 4: QEMU virt wires UART0 to PLIC source 10.
 const PLIC_UART_SOURCE: usize = 10;
 
-fn plic_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
+fn plic_attach(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsafe} {
     match fdt_find_compatible_reg(dtb, bs"riscv,plic0") {
         FdtDeviceRegionResult::Found(region) => {
             return riscv_plic_attach(phase, region.base, region.size);
@@ -1026,7 +1027,7 @@ fn plic_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
 // and a second claim must find nothing. (QEMU 8.2's PLIC latches pending
 // on the line's rising edge, so the second claim does not show that the
 // silence came first; the RISC-V PLIC spec's gateway would re-pend.)
-fn plic_check(plic_ready: bool, plic_dtb: usize) !{unsafe} {
+fn plic_check(plic_ready: bool, plic_dtb: FdtBlob) !{unsafe} {
     if (plic_ready == false) {
         uart_puts(plic_missing_line());
         stop();
@@ -1305,10 +1306,11 @@ fn context_check() !{unsafe} {
 
 #[test_only]
 fn main(hartid: usize, dtb: usize) !{unsafe} {
+    let mut tree: FdtBlob = boot_dtb();
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase) && finisher_attach(phase);
-    let ipi_ready: bool = ipi_attach(phase, dtb);
-    let plic_ready: bool = plic_attach(phase, dtb);
+    let ipi_ready: bool = ipi_attach(phase, tree);
+    let plic_ready: bool = plic_attach(phase, tree);
     boot_phase_end(phase);
     if (attached == false) {
         // No console or no finisher: the runner's timeout reports it.
@@ -1316,14 +1318,14 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     }
     uart_puts(boot_line());
     frames_check();
-    traps_check(dtb);
-    ring_check(dtb, ipi_ready);
+    traps_check(tree);
+    ring_check(tree, ipi_ready);
     timers_check();
     stops_check();
     event_check();
     preempt_spin_check();
     dma_check();
-    plic_check(plic_ready, dtb);
+    plic_check(plic_ready, tree);
     for i: usize in 0..<16 {
         atomic_word_store(&user_code_page[i], USER_PROGRAM[i] as usize);
     }

@@ -2,8 +2,9 @@
 //
 // The input is an untrusted physical boot boundary: firmware, QEMU, or a
 // debugger-assisted loader supplies its address.  Every offset and length is
-// checked against the blob's totalsize before a byte is read.  Raw pointers
-// are deliberate here because no Takibi array owns firmware-provided memory.
+// checked against the blob's totalsize before a byte is read.  The address is
+// stated once, by the caller of fdt_blob_at.  Raw pointers are deliberate here
+// because no Takibi array owns firmware-provided memory.
 //
 // FdtMemoryMap is a view over the validated blob rather than a fixed-capacity
 // array. region_at() repeatedly rescans the structure block while sweeping its
@@ -21,13 +22,26 @@ const FDT_PROP: usize = 3;
 const FDT_NOP: usize = 4;
 const FDT_END: usize = 9;
 
+// A device tree in memory. The readers below take one, so none of them can be
+// given a number (GitHub issue #2137).
+struct FdtBlob { private address: usize; }
+
+// Unsafe: the caller shows that a device tree is at `address`, or at least 40
+// readable bytes that do not start as one, and that nobody changes or frees it
+// while the blob or a result that was read from it is used. The offsets inside
+// the tree need no trust: each is checked against its size.
+inline unsafe fn fdt_blob_at(address: usize) -> FdtBlob {
+    let mut blob: FdtBlob = { address };
+    return blob;
+}
+
 struct PhysicalMemoryRegion {
     base: usize;
     size: usize;
 }
 
 struct FdtMemoryMap {
-    private dtb: usize;
+    private dtb: FdtBlob;
     private raw_region_count: usize;
     private reservation_count: usize;
     private tree_reservation_count: usize;
@@ -59,7 +73,7 @@ must_use variant FdtMemoryRegionResult {
 struct FdtDeviceRegion {
     base: usize;
     size: usize;
-    private dtb: usize;
+    private dtb: FdtBlob;
     private reg_offset: usize;
     private reg_length: usize;
     private address_cells: usize;
@@ -208,15 +222,15 @@ private(riscv_fdt) fn fdt_range_valid(total: usize, offset: usize, length: usize
     return offset <= total && length <= total - offset;
 }
 
-private(riscv_fdt) fn fdt_read_u8(base: usize, total: usize, offset: usize) -> usize
+private(riscv_fdt) fn fdt_read_u8(base: FdtBlob, total: usize, offset: usize) -> usize
         !{unsafe} {
     if (fdt_range_valid(total, offset, 1) == false ||
-        base > ~(0 as usize) - offset) { return 0; }
-    // The blob has `total` bytes at `base`, and the offset is inside it.
-    return unsafe { *((base + offset) as *u8) } as usize;
+        base.address > ~(0 as usize) - offset) { return 0; }
+    // The blob has `total` bytes at its address, and the offset is inside it.
+    return unsafe { *((base.address + offset) as *u8) } as usize;
 }
 
-private(riscv_fdt) fn fdt_read_be32(base: usize, total: usize, offset: usize) -> usize
+private(riscv_fdt) fn fdt_read_be32(base: FdtBlob, total: usize, offset: usize) -> usize
         !{unsafe} {
     if (fdt_range_valid(total, offset, 4) == false) { return 0; }
     return (fdt_read_u8(base, total, offset) << 24) |
@@ -225,7 +239,7 @@ private(riscv_fdt) fn fdt_read_be32(base: usize, total: usize, offset: usize) ->
            fdt_read_u8(base, total, offset + 3);
 }
 
-private fn fdt_read_be64(base: usize, total: usize, offset: usize) -> u64
+private fn fdt_read_be64(base: FdtBlob, total: usize, offset: usize) -> u64
         !{unsafe} {
     if (fdt_range_valid(total, offset, 8) == false) { return 0; }
     return ((fdt_read_be32(base, total, offset) as u64) << 32) |
@@ -244,7 +258,7 @@ private fn fdt_reachable_size(address: u64, size: u64) -> usize {
     return size as usize;
 }
 
-private fn fdt_scan_reservations(base: usize, total: usize, wanted: usize)
+private fn fdt_scan_reservations(base: FdtBlob, total: usize, wanted: usize)
         -> FdtReservationScanResult !{unsafe} {
     let offset: usize = fdt_read_be32(base, total, 16);
     if ((offset & 7) != 0 || offset < FDT_HEADER_SIZE || offset > total) {
@@ -287,7 +301,7 @@ private(riscv_fdt) fn fdt_align4(value: usize) -> usize {
     return (value + 3) & ~(0x3 as usize);
 }
 
-private(riscv_fdt) fn fdt_string_is(base: usize, total: usize, offset: usize,
+private(riscv_fdt) fn fdt_string_is(base: FdtBlob, total: usize, offset: usize,
                          expected: []const u8) -> bool !{unsafe} {
     if (offset > total || expected.len >= total - offset) { return false; }
     for i: usize in 0..<expected.len {
@@ -298,7 +312,7 @@ private(riscv_fdt) fn fdt_string_is(base: usize, total: usize, offset: usize,
     return fdt_read_u8(base, total, offset + expected.len) == 0;
 }
 
-private(riscv_fdt) fn fdt_string_list_contains(base: usize, total: usize, offset: usize,
+private(riscv_fdt) fn fdt_string_list_contains(base: FdtBlob, total: usize, offset: usize,
                                     length: usize, wanted: []const u8)
         -> bool !{unsafe} {
     if (fdt_range_valid(total, offset, length) == false) { return false; }
@@ -319,7 +333,7 @@ private(riscv_fdt) fn fdt_string_list_contains(base: usize, total: usize, offset
     return false;
 }
 
-private fn fdt_node_is_memory(base: usize, total: usize, offset: usize)
+private fn fdt_node_is_memory(base: FdtBlob, total: usize, offset: usize)
         -> bool !{unsafe} {
     let name: [const u8; 6..] = bs"memory";
     if (fdt_range_valid(total, offset, 7) == false) { return false; }
@@ -332,7 +346,7 @@ private fn fdt_node_is_memory(base: usize, total: usize, offset: usize)
     return suffix == 0 || suffix == '@' as usize;
 }
 
-private fn fdt_node_is_reserved_memory(base: usize, total: usize,
+private fn fdt_node_is_reserved_memory(base: FdtBlob, total: usize,
                                        offset: usize) -> bool !{unsafe} {
     let name: [const u8; 15..] = bs"reserved-memory";
     if (fdt_range_valid(total, offset, 16) == false) { return false; }
@@ -345,7 +359,7 @@ private fn fdt_node_is_reserved_memory(base: usize, total: usize,
     return suffix == 0 || suffix == '@' as usize;
 }
 
-private fn fdt_cells_u64(base: usize, total: usize, offset: usize,
+private fn fdt_cells_u64(base: FdtBlob, total: usize, offset: usize,
                          cells: usize) -> u64 !{unsafe} {
     if (cells == 1) { return fdt_read_be32(base, total, offset) as u64; }
     if (cells == 2) { return fdt_read_be64(base, total, offset); }
@@ -355,7 +369,7 @@ private fn fdt_cells_u64(base: usize, total: usize, offset: usize,
 // A device's address or size. A value that a 32-bit usize cannot hold becomes
 // the largest one (#2201), never its low half: no region of a byte or more
 // starts there, so the callers' range tests refuse an address out of reach.
-private fn fdt_cells_value(base: usize, total: usize, offset: usize,
+private fn fdt_cells_value(base: FdtBlob, total: usize, offset: usize,
                            cells: usize) -> usize !{unsafe} {
     let value: u64 = fdt_cells_u64(base, total, offset, cells);
     if (value > ~(0 as usize) as u64) { return ~(0 as usize); }
@@ -388,7 +402,7 @@ private fn fdt_ranges_length_valid(length: usize, child_cells: usize,
     return false;
 }
 
-private fn fdt_scan_memory(base: usize, wanted: usize)
+private fn fdt_scan_memory(base: FdtBlob, wanted: usize)
         -> FdtScanResult !{unsafe} {
     // A zero physical address is valid: QEMU virt places its generated FDT
     // there.  Validate content, never use the address as an absence sentinel.
@@ -575,7 +589,7 @@ private fn fdt_scan_memory(base: usize, wanted: usize)
     return FdtScanResult::Invalid;
 }
 
-private fn fdt_scan_tree_reservations(base: usize, wanted: usize)
+private fn fdt_scan_tree_reservations(base: FdtBlob, wanted: usize)
         -> FdtReservationScanResult !{unsafe} {
     if (fdt_read_be32(base, FDT_HEADER_SIZE, 0) != FDT_MAGIC) {
         return FdtReservationScanResult::Invalid;
@@ -749,7 +763,7 @@ private fn fdt_scan_tree_reservations(base: usize, wanted: usize)
 }
 
 private fn fdt_find_compatible_reg_bounded(
-        base: usize, compatible: []const u8, pcie_nested_only: bool,
+        base: FdtBlob, compatible: []const u8, pcie_nested_only: bool,
         required_candidate_base: usize, required_nested_base: usize,
         allow_root_without_reg: bool, required_candidate_index: usize)
         -> FdtDeviceRegionResult !{unsafe} {
@@ -1309,28 +1323,28 @@ private fn fdt_find_compatible_reg_bounded(
     return FdtDeviceRegionResult::Invalid;
 }
 
-fn fdt_find_compatible_reg(base: usize, compatible: []const u8)
+fn fdt_find_compatible_reg(base: FdtBlob, compatible: []const u8)
         -> FdtDeviceRegionResult !{unsafe} {
     return fdt_find_compatible_reg_bounded(
         base, compatible, false, 0, 0, false, 0);
 }
 
 fn fdt_find_compatible_reg_index(
-        base: usize, compatible: []const u8, index: usize)
+        base: FdtBlob, compatible: []const u8, index: usize)
         -> FdtDeviceRegionResult !{unsafe} {
     return fdt_find_compatible_reg_bounded(
         base, compatible, false, 0, 0, false, index);
 }
 
 fn fdt_find_compatible_reg_at(
-        base: usize, compatible: []const u8, child_base: usize)
+        base: FdtBlob, compatible: []const u8, child_base: usize)
         -> FdtDeviceRegionResult !{unsafe} {
     return fdt_find_compatible_reg_bounded(
         base, compatible, false, child_base, 0, false, 0);
 }
 
 fn fdt_find_compatible_mip_regions(
-        base: usize, compatible: []const u8, child_base: usize)
+        base: FdtBlob, compatible: []const u8, child_base: usize)
         -> FdtMipRegionsResult !{unsafe} {
     match fdt_find_compatible_reg_at(base, compatible, child_base) {
         FdtDeviceRegionResult::Invalid => {
@@ -1367,7 +1381,7 @@ fn fdt_find_compatible_mip_regions(
 }
 
 fn fdt_find_pcie_address_map(
-        base: usize, compatible: []const u8, child_base: usize)
+        base: FdtBlob, compatible: []const u8, child_base: usize)
         -> FdtPcieAddressMapResult !{unsafe} {
     match fdt_find_compatible_reg_at(base, compatible, child_base) {
         FdtDeviceRegionResult::Invalid => {
@@ -1438,7 +1452,7 @@ fn fdt_find_pcie_address_map(
 // RP1 GPIO exposes three adjacent register resources: pin control, RIO, and
 // pads. Keep the multi-region reader at this concrete maintained-driver
 // contract rather than generalizing the single-region lookup prematurely.
-fn fdt_find_compatible_rp1_gpio_regions(base: usize, compatible: []const u8)
+fn fdt_find_compatible_rp1_gpio_regions(base: FdtBlob, compatible: []const u8)
         -> FdtRp1GpioRegionsResult !{unsafe} {
     match fdt_find_compatible_pcie_reg(base, compatible) {
         FdtDeviceRegionResult::Invalid => {
@@ -1497,20 +1511,20 @@ fn fdt_find_compatible_rp1_gpio_regions(base: usize, compatible: []const u8)
 // both BCM2712's on-die UART and RP1 UART0 contain "arm,pl011-axi". This
 // entry point selects only the concrete PCIe/RP1 nesting above instead of
 // letting structure order choose between two different devices.
-fn fdt_find_compatible_pcie_reg(base: usize, compatible: []const u8)
+fn fdt_find_compatible_pcie_reg(base: FdtBlob, compatible: []const u8)
         -> FdtDeviceRegionResult !{unsafe} {
     return fdt_find_compatible_reg_bounded(
         base, compatible, true, 0, 0, false, 0);
 }
 
 fn fdt_find_compatible_pcie_reg_at(
-        base: usize, compatible: []const u8, child_base: usize)
+        base: FdtBlob, compatible: []const u8, child_base: usize)
         -> FdtDeviceRegionResult !{unsafe} {
     return fdt_find_compatible_reg_bounded(
         base, compatible, true, 0, child_base, false, 0);
 }
 
-fn fdt_find_compatible_gicv2_regions(base: usize, compatible: []const u8)
+fn fdt_find_compatible_gicv2_regions(base: FdtBlob, compatible: []const u8)
         -> FdtGicV2RegionsResult !{unsafe} {
     match fdt_find_compatible_reg(base, compatible) {
         FdtDeviceRegionResult::Invalid => {
@@ -1590,7 +1604,7 @@ fn fdt_find_compatible_gicv2_regions(base: usize, compatible: []const u8)
     }
 }
 
-private fn fdt_find_interrupt_controller(base: usize, wanted_phandle: usize)
+private fn fdt_find_interrupt_controller(base: FdtBlob, wanted_phandle: usize)
         -> FdtInterruptControllerScanResult !{unsafe} {
     if (wanted_phandle == 0 || wanted_phandle == 0xFFFFFFFF ||
         fdt_read_be32(base, FDT_HEADER_SIZE, 0) != FDT_MAGIC) {
@@ -1729,7 +1743,7 @@ private fn fdt_find_interrupt_controller(base: usize, wanted_phandle: usize)
     return FdtInterruptControllerScanResult::Invalid;
 }
 
-fn fdt_find_compatible_gic_interrupt(base: usize, compatible: []const u8)
+fn fdt_find_compatible_gic_interrupt(base: FdtBlob, compatible: []const u8)
         -> FdtGicInterruptResult !{unsafe} {
     match fdt_find_compatible_reg(base, compatible) {
         FdtDeviceRegionResult::Invalid => {
@@ -1795,7 +1809,7 @@ must_use variant FdtOneCellInterruptResult {
     Found(usize);
 }
 
-fn fdt_find_compatible_one_cell_interrupt(base: usize, compatible: []const u8)
+fn fdt_find_compatible_one_cell_interrupt(base: FdtBlob, compatible: []const u8)
         -> FdtOneCellInterruptResult !{unsafe} {
     match fdt_find_compatible_reg(base, compatible) {
         FdtDeviceRegionResult::Invalid => { return FdtOneCellInterruptResult::Invalid; }
@@ -1825,7 +1839,7 @@ fn fdt_find_compatible_one_cell_interrupt(base: usize, compatible: []const u8)
 }
 
 fn fdt_find_compatible_gic_transport_index(
-        base: usize, compatible: []const u8, index: usize)
+        base: FdtBlob, compatible: []const u8, index: usize)
         -> FdtMmioTransportResult !{unsafe} {
     match fdt_find_compatible_reg_index(base, compatible, index) {
         FdtDeviceRegionResult::Invalid => {
@@ -1883,7 +1897,7 @@ fn fdt_find_compatible_gic_transport_index(
 // hypervisor, followed on newer firmware by optional extra timer channels.
 // The kernel drives CNTP_EL0, so only the second three-cell GIC tuple is a
 // current consumer.
-fn fdt_find_armv8_timer_interrupt(base: usize)
+fn fdt_find_armv8_timer_interrupt(base: FdtBlob)
         -> FdtGicInterruptResult !{unsafe} {
     match fdt_find_compatible_reg_bounded(
             base, bs"arm,armv8-timer", false, 0, 0, true, 0) {
@@ -1942,7 +1956,7 @@ fn fdt_find_armv8_timer_interrupt(base: usize)
 // PSCI 0.2 and newer describe the firmware-call conduit as a mandatory
 // NUL-terminated method property. CPU_ON must use that conduit: an SMC on a
 // QEMU virt guest configured for HVC traps before PSCI can return an error.
-fn fdt_find_psci_method(base: usize) -> FdtPsciMethodResult !{unsafe} {
+fn fdt_find_psci_method(base: FdtBlob) -> FdtPsciMethodResult !{unsafe} {
     match fdt_find_compatible_reg_bounded(
             base, bs"arm,psci-0.2", false, 0, 0, true, 0) {
         FdtDeviceRegionResult::Invalid => {
@@ -1970,7 +1984,7 @@ fn fdt_find_psci_method(base: usize) -> FdtPsciMethodResult !{unsafe} {
     }
 }
 
-fn fdt_detect_memory(base: usize) -> FdtMemoryResult !{unsafe} {
+fn fdt_detect_memory(base: FdtBlob) -> FdtMemoryResult !{unsafe} {
     let scanned: FdtScanResult = fdt_scan_memory(base, 0);
     match scanned {
         FdtScanResult::Invalid => { return FdtMemoryResult::Invalid; }
@@ -2264,10 +2278,10 @@ fn fdt_blob_overlaps(map: FdtMemoryMap, base: usize, size: usize)
     let blob_size: usize = fdt_blob_size(map);
     if (size == 0 || blob_size == 0 ||
         base > ~(0 as usize) - size ||
-        map.dtb > ~(0 as usize) - blob_size) {
+        map.dtb.address > ~(0 as usize) - blob_size) {
         return false;
     }
-    return base < map.dtb + blob_size && map.dtb < base + size;
+    return base < map.dtb.address + blob_size && map.dtb.address < base + size;
 }
 
 fn fdt_memory_total_size(map: FdtMemoryMap) -> usize !{unsafe} {
@@ -2310,7 +2324,7 @@ must_use variant FdtBootSeedResult {
     Found(FdtBootSeed);
 }
 
-private fn fdt_seed_fold(base: usize, total: usize, offset: usize,
+private fn fdt_seed_fold(base: FdtBlob, total: usize, offset: usize,
                          length: usize) -> FdtBootSeed !{unsafe} {
     let mut word0: u64 = 0;
     let mut word1: u64 = 0;
@@ -2328,7 +2342,7 @@ private fn fdt_seed_fold(base: usize, total: usize, offset: usize,
     return seed;
 }
 
-fn fdt_find_boot_seed(base: usize) -> FdtBootSeedResult !{unsafe} {
+fn fdt_find_boot_seed(base: FdtBlob) -> FdtBootSeedResult !{unsafe} {
     if (fdt_read_be32(base, FDT_HEADER_SIZE, 0) != FDT_MAGIC) {
         return FdtBootSeedResult::Missing;
     }

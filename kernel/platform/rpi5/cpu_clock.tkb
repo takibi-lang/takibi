@@ -64,7 +64,7 @@ must_use variant Rpi5MailboxDtbResult {
 
 private fn rpi5_mailbox_verify_boot_dtb(phase: borrow BootPhase[boot])
         -> Rpi5MailboxDtbResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(dtb, bs"brcm,bcm2835-mbox") {
         FdtDeviceRegionResult::Invalid => { return Rpi5MailboxDtbResult::Invalid; }
         FdtDeviceRegionResult::NotFound => { return Rpi5MailboxDtbResult::Missing; }

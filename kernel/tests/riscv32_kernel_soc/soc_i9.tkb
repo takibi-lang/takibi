@@ -1,6 +1,7 @@
 // GitHub issue #1628 (W1): the riscv32 kernel harness on the
 // takibi-hardware SoC, one hart; harness.tkb says what it checks.
 
+use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/tests/riscv32_kernel_soc/harness.tkb";
 
 // The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
@@ -11,6 +12,6 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     if (attached == false) {
         no_console();
     }
-    harness_start(dtb);
+    harness_start(boot_dtb());
     harness_user();
 }

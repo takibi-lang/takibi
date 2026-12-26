@@ -38,7 +38,7 @@ fn platform_init(phase: borrow BootPhase[boot]) !{unsafe} {
 }
 
 private fn soc_i9_one_hart() -> bool !{unsafe} {
-    match fdt_count_harts(boot_dtb_address_read()) {
+    match fdt_count_harts(boot_dtb()) {
         FdtHartCountResult::Found(harts) => { return harts == 1; }
         FdtHartCountResult::NotFound => { return false; }
         FdtHartCountResult::Invalid => { return false; }
@@ -46,7 +46,7 @@ private fn soc_i9_one_hart() -> bool !{unsafe} {
 }
 
 private fn soc_i9_sswi_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
-    match fdt_find_compatible_reg(boot_dtb_address_read(), bs"riscv,aclint-sswi") {
+    match fdt_find_compatible_reg(boot_dtb(), bs"riscv,aclint-sswi") {
         FdtDeviceRegionResult::Found(region) => {
             return riscv_sswi_attach(phase, region.base, region.size);
         }

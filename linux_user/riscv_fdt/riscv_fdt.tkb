@@ -83,11 +83,14 @@ fn app_main() !{unsafe} {
     let mut fdt_riscv_plic_fixture_copy: [u8; 4831];
     slice_copy(fdt_riscv_plic_fixture_copy as []u8,
                fdt_riscv_plic_fixture as []const u8);
-    let blob: usize = (fdt_fixture_copy as *u8) as usize;
-    let invalid_device_blob: usize =
-        (fdt_invalid_device_fixture_copy as *u8) as usize;
-    let missing_interrupt_blob: usize =
-        (fdt_missing_interrupt_fixture_copy as *u8) as usize;
+    // Every blob below is an array of this function, which holds a whole tree
+    // and lives until the last report.
+    let mut blob: FdtBlob =
+        unsafe { fdt_blob_at((fdt_fixture_copy as *u8) as usize) };
+    let mut invalid_device_blob: FdtBlob =
+        unsafe { fdt_blob_at((fdt_invalid_device_fixture_copy as *u8) as usize) };
+    let mut missing_interrupt_blob: FdtBlob =
+        unsafe { fdt_blob_at((fdt_missing_interrupt_fixture_copy as *u8) as usize) };
     report_timebase("timebase default", fdt_find_timebase_frequency(blob));
     report_timebase("timebase two cells",
                     fdt_find_timebase_frequency(invalid_device_blob));
@@ -98,7 +101,8 @@ fn app_main() !{unsafe} {
                  fdt_count_harts(invalid_device_blob));
     report_harts("harts missing", fdt_count_harts(missing_interrupt_blob));
     // The fixture's contexts are not QEMU virt's 2h + 1 (hart 0: 2, hart 1: 0).
-    let riscv_plic_blob: usize = (fdt_riscv_plic_fixture_copy as *u8) as usize;
+    let mut riscv_plic_blob: FdtBlob =
+        unsafe { fdt_blob_at((fdt_riscv_plic_fixture_copy as *u8) as usize) };
     report_plic_context("plic s context hart 0",
                         fdt_find_plic_s_context(riscv_plic_blob, 0));
     report_plic_context("plic s context hart 1",

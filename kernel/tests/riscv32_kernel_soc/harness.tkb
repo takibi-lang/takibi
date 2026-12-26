@@ -223,7 +223,7 @@ fn riscv_user_syscall(number: usize, a0: usize, a1: usize, a2: usize) -> usize {
     return ENOSYS_RESULT;
 }
 
-fn traps_check(dtb: usize) !{unsafe} {
+fn traps_check(dtb: FdtBlob) !{unsafe} {
     let mut ticks: usize = 0;
     match fdt_find_timebase_frequency(dtb) {
         FdtTimebaseResult::Found(hz) => { ticks = hz / TIMER_MS_PER_SECOND; }
@@ -293,7 +293,7 @@ fn harness_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
 }
 
 // The boot line and the trap checks.
-fn harness_start(dtb: usize) {
+fn harness_start(dtb: FdtBlob) {
     uart_puts(boot_line());
     traps_check(dtb);
 }

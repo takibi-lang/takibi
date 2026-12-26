@@ -1,3 +1,5 @@
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
 must_use variant Rpi5PcieSupportDtbResult {
     Invalid;
     Missing;
@@ -6,7 +8,7 @@ must_use variant Rpi5PcieSupportDtbResult {
 
 fn rpi5_pcie_support_apply_boot_dtb(phase: borrow BootPhase[boot])
         -> Rpi5PcieSupportDtbResult !{unsafe} {
-    let dtb: usize = boot_dtb_address_read();
+    let mut dtb: FdtBlob = boot_dtb();
     let mut rescal_base: usize = 0;
     match fdt_find_compatible_reg(
             dtb, bs"brcm,bcm7216-pcie-sata-rescal") {

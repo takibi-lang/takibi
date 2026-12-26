@@ -106,6 +106,7 @@ extern kernel/kernel/syscall.tkb
 # one, and nothing else. A built-in that turns a number into a region, an
 # atomic, and cache or translation work stay in the mint files. The reason
 # stands at each call.
+call kernel/arch/arm64/boot/boot_extern.tkb
 call kernel/kernel/fd_table.tkb
 call kernel/kernel/pool_walk_contention_evidence.tkb
 call kernel/kernel/process.tkb
