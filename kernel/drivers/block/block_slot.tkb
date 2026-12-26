@@ -28,7 +28,7 @@ linear struct BlockSlot[unit: usize] {
 // A free slot, trying `hint` first and waiting if every slot is held. A
 // hint keeps a CPU's operations on one slot while KERNEL_PREEMPTIBLE is 0
 // (memory.tkb); it is not trusted for exclusivity, the compare-exchange is.
-fn block_slot_acquire_from(hint: usize) -> BlockSlot[0] !{may_block} {
+fn block_slot_acquire_from(hint: usize) -> BlockSlot[0] !{unsafe, may_block} {
     let mut index: {0..<KERNEL_MAX_CORES as usize} = 0;
     let mut held: bool = false;
     if (hint < KERNEL_MAX_CORES) {
@@ -57,7 +57,8 @@ fn block_slot_acquire_from(hint: usize) -> BlockSlot[0] !{may_block} {
             waited = true;
         }
     }
-    let mut slot: BlockSlot[0] = { index };
+    // The exchange above claimed the word of this slot.
+    let mut slot: BlockSlot[0] = unsafe { { index } };
     return slot;
 }
 

@@ -466,6 +466,25 @@ let unnecessary_unsafe_sites : (Lexing.position * string) list ref = ref []
 let record_unnecessary_unsafe loc what =
   unnecessary_unsafe_sites := (loc, what) :: !unnecessary_unsafe_sites
 
+(* What stands in the expression form `unsafe { }`. *)
+let in_unsafe_expr (e : Ast.expr) generate =
+  incr unsafe_depth;
+  let before_use = !unsafe_use_marker in
+  let r = generate () in
+  (* GitHub issue #328: OR in type_inf.ml's own determination for the
+     type-checker-only categories (affine/linear/aligned/*io pointer
+     casts) it can see but this codegen-side marker cannot -- without
+     this, a site whose ONLY justification is one of those categories
+     would be wrongly flagged unnecessary here, the exact bug class
+     that motivated #328 (see its own history). *)
+  if !unsafe_use_marker = before_use
+     && not (Hashtbl.mem Type_inf.type_checker_consumed_unsafe_at e.loc) then
+    record_unnecessary_unsafe e.loc
+      "unsafe { } did not need to be here: nothing inside it actually \
+       elided a check or asserted an otherwise-illegal construct";
+  decr unsafe_depth;
+  r
+
 (* Human-readable type names for trap-site messages (Ast.show_type_expr's
    raw constructor dump is too noisy for a user-facing compile error). *)
 let rec static_arg_str = function
@@ -5404,22 +5423,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          tcp_echo's data-echo path or tcp_parse's checksum span (see
          CLAUDE.md's P4c section for why those are correlated-bounds cases
          plain intervals can't close). *)
-      incr unsafe_depth;
-      let before_use = !unsafe_use_marker in
-      let r = gen_expr locals e1 in
-      (* GitHub issue #328: OR in type_inf.ml's own determination for the
-         type-checker-only categories (affine/linear/aligned/*io pointer
-         casts) it can see but this codegen-side marker cannot -- without
-         this, a site whose ONLY justification is one of those categories
-         would be wrongly flagged unnecessary here, the exact bug class
-         that motivated #328 (see its own history). *)
-      if !unsafe_use_marker = before_use
-         && not (Hashtbl.mem Type_inf.type_checker_consumed_unsafe_at e.loc) then
-        record_unnecessary_unsafe e.loc
-          "unsafe { } did not need to be here: nothing inside it actually \
-           elided a check or asserted an otherwise-illegal construct";
-      decr unsafe_depth;
-      r
+      in_unsafe_expr e (fun () -> gen_expr locals e1)
 
   | StructLit _ ->
       raise (Error "BUG: StructLit must be handled in gen_stmt / gen_global, not gen_expr")
@@ -7502,6 +7506,9 @@ let gen_func ?prog_types fdef =
             ("elem" ^ string_of_int i) builder in
           init_memory ~preserve_for_debug ep elem_ty ei
         ) exprs
+    | Unsafe { desc = StructLit _; _ }, _ ->
+        in_unsafe_expr e (fun () ->
+          init_memory ~preserve_for_debug ptr ast_ty (Ast.bare_literal e))
     | _ ->
         let (src, v) = gen_expr ~expected_ty:ast_ty locals e in
         let inst = build_store (coerce ~src v ast_ty) ptr builder in

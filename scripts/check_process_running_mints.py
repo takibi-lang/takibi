@@ -10,6 +10,10 @@ scripts/allowed_callers.tsv, read from the compiler's call-graph table, which
 matches file and function and refuses a function-pointer reference. That table
 holds callers, not call counts, so the per-function counts below stay here
 (DECISIONS.md, 2026-11-06) until the compiler states them (#1376).
+
+GitHub issue #2137: where the view is written is not listed here any more. The
+compiler refuses a `view ProcessCurrent[..]` outside `unsafe`, lists each one
+(mints.tsv of --facts), and scripts/trusted_modules.tsv counts the marks.
 """
 
 from collections import Counter
@@ -61,16 +65,6 @@ ALLOWED = {
     # GitHub issue #202: process_resuming_new is the exit handoff's resume of
     # its successor, a return boundary, for the wait4 status write.
     "process_resuming_new": Counter({"kernel_process_exit_reserved": 1}),
-    "view ProcessCurrent": Counter({"process_running_new": 1,
-                                     "process_resuming_new": 1,
-                                     "process_constructing_new": 1,
-                                     "kernel_process_clone_context_install": 2,
-                                     "kernel_process_clone_unselectable_probe": 1,
-                                     # All three close paths verify the original
-                                     # task and retained frame before reminting.
-                                     "trial_process_close_park": 1,
-                                     "trial_process_close_land": 1,
-                                     "trial_process_close_land_limited": 1}),
 }
 
 
@@ -117,13 +111,10 @@ def function_facts(name, header, body):
     counts = []
     failures = []
     for mint in ALLOWED:
-        pattern = (r'\bview\s+ProcessCurrent\s*\[' if mint.startswith('view ')
-                   else rf'\b{mint}\s*\(')
         # Most functions contain none of these five mint names. Avoid
         # scanning their whole bodies once for every absent name.
-        needle = "ProcessCurrent" if mint.startswith('view ') else mint
-        if needle in body:
-            counts.append((mint, len(re.findall(pattern, body))))
+        if mint in body:
+            counts.append((mint, len(re.findall(rf'\b{mint}\s*\(', body))))
     writes = re.search(r'\.current_(?:handle|live)\s*=(?!=)', body)
     leaves_phase = re.search(
         r'\bsink\s+ScheduledProcessState\[\w+,\s*'
@@ -157,8 +148,6 @@ def source_facts(source):
     declarations = Counter()
     failures = []
     code = mask(source)
-    declarations["view ProcessCurrent"] += len(re.findall(
-        r"^private linear view ProcessCurrent\[", code, re.M))
     # A leading \b makes the regex engine try every position; matching the
     # name first and checking the boundary by hand is ~25x faster (#780).
     for mint, pattern in TOTALS_PATTERNS:
@@ -176,10 +165,7 @@ def source_facts(source):
             tuple(totals.items()), tuple(declarations.items()), tuple(failures))
 
 
-TOTALS_PATTERNS = [
-    (mint, re.compile(r'view\s+ProcessCurrent\s*\[' if mint.startswith('view ')
-                      else rf'{mint}\s*\('))
-    for mint in ALLOWED]
+TOTALS_PATTERNS = [(mint, re.compile(rf'{mint}\s*\(')) for mint in ALLOWED]
 RELEVANT = re.compile(
     r"\b(?:ProcessCurrent|process_running_here|process_constructing_here|"
     r"process_running_new|process_constructing_new|ScheduledProcessState)\b|"

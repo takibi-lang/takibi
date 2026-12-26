@@ -33,7 +33,8 @@ struct cpu_authority Cpu { private id: {0..<1 as usize}; }
 struct per_cpu Last { level: Level; reading: Reading; }
 private let mut last: [Last; 1];
 
-private fn preempt_off_enter() -> Cpu { let mut cpu: Cpu = { 0 }; return cpu; }
+// One thread runs, on CPU 0.
+private fn preempt_off_enter() -> Cpu !{unsafe} { let mut cpu: Cpu = unsafe { { 0 } }; return cpu; }
 private fn preempt_off_exit() {}
 
 fn last_level_get() -> Level {

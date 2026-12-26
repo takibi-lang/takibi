@@ -802,9 +802,11 @@ private linear struct SpareStackRunGuard[lock: addr] {
 
 private fn scheduled_process_spare_lock(lock: *Mutex @ address)
         -> SpareStackRunGuard[address]
-        !{acquires_lock_40_spare_stack, lock_guard_40_spare_stack,
+        !{unsafe, acquires_lock_40_spare_stack, lock_guard_40_spare_stack,
           irq_masking_guard} {
-    let mut guard: SpareStackRunGuard[address] = { mutex_acquire(lock) };
+    let flags: usize = mutex_acquire(lock);
+    // The lock was taken just above.
+    let mut guard: SpareStackRunGuard[address] = unsafe { { flags } };
     return guard;
 }
 
@@ -1130,8 +1132,9 @@ private linear struct ProcessRecordLockedView[lock: addr, pool: addr] {
 
 private inline fn scheduled_process_locked_view_new(
         live: sink RegionHeldView(ProcessRecord)[&scheduled_process_pool, k],
-        guard: borrow ProcessRunGuard[lock]) -> ProcessRecordLockedView[lock, &scheduled_process_pool] {
-    let mut wrapped: ProcessRecordLockedView[lock, &scheduled_process_pool] = { live };
+        guard: borrow ProcessRunGuard[lock]) -> ProcessRecordLockedView[lock, &scheduled_process_pool] !{unsafe} {
+    // The borrowed run lock keeps the record, and the payload is tied to it.
+    let mut wrapped: ProcessRecordLockedView[lock, &scheduled_process_pool] = unsafe { { live } };
     return wrapped;
 }
 
@@ -1235,8 +1238,9 @@ must_use variant ProcessConstructingHere {
 }
 
 private inline fn process_running_new(generation: usize @ process)
-        -> ProcessCurrent[process, ProcessState::Running] {
-    return view ProcessCurrent[process, ProcessState::Running];
+        -> ProcessCurrent[process, ProcessState::Running] !{unsafe} {
+    // The caller read this generation as that of the running process.
+    return unsafe { view ProcessCurrent[process, ProcessState::Running] };
 }
 
 // The exit handoff's resume of its successor is a return boundary: the
@@ -1246,13 +1250,15 @@ private inline fn process_running_new(generation: usize @ process)
 private inline fn process_resuming_new(
         owner: borrow ScheduledProcessOwner[process],
         running: borrow ScheduledProcessState[process, ProcessState::Running])
-        -> ProcessCurrent[process, ProcessState::Running] {
-    return view ProcessCurrent[process, ProcessState::Running];
+        -> ProcessCurrent[process, ProcessState::Running] !{unsafe} {
+    // The owner is Running, and the caller resumes it here.
+    return unsafe { view ProcessCurrent[process, ProcessState::Running] };
 }
 
 private inline fn process_constructing_new(generation: usize @ process)
-        -> ProcessCurrent[process, ProcessState::Constructing] {
-    return view ProcessCurrent[process, ProcessState::Constructing];
+        -> ProcessCurrent[process, ProcessState::Constructing] !{unsafe} {
+    // The caller read this generation as that of the process under construction.
+    return unsafe { view ProcessCurrent[process, ProcessState::Constructing] };
 }
 
 inline fn process_running_here() -> ProcessRunningHere !{unsafe} {
@@ -1284,8 +1290,9 @@ private linear struct ProcessRecordCurrentView[process: usize, pool: addr] {
 private inline fn scheduled_process_current_view_new(
         live: sink RegionHeldView(ProcessRecord)[&scheduled_process_pool, k],
         running: borrow ProcessCurrent[process, phase])
-        -> ProcessRecordCurrentView[process, &scheduled_process_pool] {
-    let mut wrapped: ProcessRecordCurrentView[process, &scheduled_process_pool] = { live };
+        -> ProcessRecordCurrentView[process, &scheduled_process_pool] !{unsafe} {
+    // The caller probed the current process's own record.
+    let mut wrapped: ProcessRecordCurrentView[process, &scheduled_process_pool] = unsafe { { live } };
     return wrapped;
 }
 
@@ -3285,8 +3292,9 @@ must_use variant ScheduledProcessBlockedTakeResult {
 
 private fn scheduled_process_owner_new(
         slot: RegionHeld(ProcessRecord),
-        generation: usize @ process) -> ScheduledProcessOwner[process] {
-    let mut owner: ScheduledProcessOwner[process] = { slot, generation };
+        generation: usize @ process) -> ScheduledProcessOwner[process] !{unsafe} {
+    // The slot is a new one, or its handle and state were checked under the run lock.
+    let mut owner: ScheduledProcessOwner[process] = unsafe { { slot, generation } };
     return owner;
 }
 
@@ -14211,7 +14219,7 @@ private fn kernel_process_clone_unselectable_probe(
         current: ProcessCurrent[process, ProcessState::Constructing],
         parent: ProcessHandle)
         -> ProcessCloneUnselectable[process]
-        !{changes_witness_ProcessCurrent} {
+        !{unsafe, changes_witness_ProcessCurrent} {
     process_current_end(current);
     let guard = process_run_lock();
     let protected: bool = kernel_process_clone_unselectable_locked(guard, parent);
@@ -14229,7 +14237,8 @@ private fn kernel_process_clone_unselectable_probe(
         &scheduled_process_record_live_locked(guard, kernel_process_current_required()).state,
         ProcessSlotState::Constructing);
     process_run_unlock(guard);
-    let restored = view ProcessCurrent[process, ProcessState::Constructing];
+    // The probe ended this authority above and put the state back.
+    let restored = unsafe { view ProcessCurrent[process, ProcessState::Constructing] };
     if (protected && detected) { return ProcessCloneUnselectable::Protected(restored); }
     return ProcessCloneUnselectable::Refused(restored);
 }
@@ -14630,7 +14639,7 @@ must_use variant CloneInstall[process: usize] {
 
 fn kernel_process_clone_context_install(current_authority: ProcessCurrent[process, ProcessState::Constructing],
         parent: borrow FrameRef[parent_process, ExceptionLevel::El0],
-        child: borrow FrameRef[child_process, ExceptionLevel::El0]) -> CloneInstall[process] !{changes_witness_ProcessCurrent} {
+        child: borrow FrameRef[child_process, ExceptionLevel::El0]) -> CloneInstall[process] !{unsafe, changes_witness_ProcessCurrent} {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return CloneInstall::Failed(current_authority); }
     };
@@ -14660,7 +14669,8 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
             if (kernel_process_yield_handle(guard, parent_handle) == false) {
                 scheduled_process_release(owner, constructing);
                 process_run_unlock(guard);
-                return CloneInstall::Failed(view ProcessCurrent[process, ProcessState::Constructing]);
+                // The switch was refused, so the child is still current.
+                return CloneInstall::Failed(unsafe { view ProcessCurrent[process, ProcessState::Constructing] });
             }
             // Nobody waits for a thread: its end is an orphan's. A process that
             // a thread made is its process's child: it moves to the list of the
@@ -14691,7 +14701,8 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
                 owner, constructing, child);
             scheduled_process_release(owner, running);
             process_run_unlock(guard);
-            return CloneInstall::Installed(view ProcessCurrent[process, ProcessState::Running]);
+            // The child took over the CPU above, as Running.
+            return CloneInstall::Installed(unsafe { view ProcessCurrent[process, ProcessState::Running] });
         }
     }
 }
@@ -17140,7 +17151,8 @@ private fn trial_process_close_park(
     if (parked == false) {
         kernel_process_ordinary_validate(frame, original);
         preempt_span_end(span);
-        return TrialClosePark::Retry(view ProcessCurrent[process, ProcessState::Running]);
+        // The process was not parked, so it is still current.
+        return TrialClosePark::Retry(unsafe { view ProcessCurrent[process, ProcessState::Running] });
     }
     let address: usize = region_held_address(task.pool_index) +
         offsetof(ProcessRecord, ordinary_saved_sp);
@@ -17197,26 +17209,28 @@ fn kernel_process_task_mutex_park_reserved(
 fn trial_process_close_land(
         frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
         landing: sink TrialCloseLanding[process])
-        -> ProcessCurrent[process, ProcessState::Running] {
+        -> ProcessCurrent[process, ProcessState::Running] !{unsafe} {
     let mut original: ProcessWaitIdentity = landing.original;
     let from_irq: usize = landing.from_irq;
     trial_process_close_landing_end(landing);
     kernel_process_ordinary_complete(frame, original, from_irq);
-    return view ProcessCurrent[process, ProcessState::Running];
+    // The process runs again on this stack.
+    return unsafe { view ProcessCurrent[process, ProcessState::Running] };
 }
 
 fn trial_process_close_land_limited(
         admission: borrow Ext2DrainGuard[&ext2_mutation_lock],
         frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
         landing: sink TrialCloseLanding[process])
-        -> ProcessCurrent[process, ProcessState::Running] {
+        -> ProcessCurrent[process, ProcessState::Running] !{unsafe} {
     let mut original: ProcessWaitIdentity = landing.original;
     let from_irq: usize = landing.from_irq;
     trial_process_close_landing_end(landing);
     kernel_process_ordinary_validate(frame, original);
     preempt_count_after_switch();
     kernel_process_ext2_drain_land(frame, from_irq);
-    return view ProcessCurrent[process, ProcessState::Running];
+    // The process runs again on this stack.
+    return unsafe { view ProcessCurrent[process, ProcessState::Running] };
 }
 
 private inline fn trial_process_close_landing_end(

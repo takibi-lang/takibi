@@ -54,8 +54,8 @@ row is rejected rather than assumed harmless, as under an interrupt root.
 ```takibi
 struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
 
-private fn preempt_off_enter() -> CpuHere {
-    let mut cpu: CpuHere = { 0 };
+private fn preempt_off_enter() -> CpuHere !{unsafe} {
+    let mut cpu: CpuHere = unsafe { { 0 } };
     return cpu;
 }
 
@@ -89,8 +89,8 @@ preempt_off block in function 'parse_block' may block via
 ```takibi
 struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
 
-private fn preempt_off_enter() -> CpuHere {
-    let mut cpu: CpuHere = { 0 };
+private fn preempt_off_enter() -> CpuHere !{unsafe} {
+    let mut cpu: CpuHere = unsafe { { 0 } };
     return cpu;
 }
 

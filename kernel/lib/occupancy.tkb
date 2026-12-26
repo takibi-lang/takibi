@@ -440,13 +440,16 @@ private fn world_stop_machine_begin_kind(spins: usize, debug: bool)
         }
         WorldStopResult::Partial(partial) => {
             cpu_participants_end(participants);
-            let mut pending: MachineStopPartial[&kernel_world_stop] = { partial, irq_flags };
+            // The claim was won, and this value keeps it.
+            let mut pending: MachineStopPartial[&kernel_world_stop] = unsafe { { partial, irq_flags } };
             return MachineStopResult::Partial(pending);
         }
         WorldStopResult::Complete(stopped) => {
             let owner: usize = stopped.owner;
             world_stopped_end(stopped);
-            let mut machine: MachineStopped[&kernel_world_stop] = { participants, owner, irq_flags };
+            // Every participant has stopped, and the claim keeps the machine
+            // so.
+            let mut machine: MachineStopped[&kernel_world_stop] = unsafe { { participants, owner, irq_flags } };
             return MachineStopResult::Complete(machine);
         }
     }
@@ -539,7 +542,9 @@ fn cpu_start_reserve(core: {0..<KERNEL_MAX_CORES as usize})
     let mask: usize = atomic_word_load(&kernel_world_stop.participants) | 1;
     let bit: usize = 1 << core;
     atomic_word_store(&kernel_world_stop.participants, mask | bit);
-    let mut start: CpuStart[&kernel_world_stop] = { core, (mask & bit) != 0, irq_flags };
+    let already: bool = (mask & bit) != 0;
+    // The claim was won, and this value keeps it.
+    let mut start: CpuStart[&kernel_world_stop] = unsafe { { core, already, irq_flags } };
     return CpuStartResult::Reserved(start);
 }
 

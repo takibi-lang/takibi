@@ -949,6 +949,13 @@ let operands (e : expr) : operand list =
   | FieldGet (x, _) | Unsafe x -> [Value x]
   | _ -> []
 
+(* A struct literal may stand in `unsafe { }`: making an authority from
+   nothing needs it (GitHub issue #2137). The literal without its mark, or
+   the expression itself. *)
+let bare_literal (e : expr) = match e.desc with
+  | Unsafe ({ desc = StructLit _; _ } as literal) -> literal
+  | _ [@catch_all "it has no mark"] -> e
+
 (* Names a statement list may write to or rebind:
    - direct assignment targets (x = e, x[i] = e; compound assignments are
      already desugared to these in the parser)

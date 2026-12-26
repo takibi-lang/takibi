@@ -54,7 +54,7 @@ let with_struct_literal_initializer allowed f =
 (* A field or element of a literal being initialized: a nested literal is
    still an initializer, anything else is an ordinary expression. *)
 let struct_literal_element_allowed (e : Ast.expr) =
-  match e.desc with Ast.StructLit _ -> true | _ -> false
+  match (Ast.bare_literal e).desc with Ast.StructLit _ -> true | _ -> false
 
 let rec count_var_occurrences name (e : Ast.expr) =
   let count_all xs = List.fold_left (fun n x ->
@@ -3918,6 +3918,14 @@ let check_private_field_access (loc : Ast.loc) (sname : string) (fname : string)
          functions" sname fname file))
   | _ -> ()
 
+(* Whether an owning type is an authority is known for the whole program
+   only (Ir_mint), so a mark around a literal of one is never unnecessary. *)
+let note_owning_literal sname =
+  if !unsafe_depth > 0 && (is_linear_type (Ast.TypeNamed sname)
+       || is_affine_type (Ast.TypeNamed sname)
+       || Per_cpu_registry.authority_name () = Some sname) then
+    note_type_checker_unsafe_use ()
+
 let check_private_struct_literal (loc : Ast.loc) (sname : string) =
   match Hashtbl.find_opt private_struct_lit sname with
   | Some file when not (Module_scope.visible ~decl_file:file loc) ->
@@ -5743,6 +5751,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       if not (Hashtbl.mem view_kinds name) then
         raise (TypeError (e.loc, Printf.sprintf "unknown erased view '%s'" name));
       check_private_view_construction e.loc name;
+      if !unsafe_depth > 0 then note_type_checker_unsafe_use ();
       let scope = match !active_static_scope with
         | Some scope -> scope
         | None -> create_static_scope ()
@@ -9058,7 +9067,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               pre-#323 rejection for this one shape instead. *)
            check_region_claims senv eenv e.loc fname param_tys;
            let arg_tys = List.map2 (fun (arg : Ast.expr) pt ->
-             match arg.desc with
+             match (Ast.bare_literal arg).desc with
              | StructLit _ -> infer_expr senv eenv tyenv fenv arg
              | _ -> check_expr senv eenv tyenv fenv arg pt
            ) args param_tys in
@@ -10329,7 +10338,7 @@ and check_expr senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : ty =
   let ty = check_expr_unrecorded senv eenv tyenv fenv e expected in
   (match e.desc with
    (* These do not pass through infer_expr. *)
-   | AddrOf _ | StructLit _ | Unsafe { desc = AddrOf _; _ } ->
+   | AddrOf _ | StructLit _ | Unsafe { desc = AddrOf _ | StructLit _; _ } ->
        Expr_types.record Expr_types.actual e ty
    | _ -> ());
   ty
@@ -10389,6 +10398,9 @@ and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : 
         raise (TypeError (e.loc, Printf.sprintf
           "cannot prove this usize value is a multiple of %d" n));
       expected
+  | Unsafe ({ desc = StructLit _; _ } as literal), _ ->
+      in_unsafe_expr e literal (fun () ->
+        check_expr senv eenv tyenv fenv literal expected)
   | StructLit _, _ when not !struct_literal_initializer ->
       raise (TypeError (e.loc,
         "a struct literal is accepted only as a `let mut` or global \
@@ -10410,6 +10422,7 @@ and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : 
             Printf.sprintf "unknown struct type '%s'" sname))
       in
       check_private_struct_literal e.loc sname;
+      note_owning_literal sname;
       if List.length fields <> List.length exprs then
         raise (TypeError (e.loc, Printf.sprintf
           "struct '%s' has %d fields but literal has %d values"
@@ -10431,6 +10444,7 @@ and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : 
             Printf.sprintf "unknown struct type '%s'" sname))
       in
       check_private_struct_literal e.loc sname;
+      note_owning_literal sname;
       if List.length fields <> List.length exprs then
         raise (TypeError (e.loc, Printf.sprintf
           "struct '%s' has %d fields but literal has %d values"
@@ -10759,7 +10773,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
          when List.mem g !result_guards ->
            guarded_ref_result := Some e;
            Fun.protect ~finally:(fun () -> guarded_ref_result := None) check
-       | StructLit _ when !compile_time_value -> with_struct_literal_initializer true check
+       | _ when !compile_time_value && struct_literal_element_allowed e -> with_struct_literal_initializer true check
        | _ -> check ());
       (tyenv, raw_locals)
   | Expr e ->
@@ -10795,7 +10809,8 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                 "a multiple(N) value needs an initializer to establish its proof"));
             settle_binding s 0 name ty;
             None
-        | Some { desc = StructLit exprs; loc } ->
+        | Some written when struct_literal_element_allowed written ->
+            let loc = (Ast.bare_literal written).loc in
             (* Struct literal: look up struct name from the type annotation and check each field *)
             if not is_mut then
               raise (TypeError (loc,
@@ -10804,7 +10819,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | (TStruct _ | TIndexedStruct _ | TArray _) as expected ->
                  with_owner_prefix_local_initializer loc (fun () ->
                    with_struct_literal_initializer true (fun () ->
-                     ignore (check_expr senv eenv tyenv fenv { desc = StructLit exprs; loc } expected)))
+                     ignore (check_expr senv eenv tyenv fenv written expected)))
              | _ -> raise (TypeError (loc,
                  "literal { ... } requires a struct or array type annotation")));
             None

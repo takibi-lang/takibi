@@ -1834,7 +1834,8 @@ Slice 2 introduced non-indexed `affine view Name;` and `linear view Name;`.
 expressions in the declaring file may mint it; other files may name, receive,
 borrow, forward, and sink it. A non-private view can be minted wherever it is
 visible. Minting is a trusted assertion: the compiler checks the subsequent
-affine/linear flow, not whether an external event really occurred.
+affine/linear flow, not whether an external event really occurred. It needs
+`unsafe` when the type is an authority to access memory ("Making an authority").
 
 Slice 6 adds integer-indexed views and universal view change:
 
@@ -7515,6 +7516,8 @@ Currently gates these categories:
       return unsafe { *(address as *u32) };
   }
   ```
+- Making an authority from nothing (GitHub issue #2137); see "Making an
+  authority" below.
 - A cast of a shared reference to a raw pointer, `r as *T` for `r: &T` (GitHub
   issue #2158): the pointer may be written through and the storage may not.
   Without the cast the step is an error in `unsafe` too. `&mut T` becomes a
@@ -7593,17 +7596,67 @@ An integer, a `bool` or a pointer cannot be cast to a function pointer, a
 variant, an array or a struct at all, inside `unsafe` either (GitHub issue
 #2038). A function pointer comes from a function's name.
 
-The compiler does **not** yet ask for `unsafe` on an access through an `*io T`
-or on a literal that makes an authority. These still carry the
-obligations of [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 8, and
-#2137 makes `unsafe` required there. Until then `unsafe` around such an access
-is accepted and never reported as unnecessary, so code can be marked before the
-rule. Pointer arithmetic alone needs none and
-will not.
+The compiler does **not** yet ask for `unsafe` on an access through an `*io T`.
+It still carries the obligations of
+[docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 8, and #2137 makes
+`unsafe` required there. Until then `unsafe` around such an access is accepted
+and never reported as unnecessary, so code can be marked before the rule.
+Pointer arithmetic alone needs none and will not.
 
 `unsafe` is also not extended to an exhaustive enum's runtime variant check
 (the latter is deliberately left checked: skipping it risks LLVM
 `unreachable`-based undefined behavior, not merely a redundant check).
+
+### Making an authority
+
+A literal of a linear or affine type, `{ ... }` or `view V[..]`, makes a value
+from nothing. When the type is an **authority**, a value whose holder may access
+memory, the literal needs `unsafe` (GitHub issue #2137). Otherwise two guards of
+one lock could be written down, and both holders would write its data.
+
+No word on the declaration says that a type is an authority. The compiler
+derives it from the program. A linear or affine type is one when
+
+1. it is the guard of a lock: a function that declares `lock_guard_*` returns
+   it, its declaration says `guards(S.lock)`, or `guarded_ref` takes one;
+2. it opens storage by its declaration: the `cpu_authority`, `MachineStopped`,
+   and the token of an `owned_by(T.f, S)` field; or it is `PreemptCountZero`,
+   on which plain per-CPU fields rest;
+3. a transition of a protocol takes it as evidence;
+4. a function lends memory on it: the pointer, reference or slice that the
+   function returns is tied to a parameter of the type;
+5. an `unsafe { }` uses a field of it, as the address in a range that a copy
+   trusts.
+
+Any other linear or affine type says only that something has to be done, and
+its literal stays free. So does the literal of a type that is an authority by
+rule 4 only, when a field of it takes the authority that it hands on and no
+function that lends on it has an `unsafe` of its own. A guard is no such case:
+storing one authority does not make a guard of another lock true.
+
+```takibi
+fn my_lock_take(m: &TaskMutex @ id) -> MyGuard[id]
+        !{unsafe, acquires_lock_30_my, lock_guard_30_my} {
+    task_mutex_acquire(m);
+    // The lock was taken just above.
+    let mut guard: MyGuard[id] = unsafe { { 1 } };
+    return guard;
+}
+```
+
+The mark stands around the literal alone, in a `let mut` with a type, in a
+`return` or in the payload of a variant. The function that has it declares
+`!{unsafe}`; its callers do not. A mark around a literal of a linear or affine
+type is never reported as unnecessary, because the type may be an authority in
+another program that uses the file.
+
+`--facts DIR` writes `DIR/mints.tsv`: each authority with its reason, then each
+literal of a linear or affine type, which is `unsafe`, `free` (no authority) or
+`compiler` (in code that the compiler wrote, which no program text can enter).
+
+Two things are not derived. A value that merely stands beside an `unsafe` as a
+witness, with no field of it used, gives no reason; and neither does an address
+that reaches an `unsafe` through a function that takes the bare number.
 
 ### unsafe { stmt* } -- block form
 
@@ -7675,13 +7728,16 @@ Path spellings are normalized lexically, including absolute/relative paths,
 `.` and `..`. Generic instance positions retain the original source boundary.
 Compiler-generated region primitives have their own virtual trusted source.
 
-A file declared with repeatable `--extern-call-file <path>` (GitHub issue
+Two flags name files that may use `unsafe` for one thing only. A file declared
+with repeatable `--authority-mint-file <path>` may make an authority: one
+literal whose parts are names, literals, variants and their fields. A file
+declared with repeatable `--extern-call-file <path>` (GitHub issue
 #2137) may use `unsafe` for one thing: a single call of an `extern fn` with
 plain arguments, which are names, literals, variants, their fields and
 addresses. Anything else in that `unsafe`, an index, a cast, another call or a
 second statement, is refused there, so listing a large file for its extern
-calls grants it no raw access. An entry that marks no extern call, or that is a
-mint file too, is an error. `--facts DIR` counts these calls per file in
+calls grants it no raw access. A file may be on both lists. An entry that marks
+nothing of its kind, or that is a mint file too, is an error. `--facts DIR` counts these calls per file in
 `DIR/externcalls.tsv`, apart from the raw sites of `rawsites.tsv`.
 
 This policy changes neither pointer representation nor runtime behavior. It

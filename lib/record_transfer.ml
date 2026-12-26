@@ -16,7 +16,8 @@ let run ~functions ~key_of ~struct_fields prog =
    find 0 info.bindings.param_ids) in
   let ty e = Option.bind (id e) (fun i -> I.find_opt i info.binding_types) in
   let summary = match f.body with
-   | [({Ast.desc=Ast.Let (_,_,_,Some {desc=Ast.StructLit values;_},_);_} as binding);
+   | [({Ast.desc=Ast.Let (_,_,_,Some ({desc=Ast.StructLit values;_}
+      | {desc=Ast.Unsafe {desc=Ast.StructLit values;_};_}),_);_} as binding);
       {desc=Ast.Return (Some result);_}] ->
       (match Local_bindings.ids_for_stmt info.bindings binding,id result,Option.bind (ty result) record with
        | [bound],Some returned,Some name when bound=returned ->

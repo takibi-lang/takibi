@@ -78,7 +78,7 @@ linear struct ProcessImageSlot[unit: usize] {
 // process_image_slot_release, so the previous holder's last writes happen
 // before this holder's first read. A new holder starts with both sources
 // Absent.
-private fn process_image_slot_acquire() -> ProcessImageSlot[0] !{may_block} {
+private fn process_image_slot_acquire() -> ProcessImageSlot[0] !{unsafe, may_block} {
     preempt_assert_blockable();
     let mut index: {0..<KERNEL_MAX_CORES as usize} = 0;
     let mut held: bool = false;
@@ -101,7 +101,8 @@ private fn process_image_slot_acquire() -> ProcessImageSlot[0] !{may_block} {
             waited = true;
         }
     }
-    let mut slot: ProcessImageSlot[0] = { index };
+    // The exchange above claimed the word of this slot.
+    let mut slot: ProcessImageSlot[0] = unsafe { { index } };
     process_image_staging[slot.index].source = ProcessImageSourceState::Absent;
     process_image_staging[slot.index].pair_source = ProcessImageSourceState::Absent;
     return slot;

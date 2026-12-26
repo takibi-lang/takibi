@@ -175,9 +175,10 @@ linear struct KernelLogSnapshotGuard[lock: addr] { private held: usize; }
 
 // The first holder claims the storage.
 fn kernel_log_snapshot_take() -> KernelLogSnapshotGuard[&kernel_log_snapshot_lock]
-        !{may_block, acquires_lock_30_log_snapshot, lock_guard_30_log_snapshot} {
+        !{unsafe, may_block, acquires_lock_30_log_snapshot, lock_guard_30_log_snapshot} {
     task_mutex_acquire(&kernel_log_snapshot_lock);
-    let mut guard: KernelLogSnapshotGuard[&kernel_log_snapshot_lock] = { 1 };
+    // The lock was taken just above.
+    let mut guard: KernelLogSnapshotGuard[&kernel_log_snapshot_lock] = unsafe { { 1 } };
     kernel_log_snapshot_prepare(guard);
     return guard;
 }
@@ -186,9 +187,10 @@ fn kernel_log_snapshot_take() -> KernelLogSnapshotGuard[&kernel_log_snapshot_loc
 // keeps the actual BootPhase borrowed through the snapshot operations.
 fn kernel_log_snapshot_take_boot(phase: borrow BootPhase[boot])
         -> KernelLogSnapshotGuard[&kernel_log_snapshot_lock] @ boot
-        !{acquires_lock_30_log_snapshot, lock_guard_30_log_snapshot} {
+        !{unsafe, acquires_lock_30_log_snapshot, lock_guard_30_log_snapshot} {
     task_mutex_acquire_boot(&kernel_log_snapshot_lock, phase);
-    let mut guard: KernelLogSnapshotGuard[&kernel_log_snapshot_lock] = { 1 };
+    // The lock was taken just above.
+    let mut guard: KernelLogSnapshotGuard[&kernel_log_snapshot_lock] = unsafe { { 1 } };
     kernel_log_snapshot_prepare(guard);
     return guard;
 }

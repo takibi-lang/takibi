@@ -29,12 +29,14 @@ fn phase_records() -> *PhaseRecords !{unsafe} {
 }
 private let mut phase_slot: AtomicWord;
 private inline fn phase_running_mint(generation: usize @ g)
-        -> CurrentPhase[g, CurrentPhaseState::Running] {
-    return view CurrentPhase[g, CurrentPhaseState::Running];
+        -> CurrentPhase[g, CurrentPhaseState::Running] !{unsafe} {
+    // The test names the phase itself.
+    return unsafe { view CurrentPhase[g, CurrentPhaseState::Running] };
 }
 private inline fn phase_child_mint(generation: usize @ g)
-        -> CurrentPhase[g, CurrentPhaseState::Constructing] {
-    return view CurrentPhase[g, CurrentPhaseState::Constructing];
+        -> CurrentPhase[g, CurrentPhaseState::Constructing] !{unsafe} {
+    // The test names the phase itself.
+    return unsafe { view CurrentPhase[g, CurrentPhaseState::Constructing] };
 }
 fn phase_record(current: borrow CurrentPhase[g, state]) -> &PhaseRecord @ g !{unsafe} {
     // The claimed records of this single-threaded test.

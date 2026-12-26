@@ -342,7 +342,10 @@ let check ~program ~functions ~definition ~target ~function_values ~fields ~vari
     | Some (f, info) ->
         (match owner_type info.Types.ret_type, f.Ast.body with
          | Some schema, [
-             ({desc = Ast.Let (_, _, _, Some ({desc = Ast.StructLit values; _} as ctor), _); _} as assignment);
+             ({desc = Ast.Let (_, _, _, Some
+               ({desc = Ast.StructLit values; _} as ctor
+               | {desc = Ast.Unsafe ({desc = Ast.StructLit values; _} as ctor); _}), _); _}
+              as assignment);
              {desc = Ast.Return (Some result); _}]
              when List.length f.params = 1 &&
                   Hashtbl.find_opt constructors ctor.loc = Some schema.owner_name ->

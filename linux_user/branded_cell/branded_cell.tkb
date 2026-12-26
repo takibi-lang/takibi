@@ -14,8 +14,10 @@ struct Cell[p: addr] {
 }
 private let mut cells: IntrusivePool(Cell[&connections]);
 linear struct CellGuard[lock: addr] { private flags: usize; }
-fn cell_lock(mutex: *Mutex @ lock) -> CellGuard[lock] borrows(mutex) {
-    let mut guard: CellGuard[lock] = { mutex_acquire(mutex) };
+fn cell_lock(mutex: *Mutex @ lock) -> CellGuard[lock] !{unsafe} borrows(mutex) {
+    let flags: usize = mutex_acquire(mutex);
+    // The lock was taken just above.
+    let mut guard: CellGuard[lock] = unsafe { { flags } };
     return guard;
 }
 fn cell_unlock(mutex: *Mutex @ lock, guard: sink CellGuard[lock]) borrows(mutex) {

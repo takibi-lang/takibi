@@ -462,7 +462,8 @@ private fn ext2_inode_try_take(held_record: borrow RegionHeldView(Ext2InodeLifet
     if (task_mutex_trylock(&record.inode_lock) == false) {
         return Ext2InodeAcquire::Busy;
     }
-    let mut guard: Ext2InodeGuard[records, key] = { true };
+    // The try took this record's lock.
+    let mut guard: Ext2InodeGuard[records, key] = unsafe { { true } };
     return Ext2InodeAcquire::Acquired(guard);
 }
 

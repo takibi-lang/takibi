@@ -75,7 +75,7 @@ kernel/arch/arm64/kernel/exception_evidence.tkb
 kernel/kernel/ddb_output.tkb
 kernel/printk/log.tkb
 
-# Extern calls (#2137): `extern <file>` is the second kind of entry. An
+# Extern calls (#2137): `extern <file>` is a narrow kind of entry. An
 # `unsafe` in such a file may hold one call of an `extern fn` and nothing
 # else, so a listed file may still do no raw access. A mint file needs no such
 # entry. Two groups:
@@ -99,3 +99,42 @@ extern kernel/init/production.tkb
 extern kernel/init/test_driver.tkb
 extern kernel/kernel/process.tkb
 extern kernel/kernel/syscall.tkb
+
+# Authorities (#2137): `authority <file>` is the other narrow kind. An `unsafe`
+# in such a file may hold one literal of an authority, with plain parts, and
+# nothing else. The compiler derives which types are authorities and lists the
+# literals (mints.tsv of --facts); the reason stands at each. Most are the one
+# place where a lock makes its guard.
+authority kernel/drivers/block/block_slot.tkb
+authority kernel/drivers/block/device_lock.tkb
+authority kernel/drivers/block/virtio_blk_dma.tkb
+authority kernel/drivers/net/rp1_gem_desc.tkb
+authority kernel/drivers/net/virtio_net_tx_dma.tkb
+authority kernel/drivers/virtio_queue.tkb
+authority kernel/drivers/virtio_used.tkb
+authority kernel/fs/ext2/ext2.tkb
+authority kernel/fs/ext2/mutation_lock.tkb
+authority kernel/init/exec.tkb
+authority kernel/kernel/cpu_authority.tkb
+authority kernel/kernel/ext2_file_position.tkb
+authority kernel/kernel/ext2_inode_cache.tkb
+authority kernel/kernel/fd_table.tkb
+authority kernel/kernel/pipe.tkb
+authority kernel/kernel/process.tkb
+authority kernel/kernel/process_run_guard.tkb
+authority kernel/kernel/profile_session.tkb
+authority kernel/kernel/syscall.tkb
+authority kernel/lib/claim_cell.tkb
+authority kernel/lib/freelist.tkb
+authority kernel/lib/init_once.tkb
+authority kernel/lib/locked_cell.tkb
+authority kernel/lib/occupancy.tkb
+authority kernel/mm/address_space.tkb
+authority kernel/mm/page.tkb
+authority kernel/mm/process_image.tkb
+authority kernel/net/socket_capability.tkb
+authority kernel/net/tcp.tkb
+authority kernel/platform/rpi5/firmware_property_dma.tkb
+authority kernel/platform/rpi5/usb_xhci_dma.tkb
+authority kernel/platform/rpi5/usb_xhci_rings.tkb
+authority kernel/printk/console_lock.tkb

@@ -81,7 +81,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_only, kernel_tree, extern_call_files, policy_list
+from source_scan import code_only, kernel_tree, narrow_files, policy_list, AUTHORITY_ENTRY, EXTERN_ENTRY
 
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -94,6 +94,7 @@ JUDGE = "judge"   # should only rise; a fall needs a reason
 CATEGORIES = {
     "raw_mint_files": (TRUST, "files in kernel/RAW_MINT_FILES (the frame, #1017)"),
     "extern_call_files": (TRUST, "`extern <file>` entries of kernel/RAW_MINT_FILES, whose unsafe may only call an extern function (#2137)"),
+    "authority_mint_files": (TRUST, "`authority <file>` entries of kernel/RAW_MINT_FILES, whose unsafe may only make an authority (#2137)"),
     "frame_lines": (TRUST, "non-blank lines of the RAW_MINT_FILES files"),
     "device_semantics_files": (TRUST, "files in kernel/DEVICE_SEMANTICS_FILES"),
     "raw_deref_plain": (TRUST, "plain raw dereference budget, kernel files"),
@@ -243,7 +244,8 @@ def measure_tree():
     counts = {}
     mints = mint_list(KERNEL / "RAW_MINT_FILES")
     counts["raw_mint_files"] = len(mints)
-    counts["extern_call_files"] = len(extern_call_files(KERNEL / "RAW_MINT_FILES"))
+    counts["extern_call_files"] = len(narrow_files(KERNEL / "RAW_MINT_FILES", EXTERN_ENTRY))
+    counts["authority_mint_files"] = len(narrow_files(KERNEL / "RAW_MINT_FILES", AUTHORITY_ENTRY))
     counts["frame_lines"] = sum(
         sum(1 for line in (ROOT / m).read_text().splitlines() if line.strip())
         for m in mints)

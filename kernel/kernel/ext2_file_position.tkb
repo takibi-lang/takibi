@@ -269,8 +269,9 @@ must_use variant Ext2PositionAcquire[records: addr, key: usize] {
 // A failed try returns only the operation retain, not a rank-18 guard.
 private inline fn ext2_position_guard_from_locked(
         operation: sink Ext2PositionOperation[records, key])
-        -> Ext2PositionGuard[records, key] !{lock_guard_18_ext2_position} {
-    let mut guard: Ext2PositionGuard[records, key] = { operation.reference };
+        -> Ext2PositionGuard[records, key] !{unsafe, lock_guard_18_ext2_position} {
+    // The caller's try took the lock of this record.
+    let mut guard: Ext2PositionGuard[records, key] = unsafe { { operation.reference } };
     return guard;
 }
 

@@ -785,10 +785,11 @@ private fn tcp_frame_pool_return_empty(
 
 
 fn tcp_frame_lock(m: &TaskMutex @ address) -> FrameGuard[address]
-        !{no_handler_lock, acquires_lock_30_frame, lock_guard_30_frame} borrows(m) {
+        !{unsafe, no_handler_lock, acquires_lock_30_frame, lock_guard_30_frame} borrows(m) {
     let span = preempt_span_begin();
     task_mutex_acquire_short(m);
-    let mut guard: FrameGuard[address] = { span };
+    // The lock was taken just above.
+    let mut guard: FrameGuard[address] = unsafe { { span } };
     return guard;
 }
 
@@ -1180,8 +1181,9 @@ fn tcp_frame_missing() {
 }
 
 fn tcp_connection_owner_new(pin: sink RegionPin(TcpConnection)[p, k])
-        -> TcpConnectionOwner[p, k] !{lock_guard_30_connection} {
-    let mut owner: TcpConnectionOwner[p, k] = { pin };
+        -> TcpConnectionOwner[p, k] !{unsafe, lock_guard_30_connection} {
+    // Its callers took the lock of the connection that they pinned.
+    let mut owner: TcpConnectionOwner[p, k] = unsafe { { pin } };
     return owner;
 }
 
@@ -2200,10 +2202,11 @@ fn tcp_retx_pass_held() -> bool {
 }
 
 fn retx_lock(m: &TaskMutex @ address) -> RetxGuard[address]
-        !{no_handler_lock, acquires_lock_30_retx, lock_guard_30_retx} borrows(m) {
+        !{unsafe, no_handler_lock, acquires_lock_30_retx, lock_guard_30_retx} borrows(m) {
     let span = preempt_span_begin();
     task_mutex_acquire_short(m);
-    let mut guard: RetxGuard[address] = { span };
+    // The lock was taken just above.
+    let mut guard: RetxGuard[address] = unsafe { { span } };
     return guard;
 }
 

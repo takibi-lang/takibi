@@ -169,8 +169,9 @@ fn net_rx_copy_to_user(
     return UserWriteResult::Fault;
 }
 
-fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] {
-    let mut held: NetRxRetained[pb, po] = { reading.unused };
+fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] !{unsafe} {
+    // Never reached: without a network driver there is no reading to restore.
+    let mut held: NetRxRetained[pb, po] = unsafe { { reading.unused } };
     return NetRxTicketResult::Unparked(held);
 }
 

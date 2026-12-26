@@ -141,8 +141,9 @@ private linear view TransferCurrent[g: usize];
 private linear struct TransferLive[pool: addr, g: usize] {
     private live: IntrusiveSlotView[pool];
 }
-private inline fn transfer_current_new(generation: usize @ g) -> TransferCurrent[g] {
-    return view TransferCurrent[g];
+private inline fn transfer_current_new(generation: usize @ g) -> TransferCurrent[g] !{unsafe} {
+    // The caller names the generation of an allocation that it owns.
+    return unsafe { view TransferCurrent[g] };
 }
 private inline fn transfer_live_new(live: IntrusiveSlotView[&allocation_transfer_pool],
         current: borrow TransferCurrent[g]) -> TransferLive[&allocation_transfer_pool, g] {

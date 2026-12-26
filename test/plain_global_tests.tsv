@@ -535,20 +535,6 @@
 
 0	1	#2323: an element is used after its place_borrow arm
 
-0	1	#2324: a field cast to a slice of a shared-borrowed owner cannot be returned is refused
-
-0	1	#2324: a local alias of such a slice of a shared-borrowed owner cannot be returned is refused
-
-1	0	#2324: a part of a stored slice can be returned
-
-1	0	#2324: a reference through borrow mut can be returned
-
-0	1	#2324: a reference to a field of a shared-borrowed owner cannot be returned is refused
-
-0	1	#2324: a slice of a field of a shared-borrowed owner cannot be returned is refused
-
-1	0	#2324: a slice stored in an array can be returned
-
 0	1	#2330: a match value's name is the old binding in the head is refused
 
 0	1	#2331: a block's name does not end a loan is refused

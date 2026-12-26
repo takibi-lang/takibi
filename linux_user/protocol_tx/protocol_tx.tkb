@@ -70,8 +70,9 @@ struct RingSlot {
 private let mut slot: RingSlot;
 
 linear struct SlotGuard[lock: addr] { private flags: usize; }
-fn slot_lock(mutex: &AtomicWord @ lock) -> SlotGuard[lock] {
-    let mut guard: SlotGuard[lock] = { 0 };
+fn slot_lock(mutex: &AtomicWord @ lock) -> SlotGuard[lock] !{unsafe} {
+    // One thread runs, so the lock is only a name.
+    let mut guard: SlotGuard[lock] = unsafe { { 0 } };
     return guard;
 }
 fn slot_unlock(mutex: &AtomicWord @ lock, guard: sink SlotGuard[lock]) {}

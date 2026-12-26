@@ -108,8 +108,9 @@ private linear struct FreelistOwner[allocation: usize] {
 }
 
 fn freelist_owner_new(index: usize, generation: usize @ allocation)
-        -> FreelistOwner[allocation] {
-    let mut owner: FreelistOwner[allocation] = { index, generation };
+        -> FreelistOwner[allocation] !{unsafe} {
+    // The free list gave this index away under this generation.
+    let mut owner: FreelistOwner[allocation] = unsafe { { index, generation } };
     return owner;
 }
 

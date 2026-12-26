@@ -32,12 +32,9 @@ private fn frame_leveled(sp: usize, generation: usize @ process)
         -> LeveledFrame[process] !{unsafe} {
     static_assert(sizeof(FrameRef[process, ExceptionLevel::El0]) == sizeof(usize),
                   "FrameRef assembly ABI requires one machine word");
-    let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };
-    if ((frame_word(low, offsetof(TrapFrame, sstatus)) & SSTATUS_SPP) == 0) {
-        return LeveledFrame::El0(low);
-    }
-    let mut high: FrameRef[process, ExceptionLevel::El1] = { sp };
-    return LeveledFrame::El1(high);
+    // The caller names a saved frame. As an El0 view first; the retag reads the level.
+    let mut low: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
+    return frame_leveled_retag(low);
 }
 
 // The mints, as on arm64: each takes the generation of the process the
@@ -51,15 +48,17 @@ fn frame_ref_from_entry(sp: usize, generation: usize @ process)
 
 // The syscall entry's frame: an ecall from U returns to U.
 fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
-        -> FrameRef[process, ExceptionLevel::El0] {
-    let mut frame: FrameRef[process, ExceptionLevel::El0] = { sp };
+        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+    // The caller is that entry.
+    let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
     return frame;
 }
 
 // A frame about to be written whole before anything resumes it.
 fn frame_ref_fresh(sp: usize, generation: usize @ process)
-        -> FrameRef[process, ExceptionLevel::El0] {
-    let mut frame: FrameRef[process, ExceptionLevel::El0] = { sp };
+        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+    // The caller owns this memory and writes the frame whole.
+    let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
     return frame;
 }
 
@@ -77,11 +76,12 @@ fn frame_level(frame: sink FrameRef[process, level]) -> LeveledFrame[process] {
 private fn frame_leveled_retag(frame: sink FrameRef[process, level])
         -> LeveledFrame[process] !{unsafe} {
     let sp: usize = frame.sp;
-    let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };
+    // The level is read before a view of it leaves this function.
+    let mut low: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
     if ((frame_word(low, offsetof(TrapFrame, sstatus)) & SSTATUS_SPP) == 0) {
         return LeveledFrame::El0(low);
     }
-    let mut high: FrameRef[process, ExceptionLevel::El1] = { sp };
+    let mut high: FrameRef[process, ExceptionLevel::El1] = unsafe { { sp } };
     return LeveledFrame::El1(high);
 }
 
@@ -248,7 +248,7 @@ fn frame_stval(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
 #[test_only]
 fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, sstatus: usize,
                          a0: usize, ra: usize) !{unsafe} {
-    let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };
+    let low = frame_ref_fresh(sp, generation);
     frame_initial_user(low, entry, sp + EXC_CONTEXT_SIZE);
     frame_general_set(low, 1, ra);
     frame_general_set(low, 4, read_tp());

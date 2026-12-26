@@ -77,7 +77,8 @@ private let mut slots: [PerCpu; 1];
 linear struct MachineStopped[stop: addr] { private mask: usize; }
 private let mut world_stop: AtomicWord;
 
-private fn preempt_off_enter() -> Cpu { let mut cpu: Cpu = { 0 }; return cpu; }
+// One thread runs, on CPU 0.
+private fn preempt_off_enter() -> Cpu !{unsafe} { let mut cpu: Cpu = unsafe { { 0 } }; return cpu; }
 private fn preempt_off_exit() {}
 
 fn reset() {
@@ -175,8 +176,9 @@ fn guard_index() -> {0..<4 as usize} {
     guard_give(inner);
     return 1;
 }
-fn guard_take() -> Guard[&guard_lock] {
-    let mut g: Guard[&guard_lock] = { 0 };
+fn guard_take() -> Guard[&guard_lock] !{unsafe} {
+    // One thread runs, so the lock is only a name.
+    let mut g: Guard[&guard_lock] = unsafe { { 0 } };
     return g;
 }
 fn guard_give(g: sink Guard[&guard_lock]) { let cpu: usize = g.cpu; }
@@ -220,7 +222,7 @@ fn stopped_places(stopped: borrow MachineStopped[&world_stop]) {
 }
 fn stop_end(stopped: sink MachineStopped[&world_stop]) { let mask: usize = stopped.mask; }
 
-fn order() {
+fn order() !{unsafe} {
     let mut nested: [Inner; 2];
     zero_fill(&nested);
     uart_puts("nested store order ");
@@ -228,7 +230,8 @@ fn order() {
     uart_puts("\r\nnested load order ");
     let v: u8 = nested[at_base()].bytes[at_index()];
     uart_puts(" "); uart_println(v);
-    let mut stopped: MachineStopped[&world_stop] = { 0 };
+    // One thread runs, so the machine is stopped.
+    let mut stopped: MachineStopped[&world_stop] = unsafe { { 0 } };
     stopped_places(stopped);
     stop_end(stopped);
 }

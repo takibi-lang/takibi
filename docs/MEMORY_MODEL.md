@@ -211,7 +211,10 @@ record, and the others there. A plain `let mut` global is banned in every
 program, `linux_user/` included. A global that assembly or a debugger must see
 is touched only inside `unsafe`.
 
-**S2. What each authority gives.**
+**S2. What each authority gives.** The compiler derives which types of a
+program are authorities, and `--facts` lists them with the reason
+(`mints.tsv`; the rule is in SPEC.md, "Making an authority"). This table says
+what the kinds permit.
 
 | Authority | Permission |
 | --- | --- |
@@ -505,7 +508,7 @@ and "goal" is the rule.
 | `extern fn` | what its declaration says | as an indirect call | now yes, goal yes; it is not a value |
 | `return`, `break`, `continue` | no borrow of a local leaves its scope | facts about ended places | no |
 | **Authorities** | | | |
-| `view V[...]`; literal of a private linear, `cpu_authority` or lock-guard type | the writer shows that no other exists | nothing | now no, goal yes if it gives access to memory |
+| `view V[...]`; literal of a linear, affine or `cpu_authority` type | the writer shows that no other exists | nothing | now yes, goal yes if it gives access to memory (section 5, S2); else no |
 | consume an authority (`sink`, release, transition) | the authority; no live borrow from it | every fact and borrow derived from it | no |
 | `guarded_ref(g, p)` | `g` holds the lock of `p` | as the borrow it makes; F3 | no |
 | `stopped_read`, `stopped_store` | `MachineStopped` | facts about the target of a store | no |
@@ -658,7 +661,7 @@ still let some programs through; they are in the issue tracker, not here.
 | S1 no plain globals | enforced in every program that the `takibi` command compiles, with no flag to turn it off: a mutable global whose class is `none`, or a `scratch` one without `owned_by`, is refused unless every use of it is inside `unsafe`. One kernel global has that form, `address_space_backing_root0`, and a build check refuses another. The compiler's own unit tests meet it too, except those that test/plain_global_tests.tsv names, a list that only shrinks and is emptied with the syntax edition (#1009) | #2551 |
 | S2 permission of each authority | not enforced: all give `&mut` | #2135; notation open |
 | S3 reused slots | enforced for the fields of a slot ([INIT_LIST.md](INIT_LIST.md)). Its padding is not followed | `lib/ir_init.ml`; Alcotest group `slot-init` |
-| S4 no duplicates | enforced after the mint. A second mint of the same `view` or guard compiles | #2136, #2137 |
+| S4 no duplicates | enforced after the mint. A second mint of the same authority needs `unsafe`, whose author shows that no other exists | `lib/ir_mint.ml`; Alcotest group `mint` |
 | no data race, in the region library itself | enforced for the slot words of a pool, which `region_unpin` and `region_retire` change without the pool's lock: every access is an acquire load, a release store or a compare-exchange, and the accessor that gives a plain pointer takes a header index only (`{0..<3}`). With 32-bit words a slot's generation is a word of its own with plain accesses: it is written only under the lock, to a Free slot, and read under the lock, under a pin or with the machine stopped (`kernel/models/PoolGeneration.tla`). The first-chunk word is published with a release store, for the walk that takes no lock. `region_pool_lock_contended_hint` still reads the lock word plainly, as a count's hint that decides nothing | trusted; #2229, #953, #2421 |
 | P1, P2 per-CPU by value | enforced: a borrow of a plain field is rejected, in every form and inside `unsafe`; a cell is lent with `&` and not after its block. What a guard gives is not looked at (P3) | `lib/ir_per_cpu.ml`, `lib/ir_borrow.ml`; Alcotest group `per-cpu-borrow` |
 | P4 fields shared with a handler | enforced: an access that is not known to be masked is refused when an interrupt function reaches another access of the field and one of the two writes. What is behind the proof `PreemptCountZero` is not counted. Both kernels have 326 accesses to plain fields and none is refused (`--facts percpu.tsv`). Section 6 lists what is trusted | `lib/ir_per_cpu.ml`; Alcotest group `per-cpu-interrupt` |
@@ -674,7 +677,8 @@ still let some programs through; they are in the issue tracker, not here.
 | `unsafe` for a write through `*T` | enforced; not for `*io T` | - |
 | `unsafe` for a read through `*T` | enforced; not for `*io T` | `lib/ir_raw_read.ml`; Alcotest group `raw-read` |
 | `unsafe` for a call of an `extern fn` | enforced | - |
-| `unsafe` for any `*io T` access, mints, `unsafe fn` | not enforced | #2137 |
+| `unsafe` for making an authority | enforced for the types that the compiler derives (SPEC.md, "Making an authority"). Not seen: a value that only stands beside an `unsafe` as a witness, and an address that reaches one through a function that takes a number. Generated code is not asked | `lib/ir_mint.ml`; Alcotest group `mint`; `--facts mints.tsv` |
+| `unsafe` for any `*io T` access, `unsafe fn` | not enforced | #2137 |
 | `unsafe` for built-ins that depend on their arguments | not enforced: `msr_ttbr0_el1(0)`, `dma_finish_rx` and `region_bytes_assume` compile. The kernel limits translation instructions to named files | no issue yet |
 
 The common IR (#2133) must be able to express every row of the operation

@@ -762,8 +762,9 @@ private fn intrusive_pool_mix_tag(value: usize) -> usize {
 fn intrusive_owner_new(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                        slot: IntrusiveSlotAddress,
                        generation: usize @ allocation)
-        -> IntrusiveOwner[pool_id, allocation] {
-    let mut owner: IntrusiveOwner[pool_id, allocation] = { slot, generation };
+        -> IntrusiveOwner[pool_id, allocation] !{unsafe} {
+    // The caller took this slot off the free list under this generation.
+    let mut owner: IntrusiveOwner[pool_id, allocation] = unsafe { { slot, generation } };
     return owner;
 }
 
@@ -935,9 +936,11 @@ private linear struct IntrusivePoolGuard[pool_id: addr] {
 // Deliberately NOT `!{may_block}`: see above.
 fn intrusive_pool_lock(T: type, pool: &mut IntrusivePool(T) @ pool_id)
         -> IntrusivePoolGuard[pool_id]
-        !{acquires_lock_40_pool, lock_guard_40_pool} {
+        !{unsafe, acquires_lock_40_pool, lock_guard_40_pool} {
+    let flags: usize = pool_lock_acquire(atomic_word_load(&pool.pool_tag), &(*pool).lock);
+    // The lock was taken just above.
     let mut guard: IntrusivePoolGuard[pool_id] =
-        { pool_lock_acquire(atomic_word_load(&pool.pool_tag), &(*pool).lock) };
+        unsafe { { flags } };
     return guard;
 }
 
@@ -1901,10 +1904,11 @@ private fn intrusive_pool_probe_handle_untrusted(
         return IntrusiveSlotProbe::NoPayload;
     }
     let mut address: IntrusiveSlotAddress = { slot_address };
-    let mut minted: IntrusiveSlotView[pool_id] = {
+    // The lock is held, and the slot was checked under it.
+    let mut minted: IntrusiveSlotView[pool_id] = unsafe { {
         address, generation, true, atomic_word_load(&pool.pool_tag),
         (&(*pool).lock) as usize, flags
-    };
+    } };
     return IntrusiveSlotProbe::Live(minted);
 }
 
@@ -1935,9 +1939,10 @@ fn intrusive_pool_probe_allocation(
         pool_lock_release(atomic_word_load(&pool.pool_tag), &(*pool).lock, flags);
         return IntrusiveAllocationProbe::NoPayload;
     }
-    let mut minted: IntrusiveAllocationView[pool_id, allocation] = {
+    // The lock is held, and the slot was checked under it.
+    let mut minted: IntrusiveAllocationView[pool_id, allocation] = unsafe { {
         address, generation, atomic_word_load(&pool.pool_tag), (&(*pool).lock) as usize, flags
-    };
+    } };
     return IntrusiveAllocationProbe::Live(minted);
 }
 
@@ -2069,10 +2074,11 @@ fn intrusive_pool_probe_slot(T: type, pool: &mut IntrusivePool(T) @ pool_id,
         return IntrusiveSlotProbe::NoPayload;
     }
     let mut address: IntrusiveSlotAddress = { slot_address };
-    let mut minted: IntrusiveSlotView[pool_id] = {
+    // The lock is held, and the slot was checked under it.
+    let mut minted: IntrusiveSlotView[pool_id] = unsafe { {
         address, generation, true, atomic_word_load(&pool.pool_tag),
         (&(*pool).lock) as usize, flags
-    };
+    } };
     return IntrusiveSlotProbe::Live(minted);
 }
 

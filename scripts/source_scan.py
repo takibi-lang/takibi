@@ -262,15 +262,17 @@ def module_files(root=".") -> dict:
     return found
 
 
-# The second kind of entry in kernel/RAW_MINT_FILES.
+# The narrow kinds of entry in kernel/RAW_MINT_FILES (#2137): the `unsafe` of
+# such a file may only call an extern function, or only make an authority.
 EXTERN_ENTRY = "extern "
+AUTHORITY_ENTRY = "authority "
 
 
-def extern_call_files(path) -> list:
-    """The files whose `unsafe` may only call an extern function (#2137)."""
-    return [line.strip().removeprefix(EXTERN_ENTRY).strip()
+def narrow_files(path, kind) -> list:
+    """The files of the entries of one narrow kind."""
+    return [line.strip().removeprefix(kind).strip()
             for line in pathlib.Path(path).read_text().splitlines()
-            if line.startswith(EXTERN_ENTRY)]
+            if line.startswith(kind)]
 
 
 def policy_list(path, root=".") -> list:
@@ -278,13 +280,13 @@ def policy_list(path, root=".") -> list:
     kernel/DEVICE_SEMANTICS_FILES) grants, in order: a file entry as
     written, and a module-name entry (no '/', no .tkb suffix) as its root
     and listed members, as the compiler expands it (#1660). An
-    `extern <file>` entry grants no raw access and is left out (#2137);
-    extern_call_files gives those."""
+    entry of a narrow kind grants no raw access and is left out (#2137);
+    narrow_files gives those."""
     modules = None
     files = []
     for line in pathlib.Path(path).read_text().splitlines():
         entry = line.strip()
-        if not entry or entry.startswith(("#", EXTERN_ENTRY)):
+        if not entry or entry.startswith(("#", EXTERN_ENTRY, AUTHORITY_ENTRY)):
             continue
         if "/" in entry or entry.endswith(".tkb"):
             files.append(entry)

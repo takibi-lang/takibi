@@ -83,10 +83,11 @@ private linear struct VirtioBlkReceiveGuard[lock: addr] {
 // its CPU.
 private fn virtio_blk_receive_lock(lock: *SpinLock @ address)
         -> VirtioBlkReceiveGuard[address]
-        !{no_handler_lock, acquires_lock_30_virtio_blk_receive,
+        !{unsafe, no_handler_lock, acquires_lock_30_virtio_blk_receive,
           lock_guard_30_virtio_blk_receive} {
     let held = spinlock_acquire(lock);
-    let mut guard: VirtioBlkReceiveGuard[address] = { held };
+    // The guard of the same lock is inside.
+    let mut guard: VirtioBlkReceiveGuard[address] = unsafe { { held } };
     return guard;
 }
 

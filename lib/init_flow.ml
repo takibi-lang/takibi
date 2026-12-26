@@ -3408,7 +3408,8 @@ let check
                                    (all_leaves key) }, false)
               | _ -> (st, false))
          | [] -> (st, false))
-    | Ast.Let (_, name, _, Some ({ desc = Ast.StructLit values; _ } as e), _) ->
+    | Ast.Let (_, name, _, Some ({ desc = Ast.StructLit values; _ }
+                                | { desc = Ast.Unsafe { desc = Ast.StructLit values; _ }; _ } as e), _) ->
         (* Check a published prefix while its source owner is still live. *)
         let st = match Local_bindings.ids_for_stmt bindings s with
           | id :: _ ->

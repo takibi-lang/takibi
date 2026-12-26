@@ -135,8 +135,11 @@ MMIO, DMA, and context-switching code still require reviewed unsafe sites.
 raw-field reference mints, local unsafe assertions and calls of
 `region_bytes_assume` to explicitly declared mint files (`--raw-mint-file`).
 Both maintained kernels build with it; their list is `kernel/RAW_MINT_FILES`.
-Its second kind of entry, `extern <file>` (`--extern-call-file`, #2137), lets a
-file mark calls of extern functions and nothing else.
+Its narrow kinds of entry (#2137) let a file mark one thing and nothing else:
+`extern <file>` (`--extern-call-file`) calls of extern functions, and
+`authority <file>` (`--authority-mint-file`) literals that make an authority to
+access memory. The compiler derives which types are authorities and lists the
+literals (`--facts mints.tsv`).
 The list is a ratchet the compiler enforces: an entry that does not exist, or
 that this compilation reads and that holds no counted site, is rejected (a
 file only the other target compiles is skipped). `--facts rawsites.tsv`

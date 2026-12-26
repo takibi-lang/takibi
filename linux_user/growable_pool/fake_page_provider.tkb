@@ -100,7 +100,8 @@ struct per_cpu FakePageState {
 private let mut fake_state: [FakePageState; 1];
 
 struct cpu_authority FakeCpu { private id: {0..<1 as usize}; }
-private(report_uart) fn preempt_off_enter() -> FakeCpu { let mut cpu: FakeCpu = { 0 }; return cpu; }
+// One thread runs, on CPU 0.
+private(report_uart) fn preempt_off_enter() -> FakeCpu !{unsafe} { let mut cpu: FakeCpu = unsafe { { 0 } }; return cpu; }
 private(report_uart) fn preempt_off_exit() {}
 // The real provider holds its lock, which masks interrupts, around what is
 // below. A host program takes none, so this only says so to the compiler:
@@ -119,8 +120,9 @@ must_use variant PageAllocResult {
 }
 
 fn page_owner_new(index: {0..<PAGE_COUNT as usize},
-                  generation: usize @ page) -> PageOwner[page] {
-    let mut owner: PageOwner[page] = { index, generation };
+                  generation: usize @ page) -> PageOwner[page] !{unsafe} {
+    // The caller took this page off the free list.
+    let mut owner: PageOwner[page] = unsafe { { index, generation } };
     return owner;
 }
 

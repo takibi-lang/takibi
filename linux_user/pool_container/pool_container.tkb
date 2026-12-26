@@ -42,8 +42,9 @@ struct Node[p: addr] {
 private linear view NodeGuard[lock: addr];
 private let mut nodes: IntrusivePool(Node[&nodes]);
 
-fn node_lock(m: *i32 @ address) -> NodeGuard[address] {
-    return view NodeGuard[address];
+fn node_lock(m: *i32 @ address) -> NodeGuard[address] !{unsafe} {
+    // One thread runs, so the lock is only a name.
+    return unsafe { view NodeGuard[address] };
 }
 fn node_unlock(g: sink NodeGuard[address], m: *i32 @ address) {}
 

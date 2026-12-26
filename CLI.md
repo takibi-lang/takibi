@@ -32,6 +32,7 @@
 | `--confine-raw-authority` | - | only the --raw-mint-file files may mint raw authority |
 | `--raw-mint-file` | `<path>` | a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable) |
 | `--extern-call-file` | `<path>` | a file whose `unsafe` may only call extern functions under --confine-raw-authority (repeatable) |
+| `--authority-mint-file` | `<path>` | a file whose `unsafe` may only make an authority (a literal of its type) under --confine-raw-authority (repeatable) |
 | `--require-execution-model` | `<path>` | check the execution-model declarations in this file |
 | `--check-diagnostic-event-ids` | `<path>` | check resolved diagnostic event IDs declared in this file |
 | `--check-ext2-release-log` | - | check that ext2 release and create write through the undo log |
@@ -97,6 +98,7 @@
 | `fields.tsv` | each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md) |
 | `heldguards.tsv` | the guards held at each call |
 | `percpu.tsv` | each access to a plain per-CPU field, and whether an interrupt or an nmi function can meet it (#2182, #2562) |
+| `mints.tsv` | each type that is an authority to access memory, with the reason, then every literal of a linear or affine type (#2137) |
 | `overflow.tsv` | each checked arithmetic site and its operand facts |
 | `rangeobl` | SMT-LIB obligations and size-omissions.tsv (docs/RANGE_OBLIGATIONS.md) |
 | `structs.tsv` | every struct's LLVM field offsets, then its .size and .members |

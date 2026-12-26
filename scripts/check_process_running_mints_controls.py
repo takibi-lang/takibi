@@ -31,8 +31,6 @@ def main():
     }
     shapes = {
         'new inline entry mint': '\ninline fn unreviewed() { process_running_here(); }\n',
-        'global mint': '\nlet unreviewed = view ProcessCurrent[0, ProcessState::Running];\n',
-        'new direct mint': '\nfn unreviewed() { view ProcessCurrent[0, ProcessState::Running]; }\n',
         'new unmarked writer': '\nfn unreviewed() { execution_state[execution_cpu_index()].current_live = false; }\n',
         'new unmarked phase writer': '''
 fn unreviewed(owner: borrow ScheduledProcessOwner[process],

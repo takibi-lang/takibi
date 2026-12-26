@@ -2314,7 +2314,8 @@ let pins (program : Ir.program) = List.sort_uniq compare (List.concat_map (fun (
     | Param _, TypeIndexed (name, _) when String.starts_with ~prefix:"RegionPin__" name -> Some name
     | _ -> None) f.locals) program.functions)
 
-let findings ~changes (program : Ir.program) =
+(* What the rules know of the program before they see a body. *)
+let program_of ~changes (program : Ir.program) =
   let table n = Hashtbl.create n in
   let p = { functions = table 1024; structs = table 256; variants = table 64;
             holding = table 256; summaries = table 1024; externs = table 64;
@@ -2330,6 +2331,10 @@ let findings ~changes (program : Ir.program) =
     | Variant { name; types; cases; _ } ->
         Hashtbl.replace p.variants name (types, List.filter_map snd cases)
     | Enum _ | View _ | Opaque _ -> ()) program.declarations;
+  p
+
+let findings ~changes (program : Ir.program) =
+  let p = program_of ~changes program in
   (* Callees first. The second round is for recursion. *)
   let seen = Hashtbl.create 1024 and order = ref [] in
   let rec visit key = match Hashtbl.find_opt p.functions key with

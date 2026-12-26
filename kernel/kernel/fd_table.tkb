@@ -680,8 +680,9 @@ must_use variant FdTableHeld {
 
 private fn fd_table_new(pin: sink RegionPin(ProcessFdContext)[p, k],
                         span: sink PreemptOff[0]) -> FdTable[p, k]
-        !{lock_guard_30_fd_table} {
-    let mut table: FdTable[p, k] = { pin, span };
+        !{unsafe, lock_guard_30_fd_table} {
+    // Its one caller has just taken the table's lock.
+    let mut table: FdTable[p, k] = unsafe { { pin, span } };
     return table;
 }
 

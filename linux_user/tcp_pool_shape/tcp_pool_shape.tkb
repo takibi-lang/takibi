@@ -81,8 +81,9 @@ private let mut conns: IntrusivePool(TcpConnection);
 private let mut frames: IntrusivePool(NetFrame);
 private let mut retxs: IntrusivePool(RetxEntry);
 
-fn slot_lock(m: *i32 @ address) -> SlotGuard[address] borrows(m) {
-    return view SlotGuard[address];
+fn slot_lock(m: *i32 @ address) -> SlotGuard[address] !{unsafe} borrows(m) {
+    // One thread runs, so the lock is only a name.
+    return unsafe { view SlotGuard[address] };
 }
 fn slot_unlock(g: sink SlotGuard[address], m: *i32 @ address) borrows(m) {}
 

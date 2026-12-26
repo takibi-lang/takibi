@@ -20,6 +20,7 @@ Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
 `lib/ir_init.ml` (which pool slots are initialized, [INIT_LIST.md](INIT_LIST.md)),
 `lib/ir_per_cpu.ml` (no borrow of a plain per-CPU field),
 `lib/ir_raw_read.ml` (a read through a `*T` outside `unsafe`),
+`lib/ir_mint.ml` (which types are authorities, and a literal of one outside `unsafe`),
 `lib/expr_types.ml` (what the checker records for it).
 
 ## 1. Shape

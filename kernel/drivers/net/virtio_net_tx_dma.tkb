@@ -180,9 +180,10 @@ private linear struct VirtioPktGuard[lock: addr] { private held: SpinLockGuard[l
 // under this short guard.
 private fn virtio_pkt_lock(lock: *SpinLock @ address)
         -> VirtioPktGuard[address]
-        !{no_handler_lock, acquires_lock_30_virtio_pkt, lock_guard_30_virtio_pkt} {
+        !{unsafe, no_handler_lock, acquires_lock_30_virtio_pkt, lock_guard_30_virtio_pkt} {
     let held = spinlock_acquire(lock);
-    let mut guard: VirtioPktGuard[address] = { held };
+    // The guard of the same lock is inside.
+    let mut guard: VirtioPktGuard[address] = unsafe { { held } };
     return guard;
 }
 

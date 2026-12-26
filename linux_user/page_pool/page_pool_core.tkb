@@ -23,8 +23,9 @@ variant PageAllocResult {
 
 fn page_owner_new(index: {0..<PAGE_COUNT as usize},
                   generation: usize @ allocation)
-        -> PageOwner[allocation] {
-    let mut owner: PageOwner[allocation] = { index, generation };
+        -> PageOwner[allocation] !{unsafe} {
+    // The caller took this page off the free list.
+    let mut owner: PageOwner[allocation] = unsafe { { index, generation } };
     return owner;
 }
 

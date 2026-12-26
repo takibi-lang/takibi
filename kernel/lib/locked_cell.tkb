@@ -128,9 +128,11 @@ private linear struct LockedCellGuard[cell: addr] guards(LockedCell.lock) {
 // holds it. See kernel/lib/mutex.tkb for the zero-initialization contract.
 fn locked_cell_take(T: type, cell: &LockedCell(T) @ id)
         -> LockedCellGuard[id]
-        !{acquires_lock_40_locked_cell, lock_guard_40_locked_cell,
+        !{unsafe, acquires_lock_40_locked_cell, lock_guard_40_locked_cell,
           irq_masking_guard} {
-    let mut g: LockedCellGuard[id] = { mutex_acquire(&(*cell).lock) };
+    let flags: usize = mutex_acquire(&(*cell).lock);
+    // The lock was taken just above.
+    let mut g: LockedCellGuard[id] = unsafe { { flags } };
     return g;
 }
 
@@ -166,7 +168,8 @@ private linear struct LockedCellUnlocked[cell: addr] guards(LockedCell.lock) {
 
 fn locked_cell_take_unlocked(T: type, cell: &LockedCell(T) @ id)
         -> LockedCellUnlocked[id] !{unsafe} {
-    let mut g: LockedCellUnlocked[id] = { 0 };
+    // The caller excludes every other user of the cell; see above.
+    let mut g: LockedCellUnlocked[id] = unsafe { { 0 } };
     return g;
 }
 
@@ -229,9 +232,10 @@ private linear struct GuardedFieldGuard[lock: addr] {
 // order error too -- the lockdep rule that an interrupt-safe lock never
 // nests an interrupt-unsafe one (kernel/CONCURRENCY.md, "Lock classes").
 fn guarded_field_take(m: &TaskMutex @ id) -> GuardedFieldGuard[id]
-        !{no_handler_lock, acquires_lock_38_guarded_field, lock_guard_38_guarded_field} {
+        !{unsafe, no_handler_lock, acquires_lock_38_guarded_field, lock_guard_38_guarded_field} {
     task_mutex_acquire_short(m);
-    let mut g: GuardedFieldGuard[id] = { 1 };
+    // The lock was taken just above.
+    let mut g: GuardedFieldGuard[id] = unsafe { { 1 } };
     return g;
 }
 
@@ -245,7 +249,7 @@ fn guarded_field_give(g: sink GuardedFieldGuard[id], m: &TaskMutex @ id) {
 // negative control; ordinary PID minting uses guarded load/store instead.
 fn locked_cell_load_boot(T: type, cell: borrow &LockedCell(T) @ id)
         -> T !{unsafe} {
-    let mut g: LockedCellUnlocked[id] = { 0 };
+    let g = locked_cell_take_unlocked(cell);
     let mut value: T = guarded_ref(g, cell.value);
     locked_cell_end_unlocked(g);
     return value;
@@ -253,7 +257,7 @@ fn locked_cell_load_boot(T: type, cell: borrow &LockedCell(T) @ id)
 
 fn locked_cell_store_boot(T: type, cell: borrow &LockedCell(T) @ id,
                          value: T) !{unsafe} {
-    let mut g: LockedCellUnlocked[id] = { 0 };
+    let g = locked_cell_take_unlocked(cell);
     guarded_ref(g, cell.value) = value;
     locked_cell_end_unlocked(g);
 }
@@ -263,7 +267,7 @@ fn locked_cell_store_boot(T: type, cell: borrow &LockedCell(T) @ id,
 // and exports no alias.
 fn locked_cell_load_reporter(T: type, cell: borrow &LockedCell(T) @ id)
         -> T !{unsafe} {
-    let mut g: LockedCellUnlocked[id] = { 0 };
+    let g = locked_cell_take_unlocked(cell);
     let mut value: T = guarded_ref(g, cell.value);
     locked_cell_end_unlocked(g);
     return value;

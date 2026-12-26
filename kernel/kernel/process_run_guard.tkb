@@ -56,11 +56,13 @@ linear struct ProcessRunGuard[lock: addr] {
 
 
 fn process_run_guard_mint_raw() -> ProcessRunGuard[&scheduled_process_run_lock]
-        !{acquires_lock_40_process_run, single_instance_lock,
+        !{unsafe, acquires_lock_40_process_run, single_instance_lock,
           lock_guard_40_process_run,
           irq_masking_guard} {
+    let flags: usize = mutex_acquire(&scheduled_process_run_lock);
+    // The lock was taken just above.
     let mut guard: ProcessRunGuard[&scheduled_process_run_lock] =
-        { mutex_acquire(&scheduled_process_run_lock) };
+        unsafe { { flags } };
     return guard;
 }
 
@@ -85,7 +87,8 @@ fn process_run_guard_release_raw(guard: sink ProcessRunGuard[&scheduled_process_
 #[test_only]
 fn process_run_guard_forge_unlocked()
         -> ProcessRunGuard[process_run] !{unsafe} {
-    let mut guard: ProcessRunGuard[process_run] = { 0 };
+    // Not true: the probe shows what happens without the lock.
+    let mut guard: ProcessRunGuard[process_run] = unsafe { { 0 } };
     return guard;
 }
 

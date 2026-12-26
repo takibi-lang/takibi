@@ -60,12 +60,9 @@ private fn frame_leveled(sp: usize, generation: usize @ process)
         -> LeveledFrame[process] !{unsafe} {
     static_assert(sizeof(FrameRef[process, ExceptionLevel::El0]) == sizeof(usize),
                   "FrameRef assembly ABI requires one machine word");
-    let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };
-    if ((frame_spsr_el1(low) & 0xF) == 0) {
-        return LeveledFrame::El0(low);
-    }
-    let mut high: FrameRef[process, ExceptionLevel::El1] = { sp };
-    return LeveledFrame::El1(high);
+    // The caller names a saved frame. As an El0 view first; the retag reads the level.
+    let mut low: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
+    return frame_leveled_retag(low);
 }
 
 // The mints. Every FrameRef in the kernel comes from one of them, and
@@ -85,8 +82,9 @@ fn frame_ref_from_entry(sp: usize, generation: usize @ process)
 // synchronous vector, so the frame returns to EL0. Trusts that the caller is
 // that entry (scripts/allowed_callers.tsv holds the callers).
 fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
-        -> FrameRef[process, ExceptionLevel::El0] {
-    let mut frame: FrameRef[process, ExceptionLevel::El0] = { sp };
+        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+    // The caller is that entry.
+    let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
     return frame;
 }
 
@@ -94,8 +92,9 @@ fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
 // first frame (frame_initial_user) and a clone child's copy (frame_copy),
 // both EL0 by what they write. Trusts the caller writes it whole first.
 fn frame_ref_fresh(sp: usize, generation: usize @ process)
-        -> FrameRef[process, ExceptionLevel::El0] {
-    let mut frame: FrameRef[process, ExceptionLevel::El0] = { sp };
+        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+    // The caller owns this memory and writes the frame whole.
+    let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
     return frame;
 }
 
@@ -116,11 +115,12 @@ fn frame_level(frame: sink FrameRef[process, level]) -> LeveledFrame[process] {
 private fn frame_leveled_retag(frame: sink FrameRef[process, level])
         -> LeveledFrame[process] !{unsafe} {
     let sp: usize = frame.sp;
-    let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };
+    // The level is read before a view of it leaves this function.
+    let mut low: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
     if ((frame_spsr_el1(low) & 0xF) == 0) {
         return LeveledFrame::El0(low);
     }
-    let mut high: FrameRef[process, ExceptionLevel::El1] = { sp };
+    let mut high: FrameRef[process, ExceptionLevel::El1] = unsafe { { sp } };
     return LeveledFrame::El1(high);
 }
 
@@ -265,7 +265,7 @@ fn frame_initial_user(frame: borrow FrameRef[process, ExceptionLevel::El0], entr
 fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, spsr: usize,
                       x0: usize, x30: usize, vector31_low: usize, stack_el0: usize)
         !{unsafe} {
-    let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };
+    let low = frame_ref_fresh(sp, generation);
     frame_initial_user(low, entry, stack_el0);
     frame_general_set(low, 0, x0);
     frame_general_set(low, 30, x30);

@@ -18,8 +18,9 @@ use "kernel/lib/atomic_word.tkb";
 private let mut run_lock: AtomicWord;
 linear view RunGuard[lock: addr];
 
-fn run_lock_take() -> RunGuard[&run_lock] {
-    return view RunGuard[&run_lock];
+fn run_lock_take() -> RunGuard[&run_lock] !{unsafe} {
+    // One thread runs, so the lock is only a name.
+    return unsafe { view RunGuard[&run_lock] };
 }
 
 fn run_lock_give(guard: sink RunGuard[lock]) {}
@@ -41,8 +42,9 @@ struct ProcessRecord {
 private let mut records: [ProcessRecord; 4];
 
 // The prototype has one process, in slot 1, whose generation names it.
-fn owner_enter(generation: usize @ p) -> Owner[p] {
-    let mut owner: Owner[p] = { generation };
+fn owner_enter(generation: usize @ p) -> Owner[p] !{unsafe} {
+    // The one process of the test enters here.
+    let mut owner: Owner[p] = unsafe { { generation } };
     return owner;
 }
 

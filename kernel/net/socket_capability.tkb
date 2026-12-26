@@ -61,9 +61,11 @@ must_use variant NetworkCapabilityPutResult { Stored; Conflict; }
 
 fn network_capability_lock(lock: *Mutex @ address)
         -> NetworkCapabilityGuard[address]
-        !{acquires_lock_40_network_capability,
+        !{unsafe, acquires_lock_40_network_capability,
           lock_guard_40_network_capability, irq_masking_guard} {
-    let mut guard: NetworkCapabilityGuard[address] = { mutex_acquire(lock) };
+    let flags: usize = mutex_acquire(lock);
+    // The lock was taken just above.
+    let mut guard: NetworkCapabilityGuard[address] = unsafe { { flags } };
     return guard;
 }
 
@@ -84,7 +86,8 @@ private fn network_capability_try_lock(lock: *Mutex @ address)
     match mutex_try_acquire(lock) {
         MutexTry::Busy => { return NetworkCapabilityTry::Busy; }
         MutexTry::Taken(flags) => {
-            let mut guard: NetworkCapabilityGuard[address] = { flags };
+            // The try took the lock.
+            let mut guard: NetworkCapabilityGuard[address] = unsafe { { flags } };
             return NetworkCapabilityTry::Taken(guard);
         }
     }

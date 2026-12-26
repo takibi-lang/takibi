@@ -64,10 +64,11 @@ private linear struct FirmwarePropertyGuard[lock: addr] {
 
 private fn firmware_property_lock(lock: *SpinLock @ address)
         -> FirmwarePropertyGuard[address]
-        !{no_handler_lock, acquires_lock_30_firmware_property,
+        !{unsafe, no_handler_lock, acquires_lock_30_firmware_property,
           lock_guard_30_firmware_property} {
     let held = spinlock_acquire(lock);
-    let mut guard: FirmwarePropertyGuard[address] = { held };
+    // The guard of the same lock is inside.
+    let mut guard: FirmwarePropertyGuard[address] = unsafe { { held } };
     return guard;
 }
 

@@ -35,13 +35,16 @@ fn loan_records() -> *LoanRecords !{unsafe} {
     return unsafe { atomic_word_load(&loan_backing_address) as *LoanRecords };
 }
 private let mut loan_lock_word: AtomicWord;
-fn loan_acquire(word: &AtomicWord @ lock) -> LoanRunGuard[lock] { return view LoanRunGuard[lock]; }
+// One thread runs, so the lock is only a name.
+fn loan_acquire(word: &AtomicWord @ lock) -> LoanRunGuard[lock] !{unsafe} { return unsafe { view LoanRunGuard[lock] }; }
 fn loan_release(guard: sink LoanRunGuard[lock]) {}
-private fn loan_mint_owner(slot: {0..<2 as usize}, generation: usize @ g) -> LoanOwner[g] {
-    let mut owner: LoanOwner[g] = { slot, generation }; return owner;
+private fn loan_mint_owner(slot: {0..<2 as usize}, generation: usize @ g) -> LoanOwner[g] !{unsafe} {
+    // The caller compared the generation of the slot.
+    let mut owner: LoanOwner[g] = unsafe { { slot, generation } }; return owner;
 }
-private fn loan_mint_running(slot: {0..<2 as usize} @ s, generation: usize) -> LoanRunning[s] {
-    let mut running: LoanRunning[s] = { slot, generation }; return running;
+private fn loan_mint_running(slot: {0..<2 as usize} @ s, generation: usize) -> LoanRunning[s] !{unsafe} {
+    // The caller compared the generation of the slot.
+    let mut running: LoanRunning[s] = unsafe { { slot, generation } }; return running;
 }
 fn loan_lookup(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> LoanOwnerLookup !{unsafe} {
     // The table lives as long as the program.
@@ -141,8 +144,10 @@ fn transfer_backing_claim() {
 fn transfer_record() -> *TransferBacking !{unsafe} {
     return unsafe { atomic_word_load(&transfer_backing_address) as *TransferBacking };
 }
-private inline fn live_new(generation: usize @ g) -> PoolLive[g] { return view PoolLive[g]; }
-private inline fn running_new(generation: usize @ g) -> Running[g] { return view Running[g]; }
+// The one record lives as long as the program.
+private inline fn live_new(generation: usize @ g) -> PoolLive[g] !{unsafe} { return unsafe { view PoolLive[g] }; }
+// The one record lives as long as the program.
+private inline fn running_new(generation: usize @ g) -> Running[g] !{unsafe} { return unsafe { view Running[g] }; }
 inline fn live_end(live: sink PoolLive[g]) {}
 inline fn running_end(running: sink Running[g]) {}
 private inline fn payload(live: borrow PoolLive[g]) -> &mut TransferRecord @ g !{unsafe} { return unsafe { &transfer_record().record }; }

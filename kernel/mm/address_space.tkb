@@ -711,8 +711,9 @@ must_use variant AddressSpaceMapsHeld {
 
 private fn address_space_maps_new(pin: sink RegionPin(AddressSpaceBacking)[p, k],
                                   span: sink PreemptOff[0]) -> AddressSpaceMaps[p, k]
-        !{lock_guard_30_address_space_maps} {
-    let mut maps: AddressSpaceMaps[p, k] = { pin, span };
+        !{unsafe, lock_guard_30_address_space_maps} {
+    // Its one caller has just taken the maps' lock.
+    let mut maps: AddressSpaceMaps[p, k] = unsafe { { pin, span } };
     return maps;
 }
 

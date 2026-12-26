@@ -46,9 +46,10 @@ private let mut msc_data_transmit: MscDataTransmit align(64);
 private linear struct MscDmaGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
 private fn msc_dma_lock(lock: *SpinLock @ address) -> MscDmaGuard[address]
-        !{no_handler_lock, acquires_lock_30_msc_dma, lock_guard_30_msc_dma} {
+        !{unsafe, no_handler_lock, acquires_lock_30_msc_dma, lock_guard_30_msc_dma} {
     let held = spinlock_acquire(lock);
-    let mut guard: MscDmaGuard[address] = { held };
+    // The guard of the same lock is inside.
+    let mut guard: MscDmaGuard[address] = unsafe { { held } };
     return guard;
 }
 

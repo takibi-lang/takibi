@@ -32,8 +32,9 @@ struct DemoState {
 }
 private let mut demo_state: DemoState;
 
-fn demo_take() -> DemoGuard[&demo_lock] {
-    let mut guard: DemoGuard[&demo_lock] = { 0 };
+fn demo_take() -> DemoGuard[&demo_lock] !{unsafe} {
+    // One thread runs, so the lock is only a name.
+    let mut guard: DemoGuard[&demo_lock] = unsafe { { 0 } };
     return guard;
 }
 
@@ -75,8 +76,9 @@ generic struct DemoCell(T: type) {
 let mut demo_cell_a: DemoCell(DemoRow);
 let mut demo_cell_b: DemoCell(usize);
 
-fn demo_lock_take(m: &DemoLock @ id) -> DemoGuard[id] {
-    let mut guard: DemoGuard[id] = { 0 };
+fn demo_lock_take(m: &DemoLock @ id) -> DemoGuard[id] !{unsafe} {
+    // One thread runs, so the lock is only a name.
+    let mut guard: DemoGuard[id] = unsafe { { 0 } };
     return guard;
 }
 

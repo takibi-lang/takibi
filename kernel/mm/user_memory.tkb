@@ -276,7 +276,9 @@ fn user_range_check_read(
     match user_range_base(address, length) {
         UserRangeBase::Refused => { return UserReadRangeResult::Fault; }
         UserRangeBase::Base(base) => {
-            let mut range: UserReadRange[process] = { population.root, base, length };
+            // The span check found every page of the range mapped for
+            // reading.
+            let mut range: UserReadRange[process] = unsafe { { population.root, base, length } };
             return UserReadRangeResult::Ok(range);
         }
     }
@@ -294,8 +296,10 @@ fn user_range_check_write(
     match user_range_base(address, length) {
         UserRangeBase::Refused => { return UserWriteRangeResult::Fault; }
         UserRangeBase::Base(base) => {
+            // The span check found every page of the range mapped for
+            // writing.
             let mut range: UserWriteRange[process] =
-                { population.root, base, length };
+                unsafe { { population.root, base, length } };
             return UserWriteRangeResult::Ok(range);
         }
     }
@@ -329,7 +333,8 @@ fn user_probe_boot_read_matches(address: usize, expected: borrow [const u8; 8..]
     match user_range_base(address, 8) {
         UserRangeBase::Refused => { return false; }
         UserRangeBase::Base(base) => {
-            let mut range: UserReadRange[0] = { root, base, 8 };
+            // The span check passed on the boot root, which is active.
+            let mut range: UserReadRange[0] = unsafe { { root, base, 8 } };
             for index: usize in 0..<8 {
                 let (readable, value) = user_read_byte(range, index);
                 if (readable == false || value != expected[index]) { return false; }
@@ -368,8 +373,9 @@ fn user_probe_root_write_byte(
             return UserWriteResult::Fault;
         }
         UserRangeBase::Base(base) => {
+            // The span check passed on this root, which was activated above.
             let mut range: UserWriteRange[0] =
-                { root, base, 1 };
+                unsafe { { root, base, 1 } };
             let written: UserWriteResult = user_write_byte_in_range(range, 0, value);
             preempt_span_end(span);
             return written;
@@ -396,7 +402,8 @@ fn user_probe_root_read_byte(
             return (false, 0);
         }
         UserRangeBase::Base(base) => {
-            let mut range: UserReadRange[0] = { root, base, 1 };
+            // The span check passed on this root, which was activated above.
+            let mut range: UserReadRange[0] = unsafe { { root, base, 1 } };
             let (readable, value) = user_read_byte(range, 0);
             preempt_span_end(span);
             return (readable, value);
@@ -409,8 +416,9 @@ fn user_probe_root_read_byte(
 // load without exporting a second range or revalidating the mapping.
 inline fn user_read_u32_from_write_range(
         range: borrow UserWriteRange[process], offset: usize) -> (bool, u32) !{unsafe} {
+    // What may be written may be read.
     let mut read_range: UserReadRange[process] =
-        { range.root, range.address, range.length };
+        unsafe { { range.root, range.address, range.length } };
     return user_read_u32(read_range, offset);
 }
 

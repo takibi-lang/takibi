@@ -132,6 +132,9 @@ not reveal. Before the first kernel build:
 - If it calls an `extern fn`, the call needs `unsafe` with its reason. Call the
   wrapper when there is one. A file whose `unsafe` only does this gets an
   `extern <file>` entry in kernel/RAW_MINT_FILES.
+- If it makes a guard or another authority (a literal of a linear or affine type
+  that gives access to memory), the literal needs `unsafe` with the reason why no
+  other exists. Such a file gets an `authority <file>` entry there.
 - If it prints boot output, add or update the kernel/tests view fixture
   (.expected and .filter) that checks those lines.
 

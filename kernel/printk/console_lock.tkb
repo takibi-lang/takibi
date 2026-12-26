@@ -52,13 +52,14 @@ linear struct ConsoleGuard[lock: addr] {
 // a matching release restores -- so this is safe from the transmit and
 // receive interrupt handlers and from code that already has them masked.
 fn console_lock() -> ConsoleGuard[&console_tx_lock]
-        !{acquires_lock_50_console, lock_guard_50_console,
+        !{unsafe, acquires_lock_50_console, lock_guard_50_console,
           irq_masking_guard} {
     let before: u64 = counter_read();
     let mut acquisition: MutexAcquisition = mutex_acquire_measured(&console_tx_lock);
     let started: u64 = counter_read();
+    // The lock was taken above.
     let mut guard: ConsoleGuard[&console_tx_lock] =
-        { acquisition.flags, started, false };
+        unsafe { { acquisition.flags, started, false } };
     guard.measured = console_measure_note_acquire(
         guard, acquisition.contended, (started - before) as usize);
     return guard;
@@ -84,7 +85,8 @@ fn console_try_lock() -> ConsoleTry[&console_tx_lock]
     match mutex_try_acquire(&console_tx_lock) {
         MutexTry::Busy => { return ConsoleTry::Busy; }
         MutexTry::Taken(flags) => {
-            let mut guard: ConsoleGuard[&console_tx_lock] = { flags, 0, false };
+            // The try took the lock.
+            let mut guard: ConsoleGuard[&console_tx_lock] = unsafe { { flags, 0, false } };
             return ConsoleTry::Taken(guard);
         }
     }

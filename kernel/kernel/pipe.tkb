@@ -280,8 +280,9 @@ private inline fn pipe_unlock(mutex: &TaskMutex @ id)
 }
 
 private fn pipe_owner_new(pin: sink RegionPin(Pipe)[p, k])
-        -> PipeOwner[p, k] !{lock_guard_30_connection} {
-    let mut owner: PipeOwner[p, k] = { pin };
+        -> PipeOwner[p, k] !{unsafe, lock_guard_30_connection} {
+    // Its callers took the lock of the pipe that they pinned.
+    let mut owner: PipeOwner[p, k] = unsafe { { pin } };
     return owner;
 }
 

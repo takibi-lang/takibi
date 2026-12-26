@@ -290,18 +290,28 @@ fn virtio_queue_offered(guard: borrow BlockDeviceGuard[&block_device_lock],
     return offered;
 }
 
+private inline fn virtio_queue_reset_confirmed(reset: borrow VirtioBlockReset[0])
+        -> VirtioQueueResetConfirmation[&block_device_lock] !{unsafe} {
+    // The device was reset, so it uses neither the table nor the ring.
+    let mut confirmed: VirtioQueueResetConfirmation[&block_device_lock] = unsafe { { 1 } };
+    return confirmed;
+}
+
 // The block queue taken back on the evidence of the device's reset; false when
 // it stays with the device.
 fn virtio_queue_reclaim_block(guard: borrow BlockDeviceGuard[&block_device_lock],
         reset: sink VirtioBlockReset[0]) -> bool {
-    virtio_block_reset_spend(reset);
     let VirtioQueueTake::Live(live) = virtio_queue_take(guard, VIRTIO_USED_BLK) else {
-        VirtioQueueTake::NotLive => { return true; }
+        VirtioQueueTake::NotLive => {
+            virtio_block_reset_spend(reset);
+            return true;
+        }
     };
     let desc = field_take(live.desc);
     let avail = field_take(live.avail);
-    let mut for_desc: VirtioQueueResetConfirmation[&block_device_lock] = { 1 };
-    let mut for_avail: VirtioQueueResetConfirmation[&block_device_lock] = { 1 };
+    let for_desc = virtio_queue_reset_confirmed(reset);
+    let for_avail = virtio_queue_reset_confirmed(reset);
+    virtio_block_reset_spend(reset);
     let VirtioDesc_virtio_desc_quiet_Outcome::DescQuiet(desc_quiet) =
         VirtioDesc_virtio_desc_quiet(desc, for_desc) else {
         VirtioDesc_virtio_desc_quiet_Outcome::DescBusy => {

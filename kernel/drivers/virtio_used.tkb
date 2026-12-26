@@ -108,9 +108,10 @@ private linear struct VirtioUsedGuard[lock: addr] { private held: SpinLockGuard[
 
 private fn virtio_used_lock(lock: *SpinLock @ address)
         -> VirtioUsedGuard[address]
-        !{no_handler_lock, acquires_lock_30_virtio_used, lock_guard_30_virtio_used} {
+        !{unsafe, no_handler_lock, acquires_lock_30_virtio_used, lock_guard_30_virtio_used} {
     let held = spinlock_acquire(lock);
-    let mut guard: VirtioUsedGuard[address] = { held };
+    // The guard of the same lock is inside.
+    let mut guard: VirtioUsedGuard[address] = unsafe { { held } };
     return guard;
 }
 
@@ -256,7 +257,7 @@ private fn virtio_block_reset() -> VirtioUsedResetOutcome {
 }
 
 fn virtio_used_reclaim_block_after_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
-        -> VirtioUsedResetOutcome {
+        -> VirtioUsedResetOutcome !{unsafe} {
     if (virtio_blk_regs.status != 0) { return VirtioUsedResetOutcome::Unconfirmed; }
     let Place::Full(held) = virtio_used_take(VIRTIO_USED_BLK) else {
         Place::Empty => { return virtio_block_reset(); }
@@ -267,7 +268,8 @@ fn virtio_used_reclaim_block_after_reset(guard: borrow BlockDeviceGuard[&block_d
             return virtio_block_reset();
         }
     };
-    let mut confirmation: VirtioUsedResetConfirmation[&virtio_blk_regs] = { 1 };
+    // The status register read zero above, so the device uses no queue.
+    let mut confirmation: VirtioUsedResetConfirmation[&virtio_blk_regs] = unsafe { { 1 } };
     match VirtioUsed_virtio_used_quiet(live, confirmation) {
         VirtioUsed_virtio_used_quiet_Outcome::UsedQuiet(quiet) => {
             virtio_used_park(VIRTIO_USED_BLK,
