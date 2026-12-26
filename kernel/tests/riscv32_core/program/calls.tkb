@@ -1,26 +1,30 @@
-// GitHub issues #2578 and #2573: a riscv32 program that makes the system calls
-// that rv32 answers since then: fcntl64, statfs64, syslog, the affinity calls,
-// the uid and gid calls, sessions, getrusage, getcpu, sysinfo, madvise,
-// execveat and rt_sigtimedwait_time64. The expected answers are Linux's: the
+// GitHub issues #2578, #2573 and #2585: a riscv32 program that makes the system
+// calls that rv32 answers since then: fcntl64, statfs64, syslog, the affinity
+// calls, the uid and gid calls, sessions, getrusage, getcpu, sysinfo, madvise,
+// execveat, rt_sigtimedwait_time64, sendfile64, faccessat2, the socket calls and
+// reboot. The expected answers are Linux's: the
 // layouts are those of its headers for rv32, and where this kernel has another
 // answer the step says so. The lane riscv32-core-qemu puts this program in the
 // viewer's place. Each part prints one line, or the step that failed, and the
-// program ends with 63 when every part passed.
+// program ends by a power-off when every part passed.
 //
 // Current limitations (2026-12-26):
 // - A test program for one hart and QEMU's instruction clock, as family.tkb.
 // - The numbers of the file system are the runner's (root_image).
+// - The machine has no network device, so no connection is made here.
 use "kernel/tests/riscv32_core/program/user.tkb";
 
 const SYS_FCNTL64: usize = 25;
 const SYS_STATFS64: usize = 43;
 const SYS_PIPE2: usize = 59;
+const SYS_SENDFILE64: usize = 71;
 const SYS_SYSLOG: usize = 116;
 const SYS_SCHED_SETAFFINITY: usize = 122;
 const SYS_SCHED_GETAFFINITY: usize = 123;
 const SYS_KILL: usize = 129;
 const SYS_RT_SIGACTION: usize = 134;
 const SYS_RT_SIGPROCMASK: usize = 135;
+const SYS_REBOOT: usize = 142;
 const SYS_SETREGID: usize = 143;
 const SYS_SETGID: usize = 144;
 const SYS_SETREUID: usize = 145;
@@ -37,11 +41,21 @@ const SYS_GETRUSAGE: usize = 165;
 const SYS_GETCPU: usize = 168;
 const SYS_GETPID: usize = 172;
 const SYS_SYSINFO: usize = 179;
+const SYS_SOCKET: usize = 198;
+const SYS_BIND: usize = 200;
+const SYS_LISTEN: usize = 201;
+const SYS_ACCEPT: usize = 202;
+const SYS_GETPEERNAME: usize = 205;
+const SYS_SENDTO: usize = 206;
+const SYS_SETSOCKOPT: usize = 208;
+const SYS_SHUTDOWN: usize = 210;
 const SYS_MADVISE: usize = 233;
+const SYS_ACCEPT4: usize = 242;
 const SYS_EXECVEAT: usize = 281;
 const SYS_CLOCK_GETTIME64: usize = 403;
 const SYS_CLOCK_NANOSLEEP_TIME64: usize = 407;
 const SYS_RT_SIGTIMEDWAIT_TIME64: usize = 421;
+const SYS_FACCESSAT2: usize = 439;
 
 const EPERM: usize = 0xFFFFFFFF;
 const ENOENT: usize = 0xFFFFFFFE;
@@ -50,10 +64,16 @@ const EINTR: usize = 0xFFFFFFFC;
 const EBADF: usize = 0xFFFFFFF7;
 const EAGAIN: usize = 0xFFFFFFF5;
 const ENOMEM: usize = 0xFFFFFFF4;
+const EACCES: usize = 0xFFFFFFF3;
 const EFAULT: usize = 0xFFFFFFF2;
 const ENOTDIR: usize = 0xFFFFFFEC;
 const EINVAL: usize = 0xFFFFFFEA;
+const EROFS: usize = 0xFFFFFFE2;
+const EPIPE: usize = 0xFFFFFFE0;
 const ENOSYS: usize = 0xFFFFFFDA;
+const ENOTSOCK: usize = 0xFFFFFFA8;
+const EAFNOSUPPORT: usize = 0xFFFFFF9F;
+const ENOTCONN: usize = 0xFFFFFF95;
 // -1, which leaves an id as it is.
 const KEEP: usize = 0xFFFFFFFF;
 // The kernel's own memory, which is no place for an answer.
@@ -538,6 +558,169 @@ private fn signal_waits() -> usize !{unsafe} {
     return 0;
 }
 
+private fn send_file(out: usize, file: usize, count: usize) -> usize !{unsafe} {
+    return call6(SYS_SENDFILE64, out, file, 0, count, 0, 0);
+}
+
+// The runner looks for what this puts on the terminal.
+private fn file_sent() -> usize !{unsafe} {
+    let file: usize = file_open("/dir/inner", 0);
+    let null: usize = file_open("/dev/null", 1);
+    if (file >= FD_LIMIT || null >= FD_LIMIT) { return 1; }
+    // Up to the end of the file, whose position moves.
+    if (send_file(1, file, 100) != 6 || send_file(1, file, 100) != 0) { return 2; }
+    if (file_seek(file, 2, SEEK_SET) != 2 || send_file(1, file, 4) != 4 || send_file(1, file, 0) != 0) {
+        return 3;
+    }
+    if (send_file(1, 99, 1) != EBADF || send_file(99, file, 1) != EBADF || send_file(1, null, 1) != EBADF) {
+        return 4;
+    }
+    if (close(file) == false || close(null) == false) { return 5; }
+    return 0;
+}
+
+const AT_EACCESS: usize = 0x200;
+
+private fn access(fd: usize, path: *u8, mode: usize, flags: usize) -> usize !{unsafe} {
+    return call6(SYS_FACCESSAT2, fd, path as usize, mode, flags, 0, 0);
+}
+
+private fn access_by_flags() -> usize !{unsafe} {
+    let directory: usize = file_open("/dir", 0);
+    let file: usize = file_open("/data", 0);
+    if (directory >= FD_LIMIT || file >= FD_LIMIT) { return 1; }
+    if (access(AT_FDCWD, "/data", 0, 0) != 0 || access(AT_FDCWD, "/data", 4, AT_EACCESS) != 0) { return 2; }
+    // No execute bit: not even user 0. The root is read only.
+    if (access(AT_FDCWD, "/data", 1, AT_EACCESS) != EACCES || access(AT_FDCWD, "/data", 2, 0) != EROFS) {
+        return 3;
+    }
+    if (access(directory, "inner", 4, 0) != 0 || access(directory, "none", 0, 0) != ENOENT ||
+        access(file, "inner", 0, 0) != ENOTDIR || access(99, "inner", 0, 0) != EBADF ||
+        access(99, "/data", 0, 0) != 0) {
+        return 4;
+    }
+    if (access(AT_FDCWD, "/data", 8, 0) != EINVAL || access(AT_FDCWD, "/data", 0, 1) != EINVAL ||
+        call(SYS_FACCESSAT2, AT_FDCWD, KERNEL, 0) != EFAULT) {
+        return 5;
+    }
+    if (close(directory) == false || close(file) == false) { return 6; }
+    return 0;
+}
+
+const AF_INET: usize = 2;
+const SOCK_STREAM: usize = 1;
+const SOCK_CLOEXEC: usize = 0x80000;
+const MSG_NOSIGNAL: usize = 0x4000;
+const SIGPIPE: usize = 13;
+// struct sockaddr_in: the family, port 8099 in network order, and any address.
+const ADDRESS_FAMILY_PORT: u32 = 0xA31F0002;
+const ADDRESS_BYTES: usize = 16;
+
+// Every socket call on a descriptor that is none, one after the other.
+private fn socket_calls_answer(fd: usize, answer: usize) -> bool !{unsafe} {
+    let at: usize = record_address();
+    return call(SYS_BIND, fd, at, ADDRESS_BYTES) == answer && call(SYS_LISTEN, fd, 1, 0) == answer &&
+           call(SYS_ACCEPT, fd, 0, 0) == answer &&
+           call6(SYS_ACCEPT4, fd, 0, 0, 0, 0, 0) == answer &&
+           call(SYS_GETPEERNAME, fd, at, at + 16) == answer &&
+           call6(SYS_SENDTO, fd, at, 1, 0, 0, 0) == answer &&
+           call6(SYS_SETSOCKOPT, fd, 1, 2, at, 4, 0) == answer &&
+           call(SYS_SHUTDOWN, fd, 2, 0) == answer;
+}
+
+private fn sockets() -> usize !{unsafe} {
+    let at: usize = record_address();
+    for k: usize in 0..<RECORD_WORDS { rec_set(k, 0); }
+    rec_set(0, ADDRESS_FAMILY_PORT);
+    rec_set(4, ADDRESS_BYTES as u32);
+    let closing: usize = call(SYS_SOCKET, AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    let socket: usize = call(SYS_SOCKET, AF_INET, SOCK_STREAM, 0);
+    if (closing >= FD_LIMIT || socket >= FD_LIMIT) { return 1; }
+    if (fcntl(closing, F_GETFD, 0) != 1 || fcntl(socket, F_GETFD, 0) != 0 || close(closing) == false) {
+        return 2;
+    }
+    if (call(SYS_SOCKET, 99, SOCK_STREAM, 0) != EAFNOSUPPORT || call(SYS_SOCKET, AF_INET, 99, 0) != EINVAL ||
+        call(SYS_SOCKET, AF_INET, SOCK_STREAM | 0x1000000, 0) != EINVAL) {
+        return 3;
+    }
+    if (socket_calls_answer(99, EBADF) == false) { return 4; }
+    let file: usize = file_open("/data", 0);
+    if (socket_calls_answer(file, ENOTSOCK) == false || close(file) == false) { return 5; }
+    // Without a connection.
+    if (call(SYS_GETPEERNAME, socket, at, at + 16) != ENOTCONN || call(SYS_SHUTDOWN, socket, 3, 0) != EINVAL ||
+        call(SYS_SHUTDOWN, socket, 1, 0) != ENOTCONN || call(SYS_ACCEPT, socket, 0, 0) != EINVAL) {
+        return 6;
+    }
+    if (call6(SYS_SENDTO, socket, at, 1, MSG_NOSIGNAL, 0, 0) != EPIPE) { return 7; }
+    let writer: usize = fork();
+    if (writer == 0) { leave(call6(SYS_SENDTO, socket, at, 1, 0, 0, 0)); }
+    if (child_status(writer) != 1000 + SIGPIPE) { return 8; }
+    if (call6(SYS_SETSOCKOPT, socket, 1, 2, at + 16, 4, 0) != 0 ||
+        call6(SYS_SETSOCKOPT, socket, 1, 2, KERNEL, 4, 0) != EFAULT) {
+        return 9;
+    }
+    if (call(SYS_BIND, socket, at, 8) != EINVAL || call(SYS_BIND, socket, KERNEL, ADDRESS_BYTES) != EFAULT ||
+        call(SYS_BIND, socket, at, ADDRESS_BYTES) != 0 || call(SYS_BIND, socket, at, ADDRESS_BYTES) != EINVAL ||
+        call(SYS_LISTEN, socket, 2, 0) != 0) {
+        return 10;
+    }
+    if (call6(SYS_ACCEPT4, socket, 0, 0, 1, 0, 0) != EINVAL ||
+        call(SYS_GETPEERNAME, socket, at, at + 16) != ENOTCONN) {
+        return 11;
+    }
+    // No one connects: each accept sleeps until signal_waits' handler has run.
+    let area: *u32 = words_at(signal_area);
+    let runs: u32 = area[0];
+    let first: usize = send_later(me(), SIGUSR2);
+    if (call(SYS_ACCEPT, socket, at, at + 16) != EINTR || area[0] != runs + 1 || child_status(first) != 0) {
+        return 12;
+    }
+    let second: usize = send_later(me(), SIGUSR2);
+    if (call6(SYS_ACCEPT4, socket, 0, 0, SOCK_CLOEXEC, 0, 0) != EINTR || area[0] != runs + 2 ||
+        child_status(second) != 0) {
+        return 13;
+    }
+    // The end of the listening, which another shutdown finds.
+    if (call(SYS_SHUTDOWN, socket, 1, 0) != 0 || call(SYS_SHUTDOWN, socket, 0, 0) != 0 ||
+        call(SYS_ACCEPT, socket, 0, 0) != EINVAL || call(SYS_SHUTDOWN, socket, 2, 0) != ENOTCONN ||
+        close(socket) == false) {
+        return 14;
+    }
+    return 0;
+}
+
+const REBOOT_MAGIC1: usize = 0xFEE1DEAD;
+const REBOOT_MAGIC2: usize = 672274793;
+const REBOOT_CAD_OFF: usize = 0;
+const REBOOT_CAD_ON: usize = 0x89ABCDEF;
+const REBOOT_POWER_OFF: usize = 0x4321FEDC;
+
+// What must not stop the machine.
+private fn reboot_refusals() -> usize !{unsafe} {
+    if (call(SYS_REBOOT, 0, REBOOT_MAGIC2, REBOOT_POWER_OFF) != EINVAL ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, 0, REBOOT_POWER_OFF) != EINVAL ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, 1) != EINVAL) {
+        return 1;
+    }
+    let child: usize = fork();
+    if (child == 0) {
+        if (call(SYS_SETUID, 20, 0, 0) != 0) { leave(1); }
+        if (call(SYS_REBOOT, 0, 0, 1) != EPERM) { leave(2); }
+        if (call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, REBOOT_POWER_OFF) != EPERM) { leave(3); }
+        leave(90);
+    }
+    let status: usize = child_status(child);
+    if (status != 90) { return 10 + status; }
+    // Ctrl-Alt-Del, by each of the four second numbers.
+    if (call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, REBOOT_CAD_ON) != 0 ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, 85072278, REBOOT_CAD_OFF) != 0 ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, 369367448, REBOOT_CAD_OFF) != 0 ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, 537993216, REBOOT_CAD_OFF) != 0) {
+        return 2;
+    }
+    return 0;
+}
+
 // Numbers that arm64 answers and rv32 does not. rv32 Linux has no renameat,
 // newfstatat, fstat, nanosleep, rt_sigtimedwait or wait4.
 private fn absent() -> usize !{unsafe} {
@@ -569,5 +752,10 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("calls", "a program by a directory", programs()) == false) { return 10; }
     if (part("calls", "waits for a signal", signal_waits()) == false) { return 11; }
     if (part("calls", "calls that are not there", absent()) == false) { return 12; }
-    return 63;
+    if (part("calls", "a file to the terminal", file_sent()) == false) { return 13; }
+    if (part("calls", "access with flags", access_by_flags()) == false) { return 14; }
+    if (part("calls", "sockets without a network", sockets()) == false) { return 15; }
+    if (part("calls", "a reboot refused", reboot_refusals()) == false) { return 16; }
+    // The runner's end of this program. It does not come back.
+    return 100 + call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, REBOOT_POWER_OFF);
 }

@@ -27,10 +27,14 @@ A read-only root: riscv32's root file system is an image in the kernel's
 each call below that would change a file says `EROFS` where Linux does on a file
 system mounted read only. On arm64 the answer is a constant false.
 
-riscv32 uses rv32 Linux's numbers and record layouts (#2578, #2573):
+riscv32 uses rv32 Linux's numbers and record layouts (#2578, #2573, #2585):
 `kernel/lib/syscall_number_rv32.tkb` maps each number that is served to the row
 below, and its header lists the rows that rv32 does not have, with the reason.
-Those rows answer `ENOSYS` there. Where rv32 has a record or a number of its own
+Those rows answer `ENOSYS` there. `scripts/check_guest_syscalls_dispatched.py`
+refuses a number that is in neither. The riscv32 kernel links the TCP layer and
+no network device (`kernel/platform/soc_i9/net_absent.tkb`), so its socket calls
+answer as those of a Linux with TCP and no device: a socket can be made, bound
+and set to listen, and `accept` waits until a signal comes. Where rv32 has a record or a number of its own
 the row says so.
 
 | # | name | status | notes |

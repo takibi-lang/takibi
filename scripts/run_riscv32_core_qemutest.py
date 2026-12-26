@@ -40,7 +40,8 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     program/second.tkb of that image by path, which checks what it was left, and
     each file that execve must refuse is refused to PID 1, which goes on. A seventh
     has program/calls.tkb (#2578): the system calls that rv32 answers since then,
-    each with the answers and the record layout of Linux's rv32. An eighth
+    each with the answers and the record layout of Linux's rv32. It ends by
+    reboot(2), which must stop the machine (#2585). An eighth
     is of production_boot.tkb, the boot of arm64's production image
     (kernel/init/production.tkb): it starts PID 1 from the ext2 image.
     Requires the boot line
@@ -73,7 +74,8 @@ the pixels can see; with the faults in fork, waitid, signals, the tick and psele
 (FAMILY_PLANTS), each of which must stop program/family.tkb at the step that
 looks for it; with a root that files open for writing on and a disk that is a
 block off (FILES_PLANTS); with three faults in execve (EXEC_PLANTS); with records in the
-64-bit layout or cut to 32 bits (CALLS_PLANTS); with a slide file in the viewer that has one pixel changed
+64-bit layout or cut to 32 bits, a call whose flags are lost and a power-off
+that does not stop the machine (CALLS_PLANTS); with a slide file in the viewer that has one pixel changed
 which the viewer's sum does not cover, with two slides exchanged, with a wrong
 magic number and with slides of another shape; and with the first program linked at LOW_BASE, where a
 linker puts it when nobody says otherwise, below the user window, and with a
@@ -194,6 +196,8 @@ ET_EXEC, ET_DYN = 2, 3
 KERNEL_WAITS = b"\ninteractive shell: uart blocked\n"
 # The viewer ends only when it cannot go on.
 VIEWER_END = b"init: PID 1 exited unexpectedly status="
+# A program ends by its exit, or by reboot(2) as program/calls.tkb does.
+POWER_OFF = b"system stop: poweroff (all cores parked)\n"
 MOVING_LINES = (b"moving: up\n", b"init: PID 1 exited unexpectedly status=21")
 # What program/family.tkb prints, a line for each part that passed (#1563).
 FAMILY_LINES = [b"family: %s\n" % part for part in (
@@ -343,12 +347,16 @@ EXEC_PLANTS = [
          "if (syscall_inode_mode_allows(mode, 1) == false) {", "if (false) {")},
      b"exec: refusals leave the caller failed at 3\n"),
 ]
-# The same for program/calls.tkb (#2578, #2573).
+# The same for program/calls.tkb (#2578, #2573, #2585).
 CALLS_LINES = [b"calls: %s\n" % part for part in (
     b"descriptor flags", b"a file system's status", b"user and group ids",
     b"sessions", b"time that was used", b"time since the boot", b"harts",
     b"advice about memory", b"the kernel's log", b"a program by a directory",
-    b"waits for a signal", b"calls that are not there")]
+    b"waits for a signal", b"calls that are not there")] + [
+    # What sendfile64 wrote stands before the part's own line.
+    b"\ninner\nner\ncalls: a file to the terminal\n",
+    b"calls: access with flags\n", b"calls: sockets without a network\n",
+    b"calls: a reboot refused\n"]
 USER_ABI_LAYOUT = "kernel/lib/user_abi_layout.tkb"
 CALLS_PLANTS = [
     ("wide-statfs", "a struct statfs64 whose first two fields have 64 bits",
@@ -380,6 +388,14 @@ CALLS_PLANTS = [
          "inline fn user_abi_timespec_nanoseconds_bytes(abi: UserAbi) -> usize {\n"
          "    return 8;")},
      b"calls: waits for a signal failed at 2\n"),
+    ("access-flags", "an rv32 table that maps faccessat2 to faccessat, which has no flags",
+     {"kernel/lib/syscall_number_rv32.tkb": ("    439, 439 ", "    439, 48 ")},
+     b"calls: access with flags failed at 5\n"),
+    ("stay-on", "a power-off that answers 0 and goes on",
+     {"kernel/kernel/syscall.tkb": (
+         '            return syscall_system_stop("system stop: poweroff (all cores parked)\\n");',
+         "            return SyscallAction::Resume(0);")},
+     VIEWER_END + b"100"),
 ]
 # The neutral production boot (#1841): its own lines, then those of exec.tkb. A
 # hart that no one starts is reported by kernel/init/secondary_boot.tkb.
@@ -1184,32 +1200,32 @@ def boot_lines(rom, elf, dtb, end=VIEWER_END):
     return text, seconds
 
 
-def lines_fault(text, lines, status):
-    """What is wrong with a run of a program in OTHERS, or None. lines: one for each part; status: what the program ends with."""
-    for line in (MODE, *lines, VIEWER_END + b"%d" % status):
+def lines_fault(text, lines, end):
+    """What is wrong with a run of a program in OTHERS, or None. lines: one for each part; end: the program's end."""
+    for line in (MODE, *lines, end):
         if line not in text:
             return "no %r" % line
     return "a FAIL line" if FAIL in text else None
 
 
 def family_fault(text):
-    return lines_fault(text, FAMILY_LINES, 60)
+    return lines_fault(text, FAMILY_LINES, VIEWER_END + b"60")
 
 
 def files_fault(text):
-    return lines_fault(text, FILES_LINES, 61)
+    return lines_fault(text, FILES_LINES, VIEWER_END + b"61")
 
 
 def exec_fault(text):
-    return lines_fault(text, EXEC_LINES, 62)
+    return lines_fault(text, EXEC_LINES, VIEWER_END + b"62")
 
 
 def calls_fault(text):
-    return lines_fault(text, CALLS_LINES, 63)
+    return lines_fault(text, CALLS_LINES, POWER_OFF)
 
 
 def production_fault(text):
-    return lines_fault(text, PRODUCTION_LINES, 62)
+    return lines_fault(text, PRODUCTION_LINES, VIEWER_END + b"62")
 
 
 # What each control of a line-judged boot needs: judge and plant.
@@ -1248,7 +1264,10 @@ def overflow_fault(text, name):
 
 
 def has_come(end, text):
-    """Whether end is in text, and with VIEWER_END the whole number after it."""
+    """Whether end is in text. VIEWER_END: with the whole number after it, or a
+    power-off."""
+    if end == VIEWER_END and POWER_OFF in text:
+        return True
     return re.search(re.escape(end) + (rb"\d+\D" if end == VIEWER_END else b""),
                      text) is not None
 

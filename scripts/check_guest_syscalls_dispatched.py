@@ -22,7 +22,8 @@ Guest forms collected (lexical, comments stripped):
   in a C file that contains `svc #0`, `call(N, ...)` of its raw-ABI wrapper.
 Kernel side: `number == N` and `number == NAME` inside the dispatch function,
 or in a function `syscall_is_NAME(number: usize)` that it asks,
-NAME resolved against syscall.tkb's own constants.
+NAME resolved against syscall.tkb's own constants, and the arms of a
+`match number {`, which must be numbers or `_`.
 
 GitHub issue #1726: Takibi's private calls are numbered once, in
 kernel/lib/private_syscall.tkb (TAKIBI_NR_*, from 0x0100_0000), and the
@@ -37,6 +38,12 @@ GitHub issue #2516: the numbers that riscv32 programs may use are the table of
 kernel/lib/syscall_number_rv32.tkb. Every canonical number there must have an
 arm too, whether or not a guest here issues it: the table says that the call is
 served. RV32_UNSERVED lists the reviewed exceptions, and refuses a stale one.
+
+GitHub issue #2585: the other way round, every Linux number that the dispatcher
+matches is a canonical number of that table, or is in RV32_ABSENT with the
+reason why riscv32 answers ENOSYS. So a call that is added for arm64 is not
+forgotten there. The check does not know whether the layouts fit, and it does
+not see commands inside a call (fcntl's, ioctl's).
 
 Controls: scripts/check_guest_syscalls_dispatched_controls.py.
 """
@@ -68,9 +75,13 @@ C_CALL_RE = re.compile(r"\bcall\(\s*" + NUM + r"\s*,")
 DISPATCH_HEADER_RE = function_header(DISPATCH_FN + r"\b")
 ASKED_RE = re.compile(r"\bif \((syscall_is_\w+)\(number\)\)")
 DISPATCH_RE = re.compile(r"\bnumber\s*==\s*([A-Za-z_0-9]+)\b")
+# A `match number {` with its indentation, up to the brace in the same column.
+MATCH_RE = re.compile(r"^( *)[^\n]*\bmatch\s+number\s*\{\n(.*?)^\1\}", re.S | re.M)
+ARM_RE = re.compile(r"^( *)([^\n]+?)\s*=>", re.M)
 
 
 PRIVATE_TKB = "kernel/lib/private_syscall.tkb"
+PRIVATE_FROM = 0x0100_0000
 PRIVATE_CALL = "takibi_private_syscall(number)"
 FORMER_PRIVATE = {451: "cachestat", 452: "fchmodat2", 453: "map_shadow_stack"}
 ALIAS_RE = re.compile(r"\bconst\s+([A-Z_][A-Z_0-9]*)\s*:\s*usize\s*=\s*(TAKIBI_NR_[A-Z_0-9]+)\s*;")
@@ -220,8 +231,15 @@ def dispatched_uncached(raw: str):
             problems.append(f"{SYSCALL_TKB}: no `fn {name}(number: usize) -> bool` found")
         else:
             arms += asked.group(1)
-    for m in DISPATCH_RE.finditer(arms):
-        arg = m.group(1)
+    names = [m.group(1) for m in DISPATCH_RE.finditer(arms)]
+    for m in MATCH_RE.finditer(arms):
+        found = ARM_RE.findall(m.group(2))
+        # The arms of this match stand in the column of its first one.
+        names += [name.strip() for column, arm in found if column == found[0][0]
+                  for name in arm.split("|") if name.strip() != "_"]
+    if len(re.findall(r"\bmatch\s+number\b", arms)) != len(MATCH_RE.findall(arms)):
+        problems.append(f"{SYSCALL_TKB}: a `match number` that the check cannot read")
+    for arg in names:
         if re.fullmatch(NUM, arg):
             numbers.add(to_int(arg))
         elif arg in table:
@@ -234,6 +252,33 @@ def dispatched_uncached(raw: str):
 
 # canonical number -> why the rv32 table lists it before the kernel answers it.
 RV32_UNSERVED: dict = {}
+
+# canonical number -> why the kernel answers it on arm64 and not on riscv32. The
+# names are Linux's; asm/unistd_32.h has none of those that "rv32 Linux lacks".
+# Not seen by the check, and so noted here by hand: fcntl64 (25) has a row, but
+# its lock commands F_GETLK64, F_SETLK64 and F_SETLKW64 (12 to 14) have no
+# answer on riscv32, where arm64 answers F_GETLK, F_SETLK and F_SETLKW (#2585).
+RV32_ABSENT: dict = {
+    11: "listxattr: no program has tried it on riscv32 (#2585)",
+    12: "llistxattr: as listxattr (#2585)",
+    13: "flistxattr: as listxattr (#2585)",
+    21: "epoll_ctl in both ABIs; the arm answers access, for arm64's own programs",
+    38: "renameat: rv32 Linux lacks it; its libcs call renameat2 (276)",
+    52: "fchmod: the riscv32 root is read only, and no program has tried it (#2585)",
+    53: "fchmodat: as fchmod (#2585)",
+    58: "vhangup; the arm forks (#1725)",
+    67: "pread64: the arm takes the position's two words; no program has tried it (#2585)",
+    68: "pwrite64: as pread64 (#2585)",
+    79: "newfstatat: rv32 Linux lacks it; its libcs call statx (291)",
+    80: "fstat: rv32 Linux lacks it; its libcs call statx (291)",
+    82: "fsync: the riscv32 root is read only, and no program has tried it (#2585)",
+    83: "fdatasync: as fsync (#2585)",
+    88: "utimensat: rv32 Linux lacks it; utimensat_time64 (412) needs a row and a trial (#2585)",
+    101: "nanosleep: rv32 Linux lacks it; its libcs call clock_nanosleep_time64 (407)",
+    107: "timer_create; the arm forks (#1725)",
+    260: "wait4: rv32 Linux lacks it; its libcs call waitid (95)",
+    435: "clone3; the arm forks and reads no argument (#1725)",
+}
 
 RV32_TKB = "kernel/lib/syscall_number_rv32.tkb"
 RV32_TABLE_RE = re.compile(r"\bSYSCALL_RV32_TABLE\s*:\s*\[u16;\s*([0-9]+)\]\s*=\s*\{([^}]*)\}")
@@ -279,6 +324,16 @@ def problems(sources: dict, expected: dict = None):
         if number in dispatched or number not in {row[1] for row in rows or []}:
             found.append(f"RV32_UNSERVED lists {number}, which the kernel dispatches or "
                          f"{RV32_TKB} does not list: stale, remove it")
+    served = {row[1] for row in rows or []}
+    linux = {number for number in dispatched if number < PRIVATE_FROM}
+    for number in sorted(linux - served - set(RV32_ABSENT)) if rows else []:
+        found.append(f"{SYSCALL_TKB} answers syscall {number}, but {RV32_TKB} has no row "
+                     "for it: add the row when the handler reads and writes rv32's "
+                     "layouts, or list the number in RV32_ABSENT with the reason")
+    for number in sorted(RV32_ABSENT):
+        if number not in dispatched or number in served:
+            found.append(f"RV32_ABSENT lists {number}, which the kernel does not dispatch or "
+                         f"{RV32_TKB} lists: stale, remove it")
     for raw, canonical in rows or []:
         if canonical not in dispatched and canonical not in RV32_UNSERVED:
             found.append(f"{RV32_TKB} maps the rv32 syscall {raw} to {canonical}, "
@@ -306,7 +361,8 @@ def main() -> int:
                 f"{len(issued)} guest syscall numbers from {len(files)} files, "
                 f"and {len(rv32_table(sources))} rows of the rv32 table, "
                 f"all among {len(dispatched)} dispatched but {len(RV32_UNSERVED)} "
-                "reviewed exception",
+                "reviewed exception; the table has every dispatched Linux number but "
+                f"{len(RV32_ABSENT)} with a reason",
                 numbers=len(issued), files=len(files), dispatched=len(dispatched))
     return 0
 

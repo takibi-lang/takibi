@@ -74,6 +74,13 @@ fn app_main() {
            maps_to(150, 150) && maps_to(156, 156) && maps_to(157, 157) &&
            maps_to(158, 158) && maps_to(159, 159) && maps_to(165, 165) &&
            maps_to(168, 168) && maps_to(179, 179) && maps_to(233, 233));
+    // #2585: those that the dispatcher has as literals.
+    expect("sendfile64, reboot, sockets and faccessat2 served: ",
+           maps_to(71, 71) && maps_to(142, 142) && maps_to(198, 198) &&
+           maps_to(200, 200) && maps_to(201, 201) && maps_to(202, 202) &&
+           maps_to(205, 205) && maps_to(206, 206) && maps_to(208, 208) &&
+           maps_to(210, 210) && maps_to(242, 242) && maps_to(439, 439));
+    expect("epoll_ctl is not access, and no renameat: ", absent(21) && absent(38));
     // AArch64's arms for these fork, whatever the call means (#1725).
     expect("vhangup, timer_create and clone3 absent: ",
            absent(58) && absent(107) && absent(435));

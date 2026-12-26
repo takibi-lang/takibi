@@ -3,13 +3,15 @@
 
 from control_patch import replace_once
 from check_guest_syscalls_dispatched import (
-    RV32_TKB, RV32_UNSERVED, SYSCALL_TKB, kernel_sources, problems)
+    RV32_ABSENT, RV32_TKB, RV32_UNSERVED, SYSCALL_TKB, kernel_sources, problems)
 from pass_line import report_pass
 
 PROBE = 'kernel/arch/arm64/kernel/protocol_trace_probe.tkb'
 ASM = 'kernel/arch/arm64/kernel/signal_boundary_asm.S'
 C_WORKLOAD = 'kernel/benchmarks/service_space/workload.c'
 STATX_ARM = 'if (syscall_is_statx(number)) {'
+MATCH_ARM = '        45 => {\n'
+# In the place of a removed arm stands one for 23 (dup), which has one already.
 YIELD_ARM = 'if (number == AARCH64_NR_SCHED_YIELD) {'
 
 
@@ -23,10 +25,10 @@ def main() -> int:
         # #665 itself: the probe issues 124 and the kernel has no arm for it.
         # Only the dispatch function's arm counts; the peer-safety helper's
         # comparison with the same constant is not a dispatch.
-        'sched_yield arm removed': {SYSCALL_TKB: 'if (number == 99999) {'.join(
+        'sched_yield arm removed': {SYSCALL_TKB: 'if (number == 23) {'.join(
             kernel.rsplit(YIELD_ARM, 1))},
         'matching comparison outside dispatch is not an arm': {
-            SYSCALL_TKB: 'if (number == 99999) {'.join(kernel.rsplit(YIELD_ARM, 1)) +
+            SYSCALL_TKB: 'if (number == 23) {'.join(kernel.rsplit(YIELD_ARM, 1)) +
             '\nfn control(number: usize) -> bool { ' + YIELD_ARM + ' return true; } return false; }\n'},
         'unused probe constant for an undispatched number': {
             PROBE: probe + '\nconst SCHED_RR_INTERVAL_SYSCALL: usize = 127;\n'},
@@ -62,11 +64,28 @@ def main() -> int:
                                       'if (takibi_private_syscall(number + 1)) {')},
         # #2516: statx, whose only caller is a riscv32 program, without its arm.
         'an arm that only the rv32 table needs removed': {
-            SYSCALL_TKB: replace_once(kernel, STATX_ARM, 'if (number == 99999) {')},
+            SYSCALL_TKB: replace_once(kernel, STATX_ARM, 'if (number == 23) {')},
         'a row of the rv32 table without an arm': {
             RV32_TKB: replace_once(sources[RV32_TKB], '    414, 73 ', '    414, 74 ')},
         'an rv32 table shorter than it declares': {
             RV32_TKB: replace_once(sources[RV32_TKB], '    291, 291,', '    291,')},
+        # #2585: a number that the kernel answers and riscv32 says nothing about.
+        'a new arm with a named number': {
+            SYSCALL_TKB: replace_once(kernel, STATX_ARM, 'if (number == CONTROL_NR) { return control(); }\n    ' +
+                                      STATX_ARM) + '\nconst CONTROL_NR: usize = 127;\n'},
+        'a new arm with a literal number': {
+            SYSCALL_TKB: replace_once(kernel, STATX_ARM, 'if (number == 127) { return control(); }\n    ' +
+                                      STATX_ARM)},
+        'a new arm of a match over the number': {
+            SYSCALL_TKB: replace_once(kernel, MATCH_ARM, '        45 | 127 => {\n')},
+        'a match over the number that the check cannot read': {
+            SYSCALL_TKB: replace_once(kernel, '= match number {\n' + MATCH_ARM, '= match number { 45 => {\n')},
+        'an arm of the match that the check cannot read': {
+            SYSCALL_TKB: replace_once(kernel, MATCH_ARM, '        45..<127 => {\n')},
+        'a row of the rv32 table removed': {
+            RV32_TKB: replace_once(replace_once(sources[RV32_TKB], '    142, 142,', ''), '[u16; 180]', '[u16; 178]')},
+        'an absent number that the rv32 table lists': {
+            RV32_TKB: replace_once(sources[RV32_TKB], '    291, 291,', '    291, 80,')},
     }
     for name, change in controls.items():
         for path, text in change.items():
@@ -91,12 +110,20 @@ def main() -> int:
         assert problems(sources), 'a listed exception that has an arm'
     finally:
         del RV32_UNSERVED[291]
+    # The list of absent numbers refuses one that no arm answers.
+    RV32_ABSENT[127] = 'control'
+    try:
+        assert problems(sources), 'an absent number without an arm'
+        listed = controls['a new arm with a literal number']
+        assert not problems({**sources, **listed}), 'a new arm listed as absent'
+    finally:
+        del RV32_ABSENT[127]
     # Prose is not code.
     assert not problems({**sources, PROBE: probe +
                          '\n// const X_SYSCALL: usize = 127; svc5(127, 0)\n'}), 'comment'
     report_pass('guest-syscalls-dispatched controls',
-                f'production passes and {len(controls) + 4} undispatched or stale shapes fail',
-                controls=len(controls) + 4)
+                f'production passes and {len(controls) + 5} undispatched or stale shapes fail',
+                controls=len(controls) + 5)
     return 0
 
 

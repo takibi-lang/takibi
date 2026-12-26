@@ -37,9 +37,16 @@
 // - 435 clone3: the dispatcher forks without a look at the arguments (GitHub
 //   issue #1725), so a program that asks for a thread would get a process. With
 //   ENOSYS a libc asks clone, which refuses what is not served.
-// - 71 sendfile64, 142 reboot, 198 socket, 200 bind, 201 listen, 202 accept,
-//   205 getpeername, 206 sendto, 208 setsockopt, 210 shutdown, 242 accept4 and
-//   439 faccessat2 are rv32 calls that nothing here has tried on rv32.
+// - 11 to 13 listxattr, 52 fchmod, 53 fchmodat, 67 pread64, 68 pwrite64, 82
+//   fsync and 83 fdatasync: no riscv32 program has tried them yet, and the root
+//   there is read only. 88 utimensat: rv32 Linux lacks it; its number
+//   for utimensat_time64 (412) has no row yet (GitHub issue #2585).
+// scripts/check_guest_syscalls_dispatched.py has the same list, RV32_ABSENT, and
+// refuses a number of the dispatcher that is neither there nor in the table.
+//
+// The socket calls (GitHub issue #2585) are served on a machine without a
+// network device too, as by a Linux with TCP and no device: a socket can be
+// made, bound and set to listen, and accept waits.
 //
 // Current limitations (2026-12-26):
 // - riscv32-core-qemu's programs (kernel/tests/riscv32_core/program/) make the
@@ -48,15 +55,16 @@
 //   (kernel/arch/arm64/kernel/syscall_number.tkb).
 // - The list is hand-maintained against asm-generic/unistd.h; the test
 //   checks that no rv32 or canonical number appears twice and that the
-//   colliding and time32 numbers are Absent, not that the list is complete.
+//   colliding and time32 numbers are Absent.
 //   scripts/check_guest_syscalls_dispatched.py checks that the dispatcher has
-//   an arm for every canonical number here.
+//   an arm for every canonical number here, and the other way round. That a
+//   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 78;
+const SYSCALL_RV32_ENTRIES: usize = 90;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 156] = {
+let SYSCALL_RV32_TABLE: [u16; 180] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -79,6 +87,7 @@ let SYSCALL_RV32_TABLE: [u16; 156] = {
     64, 64,      // write
     65, 65,      // readv (iovec per user ABI)
     66, 66,      // writev
+    71, 71,      // sendfile64 (its loff_t: 8 bytes on both ABIs)
     78, 78,      // readlinkat
     93, 93,      // exit
     94, 94,      // exit_group
@@ -96,6 +105,7 @@ let SYSCALL_RV32_TABLE: [u16; 156] = {
     134, 134,    // rt_sigaction (struct sigaction per user ABI)
     135, 135,    // rt_sigprocmask (8-byte sigset on both)
     139, 139,    // rt_sigreturn (the frame per architecture, signal_frame.tkb)
+    142, 142,    // reboot
     143, 143,    // setregid: uid_t and gid_t are 32 bits on both ABIs
     144, 144,    // setgid
     145, 145,    // setreuid
@@ -120,6 +130,15 @@ let SYSCALL_RV32_TABLE: [u16; 156] = {
     177, 177,    // getegid
     178, 178,    // gettid
     179, 179,    // sysinfo (struct sysinfo per user ABI)
+    198, 198,    // socket: sockaddr_in, sockaddr_in6 and socklen_t are the
+                 // same on both ABIs
+    200, 200,    // bind
+    201, 201,    // listen
+    202, 202,    // accept
+    205, 205,    // getpeername
+    206, 206,    // sendto
+    208, 208,    // setsockopt
+    210, 210,    // shutdown
     214, 214,    // brk
     215, 215,    // munmap
     220, 220,    // clone(flags, stack, ptid, tls, ctid)
@@ -128,6 +147,7 @@ let SYSCALL_RV32_TABLE: [u16; 156] = {
                  // (user_abi_mmap_offset)
     226, 226,    // mprotect
     233, 233,    // madvise
+    242, 242,    // accept4
     261, 261,    // prlimit64 (rlimit64: same layout)
     278, 278,    // getrandom
     281, 281,    // execveat (argv is an array of user words)
@@ -137,7 +157,8 @@ let SYSCALL_RV32_TABLE: [u16; 156] = {
     413, 72,     // pselect6_time64 -> pselect6 (sets and the sigmask pair
                  // per user ABI)
     414, 73,     // ppoll_time64 -> ppoll
-    421, 137     // rt_sigtimedwait_time64 -> rt_sigtimedwait
+    421, 137,    // rt_sigtimedwait_time64 -> rt_sigtimedwait
+    439, 439     // faccessat2
 };
 
 must_use variant SyscallNumber { Canonical(usize); Absent; }
