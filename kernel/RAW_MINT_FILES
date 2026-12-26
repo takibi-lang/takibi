@@ -130,7 +130,6 @@ authority kernel/lib/init_once.tkb
 authority kernel/lib/locked_cell.tkb
 authority kernel/lib/occupancy.tkb
 authority kernel/mm/address_space.tkb
-authority kernel/mm/page.tkb
 authority kernel/mm/process_image.tkb
 authority kernel/net/socket_capability.tkb
 authority kernel/net/tcp.tkb

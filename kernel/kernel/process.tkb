@@ -1132,9 +1132,8 @@ private linear struct ProcessRecordLockedView[lock: addr, pool: addr] {
 
 private inline fn scheduled_process_locked_view_new(
         live: sink RegionHeldView(ProcessRecord)[&scheduled_process_pool, k],
-        guard: borrow ProcessRunGuard[lock]) -> ProcessRecordLockedView[lock, &scheduled_process_pool] !{unsafe} {
-    // The borrowed run lock keeps the record, and the payload is tied to it.
-    let mut wrapped: ProcessRecordLockedView[lock, &scheduled_process_pool] = unsafe { { live } };
+        guard: borrow ProcessRunGuard[lock]) -> ProcessRecordLockedView[lock, &scheduled_process_pool] {
+    let mut wrapped: ProcessRecordLockedView[lock, &scheduled_process_pool] = { live };
     return wrapped;
 }
 
@@ -1290,9 +1289,8 @@ private linear struct ProcessRecordCurrentView[process: usize, pool: addr] {
 private inline fn scheduled_process_current_view_new(
         live: sink RegionHeldView(ProcessRecord)[&scheduled_process_pool, k],
         running: borrow ProcessCurrent[process, phase])
-        -> ProcessRecordCurrentView[process, &scheduled_process_pool] !{unsafe} {
-    // The caller probed the current process's own record.
-    let mut wrapped: ProcessRecordCurrentView[process, &scheduled_process_pool] = unsafe { { live } };
+        -> ProcessRecordCurrentView[process, &scheduled_process_pool] {
+    let mut wrapped: ProcessRecordCurrentView[process, &scheduled_process_pool] = { live };
     return wrapped;
 }
 
