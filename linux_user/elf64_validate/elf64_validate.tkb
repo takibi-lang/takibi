@@ -176,7 +176,7 @@ fn kernel_mapper_agreement_probe(image: &mut Image) {
 
 // GitHub issue #2495: a file of `object_type` with one R+X PT_LOAD of the
 // whole file, whose first byte and entry lie at `address`.
-fn fixed_image_init(image: *Image, object_type: u16, address: u64) {
+fn fixed_image_init(image: &mut Image, object_type: u16, address: u64) {
     valid_image_init(image);
     put_u16(image, 16, object_type);
     put_u64(image, 24, address);
@@ -190,7 +190,7 @@ fn fixed_image_init(image: *Image, object_type: u16, address: u64) {
 
 // PASS if the file is refused and `offset` is ~0, or if its entry lies at
 // `offset` in the user window and its program header table 64 bytes on.
-fn check_place(image: *Image, label: *u8, offset: usize) {
+fn check_place(image: &mut Image, label: *u8, offset: usize) {
     uart_puts(label);
     let mut found: usize = ~(0 as usize);
     match distro_elf_validate_with_length(image_bytes(image), 256, USER_WINDOW) {
@@ -210,7 +210,7 @@ fn check_place(image: *Image, label: *u8, offset: usize) {
 
 // A PT_INTERP string of PATH_MAX bytes, and of one more, in a file whose
 // first 256 bytes are here: Linux refuses the second with ENOEXEC.
-fn kernel_interpreter_length_probe(image: *Image) {
+fn kernel_interpreter_length_probe(image: &mut Image) {
     for longer: usize in 0..<2 {
         fixed_image_init(image, 3, 0);
         put_u16(image, 56, 2);
@@ -230,7 +230,7 @@ fn kernel_interpreter_length_probe(image: *Image) {
 // Files at fixed addresses (ET_EXEC), with QEMU's user window, 0x80000000 to
 // 0xC0000000. linux_user/elf32_validate tests the rules that do not depend on
 // the class; these are the ones whose arithmetic or addresses do.
-fn kernel_fixed_address_probe(image: *Image) {
+fn kernel_fixed_address_probe(image: &mut Image) {
     let refused: usize = ~(0 as usize);
     fixed_image_init(image, 3, 0x10000);
     check_place(image, "kernel moving: ", 0x10000);
