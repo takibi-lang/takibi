@@ -11,26 +11,29 @@ private region let mut bytes: [u8; 1024] align(16);
 // Four times five bytes: neither the power of two nor the odd part is 1.
 struct Mixed { words: [u32; 5]; }
 const SWEEP_BYTES: usize = 600;
+// Short: the sweep asks both ways at each address, and make linuxcheck runs it
+// in the interpreter too.
+const MIXED_BYTES: usize = 180;
+const MIXED_SLOTS: usize = 10;
 private let mut mixed: RegionPool(Mixed);
 private let mut foreign: RegionPool(Rec);
-private region let mut mixed_bytes: [u8; SWEEP_BYTES] align(16);
-private region let mut mixed_more: [u8; SWEEP_BYTES] align(16);
+private region let mut mixed_bytes: [u8; MIXED_BYTES] align(16);
+private region let mut mixed_more: [u8; MIXED_BYTES] align(16);
 private region let mut foreign_bytes: [u8; SWEEP_BYTES] align(16);
 
-// Every address of two chunks and of what lies around them, asked of the pool
-// and of the walk over its slots, which finds them by adding a slot's size.
-// Each slot is held, and given back by its address when the sweep meets it.
+// Every address of two chunks and of the 30 bytes on each side of them, asked
+// of the pool and of the walk over its slots, which finds them by adding a
+// slot's size. Each slot is held, and at the end given back by its address.
 fn sweep(first: sink region(u8)[a, n],
          second: sink region(u8)[c, m]) !{unsafe} {
-    let low: usize = min(region_bytes_address(first), region_bytes_address(second));
-    let high: usize = max(region_bytes_address(first), region_bytes_address(second));
+    let mut chunks: [usize; 2] = {region_bytes_address(first), region_bytes_address(second)};
     let guard = region_pool_lock(&mixed);
-    match region_pool_grow(guard, first, SWEEP_BYTES) {
+    match region_pool_grow(guard, first, MIXED_BYTES) {
         RegionGrow(Mixed)::TooSmall(back) => { region_release(back); }
         RegionGrow(Mixed)::Misaligned(back) => { region_release(back); }
         RegionGrow(Mixed)::Grown => {}
     }
-    match region_pool_grow(guard, second, SWEEP_BYTES) {
+    match region_pool_grow(guard, second, MIXED_BYTES) {
         RegionGrow(Mixed)::TooSmall(back) => { region_release(back); }
         RegionGrow(Mixed)::Misaligned(back) => { region_release(back); }
         RegionGrow(Mixed)::Grown => {}
@@ -46,29 +49,42 @@ fn sweep(first: sink region(u8)[a, n],
             }
         }
     }
-    let mut wrong: usize = 0;
-    let mut slots: usize = 0;
-    let mut at: usize = low - 100;
-    while (at < high + SWEEP_BYTES + 100) {
-        let mut is_slot: bool = false;
-        let mut slot: usize = region_pool_first_unproven(&mixed);
-        while (slot != 0) {
-            if (slot == at) { is_slot = true; }
+    let mut walked: [usize; MIXED_SLOTS];
+    let mut slot: usize = region_pool_first_unproven(&mixed);
+    for i: usize in 0..<MIXED_SLOTS {
+        walked[i] = slot;
+        if (slot != 0) {
             slot = region_pool_next_unproven(&mixed, slot);
         }
-        if (is_slot) { slots = slots + 1; }
-        if (region_pool_holds_slot(guard, at) != is_slot) { wrong = wrong + 1; }
-        let mut handle: RegionHandle(Mixed) = region_handle_from(guard, at, 0);
-        let mut named: usize = 0;
-        if (is_slot) { named = at; }
-        if (region_handle_address(handle) != named) { wrong = wrong + 1; }
-        let mut kept: RegionHeld(Mixed) = region_held_at(guard, at);
-        if (region_held_address(kept) != named) { wrong = wrong + 1; }
-        match region_take_held(guard, kept) {
-            RegionTake(Mixed)::Stale => {}
-            RegionTake(Mixed)::Taken(back) => { region_free(guard, back); }
+    }
+    let mut wrong: usize = 0;
+    if (slot != 0) { wrong = 1; }
+    let mut slots: usize = 0;
+    for turn: usize in 0..<2 {
+        let mut at: usize = chunks[turn] - 30;
+        while (at < chunks[turn] + MIXED_BYTES + 30) {
+            let mut is_slot: bool = false;
+            for i: usize in 0..<MIXED_SLOTS {
+                if (walked[i] == at) { is_slot = true; }
+            }
+            if (region_pool_holds_slot(guard, at) != is_slot) { wrong = wrong + 1; }
+            let mut handle: RegionHandle(Mixed) = region_handle_from(guard, at, 0);
+            let mut named: usize = 0;
+            if (is_slot) { named = at; }
+            if (region_handle_address(handle) != named) { wrong = wrong + 1; }
+            let mut kept: RegionHeld(Mixed) = region_held_at(guard, at);
+            if (region_held_address(kept) != named) { wrong = wrong + 1; }
+            at = at + 1;
         }
-        at = at + 1;
+    }
+    for turn: usize in 0..<2 {
+        for i: usize in 0..<MIXED_BYTES {
+            let mut kept: RegionHeld(Mixed) = region_held_at(guard, chunks[turn] + i);
+            match region_take_held(guard, kept) {
+                RegionTake(Mixed)::Stale => {}
+                RegionTake(Mixed)::Taken(back) => { slots = slots + 1; region_free(guard, back); }
+            }
+        }
     }
     wrong = wrong + region_pool_live_count(guard);
     region_pool_unlock(guard);
