@@ -3798,3 +3798,11 @@ BSS, the slides image 4160 and 784, for the tick, the full idle loop and the
 platform's boot file. The new image of the production root has 1291485 bytes of
 text, 16 of data and 1299944 of BSS, with its ext2 image inside. No pool, stack,
 allocation class or lifetime changes. Adopted.
+
+## #2578 and #2573, more system calls on riscv32 (linked images)
+
+Against e9d9b6e60. arm64: llvm-size text of the test and production images is
+QEMU +12 bytes and RPi5 -4; data, BSS, every data symbol and the start of usable
+RAM are the same. riscv32: the slides image has 584 bytes more text, for the
+offsets of the rv32 records and 23 rows of the number table (92 bytes), with the
+same data and BSS. No pool, stack, allocation class or lifetime changes. Adopted.
