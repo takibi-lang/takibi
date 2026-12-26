@@ -14339,7 +14339,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_current(frame, syscall_syslog(current_authority, x0, x1, x2), current_authority);
     }
     if (number == 113) {
-        return syscall_finish_current(frame, SyscallAction::Resume(syscall_clock_gettime(current_authority, x0, x1)), current_authority);
+        let which_clock: usize = x0;
+        let tp: usize = x1;
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(syscall_clock_gettime(current_authority, which_clock, tp)), current_authority);
     }
     if (number == AARCH64_NR_UMASK) {
         // GitHub issue #1147: umask(2) returns the old mask and keeps the
