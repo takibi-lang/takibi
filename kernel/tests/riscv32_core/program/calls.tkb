@@ -729,7 +729,7 @@ private fn absent() -> usize !{unsafe} {
         return 1;
     }
     // vhangup, timer_create and clone3 have other answers on Linux. Here none
-    // may fork, as arm64's do (#1725): a child would end this part with 3.
+    // may fork (#1725): a child would end this part with 3.
     let own: usize = me();
     let hangup: usize = call(58, 0, 0, 0);
     let timer: usize = call(107, 0, 0, 0);

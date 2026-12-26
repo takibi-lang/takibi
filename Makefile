@@ -1552,6 +1552,7 @@ KERNEL_PIPE_PROBE_ELF    := $(KERNEL_BUILD_DIR)/pipe_probe.elf
 KERNEL_SYSCALL_FIXTURE_TKB := $(KERNEL_DIR)/arch/arm64/kernel/syscall_fixture.tkb
 KERNEL_SYSCALL_FIXTURE_O   := $(KERNEL_BUILD_DIR)/syscall_fixture.o
 KERNEL_SYSCALL_FIXTURE_ELF := $(KERNEL_BUILD_DIR)/syscall_fixture.elf
+KERNEL_SYSCALL_UNLISTED_ELF := $(KERNEL_BUILD_DIR)/syscall_unlisted.elf
 KERNEL_PIPE_CLOEXEC_CHECK_ELF := $(KERNEL_BUILD_DIR)/pipe_cloexec_check.elf
 KERNEL_AFFINITY_TKB      := $(KERNEL_DIR)/arch/arm64/kernel/affinity_probe.tkb
 KERNEL_AFFINITY_O        := $(KERNEL_BUILD_DIR)/affinity_probe.o
@@ -1972,12 +1973,15 @@ $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \
 # kernel-production.elf on it; scripts/production_fixtures_verdict.py reads
 # the runner's lines from the transcript.
 KERNEL_FIXTURES_EXT2_IMAGE := $(KERNEL_USER_BUILD_DIR)/ext2-fixtures.img
-$(KERNEL_FIXTURES_EXT2_IMAGE): $(KERNEL_SHELL_EXT2_IMAGE) \
+$(KERNEL_FIXTURES_EXT2_IMAGE): $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_SYSCALL_UNLISTED_ELF) \
 	$(KERNEL_EXT2_FIXTURE_DIR)/inittab.fixtures
 	cp $(KERNEL_SHELL_EXT2_IMAGE) $@.$(MAKE_PID).tmp
 	debugfs -w -R 'rm /etc/inittab' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	E2FSPROGS_FAKE_TIME=1700000000 \
 		e2cp $(KERNEL_EXT2_FIXTURE_DIR)/inittab.fixtures $@.$(MAKE_PID).tmp:/etc/inittab
+	E2FSPROGS_FAKE_TIME=1700000000 \
+		e2cp $(KERNEL_SYSCALL_UNLISTED_ELF) $@.$(MAKE_PID).tmp:/lib/syscall-unlisted
+	debugfs -w -R 'set_inode_field /lib/syscall-unlisted mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
 	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
 	mv $@.$(MAKE_PID).tmp $@
@@ -2249,12 +2253,19 @@ $(KERNEL_PIPE_CLOEXEC_CHECK_ELF): $(KERNEL_PIPE_PROBE_O)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SYSCALL_FIXTURE_O): $(KERNEL_SYSCALL_FIXTURE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
-	$(call KERNEL_EL0_COMPILE,syscall_fixture)
+	$(call KERNEL_EL0_COMPILE,syscall_fixture syscall_unlisted)
 
 -include $(KERNEL_SYSCALL_FIXTURE_O).facts/deps.d
 
 $(KERNEL_SYSCALL_FIXTURE_ELF): $(KERNEL_SYSCALL_FIXTURE_O)
 	$(LLD) -pie --no-dynamic-linker -e syscall_fixture $< -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+
+# GitHub issue #1725: the numbers that must answer ENOSYS, for the production
+# fixture disk alone.
+$(KERNEL_SYSCALL_UNLISTED_ELF): $(KERNEL_SYSCALL_FIXTURE_O)
+	$(LLD) -pie --no-dynamic-linker -e syscall_unlisted $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 

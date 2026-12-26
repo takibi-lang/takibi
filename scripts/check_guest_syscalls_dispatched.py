@@ -62,7 +62,11 @@ SYSCALL_TKB = "kernel/kernel/syscall.tkb"
 DISPATCH_FN = "kernel_syscall_dispatch_action"
 
 # syscall number -> why a guest issues it and expects ENOSYS. Reviewed only.
-EXPECTED_ENOSYS: dict = {}
+EXPECTED_ENOSYS: dict = {
+    58: "vhangup: /lib/syscall-unlisted checks that it does not fork (#1725)",
+    107: "timer_create: the same",
+    435: "clone3: the same; a C library then asks clone",
+}
 
 NUM = r"(0x[0-9A-Fa-f_]+|[0-9][0-9_]*)"
 CONST_RE = re.compile(r"\bconst\s+([A-Z_][A-Z_0-9]*)\s*:\s*u(?:size|64)\s*=\s*" + NUM + r"\s*;")
@@ -266,7 +270,6 @@ RV32_ABSENT: dict = {
     38: "renameat: rv32 Linux lacks it; its libcs call renameat2 (276)",
     52: "fchmod: the riscv32 root is read only, and no program has tried it (#2585)",
     53: "fchmodat: as fchmod (#2585)",
-    58: "vhangup; the arm forks (#1725)",
     67: "pread64: the arm takes the position's two words; no program has tried it (#2585)",
     68: "pwrite64: as pread64 (#2585)",
     79: "newfstatat: rv32 Linux lacks it; its libcs call statx (291)",
@@ -275,9 +278,7 @@ RV32_ABSENT: dict = {
     83: "fdatasync: as fsync (#2585)",
     88: "utimensat: rv32 Linux lacks it; utimensat_time64 (412) needs a row and a trial (#2585)",
     101: "nanosleep: rv32 Linux lacks it; its libcs call clock_nanosleep_time64 (407)",
-    107: "timer_create; the arm forks (#1725)",
     260: "wait4: rv32 Linux lacks it; its libcs call waitid (95)",
-    435: "clone3; the arm forks and reads no argument (#1725)",
 }
 
 RV32_TKB = "kernel/lib/syscall_number_rv32.tkb"

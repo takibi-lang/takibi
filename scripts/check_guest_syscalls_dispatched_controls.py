@@ -3,7 +3,7 @@
 
 from control_patch import replace_once
 from check_guest_syscalls_dispatched import (
-    RV32_ABSENT, RV32_TKB, RV32_UNSERVED, SYSCALL_TKB, kernel_sources, problems)
+    EXPECTED_ENOSYS, RV32_ABSENT, RV32_TKB, RV32_UNSERVED, SYSCALL_TKB, kernel_sources, problems)
 from pass_line import report_pass
 
 PROBE = 'kernel/arch/arm64/kernel/protocol_trace_probe.tkb'
@@ -69,6 +69,10 @@ def main() -> int:
             RV32_TKB: replace_once(sources[RV32_TKB], '    414, 73 ', '    414, 74 ')},
         'an rv32 table shorter than it declares': {
             RV32_TKB: replace_once(sources[RV32_TKB], '    291, 291,', '    291,')},
+        # #1725: vhangup taken for a fork again.
+        'an arm for a number that a guest expects to be absent': {
+            SYSCALL_TKB: replace_once(kernel, 'if (number == AARCH64_NR_CLONE) {',
+                                      'if (number == AARCH64_NR_CLONE || number == 58) {')},
         # #2585: a number that the kernel answers and riscv32 says nothing about.
         'a new arm with a named number': {
             SYSCALL_TKB: replace_once(kernel, STATX_ARM, 'if (number == CONTROL_NR) { return control(); }\n    ' +
@@ -93,11 +97,11 @@ def main() -> int:
         assert problems({**sources, **change}), name
     # The reviewed list accepts a listed number and refuses stale entries.
     undispatched = {PROBE: probe + '\nconst SCHED_RR_INTERVAL_SYSCALL: usize = 127;\n'}
-    assert not problems({**sources, **undispatched}, {127: 'control'}), 'expected'
-    assert problems(sources, {127: 'stale: nobody issues it'}), 'stale unissued'
-    assert problems(sources, {124: 'stale: dispatched'}), 'stale dispatched'
+    assert not problems({**sources, **undispatched}, {**EXPECTED_ENOSYS, 127: 'control'}), 'expected'
+    assert problems(sources, {**EXPECTED_ENOSYS, 127: 'stale: nobody issues it'}), 'stale unissued'
+    assert problems(sources, {**EXPECTED_ENOSYS, 124: 'stale: dispatched'}), 'stale dispatched'
     former = {PROBE: probe + '\nfn control() { svc5(452, 0, 0, 0, 0, 0); }\n'}
-    assert problems({**sources, **former}, {452: 'control'}), 'former private listed'
+    assert problems({**sources, **former}, {**EXPECTED_ENOSYS, 452: 'control'}), 'former private listed'
     wrapper = {PROBE: probe + '\nfn svc5_control(number: usize, a: usize) -> usize {\n'
                               '    return svc5(number, a, 0, 0, 0, 0);\n}\n'
                               'fn control() { svc5_control(124, 0); }\n'}
