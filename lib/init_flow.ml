@@ -91,7 +91,7 @@ let rec is_prefix a b = match a, b with
   | x :: a', y :: b' -> x = y && is_prefix a' b'
   | _ :: _, [] -> false
 
-let is_pad path = match List.rev path with p :: _ -> p = pad | [] -> false
+let rec is_pad = function [] -> false | [p] -> p = pad | _ :: rest -> is_pad rest
 
 let path_to_string display path =
   String.concat "." (display :: List.filter (fun f -> f <> pad) path)

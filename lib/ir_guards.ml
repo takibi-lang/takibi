@@ -618,7 +618,7 @@ let analyse p reach (f : func) ~report ~visit =
                | _ -> Lazy.force name))
      | None -> ());
     let kept = lazy (List.filter (fun key -> not (List.mem key given)) held) in
-    List.iter (fun (kind, targets) ->
+    if held <> [] then List.iter (fun (kind, targets) ->
       match List.find_opt (fun key -> List.mem kind (kinds key).witnesses) (Lazy.force kept) with
       | Some key when Hashtbl.mem (Lazy.force targets) callee ->
           add Witness_changed (name_of key)

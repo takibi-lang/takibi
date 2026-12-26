@@ -72,7 +72,8 @@ rule read = parse
      `borrow` and after the word. *)
   | "borrow" [' ' '\t']+ "init" [' ' '\t'] { BORROW_INIT }
   | "borrow" [' ' '\t']+ "uninit" [' ' '\t'] { BORROW_UNINIT }
-  | [' ' '\t'] { read lexbuf }
+  (* One match for a run of blanks: each match allocates two positions (#923). *)
+  | [' ' '\t']+ { read lexbuf }
   | '\n'       { Lexing.new_line lexbuf; read lexbuf }
   | "//" [^ '\n']* { read lexbuf }   (* Line comment: newline is processed in the next iteration *)
   | "/*"           { read_block_comment (Lexing.lexeme_start_p lexbuf) lexbuf }

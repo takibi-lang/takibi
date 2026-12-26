@@ -11170,9 +11170,10 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
          llvm_gen.ml needs no matching change for this family. *)
       let narrowed_tyenv = narrow_from_cond senv tyenv cond [] in
       let still_narrowed = ref (StringMap.fold (fun name entry acc ->
-          match StringMap.find_opt name tyenv with
-          | Some original when original <> entry -> StringSet.add name acc
-          | _ -> acc) narrowed_tyenv StringSet.empty) in
+          match StringMap.find name tyenv with
+          | original when original != entry && original <> entry -> StringSet.add name acc
+          | _ -> acc
+          | exception Not_found -> acc) narrowed_tyenv StringSet.empty) in
       let runtime_live = ref (List.fold_left (fun acc (a, _, b) ->
           List.fold_left (fun acc -> function
             | Runtime_bounds.Local (_, n, _) -> StringSet.add n acc
@@ -15135,10 +15136,20 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         StringMap.add name (1 + Option.value (StringMap.find_opt name m) ~default:0) m
     | _ -> m
   ) StringMap.empty prog in
+  (* About a hundred passes below ask for the key of every definition, so an
+     overloaded name keeps the text for each of its parameter lists (#923). *)
+  let overload_texts = Hashtbl.create 256 in
   let overload_key name params =
     if Option.value (StringMap.find_opt name fn_counts) ~default:0 <= 1 then name
-    else "_TK_" ^ name ^ "__" ^ String.concat "_" (List.map (fun (_, t) ->
-      type_code (Option.get t)) params)
+    else
+      let known = try Hashtbl.find overload_texts name with Not_found -> [] in
+      match List.assq params known with
+      | text -> text
+      | exception Not_found ->
+          let text = "_TK_" ^ name ^ "__" ^ String.concat "_" (List.map (fun (_, t) ->
+            type_code (Option.get t)) params) in
+          Hashtbl.replace overload_texts name ((params, text) :: known);
+          text
   in
   let definition_files : (string, string) Hashtbl.t = Hashtbl.create 32 in
   let register_definition loc key name =
@@ -19260,11 +19271,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   (* A call's resolved target and whether an indirect callee requires IRQs
      unmasked, read once per call site: the walks repeat for every entry
      state and round, and printing the location key dominated them (#917). *)
-  let mask_call_cache = Hashtbl.create 1024 in
+  let mask_call_cache = Local_bindings.Expr_table.create 1024 in
   let mask_call_info (e : Ast.expr) name =
-    match Hashtbl.find_opt mask_call_cache (e.loc, name) with
-    | Some info -> info
-    | None ->
+    match Local_bindings.Expr_table.find mask_call_cache e with
+    | info -> info
+    | exception Not_found ->
         let key = loc_key e.loc in
         let target = Option.value
           (StringMap.find_opt key !resolved_call_targets) ~default:name in
@@ -19283,7 +19294,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               else Mask_free
           | None, Some None -> Mask_unknown None
           | None, None -> judge target in
-        Hashtbl.add mask_call_cache (e.loc, name) (target, demand);
+        Local_bindings.Expr_table.add mask_call_cache e (target, demand);
         (target, demand) in
   let mask_walk body entry on_masked_call =
     let returned = ref mask_dead in

@@ -193,6 +193,9 @@ let rec fill masked place =
           | Lock_place p -> Lock_place (fill masked p) | l -> l) }
     | Stopped { holder } -> Stopped { holder = fill masked holder }
     | Slot_token { holder } -> Slot_token { holder = fill masked holder } in
+  if not (List.exists (function
+      | Under _ -> true | Field _ | Index _ | Case _ | View_as _ -> false) place.path)
+  then place else
   { place with path = List.map (function
       | Under a -> Under (authority a) | step -> step) place.path }
 

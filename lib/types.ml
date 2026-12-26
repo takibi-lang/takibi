@@ -1205,7 +1205,8 @@ let free_static_params ty =
   go [] [] ty
 
 let instantiate_static_params ty =
-  let subst : (int, static_term) Hashtbl.t = Hashtbl.create 8 in
+  (* A list: most signatures have no static parameter, the others a few. *)
+  let subst : (int * static_term) list ref = ref [] in
   let rec inst_static t =
     match static_repr t with
     | (SConst _ | SEnum _ | SGlobal _) as t -> t
@@ -1214,11 +1215,11 @@ let instantiate_static_params ty =
     | SSub (a, b) -> SSub (inst_static a, inst_static b)
     | SMul (a, b) -> SMul (inst_static a, inst_static b)
     | SParam (id, _) ->
-        (match Hashtbl.find_opt subst id with
+        (match List.assoc_opt id !subst with
          | Some t -> t
          | None ->
              let t = fresh_static () in
-             Hashtbl.add subst id t;
+             subst := (id, t) :: !subst;
              t)
   and inst t =
     match repr t with
@@ -1243,7 +1244,7 @@ let instantiate_static_params ty =
         (* GitHub issue #2305: only the binder is hidden. The other statics
            of the body are the signature's own, fresh at each call. *)
         (match static_repr binder with
-         | SParam (id, _) as own -> Hashtbl.replace subst id own
+         | SParam (id, _) as own -> subst := (id, own) :: !subst
          | _ -> ());
         TExists (name, sort, binder, inst body)
     | t -> t

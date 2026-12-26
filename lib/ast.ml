@@ -974,8 +974,9 @@ let operands (e : expr) : operand list =
    elision becomes unsound -- same class of rule as the Mod range
    propagation's lo >= 0 guard (see CLAUDE.md). *)
 let written_names (stmts : stmt list) : string list =
-  let acc = Hashtbl.create 8 in
-  let add n = Hashtbl.replace acc n () in
+  (* Most lists write nothing, so the table is made at the first name (#923). *)
+  let acc = lazy (Hashtbl.create 8) in
+  let add n = Hashtbl.replace (Lazy.force acc) n () in
   let rec go_expr (e : expr) = match e.desc with
     | AddrOf { desc = Var n; _ } -> add n
     | AddrOf e1 | Bnot e1 | Deref e1 | Cast (_, e1) | FieldGet (e1, _)
@@ -1047,7 +1048,7 @@ let written_names (stmts : stmt list) : string list =
         ) arms
   in
   List.iter go_stmt stmts;
-  Hashtbl.fold (fun n () l -> n :: l) acc []
+  if Lazy.is_val acc then Hashtbl.fold (fun n () l -> n :: l) (Lazy.force acc) [] else []
 
 (* Decompose a subslice bound into (base variable, constant offset) when it
    has that syntactic shape: `v`, `v + k`, or `k + v`. Used by the

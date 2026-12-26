@@ -180,7 +180,7 @@ let infer ~key ~target ~info ~field_type ~call_type ~alias_type ~explicit ~legac
           let origins = union_values (List.mapi (arm value s.loc) arms) in
           List.iter (fun id -> add id origins) (Local_bindings.ids_for_stmt bindings s); Bits.empty
       | Ast.Break | Ast.Continue -> Bits.empty
-    and stmts body = union_values (List.map stmt body) in
+    and stmts body = List.fold_left (fun acc s -> Bits.union acc (stmt s)) Bits.empty body in
     (* Each pass only adds parameter bits to a finite set of binding IDs. *)
     changed := true;
     while !changed do changed := false; ignore (stmts f.body) done;

@@ -1498,7 +1498,8 @@ let names_after_any prefixes =
       match String.index_from_opt text i '_' with
       | Some p when p + 1 < n ->
           if String.unsafe_get text (p + 1) = '_' then
-            Array.iteri (fun idx prefix ->
+            for idx = 0 to Array.length prefixes - 1 do
+              let prefix = prefixes.(idx) in
               let lp = String.length prefix in
               let k = p + 2 - lp in
               if k >= resume.(idx) && sub_at text k prefix then begin
@@ -1506,7 +1507,8 @@ let names_after_any prefixes =
                 while !j < n && ident_char text.[!j] do incr j done;
                 if !j > k + lp then add (String.sub text (k + lp) (!j - k - lp));
                 resume.(idx) <- !j
-              end) prefixes;
+              end
+            done;
           go (p + 1)
       | _ -> () in
     if n > 0 then go 0
