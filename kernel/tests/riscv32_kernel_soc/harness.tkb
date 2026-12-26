@@ -273,7 +273,8 @@ fn sv32_setup() -> bool !{unsafe} {
     let code_physical: usize = (&user_code_page[0]) as usize;
     let stack_physical: usize = (&user_stack_page[0]) as usize;
     mmu_init_kernel_identity_tables();
-    mmu_init_root_physical(root_physical);
+    // This file's own page, and translation is off.
+    unsafe { mmu_init_root_physical(root_physical); }
     if (sv32_mapped(sv32_map_leaf_table(&sv32_root, USER_BASE,
                                         leaf_physical)) == false
         || sv32_mapped(sv32_map_page(&sv32_user_leaf, USER_BASE, code_physical,

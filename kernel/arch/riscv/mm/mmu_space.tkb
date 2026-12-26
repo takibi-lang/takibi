@@ -39,59 +39,84 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 // that was never activated; on a hart without ASID bits a live root may run
 // as 0 too, so that number proves nothing here. sfence_vma_va drops the page
 // in every address space, which is wider than needed and always enough.
-private inline fn sv32_leaf_replace(leaf_physical: usize,
+//
+// Unsafe: the caller shows that `leaf_physical` is a live leaf table which nobody
+// else writes now, that `old` is its entry `index` and maps `va`, and that `value`
+// is right for that entry.
+private inline unsafe fn sv32_leaf_replace(leaf_physical: usize,
         index: {0..<SV32_TABLE_ENTRY_COUNT as usize}, old: usize, value: usize,
-        va: usize) {
+        va: usize) !{unsafe} {
     if (old == value) { return; }
-    sv32_entry_write(leaf_physical, index, value);
+    // The caller's table and value.
+    unsafe { sv32_entry_write(leaf_physical, index, value); }
     sfence_vma_va(va);
 }
 
-inline fn mmu_pte_update(leaf_physical: usize,
+// Unsafe: the caller shows that `leaf_physical` is the live leaf table of `root`
+// for `virtual_page`. The permit carries the rest.
+inline unsafe fn mmu_pte_update(leaf_physical: usize,
         root: borrow &AddressSpaceRoot @ root_storage,
         address: usize @ root_address, generation: usize @ root_generation,
         virtual_page: usize @ page,
         value: usize @ descriptor, asid: usize,
         permit: sink LeafInstall[root_storage, root_address, root_generation, page, descriptor])
-        !{changes_witness_CowMappingLoan} {
-    mmu_pte_update_resolved(leaf_physical, virtual_page, value);
+        !{changes_witness_CowMappingLoan, unsafe} {
+    // The caller's condition, passed on.
+    unsafe { mmu_pte_update_resolved(leaf_physical, virtual_page, value); }
 }
 
-private inline fn mmu_pte_update_resolved(leaf_physical: usize, virtual_page: usize,
-        value: usize) {
+// Unsafe: as mmu_pte_update.
+private inline unsafe fn mmu_pte_update_resolved(leaf_physical: usize, virtual_page: usize,
+        value: usize) !{unsafe} {
     static_assert(USER_LEAF_ENTRY_COUNT == SV32_TABLE_ENTRY_COUNT,
                   "a user leaf table is one whole Sv32 table");
     let index: usize = virtual_page % SV32_TABLE_ENTRY_COUNT;
-    let old: usize = sv32_entry_read(leaf_physical, index);
-    sv32_leaf_replace(leaf_physical, index, old, value,
-                      USER_TEXT_VA + virtual_page * PAGE_SIZE);
+    let va: usize = USER_TEXT_VA + virtual_page * PAGE_SIZE;
+    // The caller's table; nobody else writes the entry between the two.
+    unsafe {
+        let old: usize = sv32_entry_read(leaf_physical, index);
+        sv32_leaf_replace(leaf_physical, index, old, value, va);
+    }
 }
 
 // The completed flush is the lifetime boundary: on this hart the page may be
 // released once this returns.
-fn mmu_pte_clear(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
-        asid: usize, va: usize) !{changes_witness_CowMappingLoan} {
-    let old: usize = sv32_entry_read(leaf_physical, index);
-    sv32_leaf_replace(leaf_physical, index, old, 0, va);
+//
+// Unsafe: the caller shows that `leaf_physical` is a live leaf table which nobody
+// else writes now, and that its entry `index` maps `va`.
+unsafe fn mmu_pte_clear(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
+        asid: usize, va: usize) !{changes_witness_CowMappingLoan, unsafe} {
+    // The caller's table; nobody else writes the entry between the two.
+    unsafe {
+        let old: usize = sv32_entry_read(leaf_physical, index);
+        sv32_leaf_replace(leaf_physical, index, old, 0, va);
+    }
 }
 
 must_use variant MmuPteReprotectResult { Absent; Reprotected; }
 
 // New attributes for the same frame: the frame number is kept, and the low
 // ten bits (V R W X U G A D and the two RSW bits) come from `flags`.
-fn mmu_pte_reprotect(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
+//
+// Unsafe: as mmu_pte_clear, and `flags` are the attributes of a leaf.
+unsafe fn mmu_pte_reprotect(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
         flags: usize, asid: usize, va: usize)
-        -> MmuPteReprotectResult !{changes_witness_CowMappingLoan} {
-    let old: usize = sv32_entry_read(leaf_physical, index);
+        -> MmuPteReprotectResult !{changes_witness_CowMappingLoan, unsafe} {
+    // The caller's table.
+    let old: usize = unsafe { sv32_entry_read(leaf_physical, index) };
     if (old == 0) { return MmuPteReprotectResult::Absent; }
     let value: usize = (old & SV32_PTE_PPN_MASK) | (flags & SV32_ENTRY_FLAGS_MASK);
-    sv32_leaf_replace(leaf_physical, index, old, value, va);
+    // The same frame under other attributes.
+    unsafe { sv32_leaf_replace(leaf_physical, index, old, value, va); }
     return MmuPteReprotectResult::Reprotected;
 }
 
-fn mmu_clear_user_table(leaf_physical: usize) !{changes_witness_CowMappingLoan} {
+// Unsafe: the caller shows that `leaf_physical` is a live leaf table whose entries
+// are all clear and flushed, or whose root no hart uses.
+unsafe fn mmu_clear_user_table(leaf_physical: usize) !{changes_witness_CowMappingLoan, unsafe} {
     for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
-        sv32_entry_write(leaf_physical, i, 0);
+        // The caller's condition, passed on.
+        unsafe { sv32_entry_write(leaf_physical, i, 0); }
     }
 }
 
@@ -99,26 +124,38 @@ fn mmu_clear_user_table(leaf_physical: usize) !{changes_witness_CowMappingLoan} 
 // invalid root entry, and an sfence.vma with an address orders only leaf
 // entries, so the whole local TLB goes: once per 4 MiB of the user window,
 // when its first page is mapped.
-inline fn mmu_user_leaf_install(
+//
+// Unsafe: the caller shows that `root_physical` is a live root, that the branch is
+// empty, and that it keeps `leaf` until the branch is removed.
+inline unsafe fn mmu_user_leaf_install(
         root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize},
         leaf: borrow PageOwner[page]) -> usize !{unsafe}
         requires init(page_bytes(leaf)[0..<PAGE_SIZE]) {
     let leaf_physical: usize = page_physical_address(leaf);
-    sv32_entry_write(root_physical, sv32_user_root_index(branch),
-                     (leaf_physical >> 2) | SV32_ENTRY_VALID);
+    // The caller's root; `leaf` is initialized.
+    unsafe {
+        sv32_entry_write(root_physical, sv32_user_root_index(branch),
+                         (leaf_physical >> 2) | SV32_ENTRY_VALID);
+    }
     sfence_vma();
     return leaf_physical;
 }
 
 // Unlink a leaf table. As on arm64 the caller invalidates the root's ASID,
 // which covers every level, before the table's page is reused.
-fn mmu_user_leaf_remove(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize})
-        !{changes_witness_CowMappingLoan} {
-    sv32_entry_write(root_physical, sv32_user_root_index(branch), 0);
+//
+// Unsafe: the caller shows that `root_physical` is a live root, and keeps the leaf
+// table until the ASID of that root is invalidated.
+unsafe fn mmu_user_leaf_remove(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize})
+        !{changes_witness_CowMappingLoan, unsafe} {
+    // The caller's condition, passed on.
+    unsafe { sv32_entry_write(root_physical, sv32_user_root_index(branch), 0); }
 }
 
-inline fn mmu_init_root(run: borrow PageRunOwner[root_run]) {
-    mmu_init_root_physical(page_run_physical_address(run));
+inline fn mmu_init_root(run: borrow PageRunOwner[root_run]) !{unsafe} {
+    let root_physical: usize = page_run_physical_address(run);
+    // The page of the run that the caller owns.
+    unsafe { mmu_init_root_physical(root_physical); }
 }
 
 // The process kernel stacks (decision D2, mm/stack_slot.tkb): the stack's
@@ -161,12 +198,12 @@ fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe} {
 
 // A cached stack retains its pages only: the leaf tables are permanent.
 #[test_only]
-fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize {
+fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize !{unsafe} {
     return KERNEL_STACK_BACKING_PAGES;
 }
 
 #[test_only]
-fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool {
+fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool !{unsafe} {
     if (stack_slot_guard_ok(run.slot) == false) { return false; }
     let mut physical: StackBackingAddresses = page_stack_backing_addresses(run);
     for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
@@ -177,7 +214,7 @@ fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool {
 }
 
 fn mmu_process_stack_readable(
-        stopped: borrow MachineStopped[&kernel_world_stop], va: usize, count: usize) -> bool {
+        stopped: borrow MachineStopped[&kernel_world_stop], va: usize, count: usize) -> bool !{unsafe} {
     return stack_window_readable(va, count);
 }
 
@@ -195,7 +232,9 @@ fn mmu_process_stack_window_init() !{unsafe} {
             PageAllocResult::Allocated(leaf) => {
                 let bytes = page_bytes(leaf);
                 zero_fill(bytes[0..<PAGE_SIZE]);
-                mmu_stack_window_link(table, page_physical_address(leaf));
+                let leaf_physical: usize = page_physical_address(leaf);
+                // Just cleared, and page_owner_transfer below keeps it for ever.
+                unsafe { mmu_stack_window_link(table, leaf_physical); }
                 page_owner_transfer(leaf);
             }
         }

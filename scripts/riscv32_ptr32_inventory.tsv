@@ -57,6 +57,7 @@ kernel/arch/arm64/mm/mmu.tkb	shift count 36 is out of range for the 32-bit usize
 kernel/arch/arm64/mm/mmu.tkb	shift count 48 is out of range for the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/mmu.tkb	shift count 48 is out of range for the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/mmu.tkb	shift count 48 is out of range for the 32-bit usize of this target (GitHub issue #1558)
+kernel/platform/qemu/mmu_layout.tkb	integer literal 0x60000000000401 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/platform/rpi5/pcie.tkb	integer literal 0x100000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/platform/rpi5/pcie.tkb	integer literal 0x1000000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/platform/rpi5/pcie.tkb	integer literal 0x1000119500 does not fit the 32-bit usize of this target (GitHub issue #1558)

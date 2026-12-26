@@ -1098,8 +1098,11 @@ fn sv32_setup() -> bool !{unsafe} {
     let code_physical: usize = (&user_code_page[0]) as usize;
     let stack_physical: usize = (&user_stack_page[0]) as usize;
     mmu_init_kernel_identity_tables();
-    mmu_stack_window_link(0, stack_test_page(STACK_TEST_LEAVES));
-    mmu_init_root_physical(root_physical);
+    // Two pages of this file, clear, and no root is in use yet.
+    unsafe {
+        mmu_stack_window_link(0, stack_test_page(STACK_TEST_LEAVES));
+        mmu_init_root_physical(root_physical);
+    }
     if (sv32_mapped(sv32_map_megapage(&sv32_root, DEVICE_LOW_BASE,
                                       DEVICE_LOW_BASE,
                                       Sv32Mapping::KernelDevice)) == false
@@ -1131,7 +1134,7 @@ fn kernel_leaf_ok(va: usize, entry: usize, text: bool) -> bool {
 // Walk the live tables over the kernel GiB with sv32.tkb's bits, not
 // mmu.tkb's: one root entry is the text's leaf table, every other one an
 // identity megapage of read-write memory.
-fn kernel_identity_ok() -> bool {
+fn kernel_identity_ok() -> bool !{unsafe} {
     let mut text_pages: usize = 0;
     let mut leaf_tables: usize = 0;
     for i: usize in 512..<768 {
@@ -1144,7 +1147,8 @@ fn kernel_identity_ok() -> bool {
                 let page: usize = va + (j << SV32_PAGE_SHIFT);
                 let text: bool = page >= kernel_text_start && page < kernel_text_end;
                 if (text) { text_pages = text_pages + 1; }
-                if (kernel_leaf_ok(page, mmu_pte_read(leaf, j), text) == false) { return false; }
+                // The leaf table that the running root names.
+                if (kernel_leaf_ok(page, unsafe { mmu_pte_read(leaf, j) }, text) == false) { return false; }
             }
         } else if (kernel_leaf_ok(va, entry, false) == false) {
             return false;
@@ -1247,7 +1251,8 @@ fn stack_test_exhaust(number: usize) -> bool !{unsafe} {
 
 // Twice: the second round finds every slot of the first one again.
 fn stack_window_check() !{unsafe} {
-    mmu_stack_window_link(1, stack_test_page(STACK_TEST_LEAVES + 1));
+    // Another clear page of this file.
+    unsafe { mmu_stack_window_link(1, stack_test_page(STACK_TEST_LEAVES + 1)); }
     let slots: usize = stack_window_slots_for(STACK_TEST_PAGES);
     stack_window_open(slots);
     if (slots != STACK_TEST_SLOTS || stack_window_leaves_for(slots) != 2

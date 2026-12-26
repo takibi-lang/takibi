@@ -27,32 +27,43 @@ const USER_PAGE_PHYS_MASK: usize = 0x0000FFFFFFFFF000;
 private const UXN_BIT: usize = 0x40000000000000;
 private const PXN_BIT: usize = 0x20000000000000;
 
-private fn mmu_table_entry_write(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
-    // `base` is a resolved physical page-table address.  The architecture
-    // boundary, rather than ordinary memory, establishes that it is mapped.
+// Unsafe: the caller shows that `base` is a page table of the kernel, a whole page
+// that is mapped at its physical address and that nobody else writes now, and that
+// `value` is right for that entry.
+private unsafe fn mmu_table_entry_write(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
+    // The caller's condition.
     unsafe { *((base + index * 8) as *usize) = value; }
 }
 
-private fn mmu_table_entry_read(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
-    // See mmu_table_entry_write: this is a physical page-table trust root.
+// Unsafe: the caller shows that `base` is a live page table, a whole page that is
+// mapped at its physical address.
+private unsafe fn mmu_table_entry_read(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
+    // The caller's condition.
     return unsafe { *((base + index * 8) as *usize) };
 }
 
 // Platform mmu_layout.tkb files use this name to populate their selected
 // device L1 entries. Its first argument is the resolved L1 physical address,
 // never an address-space slot.
-fn init_root_entry(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize) {
-    mmu_table_entry_write(base, index, value);
+//
+// Unsafe: as mmu_table_entry_write, for a root that is being built.
+unsafe fn init_root_entry(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
+    // The caller's condition, passed on.
+    unsafe { mmu_table_entry_write(base, index, value); }
 }
 
-private fn mmu_table_clear(base: usize) {
+// Unsafe: as mmu_table_entry_write, for every entry of the page.
+private unsafe fn mmu_table_clear(base: usize) !{unsafe} {
     for i: usize in 0..<MMU_TABLE_ENTRY_COUNT {
-        mmu_table_entry_write(base, i, 0);
+        // The caller's condition, passed on.
+        unsafe { mmu_table_entry_write(base, i, 0); }
     }
 }
 
-fn mmu_pte_read(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize {
-    return mmu_table_entry_read(l3_physical, index);
+// Unsafe: the caller shows that `l3_physical` is a live leaf table.
+unsafe fn mmu_pte_read(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
+    // The caller's condition, passed on.
+    return unsafe { mmu_table_entry_read(l3_physical, index) };
 }
 
 private fn mmu_tlb_invalidate(asid: usize, va: usize) {
@@ -76,12 +87,17 @@ private fn mmu_tlb_invalidate(asid: usize, va: usize) {
 // descriptor (GitHub issue #2106). EL0 gets there through an ERET and EL1
 // through user_access_open, whose ISB is the synchronization for both this
 // function and mmu_user_leaf_install; no other EL1 access uses a user VA.
-private inline fn mmu_pte_replace(l3_physical: usize,
+//
+// Unsafe: the caller shows that `l3_physical` is a live leaf table which nobody
+// else writes now, that `old` is its entry `index` and maps `va` for `asid`, and
+// that `value` is right for that entry.
+private inline unsafe fn mmu_pte_replace(l3_physical: usize,
         index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, old: usize, value: usize,
-        asid: usize, va: usize) {
+        asid: usize, va: usize) !{unsafe} {
     if (old == value) { return; }
     if (old != 0) {
-        mmu_table_entry_write(l3_physical, index, 0);
+        // The caller's table.
+        unsafe { mmu_table_entry_write(l3_physical, index, 0); }
         if (asid != 0) {
             mmu_tlb_invalidate(asid, va);
         } else {
@@ -89,73 +105,104 @@ private inline fn mmu_pte_replace(l3_physical: usize,
         }
     }
     if (value != 0) {
-        mmu_table_entry_write(l3_physical, index, value);
+        // The caller's table and value; the old translation is gone.
+        unsafe { mmu_table_entry_write(l3_physical, index, value); }
         dsb_ishst();
     }
 }
 
-inline fn mmu_pte_update(l3_physical: usize,
+// Unsafe: the caller shows that `l3_physical` is the live leaf table of `root` for
+// `virtual_page` and that `asid` is the number of `root`. The permit carries the
+// rest.
+inline unsafe fn mmu_pte_update(l3_physical: usize,
         root: borrow &AddressSpaceRoot @ root_storage,
         address: usize @ root_address, generation: usize @ root_generation,
         virtual_page: usize @ page,
         value: usize @ descriptor, asid: usize,
         permit: sink LeafInstall[root_storage, root_address, root_generation, page, descriptor])
-        !{changes_witness_CowMappingLoan} {
-    mmu_pte_update_resolved(l3_physical, virtual_page, value, asid);
+        !{changes_witness_CowMappingLoan, unsafe} {
+    // The caller's condition, passed on.
+    unsafe { mmu_pte_update_resolved(l3_physical, virtual_page, value, asid); }
 }
 
-private inline fn mmu_pte_update_resolved(l3_physical: usize, virtual_page: usize,
-        value: usize, asid: usize) {
+// Unsafe: as mmu_pte_update.
+private inline unsafe fn mmu_pte_update_resolved(l3_physical: usize, virtual_page: usize,
+        value: usize, asid: usize) !{unsafe} {
     let index: usize = virtual_page % MMU_TABLE_ENTRY_COUNT;
-    let old: usize = mmu_table_entry_read(l3_physical, index);
-    mmu_pte_replace(l3_physical, index, old, value, asid,
-                    USER_TEXT_VA + virtual_page * PAGE_SIZE);
+    let va: usize = USER_TEXT_VA + virtual_page * PAGE_SIZE;
+    // The caller's table; nobody else writes the entry between the two.
+    unsafe {
+        let old: usize = mmu_table_entry_read(l3_physical, index);
+        mmu_pte_replace(l3_physical, index, old, value, asid, va);
+    }
 }
 
 // Teardown can clear a leaf without supplying a replacement descriptor.
-fn mmu_pte_clear(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
-        asid: usize, va: usize) !{changes_witness_CowMappingLoan} {
-    let old: usize = mmu_table_entry_read(l3_physical, index);
-    mmu_pte_replace(l3_physical, index, old, 0, asid, va);
+//
+// Unsafe: the caller shows that `l3_physical` is a live leaf table which nobody
+// else writes now, and that its entry `index` maps `va` for `asid`.
+unsafe fn mmu_pte_clear(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
+        asid: usize, va: usize) !{changes_witness_CowMappingLoan, unsafe} {
+    // The caller's table; nobody else writes the entry between the two.
+    unsafe {
+        let old: usize = mmu_table_entry_read(l3_physical, index);
+        mmu_pte_replace(l3_physical, index, old, 0, asid, va);
+    }
 }
 
 must_use variant MmuPteReprotectResult { Absent; Reprotected; }
 
 // Change attributes without supplying another physical frame.
-fn mmu_pte_reprotect(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
+//
+// Unsafe: as mmu_pte_clear, and `flags` are the attributes of a leaf.
+unsafe fn mmu_pte_reprotect(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
         flags: usize, asid: usize, va: usize)
-        -> MmuPteReprotectResult !{changes_witness_CowMappingLoan} {
-    let old: usize = mmu_table_entry_read(l3_physical, index);
+        -> MmuPteReprotectResult !{changes_witness_CowMappingLoan, unsafe} {
+    // The caller's table.
+    let old: usize = unsafe { mmu_table_entry_read(l3_physical, index) };
     if (old == 0) { return MmuPteReprotectResult::Absent; }
     let value: usize = (old & USER_PAGE_PHYS_MASK) | (flags & ~(USER_PAGE_PHYS_MASK as usize));
-    mmu_pte_replace(l3_physical, index, old, value, asid, va);
+    // The same frame under other attributes.
+    unsafe { mmu_pte_replace(l3_physical, index, old, value, asid, va); }
     return MmuPteReprotectResult::Reprotected;
 }
 
-fn mmu_clear_user_table(l3_physical: usize) !{changes_witness_CowMappingLoan} {
-    mmu_table_clear(l3_physical);
+// Unsafe: the caller shows that `l3_physical` is a live leaf table whose entries
+// are all clear on every core, or whose root no core uses.
+unsafe fn mmu_clear_user_table(l3_physical: usize) !{changes_witness_CowMappingLoan, unsafe} {
+    // The caller's condition, passed on.
+    unsafe { mmu_table_clear(l3_physical); }
 }
 
-fn mmu_user_leaf_physical(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize {
-    let entry: usize = mmu_table_entry_read(l2_physical, l2_index);
+// Unsafe: the caller shows that `l2_physical` is the live branch table of a root.
+unsafe fn mmu_user_leaf_physical(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
+    // The caller's condition, passed on.
+    let entry: usize = unsafe { mmu_table_entry_read(l2_physical, l2_index) };
     if ((entry & 3) != 3) { return 0; }
     return entry & 0x0000FFFFFFFFF000;
 }
 
 // The allocator and lifetime decisions stay above this layer. Install
 // the initialized owner's physical address in the resolved parent table.
-inline fn mmu_user_leaf_install(
+//
+// Unsafe: the caller shows that `l2_physical` is the live branch table of a root,
+// that the branch is empty, and that it keeps `l3` until the branch is removed.
+inline unsafe fn mmu_user_leaf_install(
         l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
         l3: borrow PageOwner[page]) -> usize !{unsafe}
         requires init(page_bytes(l3)[0..<PAGE_SIZE]) {
     let l3_physical: usize = page_physical_address(l3);
-    mmu_table_entry_write(l2_physical, l2_index, l3_physical | 3);
+    // The caller's branch table; `l3` is initialized.
+    unsafe { mmu_table_entry_write(l2_physical, l2_index, l3_physical | 3); }
     dsb_ishst();
     return l3_physical;
 }
 
-fn mmu_user_leaf_remove(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) !{changes_witness_CowMappingLoan} {
-    mmu_table_entry_write(l2_physical, l2_index, 0);
+// Unsafe: the caller shows that `l2_physical` is the live branch table of a root,
+// and keeps the leaf table until the number of that root is invalidated.
+unsafe fn mmu_user_leaf_remove(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) !{changes_witness_CowMappingLoan, unsafe} {
+    // The caller's condition, passed on.
+    unsafe { mmu_table_entry_write(l2_physical, l2_index, 0); }
     dsb_ishst();
 }
 
@@ -203,7 +250,9 @@ fn mmu_asid_bits() -> usize {
 // pure construction operation over its two fixed resolved backing pages.
 // User L3 pages are installed by address_space.tkb when a branch first
 // receives a mapping.
-private fn init_root(l1_physical: usize, l2_physical: usize) {
+//
+// Unsafe: the caller shows that both pages are its own, whole and clear.
+private unsafe fn init_root(l1_physical: usize, l2_physical: usize) !{unsafe} {
     // Check the platform constants at build time and narrow the local values
     // for the descriptor writer.
     static_assert(KERNEL_IDENTITY_L1_INDEX >= 0 &&
@@ -213,10 +262,15 @@ private fn init_root(l1_physical: usize, l2_physical: usize) {
     let kernel_index: usize = KERNEL_IDENTITY_L1_INDEX;
     let user_index: usize = USER_TEXT_VA >> 30;
     if (kernel_index < MMU_TABLE_ENTRY_COUNT && user_index < MMU_TABLE_ENTRY_COUNT) {
-        mmu_table_entry_write(l1_physical, kernel_index, kernel_identity_l2_table | 3);
-        mmu_table_entry_write(l1_physical, user_index, l2_physical | 3);
+        // The caller's root page. The first link is the identity table that
+        // every root shares, the second the caller's other page.
+        unsafe {
+            mmu_table_entry_write(l1_physical, kernel_index, kernel_identity_l2_table | 3);
+            mmu_table_entry_write(l1_physical, user_index, l2_physical | 3);
+        }
     }
-    platform_mmu_init_device_blocks(l1_physical);
+    // The caller's root page.
+    unsafe { platform_mmu_init_device_blocks(l1_physical); }
     static_assert(KERNEL_STACK_ALIAS_BASE == KERNEL_STACK_ALIAS_L1_FIRST << 30 &&
                   KERNEL_STACK_ALIAS_BYTES == KERNEL_STACK_ALIAS_L1_COUNT << 30 &&
                   KERNEL_STACK_ALIAS_L1_FIRST + KERNEL_STACK_ALIAS_L1_COUNT <= 128,
@@ -227,8 +281,11 @@ private fn init_root(l1_physical: usize, l2_physical: usize) {
                       (USER_TEXT_VA >> 30) >= KERNEL_STACK_ALIAS_L1_FIRST + KERNEL_STACK_ALIAS_L1_COUNT),
                   "the stack arena cannot replace the kernel or user root link");
     for i: usize in 0..<KERNEL_STACK_ALIAS_L1_COUNT {
-        mmu_table_entry_write(l1_physical, (KERNEL_STACK_ALIAS_L1_FIRST + i) % MMU_TABLE_ENTRY_COUNT,
-            (kernel_process_stack_l2_tables + i * PAGE_SIZE) | 3);
+        // The caller's root page, and one of the linker's pages for the arena.
+        unsafe {
+            mmu_table_entry_write(l1_physical, (KERNEL_STACK_ALIAS_L1_FIRST + i) % MMU_TABLE_ENTRY_COUNT,
+                (kernel_process_stack_l2_tables + i * PAGE_SIZE) | 3);
+        }
     }
 }
 
@@ -291,44 +348,62 @@ private fn mmu_process_stack_branch(va: usize) -> {0..<512 as usize} {
 
 // All descriptor operations are serialized by the process stack cache
 // guard. Stack users never need that guard after their record is published.
-private fn mmu_process_stack_l3(va: usize) -> usize {
-    return mmu_table_entry_read(mmu_process_stack_l2(va),
-                                mmu_process_stack_branch(va)) & 0x0000FFFFFFFFF000;
+//
+// Unsafe: the caller shows that `va` is in the stack arena.
+private unsafe fn mmu_process_stack_l3(va: usize) -> usize !{unsafe} {
+    // One of the linker's pages for the arena, since `va` is in it.
+    return unsafe { mmu_table_entry_read(mmu_process_stack_l2(va),
+                                         mmu_process_stack_branch(va)) } & 0x0000FFFFFFFFF000;
 }
 
-private fn mmu_process_stack_write_aliases(va: usize, physical: StackBackingAddresses, l3: usize) {
+// Unsafe: the caller shows that `l3` is the table for the slot at `va`, linked or
+// about to be, whose entries for that slot are clear.
+private unsafe fn mmu_process_stack_write_aliases(va: usize, physical: StackBackingAddresses, l3: usize) !{unsafe} {
     // The first entry remains invalid. The owner supplies only the seven
     // pages above that guard. All aliases are global EL1 RW, UXN and PXN.
     let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
     for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
         let index: usize = first + 1 + i;
-        mmu_table_entry_write(l3, index % MMU_TABLE_ENTRY_COUNT,
-                              physical.pages[i] | KERNEL_PAGE_RW_XN);
+        // The caller's table and slot.
+        unsafe {
+            mmu_table_entry_write(l3, index % MMU_TABLE_ENTRY_COUNT,
+                                  physical.pages[i] | KERNEL_PAGE_RW_XN);
+        }
     }
 }
 
-private inline fn mmu_process_stack_publish_l3(va: usize, physical: StackBackingAddresses,
+// Unsafe: the caller shows that `va` is a slot of the arena whose branch is empty,
+// and keeps `table` until the branch is removed.
+private inline unsafe fn mmu_process_stack_publish_l3(va: usize, physical: StackBackingAddresses,
         table: borrow PageOwner[page]) !{unsafe}
         requires init(page_bytes(table)[0..<PAGE_SIZE]) {
     let l3: usize = page_physical_address(table);
-    mmu_process_stack_write_aliases(va, physical, l3);
+    // An initialized page that nothing links yet.
+    unsafe { mmu_process_stack_write_aliases(va, physical, l3); }
     dsb_ishst();
-    mmu_table_entry_write(mmu_process_stack_l2(va), mmu_process_stack_branch(va), l3 | 3);
+    // The linker's page for the arena; the caller's branch.
+    unsafe { mmu_table_entry_write(mmu_process_stack_l2(va), mmu_process_stack_branch(va), l3 | 3); }
 }
 
 // Return an empty L3 table to its owner only after detaching its L2 link and
 // completing invalidation. Otherwise the table still backs adjacent slots.
-private fn mmu_process_stack_remove(va: usize, l3: usize) -> bool {
+//
+// Unsafe: the caller shows that `l3` is the table that is linked for `va`, and
+// that nobody uses the stack in that slot.
+private unsafe fn mmu_process_stack_remove(va: usize, l3: usize) -> bool !{unsafe} {
     let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
     for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
-        mmu_table_entry_write(l3, (first + 1 + i) % MMU_TABLE_ENTRY_COUNT, 0);
+        // The caller's table and slot.
+        unsafe { mmu_table_entry_write(l3, (first + 1 + i) % MMU_TABLE_ENTRY_COUNT, 0); }
     }
     let mut empty: bool = true;
     for entry: usize in 0..<MMU_TABLE_ENTRY_COUNT {
-        if (mmu_table_entry_read(l3, entry) != 0) { empty = false; break; }
+        // The caller's table, still linked.
+        if (unsafe { mmu_table_entry_read(l3, entry) } != 0) { empty = false; break; }
     }
     if (empty) {
-        mmu_table_entry_write(mmu_process_stack_l2(va), mmu_process_stack_branch(va), 0);
+        // The linker's page for the arena, and no slot of the branch is mapped.
+        unsafe { mmu_table_entry_write(mmu_process_stack_l2(va), mmu_process_stack_branch(va), 0); }
     }
     mmu_tlb_invalidate_all();
     return empty;
@@ -347,15 +422,18 @@ fn mmu_process_stack_map(run: borrow StackBacking[run_id]) -> ProcessStackMapRes
         if (physical.pages[i] < identity || physical.pages[i] - identity >= 0x40000000 ||
                 physical.pages[i] % PAGE_SIZE != 0) { return ProcessStackMapResult::Unavailable; }
     }
-    let l3: usize = mmu_process_stack_l3(va);
+    // mmu_process_stack_va answers an address in the arena.
+    let l3: usize = unsafe { mmu_process_stack_l3(va) };
     if (l3 != 0) {
         let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
         for i: usize in 0..<8 {
-            if (mmu_table_entry_read(l3, (first + i) % MMU_TABLE_ENTRY_COUNT) != 0) {
+            // The table that is linked for this slot.
+            if (unsafe { mmu_table_entry_read(l3, (first + i) % MMU_TABLE_ENTRY_COUNT) } != 0) {
                 return ProcessStackMapResult::Unavailable;
             }
         }
-        mmu_process_stack_write_aliases(va, physical, l3);
+        // The same table, and the slot was just seen to be empty.
+        unsafe { mmu_process_stack_write_aliases(va, physical, l3); }
         mmu_tlb_invalidate_all();
         return ProcessStackMapResult::Mapped;
     }
@@ -364,7 +442,8 @@ fn mmu_process_stack_map(run: borrow StackBacking[run_id]) -> ProcessStackMapRes
         PageAllocResult::Allocated(table) => {
             let bytes = page_bytes(table);
             zero_fill(bytes[0..<PAGE_SIZE]);
-            mmu_process_stack_publish_l3(va, physical, table);
+            // No table was linked, and page_owner_transfer below keeps this one.
+            unsafe { mmu_process_stack_publish_l3(va, physical, table); }
             // Complete broadcast invalidation before exposing the stack.
             mmu_tlb_invalidate_all();
             page_owner_transfer(table);
@@ -376,8 +455,10 @@ fn mmu_process_stack_map(run: borrow StackBacking[run_id]) -> ProcessStackMapRes
 fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe} {
     let va: usize = mmu_process_stack_va(run);
     if (va != 0) {
-        let l3: usize = mmu_process_stack_l3(va);
-        if (l3 != 0 && mmu_process_stack_remove(va, l3)) {
+        // mmu_process_stack_va answers an address in the arena.
+        let l3: usize = unsafe { mmu_process_stack_l3(va) };
+        // The table that is linked for the slot, whose stack ends here.
+        if (l3 != 0 && unsafe { mmu_process_stack_remove(va, l3) }) {
             page_transferred_release_physical(l3);
         }
     }
@@ -386,14 +467,16 @@ fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe} {
 
 // A sole cached slot retains its L3 page as well as its backing pages.
 #[test_only]
-fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize {
+fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize !{unsafe} {
     let va: usize = mmu_process_stack_va(run);
     if (va == 0) { return 0; }
-    let l3: usize = mmu_process_stack_l3(va);
+    // mmu_process_stack_va answers an address in the arena.
+    let l3: usize = unsafe { mmu_process_stack_l3(va) };
     if (l3 == 0) { return 0; }
     let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
     for i: usize in 0..<MMU_TABLE_ENTRY_COUNT {
-        if ((i < first || i >= first + 8) && mmu_table_entry_read(l3, i) != 0) {
+        // The table that is linked for the slot.
+        if ((i < first || i >= first + 8) && unsafe { mmu_table_entry_read(l3, i) } != 0) {
             return KERNEL_STACK_BACKING_PAGES;
         }
     }
@@ -401,23 +484,26 @@ fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize {
 }
 
 #[test_only]
-fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool {
+fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool !{unsafe} {
     let va: usize = mmu_process_stack_va(run);
     if (va == 0) { return false; }
-    let l3: usize = mmu_process_stack_l3(va);
+    // mmu_process_stack_va answers an address in the arena.
+    let l3: usize = unsafe { mmu_process_stack_l3(va) };
     if (l3 == 0) { return false; }
     let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
-    if (mmu_table_entry_read(l3, first % MMU_TABLE_ENTRY_COUNT) != 0) { return false; }
+    // The table that is linked for the slot.
+    if (unsafe { mmu_table_entry_read(l3, first % MMU_TABLE_ENTRY_COUNT) } != 0) { return false; }
     let mut physical: StackBackingAddresses = page_stack_backing_addresses(run);
     for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
-        if (mmu_table_entry_read(l3, (first + 1 + i) % MMU_TABLE_ENTRY_COUNT) !=
+        // The same table.
+        if (unsafe { mmu_table_entry_read(l3, (first + 1 + i) % MMU_TABLE_ENTRY_COUNT) } !=
              (physical.pages[i] | KERNEL_PAGE_RW_XN)) { return false; }
     }
     return true;
 }
 
 fn mmu_process_stack_readable(
-        stopped: borrow MachineStopped[&kernel_world_stop], va: usize, count: usize) -> bool {
+        stopped: borrow MachineStopped[&kernel_world_stop], va: usize, count: usize) -> bool !{unsafe} {
     if (count == 0 || va < KERNEL_STACK_ALIAS_BASE ||
             va - KERNEL_STACK_ALIAS_BASE >= KERNEL_STACK_ALIAS_BYTES ||
             count > KERNEL_STACK_ALIAS_BYTES - (va - KERNEL_STACK_ALIAS_BASE)) {
@@ -428,9 +514,11 @@ fn mmu_process_stack_readable(
     let first: usize = va - offset;
     for page: usize in 0..<pages {
         let address: usize = first + page * PAGE_SIZE;
-        let l3: usize = mmu_process_stack_l3(address);
+        // The whole range was checked to be in the arena.
+        let l3: usize = unsafe { mmu_process_stack_l3(address) };
         let index: usize = (address >> 12) % MMU_TABLE_ENTRY_COUNT;
-        if (l3 == 0 || mmu_table_entry_read(l3, index % MMU_TABLE_ENTRY_COUNT) == 0) {
+        // The table that is linked for the address, and the machine is stopped.
+        if (l3 == 0 || unsafe { mmu_table_entry_read(l3, index % MMU_TABLE_ENTRY_COUNT) } == 0) {
             return false;
         }
     }
@@ -456,23 +544,29 @@ extern symbol kernel_identity_stack_l3_tables;
 
 // One L3 page for the 2 MiB block at block_base: text pages read-only and
 // executable, guard pages invalid, everything else RW execute-never.
-private fn mmu_init_identity_l3(l3: usize, block_base: usize) {
+//
+// Unsafe: the caller shows that `l3` is a whole page that is reserved for this
+// table, before the first root uses it.
+private unsafe fn mmu_init_identity_l3(l3: usize, block_base: usize) !{unsafe} {
     for i: usize in 0..<MMU_TABLE_ENTRY_COUNT {
         let pa: usize = block_base + (i << 12);
         // [kernel_text_start, kernel_text_end) rounded out to whole pages;
         // .rodata starts on the next page boundary (ALIGN(4096)), so the
         // last text page holds no data.
-        if (pa >= kernel_text_start && pa < kernel_text_end) {
-            mmu_table_entry_write(l3, i, pa | KERNEL_PAGE_TEXT_RX);
-        } else if (static_stack_page_is_guard(pa)) {
-            mmu_table_entry_write(l3, i, 0);
-        } else {
-            mmu_table_entry_write(l3, i, pa | KERNEL_PAGE_RW_XN);
+        // The caller's table.
+        unsafe {
+            if (pa >= kernel_text_start && pa < kernel_text_end) {
+                mmu_table_entry_write(l3, i, pa | KERNEL_PAGE_TEXT_RX);
+            } else if (static_stack_page_is_guard(pa)) {
+                mmu_table_entry_write(l3, i, 0);
+            } else {
+                mmu_table_entry_write(l3, i, pa | KERNEL_PAGE_RW_XN);
+            }
         }
     }
 }
 
-fn mmu_init_kernel_identity_tables() {
+fn mmu_init_kernel_identity_tables() !{unsafe} {
     let gib_base: usize = KERNEL_IDENTITY_L1_INDEX << 30;
     let text_block: usize = (kernel_text_start - gib_base) >> 21;
     let stack_first: usize = (boot_stack_run_bottom - gib_base) >> 21;
@@ -481,17 +575,27 @@ fn mmu_init_kernel_identity_tables() {
     for i: usize in 0..<MMU_TABLE_ENTRY_COUNT {
         let block_base: usize = gib_base + (i << 21);
         if (i == text_block) {
-            mmu_init_identity_l3(kernel_identity_l3_table, block_base);
-            mmu_table_entry_write(kernel_identity_l2_table, i,
-                                  kernel_identity_l3_table | 3);
+            // Two pages that the linker reserves for these tables; the MMU is
+            // off. So for the other two entries.
+            unsafe {
+                mmu_init_identity_l3(kernel_identity_l3_table, block_base);
+                mmu_table_entry_write(kernel_identity_l2_table, i,
+                                      kernel_identity_l3_table | 3);
+            }
         } else if (i >= stack_first && i <= stack_last && stack_tables < 2) {
             let l3: usize = kernel_identity_stack_l3_tables + (stack_tables << 12);
             stack_tables = stack_tables + 1;
-            mmu_init_identity_l3(l3, block_base);
-            mmu_table_entry_write(kernel_identity_l2_table, i, l3 | 3);
+            // One of the two reserved pages, by stack_tables < 2.
+            unsafe {
+                mmu_init_identity_l3(l3, block_base);
+                mmu_table_entry_write(kernel_identity_l2_table, i, l3 | 3);
+            }
         } else {
-            mmu_table_entry_write(kernel_identity_l2_table, i,
-                                  block_base | KERNEL_BLOCK_RW_XN);
+            // RAM that holds no kernel text.
+            unsafe {
+                mmu_table_entry_write(kernel_identity_l2_table, i,
+                                      block_base | KERNEL_BLOCK_RW_XN);
+            }
         }
     }
     dsb_ishst();
@@ -513,15 +617,21 @@ inline fn mmu_root_branch_table_of(l1_physical: usize) -> usize {
     return l1_physical + PAGE_SIZE;
 }
 
-inline fn mmu_init_root(run: borrow PageRunOwner[root_run]) {
+inline fn mmu_init_root(run: borrow PageRunOwner[root_run]) !{unsafe} {
     let l1_physical: usize = page_run_physical_address(run);
-    mmu_init_root_physical(l1_physical, mmu_root_branch_table_of(l1_physical));
+    // The two pages of the run that the caller owns.
+    unsafe { mmu_init_root_physical(l1_physical, mmu_root_branch_table_of(l1_physical)); }
 }
 
-private fn mmu_init_root_physical(l1_physical: usize, l2_physical: usize) {
-    mmu_table_clear(l1_physical);
-    mmu_table_clear(l2_physical);
-    init_root(l1_physical, l2_physical);
+// Unsafe: the caller shows that both pages are its own and that no root register
+// names them.
+private unsafe fn mmu_init_root_physical(l1_physical: usize, l2_physical: usize) !{unsafe} {
+    // The caller's pages, cleared before they are filled.
+    unsafe {
+        mmu_table_clear(l1_physical);
+        mmu_table_clear(l2_physical);
+        init_root(l1_physical, l2_physical);
+    }
     dsb_ishst();
 }
 

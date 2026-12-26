@@ -108,6 +108,8 @@ extern kernel/kernel/syscall.tkb
 # stands at each call.
 call kernel/arch/arm64/boot/boot_extern.tkb
 call kernel/kernel/fd_table.tkb
+call kernel/platform/qemu/mmu_layout.tkb
+call kernel/platform/rpi5/mmu_layout.tkb
 call kernel/kernel/pool_walk_contention_evidence.tkb
 call kernel/kernel/process.tkb
 call kernel/kernel/thread_group.tkb

@@ -152,7 +152,9 @@ fn stack_window_counts() -> (usize, usize) {
 }
 
 // The index of the leaf entry that maps `va`, in the table
-// mmu_stack_window_leaf names (0 where none is linked).
+// mmu_stack_window_leaf names (0 where none is linked). Those tables are linked
+// at boot and stay, which is what each access below relies on. An entry is
+// written for a slot by the owner of that slot.
 private fn stack_window_index(va: usize) -> {0..<SV32_TABLE_ENTRY_COUNT as usize} {
     return (va >> 12) % SV32_TABLE_ENTRY_COUNT;
 }
@@ -163,11 +165,12 @@ private fn stack_slot_page_va(slot: borrow StackSlot[n], page: usize) -> usize {
 }
 
 fn stack_slot_entry_read(slot: borrow StackSlot[n],
-        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) -> usize {
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) -> usize !{unsafe} {
     let va: usize = stack_slot_page_va(slot, page);
     let leaf: usize = mmu_stack_window_leaf(va);
     if (leaf == 0) { return 0; }
-    return sv32_entry_read(leaf, stack_window_index(va));
+    // A linked leaf table of the window.
+    return unsafe { sv32_entry_read(leaf, stack_window_index(va)) };
 }
 
 // Global, supervisor, read-write, never executable.
@@ -178,22 +181,25 @@ fn stack_slot_entry_expected(physical: usize) -> usize {
 // Map one backing page. False when the slot has no leaf table or the entry
 // is in use; the caller then unmaps the pages it had mapped.
 fn stack_slot_map_page(slot: borrow StackSlot[n],
-        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}, physical: usize) -> bool {
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}, physical: usize) -> bool !{unsafe} {
     let va: usize = stack_slot_page_va(slot, page);
     let leaf: usize = mmu_stack_window_leaf(va);
     if (leaf == 0 || physical % 4096 != 0) { return false; }
-    if (sv32_entry_read(leaf, stack_window_index(va)) != 0) { return false; }
-    sv32_entry_write(leaf, stack_window_index(va), stack_slot_entry_expected(physical));
+    // A linked leaf table of the window.
+    if (unsafe { sv32_entry_read(leaf, stack_window_index(va)) } != 0) { return false; }
+    // The same table, at the entry of the caller's slot.
+    unsafe { sv32_entry_write(leaf, stack_window_index(va), stack_slot_entry_expected(physical)); }
     sfence_vma_va(va);
     return true;
 }
 
 fn stack_slot_unmap_page(slot: borrow StackSlot[n],
-        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) {
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) !{unsafe} {
     let va: usize = stack_slot_page_va(slot, page);
     let leaf: usize = mmu_stack_window_leaf(va);
     if (leaf != 0) {
-        sv32_entry_write(leaf, stack_window_index(va), 0);
+        // A linked leaf table of the window, at the entry of the caller's slot.
+        unsafe { sv32_entry_write(leaf, stack_window_index(va), 0); }
         sfence_vma_va(va);
     }
 }
@@ -204,14 +210,15 @@ fn stack_slot_unmap(slot: borrow StackSlot[n]) {
 }
 
 // Whether the guard page's entry is empty.
-fn stack_slot_guard_ok(slot: borrow StackSlot[n]) -> bool {
+fn stack_slot_guard_ok(slot: borrow StackSlot[n]) -> bool !{unsafe} {
     let va: usize = stack_slot_va(slot);
     let leaf: usize = mmu_stack_window_leaf(va);
-    return leaf != 0 && sv32_entry_read(leaf, stack_window_index(va)) == 0;
+    // A linked leaf table of the window.
+    return leaf != 0 && unsafe { sv32_entry_read(leaf, stack_window_index(va)) } == 0;
 }
 
 // Whether every page of va ..< va + count is mapped in the window.
-fn stack_window_readable(va: usize, count: usize) -> bool {
+fn stack_window_readable(va: usize, count: usize) -> bool !{unsafe} {
     if (count == 0 || va < KERNEL_STACK_ALIAS_BASE ||
             va - KERNEL_STACK_ALIAS_BASE >= KERNEL_STACK_ALIAS_BYTES ||
             count > KERNEL_STACK_ALIAS_BYTES - (va - KERNEL_STACK_ALIAS_BASE)) {
@@ -222,7 +229,8 @@ fn stack_window_readable(va: usize, count: usize) -> bool {
     for page: usize in 0..<pages {
         let address: usize = va - offset + page * 4096;
         let leaf: usize = mmu_stack_window_leaf(address);
-        if (leaf == 0 || sv32_entry_read(leaf, stack_window_index(address)) == 0) {
+        // A linked leaf table of the window.
+        if (leaf == 0 || unsafe { sv32_entry_read(leaf, stack_window_index(address)) } == 0) {
             return false;
         }
     }

@@ -26,11 +26,17 @@ const KERNEL_IDENTITY_L1_INDEX: usize = 0;
 // 124-127 cover RP1's PCIe-translated
 // MMIO/BAR window (kernel/platform/rpi5/pcie.tkb, uart.tkb, usb_xhci.tkb,
 // drivers/net/rp1_gem.tkb).
-private fn platform_mmu_init_device_blocks(l1: usize) {
+//
+// Unsafe: as init_root_entry (mmu.tkb), for the root at `l1`.
+private unsafe fn platform_mmu_init_device_blocks(l1: usize) !{unsafe} {
     for i: usize in 64..<66 {
-        init_root_entry(l1, i, (i << 30) | 0x401 | UXN_BIT | PXN_BIT);
+        let devices: usize = (i << 30) | 0x401 | UXN_BIT | PXN_BIT;
+        // The caller's root. The block maps device registers, never RAM.
+        unsafe { init_root_entry(l1, i, devices); }
     }
     for i: usize in 124..<128 {
-        init_root_entry(l1, i, (i << 30) | 0x401 | UXN_BIT | PXN_BIT);
+        let devices: usize = (i << 30) | 0x401 | UXN_BIT | PXN_BIT;
+        // As above.
+        unsafe { init_root_entry(l1, i, devices); }
     }
 }

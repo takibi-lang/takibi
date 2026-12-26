@@ -865,16 +865,22 @@ fn address_space_diagnostic_snapshot(
 // a physical address. Later rendering never reopens a process or VM pool.
 private fn address_space_diagnostic_translate(
         stopped: borrow MachineStopped[&kernel_world_stop], branch_table: usize,
-        virtual: usize) -> usize {
+        virtual: usize) -> usize !{unsafe} {
     if (virtual < USER_TEXT_VA) { return 0; }
     let index: usize = (virtual - USER_TEXT_VA) / PAGE_SIZE;
     if (index >= USER_SPACE_PAGE_COUNT ||
             page_ddb_kernel_address_readable(stopped, branch_table, PAGE_SIZE) == false) { return 0; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return 0; }
-    let leaf_table: usize = mmu_user_leaf_physical(branch_table, branch);
+    // The machine is stopped, and the page was just seen to be readable. A page
+    // that is no table gives a wrong answer and not a wrong access: what it
+    // names is checked the same way.
+    let leaf_table: usize = unsafe { mmu_user_leaf_physical(branch_table, branch) };
     if (leaf_table == 0 || page_ddb_kernel_address_readable(stopped, leaf_table, PAGE_SIZE) == false) { return 0; }
-    return user_pte_physical(mmu_pte_read(leaf_table, index % USER_LEAF_ENTRY_COUNT));
+    let entry: usize = index % USER_LEAF_ENTRY_COUNT;
+    // As above.
+    let pte: usize = unsafe { mmu_pte_read(leaf_table, entry) };
+    return user_pte_physical(pte);
 }
 
 // Lookup and translation share this borrow of the complete machine stop.
@@ -1254,11 +1260,12 @@ must_use variant AddressSpacePteWriteResult {
 }
 
 private fn address_space_leaf_table_physical_for_branch(root: AddressSpaceRoot,
-        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize {
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize !{unsafe} {
     let slot: usize = root.backing.address;
     let mut backing: AddressSpaceTables = address_space_backing_read(root);
     if (backing.live == false) { return 0; }
-    return mmu_user_leaf_physical(backing.branch_table_physical, branch);
+    // The backing is live, so this is the branch table of a live root.
+    return unsafe { mmu_user_leaf_physical(backing.branch_table_physical, branch) };
 }
 
 private fn address_space_leaf_table_physical_for_index(root: AddressSpaceRoot, index: usize) -> usize {
@@ -1609,7 +1616,7 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
         permit: sink LeafInstall[root_storage, root_address, root_generation, virtual_page, descriptor],
         reservation: borrow PageReservation[mode],
         slots: borrow mut AddressSpaceLeafTableExecSlots[process])
-        -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
+        -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan, unsafe} {
     let mut root: AddressSpaceRoot = { (*root_ref).backing };
     if (index >= USER_SPACE_PAGE_COUNT) {
         return AddressSpacePteWriteResult::Invalid;
@@ -1619,8 +1626,9 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return AddressSpacePteWriteResult::Invalid; }
     let branch_table_physical: usize = backing.branch_table_physical;
+    // The backing is live, so this is the branch table of a live root.
     let mut leaf_table_physical: usize =
-        mmu_user_leaf_physical(branch_table_physical, branch);
+        unsafe { mmu_user_leaf_physical(branch_table_physical, branch) };
     if (leaf_table_physical == 0) {
         // Clearing a never-populated branch is already complete and must
         // not spend a physical page merely to hold an all-zero table.
@@ -1659,7 +1667,8 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
                 record.root_generation = root.backing.generation;
                 record.root_address = root.backing.address;
                 record.branch = branch;
-                leaf_table_physical = mmu_user_leaf_install(branch_table_physical, branch, leaf_table);
+                // The branch was seen to be empty, and the record keeps the page.
+                leaf_table_physical = unsafe { mmu_user_leaf_install(branch_table_physical, branch, leaf_table) };
                 let Place::Empty = place_put(guard, region_slot_record(owner_slot).owner, leaf_table);
                 let mut linked: ProcessPoolHandleWords =
                     address_space_leaf_table_link(guard, owner_slot, head, branch);
@@ -1668,33 +1677,39 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
             }
         }
     }
-    mmu_pte_update(leaf_table_physical, root_ref, address, generation, index, value,
-                   address_space_backing_read(root).asid, permit);
+    let asid: usize = address_space_backing_read(root).asid;
+    // The leaf table that this root links for the page, and the root's own number.
+    unsafe { mmu_pte_update(leaf_table_physical, root_ref, address, generation, index, value, asid, permit); }
     return AddressSpacePteWriteResult::Written;
 }
 
 // Clearing does not allocate. Kept separate from address_space_pte_write so
 // teardown never needs to ignore an allocation-result variant.
-fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witness_CowMappingLoan} {
+fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witness_CowMappingLoan, unsafe} {
     let slot: usize = root.backing.address;
     let leaf_table_physical: usize = address_space_leaf_table_physical_for_index(root, index);
     if (leaf_table_physical != 0) {
         let entry: usize = index % USER_LEAF_ENTRY_COUNT;
-        let pte: usize = mmu_pte_read(leaf_table_physical, entry);
+        // The leaf table that this root links for the page.
+        let pte: usize = unsafe { mmu_pte_read(leaf_table_physical, entry) };
         if (pte != 0) {
-            mmu_pte_clear(leaf_table_physical, entry,
-                           address_space_asid(root),
-                           USER_TEXT_VA + index * PAGE_SIZE);
+            let asid: usize = address_space_asid(root);
+            let va: usize = USER_TEXT_VA + index * PAGE_SIZE;
+            // The same entry; the address and the number are those of the page
+            // and the root.
+            unsafe { mmu_pte_clear(leaf_table_physical, entry, asid, va); }
             page_mapping_release_physical(user_pte_physical(pte));
         }
     }
 }
 
-fn address_space_pte_read(root: AddressSpaceRoot, index: usize) -> usize {
+fn address_space_pte_read(root: AddressSpaceRoot, index: usize) -> usize !{unsafe} {
     let slot: usize = root.backing.address;
     let leaf_table_physical: usize = address_space_leaf_table_physical_for_index(root, index);
     if (leaf_table_physical != 0) {
-        return mmu_pte_read(leaf_table_physical, index % USER_LEAF_ENTRY_COUNT);
+        let entry: usize = index % USER_LEAF_ENTRY_COUNT;
+        // The leaf table that this root links for the page.
+        return unsafe { mmu_pte_read(leaf_table_physical, entry) };
     }
     return 0;
 }
@@ -1723,13 +1738,17 @@ fn address_space_walk_of(root: AddressSpaceRoot) -> AddressSpaceWalk {
 }
 
 // What address_space_pte_read answers for the walk's root.
-fn address_space_walk_pte(walk: AddressSpaceWalk, index: usize) -> usize {
+fn address_space_walk_pte(walk: AddressSpaceWalk, index: usize) -> usize !{unsafe} {
     if (index >= USER_SPACE_PAGE_COUNT || walk.branch_table_physical == 0) { return 0; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return 0; }
-    let leaf_table_physical: usize = mmu_user_leaf_physical(walk.branch_table_physical, branch);
+    // The running process's own branch table, inside one of its syscalls (the
+    // struct above says why it stays).
+    let leaf_table_physical: usize = unsafe { mmu_user_leaf_physical(walk.branch_table_physical, branch) };
     if (leaf_table_physical == 0) { return 0; }
-    return mmu_pte_read(leaf_table_physical, index % USER_LEAF_ENTRY_COUNT);
+    let entry: usize = index % USER_LEAF_ENTRY_COUNT;
+    // A leaf table that it links.
+    return unsafe { mmu_pte_read(leaf_table_physical, entry) };
 }
 
 // GitHub issue #384: the physical page behind a user virtual address in
@@ -1839,7 +1858,9 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
     let slot: usize = root.backing.address;
     let table: usize = address_space_leaf_table_physical_for_index(root, index);
     if (table == 0) { return false; }
-    let old_pte: usize = mmu_pte_read(table, index % USER_LEAF_ENTRY_COUNT);
+    let entry: usize = index % USER_LEAF_ENTRY_COUNT;
+    // The leaf table that this root links for the page.
+    let old_pte: usize = unsafe { mmu_pte_read(table, entry) };
     if (address_space_pte_is_cow(old_pte) == false) { return false; }
     let old_physical: usize = user_pte_physical(old_pte);
     // A sibling root may already have unmapped or resolved its COW view.
@@ -1890,7 +1911,7 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
 // Reprotect the frame already mapped at this leaf. The attributes
 // supplied by the caller cannot substitute a different physical address.
 fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
-        flags: usize) -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
+        flags: usize) -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan, unsafe} {
     if (index >= USER_SPACE_PAGE_COUNT) {
         return AddressSpacePteWriteResult::Invalid;
     }
@@ -1898,10 +1919,13 @@ fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
     if (backing.live == false) { return AddressSpacePteWriteResult::Invalid; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return AddressSpacePteWriteResult::Invalid; }
-    let leaf_table: usize = mmu_user_leaf_physical(backing.branch_table_physical, branch);
+    // The backing is live, so this is the branch table of a live root.
+    let leaf_table: usize = unsafe { mmu_user_leaf_physical(backing.branch_table_physical, branch) };
     if (leaf_table == 0) { return AddressSpacePteWriteResult::Invalid; }
-    match mmu_pte_reprotect(leaf_table, index % USER_LEAF_ENTRY_COUNT, flags, backing.asid,
-                            USER_TEXT_VA + index * PAGE_SIZE) {
+    let entry: usize = index % USER_LEAF_ENTRY_COUNT;
+    let va: usize = USER_TEXT_VA + index * PAGE_SIZE;
+    // The leaf table that this root links for the page, and the root's number.
+    match unsafe { mmu_pte_reprotect(leaf_table, entry, flags, backing.asid, va) } {
         MmuPteReprotectResult::Absent => { return AddressSpacePteWriteResult::Invalid; }
         MmuPteReprotectResult::Reprotected => { return AddressSpacePteWriteResult::Written; }
     }
@@ -2158,7 +2182,7 @@ private fn address_space_leaf_table_complete_batch(
     address_space_leaf_table_pool_unlock(guard);
 }
 
-fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness_CowMappingLoan} {
+fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness_CowMappingLoan, unsafe} {
     if (address_space_backing_read(root).live == false) { return; }
     let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
     let mut head: ProcessPoolHandleWords = address_space_leaf_table_head(root);
@@ -2170,7 +2194,8 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
     let mut had_tables: bool = false;
     for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
         let mut full: bool = false;
-        let leaf_table_physical: usize = mmu_user_leaf_physical(branch_table_physical, branch);
+        // The backing is live, so this is the branch table of a live root.
+        let leaf_table_physical: usize = unsafe { mmu_user_leaf_physical(branch_table_physical, branch) };
         if (leaf_table_physical != 0) {
             let AddressSpaceLeafTableSlotForPublish::Slot(owner_slot) =
                 address_space_leaf_table_take_published(root, branch, leaf_table_physical, head) else {
@@ -2183,18 +2208,21 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
             head.address = owner_record.next_address;
             head.generation = owner_record.next_generation;
             for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
-                let pte: usize = mmu_pte_read(leaf_table_physical, entry);
+                // The table is linked and its record is in hand.
+                let pte: usize = unsafe { mmu_pte_read(leaf_table_physical, entry) };
                 if (pte != 0) {
-                    mmu_pte_clear(
-                        leaf_table_physical, entry,
-                        address_space_backing_read(root).asid,
-                        USER_TEXT_VA +
-                            (branch * USER_LEAF_ENTRY_COUNT + entry) * PAGE_SIZE);
+                    let asid: usize = address_space_backing_read(root).asid;
+                    let va: usize = USER_TEXT_VA +
+                        (branch * USER_LEAF_ENTRY_COUNT + entry) * PAGE_SIZE;
+                    // The same entry, its address and its root's number.
+                    unsafe { mmu_pte_clear(leaf_table_physical, entry, asid, va); }
                     page_mapping_release_physical(user_pte_physical(pte));
                 }
             }
-            mmu_clear_user_table(leaf_table_physical);
-            mmu_user_leaf_remove(branch_table_physical, branch);
+            // Every entry was just cleared, everywhere.
+            unsafe { mmu_clear_user_table(leaf_table_physical); }
+            // The batch keeps the page until its flush is complete.
+            unsafe { mmu_user_leaf_remove(branch_table_physical, branch); }
             retired.words[retire_next] = address_space_leaf_table_mark_detached(owner_slot);
             let next: usize = retire_next + 1;
             if (next < USER_LEAF_TABLE_RETIRE_BATCH) {
@@ -2248,10 +2276,12 @@ fn address_space_user_window_is_clear(root: AddressSpaceRoot) -> bool !{unsafe} 
     if (address_space_backing_read(root).live == false) { return true; }
     let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
     for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
-        let leaf_table_physical: usize = mmu_user_leaf_physical(branch_table_physical, branch);
+        // The backing is live, so this is the branch table of a live root.
+        let leaf_table_physical: usize = unsafe { mmu_user_leaf_physical(branch_table_physical, branch) };
         if (leaf_table_physical != 0) {
             for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
-                if (mmu_pte_read(leaf_table_physical, entry) != 0) { return false; }
+                // A leaf table that the root links.
+                if (unsafe { mmu_pte_read(leaf_table_physical, entry) } != 0) { return false; }
             }
         }
     }
@@ -2846,41 +2876,42 @@ fn address_space_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 // stand at the end of the file so that no src_loc() line above moves.
 
 // Roots, address-space numbers and the TLB.
-fn mmu_init_kernel_identity_tables();
+fn mmu_init_kernel_identity_tables() !{unsafe};
 unsafe fn kernel_mmu_activate(root_physical: usize, asid: usize) !{unsafe};
 unsafe fn mmu_activate_root(root_physical: usize, asid: usize) !{unsafe};
-fn mmu_init_root(run: borrow PageRunOwner[root_run]);
+fn mmu_init_root(run: borrow PageRunOwner[root_run]) !{unsafe};
 fn mmu_root_table_of(root_value: usize) -> usize;
 fn mmu_root_branch_table_of(root_physical: usize) -> usize;
 fn mmu_asid_bits() -> usize;
 fn mmu_tlb_invalidate_all();
 fn mmu_tlb_invalidate_asid(asid: usize);
 
-// The user window's leaf tables and entries.
-fn mmu_user_leaf_physical(branch_physical: usize,
-        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize;
-fn mmu_user_leaf_install(branch_physical: usize,
+// The user window's leaf tables and entries. Each takes the physical address of
+// a table; the implementation says what a caller shows about it.
+unsafe fn mmu_user_leaf_physical(branch_physical: usize,
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize !{unsafe};
+unsafe fn mmu_user_leaf_install(branch_physical: usize,
         branch: {0..<USER_LEAF_TABLE_COUNT as usize},
         leaf: borrow PageOwner[page]) -> usize !{unsafe}
         requires init(page_bytes(leaf)[0..<PAGE_SIZE]);
-fn mmu_user_leaf_remove(branch_physical: usize,
+unsafe fn mmu_user_leaf_remove(branch_physical: usize,
         branch: {0..<USER_LEAF_TABLE_COUNT as usize})
-        !{changes_witness_CowMappingLoan};
-fn mmu_clear_user_table(leaf_physical: usize) !{changes_witness_CowMappingLoan};
-fn mmu_pte_read(leaf_physical: usize,
-        index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize;
-fn mmu_pte_update(leaf_physical: usize,
+        !{changes_witness_CowMappingLoan, unsafe};
+unsafe fn mmu_clear_user_table(leaf_physical: usize) !{changes_witness_CowMappingLoan, unsafe};
+unsafe fn mmu_pte_read(leaf_physical: usize,
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize !{unsafe};
+unsafe fn mmu_pte_update(leaf_physical: usize,
         root: borrow &AddressSpaceRoot @ root_storage,
         address: usize @ root_address, generation: usize @ root_generation,
         virtual_page: usize @ page,
         value: usize @ descriptor, asid: usize,
         permit: sink LeafInstall[root_storage, root_address, root_generation, page, descriptor])
-        !{changes_witness_CowMappingLoan};
-fn mmu_pte_clear(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
-        asid: usize, va: usize) !{changes_witness_CowMappingLoan};
-fn mmu_pte_reprotect(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
+        !{changes_witness_CowMappingLoan, unsafe};
+unsafe fn mmu_pte_clear(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
+        asid: usize, va: usize) !{changes_witness_CowMappingLoan, unsafe};
+unsafe fn mmu_pte_reprotect(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
         flags: usize, asid: usize, va: usize)
-        -> MmuPteReprotectResult !{changes_witness_CowMappingLoan};
+        -> MmuPteReprotectResult !{changes_witness_CowMappingLoan, unsafe};
 
 // The process kernel stacks.
 fn stack_slot_alloc() -> StackSlotAlloc;
@@ -2891,9 +2922,9 @@ fn mmu_process_stack_map(run: borrow StackBacking[run_id])
         -> ProcessStackMapResult !{unsafe};
 fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe};
 fn mmu_process_stack_readable(stopped: borrow MachineStopped[&kernel_world_stop],
-        va: usize, count: usize) -> bool;
-fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize;
-fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool;
+        va: usize, count: usize) -> bool !{unsafe};
+fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize !{unsafe};
+fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool !{unsafe};
 
 // The leaf entry encodings.
 fn user_protection_pte_flags(protection: UserProtection) -> usize;

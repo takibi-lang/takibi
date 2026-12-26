@@ -34,11 +34,19 @@ const USER_TEXT_VA: usize = 0x80000000;
 
 const KERNEL_IDENTITY_L1_INDEX: usize = 1;
 
+// A constant, not a local: the debug kernel would build a local twice.
+const DEVICE_BLOCK: usize = 0x0060000000000401;
+
 // One 1GiB device-nGnRnE identity block covers every QEMU `virt` MMIO
 // device this kernel currently drives (GICv2, PL011, and virtio-mmio once
 // added) -- unlike RPi5's two disjoint high-index ranges (kernel/platform/
 // rpi5/mmu_layout.tkb), QEMU's device MMIO is conveniently one contiguous
 // low region.
-private fn platform_mmu_init_device_blocks(l1: usize) {
-    init_root_entry(l1, 0, (0 << 30) | 0x401 | UXN_BIT | PXN_BIT);
+//
+// Unsafe: as init_root_entry (mmu.tkb), for the root at `l1`.
+private unsafe fn platform_mmu_init_device_blocks(l1: usize) !{unsafe} {
+    static_assert(DEVICE_BLOCK == ((0 << 30) | 0x401 | UXN_BIT | PXN_BIT),
+                  "the block at 0 is device memory that nobody executes");
+    // The caller's root. The block maps device registers, never RAM.
+    unsafe { init_root_entry(l1, 0, DEVICE_BLOCK); }
 }

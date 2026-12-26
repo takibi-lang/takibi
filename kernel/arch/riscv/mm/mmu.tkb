@@ -108,14 +108,18 @@ private const SV32_ENTRY_FLAGS_MASK: usize = 0x3FF;
 private const SV32_ENTRY_VALID: usize = 0x1;
 private const SV32_ENTRY_RWX: usize = 0xE;
 
-private fn sv32_entry_write(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
-    // `base` is a resolved physical page-table address, identity mapped
-    // in kernel RAM; this file is the trust root that says so.
+// Unsafe: the caller shows that `base` is a page table of the kernel, a whole page
+// in its identity-mapped RAM that nobody else writes now, and that `value` is right
+// for that entry.
+private unsafe fn sv32_entry_write(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
+    // The caller's condition.
     unsafe { *((base + index * 4) as *usize) = value; }
 }
 
-private fn sv32_entry_read(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
-    // See sv32_entry_write.
+// Unsafe: the caller shows that `base` is a live page table, a whole page in the
+// identity-mapped RAM.
+private unsafe fn sv32_entry_read(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
+    // The caller's condition.
     return unsafe { *((base + index * 4) as *usize) };
 }
 
@@ -126,14 +130,19 @@ private fn sv32_user_root_index(branch: {0..<USER_LEAF_TABLE_COUNT as usize}) ->
     return (SV32_USER_ROOT_FIRST + branch) % SV32_TABLE_ENTRY_COUNT;
 }
 
-fn mmu_pte_read(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize {
-    return sv32_entry_read(leaf_physical, index);
+// Unsafe: the caller shows that `leaf_physical` is a live leaf table.
+unsafe fn mmu_pte_read(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize !{unsafe} {
+    // The caller's condition, passed on.
+    return unsafe { sv32_entry_read(leaf_physical, index) };
 }
 
 // A branch's leaf table, or 0 when the root entry is not a pointer (V set,
 // R/W/X clear).
-fn mmu_user_leaf_physical(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize {
-    let entry: usize = sv32_entry_read(root_physical, sv32_user_root_index(branch));
+//
+// Unsafe: the caller shows that `root_physical` is a live root.
+unsafe fn mmu_user_leaf_physical(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize !{unsafe} {
+    // The caller's condition, passed on.
+    let entry: usize = unsafe { sv32_entry_read(root_physical, sv32_user_root_index(branch)) };
     if ((entry & (SV32_ENTRY_VALID | SV32_ENTRY_RWX)) != SV32_ENTRY_VALID) { return 0; }
     return (entry & SV32_ENTRY_PPN_MASK) << 2;
 }
@@ -202,14 +211,20 @@ private fn mmu_stack_window_leaf(va: usize) -> usize {
 // Link one zeroed leaf table, in the root this hart runs on and in every
 // root made later. Boot only, on one hart, while the running root is the
 // only one: the others would not get the entry.
-fn mmu_stack_window_link(index: usize, leaf_physical: usize) {
+//
+// Unsafe: the caller shows that `leaf_physical` is a cleared page that stays a
+// leaf table for ever.
+unsafe fn mmu_stack_window_link(index: usize, leaf_physical: usize) !{unsafe} {
     if (index >= SV32_STACK_ROOT_COUNT) { return; }
     atomic_word_store(&stack_window_leaves[index], leaf_physical);
     let running: usize = csrr_satp();
     if ((running & SV32_SATP_MODE_SV32) != 0) {
-        sv32_entry_write(mmu_root_table_of(running),
-                         (SV32_KERNEL_ROOT_END + index) % SV32_TABLE_ENTRY_COUNT,
-                         (leaf_physical >> 2) | SV32_ENTRY_VALID);
+        // The root this hart runs on, and the caller's cleared page.
+        unsafe {
+            sv32_entry_write(mmu_root_table_of(running),
+                             (SV32_KERNEL_ROOT_END + index) % SV32_TABLE_ENTRY_COUNT,
+                             (leaf_physical >> 2) | SV32_ENTRY_VALID);
+        }
         sfence_vma();
     }
 }
@@ -217,14 +232,17 @@ fn mmu_stack_window_link(index: usize, leaf_physical: usize) {
 // Built once, translation off, before the first root. The atomic accessors
 // need the MMU, so this and mmu_init_root_physical, which also builds root 0,
 // use the raw entry helpers.
-fn mmu_init_kernel_identity_tables() {
+fn mmu_init_kernel_identity_tables() !{unsafe} {
     let leaves: usize = (&kernel_identity_leaves[0]) as usize;
     let text_block: usize = (kernel_text_start >> 22) << 22;
     let stack_block: usize = mmu_stack_megapage() << 22;
     for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
-        sv32_entry_write(leaves, i, mmu_identity_page_entry(text_block + (i << 12)));
-        sv32_entry_write(leaves + SV32_TABLE_ENTRY_COUNT * sizeof(usize), i,
-                         mmu_identity_page_entry(stack_block + (i << 12)));
+        // The two halves of kernel_identity_leaves; translation is off.
+        unsafe {
+            sv32_entry_write(leaves, i, mmu_identity_page_entry(text_block + (i << 12)));
+            sv32_entry_write(leaves + SV32_TABLE_ENTRY_COUNT * sizeof(usize), i,
+                             mmu_identity_page_entry(stack_block + (i << 12)));
+        }
     }
 }
 
@@ -235,7 +253,9 @@ fn mmu_init_kernel_identity_tables() {
 // The page may hold anything before. The flush orders the stores before
 // this hart's later walks, so mmu_activate_root needs none for them (another
 // hart: the limitation at the top of this file).
-fn mmu_init_root_physical(root_physical: usize) {
+//
+// Unsafe: the caller shows that the page is its own and that no satp names it.
+unsafe fn mmu_init_root_physical(root_physical: usize) !{unsafe} {
     static_assert(SV32_USER_ROOT_FIRST + USER_LEAF_TABLE_COUNT == SV32_KERNEL_ROOT_FIRST &&
                   SV32_KERNEL_ROOT_END + SV32_STACK_ROOT_COUNT <= SV32_TABLE_ENTRY_COUNT,
                   "the kernel identity follows the user window, and the stack window it, inside the root");
@@ -244,23 +264,27 @@ fn mmu_init_root_physical(root_physical: usize) {
     let window_leaves: usize = (&stack_window_leaves[0]) as usize;
     let stack_index: usize = mmu_stack_megapage();
     let stack_leaf: usize = text_leaf + SV32_TABLE_ENTRY_COUNT * sizeof(usize);
-    for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
-        if (i == text_index) {
-            sv32_entry_write(root_physical, i, (text_leaf >> 2) | SV32_ENTRY_VALID);
-        } else if (i == stack_index) {
-            sv32_entry_write(root_physical, i, (stack_leaf >> 2) | SV32_ENTRY_VALID);
-        } else if ((i >= SV32_KERNEL_ROOT_FIRST && i < SV32_KERNEL_ROOT_END)
-                   || platform_device_megapage(i)) {
-            sv32_entry_write(root_physical, i, (i << 20) | SV32_KERNEL_RW_FLAGS);
-        } else {
-            sv32_entry_write(root_physical, i, 0);
+    // The caller's page, all of it. The tables that it links are the kernel's own
+    // and stay for ever, and the window's leaves are an array of this file.
+    unsafe {
+        for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
+            if (i == text_index) {
+                sv32_entry_write(root_physical, i, (text_leaf >> 2) | SV32_ENTRY_VALID);
+            } else if (i == stack_index) {
+                sv32_entry_write(root_physical, i, (stack_leaf >> 2) | SV32_ENTRY_VALID);
+            } else if ((i >= SV32_KERNEL_ROOT_FIRST && i < SV32_KERNEL_ROOT_END)
+                       || platform_device_megapage(i)) {
+                sv32_entry_write(root_physical, i, (i << 20) | SV32_KERNEL_RW_FLAGS);
+            } else {
+                sv32_entry_write(root_physical, i, 0);
+            }
         }
-    }
-    for i: usize in 0..<SV32_STACK_ROOT_COUNT {
-        let window_leaf: usize = sv32_entry_read(window_leaves, i);
-        if (window_leaf != 0) {
-            sv32_entry_write(root_physical, (SV32_KERNEL_ROOT_END + i) % SV32_TABLE_ENTRY_COUNT,
-                             (window_leaf >> 2) | SV32_ENTRY_VALID);
+        for i: usize in 0..<SV32_STACK_ROOT_COUNT {
+            let window_leaf: usize = sv32_entry_read(window_leaves, i);
+            if (window_leaf != 0) {
+                sv32_entry_write(root_physical, (SV32_KERNEL_ROOT_END + i) % SV32_TABLE_ENTRY_COUNT,
+                                 (window_leaf >> 2) | SV32_ENTRY_VALID);
+            }
         }
     }
     sfence_vma();
