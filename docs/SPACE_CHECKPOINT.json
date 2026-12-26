@@ -2,11 +2,11 @@
   "date": "2026-12-26",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "56ded358186224ac4fe4df3c1f61157e1326177c85f3cbe2d7eb2027cfcad8d0",
-  "workload": "Pull requests #2613 to #2616 merged on 7dfb8ebec: the linked QEMU and RPi5 kernels against those of 7dfb8ebec.",
+  "source_sha256": "c21cb2e324d3423f28f9a2af5c9e01709988b0b80f702b7a407daafd1e4779df",
+  "workload": "Pull requests #2617 and #2618 with the repairs of their review: the linked QEMU and RPi5 kernels against those of 37b8c6274 (#2616).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. One new pool holds a thread group for each process, two in a page; its contents were in the process record. Production text grows by 4940 bytes on QEMU and 4476 on the RPi5, data by 24 bytes, BSS not at all.",
-  "next_trigger": "Threads that share these records (#2617), or another kernel change that adds storage, an allocation class or a feature."
+  "assessment": "Accepted. A thread is a process record and a kernel stack and shares the rest with its leader; a futex waiter is in the record. Production text grows by 21664 bytes on QEMU and 34544 on the RPi5, of which 12697 are the provisioned files, data by 8 bytes, and the QEMU image span by 0x8000.",
+  "next_trigger": "A program with many threads that is made a maintained workload, or another kernel change that adds storage, an allocation class or a feature."
 }

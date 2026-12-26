@@ -3741,3 +3741,29 @@ record and the program break moved to the address space, which already had a
 record of its own. usable_ram_start does not move. The pools were not sampled in
 a boot; the step to real threads (#2617) is the workload that shares these
 records. Adopted.
+
+## Pull requests #2617 and #2618 and the repairs of their review (linked images)
+
+`scripts/space_delta.py 37b8c6274`:
+
+| Image | text | data | bss |
+| --- | ---: | ---: | ---: |
+| QEMU test | +21780 | +8 | 0 |
+| QEMU production | +21664 | +8 | 0 |
+| RPi5 test | +34844 | +8 | -36864 |
+| RPi5 production | +34544 | +8 | -36864 |
+
+12697 bytes of the RPi5 text are the container of the provisioned files, which
+holds the programs of the test disk. The 8 bytes are the order in which futex
+waiters came. asid_cell grows from 96 to 160 bytes: it keeps the address space
+of each core's number beside the number. No other BSS symbol changes: the
+section of the RPi5 is shorter and the image span is as it was. usable_ram_start
+moves up by 0x8000 on QEMU and not on the RPi5.
+
+A thread is one process record of 1928 bytes, two in a page, and a kernel
+stack; the address space, the descriptor table and the thread group are its
+leader's. A futex waiter is 40 bytes in that record, so no wait allocates. A map
+stays at 12 bytes with its new mark, and the table of 1280 maps in its chunk of
+four pages. No pool or allocation class is new. The pools were not sampled while
+threads ran; the main lane finds the process records back at their baseline
+after the thread probes. Adopted.
