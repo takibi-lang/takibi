@@ -515,18 +515,18 @@ def check_sctlr_clears_span(insns):
 # GitHub issue #1032: PSTATE.PAN is written only by the three
 # user-access leaves in user_entry.S: cleared (MSR PAN, #0) only in
 # user_access_open, set (MSR PAN, #1) only in user_access_close and
-# user_access_pan_enable. Their Takibi callers are fixed by
+# user_access_pan_enable_asm. Their Takibi callers are fixed by
 # scripts/allowed_callers.tsv; this pins the instructions themselves, so a
 # PAN write cannot appear anywhere else in the linked kernel.
 PAN_WRITE_RE = re.compile(r"^msr\s+PAN,\s*#(0x[0-9a-f]+|\d+)$", re.IGNORECASE)
 PAN_WRITERS = {"0": {"user_access_open"},
-               "1": {"user_access_close", "user_access_pan_enable"}}
+               "1": {"user_access_close", "user_access_pan_enable_asm"}}
 
 
 def check_pan_writes(insns):
     failures = []
     seen = {"user_access_open": 0, "user_access_close": 0,
-            "user_access_pan_enable": 0}
+            "user_access_pan_enable_asm": 0}
     for addr, text, fn in insns:
         m = PAN_WRITE_RE.match(text.split("//")[0].strip())
         if not m:
@@ -642,6 +642,11 @@ def check_mutex_masks_before_taking(insns):
     irq_save = [text for _, text, fn in insns if fn == "irq_save"]
     irq_save_masks = (any("<irq_priority_mask_write>" in x for x in irq_save)
                       and any("DAIFSet" in x for x in irq_save))
+    # GitHub issue #2182: the save makes a linear guard first, in two inline
+    # functions that a debug build calls.
+    for inner in ("irq_mask_opened", "irq_mask_saved"):
+        if any("<%s>" % inner in x for x in saver):
+            saver = [text for _, text, fn in insns if fn == inner]
     if saver and not any("<disable_irq>" in x or "DAIFSet" in x
                          or ("<irq_save>" in x and irq_save_masks)
                          for x in saver):
@@ -830,6 +835,11 @@ def check_process_stack_cache_dispatch(insns):
     return trace(take + 16, True) + trace(miss, False)
 
 
+# How a debug build stores x0 to its local: the slot's address is relative to
+# sp or to the frame pointer, whichever reaches it (#2567).
+SPILL_X0 = re.compile(r"str x0, \[(?:sp|x29)(?:, #0x[0-9a-f]+)?\]")
+
+
 def check_process_stack_retirement(insns):
     """Check invalidation before mapped-alias reuse, using linked direct edges.
 
@@ -886,14 +896,15 @@ def check_process_stack_retirement(insns):
         if not required.issubset(sites.values()):
             return [f"process stack retirement: {name} lacks a required linked call"]
         # Only an x0 zero test fed by a known lookup can leave before
-        # removal. The debug build spills x0 once without changing it.
+        # removal. The debug build spills x0 once without changing it, to a
+        # slot that it addresses from sp or from the frame pointer.
         spills = set()
         for lookup in zero_results:
             calls = linked_calls(body, lookup)
             if len(calls) != 1:
                 return [f"process stack retirement: expected one call to {lookup}"]
             test = calls[0] + 4
-            if re.fullmatch(r"str x0, \[sp(?:, #0x[0-9a-f]+)?\]", body.get(test, "")):
+            if SPILL_X0.fullmatch(body.get(test, "")):
                 spills.add(test)
                 test += 4
             if not body.get(test, "").startswith("cbz x0, "):
@@ -1310,22 +1321,22 @@ def ordinary_context_leaf_controls():
 ORDINARY_DEPARTURES = {
     "ordinary_depart_exception": "el0_context_resume",
     "ordinary_depart_idle": "kernel_idle_block_enter",
-    "ordinary_depart_ordinary": "ordinary_resume_from_process",
+    "ordinary_depart_ordinary": "ordinary_resume_from_process_asm",
 }
 ORDINARY_LANDINGS = {
-    "ordinary_resume_from_process": 0,
-    "ordinary_resume_from_irq": 1,
+    "ordinary_resume_from_process_asm": 0,
+    "ordinary_resume_from_irq_asm": 1,
 }
 ORDINARY_EDGES = {
     **{name: {"kernel_process_ext2_ordinary_park"} for name in ORDINARY_DEPARTURES},
     "ordinary_depart_idle": {
         "kernel_process_ext2_ordinary_park", "kernel_process_ext2_limited_park",
     },
-    "ordinary_resume_from_process": {
+    "ordinary_resume_from_process_asm": {
         "ordinary_depart_ordinary", "kernel_idle_loop",
         "kernel_syscall_block_return", "kernel_syscall_resume_tail",
     },
-    "ordinary_resume_from_irq": {"irq_resume_frame"},
+    "ordinary_resume_from_irq_asm": {"irq_resume_frame"},
     ORDINARY_SAVE: set(ORDINARY_DEPARTURES),
     ORDINARY_RESUME: set(ORDINARY_LANDINGS),
 }
@@ -1414,30 +1425,30 @@ def ordinary_context_predecessor_controls():
         (8, f"b 0x400 <{ORDINARY_SAVE}>", "ordinary_depart_exception"),
         (12, "adr x5, 0x500 <kernel_idle_block_enter>", "ordinary_depart_idle"),
         (16, f"b 0x400 <{ORDINARY_SAVE}>", "ordinary_depart_idle"),
-        (20, "adr x5, 0x1c <ordinary_resume_from_process>",
+        (20, "adr x5, 0x1c <ordinary_resume_from_process_asm>",
          "ordinary_depart_ordinary"),
         (24, f"b 0x400 <{ORDINARY_SAVE}>", "ordinary_depart_ordinary"),
-        (28, "mov x1, #0x0", "ordinary_resume_from_process"),
-        (32, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_process"),
-        (36, "mov x1, #0x1", "ordinary_resume_from_irq"),
-        (40, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_irq"),
+        (28, "mov x1, #0x0", "ordinary_resume_from_process_asm"),
+        (32, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_process_asm"),
+        (36, "mov x1, #0x1", "ordinary_resume_from_irq_asm"),
+        (40, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_irq_asm"),
         (44, "bl 0x4 <ordinary_depart_exception>", "kernel_process_ext2_ordinary_park"),
         (48, "bl 0xc <ordinary_depart_idle>", "kernel_process_ext2_ordinary_park"),
         (50, "bl 0xc <ordinary_depart_idle>", "kernel_process_ext2_limited_park"),
         (52, "bl 0x14 <ordinary_depart_ordinary>", "kernel_process_ext2_ordinary_park"),
-        (56, "b 0x1c <ordinary_resume_from_process>", "kernel_idle_loop"),
-        (68, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_block_return"),
-        (72, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_resume_tail"),
-        (60, "b 0x24 <ordinary_resume_from_irq>", "irq_resume_frame"),
+        (56, "b 0x1c <ordinary_resume_from_process_asm>", "kernel_idle_loop"),
+        (68, "b 0x1c <ordinary_resume_from_process_asm>", "kernel_syscall_block_return"),
+        (72, "b 0x1c <ordinary_resume_from_process_asm>", "kernel_syscall_resume_tail"),
+        (60, "b 0x24 <ordinary_resume_from_irq_asm>", "irq_resume_frame"),
     ]
     if check_ordinary_context_predecessors(valid):
         return ["ordinary context control: complete predecessor set rejected"]
     close_valid = [
         *valid,
         (30, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
-         "ordinary_resume_from_process"),
+         "ordinary_resume_from_process_asm"),
         (38, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
-         "ordinary_resume_from_irq"),
+         "ordinary_resume_from_irq_asm"),
         (80, f"bl 0x800 <{CLOSE_SAVE}>", "trial_process_close_park"),
         (0x700, "msr DAIFSet, #0x2", CLOSE_RESUME),
         (0x800, "msr DAIFSet, #0x2", CLOSE_SAVE),
@@ -1458,7 +1469,7 @@ def ordinary_context_predecessor_controls():
             (64, f"b 0x600 <{ORDINARY_RESUME}>", "unrelated_caller"),
         ], f"{ORDINARY_RESUME} must be reached from"),
         ("interior restore entry", valid[:-1] + [
-            (60, "b 0x28 <ordinary_resume_from_irq+0x4>", "irq_resume_frame"),
+            (60, "b 0x28 <ordinary_resume_from_irq_asm+0x4>", "irq_resume_frame"),
         ], "irq_resume_frame targets an interior instruction"),
     )
     failures = []
@@ -1515,48 +1526,57 @@ def check_firmware_request_cleaned(insns, elf_path):
     return failures + firmware_request_clean_problems(body)
 
 
-# GitHub issue #2047: the order of a virtqueue's stores, which QEMU's TCG
-# cannot show on an x86-64 host. The type makes the barrier part of the only
-# way to the value (virtio_ring.tkb); that the linked code still has it, and
-# that nothing moved across it, is checked here.
-AVAIL_INDEX = "virtio_avail_index_after_entries"
-STORE_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ish|st|ishst)")
-# A store through a register other than the stack and frame pointers.
-SHARED_STORE_RE = re.compile(r"st\w+ .*\[x(?!29\b)\d+")
-AVAIL_IDX_STORE_RE = re.compile(r"strh w0, \[x\d+, #0x82\]")
+# GitHub issues #2047 and #2550: memory that a device reads while the CPU
+# writes it. QEMU's TCG cannot show the order of these stores on an x86-64
+# host. The compiler emits it (test_takibi.ml, protocol-live-states); here it
+# is read in the linked kernel, after every later optimization. A run of equal
+# steps counts once, and the function has no other store outside its frame.
+LIVE_KICK = "VirtioAvail_virtio_avail_kick"
+LIVE_KICK_STEPS = ["clean", "barrier", "store", "clean", "barrier"]
+AVAIL_IDX_STORE_RE = re.compile(r"strh w\d+, \[x\d+, #0x2\]")
+LIVE_STORE_STEPS = ["store", "clean", "barrier"]
+# Each function that stores into a table, and the generated store in it, which
+# the debug kernels do not inline.
+LIVE_STORES = {"virtio_queue_describe": "VirtioDesc_Live_store"}
+RPI5_LIVE_STORES = {"xhci_dcbaa_store": "XhciDcbaa_Live_store"}
 
 
-def linked_body_with_barrier_calls(insns, name):
-    """The body's texts, with a call of memory_barrier_full (which a debug
-    kernel does not inline) replaced by that function's own code."""
-    helper = list(linked_function_body(insns, "memory_barrier_full").values())
-    texts = []
-    for text in linked_function_body(insns, name).values():
-        texts += helper if text.endswith("<memory_barrier_full>") else [text]
-    return texts
+def live_write_steps(body):
+    """The stores outside the frame, the cleans to memory and the barriers
+    that a device outside the inner shareable domain sees, in order."""
+    stores = set(shared_accesses(body, "st"))
+    steps = []
+    for i, text in enumerate(body):
+        step = ("store" if i in stores else
+                "clean" if text.startswith("dc cvac,") else
+                "barrier" if text == "dsb sy" else None)
+        if step and steps[-1:] != [step]:
+            steps.append(step)
+    return steps
 
 
-def check_virtio_avail_order(insns):
-    """#2047: a barrier, then avail.idx, with no store of an entry between."""
-    made = linked_body_with_barrier_calls(insns, AVAIL_INDEX)
-    if not made:
-        return [f"{AVAIL_INDEX} is not in this image: the avail.idx order (#2047) is unverified"]
+def check_live_write_order(insns, stores):
+    """An entry is visible before the index, and both before what follows."""
     failures = []
-    if not any(STORE_BARRIER_RE.fullmatch(text) for text in made):
-        failures.append(f"{AVAIL_INDEX} has no barrier: the device may see avail.idx "
-                        "before the ring entry or the descriptor (#2047)")
-    callers = sorted({fn for _, text, fn in insns if text.endswith(f"<{AVAIL_INDEX}>")})
-    if not callers:
-        failures.append(f"nothing calls {AVAIL_INDEX}: the avail.idx order (#2047) is unverified")
-    for caller in callers:
-        body = linked_function_body(insns, caller)
-        for call in linked_calls(body, AVAIL_INDEX):
-            after = next((text for pc, text in sorted(body.items())
-                          if pc > call and (SHARED_STORE_RE.match(text)
-                                            or linked_transfer(text))), "nothing")
-            if not AVAIL_IDX_STORE_RE.fullmatch(after):
-                failures.append(f"{caller}: the first store after {AVAIL_INDEX} must be "
-                                f"avail.idx, found `{after}` (#2047)")
+    for name, wanted in [(LIVE_KICK, LIVE_KICK_STEPS)] + [
+            (name, LIVE_STORE_STEPS) for name in stores]:
+        generated = stores.get(name)
+        body = []
+        for text in linked_function_body(insns, name).values():
+            called = generated and re.fullmatch(rf"bl 0x[0-9a-f]+ <{generated}>", text)
+            body += linked_function_body(insns, generated).values() if called else [text]
+        if not body:
+            failures.append(f"{name} is not in this image: the order of its writes to "
+                            "a live DMA table is unverified (#2550)")
+            continue
+        steps = live_write_steps(body)
+        if steps != wanted:
+            failures.append(f"{name}: the device must see {', '.join(wanted)}, "
+                            f"found {', '.join(steps) or 'nothing'} (#2550)")
+    kick = list(linked_function_body(insns, LIVE_KICK).values())
+    if kick and not any(AVAIL_IDX_STORE_RE.fullmatch(kick[i])
+                        for i in shared_accesses(kick, "st")):
+        failures.append(f"{LIVE_KICK}: the store must be avail.idx (#2047)")
     return failures
 
 
@@ -1577,13 +1597,14 @@ FIRST_FIELD_LOAD_RE = re.compile(r"ldrh? w\d+, \[x\d+(?:, #(0x[0-9a-f]+))?\]")
 DEVICE_LOAD_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ld)")
 
 
-def element_loads(body):
-    """The indices of the loads that do not read the frame. A debug kernel
-    also reaches its frame through a register set from sp."""
+def shared_accesses(body, kind):
+    """The indices of the loads ("ld") or stores ("st") that do not touch the
+    frame. A debug kernel also reaches its frame through a register set from
+    sp."""
     frame, found = {"sp", "x29"}, []
     for i, text in enumerate(body):
-        load = re.match(r"ld\w+ .*\[(\w+)", text)
-        if load and load[1] not in frame:
+        access = re.match(kind + r"\w+ .*\[(\w+)", text)
+        if access and access[1] not in frame:
             found.append(i)
         target = re.match(r"(?!st|cmp|cb|tb)\w+ (x\d+), ?(\w*)", text)
         if target and target[1] != "x29":
@@ -1600,7 +1621,7 @@ def check_first_field_order(insns, snapshots):
     failures = []
     for name, offset in snapshots.items():
         body = list(linked_function_body(insns, name).values())
-        loads = element_loads(body)
+        loads = shared_accesses(body, "ld")
         if not loads:
             failures.append(f"{name} loads nothing or is not in this image: its read "
                             "order (#2493) is unverified")
@@ -1820,7 +1841,7 @@ def check_l3_linked_order(body, before, after, reset):
     pending = [(min(body), False)]
     seen = set()
     reached = set()
-    terminal = set(linked_calls(body, "kernel_invariant_stop"))
+    terminal = set(linked_calls(body, "kernel_invariant_stop_asm"))
     while pending:
         pc, ready = pending.pop()
         if (pc, ready) in seen:
@@ -1894,7 +1915,7 @@ def check_owned_user_l3_retirement(insns, release):
         return ["user L3 retirement: missing scoped ASID read or invalidate"]
     test = read[0] + 4
     # DWARF records the observed ASID in a stack slot without changing x0.
-    if re.fullmatch(r"str x0, \[sp(?:, #0x[0-9a-f]+)?\]", flush.get(test, "")):
+    if SPILL_X0.fullmatch(flush.get(test, "")):
         test += 4
     test_text = flush.get(test, "")
     try:
@@ -2604,7 +2625,7 @@ def check_el0_return_resets_pmr(insns):
     return failures
 
 
-STOP_ENTRIES = ("kernel_invariant_stop", "kernel_invariant_stop_with_frame")
+STOP_ENTRIES = ("kernel_invariant_stop_asm", "kernel_invariant_stop_with_frame_asm")
 
 
 def check_invariant_stop_capture(insns):
@@ -2620,14 +2641,14 @@ def check_invariant_stop_capture(insns):
             failures.append(f"explicit stop {entry}: incoming LR/origin capture unverified")
     # Only a branch reaches a stop. objdump also labels an adrp page or an
     # adr/ldr literal with the nearest symbol, so a jump table that happens
-    # to sit in the stop's page reads as `<kernel_invariant_stop+0x4>`
+    # to sit in the stop's page reads as `<kernel_invariant_stop_asm+0x4>`
     # without referring to it.
     branch = re.compile(r"(?:bl?|b\.\w+|cbn?z|tbn?z)\s")
     for address, text, _ in insns:
         if not branch.match(text):
             continue
         if any(re.search(r"<" + entry + r"(?:[+>])", text) for entry in STOP_ENTRIES):
-            if not re.fullmatch(r"bl\s+0x[0-9a-f]+ <kernel_invariant_stop(?:_with_frame)?>", text):
+            if not re.fullmatch(r"bl\s+0x[0-9a-f]+ <kernel_invariant_stop(?:_with_frame)?_asm>", text):
                 failures.append(f"explicit stop at 0x{address:x}: unsupported call instruction")
     return failures
 
@@ -3011,7 +3032,8 @@ def main():
         + check_tlb_invalidate_all_is_broadcast(insns)
         + check_timer_tick_sends_no_sev(insns)
         + check_firmware_request_cleaned(insns, elf_path)
-        + check_virtio_avail_order(insns)
+        + check_live_write_order(
+            insns, LIVE_STORES | (RPI5_LIVE_STORES if "rpi5" in elf_path else {}))
         + check_first_field_order(insns, FIRST_FIELD_SNAPSHOTS)
         + (check_first_field_order(insns, RPI5_FIRST_FIELD_SNAPSHOTS) if "rpi5" in elf_path else [])
         + check_process_stack_cache_dispatch(insns)

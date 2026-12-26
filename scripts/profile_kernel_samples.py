@@ -49,10 +49,13 @@ def elf_identity(path):
     return {"path": str(Path(path).resolve()), "sha256": hashlib.sha256(data).hexdigest()}
 
 
-def symbolize(tool, elf, addresses, timeout):
+def symbolize(tool, elf, addresses, timeout, inlines=False):
+    """One row an address, or with inlines the chain of one address, innermost first."""
     if not addresses:
         return []
-    command = [tool, "-f", "-C", "-e", elf,
+    if inlines and len(addresses) != 1:
+        raise ValueError("an inline chain is read for one address")
+    command = [tool, "-f", "-C", *(["-i"] if inlines else []), "-e", elf,
                *[f"0x{pc:x}" for pc in addresses]]
     # The ELF named here is the whole input. A DEBUGINFOD_URLS inherited from
     # the host makes llvm-addr2line query a network server for missing debug
@@ -69,10 +72,11 @@ def symbolize(tool, elf, addresses, timeout):
     if result.returncode != 0:
         raise ValueError(f"symbolizer failed for {elf}: {result.stderr.strip()}")
     lines = result.stdout.splitlines()
-    if len(lines) != len(addresses) * 2:
+    rows = len(lines) // 2 if inlines else len(addresses)
+    if not rows or len(lines) != rows * 2:
         raise ValueError(f"symbolizer returned the wrong row count for {elf}")
     resolved = []
-    for index in range(len(addresses)):
+    for index in range(rows):
         function = lines[index * 2]
         location = lines[index * 2 + 1]
         file_name, separator, line_text = location.rpartition(":")

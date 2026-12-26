@@ -47,21 +47,24 @@ must_use variant PhaseClone {
     Failed(exists g: usize. CurrentPhase[g, CurrentPhaseState::Running]);
     Child(exists g: usize. CurrentPhase[g, CurrentPhaseState::Constructing]);
 }
-fn phase_clone(current: sink CurrentPhase[g, CurrentPhaseState::Running], success: bool) -> PhaseClone !{changes_witness_CurrentPhase} {
+fn phase_clone(current: sink CurrentPhase[g, CurrentPhaseState::Running], success: bool) -> PhaseClone !{unsafe, changes_witness_CurrentPhase} {
     if (success == false) { return PhaseClone::Failed(current); }
     phase_end(current);
-    phase_records().slots[1].state = PhaseRecordState::Constructing;
+    // Raw writes (#2158): the records are globals of this single-threaded test.
+    unsafe { phase_records().slots[1].state = PhaseRecordState::Constructing; }
     atomic_word_store(&phase_slot, 1);
     return PhaseClone::Child(phase_child_mint(2));
 }
 must_use variant PhaseRollback {
     Parent(exists g: usize. CurrentPhase[g, CurrentPhaseState::Running]);
 }
-fn phase_rollback(child: sink CurrentPhase[g, CurrentPhaseState::Constructing]) -> PhaseRollback !{changes_witness_CurrentPhase} {
+fn phase_rollback(child: sink CurrentPhase[g, CurrentPhaseState::Constructing]) -> PhaseRollback !{unsafe, changes_witness_CurrentPhase} {
     phase_end(child);
-    phase_records().slots[1].value = 0;
-    phase_records().slots[1].generation = 0;
-    phase_records().slots[1].state = PhaseRecordState::Free;
+    unsafe {
+        phase_records().slots[1].value = 0;
+        phase_records().slots[1].generation = 0;
+        phase_records().slots[1].state = PhaseRecordState::Free;
+    }
     atomic_word_store(&phase_slot, 0);
     return PhaseRollback::Parent(phase_running_mint(1));
 }
@@ -69,30 +72,34 @@ must_use variant PhaseInstall {
     Failed(exists g: usize. CurrentPhase[g, CurrentPhaseState::Constructing]);
     Installed(exists g: usize. CurrentPhase[g, CurrentPhaseState::Running]);
 }
-fn phase_install(child: sink CurrentPhase[g, CurrentPhaseState::Constructing], success: bool) -> PhaseInstall !{changes_witness_CurrentPhase} {
+fn phase_install(child: sink CurrentPhase[g, CurrentPhaseState::Constructing], success: bool) -> PhaseInstall !{unsafe, changes_witness_CurrentPhase} {
     if (success == false) { return PhaseInstall::Failed(child); }
     phase_end(child);
-    phase_records().slots[0].state = PhaseRecordState::Ready;
-    phase_records().slots[1].state = PhaseRecordState::Running;
+    unsafe {
+        phase_records().slots[0].state = PhaseRecordState::Ready;
+        phase_records().slots[1].state = PhaseRecordState::Running;
+    }
     return PhaseInstall::Installed(phase_running_mint(2));
 }
 must_use variant PhaseExit {
     Parent(exists g: usize. CurrentPhase[g, CurrentPhaseState::Running]);
 }
-fn phase_exit(child: sink CurrentPhase[g, CurrentPhaseState::Running]) -> PhaseExit !{changes_witness_CurrentPhase} {
+fn phase_exit(child: sink CurrentPhase[g, CurrentPhaseState::Running]) -> PhaseExit !{unsafe, changes_witness_CurrentPhase} {
     phase_end(child);
-    phase_records().slots[1].state = PhaseRecordState::Exited;
+    unsafe { phase_records().slots[1].state = PhaseRecordState::Exited; }
     atomic_word_store(&phase_slot, 0);
-    phase_records().slots[0].state = PhaseRecordState::Running;
+    unsafe { phase_records().slots[0].state = PhaseRecordState::Running; }
     return PhaseExit::Parent(phase_running_mint(1));
 }
-fn phase_reset() !{changes_witness_CurrentPhase} {
+fn phase_reset() !{unsafe, changes_witness_CurrentPhase} {
     phase_backing_claim();
     atomic_word_store(&phase_slot, 0);
-    phase_records().slots[0].value = 40; phase_records().slots[0].generation = 1;
-    phase_records().slots[0].state = PhaseRecordState::Running;
-    phase_records().slots[1].value = 80; phase_records().slots[1].generation = 2;
-    phase_records().slots[1].state = PhaseRecordState::Free;
+    unsafe {
+        phase_records().slots[0].value = 40; phase_records().slots[0].generation = 1;
+        phase_records().slots[0].state = PhaseRecordState::Running;
+        phase_records().slots[1].value = 80; phase_records().slots[1].generation = 2;
+        phase_records().slots[1].state = PhaseRecordState::Free;
+    }
 }
 fn phase_demo_rollback() -> usize {
     phase_reset();

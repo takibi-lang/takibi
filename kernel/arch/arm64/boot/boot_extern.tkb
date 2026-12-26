@@ -1,2 +1,6 @@
 extern symbol kernel_secondary_entry;
-extern fn boot_dtb_address_read() -> usize;
+extern fn boot_dtb_address_read_asm() -> usize;
+// Safe for every caller: it reads one word that the entry code stored.
+inline fn boot_dtb_address_read() -> usize !{unsafe} {
+    return unsafe { boot_dtb_address_read_asm() };
+}

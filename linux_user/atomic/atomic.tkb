@@ -14,6 +14,7 @@
 //   0x00005678   ... and leaves the new one
 //   0x00005678   fetch_add_relaxed returns the PREVIOUS value
 //   0x00005689   ... and leaves previous + 0x11
+//   0x00004321   a relaxed load after a relaxed store (#2182)
 
 use "kernel/lib/atomic_word.tkb";
 
@@ -32,6 +33,9 @@ fn atomic_roundtrip() -> i32 !{unsafe} {
     let before_add: usize = unsafe { atomic_fetch_add_relaxed(addr, 0x11) };
     uart_println_hex(before_add as i32);
     uart_println_hex(unsafe { atomic_load_acquire(addr) } as i32);
+
+    atomic_word_store_relaxed(&atomic_cell, 0x4321);
+    uart_println_hex(atomic_word_load_relaxed(&atomic_cell) as i32);
 
     return 0;
 }

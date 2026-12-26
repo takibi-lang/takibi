@@ -1,0 +1,7 @@
+slots 2, 3: 0, 77
+back: 77
+pushed 2, index 0
+bell 1: index 2, last job 12
+pushed 5, index 2
+bell 2: index 5, last job 15
+job 0: 15

@@ -1080,7 +1080,7 @@ and builtin st (e : expr) result_ty name args =
            | [first; count] -> result (actual st e)
                (Dma (Region_span { region; first; count }))
            | _ ->
-               let work = if name = clean then Ir.Clean
+               let work = if name = clean || name = clean_at then Ir.Clean
                  else if name = prepare_rx then Prepare_rx else Finish_rx in
                action (Dma (Region_cache { work; region;
                  element = List.nth_opt rest 0 })))
@@ -1367,7 +1367,7 @@ and lower_match st (s : stmt) (disc : expr) arms =
     let cases = List.filter_map (fun (_, label, a) -> match a with
       | ArmVariant (name, case, _, _) -> Some ([Ir.Case_name (name, case)], label)
       | ArmIntLit (ns, _) ->
-          Some (List.map (fun n -> Ir.Case_int (Int64.of_int n)) ns, label)
+          Some (List.map (fun n -> Ir.Case_int (Exact_int.pattern n)) ns, label)
       | ArmWild _ | ArmMiss _ | ArmByteSliceLit _ -> None) labelled in
     let default = List.find_map (fun (_, label, a) -> match a with
       | ArmWild _ | ArmMiss _ -> Some label | _ -> None) labelled in
@@ -1596,9 +1596,6 @@ let program_of ctx prog functions ~entries : Ir.program * (string * unsupported)
         let global_ty = match StringMap.find_opt name types.Types.globals, ty with
           | Some t, _ | None, Some t -> t
           | None, None -> TypeI32 in
-        (match init with
-         | Some init when not writable -> Hashtbl.replace named name (global_ty, init)
-         | _ -> ());
         (try
           let initial = match init with
             | Some init -> initial_of ctx named global_ty init
@@ -1608,7 +1605,11 @@ let program_of ctx prog functions ~entries : Ir.program * (string * unsupported)
                 | None -> Zero in
           add globals { Ir.global_name = name; global_ty; writable;
                         global_align = align; initial; global_loc = loc }
-        with Unsupported u -> gaps := (name, u) :: !gaps)
+        with Unsupported u -> gaps := (name, u) :: !gaps);
+        (* Only now: a value that names its own global would not end. *)
+        (match init with
+         | Some init when not writable -> Hashtbl.replace named name (global_ty, init)
+         | _ -> ())
     | ExternFuncDef (name, params, ret, effects, _) ->
         add externals (Ir.External_function { name; params = List.map snd params; ret;
           effects = Option.value effects ~default:[] })

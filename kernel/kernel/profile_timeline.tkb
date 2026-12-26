@@ -22,6 +22,7 @@
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/printk/number.tkb";
 
@@ -83,12 +84,12 @@ private fn profile_timeline_note(kind: ProfileTimelineKind, pid: usize,
     // Ordinary syscall and scheduler paths can be interrupted by the IRQ
     // hooks below. Reserve and publish one local slot with IRQs masked so an
     // interrupt cannot overwrite a half-filled event.
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     // Test activation inside the same masked region as publication. A stop
     // SGI between an earlier test and this mask could close the interval,
     // then resume this writer into an already reported buffer.
     if (stop_cell_get(&profile_timeline_active) == false) {
-        mutex_irq_restore(irq_was_masked);
+        irq_mask_give(irq_was_masked);
         return;
     }
     preempt_off (cpu) {
@@ -96,7 +97,7 @@ private fn profile_timeline_note(kind: ProfileTimelineKind, pid: usize,
             profile_timeline_note_here(cpu, kind, pid, peer, arg);
         }
     }
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 private fn profile_timeline_note_here(cpu: CpuHere, kind: ProfileTimelineKind,

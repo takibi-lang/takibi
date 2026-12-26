@@ -19,6 +19,10 @@ LogRingClaim+unfixed-writer Sometimes
 UserWindow Never
 UserWindow+unfixed-none Sometimes
 UserWindow+unfixed-peer Sometimes
+# GitHub issue #2421: the lock of a riscv32 region pool carries the generation.
+PoolGeneration Never
+PoolGeneration+unfixed-lock Sometimes
+PoolGeneration+unfixed-unlock Sometimes
 # GitHub issues #2047 and #2484: a virtqueue's two rings.
 VirtioAvail Never
 VirtioAvail+unfixed-driver Sometimes

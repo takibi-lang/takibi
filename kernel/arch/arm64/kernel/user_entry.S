@@ -237,8 +237,8 @@ el0_sync_body:
     mov     x0, x7
     b       kernel_syscall_init_exit
 
-    .global el0_context_set_x0
-el0_context_set_x0:
+    .global el0_context_set_x0_asm
+el0_context_set_x0_asm:
     str     x1, [x0, #EXC_CONTEXT_X0]
     ret
 
@@ -257,8 +257,8 @@ el0_context_set_tpidr_el0:
     str     x1, [x0, #EXC_CONTEXT_TPIDR_EL0]
     ret
 
-    .global el0_context_retry_syscall
-el0_context_retry_syscall:
+    .global el0_context_retry_syscall_asm
+el0_context_retry_syscall_asm:
     ldr     x1, [x0, #EXC_CONTEXT_ELR_EL1]
     sub     x1, x1, #4
     str     x1, [x0, #EXC_CONTEXT_ELR_EL1]
@@ -351,7 +351,7 @@ ordinary_depart_idle:
     .global ordinary_depart_ordinary
     .type ordinary_depart_ordinary, %function
 ordinary_depart_ordinary:
-    adr     x5, ordinary_resume_from_process
+    adr     x5, ordinary_resume_from_process_asm
     b       arm64_ordinary_context_save
     .size ordinary_depart_ordinary, .-ordinary_depart_ordinary
 
@@ -404,21 +404,21 @@ close_depart_idle:
     b       kernel_idle_block_enter
     .size close_depart_idle, .-close_depart_idle
 
-    .global ordinary_resume_from_process
-    .type ordinary_resume_from_process, %function
-ordinary_resume_from_process:
+    .global ordinary_resume_from_process_asm
+    .type ordinary_resume_from_process_asm, %function
+ordinary_resume_from_process_asm:
     mov     x1, #0
     tbnz    x0, #0, arm64_close_context_resume
     b       arm64_ordinary_context_resume
-    .size ordinary_resume_from_process, .-ordinary_resume_from_process
+    .size ordinary_resume_from_process_asm, .-ordinary_resume_from_process_asm
 
-    .global ordinary_resume_from_irq
-    .type ordinary_resume_from_irq, %function
-ordinary_resume_from_irq:
+    .global ordinary_resume_from_irq_asm
+    .type ordinary_resume_from_irq_asm, %function
+ordinary_resume_from_irq_asm:
     mov     x1, #1
     tbnz    x0, #0, arm64_close_context_resume
     b       arm64_ordinary_context_resume
-    .size ordinary_resume_from_irq, .-ordinary_resume_from_irq
+    .size ordinary_resume_from_irq_asm, .-ordinary_resume_from_irq_asm
 
     .type arm64_ordinary_context_resume, %function
 arm64_ordinary_context_resume:
@@ -507,16 +507,16 @@ el1_resume_probe_landing:
     .size el1_resume_probe_landing, . - el1_resume_probe_landing
 
 // GitHub issue #638 stage 8: the code a real EL1 preemption interrupts.
-// el1_preempt_spin(rounds) -> 1 when every register it filled still holds its
+// el1_preempt_spin_asm(rounds) -> 1 when every register it filled still holds its
 // pattern after `rounds` turns of the loop, 0 otherwise. A tick may switch only
 // with its PC between the begin and end labels
 // (kernel/kernel/el1_preempt_scenario.tkb), so the frame it saves is this
 // function's, on the syscall's stack, and the check is what the eret that
 // resumes it restored, on whichever CPU took it. Caller-saved registers are
 // used on purpose: only a frame brings those back. Assembly stays a leaf.
-    .global el1_preempt_spin
-    .type el1_preempt_spin, %function
-el1_preempt_spin:
+    .global el1_preempt_spin_asm
+    .type el1_preempt_spin_asm, %function
+el1_preempt_spin_asm:
     sub     sp, sp, #48
     stp     x19, x20, [sp, #0]
     stp     d8, d9, [sp, #16]
@@ -591,31 +591,31 @@ el1_preempt_spin_end:
     ldp     d8, d9, [sp, #16]
     add     sp, sp, #48
     ret
-    .size el1_preempt_spin, . - el1_preempt_spin
+    .size el1_preempt_spin_asm, . - el1_preempt_spin_asm
 
-    .global el1_preempt_spin_begin_address
-    .type el1_preempt_spin_begin_address, %function
-el1_preempt_spin_begin_address:
+    .global el1_preempt_spin_begin_address_asm
+    .type el1_preempt_spin_begin_address_asm, %function
+el1_preempt_spin_begin_address_asm:
     adrp    x0, el1_preempt_spin_begin
     add     x0, x0, :lo12:el1_preempt_spin_begin
     ret
-    .size el1_preempt_spin_begin_address, . - el1_preempt_spin_begin_address
+    .size el1_preempt_spin_begin_address_asm, . - el1_preempt_spin_begin_address_asm
 
-    .global el1_preempt_spin_end_address
-    .type el1_preempt_spin_end_address, %function
-el1_preempt_spin_end_address:
+    .global el1_preempt_spin_end_address_asm
+    .type el1_preempt_spin_end_address_asm, %function
+el1_preempt_spin_end_address_asm:
     adrp    x0, el1_preempt_spin_end
     add     x0, x0, :lo12:el1_preempt_spin_end
     ret
-    .size el1_preempt_spin_end_address, . - el1_preempt_spin_end_address
+    .size el1_preempt_spin_end_address_asm, . - el1_preempt_spin_end_address_asm
 
-    .global el1_resume_probe_landing_address
-    .type el1_resume_probe_landing_address, %function
-el1_resume_probe_landing_address:
+    .global el1_resume_probe_landing_address_asm
+    .type el1_resume_probe_landing_address_asm, %function
+el1_resume_probe_landing_address_asm:
     adrp    x0, el1_resume_probe_landing
     add     x0, x0, :lo12:el1_resume_probe_landing
     ret
-    .size el1_resume_probe_landing_address, . - el1_resume_probe_landing_address
+    .size el1_resume_probe_landing_address_asm, . - el1_resume_probe_landing_address_asm
 
 // el0_context_resume itself is no longer hand-written here -- GitHub issue
 // #227 item 1's follow-up generates it from kernel/arch/arm64/kernel/
@@ -698,41 +698,41 @@ kernel_ddb_dcache_clean_invalidate:
 // Explicit invariant stops capture the incoming return PC before any BL.
 // FrameRef is a one-word ABI: optional context arrives in x0, never an
 // exception-origin claim. Tail transfer preserves the original caller.
-    .global kernel_invariant_stop
-    .type kernel_invariant_stop, %function
-kernel_invariant_stop:
+    .global kernel_invariant_stop_asm
+    .type kernel_invariant_stop_asm, %function
+kernel_invariant_stop_asm:
     msr     daifset, #0xf
     mov     x2, x30
     mov     x1, xzr
     mov     x0, #1
     b       kernel_invariant_evidence
-    .size kernel_invariant_stop, .-kernel_invariant_stop
+    .size kernel_invariant_stop_asm, .-kernel_invariant_stop_asm
 
-    .global kernel_invariant_stop_with_frame
-    .type kernel_invariant_stop_with_frame, %function
-kernel_invariant_stop_with_frame:
+    .global kernel_invariant_stop_with_frame_asm
+    .type kernel_invariant_stop_with_frame_asm, %function
+kernel_invariant_stop_with_frame_asm:
     msr     daifset, #0xf
     mov     x2, x30
     mov     x1, x0
     mov     x0, #1
     b       kernel_invariant_evidence
-    .size kernel_invariant_stop_with_frame, .-kernel_invariant_stop_with_frame
+    .size kernel_invariant_stop_with_frame_asm, .-kernel_invariant_stop_with_frame_asm
 
     /* Takibi-owned deliberate debugger stop. The generated Current-EL sync
      * entry saves/restores ExceptionFrame; this helper only emits BRK. */
-    .global kernel_ddb_breakpoint
+    .global kernel_ddb_breakpoint_asm
     .global kernel_ddb_breakpoint_start
     .global kernel_ddb_breakpoint_end
-    .type kernel_ddb_breakpoint, %function
+    .type kernel_ddb_breakpoint_asm, %function
 kernel_ddb_breakpoint_start:
-kernel_ddb_breakpoint:
+kernel_ddb_breakpoint_asm:
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
     brk     #0x544b
     ldp     x29, x30, [sp], #16
     ret
 kernel_ddb_breakpoint_end:
-    .size kernel_ddb_breakpoint, .-kernel_ddb_breakpoint
+    .size kernel_ddb_breakpoint_asm, .-kernel_ddb_breakpoint_asm
 
     /* One faultable instruction for DDB memory inspection. The caller
      * publishes the exact expected FAR before entering. On a matching
@@ -888,12 +888,12 @@ kernel_idle_exit_enter:
  * MSR PAN,#0 = 0xd500409f and MSR PAN,#1 = 0xd500419f. The x86-64
  * (STAC/CLAC) and RISC-V (sstatus.SUM) leaves would take the same names.
  *
- * user_access_pan_enable() -> usize: 1 and PAN set when
+ * user_access_pan_enable_asm() -> usize: 1 and PAN set when
  * ID_AA64MMFR1_EL1.PAN (bits 23:20) is nonzero, else 0 with nothing
  * written. Each core calls it for itself (PSTATE is per core). */
-    .global user_access_pan_enable
-    .type user_access_pan_enable, %function
-user_access_pan_enable:
+    .global user_access_pan_enable_asm
+    .type user_access_pan_enable_asm, %function
+user_access_pan_enable_asm:
     mrs     x0, id_aa64mmfr1_el1
     ubfx    x0, x0, #20, #4
     cbz     x0, 1f
@@ -901,7 +901,7 @@ user_access_pan_enable:
     mov     x0, #1
 1:
     ret
-    .size user_access_pan_enable, . - user_access_pan_enable
+    .size user_access_pan_enable_asm, . - user_access_pan_enable_asm
 
 /* GitHub issue #2106: the ISB makes the accesses of the window use every user
  * descriptor the kernel stored before it. The descriptor writers in

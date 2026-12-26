@@ -493,9 +493,9 @@ inline fn user_write_byte(current: borrow ProcessCurrent[process, ProcessState::
 // root-isolation fixture resolves its validated single byte separately.
 private fn user_write_byte_in_range(range: borrow UserWriteRange[process],
         offset: usize, value: u8) -> UserWriteResult !{unsafe} {
-    let field: *u8 = unsafe { (range.address + offset) as *u8 };
     let window: UserAccessWindow[0] = user_access_window_open();
-    *field = value;
+    // A UserWriteRange is checked, writable user memory.
+    unsafe { *((range.address + offset) as *u8) = value; }
     user_access_window_close(window);
     return UserWriteResult::Written;
 }
@@ -519,9 +519,9 @@ fn user_write_u32(current: borrow ProcessCurrent[process, ProcessState::Running]
         -> UserWriteResult !{unsafe} {
     if (offset + 4 > range.length || offset + 4 < offset) { return UserWriteResult::Fault; }
     if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
-    let field: *UserWord32 = unsafe { (range.address + offset) as *UserWord32 };
     let window: UserAccessWindow[0] = user_access_window_open();
-    field.value = value;
+    // A UserWriteRange is checked, writable user memory.
+    unsafe { ((range.address + offset) as *UserWord32).value = value; }
     user_access_window_close(window);
     return UserWriteResult::Written;
 }
@@ -531,9 +531,9 @@ fn user_write_u64(current: borrow ProcessCurrent[process, ProcessState::Running]
         -> UserWriteResult !{unsafe} {
     if (offset + 8 > range.length || offset + 8 < offset) { return UserWriteResult::Fault; }
     if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
-    let field: *UserWord64 = unsafe { (range.address + offset) as *UserWord64 };
     let window: UserAccessWindow[0] = user_access_window_open();
-    field.value = value;
+    // A UserWriteRange is checked, writable user memory.
+    unsafe { ((range.address + offset) as *UserWord64).value = value; }
     user_access_window_close(window);
     return UserWriteResult::Written;
 }
@@ -618,8 +618,8 @@ fn user_zero_fill(current: borrow ProcessCurrent[process, ProcessState::Running]
     let mut index: usize = 0;
     let window: UserAccessWindow[0] = user_access_window_open();
     while (index < range.length) {
-        let byte: *u8 = base + (index as isize);
-        *byte = 0;
+        // As user_write_u32, with index inside the range.
+        unsafe { *(base + (index as isize)) = 0; }
         index = index + 1;
     }
     user_access_window_close(window);

@@ -509,7 +509,7 @@ fn growable_pool_ref_at(T: type, pool: borrow uninit &GrowablePool(T, SLOTS_PER_
 // have live pages of their own -- and deliberately never calls
 // page_allocator_reclaim_all(), which would wipe out those probes' own
 // allocations.
-fn growable_pool_probe() -> bool {
+fn growable_pool_probe() -> bool !{unsafe} {
     let mut pool: GrowablePool(usize, 2, 3, 6);
     growable_pool_init(&pool);
     let live_before: usize = page_allocator_live_count();
@@ -553,9 +553,12 @@ fn growable_pool_probe() -> bool {
         return false;
     }
 
-    *growable_pool_ref(&pool, a0) = 111;
-    *growable_pool_ref(&pool, a1) = 222;
-    *growable_pool_ref(&pool, a2) = 333;
+    // Raw writes (#2158): the slots were allocated above.
+    unsafe {
+        *growable_pool_ref(&pool, a0) = 111;
+        *growable_pool_ref(&pool, a1) = 222;
+        *growable_pool_ref(&pool, a2) = 333;
+    }
     if (*growable_pool_ref(&pool, a0) != 111 ||
         *growable_pool_ref(&pool, a1) != 222 ||
         *growable_pool_ref(&pool, a2) != 333) {
@@ -637,8 +640,10 @@ fn growable_pool_probe() -> bool {
     }
     if (growable_pool_active_chunks(&shadow_pool) != 2) { return false; }
 
-    *growable_pool_ref_at(&shadow_pool, 0) = 111;
-    *growable_pool_ref_at(&shadow_pool, 3) = 333;
+    unsafe {
+        *growable_pool_ref_at(&shadow_pool, 0) = 111;
+        *growable_pool_ref_at(&shadow_pool, 3) = 333;
+    }
     if (*growable_pool_ref_at(&shadow_pool, 0) != 111 ||
         *growable_pool_ref_at(&shadow_pool, 2) != 0 ||
         *growable_pool_ref_at(&shadow_pool, 3) != 333) {

@@ -69,7 +69,7 @@ fn __region_claim__@T@(address: usize, count: usize @ n, claimed: *usize,
 fn __region_claim_unlocked__@T@(address: usize, count: usize @ n, claimed: *usize,
                   witness: *@T@ @ b) -> @O@[b, n] !{unsafe} {
     if (*claimed != 0) { return @O@::Gone; }
-    *claimed = 1;
+    unsafe { *claimed = 1; }
     let mut r: @R@[b, 0, n] = { address, count };
     return @O@::Taken(r);
 }
@@ -142,7 +142,7 @@ fn places_from(r: sink @R@[b, o, n], tags: sink region__u8[c, p, n])
     let mut i: usize = 0;
     while (i < r.length) {
         let tag: *u8 = unsafe { (tags.address + i) as *u8 };
-        *tag = 1;
+        unsafe { *tag = 1; }
         i = i + 1;
     }
     region_discharge(r);
@@ -168,7 +168,7 @@ fn places_from_bytes(r: sink @R@[b, o, n], tags: sink region__u8[c, p, m])
     let mut i: usize = 0;
     while (i < r.length) {
         let tag: *u8 = unsafe { (tags.address + i) as *u8 };
-        *tag = 1;
+        unsafe { *tag = 1; }
         i = i + 1;
     }
     region_discharge(r);
@@ -190,7 +190,7 @@ fn __places_take(a: borrow @PL@[b, o, n], i: usize @ k)
         -> Place(@R@[b, o + k, 1]) !{unsafe} where k < n {
     let tag: *u8 = places_tag(a, i);
     if (*tag == 0) { return Place::Empty; }
-    *tag = 0;
+    unsafe { *tag = 0; }
     return Place::Full(places_element(a, i));
 }
 
@@ -199,7 +199,7 @@ fn __places_take(a: borrow @PL@[b, o, n], i: usize @ k)
 fn __places_restore(a: borrow @PL@[b, o, n], i: usize @ k, v: sink @R@[b, o + k, 1])
         !{unsafe} where k < n {
     let tag: *u8 = places_tag(a, i);
-    *tag = 1;
+    unsafe { *tag = 1; }
     region_discharge(v);
 }
 
@@ -209,7 +209,7 @@ fn __places_put(a: borrow @PL@[b, o, n], i: usize @ k, v: sink @R@[b, o + k, 1])
         -> Place(@R@[b, o + k, 1]) !{unsafe} where k < n {
     let tag: *u8 = places_tag(a, i);
     if (*tag != 0) { return Place::Full(v); }
-    *tag = 1;
+    unsafe { *tag = 1; }
     region_discharge(v);
     return Place::Empty;
 }
@@ -252,7 +252,7 @@ fn places_put_back(a: borrow @PL@[b, o, n], v: sink @R@[c, p, m]) -> @PB@
     }
     i = 0;
     while (i < count) {
-        *places_tag(a, first + i) = 1;
+        unsafe { *places_tag(a, first + i) = 1; }
         i = i + 1;
     }
     region_discharge(v);
@@ -300,7 +300,7 @@ fn places_take_run(a: borrow @PL@[b, o, n], first: usize, count: usize @ m)
     }
     i = 0;
     while (i < count) {
-        *places_tag(a, first + i) = 0;
+        unsafe { *places_tag(a, first + i) = 0; }
         i = i + 1;
     }
     return @PT@::Taken(places_run__@T@(a, first, count));
@@ -444,7 +444,7 @@ fn region_alloc(t: borrow @TBL@[b, n]) -> @A@[b] !{unsafe} {
     let mut slot: usize = 0;
     while (slot < t.length) {
         if (*region_table_state(t, slot) == @T@__REGION_FREE) {
-            *region_table_state(t, slot) = @T@__REGION_OUT;
+            unsafe { *region_table_state(t, slot) = @T@__REGION_OUT; }
             return @A@::Allocated(region_slot(t, slot));
         }
         slot = slot + 1;
@@ -456,7 +456,7 @@ fn region_alloc(t: borrow @TBL@[b, n]) -> @A@[b] !{unsafe} {
 // of another table does not type-check.
 fn region_give(t: borrow @TBL@[b, n], s: sink @SL@[b, k]) -> @H@ !{unsafe} {
     let slot: usize = region_slot_of(t, s);
-    *region_table_state(t, slot) = @T@__REGION_LIVE;
+    unsafe { *region_table_state(t, slot) = @T@__REGION_LIVE; }
     let mut h: @H@ = { 0, slot, *region_table_generation(t, slot) };
     region_slot_discharge(s);
     return h;
@@ -470,7 +470,7 @@ fn region_take(t: borrow @TBL@[b, n], h: @H@) -> @TK@[b] !{unsafe} {
         *region_table_generation(t, h.slot) != h.generation) {
         return @TK@::Stale;
     }
-    *region_table_state(t, h.slot) = @T@__REGION_OUT;
+    unsafe { *region_table_state(t, h.slot) = @T@__REGION_OUT; }
     return @TK@::Taken(region_slot(t, h.slot));
 }
 
@@ -490,10 +490,10 @@ fn region_free(t: borrow @TBL@[b, n], s: sink @SL@[b, k]) !{unsafe} {
     let slot: usize = region_slot_of(t, s);
     let generation: usize = *region_table_generation(t, slot);
     if (generation >= @T@__REGION_LAST_GENERATION) {
-        *region_table_state(t, slot) = @T@__REGION_RETIRED;
+        unsafe { *region_table_state(t, slot) = @T@__REGION_RETIRED; }
     } else {
-        *region_table_state(t, slot) = @T@__REGION_FREE;
-        *region_table_generation(t, slot) = generation + 1;
+        unsafe { *region_table_state(t, slot) = @T@__REGION_FREE; }
+        unsafe { *region_table_generation(t, slot) = generation + 1; }
     }
     region_slot_discharge(s);
 }
@@ -509,11 +509,15 @@ fn region_free(t: borrow @TBL@[b, n], s: sink @SL@[b, k]) !{unsafe} {
 //   word 0: the next chunk's address, 0 at the end
 //   word 1: its slot count
 //   word 2: its length in bytes
-//   words 3 .. 3 + count: each slot's word: state (bits 0-1), pin count
-//     (bits 2-17, region_pin below) and generation (bits 18 and up)
-//   then the slots, from the first multiple of 16 after that.
-// One word per slot (#675). A word is a usize: the pool struct below is
-// reached by word number too, so the step is its size (#2420).
+//   then 8 bytes for each slot, which start with the slot's word: state (bits
+//     0-1) and pin count (bits 2-17, region_pin below). A 64-bit word has the
+//     slot's generation too, in bits 18 and up. With 32-bit words the
+//     generation is the second word (#2421).
+//   then the slots, from the first multiple of 16 after that, or of the
+//     element's alignment where that is larger (#2444).
+// Only the slot's word changes without the lock (#675). A word is a usize: the
+// pool struct below is reached by word number too, so the step is its size
+// (#2420).
 struct no_copy @P@ {
     private lock: usize;
     private first: usize;
@@ -544,6 +548,7 @@ linear struct @PG@[pool: addr] {
 must_use variant @GR@[c: addr, o: usize, n: usize] {
     Grown;
     TooSmall(region__u8[c, o, n]);
+    Misaligned(region__u8[c, o, n]);
 }
 
 must_use variant @SH@ {
@@ -579,12 +584,20 @@ fn region_pool_unlock_saved(g: sink @PG@[b]) -> usize !{unsafe} {
     return saved;
 }
 
+// The address of a chunk's first record: a multiple of 16, and of the
+// element's own alignment where that is larger (#2444).
+private inline fn pool_records__@T@(chunk: usize) -> usize !{unsafe} {
+    let base: usize = pool_slots_base(chunk);
+    if (alignof(@T@) <= 16) { return base; }
+    return (base + alignof(@T@) - 1) & ~(alignof(@T@) - 1);
+}
+
 // The chunk an address lies in, or 0. Walks the pool's own list, so an
 // address the pool did not hand out is never read through.
 private fn pool_chunk_of(g: borrow @PG@[b], address: usize) -> usize !{unsafe} {
     let mut chunk: usize = *pool_word(g.pool, 1);
     while (chunk != 0) {
-        let base: usize = pool_slots_base(chunk);
+        let base: usize = pool_records__@T@(chunk);
         let count: usize = *pool_word(chunk, 1);
         if (address >= base && address < base + count * sizeof(@T@)) {
             return chunk;
@@ -599,17 +612,38 @@ private fn pool_slot(g: borrow @PG@[b], address: usize @ k) -> @SL@[b, k] {
     return s;
 }
 
+// The compiler checks both calls below for a chunk whose size it knows
+// (Type_inf.check_pool_grow, #2540); Region_spec.pool_chunk_least is the
+// refusal `TooSmall` as it computes it.
 fn region_pool_grow(g: borrow @PG@[b], chunk: sink region__u8[c, o, n])
         -> @GR@[c, o, n] !{unsafe} {
+    return region_pool_grow(g, chunk, 0);
+}
+
+// The same for a chunk whose size its type does not say. `least` is what the
+// caller knows of it: a shorter chunk is TooSmall.
+fn region_pool_grow(g: borrow @PG@[b], chunk: sink region__u8[c, o, n], least: usize)
+        -> @GR@[c, o, n] !{unsafe} {
     let bytes: usize = region_count(chunk);
-    if (bytes < 64 + sizeof(@T@) + 8) { return @GR@::TooSmall(chunk); }
+    // One record's place, the words, and what its alignment may skip.
+    let spare: usize = 32 + max(alignof(@T@), 16);
+    if (bytes < spare + 16 + sizeof(@T@) + 8 || bytes < least) {
+        return @GR@::TooSmall(chunk);
+    }
     let address: usize = chunk.address;
-    let count: usize = (bytes - 48) / (sizeof(@T@) + 8);
-    *pool_word(address, 1) = count;
-    *pool_word(address, 2) = bytes;
+    // The words are reached by atomics, which fault off their alignment
+    // (#2444). The records need no check: pool_records aligns them.
+    if ((address & (alignof(usize) - 1)) != 0) { return @GR@::Misaligned(chunk); }
+    let count: usize = (bytes - spare) / (sizeof(@T@) + 8);
+    unsafe { *pool_word(address, 1) = count; }
+    unsafe { *pool_word(address, 2) = bytes; }
     let mut i: usize = 0;
-    while (i < count) { pool_slot_store(address, i, 0); i = i + 1; }
-    *pool_word(address, 0) = *pool_word(g.pool, 1);
+    while (i < count) {
+        pool_generation_store(pool_slot_word(address, i), 0);
+        pool_slot_store(address, i, 0);
+        i = i + 1;
+    }
+    unsafe { *pool_word(address, 0) = *pool_word(g.pool, 1); }
     // Released: region_pool_first_unproven walks from it with no lock, and
     // must find the three words above and the slots' (#2229).
     unsafe { atomic_store_release(pool_word(g.pool, 1) as usize, address); }
@@ -619,7 +653,7 @@ fn region_pool_grow(g: borrow @PG@[b], chunk: sink region__u8[c, o, n])
 
 fn region_alloc(g: borrow @PG@[b]) -> @PA@[b] !{unsafe} {
     let generation: usize = *pool_word(g.pool, 2);
-    // usize bits less POOL_GEN_SHIFT generation bits (#1558). Never wrap.
+    // The largest number the generation has room for (#1558, #2421). Never wrap.
     if (generation >= @POOLGENMAX@) { return @PA@::Exhausted; }
     let mut chunk: usize = *pool_word(g.pool, 1);
     while (chunk != 0) {
@@ -628,11 +662,12 @@ fn region_alloc(g: borrow @PG@[b]) -> @PA@[b] !{unsafe} {
         while (i < count) {
             if ((pool_slot_load(chunk, i) & 3) == @T@__REGION_FREE) {
                 let next: usize = generation + 1;
-                *pool_word(g.pool, 2) = next;
+                unsafe { *pool_word(g.pool, 2) = next; }
+                pool_generation_store(pool_slot_word(chunk, i), next);
                 pool_slot_store(chunk, i,
-                    (next << @T@__POOL_GEN_SHIFT) | @T@__REGION_OUT);
+                    pool_generation_bits__@T@(next) | @T@__REGION_OUT);
                 return @PA@::Allocated(pool_slot(g,
-                    pool_slots_base(chunk) + i * sizeof(@T@)));
+                    pool_records__@T@(chunk) + i * sizeof(@T@)));
             }
             i = i + 1;
         }
@@ -643,11 +678,12 @@ fn region_alloc(g: borrow @PG@[b]) -> @PA@[b] !{unsafe} {
 
 fn region_give(g: borrow @PG@[b], s: sink @SL@[b, k]) -> @H@ !{unsafe} {
     let chunk: usize = pool_chunk_of(g, s.address);
-    let i: usize = (s.address - pool_slots_base(chunk)) / sizeof(@T@);
+    let i: usize = (s.address - pool_records__@T@(chunk)) / sizeof(@T@);
     // An Out slot has no pin, so nobody changes the word between the two.
     let w: usize = pool_slot_load(chunk, i);
     pool_slot_store(chunk, i, (w & ~(3 as usize)) | @T@__REGION_LIVE);
-    let mut h: @H@ = { chunk, i, w >> @T@__POOL_GEN_SHIFT };
+    let mut h: @H@ = { chunk, i,
+        pool_generation__@T@(pool_slot_word(chunk, i), w) };
     region_slot_discharge(s);
     return h;
 }
@@ -658,23 +694,24 @@ fn region_take(g: borrow @PG@[b], h: @H@) -> @TK@[b] !{unsafe, changes_witness_@
     if (chunk == 0 || h.slot >= *pool_word(chunk, 1)) { return @TK@::Stale; }
     // One load for the three questions: an unpinner changes the word without
     // this lock (#2229), and three loads could answer for three words.
-    let w: usize = pool_slot_load(chunk, h.slot);
+    let word: usize = pool_slot_word(chunk, h.slot);
+    let w: usize = unsafe { atomic_load_acquire(word) };
     // A pinned slot is in use by a pinner; taking it out would take it
     // from under them. Nothing pins without this lock, so no pin can
     // arrive between this check and the store.
     if ((w & 3) != @T@__REGION_LIVE ||
-        (w >> @T@__POOL_GEN_SHIFT) != h.generation ||
+        (@POOLGENOF@) != h.generation ||
         (w & @T@__POOL_PIN_MASK) != 0) {
         return @TK@::Stale;
     }
     pool_slot_store(chunk, h.slot, (w & ~(3 as usize)) | @T@__REGION_OUT);
     return @TK@::Taken(pool_slot(g,
-        pool_slots_base(chunk) + h.slot * sizeof(@T@)));
+        pool_records__@T@(chunk) + h.slot * sizeof(@T@)));
 }
 
 private fn pool_free(g: borrow @PG@[b], address: usize) !{unsafe, changes_witness_@IV@} {
     let chunk: usize = pool_chunk_of(g, address);
-    let i: usize = (address - pool_slots_base(chunk)) / sizeof(@T@);
+    let i: usize = (address - pool_records__@T@(chunk)) / sizeof(@T@);
     pool_slot_store(chunk, i, 0);
 }
 
@@ -706,6 +743,22 @@ const @T@__REGION_DYING: usize = 3;
 const @T@__POOL_PIN_ONE: usize = 4;
 const @T@__POOL_PIN_MASK: usize = 0x3fffc;
 const @T@__POOL_GEN_SHIFT: usize = 18;
+
+// The generation of the slot whose word is at `word` and was loaded as `w`.
+// With 32-bit words it is a second load, and the two agree because
+// region_alloc alone writes a generation, under the pool's lock and to a
+// Free slot: the caller holds the lock, or a pin, or has stopped every other
+// CPU (kernel/models/PoolGeneration.tla, #2421).
+private inline fn pool_generation__@T@(word: usize, w: usize) -> usize !{unsafe} {
+    return @POOLGENOF@;
+}
+
+// What a slot's word holds of a generation: nothing where that has a word of
+// its own.
+private inline fn pool_generation_bits__@T@(generation: usize) -> usize {
+    if (sizeof(usize) == 4) { return 0; }
+    return generation << @T@__POOL_GEN_SHIFT;
+}
 
 linear struct @PN@[pool: addr, slot: usize] {
     private address: usize;
@@ -744,14 +797,16 @@ fn region_pin(g: borrow @PG@[b], h: @H@) -> @PD@[b] !{unsafe} {
     let word: usize = pool_slot_word(chunk, h.slot);
     while (true) {
         let w: usize = unsafe { atomic_load_acquire(word) };
+        // The expression and not a call of pool_generation__T: the call changes
+        // the 64-bit code (#2421).
         if ((w & 3) != @T@__REGION_LIVE ||
-            (w >> @T@__POOL_GEN_SHIFT) != h.generation ||
+            (@POOLGENOF@) != h.generation ||
             (w & @T@__POOL_PIN_MASK) == @T@__POOL_PIN_MASK) {
             return @PD@::Stale;
         }
         if (unsafe { atomic_compare_exchange_acq_rel(word, w, w + @T@__POOL_PIN_ONE) }) {
             return @PD@::Pinned(pool_pin(g,
-                pool_slots_base(chunk) + h.slot * sizeof(@T@), word));
+                pool_records__@T@(chunk) + h.slot * sizeof(@T@), word));
         }
     }
     return @PD@::Stale;
@@ -769,7 +824,7 @@ fn region_handle_from(g: borrow @PG@[b], address: usize, generation: usize)
     let mut chunk: usize = 0;
     let mut slot: usize = 0;
     if (found != 0) {
-        let base: usize = pool_slots_base(found);
+        let base: usize = pool_records__@T@(found);
         if ((address - base) % sizeof(@T@) == 0) {
             chunk = found;
             slot = (address - base) / sizeof(@T@);
@@ -787,7 +842,8 @@ fn region_handle_current(g: borrow @PG@[b], address: usize) -> @H@ !{unsafe} {
     let mut h: @H@ = region_handle_from(g, address, 0);
     if (h.chunk == 0) { return h; }
     let w: usize = pool_slot_load(h.chunk, h.slot);
-    let mut current: @H@ = { h.chunk, h.slot, w >> @T@__POOL_GEN_SHIFT };
+    let mut current: @H@ = { h.chunk, h.slot,
+        pool_generation__@T@(pool_slot_word(h.chunk, h.slot), w) };
     return current;
 }
 
@@ -811,7 +867,7 @@ fn region_pool_inspect_unproven__@T@(C: type, p: *@P@ @ b,
     if (unsafe { atomic_load_acquire(p as usize) } != 0) { return @IP@::Busy; }
     let mut chunk: usize = p.first;
     while (chunk != 0) {
-        let base: usize = pool_slots_base(chunk);
+        let base: usize = pool_records__@T@(chunk);
         let count: usize = *pool_word(chunk, 1);
         if (address >= base && address < base + count * sizeof(@T@)) {
             if ((address - base) % sizeof(@T@) != 0) { return @IP@::Stale; }
@@ -820,7 +876,7 @@ fn region_pool_inspect_unproven__@T@(C: type, p: *@P@ @ b,
             // Live, or Held for its owner's life (#745).
             if (((w & 3) != @T@__REGION_LIVE &&
                     (w & @T@__REGION_HELD_MASK) != @T@__REGION_HELD) ||
-                    (w >> @T@__POOL_GEN_SHIFT) != generation) {
+                    pool_generation__@T@(pool_slot_word(chunk, slot), w) != generation) {
                 return @IP@::Stale;
             }
             let mut inspected: @IV@[b, scope] = { address };
@@ -837,16 +893,17 @@ fn region_pool_inspect_unproven__@T@(C: type, p: *@P@ @ b,
 fn region_pool_generation_unproven__@T@(p: *@P@ @ b, address: usize) -> usize !{unsafe} {
     let mut chunk: usize = p.first;
     while (chunk != 0) {
-        let base: usize = pool_slots_base(chunk);
+        let base: usize = pool_records__@T@(chunk);
         let count: usize = *pool_word(chunk, 1);
         if (address >= base && address < base + count * sizeof(@T@)) {
             if ((address - base) % sizeof(@T@) != 0) { return 0; }
-            let w: usize = pool_slot_load(chunk, (address - base) / sizeof(@T@));
+            let slot: usize = (address - base) / sizeof(@T@);
+            let w: usize = pool_slot_load(chunk, slot);
             if ((w & 3) != @T@__REGION_LIVE &&
                     (w & @T@__REGION_HELD_MASK) != @T@__REGION_HELD) {
                 return 0;
             }
-            return w >> @T@__POOL_GEN_SHIFT;
+            return pool_generation__@T@(pool_slot_word(chunk, slot), w);
         }
         chunk = *pool_word(chunk, 0);
     }
@@ -895,16 +952,17 @@ must_use variant @HP@[b: addr] {
 private fn pool_word_of(g: borrow @PG@[b], address: usize) -> usize !{unsafe} {
     let chunk: usize = pool_chunk_of(g, address);
     if (chunk == 0) { return 0; }
-    let offset: usize = address - pool_slots_base(chunk);
+    let offset: usize = address - pool_records__@T@(chunk);
     if (offset % sizeof(@T@) != 0) { return 0; }
     return pool_slot_word(chunk, offset / sizeof(@T@));
 }
 
 fn region_hold(g: borrow @PG@[b], s: sink @SL@[b, k]) -> @HR@ !{unsafe} {
     let word: usize = pool_word_of(g, s.address);
-    let generation: usize = unsafe { atomic_load_acquire(word) } >> @T@__POOL_GEN_SHIFT;
+    let w: usize = unsafe { atomic_load_acquire(word) };
+    let generation: usize = pool_generation__@T@(word, w);
     unsafe { atomic_store_release(word,
-        (generation << @T@__POOL_GEN_SHIFT) | @T@__REGION_HELD); }
+        pool_generation_bits__@T@(generation) | @T@__REGION_HELD); }
     let mut r: @HR@ = { s.address, generation };
     region_slot_discharge(s);
     return r;
@@ -920,7 +978,7 @@ fn region_probe_held(g: borrow @PG@[b], r: @HR@) -> @HP@[b] !{unsafe} {
     if (word == 0) { return @HP@::Stale; }
     let w: usize = unsafe { atomic_load_acquire(word) };
     if ((w & @T@__REGION_HELD_MASK) != @T@__REGION_HELD ||
-            (w >> @T@__POOL_GEN_SHIFT) != r.generation) {
+            pool_generation__@T@(word, w) != r.generation) {
         return @HP@::Stale;
     }
     return @HP@::Held(pool_held_view__@T@(r.address, r.generation));
@@ -939,11 +997,11 @@ fn region_take_held(g: borrow @PG@[b], r: @HR@) -> @TK@[b] !{unsafe} {
     if (word == 0) { return @TK@::Stale; }
     let w: usize = unsafe { atomic_load_acquire(word) };
     if ((w & @T@__REGION_HELD_MASK) != @T@__REGION_HELD ||
-            (w >> @T@__POOL_GEN_SHIFT) != r.generation) {
+            pool_generation__@T@(word, w) != r.generation) {
         return @TK@::Stale;
     }
     unsafe { atomic_store_release(word,
-        (r.generation << @T@__POOL_GEN_SHIFT) | @T@__REGION_OUT); }
+        pool_generation_bits__@T@(r.generation) | @T@__REGION_OUT); }
     return @TK@::Taken(pool_slot(g, r.address));
 }
 
@@ -975,7 +1033,7 @@ fn region_held_at(g: borrow @PG@[b], address: usize) -> @HR@ !{unsafe} {
     if ((w & @T@__REGION_HELD_MASK) != @T@__REGION_HELD) {
         return region_held_none__@T@();
     }
-    let mut r: @HR@ = { address, w >> @T@__POOL_GEN_SHIFT };
+    let mut r: @HR@ = { address, pool_generation__@T@(word, w) };
     return r;
 }
 
@@ -989,20 +1047,20 @@ fn region_held_at(g: borrow @PG@[b], address: usize) -> @HR@ !{unsafe} {
 fn region_pool_first_unproven(p: *@P@ @ b) -> usize !{unsafe} {
     let chunk: usize = unsafe { atomic_load_acquire(&p.first as usize) };
     if (chunk == 0) { return 0; }
-    return pool_slots_base(chunk);
+    return pool_records__@T@(chunk);
 }
 
 fn region_pool_next_unproven(p: *@P@ @ b, after: usize) -> usize !{unsafe} {
     let mut chunk: usize = unsafe { atomic_load_acquire(&p.first as usize) };
     while (chunk != 0) {
-        let base: usize = pool_slots_base(chunk);
+        let base: usize = pool_records__@T@(chunk);
         let count: usize = *pool_word(chunk, 1);
         if (after >= base && after < base + count * sizeof(@T@)) {
             let next: usize = after - (after - base) % sizeof(@T@) + sizeof(@T@);
             if (next < base + count * sizeof(@T@)) { return next; }
             let following: usize = *pool_word(chunk, 0);
             if (following == 0) { return 0; }
-            return pool_slots_base(following);
+            return pool_records__@T@(following);
         }
         chunk = *pool_word(chunk, 0);
     }
@@ -1045,7 +1103,7 @@ inline fn region_pool_lock_contended_hint(p: *@P@ @ b) -> bool !{unsafe} {
 
 fn region_handle_address(h: @H@) -> usize !{unsafe} {
     if (h.chunk == 0) { return 0; }
-    return pool_slots_base(h.chunk) + h.slot * sizeof(@T@);
+    return pool_records__@T@(h.chunk) + h.slot * sizeof(@T@);
 }
 
 fn region_handle_generation(h: @H@) -> usize { return h.generation; }
@@ -1053,7 +1111,7 @@ fn region_handle_generation(h: @H@) -> usize { return h.generation; }
 fn region_pin_address(p: borrow @PN@[b, k]) -> usize { return p.address; }
 
 fn region_pin_generation(p: borrow @PN@[b, k]) -> usize !{unsafe} {
-    return unsafe { atomic_load_acquire(p.word) } >> @T@__POOL_GEN_SHIFT;
+    return pool_generation__@T@(p.word, unsafe { atomic_load_acquire(p.word) });
 }
 
 // A walk over the Live slots: Next(handle) for the first Live slot after
@@ -1077,7 +1135,8 @@ fn region_pool_next(g: borrow @PG@[b], after: @H@) -> @NX@ !{unsafe} {
         while (i < count) {
             let w: usize = pool_slot_load(chunk, i);
             if ((w & 3) == @T@__REGION_LIVE) {
-                let mut h: @H@ = { chunk, i, w >> @T@__POOL_GEN_SHIFT };
+                let mut h: @H@ = { chunk, i,
+                    pool_generation__@T@(pool_slot_word(chunk, i), w) };
                 return @NX@::Next(h);
             }
             i = i + 1;
@@ -1130,6 +1189,8 @@ fn region_retire(p: sink @PN@[b, k]) -> @RT@[b, k] !{unsafe, changes_witness_@IV
         // count would be a pin forged past this file.
         if (held < @T@__POOL_PIN_ONE) { return @RT@::Pending; }
         let pins: usize = (w - @T@__POOL_PIN_ONE) & @T@__POOL_PIN_MASK;
+        // The bits above the pins, which are 0 where the generation has a word
+        // of its own (#2421).
         let generation: usize = w >> @T@__POOL_GEN_SHIFT;
         let mut next: usize = (generation << @T@__POOL_GEN_SHIFT) | pins |
                               @T@__REGION_DYING;
@@ -1165,8 +1226,8 @@ fn region_pool_shrink(g: borrow @PG@[b]) -> @SH@ !{unsafe, changes_witness_@IV@}
         }
         if (all_free) {
             let next: usize = *pool_word(chunk, 0);
-            if (previous == 0) { *pool_word(g.pool, 1) = next; }
-            else { *pool_word(previous, 0) = next; }
+            if (previous == 0) { unsafe { *pool_word(g.pool, 1) = next; } }
+            else { unsafe { *pool_word(previous, 0) = next; } }
             return @SH@::Chunk(region_bytes_mint(chunk, *pool_word(chunk, 2)));
         }
         previous = chunk;
@@ -1190,7 +1251,7 @@ must_use variant @AD@[b: addr, p: addr, k: usize] {
 private fn pool_adoptable(g: borrow @PG@[b], address: usize) -> bool !{unsafe} {
     let chunk: usize = pool_chunk_of(g, address);
     if (chunk == 0) { return false; }
-    let base: usize = pool_slots_base(chunk);
+    let base: usize = pool_records__@T@(chunk);
     if ((address - base) % sizeof(@T@) != 0) { return false; }
     let i: usize = (address - base) / sizeof(@T@);
     return (pool_slot_load(chunk, i) & 3) == @T@__REGION_OUT;
@@ -1238,7 +1299,7 @@ fn region_slot_zero(s: borrow @SL@[p, k]) !{unsafe} {
     let bytes: *u8 = unsafe { s.address as *u8 };
     let mut i: usize = 0;
     while (i < sizeof(@T@)) {
-        bytes[i as isize] = 0;
+        unsafe { bytes[i as isize] = 0; }
         i = i + 1;
     }
 }
@@ -1253,7 +1314,7 @@ fn region_slot_address(s: borrow @SL@[p, k]) -> usize {
 fn region_pool_holds(g: borrow @PG@[b], address: usize) -> bool !{unsafe} {
     let chunk: usize = pool_chunk_of(g, address);
     if (chunk == 0) { return false; }
-    let base: usize = pool_slots_base(chunk);
+    let base: usize = pool_records__@T@(chunk);
     if ((address - base) % sizeof(@T@) != 0) { return false; }
     let i: usize = (address - base) / sizeof(@T@);
     return (pool_slot_load(chunk, i) & 3) == @T@__REGION_OUT;
@@ -1349,10 +1410,22 @@ private fn pool_word(address: usize, i: {0..<3 as usize}) -> *usize !{unsafe} {
     return unsafe { (address + i * sizeof(usize)) as *usize };
 }
 
-// Slot `i`'s word. region_unpin and region_retire change it without the
-// pool's lock, so every access is atomic, under the lock too (#2229).
+// Slot `i`'s word. A chunk has 8 bytes for each slot beside its record: one
+// 64-bit word or two 32-bit ones (#2421). region_unpin and region_retire change
+// the slot's word without the pool's lock, so every access is atomic, under the
+// lock too (#2229).
 private inline fn pool_slot_word(chunk: usize, i: usize) -> usize {
-    return chunk + (3 + i) * sizeof(usize);
+    return chunk + (3 + i * (8 / sizeof(usize))) * sizeof(usize);
+}
+
+// With 32-bit words only: the generation, in the word after a slot's word.
+// Nobody writes it while a CPU can read it, so it is a plain access (#2421).
+private inline fn pool_generation_word(word: usize) -> *usize !{unsafe} {
+    return unsafe { (word + sizeof(usize)) as *usize };
+}
+
+private inline fn pool_generation_store(word: usize, generation: usize) !{unsafe} {
+    if (sizeof(usize) == 4) { unsafe { *pool_generation_word(word) = generation; } }
 }
 
 private inline fn pool_slot_load(chunk: usize, i: usize) -> usize !{unsafe} {
@@ -1363,9 +1436,10 @@ private inline fn pool_slot_store(chunk: usize, i: usize, value: usize) !{unsafe
     unsafe { atomic_store_release(pool_slot_word(chunk, i), value); }
 }
 
+// The first multiple of 16 after a chunk's words.
 private fn pool_slots_base(chunk: usize) -> usize !{unsafe} {
     let count: usize = *pool_word(chunk, 1);
-    return (chunk + (3 + count) * sizeof(usize) + 15) & ~(15 as usize);
+    return (chunk + (3 + count * (8 / sizeof(usize))) * sizeof(usize) + 15) & ~(15 as usize);
 }
 
 
@@ -1392,14 +1466,14 @@ let io_source = {|
 struct IoHandle__@T@ { private address: usize; }
 
 fn io_handle_attach(handle: *IoHandle__@T@, window: sink region__u8[c, 0, n])
-        -> IoAttach {
+        -> IoAttach !{unsafe} {
     let address: usize = window.address;
     let length: usize = window.length;
     region_discharge(window);
     if (length < sizeof(@T@) || (address & (alignof(@T@) - 1)) != 0) {
         return IoAttach::TooSmall;
     }
-    handle.address = address;
+    unsafe { handle.address = address; }
     return IoAttach::Attached;
 }
 |}
@@ -1591,7 +1665,12 @@ let instance ?(record = false) elem =
       | "LASTGEN" -> Some [match !table_last_generation with
           | Some n -> string_of_int n
           | None -> if word_is_32 then "0xFFFFFFFF" else "0xFFFFFFFFFFFFFFFF"]
-      | "POOLGENMAX" -> Some [if word_is_32 then "0x3fff" else "0x3fffffffffff"]
+      | "POOLGENMAX" -> Some [if word_is_32 then "0xFFFFFFFF" else "0x3fffffffffff"]
+      (* A slot's generation, from the slot's word at `word`, loaded as `w`:
+         chosen here and not by a branch, so that 64-bit code is what it was
+         before #2421. *)
+      | "POOLGENOF" -> Some (if word_is_32 then ["*pool_generation_word(word)"]
+          else ["w >> "; elem; "__POOL_GEN_SHIFT"])
       | name -> Option.map (fun prefix -> [prefix; elem])
           (Hashtbl.find_opt instance_names name))
 
@@ -1658,18 +1737,27 @@ let region_bytes_used (prog : Ast.toplevel list) =
     contains "region_bytes_assume" || contains "RegionBytes"
     || contains "IoHandle__")
 
+(* The struct names of an array of places, in both of its forms. *)
+let place_array_prefixes = [ "places__"; "slots__" ]
+
 (* Whether a program names any region built-in at all -- a region,
    array of places, slots, pool or table type, or a claim -- so a build
    without --regions can say so up front instead of failing on an
    undefined name or type. *)
-let mentions_builtins (prog : Ast.toplevel list) =
-  Region_backing.any () || region_bytes_used prog || exists_string prog (fun s ->
+let mentions_in (prog : Ast.toplevel list) =
+  region_bytes_used prog || exists_string prog (fun s ->
     List.exists (contains s)
       [ "region__"; "places__"; "slots__"; "RegionOf__"; "RegionTable__";
         "RegionPool__"; "RegionTyped__" ]
     || List.exists (fun name -> quoted name s)
          [ "region_of"; "region_of_unlocked"; "region_table_of";
            "region_table_lock" ])
+
+(* Where the program first does, or None if it does not. *)
+let mentions_builtins prog =
+  match List.find_opt (fun item -> mentions_in [item]) prog with
+  | Some item -> Some (Ast.toplevel_loc item)
+  | None -> Region_backing.declared_at ()
 
 (* The io structs a program names in IoHandle(T): one io_source each. *)
 let io_types (prog : Ast.toplevel list) =
@@ -1720,7 +1808,7 @@ fn slots_from_bytes__@P@(bytes: sink region__u8[c, o, m]) -> SlotsFrom__@P@ !{un
     let mut i: usize = 0;
     while (i < length) {
         let byte: *u8 = unsafe { (address + i) as *u8 };
-        *byte = 0;
+        unsafe { *byte = 0; }
         i = i + 1;
     }
     return SlotsFrom__@P@::Made(
@@ -1742,7 +1830,7 @@ fn __places_take(a: borrow slots__@P@[b, o, n], i: usize @ k) -> Place(@EX@)
         !{unsafe} where k < n {
     let cell: *SlotsCell__@P@ = slots_cell__@P@(a, i);
     let g = slots_guard__@P@(&cell.lock);
-    let previous: Place(@EX@) = place_take(g, &cell.lock, cell.value);
+    let previous: Place(@EX@) = unsafe { place_take(g, &cell.lock, cell.value) };
     slots_guard_end__@P@(g);
     return previous;
 }
@@ -1751,7 +1839,7 @@ fn __places_put(a: borrow slots__@P@[b, o, n], i: usize @ k, v: sink @EXV@)
         -> Place(@EX@) !{unsafe} where k < n {
     let cell: *SlotsCell__@P@ = slots_cell__@P@(a, i);
     let g = slots_guard__@P@(&cell.lock);
-    let previous: Place(@EX@) = place_put(g, &cell.lock, cell.value, v);
+    let previous: Place(@EX@) = unsafe { place_put(g, &cell.lock, cell.value, v) };
     slots_guard_end__@P@(g);
     return previous;
 }

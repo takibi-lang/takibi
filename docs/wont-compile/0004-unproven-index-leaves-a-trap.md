@@ -92,10 +92,10 @@ refining the type so the caller carries the proof.
 ## Code that does not compile
 
 ```takibi
-let mut table: [u32; 64];
+struct Table { cells: [u32; 64]; }
 
-fn store(index: usize, value: u32) {
-    table[index] = value;
+fn store(table: &mut Table, index: usize, value: u32) {
+    (*table).cells[index] = value;
 }
 ```
 
@@ -111,10 +111,10 @@ the outcome the compared Rust indexing APIs do not themselves forbid.
 ## Code that does compile
 
 ```takibi
-let mut table: [u32; 64];
+struct Table { cells: [u32; 64]; }
 
-fn store(index: {0..<64 as usize}, value: u32) {
-    table[index] = value;
+fn store(table: &mut Table, index: {0..<64 as usize}, value: u32) {
+    (*table).cells[index] = value;
 }
 ```
 

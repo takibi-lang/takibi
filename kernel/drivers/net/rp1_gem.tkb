@@ -38,8 +38,8 @@ io struct Rp1GemRegs {
     ur: u32 at 0x0C;
     dmacfg: u32 at 0x10;
     tsr: u32 at 0x14;
-    rbqp: u32 at 0x18;
-    tbqp: u32 at 0x1C;
+    rbqp: Rp1DmaLow at 0x18;
+    tbqp: Rp1DmaLow at 0x1C;
     rsr: u32 at 0x20;
     isr: u32 at 0x24;
     ier: u32 at 0x28;
@@ -50,8 +50,8 @@ io struct Rp1GemRegs {
     axi_pipe: u32 at 0x54;
     sa1_bottom: u32 at 0x88;
     sa1_top: u32 at 0x8C;
-    tbqph: u32 at 0x4C8;
-    rbqph: u32 at 0x4D4;
+    tbqph: Rp1DmaHigh at 0x4C8;
+    rbqph: Rp1DmaHigh at 0x4D4;
 }
 
 // Attached by the platform device map before the GEM interrupt is enabled.
@@ -297,7 +297,7 @@ fn gem_rearm_rx(r: borrow mut NetRxCanAcquire[net]) -> bool !{unsafe} {
         GemPktHeld::Unconfirmed(p) => { gem_pkt_park(index, GemPktHeld::Unconfirmed(p)); return false; }
         GemPktHeld::Kept(p) => { gem_pkt_park(index, GemPktHeld::Kept(p)); return false; }
     };
-    let mut address: usize = 0;
+    let mut address: Rp1DmaAddress = rp1_dma_none();
     match GemPkt_gem_pkt_post_rx(free) {
         GemPkt_gem_pkt_post_rx_Result::RxPosted(posted) => {
             address = gem_pkt_rx_address(posted);
@@ -311,8 +311,7 @@ fn gem_rearm_rx(r: borrow mut NetRxCanAcquire[net]) -> bool !{unsafe} {
             return false;
         }
     };
-    // One-descriptor ring: WRAP, ownership bit clear (GEM's).
-    let mut desc: GemDesc = { (address as u32) | 2, 0, (address >> 32) as u32, 0 };
+    let mut desc: GemDesc = gem_desc_rx(address);
     GemRxRing_Ready_write(ready, 0, desc);
     match GemRxRing_gem_rx_ring_arm(ready) {
         GemRxRing_gem_rx_ring_arm_Result::Armed(armed) => {
@@ -336,7 +335,7 @@ private fn gem_pkt_recycle_at(r: borrow mut NetRxCanAcquire[net], index: usize,
 }
 
 // A ring's bus address, from its Ready owner's span (`addressed`).
-private fn gem_rx_ring_bus(r: borrow GemRxRing_Ready[b, o, 4]) -> usize !{unsafe} {
+private fn gem_rx_ring_bus(r: borrow GemRxRing_Ready[b, o, 4]) -> Rp1DmaAddress !{unsafe} {
     let mut span: DmaDeviceSpan = GemRxRing_Ready_span(r);
     match set_once_claim(&gem_rx_ring_cpu_address) {
         SetOnceBegin::Taken => {}
@@ -346,7 +345,7 @@ private fn gem_rx_ring_bus(r: borrow GemRxRing_Ready[b, o, 4]) -> usize !{unsafe
     }
     return rp1_span_bus_address(span);
 }
-private fn gem_tx_ring_bus(r: borrow GemTxRing_Ready[b, o, 4]) -> usize !{unsafe} {
+private fn gem_tx_ring_bus(r: borrow GemTxRing_Ready[b, o, 4]) -> Rp1DmaAddress !{unsafe} {
     let mut span: DmaDeviceSpan = GemTxRing_Ready_span(r);
     return rp1_span_bus_address(span);
 }
@@ -364,11 +363,11 @@ private fn gem_rings_program(r: borrow mut NetRxCanAcquire[net]) -> bool !{unsaf
         }
     };
     // CPU-owned (ownership bit set) until gem_rearm_rx points it at a buffer.
-    let mut rx_desc: GemDesc = { 3, 0, 0, 0 };
+    let mut rx_desc: GemDesc = gem_desc_rx_parked();
     GemRxRing_Ready_write(rx, 0, rx_desc);
-    let rxd_dma: usize = gem_rx_ring_bus(rx);
-    gem.rbqp = rxd_dma as u32;
-    gem.rbqph = (rxd_dma >> 32) as u32;
+    let mut rxd_dma: Rp1DmaAddress = gem_rx_ring_bus(rx);
+    gem.rbqp = rp1_dma_low(rxd_dma);
+    gem.rbqph = rp1_dma_high(rxd_dma);
     gem_rx_ring_park(GemRxRingHeld::Ready(rx));
     let Place::Full(tx_held) = gem_tx_ring_take_held() else {
         Place::Empty => { return false; }
@@ -379,13 +378,13 @@ private fn gem_rings_program(r: borrow mut NetRxCanAcquire[net]) -> bool !{unsaf
             return false;
         }
     };
-    let mut first: GemDesc = { 0, 1 << 31, 0, 0 };               // USED
-    let mut second: GemDesc = { 0, (1 << 31) | (1 << 30), 0, 0 }; // USED | WRAP
+    let mut first: GemDesc = gem_desc_tx(rp1_dma_none(), 1 << 31);               // USED
+    let mut second: GemDesc = gem_desc_tx(rp1_dma_none(), (1 << 31) | (1 << 30)); // USED | WRAP
     GemTxRing_Ready_write(tx, 0, first);
     GemTxRing_Ready_write(tx, 1, second);
-    let txd_dma: usize = gem_tx_ring_bus(tx);
-    gem.tbqp = txd_dma as u32;
-    gem.tbqph = (txd_dma >> 32) as u32;
+    let mut txd_dma: Rp1DmaAddress = gem_tx_ring_bus(tx);
+    gem.tbqp = rp1_dma_low(txd_dma);
+    gem.tbqph = rp1_dma_high(txd_dma);
     gem_tx_ring_park(GemTxRingHeld::Ready(tx));
     return gem_rearm_rx(r);
 }
@@ -491,7 +490,8 @@ fn kernel_net_rx_frame_pending(stopped: borrow MachineStopped[&kernel_world_stop
     if (set_once_is_set(&gem_rx_ring_cpu_address) == false) { return NetPendingState::Unknown; }
     let ring: usize = set_once_get(&gem_rx_ring_cpu_address);
     if (ring == 0) { return NetPendingState::Unknown; }
-    kernel_ddb_dcache_clean_invalidate(ring);
+    // The ring lives as long as the kernel, and a clean loses no store.
+    unsafe { kernel_ddb_dcache_clean_invalidate(ring); }
     let word: usize = unsafe { atomic_load_acquire(ring) };
     if ((word & 1) != 0) { return NetPendingState::Yes; }
     return NetPendingState::No;
@@ -784,7 +784,7 @@ fn net_packet_kept_resend(ready: sink NetRxCanAcquire[net], kept: sink NetPacket
         GemTxClaim::Ready => {}
     }
     let slot: {0..<2 as usize} = gem_tx_next_slot(r);
-    let mut tx_dma: usize = 0;
+    let mut tx_dma: Rp1DmaAddress = rp1_dma_none();
     match GemPkt_gem_pkt_post_tx(kept.pkt) {
         GemPkt_gem_pkt_post_tx_Result::TxPosted(posted) => {
             tx_dma = gem_pkt_tx_address(posted);
@@ -816,7 +816,7 @@ private fn gem_tx_next_slot(r: borrow NetRxCanAcquire[net]) -> {0..<2 as usize} 
 }
 
 private fn gem_tx_describe(r: borrow mut NetRxCanAcquire[net], slot: {0..<2 as usize},
-                           safe_len: {0..<1515 as i32}, tx_dma: usize) {
+                           safe_len: {0..<1515 as i32}, tx_dma: Rp1DmaAddress) {
     workload_profile_note_network_tx(safe_len as usize);
     let mut ctrl: u32 = (safe_len as u32) | (1 << 15); // LAST
     if (slot == 0) {
@@ -825,7 +825,7 @@ private fn gem_tx_describe(r: borrow mut NetRxCanAcquire[net], slot: {0..<2 as u
         ctrl = ctrl | (1 << 30); // WRAP
         r.tx_next = 0;
     }
-    let mut desc: GemDesc = { tx_dma as u32, ctrl, (tx_dma >> 32) as u32, 0 };
+    let mut desc: GemDesc = gem_desc_tx(tx_dma, ctrl);
     gem_tx_ring_write(slot, desc);
 }
 
@@ -1001,7 +1001,7 @@ fn net_transmit(reply: sink NetRxReplyReady[pb, po, net])
     let pkt = field_take(reply.pkt);
     let mut r = field_take(reply.ready);
     let slot: {0..<2 as usize} = gem_tx_next_slot(r);
-    let mut tx_dma: usize = 0;
+    let mut tx_dma: Rp1DmaAddress = rp1_dma_none();
     match GemPkt_gem_pkt_post_tx(pkt) {
         GemPkt_gem_pkt_post_tx_Result::TxPosted(posted) => {
             tx_dma = gem_pkt_tx_address(posted);
@@ -1092,7 +1092,7 @@ private fn gem_send_built(r: borrow mut NetRxCanAcquire[net], index: usize, keep
     let out = GemPkt_Free_bytes(free, 0);
     slice_copy(out[0..<safe_len as usize], bytes[0..<safe_len as usize]);
     let slot: {0..<2 as usize} = gem_tx_next_slot(r);
-    let mut tx_dma: usize = 0;
+    let mut tx_dma: Rp1DmaAddress = rp1_dma_none();
     match GemPkt_gem_pkt_send(free) {
         GemPkt_gem_pkt_send_Result::TxPosted(posted) => {
             tx_dma = gem_pkt_tx_address(posted);

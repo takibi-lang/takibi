@@ -5,6 +5,7 @@
 // This net-only fixture never attaches or invokes the block reset entry.
 
 use "kernel/lib/atomic_word.tkb";
+use "kernel/drivers/virtio_queue.tkb";
 
 let mut virtio_blk_regs: IoHandle(VirtioMmioRegs);
 // The driver reaches these words through its IoHandle. The fixture plays the
@@ -25,6 +26,18 @@ fn fake_registers_claim() -> usize {
         }
     }
     return atomic_word_load(&fake_regs_address);
+}
+// The avail ring that queue_driver_low/high (0x90, 0x94) name.
+let mut virtio_fixture_avail: [AtomicWord; 2];
+fn virtio_fixture_note_avail(queue: {0..<2 as usize}) !{unsafe} {
+    let registers: *FakeRegisters = fake_registers();
+    let low: u32 = unsafe { registers.words[36] } as u32;
+    let high: u32 = unsafe { registers.words[37] } as u32;
+    atomic_word_store(&virtio_fixture_avail[queue], (((high as u64) << 32) | (low as u64)) as usize);
+}
+fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex !{unsafe} {
+    let ring: *VirtqAvail = unsafe { atomic_word_load(&virtio_fixture_avail[queue]) as *VirtqAvail };
+    return unsafe { ring.idx } as VirtioRingIndex;
 }
 let mut fake_now: AtomicWord;
 let mut done_at: AtomicWord;
@@ -106,7 +119,7 @@ fn packet_tx_used(p: borrow NetPacket[pb, po, net]) -> VirtioRingIndex {
     let mut v: VirtioNetShadows = virtio_net_packet_shadows(p); return v.tx_used_seen;
 }
 
-fn workload_profile_interrupt_wait() !{may_block} {
+fn workload_profile_interrupt_wait() !{unsafe, may_block} {
     check(atomic_word_load(&fixture_preempt_depth) == 0, "completion wait retained preemption span");
     check(task_mutex_is_held(&block_device_lock) == false, "completion wait retained queue guard");
     atomic_word_fetch_add(&waits, 1);
@@ -115,15 +128,17 @@ fn workload_profile_interrupt_wait() !{may_block} {
     atomic_word_fetch_add(&fake_now, atomic_word_load(&wake_ticks));
     let done: i64 = atomic_word_load(&done_at) as i64;
     if (done >= 0 && now() >= done) {
-        (*tx_used()).idx = virtio_ring_index_next((atomic_word_load(&fixture_tx_seen) as u16) as VirtioRingIndex);
+        // Raw writes (#2158): rAM of this test stands in for the queues; only
+        // the test writes it.
+        unsafe { (*tx_used()).idx = virtio_ring_index_next((atomic_word_load(&fixture_tx_seen) as u16) as VirtioRingIndex); }
     }
 }
 
-fn reset_clock(completion: i64, step: i64, seen: VirtioRingIndex) {
+fn reset_clock(completion: i64, step: i64, seen: VirtioRingIndex) !{unsafe} {
     atomic_word_store(&fake_now, 0); atomic_word_store(&done_at, completion as usize);
     atomic_word_store(&wake_ticks, step as usize); atomic_word_store(&waits, 0);
     atomic_word_store(&fixture_tx_seen, (seen as u16) as usize);
-    (*tx_used()).idx = seen;
+    unsafe { (*tx_used()).idx = seen; }
 }
 
 fn expect_completed(seen: VirtioRingIndex) !{may_block} {
@@ -149,9 +164,11 @@ fn receive_id(ready: sink NetRxCanAcquire[net], id: u32) -> NetRxAcquire[net] !{
     let used: *VirtqUsedRing = unsafe { atomic_word_load(&virtio_net_used_addr[0]) as *VirtqUsedRing };
     let seen: VirtioRingIndex = rx_used(ready);
     let slot: {0..<8 as usize} = (((seen as u16) as usize) % 8) as {0..<8 as usize};
-    used.ring[slot].id = id;
-    used.ring[slot].len = 74;
-    used.idx = virtio_ring_index_next(seen);
+    unsafe {
+        used.ring[slot].id = id;
+        used.ring[slot].len = 74;
+        used.idx = virtio_ring_index_next(seen);
+    }
     atomic_word_store(&virtio_rx_irq_flag, 1);
     return net_rx_acquire(ready);
 }
@@ -402,7 +419,7 @@ fn virtio_fixture_attach_registers(phase: borrow BootPhase[boot], address: usize
     }
 }
 
-fn run_driver_case(reply_timeout: bool) !{may_block} {
+fn run_driver_case(reply_timeout: bool) !{unsafe, may_block} {
     let address: usize = fake_registers_claim();
     check(address > 0 && address < 0x80000000, "native fake MMIO must fit the legacy i32 base");
     let phase = boot_phase_mint();
@@ -413,8 +430,10 @@ fn run_driver_case(reply_timeout: bool) !{may_block} {
     boot_once_set(&rp1_dma_pci_offset, phase, 0);
     boot_phase_end(phase);
     // A modern transport offering queues of eight.
-    fake_registers().words[1] = 2;
-    fake_registers().words[13] = 8;
+    unsafe {
+        fake_registers().words[1] = 2;
+        fake_registers().words[13] = 8;
+    }
     match net_init() {
         NetInitResult::Ready(cap) => { run_initialized_case(cap, reply_timeout); }
         NetInitResult::Failed => { check(false, "fake transport initialization failed"); }
@@ -428,7 +447,7 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
 
     let seen0: VirtioRingIndex = tx_used_shadow(ready);
     reset_clock(-1, 100000, seen0);
-    (*tx_used()).idx = virtio_ring_index_next(seen0);
+    unsafe { (*tx_used()).idx = virtio_ring_index_next(seen0); }
     expect_completed(seen0);
     check(atomic_word_load(&waits) == 0, "already-complete needs no wake");
     reset_clock(12000, 1, seen0);
@@ -490,13 +509,15 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
           fake_registers().words[20] == notify_before && atomic_word_load(&timeout_logs) == 1,
           "later standalone sends leave descriptor, payload and notification unchanged");
     // Even a late used entry and IRQ cannot revive the disabled queues.
-    (*tx_used()).idx = virtio_ring_index_next(tx_used_shadow(ready));
+    unsafe { (*tx_used()).idx = virtio_ring_index_next(tx_used_shadow(ready)); }
     let late_rx: *VirtqUsedRing = unsafe { atomic_word_load(&virtio_net_used_addr[0]) as *VirtqUsedRing };
     let late_seen: VirtioRingIndex = rx_used(ready);
     let late_slot: {0..<8 as usize} = (((late_seen as u16) as usize) % 8) as {0..<8 as usize};
-    late_rx.ring[late_slot].id = 0;
-    late_rx.ring[late_slot].len = 74;
-    late_rx.idx = virtio_ring_index_next(late_seen);
+    unsafe {
+        late_rx.ring[late_slot].id = 0;
+        late_rx.ring[late_slot].len = 74;
+        late_rx.idx = virtio_ring_index_next(late_seen);
+    }
     atomic_word_store(&virtio_rx_irq_flag, 1);
     let ready = match net_rx_acquire(ready) {
         NetRxAcquire::None(cap) => { cap }
@@ -527,7 +548,7 @@ fn boot_once_unwritten_stop() {
 // parked waiters; this native harness parks none.
 fn task_mutex_wake(address: usize) {}
 // #1586: the kernel's sleeping acquire; this harness has no task to sleep.
-fn task_mutex_acquire(m: *TaskMutex @ id)
+fn task_mutex_acquire(m: &TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
     task_mutex_spin(m, 0);
 }

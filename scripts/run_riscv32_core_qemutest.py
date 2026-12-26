@@ -86,6 +86,7 @@ user word with one access.
 
 Every boot starts in RAM that is not 0 (harness.used_ram, #2514); --controls
 plants an entry that leaves the static stacks' preempt words as they are."""
+import concurrent.futures
 import json
 import os
 import re
@@ -122,9 +123,8 @@ ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
     "kernel_idle_%s_reenter" % why
     for why in ("exit", "block", "yield", "tick", "boot")]
 # What the assembly enters, and where a wfi may stand: the kernel harness's
-# names, the two trap roots, and neutral code's park.
-ASM_ENTRIES = (harness.ASM_ENTRIES + harness.USER_ENTRY_ENTRIES
-               + " riscv_trap_exception riscv_trap_interrupt")
+# names, and neutral code's park.
+ASM_ENTRIES = harness.ASM_ENTRIES + harness.USER_ENTRY_ENTRIES
 WFI_SYMBOLS = (harness.WFI_SYMBOLS + " cpu_wait_for_interrupt")
 MODE = b"takibi kernel: S-mode\n"
 READY = b"core: boot thread ready"
@@ -371,8 +371,8 @@ PLANTS = [
      "    stack_window_open(open);\n", "",
      b"the pages did not run out first", PASS),
     ("no-sleep", "an idle hart that never sleeps",
-     "    core_passes = core_passes + 1;\n",
-     "    core_passes = core_passes + 1;\n    interrupt_notify();\n",
+     "    atomic_word_fetch_add(&core_passes, 1);\n",
+     "    atomic_word_fetch_add(&core_passes, 1);\n    interrupt_notify();\n",
      b"the idle hart did not sleep", PASS_KEY),
     ("deaf", "a UART receive interrupt left off",
      "    irq_uart_rx_unmask();\n", "", None, PASS_KEY),
@@ -673,7 +673,7 @@ def compile_core(takibi, out, main, cwd=ROOT):
         CORE + "standin.tkb", "kernel/arch/riscv/lib/int64.tkb", main,
         "--target", harness.TRIPLE, "--arch-dir", compile_check.ARCH_DIR,
         "--features", "+m,+a", "--regions", "--check-unused-file", main,
-        "-o", obj]
+        "-o", obj, "--facts", obj + ".facts"] + harness.caller_rules(main)
     for entry in ENTRIES:
         command += ["--external-entry", entry]
     harness.run(command, cwd)
@@ -731,8 +731,9 @@ def compile_only(takibi, out):
     program_build(takibi, os.path.join(out, "program"))
     roots = {"kernel": MAIN, "slides-qemu": SLIDES_QEMU_MAIN,
              "slides": SLIDES_MAIN, "soc-program": SOC_PROGRAM_MAIN}
-    for name, main in roots.items():
-        compile_core(takibi, os.path.join(out, name), main)
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        list(pool.map(lambda root: compile_core(
+            takibi, os.path.join(out, root[0]), root[1]), roots.items()))
     report_pass("riscv32-core-compile", "the riscv32 core compiles with each "
                 "of its roots, and so do its programs", compiles=len(roots) + 6)
     return 0

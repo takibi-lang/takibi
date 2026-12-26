@@ -172,9 +172,14 @@ private fn pool_walk_init() -> bool !{unsafe} {
             let RegionBytes::Assumed(chunk) = page_run_into_region(run_owner) else {};
             let guard = pool_walk_lock();
             let mut grown: bool = false;
-            match region_pool_grow(guard, chunk) {
+            match region_pool_grow(guard, chunk, POOL_WALK_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(PoolWalkItem)::Grown => { grown = true; }
                 RegionGrow(PoolWalkItem)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, POOL_WALK_CHUNK_PAGES);
+                }
+                RegionGrow(PoolWalkItem)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(base, POOL_WALK_CHUNK_PAGES);

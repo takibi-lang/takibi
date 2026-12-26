@@ -1,8 +1,0 @@
-# file	name	reader -- the production `let mut` globals whose type shows no
-# protection (GitHub issue #1012; docs/GLOBAL_PROTECTION.md). The list only shrinks:
-# scripts/buildcheck_global_protection.py refuses an unlisted unprotected global and a
-# stale row, and the row count is the trust-ledger category unprotected_globals.
-# "unreviewed" rows carry the 2026-10-06 disposition as a starting point (slice 3);
-# a reviewed row reads "read-by NAME[,NAME...]: why", and the build refuses a NAME that
-# is not a non-write use of the global or a file naming it. Being named shows a reader
-# exists; the rest of the cell is a reviewer's claim, not a checked one.

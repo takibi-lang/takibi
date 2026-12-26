@@ -2474,7 +2474,7 @@ fn workload_peer_sleep_progress(step: usize, child: usize) -> usize !{unsafe} {
     }
     if (atomic_word_swap(&workload_peer_sleep_done, 1) != 0) { return 0; }
     let frequency: u64 = counter_frequency();
-    let saved_irq: usize = mutex_irq_save();
+    let saved_irq = irq_mask_take();
     let arm_guard = process_run_lock();
     kernel_process_tick_wake_watch(arm_guard, child);
     let mut armed: WorkloadPeerRecord[0] = workload_peer_take(arm_guard);
@@ -2498,7 +2498,7 @@ fn workload_peer_sleep_progress(step: usize, child: usize) -> usize !{unsafe} {
     let registered: bool = seen.sleep_pid == child;
     workload_peer_put(stop_guard, seen);
     process_run_unlock(stop_guard);
-    mutex_irq_restore(saved_irq);
+    irq_mask_give(saved_irq);
     workload_peer_sleep_finish();
     if (registered && woken_core == SECONDARY_CORE_ID + 1 && first) {
         kernel_boot_log(

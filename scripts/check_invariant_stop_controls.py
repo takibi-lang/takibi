@@ -20,7 +20,7 @@ def main():
     capture = {"schema": "takibi.kernel-stop/v1", "origin": "explicit",
                "caller_return_pc": "0x1084", "elf_sha256": hashlib.sha256(elf).hexdigest(),
                "cpu": 0, "registers": {"elr_el1": "0x10f0"}}
-    instructions = [(0x1080, "bl 0x10c0 <kernel_invariant_stop>", "real_caller")]
+    instructions = [(0x1080, "bl 0x10c0 <kernel_invariant_stop_asm>", "real_caller")]
     cases.note()
     assert reader.resolve(capture, elf, instructions)["call_pc"] == 0x1080
     for name, changed, data, insns in (
@@ -28,7 +28,7 @@ def main():
         ("exception origin", {**capture, "origin": "exception"}, elf, instructions),
         ("missing PC", {**capture, "caller_return_pc": 0}, elf, instructions),
         ("outside text", {**capture, "caller_return_pc": "0x5004"}, elf, instructions),
-        ("tail boundary", capture, elf, [(0x1080, "b 0x10c0 <kernel_invariant_stop>", "boundary")]),
+        ("tail boundary", capture, elf, [(0x1080, "b 0x10c0 <kernel_invariant_stop_asm>", "boundary")]),
         ("other call", capture, elf, [(0x1080, "bl 0x10c0 <other>", "caller")]),
         ("missing instruction", capture, elf, []),
     ):
@@ -39,6 +39,18 @@ def main():
             pass
         else:
             raise AssertionError(name)
+    wrapper, caller, outer = ({"function": name} for name in ("kernel_invariant_stop", "real_caller", "outer"))
+    for frames in ([wrapper, caller, outer], [caller, outer]):
+        cases.note()
+        assert reader.stopped_function("kernel_invariant_stop_asm", frames) is caller
+    for frames in ([wrapper], [wrapper, {"function": None}], []):
+        cases.note()
+        try:
+            reader.stopped_function("kernel_invariant_stop_asm", frames)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a stop without a caller was accepted")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         ram = b"ordinary RAM"
@@ -55,7 +67,7 @@ def main():
             assert "truncated RAM" in str(error)
         else:
             raise AssertionError("truncated RAM accepted")
-    report_pass("invariant-stop controls", "exact ELF call resolved; stale ELR ignored; wrong ELF, origin, instruction and truncated RAM refused", cases=cases.ran)
+    report_pass("invariant-stop controls", "exact ELF call resolved, past the inlined wrapper; stale ELR ignored; wrong ELF, origin, instruction and truncated RAM refused", cases=cases.ran)
     return 0
 
 

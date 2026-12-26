@@ -25,11 +25,13 @@ What a program put in a register is no evidence of where a trap came from: ask
 
 ## Masking interrupts
 
-The compiler takes every write of `sstatus` or `sie` for one that may unmask
-(#2228). A function whose write only clears enables says `!{masks_irq}`, and
-one that puts back a saved state says `!{restores_saved_irq}`; for
-`sstatus.SIE` use `riscv_interrupts_mask` and `riscv_interrupts_restore`
-(`kernel/arch/riscv/kernel/csr_bits.tkb`).
+`csrci_sstatus_sie` masks and `csrsi_sstatus_sie` unmasks: they change
+`sstatus.SIE` and nothing else, and the compiler knows which is which (#2228).
+Do not write `sstatus` whole for this. The compiler takes every write of
+`sstatus` or `sie` for one that may unmask. A function whose write only clears
+enables says `!{masks_irq}`, and one that puts back a saved state says
+`!{restores_saved_irq}`; for `sstatus.SIE` use `riscv_interrupts_mask` and
+`riscv_interrupts_restore` (`kernel/arch/riscv/kernel/csr_bits.tkb`).
 
 ## Waiting for an interrupt: wfi
 

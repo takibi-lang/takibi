@@ -86,7 +86,7 @@ fn task_mutex_wake(owner: usize) !{unsafe} {
 // the word it read, then sleeps. The registration comes first so the release
 // that claims the bit finds it (TaskMutexAdaptive Register before Unlock). A
 // changed word clears the registration and retries.
-fn task_mutex_acquire(m: *TaskMutex @ id)
+fn task_mutex_acquire(m: &TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection}
         borrows(m) {
     let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {

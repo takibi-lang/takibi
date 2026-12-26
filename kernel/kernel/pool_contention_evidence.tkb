@@ -127,9 +127,14 @@ private fn contention_pool_init() !{unsafe} {
         PageRunAllocResult::Allocated(run_owner) => {
             let RegionBytes::Assumed(chunk) = page_run_into_region(run_owner) else {};
             let guard = contention_pool_lock();
-            match region_pool_grow(guard, chunk) {
+            match region_pool_grow(guard, chunk, CONTENTION_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(ContentionItem)::Grown => { atomic_word_store(&contention_pool_grown, 1); }
                 RegionGrow(ContentionItem)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, CONTENTION_CHUNK_PAGES);
+                }
+                RegionGrow(ContentionItem)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(base, CONTENTION_CHUNK_PAGES);

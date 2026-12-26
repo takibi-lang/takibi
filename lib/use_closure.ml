@@ -190,7 +190,7 @@ let file_references (items : toplevel list) : (string * string) list =
 let direct_uses ?arch_dir (resolved : (string * toplevel list) list) =
   List.map (fun (file, items) ->
     (file, List.filter_map (function
-       | UseDef path ->
+       | UseDef (path, _) ->
            Some (Use_resolver.rewrite_arch_path ~arch_dir ~user:file path)
        | _ -> None) items)) resolved
 

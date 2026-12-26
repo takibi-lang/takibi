@@ -646,6 +646,9 @@ let analyse p (f : func) ~ended ~report =
          | Some (From { authorities = []; data }) ->
              List.filter_map (List.nth_opt arguments) data
          | _ -> [])
+    (* A fact learned under a pool's guard ends with that guard (#2140). *)
+    | Pool { spec = { while_locked = true; _ }; arguments = guard :: _; _ }, Some t
+      when not (holds p t) -> [guard]
     | _ -> [] in
   let tied = Hashtbl.create 4 and tied_locals = Hashtbl.create 4 in
   let each_instr f' = List.iter (fun b -> List.iter f' b.instrs) f.blocks in
@@ -665,8 +668,11 @@ let analyse p (f : func) ~ended ~report =
            | Value v when Hashtbl.mem tied v -> add tied_locals id | _ -> ())
       | Load ({ root = Local id; path; _ }, _, _) when Hashtbl.mem number_locals id ->
           let whole = Hashtbl.mem tied_locals id in
-          if path = [] || not whole then add numbers i.id;
-          if path = [] && whole then add tied i.id
+          (* An owner in the payload of a tied variant is tied as the variant is. *)
+          let all = path = [] || (match path, i.ty with
+            | Case _ :: _, Some t -> Ir_lower.is_owning t | _ -> false) in
+          if all || not whole then add numbers i.id;
+          if all && whole then add tied i.id
       | (Binary _ | Bitnot _ | Compute _ | Convert _ | Aggregate _ | Component _) as op
         when i.ty <> Some Ast.TypeBool && List.exists is_number (op_operands op) ->
           add numbers i.id
@@ -1494,10 +1500,18 @@ let analyse p (f : func) ~ended ~report =
               (* A function with loan_transfer ties its result to another
                  parameter than its body does. The signature decides. *)
               let declared place = match place.base with
+                (* What a guard lends lies in the struct of its lock, which
+                   is another argument (#2509). *)
                 | Of_param n -> List.mem n authorities || List.mem n data
+                    || authorities <> [] && place.under = Guard_held
                 | _ -> true in
               Some (List.fold_left (fun acc place ->
-                if declared place then Refs.union acc (from_caller ?state arguments place) else acc)
+                if not (declared place) then acc
+                else
+                  let lent = from_caller ?state arguments place in
+                  Refs.union acc (if place.under <> Guard_held then lent
+                    else Refs.map (fun r ->
+                      { r with target = { r.target with under = Guard_held } }) lent))
                 Refs.empty places)
           | _ -> None in
         let inside = List.fold_left (fun acc n ->
@@ -1605,7 +1619,7 @@ let analyse p (f : func) ~ended ~report =
         let l = Hashtbl.find loans i.id in
         let fresh = Refs.filter (fun r ->
           (match r.target.base with Of_global _ -> r.loan = None | _ -> false)
-          || reaches_in r.target) l.targets in
+          || r.target.under = Guard_held || reaches_in r.target) l.targets in
         access (if l.exclusive then Lend else Share) fresh
       end;
       set rs;

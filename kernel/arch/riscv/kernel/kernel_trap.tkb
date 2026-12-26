@@ -49,7 +49,6 @@ exception_entry riscv_trap_entry {
     stack_guard_stack: overflow_stack_top;
     stack_guard_handler: riscv_stack_overflow;
 }
-extern fn riscv_trap_split(frame_sp: usize) -> usize;
 
 // The entry's stack guard calls this on this hart's overflow stack, with
 // interrupts masked, for a trap from S whose frame would lie below its stack.

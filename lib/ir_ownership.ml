@@ -120,11 +120,16 @@ let handle_kind p t = match Ir_lower.shape t with
 (* The IR loads a must_use value, or a struct with an owner in it, as a copy.
    For the owner that is a move. A copy of a linear pointer is only the address
    that the next access goes through. *)
+let owner_leaves p = function
+  | Load (_, _, Move) -> true
+  | Load (place, _, Copy) -> parts p place.place_ty <> []
+      && handle_kind p place.place_ty = None
+      && not (Type_inf.is_linear_type place.place_ty
+              || Type_inf.is_affine_type place.place_ty)
+  | _ -> false
+
 let events p op = match op with
-  | Load (place, _, Copy) when parts p place.place_ty <> []
-        && handle_kind p place.place_ty = None
-        && not (Type_inf.is_linear_type place.place_ty
-                || Type_inf.is_affine_type place.place_ty) ->
+  | Load (_, _, Copy) when owner_leaves p op ->
       List.map (function
         | Ir_events.Reads place -> Ir_events.Moves_out place
         | e -> e) (Ir_events.of_op op)
@@ -230,6 +235,8 @@ type form =
       (* at a call that does not return and is no declared stop of the kernel *)
   | Held_in_endless_loop      (* no path leads from there to a return *)
   | Place_may_be_full         (* a put that claims to displace nothing *)
+  | Moved_out_of_memory       (* read from a place that nothing here follows *)
+  | Array_lent_twice          (* to a callee that lends an element of it *)
 
 let form_text = function
   | Used_after_move -> "used after move"
@@ -242,6 +249,8 @@ let form_text = function
   | Held_without_return -> "held at a call that does not return"
   | Held_in_endless_loop -> "held in a loop without an exit"
   | Place_may_be_full -> "put into a place that may be full"
+  | Moved_out_of_memory -> "moved out of memory"
+  | Array_lent_twice -> "one array lent twice"
 
 type finding = {
   func : string;
@@ -573,7 +582,28 @@ let analyse p (f : func) ~report =
                   | _ -> [])
               | _ -> []) arguments }
       | _ -> filled) state in
+  (* A second read of a global, of an element or through a pointer would give
+     the same owner again: only a part of a local remembers that it is gone
+     (GitHub issue #2104). *)
+  let read_out (i : instr) = match i.op with
+    | Load ({ root = Local _; path = []; _ }, _, _) -> ()
+    | Load (place, _, _) when owner_leaves p i.op
+          && not (List.exists (fun (_, _, exact) -> exact) (covered place)) ->
+        let name = Ir_places.place_text defs locals place in
+        let element = List.exists (function Index _ -> true | _ -> false) place.path in
+        add Moved_out_of_memory ~certain:true i.loc name (i.loc, Printf.sprintf
+          "%s value '%s' cannot be moved out of %s: it would stay there and could \
+           be read again. Keep it in a local or in a field of a local, or lend it \
+           to a `borrow` parameter (GitHub issue #2104)"
+          (Ir_lower.kind_word place.place_ty) name
+          (match place.root with
+           | _ when element -> "an array or slice element"
+           | Global _ -> "a global"
+           | Pointee _ -> "what a pointer or reference leads to"
+           | Local _ -> "this place"))
+    | _ -> () in
   let step state (i : instr) =
+    read_out i;
     let state = List.fold_left (event i.loc) state (events p i.op) in
     if p.handles.kinds = [] then state
     else name_handle (destroy i.loc state i.op) i in
@@ -593,7 +623,7 @@ let analyse p (f : func) ~report =
            | Expect_case { value = Value id as o; _ } ->
                (match Ir_places.displaced flow.places o, Hashtbl.find_opt defs id with
                 | Unknown ended, Some { op = Exchange (place, _); _ } ->
-                    let text = Ir_places.text ctx locals place in
+                    let text = Ir_places.place_text defs locals place in
                     let lent = match Hashtbl.find_opt defs id with
                       | Some put -> put.loc.pos_cnum < 0 | None -> false in
                     add Place_may_be_full ~certain:false ?moved_at:ended i.loc text (i.loc,
@@ -692,18 +722,163 @@ let endless_entries (f : func) reached =
       && not (Hashtbl.mem seen a.label)) f.blocks in
     if from_outside || b == List.hd f.blocks then Some b else None) endless
 
+(* The bodies that the compiler writes for regions, pools and protocols are
+   part of the operations; the instructions say what those do. *)
+let is_written (f : func) =
+  let file = Ast.source_file_of_loc f.def_loc in
+  not (Ir_lower.is_generated file)
+
+(* ---- One array of places in two arguments ------------------------------- *)
+
+(* `match place_borrow(a[i])` empties element i for its arm and fills it again
+   after it. The arm cannot use the name `a`, but it could reach the array by
+   another parameter and fill the element, and the value stored there would be
+   lost (GitHub issue #2251). So the two parameters must not be one array.
+
+   What an argument lends: the parameter or other storage it starts from, and
+   the steps to it. A step through a pointer is [None]. *)
+type origin = { from : root; steps : projection option list }
+
+let origins (f : func) =
+  let defs = Hashtbl.create 64 in
+  List.iter (fun (b : block) ->
+    List.iter (fun (i : instr) -> Hashtbl.replace defs i.id i) b.instrs) f.blocks;
+  let rec of_place (p : place) =
+    let steps = List.filter_map (function
+      | Under _ -> None | step -> Some (Some step)) p.path in
+    match p.root with
+    | Local _ | Global _ -> { from = p.root; steps }
+    | Pointee o ->
+        match of_value o with
+        | Some o -> { o with steps = o.steps @ (None :: steps) }
+        | None -> { from = p.root; steps }
+  and of_value = function
+    | Const _ -> None
+    | Value id ->
+        match Hashtbl.find_opt defs id with
+        | Some { op = Load (p, _, _); _ } -> Some (of_place p)
+        | Some { op = Borrow (_, _, p); _ } ->
+            (* `&p.x` leads to the place, as the pointer in a local does. *)
+            let o = of_place p in
+            Some { o with steps = o.steps @ [None] }
+        | Some { op = Convert { operand; _ }; _ } -> of_value operand
+        | _ -> None in
+  of_value
+
+(* Whether one argument is, or holds, what the other one is. Two indices are
+   taken as equal, unless both are constants. *)
+let may_share a b =
+  let rec go a b = match a, b with
+    | Some (Field { field = x; owner = s }) :: a, Some (Field { field = y; owner = t }) :: b ->
+        s <> t || x = y && go a b
+    | Some (Index { index = Const (x, _); _ }) :: a, Some (Index { index = Const (y, _); _ }) :: b ->
+        x = y && go a b
+    | _ :: a, _ :: b -> go a b
+    | [], _ | _, [] -> true in
+  a.from = b.from && go a.steps b.steps
+
+(* The pairs of parameters of each function that have to be two arrays: the
+   function lends an element of the first one, or gives both to a function
+   that does. *)
+let distinct_parameters (program : Ir.program) =
+  let found : (string, (int * int) list) Hashtbl.t = Hashtbl.create 8 in
+  let calls = Hashtbl.create 64 and pending = Queue.create () in
+  let positions (f : func) =
+    let params = List.filter (fun (l : local) ->
+      match l.kind with Param _ -> true | _ -> false) f.locals in
+    (List.length params, fun id ->
+      List.find_index (fun (l : local) -> l.local_id = id) params) in
+  let argument position origin o = match origin o with
+    | Some { from = Local id; _ } -> position id | _ -> None in
+  let add key pairs =
+    let old = Option.value (Hashtbl.find_opt found key) ~default:[] in
+    let all = List.sort_uniq compare (pairs @ old) in
+    if List.compare_lengths all old > 0 then begin
+      Hashtbl.replace found key all; Queue.add key pending end in
+  List.iter (fun (f : func) -> if is_written f then
+    List.iter (fun (b : block) -> List.iter (fun (i : instr) -> match i.op with
+      | Call { callee = Direct key; arguments = _ :: _ :: _; _ } ->
+          Hashtbl.add calls key f
+      | Pool { spec = { name = "__places_restore"; _ }; arguments = array :: _; _ } ->
+          let count, position = positions f in
+          Option.iter (fun p -> add f.key (List.filter_map (fun q ->
+            if q = p then None else Some (min p q, max p q)) (List.init count Fun.id)))
+            (argument position (origins f) array)
+      | _ -> ()) b.instrs) f.blocks) program.functions;
+  (* Pairs of positions are finite, so this ends. *)
+  while not (Queue.is_empty pending) do
+    let key = Queue.pop pending in
+    let pairs = Hashtbl.find found key in
+    List.iter (fun (f : func) ->
+      let _, position = positions f in
+      let origin = origins f in
+      List.iter (fun (b : block) -> List.iter (fun (i : instr) -> match i.op with
+        | Call { callee = Direct k; arguments; _ } when k = key ->
+            add f.key (List.filter_map (fun (p, q) ->
+              match argument position origin (List.nth arguments p),
+                    argument position origin (List.nth arguments q) with
+              | Some p, Some q when p <> q -> Some (min p q, max p q)
+              | _ -> None) pairs)
+        | _ -> ()) b.instrs) f.blocks) (List.sort_uniq compare (Hashtbl.find_all calls key))
+  done;
+  found
+
+let is_place_array t = match Ir_lower.struct_name t with
+  | Some name -> List.exists (fun prefix -> String.starts_with ~prefix name)
+      Region_builtin.place_array_prefixes
+  | None -> false
+
+(* The calls that give one array to such a pair. A callee whose body is not
+   known may be any function. *)
+let lent_twice distinct (f : func) add =
+  let origin = lazy (origins f) and names = lazy (
+    let locals = Hashtbl.create 16 and defs = Hashtbl.create 64 in
+    List.iter (fun (l : local) -> Hashtbl.replace locals l.local_id l) f.locals;
+    List.iter (fun (b : block) ->
+      List.iter (fun (i : instr) -> Hashtbl.replace defs i.id i) b.instrs) f.blocks;
+    (locals, defs)) in
+  let array_type o = match o with
+    | Const (_, t) -> is_place_array t
+    | Value id -> match Hashtbl.find_opt (snd (Lazy.force names)) id with
+        | Some { ty = Some t; _ } -> is_place_array t | _ -> false in
+  let judge (i : instr) callee arguments pairs =
+    let arguments = Array.of_list arguments in
+    List.iter (fun (p, q) ->
+      match Lazy.force origin arguments.(p), Lazy.force origin arguments.(q) with
+      | Some a, Some b when may_share a b ->
+          let locals, defs = Lazy.force names in
+          let name = match arguments.(p) with
+            | Value id -> (match Hashtbl.find_opt defs id with
+                | Some { op = Load (place, _, _) | Borrow (_, _, place); _ } ->
+                    Ir_places.place_text defs locals place
+                | _ -> "a value")
+            | Const _ -> "a value" in
+          add Array_lent_twice ~certain:true ?moved_at:None i.loc name (i.loc, Printf.sprintf
+            "parameters %d and %d of %s are given one array of places ('%s'), and \
+             the callee %s an element of it with place_borrow: the other \
+             parameter could fill the element meanwhile, and that value would be \
+             lost (GitHub issue #2251)" (p + 1) (q + 1)
+            (match callee with Some key -> "'" ^ source_name key ^ "'"
+             | None -> "a function that is not known here") name
+            (if callee = None then "may lend" else "lends"))
+      | _ -> ()) pairs in
+  List.iter (fun (b : block) -> List.iter (fun (i : instr) -> match i.op with
+    | Call { callee = Direct key; arguments; _ } ->
+        Option.iter (judge i (Some key) arguments) (Hashtbl.find_opt distinct key)
+    | Call { callee = Indirect _ | Extern _; arguments = _ :: _ :: _ as arguments; _ } ->
+        let all = List.mapi (fun n o -> (n, array_type o)) arguments in
+        if List.exists snd all then
+          judge i None arguments (List.concat_map (fun (p, a) ->
+            List.filter_map (fun (q, b) ->
+              if p < q && (a || b) then Some (p, q) else None) all) all)
+    | _ -> ()) b.instrs) f.blocks
+
 (* ---- The program -------------------------------------------------------- *)
 
 (* Whether the block ends in a call of a declared stop of the kernel. *)
 let is_stop p (b : block) = match List.rev b.instrs with
   | { op = Call { callee = Direct key | Extern key; _ }; _ } :: _ -> Hashtbl.mem p.stops key
   | _ -> false
-
-(* The bodies that the compiler writes for regions, pools and protocols are
-   part of the operations; the instructions say what those do. *)
-let is_written (f : func) =
-  let file = Ast.source_file_of_loc f.def_loc in
-  not (Ir_lower.is_generated file)
 
 let tables (program : Ir.program) =
   let p = { handles = handles_of program; places = Ir_places.program_of program; stops = Hashtbl.create 8; structs = Hashtbl.create 256; variants = Hashtbl.create 64 } in
@@ -721,6 +896,7 @@ let tables (program : Ir.program) =
 
 let findings (program : Ir.program) =
   let p = tables program in
+  let distinct = distinct_parameters program in
   let found = Hashtbl.create 64 in
   List.iter (fun (f : func) -> if f.blocks <> [] && is_written f then begin
     let reporting = ref false in
@@ -740,7 +916,8 @@ let findings (program : Ir.program) =
     List.iter (fun (b : block) ->
       lose Held_in_endless_loop b.term_loc (Hashtbl.find incoming b.label).parts owed)
       (endless_entries f incoming);
-    unused incoming f add result_error end) program.functions;
+    unused incoming f add result_error;
+    lent_twice distinct f add end) program.functions;
   List.sort compare (Hashtbl.fold (fun x () acc -> x :: acc) found [])
 
 (* One error for each place that the compiler names, however many rows lead

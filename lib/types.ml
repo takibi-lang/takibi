@@ -126,6 +126,15 @@ exception TypeError of Ast.loc * string
    one. *)
 exception MultiTypeError of (Ast.loc * string) list
 
+(* Run [f] for the construct at [loc]. A rule that knows no location raises at
+   Lexing.dummy_pos; the innermost construct around it gives one, so the message
+   names a line (GitHub issues #1873, #2461). *)
+let at loc f =
+  try f () with
+  | TypeError (pos, message)
+    when Ast.source_file_of_loc pos = "" && Ast.source_file_of_loc loc <> "" ->
+      raise (TypeError (loc, message))
+
 let next_id = ref 0
 let next_static_id = ref 0
 
@@ -308,9 +317,10 @@ let rec occurs rv = function
   | TIndexedStruct _           -> false
   | TSingleton (t, _)          -> occurs rv t
   | TMultiple (_, t)           -> occurs rv t
+  | TRefinedInt (_, _, t)      -> occurs rv t
   | TVariant (_, _, ts)        -> List.exists (occurs rv) ts
-  | TStruct _ | TView _ -> false
-  | _                          -> false
+  | TBool | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64 | TU16Be | TU32Be
+  | TIsize | TUsize | TVoid | TSrcLoc | TStruct _ | TView _ -> false
 
 let rec function_effect_rows t =
   match repr t with
@@ -741,6 +751,12 @@ and unify_inner t1 t2 =
           (sort_name sort1) (sort_name sort2)))
       end;
       unify body1 (subst_in_ty binder2 binder1 body2)
+  (* `a + a` for a `let a = 3;` whose type is still open. *)
+  | TVar a, TVar b when a == b -> ()
+  (* `x = x & 1` before the width of x is known: a part of the values of x
+     goes into x, whatever its type will be. *)
+  | TRefinedInt (_, _, base), TVar rv
+    when (match repr base with TVar b -> b == rv | _ -> false) -> ()
   | TVar rv, t | t, TVar rv ->
       (match !rv with
        | Link t' -> unify t' t
@@ -1116,8 +1132,8 @@ let rec of_ast_in_scope scope = function
          yet (GitHub issue #207)" name))
   | Ast.TypeIntLit _ ->
       raise (TypeError (Lexing.dummy_pos,
-        "BUG: a bare generic value argument reached type inference \
-         unresolved -- Monomorphize.run should have substituted it"))
+        "a number stands where a type is needed; a value parameter of a \
+         generic is a number (GitHub issue #2461)"))
   | Ast.TypeArraySym _ ->
       raise (TypeError (Lexing.dummy_pos,
         "BUG: a symbolic generic array size reached type inference \
@@ -1286,7 +1302,7 @@ type func_info = {
 
 type enum_info = {
   underlying : Ast.type_expr;         (* u8 / u16 / u32 / u64 *)
-  variants   : (string * int) list;   (* [(variant_name, discriminant_value); ...] *)
+  variants   : (string * Exact_int.integer) list;   (* [(variant_name, discriminant_value); ...] *)
 }
 
 (* Issue #1249: every sizeof folded into a type position (an array length

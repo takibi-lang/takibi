@@ -5,6 +5,17 @@ open Ast
 
 exception Error of string
 
+(* Where the construct stands whose code generation raised [Error]: the
+   innermost statement or declaration. None: the message says it itself, or
+   nothing does (GitHub issue #2461). *)
+let error_loc : Lexing.position option ref = ref None
+
+let within loc f =
+  try f () with
+  | Error _ as failure ->
+      if !error_loc = None && Ast.source_file_of_loc loc <> "" then error_loc := Some loc;
+      raise failure
+
 let context = global_context ()
 (* GitHub issue #326: a ref, not a plain value, so gen_program can dispose
    and recreate it at the start of every compilation. bin/main.exe only ever
@@ -130,6 +141,9 @@ let struct_lltypes : (string, lltype) Hashtbl.t = Hashtbl.create 8
 let struct_fields  : (string, (string * Ast.type_expr) list) Hashtbl.t = Hashtbl.create 8
 (* Struct type-level alignment registry: name -> N (set when struct has align(N)) *)
 let struct_alignments : (string, int) Hashtbl.t = Hashtbl.create 4
+(* GitHub issue #2075: every tuple type that was lowered, so that
+   Type_layout.check_against_codegen can compare its layout. *)
+let lowered_tuples : (Ast.type_expr list, unit) Hashtbl.t = Hashtbl.create 8
 (* GitHub issue #362: AST field position -> LLVM member position. They
    differ whenever inter-field alignment padding was emitted, so every
    GEP has to go through this rather than counting declared fields. *)
@@ -335,8 +349,11 @@ let function_sections_enabled = ref false
    global state to the same unconfigured defaults a fresh compiler process has;
    the next gen_program recreates its module and therefore also drops the old
    module's triple and data layout. *)
+let configured_cpu = ref ""
+
 let reset_target () =
   target_data := None;
+  configured_cpu := "";
   configured_target_triple := "";
   configured_datalayout_str := "";
   frame_pointers_enabled := false;
@@ -345,7 +362,10 @@ let reset_target () =
 (* Enum underlying type registry: enum name -> underlying Ast type (u8/u16/u32/u64) *)
 let enum_underlying  : (string, Ast.type_expr) Hashtbl.t = Hashtbl.create 8
 (* Enum variant registry: enum name -> [(variant_name, discriminant_value)] *)
-let enum_variants_tbl: (string, (string * int) list) Hashtbl.t = Hashtbl.create 8
+(* The constant of [value] at an integer type that holds it. *)
+let const_exact ty value = const_of_int64 ty (Exact_int.pattern value) true
+
+let enum_variants_tbl: (string, (string * Exact_int.integer) list) Hashtbl.t = Hashtbl.create 8
 (* Non-exhaustive flag: enum name -> bool (true = has _ marker, int->enum cast skips trap) *)
 let enum_nonexhaustive: (string, bool) Hashtbl.t = Hashtbl.create 8
 (* Immutable global constant registry: name -> (declared_type, initializer_expr).
@@ -510,6 +530,12 @@ let rec ty_str = function
    Everything DI-related elsewhere in this file (gen_func / gen_stmt / gen_program)
    checks !debug_info_enabled first and is a no-op when -g was not passed. *)
 let debug_info_enabled = ref false
+
+(* The program's extern functions. An `inline` wrapper of one extern call is
+   inlined in -g builds too: the assembly behind it may read its return
+   address or its caller's frame, and must see the same caller in both
+   builds (GitHub issue #2137). *)
+let extern_names = ref Extern_call.Names.empty
 let dibuilder_opt : Llvm_debuginfo.lldibuilder option ref = ref None
 let di_compile_unit : Llvm.llmetadata option ref = ref None
 (* GitHub issue #326: the primary_file enable_debug_info was first called
@@ -1244,6 +1270,7 @@ let apply_mmu_off_strict_align () =
 let setup_target ?(triple = "") ?(cpu = "") ?(features = "") () =
   let _ = Llvm_all_backends.initialize () in
   configured_features := features;
+  configured_cpu := cpu;
   let triple = if triple = "" then Llvm_target.Target.default_triple () else triple in
   set_target_triple triple !the_module;
   let target  = Llvm_target.Target.by_triple triple in
@@ -1446,7 +1473,8 @@ let keep_memcpys_inline () =
                                folding bounds-check icmp uge i, N to false
      * constraint-elimination: stronger constraint-based elimination (deduplicates range checks)
      * always-inline        : honor Takibi `inline fn` without enabling default<O2>/loop-idiom
-                              (disabled for -g builds to keep GDB stepping/locals stable)
+                              (in -g builds only for a wrapper of one extern call, to keep
+                              GDB stepping/locals stable: see [extern_names])
      * simplifycfg          : final cleanup of dead blocks
    - Release builds then split aggregate selects and phis
      (split_aggregate_merges, #893) and run early-cse,simplifycfg again. *)
@@ -1460,8 +1488,10 @@ let run_optimizations machine =
     | Error msg -> raise (Error (Printf.sprintf "IR optimization failed: %s" msg))
   in
   if !debug_info_enabled then
+    (* Only extern wrappers carry alwaysinline here ([extern_names]). *)
     run "function(mem2reg,early-cse,simplifycfg,\
-                  correlated-propagation,constraint-elimination,simplifycfg)"
+                  correlated-propagation,constraint-elimination,simplifycfg),\
+         always-inline"
   else begin
     (* Private indexed wrappers retain a real proof through a loan transfer.
        Scalar replacement before and after inlining removes their stack
@@ -1730,6 +1760,75 @@ let emit_riscv_cache_range insn ptr len =
 let usize_bitwidth () = integer_bitwidth (usize_lltype ())
 let isize_bitwidth () = integer_bitwidth (isize_lltype ())
 
+(* The alignment that a declared `align(N)` gives a value of this type, its
+   own or that of a part (GitHub issues #362, #2075). LLVM has nowhere to
+   record it, so storage of the type must ask here. None: LLVM's natural
+   alignment is right. struct_alignments holds structs and variants. *)
+let rec declared_align = function
+  | TypeNamed n | TypeIndexed (n, _) -> Hashtbl.find_opt struct_alignments n
+  | TypeVariant (n, _, targs) ->
+      Hashtbl.find_opt struct_alignments (Generic_variant.instance_name n targs)
+  | TypeTuple ts -> List.fold_left (fun acc t -> max acc (declared_align t)) None ts
+  | TypeArray (t, _) | TypeIo t | TypeSingleton (t, _) | TypeExists (_, _, t)
+  | TypeRefined (_, _, t, _) | TypeMultiple (_, t) | TypeBorrow t | TypeSink t ->
+      declared_align t
+  | _ -> None
+
+let effective_align dl ty llty =
+  max (Option.value (declared_align ty) ~default:1)
+    (Llvm_target.DataLayout.abi_align llty dl)
+
+let align_up n a = if a <= 1 then n else ((n + a - 1) / a) * a
+
+(* The LLVM members of an unpacked aggregate with explicit padding, the
+   member that holds each part, and the alignment of the whole; None when
+   LLVM's own layout puts every part where it belongs. [plain] is that own
+   layout. Structs, variants and tuples are laid out here and nowhere else. *)
+let explicit_members dl plain (parts : (Ast.type_expr * lltype) list) align_opt =
+  let natural llty = Llvm_target.DataLayout.abi_align llty dl in
+  if not (List.exists (fun (ty, llty) ->
+            effective_align dl ty llty > natural llty) parts)
+     && Option.value align_opt ~default:1 <= natural plain
+  then None
+  else begin
+    let members = ref [] and count = ref 0 and offset = ref 0 in
+    let most = ref (Option.value align_opt ~default:1) in
+    let add llty = members := llty :: !members; incr count in
+    let index_of = List.map (fun (ty, llty) ->
+      let want = effective_align dl ty llty in
+      most := max !most want;
+      let at = align_up !offset want in
+      if at > !offset then add (array_type (i8_type context) (at - !offset));
+      let index = !count in
+      add llty;
+      offset := at + Int64.to_int (Llvm_target.DataLayout.abi_size llty dl);
+      index) parts in
+    Some (Array.of_list (List.rev !members), Array.of_list index_of, !most)
+  end
+
+(* Tail padding makes the size a multiple of the alignment, which keeps every
+   element of an ARRAY of the type aligned. *)
+let with_tail_padding dl mk members align =
+  let llty = mk members in
+  let size = Int64.to_int (Llvm_target.DataLayout.abi_size llty dl) in
+  if align_up size align = size then llty
+  else mk (Array.append members
+             [| array_type (i8_type context) (align_up size align - size) |])
+
+(* GitHub issue #2075: the layout of a variant (tag and payloads) or a tuple:
+   its LLVM type, the member of each part, and an alignment above LLVM's. *)
+let aggregate_layout (parts : (Ast.type_expr * lltype) list) =
+  let own = Array.of_list (List.map snd parts) in
+  let plain = struct_type context own in
+  let explicit = match !target_data with
+    | Some dl when not !Range_obligation.fault_aggregate_align ->
+        Option.map (fun part -> dl, part) (explicit_members dl plain parts None)
+    | _ -> None in
+  match explicit with
+  | None -> (plain, Array.init (Array.length own) Fun.id, None)
+  | Some (dl, (members, index_of, align)) ->
+      (with_tail_padding dl (struct_type context) members align, index_of, Some align)
+
 let rec ltype_of_ast_with_query_loc query_loc = function
   | TypeBool        -> i1_type  context
   | TypeI8  | TypeU8  -> i8_type  context
@@ -1801,8 +1900,10 @@ let rec ltype_of_ast_with_query_loc query_loc = function
          anonymous struct, passed/returned by value like TypeSlice's fat
          value just above -- LLVM's ABI lowering handles by-value
          aggregates on both targets. *)
-      struct_type context
-        (Array.of_list (List.map (ltype_of_ast_with_query_loc query_loc) ts))
+      Hashtbl.replace lowered_tuples ts ();
+      let (llty, _, _) = aggregate_layout
+          (List.map (fun t -> t, ltype_of_ast_with_query_loc query_loc t) ts) in
+      llty
   | TypeBorrow t | TypeSink t -> ltype_of_ast_with_query_loc query_loc t
   | TypeBorrowMut _ -> pointer_type context
   | TypeAlignedPtr _ -> pointer_type context
@@ -1834,6 +1935,22 @@ let rec ltype_of_ast_with_query_loc query_loc = function
          Monomorphize.run should have substituted it")
 
 let ltype_of_ast ty = ltype_of_ast_with_query_loc None ty
+
+(* The LLVM member that holds component i of a tuple: padding members make
+   the two numbers differ. *)
+let tuple_members ts =
+  let (_, index_of, _) = aggregate_layout (List.map (fun t -> t, ltype_of_ast t) ts) in
+  index_of
+
+(* What storage of this type must be given with set_alignment. The declared
+   alignment of a tuple's part may be below the natural one of the tuple, so
+   a tuple needs it only when its layout is explicit. *)
+let rec storage_align = function
+  | TypeExists (_, _, t) | TypeBorrow t | TypeSink t -> storage_align t
+  | TypeTuple ts ->
+      let (_, _, align) = aggregate_layout (List.map (fun t -> t, ltype_of_ast t) ts) in
+      align
+  | ty -> declared_align ty
 
 (* DWARF Attribute Type Encoding constants (DWARF5 spec section 7.8, table 7.11).
    Llvm_debuginfo has no named enum for these -- they're stable spec constants,
@@ -1998,9 +2115,9 @@ let rec ditype_of_ast (dib : Llvm_debuginfo.lldibuilder) (file : llmetadata) (ty
                 let elements =
                   Hashtbl.find enum_variants_tbl sname
                   |> List.map (fun (vname, value) ->
-                    Llvm_debuginfo.dibuild_create_enumerator dib
+                    Llvm_ext.dibuild_create_enumerator dib
                       ~name:(sname ^ "::" ^ vname)
-                      ~value
+                      ~value:(Exact_int.pattern value)
                       ~is_unsigned:(di_is_unsigned ut))
                   |> Array.of_list
                 in
@@ -2387,6 +2504,58 @@ let abi_param_lltype_of_ast ty =
 
 (* An alloca at the top of the current function's entry block, so a call
    inside a loop does not grow the stack. *)
+(* The storage of a local. The frame offsets of LLVM are signed 32-bit
+   numbers: above that it aborts, or splits a value into its elements for
+   minutes. *)
+let max_local_bytes = 0x4000_0000L
+
+let local_alloca ast_ty name =
+  let llty = ltype_of_ast ast_ty in
+  Option.iter (fun dl ->
+    let size = Llvm_target.DataLayout.abi_size llty dl in
+    if Int64.unsigned_compare size max_local_bytes > 0 then
+      raise (Error (Printf.sprintf
+        "'%s' takes %Lu bytes; a local may take at most %Ld" name size
+        max_local_bytes))) !target_data;
+  build_alloca llty name builder
+
+(* GitHub issue #2567: in a -g build each local keeps its storage, so that the
+   debugger finds it, and LLVM lets two locals share a stack slot only when
+   their lives are marked. [Life] marks the storage of a block's locals: from
+   the declaration to every way out of the block. *)
+let lifetime_mark edge ptr =
+  let size = match !target_data with
+    | Some dl -> Llvm_target.DataLayout.abi_size (Llvm_ext.allocated_type ptr) dl
+    | None -> -1L in
+  let fty = function_type (void_type context) [| i64_type context; pointer_type context |] in
+  let name = "llvm.lifetime." ^ edge ^ ".p0" in
+  let fn = match lookup_function name !the_module with
+    | Some fn -> fn
+    | None -> declare_function name fty !the_module in
+  ignore (build_call fty fn [| const_of_int64 (i64_type context) size true; ptr |] "" builder)
+
+let called_name i = value_name (operand i (num_operands i - 1))
+
+let is_lifetime_mark i =
+  instr_opcode i = Opcode.Call
+  && String.starts_with ~prefix:"llvm.lifetime." (called_name i)
+
+(* Whether every use of the address [p] reads or writes the storage right
+   there. An address that is stored, passed, returned, compared or made part
+   of a slice may outlive the block, so its local gets no mark. *)
+let rec address_stays p =
+  fold_left_uses (fun stays u ->
+    stays &&
+    let i = user u in
+    match classify_value i with
+    | ValueKind.Instruction Opcode.Load -> true
+    | ValueKind.Instruction Opcode.Store -> operand i 0 != p
+    | ValueKind.Instruction Opcode.GetElementPtr -> operand i 0 == p && address_stays i
+    | ValueKind.Instruction Opcode.Call ->
+        is_lifetime_mark i
+        || String.starts_with ~prefix:"llvm.memcpy." (called_name i)
+    | _ -> false) true p
+
 let entry_alloca llty name =
   let f = block_parent (insertion_block builder) in
   let entry = entry_block f in
@@ -2395,7 +2564,9 @@ let entry_alloca llty name =
     | At_end bb -> builder_at_end context bb in
   build_alloca llty name b
 
-let copy_aggregate_inline ?(volatile = false) ~at ~src_align dst src llty =
+(* [dst_align]: LLVM knows the alignment of an alloca or a global and of no
+   other address, and reading it from one is undefined. *)
+let copy_aggregate_inline ?(volatile = false) ?dst_align ~at ~src_align dst src llty =
   let dl = match !target_data with
     | Some dl -> dl
     | None -> raise (Error "BUG: #943 aggregate copy before the data layout") in
@@ -2411,7 +2582,8 @@ let copy_aggregate_inline ?(volatile = false) ~at ~src_align dst src llty =
          const_int (i1_type context) (if volatile then 1 else 0) |]
       "" at in
   let attr n = create_enum_attr context "align" (Int64.of_int (max 1 n)) in
-  add_call_site_attr call (attr (alignment dst)) (AttrIndex.Param 0);
+  let dst_align = match dst_align with Some n -> n | None -> alignment dst in
+  add_call_site_attr call (attr dst_align) (AttrIndex.Param 0);
   add_call_site_attr call (attr src_align) (AttrIndex.Param 1)
 
 (* The argument `v` of AST type `ty` for a slot of LLVM type `slot_ty`. *)
@@ -2423,12 +2595,7 @@ let to_abi_arg ty v slot_ty =
     let llty = type_of v in
     let tmp = entry_alloca llty "arg.copy" in
     Hashtbl.replace private_storage tmp ();
-    (match ty with
-     | TypeNamed sname | TypeIndexed (sname, _) ->
-         (match Hashtbl.find_opt struct_alignments sname with
-          | Some n -> set_alignment n tmp
-          | None -> ())
-     | _ -> ());
+    Option.iter (fun n -> set_alignment n tmp) (storage_align ty);
     (match classify_value v with
      | ValueKind.Instruction Opcode.Load when not (is_volatile v) ->
          let src = operand v 0 in
@@ -2481,12 +2648,7 @@ let sret_slot_for_call ft ret_ast =
   if not (fn_type_has_sret ft ret_ast) then None
   else begin
     let slot = entry_alloca (ltype_of_ast ret_ast) "ret.slot" in
-    (match ret_ast with
-     | TypeNamed sname | TypeIndexed (sname, _) ->
-         (match Hashtbl.find_opt struct_alignments sname with
-          | Some n -> set_alignment n slot
-          | None -> ())
-     | _ -> ());
+    Option.iter (fun n -> set_alignment n slot) (storage_align ret_ast);
     Hashtbl.replace result_slots slot ();
     Hashtbl.replace private_storage slot ();
     Some slot
@@ -2566,6 +2728,7 @@ let shorten_copies_into_locals dl f =
             else if operand i 1 == p && operand i 0 != p then
               (read off len; true)
             else false
+        | Opcode.Call -> is_lifetime_mark i
         | _ -> false) true p in
     if walk a 0L then
       List.iter (fun (call, o, n) ->
@@ -2986,9 +3149,13 @@ let rec coerce ~(src : Ast.type_expr) v (dst : Ast.type_expr) =
       let src_at i t = match src with
         | TypeTuple us when List.length us = List.length ts -> List.nth us i
         | _ -> t in
+      let from = match src with
+        | TypeTuple us when List.length us = List.length ts -> tuple_members us
+        | _ -> tuple_members ts in
+      let into = tuple_members ts in
       let (agg, _) = List.fold_left (fun (agg, i) t ->
-        let cv = build_extractvalue v i "tupc" builder in
-        (build_insertvalue agg (coerce ~src:(src_at i t) cv t) i "tupc" builder, i + 1))
+        let cv = build_extractvalue v from.(i) "tupc" builder in
+        (build_insertvalue agg (coerce ~src:(src_at i t) cv t) into.(i) "tupc" builder, i + 1))
         (undef dst_ll, 0) ts in
       agg
   | TypePtr _ | TypeAlignedPtr _ | TypeRef _ | TypeRefMut _ ->
@@ -3816,6 +3983,14 @@ let function_value name =
       name));
   (TypeFn (param_asts, ret_ast, None), f)
 
+(* What a pointer to a place points to: the checker's rule for a register
+   (#2525), so that accesses through the pointer stay volatile. *)
+let io_pointee is_volatile = function
+  | TypeIo _ as ty -> ty
+  | TypeNamed name as ty when Io_struct_registry.is_io name -> ty
+  | ty when is_volatile -> TypeIo ty
+  | ty -> ty
+
 (* What `*p` reads or writes: the type of the value, and whether the access
    is volatile. Every pointer form is named here and any other type is an
    error: a form that is not known must not store a value at the 32 bits it
@@ -4046,6 +4221,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
 
   | AddrOf inner ->
       (match inner.desc with
+       | Call ("guarded_ref", [_; place]) ->
+           gen_expr locals { e with desc = AddrOf place }
        | Var name ->
            (match local_find_opt locals name with
             | Some (Mut (ast_ty, alloca)) -> (TypePtr ast_ty, alloca)
@@ -4058,10 +4235,10 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                 | None -> raise (Error (Printf.sprintf "cannot take address of '%s'" name)))
        | FieldGet (base_expr, fname) ->
            (match gen_field_access locals base_expr fname with
-            | FieldPlace (field_ty, place, _) ->
+            | FieldPlace (field_ty, place, is_volatile) ->
                 require_place_align e.loc
                   (Printf.sprintf "the address of field '%s'" fname) field_ty place;
-                (TypePtr field_ty, place_ptr place)
+                (TypePtr (io_pointee is_volatile field_ty), place_ptr place)
             | FieldValue _ ->
                 raise (Error (Printf.sprintf
                   "BUG: field '.%s' has no addressable place" fname)))
@@ -4069,9 +4246,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            (* &*p reborrows the existing address; it does not load p's value. *)
            gen_expr locals pointer
        | Index (base, idx) ->
-           let (elem_ty, place, _) = gen_index_place locals base idx inner.loc in
+           let (elem_ty, place, is_volatile) = gen_index_place locals base idx inner.loc in
            require_place_align e.loc "the address of an element" elem_ty place;
-           (TypePtr elem_ty, place_ptr place)
+           (TypePtr (io_pointee is_volatile elem_ty), place_ptr place)
        | _ ->
            raise (Error
              "& requires a variable, struct field, or array/slice element"))
@@ -4435,7 +4612,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              | None -> raise (Error (Printf.sprintf
                  "Unknown enum variant %s::%s" ename vname))
            in
-           (TypeNamed ename, const_int (ltype_of_ast ut) value)
+           (TypeNamed ename, const_exact (ltype_of_ast ut) value)
        | None ->
            let ename = generic_variant_instance_at e.loc ename in
            let layout = variant_case ename vname in
@@ -4534,17 +4711,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          boundaries (GitHub issue #362). Arrays inherit their element's,
          which is what makes an array of aligned structs keep every
          element aligned. *)
-      let rec effective_align t =
-        match t with
-        | TypeNamed n | TypeIndexed (n, _) -> Hashtbl.find_opt struct_alignments n
-        | TypeArray (t', _) -> effective_align t'
-        | _ -> None
-      in
-      let natural = Llvm_target.DataLayout.abi_align elem_llty dl in
-      let al = match effective_align ty with
-        | Some declared -> max declared natural
-        | None -> natural
-      in
+      let al = effective_align dl ty elem_llty in
       check_deferred_align e al;
       (TypeUsize, const_int (ltype_of_ast TypeUsize) al)
 
@@ -4698,7 +4865,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              | TypeRefined (a, b, _, _) ->
                  let rec all_in v =
                    v >= b
-                   || (List.exists (fun (_, dv) -> dv = v) variants
+                   || (List.exists (fun (_, dv) ->
+                         Exact_int.(equal_integer dv (of_int v))) variants
                        && all_in (v + 1))
                  in
                  all_in a
@@ -4710,7 +4878,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
               E, so the code is one of E's; monomorphize.ml has checked E
               is a u8 enum. Only this exact shape in that file is exempt. *)
            let atomic_enum_readback = match src_e.desc with
-             | Cast (TypeU8, { desc = Call ("atomic_word_load", [_]); _ }) ->
+             | Cast (TypeU8, { desc = Call (("atomic_word_load"
+                                            | "atomic_word_load_relaxed"), [_]); _ }) ->
                  !Atomic_enum_registry.file
                  = Some (Ast.source_file_of_loc e.loc)
              | _ -> false in
@@ -4733,7 +4902,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              let ll_ut    = ltype_of_ast ut in
              let sw = build_switch v_coerced bad_bb (List.length variants) builder in
              List.iter (fun (_, value) ->
-               add_case sw (const_int ll_ut value) ok_bb
+               add_case sw (const_exact ll_ut value) ok_bb
              ) variants;
              emit_recorded_trap_block e.loc what ~bad_bb ~ok_bb;
              (TypeNamed ename, v_coerced)
@@ -4958,11 +5127,11 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                crashing the compiler instead of miscompiling. *)
             let ut = Hashtbl.find enum_underlying sname in
             let v  = build_load (ltype_of_ast ut) ep "idx_val" builder in
-            align_access e.loc elem_ty place false v;
+            align_access e.loc elem_ty place is_volatile v;
             (elem_ty, v)
         | TypeNamed _ ->
             let v = build_load (ltype_of_ast elem_ty) ep "idx_val" builder in
-            align_access e.loc elem_ty place false v;
+            align_access e.loc elem_ty place is_volatile v;
             (elem_ty, v)
         | _ ->
             let v = build_load (ltype_of_ast elem_ty) ep "idx_val" builder in
@@ -5279,8 +5448,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       let comp_tys = List.map fst comps in
       let tuple_ty = TypeTuple comp_tys in
       let agg_llty = ltype_of_ast tuple_ty in
+      let members = tuple_members comp_tys in
       let (agg, _) = List.fold_left (fun (agg, i) (_, cv) ->
-        (build_insertvalue agg cv i "tup" builder, i + 1)
+        (build_insertvalue agg cv members.(i) "tup" builder, i + 1)
       ) (undef agg_llty, 0) comps in
       (tuple_ty, agg)
 
@@ -5319,6 +5489,11 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         | Ok asm -> asm
         | Error message -> raise (Error message)
       in
+      (* LLVM's assembler refuses `smc` for its generic core, without a line. *)
+      if String.starts_with ~prefix:"smc " asm && List.mem !configured_cpu [""; "generic"]
+         && not (List.mem "+el3" (String.split_on_char ',' !configured_features)) then
+        raise (Error (name ^ " needs a target with EL3: name its core in --cpu, \
+                              or +el3 in --features"));
       let ity = usize_lltype () in
       let values = Array.of_list (List.map (fun arg_e ->
         gen_expr_as locals TypeUsize arg_e) args) in
@@ -5416,6 +5591,24 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              else (assert is_x86_64; "movq $1, ($0)") in
            let inline = const_inline_asm fty asm "r,r,~{memory}" true false in
            ignore (build_call fty inline [| a; v |] "" builder);
+           (TypeVoid, const_null (i1_type context))
+       | Atomic_spec.Load, Atomic_spec.Relaxed, [addr_e] ->
+           (* GitHub issue #2182: an LLVM atomic, so that every target picks
+              its ordinary load or store and LLVM may neither split nor
+              repeat it. *)
+           let (_, a) = gen_expr ~expected_ty:TypeUsize locals addr_e in
+           let p = build_inttoptr a (pointer_type context) "atomic.addr"
+             builder in
+           let v = build_load ity p "atomic.load" builder in
+           Llvm_ext.set_relaxed v (integer_bitwidth ity / 8);
+           (TypeUsize, v)
+       | Atomic_spec.Store, Atomic_spec.Relaxed, [addr_e; val_e] ->
+           let (_, a) = gen_expr ~expected_ty:TypeUsize locals addr_e in
+           let v = gen_expr_as locals TypeUsize val_e in
+           let p = build_inttoptr a (pointer_type context) "atomic.addr"
+             builder in
+           Llvm_ext.set_relaxed (build_store v p builder)
+             (integer_bitwidth ity / 8);
            (TypeVoid, const_null (i1_type context))
        | (Atomic_spec.Exchange | Atomic_spec.Fetch_add), ordering,
          [addr_e; val_e] ->
@@ -5641,7 +5834,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         ignore (gen_expr locals { desc = Call (op, [ptr; int (size entry.count)]);
                                   loc = e.loc });
         (TypeVoid, const_null (i1_type context)) in
-      if name = Device_protocol_registry.refresh_at then begin
+      if List.mem name Device_protocol_registry.of_one_element then begin
         (* One element's lines; the cache-range lowering rounds them out to
            whole lines, all inside the line-owned region. *)
         match rest with
@@ -5649,10 +5842,12 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
             let at = { desc = BinOp (Add, field "address",
               { desc = BinOp (Mul, index_e, int (size 1)); loc = e.loc }); loc = e.loc } in
             let ptr = { desc = Cast (TypePtr TypeU8, at); loc = e.loc } in
-            ignore (gen_expr locals { desc = Call ("dma_finish_rx", [ptr; int (size 1)]);
+            let op = if name = Device_protocol_registry.clean_at
+              then "dma_prepare_tx" else "dma_finish_rx" in
+            ignore (gen_expr locals { desc = Call (op, [ptr; int (size 1)]);
                                       loc = e.loc });
             (TypeVoid, const_null (i1_type context))
-        | _ -> raise (Error "refresh_at: wrong arguments")
+        | _ -> raise (Error (name ^ ": wrong arguments"))
       end
       else if name = Device_protocol_registry.clean then cache "dma_prepare_tx"
       else if name = Device_protocol_registry.prepare_rx then cache "dma_prepare_rx"
@@ -5938,7 +6133,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                let from = field_address src idx ("publish.src." ^ fname) in
                let into = field_address dst idx (prefix ^ fname) in
                if classify_type fty = TypeKind.Array then
-                 copy_aggregate_inline ~volatile:true ~at:builder ~src_align:1 into from fty
+                 copy_aggregate_inline ~volatile:true ~at:builder ~src_align:1
+                   ~dst_align:(Llvm_target.DataLayout.abi_align fty
+                                 (Option.get !target_data)) into from fty
                else begin
                  let value = build_load fty from ("publish.v." ^ fname) builder in
                  set_volatile true value;
@@ -6689,6 +6886,8 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
              let fat = load_place ~name:parent_field base_expr.loc ty place
                  is_volatile in
              (ty, value_ll fat, None, is_volatile)
+         | FieldPlace (TypeIo ty, Place (ptr, align), _) ->
+             (ty, ptr, align, true)
          | FieldPlace (ty, Place (ptr, align), is_volatile) ->
              (ty, ptr, align, is_volatile)
          | FieldValue (ty, value) -> (ty, value_ll value, None, false))
@@ -6707,6 +6906,8 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
         (match local_find_opt locals name with
          | Some (Mut (((TypeNamed _ | TypeIndexed _) as ty), ptr)) ->
              (ty, ptr, None, false)
+         | Some (Mut (TypeIo ((TypeNamed _ | TypeIndexed _) as ty), ptr)) ->
+             (ty, ptr, None, true)
          | Some _ ->
              let (ty, value) = gen_expr locals base_expr in
              (ty, value, None, false)
@@ -6714,6 +6915,8 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
              (match Hashtbl.find_opt global_vars name with
               | Some (((TypeNamed _ | TypeIndexed _) as ty), ptr) ->
                   (ty, ptr, None, false)
+              | Some (TypeIo ((TypeNamed _ | TypeIndexed _) as ty), ptr) ->
+                  (ty, ptr, None, true)
               | _ -> let (ty, value) = gen_expr locals base_expr in
                      (ty, value, None, false)))
     | _ -> let (ty, value) = gen_expr locals base_expr in
@@ -6735,11 +6938,16 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
           (fname ^ "_ptr") builder in
         FieldPlace (field_ty,
           Place (field_ptr, field_place_align base_align (TypeNamed sname) llty idx),
-          false)
+          inherited_volatile)
       end
   | _ ->
       let (sname, through_io) = match base_ty with
-        | TypePtr (TypeIo (TypeNamed s)) -> (s, true)   (* field access through *io Struct is volatile *)
+        (* Field access through *io Struct is volatile, whichever way the
+           pointer and the struct are written. *)
+        | TypeSingleton ((TypePtr (TypeIo inner) | TypeAlignedPtr (_, TypeIo inner)), _)
+        | TypePtr (TypeIo inner) | TypeAlignedPtr (_, TypeIo inner)
+          when struct_name_of_type inner <> None ->
+            (Option.get (struct_name_of_type inner), true)
         | _ ->
             (match struct_name_of_type base_ty with
              | Some s -> (s, inherited_volatile)
@@ -6800,14 +7008,14 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
 and field_access_value ~decay loc access name : Ast.type_expr * llvalue =
   match access with
   | FieldValue (ty, value) -> (ty, value_ll value)
-  | FieldPlace (TypeArray (elem_ty, n), place, _) when decay ->
+  | FieldPlace (TypeArray (elem_ty, n), place, is_volatile) when decay ->
       require_place_align loc
         (Printf.sprintf "a pointer or slice to array field '%s'" name) elem_ty place;
       let arr_ty = array_type (ltype_of_ast elem_ty) n in
       let zero = const_int (i32_type context) 0 in
       let ptr = build_in_bounds_gep arr_ty (place_ptr place) [| zero; zero |]
         (name ^ "_decay") builder in
-      (TypePtr elem_ty, ptr)
+      (TypePtr (io_pointee is_volatile elem_ty), ptr)
   | FieldPlace (ty, place, is_volatile) ->
       let value = load_place ~name loc ty place is_volatile |> value_ll in
       let value_ty = match ty with TypeIo inner -> inner | _ -> ty in
@@ -7098,7 +7306,9 @@ let gen_func ?prog_types fdef =
       Some (dib, file, sp)
     end else None
   in
-  let di_subprogram = Option.map (fun (_, _, sp) -> sp) di_ctx in
+  (* The innermost block with locals of its own, or the function. The debugger
+     looks a name up by the block that the program counter is in (#2567). *)
+  let di_scope = ref (Option.map (fun (_, _, sp) -> sp) di_ctx) in
 
   (* Emit an llvm.dbg.declare for an alloca-backed parameter/local so it shows
      up with a real value in gdb. Llvm_debuginfo exposes dbg.declare insertion
@@ -7106,9 +7316,9 @@ let gen_func ?prog_types fdef =
      without those, gdb would have no stable location to inspect. *)
   let declare_var ~is_param ~argno ~name ~ast_ty ~line ~ptr =
     let name = Binding_name.source_name name in
-    match di_ctx with
-    | None -> ()
-    | Some (dib, file, sp) ->
+    match di_ctx, !di_scope with
+    | None, _ | _, None -> ()
+    | Some (dib, file, _), Some scope ->
         (match ditype_for_local dib file ast_ty with
          | None -> ()
          | Some ty ->
@@ -7116,11 +7326,11 @@ let gen_func ?prog_types fdef =
              let var_di =
                if is_param
                then Llvm_debuginfo.dibuild_create_parameter_variable dib
-                      ~scope:sp ~name ~argno ~file ~line ~ty ~always_preserve:true flags
+                      ~scope ~name ~argno ~file ~line ~ty ~always_preserve:true flags
                else Llvm_debuginfo.dibuild_create_auto_variable dib
-                      ~scope:sp ~name ~file ~line ~ty ~always_preserve:true flags ~align_in_bits:0
+                      ~scope ~name ~file ~line ~ty ~always_preserve:true flags ~align_in_bits:0
              in
-             let loc = Llvm_debuginfo.dibuild_create_debug_location context ~line ~column:1 ~scope:sp in
+             let loc = Llvm_debuginfo.dibuild_create_debug_location context ~line ~column:1 ~scope in
              ignore (Llvm_debuginfo.dibuild_insert_declare_at_end dib
                        ~storage:ptr ~var_info:var_di ~expr:(Llvm_debuginfo.dibuild_expression dib [||])
                        ~location:loc ~block:entry_bb))
@@ -7147,13 +7357,7 @@ let gen_func ?prog_types fdef =
 
   (* Apply struct type-level alignment to an alloca if the type has one registered. *)
   let apply_struct_align ast_ty ptr =
-    match ast_ty with
-    | TypeNamed sname | TypeArray (TypeNamed sname, _)
-    | TypeIndexed (sname, _) ->
-        (match Hashtbl.find_opt struct_alignments sname with
-         | Some n -> set_alignment n ptr
-         | None   -> ())
-    | _ -> ()
+    Option.iter (fun n -> set_alignment n ptr) (storage_align ast_ty)
   in
 
   let rec is_debug_aggregate_ty = function
@@ -7209,7 +7413,7 @@ let gen_func ?prog_types fdef =
           declare_var ~is_param:true ~argno:(i + 1) ~name ~ast_ty
             ~line:fdef.def_loc.Lexing.pos_lnum ~ptr
       | _ ->
-          let ptr = build_alloca (ltype_of_ast ast_ty) name builder in
+          let ptr = local_alloca ast_ty name in
           apply_struct_align ast_ty ptr;
           let inst = build_store
               (from_abi_slot ast_ty (param f i)) ptr builder in
@@ -7220,11 +7424,15 @@ let gen_func ?prog_types fdef =
     end
   ) (List.combine fdef.params binding_resolution.param_ids) param_abi_types;
 
+  (* The declaration of each local for the debugger, made when its `let` is
+     generated, since it belongs to the block that is open then. *)
+  let undeclared : (int, unit -> unit) Hashtbl.t = Hashtbl.create 16 in
+
   (* Pre-alloca every mutable Let declared in the body *)
   List.iter (fun (binding_id, (name, ty_opt, let_loc, align_opt)) ->
     let ast_ty = res_binding binding_id name ty_opt in
     if not (is_erased_view_type ast_ty) then begin
-      let ptr = build_alloca (ltype_of_ast ast_ty) name builder in
+      let ptr = local_alloca ast_ty name in
       (* An explicit `let ... align(N)` wins over the type's own struct-level
          alignment (if any) -- same precedence as the global case (see
          gen_global's eff_align). *)
@@ -7234,14 +7442,15 @@ let gen_func ?prog_types fdef =
       Hashtbl.add mutable_let_allocas binding_id (ast_ty, ptr);
       Hashtbl.replace locals.values binding_id (Mut (ast_ty, ptr));
       if not (is_for_counter name) then
-        declare_var ~is_param:false ~argno:0 ~name ~ast_ty
-          ~line:let_loc.Lexing.pos_lnum ~ptr
+        Hashtbl.replace undeclared binding_id (fun () ->
+          declare_var ~is_param:false ~argno:0 ~name ~ast_ty
+            ~line:let_loc.Lexing.pos_lnum ~ptr)
     end
   ) mutable_let_decls;
 
   List.iter (fun (binding_id, name, ast_ty, _) ->
     if not (Hashtbl.mem mutable_pattern_allocas binding_id) then begin
-      let ptr = build_alloca (ltype_of_ast ast_ty) (name ^ ".payload") builder in
+      let ptr = local_alloca ast_ty (name ^ ".payload") in
       apply_struct_align ast_ty ptr;
       Hashtbl.add mutable_pattern_allocas binding_id (ast_ty, ptr)
     end
@@ -7256,11 +7465,12 @@ let gen_func ?prog_types fdef =
         match ast_ty with
         | TypeTuple _ | TypeView _ -> ()
         | _ ->
-            let ptr = build_alloca (ltype_of_ast ast_ty) (name ^ ".dbg") builder in
+            let ptr = local_alloca ast_ty (name ^ ".dbg") in
             apply_struct_align ast_ty ptr;
             Hashtbl.add debug_immutable_allocas binding_id (ast_ty, ptr);
-            declare_var ~is_param:false ~argno:0 ~name ~ast_ty
-              ~line:let_loc.Lexing.pos_lnum ~ptr
+            Hashtbl.replace undeclared binding_id (fun () ->
+              declare_var ~is_param:false ~argno:0 ~name ~ast_ty
+                ~line:let_loc.Lexing.pos_lnum ~ptr)
       end
     ) immutable_let_decls;
 
@@ -7310,20 +7520,57 @@ let gen_func ?prog_types fdef =
      lowered on every exit, not only at the closing brace. *)
   let region_stack : (Ast.stmt * int) list ref = ref [] in
 
+  (* GitHub issue #2567: the storage declared so far in each block that the
+     statement is inside, innermost first, with the loop depth at the block's
+     entry. As with the regions above, a `break` or `continue` ends the lives
+     of the blocks that it leaves; a `return` ends the function's frame. *)
+  let life_stack : (llvalue list ref * int) list ref = ref [] in
+  let begin_life ptr =
+    if !debug_info_enabled then
+      match !life_stack with
+      | (started, _) :: _ -> lifetime_mark "start" ptr; started := ptr :: !started
+      | [] -> () in
+  let begin_local binding_id ptr =
+    begin_life ptr;
+    Option.iter (fun declare -> declare ()) (Hashtbl.find_opt undeclared binding_id);
+    Hashtbl.remove undeclared binding_id in
+  let end_lives started = List.iter (lifetime_mark "end") !started in
+  let leave_lives depth =
+    List.iter (fun (started, entry_depth) ->
+      if entry_depth >= depth then end_lives started) !life_stack in
+  let in_debug_block stmts body =
+    let local (s : Ast.stmt) = match s.desc with
+      | Let _ | LetTuple _ | LetMatch _ -> true
+      | Block _ | UnsafeBlock _ | If _ | While _ | For _ | ForEach _ | Match _
+      | Return _ | Expr _ | Yield _ | Break | Continue | StaticAssert _ -> false in
+    match di_ctx, !di_scope, List.find_opt local stmts with
+    | Some (dib, file, _), (Some scope as outer), Some first ->
+        di_scope := Some (Llvm_debuginfo.dibuild_create_lexical_block dib ~scope ~file
+          ~line:first.loc.Lexing.pos_lnum
+          ~column:(first.loc.Lexing.pos_cnum - first.loc.Lexing.pos_bol + 1));
+        Fun.protect ~finally:(fun () -> di_scope := outer) body
+    | None, _, _ | _, None, _ | _, _, None -> body () in
+  let with_lives body =
+    let started = ref [] in
+    life_stack := (started, Stack.length loop_stack) :: !life_stack;
+    Fun.protect ~finally:(fun () -> life_stack := List.tl !life_stack) body;
+    if block_terminator (insertion_block builder) = None then end_lives started in
+
   (* -- Statement codegen (defined here to access `res` for immutable lets) -- *)
   let rec leave_regions left =
     List.iter (fun (exit, entry_depth) ->
         if left entry_depth then gen_stmt exit) !region_stack
   and gen_stmt (s : Ast.stmt) =
+    within s.loc @@ fun () ->
     (* DWARF: every build_* call after set_current_debug_location auto-attaches
        this location, until the next call changes it -- so one call per statement
        here is enough to tag the whole statement, including nested If/While/For/
        Block bodies (they recurse back into gen_stmt with their own s.loc). *)
-    (match di_subprogram with
-     | Some sp ->
+    (match !di_scope with
+     | Some scope ->
          let line   = s.loc.Lexing.pos_lnum in
          let column = s.loc.Lexing.pos_cnum - s.loc.Lexing.pos_bol + 1 in
-         let loc    = Llvm_debuginfo.dibuild_create_debug_location context ~line ~column ~scope:sp in
+         let loc    = Llvm_debuginfo.dibuild_create_debug_location context ~line ~column ~scope in
          set_current_debug_location builder (metadata_as_value context loc)
      | None -> ());
     (* Skip dead code after a terminator *)
@@ -7383,6 +7630,7 @@ let gen_func ?prog_types fdef =
          | None -> raise (Error (Printf.sprintf "BUG: no alloca for %s" name))
          | Some (alloca_ty, ptr) ->
              local_bind locals name binding_id (Mut (alloca_ty, ptr));
+             begin_local binding_id ptr;
              let preserve_for_debug = !debug_info_enabled && is_debug_aggregate_ty ast_ty in
              Option.iter (init_memory ~preserve_for_debug ptr ast_ty) expr_opt
         )
@@ -7395,12 +7643,14 @@ let gen_func ?prog_types fdef =
          | Some e ->
              let binding_id = stmt_binding_id s 0 in
              let ast_ty = res_binding binding_id name ty_opt in
+             let debug_storage = Hashtbl.find_opt debug_immutable_allocas binding_id in
+             Option.iter (fun (_, ptr) -> begin_local binding_id ptr) debug_storage;
              let (src, v) = gen_expr ~expected_ty:ast_ty locals e in
              if is_erased_view_type ast_ty then
                local_bind locals name binding_id (Imm (ast_ty, erased_view_value ()))
              else begin
                let coerced = coerce ~src v ast_ty in
-               (match Hashtbl.find_opt debug_immutable_allocas binding_id with
+               (match debug_storage with
                 | Some (_, ptr) ->
                     let inst = build_store coerced ptr builder in
                     set_volatile true inst
@@ -7417,11 +7667,16 @@ let gen_func ?prog_types fdef =
         let comp_tys = List.mapi (fun slot n ->
           res_binding (stmt_binding_id s slot) n None) names in
         let tuple_ty = TypeTuple comp_tys in
+        List.iteri (fun slot _ ->
+          let binding_id = stmt_binding_id s slot in
+          Option.iter (fun (_, ptr) -> begin_local binding_id ptr)
+            (Hashtbl.find_opt debug_immutable_allocas binding_id)) names;
         let (src, v) = gen_expr ~expected_ty:tuple_ty locals rhs in
         let v = coerce ~src v tuple_ty in
+        let members = tuple_members comp_tys in
         List.iteri (fun i n ->
           let cty = List.nth comp_tys i in
-          let cv = build_extractvalue v i ("tup_" ^ n) builder in
+          let cv = build_extractvalue v members.(i) ("tup_" ^ n) builder in
           let binding_id = stmt_binding_id s i in
           (match Hashtbl.find_opt debug_immutable_allocas binding_id with
            | Some (_, ptr) ->
@@ -7550,12 +7805,14 @@ let gen_func ?prog_types fdef =
         let (break_bb, _) = Stack.top loop_stack in
         let depth = Stack.length loop_stack in
         leave_regions (fun entry_depth -> entry_depth >= depth);
+        leave_lives depth;
         ignore (build_br break_bb builder)
 
     | Continue ->
         let (_, continue_bb) = Stack.top loop_stack in
         let depth = Stack.length loop_stack in
         leave_regions (fun entry_depth -> entry_depth >= depth);
+        leave_lives depth;
         ignore (build_br continue_bb builder)
 
     | While (cond, body) ->
@@ -7901,7 +8158,7 @@ let gen_func ?prog_types fdef =
                  full list is what matters for add_case below, not this
                  cosmetic label. *)
               (arm, append_block context
-                (Printf.sprintf "match_lit_%d" (List.hd lits)) f)
+                ("match_lit_" ^ Exact_int.to_string (List.hd lits)) f)
           | ArmByteSliceLit _ -> raise (Error
               "BUG: byte-slice arm escaped byte-slice match codegen")
         ) arms in
@@ -7929,7 +8186,7 @@ let gen_func ?prog_types fdef =
           | ArmVariant (ename, vname, _, _) ->
               let value = match variant_name with
                 | Some actual when actual = ename ->
-                    (variant_case ename vname).variant_tag
+                    Exact_int.of_int (variant_case ename vname).variant_tag
                 | Some actual -> raise (Error (Printf.sprintf
                     "BUG: match arm variant '%s' does not match '%s'"
                     ename actual))
@@ -7942,13 +8199,13 @@ let gen_func ?prog_types fdef =
                     in
                     List.assoc vname variants
               in
-              add_case sw (const_int switch_ll_ty value) bb
+              add_case sw (const_exact switch_ll_ty value) bb
           | ArmIntLit (lits, _) ->
               (* One add_case per literal, all pointing at this arm's
                  single shared block (GitHub issue #156's OR-pattern
                  alternation) -- gen_stmt for the body itself still runs
                  exactly once for this block below, not once per literal. *)
-              List.iter (fun lit -> add_case sw (const_int switch_ll_ty lit) bb) lits
+              List.iter (fun lit -> add_case sw (const_exact switch_ll_ty lit) bb) lits
           | ArmWild _ | ArmMiss _ -> ()
           | ArmByteSliceLit _ -> raise (Error
               "BUG: byte-slice arm escaped byte-slice match codegen")
@@ -7990,17 +8247,19 @@ let gen_func ?prog_types fdef =
                       | None -> raise (Error (Printf.sprintf
                           "BUG: no binding identity for variant binder '%s'" name))
                     in
+                    with_lives (fun () ->
                     if is_mutable && not (is_erased_view_type payload_ty) then begin
                       let (_, ptr) = match Hashtbl.find_opt mutable_pattern_allocas binding_id with
                         | Some entry -> entry
                         | None -> raise (Error (Printf.sprintf
                             "BUG: mutable variant binder '%s' was not pre-allocated" name))
                       in
+                      begin_life ptr;
                       ignore (build_store (coerce ~src:payload_ty payload_v payload_ty) ptr builder);
                       local_bind locals name binding_id (Mut (payload_ty, ptr))
                     end else
                       local_bind locals name binding_id (Imm (payload_ty, payload_v));
-                    run_scoped_stmts body;
+                    run_scoped_stmts body);
                     (match old_id with
                      | Some prior -> Hashtbl.replace locals.visible name prior
                      | None -> local_remove locals name)
@@ -8058,7 +8317,9 @@ let gen_func ?prog_types fdef =
           local_bind locals name binding_id (Imm (ast_ty, erased_view_value ()))
         else
           (match Hashtbl.find_opt locals.values binding_id with
-           | Some binding -> local_bind locals name binding_id binding
+           | Some binding ->
+               local_bind locals name binding_id binding;
+               (match binding with Mut (_, ptr) -> begin_local binding_id ptr | Imm _ -> ())
            | None -> raise (Error (Printf.sprintf
                "BUG: no storage for let-match binding '%s'" name)));
         let arms = rewrite_letmatch_arm_bodies name arms in
@@ -8089,7 +8350,9 @@ let gen_func ?prog_types fdef =
       ~finally:(fun () ->
         Hashtbl.reset locals.visible;
         Hashtbl.iter (Hashtbl.add locals.visible) saved)
-      (fun () -> run_stmts_with_future_writes ~before_stmt stmts)
+      (fun () ->
+        in_debug_block stmts (fun () ->
+          with_lives (fun () -> run_stmts_with_future_writes ~before_stmt stmts)))
 
   and run_stmts_with_future_writes ?(before_stmt = fun (_ : Ast.stmt) -> ())
       (stmts : Ast.stmt list) : unit =
@@ -8135,7 +8398,7 @@ let gen_func ?prog_types fdef =
     pending_fallthrough_slice_endpoints := saved_pending_endpoints
   in
 
-  run_stmts_with_future_writes fdef.body;
+  with_lives (fun () -> run_stmts_with_future_writes fdef.body);
 
   (* Ensure the exit block has a terminator *)
   if block_terminator (insertion_block builder) = None then begin
@@ -8158,6 +8421,16 @@ let gen_func ?prog_types fdef =
      failure. *)
   refresh_arg_copies ();
   lower_array_holding_stores f;
+  if !debug_info_enabled then begin
+    let locals = ref [] in
+    iter_instrs (fun i ->
+      if instr_opcode i = Opcode.Alloca then locals := i :: !locals) (entry_block f);
+    List.iter (fun ptr ->
+      if not (address_stays ptr) then
+        List.iter delete_instruction
+          (List.filter is_lifetime_mark (fold_left_uses (fun l u -> user u :: l) [] ptr)))
+      !locals
+  end;
   if not (Llvm_analysis.verify_function f) then begin
     (* verify_function answers yes/no and nothing else, which leaves the
        reader to spot the defect in a dumped function by eye. verify_module
@@ -8263,7 +8536,7 @@ let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false
         | None -> raise (Error (Printf.sprintf "Unknown enum: %s" ename))
       in
       (match List.assoc_opt vname variants with
-       | Some value -> Int64.of_int value
+       | Some value -> Exact_int.pattern value
        | None -> raise (Error (Printf.sprintf "Unknown variant %s::%s" ename vname)))
   | Cast (target_ty, inner) ->
       (* GitHub issue #186: a u16be<->u16 or u32be<->u32 cast folded at
@@ -8325,16 +8598,7 @@ let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false
       in
       (* Same effective-vs-natural distinction as the expression case
          above (issue #362); static_assert must see the same number. *)
-      let rec effective_align t =
-        match t with
-        | TypeNamed n | TypeIndexed (n, _) -> Hashtbl.find_opt struct_alignments n
-        | TypeArray (t', _) -> effective_align t'
-        | _ -> None
-      in
-      let natural = Llvm_target.DataLayout.abi_align elem_llty dl in
-      let al = match effective_align ty with
-        | Some declared -> max declared natural
-        | None -> natural in
+      let al = effective_align dl ty elem_llty in
       check_deferred_align e al;
       Int64.of_int al
   | OffsetOf (ty, field) ->
@@ -8726,10 +8990,7 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
   let gvar = define_global name init !the_module in
   let eff_align = match align_opt with
     | Some _ -> align_opt
-    | None   -> (match ast_ty with
-                 | TypeNamed sname -> Hashtbl.find_opt struct_alignments sname
-                 | TypeArray (TypeNamed sname, _) -> Hashtbl.find_opt struct_alignments sname
-                 | _ -> None)
+    | None   -> storage_align ast_ty
   in
   (match eff_align with Some n -> set_alignment n gvar | None -> ());
   if not is_mutable then set_global_constant true gvar;
@@ -8847,7 +9108,8 @@ let declare_func ?prog_types fdef =
        derived, so nothing outside the module names it either. *)
     if Ast.is_protocol_file (Ast.source_file_of_loc fdef.def_loc) then
       set_linkage Linkage.Internal f;
-    if fdef.is_inline then
+    if fdef.is_inline && (not !debug_info_enabled
+                          || Extern_call.is_wrapper !extern_names fdef) then
       add_function_attr f (create_enum_attr context "alwaysinline" 0L) AttrIndex.Function;
     if fdef.is_noinline then
       add_function_attr f (create_enum_attr context "noinline" 0L) AttrIndex.Function;
@@ -9030,8 +9292,8 @@ let debug_type_metadata () =
       "{\"name\":%s,\"underlying\":%s,\"size\":%Ld,\"cases\":[%s]}"
       (quote name) (quote (ty_str underlying)) size
       (comma_list (fun (case_name, value) ->
-         Printf.sprintf "{\"name\":%s,\"value\":%d}"
-           (quote case_name) value) cases))
+         Printf.sprintf "{\"name\":%s,\"value\":%s}"
+           (quote case_name) (Exact_int.to_string value)) cases))
   in
   let variant_return_abi name llty =
     if starts_with !configured_target_triple "aarch64"
@@ -9121,6 +9383,14 @@ let debug_type_metadata () =
     (quote !configured_target_triple) (String.concat "," enums) (String.concat "," variants)
     (String.concat "," constants)
 
+(* One q register against its frame field. `str` and `ldr` encode an offset up
+   to 255, or a multiple of 16; the frame may have any order, so another offset
+   goes through x9, the scratch of both sequences (GitHub issue #2205). *)
+let emit_frame_q op i offset =
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  if offset <= 255 || offset mod 16 = 0 then a "\t%s\tq%d, [sp, #%d]\n" op i offset
+  else a "\tadd\tx9, sp, #%d\n\t%s\tq%d, [x9]\n" offset op i
+
 (* Shared by gen_exception_entry and gen_exception_restore: the
    restore-frame/eret half, assuming sp already points at the frame AND
    DAIF.I is already masked (both are the caller's responsibility -- see
@@ -9147,7 +9417,7 @@ let emit_exception_restore off total =
   a "\tldr\tx9, [sp, #%d]\n\tmsr\tsp_el0, x9\n" (off "sp_el0");
   a "\tldr\tx9, [sp, #%d]\n\tmsr\ttpidr_el0, x9\n" (off "tpidr_el0");
   for i = 0 to 31 do
-    a "\tldr\tq%d, [sp, #%d]\n" i (off (Printf.sprintf "q%d" i))
+    emit_frame_q "ldr" i (off (Printf.sprintf "q%d" i))
   done;
   a "\tldr\tx9, [sp, #%d]\n\tmsr\tfpsr, x9\n" (off "fpsr");
   a "\tldr\tx9, [sp, #%d]\n\tmsr\tfpcr, x9\n" (off "fpcr");
@@ -9204,7 +9474,7 @@ let gen_aarch64_exception_entry name frame dispatch tail before after_switch gua
   List.iter (fun sysreg -> a "\tmrs\tx9, %s\n\tstr\tx9, [sp, #%d]\n" sysreg (off sysreg))
     ["sp_el0"; "elr_el1"; "spsr_el1"; "tpidr_el0"];
   for i = 0 to 31 do
-    a "\tstr\tq%d, [sp, #%d]\n" i (off (Printf.sprintf "q%d" i))
+    emit_frame_q "str" i (off (Printf.sprintf "q%d" i))
   done;
   List.iter (fun sysreg -> a "\tmrs\tx9, %s\n\tstr\tx9, [sp, #%d]\n" sysreg (off sysreg))
     ["fpsr"; "fpcr"];
@@ -9533,6 +9803,8 @@ let check_parser_sizeof_folds () =
     (List.rev !Types.parser_sizeof_folds)
 
 let gen_program ?prog_types ?diagnostic_event_file prog =
+  error_loc := None;
+  let each f = List.iter (fun item -> within (Ast.toplevel_loc item) (fun () -> f item)) in
   current_runtime_bounds_key := "";
   address_taken_names := [];
   (* The declared-type phase is a required boundary: silently repairing an
@@ -9577,6 +9849,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   Hashtbl.reset struct_lltypes;
   Hashtbl.reset struct_fields;
   Hashtbl.reset struct_alignments;
+  Hashtbl.reset lowered_tuples;
   Hashtbl.reset struct_llvm_field_index;
   Hashtbl.reset struct_is_packed;
   Hashtbl.reset global_const_defs;
@@ -9594,6 +9867,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   end;
   if !debug_info_enabled then setup_debug_info_for_module ();
   current_program_types := prog_types;
+  extern_names := Extern_call.declared prog;
   trap_sites := [];  (* fresh per compilation (and per unit test) *)
   Buffer.clear raw_asm_buf;
   unsafe_depth := 0;
@@ -9617,6 +9891,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   assert_codegen_table_empty "struct_lltypes" struct_lltypes;
   assert_codegen_table_empty "struct_fields" struct_fields;
   assert_codegen_table_empty "struct_alignments" struct_alignments;
+  assert_codegen_table_empty "lowered_tuples" lowered_tuples;
   assert_codegen_table_empty "struct_llvm_field_index" struct_llvm_field_index;
   assert_codegen_table_empty "struct_is_packed" struct_is_packed;
   assert_codegen_table_empty "global_const_defs" global_const_defs;
@@ -9650,10 +9925,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
         let underlying =
           if !Range_obligation.fault_layout_shapes && name = "Skew1574Enum"
           then TypeU32 else underlying in
-        let (_, resolved) = List.fold_left (fun (next, acc) (vname, vopt) ->
-          let v = match vopt with Some v -> v | None -> next in
-          (v + 1, acc @ [(vname, v)])
-        ) (0, []) variants in
+        let resolved = Const_env.enum_values underlying variants in
         Hashtbl.add enum_underlying    name underlying;
         Hashtbl.add enum_variants_tbl  name resolved;
         Hashtbl.add enum_nonexhaustive name is_ne
@@ -9721,39 +9993,17 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
        member. `struct_alignments` therefore records the effective
        alignment rather than only a declared one, which is what carries
        the property up through nesting. *)
-    let declared_align_of ty =
-      let rec go t = match t with
-        | Ast.TypeNamed n | Ast.TypeIndexed (n, _) ->
-            Hashtbl.find_opt struct_alignments n
-        | Ast.TypeArray (t', _) -> go t'
-        | _ -> None
-      in go ty
-    in
-    let align_up n a = if a <= 1 then n else ((n + a - 1) / a) * a in
     (* Does this struct's layout actually differ from the one LLVM would
        produce on its own? It does exactly when something asks for more
        alignment than its type naturally has: a member whose own type
        carries align(N) (directly or inherited), or this struct's declared
        align(N) exceeding what its members give it. Everywhere else the
        computed offsets and LLVM's agree field for field, and the explicit
-       members are pure ABI churn -- see the deferring branch below. *)
-    let needs_explicit_layout dl fields align_opt =
-      let member_wants_more =
-        List.exists (fun (_, ty) ->
-          match declared_align_of ty with
-          | None -> false
-          | Some n -> n > Llvm_target.DataLayout.abi_align (ltype_of_ast ty) dl)
-          fields
-      in
-      let struct_wants_more = match align_opt with
-        | None -> false
-        | Some n ->
-            n > Llvm_target.DataLayout.abi_align
-                  (mk_struct (Array.of_list
-                     (List.map (fun (_, ty) -> ltype_of_ast ty) fields))) dl
-      in
-      member_wants_more || struct_wants_more
-    in
+       members are pure ABI churn -- see the deferring branch below.
+       explicit_members decides it. *)
+    let explicit dl = explicit_members dl (mk_struct field_lltys)
+        (List.map2 (fun (_, ty) llty -> ty, llty) fields
+           (Array.to_list field_lltys)) align_opt in
     let (padded_lltys, llvm_index_of_field, effective_align) =
       match !target_data with
       | None | Some _ when is_packed ->
@@ -9763,7 +10013,9 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
       | None ->
           (field_lltys, Array.init (Array.length field_lltys) (fun i -> i),
            Option.value align_opt ~default:1)
-      | Some dl when not (needs_explicit_layout dl fields align_opt) ->
+      | Some dl -> match explicit dl with
+      | Some layout -> layout
+      | None ->
           (* Nothing here wants more alignment than LLVM already gives it,
              so LLVM's own implicit padding puts every field at exactly the
              offset this code would compute. Emitting that padding as
@@ -9778,45 +10030,10 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
           (field_lltys, Array.init (Array.length field_lltys) (fun i -> i),
            max (Option.value align_opt ~default:1)
                (Llvm_target.DataLayout.abi_align (mk_struct field_lltys) dl))
-      | Some dl ->
-          let members = ref [] in
-          let index_of = Array.make (List.length fields) 0 in
-          let offset = ref 0 in
-          let emitted = ref 0 in
-          let max_align = ref (Option.value align_opt ~default:1) in
-          List.iteri (fun i (_, ty) ->
-            let fllty = field_lltys.(i) in
-            let natural = Llvm_target.DataLayout.abi_align fllty dl in
-            let want = match declared_align_of ty with
-              | Some n -> max n natural
-              | None -> natural
-            in
-            if want > !max_align then max_align := want;
-            let at = align_up !offset want in
-            if at > !offset then begin
-              members := array_type (i8_type context) (at - !offset) :: !members;
-              incr emitted
-            end;
-            index_of.(i) <- !emitted;
-            members := fllty :: !members;
-            incr emitted;
-            offset := at + Int64.to_int (Llvm_target.DataLayout.abi_size fllty dl)
-          ) fields;
-          (Array.of_list (List.rev !members), index_of, !max_align)
     in
-    let llty = mk_struct padded_lltys in
-    (* Tail-pad so sizeof(struct) is a multiple of its alignment, which is
-       what makes an ARRAY of it keep every element aligned. *)
-    let llty =
-      if effective_align <= 1 then llty
-      else match !target_data with
-        | None -> llty
-        | Some dl ->
-            let sz = Int64.to_int (Llvm_target.DataLayout.abi_size llty dl) in
-            let pad = (effective_align - (sz mod effective_align)) mod effective_align in
-            if pad = 0 then llty
-            else mk_struct (Array.append padded_lltys
-                  [| array_type (i8_type context) pad |])
+    let llty = match !target_data with
+      | None -> mk_struct padded_lltys
+      | Some dl -> with_tail_padding dl mk_struct padded_lltys effective_align
     in
     Hashtbl.add struct_lltypes name llty;
     Hashtbl.add struct_fields name fields;
@@ -9831,7 +10048,6 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
      union before Takibi has a settled ABI.  Erased view payloads and
      existential binders add no field; the existential body still does. *)
   let register_variant name cases =
-    let next_field = ref 1 in
     let runtime_fields = ref [] in
     let layouts = List.mapi (fun tag (cname, payload) ->
       let payload_field = match payload with
@@ -9840,10 +10056,8 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
             let runtime_ty = runtime_payload_type schema in
             if is_erased_view_type runtime_ty then None
             else begin
-              let field = !next_field in
-              incr next_field;
-              runtime_fields := !runtime_fields @ [ltype_of_ast runtime_ty];
-              Some field
+              runtime_fields := !runtime_fields @ [runtime_ty, ltype_of_ast runtime_ty];
+              Some (List.length !runtime_fields)
             end
       in
       (cname, {
@@ -9859,9 +10073,15 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
              || name = Generic_variant.instance_name "Skew1580Gen" [Ast.TypeU8]
              || name = Generic_variant.instance_name "Place" [Ast.TypeU16])
       then i64_type context else i32_type context in
-    let fields = tag_llty :: !runtime_fields |> Array.of_list in
-    Hashtbl.replace variant_lltypes name (struct_type context fields);
-    Hashtbl.replace variant_cases_tbl name layouts
+    (* GitHub issue #2075: a payload with a declared align(N) gets it. *)
+    let (llty, member_of, align) =
+      aggregate_layout ((TypeI32, tag_llty) :: !runtime_fields) in
+    Option.iter (Hashtbl.replace struct_alignments name) align;
+    Hashtbl.replace variant_lltypes name llty;
+    Hashtbl.replace variant_cases_tbl name (List.map (fun (cname, layout) ->
+      (cname, { layout with variant_payload_field =
+                  Option.map (Array.get member_of) layout.variant_payload_field }))
+      layouts)
   in
   (* Struct and variant layouts are registered in dependency order: a type
      is laid out after every type it holds by value, whatever order the
@@ -9913,7 +10133,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
          | `Variant cases -> register_variant name cases);
         Hashtbl.replace layout_state name `Done
   in
-  List.iter (function
+  each (function
     | StructDef (name, _, _, _, _, _)
     | OwnedStructDef (name, _, _, _, _, _, _, _, _)
     | VariantDef (name, _, _, _, _) -> register_layout name
@@ -9922,7 +10142,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
      global may start with the address of one declared after it (#2272). *)
   let signatures, others = List.partition (function
     | FuncDef _ | ExternFuncDef _ -> true | _ -> false) prog in
-  List.iter (function
+  each (function
     | FuncDef fdef when Initializer_function.is fdef -> ()  (* no run-time code *)
     | FuncDef fdef                    -> declare_func ?prog_types fdef
     | ConstDef (name, ty, expr, loc) ->
@@ -9997,7 +10217,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
          (String.concat "\n" failures) n)));
   check_parser_sizeof_folds ();
   (* Pass 2: generate function bodies *)
-  List.iter (function
+  each (function
     | FuncDef fdef when Initializer_function.is fdef -> ()
     | FuncDef fdef    -> ignore (gen_func ?prog_types fdef)
     | ConstDef _      -> ()

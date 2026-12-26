@@ -41,11 +41,13 @@ use "kernel/mm/address_space.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/locked_cell.tkb";
+use "kernel/lib/claim_cell.tkb";
 use "kernel/arch/@/kernel/debug_uart.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/printk/number.tkb";
 use "kernel/kernel/workload_profile.tkb";
 use "kernel/kernel/profile_timeline.tkb";
+use "kernel/kernel/user_count_zero.tkb";
 
 // Current limitations (2026-10-20, issues #295 and #831). Keep this list
 // current as call sites change; a limitation that goes stale here is worse
@@ -429,7 +431,7 @@ struct ProcessRecord {
     // a CPU. Saved and restored at the stack handoff, in padding.
     parked_activity: KernelActivity;
     // GitHub issue #1843: the syscall number beside it, also in padding.
-    parked_syscall: u32;
+    parked_syscall: usize;
     deadline_result: usize;
     // GitHub issue #302: wait4()'s status pointer, owned per-slot so a
     // multi-level concurrent wait4() chain delivers each blocked parent's
@@ -627,9 +629,15 @@ private fn process_pool_grow(
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {
             let RegionBytes::Assumed(chunk) = page_run_into_region(run_owner) else {};
-            match region_pool_grow(guard, chunk) {
+            match region_pool_grow(guard, chunk, PROCESS_POOL_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(ProcessRecord)::Grown => { return true; }
                 RegionGrow(ProcessRecord)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, PROCESS_POOL_CHUNK_PAGES);
+                    return false;
+                }
+                RegionGrow(ProcessRecord)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(base, PROCESS_POOL_CHUNK_PAGES);
@@ -1454,16 +1462,18 @@ fn kernel_activity_name(activity: KernelActivity) -> []const u8 {
     }
 }
 
-// GitHub issue #1159: each CPU's activity word, a per_cpu store. The own
-// element is reached under preempt_off; another CPU's only by stopped_read
-// with the world stopped (DDB).
-struct per_cpu KernelActivityCell {
-    private activity: KernelActivity;
+// GitHub issue #1159: each CPU's activity word. An interrupt on the same CPU
+// notes its own activity over the one it took, so both notes are cells
+// (#2182). DDB reads another CPU's with the world stopped, which a per_cpu
+// store admits for plain fields only: this is an ordinary array, and its
+// writers index it with the CPU of their preempt_off block.
+struct KernelActivityCell {
+    private activity: Atomic(KernelActivity);
     // GitHub issue #1843: the number of the syscall the task on this CPU
     // last entered, as its caller passed it (saturated to u32), so an oops
     // with activity=syscall says which one. Written at dispatch only; it
     // goes with its task at the stack handoff, as the activity does.
-    private syscall: u32;
+    private syscall: AtomicWord;
 }
 private let mut kernel_activity: [KernelActivityCell; KERNEL_MAX_CORES];
 private let mut scheduled_process_missing_site: Atomic(KernelActivity);
@@ -1472,47 +1482,55 @@ private let mut scheduled_process_missing_site: Atomic(KernelActivity);
 fn kernel_activity_enter(activity: KernelActivity) -> KernelActivity {
     let mut previous: KernelActivity = KernelActivity::None;
     preempt_off (cpu) {
-        previous = kernel_activity[cpu].activity;
-        kernel_activity[cpu].activity = activity;
+        let cell: &Atomic(KernelActivity) = &kernel_activity[cpu_here_index(cpu)].activity;
+        previous = atomic_enum_load_relaxed(cell);
+        atomic_enum_store_relaxed(cell, activity);
     }
     return previous;
 }
 
 fn kernel_activity_leave(previous: KernelActivity) {
-    preempt_off (cpu) { kernel_activity[cpu].activity = previous; }
+    preempt_off (cpu) {
+        let cell: &Atomic(KernelActivity) = &kernel_activity[cpu_here_index(cpu)].activity;
+        atomic_enum_store_relaxed(cell, previous);
+    }
 }
 
 fn kernel_activity_set(activity: KernelActivity) {
-    preempt_off (cpu) { kernel_activity[cpu].activity = activity; }
+    preempt_off (cpu) {
+        let cell: &Atomic(KernelActivity) = &kernel_activity[cpu_here_index(cpu)].activity;
+        atomic_enum_store_relaxed(cell, activity);
+    }
 }
 
 // Any CPU's word, for a reporter that runs with every CPU stopped.
 fn kernel_activity_of(stopped: borrow MachineStopped[&kernel_world_stop],
         core: {0..<KERNEL_MAX_CORES as usize}) -> KernelActivity {
-    return stopped_read(stopped, kernel_activity[core].activity);
+    let cell: &Atomic(KernelActivity) = &kernel_activity[core].activity;
+    return atomic_enum_load_relaxed(cell);
 }
 
 // GitHub issue #1843: kernel_syscall_dispatch records the number it
 // serves. A separate call from kernel_activity_set(KernelActivity::Syscall)
 // so that call stays the one the model-function map reads.
 fn kernel_activity_note_syscall(raw_number: usize) {
-    let mut word: u32 = 0xFFFFFFFF;
-    if (raw_number < 0xFFFFFFFF) { word = raw_number as u32; }
+    let mut word: usize = 0xFFFFFFFF;
+    if (raw_number < 0xFFFFFFFF) { word = raw_number; }
     kernel_activity_set_syscall_word(word);
 }
 
-fn kernel_activity_set_syscall_word(word: u32) {
-    preempt_off (cpu) { kernel_activity[cpu].syscall = word; }
+fn kernel_activity_set_syscall_word(word: usize) {
+    preempt_off (cpu) { atomic_word_store_relaxed(&kernel_activity[cpu_here_index(cpu)].syscall, word); }
 }
 
-fn kernel_activity_syscall_word_here() -> u32 {
-    let mut word: u32 = 0;
-    preempt_off (cpu) { word = kernel_activity[cpu].syscall; }
+fn kernel_activity_syscall_word_here() -> usize {
+    let mut word: usize = 0;
+    preempt_off (cpu) { word = atomic_word_load_relaxed(&kernel_activity[cpu_here_index(cpu)].syscall); }
     return word;
 }
 
 fn kernel_activity_syscall_here() -> usize {
-    return kernel_activity_syscall_word_here() as usize;
+    return kernel_activity_syscall_word_here();
 }
 
 fn kernel_activity_syscall_code() -> usize {
@@ -1522,7 +1540,10 @@ fn kernel_activity_syscall_code() -> usize {
 // This CPU's word, read in one preempt_off region.
 fn kernel_activity_here() -> KernelActivity {
     let mut activity: KernelActivity = KernelActivity::None;
-    preempt_off (cpu) { activity = kernel_activity[cpu].activity; }
+    preempt_off (cpu) {
+        let cell: &Atomic(KernelActivity) = &kernel_activity[cpu_here_index(cpu)].activity;
+        activity = atomic_enum_load_relaxed(cell);
+    }
     return activity;
 }
 
@@ -1536,18 +1557,8 @@ fn kernel_activity_here() -> KernelActivity {
 fn kernel_process_cpu_current_pid(
         stopped: borrow MachineStopped[&kernel_world_stop],
         core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    match execution_stop_read(stopped, core) {
-        ExecutionStopRead::Missing => { return 0; }
-        ExecutionStopRead::Present(words) => {
-            if (words.current_live == false) { return 0; }
-            match execution_stop_pid(stopped, words.current_slot, words.current_generation) {
-                ExecutionStopPid::Missing => { return 0; }
-                ExecutionStopPid::Busy => { return 0; }
-                ExecutionStopPid::Stale => { return 0; }
-                ExecutionStopPid::Found(pid) => { return pid; }
-            }
-        }
-    }
+    return execution_shown_pid(
+        atomic_word_load_relaxed(&execution_observation.current[core]), 0);
 }
 
 // Who stands on this CPU's stack, as a word only ever compared: the record's
@@ -1561,18 +1572,8 @@ fn kernel_process_cpu_stack_owner(cpu: CpuHere) -> usize {
 fn kernel_process_cpu_stack_pid(
         stopped: borrow MachineStopped[&kernel_world_stop],
         core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    match execution_stop_read(stopped, core) {
-        ExecutionStopRead::Missing => { return 0; }
-        ExecutionStopRead::Present(words) => {
-            if (words.stack_live == false) { return 0; }
-            match execution_stop_pid(stopped, words.stack_slot, words.stack_generation) {
-                ExecutionStopPid::Missing => { return 0; }
-                ExecutionStopPid::Busy => { return 0; }
-                ExecutionStopPid::Stale => { return 0; }
-                ExecutionStopPid::Found(pid) => { return pid; }
-            }
-        }
-    }
+    return execution_shown_pid(
+        atomic_word_load_relaxed(&execution_observation.stack[core]), 0);
 }
 
 // The oops record keeps words, not enums, because it is a retained layout
@@ -5506,188 +5507,98 @@ struct per_cpu ExecutionState {
     // writes or reads it, unlike the parent's record, which a sibling's exit
     // on another CPU could overwrite (#633).
     private last_exited_child_pid: usize;
-    private reschedule_pending: bool;
-    private scheduler_enabled: bool;
+    // The tick writes the first and reads the second, in code that has a
+    // preempt_off block open too, so both are cells (#2182). Only this CPU
+    // uses them, which asks for no order.
+    private reschedule_pending: AtomicWord;
+    private scheduler_enabled: AtomicWord;
 }
 
 private let mut execution_state: [ExecutionState; KERNEL_MAX_CORES];
 
-// A stop entry copies opaque handles through their public scalar accessors
-// on their owning CPU. Complete-stop readers inspect only these scalar words,
-// then validate the retained pool generation before reading a process record.
-// This is stop-time diagnostic storage, not the always-on trace publication.
-struct ExecutionStopWords {
-    private current_slot: usize;
-    private current_generation: usize;
-    private stack_slot: usize;
-    private stack_generation: usize;
-    private current_live: bool;
-    private stack_live: bool;
-}
-struct per_cpu ExecutionStopCell {
-    private words: ExecutionStopWords;
-    private held: bool;
-}
-private let mut execution_stop: [ExecutionStopCell; KERNEL_MAX_CORES];
-
-fn kernel_process_execution_stop_publish(cpu: CpuHere) {
-    let mut words: ExecutionStopWords = {
-        region_held_address(execution_state[cpu].current_handle.pool_index),
-        region_held_generation(execution_state[cpu].current_handle.pool_index),
-        region_held_address(execution_state[cpu].stack_handle.pool_index),
-        region_held_generation(execution_state[cpu].stack_handle.pool_index),
-        execution_state[cpu].current_live, execution_state[cpu].stack_live
-    };
-    execution_stop[cpu].words = words;
-    execution_stop[cpu].held = true;
-}
-
-fn kernel_process_execution_stop_retire(cpu: CpuHere) {
-    execution_stop[cpu].held = false;
-}
-
-must_use variant ExecutionStopRead {
-    Missing;
-    Present(ExecutionStopWords);
-}
-
-private fn execution_stop_read(stopped: borrow MachineStopped[&kernel_world_stop],
-        core: {0..<KERNEL_MAX_CORES as usize}) -> ExecutionStopRead {
-    if (stopped_read(stopped, execution_stop[core].held) == false) {
-        return ExecutionStopRead::Missing;
-    }
-    let mut words: ExecutionStopWords = {
-        stopped_read(stopped, execution_stop[core].words.current_slot),
-        stopped_read(stopped, execution_stop[core].words.current_generation),
-        stopped_read(stopped, execution_stop[core].words.stack_slot),
-        stopped_read(stopped, execution_stop[core].words.stack_generation),
-        stopped_read(stopped, execution_stop[core].words.current_live),
-        stopped_read(stopped, execution_stop[core].words.stack_live)
-    };
-    return ExecutionStopRead::Present(words);
-}
-
-must_use variant ExecutionStopPid {
-    Missing;
-    Busy;
-    Stale;
-    Found(usize);
-}
-
-private fn execution_stop_pid(stopped: borrow MachineStopped[&kernel_world_stop],
-        address: usize, generation: usize) -> ExecutionStopPid {
-    if (atomic_word_load(&scheduled_process_pool_ready) == 0) {
-        return ExecutionStopPid::Missing;
-    }
-    if (region_pool_lock_contended_hint(&scheduled_process_pool)) {
-        return ExecutionStopPid::Busy;
-    }
-    let occupant: usize = region_pool_generation_unproven__ProcessRecord(
-        &scheduled_process_pool, address);
-    if (occupant == 0 || occupant != generation) { return ExecutionStopPid::Stale; }
-    // The scalar address came from a RegionHeld and was revalidated against
-    // this stopped allocation. Re-enter only the existing stopped inspection.
-    match scheduled_process_record_stopped(stopped, stopped, process_slot_from_pool(address)) {
-        ProcessRecordStopped::Absent => { return ExecutionStopPid::Stale; }
-        ProcessRecordStopped::Present(inspected) => {
-            let record = scheduled_process_stopped_transfer(inspected, stopped);
-            let pid: usize = process_fixed_pid(&record.fixed);
-            scheduled_process_stopped_view_drop(inspected);
-            return ExecutionStopPid::Found(pid);
-        }
-    }
-}
-
 // GitHub issue #1929 (#1841 slice 6c, maintainer decision (b)): the pid whose
 // kernel stack holds a stopped peer's world-stop frame, read by the
 // inspecting CPU with the world stopped. The peer used to compute it in its
-// `nmi` root through process_pool_lock; this reads the stack words that peer
-// published (kernel_process_execution_stop_publish) and the stopped pool
-// instead, so the nmi root takes no lock. 0 when absent, busy, stale, or the
-// frame is not within that process's stack (kernel_process_frame_belongs_to).
+// `nmi` root through process_pool_lock; this finds the record of the pid that
+// the peer's scheduler published, so the nmi root takes no lock. 0 when
+// absent, busy, stale, or the frame is not within that process's stack
+// (kernel_process_frame_belongs_to).
 fn kernel_process_stopped_frame_pid(
         stopped: borrow MachineStopped[&kernel_world_stop],
         core: {0..<KERNEL_MAX_CORES as usize}, frame_sp: usize) -> usize {
-    match execution_stop_read(stopped, core) {
-        ExecutionStopRead::Missing => { return 0; }
-        ExecutionStopRead::Present(words) => {
-            if (words.stack_live == false) { return 0; }
-            if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return 0; }
-            if (region_pool_lock_contended_hint(&scheduled_process_pool)) { return 0; }
-            let occupant: usize = region_pool_generation_unproven__ProcessRecord(
-                &scheduled_process_pool, words.stack_slot);
-            if (occupant == 0 || occupant != words.stack_generation) { return 0; }
-            match scheduled_process_record_stopped(stopped, stopped,
-                                                   process_slot_from_pool(words.stack_slot)) {
-                ProcessRecordStopped::Absent => { return 0; }
-                ProcessRecordStopped::Present(inspected) => {
-                    let record = scheduled_process_stopped_transfer(inspected, stopped);
-                    let pid: usize = process_fixed_pid(&record.fixed);
-                    let run: usize = process_fixed_stack_run(&record.fixed);
-                    scheduled_process_stopped_view_drop(inspected);
-                    if (kernel_stack_run_usable(run) == false) { return 0; }
-                    let bottom: usize = run + KERNEL_PROCESS_STACK_SIZE;
-                    let top: usize = run + KERNEL_STACK_RUN_BYTES;
-                    if (frame_sp < bottom || frame_sp >= top ||
-                        top - frame_sp < EXC_CONTEXT_SIZE) { return 0; }
-                    return pid;
-                }
-            }
+    let pid: usize = kernel_process_cpu_stack_pid(stopped, core);
+    let ProcessSlotForPidResult::Found(slot) =
+            scheduled_process_slot_for_pid_stopped(stopped, pid) else {
+        ProcessSlotForPidResult::Missing => { return 0; }
+    };
+    match scheduled_process_record_stopped(stopped, stopped, slot) {
+        ProcessRecordStopped::Absent => { return 0; }
+        ProcessRecordStopped::Present(inspected) => {
+            let record = scheduled_process_stopped_transfer(inspected, stopped);
+            let run: usize = process_fixed_stack_run(&record.fixed);
+            scheduled_process_stopped_view_drop(inspected);
+            if (kernel_stack_run_usable(run) == false) { return 0; }
+            let bottom: usize = run + KERNEL_PROCESS_STACK_SIZE;
+            let top: usize = run + KERNEL_STACK_RUN_BYTES;
+            if (frame_sp < bottom || frame_sp >= top ||
+                top - frame_sp < EXC_CONTEXT_SIZE) { return 0; }
+            return pid;
         }
     }
 }
 
-// Cross-CPU trace observation is a PID-only publication, not CPU authority.
-// The same run hold changes the owning CPU's placement and its published PID.
-// Publication consistency rests on the closed writer set below, not on per_cpu
-// typing alone. Publication is maintained even while tracing is inactive:
-// a live handle publication performs a pooled PID lookup, and separate
-// handle/live updates may publish twice. Its cost belongs in the RPi5
-// measurement; it is not an inactive-trace fast path.
-// PID 0 is the live boot thread, so absence has its own bit.
-// BSS initializes every core's live bits false, including inactive cores.
-struct ExecutionObservation {
-    private current_pid: [usize; KERNEL_MAX_CORES] guarded_by(scheduled_process_run_lock);
-    private stack_pid: [usize; KERNEL_MAX_CORES] guarded_by(scheduled_process_run_lock);
-    private current_live: [bool; KERNEL_MAX_CORES] guarded_by(scheduled_process_run_lock);
-    private stack_live: [bool; KERNEL_MAX_CORES] guarded_by(scheduled_process_run_lock);
+// What another CPU may read of this CPU's placement: for the current process
+// and for the owner of the physical stack, one word each, the PID plus one,
+// or 0 for none. PID 0 is the live boot thread, so absence is not PID 0, and
+// BSS says none for every core, including inactive ones.
+//
+// One word is one publication, so no reader sees half of a change: not the
+// protocol trace, and not the debugger, whose stop request is above the
+// interrupt mask and may come between any two instructions of the code that
+// holds the run lock (GitHub issue #2562). The handle and its live bit are
+// several words, so the stop request does not read those.
+//
+// The setters below are the closed writer set, under the run lock. They
+// publish also while tracing is inactive: a live handle costs a pooled PID
+// lookup, and separate handle/live updates may publish twice. Its cost belongs
+// in the RPi5 measurement; it is not an inactive-trace fast path.
+struct no_copy ExecutionObservation {
+    private current: [AtomicWord; KERNEL_MAX_CORES];
+    private stack: [AtomicWord; KERNEL_MAX_CORES];
 }
 private let mut execution_observation: ExecutionObservation;
+
+private inline fn execution_shown_pid(word: usize, none: usize) -> usize {
+    if (word == 0) { return none; }
+    return word - 1;
+}
 
 private fn execution_observed_current_pid(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    if (guarded_ref(guard, execution_observation.current_live)[core]) {
-        return guarded_ref(guard, execution_observation.current_pid)[core];
-    }
-    return PROTOCOL_TRACE_NONE;
+    return execution_shown_pid(
+        atomic_word_load_relaxed(&execution_observation.current[core]), PROTOCOL_TRACE_NONE);
 }
 
 private fn execution_observed_stack_pid(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    if (guarded_ref(guard, execution_observation.stack_live)[core]) {
-        return guarded_ref(guard, execution_observation.stack_pid)[core];
-    }
-    return PROTOCOL_TRACE_NONE;
+    return execution_shown_pid(
+        atomic_word_load_relaxed(&execution_observation.stack[core]), PROTOCOL_TRACE_NONE);
 }
 
 private fn execution_current_publish(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere) {
     let index: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
-    let mut pid: usize = 0;
-    if (execution_state[cpu].current_live) {
-        pid = scheduled_process_pid_of_handle(execution_state[cpu].current_handle);
-    }
-    guarded_ref(guard, execution_observation.current_pid)[index] = pid;
-    guarded_ref(guard, execution_observation.current_live)[index] =
-        execution_state[cpu].current_live;
+    let mut shown: usize = 0;
     // GitHub issue #638 R2 (D26, E4): the owner tag a TaskMutex waiter
     // compares, published where current changes.
     let mut tag: usize = 0;
     if (execution_state[cpu].current_live) {
+        shown = scheduled_process_pid_of_handle(execution_state[cpu].current_handle) + 1;
         tag = process_task_mutex_tag_of(execution_state[cpu].current_handle);
     }
+    atomic_word_store_relaxed(&execution_observation.current[index], shown);
     task_mutex_cpu_owner_publish(index, tag);
 }
 
@@ -5710,13 +5621,11 @@ fn kernel_process_task_mutex_tag() -> usize {
 private fn execution_stack_publish(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere) {
     let index: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
-    let mut pid: usize = 0;
+    let mut shown: usize = 0;
     if (execution_state[cpu].stack_live) {
-        pid = scheduled_process_pid_of_handle(execution_state[cpu].stack_handle);
+        shown = scheduled_process_pid_of_handle(execution_state[cpu].stack_handle) + 1;
     }
-    guarded_ref(guard, execution_observation.stack_pid)[index] = pid;
-    guarded_ref(guard, execution_observation.stack_live)[index] =
-        execution_state[cpu].stack_live;
+    atomic_word_store_relaxed(&execution_observation.stack[index], shown);
 }
 
 private fn execution_current_set_handle(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
@@ -6385,15 +6294,19 @@ const KERNEL_CRASH_TRACE_WORDS: usize = 192;
 const KERNEL_CRASH_TRACE_STORAGE_WORDS: usize = 768;
 // How many records the storage holds in total, for the reader's walk.
 const KERNEL_CRASH_TRACE_SLOTS: usize = 64;
+// One copy of the newest records, as kernel_process_crash_trace_copy fills it.
+struct CrashTraceWords {
+    words: [usize; KERNEL_CRASH_TRACE_WORDS];
+}
 // GitHub issue #1571: the boot probes' copy of the crash trace. A 1536-byte
 // array on the probe's own frame put kernel_process_scheduler_probe at 3 KiB
 // on the boot stack. Each copy and the scan of it run inside one preempt_off
-// region, so only the running CPU touches its element and nothing in the
-// region blocks; no interrupt handler uses this store. The live report
+// region and one claim of the element (#2182), and nothing in the region
+// blocks; no interrupt handler uses this store. The live report
 // (kernel_process_trace_report, also called from GDB) keeps its own stack
 // copy because a debugger call can land inside a probe's region.
 struct per_cpu ProcessProbeTraceCell {
-    private words: [usize; KERNEL_CRASH_TRACE_WORDS];
+    private copy: ClaimCell(CrashTraceWords);
 }
 private let mut process_probe_trace: [ProcessProbeTraceCell; KERNEL_MAX_CORES];
 const ProcessTraceFork: usize = 1;
@@ -6635,7 +6548,7 @@ fn kernel_process_trace_record(event: usize, pid: usize, generation: usize,
     // exec commit). The mask holds the task on this CPU from choosing the
     // segment to the last word, so a preempted writer cannot move and write
     // into a peer's segment, whose counter only that peer may advance.
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: {0..<KERNEL_MAX_CORES as usize} = kernel_crash_trace_cpu();
     let sequence: usize =
         atomic_word_fetch_add(&kernel_crash_trace_sequence, 1) + 1;
@@ -6657,7 +6570,7 @@ fn kernel_process_trace_record(event: usize, pid: usize, generation: usize,
     atomic_word_store(&kernel_crash_trace[base + KERNEL_PROCESS_TRACE_SAVED_SP_WORD], saved_sp);
     atomic_word_store(&kernel_crash_trace[base + KERNEL_PROCESS_TRACE_AUX_WORD], aux);
     atomic_word_store(&kernel_crash_trace[base + KERNEL_PROCESS_TRACE_SEQUENCE_WORD], sequence);
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn kernel_process_trace_enable() { atomic_word_store(&kernel_process_trace_enabled, 1); }
@@ -7069,8 +6982,8 @@ fn kernel_process_execution_reset() !{changes_witness_ProcessCurrent, changes_wi
     // the previous workload enabled until later in this reset allowed an IRQ
     // to select a half-cleared stale context.
     preempt_off (cpu) {
-        execution_state[cpu].scheduler_enabled = false;
-        execution_state[cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0);
     }
     {
         let placement_guard = process_run_lock();
@@ -7153,8 +7066,8 @@ fn kernel_process_boot_handoff(phase: sink TestDriverPhase[driver])
     // The test-driver phase ends here, before peers may dispatch (#1462).
     test_driver_phase_end(phase);
     preempt_off (cpu) {
-        execution_state[cpu].scheduler_enabled = false;
-        execution_state[cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0);
     }
     process_image_activate_boot_root();
     let guard = process_run_lock();
@@ -7184,8 +7097,8 @@ fn kernel_process_boot_handoff(phase: sink TestDriverPhase[driver])
 
 fn kernel_process_request_reschedule() {
     preempt_off (cpu) {
-        if (execution_state[cpu].scheduler_enabled) {
-            execution_state[cpu].reschedule_pending = true;
+        if (atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled) != 0) {
+            atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 1);
             process_test_evidence_record_deferred_request();
         }
     }
@@ -7194,32 +7107,26 @@ fn kernel_process_request_reschedule() {
 #[test_only]
 fn kernel_process_scheduler_enable() {
     preempt_off (cpu) {
-        execution_state[cpu].scheduler_enabled = true;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 1);
     }
 }
 
 #[test_only]
 fn kernel_process_scheduler_disable() {
     preempt_off (cpu) {
-        execution_state[cpu].scheduler_enabled = false;
-        execution_state[cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0);
     }
 }
 
 // Lookup-only debugger view of the scheduler control bits. DDB must not
 // acquire an owner or make a scheduling decision merely to describe them.
-fn kernel_process_ddb_scheduler_enabled(
-        stopped: borrow MachineStopped[&kernel_world_stop],
-        core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    if (stopped_read(stopped, execution_state[core].scheduler_enabled)) { return 1; }
-    return 0;
+fn kernel_process_ddb_scheduler_enabled(cpu: CpuHere) -> usize {
+    return atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled);
 }
 
-fn kernel_process_ddb_reschedule_pending(
-        stopped: borrow MachineStopped[&kernel_world_stop],
-        core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    if (stopped_read(stopped, execution_state[core].reschedule_pending)) { return 1; }
-    return 0;
+fn kernel_process_ddb_reschedule_pending(cpu: CpuHere) -> usize {
+    return atomic_word_load_relaxed(&execution_state[cpu].reschedule_pending);
 }
 
 // GitHub issue #414: how many process records the pool is holding. The
@@ -7404,8 +7311,8 @@ fn kernel_process_core0_leave_excluded(frame: borrow FrameRef[process, level])
         }
         scheduled_process_record_live_locked(guard, execution_state[execution_cpu].current_handle).saved_sp = frame_ref_address(frame);
         execution_current_set_live(guard, execution_cpu, false);
-        execution_state[execution_cpu].scheduler_enabled = false;
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         atomic_word_store(&kernel_process_core0_idle_seen, 1);
         process_run_unlock(guard);
         return true;
@@ -7451,8 +7358,8 @@ inline fn kernel_process_syscall_migration_prepare(generation: usize @ process) 
             return SyscallMigrationAdmission::Admitted;
         }
         if (here == 0) {
-            if (execution_state[cpu].scheduler_enabled) {
-                execution_state[cpu].reschedule_pending = true;
+            if (atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled) != 0) {
+                atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 1);
                 process_test_evidence_record_deferred_request();
             }
             process_run_unlock(guard);
@@ -7504,8 +7411,8 @@ fn kernel_process_migrate_current(pending: sink SyscallMigrationPermit[process],
         }
         let allowed: bool = kernel_process_cpu_allows_slot(guard, here, slot);
         if (here == 0 || allowed) {
-            if (allowed == false && execution_state[cpu].scheduler_enabled) {
-                execution_state[cpu].reschedule_pending = true;
+            if (allowed == false && atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled) != 0) {
+                atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 1);
                 process_test_evidence_record_deferred_request();
             }
             process_run_unlock(guard);
@@ -7516,8 +7423,8 @@ fn kernel_process_migrate_current(pending: sink SyscallMigrationPermit[process],
         el0_context_retry_syscall(frame);
         scheduled_process_record_live_locked(guard, current).saved_sp = frame_ref_address(frame);
         execution_current_set_live(guard, cpu, false);
-        execution_state[cpu].scheduler_enabled = false;
-        execution_state[cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0);
         process_run_unlock(guard);
         return SyscallMigrationCommit::Departed(span);
     }
@@ -8089,8 +7996,8 @@ private fn kernel_process_secondary_start_reserved(
                 }
                 execution_current_set_handle(guard, execution_cpu, to);
                 execution_current_set_live(guard, execution_cpu, true);
-                execution_state[execution_cpu].scheduler_enabled = true;
-                execution_state[execution_cpu].reschedule_pending = false;
+                atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 1);
+                atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
                 timer_tick_rearm();
                 workload_busy_note_selected_locked(
                     guard, scheduled_process_pid_of_handle(to));
@@ -8218,7 +8125,8 @@ private fn kernel_process_idle_starvation_note(
 // A per-CPU store (#981): a single preempt_off region carries the same
 // CPU authority from publication to release, and its body cannot block.
 struct per_cpu ProcessClaim {
-    private pid: usize;
+    // A cell: a stop request that lands inside the window reads it (#2182).
+    private pid: AtomicWord;
 }
 
 private let mut kernel_process_claim: [ProcessClaim; KERNEL_MAX_CORES];
@@ -8230,16 +8138,16 @@ private let mut kernel_process_claim: [ProcessClaim; KERNEL_MAX_CORES];
 private linear view ProcessClaimHeld[claim: usize];
 
 private fn kernel_process_claim_begin(cpu: CpuHere, pid: usize) -> ProcessClaimHeld[0] {
-    kernel_process_claim[cpu].pid = pid;
+    atomic_word_store_relaxed(&kernel_process_claim[cpu].pid, pid);
     return view ProcessClaimHeld[0];
 }
 
 private fn kernel_process_claim_end(cpu: CpuHere, claim: sink ProcessClaimHeld[0]) {
-    kernel_process_claim[cpu].pid = 0;
+    atomic_word_store_relaxed(&kernel_process_claim[cpu].pid, 0);
 }
 
 fn kernel_process_claimed_pid_or_zero() -> usize {
-    preempt_off (cpu) { return kernel_process_claim[cpu].pid; }
+    preempt_off (cpu) { return atomic_word_load_relaxed(&kernel_process_claim[cpu].pid); }
 }
 
 // Called by a secondary CPU's architectural idle loop. Idle means no admitted
@@ -9366,13 +9274,15 @@ must_use variant TimerSwitch {
     ToIdle;
 }
 
-fn kernel_process_timer_schedule(current: sink FrameRef[process, ExceptionLevel::El0])
-        -> TimerSwitch !{interrupt} {
+// GitHub issue #2182: `proof` says that the tick interrupted no preempt_off
+// block, so what the switch writes cannot change under one.
+fn kernel_process_timer_schedule(current: sink FrameRef[process, ExceptionLevel::El0],
+        proof: borrow PreemptCountZero) -> TimerSwitch !{interrupt} {
     preempt_off (execution_cpu) {
-        if (execution_state[execution_cpu].scheduler_enabled == false) {
+        if (atomic_word_load_relaxed(&execution_state[execution_cpu].scheduler_enabled) == 0) {
             return TimerSwitch::Resume(current);
         }
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         kernel_process_spread_timer_enter(current);
         let ProcessRunningHere::Running(current_authority) = process_running_here() else {
             ProcessRunningHere::Idle => { return TimerSwitch::Resume(current); }
@@ -9397,7 +9307,7 @@ fn kernel_process_timer_schedule(current: sink FrameRef[process, ExceptionLevel:
                 }
             }
         }
-        if (kernel_process_tick_leave_excluded(current)) {
+        if (kernel_process_tick_leave_excluded(current, proof)) {
             return TimerSwitch::ToIdle;
         }
         return TimerSwitch::Resume(current);
@@ -9417,7 +9327,8 @@ fn kernel_process_timer_schedule(current: sink FrameRef[process, ExceptionLevel:
 // the Ready published below is immediately takeable, and the frame the
 // taker resumes is the one this entry saved.
 private fn kernel_process_tick_leave_excluded(
-        frame: borrow FrameRef[process, level]) -> bool !{changes_witness_ProcessCurrent, interrupt} {
+        frame: borrow FrameRef[process, level],
+        proof: borrow PreemptCountZero) -> bool !{changes_witness_ProcessCurrent, interrupt} {
     preempt_off (execution_cpu) {
         let guard = process_run_lock();
         if (execution_state[execution_cpu].current_live == false ||
@@ -9436,8 +9347,8 @@ private fn kernel_process_tick_leave_excluded(
         // Leave its root before it can run elsewhere, as every idle entry does.
         address_space_activate_boot_root();
         execution_current_set_live(guard, execution_cpu, false);
-        execution_state[execution_cpu].scheduler_enabled = false;
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         if (kernel_process_yield_handle(guard, outgoing) == false) {
             process_run_unlock(guard);
             kernel_invariant_stop_with_frame(frame);
@@ -9450,32 +9361,37 @@ private fn kernel_process_tick_leave_excluded(
 
 // GitHub issue #638 stage 8: whether this tick, taken at EL1, may switch away
 // from the frame. Only inside the scenario's window, and then only with the
-// count at zero: the consult is what the flip keeps.
+// count at zero: the consult is what the flip keeps. Zero carries the proof
+// that the switch asks for.
 fn kernel_process_el1_preempt_consult(
-        frame: borrow FrameRef[process, ExceptionLevel::El1]) -> bool !{interrupt, unsafe} {
+        frame: borrow FrameRef[process, ExceptionLevel::El1]) -> PreemptCount !{interrupt, unsafe} {
     let mut enabled: bool = false;
-    preempt_off (cpu) { enabled = execution_state[cpu].scheduler_enabled; }
-    if (enabled == false) { return false; }
+    preempt_off (cpu) { enabled = atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled) != 0; }
+    if (enabled == false) { return PreemptCount::Open; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
-        ProcessCurrentRead::Idle => { return false; }
+        ProcessCurrentRead::Idle => { return PreemptCount::Open; }
     };
     let pid: usize = scheduled_process_pid_of_handle(current_task);
     if (el1_preempt_window_admits(pid, frame_return_address(frame)) == false) {
-        return false;
+        return PreemptCount::Open;
     }
-    if (preempt_count_zero_at(frame_ref_address(frame)) == false) {
-        el1_preempt_count_refused();
-        return false;
-    }
+    let PreemptCount::Zero(proof) = preempt_count_zero_at(frame_ref_address(frame)) else {
+        PreemptCount::Open => {
+            el1_preempt_count_refused();
+            return PreemptCount::Open;
+        }
+    };
     // GitHub issue #638 stage 9 (b): a tick that came through the posted-PMR
     // gap interrupted a masked path; switching away would freeze it masked,
     // which the El1 resume below stops on.
     if (irq_nest_interrupted_masked_here()) {
-        return false;
+        preempt_count_zero_end(proof);
+        return PreemptCount::Open;
     }
-    preempt_off (cpu) { execution_state[cpu].reschedule_pending = false; }
-    return true;
+    preempt_off (cpu) { atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0); }
+    return PreemptCount::Zero(proof);
 }
+
 
 // #638 stage 9 (c): /bin/protocol-trace's real window, opened for the
 // calling process and closed by the same, which then reports whether a tick
@@ -9598,13 +9514,13 @@ fn kernel_process_el1_preempt_scenario(target: usize) -> usize !{unsafe} {
 private fn kernel_process_syscall_return_schedule(current: borrow FrameRef[process, level],
         admission: FrameScheduleAdmission) -> FrameSwitch {
     preempt_off (execution_cpu) {
-        if (execution_state[execution_cpu].scheduler_enabled == false) {
+        if (atomic_word_load_relaxed(&execution_state[execution_cpu].scheduler_enabled) == 0) {
             return FrameSwitch::Stay;
         }
-        if (execution_state[execution_cpu].reschedule_pending == false) {
+        if (atomic_word_load_relaxed(&execution_state[execution_cpu].reschedule_pending) == 0) {
             return FrameSwitch::Stay;
         }
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         let ProcessRunningHere::Running(current_authority) = process_running_here() else {
             ProcessRunningHere::Idle => { return FrameSwitch::Stay; }
         };
@@ -9910,8 +9826,8 @@ private fn kernel_process_block_to_idle(
         }
         kernel_process_trace_handle(ProcessTraceBlock, from, from, trace_aux);
         execution_current_set_live(guard, execution_cpu, false);
-        execution_state[execution_cpu].scheduler_enabled = false;
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         return true;
     }
 }
@@ -10138,7 +10054,7 @@ const PROCESS_CPU_TICKS_PER_SECOND: usize = 64;
 // and a stale handle read here would count as a recycled read.
 fn kernel_process_tick_charge(user: bool) !{interrupt, unsafe} {
     preempt_off (execution_cpu) {
-        if (execution_state[execution_cpu].scheduler_enabled == false) { return; }
+        if (atomic_word_load_relaxed(&execution_state[execution_cpu].scheduler_enabled) == 0) { return; }
         let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
             ProcessCurrentRead::Idle => {
                 return;
@@ -12749,8 +12665,11 @@ private fn kernel_process_probe_tick_masked(sp: usize) -> usize {
 // The frame address a tick resumes, 1 when it leaves for idle instead.
 private fn kernel_process_probe_tick_address(sp: usize) -> usize
         !{interrupt} {
-    let address: usize = match kernel_process_timer_schedule(
-            frame_ref_from_el0_entry(sp, kernel_process_entry_generation())) {
+    let frame = frame_ref_from_el0_entry(sp, kernel_process_entry_generation());
+    let proof: PreemptCountZero = frame_user_count_zero(frame);
+    let switched: TimerSwitch = kernel_process_timer_schedule(frame, proof);
+    preempt_count_zero_end(proof);
+    let address: usize = match switched {
         TimerSwitch::Resume(resumed) => { frame_ref_address(resumed) }
         TimerSwitch::Ordinary(target) => {
             process_ordinary_probe_reject(target);
@@ -12843,27 +12762,31 @@ fn kernel_process_trace_block_wake_probe() -> bool !{unsafe} {
     let mut saw_block: bool = false;
     let mut saw_wake: bool = false;
     preempt_off (cpu) {
-        let trace = process_probe_trace[cpu].words as []usize;
-        let trace_count: usize = kernel_process_crash_trace_copy(trace);
-        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-            if (item < trace_count) {
-                let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
-                let kind: usize =
-                    trace[base + KERNEL_PROCESS_TRACE_EVENT_WORD];
-                if (kind == ProcessTraceBlock &&
-                    trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
-                    trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid &&
-                    trace[base + KERNEL_PROCESS_TRACE_STATE_WORD] == 3 &&
-                    trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD] == 1) {
-                    saw_block = true;
+        let cell: &ClaimCell(CrashTraceWords) = &process_probe_trace[cpu].copy;
+        match claim_cell_take(cell) {
+            ClaimTake::Busy => {}
+            ClaimTake::Taken(claim) => {
+                let record = claim_cell_record(claim, cell);
+                let trace = record.words as []usize;
+                let trace_count: usize = kernel_process_crash_trace_copy(trace);
+                for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+                    if (item < trace_count) {
+                        let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
+                        if (trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
+                            trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid) {
+                            let kind: usize = trace[base + KERNEL_PROCESS_TRACE_EVENT_WORD];
+                            let state: usize = trace[base + KERNEL_PROCESS_TRACE_STATE_WORD];
+                            let reason: usize = trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD];
+                            if (kind == ProcessTraceBlock && state == 3 && reason == 1) {
+                                saw_block = true;
+                            }
+                            if (kind == ProcessTraceWake && state == 1 && reason == 0) {
+                                saw_wake = true;
+                            }
+                        }
+                    }
                 }
-                if (kind == ProcessTraceWake &&
-                    trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
-                    trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid &&
-                    trace[base + KERNEL_PROCESS_TRACE_STATE_WORD] == 1 &&
-                    trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD] == 0) {
-                    saw_wake = true;
-                }
+                claim_cell_give(cell, claim);
             }
         }
     }
@@ -13531,6 +13454,33 @@ private fn execution_current_set_live_here(live: bool)
     process_run_unlock(guard);
 }
 
+// Whether the newest records have an event of every kind in `wanted`, one bit
+// for each; false when this CPU's copy is claimed already.
+#[test_only]
+private fn kernel_process_probe_trace_holds(wanted: usize) -> bool {
+    let mut kinds: usize = 0;
+    preempt_off (cpu) {
+        let cell: &ClaimCell(CrashTraceWords) = &process_probe_trace[cpu].copy;
+        match claim_cell_take(cell) {
+            ClaimTake::Busy => {}
+            ClaimTake::Taken(claim) => {
+                let record = claim_cell_record(claim, cell);
+                let trace = record.words as []usize;
+                let trace_count: usize = kernel_process_crash_trace_copy(trace);
+                for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+                    if (item < trace_count) {
+                        kinds = kinds | (1 << (trace[
+                            item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
+                            KERNEL_PROCESS_TRACE_EVENT_WORD] & 31));
+                    }
+                }
+                claim_cell_give(cell, claim);
+            }
+        }
+    }
+    return (kinds & wanted) == wanted;
+}
+
 #[test_only]
 fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     kernel_process_execution_reset();
@@ -13629,20 +13579,7 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     // Fork is deliberately checked before the later scheduler tail wraps it
     // out. The ring's job is to retain the most recent causal history, not
     // to promise that an older lifecycle event survives arbitrary switches.
-    let mut saw_fork: bool = false;
-    preempt_off (cpu) {
-        let fork_trace = process_probe_trace[cpu].words as []usize;
-        let fork_trace_count: usize =
-            kernel_process_crash_trace_copy(fork_trace);
-        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-            if (item < fork_trace_count &&
-                fork_trace[
-                    item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
-                    KERNEL_PROCESS_TRACE_EVENT_WORD] == ProcessTraceFork) {
-                saw_fork = true;
-            }
-        }
-    }
+    let saw_fork: bool = kernel_process_probe_trace_holds(1 << ProcessTraceFork);
     kernel_process_scheduler_enable();
     if (kernel_process_scheduler_probe_stack_depart() == false) {
         return false;
@@ -13677,29 +13614,14 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
         kernel_process_scheduler_probe_stack_arrive() == false) {
         return false;
     }
-    let mut saw_schedule: bool = false;
-    let mut saw_resume: bool = false;
-    let mut saw_activate: bool = false;
-    preempt_off (cpu) {
-        let trace = process_probe_trace[cpu].words as []usize;
-        let trace_count: usize = kernel_process_crash_trace_copy(trace);
-        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-            if (item < trace_count) {
-                let kind: usize = trace[
-                    item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
-                    KERNEL_PROCESS_TRACE_EVENT_WORD];
-                if (kind == ProcessTraceSchedule) { saw_schedule = true; }
-                if (kind == ProcessTraceResume) { saw_resume = true; }
-                if (kind == ProcessTraceAddressSpaceActivate) { saw_activate = true; }
-            }
-        }
-    }
+    let saw_switch: bool = kernel_process_probe_trace_holds(
+        (1 << ProcessTraceSchedule) | (1 << ProcessTraceResume) |
+        (1 << ProcessTraceAddressSpaceActivate));
     let ok: bool = parent_sp == kernel_process_scheduler_probe_frame_a() && child_sp == el1_frame &&
         deferred_parent_sp == kernel_process_scheduler_probe_frame_a() &&
         process_test_evidence_timer_switches() == 2 &&
         process_test_evidence_deferred_switches() == 1 &&
-        kernel_process_current_pid() == root_pid && saw_fork && saw_schedule &&
-        saw_resume && saw_activate;
+        kernel_process_current_pid() == root_pid && saw_fork && saw_switch;
     let continuation_ok: bool =
         kernel_process_exit_continuation_probe(root_handle);
     kernel_process_scheduler_disable();
@@ -13894,42 +13816,50 @@ fn kernel_process_crash_trace_ring_probe() -> bool {
     }
     let mut ok: bool = false;
     preempt_off (cpu) {
-        let copied = process_probe_trace[cpu].words as []usize;
-        let count: usize = kernel_process_crash_trace_copy(copied);
-        ok = count == KERNEL_CRASH_TRACE_EVENTS;
-        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-            let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
-            let expected: usize = item + 3;
-            if (copied[base] != expected ||
-                copied[base + 1] != 0 ||
-                copied[base + 2] != expected ||
-                copied[base + 3] != expected + 100 ||
-                copied[base + 4] != expected + 1000 ||
-                copied[base + 5] != expected + 200 ||
-                copied[base + 6] != expected + 2000 ||
-                copied[base + 7] != 3 || copied[base + 8] != 2 ||
-                copied[base + 9] != 7 || copied[base + 10] != expected + 300 ||
-                copied[base + 11] != expected + 400) {
-                ok = false;
+        let cell: &ClaimCell(CrashTraceWords) = &process_probe_trace[cpu].copy;
+        match claim_cell_take(cell) {
+            ClaimTake::Busy => {}
+            ClaimTake::Taken(claim) => {
+                let record = claim_cell_record(claim, cell);
+                let copied = record.words as []usize;
+                let count: usize = kernel_process_crash_trace_copy(copied);
+                ok = count == KERNEL_CRASH_TRACE_EVENTS;
+                for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+                    let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
+                    let expected: usize = item + 3;
+                    if (copied[base] != expected ||
+                        copied[base + 1] != 0 ||
+                        copied[base + 2] != expected ||
+                        copied[base + 3] != expected + 100 ||
+                        copied[base + 4] != expected + 1000 ||
+                        copied[base + 5] != expected + 200 ||
+                        copied[base + 6] != expected + 2000 ||
+                        copied[base + 7] != 3 || copied[base + 8] != 2 ||
+                        copied[base + 9] != 7 || copied[base + 10] != expected + 300 ||
+                        copied[base + 11] != expected + 400) {
+                        ok = false;
+                    }
+                }
+                // GitHub issue #1426: a reader on another core has no stop to stand
+                // on, only these two words. A record being rewritten (commit 0) is
+                // left out, and nothing is read across a reset (odd generation).
+                let newest: usize = kernel_crash_trace_slot(kernel_crash_trace_cpu(), 18);
+                let commit: *AtomicWord = &kernel_crash_trace[
+                    newest * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
+                    KERNEL_PROCESS_TRACE_SEQUENCE_WORD];
+                let committed: usize = atomic_word_load(commit);
+                atomic_word_store(commit, 0);
+                if (kernel_process_crash_trace_copy(copied) !=
+                        KERNEL_CRASH_TRACE_EVENTS - 1) { ok = false; }
+                atomic_word_store(commit, committed);
+                atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
+                if (kernel_process_crash_trace_copy(copied) != 0) { ok = false; }
+                atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
+                if (kernel_process_crash_trace_copy(copied) !=
+                        KERNEL_CRASH_TRACE_EVENTS) { ok = false; }
+                claim_cell_give(cell, claim);
             }
         }
-        // GitHub issue #1426: a reader on another core has no stop to stand
-        // on, only these two words. A record being rewritten (commit 0) is
-        // left out, and nothing is read across a reset (odd generation).
-        let newest: usize = kernel_crash_trace_slot(kernel_crash_trace_cpu(), 18);
-        let commit: *AtomicWord = &kernel_crash_trace[
-            newest * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
-            KERNEL_PROCESS_TRACE_SEQUENCE_WORD];
-        let committed: usize = atomic_word_load(commit);
-        atomic_word_store(commit, 0);
-        if (kernel_process_crash_trace_copy(copied) !=
-                KERNEL_CRASH_TRACE_EVENTS - 1) { ok = false; }
-        atomic_word_store(commit, committed);
-        atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
-        if (kernel_process_crash_trace_copy(copied) != 0) { ok = false; }
-        atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
-        if (kernel_process_crash_trace_copy(copied) !=
-                KERNEL_CRASH_TRACE_EVENTS) { ok = false; }
     }
     kernel_process_execution_reset();
     kernel_process_trace_disable();
@@ -15124,8 +15054,8 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
             execution_state[execution_cpu].deferred_reap_live = true;
         }
         execution_current_set_live(exit_guard, execution_cpu, false);
-        execution_state[execution_cpu].scheduler_enabled = false;
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
     }
     process_run_unlock(exit_guard);
     { let mut __running_result: ExitSwitch = ExitSwitch::Idle(preempt_span_for_resume(span)); return __running_result; }
@@ -16151,10 +16081,24 @@ extern fn ordinary_depart_idle(
 extern fn ordinary_depart_ordinary(
         saved: sink ProcessOrdinaryDestination[process],
         target: sink ProcessOrdinaryTarget[next]) -> usize !{may_block};
-extern fn ordinary_resume_from_process(
+extern fn ordinary_resume_from_process_asm(
         target: sink ProcessOrdinaryTarget[process]) !{noreturn};
-extern fn ordinary_resume_from_irq(
+extern fn ordinary_resume_from_irq_asm(
         target: sink ProcessOrdinaryTarget[process]) !{noreturn};
+
+// Safe with every target that exists: only process_resume_commit makes one,
+// from the permit of an admitted resume, whose saved context was checked to lie
+// in the process's own stack. The target is consumed, so it resumes once. The
+// assembly masks IRQs before it leaves this stack.
+inline fn ordinary_resume_from_process(
+        target: sink ProcessOrdinaryTarget[process]) !{noreturn, unsafe} {
+    unsafe { ordinary_resume_from_process_asm(target); }
+}
+
+inline fn ordinary_resume_from_irq(
+        target: sink ProcessOrdinaryTarget[process]) !{noreturn, unsafe} {
+    unsafe { ordinary_resume_from_irq_asm(target); }
+}
 
 private fn process_ordinary_destination_end(saved: sink ProcessOrdinaryDestination[process]) {}
 
@@ -16465,7 +16409,10 @@ private fn trial_process_close_park(
         offsetof(ProcessRecord, ordinary_saved_sp);
     let mut destination: ProcessOrdinaryDestination[frame_process] = { address };
     preempt_span_resume(span);
-    let from_irq: usize = close_depart_idle(destination, (*words).words as [usize; 24..]);
+    // `reserved` shows that the words lie on this stack below the frame, and the
+    // process is published Blocked, so nothing here is used until it resumes.
+    let area = (*words).words as [usize; 24..];
+    let from_irq: usize = unsafe { close_depart_idle(destination, area) };
     let mut landing: TrialCloseLanding[process] = { original, from_irq };
     return TrialClosePark::Resumed(landing);
 }
@@ -16634,7 +16581,7 @@ private fn kernel_process_ext2_keyed_park_inner(
 private fn kernel_process_ext2_ordinary_park(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity, reason: ProcessWaitReason, trace_aux: usize)
-        -> ProcessExt2Park !{may_block, requires_irq_unmasked} {
+        -> ProcessExt2Park !{may_block, requires_irq_unmasked, unsafe} {
     let address: usize = kernel_process_ext2_save_address(frame, original);
     if (address == 0) { return ProcessExt2Park::NoOrdinaryStack; }
     let mut destination: ProcessOrdinaryDestination[process] = { address };
@@ -16642,19 +16589,25 @@ private fn kernel_process_ext2_ordinary_park(
         BlockSwitch::Retry => { process_ordinary_destination_end(destination); }
         BlockSwitch::ToIdle(span) => {
             preempt_span_resume(span);
-            let from_irq: usize = ordinary_depart_idle(destination);
+            // The destination was made from the save address checked above.
+            // The process is published Blocked, so nothing here is used until it resumes.
+            let from_irq: usize = unsafe { ordinary_depart_idle(destination) };
             kernel_process_ordinary_complete(frame, original, from_irq);
         }
         BlockSwitch::Switch(switched) => {
             let (next, span) = switched;
             preempt_span_resume(span);
-            let from_irq: usize = ordinary_depart_exception(destination, next);
+            // The destination was made from the save address checked above.
+            // `next` is the frame that the block selected and made current.
+            let from_irq: usize = unsafe { ordinary_depart_exception(destination, next) };
             kernel_process_ordinary_complete(frame, original, from_irq);
         }
         BlockSwitch::Ordinary(switched) => {
             let (next, span) = switched;
             preempt_span_resume(span);
-            let from_irq: usize = ordinary_depart_ordinary(destination, next);
+            // The destination was made from the save address checked above.
+            // `next` is a target that the block admitted.
+            let from_irq: usize = unsafe { ordinary_depart_ordinary(destination, next) };
             kernel_process_ordinary_complete(frame, original, from_irq);
         }
     }
@@ -16762,7 +16715,7 @@ private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,
 private fn kernel_process_ext2_limited_park(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity, reason: ProcessWaitReason, trace_aux: usize)
-        -> ProcessExt2Park !{may_block} {
+        -> ProcessExt2Park !{may_block, unsafe} {
     let address: usize = kernel_process_ext2_save_address(frame, original);
     if (address == 0) { return ProcessExt2Park::NoOrdinaryStack; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -16794,7 +16747,9 @@ private fn kernel_process_ext2_limited_park(
         }
     }
     preempt_span_resume(span);
-    let from_irq: usize = ordinary_depart_idle(destination);
+    // The destination was made from the save address checked above.
+    // The process is published Blocked, so nothing here is used until it resumes.
+    let from_irq: usize = unsafe { ordinary_depart_idle(destination) };
     kernel_process_ordinary_validate(frame, original);
     preempt_count_after_switch();
     kernel_process_ext2_drain_land(frame, from_irq);

@@ -6,7 +6,7 @@ use "kernel/lib/atomic_word.tkb";
 
 struct Node { value: usize; words: [usize; 2]; }
 private let mut pool: RegionPool(Node);
-private region let mut bytes: [u8; 1024];
+private region let mut bytes: [u8; 1024] align(16);
 private let mut controller: AtomicWord;
 
 fn expect_live(address: usize, generation: usize) -> bool {
@@ -51,6 +51,7 @@ fn app_main() {
     let guard = region_pool_lock(&pool);
     match region_pool_grow(guard, chunk) {
         RegionGrow(Node)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts("FAIL chunk rejected\n"); return; }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); region_pool_unlock(guard); uart_puts("FAIL chunk rejected\n"); return; }
         RegionGrow(Node)::Grown => {}
     }
     let RegionPoolAlloc(Node)::Allocated(slot) = region_alloc(guard) else {

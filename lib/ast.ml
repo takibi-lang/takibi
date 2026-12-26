@@ -569,7 +569,7 @@ and match_arm =
          checked integer-to-enum match `match n as E { ... }`. Legal only
          there; every variant of the exhaustive enum E must also have an
          arm, and `_` is rejected in that match. *)
-  | ArmIntLit  of int list * stmt list
+  | ArmIntLit  of Exact_int.integer list * stmt list
       (* N => { stmts }, or N1 | N2 | ... => { stmts } -- literal-integer
          match arm (GitHub issue #151), extended with pipe-separated
          alternation so several literals can share one body without
@@ -843,7 +843,7 @@ type toplevel =
      is_private (Stage 2, issue #108): value CONSTRUCTION -- any cast whose
      target type mentions this type -- is legal only in loc's file; naming
      the type stays legal everywhere. *)
-  | EnumDef of string * type_expr option * (string * int option) list * bool * enum_locs
+  | EnumDef of string * type_expr option * (string * Exact_int.integer option) list * bool * enum_locs
   (* enum Name: u16 { Variant = val; _; } -- bool = is_nonexhaustive *)
   | VariantDef of string * static_param list
       * (string * type_expr option) list * bool * loc
@@ -868,7 +868,7 @@ type toplevel =
      VariantDef per instance afterwards, for code generation only. *)
   | ProtocolDef of protocol_decl
   (* GitHub issue #720: see protocol_decl above. *)
-  | UseDef of string
+  | UseDef of string * loc
   (* use "path/to/file.tkb"; -- GitHub issue #55. Path is resolved relative
      to the compiler's own working directory (the same convention already
      used for every file named on the command line), not to the file the
@@ -881,6 +881,21 @@ type toplevel =
      (Use_resolver.resolve enforces this with a dedicated error, not a
      silent no-op) -- see that module for why. *)
 [@@deriving show]
+
+(* Where a declaration stands. *)
+let toplevel_loc = function
+  | FuncDef f -> f.def_loc
+  | LetDef (_, _, _, _, _, _, loc) | ConstDef (_, _, _, loc)
+  | ExternFuncDef (_, _, _, _, loc) | ExternSymbolDef (_, loc)
+  | VectorTableDef (_, loc) | ExceptionEntryDef (_, _, loc)
+  | ExceptionRestoreDef (_, _, loc)
+  | StructDef (_, _, _, _, _, loc) | OwnedStructDef (_, _, _, _, _, _, _, _, loc)
+  | GenericStructDef (_, _, _, _, _, _, loc) | ViewDef (_, _, _, _, loc)
+  | OpaqueStructDef (_, _, _, loc) | VariantDef (_, _, _, _, loc)
+  | GenericVariantDef (_, _, _, _, _, loc) -> loc
+  | EnumDef (_, _, _, _, locs) -> locs.enum_loc
+  | ProtocolDef p -> p.proto_loc
+  | UseDef (_, loc) -> loc
 
 let show_toplevel_list lst =
   String.concat "\n" (List.map show_toplevel lst)

@@ -32,6 +32,7 @@ llvm-size-20	apt:llvm-20
 make	runner
 mke2fs	apt:e2fsprogs
 nm	runner
+ocamlc	setup:opam
 openocd	apt:openocd
 python3	runner
 qemu-aarch64	apt:qemu-user

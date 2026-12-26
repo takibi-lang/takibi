@@ -8,3 +8,11 @@ db past end refused dboff=1048320
 rt huge     refused rtsoff=4294967264
 csz set     max_ports=2 context_words=16
 csz clear   max_ports=4 context_words=8
+erstba      low=305419840 high=18
+erdp ehb    low=305419848 high=18
+erdp copied low=305419840 high=18
+none        low=0 high=0
+trb pointer low=305419841 high=18
+trb packet  low=16778880 high=1179648
+trb setup   low=8 high=198721
+mailbox word low=1 high=0

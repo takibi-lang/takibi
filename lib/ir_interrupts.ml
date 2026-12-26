@@ -27,8 +27,8 @@ type effect_ =
 
 (* The instructions that touch the mask. *)
 let machine_change name =
-  if name = Instr_spec.irq_mask then Some Irq_mask
-  else if name = Instr_spec.irq_unmask then Some Irq_unmask
+  if Instr_spec.is_irq_mask name then Some Irq_mask
+  else if Instr_spec.is_irq_unmask name then Some Irq_unmask
   else if Instr_spec.is_irq_save name then Some Irq_save
   else if Instr_spec.is_irq_write name then Some Irq_write
   else if name = "csrr_sie" then Some Irq_save
@@ -207,11 +207,12 @@ let fill_op masked op =
   | Subslice s -> Subslice { s with base = place s.base }
   | op -> op
 
-let annotate effect_of (f : func) =
+(* [masked]: every caller is known to have masked them. *)
+let annotate ?(masked = false) effect_of (f : func) =
   let start =
     { stray = false; masked = if List.mem "interrupt" f.effects then Some By_contract
         else if List.mem "exception" f.effects || List.mem "nmi" f.effects
-        then Some By_exception else None;
+        then Some By_exception else if masked then Some By_contract else None;
       guards = List.filter_map (fun l -> match l.kind with
         | Param _ when is_guard l.local_ty ->
             Some { holder = In_local l.local_id; saved = None }

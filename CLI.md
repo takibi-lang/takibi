@@ -31,6 +31,7 @@
 | `--forbid-unsafe` | - | reject a reachable unsafe effect |
 | `--confine-raw-authority` | - | only the --raw-mint-file files may mint raw authority |
 | `--raw-mint-file` | `<path>` | a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable) |
+| `--extern-call-file` | `<path>` | a file whose `unsafe` may only call extern functions under --confine-raw-authority (repeatable) |
 | `--require-execution-model` | `<path>` | check the execution-model declarations in this file |
 | `--check-diagnostic-event-ids` | `<path>` | check resolved diagnostic event IDs declared in this file |
 | `--check-ext2-release-log` | - | check that ext2 release and create write through the undo log |
@@ -52,13 +53,13 @@
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
-| `--generate` | `effects\|words\|cli\|tla <dir>\|protocol-source <dir>` | print EFFECTS.md, WORDS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit |
+| `--generate` | `effects\|words\|declarations\|cli\|tla <dir>\|protocol-source <dir>` | print EFFECTS.md, WORDS.md, DECLARATIONS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit |
 
 ## Compiler development
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
-| `--internal-tla-omit-cache` | `publish\|finish\|refresh` | with --generate tla, leave one cache step out (fault control) |
+| `--internal-tla-omit-cache` | `publish\|finish\|refresh\|store` | with --generate tla, leave one cache step out (fault control) |
 | `--internal-trace-init-flow` | `<function>` | print a function's init state after each statement |
 | `--internal-region-table-last-generation` | `<n>` | retire a region table slot freed at generation n |
 | `--internal-range-obligation-fault-control` | - | plant known-unsound range rules (z3 check's failing control) |
@@ -68,7 +69,6 @@
 | `--internal-report-phase` | - | at exit, print the last compile phase reached to stderr as 'takibi-phase: <phase>' (riscv32 lane) |
 | `--internal-ir` | `<dir>` | lower the program to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md) |
 | `--require-ir` | - | with --facts, reject a function or global that the common IR cannot express, and write ir-coverage.tsv (docs/COMMON_IR.md) |
-| `--require-global-protection` | - | reject a mutable global that states no protection (SPEC.md, "Mutable Globals"; GitHub issue #2138); it becomes the rule for every program when the kernel's last one has a form |
 | `--internal-ir-run` | `<function>` | run this function in the reference interpreter of the common IR instead of generating code; exits with the program's status, or 124 after a violation, 125 after a trap and 126 for what it cannot run (docs/IR_INTERPRETER.md) |
 | `--internal-ir-run-limit` | `<n>` | stop --internal-ir-run with status 126 after this many instructions (default 100000000) |
 | `--internal-ir-borrows` | `<file>` | write the places that break a rule for borrows (docs/BORROW_LIST.md, #2135) |
@@ -86,7 +86,9 @@
 | `deps.d` | Make depfile: the use closure, then the policy files the compile read |
 | `rawderef.tsv` | every raw-pointer dereference (#639) |
 | `rawsites.tsv` | raw-authority site count per file (#739) |
+| `externcalls.tsv` | marked extern call count per file (#2137) |
 | `callgraph.tsv` | the resolved call graph (docs/CALL_GRAPH.md) |
+| `symbols.tsv` | each compiled definition by its symbol, with its direct callees (docs/CALL_GRAPH.md) |
 | `useclosure.tsv` | each file's use edges, then names used from outside its use closure (#1860) |
 | `generated-switches.tsv` | generated exception stack handoff edges (docs/CALL_GRAPH.md) |
 | `source-signatures.tsv` | source function return signatures, including unused generic templates (docs/CALL_GRAPH.md) |
@@ -94,6 +96,7 @@
 | `globals.tsv` | each mutable global's protection, then every use (docs/GLOBAL_PROTECTION.md) |
 | `fields.tsv` | each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md) |
 | `heldguards.tsv` | the guards held at each call |
+| `percpu.tsv` | each access to a plain per-CPU field, and whether an interrupt or an nmi function can meet it (#2182, #2562) |
 | `overflow.tsv` | each checked arithmetic site and its operand facts |
 | `rangeobl` | SMT-LIB obligations and size-omissions.tsv (docs/RANGE_OBLIGATIONS.md) |
 | `structs.tsv` | every struct's LLVM field offsets, then its .size and .members |

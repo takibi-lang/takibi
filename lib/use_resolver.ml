@@ -100,17 +100,18 @@ let prescan_uses (lexbuf : Lexing.lexbuf) : string list =
    this outright, rather than accepting it as a no-op, is this project's
    usual "detect errors at compile time" discipline applied to this
    feature's one way of failing silently instead of loudly. *)
-let check_uses_are_leading filename (items : Ast.toplevel list) =
-  let rec go seen_other = function
+let check_uses_are_leading ~scanned (items : Ast.toplevel list) =
+  (* [scanned] uses were read ahead. A module declaration makes no item, but
+     ends that run as an item does, and a `use` below it did nothing. *)
+  let rec go scanned = function
     | [] -> ()
-    | Ast.UseDef _ :: _ when seen_other ->
-        raise (Use_error (Printf.sprintf
-          "%s: `use` declarations must appear before any other item in the file"
-          filename))
-    | Ast.UseDef _ :: rest -> go seen_other rest
-    | _ :: rest -> go true rest
+    | Ast.UseDef (_, at) :: _ when scanned = 0 ->
+        raise (Types.TypeError (at,
+          "`use` declarations must appear before any other item in the file"))
+    | Ast.UseDef _ :: rest -> go (scanned - 1) rest
+    | _ :: rest -> go 0 rest
   in
-  go false items
+  go scanned items
 
 (* GitHub issue #1561 (decision D12, option B): one reserved path segment,
    `@`, names "the architecture directory this build selects". A neutral
@@ -202,7 +203,7 @@ let resolve
       List.iter (visit ~user:path)
         (List.map (rewrite_arch_path ~arch_dir ~user:path) uses);
       let items = parse_file path in
-      check_uses_are_leading path items;
+      check_uses_are_leading ~scanned:(List.length uses) items;
       Hashtbl.remove in_progress path;
       Hashtbl.add visited path ();
       order := (path, items) :: !order

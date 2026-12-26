@@ -23,8 +23,9 @@ type shape =
 (* The checker rules that recognize a row. *)
 type role =
   | Plain
-  | Irq_unmask    (* msr DAIFClr: the IRQ flow rule's restore (#351, #809) *)
-  | Irq_mask      (* msr DAIFSet: its mask *)
+  | Irq_unmask    (* msr DAIFClr, csrsi sstatus.SIE (#2228): the IRQ flow
+                     rule's restore (#351, #809) *)
+  | Irq_mask      (* msr DAIFSet, csrci sstatus.SIE: its mask *)
   | Irq_save      (* mrs DAIF, csrr sstatus: the saved mask a restore puts
                      back *)
   | Irq_write     (* csrw sstatus, csrw sie: masks or unmasks, as the value
@@ -165,6 +166,10 @@ let all = [
      msr_ttbr0_el1. *)
   { (csrr "sstatus") with role = Irq_save }; { (csrw "sstatus") with role = Irq_write };
   csrr "sie"; { (csrw "sie") with role = Irq_write };
+  (* GitHub issue #2228: SIE alone, as the DAIF immediates are on AArch64: the
+     name says what is done to the mask, and no value can say otherwise. *)
+  { (rv_bare "csrsi_sstatus_sie" "csrsi sstatus, 2") with role = Irq_unmask };
+  { (rv_bare "csrci_sstatus_sie" "csrci sstatus, 2") with role = Irq_mask };
   (* GitHub issues #1675, #2511: which hart runs, as entry.S puts it in tp
      and the generated trap entry restores on a trap from U. LLVM never
      allocates tp, so it survives compiled code. *)
@@ -234,21 +239,21 @@ let names_with_role role =
   List.filter_map (fun spec ->
     if spec.role = role then Some spec.name else None) all
 
-let name_with_role role =
-  match names_with_role role with
-  | [name] -> name
-  | _ -> invalid_arg "Instr_spec.name_with_role: not exactly one row"
-
 let raw_site_names =
   List.filter_map (fun spec ->
     if spec.raw_site then Some spec.name else None) all
 
-(* The IRQ flow rules' names (#351, #809), read by role. *)
-let irq_unmask = name_with_role Irq_unmask
-let irq_mask = name_with_role Irq_mask
-let is_irq_save name = List.mem name (names_with_role Irq_save)
+(* The IRQ flow rules' names (#351, #809), read by role. The rules ask at
+   every call of a program, so each list is made once. *)
+let has_role role =
+  let names = names_with_role role in
+  fun name -> List.mem name names
+let is_irq_unmask = has_role Irq_unmask
+let is_irq_mask = has_role Irq_mask
+let is_irq_save = has_role Irq_save
 
 (* GitHub issue #2228: the instructions after which IRQs may be open. *)
-let is_irq_write name = List.mem name (names_with_role Irq_write)
-let unmasking = irq_unmask :: names_with_role Irq_write
+let is_irq_write = has_role Irq_write
+let unmasking = names_with_role Irq_unmask @ names_with_role Irq_write
 let may_unmask name = List.mem name unmasking
+let may_mask name = is_irq_mask name || is_irq_write name

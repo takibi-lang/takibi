@@ -83,7 +83,7 @@ let run_func ?(note = fun _ (_ : Ast.loc) -> ()) ~taken (fdef : Ast.func) : Ast.
     { e with desc } in
   let bind loc env name =
     let name' =
-      if Const_env.find name <> None || Region_backing.is_marked name
+      if Const_env.mem name || Region_backing.is_marked name
          || not (Hashtbl.mem used name || StringMap.mem name taken) then name
       else begin
         changed := true;

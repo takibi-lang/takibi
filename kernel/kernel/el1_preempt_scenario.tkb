@@ -100,10 +100,12 @@ fn el1_position_probe_disarm() {
 // it chose, 0 when none. A debug stop nesting into the tick returns through the
 // same entry with a frame on the IRQ stack, so the address is what is compared.
 struct per_cpu El1SwitchPending {
-    private frame_sp: usize;
+    // Both are cells: the tick writes them, and a tick can land in the hook's
+    // preempt_off block (#2182).
+    private frame_sp: AtomicWord;
     // This CPU's tick switched the real window's opener and no El1 resume
     // has run here since (#638 stage 9).
-    private real_switched: bool;
+    private real_switched: AtomicWord;
 }
 private let mut el1_switch_pending: [El1SwitchPending; KERNEL_MAX_CORES];
 
@@ -184,9 +186,9 @@ fn el1_preempt_switch_note(frame_sp: usize) {
     }
     atomic_word_fetch_add(&el1_preempt_switches, 1);
     preempt_off (cpu) {
-        el1_switch_pending[cpu].frame_sp = frame_sp;
+        atomic_word_store_relaxed(&el1_switch_pending[cpu].frame_sp, frame_sp);
         if (atomic_word_load(&el1_preempt_window_real) != 0) {
-            el1_switch_pending[cpu].real_switched = true;
+            atomic_word_store_relaxed(&el1_switch_pending[cpu].real_switched, 1);
         }
     } else { }
 }
@@ -197,8 +199,8 @@ fn el1_preempt_switch_note(frame_sp: usize) {
 fn el1_preempt_real_resume_note() {
     if (atomic_word_load(&el1_preempt_window_real) == 0) { return; }
     preempt_off (cpu) {
-        if (el1_switch_pending[cpu].real_switched) {
-            el1_switch_pending[cpu].real_switched = false;
+        if (atomic_word_load_relaxed(&el1_switch_pending[cpu].real_switched) != 0) {
+            atomic_word_store_relaxed(&el1_switch_pending[cpu].real_switched, 0);
         } else {
             atomic_word_fetch_add(&el1_preempt_real_cross, 1);
         }
@@ -210,14 +212,16 @@ fn el1_preempt_real_cross_read() -> usize {
     return atomic_word_load(&el1_preempt_real_cross);
 }
 
-// True once, on the return that installs the frame the tick chose.
-fn el1_preempt_switch_take(frame_sp: usize) -> bool {
+// Zero once, on the return that installs the frame the tick chose: the tick
+// had the proof, and gave it up where it switched.
+fn el1_preempt_switch_take(frame_sp: usize) -> PreemptCount {
     let mut taken: bool = false;
     preempt_off (cpu) {
-        if (el1_switch_pending[cpu].frame_sp == frame_sp) {
-            el1_switch_pending[cpu].frame_sp = 0;
+        if (atomic_word_load_relaxed(&el1_switch_pending[cpu].frame_sp) == frame_sp) {
+            atomic_word_store_relaxed(&el1_switch_pending[cpu].frame_sp, 0);
             taken = true;
         }
     } else { }
-    return taken;
+    if (taken == false) { return PreemptCount::Open; }
+    return PreemptCount::Zero(preempt_count_zero_adopt());
 }

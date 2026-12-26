@@ -7,16 +7,20 @@ use "kernel/fs/elf_plan.tkb";
 
 struct Image { bytes: [u8; 256]; }
 
-fn put_u16(image: borrow &mut Image, offset: usize, value: u16) {
+fn put_u16(image: borrow &mut Image, offset: usize, value: u16) !{unsafe} {
     let p: *u8 = image.bytes as *u8;
-    p[offset as isize] = value as u8;
-    p[(offset + 1) as isize] = (value >> 8) as u8;
+    // Raw writes (#2158): the image is this file's global; the offsets are
+    // inside its bytes.
+    unsafe {
+        p[offset as isize] = value as u8;
+        p[(offset + 1) as isize] = (value >> 8) as u8;
+    }
 }
 
-fn put_u32(image: borrow &mut Image, offset: usize, value: u32) {
+fn put_u32(image: borrow &mut Image, offset: usize, value: u32) !{unsafe} {
     let p: *u8 = image.bytes as *u8;
     for i: usize in 0..<4 {
-        p[(offset + i) as isize] = (value >> ((i * 8) as u32)) as u8;
+        unsafe { p[(offset + i) as isize] = (value >> ((i * 8) as u32)) as u8; }
     }
 }
 

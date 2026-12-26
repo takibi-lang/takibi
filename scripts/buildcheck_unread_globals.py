@@ -35,7 +35,7 @@ Globals and fields are matched by name over the union of the tables, so a
 reader in one kernel hides an unread global of the same name in another.
 
 Usage: buildcheck_unread_globals.py TABLE TABLE...   (GLOBAL_PROTECTION_TABLES,
-Makefile: QEMU, RPi5 and, since #2418, the riscv32 harness kernels)
+Makefile: QEMU, RPi5 and, since #2418, every riscv32 root)
 """
 
 from __future__ import annotations

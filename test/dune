@@ -2,13 +2,19 @@
 ; riscv32 rerun below (GitHub issue #1575).
 (rule
  (alias test_takibi_inputs)
- (deps %{exe:../bin/main.exe} ../kernel/lib/occupancy.tkb ../kernel/platform/qemu/boot.tkb
+ (deps %{exe:../bin/main.exe} plain_global_tests.tsv declaration_examples.txt ../kernel/lib/occupancy.tkb ../kernel/platform/qemu/boot.tkb
        ../kernel/platform/rpi5/boot.tkb ../kernel/kernel/process.tkb
        ../kernel/fs/elf64.tkb ../kernel/lib/peer_tick_window.tkb
        ../kernel/lib/boot_once.tkb ../kernel/lib/task_mutex.tkb ../kernel/printk/log.tkb
        ../kernel/drivers/serial/terminal.tkb
        ../kernel/kernel/cpu_authority.tkb ../kernel/kernel/spin_lock_class.tkb ../kernel/net/tcp.tkb
-       ../kernel/drivers/net/virtio_net.tkb ../kernel/drivers/net/rp1_gem.tkb
+       ../kernel/drivers/virtio_queue.tkb ../kernel/drivers/net/virtio_net.tkb
+       ../kernel/drivers/net/rp1_gem.tkb
+       ../kernel/drivers/dma_address.tkb ../kernel/drivers/virtio_ring.tkb
+       ../kernel/drivers/net/rp1_gem_desc.tkb
+       ../kernel/drivers/usb/xhci_regs.tkb ../kernel/drivers/usb/xhci_trb.tkb
+       ../kernel/platform/rpi5/usb_xhci_rings.tkb
+       ../kernel/platform/rpi5/firmware_property_dma.tkb
        ../kernel/drivers/serial/platform_uart_common.tkb
        ../kernel/lib/atomic_word.tkb ../kernel/lib/spinlock.tkb
        ../kernel/lib/mutex.tkb ../kernel/lib/locked_cell.tkb

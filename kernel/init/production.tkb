@@ -142,7 +142,9 @@ private fn kernel_production_init_run() !{unsafe} {
                     // fixtures; this boot has none.
                     kernel_process_trace_enable();
                     kernel_process_boot_handoff(driver_phase);
-                    kernel_idle_boot_enter();
+                    // The handoff above released the boot context; nothing is left on
+                    // this stack.
+                    unsafe { kernel_idle_boot_enter(); }
                 }
             }
         }

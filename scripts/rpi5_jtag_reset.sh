@@ -128,6 +128,26 @@ proc takibi_arm_reset {site cpsr} {
     echo "takibi-reset: armed"
 }'
 
+# What a session's log says of the halted core: the PC of the first and of the
+# last `reg pc`, and the last exception level and MMU state. It runs no process,
+# because a caller asks this once in each attempt.
+read_core_state() {
+    local line
+    first_pc="" last_pc="" core_mode="" core_mmu=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ "$line" =~ ^pc\ \([^[:space:]]*[[:space:]]+([^[:space:]]+) ]]; then
+            last_pc="${BASH_REMATCH[1]}"
+            first_pc="${first_pc:-$last_pc}"
+        fi
+        if [[ "$line" =~ .*current\ mode:\ (EL[0-9][A-Za-z]) ]]; then
+            core_mode="${BASH_REMATCH[1]}"
+        fi
+        if [[ "$line" =~ .*MMU:\ (enabled|disabled) ]]; then
+            core_mmu="${BASH_REMATCH[1]}"
+        fi
+    done < "$1"
+}
+
 PREFLIGHT_LOG=$(mktemp)
 preflight_ok=false
 preflight_pc=""
@@ -140,10 +160,11 @@ for preflight_attempt in $(seq 1 "$RESET_PREFLIGHT_MAX_ATTEMPTS"); do
         -c 'reg pc' \
         -c 'shutdown' > "$PREFLIGHT_LOG" 2>&1
     then
-        preflight_pc=$(awk '/^pc \(/{print $3}' "$PREFLIGHT_LOG" | head -1)
-        preflight_mode=$(grep -oE 'current mode: EL[0-9][A-Za-z]' "$PREFLIGHT_LOG" | tail -1 | awk '{print $3}')
+        read_core_state "$PREFLIGHT_LOG"
+        preflight_pc="$first_pc"
+        preflight_mode="$core_mode"
         preflight_pc_hex="${preflight_pc#0x}"
-        preflight_pc_hex="$(printf '%s' "$preflight_pc_hex" | tr 'A-F' 'a-f')"
+        preflight_pc_hex="${preflight_pc_hex,,}"
         if { [ "$preflight_mode" = "EL1H" ] ||
                 [ "$preflight_mode" = "EL2H" ]; } &&
                 [ "${#preflight_pc_hex}" -eq 16 ] &&
@@ -164,8 +185,9 @@ for preflight_attempt in $(seq 1 "$RESET_PREFLIGHT_MAX_ATTEMPTS"); do
                 -c "rbp $EL1_LOWER_IRQ" \
                 -c 'shutdown' > "$PREFLIGHT_LOG" 2>&1
             then
-                preflight_pc=$(awk '/^pc \(/{print $3}' "$PREFLIGHT_LOG" | tail -1)
-                preflight_mode=$(grep -oE 'current mode: EL[0-9][A-Za-z]' "$PREFLIGHT_LOG" | tail -1 | awk '{print $3}')
+                read_core_state "$PREFLIGHT_LOG"
+                preflight_pc="$last_pc"
+                preflight_mode="$core_mode"
                 preflight_pc_hex="${preflight_pc#0x}"
                 if [ "$preflight_mode" = "EL1H" ] &&
                         [ "${#preflight_pc_hex}" -eq 16 ] &&
@@ -364,11 +386,12 @@ while [ "$attempt" -lt "$RESET_MAX_ATTEMPTS" ]; do
         -c 'resume' \
         -c 'shutdown' > "$VERIFY_LOG" 2>&1
     then
-        halted_pc=$(awk '/^pc \(/{print $3}' "$VERIFY_LOG" | head -1)
-        current_mode=$(grep -oE 'current mode: EL[0-9][A-Za-z]' "$VERIFY_LOG" | tail -1 | awk '{print $3}')
-        mmu_state=$(grep -oE 'MMU: (enabled|disabled)' "$VERIFY_LOG" | tail -1 | awk '{print $2}')
+        read_core_state "$VERIFY_LOG"
+        halted_pc="$first_pc"
+        current_mode="$core_mode"
+        mmu_state="$core_mmu"
         halted_pc_hex="${halted_pc#0x}"
-        halted_pc_hex="$(printf '%s' "$halted_pc_hex" | tr 'A-F' 'a-f')"
+        halted_pc_hex="${halted_pc_hex,,}"
         if [ "$current_mode" = EL2H ] && [ "$mmu_state" = disabled ] &&
                 { [ "$halted_pc_hex" = 00000000000800e0 ] ||
                   [ "$halted_pc_hex" = 00000000000800e4 ]; } &&

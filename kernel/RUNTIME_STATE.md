@@ -147,7 +147,7 @@ words under boot ordering, without a typed stop witness.
 It shares the oops formatter and prints outside scheduler and interrupt
 writers. The boot probes that inspect the trace (scheduler, block/wake and
 ring-wrap) copy it into `process_probe_trace`, a per-CPU store reached only
-inside one `preempt_off` region per copy-and-scan, instead of onto their own
+inside one `preempt_off` region and one claim per copy-and-scan, instead of onto their own
 frames (#1571). The live report keeps its stack copy: a GDB call can land
 inside a probe's region.
 
@@ -220,8 +220,8 @@ per `ProcessImageSlot`); `mm/address_space.tkb`'s
 `address_space_backing_pool` (the built-in
 `RegionPool(AddressSpaceBacking)` since #672: read and written as value
 copies under a pin), its missing-backing counter
-`address_space_backing_missing_count`, the static
-`address_space_backing_root0`, and `address_space_active`;
+`address_space_backing_missing_count`, and `address_space_active`;
+`mm/boot_root_storage.tkb`'s static `address_space_backing_root0`;
 `mm/page.tkb`'s `boot_page_pool`;
 `arch/arm64/mm/asid.tkb`'s `asid_pool`.
 

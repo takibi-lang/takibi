@@ -30,7 +30,7 @@ from source_scan import per_file
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REMOVED = ("--forbid-trap", "--frame-pointers", "--function-sections",
-           "--reject-unused-functions")
+           "--reject-unused-functions", "--require-global-protection")
 FLAG = re.compile(r"(?<![-\w])(" + "|".join(REMOVED) + r")(?![-\w])")
 RECORD = re.compile(
     r"^(HISTORY\.md|DECISIONS\.md|docs/defects\.tsv|docs/DEFECTS\.md|docs/talks/|.*_\d{4}-\d{2}-\d{2}[^/]*$)")

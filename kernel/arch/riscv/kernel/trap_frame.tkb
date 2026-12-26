@@ -22,6 +22,10 @@ struct packed TrapFrame align(4) {
 // The generated entry's frame, rounded to the 16-byte stack alignment.
 const RISCV_TRAP_FRAME_BYTES: usize = (sizeof(TrapFrame) + 15) / 16 * 16;
 
+// The trap entry's dispatch, in kernel_trap.S. It goes on to the image's
+// riscv_trap_interrupt or riscv_trap_exception (kernel_trap.tkb, trap.tkb).
+extern fn riscv_trap_split(frame_sp: usize) -> usize;
+
 // The bytes a saved frame takes on the stack, under the name neutral code
 // uses for AArch64's (kernel/arch/arm64/kernel/user_entry_extern.tkb).
 const EXC_CONTEXT_SIZE: usize = RISCV_TRAP_FRAME_BYTES;

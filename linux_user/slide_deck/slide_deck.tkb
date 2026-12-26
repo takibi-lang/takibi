@@ -120,21 +120,21 @@ fn one_bit(copy: borrow &mut Deck) {
 fn line_byte(index: usize) -> u32 { return ((index * 37 + 1) & 0xFF) as u32; }
 
 fn lines_agree() -> bool !{unsafe} {
-    let mut line: [u32; 7];
-    for k: usize in 0..<7 {
-        line[k] = line_byte(4 * k) | (line_byte(4 * k + 1) << 8)
-            | (line_byte(4 * k + 2) << 16) | (line_byte(4 * k + 3) << 24);
-    }
+    let mut line: [u8; 28] align(4);
+    for k: usize in 0..<28 { line[k] = line_byte(k) as u8; }
     let mut screen: [u32; 7];
     for k: usize in 0..<7 { screen[k] = 0; }
     let to: usize = (screen as *u32) as usize;
-    let from: usize = (line as *u32) as usize;
+    let from: []const u8 = line as []const u8;
     for ends: usize in 0..<16 {
         for step: usize in 0..<16 {
             let length: usize = step + (step / 8) * 8;
             for k: usize in 0..<7 { screen[k] = 0xEEEEEEEE; }
             let start: usize = ends / 4;
-            line_copy(to + ends % 4, from + start, length);
+            if (start > from.len) { return false; }
+            let rest: []const u8 = from[start..<from.len];
+            if (length > rest.len) { return false; }
+            line_copy(to + ends % 4, rest[0..<length]);
             let mut sum: u32 = 7;
             for k: usize in 0..<7 {
                 for lane: usize in 0..<4 {

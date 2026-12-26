@@ -491,9 +491,15 @@ private fn fd_block_pool_grow(guard: borrow RegionPoolGuard(FdBlock)[blocks])
         PageRunAllocResult::Allocated(run_owner) => {
             let RegionBytes::Assumed(chunk) =
                 page_run_into_region(run_owner) else {};
-            match region_pool_grow(guard, chunk) {
+            match region_pool_grow(guard, chunk, FD_BLOCK_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(FdBlock)::Grown => { return true; }
                 RegionGrow(FdBlock)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, FD_BLOCK_CHUNK_PAGES);
+                    return false;
+                }
+                RegionGrow(FdBlock)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(base, FD_BLOCK_CHUNK_PAGES);
@@ -756,9 +762,15 @@ private fn fd_context_pool_grow(
         PageRunAllocResult::Allocated(run_owner) => {
             let RegionBytes::Assumed(chunk) =
                 page_run_into_region(run_owner) else {};
-            match region_pool_grow(guard, chunk) {
+            match region_pool_grow(guard, chunk, FD_CONTEXT_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(ProcessFdContext)::Grown => { return true; }
                 RegionGrow(ProcessFdContext)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, FD_CONTEXT_CHUNK_PAGES);
+                    return false;
+                }
+                RegionGrow(ProcessFdContext)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(base, FD_CONTEXT_CHUNK_PAGES);
@@ -2138,9 +2150,15 @@ private fn object_pool_grow(guard: borrow RegionPoolGuard(SharedObject)[objects]
         PageRunAllocResult::Allocated(run_owner) => {
             let RegionBytes::Assumed(chunk) =
                 page_run_into_region(run_owner) else {};
-            match region_pool_grow(guard, chunk) {
+            match region_pool_grow(guard, chunk, OBJECT_CHUNK_PAGES * PAGE_SIZE) {
                 RegionGrow(SharedObject)::Grown => { return true; }
                 RegionGrow(SharedObject)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, OBJECT_CHUNK_PAGES);
+                    return false;
+                }
+                RegionGrow(SharedObject)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(base, OBJECT_CHUNK_PAGES);

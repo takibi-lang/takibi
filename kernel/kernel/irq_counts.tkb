@@ -49,8 +49,10 @@ struct no_copy IrqCountCore {
 private let mut irq_count_cores: [IrqCountCore; KERNEL_MAX_CORES];
 
 // Called by the platform IRQ dispatch, on the interrupted CPU, with the
-// INTID it acknowledged.
-fn irq_count_record(id: u32) !{unsafe} {
+// INTID it acknowledged. Before the debug stop is told apart from the rest, so
+// it may run on top of any lock's holder: `nmi`
+// (scripts/buildcheck_nmi_entry.py, GitHub issue #2560).
+fn irq_count_record(id: u32) !{nmi, unsafe} {
     let raw: usize = cpu_id();
     if (raw >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw;

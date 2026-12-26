@@ -29,6 +29,13 @@ def main() -> int:
     if command.count("$(MAKE)") != 3:
         print("FAIL model-job-budget: allcheck must run prebuild, modelcheck and the remaining lanes in three recursive makes")
         return 1
+    # What modelcheck builds first is no part of the probe, and some of it runs
+    # the compiler, which a fresh worktree has not built (#2526).
+    before = re.search(r"^modelcheck: (?!export\b)(.+)$", source, re.MULTILINE)
+    if before is None or "build" not in before.group(1).split():
+        print("FAIL model-job-budget: cannot read modelcheck's prerequisites")
+        return 1
+    skipped = [arg for goal in before.group(1).split() for arg in ("-o", goal)]
     count = CaseCount()
     with tempfile.TemporaryDirectory(prefix="takibi-model-budget-") as tmp:
         scratch = Path(tmp)
@@ -66,7 +73,7 @@ def main() -> int:
             if supplied is not None:
                 env["MODELCHECK_JOBS"] = supplied
             args = ["make", "-s", "-f", str(MAKEFILE), "-f", str(overlay),
-                    "-o", "build", "-o", "litmuscheck", "-o", "range-obligation-control",
+                    *skipped,
                     "MAKE=make -s -f " + str(child),
                     # #1973: the source coverage step reads a real run's
                     # compile records; this fixture runs no compile.

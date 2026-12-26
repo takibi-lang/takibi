@@ -26,7 +26,7 @@
 
     .section .text, "ax"
 
-/* pmu_sample_supported() -> usize
+/* pmu_sample_supported_asm() -> usize
  *
  * 1 when this CPU implements PMUv3, 0 otherwise. ID_AA64DFR0_EL1.PMUVer is
  * 0 for "not implemented" and 0xF for "IMPLEMENTATION DEFINED, not PMUv3";
@@ -34,9 +34,9 @@
  * overflow interrupt. Read before anything below is executed, so a CPU
  * without a PMU reports no samples instead of taking an undefined-
  * instruction exception on the first msr. */
-    .global pmu_sample_supported
-    .type pmu_sample_supported, %function
-pmu_sample_supported:
+    .global pmu_sample_supported_asm
+    .type pmu_sample_supported_asm, %function
+pmu_sample_supported_asm:
     mrs     x1, id_aa64dfr0_el1
     ubfx    x1, x1, #8, #4
     mov     x0, #0
@@ -47,7 +47,7 @@ pmu_sample_supported:
 .Lsupported_done:
     ret
 
-/* pmu_sample_start(period: usize)
+/* pmu_sample_start_asm(period: usize)
  *
  * Arms PMCCNTR_EL0 to overflow, and raise the PMU interrupt, after `period`
  * further cycles. PMCR_EL0.LC makes the counter 64-bit, so the reload value
@@ -57,9 +57,9 @@ pmu_sample_supported:
  * PMCCFILTR_EL0 is zeroed deliberately: bit 31 (P) and bit 30 (U) would
  * exclude EL1 and EL0 respectively, and a profile that cannot see the
  * kernel is not the profile this exists to take. */
-    .global pmu_sample_start
-    .type pmu_sample_start, %function
-pmu_sample_start:
+    .global pmu_sample_start_asm
+    .type pmu_sample_start_asm, %function
+pmu_sample_start_asm:
     mov     x1, #1
     lsl     x1, x1, #31
     msr     pmcntenclr_el0, x1
@@ -78,31 +78,31 @@ pmu_sample_start:
     isb
     ret
 
-/* pmu_sample_pending() -> usize
+/* pmu_sample_pending_asm() -> usize
  *
  * 1 when the cycle counter's overflow status bit is set. The interrupt
  * dispatcher asks this before recording, so a shared or spurious INTID
  * cannot be mistaken for an overflow this file armed. */
-    .global pmu_sample_pending
-    .type pmu_sample_pending, %function
-pmu_sample_pending:
+    .global pmu_sample_pending_asm
+    .type pmu_sample_pending_asm, %function
+pmu_sample_pending_asm:
     mrs     x0, pmovsset_el0
     ubfx    x0, x0, #31, #1
     ret
 
-/* pmu_sample_counter() -> usize
+/* pmu_sample_counter_asm() -> usize
  *
  * The raw PMCCNTR_EL0. Diagnosis only: an interval that collected nothing
  * has two very different causes -- a counter that never counted, and a
  * counter that overflowed into an interrupt nobody delivered -- and this
- * plus pmu_sample_pending() tells them apart without a second board run. */
-    .global pmu_sample_counter
-    .type pmu_sample_counter, %function
-pmu_sample_counter:
+ * plus pmu_sample_pending_asm() tells them apart without a second board run. */
+    .global pmu_sample_counter_asm
+    .type pmu_sample_counter_asm, %function
+pmu_sample_counter_asm:
     mrs     x0, pmccntr_el0
     ret
 
-/* pmu_sample_state() -> usize
+/* pmu_sample_state_asm() -> usize
  *
  * Diagnosis only, packed so one word answers the whole "is the PMU still
  * armed" question in a single line of UART output:
@@ -115,9 +115,9 @@ pmu_sample_counter:
  * A counter that overflowed with bit 0 clear never asserted the interrupt
  * line at all, which is a different bug from a line the interrupt
  * controller declined to forward. */
-    .global pmu_sample_state
-    .type pmu_sample_state, %function
-pmu_sample_state:
+    .global pmu_sample_state_asm
+    .type pmu_sample_state_asm, %function
+pmu_sample_state_asm:
     mrs     x1, pmintenset_el1
     ubfx    x0, x1, #31, #1
     mrs     x1, pmcntenset_el0
@@ -131,15 +131,15 @@ pmu_sample_state:
     orr     x0, x0, x1, lsl #16
     ret
 
-/* pmu_sample_rearm(period: usize)
+/* pmu_sample_rearm_asm(period: usize)
  *
  * Acknowledge the overflow and reload for the next one. Clearing
  * PMOVSCLR_EL0 is what deasserts the PMU interrupt line, so this must run
  * before the interrupt controller's EOI or the same interrupt is taken
  * again immediately. */
-    .global pmu_sample_rearm
-    .type pmu_sample_rearm, %function
-pmu_sample_rearm:
+    .global pmu_sample_rearm_asm
+    .type pmu_sample_rearm_asm, %function
+pmu_sample_rearm_asm:
     mov     x1, #1
     lsl     x1, x1, #31
     msr     pmovsclr_el0, x1
@@ -148,15 +148,15 @@ pmu_sample_rearm:
     isb
     ret
 
-/* pmu_sample_stop()
+/* pmu_sample_stop_asm()
  *
  * Disable the counter and its interrupt, and clear any overflow already
  * latched, so nothing arrives after the measured interval ends. PMCR_EL0.E
  * is deliberately left alone: it is a global enable other PMU users would
  * share, and this file did not necessarily set it. */
-    .global pmu_sample_stop
-    .type pmu_sample_stop, %function
-pmu_sample_stop:
+    .global pmu_sample_stop_asm
+    .type pmu_sample_stop_asm, %function
+pmu_sample_stop_asm:
     mov     x1, #1
     lsl     x1, x1, #31
     msr     pmcntenclr_el0, x1
@@ -173,14 +173,14 @@ pmu_sample_stop:
  * 32-bit counters without FEAT_PMUv3p5's PMCR_EL0.LP, so the caller takes
  * differences modulo 2^32 over intervals far shorter than a wrap. */
 
-/* pmu_count_supported() -> usize
+/* pmu_count_supported_asm() -> usize
  *
  * 1 when this CPU implements PMUv3 and PMCR_EL0.N reports at least two
  * event counters, 0 otherwise. The ID register is read first, so a CPU
  * without PMUv3 never executes the PMCR_EL0 access. */
-    .global pmu_count_supported
-    .type pmu_count_supported, %function
-pmu_count_supported:
+    .global pmu_count_supported_asm
+    .type pmu_count_supported_asm, %function
+pmu_count_supported_asm:
     mrs     x1, id_aa64dfr0_el1
     ubfx    x1, x1, #8, #4
     mov     x0, #0
@@ -195,15 +195,15 @@ pmu_count_supported:
 .Lcount_supported_done:
     ret
 
-/* pmu_count_start()
+/* pmu_count_start_asm()
  *
  * Program and enable both event counters on this CPU. Idempotent, and it
  * does not reset their values: callers only ever take differences. PMCR_EL0.E
  * is the global enable the sampler also sets; this sets it and never clears
  * it. */
-    .global pmu_count_start
-    .type pmu_count_start, %function
-pmu_count_start:
+    .global pmu_count_start_asm
+    .type pmu_count_start_asm, %function
+pmu_count_start_asm:
     mov     x1, #0x11
     msr     pmevtyper0_el0, x1
     mov     x1, #0x08
@@ -216,19 +216,19 @@ pmu_count_start:
     isb
     ret
 
-/* pmu_count_cycles() -> usize, pmu_count_instructions() -> usize
+/* pmu_count_cycles_asm() -> usize, pmu_count_instructions_asm() -> usize
  *
  * The raw 32-bit values of event counters 0 and 1. */
-    .global pmu_count_cycles
-    .type pmu_count_cycles, %function
-pmu_count_cycles:
+    .global pmu_count_cycles_asm
+    .type pmu_count_cycles_asm, %function
+pmu_count_cycles_asm:
     isb
     mrs     x0, pmevcntr0_el0
     ret
 
-    .global pmu_count_instructions
-    .type pmu_count_instructions, %function
-pmu_count_instructions:
+    .global pmu_count_instructions_asm
+    .type pmu_count_instructions_asm, %function
+pmu_count_instructions_asm:
     isb
     mrs     x0, pmevcntr1_el0
     ret

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  *
  * GitHub issues #638 stage 8, #1841: the spin a real S-mode preemption
- * interrupts, the riscv32 counterpart of el1_preempt_spin in
+ * interrupts, the riscv32 counterpart of el1_preempt_spin_asm in
  * kernel/arch/arm64/kernel/user_entry.S, under the same names.
  *
  * Current limitations (2026-12-22):
@@ -14,16 +14,16 @@
 
     .section .text, "ax"
 
-/* el1_preempt_spin(rounds) -> 1 when every register it filled still holds
+/* el1_preempt_spin_asm(rounds) -> 1 when every register it filled still holds
  * its pattern after `rounds` (at least 1) turns of the loop, 0 otherwise.
  * The caller-saved registers are used on purpose: only a trap frame brings
  * those back. a0 is the count, s1 keeps sp, and s0 stays the caller's frame
  * pointer, so a frame walk from inside the loop still works; both are
  * checked too. A leaf, though ra holds a pattern during the loop. */
     .balign 4
-    .globl el1_preempt_spin
-    .type el1_preempt_spin, @function
-el1_preempt_spin:
+    .globl el1_preempt_spin_asm
+    .type el1_preempt_spin_asm, @function
+el1_preempt_spin_asm:
     addi  sp, sp, -64
     sw    ra, 0(sp)
     sw    s0, 4(sp)
@@ -140,22 +140,22 @@ el1_preempt_spin_end:
     lw    s11, 48(sp)
     addi  sp, sp, 64
     ret
-    .size el1_preempt_spin, . - el1_preempt_spin
+    .size el1_preempt_spin_asm, . - el1_preempt_spin_asm
 
 /* The loop's bounds: a tick whose sepc is in [begin, end) interrupted the
  * filled registers. */
     .balign 4
-    .globl el1_preempt_spin_begin_address
-    .type el1_preempt_spin_begin_address, @function
-el1_preempt_spin_begin_address:
+    .globl el1_preempt_spin_begin_address_asm
+    .type el1_preempt_spin_begin_address_asm, @function
+el1_preempt_spin_begin_address_asm:
     la    a0, el1_preempt_spin_begin
     ret
-    .size el1_preempt_spin_begin_address, . - el1_preempt_spin_begin_address
+    .size el1_preempt_spin_begin_address_asm, . - el1_preempt_spin_begin_address_asm
 
     .balign 4
-    .globl el1_preempt_spin_end_address
-    .type el1_preempt_spin_end_address, @function
-el1_preempt_spin_end_address:
+    .globl el1_preempt_spin_end_address_asm
+    .type el1_preempt_spin_end_address_asm, @function
+el1_preempt_spin_end_address_asm:
     la    a0, el1_preempt_spin_end
     ret
-    .size el1_preempt_spin_end_address, . - el1_preempt_spin_end_address
+    .size el1_preempt_spin_end_address_asm, . - el1_preempt_spin_end_address_asm

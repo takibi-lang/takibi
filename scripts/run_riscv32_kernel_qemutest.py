@@ -115,6 +115,8 @@ PROBES = os.path.join(HARNESS, "probes.S")
 # calls as the irqsoff walk does.
 CALLER_FRAME = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
                             "caller_frame.S")
+TRAP_SPLIT = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
+                          "kernel_trap.S")
 # The spin a preemption interrupts (#1841 slice 19). QEMU virt's kernel only:
 # the SoC harness roots do not call it.
 SPIN = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
@@ -129,7 +131,9 @@ CONTEXT_PROBE = os.path.join(HARNESS, "context_probe.S")
 # (hart 0) and secondary_main (harts 1-3) and points stvec at the
 # generated trap entry.
 TRAP_ENTRY = "riscv_trap_entry"
-ASM_ENTRIES = "main secondary_main " + TRAP_ENTRY
+# The two roots that kernel_trap.S parts the entry's traps to (#2563).
+TRAP_ROOTS = ["riscv_trap_exception", "riscv_trap_interrupt"]
+ASM_ENTRIES = " ".join(["main", "secondary_main", TRAP_ENTRY] + TRAP_ROOTS)
 # user_entry.S enters the idle loop and the stop report.
 USER_ENTRY_ENTRIES = (" kernel_idle_exit_reenter kernel_idle_yield_reenter "
                       "kernel_idle_block_reenter kernel_idle_tick_reenter "
@@ -212,8 +216,8 @@ STOPS_UNMASK_BARE = "    csrw_sie(csrr_sie() | RISCV_SIE_ORDINARY);\n"
 TRAP = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel", "trap.tkb")
 TRAP_USE = 'use "kernel/arch/@/kernel/trap.tkb";\n'
 TRAP_MASKED = "irq_ordinary_masked());"
-TRAP_ACK = "            riscv_ipi_acknowledge();\n"
-TRAP_SERVE = ("            if (reasons != 0) { "
+TRAP_ACK = "        riscv_ipi_acknowledge();\n"
+TRAP_SERVE = ("        if (reasons != 0) { "
               "riscv_trap_stop_requested(reasons); }\n")
 # GitHub issue #85: arch_event_wait and arch_event_notify
 # (kernel/arch/riscv/kernel/event_wait.tkb). QEMU runs every store in order,
@@ -244,7 +248,8 @@ EVENT_PLANTS = [
      "found: usize = csrr_sstatus();", "found: usize = RISCV_SSTATUS_SIE;",
      EVENT_SIE)]
 # trap.tkb plant: a trap return that sets no event.
-TRAP_EVENT = "    riscv_event_trap_return();\n"
+TRAP_EVENT = ("    // Last: whoever waits must look again at what this trap changed.\n"
+              "    riscv_event_trap_return();\n")
 # GitHub issue #1841 slice 19: one tick inside el1_preempt_spin's loop.
 SPIN_PASS = EVENT_PASS + (b"PASS riscv32 spin: registers survived a tick "
                            b"inside the loop\n")
@@ -303,8 +308,8 @@ MMU_ASID0_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: activating a root under "
 MMU_ASID0_ACTIVATE = "    mmu_activate_root(root, 0);\n"
 MMU_ASID0_BARE = "    csrw_satp(csrr_satp());\n"
 MMU_CHECK = "    mmu_check();\n"
-MMU_STORE_TEXT = MMU_CHECK + "    rv_probe_store(rv_probe_breakpoint_address());\n"
-MMU_JUMP_DATA = MMU_CHECK + "    rv_probe_jump(sv32_root_physical());\n"
+MMU_STORE_TEXT = MMU_CHECK + "    unsafe { rv_probe_store(rv_probe_breakpoint_address()); }\n"
+MMU_JUMP_DATA = MMU_CHECK + "    unsafe { rv_probe_jump(sv32_root_physical()); }\n"
 MMU_PROBE_DECLS = ("extern fn rv_probe_store(address: usize);\n"
                    "extern fn rv_probe_jump(address: usize);\n")
 # GitHub issue #1841 slice 20: the process stack window, in
@@ -319,7 +324,7 @@ STACKS_LINK = "    mmu_stack_window_link(1, stack_test_page(STACK_TEST_LEAVES + 
 STACKS_OPEN = "    stack_window_open(slots);\n"
 STACKS_OPEN_MORE = "    stack_window_open(slots + 1);\n"
 STACKS_GUARD = "    return stack_slot_guard_ok(slot)\n"
-STACKS_GUARD_STORE = ("    rv_probe_store(stack_slot_va(slot) + 0xFFC);\n"
+STACKS_GUARD_STORE = ("    unsafe { rv_probe_store(stack_slot_va(slot) + 0xFFC); }\n"
                       + STACKS_GUARD)
 STACKS_GUARD_VA = 0xC0000FFC
 # GitHub issue #1841 slice 21: platform_memory_detect over the ROM's DTB.
@@ -444,8 +449,8 @@ HANG_START = """    .section .text.boot, "ax"
 _start:
     j _start
     /* Never reached: the images link the program that calls it. */
-    .globl boot_dtb_address_read
-boot_dtb_address_read:
+    .globl boot_dtb_address_read_asm
+boot_dtb_address_read_asm:
     ret
 """
 # A kernel whose first instruction is an ecall from S-mode: not delegated,
@@ -457,8 +462,8 @@ _start:
     ecall
 1:  j 1b
     /* Never reached: the images link the program that calls it. */
-    .globl boot_dtb_address_read
-boot_dtb_address_read:
+    .globl boot_dtb_address_read_asm
+boot_dtb_address_read_asm:
     ret
 """
 # probes.S breaking twice: the trap counts must catch it.
@@ -602,6 +607,15 @@ def build_planted_event(takibi, lane, out, name, main_text, needle, plant):
                               EVENT_USE, plant_use)
 
 
+def caller_rules(main):
+    """The caller table (#2489) for a maintained root. A planted root lies
+    under kernel/build, and the table names callers by file."""
+    path = os.path.relpath(os.path.join(ROOT, main), ROOT)
+    if not path.startswith("kernel/tests/"):
+        return []
+    return ["--kernel-allowed-callers", "scripts/allowed_callers.tsv"]
+
+
 def compile_main(takibi, main, obj, platform):
     """The takibi step alone: main.tkb to an RV32 object."""
     if platform and platform.get("slides"):
@@ -612,7 +626,8 @@ def compile_main(takibi, main, obj, platform):
          "--target", TRIPLE, "--features", features, "--regions",
          "--arch-dir", "kernel/arch/riscv",
          "--external-entry", "main", "--external-entry", "secondary_main",
-         "--check-unused-file", main, "-o", obj])
+         *[arg for root in TRAP_ROOTS for arg in ("--external-entry", root)],
+         "--check-unused-file", main, "-o", obj] + caller_rules(main))
     run([sys.executable, os.path.join(ROOT, "scripts", "buildcheck_ir_coverage.py"),
          obj + ".facts"])
 
@@ -653,7 +668,9 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
     assemble(probes, probes_o)
     caller_o = os.path.join(out, "caller_frame.o")
     assemble(CALLER_FRAME, caller_o)
-    arch_o = [caller_o]
+    split_o = os.path.join(out, "kernel_trap.o")
+    assemble(TRAP_SPLIT, split_o)
+    arch_o = [caller_o, split_o]
     if not platform:
         spin = SPIN
         if spin_text is not None:
@@ -661,7 +678,7 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
             with open(spin, "w") as f:
                 f.write(spin_text)
         arch_o.append(os.path.join(out, "el1_preempt_spin.o"))
-        assemble(spin, arch_o[1])
+        assemble(spin, arch_o[-1])
         user_entry = USER_ENTRY
         if user_entry_text is not None:
             user_entry = os.path.join(out, "planted_user_entry.S")
@@ -989,7 +1006,8 @@ def main(argv):
              os.path.join(d, "kernel.elf"), "--takibi-object",
              os.path.join(d, "boot.o"), "--asm-entries", ASM_ENTRIES,
              "--trap-entry", TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS,
-             os.path.join(d, "entry.o"), os.path.join(d, "probes.o")],
+             os.path.join(d, "entry.o"), os.path.join(d, "probes.o"),
+             os.path.join(d, "kernel_trap.o")],
             capture_output=True, text=True, cwd=ROOT)
         if proc.returncode == 0 or want not in proc.stderr:
             print("FAIL %s-controls: the image check did not refuse %s "

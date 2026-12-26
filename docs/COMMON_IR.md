@@ -16,7 +16,9 @@ Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
 `lib/ir_events.ml` (what each instruction does to places and values),
 `lib/ir_places.ml` (which places are known to be empty),
 `lib/ir_guards.ml` (what runs while a guard is held, [GUARD_LIST.md](GUARD_LIST.md)),
+`lib/ir_saved_mask.ml` (which calls give back an interrupt mask that was saved in a plain integer),
 `lib/ir_init.ml` (which pool slots are initialized, [INIT_LIST.md](INIT_LIST.md)),
+`lib/ir_per_cpu.ml` (no borrow of a plain per-CPU field),
 `lib/expr_types.ml` (what the checker records for it).
 
 ## 1. Shape
@@ -219,7 +221,7 @@ after it. A borrow of such a place is derived from `a`.
 
 | Authority | Written as | What it carries |
 | --- | --- | --- |
-| `Guard` | `guarded_ref(g, p)`, `place_*(g, ...)` | the place of the guard; the global lock, or the place of the mutex or of the lock in the same struct (`guarded_by(field)`) |
+| `Guard` | `guarded_ref(g, p)`, `place_*(g, ...)` | the place of the guard; the global lock, or the place of the mutex or of the lock in the same struct (`guarded_by(field)`), also when the guard's type names it (`guards(S.field)`) |
 | `Cpu` | `store[cpu]` | the place of the CPU value; whether interrupts are masked |
 | `Stopped` | `stopped_read`, `stopped_store` | the place of the `MachineStopped` |
 | `Slot_token` | an element of an `owned_by` global | the place of the token |
@@ -255,8 +257,10 @@ one is visible there. The unsafe scope is on the instruction, as everywhere.
 **Masked interrupts.** Rule P4 asks this of each per-CPU access, so the access
 carries the answer: masked `by guard` (a guard of an `irq_masking_guard`
 function is live), `by instruction` (this function masked them), `by contract`
-(the function is declared `!{interrupt}`), or `not known`. It holds on every
-path to the access. "Not known" does not mean unmasked. `preempt_off` does not
+(the function is declared `!{interrupt}`, or, in the check of P4 only, every
+caller is masked), or `not known`. It holds on every
+path to the access. An `nmi` function is not stopped by a mask, so rule P5 asks
+for the functions only, and not for this answer. "Not known" does not mean unmasked. `preempt_off` does not
 mask, so it changes nothing here.
 
 **What changes the mask.** Every `Call`, every machine instruction that reads
@@ -271,7 +275,7 @@ interrupts stand before it, and what it does to them.
 
 | Note | Instruction |
 | --- | --- |
-| `masks`, `unmasks`, `saves` | `msr_daifset_irq`, `msr_daifclr_irq`, `mrs_daif`; `saves` also `csrr_sie` and `csrr_sstatus`; `masks` also a call of a `masks_irq` function |
+| `masks`, `unmasks`, `saves` | `msr_daifset_irq`, `msr_daifclr_irq`, `mrs_daif`; `csrci_sstatus_sie`, `csrsi_sstatus_sie`; `saves` also `csrr_sie` and `csrr_sstatus`; `masks` also a call of a `masks_irq` function |
 | `writes` | `csrw_sie`, `csrw_sstatus`: the value, an operand, decides |
 | `restores` | a call of a `restores_saved_irq` function |
 | `may unmask` | a call that can reach an unmask or a RISC-V write, or a call through a pointer |

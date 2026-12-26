@@ -69,6 +69,18 @@ the graph. The frame API ratchet uses both kernels' inventories: the
 resolved graph omits uninstantiated functions and cannot enforce a rule
 over their source declarations.
 
+## Symbols
+
+`symbols.tsv` has one line for each compiled definition, so one for each
+instance of a generic function, which are one row in `callgraph.tsv`. The
+columns are `symbol`, the name that the definition has in the object;
+`definition`, its row in `callgraph.tsv` as `name@file:line`; and `callees`,
+the symbols that it calls directly, separated by `,`, or `-`. A callee
+without a line is an `extern` function. A call of a builtin or through a
+function value is not listed. A check that compares the program with the ELF
+object uses this file: `scripts/buildcheck_stack_depth.py` reads it through
+`call_graph_table.read_symbols`.
+
 ## Generated stack handoff edges
 
 `generated-switches.tsv` records each parsed `exception_entry` or
@@ -96,6 +108,8 @@ the table change in the same commit.
   `values`.
 - `scripts/buildcheck_world_stop_rank.py`: `name`, `file`, `line`,
   `declared` (the `acquires_lock_<rank>_<class>` ranks) and `callers`.
+- `scripts/buildcheck_nmi_entry.py`: `name`, `file`, `line`, `declared`
+  (whether it says `nmi`), `effects`, `callees` and `values`.
 - `scripts/buildcheck_model_function_map.py`: `name`, `body_hash` (the
   review stamps), `callees`, and `file`/`line`/`end_line` to read one
   guard function's own lines for its `KernelActivity` argument. It reads

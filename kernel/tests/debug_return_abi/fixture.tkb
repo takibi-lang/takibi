@@ -170,10 +170,49 @@ fn debug_abi_round(round: *u8, key: u64) !{unsafe} {
     }
 }
 
+// GitHub issue #2567: scripts/debug_local_scopes.gdb stops here in the debug
+// flavor and reads the caller's locals. Each arm calls a function of its own:
+// LLVM merges equal calls at the end of two arms, and a merged call belongs to
+// neither block.
+noinline fn debug_abi_stop_first(at: u64) -> u64 { return at + 1; }
+noinline fn debug_abi_stop_second(at: u64) -> u64 { return at + 2; }
+noinline fn debug_abi_stop_turn(at: u64) -> u64 { return at + 3; }
+
+// Two arms with a local of the same name, and a loop that is left early in
+// both ways. Their locals share stack slots in a -g build.
+noinline fn debug_abi_scopes(arm: u64, a: u64) -> u64 {
+    match arm {
+        1 => {
+            let fd: u64 = a;
+            let count: u64 = a + 1;
+            return fd + count + debug_abi_stop_first(1);
+        }
+        2 => {
+            let path: u64 = a + 2;
+            let fd: u64 = a + 3;
+            return path + fd + debug_abi_stop_second(1);
+        }
+        _ => { }
+    }
+    let mut sum: u64 = 0;
+    for turn: u64 in 0..<6 {
+        let twice: u64 = turn * 2;
+        if (twice == 4) { continue; }
+        if (twice == 8) { break; }
+        let mut words: DebugAbiThree = { twice, twice + 1, twice + 2 };
+        sum = sum + words.w2 + debug_abi_stop_turn(1);
+    }
+    return sum;
+}
+
 // The runner's GDB forces only the second round, whose keys are
 // 0x50 to 0x55 in the high half.
 fn debug_abi_main() !{unsafe} {
     let seed: u64 = debug_abi_seed();
+    let arms: u64 = debug_abi_scopes(seed + 1, seed + 100) + debug_abi_scopes(seed + 2, seed + 100);
+    if (arms == 411 && debug_abi_scopes(seed + 3, seed) == 26) {
+        debug_abi_puts("debug-return-abi: scopes intact\n");
+    }
     debug_abi_round("control", (seed + 0x20) * DEBUG_ABI_KEY_STEP);
     debug_abi_round("forced", (seed + 0x50) * DEBUG_ABI_KEY_STEP);
     debug_abi_puts("debug-return-abi: done\n");

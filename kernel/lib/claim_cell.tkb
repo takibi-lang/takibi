@@ -1,0 +1,54 @@
+// GitHub issue #2182: a value that one flow of control uses in place, after
+// an atomic claim on the word beside it.
+//
+// It is for a large buffer in a per-CPU element (docs/MEMORY_MODEL.md, P3).
+// A CpuHere is not unique: an interrupt handler, or a second preempt_off
+// inside the first, has the same element. So the compiler lets nobody borrow
+// a plain per-CPU field, and this cell lends its value to the one flow whose
+// claim succeeded. The value is `guarded_by` the word, so an access without
+// the claim, or with the claim of another cell, does not compile, and a claim
+// that is not given back does not compile either.
+//
+// It is not a lock. Nobody waits: a second claim is answered Busy, so a
+// handler that lands inside a claim declines instead of deadlocking.
+//
+// Current limitations (2026-12-25). Keep this list current as call sites
+// change; a limitation that goes stale here is worse than none.
+// - THE MINT IS TRUSTED. That claim_cell_take makes a claim only after the
+//   swap found the word free is checked by nothing but this file's reader.
+// - NO CALLER CLAIMS ACROSS A BLOCKING POINT. Every caller claims and gives
+//   back inside one preempt_off region or on a fail-stop path. A claim kept
+//   by a sleeping task would answer Busy to everyone else on that CPU.
+use "kernel/lib/atomic_word.tkb";
+
+generic struct ClaimCell(T: type) {
+    // First, so the cell has T's own alignment, as in LockedCell.
+    private value: T guarded_by(claimed);
+    private claimed: AtomicWord;   // 0: free
+}
+
+private linear struct ClaimHeld[cell: addr] guards(ClaimCell.claimed) {
+    private unit: usize;
+}
+
+must_use variant ClaimTake[cell: addr] {
+    Busy;
+    Taken(ClaimHeld[cell]);
+}
+
+fn claim_cell_take(T: type, cell: &ClaimCell(T) @ id) -> ClaimTake[id] {
+    if (atomic_word_swap(&(*cell).claimed, 1) != 0) { return ClaimTake::Busy; }
+    let mut held: ClaimHeld[id] = { 0 };
+    return ClaimTake::Taken(held);
+}
+
+fn claim_cell_give(T: type, cell: &ClaimCell(T) @ id, held: sink ClaimHeld[id]) {
+    atomic_word_store(&(*cell).claimed, 0);
+}
+
+// The value, until the claim is given back. While this reference is used the
+// compiler refuses a second one from the same claim (#2509).
+inline fn claim_cell_record(T: type, held: borrow ClaimHeld[id],
+                            cell: &ClaimCell(T) @ id) -> &mut T @ id {
+    return &guarded_ref(held, cell.value);
+}

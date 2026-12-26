@@ -45,8 +45,7 @@ both sides of a conflict are kept. Two kinds:
 - UNION_TEXT: tables and logs whose entries are only appended
   (docs/GLOBAL_PROTECTION.md's migration log, check_trust_ledger.py's RULES
   table): `git merge-file --union` keeps every hunk of both sides.
-- UNION_ROWS: row-set TSVs (global_protection_allowlist.tsv,
-  invariant_stop_sites.tsv): the merged file is upstream's rows, less any
+- UNION_ROWS: row-set TSVs (invariant_stop_sites.tsv): the merged file is upstream's rows, less any
   base row the branch deleted, plus the rows the branch added. A row deleted
   on either side stays deleted; a row changed on both sides is kept in both
   forms, which the file's own check then refuses with the row named.
@@ -137,7 +136,7 @@ NO_RERERE = ('-c', 'rerere.enabled=false')
 # must use the same character, or --continue would keep them in the message.
 REBASE_CONFIG = NO_RERERE + ('-c', 'core.commentChar=\x01')
 DEFECT_FILES = (defect_rebase.TABLE, defect_rebase.DOC)
-UNION_ROWS = ('scripts/global_protection_allowlist.tsv', 'scripts/invariant_stop_sites.tsv')
+UNION_ROWS = ('scripts/invariant_stop_sites.tsv',)
 STATE = 'checkpoint-rebase-state.json'  # a stopped run, for --continue (#1900)
 
 

@@ -111,9 +111,9 @@ fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) !{unsafe} {
     gem_fixture_store(desc, (bus & 0xFFFFFFFC) | 2);
     gem_fixture_store(desc + 8, bus >> 32);
     dma_prepare_tx(unsafe { desc as *u8 }, 16);
-    let desc_bus: usize = desc + boot_once_get(&rp1_dma_pci_offset);
-    gem.rbqp = desc_bus as u32;
-    gem.rbqph = (desc_bus >> 32) as u32;
+    let mut desc_bus: Rp1DmaAddress = gem_fixture_bus_address(desc);
+    gem.rbqp = rp1_dma_low(desc_bus);
+    gem.rbqph = rp1_dma_high(desc_bus);
     gem.rsr = 0x0F;
     let cleared: u32 = gem.frames_rx;
     gem.ncr = (1 << 4) | (1 << 2);
@@ -181,61 +181,70 @@ fn gem_fixture_rx_control() !{unsafe} {
 # so no owner needs to survive it.
 # The arena's addresses come through the owners; the compiler refuses the names.
 WINDOW_CLOSED_XHCI_DMA = """
-fn gem_fixture_xhci_cbw_bus() -> usize {
+fn gem_fixture_xhci_cbw_bus() -> Rp1DmaAddress {
     match msc_cbw_take() {
         MscCbwTransmitAuthority::Cpu(cpu) => {
             let device = dma_begin_tx(cpu, MscCbwTransmit);
             let mut span = dma_device_span(device, MscCbwTransmit, 0, 31);
-            let bus: usize = rp1_span_bus_address(span);
+            let mut bus: Rp1DmaAddress = rp1_span_bus_address(span);
             let restored = dma_finish_owned_tx(device, MscCbwTransmit);
             msc_cbw_put(MscCbwTransmitAuthority::Cpu(restored));
             return bus;
         }
         MscCbwTransmitAuthority::Device(stale) => {
             msc_cbw_fail_device(stale);
-            return 0;
+            return rp1_dma_none();
         }
     }
 }
-fn gem_fixture_xhci_csw_bus() -> usize {
+fn gem_fixture_xhci_csw_bus() -> Rp1DmaAddress {
     match msc_csw_take() {
         MscCswReceiveAuthority::Cpu(cpu) => {
             let device = dma_begin_rx(cpu, MscCswReceive);
             let mut span = dma_device_span(device, MscCswReceive, 0, 13);
-            let bus: usize = rp1_span_bus_address(span);
+            let mut bus: Rp1DmaAddress = rp1_span_bus_address(span);
             let restored = dma_finish_owned_rx(device, MscCswReceive);
             msc_csw_put(MscCswReceiveAuthority::Cpu(restored));
             return bus;
         }
         MscCswReceiveAuthority::Device(stale) => {
             msc_csw_fail_device(stale);
-            return 0;
+            return rp1_dma_none();
         }
     }
 }
-fn gem_fixture_xhci_data_bus() -> usize {
+fn gem_fixture_xhci_data_bus() -> Rp1DmaAddress {
     match msc_data_take() {
         MscDataReceiveAuthority::Cpu(cpu) => {
             let device = dma_begin_rx(cpu, MscDataReceive);
             let mut span = dma_device_span(device, MscDataReceive, 0, 512);
-            let bus: usize = rp1_span_bus_address(span);
+            let mut bus: Rp1DmaAddress = rp1_span_bus_address(span);
             let restored = dma_finish_owned_rx(device, MscDataReceive);
             msc_data_put(MscDataReceiveAuthority::Cpu(restored));
             return bus;
         }
         MscDataReceiveAuthority::Device(stale) => {
             msc_data_fail_device(stale);
-            return 0;
+            return rp1_dma_none();
         }
     }
+}
+"""
+
+# Appended to the fixture's copy of dma_address.tkb: the kernel makes a bus
+# address only from a device span (GitHub issue #2550).
+WINDOW_CLOSED_ADDRESS = """
+fn gem_fixture_bus_address(address: usize) -> Rp1DmaAddress {
+    let mut made: Rp1DmaAddress = { address + boot_once_get(&rp1_dma_pci_offset) };
+    return made;
 }
 """
 
 WINDOW_CLOSED_XHCI = """
 let mut gem_fixture_xhci_outside: [AtomicWord; 64] align(64);
 
-fn gem_fixture_xhci_bus(address: usize) -> usize {
-    return address + boot_once_get(&rp1_dma_pci_offset);
+fn gem_fixture_xhci_bus(address: usize) -> Rp1DmaAddress {
+    return gem_fixture_bus_address(address);
 }
 
 // The fixture sends the CBW by hand instead of through msc_run_command, so
@@ -247,7 +256,7 @@ fn gem_fixture_xhci_cbw_sent(cbw: sink MscCbw[0]) {}
 fn gem_fixture_xhci_cbw_out(guard: borrow BlockDeviceGuard[&block_device_lock]) -> u32 !{unsafe} {
     let cbw: MscCbw[0] = msc_cbw_header(guard, 512, true, 10);
     msc_scsi_lba_cdb(cbw, 0x28, 0, 1);
-    let bus: usize = gem_fixture_xhci_cbw_bus();
+    let mut bus: Rp1DmaAddress = gem_fixture_xhci_cbw_bus();
     let sent: u32 = usb_bulk_xfer(guard, false, bus, 31) >> 24;
     gem_fixture_xhci_cbw_sent(cbw);
     return sent;
@@ -288,7 +297,8 @@ fn gem_fixture_xhci_control_locked(guard: borrow BlockDeviceGuard[&block_device_
         }
         DiskIoResult::Ok => { }
     }
-    let inside: usize = gem_fixture_xhci_data_bus() - boot_once_get(&rp1_dma_pci_offset);
+    let inside: usize = rp1_dma_number(gem_fixture_xhci_data_bus()) -
+                        boot_once_get(&rp1_dma_pci_offset);
     let outside: usize = (&gem_fixture_xhci_outside[0]) as usize;
     let arena: usize = rp1_dma_arena_start as usize;
     gem_fixture_require(inside >= arena && inside + 512 <= arena + 0x40000,
@@ -328,7 +338,7 @@ def main():
         changed.add("tests/rpi5/gem_tx/fixture.tkb")
     if args.mode == "window-closed":
         changed.update(("platform/rpi5/pcie.tkb", "platform/rpi5/usb_xhci.tkb",
-                        "platform/rpi5/usb_xhci_dma.tkb"))
+                        "platform/rpi5/usb_xhci_dma.tkb", "drivers/dma_address.tkb"))
     for current, directories, files in os.walk(root / "kernel"):
         directories[:] = [name for name in directories if name != "build"]
         relative = Path(current).relative_to(root / "kernel")
@@ -381,12 +391,14 @@ def main():
             text = driver.read_text(encoding="ascii")
             start = text.index("io struct Rp1GemRegs {")
             end = text.index("\n}", start)
-            fields = re.findall(r"(\w+):\s*u32\s+at\s+(0x[0-9A-F]+);", text[start:end])
+            fields = re.findall(r"(\w+):\s*(\w+)\s+at\s+(0x[0-9A-F]+);", text[start:end])
             if not fields:
                 raise ValueError("GEM fixture: no register fields in Rp1GemRegs")
-            fields = [(name, 0x600 if name == "ier" else int(offset, 16)) for name, offset in fields]
+            fields = [(name, kind, 0x600 if name == "ier" else int(offset, 16))
+                      for name, kind, offset in fields]
             block = "io struct Rp1GemRegs {\n" + "\n".join(
-                f"    {name}: u32 at 0x{offset:02X};" for name, offset in sorted(fields, key=lambda field: field[1]))
+                f"    {name}: {kind} at 0x{offset:02X};"
+                for name, kind, offset in sorted(fields, key=lambda field: field[2]))
             driver.write_text(text[:start] + block + text[end:], encoding="ascii")
         return
 
@@ -467,9 +479,10 @@ def main():
         replace_once(fixture, "    net_shutdown(ready);\n",
                      "    gem_fixture_rx_control();\n    net_shutdown(ready);\n"
                      "    gem_fixture_xhci_control();\n")
-        for name, addition in (("usb_xhci.tkb", WINDOW_CLOSED_XHCI),
-                               ("usb_xhci_dma.tkb", WINDOW_CLOSED_XHCI_DMA)):
-            path = kernel / "platform/rpi5" / name
+        for name, addition in (("platform/rpi5/usb_xhci.tkb", WINDOW_CLOSED_XHCI),
+                               ("platform/rpi5/usb_xhci_dma.tkb", WINDOW_CLOSED_XHCI_DMA),
+                               ("drivers/dma_address.tkb", WINDOW_CLOSED_ADDRESS)):
+            path = kernel / name
             path.write_text(path.read_text(encoding="ascii") + addition, encoding="ascii")
         fixture.write_text(fixture.read_text(encoding="ascii") + WINDOW_CLOSED_FIXTURE,
                            encoding="ascii")

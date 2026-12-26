@@ -13,11 +13,13 @@ conflict so that this step can rebuild them:
 - when an added row's id is not above upstream's highest, every added row
   is renumbered from upstream's highest + 1, in the branch's order, and
   each renumbered id is rewritten in the lines the branch itself added to
-  other files (a comment or a document naming the row); upstream's own
-  lines are never touched, since there the same id names upstream's row;
+  other files (a comment or a document naming the row) and in the text of
+  the branch's own rows (#2566); upstream's own lines are never touched,
+  since there the same id names upstream's row;
 - a row the branch removed is removed from upstream's too (#1895);
 - an added row that upstream already holds (every column but id, date and
-  commits equal: an earlier stack entry's row, #1895) is dropped, and its
+  commits equal, whatever ids the text names, since a relog rewrites those
+  too: an earlier stack entry's row, #1895) is dropped, and its
   id is rewritten to upstream's in the branch's own lines;
 - a cited commit that the rebase rewrote (old_base..orig) is replaced by its
   rebased commit, matched by author date and subject, at the same length;
@@ -39,6 +41,7 @@ CHECK = 'scripts/check_defect_ledger.py'
 ID = re.compile(r'^D(\d{4})$')
 # Git abbreviates a hash to 7 digits or more; a shorter word is not one (#2473).
 HASH = re.compile(r'[0-9a-f]{7,40}')
+NAMED = re.compile(r'\bD\d{4}\b')
 
 
 def git(*args, check=True, env=None):
@@ -134,7 +137,7 @@ TWIN_IGNORED = ('id', 'date', 'commits', 'duplicate_of')
 
 def twin_key(line, kept):
     cells = line.split('\t')
-    return tuple(cells[i] if i < len(cells) else None for i in kept)
+    return tuple(NAMED.sub('D#', cells[i]) if i < len(cells) else None for i in kept)
 
 
 def rebuild(base, mine, upstream_rows, mapping):
@@ -186,15 +189,23 @@ def rebuild(base, mine, upstream_rows, mapping):
             notes.append(f'{cells[0]} dated {last_date} (was {cells[1]}, before the row above)')
             cells[1] = last_date
         out.append('\t'.join(cells))
-    if renamed and 'duplicate_of' in columns:
-        # The branch's own rows may name one of its renumbered ids (D3745).
-        at = columns.index('duplicate_of')
+    if renamed:
+        # The branch's own rows may name one of its renumbered ids, in
+        # duplicate_of (D3745) or in their text (#2566).
+        held = set(upstream_rows)
         for index, line in enumerate(out[1:], 1):
+            if line in held:
+                continue
             cells = line.split('\t')
-            if line not in upstream_rows and len(cells) > at and cells[at] in renamed:
-                notes.append(f'{cells[0]} duplicate_of {cells[at]} -> {renamed[cells[at]]}')
-                cells[at] = renamed[cells[at]]
-                out[index] = '\t'.join(cells)
+            for at in range(1, len(cells)):
+                fixed = NAMED.sub(lambda m: renamed.get(m.group(0), m.group(0)), cells[at])
+                if fixed != cells[at]:
+                    name = columns[at] if at < len(columns) else f'column {at + 1}'
+                    was = [old for old in NAMED.findall(cells[at]) if old in renamed]
+                    notes.append(f'{cells[0]} {name} ' + ', '.join(
+                        f'{old} -> {renamed[old]}' for old in dict.fromkeys(was)))
+                    cells[at] = fixed
+            out[index] = '\t'.join(cells)
     if 'commits' in columns:
         at = columns.index('commits')
         for index, line in enumerate(out[1:], 1):

@@ -7,11 +7,17 @@
 // GitHub issue #1551: the barrier the ext2 mutation lock names reaches
 // both builds through this file.
 use "kernel/arch/arm64/kernel/barrier.tkb";
-extern fn kernel_invariant_stop() !{noreturn, kernel_stop};
-extern fn kernel_cpu_offset() -> usize;
+extern fn kernel_invariant_stop_asm() !{noreturn, kernel_stop};
+// Safe for every caller: it masks interrupts, reports and never returns. The
+// call is inlined in every build, so the return address the assembly reports
+// is the caller's.
+inline fn kernel_invariant_stop() !{noreturn, kernel_stop, unsafe} {
+    unsafe { kernel_invariant_stop_asm(); }
+}
+extern fn kernel_cpu_offset() -> usize !{};
 // GitHub issue #638: the preempt word of the stack SP stands on (user_entry.S).
 // preempt_count_add returns the count before the add.
-extern fn preempt_count_add(delta: usize) -> usize;
+extern fn preempt_count_add(delta: usize) -> usize !{};
 // preempt_count_at reads the word of the stack `sp` names (the IRQ-return
 // consult, #638 stage 8).
 extern fn preempt_count_at(sp: usize) -> usize;

@@ -1035,9 +1035,11 @@ type:
   the pointer it returns dies with the guard. The embedded no_copy Mutex
   also excludes typed bulk operations and byte views of the whole cell.
   Ordinary payload-only bytes remain usable through the guarded accessor,
-  subject to the payload's type and the guard's lifetime. The `unsafe`
+  subject to the payload's type and the guard's lifetime.
   locked_cell_record lends a struct value as `&mut` under the same guard, for
-  a value whose parts are passed on. The `unsafe`
+  a value whose parts are passed on. Each access inside the file is checked
+  too: the value is `guarded_by(lock)`, and the guard's type says
+  `guards(LockedCell.lock)`. The `unsafe`
   locked_cell_take_unlocked returns `LockedCellUnlocked[id]`, for boot and
   terminal reports: it holds no lock and is no proof of masked interrupts.
 - Private `guarded_by(lock)` fields plus `GuardedFieldGuard[&lock]` -- one
@@ -1433,22 +1435,22 @@ not worst-case bounds or a guarantee of IRQ-independent debugger entry.
 `kernel_process_current_read` takes (live, handle) once inside a
 `preempt_off` region and returns a closed variant; the snapshot stays valid
 because a running task's own current does not change when it moves. Idle
-carries no handle. Placement writers publish PID/live copies under the same
-run hold, so trace observers never index another CPU's execution state. Live
-bits distinguish the valid boot PID 0 from absence, including BSS-initialized
-inactive CPUs. Publication is always maintained and can perform a pooled PID
+carries no handle. Placement writers publish the PID under the same run hold, so
+trace observers never index another CPU's execution state. It is one word, the PID
+plus one, and 0 says none, which distinguishes the valid boot PID 0 from absence,
+including BSS-initialized inactive CPUs. Publication is always maintained and can perform a pooled PID
 lookup even when tracing is inactive.
 
 Crash and DDB entry use the reviewed exception-only manual `CpuHere`
 constructor. Its physical location permits private-field construction; exact
 compiled-call and function-value confinement permits only the reviewed
 exception callers. This is a trusted mint, not a scoped `preempt_off` loan
-or a language proof of physical nonmigration. Stop participants copy their
-own handle addresses, allocation generations and live bits before acknowledging
-the stop. Complete-stop readers use scalar `stopped_read`, refuse a busy pool,
-and revalidate the allocation generation before inspecting the record. These
-copies are separate from run-lock publication, since a stopped peer may hold
-that lock. `scripts/check_current_task_reads.py` lists each direct reader.
+or a language proof of physical nonmigration. The debugger reads the same
+published PID words with the machine stopped. A stopped peer may hold the run
+lock and may have been stopped inside a change; each word is then the state
+before or after that change, never a mixture (#2562), so the stop handler copies
+nothing of the scheduler. `scripts/check_current_task_reads.py` lists each direct
+reader of the handles.
 A snapshot does not survive a call that can reap a process: the compiler's
 handle invalidation rule makes the caller read again.
 

@@ -263,6 +263,9 @@ type graph = {
   callees : func -> StringSet.t;
   values : func -> StringSet.t;
   callers : func -> StringSet.t;
+  (* The direct callees of one compiled definition, both by definition key,
+     which is the name of the symbol in the object (GitHub issue #2446). *)
+  symbol_callees : string -> StringSet.t;
   globals : StringSet.t;
 }
 
@@ -297,7 +300,7 @@ let collect (prog : toplevel list) (types : program_types) =
     Hashtbl.replace table id
       (StringSet.add item (Option.value (Hashtbl.find_opt table id) ~default:empty)) in
   let callees = Hashtbl.create 1024 and callers = Hashtbl.create 1024
-  and values = Hashtbl.create 1024 in
+  and values = Hashtbl.create 1024 and symbol_callees = Hashtbl.create 1024 in
   let global_references = ref StringSet.empty in
   let target_label key = match Hashtbl.find_opt row_of_key key with
     | Some id -> Some id, label id
@@ -312,6 +315,7 @@ let collect (prog : toplevel list) (types : program_types) =
       | Builtin -> add callees id (key ^ "@-")
       | Call ->
           let target, text = target_label key in
+          Option.iter (fun symbol -> add symbol_callees symbol key) from;
           add callees id text;
           Option.iter (fun target -> add callers target (label id)) target
       | Value -> add values id (snd (target_label key))) prog types;
@@ -321,6 +325,8 @@ let collect (prog : toplevel list) (types : program_types) =
     callees = get callees;
     values = get values;
     callers = get callers;
+    symbol_callees = (fun symbol ->
+      Option.value (Hashtbl.find_opt symbol_callees symbol) ~default:empty);
     globals = !global_references }
 
 let reference_name label =
@@ -332,6 +338,17 @@ let reference_file label =
   match String.index_opt label '@', String.rindex_opt label ':' with
   | Some at, Some colon when at < colon -> String.sub label (at + 1) (colon - at - 1)
   | _ -> "-"
+
+(* GitHub issue #2446: one line for each compiled definition, so for each
+   instance of a generic function, under its symbol. A table row stands for
+   all instances of its template and cannot be compared with the object. *)
+let write_symbols (out : out_channel) graph (types : program_types) =
+  output_string out "symbol\tdefinition\tcallees\n";
+  List.iter (List.iter (fun (f : func) ->
+    let symbol = definition_key types f in
+    Printf.fprintf out "%s\t%s@%s:%d\t%s\n" symbol (function_name f)
+      (function_file f) f.def_loc.Lexing.pos_lnum
+      (cell (StringSet.elements (graph.symbol_callees symbol))))) graph.definitions
 
 let write_table ?source_signatures (out : out_channel) graph (types : program_types) =
   let empty = StringSet.empty in

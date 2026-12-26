@@ -58,6 +58,9 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/fs/ext2/ext2_syscall.tkb";
 use "linux_user/common/byte_slice_split.tkb";
 
+// Not safe for every argument: an address that a call passes must name live
+// memory of the length that the system call reads or writes. Every call here
+// passes numbers or a local or global of that size.
 extern fn linux_syscall(nr: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> isize;
 
 const X86_64_NR_READ: usize = 0;
@@ -477,36 +480,36 @@ fn host_walk(mount: borrow &Ext2Mount) !{unsafe} {
 
 // ---------------------------------------------------------------- driver
 
-fn load_image() -> bool {
+fn load_image() -> bool !{unsafe} {
     let image = ram_disk_bytes();
     let mut done: usize = 0;
     while (done < image.len) {
-        let got: isize = linux_syscall(X86_64_NR_PREAD64, IMAGE_FD,
-                                       (&image[done]) as usize, image.len - done, done);
+        let got: isize = unsafe { linux_syscall(X86_64_NR_PREAD64, IMAGE_FD,
+                                       (&image[done]) as usize, image.len - done, done) };
         if (got <= 0) { return false; }
         done = done + (got as usize);
     }
     return true;
 }
 
-fn store_image() -> bool {
+fn store_image() -> bool !{unsafe} {
     let image = ram_disk_bytes();
     let mut done: usize = 0;
     while (done < image.len) {
-        let put: isize = linux_syscall(X86_64_NR_PWRITE64, IMAGE_FD,
-                                       (&image[done]) as usize, image.len - done, done);
+        let put: isize = unsafe { linux_syscall(X86_64_NR_PWRITE64, IMAGE_FD,
+                                       (&image[done]) as usize, image.len - done, done) };
         if (put <= 0) { return false; }
         done = done + (put as usize);
     }
     return true;
 }
 
-fn load_script() -> bool {
+fn load_script() -> bool !{unsafe} {
     let text = script();
     let mut used: usize = 0;
     while (used < text.len) {
-        let got: isize = linux_syscall(X86_64_NR_READ, 0,
-                                       (&text[used]) as usize, text.len - used, 0);
+        let got: isize = unsafe { linux_syscall(X86_64_NR_READ, 0,
+                                       (&text[used]) as usize, text.len - used, 0) };
         if (got < 0) { return false; }
         if (got == 0) { atomic_word_store(&script_len, used); return true; }
         used = used + (got as usize);

@@ -166,7 +166,7 @@ class ProcessReservation(gdb.Breakpoint):
         outgoing = int(current["fixed"]["pid"])
         if not incoming or not outgoing or outgoing == incoming:
             return False
-        claim = int(gdb.parse_and_eval("kernel_process_claim")[cpu]["pid"])
+        claim = int(gdb.parse_and_eval("kernel_process_claim")[cpu]["pid"]["value"])
         self.observed = (cpu, outgoing, incoming, claim)
         self.reached = True
         return True
@@ -198,7 +198,7 @@ mask = int(record["affinity_mask"])
 if reply.cpu == 0 or mask != 1 << reply.cpu:
     raise gdb.GdbError("armed peer exit still permits migration before exit syscall")
 # Exercise the syscall-return scheduling path in this exact reply window.
-gdb.execute(f"set execution_state[{reply.cpu}].reschedule_pending = 1")
+gdb.execute(f"set execution_state[{reply.cpu}].reschedule_pending.value = 1")
 reply.delete()
 exit_call = PeerExitBoundary("kernel_syscall_dispatch", False)
 reach(exit_call)
@@ -230,6 +230,6 @@ if preparation is None or preparation.name() != "kernel_process_exit_prepare_cla
 exit_return = ExitClaimReturn(preparation)
 reach(exit_return)
 cpu = exit_reservation.observed[0]
-if int(gdb.parse_and_eval("kernel_process_claim")[cpu]["pid"]) != 0:
+if int(gdb.parse_and_eval("kernel_process_claim")[cpu]["pid"]["value"]) != 0:
     raise gdb.GdbError(f"cpu {cpu} retained its exit claim after ASID preparation")
 print(f"PASS kernel/qemu exit claim cleared: cpu={cpu}")

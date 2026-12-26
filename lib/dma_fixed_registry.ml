@@ -73,13 +73,30 @@ let rec type_contains_slot record = function
   | Ast.TypeIo ty | Ast.TypeSingleton (ty, _)
   | Ast.TypeRefined (_, _, ty, _) | Ast.TypeMultiple (_, ty) ->
       type_contains_slot record ty
-  | _ -> false
+  | (Ast.TypePtr _ | Ast.TypeAlignedPtr _ | Ast.TypeRef _ | Ast.TypeRefMut _
+    | Ast.TypeFn _ | Ast.TypeSlice _ | Ast.TypeSliceSym _ | Ast.TypeVariant _
+    | Ast.TypeGenericInst _ | Ast.TypeExists _ | Ast.TypeBorrow _
+    | Ast.TypeBorrowMut _ | Ast.TypeSink _ | Ast.TypeTuple _)
+      [@catch_all "asked about a global: no slot by value; type_mentions_token \
+                   refuses a slot inside any of these"] -> false
+  | Ast.TypeBool | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
+  | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64 | Ast.TypeU16Be
+  | Ast.TypeU32Be | Ast.TypeSrcLoc | Ast.TypeIsize | Ast.TypeUsize
+  | Ast.TypeVoid | Ast.TypeKind | Ast.TypeIntLit _ | Ast.TypeView _ -> false
 
-let rec type_mentions_token = function
-  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
-      Option.is_some (record_of_token name)
-      || is_initial_authority_variant name
-      || Option.is_some (record_of_slot_type name)
+(* Every type is named: a reference to a token was once let through by a
+   catch-all arm (GitHub issue #2568). *)
+let rec type_mentions_token ty =
+  let names_token name =
+    Option.is_some (record_of_token name)
+    || is_initial_authority_variant name
+    || Option.is_some (record_of_slot_type name) in
+  match ty with
+  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) | Ast.TypeView (name, _) ->
+      names_token name
+  | Ast.TypeVariant (name, _, tys) | Ast.TypeGenericInst (name, tys) ->
+      names_token name || List.exists type_mentions_token tys
+  | Ast.TypeRef ty | Ast.TypeRefMut ty
   | Ast.TypePtr ty | Ast.TypeAlignedPtr (_, ty) | Ast.TypeIo ty
   | Ast.TypeArray (ty, _) | Ast.TypeSlice (ty, _, _)
   | Ast.TypeBorrow ty | Ast.TypeBorrowMut ty | Ast.TypeSink ty
@@ -90,4 +107,7 @@ let rec type_mentions_token = function
   | Ast.TypeTuple tys -> List.exists type_mentions_token tys
   | Ast.TypeFn (args, ret, _) ->
       List.exists type_mentions_token args || type_mentions_token ret
-  | _ -> false
+  | Ast.TypeBool | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
+  | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64 | Ast.TypeU16Be
+  | Ast.TypeU32Be | Ast.TypeSrcLoc | Ast.TypeIsize | Ast.TypeUsize
+  | Ast.TypeVoid | Ast.TypeKind | Ast.TypeIntLit _ -> false
