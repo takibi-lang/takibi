@@ -2,7 +2,8 @@
 // calls that rv32 answers since then: fcntl64, statfs64, syslog, the affinity
 // calls, the uid and gid calls, sessions, getrusage, getcpu, sysinfo, madvise,
 // execveat, rt_sigtimedwait_time64, sendfile64, faccessat2, the socket calls and
-// reboot. The expected answers are Linux's: the
+// reboot; and since #2373 to #2375 clone for a thread, futex_time64, tkill,
+// tgkill, prctl and membarrier. The expected answers are Linux's: the
 // layouts are those of its headers for rv32, and where this kernel has another
 // answer the step says so. The lane riscv32-core-qemu puts this program in the
 // viewer's place. Each part prints one line, or the step that failed, and the
@@ -12,6 +13,7 @@
 // - A test program for one hart and QEMU's instruction clock, as family.tkb.
 // - The numbers of the file system are the runner's (root_image).
 // - The machine has no network device, so no connection is made here.
+// - Two threads at most, and one hart: they take turns at ticks and waits.
 use "kernel/tests/riscv32_core/program/user.tkb";
 
 const SYS_FCNTL64: usize = 25;
@@ -22,6 +24,8 @@ const SYS_SYSLOG: usize = 116;
 const SYS_SCHED_SETAFFINITY: usize = 122;
 const SYS_SCHED_GETAFFINITY: usize = 123;
 const SYS_KILL: usize = 129;
+const SYS_TKILL: usize = 130;
+const SYS_TGKILL: usize = 131;
 const SYS_RT_SIGACTION: usize = 134;
 const SYS_RT_SIGPROCMASK: usize = 135;
 const SYS_REBOOT: usize = 142;
@@ -38,9 +42,11 @@ const SYS_SETSID: usize = 157;
 const SYS_GETGROUPS: usize = 158;
 const SYS_SETGROUPS: usize = 159;
 const SYS_GETRUSAGE: usize = 165;
+const SYS_PRCTL: usize = 167;
 const SYS_GETCPU: usize = 168;
 const SYS_GETPID: usize = 172;
 const SYS_SYSINFO: usize = 179;
+const SYS_GETTID: usize = 178;
 const SYS_SOCKET: usize = 198;
 const SYS_BIND: usize = 200;
 const SYS_LISTEN: usize = 201;
@@ -52,9 +58,11 @@ const SYS_SHUTDOWN: usize = 210;
 const SYS_MADVISE: usize = 233;
 const SYS_ACCEPT4: usize = 242;
 const SYS_EXECVEAT: usize = 281;
+const SYS_MEMBARRIER: usize = 283;
 const SYS_CLOCK_GETTIME64: usize = 403;
 const SYS_CLOCK_NANOSLEEP_TIME64: usize = 407;
 const SYS_RT_SIGTIMEDWAIT_TIME64: usize = 421;
+const SYS_FUTEX_TIME64: usize = 422;
 const SYS_FACCESSAT2: usize = 439;
 
 const EPERM: usize = 0xFFFFFFFF;
@@ -71,6 +79,7 @@ const EINVAL: usize = 0xFFFFFFEA;
 const EROFS: usize = 0xFFFFFFE2;
 const EPIPE: usize = 0xFFFFFFE0;
 const ENOSYS: usize = 0xFFFFFFDA;
+const ETIMEDOUT: usize = 0xFFFFFF92;
 const ENOTSOCK: usize = 0xFFFFFFA8;
 const EAFNOSUPPORT: usize = 0xFFFFFF9F;
 const ENOTCONN: usize = 0xFFFFFF95;
@@ -86,7 +95,7 @@ const RECORD_WORDS: usize = 40;
 private let mut record: [AtomicWord; RECORD_WORDS];
 // The two ends of a pipe, or a list of one group.
 private let mut list: [AtomicWord; 2];
-// struct timespec64 of the last look at the clock.
+// struct timespec64 of the last look at the clock, or of a futex's limit.
 private let mut time: [AtomicWord; 4];
 
 private fn record_address() -> usize { return (&record[0]) as usize; }
@@ -732,6 +741,266 @@ private fn reboot_refusals() -> usize !{unsafe} {
     return 0;
 }
 
+// family.S's: clone(2) for a thread, which then runs thread_run(argument, tp).
+extern fn thread_clone(flags: usize, stack: usize, parent_tid: usize, tls: usize,
+                       child_tid: usize, argument: usize) -> usize;
+
+const THREADS: usize = 2;
+const THREAD_STACK: usize = 2 * PAGE_BYTES;
+// VM, FS, FILES, SIGHAND, THREAD, SYSVSEM, SETTLS, PARENT_SETTID, CHILD_CLEARTID.
+const THREAD_FLAGS: usize = 0x3D0F00;
+const THREAD_TLS: usize = 0x5A5A0000;
+const THREAD_WHO: usize = 1;
+const THREAD_WAIT: usize = 2;
+const THREAD_SIGNAL: usize = 3;
+const THREAD_NAME: usize = 4;
+const THREAD_FOREVER: usize = 5;
+const THREAD_DESCRIPTOR: usize = 40;
+const FUTEX_WAIT: usize = 0;
+const FUTEX_WAIT_PRIVATE: usize = 128;
+const FUTEX_WAKE_PRIVATE: usize = 129;
+const FUTEX_CMP_REQUEUE_PRIVATE: usize = 132;
+const FUTEX_WAIT_BITSET_PRIVATE: usize = 137;
+const FUTEX_WAKE_BITSET_PRIVATE: usize = 138;
+const SI_TKILL: u32 = 0xFFFFFFFA;
+// The word of signal_area where family.S leaves the handler's frame, which
+// begins with the siginfo.
+const SIGNAL_INFO: isize = 40;
+
+private let mut thread_stacks: AtomicWord;
+private let mut thread_operation: AtomicWord;
+private let mut thread_tid: [AtomicWord; THREADS];
+// What a thread leaves for the first one. From word 4 on, a record that it
+// passes to a system call.
+const NOTES: usize = 8;
+private let mut thread_note: [AtomicWord; NOTES];
+// Two words that threads wait for.
+private let mut thread_word: [AtomicWord; 2];
+
+private fn noted(k: {0..<NOTES as usize}) -> usize { return atomic_word_load(&thread_note[k]); }
+private fn note(k: {0..<NOTES as usize}, value: usize) { atomic_word_store(&thread_note[k], value); }
+
+private fn futex(word: usize, operation: usize, value: usize, timeout: usize, other: usize,
+                 last: usize) -> usize !{unsafe} {
+    return call6(SYS_FUTEX_TIME64, word, operation, value, timeout, other, last);
+}
+
+// The thread `index`. The operation is the same for both that may run.
+fn thread_run(index: usize, tls: usize) -> usize !{unsafe} {
+    let operation: usize = atomic_word_load(&thread_operation);
+    let word: usize = (&thread_word[0]) as usize;
+    if (operation == THREAD_WHO) {
+        note(0, call(SYS_GETTID, 0, 0, 0));
+        note(1, me());
+        note(2, tls);
+        // A descriptor of the process.
+        note(3, fcntl(1, F_DUPFD, THREAD_DESCRIPTOR));
+    } else if (operation == THREAD_WAIT) {
+        if (index < 2) { note(index, futex(word, FUTEX_WAIT_PRIVATE, 0, 0, 0, 0)); }
+    } else if (operation == THREAD_SIGNAL) {
+        // SIGUSR1 is blocked here, as in the thread that made this one.
+        note(4, USR1 as usize);
+        note(5, 0);
+        note(0, call6(SYS_RT_SIGTIMEDWAIT_TIME64, (&thread_note[4]) as usize, 0, 0, 8, 0, 0));
+    } else if (operation == THREAD_NAME) {
+        note(0, call(SYS_PRCTL, PR_GET_NAME, (&thread_note[4]) as usize, 0));
+        note(2, call(SYS_PRCTL, PR_SET_NAME, address_of("other"), 0));
+    } else if (operation == THREAD_FOREVER) {
+        while (true) { note(0, futex(word, FUTEX_WAIT_PRIVATE, 0, 0, 0, 0)); }
+    }
+    return 0;
+}
+
+private fn thread_start(k: {0..<THREADS as usize}, operation: usize) -> usize !{unsafe} {
+    let word: usize = (&thread_tid[k]) as usize;
+    atomic_word_store(&thread_operation, operation);
+    // Each thread has a stack of its own in the mapping, and the one that had it
+    // before has ended (thread_join).
+    return unsafe {
+        thread_clone(THREAD_FLAGS, atomic_word_load(&thread_stacks) + (k + 1) * THREAD_STACK,
+                     word, THREAD_TLS + k, word, k) };
+}
+
+// As pthread_join: the kernel clears the word and wakes who waits for it, and
+// it does not use FUTEX_PRIVATE_FLAG.
+private fn thread_join(k: {0..<THREADS as usize}) !{unsafe} {
+    let mut tid: usize = atomic_word_load(&thread_tid[k]);
+    while (tid != 0) {
+        let ended: usize = futex((&thread_tid[k]) as usize, FUTEX_WAIT, tid, 0, 0, 0);
+        tid = atomic_word_load(&thread_tid[k]);
+    }
+}
+
+private fn threads() -> usize !{unsafe} {
+    let stacks: usize = call6(SYS_MMAP2, 0, THREADS * THREAD_STACK, PROT_READ_WRITE,
+                              MAP_PRIVATE_ANONYMOUS, KEEP, 0);
+    if (stacks % PAGE_BYTES != 0) { return 1; }
+    atomic_word_store(&thread_stacks, stacks);
+    let tid: usize = thread_start(0, THREAD_WHO);
+    if (tid == 0 || tid >= 0x80000000 || tid == me()) { return 2; }
+    thread_join(0);
+    if (noted(0) != tid || noted(1) != me() || noted(2) != THREAD_TLS) { return 3; }
+    if (noted(3) != THREAD_DESCRIPTOR || close(THREAD_DESCRIPTOR) == false) { return 4; }
+    // Without a stack, and with a part of what a thread shares only.
+    if (call6(SYS_CLONE, THREAD_FLAGS, 0, 0, 0, 0, 0) != EINVAL ||
+        call6(SYS_CLONE, 0x10000, stacks, 0, 0, 0, 0) != EINVAL) {
+        return 5;
+    }
+    return 0;
+}
+
+// A struct timespec64 whose padding a C library did not clear.
+private fn futex_until(operation: usize, seconds: usize, nanoseconds: usize) -> usize !{unsafe} {
+    atomic_word_store(&time[0], seconds);
+    atomic_word_store(&time[1], 0);
+    atomic_word_store(&time[2], nanoseconds);
+    atomic_word_store(&time[3], 0xDEADBEEF);
+    return futex((&thread_word[0]) as usize, operation, 0, (&time[0]) as usize, 0, KEEP);
+}
+
+// Both threads wait for thread_word[0], or for the other word later.
+private fn thread_waits() -> usize !{unsafe} {
+    let word: usize = (&thread_word[0]) as usize;
+    let other: usize = (&thread_word[1]) as usize;
+    // rv32 Linux has futex_time64 alone, not 98.
+    if (call6(98, word, FUTEX_WAKE_PRIVATE, 1, 0, 0, 0) != ENOSYS) { return 1; }
+    if (futex(word, FUTEX_WAIT_PRIVATE, 1, 0, 0, 0) != EAGAIN) { return 2; }
+    let start: usize = clock_now();
+    if (futex_until(FUTEX_WAIT_PRIVATE, 0, 100 * MILLISECOND) != ETIMEDOUT) { return 3; }
+    let waited: usize = clock_now() - start;
+    if (waited < 100 * MILLISECOND || waited > 100 * MILLISECOND + SOON) { return 4; }
+    // An absolute time, which is gone and which is to come.
+    if (futex_until(FUTEX_WAIT_BITSET_PRIVATE, 0, 1) != ETIMEDOUT) { return 5; }
+    let begin: usize = clock_now();
+    if (futex_until(FUTEX_WAIT_BITSET_PRIVATE, clock_seconds() + 1, 0) != ETIMEDOUT ||
+        clock_now() - begin > 1000 * MILLISECOND + SOON) {
+        return 6;
+    }
+    if (futex_until(FUTEX_WAIT_PRIVATE, 0, 1000000000) != EINVAL ||
+        futex(word + 1, FUTEX_WAIT_PRIVATE, 0, 0, 0, 0) != EINVAL ||
+        futex(word, FUTEX_WAIT_BITSET_PRIVATE, 0, 0, 0, 0) != EINVAL ||
+        futex(KERNEL, FUTEX_WAIT, 0, 0, 0, 0) != EFAULT ||
+        futex(word, FUTEX_WAIT_PRIVATE, 0, KERNEL, 0, 0) != EFAULT) {
+        return 7;
+    }
+    // Two waiters. The fourth argument is a count here and no address, and the
+    // sixth is the value that the word must have.
+    note(0, KEEP);
+    note(1, KEEP);
+    if (thread_start(0, THREAD_WAIT) >= 0x80000000 || thread_start(1, THREAD_WAIT) >= 0x80000000) { return 8; }
+    if (futex(word, FUTEX_CMP_REQUEUE_PRIVATE, 0, 2, other, 1) != EAGAIN) { return 9; }
+    let mut moved: usize = 0;
+    while (moved < 2) {
+        let more: usize = futex(word, FUTEX_CMP_REQUEUE_PRIVATE, 0, 2, other, 0);
+        if (more > 2) { return 10; }
+        moved = moved + more;
+        let slept: usize = sleep_for(MILLISECOND);
+    }
+    // Nobody waits there now, and no bit of 0 matches.
+    if (futex(word, FUTEX_WAKE_PRIVATE, 9, 0, 0, 0) != 0 ||
+        futex(other, FUTEX_WAKE_BITSET_PRIVATE, 9, 0, 0, 0) != EINVAL) {
+        return 11;
+    }
+    if (futex(other, FUTEX_WAKE_PRIVATE, 1, 0, 0, 0) != 1 ||
+        futex(other, FUTEX_WAKE_BITSET_PRIVATE, 9, 0, 0, 4) != 1) {
+        return 12;
+    }
+    thread_join(0);
+    thread_join(1);
+    if (noted(0) != 0 || noted(1) != 0) { return 13; }
+    return 0;
+}
+
+private fn thread_signals() -> usize !{unsafe} {
+    if (mask_set(USR1) == false) { return 1; }
+    let tid: usize = thread_start(0, THREAD_SIGNAL);
+    if (tid >= 0x80000000) { return 2; }
+    if (call(SYS_TGKILL, me(), tid, SIGUSR1) != 0) { return 3; }
+    // It is that thread's: this one, which blocks it too, does not get it.
+    if (wait_for(USR1, 0, 50 * MILLISECOND) != EAGAIN) { return 4; }
+    thread_join(0);
+    if (noted(0) != SIGUSR1) { return 5; }
+    // The thread is gone; a number that is none, and a process that is another.
+    if (call(SYS_TKILL, tid, SIGUSR1, 0) != ESRCH || call(SYS_TGKILL, me(), tid, SIGUSR1) != ESRCH ||
+        call(SYS_TGKILL, me() + 1, me(), 0) != ESRCH) {
+        return 6;
+    }
+    if (call(SYS_TKILL, 0, 0, 0) != EINVAL || call(SYS_TKILL, me(), 65, 0) != EINVAL ||
+        call(SYS_TGKILL, me(), me(), 0) != 0) {
+        return 7;
+    }
+    if (call(SYS_TKILL, me(), SIGUSR1, 0) != 0 || wait_for(USR1, 0, 0) != SIGUSR1) { return 8; }
+    if (mask_set(0) == false) { return 9; }
+    // The handler of SIGUSR2 (signal_waits) runs in the thread that is meant and
+    // ends its wait. Its siginfo has the number, no error, SI_TKILL and the
+    // process that sent it.
+    let area: *u32 = words_at(signal_area);
+    let runs: u32 = area[0];
+    let waiter: usize = thread_start(0, THREAD_WAIT);
+    if (waiter >= 0x80000000) { return 10; }
+    let slept: usize = sleep_for(5 * MILLISECOND);
+    if (call(SYS_TGKILL, me(), waiter, SIGUSR2) != 0) { return 11; }
+    thread_join(0);
+    if (noted(0) != EINTR || area[0] != runs + 1) { return 12; }
+    if (area[SIGNAL_INFO] != 12 || area[SIGNAL_INFO + 1] != 0 || area[SIGNAL_INFO + 2] != SI_TKILL ||
+        area[SIGNAL_INFO + 3] as usize != me()) {
+        return 13;
+    }
+    return 0;
+}
+
+const PR_SET_NAME: usize = 15;
+const PR_GET_NAME: usize = 16;
+
+private fn thread_names() -> usize !{unsafe} {
+    // 15 bytes of it are kept, and a 0.
+    if (call(SYS_PRCTL, PR_SET_NAME, address_of("takibi-thread-names"), 0) != 0) { return 1; }
+    odd_clear();
+    if (call(SYS_PRCTL, PR_GET_NAME, odd_address(1), 0) != 0) { return 2; }
+    // "taki", "bi-t", "hrea", "d-n".
+    if (odd_word(1) != 0x696B6174 || odd_word(5) != 0x742D6962 || odd_word(9) != 0x61657268 ||
+        odd_word(13) != 0x006E2D64 || odd_byte(0) != ODD_UNTOUCHED || odd_byte(17) != ODD_UNTOUCHED) {
+        return 3;
+    }
+    // A thread begins with the name of its maker, and has its own.
+    if (thread_start(0, THREAD_NAME) >= 0x80000000) { return 4; }
+    thread_join(0);
+    if (noted(0) != 0 || noted(4) != 0x696B6174 || noted(2) != 0) { return 5; }
+    odd_clear();
+    if (call(SYS_PRCTL, PR_GET_NAME, odd_address(4), 0) != 0 || odd_word(4) != 0x696B6174) { return 6; }
+    if (call(SYS_PRCTL, PR_SET_NAME, KERNEL, 0) != EFAULT || call(SYS_PRCTL, PR_GET_NAME, KERNEL, 0) != EFAULT) {
+        return 7;
+    }
+    return 0;
+}
+
+private fn barriers() -> usize !{unsafe} {
+    // GLOBAL, PRIVATE_EXPEDITED and its registration.
+    if ((call(SYS_MEMBARRIER, 0, 0, 0) & 25) != 25) { return 1; }
+    if (call(SYS_MEMBARRIER, 16, 0, 0) != 0) { return 2; }
+    // One hart waits for no other: a hundred of them take less than a tick each.
+    let start: usize = clock_now();
+    for k: usize in 0..<100 {
+        if (call(SYS_MEMBARRIER, 8, 0, 0) != 0 || call(SYS_MEMBARRIER, 1, 0, 0) != 0) { return 3; }
+    }
+    if (clock_now() - start > SOON) { return 4; }
+    if (call(SYS_MEMBARRIER, 3, 0, 0) != EINVAL || call(SYS_MEMBARRIER, 0, 9, 0) != EINVAL) { return 5; }
+    return 0;
+}
+
+// In a child: a thread that waits in the kernel ends with the process.
+private fn thread_ends() -> usize !{unsafe} {
+    let child: usize = fork();
+    if (child == 0) {
+        if (thread_start(0, THREAD_FOREVER) >= 0x80000000) { leave(1); }
+        let slept: usize = sleep_for(5 * MILLISECOND);
+        leave(90);
+    }
+    let status: usize = child_status(child);
+    if (status != 90) { return status; }
+    return 0;
+}
+
 // Numbers that arm64 answers and rv32 does not. rv32 Linux has no renameat,
 // newfstatat, fstat, nanosleep, rt_sigtimedwait or wait4.
 private fn absent() -> usize !{unsafe} {
@@ -767,6 +1036,12 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("calls", "access with flags", access_by_flags()) == false) { return 14; }
     if (part("calls", "sockets without a network", sockets()) == false) { return 15; }
     if (part("calls", "a reboot refused", reboot_refusals()) == false) { return 16; }
+    if (part("calls", "a thread", threads()) == false) { return 17; }
+    if (part("calls", "a thread waits for a word", thread_waits()) == false) { return 18; }
+    if (part("calls", "a signal for one thread", thread_signals()) == false) { return 19; }
+    if (part("calls", "names of threads", thread_names()) == false) { return 20; }
+    if (part("calls", "barriers", barriers()) == false) { return 21; }
+    if (part("calls", "a process ends with its threads", thread_ends()) == false) { return 22; }
     // The runner's end of this program. It does not come back.
     return 100 + call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, REBOOT_POWER_OFF);
 }

@@ -10,7 +10,7 @@
 // number; rv32 has only the time64 variants of the time syscalls (403
 // clock_gettime64 for 113, 407 clock_nanosleep_time64 for 115, 413
 // pselect6_time64 for 72, 414 ppoll_time64 for 73, 421 rt_sigtimedwait_time64
-// for 137), so the time32 numbers are Absent on rv32 even though AArch64
+// for 137, 422 futex_time64 for 98), so the time32 numbers are Absent on rv32 even though AArch64
 // serves them. 451-453 are Linux's cachestat, fchmodat2 and
 // map_shadow_stack, which this kernel does not implement: they are Absent,
 // as they now are on AArch64. Takibi's private calls are not in this table:
@@ -58,10 +58,10 @@
 //   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 90;
+const SYSCALL_RV32_ENTRIES: usize = 95;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 180] = {
+let SYSCALL_RV32_TABLE: [u16; 190] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -97,6 +97,8 @@ let SYSCALL_RV32_TABLE: [u16; 180] = {
     123, 123,    // sched_getaffinity
     124, 124,    // sched_yield
     129, 129,    // kill
+    130, 130,    // tkill
+    131, 131,    // tgkill
     132, 132,    // sigaltstack (stack_t per user ABI)
     133, 133,    // rt_sigsuspend (8-byte sigset on both)
     134, 134,    // rt_sigaction (struct sigaction per user ABI)
@@ -118,6 +120,7 @@ let SYSCALL_RV32_TABLE: [u16; 180] = {
     160, 160,    // uname
     165, 165,    // getrusage (rusage per user ABI)
     166, 166,    // umask
+    167, 167,    // prctl: a name is 16 bytes on both ABIs
     168, 168,    // getcpu
     172, 172,    // getpid
     173, 173,    // getppid
@@ -148,6 +151,7 @@ let SYSCALL_RV32_TABLE: [u16; 180] = {
     261, 261,    // prlimit64 (rlimit64: same layout)
     278, 278,    // getrandom
     281, 281,    // execveat (argv is an array of user words)
+    283, 283,    // membarrier
     291, 291,    // statx
     403, 113,    // clock_gettime64 -> clock_gettime
     407, 115,    // clock_nanosleep_time64 -> clock_nanosleep
@@ -155,6 +159,8 @@ let SYSCALL_RV32_TABLE: [u16; 180] = {
                  // per user ABI)
     414, 73,     // ppoll_time64 -> ppoll
     421, 137,    // rt_sigtimedwait_time64 -> rt_sigtimedwait
+    422, 98,     // futex_time64 -> futex (timespec per user ABI; a futex is
+                 // 4 bytes on both)
     439, 439     // faccessat2
 };
 

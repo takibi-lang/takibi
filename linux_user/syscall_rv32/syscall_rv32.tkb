@@ -54,9 +54,11 @@ fn app_main() {
            maps_to(134, 134) && maps_to(291, 291));
     expect("time64 variants map to the canonical call: ",
            maps_to(403, 113) && maps_to(407, 115) &&
-           maps_to(413, 72) && maps_to(414, 73) && maps_to(421, 137));
+           maps_to(413, 72) && maps_to(414, 73) && maps_to(421, 137) &&
+           maps_to(422, 98));
     expect("time32 numbers absent on rv32: ", absent(113) && absent(115) &&
-           absent(72) && absent(73) && absent(101) && absent(137) && absent(169));
+           absent(72) && absent(73) && absent(101) && absent(137) && absent(169) &&
+           absent(98));
     expect("no stat or old rlimit on rv32: ", absent(79) && absent(80) &&
            absent(163) && absent(164));
     expect("451-453 absent (Linux's, not Takibi's, on rv32): ",
@@ -80,6 +82,10 @@ fn app_main() {
            maps_to(200, 200) && maps_to(201, 201) && maps_to(202, 202) &&
            maps_to(205, 205) && maps_to(206, 206) && maps_to(208, 208) &&
            maps_to(210, 210) && maps_to(242, 242) && maps_to(439, 439));
+    // #2373 to #2375: what a program with threads calls beside clone.
+    expect("tkill, tgkill, prctl and membarrier served: ",
+           maps_to(130, 130) && maps_to(131, 131) && maps_to(167, 167) &&
+           maps_to(283, 283));
     expect("epoll_ctl is not access, and no renameat: ", absent(21) && absent(38));
     // Not served on any architecture; 58 and 107 are no fork calls (#1725).
     expect("vhangup, timer_create and clone3 absent: ",

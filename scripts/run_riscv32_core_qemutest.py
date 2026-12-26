@@ -74,8 +74,9 @@ the pixels can see; with the faults in fork, waitid, signals, the tick and psele
 (FAMILY_PLANTS), each of which must stop program/family.tkb at the step that
 looks for it; with a root that files open for writing on and a disk that is a
 block off (FILES_PLANTS); with three faults in execve (EXEC_PLANTS); with records in the
-64-bit layout or cut to 32 bits, a call whose flags are lost and a power-off
-that does not stop the machine (CALLS_PLANTS); with a slide file in the viewer that has one pixel changed
+64-bit layout or cut to 32 bits, a call whose flags are lost, a thread without a
+thread pointer of its own and a power-off that does not stop the machine
+(CALLS_PLANTS); with a slide file in the viewer that has one pixel changed
 which the viewer's sum does not cover, with two slides exchanged, with a wrong
 magic number and with slides of another shape; and with the first program linked at LOW_BASE, where a
 linker puts it when nobody says otherwise, below the user window, and with a
@@ -360,12 +361,14 @@ EXEC_PLANTS = [
          "if (syscall_inode_mode_allows(mode, 1) == false) {", "if (false) {")},
      b"exec: refusals leave the caller failed at 3\n"),
 ]
-# The same for program/calls.tkb (#2578, #2573, #2585).
+# The same for program/calls.tkb (#2578, #2573, #2585, #2373 to #2375).
 CALLS_LINES = [b"calls: %s\n" % part for part in (
     b"descriptor flags", b"a file system's status", b"user and group ids",
     b"sessions", b"time that was used", b"time since the boot", b"harts",
     b"advice about memory", b"the kernel's log", b"a program by a directory",
-    b"waits for a signal", b"calls that are not there")] + [
+    b"waits for a signal", b"calls that are not there",
+    b"a thread", b"a thread waits for a word", b"a signal for one thread",
+    b"names of threads", b"barriers", b"a process ends with its threads")] + [
     # What sendfile64 wrote stands before the part's own line.
     b"\ninner\nner\ncalls: a file to the terminal\n",
     b"calls: access with flags\n", b"calls: sockets without a network\n",
@@ -404,6 +407,11 @@ CALLS_PLANTS = [
     ("access-flags", "an rv32 table that maps faccessat2 to faccessat, which has no flags",
      {"kernel/lib/syscall_number_rv32.tkb": ("    439, 439 ", "    439, 48 ")},
      b"calls: access with flags failed at 5\n"),
+    ("no-tls", "a thread that keeps its maker's thread pointer",
+     {"kernel/arch/riscv/kernel/arch_frame.tkb": (
+         "    frame_general_set(frame, 4, value);\n}",
+         "    frame_general_set(frame, 5, value);\n}")},
+     b"calls: a thread failed at 3\n"),
     ("stay-on", "a power-off that answers 0 and goes on",
      {"kernel/kernel/syscall.tkb": (
          '            return syscall_system_stop("system stop: poweroff (all cores parked)\\n");',
@@ -534,7 +542,9 @@ def program_object(takibi, name, out):
     source, obj = PROGRAM_DIR + name + ".tkb", os.path.join(out, name + ".o")
     harness.run([takibi, source, "--target", harness.TRIPLE, "--features",
                  "+m,+a", "--check-unused-file", source,
-                 "--external-entry", "program_main", "-o", obj])
+                 "--external-entry", "program_main"]
+                + (["--external-entry", "thread_run"] if name == "calls" else [])
+                + ["-o", obj])
     return obj
 
 

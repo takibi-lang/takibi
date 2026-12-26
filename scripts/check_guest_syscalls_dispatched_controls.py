@@ -87,7 +87,7 @@ def main() -> int:
         'an arm of the match that the check cannot read': {
             SYSCALL_TKB: replace_once(kernel, MATCH_ARM, '        45..<127 => {\n')},
         'a row of the rv32 table removed': {
-            RV32_TKB: replace_once(replace_once(sources[RV32_TKB], '    142, 142,', ''), '[u16; 180]', '[u16; 178]')},
+            RV32_TKB: replace_once(replace_once(sources[RV32_TKB], '    142, 142,', ''), '[u16; 190]', '[u16; 188]')},
         'an absent number that the rv32 table lists': {
             RV32_TKB: replace_once(sources[RV32_TKB], '    291, 291,', '    291, 80,')},
     }

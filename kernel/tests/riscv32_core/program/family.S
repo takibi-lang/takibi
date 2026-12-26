@@ -146,3 +146,23 @@ reservation_after_call:
     sc.w    a0, t1, (t0)
     ret
     .size reservation_after_call, . - reservation_after_call
+
+/* thread_clone(flags, stack, ptid, tls, ctid, argument): clone(2) for a thread
+ * (GitHub issue #2373), as a C library's. The thread runs thread_run(argument,
+ * tp) on its own stack and exits with what that returns. Weak, for family.tkb,
+ * which is linked with this file and makes no thread. */
+    .weak   thread_run
+    .global thread_clone
+    .type thread_clone, %function
+thread_clone:
+    mv      t0, a5
+    li      a7, 220
+    ecall
+    bnez    a0, 1f
+    mv      a0, t0
+    mv      a1, tp
+    call    thread_run
+    li      a7, 93
+    ecall
+1:  ret
+    .size thread_clone, . - thread_clone
