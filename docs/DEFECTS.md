@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2961 | 2026-10-12 .. 2026-12-26 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2962 | 2026-10-12 .. 2026-12-26 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 456 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 25 |
 | model | 53 |
 | test | 545 |
-| tooling | 644 |
+| tooling | 645 |
 | docs | 104 |
 | hardware | 13 |
 | other | 34 |
@@ -95,7 +95,7 @@ every total and trend below leaves them out.
 
 | found_by | counted rows |
 | --- | --- |
-| type-error | 73 |
+| type-error | 74 |
 | compiler-lint | 35 |
 | runtime-check | 11 |
 | test | 835 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 544 |
 | compiler lint | 31 |
 | model check | 69 |
-| build check | 835 |
+| build check | 836 |
 | test | 693 |
 | none | 638 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 389 | 201 | 7 | 10 | 144 | 270 | 28 | 5 | 9 | 0 | 0 | 1063 |
+| 2026-12 | 389 | 201 | 7 | 10 | 144 | 271 | 28 | 5 | 9 | 0 | 0 | 1064 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 19 | 2 | 222 | 15 | 27 | 767 | 1 | 1063 |
+| 2026-12 | 11 | 19 | 2 | 222 | 15 | 27 | 767 | 1 | 1064 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 278 | 20 | 12 | 285 | 314 | 154 | 1063 |
+| 2026-12 | 278 | 20 | 12 | 286 | 314 | 154 | 1064 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1015,3 +1015,4 @@ every total and trend below leaves them out.
 | D4823 | 2026-12-26 | test | main's host program of the block store declares task_mutex_acquire with *TaskMutex, and the stack's lock takes &TaskMutex | type system | #2369,#2158 |
 | D4824 | 2026-12-26 | worker-slip | a conflict in the clock_gettime arm was resolved to the side that does not name the two arguments, which main's order check wants | build check | #2561 |
 | D4825 | 2026-12-26 | tooling | three ledger rows of the riscv32 line named other rows by ids from before two renumberings, so D3644, D3827 and D4042 were rows of other defects | none | #2566 |
+| D4826 | 2026-12-26 | tooling | the rebase helper appended the branch trust entry again with the reasons for the built raw sites and without their counts, so the built kernels were over the last recorded count | build check | #2409 |
