@@ -2,11 +2,12 @@
 """Show every slide on the Colorlight i9 and compare what HDMI carries
 (GitHub issue #1628, stage a).
 
-fpga_i9_slides.py <tty> <deck.tks> <hdmi_capture.sh> <out-dir> -- <program...>
+fpga_i9_slides.py [--first <line>] <tty> <deck.tks> <hdmi_capture.sh> <out-dir> -- <program...>
 
 Opens the serial port, runs the program command (flash and load), and waits
 for the line of slide 1 (from the kernel harness, or from the viewer that the
-linked kernel runs in U; both print the same lines). Then it types keys and expects one
+linked kernel or Linux runs in U; all print the same lines). With --first,
+<line> must have come before that one. Then it types keys and expects one
 line for each slide drawn, with the sum the slide file gives: n up to the
 last slide, a key without a meaning and n once more (no line for either), p,
 and f. Slide 1 to the last are captured as they first appear and slide 1 again
@@ -59,7 +60,9 @@ class Board:
                 return found
             if time.monotonic() >= deadline:
                 return None
-            chunk = self.port.read(4096)
+            # What is there, or the first byte to come: a read of more waits for
+            # the port's whole timeout, which delay() would measure (#2591).
+            chunk = self.port.read(self.port.in_waiting or 1)
             self.log.write(chunk)
             self.log.flush()
             self.received += chunk
@@ -164,12 +167,14 @@ def delay(board, deck):
             stream.wait()
 
 
-def run(board, script, deck, out):
+def run(board, script, deck, out, first=None):
     last = len(deck.slides)
 
     def shot(number, name):
         capture(script, deck, number, os.path.join(out, name + ".ppm"))
     board.expect(1, BOOT_SECONDS)
+    if first is not None and first.encode() not in board.received[:board.at]:
+        raise Failed("the line %r did not come before slide 1" % first)
     shot(1, "slide1")
     for number in range(2, last + 1):
         board.key(b"n", number)
@@ -192,6 +197,9 @@ def run(board, script, deck, out):
 
 
 def main(argv):
+    first = None
+    if argv[1:2] == ["--first"] and len(argv) > 2:
+        first, argv = argv[2], argv[:1] + argv[3:]
     if len(argv) < 7 or argv[5] != "--":
         sys.stderr.write(__doc__)
         return 2
@@ -207,7 +215,7 @@ def main(argv):
             if program.returncode != 0:
                 raise Failed("the program command exited %d"
                              % program.returncode)
-            run(Board(port, log, deck), script, deck, out)
+            run(Board(port, log, deck), script, deck, out, first)
     except (Failed, slides.SlideError, OSError,
             subprocess.SubprocessError) as e:
         print("FAIL fpga-i9-hdmi-slides: %s" % e)

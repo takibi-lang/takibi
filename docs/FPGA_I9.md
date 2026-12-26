@@ -19,11 +19,12 @@ aggregate (`allcheck`, `kernelcheck`, `cicheck*`).
 | `make fpga-i9-hdmi-fb` | build the `soc-fb` harness kernel (`kernel/tests/riscv32_kernel_soc/soc_i9_fb.tkb`) and write it into the flash kernel slot, build `soc_i9 FB=1`, then its `hdmi-check`: load into SRAM, let the kernel draw, capture, check the colour bands | yes (+ capture dongle) | flash kernel slot (left holding the harness) |
 | `make fpga-i9-hdmi-slides [SLIDES=file.tks]` | build the slide viewer (`kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb`) with the three test slides or the given file, write it into the flash kernel slot, load `soc_i9 FB=1`, type keys on the UART and compare a capture of every slide (see "Slides") | yes (+ capture dongle) | flash kernel slot (left holding the slides) |
 | `make fpga-i9-hdmi-core-slides [SLIDES=file.tks]` | the same check of a user program: the linked kernel (`kernel/tests/riscv32_core/soc_i9_slides.tkb`) starts the viewer (`program/viewer.tkb`), which draws through a mapping of `/dev/fb0` and reads its keys from the terminal (#1628). A slide takes about 1.8 s from the key to the line for the drawn slide (2026-12-24) | yes (+ capture dongle) | flash kernel slot (left holding the slides) |
+| `make fpga-i9-hdmi-linux-slides [SLIDES=file.tks]` | the same check of the same viewer on Linux (#2588): takibi-hardware's pinned Linux with the viewer as `/init`, which draws through a mapping of `/dev/mem` (see "Slides on Linux") | yes (+ capture dongle) | flash kernel slot (left holding Linux and the slides) |
 | `make fpga-i9-term` | picocom at 115200 on the DAPLink serial port | yes (UART) | no |
 | `make fpga-hw-ci [CHECKS="a b"]` | takibi-hardware's `make ci` set and the extra checks its `docs/WORKFLOW.md` names, pass/fail per check | no | no |
 | `make hardware-formal-rv32 [JOBS=n]` | riscv-formal (pinned by commit in the checkout's `formal/riscv-formal.lock`) on the RVFI records of the RV32I multi-cycle core (37 RV32I insn checks, reg, pc_fwd, pc_bwd, causal, unique, and a planted SUB-as-ADD bug that insn_sub must fail; #1690) and of the pipelined core (RV32I and RV32M insn checks with ALTOPS M results and the same consistency checks, and a planted missing rs2 bypass that reg must fail; #1915); slow tier #1919 | no | no |
 
-`fpga-i9-kernel-*`, `fpga-i9-hdmi-fb`, `fpga-i9-hdmi-slides` and `fpga-i9-hdmi-core-slides` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
+`fpga-i9-kernel-*`, `fpga-i9-hdmi-fb`, `fpga-i9-hdmi-slides`, `fpga-i9-hdmi-core-slides` and `fpga-i9-hdmi-linux-slides` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
 board's flash kernel slot (whatever Linux image `soc-i9-flash` put there).
 The bitstream at flash offset 0 is never written. The maintainer approved
 this path (D44 on #1631, below); the variable keeps the flash write a
@@ -37,7 +38,7 @@ lets it choose 16 when there are more. `--size` and `--depth` make other
 shapes, but the viewer refuses a file whose width, height or depth is not the
 framebuffer's. The image, slides included, must fit the kernel slot
 (6225920 bytes) and be copied to the 8 MiB of RAM; a slide takes 153664 bytes.
-Both targets have the slides in RAM once. With `fpga-i9-hdmi-core-slides` they
+The two targets of Takibi's kernel have the slides in RAM once. With `fpga-i9-hdmi-core-slides` they
 are the file `/slides.tks` of an ext2 image in the kernel's image, which the
 viewer reads 16 KiB at a time (#1563). 32 slides fit there: with 33 the linker
 refuses the image, because it leaves less than 1 MiB of RAM for pages. The image
@@ -54,6 +55,49 @@ colour between neighbouring pixels and stretches the levels;
 `scripts/slides_capture_check.py` states the tolerance and what it cannot see.
 The same frame must fail against every other slide, a moved picture and one
 with red and blue exchanged.
+
+### Slides on Linux (#2588)
+
+    python3 scripts/slides.py convert my.tks a.png b.png
+    FPGA_I9_FLASH_KERNEL=1 make fpga-i9-hdmi-linux-slides SLIDES=my.tks
+    make fpga-i9-term
+
+The viewer is the program that Takibi's kernel runs, from the same
+source: `kernel/tests/riscv32_core/program/viewer.tkb`, static, without a C
+library. It opens `/dev/fb0` first and, when there is none, maps the
+framebuffer's registers and pixels through `/dev/mem`
+(`program/screen.tkb`), at the places that
+`kernel/drivers/video/fb_contract.tkb` gives. There is no Linux driver for
+the framebuffer (maintainer, 2026-12-12, on #1628). The keys and the printed
+lines are the same; before the first slide it says
+`slides: the screen is mapped through /dev/mem`, and the board check requires
+that line, so that no other kernel's image passes for this one.
+
+`scripts/run_riscv32_linux_slides.py` builds the image with the pinned
+checkout's `sw/linux/build-kernel.sh`: Linux 6.18.59, the checkout's
+configuration and the options in `kernel/tests/riscv32_linux/kernel.config`,
+and an initramfs that has the viewer as `/init`, the slide file and two device
+files, nothing else. There is no shell: when the viewer ends, Linux panics.
+Only warnings and worse are printed after the first boot lines.
+
+With the three test slides the image has 2129972 bytes of the slot's 6225920.
+In RAM the slides are unpacked once; the build refuses a slide file for which
+the 8 MiB are too small. On the model 31 of the test slides ran and 32 ran out
+of memory; of slides that do not pack at all (random pixels) 14 ran and 16 did
+not (2026-12-26).
+
+Linux gets its device tree from the flash at 0x200000, which these targets
+do not write: `make -C designs/soc_i9 flash` in takibi-hardware puts it there.
+Takibi's kernel reads the same one.
+
+`make riscv32-linux-slides` checks the image without the board, on
+takibi-hardware's instruction-level model of the SoC with a framebuffer added.
+It compares the pixels, the palette and the output enable that the device holds
+with the slide file. It does not show the scan-out, the caches or any timing.
+Takibi's slides image then boots on the same model (#2591), and the lane counts
+the instructions from a key to the next prompt. On 2026-12-26 a slide took
+4.4 to 4.9 million on Takibi and 0.8 million on Linux; more than half of
+Takibi's are in `read`, which returns a file 1 KiB at a time.
 
 ### Showing the slides through a laptop
 

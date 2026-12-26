@@ -25,6 +25,8 @@
 #   fpga_i9.sh hdmi-core-slides [FILE.tks]  the same check of the viewer
 #                            in U (riscv32_core/program/viewer.tkb) that the
 #                            linked kernel runs
+#   fpga_i9.sh hdmi-linux-slides [FILE.tks]  the same check of the same viewer
+#                            on Linux (scripts/run_riscv32_linux_slides.py)
 #   fpga_i9.sh hw-ci [CHECK...]  takibi-hardware's make ci set and the extra
 #                            checks its docs/WORKFLOW.md names, pass/fail each
 #
@@ -137,6 +139,16 @@ core_slides_kernel_image() {
   echo "$out/kernel.bin"
 }
 
+# The same viewer on takibi-hardware's Linux (GitHub issue #2588).
+linux_slides_image() {
+  local out=$root/_build/riscv32-linux-slides/fpga-i9
+  make --no-print-directory -C "$root" build >&2
+  TAKIBI_SLIDES=$1 python3 "$root/scripts/run_riscv32_linux_slides.py" \
+    --build-only "$root/_build/default/bin/main.exe" "$out" >&2
+  cp "$out/kernel.files/slides.tks" "$out/deck.tks"
+  echo "$out/kernel.bin"
+}
+
 flash_refusal() {
   echo "FAIL fpga-i9-$1: this writes the board's SPI flash (kernel slot" \
        "at $FLASH_KERNEL, replacing whatever is there). Set" \
@@ -167,8 +179,8 @@ flash_kernel_slot() {
 FLASH_KERNEL=0x210000
 
 case "$cmd" in
-  prog|kernel-prog|kernel-smoke|mcu-smoke|term|hw-ci|hdmi-dvi|hdmi-fb|hdmi-slides|hdmi-core-slides) ;;
-  *) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  prog|kernel-prog|kernel-smoke|mcu-smoke|term|hw-ci|hdmi-dvi|hdmi-fb|hdmi-slides|hdmi-core-slides|hdmi-linux-slides) ;;
+  *) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
 
 hw=$("$root/scripts/fetch_hardware.sh")
@@ -253,13 +265,18 @@ case "$cmd" in
     ( hw_env; make --no-print-directory -C designs/soc_i9 FB=1 BUILD="$fb_out" \
         -o "$fb_out/top.bit" FPGA_I9_LEASE_HELD=1 hdmi-check )
     ;;
-  hdmi-slides|hdmi-core-slides)
+  hdmi-slides|hdmi-core-slides|hdmi-linux-slides)
     # GitHub issue #1628 stage a. The flash slot keeps the slides afterwards.
     [ "${FPGA_I9_FLASH_KERNEL:-0}" = 1 ] || flash_refusal "$cmd"
     file=${1:-}
     [ -z "$file" ] || file=$(realpath -e "$file")
+    first=()
     if [ "$cmd" = hdmi-core-slides ]; then
       image=$(core_slides_kernel_image "$file")
+    elif [ "$cmd" = hdmi-linux-slides ]; then
+      image=$(linux_slides_image "$file")
+      # What the viewer says on Linux alone, so that no other kernel passes.
+      first=(--first "slides: the screen is mapped through /dev/mem")
     else
       image=$(slides_kernel_image "$file")
     fi
@@ -273,7 +290,7 @@ case "$cmd" in
     }
     export -f slides_load flash_kernel_slot load_checked stamp_verify hw_env
     export hw image fb_out commit FLASH_KERNEL
-    FPGA_I9_LEASE_HELD=1 python3 "$root/scripts/fpga_i9_slides.py" "$tty" \
+    FPGA_I9_LEASE_HELD=1 python3 "$root/scripts/fpga_i9_slides.py" "${first[@]}" "$tty" \
       "$(dirname "$image")/deck.tks" "$hw/scripts/hdmi_capture.sh" \
       "$root/_build/fpga-i9/slides" -- bash -c slides_load
     ;;

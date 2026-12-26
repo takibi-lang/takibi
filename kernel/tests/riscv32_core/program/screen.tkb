@@ -1,0 +1,100 @@
+// The slide viewer's two ways to the pixels and the palette (GitHub issues
+// #1628, #2588): /dev/fb0, which Takibi's kernel has, and, when there is none,
+// the device's own pages through /dev/mem, for a Linux kernel without a driver
+// for this framebuffer. The registers' places are the contract's
+// (kernel/drivers/video/fb_contract.tkb, generated from the hardware).
+//
+// Current limitations (2026-12-26):
+// - The caller holds one Screen and never gives it back; the program's end does.
+// - /dev/mem gives a program all of the machine. This file maps the contract's
+//   registers and pixels only, but nothing in the kernel holds it to that.
+// - With /dev/mem nobody else may use the device: there is no driver, so two
+//   programs would draw over each other.
+use "kernel/drivers/video/fb_contract.tkb";
+use "kernel/tests/riscv32_core/program/user.tkb";
+
+struct Screen {
+    // Of /dev/fb0; not used when `registers` is not 0.
+    private fd: usize;
+    // Where the device's registers are mapped, or 0 with /dev/fb0.
+    private registers: usize;
+    // Where the pixels are mapped.
+    pixels: usize;
+    shape: FbShape;
+}
+
+must_use variant ScreenOpen {
+    Opened(Screen);
+    // Neither /dev/fb0 nor /dev/mem.
+    Absent;
+    NoShape;
+    // The registers through /dev/mem are not those of the contract.
+    Unknown;
+    NotMapped;
+}
+
+private fn registers_at(address: usize) -> *io FbRegs !{unsafe} {
+    return unsafe { address as *io FbRegs };
+}
+
+private fn fb0_screen(fd: usize) -> ScreenOpen !{unsafe} {
+    let mut shape: FbShape = match fb_shape(fd) {
+        FbShapeResult::NoVariable => { return ScreenOpen::NoShape; }
+        FbShapeResult::NoFixed => { return ScreenOpen::NoShape; }
+        FbShapeResult::Shape(found) => { found }
+    };
+    let pixels: usize = fb_map(fd, shape.bytes, PROT_READ_WRITE, 0);
+    if (pixels % PAGE_BYTES != 0) { return ScreenOpen::NotMapped; }
+    let registers: usize = 0;
+    let mut screen: Screen = { fd, registers, pixels, shape };
+    return ScreenOpen::Opened(screen);
+}
+
+private fn mem_screen(fd: usize) -> ScreenOpen !{unsafe} {
+    let registers: usize = fb_map(fd, PAGE_BYTES, PROT_READ_WRITE, FB_REGS_BASE / PAGE_BYTES);
+    if (registers % PAGE_BYTES != 0) { return ScreenOpen::NotMapped; }
+    let device: *io FbRegs = registers_at(registers);
+    if (device.id != FB_ID || device.format != FB_FORMAT_INDEXED4_LE ||
+        device.base as usize != FB_MEM_BASE) {
+        return ScreenOpen::Unknown;
+    }
+    let width: usize = device.width as usize;
+    let height: usize = device.height as usize;
+    let line: usize = device.stride as usize;
+    let bytes: usize = device.size as usize;
+    let depth: usize = 4;
+    // With these bounds no product here or in the viewer can wrap.
+    if (width == 0 || width > 4096 || height == 0 || height > 4096 || line > 2048 ||
+        line < (width + 1) / 2 || bytes < line * height || bytes > FB_MEM_WINDOW_BYTES) {
+        return ScreenOpen::Unknown;
+    }
+    let mut shape: FbShape = { width, height, depth, line, bytes };
+    let pixels: usize = fb_map(fd, bytes, PROT_READ_WRITE, FB_MEM_BASE / PAGE_BYTES);
+    if (pixels % PAGE_BYTES != 0) { return ScreenOpen::NotMapped; }
+    put("slides: the screen is mapped through /dev/mem\n");
+    let mut screen: Screen = { fd, registers, pixels, shape };
+    return ScreenOpen::Opened(screen);
+}
+
+fn screen_open() -> ScreenOpen !{unsafe} {
+    let fb0: usize = fb_open();
+    if (fb0 <= 100) { return fb0_screen(fb0); }
+    let memory: usize = file_open("/dev/mem", O_RDWR);
+    if (memory <= 100) { return mem_screen(memory); }
+    return ScreenOpen::Absent;
+}
+
+// The whole palette, each colour 0x00RRGGBB.
+fn screen_colours_set(screen: Screen, colours: borrow [const u32; 16..]) -> bool !{unsafe} {
+    if (screen.registers == 0) { return fb_colours_set(screen.fd, colours); }
+    let device: *io FbRegs = registers_at(screen.registers);
+    let mut same: bool = true;
+    for k: usize in 0..<FB_PALETTE_ENTRIES {
+        let rgb: u32 = colours[k];
+        device.palette[k] = rgb;
+        if (device.palette[k] != rgb) { same = false; }
+    }
+    // The device starts with its output off, and nobody else turns it on.
+    device.ctrl = FB_CTRL_ENABLE_MASK;
+    return same;
+}

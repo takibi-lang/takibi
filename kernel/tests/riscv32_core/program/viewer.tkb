@@ -1,6 +1,10 @@
 // GitHub issue #1628, stage c: the slide viewer, a user program. It reads the
-// slide file /slides.tks, draws through a mapping of /dev/fb0 and changes the slide on the keys of kernel/lib/slide_deck.tkb (n, p, f),
-// one at a time and without echo.
+// slide file /slides.tks, draws through screen.tkb and changes the slide on the
+// keys of kernel/lib/slide_deck.tkb (n, p, f), one at a time and without echo.
+//
+// One file runs on two kernels, as PID 1 on both: Takibi's, where the screen is
+// /dev/fb0, and Linux (#2588, scripts/run_riscv32_linux_slides.py), where it is
+// the device's memory through /dev/mem.
 //
 // For each slide it prints the lines of the kernel's viewer
 // (kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb), so that the same scripts
@@ -11,10 +15,12 @@
 // - All 16 colours are black while a slide is drawn, so that no frame shows
 //   one slide in the other's colours. There is no second buffer to draw in.
 // - The sum has the pixels as read back through the mapping, but the palette
-//   as it was asked for: /dev/fb0 has no FBIOGETCMAP (#2496).
+//   as it was asked for: /dev/fb0 has no FBIOGETCMAP (#2496). Through /dev/mem
+//   each register is compared with it instead.
 // - The screen must have the slides' width, height and depth, 4 bits.
 use "kernel/lib/slide_deck.tkb";
 use "kernel/tests/riscv32_core/program/user.tkb";
+use "kernel/tests/riscv32_core/program/screen.tkb";
 use "kernel/tests/riscv32_core/program/fb_line.tkb";
 
 const COLOURS: usize = 16;
@@ -33,10 +39,10 @@ private fn stop(why: *u8) -> usize !{unsafe} {
     return 1;
 }
 
-private fn black(fd: usize) -> bool !{unsafe} {
+private fn black(screen: Screen) -> bool !{unsafe} {
     let mut colours: [u32; COLOURS];
     for k: usize in 0..<COLOURS { colours[k] = 0; }
-    return fb_colours_set(fd, colours as [const u32; COLOURS..]);
+    return screen_colours_set(screen, colours as [const u32; COLOURS..]);
 }
 
 // Has the window hold `bytes` of the file from `from` on: it is read from there
@@ -69,9 +75,11 @@ must_use variant Shown {
     NoColours;
 }
 
-private fn show(window: borrow &mut Window, file: usize, fd: usize, pixels: usize, shape: FbShape, deck: SlideDeck, number: u32)
+private fn show(window: borrow &mut Window, file: usize, screen: Screen, deck: SlideDeck, number: u32)
         -> Shown !{unsafe} {
-    if (black(fd) == false) { return Shown::NoColours; }
+    let mut shape: FbShape = screen.shape;
+    let pixels: usize = screen.pixels;
+    if (black(screen) == false) { return Shown::NoColours; }
     let line_bytes: usize = (shape.width * shape.depth + 7) / 8;
     // The palette lies before the first line; it is shown last.
     let palette: usize = match slide_line(deck, number, 0) {
@@ -105,7 +113,7 @@ private fn show(window: borrow &mut Window, file: usize, fd: usize, pixels: usiz
             }
         }
     }
-    if (fb_colours_set(fd, colours as [const u32; COLOURS..]) == false) { return Shown::NoColours; }
+    if (screen_colours_set(screen, colours as [const u32; COLOURS..]) == false) { return Shown::NoColours; }
     // Every 8th line and the last one, as scripts/slides.py's shown_sum.
     for y: usize in 0..<shape.height {
         if ((y & 7) == 0 || y == shape.height - 1) {
@@ -116,9 +124,9 @@ private fn show(window: borrow &mut Window, file: usize, fd: usize, pixels: usiz
 }
 
 // 0, or the program's exit status.
-private fn show_and_say(window: borrow &mut Window, file: usize, fd: usize, pixels: usize, shape: FbShape,
+private fn show_and_say(window: borrow &mut Window, file: usize, screen: Screen,
                         deck: SlideDeck, number: u32, draw: usize) -> usize !{unsafe} {
-    match show(window, file, fd, pixels, shape, deck, number) {
+    match show(window, file, screen, deck, number) {
         Shown::NoSuchSlide => { return stop("no such slide"); }
         Shown::NotRead => { return stop("the file cannot be read"); }
         Shown::NoColours => { return stop("no palette"); }
@@ -158,25 +166,24 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
         SlideDeckOpen::BadCount(count) => { return stop("bad count"); }
         SlideDeckOpen::BadLength => { return stop("bad length"); }
     };
-    let fd: usize = fb_open();
-    if (fd > 100) { return stop("no framebuffer"); }
-    let mut shape: FbShape = match fb_shape(fd) {
-        FbShapeResult::NoVariable => { return stop("no framebuffer shape"); }
-        FbShapeResult::NoFixed => { return stop("no framebuffer shape"); }
-        FbShapeResult::Shape(found) => { found }
+    let mut screen: Screen = match screen_open() {
+        ScreenOpen::Opened(found) => { found }
+        ScreenOpen::Absent => { return stop("no framebuffer"); }
+        ScreenOpen::NoShape => { return stop("no framebuffer shape"); }
+        ScreenOpen::Unknown => { return stop("/dev/mem has no such framebuffer"); }
+        ScreenOpen::NotMapped => { return stop("the framebuffer cannot be mapped"); }
     };
+    let mut shape: FbShape = screen.shape;
     if (slide_width(deck) as usize != shape.width
         || slide_height(deck) as usize != shape.height
         || slide_depth(deck) as usize != shape.depth
         || slide_palette_entries(deck) != COLOURS) {
         return stop("the framebuffer has another shape");
     }
-    let pixels: usize = fb_map(fd, shape.bytes, PROT_READ_WRITE, 0);
-    if (pixels % PAGE_BYTES != 0) { return stop("the framebuffer cannot be mapped"); }
     if (single_keys() == false) { return stop("no terminal"); }
     let mut current: u32 = 0;
     let mut draws: usize = 1;
-    let mut failed: usize = show_and_say(&window, file, fd, pixels, shape, deck, current, draws);
+    let mut failed: usize = show_and_say(&window, file, screen, deck, current, draws);
     while (failed == 0) {
         match key_read() {
             UserKey::Ended => { return stop("no more keys"); }
@@ -186,7 +193,7 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
                     SlideKey::Show(number) => {
                         current = number;
                         draws = draws + 1;
-                        failed = show_and_say(&window, file, fd, pixels, shape, deck, current, draws);
+                        failed = show_and_say(&window, file, screen, deck, current, draws);
                     }
                 }
             }

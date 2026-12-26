@@ -18,6 +18,7 @@
 // (kernel/tests/ext2/fixtures.sh) must report every fixture ok (#1801).
 use "kernel/init/exec.tkb";
 use "kernel/arch/@/kernel/vector_table.tkb";
+use "kernel/kernel/profile_session.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
 // GitHub issue #1641: the workload probe hooks.
 use "kernel/init/production_workload.tkb";
@@ -155,6 +156,8 @@ fn kernel_production_main() !{unsafe} {
     // GitHub issue #1013: the boot phase, ended just before CPU_ON below.
     let mut phase = boot_phase_mint();
     kernel_platform_boot_start(phase);
+    // This boot prints no end-of-run report, the sampler's only reader.
+    irqsoff_standing_stop();
     kernel_platform_net_link_up(phase);
     boot_phase_end(phase);
     if (kernel_secondary_boot_report()) { }
