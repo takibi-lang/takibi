@@ -3911,3 +3911,18 @@ now linked without symbols, which gives back more. Free blocks of that image:
 starts one page earlier, and the end of the image is unchanged. No pool,
 allocation class or lifetime changes, so the measurement of the stack stands.
 Adopted.
+
+## #2137: the kernel's functions that depend on their arguments (linked images)
+
+Against 9da0ab876, function by function. The production images lose 1,268
+bytes of text (QEMU) and 1,140 (RPi5), the test kernels about 3,000. A pool
+that shrinks or cannot grow gives its chunk back as a region: one new function
+of 88 bytes takes the place of an address and a length worked out in each
+pool, 44 to 56 bytes in each of eleven and 32 in most growth functions.
+`tcp_frame_take`, `tcp_retx_take`, `ext2_position_free` and
+`ext2_inode_discard` lose the same branch. The generated pool functions keep
+their sizes under other names. Nothing on a system call, interrupt or packet
+path grows; `profile_core_allocate` is 16 bytes longer and the two functions
+that arm a stack's poison 4 bytes. Data and BSS are unchanged. No pool,
+allocation class or lifetime changes, so the measurement of the stack stands.
+Adopted.

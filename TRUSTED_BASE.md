@@ -1039,7 +1039,10 @@ rules globally.
   address space is current. No check compares these reasons with the assembly.
 - An `unsafe fn` states its condition in a comment, and each call of one says in
   `unsafe` why it holds (#2137). The compiler checks that the mark is there,
-  not that the reason is true. The table of built-ins marks those that count as
+  not that the reason is true. That a function of the kernel without the mark is
+  safe for every argument is a judgment: for a raw pointer parameter the reasons
+  stand in `scripts/raw_parameters.tsv`, for a bare address in no list. The
+  table of built-ins marks those that count as
   one (WORDS.md); that the others are safe for every argument is trusted. So is
   the list of system calls in `kernel/arch/arm64/kernel/el0_plain.tkb` that name
   no memory of the caller.

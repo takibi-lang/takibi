@@ -680,7 +680,7 @@ still let some programs through; they are in the issue tracker, not here.
 | `unsafe` for a read through `*T` or `*io T` | enforced | `lib/ir_raw_read.ml`; Alcotest group `raw-read` |
 | `unsafe` for a call of an `extern fn` | enforced | - |
 | `unsafe` for making an authority | enforced for the types that the compiler derives (SPEC.md, "Making an authority"). Not seen: a value that only stands beside an `unsafe` as a witness, and an address that reaches one through a function that takes a number. Generated code is not asked | `lib/ir_mint.ml`; Alcotest group `mint`; `--facts mints.tsv` |
-| `unsafe fn` | enforced for each direct call and each call through a value. Which functions of the kernel must be one is a judgment that the compiler does not make, and most are not marked yet | Alcotest group `unsafe-fn`; #2137 |
+| `unsafe fn` | enforced for each direct call and each call through a value. Which functions of the kernel must be one is a judgment that the compiler does not make; the functions of the kernel that take a raw pointer or a bare address were read and judged once, except those that take literal text; a bare address has no type that could show one that was missed | Alcotest group `unsafe-fn`; `scripts/check_raw_parameters.py` for a new raw pointer parameter; #2137 |
 | `unsafe` for built-ins that depend on their arguments | enforced. That a built-in without a condition is safe for every argument is reviewed, not checked | `lib/builtin_safety.ml`; Alcotest group `unsafe-fn` |
 
 The common IR (#2133) must be able to express every row of the operation
