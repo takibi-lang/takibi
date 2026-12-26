@@ -1157,3 +1157,15 @@ condition below applies, and reports the land afterwards.
   raw pointer, of a slice element and of a global, as through a reference
   (#2416). `unsafe` does not lift it; views that are only written stay
   accepted. [active] #2481
+- 2026-12-26 #2649 #2650 #2651 user space after CPython's threads (maintainer):
+  three milestones. BusyBox on QEMU runs beside CPython; its goal is that every
+  applet is classified (must work, postponed, out of scope) and all that must
+  work do. Debian on QEMU ends with `apt-get update` and `install` over the
+  network; its surveys and design start at once, its implementation after
+  CPython passes L3 on QEMU, so the order of #1357 stands. Board checks of
+  BusyBox, Debian and CPython are a milestone of their own and hold no QEMU
+  milestone open; work on QEMU that touches what QEMU cannot show adds its
+  board check to #2651. Reason: the root file systems are large and may need
+  another way to the board, such as network boot or a USB disk written on the
+  host. Rejected: every BusyBox applet as the goal, since some need hardware or
+  Linux facilities that do not exist here. [active] #2649 #2650 #2651 #1357 #1711
