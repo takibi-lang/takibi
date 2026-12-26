@@ -1,26 +1,27 @@
-// GitHub issue #1841 slice 24: the machine context of a signal frame, under
-// the names kernel/arch/arm64/kernel/signal_frame.tkb gives neutral code. This
-// version refuses: no handler runs on riscv32 yet, so it writes no context and
-// accepts none.
+// GitHub issues #1841 and #1563: the machine context of a signal frame, under
+// the names kernel/arch/arm64/kernel/signal_frame.tkb gives neutral code.
 //
-// A riscv32 handler returns through a page the kernel maps, which Linux keeps
-// in its vDSO (struct sigaction has no sa_restorer there). GitHub issue #1563
-// decides that page and has yet to add it. Until then rt_sigaction answers
-// EINVAL for a handler (kernel/kernel/syscall.tkb), so no signal is delivered
-// to one, and rt_sigreturn is absent from the rv32 syscall table (ENOSYS).
+// The frame is Linux's struct rt_sigframe for rv32: siginfo at 0 (128 bytes),
+// ucontext at 128, its sigcontext at 288 (arch/riscv/kernel/signal.c,
+// include/uapi/asm/ucontext.h, sigcontext.h and ptrace.h, v6.12). The
+// sigcontext holds pc, then x1 to x31, then 528 bytes for the F, D or Q
+// registers, whose last three words are `reserved` and the header that ends the
+// list of extension records, all 0. This hardware has no F and no V extension:
+// the 528 bytes stay 0.
 //
-// The sizes and offsets are Linux's struct rt_sigframe for rv32: siginfo at 0
-// (128 bytes), ucontext after it (arch/riscv/kernel/signal.c,
-// include/uapi/asm/ucontext.h and sigcontext.h, v6.12).
+// The validated-PC rule is arm64's: signal_context_read reads pc, sp and the
+// three words once, and what is installed is what was judged. Any pc is
+// accepted, as on Linux: sret goes to U, and an address that U may not run
+// faults there. sstatus is not in the frame, so a handler cannot change it.
 //
-// Current limitations (2026-12-23). Keep this list current as call sites
+// Current limitations (2026-12-24). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
-// - No signal handler: rt_sigaction refuses one with EINVAL (#1563). Ignoring
-//   a signal and its default action do not need this file.
-// - Whoever adds the page also owes syscall.tkb's rv32 layouts: siginfo's
-//   si_pid, si_uid and si_status at 12, 16 and 20 (16, 20 and 24 on arm64),
-//   which waitid (#1824) shares, and uc_stack's words of 4 bytes, not 8.
+// - signal_context_restore drops the `ok` of its register reads, as arm64's
+//   does: the caller checked the range for SIGFRAME_SIZE bytes.
+// - No vDSO: a debugger or an unwinder that looks for __vdso_rt_sigreturn, or
+//   for AT_SYSINFO_EHDR, finds neither (kernel/arch/riscv/kernel/user_sigreturn.S).
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
+use "kernel/arch/riscv/kernel/frame_resume.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/mm/user_memory.tkb";
 
@@ -31,40 +32,90 @@ const SIGFRAME_UC_SIGMASK: usize = 148;
 // accepted.
 const LINUX_MINSIGSTKSZ: usize = 2048;
 
-// Nothing is written: the frame is a Fault, so the signal's delivery fails.
+private const SIGFRAME_UCONTEXT: usize = 128;
+// pc; register n is the word n after it.
+private const SIGFRAME_PC: usize = 288;
+private const SIGFRAME_RESERVED: usize = 932;
+private const SIGFRAME_END_MAGIC: usize = 936;
+private const SIGFRAME_END_SIZE: usize = 940;
+
+// Write the interrupted machine context into the zeroed frame at `range`,
+// joining each write's result to `sofar`: a0 as `value`, sp as `user_sp`, and
+// everything else as `frame` holds it.
 inline fn signal_context_write(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         range: borrow UserWriteRange[current_process],
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         value: usize, user_sp: usize, sofar: UserWriteResult)
         -> UserWriteResult !{unsafe} {
-    return user_write_join(sofar, UserWriteResult::Fault);
+    let mut written: UserWriteResult = user_write_join(sofar,
+        user_write_u32(current_authority, range, SIGFRAME_PC, frame_return_address(frame) as u32));
+    for index: usize in 1..<32 {
+        let mut saved: usize = frame_general(frame, index);
+        if (index == 2) { saved = user_sp; }
+        if (index == 10) { saved = value; }
+        written = user_write_join(written, user_write_u32(current_authority, range,
+            SIGFRAME_PC + index * 4, saved as u32));
+    }
+    return written;
 }
 
+// The one copy of what the check judges and the restore installs.
 struct SignalContext {
-    refused: bool;
+    read_ok: bool;
+    pc: u32;
+    sp: u32;
+    reserved: u32;
+    end_magic: u32;
+    end_size: u32;
 }
 
-inline fn signal_context_read(range: borrow UserReadRange[process]) -> SignalContext {
-    let mut context: SignalContext = { true };
+inline fn signal_context_read(range: borrow UserReadRange[process])
+        -> SignalContext !{unsafe} {
+    let (pc_ok, pc) = user_read_u32(range, SIGFRAME_PC);
+    let (sp_ok, sp) = user_read_u32(range, SIGFRAME_PC + 8);
+    let (reserved_ok, reserved) = user_read_u32(range, SIGFRAME_RESERVED);
+    let (magic_ok, end_magic) = user_read_u32(range, SIGFRAME_END_MAGIC);
+    let (size_ok, end_size) = user_read_u32(range, SIGFRAME_END_SIZE);
+    let read_ok: bool = pc_ok && sp_ok && reserved_ok && magic_ok && size_ok;
+    let mut context: SignalContext = { read_ok, pc, sp, reserved, end_magic, end_size };
     return context;
 }
 
+// Linux's restore_sigcontext refuses a frame whose reserved word is not 0 and a
+// record that it does not know; here every record is one.
 inline fn signal_context_valid(context: SignalContext) -> bool {
-    return false;
+    return context.read_ok && context.reserved == 0 && context.end_magic == 0 &&
+           context.end_size == 0;
 }
 
+// The user sp the frame returns to.
 inline fn signal_context_stack(context: SignalContext) -> usize {
-    return 0;
+    return context.sp as usize;
 }
 
-// Never reached: signal_context_valid accepts no context.
+// Put the machine context at `range` back into `here`, with the sp and the pc of
+// `context`, which signal_context_valid accepted. Answers a0.
 inline fn signal_context_restore(range: borrow UserReadRange[current_process],
                                  here: borrow FrameRef[process, ExceptionLevel::El0],
-                                 context: SignalContext) -> usize {
-    return 0;
+                                 context: SignalContext) -> usize !{unsafe} {
+    let mut a0: usize = 0;
+    for index: usize in 1..<32 {
+        let (register_ok, register) = user_read_u32(range, SIGFRAME_PC + index * 4);
+        if (index == 10) { a0 = register as usize; }
+        frame_general_set(here, index, register as usize);
+    }
+    frame_user_sp_set(here, context.sp as usize);
+    frame_sepc_set(here, context.pc as usize);
+    return a0;
 }
 
-// Never reached: signal_context_write refuses every frame.
+// The handler's arguments after the signal number, and its return address:
+// siginfo in a1, ucontext in a2, the page of user_sigreturn.S in ra. The ABI has
+// no restorer, so `restorer` is 0.
 inline fn signal_handler_arguments_set(here: borrow FrameRef[process, ExceptionLevel::El0],
-                                       base: usize, restorer: usize) {}
+                                       base: usize, restorer: usize) !{unsafe} {
+    frame_general_set(here, 1, USER_RANGE_END - PAGE_SIZE);
+    frame_general_set(here, 11, base);
+    frame_general_set(here, 12, base + SIGFRAME_UCONTEXT);
+}

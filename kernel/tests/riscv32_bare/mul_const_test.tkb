@@ -1,0 +1,80 @@
+// GitHub issue #2155: LLVM 20 made a shift by 32 out of a 32-bit
+// multiplication by 2^32 - 2^k when a function used the constant twice. A u64
+// multiplication contains one for each half of its constant. Here every k, in
+// both halves, against the product whose factor the compiler does not see.
+//
+// mul_const_line returns the line to print.
+
+let MUL_X: u64 = 0x0123456789abcdef;
+let MUL_Y: u64 = 0x0000000300000007;
+
+private noinline fn mul_const_0(x: u64, y: u64) -> u64 { return (x * 0xffffffffffffffff) ^ (y * 0xffffffffffffffff); }
+private noinline fn mul_const_1(x: u64, y: u64) -> u64 { return (x * 0xfffffffefffffffe) ^ (y * 0xfffffffefffffffe); }
+private noinline fn mul_const_2(x: u64, y: u64) -> u64 { return (x * 0xfffffffcfffffffc) ^ (y * 0xfffffffcfffffffc); }
+private noinline fn mul_const_3(x: u64, y: u64) -> u64 { return (x * 0xfffffff8fffffff8) ^ (y * 0xfffffff8fffffff8); }
+private noinline fn mul_const_4(x: u64, y: u64) -> u64 { return (x * 0xfffffff0fffffff0) ^ (y * 0xfffffff0fffffff0); }
+private noinline fn mul_const_5(x: u64, y: u64) -> u64 { return (x * 0xffffffe0ffffffe0) ^ (y * 0xffffffe0ffffffe0); }
+private noinline fn mul_const_6(x: u64, y: u64) -> u64 { return (x * 0xffffffc0ffffffc0) ^ (y * 0xffffffc0ffffffc0); }
+private noinline fn mul_const_7(x: u64, y: u64) -> u64 { return (x * 0xffffff80ffffff80) ^ (y * 0xffffff80ffffff80); }
+private noinline fn mul_const_8(x: u64, y: u64) -> u64 { return (x * 0xffffff00ffffff00) ^ (y * 0xffffff00ffffff00); }
+private noinline fn mul_const_9(x: u64, y: u64) -> u64 { return (x * 0xfffffe00fffffe00) ^ (y * 0xfffffe00fffffe00); }
+private noinline fn mul_const_10(x: u64, y: u64) -> u64 { return (x * 0xfffffc00fffffc00) ^ (y * 0xfffffc00fffffc00); }
+private noinline fn mul_const_11(x: u64, y: u64) -> u64 { return (x * 0xfffff800fffff800) ^ (y * 0xfffff800fffff800); }
+private noinline fn mul_const_12(x: u64, y: u64) -> u64 { return (x * 0xfffff000fffff000) ^ (y * 0xfffff000fffff000); }
+private noinline fn mul_const_13(x: u64, y: u64) -> u64 { return (x * 0xffffe000ffffe000) ^ (y * 0xffffe000ffffe000); }
+private noinline fn mul_const_14(x: u64, y: u64) -> u64 { return (x * 0xffffc000ffffc000) ^ (y * 0xffffc000ffffc000); }
+private noinline fn mul_const_15(x: u64, y: u64) -> u64 { return (x * 0xffff8000ffff8000) ^ (y * 0xffff8000ffff8000); }
+private noinline fn mul_const_16(x: u64, y: u64) -> u64 { return (x * 0xffff0000ffff0000) ^ (y * 0xffff0000ffff0000); }
+private noinline fn mul_const_17(x: u64, y: u64) -> u64 { return (x * 0xfffe0000fffe0000) ^ (y * 0xfffe0000fffe0000); }
+private noinline fn mul_const_18(x: u64, y: u64) -> u64 { return (x * 0xfffc0000fffc0000) ^ (y * 0xfffc0000fffc0000); }
+private noinline fn mul_const_19(x: u64, y: u64) -> u64 { return (x * 0xfff80000fff80000) ^ (y * 0xfff80000fff80000); }
+private noinline fn mul_const_20(x: u64, y: u64) -> u64 { return (x * 0xfff00000fff00000) ^ (y * 0xfff00000fff00000); }
+private noinline fn mul_const_21(x: u64, y: u64) -> u64 { return (x * 0xffe00000ffe00000) ^ (y * 0xffe00000ffe00000); }
+private noinline fn mul_const_22(x: u64, y: u64) -> u64 { return (x * 0xffc00000ffc00000) ^ (y * 0xffc00000ffc00000); }
+private noinline fn mul_const_23(x: u64, y: u64) -> u64 { return (x * 0xff800000ff800000) ^ (y * 0xff800000ff800000); }
+private noinline fn mul_const_24(x: u64, y: u64) -> u64 { return (x * 0xff000000ff000000) ^ (y * 0xff000000ff000000); }
+private noinline fn mul_const_25(x: u64, y: u64) -> u64 { return (x * 0xfe000000fe000000) ^ (y * 0xfe000000fe000000); }
+private noinline fn mul_const_26(x: u64, y: u64) -> u64 { return (x * 0xfc000000fc000000) ^ (y * 0xfc000000fc000000); }
+private noinline fn mul_const_27(x: u64, y: u64) -> u64 { return (x * 0xf8000000f8000000) ^ (y * 0xf8000000f8000000); }
+private noinline fn mul_const_28(x: u64, y: u64) -> u64 { return (x * 0xf0000000f0000000) ^ (y * 0xf0000000f0000000); }
+private noinline fn mul_const_29(x: u64, y: u64) -> u64 { return (x * 0xe0000000e0000000) ^ (y * 0xe0000000e0000000); }
+private noinline fn mul_const_30(x: u64, y: u64) -> u64 { return (x * 0xc0000000c0000000) ^ (y * 0xc0000000c0000000); }
+private noinline fn mul_const_31(x: u64, y: u64) -> u64 { return (x * 0x8000000080000000) ^ (y * 0x8000000080000000); }
+
+private noinline fn mul_variable(x: u64, y: u64, factor: u64) -> u64 { return (x * factor) ^ (y * factor); }
+
+fn mul_const_line() -> []const u8 {
+    if (mul_const_0(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffffffffffffffff)) { return bs"FAIL mul_const 2^32 - 2^0\n"; }
+    if (mul_const_1(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffffffefffffffe)) { return bs"FAIL mul_const 2^32 - 2^1\n"; }
+    if (mul_const_2(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffffffcfffffffc)) { return bs"FAIL mul_const 2^32 - 2^2\n"; }
+    if (mul_const_3(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffffff8fffffff8)) { return bs"FAIL mul_const 2^32 - 2^3\n"; }
+    if (mul_const_4(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffffff0fffffff0)) { return bs"FAIL mul_const 2^32 - 2^4\n"; }
+    if (mul_const_5(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffffffe0ffffffe0)) { return bs"FAIL mul_const 2^32 - 2^5\n"; }
+    if (mul_const_6(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffffffc0ffffffc0)) { return bs"FAIL mul_const 2^32 - 2^6\n"; }
+    if (mul_const_7(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffffff80ffffff80)) { return bs"FAIL mul_const 2^32 - 2^7\n"; }
+    if (mul_const_8(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffffff00ffffff00)) { return bs"FAIL mul_const 2^32 - 2^8\n"; }
+    if (mul_const_9(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffffe00fffffe00)) { return bs"FAIL mul_const 2^32 - 2^9\n"; }
+    if (mul_const_10(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffffc00fffffc00)) { return bs"FAIL mul_const 2^32 - 2^10\n"; }
+    if (mul_const_11(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffff800fffff800)) { return bs"FAIL mul_const 2^32 - 2^11\n"; }
+    if (mul_const_12(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffff000fffff000)) { return bs"FAIL mul_const 2^32 - 2^12\n"; }
+    if (mul_const_13(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffffe000ffffe000)) { return bs"FAIL mul_const 2^32 - 2^13\n"; }
+    if (mul_const_14(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffffc000ffffc000)) { return bs"FAIL mul_const 2^32 - 2^14\n"; }
+    if (mul_const_15(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffff8000ffff8000)) { return bs"FAIL mul_const 2^32 - 2^15\n"; }
+    if (mul_const_16(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffff0000ffff0000)) { return bs"FAIL mul_const 2^32 - 2^16\n"; }
+    if (mul_const_17(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffe0000fffe0000)) { return bs"FAIL mul_const 2^32 - 2^17\n"; }
+    if (mul_const_18(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfffc0000fffc0000)) { return bs"FAIL mul_const 2^32 - 2^18\n"; }
+    if (mul_const_19(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfff80000fff80000)) { return bs"FAIL mul_const 2^32 - 2^19\n"; }
+    if (mul_const_20(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfff00000fff00000)) { return bs"FAIL mul_const 2^32 - 2^20\n"; }
+    if (mul_const_21(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffe00000ffe00000)) { return bs"FAIL mul_const 2^32 - 2^21\n"; }
+    if (mul_const_22(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xffc00000ffc00000)) { return bs"FAIL mul_const 2^32 - 2^22\n"; }
+    if (mul_const_23(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xff800000ff800000)) { return bs"FAIL mul_const 2^32 - 2^23\n"; }
+    if (mul_const_24(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xff000000ff000000)) { return bs"FAIL mul_const 2^32 - 2^24\n"; }
+    if (mul_const_25(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfe000000fe000000)) { return bs"FAIL mul_const 2^32 - 2^25\n"; }
+    if (mul_const_26(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xfc000000fc000000)) { return bs"FAIL mul_const 2^32 - 2^26\n"; }
+    if (mul_const_27(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xf8000000f8000000)) { return bs"FAIL mul_const 2^32 - 2^27\n"; }
+    if (mul_const_28(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xf0000000f0000000)) { return bs"FAIL mul_const 2^32 - 2^28\n"; }
+    if (mul_const_29(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xe0000000e0000000)) { return bs"FAIL mul_const 2^32 - 2^29\n"; }
+    if (mul_const_30(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0xc0000000c0000000)) { return bs"FAIL mul_const 2^32 - 2^30\n"; }
+    if (mul_const_31(MUL_X, MUL_Y) != mul_variable(MUL_X, MUL_Y, 0x8000000080000000)) { return bs"FAIL mul_const 2^32 - 2^31\n"; }
+    return bs"PASS mul_const u64 by 2^32 - 2^k in both halves\n";
+}

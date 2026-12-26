@@ -14,8 +14,9 @@
 //   fb_attach fills once during boot (the BootPhase token) and nothing
 //   serialises later callers. The callers are test roots, one an image:
 //   kernel/tests/riscv32_bare/soc_i9_fb.tkb and, under
-//   kernel/tests/riscv32_kernel_soc/, soc_i9_fb.tkb and soc_i9_slides.tkb;
-//   kernel integration comes with the RV32 kernel (#1628 work item 1).
+//   kernel/tests/riscv32_kernel_soc/, soc_i9_fb.tkb and soc_i9_slides.tkb,
+//   and, on the linked kernel, riscv32_core/soc_i9_run.tkb and the stand-in of
+//   riscv32_core/fb_standin.tkb. After the attach, fbdev.tkb (/dev/fb0) sets palette entries from system calls.
 // - Only FB_FORMAT_INDEXED4_LE is drawn; any other FORMAT is refused at
 //   attach time rather than drawn wrongly.
 // - fb_wait_frames bounds its wait by a poll count, not a clock: the bare
@@ -27,12 +28,20 @@ use "kernel/drivers/video/fb_contract.tkb";
 let mut fb_regs: IoHandle(FbRegs);
 let mut fb_mem: IoHandle(FbMem);
 
+const FB_PAGE_BYTES: usize = 4096;
+
 // The geometry the device reported at attach time (#2418). A read before
-// fb_attach has returned Attached stops the boot.
+// fb_attach_registers has returned Attached stops the boot.
 struct FbGeometry {
     width: u32;
     height: u32;
     stride: u32;
+    size: u32;
+    base: usize;
+    // The whole pages that hold the `size` bytes of the picture, from `base`.
+    // They lie in the device's pixel window: the bytes past `size` are the
+    // device's, not another's. For fbdev.tkb.
+    mapped: usize;
 }
 private let mut fb_geometry: BootOnce(FbGeometry);
 
@@ -56,8 +65,31 @@ variant FbPoint {
     Outside;
 }
 
+// The device at the addresses of the contract, pixels included.
 fn fb_attach(phase: borrow BootPhase[boot]) -> FbAttach !{unsafe} {
-    let RegionBytes::Assumed(window) = region_bytes_assume(FB_REGS_BASE, FB_REGS_BYTES) else {};
+    match fb_attach_registers(phase, FB_REGS_BASE, FB_MEM_BASE, FB_MEM_WINDOW_BYTES) {
+        FbAttach::Attached => {}
+        FbAttach::NoRegisters => { return FbAttach::NoRegisters; }
+        FbAttach::WrongId(id) => { return FbAttach::WrongId(id); }
+        FbAttach::UnknownFormat(format) => { return FbAttach::UnknownFormat(format); }
+        FbAttach::BadGeometry => { return FbAttach::BadGeometry; }
+        FbAttach::NoPixelMemory => { return FbAttach::NoPixelMemory; }
+    }
+    let RegionBytes::Assumed(pixels) = region_bytes_assume(FB_MEM_BASE, FB_MEM_WINDOW_BYTES) else {};
+    match io_handle_attach(&fb_mem, pixels) {
+        IoAttach::TooSmall => { return FbAttach::NoPixelMemory; }
+        IoAttach::Attached => {}
+    }
+    return FbAttach::Attached;
+}
+
+// A register block of this contract at `registers`, whose pixels lie in
+// [pixels_base, pixels_base + pixels_bytes). The kernel cannot draw then: only
+// fb_attach attaches the pixels, and the drawing functions fault without them.
+// A process that maps the pixels needs no more than this.
+fn fb_attach_registers(phase: borrow BootPhase[boot], registers: usize,
+                       pixels_base: usize, pixels_bytes: usize) -> FbAttach !{unsafe} {
+    let RegionBytes::Assumed(window) = region_bytes_assume(registers, FB_REGS_BYTES) else {};
     match io_handle_attach(&fb_regs, window) {
         IoAttach::TooSmall => { return FbAttach::NoRegisters; }
         IoAttach::Attached => {}
@@ -79,29 +111,28 @@ fn fb_attach(phase: borrow BootPhase[boot]) -> FbAttach !{unsafe} {
     // names and must start at the contract's pixel memory.
     if (width == 0 || height == 0 || width > 4096 || height > 4096
         || stride < (width + 1) / 2 || stride > 2048
-        || size < stride * height || (size as usize) > FB_MEM_WINDOW_BYTES
-        || (base as usize) != FB_MEM_BASE) {
+        || size < stride * height || (size as usize) > pixels_bytes
+        || (base as usize) != pixels_base) {
         return FbAttach::BadGeometry;
     }
-    let RegionBytes::Assumed(pixels) = region_bytes_assume(FB_MEM_BASE, FB_MEM_WINDOW_BYTES) else {};
-    match io_handle_attach(&fb_mem, pixels) {
-        IoAttach::TooSmall => { return FbAttach::NoPixelMemory; }
-        IoAttach::Attached => {}
-    }
-    let mut geometry: FbGeometry = { width, height, stride };
+    let mapped: usize =
+        ((size as usize) + (FB_PAGE_BYTES - 1)) / FB_PAGE_BYTES * FB_PAGE_BYTES;
+    if (mapped > pixels_bytes) { return FbAttach::BadGeometry; }
+    let mut geometry: FbGeometry = { width, height, stride, size, pixels_base, mapped };
     boot_once_set(&fb_geometry, phase, geometry);
     return FbAttach::Attached;
 }
 
-fn fb_width_now() -> u32 { return boot_once_get(&fb_geometry).width; }
-fn fb_height_now() -> u32 { return boot_once_get(&fb_geometry).height; }
+fn fb_geometry_now() -> FbGeometry { return boot_once_get(&fb_geometry); }
+fn fb_width_now() -> u32 { return fb_geometry_now().width; }
+fn fb_height_now() -> u32 { return fb_geometry_now().height; }
 // Bits a pixel. fb_attach refuses every format but FB_FORMAT_INDEXED4_LE.
 fn fb_depth_now() -> u32 { return 4; }
 
 // The byte holding (x, y) (contract: byte y * STRIDE + x / 2); fb_shift
 // gives the nibble's place in it (even x in bits 3..0).
 fn fb_point(x: u32, y: u32) -> FbPoint {
-    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    let mut geometry: FbGeometry = fb_geometry_now();
     if (x >= geometry.width || y >= geometry.height) {
         return FbPoint::Outside;
     }
@@ -156,7 +187,7 @@ fn fb_get_pixel(x: u32, y: u32) -> u32 {
 
 // Line y, every pixel, in one colour; byte writes, two pixels each.
 fn fb_fill_line(y: u32, colour: {0..<16 as u32}) {
-    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    let mut geometry: FbGeometry = fb_geometry_now();
     if (y >= geometry.height) {
         return;
     }
@@ -172,13 +203,13 @@ fn fb_fill_line(y: u32, colour: {0..<16 as u32}) {
 }
 
 private fn fb_line_bytes() -> usize {
-    return ((boot_once_get(&fb_geometry).width + 1) / 2) as usize;
+    return ((fb_geometry_now().width + 1) / 2) as usize;
 }
 
 // Line y from packed pixels in the device's own format, starting at
 // source[start]; bytes the source does not have are not written.
 fn fb_put_line(y: u32, source: borrow []const u8, start: usize) {
-    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    let mut geometry: FbGeometry = fb_geometry_now();
     if (y >= geometry.height || start >= source.len) {
         return;
     }
@@ -194,7 +225,7 @@ fn fb_put_line(y: u32, source: borrow []const u8, start: usize) {
 
 // `sum` carried over line y's bytes, read back from the device.
 fn fb_line_sum(y: u32, sum: u32) -> u32 {
-    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    let mut geometry: FbGeometry = fb_geometry_now();
     if (y >= geometry.height) {
         return sum;
     }

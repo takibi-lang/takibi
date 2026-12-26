@@ -32,7 +32,9 @@ use "kernel/kernel/stack_symbols.tkb";
 // already covers it exactly. TPIDR_EL0 is process context too: musl derives
 // errno from it, so restoring an ash frame with its HTTPd child's thread
 // pointer sends errno writes into an unrelated mapping.
-struct packed ExceptionFrame {
+// align(8) (GitHub issue #2160): the generated entry moves sp by a multiple
+// of 16, and a cast of a saved sp to *ExceptionFrame claims the alignment.
+struct packed ExceptionFrame align(8) {
     x0: usize; x1: usize; x2: usize; x3: usize; x4: usize; x5: usize;
     x6: usize; x7: usize; x8: usize; x9: usize; x10: usize; x11: usize;
     x12: usize; x13: usize; x14: usize; x15: usize; x16: usize; x17: usize;

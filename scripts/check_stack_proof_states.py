@@ -122,6 +122,10 @@ FRAME_USIZE_SEAMS = {
     # wraps the address at once, and the harness's after_switch hook, which
     # keeps the address to compare it.
     "riscv_user_sync",
+    # riscv32 (#1844 slice 27): the two roots kernel_trap.S enters with the
+    # saved frame's address, which each wraps into a LeveledFrame first.
+    "riscv_trap_exception",
+    "riscv_trap_interrupt",
     "context_after_switch",
 }
 

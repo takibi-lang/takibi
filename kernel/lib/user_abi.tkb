@@ -23,6 +23,10 @@
 // standalone: compiles for riscv32 in
 // scripts/buildcheck_riscv32_compile.py, tested in linux_user/user_abi.
 //
+// Where an architecture's kernel takes programs linked at fixed addresses
+// (ET_EXEC) is user_fixed_images(), beside user_abi_current() (GitHub issue
+// #2495).
+//
 // Current limitations (2026-12-11):
 // - The kernel follows the ABI in the process stack words
 //   (kernel/mm/process_image.tkb), the iovec reads (user_read_word), and in
@@ -31,7 +35,7 @@
 //   no descriptor: rlimit64 (prlimit64), the 8-byte kernel sigset,
 //   linux_dirent64 (getdents64) and the time64 timespec writes. struct stat
 //   (newfstatat, fstat) has no rv32 syscall at all (rv32 uses statx).
-//   stack_t (sigaltstack) follows the ABI too. Which rv32 numbers are served
+//   stack_t (sigaltstack), siginfo and rusage (waitid) follow the ABI too. Which rv32 numbers are served
 //   is kernel/lib/syscall_number_rv32.tkb's table.
 // - Under Ilp32 rt_sigaction refuses a handler (EINVAL): there is no
 //   sa_restorer and no vDSO sigreturn trampoline yet (#1563).
@@ -40,6 +44,10 @@
 // - Purely arithmetic; no shared state.
 
 variant UserAbi { Lp64; Ilp32; }
+
+// The programs at fixed addresses (ET_EXEC) that a kernel takes: none, or
+// those from this address, the start of its user window, on.
+variant UserFixedImages { Refused; From(usize); }
 
 inline fn user_abi_word_bytes(abi: UserAbi) -> {4..<9 as usize} {
     match abi {

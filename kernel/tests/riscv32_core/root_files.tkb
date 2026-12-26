@@ -1,0 +1,40 @@
+// The root file system of a riscv32 test image: an ext2 image in the kernel
+// image, behind kernel/platform/soc_i9/block_memory.tkb (GitHub issue #1563).
+// The runner makes it (scripts/run_riscv32_core_qemutest.py, root_image); each
+// root embeds its own and defines block_memory_image.
+//
+// Current limitations (2026-12-24):
+// - Mounted after PID 1's image is mapped, which comes from the kernel image
+//   itself; no program runs before the handoff.
+use "kernel/tests/riscv32_core/core_program.tkb";
+use "kernel/drivers/block/memory.tkb";
+use "kernel/fs/ext2/ext2.tkb";
+use "kernel/kernel/syscall.tkb";
+use "kernel/kernel/test_driver_phase.tkb";
+
+#[test_only]
+private fn root_files_mount(phase: borrow TestDriverPhase[driver]) -> bool !{unsafe} {
+    match virtio_block_device_ext2() {
+        KernelBlockDeviceResult::Invalid => { return false; }
+        KernelBlockDeviceResult::Ready(device) => {
+            match ext2_mount_driver(device, phase) {
+                Ext2MountDriverResult::Busy => { return false; }
+                Ext2MountDriverResult::Invalid => { return false; }
+                Ext2MountDriverResult::Mounted(mounted) => {
+                    kernel_syscall_ext2_configure(mounted);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+#[test_only]
+fn root_files_program_run() !{unsafe} {
+    let mut driver_phase =
+        test_driver_phase_begin(kernel_test_driver_phase_premise());
+    if (root_files_mount(driver_phase) == false) {
+        kernel_boot_log("FAIL riscv32 core: no root file system\n");
+    }
+    core_program_handoff(driver_phase);
+}

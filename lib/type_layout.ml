@@ -305,6 +305,31 @@ let rec check_stmt_alignments (s : stmt) =
       List.iter (fun a -> List.iter check_stmt_alignments (arm_body a)) arms
   | _ -> ()
 
+(* GitHub issue #2160: an `io` field is one access of a device or of shared
+   memory and must stay whole, so a `struct packed` that has one declares the
+   alignment that makes it possible. An `io` field reached through an
+   enclosing struct is refused at the access (llvm_gen's align_access). *)
+let check_packed_io_fields loc name fields align_opt =
+  let struct_align = Option.value ~default:1 align_opt in
+  let rec has_io = function
+    | TypeIo _ -> true | TypeArray (t, _) -> has_io t | _ -> false in
+  ignore (List.fold_left (fun offset (field, ty) ->
+    match offset with
+    | None -> None
+    | Some offset ->
+        (match size_align_of_type loc [name] ty with
+         | exception Types.TypeError _ -> None
+         | (size, needed) ->
+             let proven = Llvm_gen.align_at_offset struct_align offset in
+             if has_io ty && proven < needed then
+               fail loc (Printf.sprintf
+                 "`io` field '%s.%s' at offset %d needs %d-byte alignment, but \
+                  the struct packed proves only %d; an `io` access must stay \
+                  whole, so declare align(%d) or larger on the struct and \
+                  keep the field at a multiple of %d"
+                 name field offset needed proven needed needed);
+             Some (offset + size))) (Some 0) fields)
+
 let check_declared_alignments prog =
   List.iter (fun decl ->
     let declared = match decl with
@@ -316,6 +341,9 @@ let check_declared_alignments prog =
      | LetDef (name, Some ty, _, Some n, _, _, loc) ->
          check_variable_alignment loc name ty n
      | FuncDef f -> List.iter check_stmt_alignments f.body
+     | StructDef (name, fields, true, align, _, loc)
+     | OwnedStructDef (name, _, _, fields, true, align, _, _, loc) ->
+         check_packed_io_fields loc name fields align
      | _ -> ());
     match declared with
     | None -> ()

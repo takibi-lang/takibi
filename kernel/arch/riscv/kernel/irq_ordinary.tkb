@@ -10,13 +10,13 @@ inline fn irq_ordinary_masked() -> bool {
     return (csrr_sie() & RISCV_SIE_ORDINARY) == 0;
 }
 
-inline fn irq_ordinary_mask() {
+inline fn irq_ordinary_mask() !{masks_irq} {
     csrw_sie(csrr_sie() & (RISCV_WORD_ONES ^ RISCV_SIE_ORDINARY));
 }
 
 // The enables first, then the look at the reasons a handler deferred while
-// they were clear (ipi_reason.tkb, ORDER). tp is the hart (cpu_id).
+// they were clear (ipi_reason.tkb, ORDER).
 inline fn irq_ordinary_unmask() {
     csrw_sie(csrr_sie() | RISCV_SIE_ORDINARY);
-    riscv_ipi_recheck(read_tp() & 3);
+    riscv_ipi_recheck(riscv_hart_id());
 }

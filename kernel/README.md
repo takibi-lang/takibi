@@ -255,6 +255,41 @@ both targets, as was QEMU BSS.
 The bounded QEMU boot exercised duplicate, fork, close and read. All 22
 pool accounting rows matched that base.
 
+## Framebuffer device
+
+`/dev/fb0` (GitHub issue #1563) is Linux's fbdev interface to a framebuffer of
+the takibi-hardware contract: `kernel/drivers/video/fb.tkb` is the device,
+`kernel/drivers/video/fbdev.tkb` the ioctls, and `kernel/kernel/syscall.tkb`
+the descriptor and `mmap` (`kernel/SYSCALLS.md`, rows 29 and 222). It exists
+where a platform calls `fbdev_attach` at boot, which today are the riscv32
+images of `kernel/tests/riscv32_core/` that run a program: `core_boot.tkb` and
+`slides_boot.tkb` for `riscv32-core-qemu`, whose device is made of memory, and
+`soc_i9_program.tkb` and `soc_i9_slides.tkb` on the takibi-hardware SoC, for
+`riscv32-core-soc-slides`. The two with `slides` in their names start the slide
+viewer, `program/viewer.tkb` (#1628). arm64 links
+`kernel/drivers/video/framebuffer_absent.tkb` (`kernel/arch/@/kernel/framebuffer.tkb`
+chooses) and has no such name.
+
+A process can map the whole pages that hold the picture and no other:
+`kernel/mm/device_window.tkb` makes every device frame from a page number it
+has checked against the window, and `address_space_map_device` maps nothing
+else and refuses a frame the page allocator manages. Such a leaf holds no
+mapping reference. Its memory type is the architecture's business
+(`user_device_pte_flags`): an Sv32 leaf has none, the physical address decides,
+and the takibi-hardware SoC has no cache in front of the framebuffer window;
+arm64 has no encoding for it yet and refuses.
+
+## A root file system in memory
+
+A riscv32 image can carry its root file system (GitHub issue #1563): an ext2
+image that the root embeds and names with `block_memory_image`, behind
+`kernel/platform/soc_i9/block_memory.tkb`. That file is linked where
+`block_absent.tkb` stands in the images without files, and answers for QEMU's
+virtio disk below `kernel/drivers/block/memory.tkb`, so the block layer and ext2
+are the ones arm64 runs. It only reads (`kernel/SYSCALLS.md`, "A read-only
+root"). Today `kernel/tests/riscv32_core/root_files.tkb` is the one user;
+`scripts/run_riscv32_core_qemutest.py` makes the image.
+
 ## procfs and /proc/takibi
 
 `kernel/fs/procfs.tkb` serves a small, Linux-shaped `/proc`: the root,

@@ -6,10 +6,11 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/vma.tkb";
-use "kernel/fs/elf64.tkb";
+use "kernel/fs/elf_plan.tkb";
 use "kernel/lib/user_abi.tkb";
 use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/user_abi_current.tkb";
+use "kernel/arch/@/mm/user_sigreturn.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/atomic_word.tkb";
@@ -50,8 +51,8 @@ variant ProcessImageSourceState { Absent; Ext2(ProcessImageExt2Source); }
 // returns a slot no other live ProcessImageSlot names. Its compare-exchange
 // over process_image_slot_words is what makes that so; nothing checks it.
 //
-// Only the three ext2 map entry points acquire, and no function in this file
-// calls one of them, so an exec holds one slot at a time
+// Only the map entry points acquire, and no function in this file calls one
+// of them, so an exec holds one slot at a time
 // (scripts/check_slot_pool_entries.py). An exec holds its ProcessImageSlot
 // while ext2 takes an Ext2Slot and the block layer a BlockSlot, never the
 // reverse, so the pools cannot wait on each other.
@@ -111,6 +112,12 @@ private fn process_image_slot_release(slot: sink ProcessImageSlot[0]) {
     process_image_staging[slot.index].pair_source = ProcessImageSourceState::Absent;
     atomic_word_store(&process_image_slot_words[slot.index], 0);
     slot_pool_wait_release(SlotPoolWaitPool::ProcessImage);
+}
+
+inline fn process_image_ext2_source(mount: borrow &Ext2Mount, inode: usize,
+                                    length: usize) -> ProcessImageSourceState {
+    let mut source: ProcessImageExt2Source = { *mount, inode, length };
+    return ProcessImageSourceState::Ext2(source);
 }
 
 private fn process_image_set_source(slot: borrow ProcessImageSlot[0],
@@ -992,14 +999,29 @@ must_use variant ProcessCloneVmReapResult { Missing; Reaped; }
 // derived rather than stored or restated. (A `const` cannot do this: a
 // top-level const initializer may not do arithmetic on another file's
 // identifier, and USER_SPACE_PAGE_COUNT lives in address_space.tkb.)
+//
+// GitHub issue #1563: where a signal handler returns to a page of the kernel's,
+// that page is the window's last and the stack is the one below it, under the
+// same leaf table.
 fn process_stack_top_page() -> usize {
-    return USER_SPACE_PAGE_COUNT - 1;
+    match user_sigreturn_leaf() {
+        UserSigreturnLeaf::Restorer => { return USER_SPACE_PAGE_COUNT - 1; }
+        UserSigreturnLeaf::Page(_) => { return USER_SPACE_PAGE_COUNT - 2; }
+    }
+}
+
+private fn process_image_map_sigreturn(target: AddressSpaceRoot) -> bool {
+    match address_space_map_sigreturn(target, USER_SPACE_PAGE_COUNT - 1) {
+        AddressSpacePteWriteResult::Invalid => { return false; }
+        AddressSpacePteWriteResult::OutOfMemory => { return false; }
+        AddressSpacePteWriteResult::Written => { return true; }
+    }
 }
 
 // The user window's fixed layout, in pages from USER_TEXT_VA (GitHub issue
 // #1151, maintainer option (A)): the image and its brk heap from page 0 up,
 // then a gap, the mmap region at MMAP_REGION_FIRST_PAGE, one unmapped guard
-// page, and the stack from PROCESS_STACK_LOW up to the window's last page.
+// page, and the stack from PROCESS_STACK_LOW up to process_stack_top_page().
 // Nothing above the heap is mapped until it is touched: the region's pages
 // on the fault of a page an mmap holds, the stack's on the fault of a page
 // inside its reservation (#198).
@@ -1028,7 +1050,7 @@ fn process_layout_assumption() {
     static_assert(sizeof(VmaTable) <= MMAP_REGION_CHUNK_PAGES * PAGE_SIZE - 64,
                   "#2370: a chunk holds a table beside the pool's own words");
     static_assert(PROCESS_STACK_LOW + PROCESS_DYNAMIC_STACK_INITIAL_PAGES <
-                  USER_SPACE_PAGE_COUNT - 1,
+                  USER_SPACE_PAGE_COUNT - 2,
                   "#1151: the initial stack pages fit above the stack floor");
 }
 // Seed for ProcessImageRecord.heap_page_count (see PROCESS_STACK_LOW_*
@@ -1201,7 +1223,19 @@ private fn process_image_clone_vm_begin(
       for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
         let leaf_table_index: usize = branch * USER_LEAF_ENTRY_COUNT + entry;
         let parent_pte: usize = address_space_pte_read(parent.root, leaf_table_index);
-        if (parent_pte != 0) {
+        if (user_pte_is_device(parent_pte)) {
+            match address_space_copy_device(dest_space, leaf_table_index, parent_pte) {
+                AddressSpacePteWriteResult::Invalid => {
+                    process_clone_vm_rollback(dest_space);
+                    return ProcessCloneVmResult::OutOfMemory;
+                }
+                AddressSpacePteWriteResult::OutOfMemory => {
+                    process_clone_vm_rollback(dest_space);
+                    return ProcessCloneVmResult::OutOfMemory;
+                }
+                AddressSpacePteWriteResult::Written => {}
+            }
+        } else if (parent_pte != 0) {
             let parent_physical: usize = user_pte_physical(parent_pte);
             let retained = match page_mapping_retain_physical(parent_physical,
                                                address_space_live_count()) {
@@ -1848,8 +1882,7 @@ fn process_image_exec_resume_root() {
 // Offset `offset` of an exec's pages, as an address in the new image: the
 // pages are the top of its stack.
 private fn process_stack_address(args: borrow ExecArgs[run], offset: usize) -> usize {
-    return USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE -
-           exec_args_page_count(args) * PAGE_SIZE + offset;
+    return USER_TEXT_VA + process_stack_first_page(args) * PAGE_SIZE + offset;
 }
 
 struct ProcessStackHead {
@@ -1912,11 +1945,9 @@ private fn process_stack_auxv(args: borrow ExecArgs[run], offset: usize, key: us
 fn process_image_prepare_stack(args: borrow ExecArgs[run],
                                plan: borrow &DistroElfLoadPlan) -> usize !{unsafe} {
     let mut head: ProcessStackHead = process_stack_head(args, PROCESS_STACK_AUXV_WORDS_STATIC, 0xA5);
-    // The static PIE has no interpreter (AT_BASE=0). The ELF header and
-    // program table are in the first PT_LOAD, so AT_PHDR is directly based
-    // on the process load address.
+    // A static program has no interpreter (AT_BASE=0).
     let mut at: usize = process_stack_auxv(args, head.auxv, AT_PAGESZ, PAGE_SIZE);
-    at = process_stack_auxv(args, at, AT_PHDR, USER_TEXT_VA + plan.program_offset);
+    at = process_stack_auxv(args, at, AT_PHDR, process_image_table_address(plan));
     at = process_stack_auxv(args, at, AT_PHENT,
                             user_abi_elf_program_header_bytes(user_abi_current()));
     at = process_stack_auxv(args, at, AT_PHNUM, plan.program_count);
@@ -1935,7 +1966,7 @@ fn process_dynamic_prepare_stack(args: borrow ExecArgs[run],
                                  interpreter_bias: usize) -> usize !{unsafe} {
     let mut head: ProcessStackHead = process_stack_head(args, PROCESS_STACK_AUXV_WORDS_DYNAMIC, 0x5A);
     let mut at: usize = process_stack_auxv(args, head.auxv, AT_PAGESZ, PAGE_SIZE);
-    at = process_stack_auxv(args, at, AT_PHDR, USER_TEXT_VA + application.program_offset);
+    at = process_stack_auxv(args, at, AT_PHDR, process_image_table_address(application));
     at = process_stack_auxv(args, at, AT_PHENT,
                             user_abi_elf_program_header_bytes(user_abi_current()));
     at = process_stack_auxv(args, at, AT_PHNUM, application.program_count);
@@ -1956,7 +1987,7 @@ fn process_dynamic_prepare_stack(args: borrow ExecArgs[run],
 
 // The leaf entry of the lowest page that an exec's strings and words take.
 private fn process_stack_first_page(args: borrow ExecArgs[run]) -> usize {
-    return USER_SPACE_PAGE_COUNT - exec_args_page_count(args);
+    return process_stack_top_page() + 1 - exec_args_page_count(args);
 }
 
 must_use variant ProcessInitialStackResult { Occupied; OutOfMemory; Mapped; }
@@ -1991,6 +2022,9 @@ private fn process_initial_stack_map(target: AddressSpaceRoot, args: borrow Exec
                 }
             }
         }
+    }
+    if (process_image_map_sigreturn(target) == false) {
+        return ProcessInitialStackResult::OutOfMemory;
     }
     return ProcessInitialStackResult::Mapped;
 }
@@ -2049,6 +2083,22 @@ fn process_stack_boot_probe(application: DistroElfLoadPlan, interpreter_bias: us
         ProcessStackBootProbeResult::OutOfMemory => { return ProcessStackBootProbeResult::OutOfMemory; }
         ProcessStackBootProbeResult::DynamicInvalid => { return ProcessStackBootProbeResult::DynamicInvalid; }
         ProcessStackBootProbeResult::StaticInvalid => { return ProcessStackBootProbeResult::StaticInvalid; }
+    }
+}
+
+// AT_PHDR: the program header table in the user's memory, 0 when no segment
+// holds it, as Linux has it (GitHub issue #2495). On lp64 the first segment is
+// taken to start at offset 0 and at the image's start, which holds for a
+// position-independent file as linkers write it.
+private inline fn process_image_table_address(plan: borrow &DistroElfLoadPlan) -> usize {
+    match user_abi_current() {
+        UserAbi::Lp64 => { return USER_TEXT_VA + plan.program_offset; }
+        UserAbi::Ilp32 => {
+            match distro_elf_plan_table(plan) {
+                DistroElfTablePlace::Unmapped => { return 0; }
+                DistroElfTablePlace::At(offset) => { return USER_TEXT_VA + offset; }
+            }
+        }
     }
 }
 
@@ -2861,6 +2911,30 @@ fn process_image_map_ext2(plan: DistroElfLoadPlan,
     return result;
 }
 
+// Map a validated ELF into `target`, with its PT_LOAD bytes from `source`: an
+// ext2 file, or with Absent plan.image itself, which is then the whole file
+// (GitHub issue #1563: a program that lies in the kernel image;
+// process_image_load_page refuses a plan whose file is longer than that).
+fn process_image_map_in_root(plan: borrow &DistroElfLoadPlan,
+                             source: borrow &ProcessImageSourceState,
+                             args: borrow mut ExecArgs[run],
+                             target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
+    let root: usize = root_slot_word(address_space_root_slot(target));
+    if (address_space_root_key_valid(root) == false ||
+        address_space_is_live(target) == false) {
+        return ProcessImageMapResult::InvalidImage;
+    }
+    let slot: ProcessImageSlot[0] = process_image_slot_acquire();
+    process_image_staging[slot.index].source = *source;
+    let result = process_image_map_current(slot, target, plan, args, reservation, leaf_table_slots);
+    process_image_slot_release(slot);
+    return result;
+}
+
+// The same for execve, whose source is always an ext2 file. The file is three
+// arguments: a ProcessImageSourceState in the caller's frame would lie under
+// the rest of the exec path, which is the deepest of a debug kernel.
 fn process_image_map_ext2_in_root(plan: borrow &DistroElfLoadPlan,
                                   mount: borrow &Ext2Mount,
                                   inode: usize,
@@ -3373,7 +3447,7 @@ must_use variant MmapRegionProtect {
     // The range has a page without a map; the pages before it are changed.
     Unmapped;
     // Nothing is changed: the table is full, or the range has a page that is
-    // not executable already and may not become so.
+    // not executable already and may not become so, or a device's.
     Full;
     Refused;
 }
@@ -3396,7 +3470,8 @@ fn mmap_region_protect(target: AddressSpaceRoot, first: usize, end: usize,
         match vma_find(table, mapped_end) {
             VmaFound::Free => { break; }
             VmaFound::Map(map) => {
-                if (protection == VmaProtection::Rx && map.protection != VmaProtection::Rx) {
+                if (map.source == VmaSource::Device ||
+                    (protection == VmaProtection::Rx && map.protection != VmaProtection::Rx)) {
                     refused = true;
                 }
                 mapped_end = map.end as usize;
@@ -3497,6 +3572,7 @@ fn mmap_region_clone(source: usize, dest: usize @ identity,
 private fn mmap_region_page_in(target: AddressSpaceRoot, map: Vma, page: usize) -> bool {
     match map.source {
         VmaSource::File => { return false; }
+        VmaSource::Device => { return false; }
         VmaSource::Shared => {}
         VmaSource::Zero => { if (map.protection == VmaProtection::None) { return false; } }
     }

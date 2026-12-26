@@ -1,0 +1,144 @@
+// GitHub issue #2201: kernel/boot/fdt.tkb with a 32-bit usize. A device tree
+// may name RAM, a device or a reservation that lies above 4 GiB or reaches
+// there. The reader must not drop the high cell: what is out of reach is left
+// out or refused, and what reaches past the top is cut there. The host tests
+// of the reader (linux_user/fdt) have a 64-bit usize and cannot see this.
+//
+// fdt_high_line returns the line to print.
+
+use "kernel/boot/fdt.tkb";
+
+const TREE_BYTES: usize = 512;
+const TREE_STRINGS: usize = 400;
+struct TreeBuffer align(8) { bytes: [u8; TREE_BYTES]; }
+let mut high_tree: TreeBuffer;
+let mut tree_at: usize;
+
+private fn tree_word(value: u32) {
+    for i: usize in 0..<4 {
+        let at: usize = tree_at + i;
+        if (at < TREE_BYTES) {
+            high_tree.bytes[at] = (value >> (24 - (i as u32) * 8)) as u8;
+        }
+    }
+    tree_at = tree_at + 4;
+}
+
+private fn tree_wide(value: u64) {
+    tree_word((value >> 32) as u32);
+    tree_word(value as u32);
+}
+
+// A property's header: the token, the length and the name's offset.
+private fn tree_prop(length: u32, name: u32) {
+    tree_word(3);
+    tree_word(length);
+    tree_word(name);
+}
+
+private fn tree_reg(base: u64, size: u64) {
+    tree_prop(16, 39);
+    tree_wide(base);
+    tree_wide(size);
+}
+
+// One memory node, one device "dev" and one header reservation (none if its
+// size is 0).
+private fn tree_build(ram: u64, ram_size: u64, device: u64,
+                      reserved: u64, reserved_size: u64) {
+    for i: usize in 0..<TREE_BYTES { high_tree.bytes[i] = 0; }
+    tree_at = 40;
+    if (reserved_size != 0) {
+        tree_wide(reserved);
+        tree_wide(reserved_size);
+    }
+    tree_at = 72;
+    tree_word(1); tree_word(0);
+    tree_prop(4, 0); tree_word(2);
+    tree_prop(4, 15); tree_word(2);
+    tree_word(1); tree_word(0x6d656d6f); tree_word(0x72790000);
+    tree_prop(7, 27); tree_word(0x6d656d6f); tree_word(0x72790000);
+    tree_reg(ram, ram_size);
+    tree_word(2);
+    tree_word(1); tree_word(0x64657600);
+    tree_prop(4, 43); tree_word(0x64657600);
+    tree_reg(device, 0x1000);
+    tree_word(2);
+    tree_word(1); tree_word(0x63686f73); tree_word(0x656e0000);
+    tree_prop(16, 54);
+    tree_wide(0x1122334455667788); tree_wide(0x99aabbccddeeff00);
+    tree_word(2);
+    tree_word(2);
+    tree_word(9);
+    let end: usize = tree_at;
+    // At these offsets of the strings block: 0, 15, 27, 39, 43, 54.
+    let names: [const u8; 63..] =
+        bs"#address-cells\0#size-cells\0device_type\0reg\0compatible\0rng-seed\0";
+    for i: usize in 0..<63 { high_tree.bytes[TREE_STRINGS + i] = names[i]; }
+    tree_at = 0;
+    tree_word(0xd00dfeed);
+    tree_word(TREE_BYTES as u32);
+    tree_word(72);
+    tree_word(TREE_STRINGS as u32);
+    tree_word(40);
+    tree_word(17);
+    tree_word(16);
+    tree_word(0);
+    tree_word(63);
+    if (end >= 72) { tree_word((end - 72) as u32); }
+}
+
+// The tree's only usable region is [base, base + size), or there is none if
+// size is 0.
+private fn tree_ram_is(base: usize, size: usize) -> bool !{unsafe} {
+    match fdt_detect_memory(&high_tree as usize) {
+        FdtMemoryResult::Invalid => { return false; }
+        FdtMemoryResult::NotFound => { return size == 0; }
+        FdtMemoryResult::Found(map) => {
+            if (fdt_memory_region_count(map) != 1) { return false; }
+            match fdt_memory_region_at(map, 0) {
+                FdtMemoryRegionResult::Invalid => { return false; }
+                FdtMemoryRegionResult::OutOfRange => { return false; }
+                FdtMemoryRegionResult::Found(region) => {
+                    return region.base == base && region.size == size;
+                }
+            }
+        }
+    }
+}
+
+private fn tree_device_is(base: usize) -> bool !{unsafe} {
+    match fdt_find_compatible_reg(&high_tree as usize, bs"dev") {
+        FdtDeviceRegionResult::Invalid => { return base == 0; }
+        FdtDeviceRegionResult::NotFound => { return false; }
+        FdtDeviceRegionResult::Found(region) => { return region.base == base; }
+    }
+}
+
+private fn tree_seed_is(word0: u64, word1: u64) -> bool !{unsafe} {
+    match fdt_find_boot_seed(&high_tree as usize) {
+        FdtBootSeedResult::Missing => { return false; }
+        FdtBootSeedResult::Found(seed) => {
+            return seed.word0 == word0 && seed.word1 == word1;
+        }
+    }
+}
+
+fn fdt_high_line() -> []const u8 !{unsafe} {
+    tree_build(0x80000000, 0x8000000, 0xc000000, 0, 0);
+    if (tree_ram_is(0x80000000, 0x8000000) == false) { return bs"FAIL fdt: ram below 4 GiB\n"; }
+    if (tree_device_is(0xc000000) == false) { return bs"FAIL fdt: device below 4 GiB\n"; }
+    if (tree_seed_is(0x1122334455667788, 0x99aabbccddeeff00) == false) { return bs"FAIL fdt: seed\n"; }
+    tree_build(0x180000000, 0x8000000, 0x10c000000, 0, 0);
+    if (tree_ram_is(0, 0) == false) { return bs"FAIL fdt: ram above 4 GiB\n"; }
+    if (tree_device_is(0) == false) { return bs"FAIL fdt: device above 4 GiB\n"; }
+    tree_build(0x80000000, 0x80000000, 0xc000000, 0, 0);
+    if (tree_ram_is(0x80000000, 0x7fffffff) == false) { return bs"FAIL fdt: ram up to 4 GiB\n"; }
+    tree_build(0x80000000, 0x108000000, 0xc000000, 0, 0);
+    if (tree_ram_is(0x80000000, 0x7fffffff) == false) { return bs"FAIL fdt: ram past 4 GiB\n"; }
+    tree_build(0x80000000, 0x8000000, 0xc000000, 0x180100000, 0x1000);
+    if (tree_ram_is(0x80000000, 0x8000000) == false) { return bs"FAIL fdt: reservation above 4 GiB\n"; }
+    tree_build(0x80000000, 0x80000000, 0xc000000, 0xf0000000, 0x100000000);
+    if (tree_ram_is(0x80000000, 0x70000000) == false) { return bs"FAIL fdt: reservation past 4 GiB\n"; }
+    return bs"PASS fdt above 4 GiB: ram device reservation seed\n";
+}

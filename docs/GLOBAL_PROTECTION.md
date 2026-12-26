@@ -469,6 +469,7 @@ entries below that date are history, left as written.
   row check for a refined `k`. `ext2_undo_rows`, `ext2_fence_pending` and
   `ext2_fence_pending_count` stay listed: one mutation at a time holds them
   under `ext2_mutation_lock`, not a slot, so owned_by does not apply.
+  Since 2026-12-25 `ext2_file_maps` (#2521) is `owned_by(Ext2Slot.index, 1)` too.
 - 2026-11-07 (#1159): the contention and drain probes' gates and counters to
   `AtomicWord`: `pool_contention_evidence.tkb`'s `contention_pool_ready` and
   `contention_pool_grown`, `freelist_contention_evidence.tkb`'s
@@ -1250,12 +1251,12 @@ of a fixture or diagnostic record.
 The check read no riscv32 table before #2418, so eleven production globals
 there were unprotected and unlisted. The four trap counters are
 `AtomicWord`: any hart may take a trap. The framebuffer's geometry is one
-`BootOnce(FbGeometry)`, and its size, which nothing read, is gone. Three
-rows join the allow-list, all written at boot by one hart:
-`kernel_identity_text_leaf` is a page table the hardware walks,
+`BootOnce(FbGeometry)`. Three rows join the allow-list, all written at boot
+by one hart: `kernel_identity_text_leaf` is a page table the hardware walks,
 `stack_window_leaves` holds the physical addresses of others, and
-`stack_slots_open` is a count. The list goes from 4 to 7 because the check
-sees more code, not because code lost its protection.
+`stack_slots_open` was a count, an `AtomicWord` since the process core is
+linked (#1841), so its row is gone again. The list went from 4 to 7 because
+the check saw more code, not because code lost its protection.
 
 ### Words a debugger sets (2026-12-24)
 

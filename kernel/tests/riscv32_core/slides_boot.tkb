@@ -1,0 +1,40 @@
+// GitHub issue #1628, stage c, on QEMU: the image of soc_i9_slides.tkb on the
+// machine of riscv32-core-qemu, whose framebuffer is made of memory. The lane
+// reads that memory after each slide and compares it with the slide file. The
+// lane's other programs of this image use the files of root_files.tkb.
+//
+// Current limitations (2026-12-24):
+// - Those of fb_standin.tkb: nothing here is about the device's own behaviour.
+use "kernel/tests/riscv32_core/core_start.tkb";
+use "kernel/tests/riscv32_core/core_program.tkb";
+use "kernel/tests/riscv32_core/fb_standin.tkb";
+use "kernel/tests/riscv32_core/root_files.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/init/init_process.tkb";
+use "kernel/drivers/serial/ns16550.tkb";
+use "kernel/drivers/serial/platform_uart_common.tkb";
+use "kernel/drivers/video/fbdev.tkb";
+
+// Written by the runner before every compile: the program, and the root file
+// system with the slides.
+private let viewer_file = embed_file("kernel/build/riscv32_core/viewer.elf");
+private let root_image = embed_file("kernel/build/riscv32_core/root.ext2");
+
+fn block_memory_image() -> []const u8 { return root_image as []const u8; }
+
+fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {}
+
+#[test_only]
+fn main(hartid: usize, dtb: usize) !{unsafe} {
+    let mut phase = boot_phase_mint();
+    core_start(phase, dtb);
+    if (fb_standin_attach(phase) == false || fbdev_attach(phase) == false) {
+        kernel_boot_log("FAIL riscv32 core: no framebuffer\n");
+    }
+    boot_phase_end(phase);
+    kernel_process_execution_reset();
+    uart_set_rx_handler(kernel_uart_rx_isr);
+    irq_uart_rx_unmask();
+    core_program_start(kernel_process_init_create(), viewer_file as []const u8, bs"viewer\0");
+    root_files_program_run();
+}

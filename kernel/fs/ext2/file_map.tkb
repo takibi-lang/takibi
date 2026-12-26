@@ -1,0 +1,146 @@
+// What a read of a regular file keeps between two of its data blocks (GitHub
+// issue #2521): the inode, its block pointers, and one block of pointers.
+// ext2_read_file_chunk returns at most one block, so a file is read by many
+// calls; each one copied the group descriptor, the inode's table block twice
+// and up to two pointer blocks out of the block cache again.
+//
+// Nothing here can be read stale. Every fact is kept with the BlockStamp of
+// the block it came from (kernel/drivers/block/memory.tkb). The fields are
+// private to this file, and each function that gives one out first asks
+// whether its stamp still holds, which any write to the block ends. So a map
+// needs no lifetime: a write, a truncate, an unlink, a reused block or another
+// file in the same slot make it miss, and the caller reads again. The answer
+// is the one that a block_read at that moment would give, so the rules on
+// ext2's readers and writers (mutation_lock.tkb) carry over unchanged.
+//
+// One map per Ext2Slot, in ext2.tkb: 1 KiB of pointers and some words each.
+// It is static storage because a kernel stack has no room for it.
+//
+// Current limitations (2026-12-25):
+// - One file per slot. Two files read in turn through one slot each load
+//   their inode and pointer block again at each turn; exec does that between
+//   a program and its interpreter, a few times.
+// - The block that a double-indirect pointer names is copied once for each
+//   pointer block under it (256 data blocks), not once: only the pointer in
+//   use is kept.
+// - A caller passes the slot's own map and holds the slot, which
+//   owned_by(Ext2Slot.index, 1) enforces where the map is declared.
+// - A map says nothing about the group descriptor its inode was found
+//   through. No code moves an inode table.
+use "kernel/drivers/block/memory.tkb";
+
+// i_block[0..11], the singly indirect and the doubly indirect pointer.
+const EXT2_FILE_MAP_NAMES: usize = 14;
+
+// Little-endian fields of a block, or of a directory entry (the getdents
+// path), in a slice; 0 when the field does not fit.
+fn ext2_slice_u16(bytes: borrow []const u8, offset: usize) -> u16 {
+    // One width check proves both reads (#798, path facts).
+    if (offset >= bytes.len || bytes.len - offset < 2) { return 0; }
+    return (bytes[offset] as u16) | ((bytes[offset + 1] as u16) << 8);
+}
+
+fn ext2_slice_u32(bytes: borrow []const u8, offset: usize) -> u32 {
+    // One width check proves all four reads (#798, path facts).
+    if (offset >= bytes.len || bytes.len - offset < 4) { return 0; }
+    return (bytes[offset] as u32) | ((bytes[offset + 1] as u32) << 8) |
+           ((bytes[offset + 2] as u32) << 16) | ((bytes[offset + 3] as u32) << 24);
+}
+
+// `Inode` is ext2.tkb's Ext2Inode, which this file only keeps: that file uses
+// this one, so it cannot be named here.
+generic struct Ext2FileMap(Inode: type) {
+    private inode_number: usize;
+    private inode: Inode;
+    private names: [u32; EXT2_FILE_MAP_NAMES];
+    // The block of the inode table that the three fields above came from.
+    private table: BlockStamp;
+    // Entry `second_entry` of the doubly indirect block.
+    private second_entry: usize;
+    private second_name: usize;
+    private second: BlockStamp;
+    // The last pointer block whose entries name data blocks.
+    private leaf: BlockStamp;
+    private leaf_bytes: [u8; KERNEL_BLOCK_SIZE];
+}
+
+must_use generic variant Ext2MapInode(Inode: type) { Stale; Kept(Inode); }
+
+// A block pointer as the disk has it: 0 is a hole, and it is not checked
+// against the volume. Invalid: nothing kept, or the block cannot be read.
+must_use variant Ext2MapName { Invalid; Name(usize); }
+
+private fn ext2_file_map_is_of(Inode: type, map: borrow &Ext2FileMap(Inode),
+                               device: KernelBlockDevice,
+                               inode_number: usize) -> bool {
+    return map.inode_number == inode_number && block_stamp_current(&map.table, device);
+}
+
+fn ext2_file_map_inode(Inode: type, map: borrow &Ext2FileMap(Inode),
+                       device: KernelBlockDevice,
+                       inode_number: usize) -> Ext2MapInode(Inode) {
+    if (ext2_file_map_is_of(map, device, inode_number) == false) {
+        return Ext2MapInode::Stale;
+    }
+    return Ext2MapInode::Kept(map.inode);
+}
+
+// Keep `inode` and the pointers at `offset` of `table_bytes`, the block of
+// the inode table that `stamp` was given for.
+fn ext2_file_map_keep(Inode: type, map: borrow &mut Ext2FileMap(Inode), inode_number: usize,
+                      inode: Inode, stamp: BlockStamp,
+                      table_bytes: borrow []const u8, offset: usize) {
+    map.inode_number = inode_number;
+    map.inode = inode;
+    for index: usize in 0..<EXT2_FILE_MAP_NAMES {
+        map.names[index] = ext2_slice_u32(table_bytes, offset + index * 4);
+    }
+    map.table = stamp;
+}
+
+// i_block[which] of the inode.
+fn ext2_file_map_name(Inode: type, map: borrow &Ext2FileMap(Inode),
+                      device: KernelBlockDevice,
+                      inode_number: usize, which: usize) -> Ext2MapName {
+    if (which >= EXT2_FILE_MAP_NAMES ||
+        ext2_file_map_is_of(map, device, inode_number) == false) {
+        return Ext2MapName::Invalid;
+    }
+    return Ext2MapName::Name(map.names[which] as usize);
+}
+
+// Entry `entry` of the doubly indirect block `block`, read through `scratch`
+// when it is not the one kept.
+fn ext2_file_map_second(Inode: type, map: borrow &mut Ext2FileMap(Inode),
+                        device: KernelBlockDevice,
+                        block: usize, entry: usize,
+                        scratch: borrow [u8; KERNEL_BLOCK_SIZE..])
+        -> Ext2MapName !{unsafe} {
+    if (map.second_entry != entry || block_stamp_holds(&map.second, device, block) == false) {
+        match block_read_stamped(device, block, scratch) {
+            BlockStampedRead::Invalid => { return Ext2MapName::Invalid; }
+            BlockStampedRead::Read(stamp) => {
+                map.second_entry = entry;
+                map.second_name = ext2_slice_u32(scratch, entry * 4) as usize;
+                map.second = stamp;
+            }
+        }
+    }
+    return Ext2MapName::Name(map.second_name);
+}
+
+// Entry `entry` of pointer block `block`, which is copied here when it is not
+// the one kept.
+fn ext2_file_map_leaf(Inode: type, map: borrow &mut Ext2FileMap(Inode),
+                      device: KernelBlockDevice,
+                      block: usize, entry: usize) -> Ext2MapName !{unsafe} {
+    if (block_stamp_holds(&map.leaf, device, block) == false) {
+        // A read that fails can leave part of a block behind.
+        map.leaf = block_stamp_none();
+        match block_read_stamped(device, block, map.leaf_bytes as []u8) {
+            BlockStampedRead::Invalid => { return Ext2MapName::Invalid; }
+            BlockStampedRead::Read(stamp) => { map.leaf = stamp; }
+        }
+    }
+    return Ext2MapName::Name(ext2_slice_u32(map.leaf_bytes as []u8, entry * 4) as usize);
+}

@@ -1,0 +1,846 @@
+// GitHub issue #1563: more than one process on riscv32. PID 1 forks children,
+// which write to their own copy of its memory, collects how each ended, and
+// takes signals. family.S has the handler and the calls that check registers. The
+// lane riscv32-core-qemu puts this program in the viewer's place. Each part
+// prints one line, or the step that failed, and the program ends with 60 when
+// every part passed.
+//
+// Current limitations (2026-12-24):
+// - A test program: one hart, and no timer tick on riscv32, so a process runs
+//   until it waits or yields. The parts say where they rely on that.
+use "kernel/tests/riscv32_core/program/user.tkb";
+
+const SYS_PIPE2: usize = 59;
+const SYS_SCHED_YIELD: usize = 124;
+const SYS_GETITIMER: usize = 102;
+const SYS_SETITIMER: usize = 103;
+const SYS_GETPID: usize = 172;
+const SYS_WAIT4: usize = 260;
+const P_ALL: usize = 0;
+const P_PID: usize = 1;
+const WNOHANG: usize = 1;
+const WEXITED: usize = 4;
+const CLD_EXITED: u32 = 1;
+const ECHILD: usize = 0xFFFFFFF6;
+const EINVAL: usize = 0xFFFFFFEA;
+const EBADF: usize = 0xFFFFFFF7;
+const ENOSYS: usize = 0xFFFFFFDA;
+const EFAULT: usize = 0xFFFFFFF2;
+const UNTOUCHED: u32 = 0x55555555;
+// Above every pid here, so also what an error is told apart by.
+const PID_LIMIT: usize = 100000;
+
+// siginfo_t (128 bytes), as waitid fills it: si_signo, si_errno, si_code,
+// si_pid, si_uid, si_status. The word after them must stay as it was.
+private let mut info: [u32; 32];
+// struct rusage of rv32, 72 bytes, and a word after it.
+private let mut usage: [u32; 19];
+private let mut ends: [u32; 2];
+private let mut page: [u32; 1024] align(4096);
+
+private fn yield_once() !{unsafe} {
+    let answer: usize = user_syscall(SYS_SCHED_YIELD, 0, 0, 0);
+}
+
+private fn info_clear() {
+    for i: usize in 0..<32 { info[i] = UNTOUCHED; }
+    for i: usize in 0..<19 { usage[i] = UNTOUCHED; }
+}
+
+private fn wait_for(kind: usize, pid: usize, options: usize) -> usize !{unsafe} {
+    info_clear();
+    return user_syscall6(SYS_WAITID, kind, pid, (info as *u32) as usize, options,
+                         (usage as *u32) as usize, 0);
+}
+
+private fn info_is(signum: u32, code: u32, pid: usize, status: u32) -> bool {
+    return info[0] == signum && info[1] == 0 && info[2] == code &&
+           info[3] == pid as u32 && info[4] == 0 && info[5] == status &&
+           info[8] == UNTOUCHED;
+}
+
+private fn ended(pid: usize, status: u32) -> bool {
+    return info_is(SIGCHLD as u32, CLD_EXITED, pid, status);
+}
+
+private fn pipe_open() -> bool !{unsafe} {
+    return user_syscall(SYS_PIPE2, (ends as *u32) as usize, 0, 0) == 0;
+}
+
+private fn pipe_close() !{unsafe} {
+    let first: usize = user_syscall(SYS_CLOSE, ends[0] as usize, 0, 0);
+    let second: usize = user_syscall(SYS_CLOSE, ends[1] as usize, 0, 0);
+}
+
+// One byte, which carries nothing but the turn.
+private let mut turn: [u8; 1];
+private fn turn_give() -> bool !{unsafe} {
+    return user_syscall(SYS_WRITE, ends[1] as usize, (turn as *u8) as usize, 1) == 1;
+}
+private fn turn_take() -> bool !{unsafe} {
+    return user_syscall(SYS_READ, ends[0] as usize, (turn as *u8) as usize, 1) == 1;
+}
+
+// The child writes to the page first and must read its own word; then it waits
+// for the parent's write, which it must not see either. Its stack is a copy
+// too: `mine` is in both.
+private fn fork_copies() -> usize !{unsafe} {
+    if (pipe_open() == false) { return 1; }
+    page[0] = 1;
+    page[1023] = 1;
+    let parent: usize = user_syscall(SYS_GETPID, 0, 0, 0);
+    let pid: usize = fork();
+    if (pid >= PID_LIMIT) { return 2; }
+    if (pid == 0) {
+        page[0] = 2;
+        if (user_syscall(SYS_GETPID, 0, 0, 0) == parent) { leave(11); }
+        if (turn_take() == false) { leave(12); }
+        if (page[0] != 2 || page[1023] != 1) { leave(13); }
+        page[1023] = 2;
+        leave(10);
+    }
+    if (page[0] != 1) { return 3; }
+    // The child lives: it waits for the pipe.
+    if (wait_for(P_PID, pid, WEXITED | WNOHANG) != 0) { return 4; }
+    if (info_is(0, 0, 0, 0) == false) { return 5; }
+    page[1023] = 3;
+    if (turn_give() == false) { return 6; }
+    if (wait_for(P_PID, pid, WEXITED) != 0) { return 7; }
+    if (ended(pid, 10) == false) { return 8; }
+    if (usage[0] != 0 || usage[17] != 0 || usage[18] != UNTOUCHED) { return 9; }
+    if (page[0] != 1 || page[1023] != 3) { return 10; }
+    pipe_close();
+    return 0;
+}
+
+// What waitid refuses, and that a child is given once.
+private fn wait_refusals() -> usize !{unsafe} {
+    if (wait_for(P_ALL, 0, WEXITED) != ECHILD) { return 1; }
+    if (wait_for(P_ALL, 0, WEXITED | WNOHANG) != ECHILD) { return 2; }
+    if (wait_for(P_PID, 12345, WEXITED) != ECHILD) { return 3; }
+    if (wait_for(P_PID, 0, WEXITED) != EINVAL) { return 4; }
+    if (wait_for(P_ALL, 0, 0) != EINVAL) { return 5; }
+    if (wait_for(7, 0, WEXITED) != EINVAL) { return 6; }
+    if (info[0] != UNTOUCHED) { return 7; }
+    // rv32 has no wait4.
+    if (user_syscall6(SYS_WAIT4, 0xFFFFFFFF, 0, 0, 0, 0, 0) != ENOSYS) { return 8; }
+    let pid: usize = fork();
+    if (pid == 0) { leave(0x1FF); }
+    // The kernel's own memory is no place for the answer, and the child stays.
+    if (user_syscall6(SYS_WAITID, P_PID, pid, 0x80200000, WEXITED, 0, 0) != EFAULT) { return 9; }
+    if (wait_for(P_ALL, 0, WEXITED) != 0 || ended(pid, 0xFF) == false) { return 10; }
+    // No record asked for.
+    let other: usize = fork();
+    if (other == 0) { leave(0); }
+    if (user_syscall6(SYS_WAITID, P_ALL, 0, 0, WEXITED, 0, 0) != 0) { return 11; }
+    if (wait_for(P_PID, other, WEXITED) != ECHILD) { return 12; }
+    return 0;
+}
+
+// The parent sleeps in waitid: no child has ended when it asks. The second of
+// two children ends first.
+private fn wait_sleeps() -> usize !{unsafe} {
+    if (pipe_open() == false) { return 1; }
+    let slow: usize = fork();
+    if (slow == 0) {
+        if (turn_take() == false) { leave(21); }
+        leave(20);
+    }
+    let quick: usize = fork();
+    if (quick == 0) {
+        yield_once();
+        yield_once();
+        leave(22);
+    }
+    if (wait_for(P_ALL, 0, WEXITED | WNOHANG) != 0 || info[3] != 0) { return 2; }
+    if (wait_for(P_ALL, 0, WEXITED) != 0) { return 3; }
+    if (ended(quick, 22) == false) { return 4; }
+    if (turn_give() == false) { return 5; }
+    if (wait_for(P_PID, slow, WEXITED) != 0) { return 6; }
+    if (ended(slow, 20) == false) { return 7; }
+    pipe_close();
+    return 0;
+}
+
+// More children than the machine has room for at once, so what each took must
+// come back.
+const CHILDREN: usize = 120;
+private fn forks_come_back() -> usize !{unsafe} {
+    for i: usize in 0..<CHILDREN {
+        let pid: usize = fork();
+        if (pid == 0) {
+            page[i % 1024] = 7;
+            leave(i % 200);
+        }
+        if (pid >= PID_LIMIT) { return 1; }
+        if (wait_for(P_PID, pid, WEXITED) != 0) { return 2; }
+        if (ended(pid, (i % 200) as u32) == false) { return 3; }
+    }
+    return 0;
+}
+
+// A mapping of the device is the same memory in both.
+private fn fork_shares_device() -> usize !{unsafe} {
+    let fd: usize = fb_open();
+    if (fd > 100) { return 1; }
+    let pixels: usize = fb_map(fd, PAGE_BYTES, PROT_READ_WRITE, 0);
+    if (pixels % PAGE_BYTES != 0) { return 2; }
+    let first: *u8 = bytes_at(pixels);
+    first[0] = 0x21;
+    let pid: usize = fork();
+    if (pid >= PID_LIMIT) { return 3; }
+    if (pid == 0) {
+        if (first[0] != 0x21) { leave(31); }
+        first[0] = 0x43;
+        leave(30);
+    }
+    if (wait_for(P_PID, pid, WEXITED) != 0 || ended(pid, 30) == false) { return 4; }
+    if (first[0] != 0x43) { return 5; }
+    if (user_syscall(SYS_CLOSE, fd, 0, 0) != 0) { return 6; }
+    return 0;
+}
+
+// family.S: the handler, the address its call returns to, and what both saw.
+extern symbol signal_handler;
+extern symbol signal_handler_odd;
+extern symbol signal_registers_back;
+extern symbol signal_area;
+extern fn signal_registers(number: usize, pid: usize) -> usize;
+const AREA_COUNT: usize = 0;
+const AREA_SPOIL: usize = 1;
+const AREA_ENTRY: usize = 2;
+const AREA_SP: usize = 7;
+const AREA_AFTER: usize = 8;
+const AREA_FRAME: usize = 40;
+// Words of the signal frame: siginfo from 0, uc_stack, uc_sigmask, and pc, from
+// which register n is n words on.
+const FRAME_STACK: usize = 34;
+const FRAME_MASK: usize = 37;
+const FRAME_PC: usize = 72;
+
+const SYS_KILL: usize = 129;
+const SYS_SIGALTSTACK: usize = 132;
+const SYS_RT_SIGSUSPEND: usize = 133;
+const SYS_RT_SIGACTION: usize = 134;
+const SYS_RT_SIGPROCMASK: usize = 135;
+const SIGKILL: usize = 9;
+const SIGUSR1: usize = 10;
+const SIGSEGV: u32 = 11;
+const SIGUSR2: usize = 12;
+const SIGTERM: usize = 15;
+const SA_ONSTACK: u32 = 0x08000000;
+const SA_RESTART: u32 = 0x10000000;
+const CLD_KILLED: u32 = 2;
+const EINTR: usize = 0xFFFFFFFC;
+const SIG_BLOCK: usize = 0;
+const SIG_UNBLOCK: usize = 1;
+const SIG_SETMASK: usize = 2;
+// The last page of the user window, where a handler returns to.
+const RETURN_PAGE: usize = 0x7FFFF000;
+
+private let mut action: [u32; 4];
+private let mut sigset: [u32; 2];
+private let mut old_set: [u32; 2];
+private let mut stack_record: [u32; 3];
+private let mut other_stack: [u32; 1024] align(16);
+
+private fn area(word: usize) -> u32 !{unsafe} {
+    let words: *u32 = words_at(signal_area);
+    return words[word as isize];
+}
+private fn area_set(word: usize, value: u32) !{unsafe} {
+    let words: *u32 = words_at(signal_area);
+    words[word as isize] = value;
+}
+
+private fn signal_bit(number: {1..<32 as usize}) -> u32 { return (1 as u32) << ((number - 1) as u32); }
+
+// The handler of family.S for `number`, with `mask` blocked meanwhile.
+private fn handle(number: usize, flags: u32, mask: u32) -> bool !{unsafe} {
+    action[0] = signal_handler as u32;
+    action[1] = flags;
+    action[2] = mask;
+    action[3] = 0;
+    return user_syscall6(SYS_RT_SIGACTION, number, (action as *u32) as usize, 0, 8, 0, 0) == 0;
+}
+
+private fn mask_change(how: usize, mask: u32) -> bool !{unsafe} {
+    sigset[0] = mask;
+    sigset[1] = 0;
+    return user_syscall6(SYS_RT_SIGPROCMASK, how, (sigset as *u32) as usize,
+                         (old_set as *u32) as usize, 8, 0, 0) == 0;
+}
+
+private fn send(pid: usize, number: usize) -> usize !{unsafe} {
+    return user_syscall(SYS_KILL, pid, number, 0);
+}
+
+private fn me() -> usize !{unsafe} { return user_syscall(SYS_GETPID, 0, 0, 0); }
+
+// The registers that signal_registers left at `first`, but sp, a0, a1 and a7.
+private fn registers_kept(first: usize) -> bool !{unsafe} {
+    for n: usize in 1..<32 {
+        if (n != 2 && n != 10 && n != 11 && n != 17 &&
+            area(first + n) != 0x5A000000 + (n as u32) * 0x101) {
+            return false;
+        }
+    }
+    return area(first + 2) == area(AREA_SP) && area(first + 11) == SIGUSR1 as u32 &&
+           area(first + 17) == SYS_KILL as u32;
+}
+
+// The handler overwrites every register but sp and ra. The frame that it was
+// given holds them all, and so does the program after it.
+private fn handler_returns() -> usize !{unsafe} {
+    if (handle(SIGUSR1, 0, signal_bit(SIGUSR2)) == false) { return 1; }
+    if (mask_change(SIG_SETMASK, signal_bit(SIGTERM)) == false) { return 2; }
+    let runs: u32 = area(AREA_COUNT);
+    if (signal_registers(SIGUSR1, me()) != 0) { return 3; }
+    if (area(AREA_COUNT) != runs + 1) { return 4; }
+    if (registers_kept(AREA_AFTER) == false) { return 5; }
+    let at: u32 = area(AREA_ENTRY + 3);
+    if (area(AREA_ENTRY) != SIGUSR1 as u32 || area(AREA_ENTRY + 1) != at ||
+        area(AREA_ENTRY + 2) != at + 128 || at % 16 != 0 || at >= area(AREA_SP) ||
+        area(AREA_ENTRY + 4) != RETURN_PAGE as u32) {
+        return 6;
+    }
+    // si_signo, si_errno, si_code (SI_USER), si_pid, si_uid.
+    if (area(AREA_FRAME) != SIGUSR1 as u32 || area(AREA_FRAME + 1) != 0 ||
+        area(AREA_FRAME + 2) != 0 || area(AREA_FRAME + 3) != me() as u32 ||
+        area(AREA_FRAME + 4) != 0) {
+        return 7;
+    }
+    if (registers_kept(AREA_FRAME + FRAME_PC) == false ||
+        area(AREA_FRAME + FRAME_PC) != signal_registers_back as u32 ||
+        area(AREA_FRAME + FRAME_PC + 10) != 0) {
+        return 8;
+    }
+    // No other stack is set: SS_DISABLE.
+    if (area(AREA_FRAME + FRAME_STACK) != 0 || area(AREA_FRAME + FRAME_STACK + 1) != 2 ||
+        area(AREA_FRAME + FRAME_STACK + 2) != 0) {
+        return 9;
+    }
+    if (area(AREA_FRAME + FRAME_MASK) != signal_bit(SIGTERM) ||
+        area(AREA_FRAME + FRAME_MASK + 1) != 0) {
+        return 10;
+    }
+    if (mask_change(SIG_SETMASK, 0) == false || old_set[0] != signal_bit(SIGTERM) ||
+        old_set[1] != 0) {
+        return 11;
+    }
+    // The kernel does not write to the page for a program either.
+    if (user_syscall6(SYS_RT_SIGPROCMASK, SIG_BLOCK, 0, RETURN_PAGE, 8, 0, 0) != EFAULT) {
+        return 12;
+    }
+    return 0;
+}
+
+// A child has the parent's handler and the page that it returns to; its runs
+// are its own.
+private fn handler_in_child() -> usize !{unsafe} {
+    let runs: u32 = area(AREA_COUNT);
+    let pid: usize = fork();
+    if (pid == 0) {
+        if (signal_registers(SIGUSR1, me()) != 0) { leave(41); }
+        if (area(AREA_COUNT) != runs + 1 || registers_kept(AREA_AFTER) == false) { leave(42); }
+        leave(40);
+    }
+    if (wait_for(P_PID, pid, WEXITED) != 0 || ended(pid, 40) == false) { return 1; }
+    if (area(AREA_COUNT) != runs) { return 2; }
+    return 0;
+}
+
+// On the other stack, with uc_stack as sigaltstack was given it.
+private fn handler_on_other_stack() -> usize !{unsafe} {
+    let low: usize = (other_stack as *u32) as usize;
+    stack_record[0] = low as u32;
+    stack_record[1] = 0;
+    stack_record[2] = 4096;
+    if (user_syscall(SYS_SIGALTSTACK, (stack_record as *u32) as usize, 0, 0) != 0) { return 1; }
+    if (handle(SIGUSR1, SA_ONSTACK, 0) == false) { return 2; }
+    if (signal_registers(SIGUSR1, me()) != 0) { return 3; }
+    if (area(AREA_ENTRY + 3) as usize != low + 4096 - 944) { return 4; }
+    if (area(AREA_FRAME + FRAME_STACK) as usize != low || area(AREA_FRAME + FRAME_STACK + 1) != 0 ||
+        area(AREA_FRAME + FRAME_STACK + 2) != 4096) {
+        return 5;
+    }
+    if (registers_kept(AREA_AFTER) == false) { return 6; }
+    // Still set after the return, and taken away.
+    stack_record[1] = 2;
+    let record: usize = (stack_record as *u32) as usize;
+    if (user_syscall(SYS_SIGALTSTACK, record, record, 0) != 0) { return 7; }
+    if (stack_record[0] as usize != low || stack_record[1] != 0 || stack_record[2] != 4096) {
+        return 8;
+    }
+    if (handle(SIGUSR1, 0, 0) == false) { return 9; }
+    return 0;
+}
+
+// A blocked signal waits, caught or deadly.
+private fn blocked_waits() -> usize !{unsafe} {
+    if (mask_change(SIG_BLOCK, signal_bit(SIGUSR1)) == false) { return 1; }
+    let runs: u32 = area(AREA_COUNT);
+    if (send(me(), SIGUSR1) != 0) { return 2; }
+    yield_once();
+    if (area(AREA_COUNT) != runs) { return 3; }
+    if (mask_change(SIG_UNBLOCK, signal_bit(SIGUSR1)) == false) { return 4; }
+    if (area(AREA_COUNT) != runs + 1) { return 5; }
+    if (pipe_open() == false) { return 6; }
+    let pid: usize = fork();
+    if (pid == 0) {
+        if (mask_change(SIG_BLOCK, signal_bit(SIGTERM)) == false) { leave(51); }
+        if (send(me(), SIGTERM) != 0) { leave(52); }
+        if (turn_give() == false) { leave(53); }
+        let unblocked: bool = mask_change(SIG_UNBLOCK, signal_bit(SIGTERM));
+        leave(54);
+    }
+    // The child lived until it had written.
+    if (turn_take() == false) { return 7; }
+    if (wait_for(P_PID, pid, WEXITED) != 0) { return 8; }
+    if (info_is(SIGCHLD as u32, CLD_KILLED, pid, SIGTERM as u32) == false) { return 9; }
+    pipe_close();
+    return 0;
+}
+
+// How the child `pid` was killed, by a signal that it did not ask for.
+private fn killed(pid: usize, number: u32) -> bool !{unsafe} {
+    return wait_for(P_PID, pid, WEXITED) == 0 &&
+           info_is(SIGCHLD as u32, CLD_KILLED, pid, number);
+}
+
+// The default action ends a sleeping child, and one that signals itself; a
+// child that writes to the page that handlers return to, or that returns
+// through a frame with a record that no one wrote, has SIGSEGV.
+private fn default_kills() -> usize !{unsafe} {
+    if (pipe_open() == false) { return 1; }
+    let asleep: usize = fork();
+    if (asleep == 0) {
+        let never: bool = turn_take();
+        leave(61);
+    }
+    if (send(asleep, SIGTERM) != 0) { return 2; }
+    if (killed(asleep, SIGTERM as u32) == false) { return 3; }
+    let itself: usize = fork();
+    if (itself == 0) {
+        let sent: usize = send(me(), SIGKILL);
+        leave(62);
+    }
+    if (killed(itself, SIGKILL as u32) == false) { return 4; }
+    let writer: usize = fork();
+    if (writer == 0) {
+        let page: *u32 = words_at(RETURN_PAGE);
+        page[0] = 0;
+        leave(63);
+    }
+    if (killed(writer, SIGSEGV) == false) { return 5; }
+    let spoiler: usize = fork();
+    if (spoiler == 0) {
+        area_set(AREA_SPOIL, 0x53465457);
+        let sent: usize = send(me(), SIGUSR1);
+        leave(64);
+    }
+    if (killed(spoiler, SIGSEGV) == false) { return 6; }
+    pipe_close();
+    return 0;
+}
+
+// A child signals its parent, which sleeps in waitid: without SA_RESTART the
+// call answers EINTR after the handler, with it the call goes on and answers
+// with the child.
+private fn wait_interrupted() -> usize !{unsafe} {
+    let parent: usize = me();
+    for round: usize in 0..<2 {
+        let mut flags: u32 = 0;
+        if (round == 1) { flags = SA_RESTART; }
+        if (handle(SIGUSR1, flags, 0) == false) { return 1; }
+        let runs: u32 = area(AREA_COUNT);
+        let pid: usize = fork();
+        if (pid == 0) {
+            yield_once();
+            if (send(parent, SIGUSR1) != 0) { leave(71); }
+            yield_once();
+            yield_once();
+            leave(70);
+        }
+        let answer: usize = wait_for(P_PID, pid, WEXITED);
+        if (area(AREA_COUNT) != runs + 1) { return 2; }
+        if (round == 0) {
+            if (answer != EINTR || info[0] != UNTOUCHED) { return 3; }
+            if (wait_for(P_PID, pid, WEXITED) != 0) { return 4; }
+        } else if (answer != 0) {
+            return 5;
+        }
+        if (ended(pid, 70) == false) { return 6; }
+    }
+    return 0;
+}
+
+// SIGCHLD's siginfo names the child, and rt_sigsuspend waits for it with the
+// mask that it is given.
+private fn child_signal() -> usize !{unsafe} {
+    if (handle(SIGCHLD, 0, 0) == false) { return 1; }
+    if (mask_change(SIG_BLOCK, signal_bit(SIGCHLD)) == false) { return 2; }
+    let runs: u32 = area(AREA_COUNT);
+    let pid: usize = fork();
+    if (pid == 0) {
+        yield_once();
+        leave(80);
+    }
+    sigset[0] = 0;
+    if (user_syscall(SYS_RT_SIGSUSPEND, (sigset as *u32) as usize, 8, 0) != EINTR) { return 3; }
+    if (area(AREA_COUNT) != runs + 1) { return 4; }
+    if (area(AREA_FRAME) != SIGCHLD as u32 || area(AREA_FRAME + 2) != CLD_EXITED ||
+        area(AREA_FRAME + 3) != pid as u32 || area(AREA_FRAME + 5) != 80) {
+        return 5;
+    }
+    if (mask_change(SIG_UNBLOCK, signal_bit(SIGCHLD)) == false ||
+        old_set[0] != signal_bit(SIGCHLD)) {
+        return 6;
+    }
+    if (wait_for(P_PID, pid, WEXITED) != 0 || ended(pid, 80) == false) { return 7; }
+    return 0;
+}
+
+extern fn call_without_stack(seen: usize, offset: usize) -> usize;
+extern fn reservation_after_call(word: usize) -> usize;
+private let mut seen: [u32; 2];
+
+// What the kernel's tp is for hart 1 to 3: the id shifted by this (#2511).
+const HART_OFFSET_SHIFT: usize = 16;
+
+// GitHub issue #2063: a trap is from U whatever sp the program has. The kernel
+// must run on its own stack with its own hart id, in this call and in the next
+// one, and must not leave its stack's address in sp.
+private fn call_with_no_stack() -> usize !{unsafe} {
+    let pid: usize = me();
+    for hart: usize in 1..<4 {
+        if (call_without_stack((seen as *u32) as usize, hart << HART_OFFSET_SHIFT) != pid) { return 1; }
+        if (seen[0] != 0) { return 2; }
+        if (seen[1] != (hart << HART_OFFSET_SHIFT) as u32) { return 3; }
+        let child: usize = fork();
+        if (child == 0) { leave(90); }
+        if (wait_for(P_PID, child, WEXITED) != 0 || ended(child, 90) == false) { return 4; }
+    }
+    return 0;
+}
+
+// GitHub issue #2064: a reservation does not outlive a trap, during which
+// another process may have run and stored to the word.
+private fn reservation_ends() -> usize !{unsafe} {
+    page[0] = 5;
+    if (reservation_after_call((page as *u32) as usize) == 0) { return 1; }
+    if (page[0] != 5) { return 2; }
+    return 0;
+}
+
+// struct itimerval of rv32: the interval's seconds and microseconds, then the
+// value's.
+private let mut timer: [u32; 4];
+
+// GitHub issue #2206: 32 bits of microseconds end after 4294 s. A day until the
+// signal and 5000 s between two are kept as they were given. Nothing waits here.
+private fn long_timer() -> usize !{unsafe} {
+    let record: usize = (timer as *u32) as usize;
+    timer[0] = 5000;
+    timer[1] = 250000;
+    timer[2] = 86400;
+    timer[3] = 0;
+    if (user_syscall(SYS_SETITIMER, 0, record, 0) != 0) { return 1; }
+    for i: usize in 0..<4 { timer[i] = UNTOUCHED; }
+    if (user_syscall(SYS_GETITIMER, 0, record, 0) != 0) { return 2; }
+    if (timer[0] != 5000 || timer[1] != 250000) { return 3; }
+    // A run of this lane takes less than a minute.
+    if (timer[2] < 86340 || timer[2] >= 86400 || timer[3] >= 1000000) { return 4; }
+    if (user_syscall(SYS_SETITIMER, 0, 0, 0) != 0) { return 5; }
+    return 0;
+}
+
+const SYS_READV: usize = 65;
+const SYS_WRITEV: usize = 66;
+const SYS_PRLIMIT64: usize = 261;
+const SYS_CLOCK_GETTIME64: usize = 403;
+const SYS_CLOCK_NANOSLEEP_TIME64: usize = 407;
+const SYS_PSELECT6_TIME64: usize = 413;
+const SYS_PPOLL_TIME64: usize = 414;
+const FIONREAD: usize = 0x541B;
+const CLOCK_MONOTONIC: usize = 1;
+const RLIMIT_NOFILE: usize = 7;
+const POLLIN: u32 = 1;
+
+// The byte before `from` and the byte at `to` are as odd_clear left them.
+private fn odd_around(from: usize, to: usize) -> bool {
+    return odd_byte(from - 1) == ODD_UNTOUCHED && odd_byte(to) == ODD_UNTOUCHED;
+}
+
+// GitHub issue #2531: every record that a call here takes or gives, `skew` bytes
+// after a multiple of 16. The answers are those that a Linux gives the same calls.
+private fn records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+    // struct itimerval, in and out.
+    odd_clear();
+    odd_put(skew, 5000);
+    odd_put(skew + 4, 250000);
+    odd_put(skew + 8, 86400);
+    odd_put(skew + 12, 0);
+    if (user_syscall(SYS_SETITIMER, 0, odd_address(skew), 0) != 0) { return 1; }
+    odd_clear();
+    if (user_syscall(SYS_GETITIMER, 0, odd_address(skew), 0) != 0) { return 2; }
+    if (odd_word(skew) != 5000 || odd_word(skew + 4) != 250000 ||
+        odd_word(skew + 8) < 86340 || odd_word(skew + 8) >= 86400 ||
+        odd_around(skew, skew + 16) == false) {
+        return 3;
+    }
+    if (user_syscall(SYS_SETITIMER, 0, 0, 0) != 0) { return 4; }
+    // sigset_t, in and out.
+    odd_clear();
+    odd_put(skew, signal_bit(SIGUSR2));
+    odd_put(skew + 4, 0x80000000);
+    if (user_syscall6(SYS_RT_SIGPROCMASK, SIG_SETMASK, odd_address(skew), 0, 8, 0, 0) != 0) { return 5; }
+    odd_clear();
+    if (user_syscall6(SYS_RT_SIGPROCMASK, SIG_BLOCK, 0, odd_address(skew), 8, 0, 0) != 0) { return 6; }
+    if (odd_word(skew) != signal_bit(SIGUSR2) || odd_word(skew + 4) != 0x80000000 ||
+        odd_around(skew, skew + 8) == false) {
+        return 7;
+    }
+    // The signal waits, and rt_sigsuspend's own mask lets it through.
+    if (handle(SIGUSR2, 0, 0) == false || send(me(), SIGUSR2) != 0) { return 8; }
+    let runs: u32 = area(AREA_COUNT);
+    odd_put(skew, 0);
+    odd_put(skew + 4, 0);
+    if (user_syscall(SYS_RT_SIGSUSPEND, odd_address(skew), 8, 0) != EINTR ||
+        area(AREA_COUNT) != runs + 1) {
+        return 9;
+    }
+    if (mask_change(SIG_SETMASK, 0) == false) { return 10; }
+    // struct sigaction, in and out.
+    odd_clear();
+    odd_put(skew, signal_handler as u32);
+    odd_put(skew + 4, SA_RESTART);
+    odd_put(skew + 8, signal_bit(SIGTERM));
+    odd_put(skew + 12, 0);
+    if (user_syscall6(SYS_RT_SIGACTION, SIGUSR2, odd_address(skew), 0, 8, 0, 0) != 0) { return 11; }
+    odd_clear();
+    if (user_syscall6(SYS_RT_SIGACTION, SIGUSR2, 0, odd_address(skew), 8, 0, 0) != 0) { return 12; }
+    if (odd_word(skew) != signal_handler as u32 || odd_word(skew + 4) != SA_RESTART ||
+        odd_word(skew + 8) != signal_bit(SIGTERM) || odd_word(skew + 12) != 0 ||
+        odd_around(skew, skew + 16) == false) {
+        return 13;
+    }
+    // stack_t, in and out; the stack itself is at an odd address too.
+    let low: u32 = ((other_stack as *u32) as usize + skew) as u32;
+    odd_clear();
+    odd_put(skew, low);
+    odd_put(skew + 4, 0);
+    odd_put(skew + 8, 4000);
+    if (user_syscall(SYS_SIGALTSTACK, odd_address(skew), 0, 0) != 0) { return 14; }
+    if (handle(SIGUSR1, SA_ONSTACK, 0) == false || signal_registers(SIGUSR1, me()) != 0 ||
+        registers_kept(AREA_AFTER) == false || area(AREA_ENTRY + 3) != ((low + 4000 - 944) & 0xFFFFFFF0)) {
+        return 15;
+    }
+    odd_put(skew + 4, 2);
+    if (user_syscall(SYS_SIGALTSTACK, odd_address(skew), odd_address(skew + 16), 0) != 0) { return 16; }
+    if (odd_word(skew + 16) != low || odd_word(skew + 20) != 0 || odd_word(skew + 24) != 4000 ||
+        odd_around(skew + 16, skew + 28) == false) {
+        return 17;
+    }
+    return 0;
+}
+
+// pselect6's sets, arrays of 32-bit unsigned long here: `from` has bytes to read
+// and `to` room. The call must not touch the word after a set, which a kernel
+// that counts in 64-bit words would. The read set is at `skew`, the write set
+// at + 16, a timeout of zero at + 32, {sigmask, size} at + 48, the mask at + 64.
+private fn sets_at(skew: {1..<4 as usize}, from: usize, to: usize) -> usize !{unsafe} {
+    if (from >= 32 || to >= 32) { return 31; }
+    let from_bit: u32 = (1 as u32) << (from as u32);
+    let to_bit: u32 = (1 as u32) << (to as u32);
+    odd_clear();
+    for k: usize in 0..<4 { odd_put(skew + 32 + 4 * k, 0); }
+    odd_put(skew + 48, odd_address(skew + 64) as u32);
+    odd_put(skew + 52, 8);
+    odd_put(skew + 64, 0);
+    odd_put(skew + 68, 0);
+    // One word each, both ready.
+    odd_put(skew, from_bit | to_bit);
+    odd_put(skew + 16, to_bit);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 32, odd_address(skew), odd_address(skew + 16), 0,
+                      odd_address(skew + 32), odd_address(skew + 48)) != 2 ||
+        odd_word(skew) != from_bit || odd_word(skew + 16) != to_bit ||
+        odd_around(skew, skew + 4) == false || odd_around(skew + 16, skew + 20) == false) {
+        return 32;
+    }
+    // Three words, none ready: the timeout is over, and they are cleared.
+    odd_put(skew, to_bit);
+    odd_put(skew + 4, 0);
+    odd_put(skew + 8, 0);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 65, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), 0) != 0 ||
+        odd_word(skew) != 0 || odd_around(skew, skew + 12) == false) {
+        return 33;
+    }
+    // Descriptor 33 is closed: not looked at below 33, EBADF above.
+    odd_put(skew, from_bit);
+    odd_put(skew + 4, 2);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 33, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), 0) != 1 ||
+        odd_word(skew) != from_bit || odd_word(skew + 4) != 0) {
+        return 34;
+    }
+    odd_put(skew + 4, 2);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 34, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), 0) != EBADF ||
+        odd_word(skew) != from_bit || odd_word(skew + 4) != 2) {
+        return 35;
+    }
+    // A sigset_t is 8 bytes on rv32 too.
+    odd_put(skew + 52, 4);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 32, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), odd_address(skew + 48)) != EINVAL) {
+        return 36;
+    }
+    // FIONREAD's int, of a terminal with nothing typed.
+    odd_clear();
+    if (user_syscall(SYS_IOCTL, 0, FIONREAD, odd_address(skew)) != 0 ||
+        odd_word(skew) != 0 || odd_around(skew, skew + 4) == false) {
+        return 37;
+    }
+    return 0;
+}
+
+// The same for descriptors, waits and clocks.
+private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+    // The two descriptors of pipe2, then an array of struct iovec with one byte
+    // each, one struct pollfd and a time64 struct timespec.
+    odd_clear();
+    if (user_syscall(SYS_PIPE2, odd_address(skew), 0, 0) != 0 ||
+        odd_around(skew, skew + 8) == false) {
+        return 21;
+    }
+    let from: usize = odd_word(skew) as usize;
+    let to: usize = odd_word(skew + 4) as usize;
+    turn[0] = 0x71;
+    for k: usize in 0..<2 {
+        odd_put(skew + 8 * k, key_of_turn() as u32);
+        odd_put(skew + 8 * k + 4, 1);
+    }
+    if (user_syscall(SYS_WRITEV, to, odd_address(skew), 2) != 2) { return 22; }
+    odd_clear();
+    odd_put(skew, from as u32);
+    odd_put(skew + 4, POLLIN);
+    for k: usize in 0..<4 { odd_put(skew + 16 + 4 * k, 0); }
+    if (user_syscall6(SYS_PPOLL_TIME64, odd_address(skew), 1, odd_address(skew + 16), 0, 8, 0) != 1 ||
+        odd_word(skew + 4) != (POLLIN | (POLLIN << 16)) || odd_around(skew, skew + 8) == false) {
+        return 23;
+    }
+    let sets: usize = sets_at(skew, from, to);
+    if (sets != 0) { return sets; }
+    odd_clear();
+    for k: usize in 0..<2 {
+        odd_put(skew + 8 * k, odd_address(skew + 32 + 8 * k) as u32);
+        odd_put(skew + 8 * k + 4, 1);
+    }
+    if (user_syscall(SYS_READV, from, odd_address(skew), 2) != 2 ||
+        odd_byte(skew + 32) != 0x71 || odd_byte(skew + 40) != 0x71 ||
+        odd_around(skew + 32, skew + 33) == false || odd_around(skew + 40, skew + 41) == false) {
+        return 24;
+    }
+    if (user_syscall(SYS_CLOSE, from, 0, 0) != 0 || user_syscall(SYS_CLOSE, to, 0, 0) != 0) { return 25; }
+    // siginfo_t and struct rusage of waitid.
+    let pid: usize = fork();
+    if (pid == 0) { leave(99); }
+    odd_clear();
+    if (user_syscall6(SYS_WAITID, P_PID, pid, odd_address(skew), WEXITED,
+                      odd_address(skew + 160), 0) != 0) {
+        return 26;
+    }
+    if (odd_word(skew) != SIGCHLD as u32 || odd_word(skew + 8) != CLD_EXITED ||
+        odd_word(skew + 12) != pid as u32 || odd_word(skew + 20) != 99 ||
+        odd_word(skew + 160) != 0 || odd_around(skew, skew + 128) == false ||
+        odd_around(skew + 160, skew + 232) == false) {
+        return 27;
+    }
+    // Two time64 struct timespec, out and in, and struct rlimit64.
+    odd_clear();
+    if (user_syscall(SYS_CLOCK_GETTIME64, CLOCK_MONOTONIC, odd_address(skew), 0) != 0 ||
+        odd_word(skew + 4) != 0 || odd_word(skew + 8) >= 1000000000 || odd_word(skew + 12) != 0 ||
+        odd_around(skew, skew + 16) == false) {
+        return 28;
+    }
+    odd_put(skew, 0);
+    // No tick yet, so no sleep: one nanosecond count too large, and none.
+    odd_put(skew + 8, 1000000000);
+    let too_large: usize =
+        user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0, odd_address(skew), 0, 0, 0);
+    odd_put(skew + 8, 0);
+    if (too_large != EINVAL ||
+        user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0, odd_address(skew), 0, 0, 0) != 0) {
+        return 29;
+    }
+    odd_clear();
+    if (user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, 0, odd_address(skew), 0, 0) != 0 ||
+        odd_word(skew + 4) != 0 || odd_word(skew) == 0 || odd_word(skew + 8) < odd_word(skew) ||
+        odd_around(skew, skew + 16) == false ||
+        user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, odd_address(skew), 0, 0, 0) != 0) {
+        return 30;
+    }
+    return 0;
+}
+
+private fn key_of_turn() -> usize { return (turn as *u8) as usize; }
+
+// The framebuffer's struct fb_cmap, with its three arrays at odd addresses.
+private fn colours_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+    let fd: usize = fb_open();
+    if (fd > 100) { return 41; }
+    odd_clear();
+    odd_put(skew, 0);
+    odd_put(skew + 4, 16);
+    for k: usize in 0..<3 { odd_put(skew + 8 + 4 * k, odd_address(skew + 32 + 32 * k) as u32); }
+    odd_put(skew + 20, 0);
+    if (user_syscall(SYS_IOCTL, fd, FBIOPUTCMAP, odd_address(skew)) != 0) { return 42; }
+    if (user_syscall(SYS_CLOSE, fd, 0, 0) != 0) { return 43; }
+    return 0;
+}
+
+private fn records_anywhere() -> usize !{unsafe} {
+    for skew: usize in 1..<4 {
+        let first: usize = records_at(skew);
+        if (first != 0) { return 100 * skew + first; }
+        let second: usize = more_records_at(skew);
+        if (second != 0) { return 100 * skew + second; }
+        let third: usize = colours_at(skew);
+        if (third != 0) { return 100 * skew + third; }
+    }
+    // A handler that returns with its frame at an odd address.
+    action[0] = signal_handler_odd as u32;
+    action[1] = 0;
+    action[2] = 0;
+    action[3] = 0;
+    if (user_syscall6(SYS_RT_SIGACTION, SIGUSR1, (action as *u32) as usize, 0, 8, 0, 0) != 0) { return 1; }
+    let runs: u32 = area(AREA_COUNT);
+    if (signal_registers(SIGUSR1, me()) != 0 || area(AREA_COUNT) != runs + 1 ||
+        registers_kept(AREA_AFTER) == false) {
+        return 2;
+    }
+    if (handle(SIGUSR1, 0, 0) == false) { return 3; }
+    return 0;
+}
+
+fn program_main(stack: *usize) -> usize !{unsafe} {
+    if (part("family", "fork copies", fork_copies()) == false) { return 1; }
+    if (part("family", "wait refusals", wait_refusals()) == false) { return 2; }
+    if (part("family", "wait sleeps", wait_sleeps()) == false) { return 3; }
+    if (part("family", "forks come back", forks_come_back()) == false) { return 4; }
+    if (part("family", "fork shares a device", fork_shares_device()) == false) { return 5; }
+    if (part("family", "a handler returns", handler_returns()) == false) { return 6; }
+    if (part("family", "a handler in a child", handler_in_child()) == false) { return 7; }
+    if (part("family", "a handler on another stack", handler_on_other_stack()) == false) { return 8; }
+    if (part("family", "blocked signals wait", blocked_waits()) == false) { return 9; }
+    if (part("family", "default actions kill", default_kills()) == false) { return 10; }
+    if (part("family", "a wait is interrupted", wait_interrupted()) == false) { return 11; }
+    if (part("family", "a child's end is a signal", child_signal()) == false) { return 12; }
+    if (part("family", "a reservation ends at a trap", reservation_ends()) == false) { return 13; }
+    if (part("family", "a call without a stack", call_with_no_stack()) == false) { return 14; }
+    if (part("family", "a timer of a day", long_timer()) == false) { return 15; }
+    if (part("family", "records at any address", records_anywhere()) == false) { return 16; }
+    return 60;
+}

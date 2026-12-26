@@ -31,7 +31,8 @@ enum VmaProtection: u8 { None; R; RwXn; Rx; }
 // address space's own. Shared: the same, but fork keeps one page for both. A
 // Shared map gets its pages when it is made. File: mmap has copied every page
 // that the file has, so a page that is not there is past the file's end.
-enum VmaSource: u8 { Zero; Shared; File; }
+// Device: mmap has mapped every frame, with the protection it keeps (#1563).
+enum VmaSource: u8 { Zero; Shared; File; Device; }
 
 struct VmaTable {
     private count: usize;

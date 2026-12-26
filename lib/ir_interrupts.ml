@@ -25,16 +25,14 @@ type effect_ =
   | Restores     (* !{restores_saved_irq}: to a state some caller saved *)
   | May_unmask   (* reaches an instruction that can, or an unknown callee *)
 
-(* The instructions that touch the mask. The RISC-V rows have no role in
-   Instr_spec: one CSR write both masks and unmasks. *)
+(* The instructions that touch the mask. *)
 let machine_change name =
   if name = Instr_spec.irq_mask then Some Irq_mask
   else if name = Instr_spec.irq_unmask then Some Irq_unmask
-  else if name = Instr_spec.irq_save then Some Irq_save
-  else match name with
-    | "csrw_sstatus" | "csrw_sie" -> Some Irq_write
-    | "csrr_sstatus" | "csrr_sie" -> Some Irq_save
-    | _ -> None
+  else if Instr_spec.is_irq_save name then Some Irq_save
+  else if Instr_spec.is_irq_write name then Some Irq_write
+  else if name = "csrr_sie" then Some Irq_save
+  else None
 
 let writes_mask name = match machine_change name with
   | Some (Irq_unmask | Irq_write) -> true

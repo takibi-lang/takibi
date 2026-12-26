@@ -311,7 +311,18 @@ parking.
 | IRQ handler | `.stack`, symbols above | same |
 | Per process | a guarded alias backed by seven independently allocated pages on demand | `scheduled_process_table_probe` |
 
-Process stacks use L1 indices 8 through 15, shared by every root. The
+riscv32 has the same shape, with the same `.stack` block in the two linker
+scripts of `kernel/tests/riscv32_core/` (#2501). `kernel/arch/riscv/mm/mmu.tkb`
+leaves the guard pages out of the leaf tables of the text's 4 MiB megapage and
+of the next one, which the block may reach into; the scripts assert that it
+ends there. The guards take no RAM of their own, since each run's lower half is
+reserved anyway, and the second leaf table is 4 KiB of BSS. The trap
+entry's stack guard (`kernel/arch/riscv/kernel/kernel_trap.tkb`) tests bit 14
+of `sp` and moves to the hart's overflow stack. The stacks of the riscv32
+harness images are smaller, have no runs and are not guarded.
+
+Process stacks use L1 indices 8 through 15, shared by every root (arm64; for
+riscv32 see `kernel/arch/riscv/mm/stack_slot.tkb`). The
 8 GiB virtual reservation represents one aligned slot for each potential
 first backing page in the existing identity-mapped physical GiB. Eight shared
 L2 pages occupy 32 KiB in BSS. Each 2 MiB band gets a single L3 page on
@@ -398,7 +409,7 @@ State: **HAND** throughout; the constants are CHECKED (const) above.
 
 | Region | VA | Notes |
 |---|---|---|
-| Window base | `USER_TEXT_VA` | `0x40000000` on RPi5, `0x80000000` on QEMU |
+| Window base | `USER_TEXT_VA` | `0x40000000` on RPi5 and on riscv32, `0x80000000` on QEMU |
 | Window size | `USER_RANGE_WINDOW` = 1 GiB | what `user_range_check` accepts |
 | Window pages | `USER_SPACE_PAGE_COUNT` = 262144 | 1 GiB at `PAGE_SIZE` |
 | Text / rodata / rw | from page 0 upward | laid out by the ELF loader, `kernel/mm/process_image.tkb` |
@@ -406,7 +417,8 @@ State: **HAND** throughout; the constants are CHECKED (const) above.
 | mmap region | pages `MMAP_REGION_FIRST_PAGE` (196608, 768 MiB in) to 253951 | `MMAP_REGION_PAGES` = 57344 pages, 224 MiB: `mmap` takes free pages from its top down and `munmap` gives them back; a per-root record holds the maps, a sorted array of page ranges with what each allows (`VmaTable`, `kernel/mm/vma.tkb`); a private anonymous page is mapped zeroed on its first touch, a shared one and a file's copy (#2371) at `mmap` |
 | Stack guard | page 253952, unmapped, below `stack_low_page` | between the region and the stack |
 | Stack, lowest page | `stack_low_page` = `PROCESS_STACK_LOW` | 253953 for every image, one guard page above the region |
-| Stack, top page | `USER_SPACE_PAGE_COUNT - 1` | `process_stack_top_page()` |
+| Stack, top page | `USER_SPACE_PAGE_COUNT - 1`, on riscv32 `- 2` | `process_stack_top_page()` |
+| Signal return page | riscv32 only: `USER_SPACE_PAGE_COUNT - 1`, 0x7FFFF000 | one page of the kernel's text, read-execute, the same in every process (`kernel/arch/riscv/kernel/user_sigreturn.S`): rv32's `struct sigaction` has no restorer (#1563) |
 
 A page index in this table becomes an address as
 `USER_TEXT_VA + index * PAGE_SIZE`.
@@ -419,6 +431,21 @@ last page. The region and the stack are virtual reservations, not eager
 allocations: their pages are mapped on an EL0 translation fault (and, for a
 held mmap page, when a syscall's user range reaches it). Neither is part of
 execve's page reservation (#1079), which counts only what exec maps.
+
+A riscv32 program can be linked at fixed addresses (`ET_EXEC`): Takibi's own
+are, for example with `ld.lld --image-base=0x40010000`. Its addresses are then
+those of this table with `USER_TEXT_VA` = `0x40000000`:
+
+| Address | What |
+|---|---|
+| below `0x40000000` | not the user's: device mappings of the kernel. A linker's default for riscv32, `0x10000`, lies here and is refused |
+| `0x40000000` to `0x50000000` | the image, `DISTRO_ELF_SPAN_MAX`; one that ends above is refused. The heap follows the image |
+| `0x70000000` to `0x71000000` | the mmap region, with a mapping of `/dev/fb0` |
+| `0x71001000` to `0x80000000` | the stack |
+| from `0x80000000` | the kernel |
+
+An arm64 program must be position independent (`ET_DYN`), since the window's
+base is not the same on the two machines.
 
 ## Device MMIO
 

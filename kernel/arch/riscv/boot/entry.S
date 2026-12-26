@@ -16,15 +16,21 @@
  * s_mode_ok never returns to the faulting instruction. It then points
  * stvec at riscv_trap_entry, which kernel/arch/riscv/kernel/trap.tkb
  * declares and the compiler generates (exception_entry). */
+    /* csr_bits.tkb's RISCV_HART_OFFSET_SHIFT. A link script that lays out
+     * per-core stacks asserts that their stride is riscv_hart_offset_stride. */
+    .equ HART_OFFSET_SHIFT, 16
+    .globl riscv_hart_offset_stride
+    .equ riscv_hart_offset_stride, 1 << HART_OFFSET_SHIFT
     .section .text.boot, "ax"
     .globl _start
 _start:
     li    t0, 4
     bgeu  a0, t0, park          /* past the harness's four harts */
     mv    s0, a0
-    /* tp is the hart id in S (#1675): read_tp() and the trap entry's
-     * reload from kernel_tp depend on it. */
-    mv    tp, a0
+    /* In S tp is this hart's byte offset between the per-core stack groups
+     * (#1675, #2511), as TPIDR_EL1 is on arm64: riscv_hart_id(),
+     * kernel_cpu_offset() and the generated trap entry depend on it. */
+    slli  tp, a0, HART_OFFSET_SHIFT
     mv    s1, a1
     la    t0, s_mode_ok
     csrw  stvec, t0
@@ -49,6 +55,20 @@ s_mode_ok:
     j     1b
 2:  la    t0, boot_dtb_address  /* after the clear: it is in .bss */
     sw    s1, 0(t0)
+    /* GitHub issues #638, #2514: zero the preempt word of every static
+     * stack, 16 bytes below the end of its 0x8000-aligned run, before
+     * anything stands on one. RAM is not 0 at power-on. The runs are
+     * contiguous (kernel/kernel/stack_symbols.tkb), so this covers the
+     * secondary harts' too; a kernel whose stacks have no runs defines an
+     * empty block. */
+    la    t0, boot_stack_run_bottom
+    la    t1, percpu_stack_end
+    li    t2, 0x8000
+4:  bgeu  t0, t1, 5f
+    add   t0, t0, t2
+    sw    zero, -16(t0)
+    j     4b
+5:
     la    sp, stack_top
     mv    a0, s0
     mv    a1, s1

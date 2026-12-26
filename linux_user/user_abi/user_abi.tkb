@@ -54,7 +54,23 @@ fn position_is(position: UserAbiFilePosition, at: usize) -> bool {
     }
 }
 
+fn offset_pages(offset: UserAbiMmapOffset, want: usize) -> bool {
+    match offset {
+        UserAbiMmapOffset::Misaligned => { return false; }
+        UserAbiMmapOffset::Pages(count) => { return count == want; }
+    }
+}
+
+fn fd_set_is(abi: UserAbi, at_1: usize, at_32: usize, at_33: usize, at_65: usize) -> bool {
+    return user_abi_fd_set_bytes(abi, 0) == 0 && user_abi_fd_set_bytes(abi, 1) == at_1 &&
+           user_abi_fd_set_bytes(abi, 32) == at_32 && user_abi_fd_set_bytes(abi, 33) == at_33 &&
+           user_abi_fd_set_bytes(abi, 64) == 8 && user_abi_fd_set_bytes(abi, 65) == at_65 &&
+           user_abi_fd_set_bytes(abi, 1024) == 128;
+}
+
 fn app_main() {
+    expect("descriptor sets are whole user words: ",
+           fd_set_is(UserAbi::Lp64, 8, 8, 8, 16) && fd_set_is(UserAbi::Ilp32, 4, 4, 8, 12));
     let mut buffer: Buffer;
     zero_fill(&buffer);
     let lp = UserAbi::Lp64;
@@ -99,6 +115,18 @@ fn app_main() {
            user_abi_stack_size_offset(ilp) == 8 &&
            user_abi_stack_bytes(ilp) == 12);
 
+    expect("siginfo and rusage layouts: ",
+           user_abi_siginfo_pid_offset(lp) == 16 &&
+           user_abi_siginfo_pid_offset(ilp) == 12 &&
+           user_abi_rusage_bytes(lp) == 144 && user_abi_rusage_bytes(ilp) == 72);
+    // Control: only the ABI without wait4 waits by waitid.
+    expect("waitid where there is no wait4: ",
+           user_abi_waits_by_waitid(ilp) && user_abi_waits_by_waitid(lp) == false);
+
+    // Control: only the ABI without fstat asks statx.
+    expect("statx where there is no fstat: ",
+           user_abi_stats_by_statx(ilp) && user_abi_stats_by_statx(lp) == false);
+
     expect("AT_PHENT per ABI: ",
            user_abi_elf_program_header_bytes(lp) == 56 &&
            user_abi_elf_program_header_bytes(ilp) == 32);
@@ -120,6 +148,16 @@ fn app_main() {
     expect("ilp32 llseek negative offset: ",
            seek_is(user_abi_seek_arguments(ilp, 0xFFFFFFFF, 0xFFFFFFFF, 8, 1),
                    ~(0 as usize), 1, 8));
+    // mmap's offset: bytes on lp64, 4096-byte units on ilp32 (#1563).
+    expect("lp64 mmap offset: ",
+           offset_pages(user_abi_mmap_offset(lp, 0x3000), 3) &&
+           offset_pages(user_abi_mmap_offset(lp, 0), 0));
+    // Controls: a byte offset inside a page is refused, not rounded; the same
+    // number on ilp32 is that many pages.
+    expect("lp64 mmap offset inside a page refused: ",
+           offset_pages(user_abi_mmap_offset(lp, 0x3001), 3) == false);
+    expect("ilp32 mmap2 offset: ",
+           offset_pages(user_abi_mmap_offset(ilp, 0x3001), 0x3001));
 
     // pread64 and pwrite64: x3, or x3 low and x4 high. A negative one is refused.
     expect("lp64 file position: ",

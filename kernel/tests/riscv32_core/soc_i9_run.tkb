@@ -1,0 +1,37 @@
+// The boot of the images that run one program on the takibi-hardware SoC
+// (GitHub issue #1628): soc_i9_program.tkb and soc_i9_slides.tkb. The kernel
+// attaches the framebuffer of the generated contract, offers it to processes
+// as /dev/fb0 and starts the program. It draws nothing and cleans no cache.
+//
+// Current limitations (2026-12-24):
+// - Only the simulation has run it, not the board.
+use "kernel/tests/riscv32_core/core_start.tkb";
+use "kernel/init/init_process.tkb";
+use "kernel/drivers/serial/ns16550.tkb";
+use "kernel/drivers/serial/platform_uart_common.tkb";
+use "kernel/drivers/video/fb.tkb";
+use "kernel/drivers/video/fbdev.tkb";
+
+fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {}
+
+#[test_only]
+fn soc_i9_start(dtb: usize) !{unsafe} {
+    let mut phase = boot_phase_mint();
+    core_start(phase, dtb);
+    let mut attached: bool = false;
+    match fb_attach(phase) {
+        FbAttach::Attached => { attached = fbdev_attach(phase); }
+        FbAttach::NoRegisters => {}
+        FbAttach::WrongId(id) => {}
+        FbAttach::UnknownFormat(format) => {}
+        FbAttach::BadGeometry => {}
+        FbAttach::NoPixelMemory => {}
+    }
+    boot_phase_end(phase);
+    kernel_process_execution_reset();
+    if (attached == false) {
+        kernel_boot_log("FAIL riscv32 core: no framebuffer\n");
+    }
+    uart_set_rx_handler(kernel_uart_rx_isr);
+    irq_uart_rx_unmask();
+}

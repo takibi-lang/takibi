@@ -1,4 +1,5 @@
 use "kernel/drivers/block/memory.tkb";
+use "kernel/fs/ext2/file_map.tkb";
 use "kernel/fs/ext2/mutation_lock.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/byte_slice.tkb";
@@ -85,6 +86,11 @@ private let mut ext2_scratch: [Ext2Scratch; KERNEL_MAX_CORES]
 private let mut ext2_write_blocks:
     [usize; KERNEL_MAX_CORES * EXT2_MAX_WRITE_ALLOCATIONS]
     owned_by(Ext2Slot.index, EXT2_MAX_WRITE_ALLOCATIONS);
+// What the slot's last regular-file read learned about the file (#2521).
+// Another operation in the slot leaves it: file_map.tkb gives out nothing that
+// a write has made stale.
+private let mut ext2_file_maps: [Ext2FileMap(Ext2Inode); KERNEL_MAX_CORES]
+    owned_by(Ext2Slot.index, 1);
 // 0 free, 1 held: one word per slot.
 private let mut ext2_slot_words: [AtomicWord; KERNEL_MAX_CORES];
 
@@ -94,7 +100,9 @@ linear struct Ext2Slot[unit: usize] {
     private index: {0..<KERNEL_MAX_CORES as usize};
 }
 
-// A free slot, waiting for one if every slot is held. The compare-exchange
+// A free slot, this CPU's first (#2521: two CPUs that each read a file then
+// keep their own file map), waiting for one if every slot is held. The CPU is
+// a hint, as in block_slot.tkb; the compare-exchange is what excludes. It
 // is an acquire, pairing with the release store in ext2_slot_release, so
 // the previous holder's last scratch writes happen before this holder's
 // first read.
@@ -102,6 +110,12 @@ private fn ext2_slot_acquire() -> Ext2Slot[0] !{may_block} {
     preempt_assert_blockable();
     let mut index: {0..<KERNEL_MAX_CORES as usize} = 0;
     let mut held: bool = false;
+    let mut preferred: {0..<KERNEL_MAX_CORES as usize} = 0;
+    preempt_off (cpu) { preferred = cpu_here_index(cpu); }
+    if (atomic_word_compare_exchange(&ext2_slot_words[preferred], 0, 1)) {
+        index = preferred;
+        held = true;
+    }
     let mut waited: bool = false;
     while (held == false) {
         // A round after a miss is armed first, so a task sleeps rather than
@@ -525,21 +539,6 @@ fn ext2_put_u16(slot: borrow Ext2Slot[0], bytes: Ext2Bytes, offset: usize,
            ext2_set_byte(slot, bytes, offset + 1, ((value >> 8) & 0xFF) as u8);
 }
 
-// Little-endian fields of a directory entry already copied into a slice
-// (the getdents path); 0 when the field does not fit.
-fn ext2_slice_u16(bytes: borrow []const u8, offset: usize) -> u16 {
-    // One width check proves both reads (#798, path facts).
-    if (offset >= bytes.len || bytes.len - offset < 2) { return 0; }
-    return (bytes[offset] as u16) | ((bytes[offset + 1] as u16) << 8);
-}
-
-fn ext2_slice_u32(bytes: borrow []const u8, offset: usize) -> u32 {
-    // One width check proves all four reads (#798, path facts).
-    if (offset >= bytes.len || bytes.len - offset < 4) { return 0; }
-    return (bytes[offset] as u32) | ((bytes[offset + 1] as u32) << 8) |
-           ((bytes[offset + 2] as u32) << 16) | ((bytes[offset + 3] as u32) << 24);
-}
-
 #[test_only]
 fn ext2_mount(device: KernelBlockDevice) -> Ext2MountResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -867,6 +866,13 @@ fn ext2_read_inode(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         BlockIoResult::Invalid => { return Ext2InodeResult::Invalid; }
         BlockIoResult::Ok => { }
     }
+    return ext2_inode_parse(slot, mount, table_block, offset);
+}
+
+// The inode at `offset` of inode-table block `table_block`, which the
+// metadata buffer holds.
+private fn ext2_inode_parse(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        table_block: usize, offset: usize) -> Ext2InodeResult {
     let mut inode_bytes: Ext2Bytes =
         ext2_at(ext2_metadata(), offset);
     let mode: usize = ext2_u16(slot, inode_bytes, 0) as usize;
@@ -1208,10 +1214,12 @@ private fn ext2_pointer_entry(mount: borrow &Ext2Mount, block: usize)
     return Ext2PointerResult::Block(block);
 }
 
-// Resolve a regular file's i_block[index]. The inode table is re-read on
+// Resolve a regular file's i_block[index], for the mutations and the
+// directory walks. The inode table is re-read on
 // every call rather than trusting a copy held here; since GitHub issue #208
 // the block layer's cache answers those re-reads, so they cost a copy rather
-// than a device round trip. Direct entries
+// than a device round trip. A read of a file's bytes asks
+// ext2_file_map_block instead (#2521). Direct entries
 // reside at byte 40; i_block[12] at byte 88 names a singly-indirect block
 // of 256 little-endian u32 entries. Invalid for an out-of-range index or
 // pointer, or any failed metadata read; Hole for a pointer of 0 at any
@@ -1286,11 +1294,93 @@ fn ext2_inode_block_pointer(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
     }
 }
 
+// GitHub issue #2521: ext2_read_inode for a read of a regular file's bytes.
+// The slot's file map answers while the inode's table block has not been
+// written since it was read, so a sequential read copies that block once and
+// not once per data block. The place of the table comes from the group
+// descriptor, which is then not read again: no writer moves a table.
+private fn ext2_file_map_load(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        inode_number: usize) -> Ext2InodeResult !{unsafe} {
+    let map: &mut Ext2FileMap(Ext2Inode) = &ext2_file_maps[slot.index];
+    match ext2_file_map_inode(map, mount.device, inode_number) {
+        Ext2MapInode::Kept(inode) => { return Ext2InodeResult::Inode(inode); }
+        Ext2MapInode::Stale => { }
+    }
+    let at: (usize, usize) = match ext2_inode_place(slot, mount, inode_number) {
+        Ext2InodePlaceResult::Invalid => { return Ext2InodeResult::Invalid; }
+        Ext2InodePlaceResult::Place(place) => { place }
+    };
+    let (table_block, offset) = at;
+    let stamp: BlockStamp = match block_read_stamped(mount.device, table_block,
+                     ext2_scratch[slot.index].metadata as []u8) {
+        BlockStampedRead::Invalid => { return Ext2InodeResult::Invalid; }
+        BlockStampedRead::Read(taken) => { taken }
+    };
+    match ext2_inode_parse(slot, mount, table_block, offset) {
+        Ext2InodeResult::Invalid => { return Ext2InodeResult::Invalid; }
+        Ext2InodeResult::Inode(inode) => {
+            ext2_file_map_keep(map, inode_number, inode, stamp,
+                               ext2_scratch[slot.index].metadata as []u8, offset + 40);
+            return Ext2InodeResult::Inode(inode);
+        }
+    }
+}
+
+// ext2_file_block_lookup, answered from the file map that ext2_file_map_load
+// filled. A pointer block is copied when it is not the one the map keeps.
+// Uses the metadata buffer.
+private fn ext2_file_map_block(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        inode_number: usize, inode: Ext2Inode, index: usize)
+        -> Ext2PointerResult !{unsafe} {
+    let pointers: usize = ext2_pointer_count();
+    if (pointers == 0 ||
+        index >= EXT2_MAX_DIRECT_BLOCKS + pointers + pointers * pointers) {
+        return Ext2PointerResult::Invalid;
+    }
+    // i_block[12] names the singly indirect block, i_block[13] the doubly.
+    let mut which: usize = index;
+    if (index >= EXT2_MAX_DIRECT_BLOCKS) { which = 12; }
+    if (index >= EXT2_MAX_DIRECT_BLOCKS + pointers) { which = 13; }
+    let map: &mut Ext2FileMap(Ext2Inode) = &ext2_file_maps[slot.index];
+    let name: usize = match ext2_file_map_name(map, mount.device, inode_number, which) {
+        Ext2MapName::Invalid => { return ext2_file_block_lookup(slot, mount, inode, index); }
+        Ext2MapName::Name(found) => { found }
+    };
+    if (which < 12) { return ext2_pointer_entry(mount, name); }
+    let mut leaf: usize = name;
+    let mut entry: usize = index - EXT2_MAX_DIRECT_BLOCKS;
+    if (which == 13) {
+        entry = entry - pointers;
+        let double: usize = match ext2_pointer_entry(mount, name) {
+            Ext2PointerResult::Invalid => { return Ext2PointerResult::Invalid; }
+            Ext2PointerResult::Hole => { return Ext2PointerResult::Hole; }
+            Ext2PointerResult::Block(block) => { block }
+        };
+        let second: usize = match ext2_file_map_second(map, mount.device, double,
+                entry / pointers, ext2_scratch[slot.index].metadata as []u8) {
+            Ext2MapName::Invalid => { return Ext2PointerResult::Invalid; }
+            Ext2MapName::Name(found) => { found }
+        };
+        leaf = second;
+        entry = entry % pointers;
+    }
+    match ext2_pointer_entry(mount, leaf) {
+        Ext2PointerResult::Invalid => { return Ext2PointerResult::Invalid; }
+        Ext2PointerResult::Hole => { return Ext2PointerResult::Hole; }
+        Ext2PointerResult::Block(block) => {
+            match ext2_file_map_leaf(map, mount.device, block, entry) {
+                Ext2MapName::Invalid => { return Ext2PointerResult::Invalid; }
+                Ext2MapName::Name(found) => { return ext2_pointer_entry(mount, found); }
+            }
+        }
+    }
+}
+
 // Regular file block BLOCK_INDEX into the file buffer: its bytes, or
 // zeros for a hole (#1087). False on a bad pointer or a failed read.
 private fn ext2_file_block_fill(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        inode: Ext2Inode, block_index: usize) -> bool !{unsafe} {
-    match ext2_file_block_lookup(slot, mount, inode, block_index) {
+        inode_number: usize, inode: Ext2Inode, block_index: usize) -> bool !{unsafe} {
+    match ext2_file_map_block(slot, mount, inode_number, inode, block_index) {
         Ext2PointerResult::Invalid => { return false; }
         Ext2PointerResult::Hole => {
             zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
@@ -1322,7 +1412,7 @@ private inline fn ext2_read_small_file_with(slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount, inode_number: usize,
                         destination: borrow []u8)
         -> Ext2ReadResult !{unsafe} {
-    match ext2_read_inode(slot, mount, inode_number) {
+    match ext2_file_map_load(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return Ext2ReadResult::Invalid; }
         Ext2InodeResult::Inode(inode) => {
             if ((inode.mode & 0xF000) != 0x8000 ||
@@ -1333,7 +1423,8 @@ private inline fn ext2_read_small_file_with(slot: borrow Ext2Slot[0],
                 (inode.size + KERNEL_BLOCK_SIZE - 1) / KERNEL_BLOCK_SIZE;
             let mut copied: usize = 0;
             for block_index: usize in 0..<block_count {
-                if (ext2_file_block_fill(slot, mount, inode, block_index) ==
+                if (ext2_file_block_fill(slot, mount, inode_number, inode,
+                                     block_index) ==
                         false) {
                     return Ext2ReadResult::Invalid;
                 }
@@ -1394,7 +1485,7 @@ private inline fn ext2_read_file_chunk_with(slot: borrow Ext2Slot[0],
         -> Ext2ReadResult !{unsafe}
         ensures match result { Ext2ReadResult::Read(n) => init(destination[0..<n]),
                                Ext2ReadResult::Invalid => true } {
-    match ext2_read_inode(slot, mount, inode_number) {
+    match ext2_file_map_load(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return Ext2ReadResult::Invalid; }
         Ext2InodeResult::Inode(inode) => {
             if ((inode.mode & 0xF000) != 0x8000 ||
@@ -1406,7 +1497,8 @@ private inline fn ext2_read_file_chunk_with(slot: borrow Ext2Slot[0],
             }
             let block_index: usize = offset / KERNEL_BLOCK_SIZE;
             let block_offset: usize = offset % KERNEL_BLOCK_SIZE;
-            if (ext2_file_block_fill(slot, mount, inode, block_index) ==
+            if (ext2_file_block_fill(slot, mount, inode_number, inode,
+                                     block_index) ==
                     false) {
                 return Ext2ReadResult::Invalid;
             }

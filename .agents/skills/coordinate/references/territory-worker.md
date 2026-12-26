@@ -199,7 +199,7 @@ described in [kernel/models/AGENTS.md](../../../../kernel/models/AGENTS.md).
 directly instead, run `scripts/buildcheck_model_function_map.py` with the
 exact QEMU and RPi5 `main.o.facts/callgraph.tsv` tables and report its result.
 
-Also run, on the final head after the rebase, `make langcheck linuxcheck test`
+Also run, in the closing set below after the rebase, `make langcheck linuxcheck test`
 in full -- not only the lanes you think your change touches. They take
 minutes and need no board, and they are the land's own prechecks: on
 2026-10-12 a linux_user test that imported a kernel file, and a host-script
@@ -227,6 +227,28 @@ lands through the coordinator after it checks the audit against DECISIONS.md
 (and, for an escalated item, after the maintainer approves the land). The coordinator quotes escalated audit
 items verbatim, so write each item to stand on its own, and expect it to send
 back fixes that a coordinator default calls for.
+
+### The closing set: one script, one wait
+
+The closing set is the gates above plus those your prompt names (maintainer,
+2026-12-25, after a trial with 41 workers: each wait costs a rewrite of your
+context, and 18 of 33 first closing runs were red, often from a slip that
+`make langcheck` alone shows).
+
+1. Before the set, run `make langcheck` and the tests that your change
+   touches directly, and repair what they show. Write the audit, records and
+   ledger rows, and commit.
+2. Run the whole set once, in one background script on the clean final head.
+   It logs each command to its own file, records each exit status with the
+   commit, and goes on after a red command. End your turn; do not poll.
+3. Read EVERY failure before you repair any, then repair them together.
+4. After a repair, repeat the red commands, those that the repair can affect,
+   and always the trust ledger and space checks on the new head. Do not repeat
+   the rest: report the commit each gate last ran on and what changed since.
+   The coordinator runs the gates before a land and covers that difference.
+
+A gate that your prompt names and that takes more than 5 minutes belongs in
+this script; the section below is for the others.
 
 ### Long runs
 

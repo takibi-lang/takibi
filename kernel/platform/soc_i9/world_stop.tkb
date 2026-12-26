@@ -4,8 +4,9 @@
 // (kernel/arch/riscv/kernel/ipi_reason.tkb).
 //
 // Current limitations (2026-12-23):
-// - No riscv32 image links this file yet: it is type-checked only. The
-//   riscv32 harness runs what it calls, between two harts.
+// - Nothing calls it with a second hart online yet: the image that links
+//   it (riscv32-core-qemu) has one. The riscv32 harness runs what it calls,
+//   between two harts.
 use "kernel/lib/execution_model.tkb";
 use "kernel/arch/@/kernel/ipi_reason.tkb";
 use "kernel/arch/@/kernel/ipi.tkb";

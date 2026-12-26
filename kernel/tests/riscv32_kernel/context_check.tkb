@@ -15,6 +15,7 @@ use "kernel/arch/@/kernel/trap_frame.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
 use "kernel/arch/@/kernel/csr_bits.tkb";
 use "kernel/lib/atomic_word.tkb";
+use "kernel/kernel/stack_symbols.tkb";
 
 exception_restore el0_context_resume {
     frame: TrapFrame;
@@ -31,7 +32,6 @@ extern fn ordinary_resume_from_irq(target: usize) !{noreturn};
 extern fn kernel_stack_read_sp_riscv() -> usize;
 extern fn el1_resume_probe_run(frame_address: usize, results: *usize);
 extern fn el1_resume_probe_landing_address() -> usize;
-extern symbol boot_stack_top;
 
 const CONTEXT_STEP_SWAP: usize = 1;
 const CONTEXT_STEP_CLOSE: usize = 2;

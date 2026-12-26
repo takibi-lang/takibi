@@ -62,6 +62,12 @@ ALLOWED = {
             "this core has masked anything yet -- it arrived from PSCI "
             "CPU_ON with a fresh DAIF",
     },
+    "kernel/arch/riscv/kernel/idle.tkb": {
+        "enable_irq();":
+            "the riscv32 idle loop. It starts on a clean idle stack, whose "
+            "token it has just consumed; the context that masked anything "
+            "has departed and restores its own mask when it resumes",
+    },
     "kernel/platform/qemu/intc.tkb": {
         "enable_irq();":
             "platform_irq_init(), which is where interrupt delivery is turned "

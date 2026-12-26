@@ -73,7 +73,7 @@ def python_problems(name, text, runner_names):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if isinstance(func, ast.Name) and func.id == "lease":
+        if isinstance(func, ast.Name) and func.id in ("lease", "build_then_lease"):
             leases = True
         if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and \
                 (func.value.id, func.attr) in SPAWNERS:

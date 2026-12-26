@@ -53,9 +53,10 @@ fn app_main() {
     expect("same-number calls: ", maps_to(63, 63) && maps_to(64, 64) &&
            maps_to(134, 134) && maps_to(291, 291));
     expect("time64 variants map to the canonical call: ",
-           maps_to(403, 113) && maps_to(407, 115) && maps_to(414, 73));
+           maps_to(403, 113) && maps_to(407, 115) &&
+           maps_to(413, 72) && maps_to(414, 73));
     expect("time32 numbers absent on rv32: ", absent(113) && absent(115) &&
-           absent(73) && absent(101) && absent(169));
+           absent(72) && absent(73) && absent(101) && absent(169));
     expect("no stat or old rlimit on rv32: ", absent(79) && absent(80) &&
            absent(163) && absent(164));
     expect("451-453 absent (Linux's, not Takibi's, on rv32): ",
@@ -63,6 +64,9 @@ fn app_main() {
     expect("register-pair and mmap2 calls served: ", maps_to(45, 45) &&
            maps_to(46, 46) && maps_to(222, 222));
     expect("llseek served at lseek's number: ", maps_to(62, 62));
-    expect("execve absent: ", absent(221));
+    expect("execve served, execveat absent: ", maps_to(221, 221) && absent(281));
+    // rv32 has no wait4 (260): its libcs wait with waitid.
+    expect("clone and waitid, no wait4: ", maps_to(220, 220) && maps_to(95, 95) &&
+           absent(260));
     expect("unknown numbers absent: ", absent(0xFFFF) && absent(1000));
 }

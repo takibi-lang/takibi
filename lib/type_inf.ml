@@ -14132,15 +14132,17 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "exception_entry '%s' has unknown key '%s' (expected frame, dispatch, tail, before, after_switch, dispatch_stack, stack_guard_shift, stack_guard_stack, or stack_guard_handler)"
               name other))
         ) fields;
-        (* GitHub issue #1671: the riscv32 lowering is frame, dispatch
-           and after_switch (#1841); the other keys describe AArch64 mechanisms (TPIDR_EL1
-           per-core stacks, DAIF ordering) that have no riscv32 form yet. *)
-        (let kind = Target_info.configured_exception_frame_kind () in
-           List.iter (fun (key, _) ->
-             if not (Target_info.exception_frame_key_lowered kind key) then
-               raise (TypeError (loc, Printf.sprintf
-                 "exception_entry '%s' key '%s' has no riscv32 lowering (riscv32 takes only frame, dispatch and after_switch)"
-                 name key))) fields);
+        (* GitHub issue #1671: the riscv32 lowering is frame, dispatch,
+           after_switch (#1841) and the stack guard (#2511); the other keys
+           describe AArch64 mechanisms (TPIDR_EL1 per-core stacks, DAIF
+           ordering) that have no riscv32 form yet. *)
+        let kind = Target_info.configured_exception_frame_kind () in
+        List.iter (fun (key, _) ->
+          if not (Target_info.exception_frame_key_lowered kind key) then
+            raise (TypeError (loc, Printf.sprintf
+              "exception_entry '%s' key '%s' has no riscv32 lowering (riscv32 takes only frame, dispatch, after_switch and the stack_guard keys)"
+              name key)))
+          fields;
         (match (!dispatch_name, !tail) with
          | (Some _, None) | (None, Some _) -> ()
          | _ -> raise (TypeError (loc, Printf.sprintf
@@ -14197,16 +14199,18 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            a bare integer literal initializer, not a `let` and not an
            expression. Naming a constant rather than writing the number
            here keeps the fact in the kernel that owns the stack size. *)
-        Option.iter (fun c ->
+        let address_bits = Target_info.exception_frame_address_bits kind in
+        let check_bit_position key c =
           check_private_global_access loc c;
           match Const_env.find c with
-          | Some v when v >= 0 && v < 64 -> ()
+          | Some v when v >= 0 && v < address_bits -> ()
           | Some v -> raise (TypeError (loc, Printf.sprintf
-              "exception_entry '%s' stack_guard_shift '%s' is %d, which is not a bit position in a 64-bit address"
-              name c v))
+              "exception_entry '%s' %s '%s' is %d, which is not a bit position in a %d-bit address"
+              name key c v address_bits))
           | None -> raise (TypeError (loc, Printf.sprintf
-              "exception_entry '%s' stack_guard_shift '%s' is not a compile-time integer constant"
-              name c))) !guard_shift;
+              "exception_entry '%s' %s '%s' is not a compile-time integer constant"
+              name key c)) in
+        Option.iter (check_bit_position "stack_guard_shift") !guard_shift;
         let check_symbol_target key sym =
           match Hashtbl.find_opt toplevel_names sym with
           | Some "symbol" -> ()
@@ -18437,7 +18441,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let mask_transfer target ((current, depth, saved) as state) =
     if current = 0 then state
     else if StringSet.mem target mask_noreturn then mask_dead
-    else if target = Instr_spec.irq_save then mask_save state
+    else if Instr_spec.is_irq_save target then mask_save state
     else if target = Instr_spec.irq_mask
             || StringSet.mem target mask_primitives then (2, depth, saved)
     else if target = Instr_spec.irq_unmask then (1, depth, saved)
@@ -18455,7 +18459,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   (* Whether [mask_transfer target] keeps every state or drops every state. *)
   let mask_uniform target =
     StringSet.mem target mask_noreturn
-    || not (target = Instr_spec.irq_save || target = Instr_spec.irq_mask
+    || not (Instr_spec.is_irq_save target || target = Instr_spec.irq_mask
             || target = Instr_spec.irq_unmask
             || StringSet.mem target mask_primitives
             || StringSet.mem target mask_restorers)
@@ -18509,11 +18513,20 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     let masker = ref Instr_spec.irq_mask in
     let rec expr state (e : Ast.expr) = match e.desc with
       | Ast.Call (name, args) ->
+          let before = state in
           let state = List.fold_left expr state args in
           let target, demand = mask_call_info e name in
           mask_deps := StringSet.add target !mask_deps;
           if current_of state = 2 && demand <> Mask_free then
             on_masked_call e name demand !masker;
+          (* GitHub issue #2228: the read in csrw_sstatus(csrr_sstatus() | x)
+             is no save. Whether the write masks is not judged here: a
+             function that masks says masks_irq. *)
+          let state = match before, state with
+            | (_, depth, saved), (current, _, _)
+              when Instr_spec.is_irq_write target && current <> 0 ->
+                (current, depth, saved)
+            | _ -> state in
           let after = mask_transfer target state in
           if current_of after = 2 && current_of state <> 2 then masker := name;
           after

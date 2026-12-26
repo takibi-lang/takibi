@@ -115,6 +115,8 @@ LANES = {
         "riscv32-bare-qemu-controls",
         "riscv32-kernel-qemu",
         "riscv32-kernel-qemu-controls",
+        "riscv32-core-qemu",
+        "riscv32-core-qemu-controls",
         "fpga-i9-kernel-smoke",
     ],
     # hardware-linux-sim first: it builds the Verilator model the soc lanes use.
@@ -124,6 +126,8 @@ LANES = {
         "riscv32-bare-qemu-controls",
         "riscv32-kernel-qemu",
         "riscv32-kernel-qemu-controls",
+        "riscv32-core-qemu",
+        "riscv32-core-qemu-controls",
         "hardware-linux-sim",
         "riscv32-bare-soc",
         "riscv32-bare-soc-controls",

@@ -46,15 +46,17 @@ NO_PROCESS = ("no current process slot (a boot probe), so no process is "
 # same CPU, #1677)
 ALLOWED = {
     "kernel_syscall_dispatch_action": (
-        8, "transient: ext2 mutation in flight (including getdents without an "
-           "ordinary EL0 frame), listener claim busy, wait4 "
-           "zombie stack held or zombie pick race, and the pass-through of "
+        6, "transient: ext2 mutation in flight (including getdents without an "
+           "ordinary EL0 frame), listener claim busy, and the pass-through of "
            "an exit with no successor (#638 R2, D31)",
         "ext2 NoFrame: boot probes only, read once; listener claim: its "
         "holder's claimed call has no may_block and releases on its own CPU; "
+        "exit: no longer produced (ExitSwitch::Idle)"),
+    "syscall_wait_child": (
+        2, "transient: wait4 and waitid, zombie stack held or zombie pick "
+           "race (#1563 moved the arm out of kernel_syscall_dispatch_action)",
         "zombie stack: released at the owning CPU's switch before this CPU "
-        "runs the parent; zombie pick race: waits on nothing; exit: no "
-        "longer produced (ExitSwitch::Idle)"),
+        "runs the parent; zombie pick race: waits on nothing"),
     "syscall_ppoll_rewound": (
         1, "pass-through: hands syscall_ppoll_dispatch's own WaitInterrupt "
            "on unchanged (#1957 slice 2b moved it out of "

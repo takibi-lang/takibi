@@ -17,6 +17,7 @@
 // on the shell disk, then on the fixture disk, whose EL0 fixture runner
 // (kernel/tests/ext2/fixtures.sh) must report every fixture ok (#1801).
 use "kernel/init/exec.tkb";
+use "kernel/arch/@/kernel/vector_table.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
 // GitHub issue #1641: the workload probe hooks.
 use "kernel/init/production_workload.tkb";

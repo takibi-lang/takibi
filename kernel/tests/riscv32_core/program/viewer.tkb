@@ -1,0 +1,184 @@
+// GitHub issue #1628, stage c: the slide viewer, a user program. It reads the
+// slide file /slides.tks, draws through a mapping of /dev/fb0 and changes the slide on the keys of kernel/lib/slide_deck.tkb (n, p, f),
+// one at a time and without echo.
+//
+// For each slide it prints the lines of the kernel's viewer
+// (kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb), so that the same scripts
+// judge both: "slide 2/3 draw 4 sum 1234abcd", then the prompt "> " as a line.
+//
+// Current limitations (2026-12-24):
+// - A slide is read again each time it is shown, about 16 KiB at a time.
+// - All 16 colours are black while a slide is drawn, so that no frame shows
+//   one slide in the other's colours. There is no second buffer to draw in.
+// - The sum has the pixels as read back through the mapping, but the palette
+//   as it was asked for: /dev/fb0 has no FBIOGETCMAP (#2496).
+// - The screen must have the slides' width, height and depth, 4 bits.
+use "kernel/lib/slide_deck.tkb";
+use "kernel/tests/riscv32_core/program/user.tkb";
+use "kernel/tests/riscv32_core/program/fb_line.tkb";
+
+const COLOURS: usize = 16;
+// The part of the file that was read last, whole pages of this program.
+const WINDOW: usize = 16384;
+private let mut window: [u8; WINDOW] align(4096);
+private let mut window_from: usize;
+private let mut window_bytes: usize;
+
+private let mut colours: [u32; COLOURS];
+private let mut slides_draws: usize;
+
+private fn stop(why: *u8) -> usize !{unsafe} {
+    put("slides: ");
+    put(why);
+    put("\n");
+    return 1;
+}
+
+private fn black(fd: usize) -> bool !{unsafe} {
+    for k: usize in 0..<COLOURS { fb_colour_put(k, 0); }
+    return fb_colours_set(fd);
+}
+
+// Has the window hold `bytes` of the file from `from` on: it is read from there
+// when it does not.
+private fn window_holds(file: usize, from: usize, bytes: usize) -> bool !{unsafe} {
+    if (from >= window_from && from - window_from <= window_bytes &&
+        bytes <= window_bytes - (from - window_from)) {
+        return true;
+    }
+    window_from = from;
+    window_bytes = 0;
+    if (file_seek(file, from, SEEK_SET) != from) { return false; }
+    while (window_bytes < WINDOW) {
+        let got: usize = user_syscall(SYS_READ, file, ((window as *u8) as usize) + window_bytes,
+                                      WINDOW - window_bytes);
+        if (got > WINDOW - window_bytes) { return false; }
+        if (got == 0) { break; }
+        window_bytes = window_bytes + got;
+    }
+    return bytes <= window_bytes;
+}
+
+must_use variant Shown {
+    // The sum of what is on the screen now.
+    Sum(u32);
+    NoSuchSlide;
+    NotRead;
+    NoColours;
+}
+
+private fn show(file: usize, fd: usize, pixels: usize, shape: FbShape, deck: SlideDeck, number: u32)
+        -> Shown !{unsafe} {
+    if (black(fd) == false) { return Shown::NoColours; }
+    let line_bytes: usize = (shape.width * shape.depth + 7) / 8;
+    // The palette lies before the first line; it is shown last.
+    let palette: usize = match slide_line(deck, number, 0) {
+        SlideOffset::Outside => { return Shown::NoSuchSlide; }
+        SlideOffset::At(start) => { start - 4 * COLOURS }
+    };
+    if (window_holds(file, palette, 4 * COLOURS) == false) { return Shown::NotRead; }
+    let mut sum: u32 = 0;
+    for k: usize in 0..<COLOURS {
+        match slide_word(window as []const u8, palette - window_from + 4 * k) {
+            SlideWord::Outside => { return Shown::NotRead; }
+            SlideWord::Word(rgb) => {
+                colours[k] = rgb;
+                sum = sum * 31 + rgb + 1;
+            }
+        }
+    }
+    for y: usize in 0..<shape.height {
+        match slide_line(deck, number, y as u32) {
+            SlideOffset::Outside => { return Shown::NoSuchSlide; }
+            SlideOffset::At(start) => {
+                if (window_holds(file, start, line_bytes) == false) { return Shown::NotRead; }
+                line_copy(pixels + y * shape.line,
+                          ((window as *u8) as usize) + (start - window_from), line_bytes);
+            }
+        }
+    }
+    for k: usize in 0..<COLOURS { fb_colour_put(k, colours[k]); }
+    if (fb_colours_set(fd) == false) { return Shown::NoColours; }
+    // Every 8th line and the last one, as scripts/slides.py's shown_sum.
+    for y: usize in 0..<shape.height {
+        if ((y & 7) == 0 || y == shape.height - 1) {
+            sum = line_sum(pixels + y * shape.line, line_bytes, sum);
+        }
+    }
+    return Shown::Sum(sum);
+}
+
+// 0, or the program's exit status.
+private fn show_and_say(file: usize, fd: usize, pixels: usize, shape: FbShape,
+                        deck: SlideDeck, number: u32) -> usize !{unsafe} {
+    match show(file, fd, pixels, shape, deck, number) {
+        Shown::NoSuchSlide => { return stop("no such slide"); }
+        Shown::NotRead => { return stop("the file cannot be read"); }
+        Shown::NoColours => { return stop("no palette"); }
+        Shown::Sum(sum) => {
+            slides_draws = slides_draws + 1;
+            put("slide ");
+            put_number((number + 1) as usize);
+            put("/");
+            put_number(slide_count(deck) as usize);
+            put(" draw ");
+            put_number(slides_draws);
+            put(" sum ");
+            put_digits(sum as usize, 16, 8);
+            put("\n");
+            put("> \n");
+            return 0;
+        }
+    }
+}
+
+fn program_main(stack: *usize) -> usize !{unsafe} {
+    let file: usize = file_open("/slides.tks", 0);
+    if (file > 100) { return stop("no slide file"); }
+    let length: usize = file_seek(file, 0, SEEK_END);
+    if (length == NO_POSITION || window_holds(file, 0, 1) == false) {
+        return stop("the file cannot be read");
+    }
+    let mut deck: SlideDeck = match slide_deck_open_head(window as []const u8, length) {
+        SlideDeckOpen::Ready(found) => { found }
+        SlideDeckOpen::TooShort => { return stop("file too short"); }
+        SlideDeckOpen::WrongMagic => { return stop("wrong magic"); }
+        SlideDeckOpen::WrongVersion(version) => { return stop("wrong version"); }
+        SlideDeckOpen::BadShape => { return stop("bad shape"); }
+        SlideDeckOpen::BadCount(count) => { return stop("bad count"); }
+        SlideDeckOpen::BadLength => { return stop("bad length"); }
+    };
+    let fd: usize = fb_open();
+    if (fd > 100) { return stop("no framebuffer"); }
+    let mut shape: FbShape = match fb_shape(fd) {
+        FbShapeResult::NoVariable => { return stop("no framebuffer shape"); }
+        FbShapeResult::NoFixed => { return stop("no framebuffer shape"); }
+        FbShapeResult::Shape(found) => { found }
+    };
+    if (slide_width(deck) as usize != shape.width
+        || slide_height(deck) as usize != shape.height
+        || slide_depth(deck) as usize != shape.depth
+        || slide_palette_entries(deck) != COLOURS) {
+        return stop("the framebuffer has another shape");
+    }
+    let pixels: usize = fb_map(fd, shape.bytes, PROT_READ_WRITE, 0);
+    if (pixels % PAGE_BYTES != 0) { return stop("the framebuffer cannot be mapped"); }
+    if (single_keys() == false) { return stop("no terminal"); }
+    let mut current: u32 = 0;
+    let mut failed: usize = show_and_say(file, fd, pixels, shape, deck, current);
+    while (failed == 0) {
+        match key_read() {
+            UserKey::Ended => { return stop("no more keys"); }
+            UserKey::Key(pressed) => {
+                match slide_key(deck, current, pressed) {
+                    SlideKey::Ignored => {}
+                    SlideKey::Show(number) => {
+                        current = number;
+                        failed = show_and_say(file, fd, pixels, shape, deck, current);
+                    }
+                }
+            }
+        }
+    }
+    return failed;
+}

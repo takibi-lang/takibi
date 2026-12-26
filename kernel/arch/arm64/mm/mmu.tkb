@@ -453,16 +453,8 @@ fn mmu_process_stack_readable(
 // block is whole runs and under 2 MiB, so at most two 2 MiB blocks hold
 // it; each gets an L3 page from kernel_identity_stack_l3_tables unless it
 // is the text block, whose L3 page already exists.
+// static_stack_page_is_guard (kernel/kernel/stack_symbols.tkb) says which.
 extern symbol kernel_identity_stack_l3_tables;
-const KERNEL_STATIC_STACK_RUN_BYTES: usize = 0x8000;
-
-// Whether a physical page of the identity is a static stack's guard.
-fn mmu_identity_page_is_stack_guard(pa: usize) -> bool {
-    let low: usize = boot_stack_run_bottom;
-    let high: usize = percpu_stack_end;
-    return pa >= low && pa < high
-        && (pa - low) % KERNEL_STATIC_STACK_RUN_BYTES == 0;
-}
 
 // One L3 page for the 2 MiB block at block_base: text pages read-only and
 // executable, guard pages invalid, everything else RW execute-never.
@@ -474,7 +466,7 @@ private fn mmu_init_identity_l3(l3: usize, block_base: usize) {
         // last text page holds no data.
         if (pa >= kernel_text_start && pa < kernel_text_end) {
             mmu_table_entry_write(l3, i, pa | KERNEL_PAGE_TEXT_RX);
-        } else if (mmu_identity_page_is_stack_guard(pa)) {
+        } else if (static_stack_page_is_guard(pa)) {
             mmu_table_entry_write(l3, i, 0);
         } else {
             mmu_table_entry_write(l3, i, pa | KERNEL_PAGE_RW_XN);

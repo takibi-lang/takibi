@@ -1,4 +1,5 @@
 use "kernel/lib/slide_deck.tkb";
+use "kernel/tests/riscv32_core/program/fb_line.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/uart.tkb";
 
@@ -113,10 +114,55 @@ fn one_bit(copy: borrow &mut Deck) {
     show_line("one bit line 1", slide_line(deck, 0, 1));
 }
 
-fn app_main() {
+// The viewer's copy and sum of a line, at every distance of both ends from a
+// multiple of 4, against one byte at a time. The lengths are 0 to 7 and 16 to 23,
+// with and without a block of 16; the interpreter's limit leaves out the rest.
+fn line_byte(index: usize) -> u32 { return ((index * 37 + 1) & 0xFF) as u32; }
+
+fn lines_agree() -> bool !{unsafe} {
+    let mut line: [u32; 7];
+    for k: usize in 0..<7 {
+        line[k] = line_byte(4 * k) | (line_byte(4 * k + 1) << 8)
+            | (line_byte(4 * k + 2) << 16) | (line_byte(4 * k + 3) << 24);
+    }
+    let mut screen: [u32; 7];
+    for k: usize in 0..<7 { screen[k] = 0; }
+    let to: usize = (screen as *u32) as usize;
+    let from: usize = (line as *u32) as usize;
+    for ends: usize in 0..<16 {
+        for step: usize in 0..<16 {
+            let length: usize = step + (step / 8) * 8;
+            for k: usize in 0..<7 { screen[k] = 0xEEEEEEEE; }
+            let start: usize = ends / 4;
+            line_copy(to + ends % 4, from + start, length);
+            let mut sum: u32 = 7;
+            for k: usize in 0..<7 {
+                for lane: usize in 0..<4 {
+                    let at: usize = 4 * k + lane;
+                    let shift: u32 = (8 * lane) as u32;
+                    let seen: u32 = (screen[k] >> shift) & 0xFF;
+                    let index: usize = start + (at - ends % 4);
+                    if (at < ends % 4 || at >= ends % 4 + length) {
+                        if (seen != 0xEE) { return false; }
+                    } else {
+                        if (seen != line_byte(index)) { return false; }
+                        sum = sum * 31 + seen + 1;
+                    }
+                }
+            }
+            if (line_sum(to + ends % 4, length, 7) != sum) { return false; }
+        }
+    }
+    return true;
+}
+
+fn app_main() !{unsafe} {
     let mut copy: Deck;
     zero_fill(copy.bytes as []u8);
     if (slice_copy(copy.bytes as []u8, file as []const u8) != SLIDE_FILE_BYTES) { return; }
+    // Slide 1's first pixels are one colour; these are not.
+    if (lines_agree()) { uart_puts("lines: agree\n"); }
+    else { uart_puts("lines: differ\n"); }
     let whole: usize = SLIDE_FILE_BYTES;
     say(&copy, "whole", whole);
     say(&copy, "one byte short", whole - 1);
@@ -147,6 +193,17 @@ fn app_main() {
         _ => { uart_puts("test error\n"); return; }
     };
     let mut deck: SlideDeck = opened;
+    // A reader that has the header alone and is told the file's length.
+    uart_puts("header alone: ");
+    match slide_deck_open_head(bytes[0..<32], SLIDE_FILE_BYTES) {
+        SlideDeckOpen::Ready(same) => { uart_print(slide_count(same)); uart_puts("\n"); }
+        _ => { uart_puts("refused\n"); }
+    }
+    uart_puts("a byte short: ");
+    match slide_deck_open_head(bytes[0..<32], SLIDE_FILE_BYTES - 1) {
+        SlideDeckOpen::TooShort => { uart_puts("too short\n"); }
+        _ => { uart_puts("test error\n"); }
+    }
     show_word("slide 0 colour 0", slide_palette(bytes, deck, 0, 0));
     show_word("slide 2 colour 15", slide_palette(bytes, deck, 2, 15));
     show_word("slide 0 colour 16", slide_palette(bytes, deck, 0, 16));

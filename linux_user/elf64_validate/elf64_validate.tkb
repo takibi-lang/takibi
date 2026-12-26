@@ -3,6 +3,7 @@
 
 use "kernel/lib/atomic_word.tkb";
 use "linux_user/common/elf64_validate.tkb";
+use "kernel/fs/elf_plan.tkb";
 use "kernel/fs/elf64.tkb";
 
 struct Image align(8) {

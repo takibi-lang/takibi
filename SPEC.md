@@ -893,6 +893,26 @@ skips it; they do not count as effects on every path.
   exactly. **`packed be`** additionally auto-promotes eligible fields to
   `u16be`/`u32be` (see "Endian-Aware Integer Types" below) -- pure sugar,
   not a distinct mechanism.
+- **A `packed` struct has alignment 1** unless it declares `align(N)`
+  (GitHub issue #2160). A field at offset F of a place aligned to A is
+  aligned to the largest power of two that divides both; the same holds for
+  an element of an array field, with the element's size. That is the proven
+  alignment, and it is worked out per target:
+  - A field is read and written with its proven alignment. Below the
+    alignment of its type this costs several accesses on riscv32 and in
+    AArch64 code that an `!{mmu_off}` function reaches: bytes, for a word.
+  - `&p.f`, `&p.a[i]`, an array field as a pointer, `p.a as []T` and
+    `p.a[x..<y]` are compile errors when the proven alignment is below that
+    of the type they give, since a `*T`, a `&T` and a `[]T` carry no doubt
+    about their alignment. So is an atomic operation, which takes `&p.f`.
+    Bytes can always be addressed. Copy the value, or declare `align(N)`.
+  - An `io` field, and a field reached through `*io P`, is one access and
+    must stay whole: a proven alignment below its type's is a compile error.
+  - `align(N)` of the struct is a promise about every address the struct is
+    used at. The compiler keeps it for variables, elements and fields. A cast
+    of an address to `*P` makes it without a check, as a cast to `*u32`
+    promises a multiple of 4. A header overlay cannot make it (see "Header
+    overlays"). `align(N)` on one variable of the type proves nothing here.
 - **`align(N)`** (N a power of two) aligns every variable, every element
   of a `[Name; K]` array, and every embedded field of that struct type to
   N bytes, with tail padding automatically appended so
@@ -3296,7 +3316,10 @@ function that restores exactly a state its caller saved -- the kernel's
 trusts that claim. While a marked guard is live, calling a function from
 which `msr_daifclr_irq` is reachable through resolved direct calls, without
 passing through a `restores_saved_irq` function, is a compile error naming
-the guard. So is calling `msr_daifclr_irq` directly or calling through a
+the guard. On riscv32 the same holds for `csrw_sstatus` and `csrw_sie`
+(#2228): one write masks or unmasks as its value says, which is not judged,
+so a function that only masks declares `masks_irq`. So is calling one of
+these instructions directly or calling through a
 function pointer whose target may be unknown. This also applies when a direct
 callee contains an indirect call. A guard passed to the
 call is being released rather than held across it, and is not counted. This
@@ -3358,7 +3381,8 @@ row may carry it. Reaching it is a compile error in three places:
   unless the guard is passed to the call (the callee holds it and is checked
   the same way);
 - after a bare mask on the same path: `msr_daifset_irq` or a `masks_irq`
-  function reached with no guard, or a save (`mrs_daif`, as `mutex_irq_save` does) whose
+  function reached with no guard, or a save (`mrs_daif`, as `mutex_irq_save` does,
+  or `csrr_sstatus` outside a `csrw_sstatus` argument) whose
   `restores_saved_irq` restore has not yet run. Saves nest; an inner restore
   leaves IRQs masked. Branches join as "may be masked", and so do the ways
   past the right operand of `&&` and `||`; a loop body's end
@@ -4142,6 +4166,12 @@ length mismatch shows up only in the return value, never as a trap);
 `slice_eq(a, b) -> bool` is `false` on a length mismatch, `true` iff
 every element matches. Both names are reserved (defining a `fn`/`extern
 fn` with either name is a compile error).
+How many bytes one access of `slice_copy` or `zero_fill` moves is not
+specified, but the result is always that of moving the elements forward one
+by one: elements that are integers narrower than a machine word may
+move a word at a time (GitHub issue #2517; not on AArch64). No such access
+is misaligned or touches memory outside the slices. A reader on another core
+can therefore see any mixture of old and new elements, as before.
 
 **Subtyping**: a slice with a larger proven minimum is a subtype of one
 with a smaller minimum (passable wherever the smaller minimum is
@@ -5104,7 +5134,7 @@ translation), `sfence_vma_asid(asid)` (one address space's non-global
 translations) and `sfence_vma_va(va)` (one page, every address space; #1841); and one CSR read `csrr_<csr>() -> usize` or write
 `csrw_<csr>(v: usize)` per CSR, never a CSR chosen by an operand:
 `csrr_sstatus`, `csrw_sstatus`, `csrr_sie`, `csrw_sie`, `csrr_sip`, `csrw_sip`,
-`read_tp` (#1675: the hart id in `tp`), `csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
+`read_tp` (#1675: `tp`, which names the hart), `csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
 `csrw_sepc`, `csrr_scause`, `csrr_stval`, `csrr_satp`, `csrw_satp`,
 `csrr_time`, `csrr_timeh`, `csrw_stimecmp`, `csrw_stimecmph` (Sstc, #1671).
 `csrw_satp`, `sfence_vma_asid` and `sfence_vma_va` are counted raw sites
@@ -6533,35 +6563,50 @@ moved across functions.
   hand-written assembly body. `after_switch` is optional and has the same
   masked, post-SP-switch `fn(usize)` contract as on `exception_entry`.
 - On `riscv32*` targets (GitHub issue #1671) `exception_entry` takes only
-  `frame`, `dispatch` and `after_switch`, and `exception_restore` takes
+  `frame`, `dispatch`, `after_switch` and the stack-guard keys (below), and
+  `exception_restore` takes
   `frame` and `after_switch`; every other key is a type error naming the
   target. The frame struct must be `struct
   packed` with exactly the `usize` fields `x1`..`x31` (x0 is hardwired
   zero), `sepc`, `sstatus`, `scause`, `stval`, `kernel_tp`, in any order; the
   allocation is rounded to 16 bytes. The entry saves every field, `x2` as
   the interrupted `sp`, clears `s0`, calls `dispatch` with the frame
-  address in `a0`, moves `sp` to the returned frame, writes `sepc` and
+  address in `a0`, clears `sstatus.SIE`, which `dispatch` may have set
+  (#1844), moves `sp` to the returned frame, writes `sepc` and
   `sstatus` back, reloads the registers with `x2` last, and executes
   `sret`. The trap already cleared `sstatus.SIE`, and the saved `sstatus`
-  carries SIE = 0, so the sequence runs masked. With `after_switch`, the
-  entry clears `sstatus.SIE` again after `dispatch`, moves `sp`, and calls
-  the hook with the new `sp`, clears SIE once more and restores (#1841);
-  without it, `dispatch` must return with SIE clear. `exception_restore` takes
+  carries SIE = 0, so the save and the restore run masked. The entry also
+  clears `sstatus.SUM`, which a trap leaves as it was, so `dispatch` never
+  runs with user pages open; the frame keeps the interrupted value and the
+  restore writes it back (#2065). Every restore begins with an `sc.w` to the
+  frame, which ends a load reservation of the interrupted context: `sret`
+  need not end it (#2064). With
+  `after_switch`, the entry calls the hook with the new `sp`, clears SIE
+  once more and restores (#1841). `exception_restore` takes
   the frame address in `a0`, clears `sstatus.SIE` before moving `sp`, calls
   its `after_switch` in the same way, and runs the same restore. Both
   follow the RISC-V `sscratch` convention: it holds the kernel stack top while the hart runs in U and 0 while it runs
   in S. The entry swaps `sp` with `sscratch` and swaps back if the result
   is 0 (a trap from S); after the save it reads and zeroes `sscratch`, so
   the `x2` field is the interrupted user `sp` (from U) or the kernel `sp`
-  above the frame (from S). A restore whose saved `sstatus.SPP` is 0 (a
+  above the frame (from S). The saved `sstatus.SPP` tells the two apart
+  there, since a program may trap with `sp` = 0 (#2063). A restore whose saved `sstatus.SPP` is 0 (a
   return to U) first writes the address just above the frame into
   `sscratch`, so a frame resumed into U must sit at the top of its kernel
   stack. Boot code sets `sscratch` to 0 before the first trap. `tp` is the
-  hart's kernel value (its hart id, `read_tp()`) while it runs in S (#1675):
+  hart's kernel value (`read_tp()`) while it runs in S (#1675): the byte
+  distance of this hart's stacks from hart 0's, as `TPIDR_EL1` holds it on
+  AArch64 (#2511), from which a kernel also gets its hart id;
   a return to U first stores `tp` into the frame's `kernel_tp` word, before
   the return interval, and an entry from U reloads `tp` from the new
   frame's `kernel_tp`, which is the same word because both frames sit at
   the top of the kernel stack. Boot code sets `tp` before the first trap.
+  The stack guard (#2511) has the three keys and the stack discipline
+  described above: the handler runs on the stack whose top is
+  `stack_guard_stack + tp`. The shift must be a bit position in a 32-bit
+  address. Only a trap from
+  S is tested, before anything is stored: a trap from U starts at the top of
+  its kernel stack. The handler runs with `sstatus.SIE` clear.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding

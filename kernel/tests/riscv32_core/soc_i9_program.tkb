@@ -1,0 +1,18 @@
+// GitHub issue #1628, work item 4: /dev/fb0 on the takibi-hardware SoC, with
+// the program that riscv32-core-qemu runs, which draws through a mapping.
+// riscv32-core-soc-slides decodes what the SoC's HDMI pins then send.
+//
+// Current limitations (2026-12-24): those of soc_i9_run.tkb.
+use "kernel/tests/riscv32_core/soc_i9_run.tkb";
+use "kernel/tests/riscv32_core/core_program.tkb";
+use "kernel/kernel/process.tkb";
+
+// Written by the runner before every compile.
+private let program_file = embed_file("kernel/build/riscv32_core/program.elf");
+
+#[test_only]
+fn main(hartid: usize, dtb: usize) !{unsafe} {
+    soc_i9_start(dtb);
+    core_program_start(kernel_process_init_create(), program_file as []const u8, bs"first\0");
+    core_program_run();
+}

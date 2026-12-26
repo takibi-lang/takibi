@@ -25,7 +25,10 @@ type role =
   | Plain
   | Irq_unmask    (* msr DAIFClr: the IRQ flow rule's restore (#351, #809) *)
   | Irq_mask      (* msr DAIFSet: its mask *)
-  | Irq_save      (* mrs DAIF: the saved mask a restore puts back *)
+  | Irq_save      (* mrs DAIF, csrr sstatus: the saved mask a restore puts
+                     back *)
+  | Irq_write     (* csrw sstatus, csrw sie: masks or unmasks, as the value
+                     says (#2228) *)
 
 (* GitHub issue #1548: the architectures a row can lower on. A triple
    outside these, or an architecture the row lists no asm for, rejects the
@@ -160,9 +163,9 @@ let all = [
   (* GitHub issue #1548: the S-mode CSRs trap entry and the MMU need. A
      satp write changes what every address means: a raw site, like
      msr_ttbr0_el1. *)
-  csrr "sstatus"; csrw "sstatus";
-  csrr "sie"; csrw "sie";
-  (* GitHub issue #1675: the running hart's id, which entry.S puts in tp
+  { (csrr "sstatus") with role = Irq_save }; { (csrw "sstatus") with role = Irq_write };
+  csrr "sie"; { (csrw "sie") with role = Irq_write };
+  (* GitHub issues #1675, #2511: which hart runs, as entry.S puts it in tp
      and the generated trap entry restores on a trap from U. LLVM never
      allocates tp, so it survives compiled code. *)
   rv_bare_read "read_tp" "mv $0, tp";
@@ -240,7 +243,12 @@ let raw_site_names =
   List.filter_map (fun spec ->
     if spec.raw_site then Some spec.name else None) all
 
-(* The IRQ flow rule's three names (#351, #809), read by role. *)
+(* The IRQ flow rules' names (#351, #809), read by role. *)
 let irq_unmask = name_with_role Irq_unmask
 let irq_mask = name_with_role Irq_mask
-let irq_save = name_with_role Irq_save
+let is_irq_save name = List.mem name (names_with_role Irq_save)
+
+(* GitHub issue #2228: the instructions after which IRQs may be open. *)
+let is_irq_write name = List.mem name (names_with_role Irq_write)
+let unmasking = irq_unmask :: names_with_role Irq_write
+let may_unmask name = List.mem name unmasking
