@@ -3272,3 +3272,18 @@ stacks and the framebuffer their addresses, so the allocator keeps its pages.
 That is pselect6, FIONREAD, the walk of a user range and the checks by page,
 which main brought. The deepest path of the RPi5 debug kernel is 10208 bytes,
 which is all of its budget. Adopted.
+
+## The riscv32 line on main f5e480966 (linked images)
+
+The whole line against f5e480966 (arm64, `scripts/space_delta.py`), and the
+joined line against the line before this join (riscv32). arm64: text grows by
+4800 bytes in the QEMU kernel and 4968 in the RPi5 kernel, 4800 and 4952 in the
+production images; data by 8 bytes. ext2_file_maps (4992 bytes, #2521) is the
+only new object in BSS; with page alignment it moves the first allocator page
+of the QEMU kernel up by 8 pages, and that of the RPi5 kernel not at all.
+riscv32, the images of the core lane: 16860 bytes of text and read-only data
+and 9856 bytes of BSS more in the kernel image and in the slides image. Of the
+BSS, 8296 are the one set of block_store that main keeps there, and 1544 are
+file_lock_cell. Main brought all of it. The deepest path of the RPi5 debug
+kernel is 10160 bytes of a budget of 10208. The join adds no page pool,
+allocation class or lifetime. Adopted.

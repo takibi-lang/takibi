@@ -3,10 +3,10 @@
   "event": "incremental",
   "decision": "measured",
   "source_sha256": "8e068d88d39cd2c042dd9b7cb76b324246e419371b1af4394c095b41a3b9b09b",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto f5e48096: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). The riscv32 line on main 5f3b35b3b, #2521 (the ext2 file map) with it: linked QEMU and RPi5 kernels, self-test and production, against 5f3b35b3b, and the riscv32 core lane's images against the line before the join.",
+  "workload": "The riscv32 line on main f5e480966: linked QEMU and RPi5 kernels, self-test and production, against f5e480966 (scripts/space_delta.py), and the riscv32 core lane's images against the line before the join.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. arm64: text +4512 bytes (QEMU) and +4792 (RPi5), BSS +4992 for ext2_file_maps (1248 for each of four ext2 slots), the allocator starts where it did. riscv32: text and read-only data +9532 bytes in the kernel image, BSS unchanged. The join adds no page pool, allocation class or lifetime.",
+  "assessment": "Accepted. arm64: text +4800 bytes (QEMU) and +4968 (RPi5), BSS +4992 for ext2_file_maps (1248 for each of four ext2 slots). riscv32: text and read-only data +16860 bytes and BSS +9856 in the kernel image, all of it main's: one set of block_store, and file_lock_cell. The join adds no page pool, allocation class or lifetime.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }

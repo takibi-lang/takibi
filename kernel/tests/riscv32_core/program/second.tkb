@@ -1,5 +1,5 @@
 // GitHub issue #1563: the program that program/exec.tkb runs by its path,
-// /bin/second. It looks at what execve left it: its arguments, an empty
+// /bin/second. It looks at what execve left it: its arguments, its
 // environment, its own memory, the descriptors and the signals. It ends with 50,
 // or with the step that failed. With two arguments it runs itself again with one,
 // and then it only ends, with 51.
@@ -45,8 +45,9 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
         same(bytes_at(stack[2]), "two words") == false || same(bytes_at(stack[3]), "") == false) {
         return 11;
     }
-    // No environment (#2091).
-    if (stack[5] != 0) { return 12; }
+    // The environment that exec.tkb gave, one string (#2091).
+    if (stack[5] == 0) { return 12; }
+    if (same(bytes_at(stack[5]), "PLACE=here") == false || stack[6] != 0) { return 12; }
     for k: usize in 0..<ZEROS {
         if (zeros[k] != 0) { return 13; }
     }

@@ -7,8 +7,6 @@
 // that failed, and the program ends with 62 when every part passed.
 //
 // Current limitations (2026-12-24):
-// - execve gives the new program no environment, whatever it is asked for
-//   (#2091); second.tkb checks that it finds an empty one.
 // - The descriptors to close are a pipe's: openat ignores O_CLOEXEC (#1728).
 use "kernel/tests/riscv32_core/program/user.tkb";
 
