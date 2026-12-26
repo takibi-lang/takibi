@@ -36,7 +36,10 @@ tag, status = args
 module = tmp / 'Integers.tla'
 module.write_text(tag)
 control = Path(os.environ['TLC_CONTROL'])
-(control / (tag + '.ready')).write_text(str(tmp))
+# Renamed into place: the parent reads the marker as soon as it exists.
+unnamed = control / (tag + '.writing')
+unnamed.write_text(str(tmp))
+os.replace(unnamed, control / (tag + '.ready'))
 deadline = time.monotonic() + 5
 while not (control / 'release').exists():
     if time.monotonic() > deadline:
