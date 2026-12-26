@@ -22,7 +22,7 @@ Each row records where it came from. The periods are not equally complete:
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
 | `audit` | 2967 | 2026-10-12 .. 2026-12-26 | a row of a session audit's defect table (complete from 2026-10-11) |
-| `issue+commit` | 474 | 2026-08-27 .. 2026-12-26 | reconstructed from a closed issue's Found-by and its closing commit only |
+| `issue+commit` | 476 | 2026-08-27 .. 2026-12-26 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
 
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 771 |
 | linux_user | 25 |
 | model | 53 |
-| test | 545 |
+| test | 547 |
 | tooling | 646 |
 | docs | 104 |
 | hardware | 14 |
@@ -98,8 +98,8 @@ every total and trend below leaves them out.
 | type-error | 74 |
 | compiler-lint | 35 |
 | runtime-check | 11 |
-| test | 835 |
-| qemu | 60 |
+| test | 836 |
+| qemu | 61 |
 | hardware | 63 |
 | review | 1745 |
 | design | 11 |
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 544 |
 | compiler lint | 32 |
 | model check | 70 |
-| build check | 837 |
-| test | 704 |
+| build check | 838 |
+| test | 705 |
 | none | 647 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 389 | 222 | 7 | 10 | 144 | 272 | 28 | 6 | 9 | 0 | 0 | 1087 |
+| 2026-12 | 389 | 222 | 7 | 10 | 146 | 272 | 28 | 6 | 9 | 0 | 0 | 1089 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 11 | 19 | 2 | 222 | 15 | 27 | 790 | 1 | 1087 |
+| 2026-12 | 11 | 19 | 2 | 223 | 16 | 27 | 790 | 1 | 1089 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 278 | 21 | 13 | 287 | 325 | 163 | 1087 |
+| 2026-12 | 278 | 21 | 13 | 288 | 326 | 163 | 1089 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1039,3 +1039,5 @@ every total and trend below leaves them out.
 | D5095 | 2026-12-26 | kernel | setting an action that ignores a signal cleared it from the process only, so one that tgkill had sent to a thread stayed pending | test | #2375 |
 | D5096 | 2026-12-26 | kernel | a thread kept the mark of a signal that another way had taken, and its next futex wait could answer EINTR with no handler run | none | #2375 |
 | D5097 | 2026-12-26 | kernel | execve kept the address that set_tid_address had named in the old image, and the exit wrote a zero there in the new one | none | #2373 |
+| D5098 | 2026-12-26 | test | the rollover lane asked for one ASID in every core that runs a process, but the boot's fixtures run on core 0 alone, so no thread was installed beside another and the check could not fail | test | #2373 |
+| D5099 | 2026-12-26 | test | the control of the rollover driver read the compiler's struct table, so it failed in a tree without a build | build check | #2373 |
