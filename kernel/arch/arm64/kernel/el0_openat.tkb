@@ -1,0 +1,20 @@
+// openat(2) of the EL0 fixtures from a byte slice (GitHub issue #2137). The
+// kernel reads a path up to its NUL. So the last byte of the slice must be
+// one, and the kernel reads only bytes that the caller may read. A slice that
+// is empty or ends otherwise is refused with ENOSYS, before any call.
+//
+// Current limitations (2026-12-26):
+// - The kernel's side is trusted, as in el0_write.tkb.
+// - A check that only asks whether the call failed cannot tell this refusal
+//   from the kernel's: it names the errno that it expects.
+// - The refusal is a number in the text: a constant takes a symbol in every
+//   program of the fixture image, which has few free blocks.
+
+inline fn el0_openat(directory: usize, path: borrow []const u8, flags: usize,
+                     mode: usize) -> usize !{unsafe} {
+    // Of an empty slice `last` wraps, and the first test refuses it.
+    let last: usize = path.len - 1;
+    if (last >= path.len || path[last] != 0) { return 0xFFFFFFFFFFFFFFDA; } // -ENOSYS
+    // The path ends inside the slice.
+    return unsafe { svc5(56, directory, path as *u8 as usize, flags, mode, 0) };
+}

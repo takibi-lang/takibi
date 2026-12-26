@@ -1,5 +1,6 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
+use "kernel/arch/arm64/kernel/el0_openat.tkb";
 /* Close-on-exec across execve: two static-PIE EL0 programs linked from this
  * one object, kept free of writable globals and compiled with trap sites rejected.
  *
@@ -25,7 +26,6 @@ const SEEK_END: usize = 2;
 // The ext2 fixture installs kernel/tests/ext2/hello.txt at /hello.txt.
 const HELLO_FIXTURE_LENGTH: usize = 16;
 const CLOSE_SYSCALL: usize = 57;
-const OPENAT_SYSCALL: usize = 56;
 const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const EXECVE_SYSCALL: usize = 221;
@@ -51,8 +51,7 @@ private fn cloexec_say(line: borrow []const u8) !{unsafe} {
 }
 
 fn cloexec_probe() !{unsafe} {
-    let source: usize = unsafe { svc5(OPENAT_SYSCALL, 0, "/hello.txt" as *u8 as usize,
-                             0, 0, 0) };
+    let source: usize = el0_openat(0, bs"/hello.txt\0", 0, 0);
     if (svc5_plain(FCNTL_SYSCALL, source, F_SETFD, FD_CLOEXEC, 0, 0) != 0) {
         cloexec_say(bs"cloexec: could not flag the source descriptor\n");
         svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);

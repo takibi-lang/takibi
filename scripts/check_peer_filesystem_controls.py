@@ -122,7 +122,10 @@ def problems(tree: dict[str, str]) -> list[str]:
     if "workload_busy_secondary_candidate" in process or \
             "workload_busy_primary_candidate" in process:
         result.append("scheduler still carries a per-pid placement policy")
-    for operation in ("OPENAT_SYSCALL", "READ_SYSCALL", "CLOSE_SYSCALL"):
+    # Both readers open the file afresh, each through the wrapper (#2137).
+    if payload.count('el0_openat(0, bs"/peer-read.bin\\0", 0, 0)') != 2:
+        result.append("a reader of the peer payload no longer opens the file")
+    for operation in ("READ_SYSCALL", "CLOSE_SYSCALL"):
         if operation not in payload:
             result.append(f"peer payload no longer performs {operation}")
     for shape in (
@@ -190,6 +193,10 @@ def main() -> int:
             "kernel/arch/arm64/kernel/peer_read.tkb",
             "if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_READ_READY_TAG,",
             "if (false) {"),
+        "reader open": (
+            "kernel/arch/arm64/kernel/peer_read.tkb",
+            'PEER_CORE_READY_TAG, 0, 0, 0, 0);\n        let fd: usize = el0_openat(0, bs"/peer-read.bin\\0", 0, 0);',
+            'PEER_CORE_READY_TAG, 0, 0, 0, 0);\n        let fd: usize = 0;'),
         "qemu stop": ("scripts/run_kernel_qemutest.sh", "--stop-marker", "--old-stop-marker"),
     }
     for name, (path, old, new) in mutations.items():

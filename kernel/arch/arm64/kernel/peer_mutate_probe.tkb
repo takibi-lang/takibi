@@ -2,6 +2,7 @@ use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
+use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* The three ext2 directory mutations on a peer (GitHub issue #597). A
@@ -27,7 +28,6 @@ const EXIT_SYSCALL: usize = 93;
 const MKDIRAT_SYSCALL: usize = 34;
 const UNLINKAT_SYSCALL: usize = 35;
 const RENAMEAT_SYSCALL: usize = 38;
-const OPENAT_SYSCALL: usize = 56;
 const CLOSE_SYSCALL: usize = 57;
 const READ_SYSCALL: usize = 63;
 const LINUX_O_WRONLY: usize = 1;
@@ -128,8 +128,7 @@ private fn peer_mutate_truncate_race() !{unsafe} {
     }
     peer_mutate_back_on_cpu1();
     for round: usize in 0..<PEER_TRUNCATE_ROUNDS {
-        let fd: usize = unsafe { svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
-                             path_address, LINUX_O_CREAT_WRONLY, 0x180, 0) };
+        let fd: usize = el0_openat(LINUX_AT_FDCWD, path, LINUX_O_CREAT_WRONLY, 0x180);
         if (fd >= PEER_MUTATE_ERROR_FLOOR) {
             peer_mutate_fail(bs"peer-mutate: /peer-truncate did not open\n");
         }
@@ -177,8 +176,7 @@ fn peer_mutate() !{unsafe} {
     }
     let file: []const u8 = bs"/mutable.txt\0";
     let mut original: [u8; 64];
-    let read_fd: usize = unsafe { svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
-                              file as *u8 as usize, 0, 0, 0) };
+    let read_fd: usize = el0_openat(LINUX_AT_FDCWD, file, 0, 0);
     if (read_fd >= PEER_MUTATE_ERROR_FLOOR) {
         peer_mutate_fail(bs"peer-mutate: /mutable.txt did not open for reading\n");
     }
@@ -188,8 +186,7 @@ fn peer_mutate() !{unsafe} {
         peer_mutate_fail(bs"peer-mutate: /mutable.txt was not a small file\n");
     }
     if (length < 64) {
-        let write_fd: usize = unsafe { svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
-                                   file as *u8 as usize, LINUX_O_WRONLY, 0, 0) };
+        let write_fd: usize = el0_openat(LINUX_AT_FDCWD, file, LINUX_O_WRONLY, 0);
         if (write_fd >= PEER_MUTATE_ERROR_FLOOR) {
             peer_mutate_fail(bs"peer-mutate: /mutable.txt did not open for writing\n");
         }

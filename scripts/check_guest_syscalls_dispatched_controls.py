@@ -8,6 +8,7 @@ from check_guest_syscalls_dispatched import (
     EXPECTED_ENOSYS, RV32_ABSENT, RV32_TKB, RV32_UNSERVED, SYSCALL_TKB, kernel_sources, problems)
 from pass_line import report_pass
 
+OPENAT = 'kernel/arch/arm64/kernel/el0_openat.tkb'
 PROBE = 'kernel/arch/arm64/kernel/protocol_trace_probe.tkb'
 ASM = 'kernel/arch/arm64/kernel/signal_boundary_asm.S'
 C_WORKLOAD = 'kernel/benchmarks/service_space/workload.c'
@@ -49,6 +50,9 @@ def main() -> int:
         'wrapper that issues a second number the check cannot read': {
             PROBE: probe + '\nfn svc5_control(number: usize, a: usize) {\n'
                            '    svc5(number, a, 0, 0, 0, 0);\n    svc5(a, 0, 0, 0, 0, 0);\n}\n'},
+        # D5066: the call rewritten to the wrapper itself, which compiled.
+        'el0 wrapper that calls itself': {
+            OPENAT: replace_once(sources[OPENAT], 'svc5(56, ', 'el0_openat(')},
         'forwarding function without the svc name': {
             PROBE: probe + '\nfn control(number: usize, a: usize) {\n'
                            '    svc5(number, a, 0, 0, 0, 0);\n}\n'},

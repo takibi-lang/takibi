@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_fail.tkb";
+use "kernel/arch/arm64/kernel/el0_openat.tkb";
 /* Refused nested execs must leave the child alive and able to exec again.
  * Run on core 0 and a peer after the existing init.sh evidence fixtures.
  */
@@ -133,7 +134,7 @@ fn nested_exec_probe() !{unsafe} {
     args[4] = 0;
     if (nested_check_executable_link(32) == false ||
         nested_check_executable_link(4) == false) { nested_fail(src_loc()); }
-    let zero: usize = unsafe { svc5(56, 0, "/dev/zero" as *u8 as usize, 0, 0, 0) };
+    let zero: usize = el0_openat(0, bs"/dev/zero\0", 0, 0);
     let inherited_zero: usize = 41;
     if (zero >= 0xFFFFFFFFFFFFF000 ||
         svc5_plain(24, zero, inherited_zero, 0, 0, 0) != inherited_zero ||

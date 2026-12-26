@@ -18,6 +18,8 @@ Guest forms collected (lexical, comments stripped):
   that is neither is refused, so a new form cannot slip past. A wrapper named
   `svcN_NAME(number: usize, ...)` may forward its own `number`; its calls are
   read in the same way as those of `svcN`.
+  An `el0_*.tkb` file holds one `svc5` call (D5066: a rewritten wrapper that
+  called itself compiled).
 - `.S` and `.c` under kernel/: `mov x8, #N` immediately before `svc #0`, and
   in a C file that contains `svc #0`, `call(N, ...)` of its raw-ABI wrapper.
 Kernel side: `number == N` and `number == NAME` inside the dispatch function,
@@ -74,6 +76,7 @@ SVC_RE = re.compile(r"\bsvc[0-9]+(?:_\w+)?\(\s*([^,()]+?)\s*,")
 # A wrapper's header up to and with the call that forwards its number.
 FORWARD_RE = re.compile(r"\bfn\s+svc[0-9]+_\w+\(\s*number\s*:\s*usize\s*,"
                         r"(?:(?!\n\}).)*?\bsvc[0-9]+\(\s*number\s*,", re.S)
+WRAPPER_FILE_RE = re.compile(r"/el0_\w+\.tkb$")
 ASM_RE = re.compile(r"mov\s+x8\s*,\s*#?" + NUM + r"\s*(?:\\n\s*)?(?:\n\s*)?svc\s+#0")
 C_CALL_RE = re.compile(r"\bcall\(\s*" + NUM + r"\s*,")
 DISPATCH_HEADER_RE = function_header(DISPATCH_FN + r"\b")
@@ -132,10 +135,16 @@ def file_guest_numbers(path: str, raw: str):
     problems = []
     if path == SYSCALL_TKB:
         return (), ()
+    if WRAPPER_FILE_RE.search(path):
+        # Before the skip below: a wrapper that lost its call names no svc.
+        calls = len(re.findall(r"\bsvc5\(", strip_tkb_comments(raw)))
+        if calls != 1:
+            problems.append(f"{path}: a wrapper file holds one svc5 call, found {calls}: "
+                            "the wrapper calls itself or nothing, or needs its own file")
     if path.endswith(".tkb"):
         if "svc" not in raw and "_SYSCALL" not in raw:
             # Neither collected form can occur; skip the lexer (CPU budget).
-            return (), ()
+            return (), tuple(problems)
         text = strip_tkb_comments(raw)
         table = consts(text)
         shared = private_table()

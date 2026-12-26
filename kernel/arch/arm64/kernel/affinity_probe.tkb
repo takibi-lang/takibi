@@ -3,6 +3,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_clock.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* sched_setaffinity and sched_getaffinity, the affinity ABI (GitHub issue
@@ -27,7 +28,6 @@ const DUP3_SYSCALL: usize = 24;
 const FCNTL_SYSCALL: usize = 25;
 const FACCESSAT_SYSCALL: usize = 48;
 const CLOSE_SYSCALL: usize = 57;
-const OPENAT_SYSCALL: usize = 56;
 const GETDENTS_SYSCALL: usize = 61;
 const READ_SYSCALL: usize = 63;
 const SOCKET_SYSCALL: usize = 198;
@@ -463,8 +463,7 @@ fn affinity_probe() !{unsafe} {
     proc_path[3] = 0x6f;
     proc_path[4] = 0x63;
     proc_path[5] = 0;
-    let directory: usize = unsafe { svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
-        proc_path as *u8 as usize, 0x10000, 0, 0) };
+    let directory: usize = el0_openat(LINUX_AT_FDCWD, proc_path as []u8, 0x10000, 0);
     if (directory >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: procfs open failed on cpu 1\n");
     }

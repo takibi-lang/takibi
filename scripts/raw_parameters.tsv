@@ -12,9 +12,7 @@ kernel/arch/arm64/kernel/exception_evidence.tkb	crash_snapshot_put_page_owner	wh
 kernel/arch/arm64/kernel/user_payload.tkb	altstack_probe_set	base	an EL0 program: memory or text of its own, which no other program shares
 kernel/arch/arm64/kernel/user_payload.tkb	altstack_probe_expect_run	record_base	an EL0 program: memory or text of its own, which no other program shares
 kernel/arch/arm64/kernel/user_payload.tkb	sigchld_probe_expect	record_base	an EL0 program: memory or text of its own, which no other program shares
-kernel/arch/arm64/kernel/user_payload.tkb	path_slash_open	path	an EL0 program: memory or text of its own, which no other program shares
 kernel/arch/arm64/kernel/user_payload.tkb	path_slash_is	path	an EL0 program: memory or text of its own, which no other program shares
-kernel/arch/arm64/kernel/user_payload.tkb	positioned_probe_open	path	an EL0 program: memory or text of its own, which no other program shares
 kernel/arch/arm64/kernel/user_payload.tkb	ptr_of	base	an EL0 program: memory or text of its own, which no other program shares
 kernel/arch/arm64/kernel/user_payload.tkb	payload_read_u64	base	an EL0 program: memory or text of its own, which no other program shares
 kernel/arch/arm64/kernel/user_payload.tkb	payload_write_u64	base	an EL0 program: memory or text of its own, which no other program shares

@@ -3,6 +3,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* GitHub issue #533: a bounded read-only filesystem workload admitted to
@@ -18,7 +19,6 @@ use "kernel/lib/private_syscall.tkb";
  * to exit.
  */
 
-const OPENAT_SYSCALL: usize = 56;
 const CLOSE_SYSCALL: usize = 57;
 const READ_SYSCALL: usize = 63;
 const EXIT_SYSCALL: usize = 93;
@@ -127,9 +127,7 @@ fn peer_read() !{unsafe} {
         let mut bytes: usize = 0;
         let mut checksum: usize = 0;
         if (valid) {
-            let fd: usize = unsafe { svc5(OPENAT_SYSCALL, 0,
-                                  "/peer-read.bin" as *u8 as usize,
-                                  0, 0, 0) };
+            let fd: usize = el0_openat(0, bs"/peer-read.bin\0", 0, 0);
             for chunk: usize in 0..<PEER_READ_CHUNKS {
                 if (valid) {
                     if (peer_read_cpu() != peer_cpu) {
@@ -193,9 +191,7 @@ fn core_read() !{unsafe} {
         // The kernel empties its block caches here, so this pass and the
         // peer's read from the device and not from the store.
         svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG, 0, 0, 0, 0);
-        let fd: usize = unsafe { svc5(OPENAT_SYSCALL, 0,
-                              "/peer-read.bin" as *u8 as usize,
-                              0, 0, 0) };
+        let fd: usize = el0_openat(0, bs"/peer-read.bin\0", 0, 0);
         for chunk: usize in 0..<PEER_READ_CHUNKS {
             match el0_read(fd, buffer as []u8) {
                 El0ReadResult::Read(count) => {}

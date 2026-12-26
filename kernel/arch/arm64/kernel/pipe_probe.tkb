@@ -2,6 +2,7 @@ use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/arch/arm64/kernel/el0_openat.tkb";
 
 /* pipe2(2) from EL0 (GitHub issue #1042): two static-PIE programs linked
  * from this one object, kept free of writable globals and compiled with
@@ -76,7 +77,6 @@ const CLONE_FORK_SIGCHLD: usize = 0x11;
 const F_SETFD: usize = 2;
 const F_GETFL: usize = 3;
 const F_DUPFD_CLOEXEC: usize = 1030;
-const OPENAT_SYSCALL: usize = 56;
 const SOCKET_SYSCALL: usize = 198;
 const AT_FDCWD: usize = 0xFFFFFFFFFFFFFF9C;
 const O_LARGEFILE: usize = 0x20000;
@@ -510,11 +510,10 @@ private fn pipe_probe_kinds() !{unsafe} {
     if (svc5_plain(LSEEK_SYSCALL, 0, 0, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
         pipe_probe_fail(bs"fd-kinds: terminal lseek\n");
     }
-    let zero: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/zero" as *u8 as usize, 0, 0, 0) };
-    let null: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/null" as *u8 as usize, 2, 0, 0) };
-    let bin: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, "/bin" as *u8 as usize, O_DIRECTORY, 0, 0) };
-    let proc_path: usize = "/proc" as *u8 as usize;
-    let proc: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, proc_path, O_DIRECTORY, 0, 0) };
+    let zero: usize = el0_openat(AT_FDCWD, bs"/dev/zero\0", 0, 0);
+    let null: usize = el0_openat(AT_FDCWD, bs"/dev/null\0", 2, 0);
+    let bin: usize = el0_openat(AT_FDCWD, bs"/bin\0", O_DIRECTORY, 0);
+    let proc: usize = el0_openat(AT_FDCWD, bs"/proc\0", O_DIRECTORY, 0);
     if (zero >= PIPE_PROBE_ERROR_FLOOR || null >= PIPE_PROBE_ERROR_FLOOR ||
         bin >= PIPE_PROBE_ERROR_FLOOR || proc >= PIPE_PROBE_ERROR_FLOOR) {
         pipe_probe_fail(bs"fd-kinds: open\n");
@@ -540,10 +539,10 @@ private fn pipe_probe_kinds() !{unsafe} {
     // a closed one, whatever the name; `proc` also shows a procfs lookup
     // made too early. Under a directory the path starts there: /bin has no
     // `proc`. The (null) stat buffer is never written.
-    let name: usize = proc_path + 1;
-    if (unsafe { svc5(NEWFSTATAT_SYSCALL, zero, name, 0, 0, 0) } != LINUX_ENOTDIR ||
-        unsafe { svc5(OPENAT_SYSCALL, zero, name, 0, 0, 0) } != LINUX_ENOTDIR ||
-        unsafe { svc5(OPENAT_SYSCALL, bin, name, 0, 0, 0) } != LINUX_ENOENT) {
+    let name: []const u8 = bs"proc\0";
+    if (unsafe { svc5(NEWFSTATAT_SYSCALL, zero, name as *u8 as usize, 0, 0, 0) } != LINUX_ENOTDIR ||
+        el0_openat(zero, name, 0, 0) != LINUX_ENOTDIR ||
+        el0_openat(bin, name, 0, 0) != LINUX_ENOENT) {
         pipe_probe_fail(bs"fd-kinds: dirfd\n");
     }
     if (svc5_plain(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != 0 || svc5_plain(CLOSE_SYSCALL, null, 0, 0, 0, 0) != 0 ||
@@ -553,8 +552,8 @@ private fn pipe_probe_kinds() !{unsafe} {
     let (gone_answer, gone_mode, gone_rdev, gone_size) = pipe_probe_stat(zero);
     if (gone_answer != LINUX_EBADF || svc5_plain(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != LINUX_EBADF ||
         svc5_plain(LSEEK_SYSCALL, zero, 0, SEEK_SET, 0, 0) != LINUX_EBADF ||
-        unsafe { svc5(NEWFSTATAT_SYSCALL, zero, name, 0, 0, 0) } != LINUX_EBADF ||
-        unsafe { svc5(OPENAT_SYSCALL, zero, name, 0, 0, 0) } != LINUX_EBADF) {
+        unsafe { svc5(NEWFSTATAT_SYSCALL, zero, name as *u8 as usize, 0, 0, 0) } != LINUX_EBADF ||
+        el0_openat(zero, name, 0, 0) != LINUX_EBADF) {
         pipe_probe_fail(bs"fd-kinds: closed fd not EBADF\n");
     }
     pipe_probe_say(bs"fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, /bin and /proc match Linux\n");
@@ -580,7 +579,7 @@ private fn pipe_probe_field(stat: borrow []const u8, offset: usize, width: usize
 // first read has to be of the coarse clock.
 private fn pipe_probe_times() !{unsafe} {
     let directory: usize = "/file-times" as *u8 as usize;
-    let path: usize = "/file-times/f" as *u8 as usize;
+    let path: []const u8 = bs"/file-times/f\0";
     let mut before: [u8; 128];
     let mut after: [u8; 128];
     let mut file: [u8; 128];
@@ -592,8 +591,8 @@ private fn pipe_probe_times() !{unsafe} {
     }
     let mut failed: usize = unsafe { svc5(CLOCK_GETTIME_SYSCALL, 0, before as *u8 as usize, 0, 0, 0) };
     failed = failed | unsafe { svc5(MKDIRAT_SYSCALL, AT_FDCWD, directory, 0x1ED, 0, 0) };
-    let fd: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, path, O_CREAT | 1, 0x1A4, 0) };
-    if (fd >= PIPE_PROBE_ERROR_FLOOR || unsafe { svc5(WRITE_SYSCALL, fd, path, 5, 0, 0) } != 5) {
+    let fd: usize = el0_openat(AT_FDCWD, path, O_CREAT | 1, 0x1A4);
+    if (fd >= PIPE_PROBE_ERROR_FLOOR || unsafe { svc5(WRITE_SYSCALL, fd, path as *u8 as usize, 5, 0, 0) } != 5) {
         pipe_probe_fail(bs"file-times: create\n");
     }
     failed = failed | unsafe { svc5(FSTAT_SYSCALL, fd, file as *u8 as usize, 0, 0, 0) } |
@@ -601,7 +600,7 @@ private fn pipe_probe_times() !{unsafe} {
         unsafe { svc5(NEWFSTATAT_SYSCALL, AT_FDCWD, directory, parent as *u8 as usize, 0, 0) } |
         unsafe { svc5(NEWFSTATAT_SYSCALL, AT_FDCWD, "/hello.txt" as *u8 as usize,
              image as *u8 as usize, 0, 0) } |
-        unsafe { svc5(UNLINKAT_SYSCALL, AT_FDCWD, path, 0, 0, 0) } |
+        unsafe { svc5(UNLINKAT_SYSCALL, AT_FDCWD, path as *u8 as usize, 0, 0, 0) } |
         unsafe { svc5(UNLINKAT_SYSCALL, AT_FDCWD, directory, AT_REMOVEDIR, 0, 0) } |
         unsafe { svc5(CLOCK_GETTIME_SYSCALL, 0, after as *u8 as usize, 0, 0, 0) };
     if (failed != 0) { pipe_probe_fail(bs"file-times: a call failed\n"); }
@@ -640,8 +639,7 @@ private fn pipe_probe_status(read_end: usize, write_end: usize) !{unsafe} {
         svc5_plain(FCNTL_SYSCALL, write_end, F_GETFL, 0, 0, 0) != 1) {
         pipe_probe_fail(bs"pipe-probe: incorrect pipe status flags\n");
     }
-    let file: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD,
-                           "/hello.txt" as *u8 as usize, 2, 0, 0) };
+    let file: usize = el0_openat(AT_FDCWD, bs"/hello.txt\0", 2, 0);
     if (file >= PIPE_PROBE_ERROR_FLOOR) {
         pipe_probe_fail(bs"pipe-probe: open for status flags failed\n");
     }

@@ -2,6 +2,7 @@ use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_fail.tkb";
+use "kernel/arch/arm64/kernel/el0_openat.tkb";
 // Exercise termios through the real EL0 boundary and host-driven UART input.
 // The same entry point repeats on CPU 0 and CPU 1, restoring the original
 // terminal settings before returning to the persistent BusyBox shell.
@@ -128,8 +129,7 @@ fn terminal_probe() !{unsafe} {
         unsafe { svc5(29, 0, 0x5402, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2 ||
         unsafe { svc5(29, 0, 0x541B, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2 ||
         unsafe { svc5(29, 0, 0x5414, 0, 0, 0) } != 0xFFFFFFFFFFFFFFE7) { terminal_probe_fail(src_loc()); }
-    let file: usize = unsafe { svc5(56, 0xFFFFFFFFFFFFFF9C,
-                           "/hello.txt" as *u8 as usize, 0, 0, 0) };
+    let file: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs"/hello.txt\0", 0, 0);
     if (file >= TERMINAL_PROBE_ERROR ||
         unsafe { svc5(29, file, 0x5401, original as *u8 as usize, 0, 0) } != 0xFFFFFFFFFFFFFFE7) {
         terminal_probe_fail(src_loc());

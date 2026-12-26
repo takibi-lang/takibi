@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
+use "kernel/arch/arm64/kernel/el0_openat.tkb";
 
 /* A ppoll on the terminal beside a runnable process. A static-PIE EL0
  * program, kept free of writable globals and compiled with trap sites rejected.
@@ -38,7 +39,6 @@ use "kernel/arch/arm64/kernel/el0_read.tkb";
 const READ_SYSCALL: usize = 63;
 const WRITE_SYSCALL: usize = 64;
 const PPOLL_SYSCALL: usize = 73;
-const OPENAT_SYSCALL: usize = 56;
 const O_RDWR: usize = 2;
 const DUP3_SYSCALL: usize = 24;
 const PPOLL_PROBE_DUP_FD: usize = 9;
@@ -157,8 +157,8 @@ private fn ppoll_probe_writable() !{unsafe} {
 // reports DEFAULT_POLLMASK whatever the access mode, so the read-only zero
 // device is writable to poll too.
 private fn ppoll_probe_devices() !{unsafe} {
-    let zero: usize = unsafe { svc5(OPENAT_SYSCALL, 0, "/dev/zero" as *u8 as usize, 0, 0, 0) };
-    let null: usize = unsafe { svc5(OPENAT_SYSCALL, 0, "/dev/null" as *u8 as usize, O_RDWR, 0, 0) };
+    let zero: usize = el0_openat(0, bs"/dev/zero\0", 0, 0);
+    let null: usize = el0_openat(0, bs"/dev/null\0", O_RDWR, 0);
     if (zero >= PPOLL_PROBE_ERROR_FLOOR || null >= PPOLL_PROBE_ERROR_FLOOR) {
         ppoll_probe_say(bs"ppoll-probe: opening /dev/zero or /dev/null failed\n");
         svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
