@@ -5,6 +5,7 @@ use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 use "kernel/arch/arm64/kernel/el0_unlinkat.tkb";
+use "kernel/arch/arm64/kernel/el0_mkdirat.tkb";
 /* The EL0-visible half of the in-kernel syscall probes (GitHub issue #1801
  * S3, option (ii) for G1a/G1b). A static-PIE EL0 program, kept free of
  * writable globals; the base test disk carries it at /lib/syscall-fixture
@@ -79,7 +80,6 @@ const SIG_IGN: usize = 1;
 const EXIT_WAKE_CPU: usize = 1;
 const EXIT_WAKE_ROUNDS: usize = 4;
 const DUP3_SYSCALL: usize = 24;
-const MKDIRAT_SYSCALL: usize = 34;
 const RENAMEAT_SYSCALL: usize = 38;
 const EXECVE_SYSCALL: usize = 221;
 const EXECVEAT_SYSCALL: usize = 281;
@@ -423,8 +423,7 @@ private fn syscall_fixture_open(path: borrow []const u8, flags: usize,
 }
 
 private fn syscall_fixture_mkdir(path: borrow []const u8) !{unsafe} {
-    unsafe { svc5(MKDIRAT_SYSCALL, AT_FDCWD, path as *u8 as usize,
-         MODE_EXECUTABLE, 0, 0); }
+    el0_mkdirat(AT_FDCWD, path, MODE_EXECUTABLE);
 }
 
 private fn syscall_fixture_unlink(path: borrow []const u8, flags: usize)

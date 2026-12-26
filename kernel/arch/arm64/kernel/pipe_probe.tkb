@@ -7,6 +7,7 @@ use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 use "kernel/arch/arm64/kernel/el0_unlinkat.tkb";
+use "kernel/arch/arm64/kernel/el0_mkdirat.tkb";
 
 /* pipe2(2) from EL0 (GitHub issue #1042): two static-PIE programs linked
  * from this one object, kept free of writable globals and compiled with
@@ -58,7 +59,6 @@ const EXECVE_SYSCALL: usize = 221;
 const LSEEK_SYSCALL: usize = 62;
 const FSTAT_SYSCALL: usize = 80;
 const NEWFSTATAT_SYSCALL: usize = 79;
-const MKDIRAT_SYSCALL: usize = 34;
 const O_CREAT: usize = 0x40;
 const AT_REMOVEDIR: usize = 0x200;
 const LINUX_ENOTDIR: usize = 0xFFFFFFFFFFFFFFEC;
@@ -588,7 +588,7 @@ private fn pipe_probe_times() !{unsafe} {
         parent[index] = 0xA5; image[index] = 0xA5;
     }
     let mut failed: usize = unsafe { svc5(CLOCK_GETTIME_SYSCALL, 0, before as *u8 as usize, 0, 0, 0) };
-    failed = failed | unsafe { svc5(MKDIRAT_SYSCALL, AT_FDCWD, directory as *u8 as usize, 0x1ED, 0, 0) };
+    failed = failed | el0_mkdirat(AT_FDCWD, directory, 0x1ED);
     let fd: usize = el0_openat(AT_FDCWD, path, O_CREAT | 1, 0x1A4);
     if (fd >= PIPE_PROBE_ERROR_FLOOR || el0_write(fd, bs"/file") != 5) {
         pipe_probe_fail(bs"file-times: create\n");

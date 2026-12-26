@@ -1,0 +1,17 @@
+// mkdirat(2) of the EL0 fixtures from a byte slice (GitHub issue #2137). The
+// kernel reads a path up to its NUL, so the slice ends in one, as in
+// el0_openat.tkb. A slice that is empty or ends otherwise is refused with
+// ENOSYS, before any call.
+//
+// Current limitations (2026-12-26):
+// - The kernel's side is trusted, as in el0_write.tkb.
+// - A check that only asks whether the call failed cannot tell this refusal
+//   from the kernel's: it names the errno that it expects.
+
+inline fn el0_mkdirat(directory: usize, path: borrow []const u8, mode: usize) -> usize !{unsafe} {
+    // Of an empty slice `last` wraps, and the first test refuses it.
+    let last: usize = path.len - 1;
+    if (last >= path.len || path[last] != 0) { return 0xFFFFFFFFFFFFFFDA; } // -ENOSYS
+    // The path ends inside the slice.
+    return unsafe { svc5(34, directory, path as *u8 as usize, mode, 0, 0) };
+}

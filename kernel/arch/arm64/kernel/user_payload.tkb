@@ -8,6 +8,7 @@ use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
 use "kernel/arch/arm64/kernel/el0_unlinkat.tkb";
+use "kernel/arch/arm64/kernel/el0_mkdirat.tkb";
 use "kernel/lib/private_syscall.tkb";
 /* GitHub issue #228: the EL0 syscall-ABI test payload that used to be
  * hand-written AArch64 assembly in user_entry.S. Only the two register-level
@@ -1032,15 +1033,13 @@ fn initial_user_payload() !{unsafe} {
         // Peel the first real attempt so the path is initialized even
         // after the remaining conditional iterations stop making progress.
         dir_path[9] = 0x41;
-        fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C,
-                                dir_path as *u8 as usize, 0x1ED, 0, 0) } != 0);
+        fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, dir_path as []u8, 0x1ED) != 0);
         let mut made: usize = 1;
         let mut refused: bool = false;
         for attempt: usize in 1..<32 {
             if (refused == false) {
                 dir_path[9] = (0x41 + attempt) as u8;
-                let answer: usize = unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C,
-                                         dir_path as *u8 as usize, 0x1ED, 0, 0) };
+                let answer: usize = el0_mkdirat(0xFFFFFFFFFFFFFF9C, dir_path as []u8, 0x1ED);
                 if (answer == 0) { made = made + 1; }
                 else {
                     fail_if(src_loc(), answer != ENOSPC_RC);
@@ -1191,8 +1190,7 @@ fn initial_user_payload() !{unsafe} {
         for attempt: usize in 0..<32 {
             if (attempt < made) {
                 dir_path[9] = (0x41 + attempt) as u8;
-                fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C, dir_path as *u8 as usize,
-                                        0x1ED, 0, 0) } != 0);
+                fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, dir_path as []u8, 0x1ED) != 0);
             }
         }
         for attempt: usize in 0..<32 {
@@ -1215,8 +1213,7 @@ fn initial_user_payload() !{unsafe} {
         fail_if(src_loc(), svc5_plain(57, filler_b, 0, 0, 0, 0) != 0);
         fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/enospc-a\0", 0) != 0);
         fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/enospc-b\0", 0) != 0);
-        fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C, "/enospc-dir" as *u8 as usize,
-                                0x1ED, 0, 0) } != 0);
+        fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, bs"/enospc-dir\0", 0x1ED) != 0);
         fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/enospc-dir\0", 0x200) != 0);
         // GitHub issue #967: with room again, O_CREAT|O_EXCL makes an empty
         // file; a second O_EXCL says EEXIST; plain O_CREAT opens the file as
@@ -1406,8 +1403,7 @@ fn free_blocks_by_mkdir() -> usize !{unsafe} {
     for attempt: usize in 0..<32 {
         if (refused == false) {
             probe_path[8] = (0x41 + attempt) as u8;
-            let answer: usize = unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C,
-                                     probe_path as *u8 as usize, 0x1ED, 0, 0) };
+            let answer: usize = el0_mkdirat(0xFFFFFFFFFFFFFF9C, probe_path as []u8, 0x1ED);
             if (answer == 0) { made = made + 1; }
             else {
                 fail_if(src_loc(), answer != ENOSPC_RC);
@@ -3109,14 +3105,14 @@ fn statfs_umask_kernel_probe() !{unsafe} {
     // The same descriptor number denotes a file, then no entry. An
     // absolute path ignores that closed descriptor.
     let child_name: []const u8 = bs"child\0";
-    fail_if(src_loc(), unsafe { svc5(34, file, child_name as *u8 as usize, 0x1FF, 0, 0) } != ENOTDIR_RC);
+    fail_if(src_loc(), el0_mkdirat(file, child_name, 0x1FF) != ENOTDIR_RC);
     fail_if(src_loc(), svc5_plain(57, file, 0, 0, 0, 0) != 0);
-    fail_if(src_loc(), unsafe { svc5(34, file, child_name as *u8 as usize, 0x1FF, 0, 0) } != EBADF_RC);
-    fail_if(src_loc(), unsafe { svc5(34, file, "/umask-dir" as *u8 as usize, 0x1FF, 0, 0) } != 0);
+    fail_if(src_loc(), el0_mkdirat(file, child_name, 0x1FF) != EBADF_RC);
+    fail_if(src_loc(), el0_mkdirat(file, bs"/umask-dir\0", 0x1FF) != 0);
 
     let directory: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs"/umask-dir\0", 0, 0);
     fail_if(src_loc(), directory >= 64);
-    fail_if(src_loc(), unsafe { svc5(34, directory, child_name as *u8 as usize, 0x1FF, 0, 0) } != 0);
+    fail_if(src_loc(), el0_mkdirat(directory, child_name, 0x1FF) != 0);
     // A relative path starts at the directory's descriptor, an absolute one
     // at the root: newfstatat, openat with and without O_CREAT, unlinkat.
     let child_path: []const u8 = bs"/umask-dir/child\0";
@@ -3139,16 +3135,15 @@ fn statfs_umask_kernel_probe() !{unsafe} {
     fail_if(src_loc(), svc5_plain(57, directory, 0, 0, 0, 0) != 0);
 
     // mkdirat distinguishes a regular intermediate component from an absent one.
-    fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C,
-                            "/umask-file/subdir/child" as *u8 as usize, 0x1FF, 0, 0) } != ENOTDIR_RC);
-    fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C,
-                            "/umask-missing/subdir/child" as *u8 as usize, 0x1FF, 0, 0) } != ENOENT_RC);
-    fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C,
-                            "//umask-file/subdir/child" as *u8 as usize, 0x1FF, 0, 0) } != ENOTDIR_RC);
-    fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C,
-                            "//umask-missing/subdir/child" as *u8 as usize, 0x1FF, 0, 0) } != ENOENT_RC);
-    fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C,
-                            "/umask-dir//child" as *u8 as usize, 0x1FF, 0, 0) } != 0);
+    fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, bs"/umask-file/subdir/child\0",
+                                   0x1FF) != ENOTDIR_RC);
+    fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, bs"/umask-missing/subdir/child\0",
+                                   0x1FF) != ENOENT_RC);
+    fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, bs"//umask-file/subdir/child\0",
+                                   0x1FF) != ENOTDIR_RC);
+    fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, bs"//umask-missing/subdir/child\0",
+                                   0x1FF) != ENOENT_RC);
+    fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, bs"/umask-dir//child\0", 0x1FF) != 0);
     fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, child_path, 0x200) != 0);
     payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/umask-file" as *u8 as usize, 0x8180, 0, 0);
     payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/read_indirect.txt" as *u8 as usize, 0x81A4, 13312, 28);
@@ -3711,7 +3706,7 @@ private fn path_long_probe() !{unsafe} {
     for index: usize in 0..<256 { text[index] = 0x6E; }
     fail_if(src_loc(), el0_openat(0xFFFFFFFFFFFFFF9C, text as []u8, 0x42, 0x180) != PATH_LONG_ENAMETOOLONG);
     text[255] = 0;
-    fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C, at, 0x1ED, 0, 0) } != 0);
+    fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, text as []u8, 0x1ED) != 0);
     // The same name again in that directory: 511 bytes, and a name of 256.
     text[255] = 0x2F;
     for index: usize in 256..<512 { text[index] = 0x6E; }
@@ -3739,7 +3734,7 @@ private fn path_long_probe() !{unsafe} {
 
 fn path_slash_probe() !{unsafe} {
     let directory: []const u8 = bs"slash-probe\0";
-    fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C, directory as *u8 as usize, 0x1ED, 0, 0) } != 0);
+    fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, directory, 0x1ED) != 0);
     fail_if(src_loc(), path_slash_open(bs"slash-probe//f\0", 0x42) == false);
     fail_if(src_loc(), path_slash_open(bs"slash-probe//f\0", 0) == false);
     fail_if(src_loc(), path_slash_open(bs"slash-probe///f\0", 0x201) == false);

@@ -7,6 +7,7 @@ use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/arch/arm64/kernel/el0_nanosleep_words.tkb";
 use "kernel/arch/arm64/kernel/el0_unlinkat.tkb";
+use "kernel/arch/arm64/kernel/el0_mkdirat.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* The three ext2 directory mutations on a peer (GitHub issue #597). A
@@ -28,7 +29,6 @@ use "kernel/lib/private_syscall.tkb";
  */
 
 const EXIT_SYSCALL: usize = 93;
-const MKDIRAT_SYSCALL: usize = 34;
 const RENAMEAT_SYSCALL: usize = 38;
 const CLOSE_SYSCALL: usize = 57;
 const READ_SYSCALL: usize = 63;
@@ -160,8 +160,7 @@ fn peer_mutate() !{unsafe} {
     }
     let made: []const u8 = bs"/peer-mutate\0";
     let moved: []const u8 = bs"/peer-mutated\0";
-    if (unsafe { svc5(MKDIRAT_SYSCALL, LINUX_AT_FDCWD, made as *u8 as usize, 0x1ED,
-             0, 0) } != 0) {
+    if (el0_mkdirat(LINUX_AT_FDCWD, made, 0x1ED) != 0) {
         peer_mutate_fail(bs"peer-mutate: mkdirat failed\n");
     }
     if (unsafe { svc5(RENAMEAT_SYSCALL, LINUX_AT_FDCWD, made as *u8 as usize,
