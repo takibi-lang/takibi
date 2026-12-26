@@ -1344,6 +1344,7 @@ fn initial_user_payload() !{unsafe} {
         statfs_umask_kernel_probe();
         mmap_region_probe();
         file_mmap_probe();
+        maps_probe();
         mmap_region_kernel_probe();
         realtime_clock_probe();
         itimer_probe();
@@ -2220,11 +2221,126 @@ fn file_mmap_probe() !{unsafe} {
                             message.len, 0, 0) != message.len);
 }
 
+/* GitHub issue #2370: mprotect between PROT_NONE, R and RW on part of a
+ * mapping, as a thread's stack is made; MAP_FIXED and the address hint for
+ * private and shared mappings (#1150); and a syscall that is the first to
+ * touch the stack far below (#1170). Every answer is Linux's, compared by
+ * `make linuxcheck` as for mmap_region_probe. */
+const MAPS_PAGE: usize = 4096;
+const MAPS_LENGTH: usize = 0x100000;
+const MAPS_NO_FD: usize = 0xFFFFFFFFFFFFFFFF;
+
+fn maps_probe_alone() !{unsafe} {
+    maps_probe();
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+// Whether a syscall may read a path from `address`, or write a time to it.
+private fn maps_probe_allows(address: usize, write: bool) -> bool {
+    if (write) { return svc5(CLOCK_GETTIME_SYSCALL, 1, address, 0, 0, 0) != EFAULT_RC; }
+    return svc5(56, FILE_MMAP_CWD, address, 0, 0, 0) != EFAULT_RC;
+}
+
+private fn maps_probe_child(child: usize, status: usize) !{unsafe} {
+    fail_if(src_loc(), child >= 0x8000000000000000);
+    let mut word: [u8; 8];
+    payload_put_u64(word[0..<8], 0xFF);
+    let base: *u8 = word as *u8;
+    fail_if(src_loc(), svc5(260, child, ptr_of(base, 0), 0, 0, 0) != child);
+    fail_if(src_loc(), (payload_read_u64(base, 0) & 0xFFFFFFFF) != status);
+}
+
+fn maps_probe() !{unsafe} {
+    // A thread's stack: a reservation, and all of it but the first page made
+    // usable before anything touches it.
+    let own: usize = shared_probe_mmap(MAPS_LENGTH, 0, MAP_PRIVATE_ANONYMOUS);
+    fail_if(src_loc(), own >= 0xFFFFFFFFFFFFF000);
+    let base: *u8 = unsafe { own as *u8 };
+    fail_if(src_loc(), maps_probe_allows(own + 3 * MAPS_PAGE, false));
+    fail_if(src_loc(), svc5(MPROTECT_SYSCALL, own + MAPS_PAGE, MAPS_LENGTH - MAPS_PAGE,
+                            PROT_READ_WRITE, 0, 0) != 0);
+    fail_if(src_loc(), payload_read_u64(base, MAPS_LENGTH - 8) != 0);
+    payload_write_u64(base, MAPS_LENGTH - 8, 0x2370A);
+    fail_if(src_loc(), maps_probe_allows(own + 2 * MAPS_PAGE, true) == false);
+    fail_if(src_loc(), maps_probe_allows(own, false));
+    let guard_child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (guard_child == 0) {
+        payload_write_u64(base, 0, 1);
+        svc5(93, 0, 0, 0, 0, 0);
+    }
+    maps_probe_child(guard_child, 11);
+
+    // A page keeps its bytes through PROT_NONE and PROT_READ.
+    let page: usize = own + 5 * MAPS_PAGE;
+    payload_write_u64(base, 5 * MAPS_PAGE, 0x2370B);
+    fail_if(src_loc(), svc5(MPROTECT_SYSCALL, page, MAPS_PAGE, 0, 0, 0) != 0);
+    fail_if(src_loc(), maps_probe_allows(page, false));
+    fail_if(src_loc(), svc5(MPROTECT_SYSCALL, page, MAPS_PAGE, PROT_READ_ONLY, 0, 0) != 0);
+    fail_if(src_loc(), payload_read_u64(base, 5 * MAPS_PAGE) != 0x2370B);
+    fail_if(src_loc(), maps_probe_allows(page, true));
+    fail_if(src_loc(), maps_probe_allows(page - MAPS_PAGE, true) == false);
+    fail_if(src_loc(), maps_probe_allows(page + MAPS_PAGE, true) == false);
+    // Writable again in a child, it is the child's own copy.
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let changed: usize = svc5(MPROTECT_SYSCALL, page, MAPS_PAGE, PROT_READ_WRITE, 0, 0);
+        payload_write_u64(base, 5 * MAPS_PAGE, 0x2370C);
+        svc5(93, changed & 1, 0, 0, 0, 0);
+    }
+    maps_probe_child(child, 0);
+    fail_if(src_loc(), svc5(MPROTECT_SYSCALL, page, MAPS_PAGE, PROT_READ_WRITE, 0, 0) != 0);
+    fail_if(src_loc(), payload_read_u64(base, 5 * MAPS_PAGE) != 0x2370B);
+    payload_write_u64(base, 5 * MAPS_PAGE, 0x2370D);
+    fail_if(src_loc(), payload_read_u64(base, 5 * MAPS_PAGE) != 0x2370D);
+
+    // A hole: mprotect across it is ENOMEM, a hint at it is taken, and a
+    // hint at what is in use is not.
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, own + 8 * MAPS_PAGE, 2 * MAPS_PAGE, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(MPROTECT_SYSCALL, own + 7 * MAPS_PAGE, 4 * MAPS_PAGE,
+                            PROT_READ_ONLY, 0, 0) != ENOMEM_RC);
+    fail_if(src_loc(), file_probe_mmap(own + 8 * MAPS_PAGE, 2 * MAPS_PAGE, PROT_READ_WRITE,
+                                       MAP_SHARED_ANONYMOUS, MAPS_NO_FD, 0) != own + 8 * MAPS_PAGE);
+    let elsewhere: usize = file_probe_mmap(own + 8 * MAPS_PAGE, 2 * MAPS_PAGE, PROT_READ_WRITE,
+                                           MAP_PRIVATE_ANONYMOUS, MAPS_NO_FD, 0);
+    fail_if(src_loc(), elsewhere >= 0xFFFFFFFFFFFFF000 || elsewhere == own + 8 * MAPS_PAGE);
+
+    // A shared page stays shared through PROT_READ, and a fixed shared
+    // mapping takes the place of private pages.
+    fail_if(src_loc(), file_probe_mmap(own + 12 * MAPS_PAGE, MAPS_PAGE, PROT_READ_WRITE,
+                                       MAP_SHARED_ANONYMOUS | MAP_FIXED_FLAG, MAPS_NO_FD, 0)
+                       != own + 12 * MAPS_PAGE);
+    fail_if(src_loc(), svc5(MPROTECT_SYSCALL, own + 12 * MAPS_PAGE, MAPS_PAGE,
+                            PROT_READ_ONLY, 0, 0) != 0);
+    let sharer: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (sharer == 0) {
+        let changed: usize = svc5(MPROTECT_SYSCALL, own + 12 * MAPS_PAGE, MAPS_PAGE,
+                                  PROT_READ_WRITE, 0, 0);
+        payload_write_u64(base, 12 * MAPS_PAGE, 0x2370E);
+        payload_write_u64(base, 8 * MAPS_PAGE, 0x2370F);
+        svc5(93, changed & 1, 0, 0, 0, 0);
+    }
+    maps_probe_child(sharer, 0);
+    fail_if(src_loc(), payload_read_u64(base, 12 * MAPS_PAGE) != 0x2370E);
+    fail_if(src_loc(), payload_read_u64(base, 8 * MAPS_PAGE) != 0x2370F);
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, elsewhere, 2 * MAPS_PAGE, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, own, MAPS_LENGTH, 0, 0, 0) != 0);
+
+    // clock_gettime is the first to touch the stack 256 KiB below.
+    let mut here: [u8; 8];
+    payload_put_u64(here[0..<8], 0);
+    let below: usize = ptr_of(here as *u8, 0) - 0x40000;
+    fail_if(src_loc(), maps_probe_allows(below & ~(7 as usize), true) == false);
+    let message: []const u8 =
+        bs"userspace maps: mprotect NONE, R and RW on parts, bytes kept, copies stay private and shared pages shared, a hole ENOMEM, hints and fixed shared mappings, a syscall grows the stack ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
 // The half qemu-user answers differently from Linux (it takes any advice
 // and does not look for an unmapped page): an unknown advice and
 // MADV_REMOVE on a private mapping are EINVAL (madvise_behavior_valid,
 // madvise_remove), a range with an unmapped page is ENOMEM; and this
-// kernel's own limit, a mapping larger than the 64 MiB region is ENOMEM.
+// kernel's own limit, a mapping larger than the 224 MiB region is ENOMEM.
 fn mmap_region_kernel_probe() !{unsafe} {
     let own: usize = shared_probe_mmap(8192, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS);
     fail_if(src_loc(), own >= 0xFFFFFFFFFFFFF000);
@@ -2233,7 +2349,7 @@ fn mmap_region_kernel_probe() !{unsafe} {
     fail_if(src_loc(), svc5(MUNMAP_SYSCALL, own + 4096, 4096, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(MADVISE_SYSCALL, own, 8192, MADV_DONTNEED, 0, 0) != ENOMEM_RC);
     fail_if(src_loc(), svc5(MUNMAP_SYSCALL, own, 4096, 0, 0, 0) != 0);
-    fail_if(src_loc(), shared_probe_mmap(0x4001000, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS)
+    fail_if(src_loc(), shared_probe_mmap(0xE001000, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS)
                        != ENOMEM_RC);
     // GitHub issue #2371: what this kernel refuses and Linux maps, a shared
     // file mapping and one both writable and executable.
@@ -2243,7 +2359,7 @@ fn mmap_region_kernel_probe() !{unsafe} {
     fail_if(src_loc(), file_probe_mmap(0, 4096, 7, MAP_PRIVATE_FILE, file, 0) != EINVAL_RC);
     fail_if(src_loc(), svc5(57, file, 0, 0, 0, 0) != 0);
     let message: []const u8 =
-        bs"userspace mmap region limits: madvise unknown and MADV_REMOVE EINVAL, unmapped ENOMEM, over 64 MiB ENOMEM, shared and writable-executable file EINVAL ok\n";
+        bs"userspace mmap region limits: madvise unknown and MADV_REMOVE EINVAL, unmapped ENOMEM, over 224 MiB ENOMEM, shared and writable-executable file EINVAL ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

@@ -1817,29 +1817,6 @@ fn address_space_pte_is_shared(pte: usize) -> bool {
     return user_pte_is_shared(pte);
 }
 
-// Mark every writable page of a fresh MAP_SHARED mapping. Derive one
-// root from the live process for the entire mapping.
-fn address_space_mark_shared(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        address: usize, length: usize) -> bool {
-    let (span_ok, first, last) = user_range_leaf_table_span(address, length);
-    if (span_ok == false) { return false; }
-    let mut root: AddressSpaceRoot = kernel_process_current_root(current);
-    let mut index: usize = first;
-    while (index <= last) {
-        let pte: usize = address_space_pte_read(root, index);
-        if (address_space_pte_is_writable(pte) == false) { return false; }
-        let write_result = address_space_reprotect_leaf(
-            root, index, user_pte_make_shared(pte));
-        match write_result {
-            AddressSpacePteWriteResult::Invalid => { return false; }
-            AddressSpacePteWriteResult::OutOfMemory => { return false; }
-            AddressSpacePteWriteResult::Written => { index = index + 1; }
-        }
-    }
-    return true;
-}
-
 // GitHub issue #1151: MADV_DONTNEED of a private page that must stay
 // mapped (a brk heap or stack page, or a read-only one): a zeroed page takes
 // its place with the same permission, write permission for a COW view, and
@@ -2747,6 +2724,7 @@ fn user_protection_pte_flags(protection: UserProtection) -> usize;
 fn user_pte_compose(physical: usize, flags: usize) -> usize;
 fn user_pte_physical(pte: usize) -> usize;
 fn user_pte_protection(pte: usize) -> UserPteProtection;
+fn user_pte_none_flags() -> usize;
 fn user_pte_is_cow(pte: usize) -> bool;
 fn user_pte_make_cow(pte: usize) -> usize;
 fn user_pte_is_shared(pte: usize) -> bool;

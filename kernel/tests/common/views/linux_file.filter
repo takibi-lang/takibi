@@ -14,6 +14,7 @@
 ^userspace getcwd:
 ^userspace mmap region: 
 ^userspace file mmap: 
+^userspace maps:
 ^userspace mmap region limits: 
 ^userspace clocks:
 ^userspace itimer:

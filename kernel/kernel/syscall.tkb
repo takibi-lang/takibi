@@ -1501,60 +1501,72 @@ fn kernel_syscall_heap_set(value: usize) -> bool {
 }
 
 // GitHub issue #1151: munmap of `length` bytes at `address`. The mmap
-// region's held pages lose their PTE and their bit; a page outside the
+// region's pages lose their PTE and their map; a page outside the
 // region (the image, the brk heap, the stack) stays mapped, as it did
-// before the region existed.
-fn syscall_munmap_pages(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], address: usize, length: usize) !{unsafe} {
+// before the region existed. ENOMEM, with nothing unmapped, when a map would
+// be cut in two and the address space has no room for one more.
+fn syscall_munmap_pages(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], address: usize, length: usize) -> usize !{unsafe} {
     let (span_ok, first, last) = user_range_leaf_table_span(address, length);
-    if (span_ok == false) { return; }
-    mmap_region_unmap(kernel_process_current_root(current_authority), first, last);
+    if (span_ok == false) { return 0; }
+    if (mmap_region_unmap(kernel_process_current_root(current_authority), first, last)) { return 0; }
+    return LINUX_ENOMEM;
+}
+
+// What mmap and mprotect ask for. Writable memory is readable, and as there
+// is no memory that is both writable and executable, that is Refused.
+must_use variant SyscallProtection { Refused; Protection(VmaProtection); }
+private fn syscall_protection(prot: usize) -> SyscallProtection {
+    if ((prot & LINUX_PROT_WRITE) != 0) {
+        if ((prot & LINUX_PROT_EXEC) != 0) { return SyscallProtection::Refused; }
+        return SyscallProtection::Protection(VmaProtection::RwXn);
+    }
+    if ((prot & LINUX_PROT_EXEC) != 0) { return SyscallProtection::Protection(VmaProtection::Rx); }
+    if ((prot & LINUX_PROT_READ) != 0) { return SyscallProtection::Protection(VmaProtection::R); }
+    return SyscallProtection::Protection(VmaProtection::None);
+}
+
+// Takes region pages for mmap(2): the range that MAP_FIXED names, in place of
+// what it held, or free ones, at the hint when it is free, as Linux's
+// get_unmapped_area does.
+private fn syscall_mmap_take(root_space: AddressSpaceRoot, hint: usize, fixed: bool,
+                             rounded: usize, protection: VmaProtection, source: VmaSource)
+        -> MmapRegionTake !{unsafe} {
+    let mut at: usize = 0;
+    if (hint >= USER_TEXT_VA && hint <= ~(0xFFF as usize)) {
+        at = (hint - USER_TEXT_VA + PAGE_SIZE - 1) / PAGE_SIZE;
+    }
+    return mmap_region_take(root_space, at, fixed, rounded / PAGE_SIZE, protection, source);
 }
 
 // GitHub issue #1151: an anonymous mmap of `rounded` bytes, already checked
 // for its flags. A private mapping takes region pages and maps none of them:
 // each is mapped zeroed on its first touch. A shared one is mapped now (see
-// kernel/mm/process_image.tkb's MmapRegionBitmap limitations) and marked.
+// the mmap region's limitations, kernel/mm/process_image.tkb).
 fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-                          hint: usize, rounded: usize, shared: bool,
+                          hint: usize, rounded: usize, protection: VmaProtection, shared: bool,
                           fixed: bool) -> SyscallAction !{unsafe} {
-    // A shared mapping's pages are marked as such, which the fixed form
-    // below never does. Linux would replace them; this kernel refuses.
-    if (shared && fixed) { return SyscallAction::Resume(LINUX_EINVAL); }
-    let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
-    let root: usize = root_slot_word(address_space_root_slot(root_space));
-    let pages: usize = rounded / PAGE_SIZE;
-    if (hint != 0 && shared == false) {
-        // musl uses MAP_FIXED to turn the first page of its brk arena into
-        // a guard page. The arena's pages are mapped eagerly, so the
-        // requested address is kept as it is.
-        if (hint >= kernel_syscall_heap_start() &&
-            hint <= kernel_syscall_heap_limit() &&
-            rounded <= kernel_syscall_heap_limit() - hint) {
-            return SyscallAction::Resume(hint);
-        }
-        if (fixed) {
-            if (hint % PAGE_SIZE != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
-            let (span_ok, first, last) = user_range_leaf_table_span(hint, rounded);
-            if (span_ok == false) { return SyscallAction::Resume(LINUX_ENOMEM); }
-            // MAP_FIXED replaces what the range held, as on Linux.
-            mmap_region_unmap(root_space, first, last);
-            if (mmap_region_take_fixed(root, first, pages, false)) {
-                return SyscallAction::Resume(hint);
-            }
-            return SyscallAction::Resume(LINUX_ENOMEM);
-        }
-        // Without MAP_FIXED a hint is only a hint.
+    // musl uses MAP_FIXED to turn the first page of its brk arena into
+    // a guard page. The arena's pages are mapped eagerly, so the
+    // requested address is kept as it is.
+    if (hint != 0 && shared == false &&
+        hint >= kernel_syscall_heap_start() &&
+        hint <= kernel_syscall_heap_limit() &&
+        rounded <= kernel_syscall_heap_limit() - hint) {
+        return SyscallAction::Resume(hint);
     }
-    match mmap_region_take(root, pages, false) {
+    if (fixed && hint % PAGE_SIZE != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
+    let mut source: VmaSource = VmaSource::Zero;
+    if (shared) { source = VmaSource::Shared; }
+    match syscall_mmap_take(kernel_process_current_root(current_authority), hint, fixed, rounded,
+                            protection, source) {
         MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
         MmapRegionTake::Taken(first) => {
             let address: usize = USER_TEXT_VA + first * PAGE_SIZE;
             if (shared) {
                 let mut population: MmapRegionPopulation =
                     mmap_region_populate_current(current_authority, address, rounded);
-                if (population.populated == false ||
-                    address_space_mark_shared(current_authority, address, rounded) == false) {
-                    syscall_munmap_pages(current_authority, address, rounded);
+                if (population.populated == false) {
+                    let undone: usize = syscall_munmap_pages(current_authority, address, rounded);
                     return SyscallAction::Resume(LINUX_ENOMEM);
                 }
             }
@@ -1572,31 +1584,19 @@ fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_proce
 private fn syscall_mmap_file(reader: borrow &SyscallExt2Reader,
                              current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                              hint: usize, rounded: usize, fixed: bool,
-                             protection: UserProtection, inode: usize,
+                             protection: VmaProtection, inode: usize,
                              offset: usize) -> SyscallAction !{unsafe} {
     let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_ENODEV); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
     let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
-    let root: usize = root_slot_word(address_space_root_slot(root_space));
     let pages: usize = rounded / PAGE_SIZE;
-    let mut first: usize = 0;
-    if (fixed) {
-        if (hint % PAGE_SIZE != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
-        let (span_ok, start, last) = user_range_leaf_table_span(hint, rounded);
-        if (span_ok == false) { return SyscallAction::Resume(LINUX_ENOMEM); }
-        mmap_region_unmap(root_space, start, last);
-        if (mmap_region_take_fixed(root, start, pages, true) == false) {
-            return SyscallAction::Resume(LINUX_ENOMEM);
-        }
-        first = start;
-    } else {
-        match mmap_region_take(root, pages, true) {
-            MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
-            MmapRegionTake::Taken(start) => { first = start; }
-        }
-    }
+    if (fixed && hint % PAGE_SIZE != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
+    let first: usize = match syscall_mmap_take(root_space, hint, fixed, rounded, protection, VmaSource::File) {
+        MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
+        MmapRegionTake::Taken(start) => { start }
+    };
     let address: usize = USER_TEXT_VA + first * PAGE_SIZE;
     for index: usize in 0..<pages {
         let at: usize = index * PAGE_SIZE;
@@ -1606,11 +1606,11 @@ private fn syscall_mmap_file(reader: borrow &SyscallExt2Reader,
             MmapFileFill::Filled => {}
             MmapFileFill::PastEnd => { break; }
             MmapFileFill::NoMemory => {
-                syscall_munmap_pages(current_authority, address, rounded);
+                let undone: usize = syscall_munmap_pages(current_authority, address, rounded);
                 return SyscallAction::Resume(LINUX_ENOMEM);
             }
             MmapFileFill::Unreadable => {
-                syscall_munmap_pages(current_authority, address, rounded);
+                let undone: usize = syscall_munmap_pages(current_authority, address, rounded);
                 return SyscallAction::Resume(LINUX_EIO);
             }
         }
@@ -1640,10 +1640,12 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
         UnifiedFdKind::ZeroDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::NullDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
     }
-    let write_execute: usize = LINUX_PROT_WRITE | LINUX_PROT_EXEC;
+    let protection: VmaProtection = match syscall_protection(prot) {
+        SyscallProtection::Refused => { return SyscallAction::Resume(LINUX_EINVAL); }
+        SyscallProtection::Protection(asked) => { asked }
+    };
     if (len == 0 || len > ~(0xFFF as usize) ||
-        (flags & LINUX_MAP_TYPE) != LINUX_MAP_PRIVATE ||
-        (prot & write_execute) == write_execute) {
+        (flags & LINUX_MAP_TYPE) != LINUX_MAP_PRIVATE) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
     if (kernel_syscall_file_readable(fd) == false) {
@@ -1651,9 +1653,6 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
     }
     let inode: usize = kernel_syscall_file_inode(fd);
     if (procfs_inode_is_ours(inode)) { return SyscallAction::Resume(LINUX_ENODEV); }
-    let mut protection: UserProtection = UserProtection::R;
-    if ((prot & LINUX_PROT_WRITE) != 0) { protection = UserProtection::RwXn; }
-    if ((prot & LINUX_PROT_EXEC) != 0) { protection = UserProtection::Rx; }
     return syscall_mmap_file(reader, current_authority, addr,
         (len + PAGE_SIZE - 1) & ~(0xFFF as usize),
         (flags & LINUX_MAP_FIXED) != 0, protection, inode, off);
@@ -1692,10 +1691,9 @@ fn syscall_madvise_known(advice: usize) -> bool {
 // cannot; it leaves them.
 fn syscall_madvise_anonymous(root: usize, index: usize) -> bool !{unsafe} {
     if (mmap_region_contains(index)) {
-        match mmap_region_page_of(root, index) {
-            MmapRegionPage::Free => { return false; }
-            MmapRegionPage::Anonymous => { return true; }
-            MmapRegionPage::File => { return false; }
+        match mmap_region_find(root, index) {
+            VmaFound::Free => { return false; }
+            VmaFound::Map(map) => { return map.source == VmaSource::Zero; }
         }
     }
     let heap_start: usize = kernel_syscall_heap_start();
@@ -1751,13 +1749,15 @@ fn syscall_madvise(current_authority: borrow ProcessCurrent[current_process, Pro
     while (index <= last) {
         let pte: usize = address_space_pte_read(root_space, index);
         if (pte == 0) {
-            if (mmap_region_holds(root, index) == false) { unmapped = true; }
+            match mmap_region_find(root, index) {
+                VmaFound::Free => { unmapped = true; }
+                VmaFound::Map(_) => {}
+            }
         } else if (dontneed && address_space_pte_is_shared(pte) == false &&
                    syscall_madvise_anonymous(root, index)) {
             // A shared page keeps its bytes: on Linux the next touch finds
             // them again in the shared object.
-            if (mmap_region_contains(index) &&
-                (address_space_pte_is_writable(pte) || address_space_pte_is_cow(pte))) {
+            if (mmap_region_contains(index)) {
                 // Untouched again: the next touch maps a zeroed page.
                 address_space_pte_clear(root_space, index);
             } else if (address_space_replace_with_zero(current_authority, index) == false) {
@@ -14095,16 +14095,22 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             return syscall_finish_current(entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         let rounded: usize = (len + PAGE_SIZE - 1) & ~(0xFFF as usize);
+        let protection: VmaProtection = match syscall_protection(prot) {
+            SyscallProtection::Refused => {
+                return syscall_finish_current(entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            }
+            SyscallProtection::Protection(asked) => { asked }
+        };
         return syscall_finish_current(entered, syscall_mmap_anonymous(
-            current_authority, addr, rounded, shared, (flags & LINUX_MAP_FIXED) != 0), current_authority);
+            current_authority, addr, rounded, protection, shared, (flags & LINUX_MAP_FIXED) != 0), current_authority);
     }
     if (number == 215) {
         // munmap(addr, len): see syscall_munmap_pages.
         if (x0 % PAGE_SIZE != 0 || x1 == 0 || x1 > ~(0xFFF as usize)) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        syscall_munmap_pages(current_authority, x0, (x1 + PAGE_SIZE - 1) & ~(0xFFF as usize));
-        return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+        let unmapped: usize = syscall_munmap_pages(current_authority, x0, (x1 + PAGE_SIZE - 1) & ~(0xFFF as usize));
+        return syscall_finish_current(frame, SyscallAction::Resume(unmapped), current_authority);
     }
     if (number == 226) {
         return syscall_finish_current(frame, syscall_mprotect_current(current_authority, x0, x1, x2), current_authority);
@@ -15554,11 +15560,18 @@ private inline fn syscall_mprotect_current(
     if (span_ok == false) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
-    // GitHub issue #1151: an untouched mmap page has no PTE to change yet.
-    let mut population: MmapRegionPopulation =
-        mmap_region_populate_current(current_authority, addr, len);
-    if (population.populated == false) {
-        return SyscallAction::Resume(LINUX_ENOMEM);
+    // GitHub issue #2370: in the mmap region a map says what its pages allow.
+    if (mmap_region_contains(first)) {
+        let asked: VmaProtection = match syscall_protection(prot) {
+            SyscallProtection::Refused => { return SyscallAction::Resume(LINUX_EACCES); }
+            SyscallProtection::Protection(found) => { found }
+        };
+        match mmap_region_protect(kernel_process_current_root(current_authority), first, last + 1, asked) {
+            MmapRegionProtect::Protected => { return SyscallAction::Resume(0); }
+            MmapRegionProtect::Unmapped => { return SyscallAction::Resume(LINUX_ENOMEM); }
+            MmapRegionProtect::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
+            MmapRegionProtect::Refused => { return SyscallAction::Resume(LINUX_EACCES); }
+        }
     }
     let class: usize = user_current_page_class_at(current_authority, first);
     let mut index: usize = first;
@@ -15569,8 +15582,7 @@ private inline fn syscall_mprotect_current(
         }
         index = index + 1;
     }
-    // The only transition this bounded per-page model supports:
-    // downgrading a currently read-write data/heap/stack range to
+    // The only transition outside the region: downgrading a currently read-write data/heap/stack range to
     // read-only+XN. Once downgraded (or if the range is already
     // text/rodata), the page is bit-identical to ELF-loaded rodata, so
     // re-widening permissions is refused rather than risked -- a real

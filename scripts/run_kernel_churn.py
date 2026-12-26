@@ -205,9 +205,9 @@ class PromptWithoutVerdict:
 # through this pty arrives as input text instead (`[1;1R`), so the query
 # is only removed before matching.
 CURSOR_QUERY = b"\x1b[6n"
-# ash's interactive prompt. It follows the verdict line; see run_phase. With
-# termios working, BusyBox's line editor prints ` # ` rather than `/ # `
-# unless PS1 is set, so either counts.
+# ash's interactive prompt. It follows the verdict line; see run_phase. It was
+# ` # ` unless PS1 was set while getcwd failed on an untouched stack page
+# (GitHub issue #1170), so either counts.
 SHELL_PROMPTS = (b"\n/ # ", b"\n # ")
 
 

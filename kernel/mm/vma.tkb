@@ -1,0 +1,204 @@
+use "kernel/mm/user_protection.tkb";
+
+// The mappings of one address space's mmap region (GitHub issues #1603 and
+// #2370), as Linux's vm_area_struct: a sorted array of page ranges, each
+// with what mmap and mprotect said of it. Only this file changes the array.
+// It holds no page and reads no page table: kernel/mm/process_image.tkb puts
+// pages where a map allows them.
+//
+// Neighbours that say the same are one map, so a program's thread stacks and
+// arenas do not fill the array.
+//
+// Current limitations (2026-12-26):
+// - At most VMA_MAX maps in an address space, after which mmap, munmap and
+//   mprotect answer ENOMEM where they would need one more. Linux's
+//   max_map_count is 65530.
+// - A lookup is a binary search; an insertion moves the maps above it.
+
+const VMA_MAX: usize = 1280;
+
+// The pages [first, end) of the user window.
+struct Vma {
+    first: u32;
+    end: u32;
+    protection: VmaProtection;
+    source: VmaSource;
+}
+
+enum VmaProtection: u8 { None; R; RwXn; Rx; }
+
+// Where a page that is not there yet comes from. Zero: a page of zeros, this
+// address space's own. Shared: the same, but fork keeps one page for both. A
+// Shared map gets its pages when it is made. File: mmap has copied every page
+// that the file has, so a page that is not there is past the file's end.
+enum VmaSource: u8 { Zero; Shared; File; }
+
+struct VmaTable {
+    private count: usize;
+    private maps: [Vma; VMA_MAX];
+}
+
+must_use variant VmaFound { Free; Map(Vma); }
+
+// The first map that ends above `page`, or the count when none does.
+private fn vma_above(table: borrow &VmaTable, page: usize) -> usize {
+    let mut low: usize = 0;
+    let mut high: usize = table.count;
+    while (low < high) {
+        let middle: usize = low + (high - low) / 2;
+        if (middle >= VMA_MAX) { return VMA_MAX; }
+        if ((table.maps[middle].end as usize) <= page) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+fn vma_find(table: borrow &VmaTable, page: usize) -> VmaFound {
+    let at: usize = vma_above(table, page);
+    if (at >= table.count || at >= VMA_MAX) { return VmaFound::Free; }
+    let mut found: Vma = table.maps[at];
+    if ((found.first as usize) > page) { return VmaFound::Free; }
+    return VmaFound::Map(found);
+}
+
+// Whether [first, end) has no map.
+fn vma_range_is_free(table: borrow &VmaTable, first: usize, end: usize) -> bool {
+    let at: usize = vma_above(table, first);
+    return at >= table.count || at >= VMA_MAX || (table.maps[at].first as usize) >= end;
+}
+
+// The highest free `pages` pages in [low, high), as their first page. Linux
+// maps from the top down too.
+must_use variant VmaGap { None; At(usize); }
+fn vma_gap(table: borrow &VmaTable, low: usize, high: usize, pages: usize) -> VmaGap {
+    let mut top: usize = high;
+    let mut at: usize = table.count;
+    while (at > 0) {
+        at = at - 1;
+        if (at < VMA_MAX) {
+            let end: usize = table.maps[at].end as usize;
+            if (end <= top && top - end >= pages) { return VmaGap::At(top - pages); }
+            top = table.maps[at].first as usize;
+        }
+    }
+    if (low <= top && top - low >= pages) { return VmaGap::At(top - pages); }
+    return VmaGap::None;
+}
+
+// Whether `more` maps fit. A range's removal, protection or replacement
+// needs two at most: a map cut at each end.
+fn vma_has_room(table: borrow &VmaTable, more: usize) -> bool {
+    return table.count <= VMA_MAX && more <= VMA_MAX - table.count;
+}
+
+private fn vma_open_slot(table: borrow &mut VmaTable, at: usize) {
+    if (table.count >= VMA_MAX) { return; }
+    let mut index: usize = table.count;
+    while (index > at) {
+        if (index < VMA_MAX && index >= 1) { table.maps[index] = table.maps[index - 1]; }
+        index = index - 1;
+    }
+    table.count = table.count + 1;
+}
+
+private fn vma_close_slots(table: borrow &mut VmaTable, at: usize, gone: usize) {
+    let mut index: usize = at;
+    while (index < table.count && index < VMA_MAX) {
+        let above: usize = index + gone;
+        if (above < table.count && above < VMA_MAX) {
+            table.maps[index] = table.maps[above];
+        }
+        index = index + 1;
+    }
+    if (gone <= table.count) { table.count = table.count - gone; }
+}
+
+// Cuts the map that has pages on both sides of `page`, if one has. The
+// caller has asked for room.
+private fn vma_cut(table: borrow &mut VmaTable, page: usize) {
+    let at: usize = vma_above(table, page);
+    if (at >= table.count || at >= VMA_MAX - 1) { return; }
+    if ((table.maps[at].first as usize) >= page) { return; }
+    vma_open_slot(table, at);
+    table.maps[at].end = page as u32;
+    table.maps[at + 1].first = page as u32;
+}
+
+// Joins the map at `at` with the one below it when they say the same.
+private fn vma_join(table: borrow &mut VmaTable, at: usize) {
+    if (at < 1 || at >= table.count || at >= VMA_MAX) { return; }
+    if (table.maps[at - 1].end != table.maps[at].first ||
+        table.maps[at - 1].protection != table.maps[at].protection ||
+        table.maps[at - 1].source != table.maps[at].source) {
+        return;
+    }
+    table.maps[at - 1].end = table.maps[at].end;
+    vma_close_slots(table, at, 1);
+}
+
+// Takes [first, end) out of the maps. False, with nothing changed, when a
+// cut has no room.
+fn vma_remove(table: borrow &mut VmaTable, first: usize, end: usize) -> bool {
+    if (vma_range_is_free(table, first, end)) { return true; }
+    if (vma_has_room(table, 2) == false) { return false; }
+    vma_cut(table, first);
+    vma_cut(table, end);
+    let from: usize = vma_above(table, first);
+    let to: usize = vma_above(table, end);
+    if (to > from) { vma_close_slots(table, from, to - from); }
+    return true;
+}
+
+// Makes [first, end) one map, in place of what it had. False, with nothing
+// changed, when there is no room.
+fn vma_insert(table: borrow &mut VmaTable, first: usize, end: usize,
+              protection: VmaProtection, source: VmaSource) -> bool {
+    if (vma_has_room(table, 2) == false || vma_remove(table, first, end) == false) {
+        return false;
+    }
+    let at: usize = vma_above(table, first);
+    if (at >= VMA_MAX) { return false; }
+    vma_open_slot(table, at);
+    let from: u32 = first as u32;
+    let to: u32 = end as u32;
+    let mut made: Vma = { from, to, protection, source };
+    table.maps[at] = made;
+    vma_join(table, at + 1);
+    vma_join(table, at);
+    return true;
+}
+
+// Gives the maps of [first, end) a protection. False, with nothing changed,
+// when a cut has no room.
+fn vma_protect(table: borrow &mut VmaTable, first: usize, end: usize,
+               protection: VmaProtection) -> bool {
+    if (vma_has_room(table, 2) == false) { return false; }
+    vma_cut(table, first);
+    vma_cut(table, end);
+    let from: usize = vma_above(table, first);
+    let mut at: usize = vma_above(table, end);
+    let mut index: usize = from;
+    while (index < at && index < VMA_MAX) {
+        table.maps[index].protection = protection;
+        index = index + 1;
+    }
+    // From the top, so that a join does not move what is still to be joined.
+    while (at >= from) {
+        vma_join(table, at);
+        if (at == 0) { break; }
+        at = at - 1;
+    }
+    return true;
+}
+
+// fork: the child has what the parent has.
+fn vma_copy(destination: borrow &mut VmaTable, source: borrow &VmaTable) {
+    for index: usize in 0..<VMA_MAX {
+        if (index >= source.count) { break; }
+        destination.maps[index] = source.maps[index];
+    }
+    destination.count = source.count;
+}

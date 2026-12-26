@@ -183,6 +183,19 @@ def main() -> int:
         CASES.note()
         if driver.shell_prompt_ready(output, setup) != expected:
             failures.append(f"shell input readiness changed {output!r}")
+    # GitHub issue #1170: the shell's own prompt lets no command go, whether
+    # or not it could read its directory; each one after the setup line does.
+    typed = b"\x1b[6n" + setup.encode("ascii") + b"\r\n"
+    for output, expected in (
+        (b" # \x1b[6n", 0),
+        (b"/ # \x1b[6n", 0),
+        (b" # " + typed + b"/ # \x1b[6n", 1),
+        (b"/ # " + typed + b"/ # \x1b[6n", 1),
+        (b"/ # " + typed + b"/ # " + typed + b"/ # ls\r\n/ # ", 3),
+    ):
+        CASES.note()
+        if driver.shell_prompt_count(output, setup) != expected:
+            failures.append(f"shell prompt count changed {output!r}")
     cases = (
         (["/ # " + command[:14], command[14:], "abcdef"], ["abcdef"]),
         ([command[:14], "wrong", "abcdef"], [command[:14], "wrong", "abcdef"]),
