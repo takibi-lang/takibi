@@ -315,7 +315,9 @@ rules globally.
 
 - Raw pointers and casts trust address validity, bounds, alignment, provenance,
   lifetime, and aliasing as applicable. A write through a `*T` stands in an
-  `unsafe` block; a read through one carries no mark. A string-literal address, a kernel
+  `unsafe` block; a read through one carries no mark. The cast that makes one
+  from a shared reference `&T` stands in `unsafe` too (GitHub issue #2158); a
+  string literal is a `*u8` without a mark. A string-literal address, a kernel
   memory cast, and an MMIO cast have different rationales and are inventoried
   separately.
 - The boot-phase mint (GitHub issue #1013). `boot_phase_mint`

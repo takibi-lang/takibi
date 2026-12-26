@@ -7583,7 +7583,7 @@ fn f(frame: borrow [u8; 8..]) -> u16 {
 private let mut kept: usize = 0;
 fn f(frame: borrow [u8; 8..]) -> u16 {
     let h: &Hdr = frame as &Hdr;
-    kept = (h as *Hdr) as usize;
+    kept = h as usize;
     return 0;
 }
 |});
@@ -37173,8 +37173,8 @@ let execution_model_policy_tests = [
       (List.exists (fun (_, m) -> contains_substring m "does not exist") errors));
 ]
 
-(* GitHub issue #2158, step 1. `&T` becomes `*T` freely, so a write through a
-   raw pointer needs `unsafe`, in every form that writes. *)
+(* GitHub issue #2158: a raw pointer does not say who may write its storage, so
+   a write through one needs `unsafe`, in every form that writes. *)
 let raw_write_tests =
   let program f = "struct In { x: usize; }
     struct S { a: usize; inn: In; arr: [u8; 4]; rows: [In; 2]; }
@@ -37188,15 +37188,7 @@ let raw_write_tests =
     Alcotest.test_case name `Quick (expect_type_error message (program f)) in
   let accepted name f =
     Alcotest.test_case name `Quick (expect_codegen_ok (program f)) in [
-  (* The three programs of the issue. *)
-  refused "through_ref: a shared reference to .rodata" "fn put(q: *In) { q.x = 9; }
-    fn through_ref(r: &In) { put(r); }
-    fn f() -> usize { through_ref(&ros[0]); return ros[0].x; }";
-  refused "nested: a shared reference to a field" "fn put(q: *In) { q.x = 9; }
-    fn nested(r: &S) { let i: &In = &r.inn; put(i); }";
-  refused "whole: a shared reference as a raw local"
-    "fn whole(r: &S) { let q: *S = r; q.a = 9; }";
-  (* The same three with an exclusive reference. *)
+  (* The three programs of the issue with an exclusive reference. *)
   accepted "through_ref with &mut T" "fn put(q: &mut In) { q.x = 9; }
     fn through_ref(r: &mut In) { put(r); }
     fn f() -> usize { through_ref(&gs.inn); return gs.inn.x; }";
@@ -37204,9 +37196,10 @@ let raw_write_tests =
     fn nested(r: &mut S) { let i: &mut In = &r.inn; put(i); }";
   accepted "whole with &mut T" "fn whole(r: &mut S) { let q: &mut S = r;
     q.a = 9; q.inn.x = 1; q.arr[1] = 2; q.rows[1].x = 3; q.a += 1; }";
-  accepted "the step from &T and &mut T to *T, and reads, stay free"
+  accepted "the step from &mut T to *T, and reads, stay free"
     "fn get(q: *In) -> usize { return q.x + (*q).x; }
-     fn f(r: &In, m: &mut In) -> usize { let q: *In = r; return get(r) + get(m) + get(q); }";
+     fn f(m: &mut In) -> usize { let q: *In = m; let n: usize = get(q);
+       return n + get(m) + get(m as *In); }";
   refused "*p" "fn f(p: *usize) { *p = 1; }";
   refused "p.f through a pointer made from &mut T"
     "fn f(r: &mut S) { let p: *S = r; p.a = 1; }";
@@ -37250,6 +37243,85 @@ let raw_write_tests =
       unsafe { p.inn.x = 5; zero_fill(p); } unsafe { p.arr[0] = 1; } }"));
     Alcotest.(check int) "unnecessary marks" 0
       (List.length !Llvm_gen.unnecessary_unsafe_sites));
+]
+
+(* GitHub issue #2158: `*T` has no read-only form, so a `&T` becomes one by a
+   cast in `unsafe` only. Otherwise safe code could make a pointer that writes
+   what a `&T` names, an element of an immutable global among it. *)
+let shared_to_raw_tests =
+  let program f = "struct In { x: usize; }
+    struct S { a: usize; inn: In; }
+    struct publish Ev { seq: usize; code: usize; }
+    variant Kept { Some(*In); None; }
+    let ros: [In; 2] = { { 5 }, { 6 } };
+    fn put(q: *In) !{unsafe} { unsafe { q.x = 9; } }
+    " ^ f in
+  let refused_with message name f =
+    Alcotest.test_case name `Quick (expect_type_error message (program f)) in
+  let refused = refused_with
+    "the shared reference &In does not become the raw pointer *In, which may be \
+     written through; take `&In` where the storage is only read, or write \
+     `unsafe { ... as *In }`" in
+  let accepted name f =
+    Alcotest.test_case name `Quick (expect_codegen_ok (program f)) in
+  let marks name count f = Alcotest.test_case name `Quick (fun () ->
+    ignore (gen_codegen (program f));
+    Alcotest.(check int) "unnecessary marks" count
+      (List.length !Llvm_gen.unnecessary_unsafe_sites)) in [
+  (* The three programs of the issue. *)
+  refused "through_ref: a shared reference to .rodata"
+    "fn through_ref(r: &In) !{unsafe} { put(r); }
+     fn f() -> usize !{unsafe} { through_ref(&ros[0]); return ros[0].x; }";
+  refused "nested: a shared reference to a field"
+    "fn nested(r: &S) !{unsafe} { let i: &In = &r.inn; put(i); }";
+  refused_with "the shared reference &S does not become the raw pointer *S"
+    "whole: a shared reference as a raw local"
+    "fn whole(r: &S) !{unsafe} { let q: *S = r; unsafe { q.a = 9; } }";
+  (* The other places where a value meets the type of its destination. *)
+  refused "an argument inside unsafe" "fn f(r: &In) !{unsafe} { unsafe { put(r); } }";
+  refused "a parameter with an identity" "fn f(r: &In @ id) !{unsafe} { put(r); }";
+  refused "a borrow parameter" "fn f(r: borrow &In) !{unsafe} { put(r); }";
+  refused "a local without a type" "fn f(r: &In) !{unsafe} { let q = r; put(q); }";
+  refused "a shared reborrow of &mut T"
+    "fn f(m: &mut In) !{unsafe} { let r: &In = m; put(r); }";
+  refused "a call through a function value" "fn f(r: &In, g: fn(*In) -> void) { g(r); }";
+  refused "an assignment" "fn f(r: &In, m: *In) { let mut p: *In = m; p = r; }";
+  refused "an array element"
+    "fn f(r: &In, m: *In) { let mut a: [*In; 2] = { m, m }; a[0] = r; }";
+  refused "a result" "fn f(r: &In) -> *In { return r; }";
+  refused "a part of a tuple" "fn f(r: &In, n: usize) -> (usize, *In) { return (n, r); }";
+  refused "a variant payload" "fn f(r: &In) -> Kept { return Kept::Some(r); }";
+  refused "the shared step in a generic function"
+    "fn g(T: type, r: borrow &T) { let p: *T = r; } fn f(r: borrow &In) { g(r); }";
+  refused "an arm of a match that gives a value"
+    "fn f(r: &In, m: *In, n: usize) {
+       let p: *In = match (n) { 0 => { m } _ => { r } }; }";
+  refused_with "cannot unify *In with &In" "arms of both types without a declared one"
+    "fn f(r: &In, m: *In, n: usize) { let p = match (n) { 0 => { r } _ => { m } }; }";
+  refused_with "cannot unify *In with &In" "a function that takes &T as one that takes *T"
+    "fn two(g: fn(*In) -> void) {} fn look(r: &In) {} fn f() { two(look); }";
+  refused "a cast outside unsafe" "fn f(r: &In) { let p = r as *In; }";
+  refused "a cast of a reference with an identity" "fn f(r: &In @ id) { let p = r as *In; }";
+  refused_with "struct type mismatch: S vs In" "another pointee is named as that"
+    "fn f(r: &S) !{unsafe} { put(r); }";
+  (* The built-ins that write what their argument names. *)
+  refused_with "cannot write through a shared reference '&Ev'" "publish_begin of a shared reference"
+    "fn f(r: &Ev) { let w = publish_begin(r); w.code = 7; publish_commit(w, 1); }";
+  refused_with "cannot write through a shared reference '&Ev'" "publish_copy into a shared reference"
+    "fn f(s: &Ev, d: &Ev) -> usize { return publish_copy(s, d); }";
+  refused_with "zero_fill expects a writable slice or a pointer" "zero_fill of a shared reference"
+    "fn f(r: &In) { zero_fill(r); }";
+  accepted "publish_copy from a shared reference"
+    "fn f(s: &Ev, d: &mut Ev) -> usize { return publish_copy(s, d); }";
+  marks "a cast in unsafe, and its mark is needed" 0
+    "fn f(r: &In, i: &In @ id) !{unsafe} { put(unsafe { r as *In }); put(unsafe { i as *In }); }";
+  marks "the mark on a cast of &mut T is not" 1
+    "fn f(r: &mut In) !{unsafe} { let p = unsafe { r as *In }; unsafe { p.x = 1; } }";
+  accepted "reads and the address of a &T need no mark"
+    "fn f(r: &In, i: &In @ id) -> usize {
+       let mut c: In = *r;
+       if ((r as usize) == (i as usize)) { return (*i).x; }
+       return r.x + c.x; }";
 ]
 
 (* GitHub issue #2137. A reference or a slice made through a raw pointer
@@ -40085,7 +40157,7 @@ let infer_production_boot_snapshot code =
     struct no_copy AtomicWord { private value: usize; }
     fn spin_lock(word: borrow *AtomicWord) !{locks, unsafe} {}
     fn spin_unlock(word: borrow *AtomicWord) !{locks, unsafe} {}
-    fn task_mutex_spin(m: *TaskMutex @ id, owner: usize) !{locks, unsafe} {}
+    fn task_mutex_spin(m: &TaskMutex @ id, owner: usize) !{locks, unsafe} {}
     fn task_mutex_wake(address: usize) {}
   |} in
   let parse_at file source =
@@ -40312,7 +40384,7 @@ let infer_production_retx code =
     struct no_copy AtomicWord { private value: usize; }
     fn spin_lock(word: *AtomicWord) !{locks, unsafe} {}
     fn spin_unlock(word: *AtomicWord) !{locks, unsafe} {}
-    fn task_mutex_spin(m: *TaskMutex @ id, owner: usize) !{locks, unsafe} {}
+    fn task_mutex_spin(m: &TaskMutex @ id, owner: usize) !{locks, unsafe} {}
     fn task_mutex_wake(address: usize) {}
     fn preempt_count_add(value: usize) -> usize { return 1; }
     private fn preempt_off_exit() {}
@@ -41792,7 +41864,7 @@ fn bad1488() -> *u8 {
         enum CastCode1488: u8 { One = 1; }
         fn pointer1488(p: *CastPlain1488) -> *u8 { return p as *u8; }
         fn aligned1488(p: *align(8) CastPlain1488) -> *u8 { return p as *u8; }
-        fn shared1488(r: &CastPlain1488) -> *CastPlain1488 { return r as *CastPlain1488; }
+        fn shared1488(r: &CastPlain1488) -> *CastPlain1488 !{unsafe} { return unsafe { r as *CastPlain1488 }; }
         fn exclusive1488(r: &mut CastPlain1488) -> *CastPlain1488 { return r as *CastPlain1488; }
         fn array1488() -> *CastPlain1488 { return rows1488 as *CastPlain1488; }
         fn overlay1488(s: [u8; 4..]) -> *CastPacked1488 { return s as *CastPacked1488; }
@@ -47506,7 +47578,7 @@ let ir_interp_tests =
     exits "control: the shared borrow is not used later" 4
       (vector "let r: &V = &v; let n: usize = r.other; v.len = 4;");
     violates "a write through a pointer from a shared borrow" "a write through a shared borrow"
-      (vector "let r: &V = &v; let p: *V = r as *V; unsafe { p.len = 4; }");
+      (vector "let r: &V = &v; let p: *V = unsafe { r as *V }; unsafe { p.len = 4; }");
     violates "two writable ranges that overlap" "an exclusive borrow of 'a'" (halves "3..<8");
     exits "control: two ranges that do not" 9 (halves "4..<8");
     violates "a write to a place lent to a running call" "is lent to a running call"
@@ -49012,7 +49084,7 @@ let mut bytes: [u8; 64] align(8);|} ~after:"" [
     "from the address of a variable", "fn f() -> *Rec { return &bytes as *Rec; }", mark;
     "from one protected record to another", "fn f(p: *Rec) -> *Ev { return p as *Ev; }", mark;
     "control: marked", "fn f(p: *u8) -> *Rec !{unsafe} { return unsafe { p as *Rec }; }", None;
-    "control: the same record", "fn f(p: *Rec, q: &Rec) -> *Rec { let r = q as *Rec; return p as *Rec; }", None;
+    "control: the same record", "fn f(p: *Rec, q: &mut Rec) -> *Rec { let r = q as *Rec; return p as *Rec; }", None;
     "control: a plain record", "fn f(p: *u8) -> *Plain { return p as *Plain; }", None;
     "control: a literal address", "fn f() -> *Rec { return 0x9000 as *Rec; }", None;
   ]
@@ -50356,7 +50428,7 @@ let ir_borrow_tests =
       ["B7 call conflict, unproven"] "w(kept, buf as []u8);";
     body "B7 control: a slice from a global alone" [] "if (kept.len > 0) { kept[0] = 1; }";
     body "B8: a write through a shared borrow" ["B8 write through a shared borrow, certain"]
-      "let r: &V = &v; let q: *V = r as *V; unsafe { q.len = 3; }";
+      "let r: &V = &v; let q: *V = unsafe { r as *V }; unsafe { q.len = 3; }";
     body "B9: two records from one owner"
       ["B9 local reborrow, certain, authority"; "B9 local reborrow, unproven, authority";
        "B9 place used by name, certain, authority"]
@@ -52094,7 +52166,8 @@ fn clear(o: borrow uninit []u8) { zero_fill(o); }
       "fn f(x: usize) -> u8 !{unsafe} { return bytes(unsafe { (x as *P) as []const u8 }); }";
     raw "#2481: a pointer of a generic function"
       "fn g(T: type, x: &T, k: *T) -> u8 !{unsafe} { return bytes(unsafe { k as []const u8 }); }
-       fn f(y: borrow &P, x: borrow &Tight) -> u8 !{unsafe} { return g(x, x) + g(y, y); }";
+       fn f(y: borrow &P, x: borrow &Tight) -> u8 !{unsafe} {
+         return g(x, unsafe { x as *Tight }) + g(y, unsafe { y as *P }); }";
     untracked "through a pointer" "#2481: the result of a call through a function value"
       "fn f(g: fn() -> *P) -> u8 !{unsafe} { return bytes(unsafe { g() as []const u8 }); }";
     element "#2481: an element of a slice"
@@ -52658,6 +52731,7 @@ let named_groups_unisolated = [
   "owner-memory", owner_memory_tests;
   "lent-array", lent_array_tests;
   "protected-cast", protected_cast_tests;
+  "shared-to-raw", shared_to_raw_tests;
   "exact-constants", exact_constant_tests;
   "located-errors", located_error_tests;
   "private-names", private_name_tests;

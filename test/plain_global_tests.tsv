@@ -2935,7 +2935,6 @@
 
 1	0	nested with &mut T
 
-0	1	nested: a shared reference to a field
 
 1	0	net capability: a packet goes back to its own device
 
@@ -3711,7 +3710,7 @@
 
 1	0	the same: while (#2015)
 
-1	0	the step from &T and &mut T to *T, and reads, stay free
+1	0	the step from &mut T to *T, and reads, stay free
 
 0	1	the store of a fresh lock over a live one is refused
 
@@ -3729,7 +3728,6 @@
 
 1	0	through_ref with &mut T
 
-0	1	through_ref: a shared reference to .rodata
 
 0	1	transfer cannot retain source pointer
 
@@ -3842,7 +3840,6 @@
 
 1	0	whole with &mut T
 
-0	1	whole: a shared reference as a raw local
 
 0	1	window cannot be default minted
 

@@ -179,8 +179,8 @@ type type_expr =
     (* &T -- shared, non-arithmetic reference to an owned struct value.
        Structurally distinct from TypePtr (not a qualifier on it), so a
        future raw-pointer unsafe mandate never matches it. Field reads only;
-       no arithmetic, no indexing, no casts to/from any other type except a
-       free (no-unsafe) widen to *T. GitHub issue #314/#319: v1 is legal
+       no arithmetic, no indexing, no casts to/from any other type except
+       `as *T` in `unsafe` (GitHub issue #2158) and `as usize`. GitHub issue #314/#319: v1 is legal
        only as a function parameter or local `let` binding type -- not a
        struct field, global, return type, or array/slice element. Minted
        only via `&lvalue` (AddrOf); never forged. *)

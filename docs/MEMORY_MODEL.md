@@ -154,8 +154,8 @@ element. A local variant may carry one. A slice may be stored in a global. A
 slice loaded from a global has unknown origin, so using it together with
 another borrow is rejected unless both are read-only.
 
-**B8. A shared borrow never becomes a writable one.** Casting `&T` to `*T` is
-allowed, but writing through that pointer violates B2.
+**B8. A shared borrow never becomes a writable one.** A `&T` becomes a `*T`
+only by a cast in `unsafe`, and writing through that pointer violates B2.
 
 **B9. Borrowing the inside of an authority uses the authority.** `region_at`,
 `guarded_ref` and the pool record functions follow B1 to B6 like any other
@@ -486,7 +486,8 @@ and "goal" is the rule.
 | `for x in s` | shared on `s` for the loop | nothing | no |
 | **Raw pointers** | | | |
 | `&x as *T`, an array as a pointer | as `&mut x`; as `&x` when `x` is a cell or is reached through a shared borrow | nothing | no |
-| `&T` or `&mut T` as `*T`, `p + n`, `p == q` | none | nothing | no |
+| `&T` as `*T` | none; B8 for a write through the pointer | nothing | now yes (#2158), goal yes |
+| `&mut T` as `*T`, `p + n`, `p == q` | none | nothing | no |
 | computed integer to pointer | none | nothing | now yes, goal yes |
 | literal address to `*T` | none | nothing | now no, goal no |
 | any address to `*io T`; `*T` to a type with a stricter claim | none | nothing | now yes, goal yes |
@@ -646,7 +647,7 @@ still let some programs through; they are in the issue tracker, not here.
 | B3, B4 length of a borrow, reborrow | enforced as B1 and B2 are. A use after the owner was consumed, got another value or left its scope is rejected, on every path and in every turn of a loop. A borrow of a local that is returned, stored outside the function or used after the local's scope is rejected (F5), and so is what a `borrow` parameter lent when it is stored | `lib/ir_borrow.ml`; the rest #2135 |
 | B5, B6 conflicts in a call | enforced where the places certainly overlap. Two indices that are not constants compile | `lib/ir_borrow.ml`; the rest #2135 |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
-| B8 no write through a shared borrow | enforced. The cast to `*T` is free and a write through the pointer needs `unsafe`; inside `unsafe` a write through a pointer made from `&T` is not refused | `lib/type_inf.ml`, Alcotest group `raw-write`; the rest #2158 |
+| B8 no write through a shared borrow | enforced outside `unsafe`: a `&T` becomes a `*T` only by a written cast in `unsafe`, and a write through a `*T` needs `unsafe`. Inside `unsafe` a write through a pointer made from `&T` is not refused. A string literal is a `*u8` without a mark, so there only the write is marked | `lib/types.ml`, `lib/type_inf.ml`, Alcotest groups `shared-to-raw` and `raw-write`; a pointer type that only reads #2583 |
 | B9 `region_at`, `guarded_ref`, records | partly: two `&mut` to one slot or pin, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`, are rejected where they certainly overlap; so are two results of a function that returns `&guarded_ref(g, r.f)`, and an access to `r.f` beside one. A guard given to a call while a view is live compiles, if the call does not borrow the record too. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
 | E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated. The initialization, ownership, handle and lock checks walk the operands in this order (`Ast.operands`) and judge each when its operation runs (#2256) | code generation; `linux_user/index_base_order`; Alcotest group `operand-order` |
 | E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected, and so is a write or a second exclusive borrow of a place that certainly overlaps: `put(&v, set(&v, 6))` | `lib/ir_borrow.ml`; the rest #2135, #2136 |

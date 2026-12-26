@@ -80,9 +80,10 @@ type ty =
        aligned pointer flowing into a *align(N) T position is rejected. *)
   | TRef of ty            (* &T -- shared, non-arithmetic reference (GitHub
                               issue #314/#319). Structurally distinct from
-                              TPtr, not a qualifier on it. Widens freely
-                              (one direction only) into a plain TPtr; the
-                              reverse needs an explicit unsafe cast. *)
+                              TPtr, not a qualifier on it. Becoming a
+                              plain TPtr needs a written cast in `unsafe`
+                              (GitHub issue #2158), and so does the
+                              reverse. *)
   | TRefMut of ty          (* &mut T -- exclusive reference: same as TRef,
                                plus field writes. Widens freely into TRef
                                (reborrow-as-shared) and into TPtr. *)
@@ -467,6 +468,13 @@ let rec contains_multiple t =
       List.exists contains_multiple params || contains_multiple ret
   | _ -> false
 
+let shared_to_raw shared raw =
+  Printf.sprintf
+    "the shared reference %s does not become the raw pointer %s, which may be \
+     written through; take `%s` where the storage is only read, or write \
+     `unsafe { ... as %s }` to mark the step (GitHub issue #2158)"
+    (to_string shared) (to_string raw) (to_string shared) (to_string raw)
+
 let rec unify t1 t2 =
   (* Some callers try a shape and recover from Unify_error. Deferred effect
      obligations belong only to a successful attempt, including obligations
@@ -658,14 +666,15 @@ and unify_inner t1 t2 =
         (to_string (TPtr t1)) n (to_string t2) n n n (to_string t2)))
   (* GitHub issue #314/#319: &T/&mut T is a genuinely separate type from
      TPtr, not a qualifier on it -- see the `ty` constructor's own comment.
-     Subtyping is one-directional, mirroring TAlignedPtr's shape: a
-     reference always widens into a plain pointer (an address that is
+     Subtyping is one-directional, mirroring TAlignedPtr's shape: an
+     exclusive reference widens into a plain pointer (an address that is
      real, non-forged, and never was arithmetic'd is trivially a valid
-     plain pointer), and &mut T additionally reborrows as &T. The reverse
-     directions (TPtr -> TRef/TRefMut, TRef -> TRefMut) are deliberately
-     absent here; going from a raw pointer to a reference requires an
-     explicit `unsafe` cast (see type_inf.ml's Cast case), and a shared
-     reference can never become exclusive. *)
+     plain pointer), and &mut T additionally reborrows as &T. A shared
+     reference does not widen: *T has no read-only form, so the step would
+     drop the promise that &T only reads (GitHub issue #2158). That step and
+     the one from a raw pointer to a reference need an explicit `unsafe`
+     cast (see type_inf.ml's Cast case), and a shared reference can never
+     become exclusive. *)
   | TRef t1, TRef t2 ->
       require_writable_pointer_effect_invariance t1 t2;
       unify_stored ~writable:false t1 t2
@@ -675,9 +684,13 @@ and unify_inner t1 t2 =
   | TRefMut t1, TRef t2 ->
       require_writable_pointer_effect_invariance t1 t2;
       unify_stored ~writable:false t1 t2
-  | TRef t1, TPtr t2 | TRefMut t1, TPtr t2 ->
+  | TRefMut t1, TPtr t2 ->
       require_writable_pointer_effect_invariance t1 t2;
-      unify_stored ~writable:true t1 t2  (* widening to a plain pointer is always OK *)
+      unify_stored ~writable:true t1 t2
+  | TRef t1, TPtr t2 ->
+      (* Another pointee is the plainer mistake, so it is named first. *)
+      unify_stored ~writable:true t1 t2;
+      raise (Unify_error (shared_to_raw (TRef t1) (TPtr t2)))
   | TTuple ts1, TTuple ts2 ->
       if List.length ts1 <> List.length ts2 then
         raise (Unify_error (Printf.sprintf

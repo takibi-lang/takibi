@@ -989,6 +989,11 @@ let rec strip_singleton t = match repr t with
   | TSingleton (base, _) -> strip_singleton base
   | t -> t
 
+(* The T of a `&T`, whether or not its identity is known. *)
+let shared_referent ty = match strip_singleton ty with
+  | TRef t -> Some (repr t)
+  | _ [@catch_all "the question is only whether the type is `&T`"] -> None
+
 let struct_instance ty = match strip_singleton ty with
   | TStruct s -> Some (s, [])
   | TIndexedStruct (s, args) -> Some (s, args)
@@ -4998,6 +5003,12 @@ let check_aligned_ptr_cast_needs_unsafe loc (src_expr : Ast.expr) (tgt : ty) =
              note_type_checker_unsafe_use ())
   | _ -> ()
 
+(* GitHub issue #2158: a raw pointer may be written through, and what `&T`
+   names may not, so this cast is marked. `&mut T` gives up nothing. *)
+let check_shared_to_raw_needs_unsafe loc src_ty tgt =
+  if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
+  else raise (TypeError (loc, shared_to_raw src_ty tgt))
+
 (* GitHub issue #239: companion to types.ml's of_ast_in_scope check, for the
    handful of sites that mint a *T directly from an already-resolved `ty`
    (array-to-pointer decay, address-of) rather than from an Ast.type_expr
@@ -5838,7 +5849,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
        | (TRef _ | TRefMut _), _ | _, (TRef _ | TRefMut _) ->
            raise (TypeError (e.loc,
              "&/&mut does not support operators (arithmetic, bitwise, or \
-              comparison); use its fields, or widen it to *T first"))
+              comparison); use its fields, or compare addresses `as usize`"))
        | _ -> ());
       (match op, repr t1, repr t2 with
        | (Add | Sub | Mul | Div | Mod | Shl),
@@ -6215,9 +6226,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
         | TPtr inner ->
             (* *io T deref returns T (io is a storage qualifier; volatile handled in codegen) *)
             strip_io inner
-        | _ ->
+        | t1 ->
             let inner = fresh () in
-            unify_at e1.loc t1 (TPtr inner);
+            (* A read through `&T` is no step to a raw pointer (#2158). *)
+            unify_at e1.loc t1
+              (if shared_referent t1 <> None then TRef inner else TPtr inner);
             inner
       in
       if contains_stable_owner_value_ty inner then
@@ -6659,6 +6672,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              | TU32Be, TU32 | TU32, TU32Be | TU32Be, TU32Be -> true
              | _ -> false
            in
+           (* First, so that a reference with an identity gets this message. *)
+           Option.iter (fun inner ->
+             if tgt = TPtr inner then
+               check_shared_to_raw_needs_unsafe e.loc (TRef inner) tgt)
+             (shared_referent src_ty);
            if is_wire_be_flavored (repr src_ty) || is_wire_be_flavored tgt then begin
              if not (same_wire_family (base_of (repr src_ty)) (base_of tgt)) then
                raise (TypeError (e.loc, Printf.sprintf
@@ -6679,7 +6697,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             | TRef inner | TRefMut inner ->
                 (match tgt with
                  | TUsize -> tgt
-                 | TPtr pointee when repr pointee = repr inner -> tgt
+                 | TPtr pointee when repr pointee = repr inner ->
+                     if shared_referent src_ty <> None then
+                       check_shared_to_raw_needs_unsafe e.loc src_ty tgt;
+                     tgt
                  | _ -> raise (TypeError (e.loc, Printf.sprintf
                      "cannot cast reference %s to %s: widen to the same raw pointee type or usize"
                      (to_string src_ty) (to_string tgt))))
@@ -9136,8 +9157,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                 (* GitHub issue #314/#319: same "&T is read-only, &mut T
                    isn't" gate as the FieldGet case above, but for `*r = v`
                    -- Deref's own widen-to-TPtr fallback below would
-                   otherwise let a shared reference through by accident,
-                   since TRef -> TPtr widening is unconditional. *)
+                   refuse it as well, with a message about a cast. *)
                 raise (TypeError (ptr_expr.loc, Printf.sprintf
                   "cannot write through a shared reference '%s'; declare it \
                    '&mut ...' instead"
@@ -9623,16 +9643,15 @@ and check_raw_lend_needs_unsafe loc what (raw : ty option) =
        it, or reach the place through a `&T` or `&mut T` (GitHub issue #2137)"
       what (to_string ty)))
 
-(* GitHub issue #2158: `&T` becomes `*T` freely, so a raw pointer says nothing
-   about who may write its storage. A write through one needs `unsafe`. *)
+(* GitHub issue #2158: a raw pointer says nothing about who may write its
+   storage. A write through one needs `unsafe`. *)
 and check_raw_write_needs_unsafe loc (raw : ty option) =
   match raw with
   | None -> ()
   | Some _ when !unsafe_depth > 0 -> note_type_checker_unsafe_use ()
   | Some ty -> raise (TypeError (loc, Printf.sprintf
       "writing through the raw pointer type %s asserts live storage that the \
-       program may change, with no evidence: a `&T` becomes a raw pointer \
-       freely; write `unsafe { ... }` to mark the write, or reach the place \
+       program may change, with no evidence; write `unsafe { ... }` to mark the write, or reach the place \
        through a `&mut T` or a slice (GitHub issue #2158)"
       (to_string ty)))
 
@@ -9678,6 +9697,10 @@ and check_pointee_write_needs_unsafe senv eenv tyenv fenv (arg : Ast.expr) ty =
       check_place_write_needs_unsafe senv eenv tyenv fenv arg.loc arg
   | _, (TPtr _ | TAlignedPtr _) when not (is_io_pointer_ty (strip_singleton ty)) ->
       check_raw_write_needs_unsafe arg.loc (Some ty)
+  | _ when shared_referent ty <> None ->
+      raise (TypeError (arg.loc, Printf.sprintf
+        "cannot write through a shared reference '%s'; declare it '&mut ...' \
+         instead" (to_string ty)))
   | _ -> ()
 
 and check_place_writable senv eenv tyenv fenv (e : Ast.expr) : unit =

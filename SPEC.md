@@ -375,10 +375,11 @@ parameter value, or top-level declaration name.
   readonly access even when spelled `as []T`. They cannot be stored through,
   passed as writable slices, or decay to writable raw pointers. A shared
   reference to a struct element is permitted; a writable reference or raw
-  element address is not. The shared reference still becomes a `*T` freely.
-  A write through that pointer needs `unsafe` (GitHub issue #2158) and is wrong
-  there too: the element is read-only storage. The compiler does not refuse
-  the marked write yet. This adds no uninitialized immutable storage form
+  element address is not, and the shared reference becomes a `*T` only by a
+  cast in `unsafe` (GitHub issue #2158). A write through such a pointer needs
+  `unsafe` too and is wrong there: the element is read-only storage. The
+  compiler does not refuse that marked write.
+  This adds no uninitialized immutable storage form
   and does not make a pointer stored in an element's value deeply readonly.
   The same rule applies when the array type is inferred from `embed_file`
   or an array value copy, including uses in later global initializers.
@@ -5004,12 +5005,13 @@ fn f() {
   The same restriction applies to nested fields, inline array elements and
   explicit `(*r).field` places. Their addresses may produce a shared
   reference, but cannot produce a mutable reference or a writable raw alias
-  through a shared reference. Widening the shared reference itself to `*T` is
-  accepted, since most such pointers only read. A write through any `*T` needs
-  `unsafe` (GitHub issue #2158; see "unsafe { ... }"), so safe code cannot
-  write what a `&T` names. Still open: inside `unsafe` the compiler does not
-  refuse a write through a pointer made from `&T`, although the write breaks
-  the memory model unless the storage is a cell.
+  through a shared reference. The shared reference itself does not become a
+  `*T` either, except by a cast in `unsafe` (GitHub issue #2158; see
+  "Widening/narrowing casts" below), and a write through any `*T` needs
+  `unsafe` as well (see "unsafe { ... }"). So safe code cannot write what a
+  `&T` names. Inside `unsafe` the compiler does not refuse a write through a
+  pointer made from `&T`, although the write breaks the memory model unless
+  the storage is a cell.
   An inline array reached through a shared reference becomes a readonly
   slice (`[]const T`) when converted with `as []T` or subsliced, at any
   field, index, or `(*r)` depth (GitHub issue #724). The readonly type
@@ -5026,11 +5028,20 @@ fn f() {
   the two forms below are compile errors, unconditionally (forgery
   -proofness is the entire point of this type, so there is no `unsafe`
   override, mirroring affine/linear's own "no cast-away" rule).
-- **Widening/narrowing casts, asymmetric.** `&T`/`&mut T` widen to `*T`
-  (and further, e.g. `as usize`) with **no** `unsafe` -- an address that
+- **Widening/narrowing casts, asymmetric.** `&mut T` widens to `*T`, with or
+  without a cast, and `&T` and `&mut T` cast to `usize`, with **no** `unsafe`
+  -- an address that
   really did come from `&x` needs no further justification, the same
   principle already established for affine-handle casts built from a real
-  object's address. The reverse -- asserting a raw `*T` is actually a
+  object's address. `&T` does not widen to `*T` (GitHub issue #2158): `*T` has
+  no read-only form, so the step would drop the promise that `&T` only reads.
+  It is refused wherever a value meets the type of its destination (argument,
+  assignment, `let`, result, element, part of a tuple, payload), inside
+  `unsafe` too, and has to be written as `unsafe { r as *T }`. A function that
+  only reads takes `&T` instead. A string literal is still a `*u8` although
+  its bytes are read-only; a write through it needs `unsafe` as through any
+  raw pointer.
+  The reverse -- asserting a raw `*T` is actually a
   live, correctly-typed, non-aliased value and building a `&T`/`&mut T`
   from it -- is legal ONLY from the exact same pointee type, and always
   needs `unsafe`:
@@ -7403,14 +7414,20 @@ Currently gates these categories:
   `p.rows[i].f = v`, the compound forms, `zero_fill(p)`, `field_put`,
   `place_take` and `place_put` on a field behind `p`, `publish_begin(p)`, the
   target of `publish_copy`, and a store or a commit through a publish token
-  that is a raw pointer. A `&T` becomes a `*T` freely, so the pointer does not
-  show that the program may change the storage. No mark is needed for a place
+  that is a raw pointer. The pointer does not show that the program may change
+  the storage: it can come from a `&T` by a cast in `unsafe`, from a string
+  literal, or from a number. No mark is needed for a place
   reached through a `&mut T`, a slice or a variable, for `zero_fill(&v)` of
   such a place, nor for `guarded_ref(g, p.f) = v`, where the guard is the
   evidence. An `AtomicWord` keeps its operations without a mark: it is the
   type for a word that changes while shared. Registers (`*io T`, `io struct`)
   keep the rules below. Like any `unsafe`, the mark also covers an index
   inside it whose bounds are not proved, so keep such an index out of it.
+- A cast of a shared reference to a raw pointer, `r as *T` for `r: &T` (GitHub
+  issue #2158): the pointer may be written through and the storage may not.
+  Without the cast the step is an error in `unsafe` too. `&mut T` becomes a
+  `*T` without a mark, and `&place` where a `*T` is expected follows the rules
+  for the place.
 - A literal written where a pointer is expected, without a cast, follows the
   rules of the literal with that cast: null, alignment, handles, private
   types and pointees that claim more than their bytes.

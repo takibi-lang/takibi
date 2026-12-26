@@ -1082,7 +1082,16 @@ condition below applies, and reports the land afterwards.
   write through `*T` needs `unsafe`. Later a direct write through a pointer
   made from `&T` is refused for a field not marked as changeable while shared
   (a cell type or `guarded_by`), as only UnsafeCell allows it in Rust.
-  [active] #2158 #2137
+  The free step and the later rule are replaced by the entry of 2026-12-25;
+  a write through `*T` still needs `unsafe`. [active] #2158 #2137
+- 2026-12-25 #2158 from `&T` to `*T` (maintainer): the implicit step is
+  refused, and a cast written inside `unsafe` stays. `&mut T` still becomes a
+  `*T` freely. A pointer type that only reads, for string literals as well,
+  follows as an issue of its own. Rejected: that type at once, because the step
+  can be closed without it and no maintained code needed the step; and a rule
+  on direct writes only, because two of the issue's three programs write in
+  another function. Rust, Zig and Swift each ask for a written step to a
+  pointer that writes. [active] #2158 #2583
 - 2026-12-24 #2160 packed structs (maintainer): a `struct packed` without
   `align(N)` has alignment 1 and its fields are accessed so. A pointer, a slice
   or an atomic on a field needs a proven alignment, and an `io` field needs
