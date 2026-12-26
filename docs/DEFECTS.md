@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2931 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2955 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 456 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 374 |
+| class `worker-slip` (a slip in a worker's own procedure) | 378 |
 | class `not-a-defect` (the row records no defect) | 83 |
 | `duplicate_of` set (a later copy of an earlier row) | 167 |
 
@@ -79,12 +79,12 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 624 |
+| compiler | 642 |
 | kernel | 749 |
 | linux_user | 25 |
 | model | 53 |
 | test | 543 |
-| tooling | 642 |
+| tooling | 644 |
 | docs | 104 |
 | hardware | 13 |
 | other | 34 |
@@ -98,21 +98,21 @@ every total and trend below leaves them out.
 | type-error | 73 |
 | compiler-lint | 35 |
 | runtime-check | 11 |
-| test | 832 |
+| test | 833 |
 | qemu | 59 |
 | hardware | 63 |
-| review | 1703 |
+| review | 1722 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 528 |
+| type system | 543 |
 | compiler lint | 31 |
 | model check | 69 |
-| build check | 832 |
-| test | 689 |
+| build check | 834 |
+| test | 692 |
 | none | 638 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 371 | 200 | 7 | 10 | 142 | 268 | 28 | 5 | 9 | 0 | 0 | 1040 |
+| 2026-12 | 389 | 200 | 7 | 10 | 142 | 270 | 28 | 5 | 9 | 0 | 0 | 1060 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 19 | 2 | 219 | 14 | 27 | 748 | 1 | 1040 |
+| 2026-12 | 10 | 19 | 2 | 220 | 14 | 27 | 767 | 1 | 1060 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 262 | 20 | 12 | 282 | 310 | 154 | 1040 |
+| 2026-12 | 277 | 20 | 12 | 284 | 313 | 154 | 1060 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -985,3 +985,27 @@ every total and trend below leaves them out.
 | D4724 | 2026-12-25 | worker-slip | kernelbuild-check runs the trust ledger check now, and the scan of what a lane runs followed the name of land.sh in it, so every lane seemed to use the same ports | build check | #2409 |
 | D4760 | 2026-12-25 | compiler | the allowed-caller table walked every compiled function once for each of its rows to find test doubles, 55 million words in the compile of the QEMU kernel | build check | #2489 |
 | D4761 | 2026-12-25 | compiler | the lists of the interrupt mask instructions were made again at each question, which the mask rules ask at every call of a program, 48 million words in the compile of the joined QEMU kernel | build check | #2228 |
+| D4762 | 2026-12-25 | compiler | an extern function could carry a fixed DMA token behind & or &mut, or inside an indexed owner struct | type system | #2568 |
+| D4763 | 2026-12-25 | compiler | an extern function could take or return the CPU authority and per-CPU storage | type system | #2568 |
+| D4764 | 2026-12-25 | compiler | a register block (io struct) was accepted as a variant payload, and a variant that holds io storage could be copied | type system | #2568 |
+| D4765 | 2026-12-25 | compiler | a key given twice in exception_entry or exception_restore was accepted and the last one won | type system | #2218 |
+| D4766 | 2026-12-25 | compiler | an exception_entry name with a second body ended in an assembler error without file and line | type system | #2452 |
+| D4767 | 2026-12-25 | compiler | a legal frame order that puts a q register at an offset ldr cannot encode ended in an assembler error | test | #2205 |
+| D4768 | 2026-12-25 | compiler | a generic struct could repeat a parameter or a field, and share its name with another declaration | type system | #2452 |
+| D4769 | 2026-12-25 | compiler | a value argument of a generic struct was not compared with the type of its parameter | type system | #2452 |
+| D4770 | 2026-12-25 | compiler | a second _ was accepted in an enum and in a match on an enum | type system | #2452 |
+| D4771 | 2026-12-25 | compiler | two _ arms in ensures match result: the callee was held to the first and the caller believed the second, so uninitialized memory could be read | type system | #2452 |
+| D4772 | 2026-12-25 | compiler | a protocol could name a parameter twice or like its region base, and some repeated names were reported in the generated source | type system | #2452 |
+| D4773 | 2026-12-25 | compiler | model cells 9223372036854775809 was accepted as 1 | type system | #2452 |
+| D4774 | 2026-12-25 | compiler | the first value of a protocol state field was not compared with its type | type system | #2452 |
+| D4775 | 2026-12-25 | compiler | a lockword value wider than the riscv32 word was accepted | type system | #2452 |
+| D4776 | 2026-12-25 | compiler | a use below a module declaration was ignored without a message | type system | #2452 |
+| D4777 | 2026-12-25 | worker-slip | the count of match arms fell and its record was not renewed before make allbuild | build check | #2452 |
+| D4800 | 2026-12-25 | compiler | a match arm outside the declared range of its value was accepted | type system | #2452 |
+| D4801 | 2026-12-25 | tooling | the stack depth check counted the frame of every generic function as 0 bytes | build check | #2446 |
+| D4802 | 2026-12-25 | compiler | a debug build gave each local of disjoint blocks a stack slot of its own | build check | #2567 |
+| D4803 | 2026-12-25 | compiler | gdb printed the wrong one of two locals with the same name in two arms | test | #2567 |
+| D4804 | 2026-12-25 | tooling | the check of the process stack release refused a spill relative to the frame pointer | test | #2567 |
+| D4805 | 2026-12-25 | worker-slip | a commit was made before its new unit test had run, and the test was red | none | #2446 |
+| D4806 | 2026-12-25 | worker-slip | an edit script stopped at its first step and the lanes ran on the old code | none | #2567 |
+| D4807 | 2026-12-25 | worker-slip | the records were committed although the ledger check had refused a row with found_by design; the commit was amended | build check | #2567 |
