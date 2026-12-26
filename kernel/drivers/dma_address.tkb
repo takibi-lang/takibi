@@ -134,8 +134,9 @@ inline fn firmware_word_answers(posted: FirmwareMailboxWord, read: u32) -> bool 
 // and then answers into. Such a record is received into, and dma_begin_rx
 // only invalidates. A clean loses no data, whatever range it is given.
 // buildcheck_kernel_asm_invariants.py checks the order in the caller.
-fn firmware_request_clean(request: borrow [u32; 32..]) {
-    dma_prepare_tx(request as *u32, 32 * sizeof(u32));
+fn firmware_request_clean(request: borrow [u32; 32..]) !{unsafe} {
+    // The range is the borrowed buffer's own 32 words.
+    unsafe { dma_prepare_tx(request as *u32, 32 * sizeof(u32)); }
 }
 
 // A device span's CPU physical address, for a CPU-side cache operation on it.

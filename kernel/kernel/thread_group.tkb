@@ -353,8 +353,9 @@ private fn thread_group_inspect_stopped(
         pool: *RegionPool(ThreadGroup) @ groups, words: ProcessPoolHandleWords)
         -> RegionInspectionProbe(ThreadGroup)[groups, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
-    return region_pool_inspect_unproven__ThreadGroup(pool, &kernel_world_stop,
-                                                     words.address, words.generation);
+    // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
+    return unsafe { region_pool_inspect_unproven__ThreadGroup(pool, &kernel_world_stop,
+                                                              words.address, words.generation) };
 }
 
 // The signals sent to the process of `words`, for the debugger; 0 when its

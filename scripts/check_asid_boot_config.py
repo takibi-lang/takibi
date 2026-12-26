@@ -114,7 +114,7 @@ fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
         address_space_backing_root0.secondary.asid = asid;
         kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);
     }
-    kernel_mmu_activate(l1_physical, asid);
+    unsafe { kernel_mmu_activate(l1_physical, asid); }
     unsafe {
         address_space_backing_root0.backing.l1_physical = l1_physical;
         address_space_backing_root0.backing.branch_table_physical = branch_table_physical;

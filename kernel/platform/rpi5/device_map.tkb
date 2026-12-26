@@ -2,7 +2,8 @@
 // window (GitHub issue #637 stage 3, step A). The UART0 and GEM windows
 // use the RP1 BAR assignment made by this kernel's own PCIe setup and
 // checked against the boot DTB. Drivers receive IoHandles and reach their
-// registers through them.
+// registers through them. Each `unsafe` says that the window is that device's
+// and is attached here only.
 
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/drivers/net/rp1_gem.tkb";
@@ -46,7 +47,7 @@ fn rpi5_uart_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
 // The one mint of the UART's registers: the constant above or a DTB reg
 // entry its reader has already compared with it.
 fn rpi5_uart_attach_window(phase: borrow BootPhase[boot], base: usize, bytes: usize) -> Rpi5Attach !{unsafe} {
-    let RegionBytes::Assumed(window) = region_bytes_assume(base, bytes) else {};
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&uart, window) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
         IoAttach::Attached => {
@@ -60,7 +61,7 @@ fn rpi5_uart_attach_window(phase: borrow BootPhase[boot], base: usize, bytes: us
 // networking starts. Attach before the GIC can dispatch a retained GEM IRQ;
 // net_init is too late for initializing an interrupt handler's handle.
 fn rpi5_gem_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
-    let RegionBytes::Assumed(window) = region_bytes_assume(RP1_GEM_BASE, 0x4000) else {};
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(RP1_GEM_BASE, 0x4000) } else {};
     match io_handle_attach(&gem, window) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
@@ -68,25 +69,25 @@ fn rpi5_gem_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
     // RP1's clock and GPIO blocks for the PHY reset and the Ethernet TX
     // clock (#1163), each only as large as the registers named.
     let RegionBytes::Assumed(clocks) =
-        region_bytes_assume(RP1_CLOCKS_BASE, sizeof(Rp1ClocksEthRegs)) else {};
+        unsafe { region_bytes_assume(RP1_CLOCKS_BASE, sizeof(Rp1ClocksEthRegs)) } else {};
     match io_handle_attach(&rp1_clocks, clocks) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
     }
     let RegionBytes::Assumed(ctrl) =
-        region_bytes_assume(RP1_GPIO_CTRL_BASE, sizeof(Rp1GpioCtrlRegs)) else {};
+        unsafe { region_bytes_assume(RP1_GPIO_CTRL_BASE, sizeof(Rp1GpioCtrlRegs)) } else {};
     match io_handle_attach(&rp1_gpio_ctrl, ctrl) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
     }
     let RegionBytes::Assumed(rio) =
-        region_bytes_assume(RP1_GPIO_RIO_BASE, sizeof(Rp1GpioRioRegs)) else {};
+        unsafe { region_bytes_assume(RP1_GPIO_RIO_BASE, sizeof(Rp1GpioRioRegs)) } else {};
     match io_handle_attach(&rp1_gpio_rio, rio) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
     }
     let RegionBytes::Assumed(pads) =
-        region_bytes_assume(RP1_GPIO_PADS_BASE, sizeof(Rp1GpioPadsRegs)) else {};
+        unsafe { region_bytes_assume(RP1_GPIO_PADS_BASE, sizeof(Rp1GpioPadsRegs)) } else {};
     match io_handle_attach(&rp1_gpio_pads, pads) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
@@ -98,19 +99,19 @@ fn rpi5_gem_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
 // compared with them and checked for these sizes). Before pcie2_init.
 fn rpi5_pcie_windows_attach(phase: borrow BootPhase[boot]) !{unsafe} {
     let RegionBytes::Assumed(bridge) =
-        region_bytes_assume(boot_once_get(&rpi5_pcie2_base), 0x9310) else {};
+        unsafe { region_bytes_assume(boot_once_get(&rpi5_pcie2_base), 0x9310) } else {};
     match io_handle_attach(&pcie2, bridge) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
     }
     let RegionBytes::Assumed(rescal) =
-        region_bytes_assume(boot_once_get(&rpi5_pcie_rescal_base), 0x10) else {};
+        unsafe { region_bytes_assume(boot_once_get(&rpi5_pcie_rescal_base), 0x10) } else {};
     match io_handle_attach(&pcie_rescal, rescal) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
     }
     let RegionBytes::Assumed(reset) =
-        region_bytes_assume(boot_once_get(&rpi5_bcm_reset_base), 0x30) else {};
+        unsafe { region_bytes_assume(boot_once_get(&rpi5_bcm_reset_base), 0x30) } else {};
     match io_handle_attach(&bcm_reset, reset) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
@@ -121,7 +122,7 @@ fn rpi5_pcie_windows_attach(phase: borrow BootPhase[boot]) !{unsafe} {
 // base its reader has already compared with the board's address.
 fn rpi5_avs_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach !{unsafe} {
     let RegionBytes::Assumed(window) =
-        region_bytes_assume(base, sizeof(Rpi5AvsMonitorRegs)) else {};
+        unsafe { region_bytes_assume(base, sizeof(Rpi5AvsMonitorRegs)) } else {};
     match io_handle_attach(&rpi5_avs_monitor, window) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
         IoAttach::Attached => { return Rpi5Attach::Attached; }
@@ -132,7 +133,7 @@ fn rpi5_avs_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach !{u
 // has already compared with the board's address.
 fn rpi5_mailbox_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach !{unsafe} {
     let RegionBytes::Assumed(window) =
-        region_bytes_assume(base, sizeof(Rpi5MailboxRegs)) else {};
+        unsafe { region_bytes_assume(base, sizeof(Rpi5MailboxRegs)) } else {};
     match io_handle_attach(&rpi5_mailbox, window) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
         IoAttach::Attached => { return Rpi5Attach::Attached; }
@@ -142,7 +143,7 @@ fn rpi5_mailbox_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach
 // The BCM2712 system timer, at a DTB reg entry its reader has already
 // compared with the board's known address.
 fn rpi5_system_timer_attach(phase: borrow BootPhase[boot], base: usize, bytes: usize) -> Rpi5Attach !{unsafe} {
-    let RegionBytes::Assumed(window) = region_bytes_assume(base, bytes) else {};
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&rpi5_system_timer, window) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
         IoAttach::Attached => { return Rpi5Attach::Attached; }
@@ -161,8 +162,8 @@ fn rpi5_system_timer_attach(phase: borrow BootPhase[boot], base: usize, bytes: u
 // block at the base the controller reported. A block outside the window is
 // the only refusal; it is named, with the offset read, before the stop.
 fn rpi5_xhci_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
-    let RegionBytes::Assumed(cap_window) = region_bytes_assume(
-        RP1_USBHOST0_BASE, sizeof(XhciCapabilityRegs)) else {};
+    let RegionBytes::Assumed(cap_window) = unsafe { region_bytes_assume(
+        RP1_USBHOST0_BASE, sizeof(XhciCapabilityRegs)) } else {};
     match io_handle_attach(&rp1_xhci_cap, cap_window) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
@@ -186,23 +187,23 @@ fn rpi5_xhci_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
         }
         XhciBlockPlacement::Placed(placed) => {
             boot_once_set(&rp1_xhci_caps, phase, placed);
-            let RegionBytes::Assumed(op) = region_bytes_assume(
+            let RegionBytes::Assumed(op) = unsafe { region_bytes_assume(
                 RP1_USBHOST0_BASE + (placed.caplength as usize),
-                sizeof(XhciOperationalRegs)) else {};
+                sizeof(XhciOperationalRegs)) } else {};
             match io_handle_attach(&rp1_xhci_op, op) {
                 IoAttach::Attached => {}
                 IoAttach::TooSmall => { kernel_invariant_stop(); }
             }
-            let RegionBytes::Assumed(rt) = region_bytes_assume(
+            let RegionBytes::Assumed(rt) = unsafe { region_bytes_assume(
                 RP1_USBHOST0_BASE + (placed.rtsoff as usize),
-                sizeof(XhciRuntimeRegs)) else {};
+                sizeof(XhciRuntimeRegs)) } else {};
             match io_handle_attach(&rp1_xhci_rt, rt) {
                 IoAttach::Attached => {}
                 IoAttach::TooSmall => { kernel_invariant_stop(); }
             }
-            let RegionBytes::Assumed(db) = region_bytes_assume(
+            let RegionBytes::Assumed(db) = unsafe { region_bytes_assume(
                 RP1_USBHOST0_BASE + (placed.dboff as usize),
-                sizeof(XhciDoorbellRegs)) else {};
+                sizeof(XhciDoorbellRegs)) } else {};
             match io_handle_attach(&rp1_xhci_db, db) {
                 IoAttach::Attached => {}
                 IoAttach::TooSmall => { kernel_invariant_stop(); }
@@ -224,12 +225,12 @@ fn rpi5_xhci_refuse(register: borrow []const u8, offset: u32) {
 // DTB has been compared with them (gic_dtb.tkb, mip_dtb.tkb), then the DTB's.
 fn rpi5_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_bytes: usize,
                    cpu_base: usize, cpu_bytes: usize) -> Rpi5Attach !{unsafe} {
-    let RegionBytes::Assumed(dist) = region_bytes_assume(dist_base, dist_bytes) else {};
+    let RegionBytes::Assumed(dist) = unsafe { region_bytes_assume(dist_base, dist_bytes) } else {};
     match io_handle_attach(&gicd, dist) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
         IoAttach::Attached => {}
     }
-    let RegionBytes::Assumed(cpu) = region_bytes_assume(cpu_base, cpu_bytes) else {};
+    let RegionBytes::Assumed(cpu) = unsafe { region_bytes_assume(cpu_base, cpu_bytes) } else {};
     match io_handle_attach(&gicc, cpu) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
         IoAttach::Attached => {}
@@ -240,7 +241,7 @@ fn rpi5_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_bytes: 
 }
 
 fn rpi5_mip0_attach(phase: borrow BootPhase[boot], base: usize, bytes: usize) -> Rpi5Attach !{unsafe} {
-    let RegionBytes::Assumed(window) = region_bytes_assume(base, bytes) else {};
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&mip0, window) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
         IoAttach::Attached => {
@@ -271,13 +272,13 @@ fn rpi5_irq_windows_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
         Rpi5Attach::Refused => { kernel_invariant_stop(); }
     }
     let RegionBytes::Assumed(table) =
-        region_bytes_assume(RP1_MSIX_TABLE_BASE, RP1_MSIX_TABLE_BYTES) else {};
+        unsafe { region_bytes_assume(RP1_MSIX_TABLE_BASE, RP1_MSIX_TABLE_BYTES) } else {};
     match io_handle_attach(&rp1_msix, table) {
         IoAttach::TooSmall => { kernel_invariant_stop(); }
         IoAttach::Attached => {}
     }
     let RegionBytes::Assumed(cfg) =
-        region_bytes_assume(RP1_MSIX_CFG_SET_BASE, RP1_MSIX_CFG_SET_BYTES) else {};
+        unsafe { region_bytes_assume(RP1_MSIX_CFG_SET_BASE, RP1_MSIX_CFG_SET_BYTES) } else {};
     match io_handle_attach(&rp1_msix_cfg_set, cfg) {
         IoAttach::TooSmall => { kernel_invariant_stop(); }
         IoAttach::Attached => {}

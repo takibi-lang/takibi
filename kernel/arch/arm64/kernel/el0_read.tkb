@@ -15,7 +15,7 @@ fn el0_read(fd: usize, output: borrow uninit []u8) -> El0ReadResult !{unsafe}
         } {
     let raw: *u8 = unsafe { output as *u8 };
     let capacity: usize = output.len;
-    let code: usize = svc5(63, fd, raw as usize, capacity, 0, 0);
+    let code: usize = unsafe { svc5(63, fd, raw as usize, capacity, 0, 0) };
     if (code < 0xFFFFFFFFFFFFF001 && code <= capacity) {
         unsafe { assume_init(output[0..<code]); }
         return El0ReadResult::Read(code);

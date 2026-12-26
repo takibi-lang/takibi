@@ -79,13 +79,13 @@ def problems(tree: dict[str, str]) -> list[str]:
        "        process_run_unlock(guard);\n" \
        "        return SECONDARY_CORE_ID;" not in evidence:
         result.append("registration no longer hands the writer its peer CPU")
-    if "svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, first, 0, 0, 0) == 0" \
+    if "svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, first, 0, 0, 0) == 0" \
             not in tree["kernel/arch/arm64/kernel/peer_read.tkb"]:
         result.append("the writer no longer reports its first write before "
                       "it retries")
     if "if (atomic_word_load(&workload_busy_pair.peer_read_reported) == 0) {" not in evidence:
         result.append("writer is named a CPU before the reader's verdict")
-    if "return svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) == 0;" \
+    if "return unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } == 0;" \
             not in payload:
         result.append("writer no longer pins itself to the CPU it was given")
     # Every self-placing fixture in this payload must exit when its own pin
@@ -97,7 +97,7 @@ def problems(tree: dict[str, str]) -> list[str]:
     # handler and pins itself; none needs a named-pid placement exception.
     if payload.count(
             "if (peer_pin(peer_cpu) == false) { "
-            "svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }") != 3:
+            "svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }") != 3:
         result.append("a self-placing fixture proceeds when its pin failed")
     if ("return (mask & kernel_process_online_mask() & (1 << bit)) != 0;"
             not in process):
@@ -205,8 +205,8 @@ def main() -> int:
                                "first != 1071 || total != 0"),
         "writer reports its first write": (
             "kernel/arch/arm64/kernel/peer_read.tkb",
-            "svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, first, 0, 0, 0) == 0",
-            "svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, first, 0, 0, 0) == 99"),
+            "svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, first, 0, 0, 0) == 0",
+            "svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, first, 0, 0, 0) == 99"),
         "placement": ("kernel/kernel/workload_evidence.tkb",
                       "        (atomic_word_load(&workload_busy_pair.peer_console_reported) != 0) ||\n"
                       "        cpu_id() != SECONDARY_CORE_ID",
@@ -236,7 +236,7 @@ def main() -> int:
                                    "if (atomic_word_load(&workload_busy_pair.peer_read_reported) == 0) {",
                                    "if ((atomic_word_load(&workload_busy_pair.peer_read_reported) != 0)) {"),
         "self pin": ("kernel/arch/arm64/kernel/peer_read.tkb",
-                     "return svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) == 0;",
+                     "return unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } == 0;",
                      "return true;"),
         "explicit cpu mask": (
             "kernel/kernel/process.tkb",
@@ -249,7 +249,7 @@ def main() -> int:
         "pin failure ignored": (
             "kernel/arch/arm64/kernel/peer_read.tkb",
             "own mask rather than a rule that had to know its pid.\n"
-            "    if (peer_pin(peer_cpu) == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }",
+            "    if (peer_pin(peer_cpu) == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }",
             "own mask rather than a rule that had to know its pid.\n"
             "    if (peer_pin(peer_cpu) == false) { }"),
         "init entry": ("kernel/tests/ext2/inittab", "::once:/bin/peer-console",

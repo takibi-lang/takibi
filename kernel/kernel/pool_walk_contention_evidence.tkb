@@ -208,7 +208,8 @@ fn pool_walk_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !
 private fn pool_walk_once(cpu: usize) !{unsafe} {
     let round: usize = atomic_word_load(pool_walk_seq_address());
     let target: usize = atomic_word_load(pool_walk_target_address());
-    let mut cursor: usize = region_pool_first_unproven(&pool_walk_pool);
+    // No chunk leaves this pool while the probe is armed.
+    let mut cursor: usize = unsafe { region_pool_first_unproven(&pool_walk_pool) };
     let mut budget: usize = POOL_WALK_STEP_BUDGET;
     let mut crossed: bool = false;
     while (cursor != 0 && budget != 0 && crossed == false) {
@@ -238,7 +239,8 @@ private fn pool_walk_once(cpu: usize) !{unsafe} {
                 peer_tally_set(&pool_walk_probed_seq, cpu, round);
             }
         }
-        cursor = region_pool_next_unproven(&pool_walk_pool, cursor);
+        // As above.
+        cursor = unsafe { region_pool_next_unproven(&pool_walk_pool, cursor) };
     }
 }
 

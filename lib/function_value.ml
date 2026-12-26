@@ -161,6 +161,10 @@ let demands ~tracked (f : Ast.func) =
         is_inline = _; is_noinline = _;
         (* The name is private; handing the function out is the file's choice. *)
         is_private = _;
+        (* The function type carries it ([Ast.row_unsafe]). A caller outside
+           Takibi is trusted to uphold the condition, as it is for what an
+           `extern fn` does. *)
+        is_unsafe = _;
         where_clauses; borrow_contract;
         (* Also the key of the clauses that the parser keeps outside the
            record. The `borrow init` / `borrow uninit` qualifiers are kept

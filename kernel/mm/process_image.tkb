@@ -458,8 +458,9 @@ private fn process_image_inspect_stopped(
         pool: *RegionPool(ProcessImageRecord) @ images, words: ProcessPoolHandleWords)
         -> RegionInspectionProbe(ProcessImageRecord)[images, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
-    return region_pool_inspect_unproven__ProcessImageRecord(pool, &kernel_world_stop,
-        words.address, words.generation);
+    // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
+    return unsafe { region_pool_inspect_unproven__ProcessImageRecord(pool, &kernel_world_stop,
+        words.address, words.generation) };
 }
 
 fn process_image_active_page_count_stopped(

@@ -64,30 +64,52 @@ type t = {
   (* Raw_authority_policy: the instruction can change what an address
      means (translation registers, TLB maintenance by VA or ASID). *)
   raw_site : bool;
+  (* GitHub issue #2137: whether an operand can break a memory rule. An
+     instruction without operands is safe: it can order, flush or mask, and
+     each of these has a rule of its own or asks nothing. So is TLB
+     maintenance: a flushed translation is only read again, and one that was
+     not flushed is the fault of the change of the table, not of this call. *)
+  safety : Builtin_safety.t;
 }
+
+let translation = Builtin_safety.Needs
+  "the new translation keeps every live address mapped as its type says"
+let trap_state = Builtin_safety.Needs
+  "the next trap entry or return finds a valid address or stack there"
+let firmware = Builtin_safety.Needs
+  "the call that the firmware makes of these numbers touches no memory that \
+   this program relies on, and starts a CPU only at an entry made for it"
+let system_call = Builtin_safety.Needs
+  "every address among the arguments is one that the kernel may read or write \
+   for this call, and no mapping in use goes away"
+
 
 let read name reg =
   { name; shape = Read; lowerings = [Aarch64, "mrs $0, " ^ reg];
-    constraints = "=r,~{memory}"; role = Plain; raw_site = false }
+    constraints = "=r,~{memory}"; role = Plain; raw_site = false;
+    safety = Safe }
 let bare name asm =
   { name; shape = Bare; lowerings = [Aarch64, asm];
-    constraints = "~{memory}"; role = Plain; raw_site = false }
-let write1 name asm =
+    constraints = "~{memory}"; role = Plain; raw_site = false;
+    safety = Safe }
+(* The operand is why each of these rows states its safety. *)
+let write1 name asm safety =
   { name; shape = Write1; lowerings = [Aarch64, asm];
-    constraints = "r,~{memory}"; role = Plain; raw_site = false }
+    constraints = "r,~{memory}"; role = Plain; raw_site = false; safety }
 let also arch asm spec = { spec with lowerings = spec.lowerings @ [arch, asm] }
 
 (* GitHub issue #1548: RISC-V rows (RV32 with Zicsr and Zifencei), the
    instructions the port needs first. A CSR is named by the builtin, never
    by an operand (#226): one row per CSR and direction. *)
 let rv_bare name asm = { (bare name asm) with lowerings = [Riscv32, asm] }
-let rv_write1 name asm = { (write1 name "") with lowerings = [Riscv32, asm] }
+let rv_write1 name asm safety =
+  { (write1 name "" safety) with lowerings = [Riscv32, asm] }
 let rv_bare_read name asm =
   { (read name "") with lowerings = [Riscv32, asm] }
 let csrr csr =
   { (read ("csrr_" ^ csr) csr) with lowerings = [Riscv32, "csrr $0, " ^ csr] }
-let csrw csr =
-  { (write1 ("csrw_" ^ csr) "") with
+let csrw csr safety =
+  { (write1 ("csrw_" ^ csr) "" safety) with
     lowerings = [Riscv32, "csrw " ^ csr ^ ", $0"] }
 
 let all = [
@@ -109,14 +131,14 @@ let all = [
   { (read "mrs_daif" "daif") with role = Irq_save };
   (* GitHub issue #226: system-register writes and TLB maintenance taking
      the one value the instruction's Xt operand carries. *)
-  write1 "msr_cntp_tval_el0" "msr cntp_tval_el0, $0";
-  write1 "msr_cntp_ctl_el0" "msr cntp_ctl_el0, $0";
-  { (write1 "msr_sctlr_el1" "msr sctlr_el1, $0") with raw_site = true };
-  { (write1 "msr_mair_el1" "msr mair_el1, $0") with raw_site = true };
-  { (write1 "msr_tcr_el1" "msr tcr_el1, $0") with raw_site = true };
-  { (write1 "msr_ttbr0_el1" "msr ttbr0_el1, $0") with raw_site = true };
-  { (write1 "tlbi_vae1is" "tlbi vae1is, $0") with raw_site = true };
-  { (write1 "tlbi_aside1is" "tlbi aside1is, $0") with raw_site = true };
+  write1 "msr_cntp_tval_el0" "msr cntp_tval_el0, $0" Safe;
+  write1 "msr_cntp_ctl_el0" "msr cntp_ctl_el0, $0" Safe;
+  { (write1 "msr_sctlr_el1" "msr sctlr_el1, $0" translation) with raw_site = true };
+  { (write1 "msr_mair_el1" "msr mair_el1, $0" translation) with raw_site = true };
+  { (write1 "msr_tcr_el1" "msr tcr_el1, $0" translation) with raw_site = true };
+  { (write1 "msr_ttbr0_el1" "msr ttbr0_el1, $0" translation) with raw_site = true };
+  { (write1 "tlbi_vae1is" "tlbi vae1is, $0" Safe) with raw_site = true };
+  { (write1 "tlbi_aside1is" "tlbi aside1is, $0" Safe) with raw_site = true };
   (* GitHub issue #226: zero-argument barriers, TLBI and DAIF immediates. *)
   { (bare "msr_daifclr_irq" "msr DAIFClr, #0x2") with role = Irq_unmask };
   { (bare "msr_daifset_irq" "msr DAIFSet, #0x2") with role = Irq_mask };
@@ -138,15 +160,15 @@ let all = [
      out. RPi5's firmware takes SMC; QEMU `virt` reports "hvc". *)
   { name = "smc4"; shape = Trap4; lowerings = [Aarch64, "smc #0"];
     constraints = "={x0},{x0},{x1},{x2},{x3},~{memory}"; role = Plain;
-    raw_site = false };
+    raw_site = false; safety = firmware };
   { name = "hvc4"; shape = Trap4; lowerings = [Aarch64, "hvc #0"];
     constraints = "={x0},{x0},{x1},{x2},{x3},~{memory}"; role = Plain;
-    raw_site = false };
+    raw_site = false; safety = firmware };
   (* GitHub issue #228: the Linux/AArch64 syscall trap, x8 = number, x0-x4
      arguments, x0 result (x0 named twice: the ABI reuses it). *)
   { name = "svc5"; shape = Trap6; lowerings = [Aarch64, "svc #0"];
     constraints = "={x0},{x8},{x0},{x1},{x2},{x3},{x4},~{memory}";
-    role = Plain; raw_site = false };
+    role = Plain; raw_site = false; safety = system_call };
   (* GitHub issue #1548: RISC-V fences. `fence` is the full iorw,iorw
      barrier; `fence_i` orders instruction fetch after earlier stores
      (Zifencei); `sfence_vma` with no operand flushes every translation and,
@@ -159,13 +181,16 @@ let all = [
      space's non-global translations, at every level; `sfence_vma_va(va)`
      drops every address space's translations of one page. An operand
      selecting an ASID or a VA is a counted raw site, like the tlbi rows. *)
-  { (rv_write1 "sfence_vma_asid" "sfence.vma zero, $0") with raw_site = true };
-  { (rv_write1 "sfence_vma_va" "sfence.vma $0, zero") with raw_site = true };
+  { (rv_write1 "sfence_vma_asid" "sfence.vma zero, $0" Safe) with raw_site = true };
+  { (rv_write1 "sfence_vma_va" "sfence.vma $0, zero" Safe) with raw_site = true };
   (* GitHub issue #1548: the S-mode CSRs trap entry and the MMU need. A
      satp write changes what every address means: a raw site, like
      msr_ttbr0_el1. *)
-  { (csrr "sstatus") with role = Irq_save }; { (csrw "sstatus") with role = Irq_write };
-  csrr "sie"; { (csrw "sie") with role = Irq_write };
+  { (csrr "sstatus") with role = Irq_save };
+  (* Also SPP, SPIE and SUM: what the next sret returns to, and whether the
+     kernel reaches user pages. *)
+  { (csrw "sstatus" trap_state) with role = Irq_write };
+  csrr "sie"; { (csrw "sie" Safe) with role = Irq_write };
   (* GitHub issue #2228: SIE alone, as the DAIF immediates are on AArch64: the
      name says what is done to the mask, and no value can say otherwise. *)
   { (rv_bare "csrsi_sstatus_sie" "csrsi sstatus, 2") with role = Irq_unmask };
@@ -175,18 +200,18 @@ let all = [
      allocates tp, so it survives compiled code. *)
   rv_bare_read "read_tp" "mv $0, tp";
   (* GitHub issue #1671: clearing sip.SSIP after an ACLINT SSWI IPI. *)
-  csrr "sip"; csrw "sip";
-  csrr "stvec"; csrw "stvec";
-  csrr "sscratch"; csrw "sscratch";
-  csrr "sepc"; csrw "sepc";
+  csrr "sip"; csrw "sip" Safe;
+  csrr "stvec"; csrw "stvec" trap_state;
+  csrr "sscratch"; csrw "sscratch" trap_state;
+  csrr "sepc"; csrw "sepc" trap_state;
   csrr "scause";
   csrr "stval";
   csrr "satp";
-  { (csrw "satp") with raw_site = true };
+  { (csrw "satp" translation) with raw_site = true };
   (* GitHub issue #1671: the S-mode timer (Sstc, maintainer decision D58):
      the time counter's two halves and stimecmp's two halves on RV32. *)
   csrr "time"; csrr "timeh";
-  csrw "stimecmp"; csrw "stimecmph";
+  csrw "stimecmp" Safe; csrw "stimecmph" Safe;
 ]
 
 module StringMap = Map.Make (String)

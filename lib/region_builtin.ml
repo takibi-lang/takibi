@@ -66,7 +66,7 @@ fn __region_claim__@T@(address: usize, count: usize @ n, claimed: *usize,
 // The same claim with a plain load and store, for code that runs before the
 // MMU is on, where an AArch64 exclusive faults. The caller shows that no
 // other core or handler claims the array at the same time.
-fn __region_claim_unlocked__@T@(address: usize, count: usize @ n, claimed: *usize,
+unsafe fn __region_claim_unlocked__@T@(address: usize, count: usize @ n, claimed: *usize,
                   witness: *@T@ @ b) -> @O@[b, n] !{unsafe} {
     if (unsafe { *claimed } != 0) { return @O@::Gone; }
     unsafe { *claimed = 1; }
@@ -873,7 +873,9 @@ must_use variant @IP@[pool: addr, scope: addr] {
     Inspected(@IV@[pool, scope]);
 }
 
-fn region_pool_inspect_unproven__@T@(C: type, p: *@P@ @ b,
+// The caller shows that nobody frees the slot, or shrinks the pool, while
+// the result lives: the machine is stopped, by the holder of `controller`.
+unsafe fn region_pool_inspect_unproven__@T@(C: type, p: *@P@ @ b,
         controller: *C @ scope, address: usize, generation: usize)
         -> @IP@[b, scope] !{unsafe} {
     if (unsafe { atomic_load_acquire(p as usize) } != 0) { return @IP@::Busy; }
@@ -892,8 +894,9 @@ fn region_pool_inspect_unproven__@T@(C: type, p: *@P@ @ b,
 
 // The generation of the Live or Held slot at `address`, 0 for any other
 // state or address, read with no lock: for a stopped-machine walk that
-// has an address and must name its occupant to inspect it (#745).
-fn region_pool_generation_unproven__@T@(p: *@P@ @ b, address: usize) -> usize !{unsafe} {
+// has an address and must name its occupant to inspect it (#745). The caller
+// shows that no chunk leaves the pool during the walk.
+unsafe fn region_pool_generation_unproven__@T@(p: *@P@ @ b, address: usize) -> usize !{unsafe} {
     let (chunk, slot) = pool_find__@T@(unsafe { p.first }, address);
     if (chunk == 0) { return 0; }
     let w: usize = pool_slot_load(chunk, slot);
@@ -1036,13 +1039,14 @@ fn region_held_at(g: borrow @PG@[b], address: usize) -> @HR@ !{unsafe} {
 // by region_pool_shrink while a walker stands in it is read after release;
 // a pool walked this way is never shrunk (TRUSTED_BASE.md). Every slot a
 // walk yields is validated again, under the lock, by region_probe_held.
-fn region_pool_first_unproven(p: *@P@ @ b) -> usize !{unsafe} {
+// The caller of either shows that no chunk leaves the pool during the walk.
+unsafe fn region_pool_first_unproven(p: *@P@ @ b) -> usize !{unsafe} {
     let chunk: usize = unsafe { atomic_load_acquire(&p.first as usize) };
     if (chunk == 0) { return 0; }
     return pool_records__@T@(chunk);
 }
 
-fn region_pool_next_unproven(p: *@P@ @ b, after: usize) -> usize !{unsafe} {
+unsafe fn region_pool_next_unproven(p: *@P@ @ b, after: usize) -> usize !{unsafe} {
     let mut chunk: usize = unsafe { atomic_load_acquire(&p.first as usize) };
     while (chunk != 0) {
         let base: usize = pool_records__@T@(chunk);
@@ -1368,8 +1372,8 @@ let common_source = {|
 // The page allocator's boundary (#672): the caller asserts that `bytes`
 // bytes at `address` are its alone -- a page run it was just given. The one
 // way a byte region comes from an address rather than a declared array; it
-// carries the `unsafe` effect, so every caller declares it and the trusted
-// base counts it.
+// is an `unsafe fn`, so every caller shows that, and the trusted base counts
+// it.
 must_use variant RegionBytes {
     Assumed(exists c: addr. exists n: usize. region__u8[c, 0, n]);
 }
@@ -1380,7 +1384,7 @@ fn region_bytes_address(r: borrow region__u8[c, o, n]) -> usize {
     return r.address;
 }
 
-fn region_bytes_assume(address: usize, bytes: usize) -> RegionBytes !{unsafe} {
+unsafe fn region_bytes_assume(address: usize, bytes: usize) -> RegionBytes !{unsafe} {
     return RegionBytes::Assumed(region_bytes_mint(address, bytes));
 }
 

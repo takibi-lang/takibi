@@ -453,6 +453,11 @@ entry:
   | /* empty */ { false }
   | MUT         { true }
 
+(* Next to `fn`, as in Rust, in a declaration and in a function type. *)
+%inline unsafe_flag:
+  | /* empty */ { false }
+  | UNSAFE      { true }
+
 %inline private_flag:
   | /* empty */ { false }
   | PRIVATE     { true }
@@ -1015,47 +1020,51 @@ variant_cases:
     { (name, Some payload) :: rest }
 
 func_def:
-  | p = private_flag FN IDENT LPAREN params RPAREN ret_type_opt effects_opt w = where_opt bc = borrow_contract_opt cs = contracts_opt LBRACE body_stmts = stmts RBRACE
+  | p = private_flag u = unsafe_flag FN IDENT LPAREN params RPAREN ret_type_opt effects_opt w = where_opt bc = borrow_contract_opt cs = contracts_opt LBRACE body_stmts = stmts RBRACE
     {
-      let effects = Projected_lock_decl.finish_function $symbolstartpos $8 in
+      let effects = Projected_lock_decl.finish_function $symbolstartpos $9 in
       Init_state.set_contracts $symbolstartpos cs;
-      Init_state.finish_func $symbolstartpos $5;
+      Init_state.finish_func $symbolstartpos $6;
       Def_extent.record $symbolstartpos $endpos;
-      Ast.{ name = $3; params = $5; ret_type = $7; effects;
+      Ast.{ name = $4; params = $6; ret_type = $8; effects;
             body = body_stmts; is_inline = false; is_noinline = false; is_private = p;
+            is_unsafe = u;
             where_clauses = w; borrow_contract = bc; def_loc = $symbolstartpos }
     }
-  | p = private_flag INLINE FN IDENT LPAREN params RPAREN ret_type_opt effects_opt w = where_opt bc = borrow_contract_opt cs = contracts_opt LBRACE body_stmts = stmts RBRACE
+  | p = private_flag INLINE u = unsafe_flag FN IDENT LPAREN params RPAREN ret_type_opt effects_opt w = where_opt bc = borrow_contract_opt cs = contracts_opt LBRACE body_stmts = stmts RBRACE
     {
-      let effects = Projected_lock_decl.finish_function $symbolstartpos $9 in
+      let effects = Projected_lock_decl.finish_function $symbolstartpos $10 in
       Init_state.set_contracts $symbolstartpos cs;
-      Init_state.finish_func $symbolstartpos $6;
+      Init_state.finish_func $symbolstartpos $7;
       Def_extent.record $symbolstartpos $endpos;
-      Ast.{ name = $4; params = $6; ret_type = $8; effects;
+      Ast.{ name = $5; params = $7; ret_type = $9; effects;
             body = body_stmts; is_inline = true; is_noinline = false; is_private = p;
+            is_unsafe = u;
             where_clauses = w; borrow_contract = bc; def_loc = $symbolstartpos }
     }
-  | p = private_flag NOINLINE FN IDENT LPAREN params RPAREN ret_type_opt effects_opt w = where_opt bc = borrow_contract_opt cs = contracts_opt LBRACE body_stmts = stmts RBRACE
+  | p = private_flag NOINLINE u = unsafe_flag FN IDENT LPAREN params RPAREN ret_type_opt effects_opt w = where_opt bc = borrow_contract_opt cs = contracts_opt LBRACE body_stmts = stmts RBRACE
     {
-      let effects = Projected_lock_decl.finish_function $symbolstartpos $9 in
+      let effects = Projected_lock_decl.finish_function $symbolstartpos $10 in
       Init_state.set_contracts $symbolstartpos cs;
-      Init_state.finish_func $symbolstartpos $6;
+      Init_state.finish_func $symbolstartpos $7;
       Def_extent.record $symbolstartpos $endpos;
-      Ast.{ name = $4; params = $6; ret_type = $8; effects;
+      Ast.{ name = $5; params = $7; ret_type = $9; effects;
             body = body_stmts; is_inline = false; is_noinline = true; is_private = p;
+            is_unsafe = u;
             where_clauses = w; borrow_contract = bc; def_loc = $symbolstartpos }
     }
 
 (* GitHub issue #2209: a function without a body states the interface that
    its implementations must state (Interface_decl). *)
 fn_declaration:
-  | FN name = IDENT LPAREN ps = params RPAREN ret = ret_type_opt effs = effects_opt w = where_opt bc = borrow_contract_opt cs = contracts_opt SEMI
+  | u = unsafe_flag FN name = IDENT LPAREN ps = params RPAREN ret = ret_type_opt effs = effects_opt w = where_opt bc = borrow_contract_opt cs = contracts_opt SEMI
     {
       let effects = Projected_lock_decl.finish_function $symbolstartpos effs in
       Init_state.set_contracts $symbolstartpos cs;
       Init_state.finish_func $symbolstartpos ps;
       Ast.{ name; params = ps; ret_type = ret; effects;
             body = []; is_inline = false; is_noinline = false; is_private = false;
+            is_unsafe = u;
             where_clauses = w; borrow_contract = bc; def_loc = $symbolstartpos }
     }
 
@@ -1677,10 +1686,10 @@ base_type_expr:
          struct value-parameter somewhere in the file, mirroring
          TypeArraySym's own comment at the array production just above. *)
     (* [T; N..] -- slice whose runtime length is at least N *)
-  | FN effects_opt LPAREN fn_type_params RPAREN ARROW type_expr
-    { TypeFn ($4, $7, $2) }
-  | FN effects_opt LPAREN fn_type_params RPAREN
-    { TypeFn ($4, TypeVoid, $2) }
+  | row_unsafe = unsafe_flag FN row_effects = effects_opt LPAREN ps = fn_type_params RPAREN ARROW ret = type_expr
+    { TypeFn (ps, ret, { row_unsafe; row_effects }) }
+  | row_unsafe = unsafe_flag FN row_effects = effects_opt LPAREN ps = fn_type_params RPAREN
+    { TypeFn (ps, TypeVoid, { row_unsafe; row_effects }) }
   | LPAREN t1 = type_expr COMMA t2 = type_expr ts = fn_type_params_rest RPAREN
     (* (T1, T2, ...) -- tuple type, 2+ components (OWNERSHIP_KERNEL.md 5.9,
        GitHub issue #120). The mandatory t2 both enforces "at least 2

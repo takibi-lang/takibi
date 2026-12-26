@@ -30,7 +30,8 @@ let mut riscv_sswi: IoHandle(RiscvSswiRegs);
 fn riscv_sswi_attach(phase: borrow BootPhase[boot], base: usize, size: usize)
         -> bool !{unsafe} {
     if (size < RISCV_SSWI_BYTES) { return false; }
-    let RegionBytes::Assumed(window) = region_bytes_assume(base, RISCV_SSWI_BYTES) else {};
+    // The device tree's window, whose size was checked, or the board's own.
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, RISCV_SSWI_BYTES) } else {};
     match io_handle_attach(&riscv_sswi, window) {
         IoAttach::TooSmall => { return false; }
         IoAttach::Attached => { return true; }

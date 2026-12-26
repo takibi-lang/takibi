@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/lib/private_syscall.tkb";
@@ -67,36 +69,36 @@ const PROTOCOL_TRACE_ANY_CPU: u8 = 0x0F;
 private fn protocol_trace_fail(line: borrow []const u8) !{unsafe, noreturn} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    el0_write(1, line);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     while (true) { }
 }
 
-private fn protocol_trace_pin(cpus: u8) -> usize {
+private fn protocol_trace_pin(cpus: u8) -> usize !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = cpus;
-    return svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0);
+    return unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) };
 }
 
 // A child that naps long enough for its parent to block in wait4 first,
 // then exits; the parent reaps it.
-private fn protocol_trace_lifecycle(child_cpus: u8) {
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+private fn protocol_trace_lifecycle(child_cpus: u8) !{unsafe} {
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         protocol_trace_pin(child_cpus);
         let mut nap: [usize; 2];
         nap[0] = 0;
         nap[1] = 100000000;
-        svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0);
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0); }
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     if (child >= PROTOCOL_TRACE_ERROR_FLOOR) {
         protocol_trace_fail(bs"protocol-trace: fork failed\n");
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child ||
+    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
         status[0] != 0 || status[1] != 0) {
         protocol_trace_fail(bs"protocol-trace: wait4 did not reap the child with status 0\n");
     }
@@ -153,15 +155,15 @@ private fn protocol_trace_el1_preempt() {
     if (protocol_trace_reach(1) == false) {
         protocol_trace_fail(bs"protocol-trace: never reached cpu 1\n");
     }
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         while (true) { }
     }
     if (child >= PROTOCOL_TRACE_ERROR_FLOOR) {
         protocol_trace_fail(bs"protocol-trace: fork failed\n");
     }
-    let result: usize = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_PREEMPT_TAG,
-                             2, 0, 0, 0);
+    let result: usize = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_PREEMPT_TAG,
+                                   2, 0, 0, 0);
     if (result == 2) {
         protocol_trace_fail(bs"protocol-trace: el1 preempt: a raised count did not refuse the switch\n");
     } else if (result == 3) {
@@ -171,15 +173,15 @@ private fn protocol_trace_el1_preempt() {
     } else if (result != 1) {
         protocol_trace_fail(bs"protocol-trace: el1 preempt: refused\n");
     }
-    svc5(KILL_SYSCALL, child, SIGKILL_NUMBER, 0, 0, 0);
-    if (svc5(WAIT4_SYSCALL, child, 0, 0, 0, 0) != child) {
+    svc5_plain(KILL_SYSCALL, child, SIGKILL_NUMBER, 0, 0, 0);
+    if (svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) != child) {
         protocol_trace_fail(bs"protocol-trace: el1 preempt: wait4 did not reap the child\n");
     }
 }
 
 // The syscall reads the borrowed constant path during the call.
 private inline fn protocol_trace_open_readonly(path: borrow []const u8) -> usize !{unsafe} {
-    return svc5(OPENAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize, 0, 0, 0);
+    return unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, path as *u8 as usize, 0, 0, 0) };
 }
 
 // The first bytes of one ext2 file into `buffer`; the count read.
@@ -192,11 +194,11 @@ private fn protocol_trace_read_file(path: borrow []const u8,
     }
     match el0_read(fd, buffer) {
         El0ReadResult::Read(count) => {
-            svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+            svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
             return count;
         }
         El0ReadResult::Failed(code) => {
-            svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+            svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
             protocol_trace_fail(bs"protocol-trace: file did not read\n");
         }
     }
@@ -221,7 +223,7 @@ private fn protocol_trace_el1_real() !{unsafe} {
     if (expected == 0 || expected >= PROTOCOL_TRACE_ERROR_FLOOR) {
         protocol_trace_fail(bs"protocol-trace: el1 real: /etc/init.sh did not read\n");
     }
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         while (true) { }
     }
@@ -231,8 +233,8 @@ private fn protocol_trace_el1_real() !{unsafe} {
     let mut switches: usize = 0;
     for attempt: usize in 0..<PROTOCOL_TRACE_REAL_ATTEMPTS {
         if (switches == 0) {
-            if (svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_OPEN_TAG,
-                     0, 0, 0, 0) != 1) {
+            if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_OPEN_TAG,
+                           0, 0, 0, 0) != 1) {
                 protocol_trace_fail(bs"protocol-trace: el1 real: the window did not open\n");
             }
             for round: usize in 0..<PROTOCOL_TRACE_REAL_READS {
@@ -247,12 +249,12 @@ private fn protocol_trace_el1_real() !{unsafe} {
                     }
                 }
             }
-            switches = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_CLOSE_TAG,
-                            1, 0, 0, 0);
+            switches = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_CLOSE_TAG,
+                                  1, 0, 0, 0);
         }
     }
-    svc5(KILL_SYSCALL, child, SIGKILL_NUMBER, 0, 0, 0);
-    if (svc5(WAIT4_SYSCALL, child, 0, 0, 0, 0) != child) {
+    svc5_plain(KILL_SYSCALL, child, SIGKILL_NUMBER, 0, 0, 0);
+    if (svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) != child) {
         protocol_trace_fail(bs"protocol-trace: el1 real: wait4 did not reap the child\n");
     }
     if (switches == 0) {
@@ -275,11 +277,11 @@ private fn protocol_trace_el1_real_cross() !{unsafe} {
     if (expected == 0 || expected >= PROTOCOL_TRACE_ERROR_FLOOR) {
         protocol_trace_fail(bs"protocol-trace: el1 cross: /etc/init.sh did not read\n");
     }
-    let one: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let one: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (one == 0) {
         while (true) { }
     }
-    let two: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let two: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (two == 0) {
         while (true) { }
     }
@@ -289,8 +291,8 @@ private fn protocol_trace_el1_real_cross() !{unsafe} {
     let mut cross: usize = 0;
     for attempt: usize in 0..<PROTOCOL_TRACE_REAL_ATTEMPTS {
         if (cross == 0) {
-            if (svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_OPEN_TAG,
-                     0, 0, 0, 0) != 1) {
+            if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_OPEN_TAG,
+                           0, 0, 0, 0) != 1) {
                 protocol_trace_fail(bs"protocol-trace: el1 cross: the window did not open\n");
             }
             for round: usize in 0..<PROTOCOL_TRACE_REAL_READS {
@@ -305,14 +307,14 @@ private fn protocol_trace_el1_real_cross() !{unsafe} {
                     }
                 }
             }
-            cross = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_CROSS_CLOSE_TAG,
-                         1, 0, 0, 0);
+            cross = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_CROSS_CLOSE_TAG,
+                               1, 0, 0, 0);
         }
     }
-    svc5(KILL_SYSCALL, one, SIGKILL_NUMBER, 0, 0, 0);
-    svc5(KILL_SYSCALL, two, SIGKILL_NUMBER, 0, 0, 0);
-    if (svc5(WAIT4_SYSCALL, one, 0, 0, 0, 0) != one ||
-        svc5(WAIT4_SYSCALL, two, 0, 0, 0, 0) != two) {
+    svc5_plain(KILL_SYSCALL, one, SIGKILL_NUMBER, 0, 0, 0);
+    svc5_plain(KILL_SYSCALL, two, SIGKILL_NUMBER, 0, 0, 0);
+    if (svc5_plain(WAIT4_SYSCALL, one, 0, 0, 0, 0) != one ||
+        svc5_plain(WAIT4_SYSCALL, two, 0, 0, 0, 0) != two) {
         protocol_trace_fail(bs"protocol-trace: el1 cross: wait4 did not reap a child\n");
     }
     if (cross == 0) {
@@ -332,34 +334,34 @@ private fn protocol_trace_ext2_position() !{unsafe} {
     if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
         protocol_trace_fail(bs"protocol-trace: ext2 position: open failed\n");
     }
-    let child = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         let mut armed = false;
         for poll: usize in 0..<PROTOCOL_TRACE_ARRIVAL_POLLS {
             if (armed == false) {
-                armed = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EXT2_POSITION_HOLD_TAG,
-                             0, 0, 0, 0) == 1;
+                armed = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EXT2_POSITION_HOLD_TAG,
+                                   0, 0, 0, 0) == 1;
                 if (armed) { break; }
             }
         }
         if (armed == false ||
-            svc5(LSEEK_SYSCALL, fd, 0, SEEK_CUR, 0, 0) != PROTOCOL_TRACE_EXT2_POSITION) {
+            svc5_plain(LSEEK_SYSCALL, fd, 0, SEEK_CUR, 0, 0) != PROTOCOL_TRACE_EXT2_POSITION) {
             protocol_trace_fail(bs"protocol-trace: ext2 position: child saw the wrong offset\n");
         }
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
         while (true) { }
     }
     if (child >= PROTOCOL_TRACE_ERROR_FLOOR ||
-        svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_OPEN_TAG, 0, 0, 0, 0) != 1 ||
-        svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EXT2_POSITION_HOLD_TAG, fd, child, 0, 0)
+        svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_OPEN_TAG, 0, 0, 0, 0) != 1 ||
+        svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EXT2_POSITION_HOLD_TAG, fd, child, 0, 0)
             != PROTOCOL_TRACE_EXT2_POSITION ||
-        svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_CLOSE_TAG, 0, 0, 0, 0) == 0) {
+        svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_CLOSE_TAG, 0, 0, 0, 0) == 0) {
         protocol_trace_fail(bs"protocol-trace: ext2 position: the holder did not survive a switch\n");
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child ||
-        status[0] != 0 || status[1] != 0 || svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0) != 0) {
+    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
+        status[0] != 0 || status[1] != 0 || svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0) != 0) {
         protocol_trace_fail(bs"protocol-trace: ext2 position: close or reap failed\n");
     }
 }
@@ -369,36 +371,36 @@ private fn protocol_trace_ext2_position() !{unsafe} {
 // CPU 1 until a tick switches it out; the child, on the same CPU, then finds
 // the owner off CPU and parks with wait reason 15, which
 // scripts/validate_protocol_trace.py requires as Nap(TaskMutex).
-private fn protocol_trace_task_mutex() {
+private fn protocol_trace_task_mutex() !{unsafe} {
     if (protocol_trace_pin(2) != 0 || protocol_trace_reach(1) == false) {
         protocol_trace_fail(bs"protocol-trace: task mutex: did not reach cpu 1\n");
     }
-    let child = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         let mut armed = false;
         for poll: usize in 0..<PROTOCOL_TRACE_ARRIVAL_POLLS {
             if (armed == false) {
-                armed = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_TASK_MUTEX_TAG,
-                             0, 0, 0, 0) == 1;
+                armed = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_TASK_MUTEX_TAG,
+                                   0, 0, 0, 0) == 1;
                 if (armed) { break; }
             }
         }
         if (armed == false ||
-            svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_TASK_MUTEX_TAG, 1, 0, 0, 0) != 1) {
+            svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_TASK_MUTEX_TAG, 1, 0, 0, 0) != 1) {
             protocol_trace_fail(bs"protocol-trace: task mutex: the waiter did not take the lock\n");
         }
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
         while (true) { }
     }
     if (child >= PROTOCOL_TRACE_ERROR_FLOOR ||
-        svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_OPEN_TAG, 0, 0, 0, 0) != 1 ||
-        svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_TASK_MUTEX_TAG, 2, child, 0, 0) != 1 ||
-        svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_CLOSE_TAG, 0, 0, 0, 0) == 0) {
+        svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_OPEN_TAG, 0, 0, 0, 0) != 1 ||
+        svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_TASK_MUTEX_TAG, 2, child, 0, 0) != 1 ||
+        svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_CLOSE_TAG, 0, 0, 0, 0) == 0) {
         protocol_trace_fail(bs"protocol-trace: task mutex: the waiter never parked on the holder\n");
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child ||
+    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
         status[0] != 0 || status[1] != 0) {
         protocol_trace_fail(bs"protocol-trace: task mutex: reap failed\n");
     }
@@ -413,27 +415,27 @@ private fn protocol_trace_task_mutex() {
 // it, and this fails (race window 1626-no-idle-reclaim).
 private fn protocol_trace_deferred_reclaim() !{unsafe} {
     let path = bs"/reclaim-probe\0";
-    let fd = svc5(OPENAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize,
-                  PROTOCOL_TRACE_CREATE_FLAGS, PROTOCOL_TRACE_CREATE_MODE, 0);
+    let fd = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, path as *u8 as usize,
+                  PROTOCOL_TRACE_CREATE_FLAGS, PROTOCOL_TRACE_CREATE_MODE, 0) };
     if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
         protocol_trace_fail(bs"protocol-trace: deferred reclaim: create failed\n");
     }
-    if (svc5(UNLINKAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize, 0, 0, 0) != 0) {
+    if (unsafe { svc5(UNLINKAT_SYSCALL, AT_FDCWD, path as *u8 as usize, 0, 0, 0) } != 0) {
         protocol_trace_fail(bs"protocol-trace: deferred reclaim: unlink failed\n");
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 1, fd, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 1, fd, 0, 0) != 1) {
         protocol_trace_fail(bs"protocol-trace: deferred reclaim: the batch was not deferred\n");
     }
     let mut reclaimed = false;
     for poll: usize in 0..<PROTOCOL_TRACE_RECLAIM_POLLS {
         if (reclaimed == false) {
-            reclaimed = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG,
-                             2, 0, 0, 0) == 1;
+            reclaimed = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG,
+                                   2, 0, 0, 0) == 1;
             if (reclaimed) { break; }
             let mut nap: [usize; 2];
             nap[0] = 0;
             nap[1] = 10000000;
-            svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0);
+            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0); }
         }
     }
     if (reclaimed == false) {
@@ -451,31 +453,31 @@ private fn protocol_trace_deferred_reclaim() !{unsafe} {
 // stopped the kernel. It is deferred now, and an idle pass reclaims it.
 private fn protocol_trace_open_rollback() !{unsafe} {
     let path = bs"/open-rollback\0";
-    let fd = svc5(OPENAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize,
-                  PROTOCOL_TRACE_CREATE_FLAGS, PROTOCOL_TRACE_CREATE_MODE, 0);
+    let fd = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, path as *u8 as usize,
+                  PROTOCOL_TRACE_CREATE_FLAGS, PROTOCOL_TRACE_CREATE_MODE, 0) };
     if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
         protocol_trace_fail(bs"protocol-trace: open rollback: create failed\n");
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 3, fd, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 3, fd, 0, 0) != 1) {
         protocol_trace_fail(bs"protocol-trace: open rollback: the object was not built\n");
     }
-    svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
-    if (svc5(UNLINKAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize, 0, 0, 0) != 0) {
+    svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+    if (unsafe { svc5(UNLINKAT_SYSCALL, AT_FDCWD, path as *u8 as usize, 0, 0, 0) } != 0) {
         protocol_trace_fail(bs"protocol-trace: open rollback: unlink failed\n");
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 4, 0, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 4, 0, 0, 0) != 1) {
         protocol_trace_fail(bs"protocol-trace: open rollback: the rollback did not return\n");
     }
     let mut reclaimed = false;
     for poll: usize in 0..<PROTOCOL_TRACE_RECLAIM_POLLS {
         if (reclaimed == false) {
-            reclaimed = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG,
-                             5, 0, 0, 0) == 1;
+            reclaimed = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG,
+                                   5, 0, 0, 0) == 1;
             if (reclaimed) { break; }
             let mut nap: [usize; 2];
             nap[0] = 0;
             nap[1] = 10000000;
-            svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0);
+            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0); }
         }
     }
     if (reclaimed == false) {
@@ -489,15 +491,15 @@ fn protocol_trace_probe() {
     // The deferred retry below yields only under load, and an unimplemented
     // sched_yield then hid the peer fixtures behind the harness's gate; this
     // makes every run's unimplemented_syscalls view check that it exists.
-    if (svc5(YIELD_SYSCALL, 0, 0, 0, 0, 0) != 0) {
+    if (svc5_plain(YIELD_SYSCALL, 0, 0, 0, 0, 0) != 0) {
         protocol_trace_fail(bs"protocol-trace: sched_yield did not return 0\n");
     }
     for attempt: usize in 0..<64 {
         if (opened == false) {
-            let result: usize = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_OPEN_TAG,
-                                     0, 0, 0, 0);
+            let result: usize = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_OPEN_TAG,
+                                           0, 0, 0, 0);
             if (result == 1) { opened = true; }
-            else if (result == 0) { svc5(YIELD_SYSCALL, 0, 0, 0, 0, 0); }
+            else if (result == 0) { svc5_plain(YIELD_SYSCALL, 0, 0, 0, 0, 0); }
             else { protocol_trace_fail(bs"protocol-trace: invalid opening snapshot\n"); }
         }
     }
@@ -517,8 +519,8 @@ fn protocol_trace_probe() {
     if (protocol_trace_reach(0) == false) {
         protocol_trace_fail(bs"protocol-trace: never reached cpu 0\n");
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_CLOSE_TAG,
-             0, 0, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_CLOSE_TAG,
+                   0, 0, 0, 0) != 1) {
         protocol_trace_fail(bs"protocol-trace: the window did not close\n");
     }
     protocol_trace_el1_real();
@@ -532,11 +534,11 @@ fn protocol_trace_probe() {
     // GitHub issue #656: the log ring's window, also from CPU 0 -- a storm
     // round with a syslog read inside it, which the kernel prints for
     // scripts/validate_log_ring_trace.py.
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, LOG_RING_TRACE_TAG, 0, 0, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, LOG_RING_TRACE_TAG, 0, 0, 0, 0) != 1) {
         protocol_trace_fail(bs"protocol-trace: the log-ring window did not run\n");
     }
     protocol_trace_ext2_position();
     protocol_trace_deferred_reclaim();
     protocol_trace_open_rollback();
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

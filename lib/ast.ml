@@ -101,9 +101,8 @@ type type_expr =
   | TypePtr of type_expr           (* *T     -- regular pointer, non-volatile *)
   | TypeIo  of type_expr           (* io T   -- volatile-qualified value type; *io T = TypePtr(TypeIo T) *)
   | TypeArray of type_expr * int   (* [T; N] *)
-  | TypeFn of type_expr list * type_expr * ident list option
-    (* fn [!{effects}](T...) -> R. None means the call effect is unknown;
-       Some [] is an explicit non-blocking contract. Checker-only. *)
+  | TypeFn of type_expr list * type_expr * fn_row
+    (* [unsafe] fn [!{effects}](T...) -> R *)
   | TypeNamed of string            (* struct type by name *)
   | TypeView of string * static_arg list
     (* Elaborated erased view type, including checker-only static indices.
@@ -233,6 +232,16 @@ type type_expr =
 [@@deriving show]
 
 and slice_access = SliceWritable | SliceReadonly
+
+(* What a function type says about a call, for the checker only. *)
+and fn_row = {
+  row_unsafe : bool;
+    (* `unsafe fn(T) -> R`: a call has to show a condition that the type does
+       not state, so it needs `unsafe` (GitHub issue #2137). *)
+  row_effects : ident list option;
+    (* None means the call effect is unknown; Some [] is an explicit
+       non-blocking contract. *)
+}
 [@@deriving show]
 
 and array_size_expr =
@@ -258,6 +267,8 @@ and array_size_expr =
   | ASMul of array_size_expr * array_size_expr
   | ASDiv of array_size_expr * array_size_expr
 [@@deriving show]
+
+let safe_row row_effects = { row_unsafe = false; row_effects }
 
 (* TypeSingleton is a checker-only identity wrapper.  Shape-oriented passes
    must opt into seeing through it through this single helper.  Peel one
@@ -618,6 +629,9 @@ type func = {
   is_inline : bool;
   is_noinline : bool;
   is_private : bool;
+  is_unsafe : bool;
+    (* `unsafe fn` (GitHub issue #2137): the caller must uphold a condition
+       that no type states, so a call needs `unsafe`. The body gets no grant. *)
   where_clauses : where_clause list;
   borrow_contract : borrow_contract option;
   (* GitHub issue #269: `private fn` restricts every direct call/function-

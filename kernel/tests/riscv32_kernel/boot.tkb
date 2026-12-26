@@ -360,7 +360,7 @@ fn unexpected_line() -> []const u8 {
 }
 
 fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
-    let RegionBytes::Assumed(window) = region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) else {};
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) } else {};
     match io_handle_attach(&finisher, window) {
         IoAttach::TooSmall => { return false; }
         IoAttach::Attached => { return true; }
@@ -999,10 +999,10 @@ fn sv32_mapped(result: Sv32MapResult) -> bool {
 // harness has no device for; their encoding is checked by the #1867
 // Alcotest. A missed invalidation is only observable on the FPGA
 // (takibi-hardware#65).
-fn dma_check() {
+fn dma_check() !{unsafe} {
     let mut dma_probe: [u8; 64] align(DMA_CACHE_LINE);
     zero_fill(dma_probe as []u8);
-    dma_prepare_tx(dma_probe, 64);
+    unsafe { dma_prepare_tx(dma_probe, 64); }
     uart_puts(dma_pass_line());
 }
 
@@ -1111,7 +1111,7 @@ fn sv32_setup() -> bool !{unsafe} {
                                      Sv32Mapping::UserData)) == false) {
         return false;
     }
-    kernel_mmu_activate(root_physical, HARNESS_ASID);
+    unsafe { kernel_mmu_activate(root_physical, HARNESS_ASID); }
     return true;
 }
 
@@ -1278,13 +1278,13 @@ fn asid0_probe_map(user_entry: usize) {
 fn mmu_asid0_flushes() -> bool !{unsafe} {
     let root: usize = sv32_root_physical();
     asid0_probe_map(sv32_table_entry(&sv32_user_leaf, 0));  // the user program's page
-    kernel_mmu_activate(root, 0);
+    unsafe { kernel_mmu_activate(root, 0); }
     let before: usize = unsafe { rv_probe_load(ASID0_PROBE_VA) };
     asid0_probe_map(sv32_table_entry(&sv32_user_leaf, 1));  // its stack page, still zero
-    mmu_activate_root(root, 0);
+    unsafe { mmu_activate_root(root, 0); }
     let after: usize = unsafe { rv_probe_load(ASID0_PROBE_VA) };
     sv32_table_entry_set(&sv32_user_leaf, 2, 0);
-    kernel_mmu_activate(root, HARNESS_ASID);
+    unsafe { kernel_mmu_activate(root, HARNESS_ASID); }
     return before == atomic_word_load(&user_code_page[0]) && after == 0;
 }
 

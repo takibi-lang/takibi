@@ -88,7 +88,7 @@ fn attach_runtime(phase: borrow BootPhase[boot]) !{unsafe} {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { uart_puts("runtime window refused\r\n"); }
     }
-    let RegionBytes::Assumed(words) = region_bytes_assume(address, 64) else {};
+    let RegionBytes::Assumed(words) = unsafe { region_bytes_assume(address, 64) } else {};
     match io_handle_attach(&fake_xhci_words, words) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { uart_puts("word window refused\r\n"); }

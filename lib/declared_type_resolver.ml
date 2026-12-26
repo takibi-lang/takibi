@@ -61,9 +61,9 @@ let rec resolve_type names = function
   | TypeIo t -> TypeIo (resolve_type names t)
   | TypeArray (t, n) -> TypeArray (resolve_type names t, n)
   | TypeSlice (t, n, a) -> TypeSlice (resolve_type names t, n, a)
-  | TypeFn (args, ret, effects) ->
+  | TypeFn (args, ret, row) ->
       TypeFn
-        (List.map (resolve_type names) args, resolve_type names ret, effects)
+        (List.map (resolve_type names) args, resolve_type names ret, row)
   | TypeRefined (lo, hi, base, bn) ->
       TypeRefined (lo, hi, resolve_type names base, bn)
   | TypeMultiple (n, base) ->

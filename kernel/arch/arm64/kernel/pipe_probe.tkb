@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 
@@ -101,7 +103,7 @@ const PIPE_PROBE_HIGHEST_FD: usize = 63;
 private fn pipe_probe_write(fd: usize, bytes: borrow []const u8) -> usize !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    return svc5(WRITE_SYSCALL, fd, (unsafe { bytes as *u8 }) as usize, bytes.len, 0, 0);
+    return el0_write(fd, bytes);
 }
 
 private fn pipe_probe_say(line: borrow []const u8) !{unsafe} {
@@ -110,7 +112,7 @@ private fn pipe_probe_say(line: borrow []const u8) !{unsafe} {
 
 private fn pipe_probe_fail(line: borrow []const u8) !{unsafe} {
     pipe_probe_say(line);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 // One copy of the check and its text: the image is short of blocks.
@@ -134,13 +136,13 @@ private fn pipe_probe_cpu() -> u8  {
 }
 
 // Pin to one CPU and wait until this process is running there.
-private fn pipe_probe_move_to(cpu: u8) {
+private fn pipe_probe_move_to(cpu: u8) !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
     // cpu past the low byte leaves the mask empty as it always did.
     if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) != 0) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
         pipe_probe_fail(bs"pipe-probe: the affinity mask was refused\n");
     }
     let mut here: u8 = pipe_probe_cpu();
@@ -153,10 +155,10 @@ private fn pipe_probe_move_to(cpu: u8) {
 }
 
 // pipe2 into a fresh pair; (read end, write end), or a failure line.
-private fn pipe_probe_pipe(flags: usize) -> (usize, usize) {
+private fn pipe_probe_pipe(flags: usize) -> (usize, usize) !{unsafe} {
     let mut fds: [u8; 8];
     for index: usize in 0..<8 { fds[index] = 0xFF; }
-    if (svc5(PIPE2_SYSCALL, fds as *u8 as usize, flags, 0, 0, 0) != 0) {
+    if (unsafe { svc5(PIPE2_SYSCALL, fds as *u8 as usize, flags, 0, 0, 0) } != 0) {
         pipe_probe_fail(bs"pipe-probe: pipe2 failed\n");
     }
     let read_end: usize = fds[0] as usize | (fds[1] as usize << 8) |
@@ -172,7 +174,7 @@ private fn pipe_probe_pipe(flags: usize) -> (usize, usize) {
 // revents, the second, CLOCK_MONOTONIC seconds the call took.)
 private fn pipe_probe_poll_two(first: usize, second: usize, events: u8,
                                nfds: usize, wait: usize)
-        -> (usize, u8, u8, usize) {
+        -> (usize, u8, u8, usize) !{unsafe} {
     let mut area: [u8; 48];
     for index: usize in 0..<48 { area[index] = 0; }
     let base: usize = area as *u8 as usize;
@@ -183,11 +185,11 @@ private fn pipe_probe_poll_two(first: usize, second: usize, events: u8,
     let mut timeout_address: usize = base + 16;
     if (wait == 1) { timeout_address = 0; }
     if (wait > 1 && wait < 256) { area[16] = wait as u8; }
-    svc5(CLOCK_GETTIME_SYSCALL, 1, base + 32, 0, 0, 0);
+    unsafe { svc5(CLOCK_GETTIME_SYSCALL, 1, base + 32, 0, 0, 0); }
     let mut before: usize = 0;
     for index: usize in 0..<8 { before = before | (area[32 + index] as usize << (index * 8)); }
-    let answer: usize = svc5(PPOLL_SYSCALL, base, nfds, timeout_address, 0, 8);
-    svc5(CLOCK_GETTIME_SYSCALL, 1, base + 32, 0, 0, 0);
+    let answer: usize = unsafe { svc5(PPOLL_SYSCALL, base, nfds, timeout_address, 0, 8) };
+    unsafe { svc5(CLOCK_GETTIME_SYSCALL, 1, base + 32, 0, 0, 0); }
     let mut after: usize = 0;
     for index: usize in 0..<8 { after = after | (area[32 + index] as usize << (index * 8)); }
     let mut took: usize = 0;
@@ -207,42 +209,42 @@ private fn pipe_probe_poll(fd: usize, events: u8, zero: bool) -> (usize, u8) {
 // Read the waking child's 'R' from `read_end`, close it, and reap `child`
 // with status 0; `lost` names the failure of the read.
 private fn pipe_probe_take_wake(read_end: usize, child: usize,
-                                lost: borrow []const u8) {
+                                lost: borrow []const u8) !{unsafe} {
     let mut scratch: [u8; 8];
     for index: usize in 0..<8 { scratch[index] = 0xFF; }
     let address: usize = scratch as *u8 as usize;
-    if (svc5(READ_SYSCALL, read_end, address, 1, 0, 0) != 1 ||
+    if (unsafe { svc5(READ_SYSCALL, read_end, address, 1, 0, 0) } != 1 ||
         scratch[0] != 0x52) {
         pipe_probe_fail(lost);
     }
     pipe_probe_close(read_end);
-    let reaped: usize = svc5(WAIT4_SYSCALL, child, address + 4, 0, 0, 0);
+    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, child, address + 4, 0, 0, 0) };
     if (reaped != child || scratch[4] != 0 || scratch[5] != 0) {
         pipe_probe_fail(bs"pipe-probe: the waking writer did not exit 0\n");
     }
 }
 
 // SIGPIPE's action: SIG_IGN (1) or SIG_DFL (0).
-private fn pipe_probe_sigpipe(handler: u8) {
+private fn pipe_probe_sigpipe(handler: u8) !{unsafe} {
     let mut action: [u8; 32];
     for index: usize in 0..<32 { action[index] = 0; }
     action[0] = handler;
-    if (svc5(RT_SIGACTION_SYSCALL, SIGPIPE, action as *u8 as usize, 0, 8, 0) != 0) {
+    if (unsafe { svc5(RT_SIGACTION_SYSCALL, SIGPIPE, action as *u8 as usize, 0, 8, 0) } != 0) {
         pipe_probe_fail(bs"pipe-probe: rt_sigaction(SIGPIPE) was refused\n");
     }
 }
 
 private fn pipe_probe_close(fd: usize) {
-    svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
 }
 
-private fn pipe_probe_refusals() {
+private fn pipe_probe_refusals() !{unsafe} {
     let mut fds: [u8; 8];
     for index: usize in 0..<8 { fds[index] = 0; }
-    if (svc5(PIPE2_SYSCALL, fds as *u8 as usize, PIPE_PROBE_BAD_FLAG, 0, 0, 0) != LINUX_EINVAL) {
+    if (unsafe { svc5(PIPE2_SYSCALL, fds as *u8 as usize, PIPE_PROBE_BAD_FLAG, 0, 0, 0) } != LINUX_EINVAL) {
         pipe_probe_fail(bs"pipe-probe: an unknown flag was not EINVAL\n");
     }
-    if (svc5(PIPE2_SYSCALL, 0, 0, 0, 0, 0) != LINUX_EFAULT) {
+    if (unsafe { svc5(PIPE2_SYSCALL, 0, 0, 0, 0, 0) } != LINUX_EFAULT) {
         pipe_probe_fail(bs"pipe-probe: a null array was not EFAULT\n");
     }
     pipe_probe_say(bs"pipe-probe: pipe2 refuses an unknown flag (EINVAL) and a null array (EFAULT)\n");
@@ -278,7 +280,7 @@ private fn pipe_probe_alone() {
         pipe_probe_fail(bs"pipe-probe: the wrong end of a pipe was not EBADF\n");
     }
     // BusyBox head gives back what it read past its last line this way.
-    if (svc5(LSEEK_SYSCALL, read_end, 0xFFFFFFFFFFFFFFFE, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
+    if (svc5_plain(LSEEK_SYSCALL, read_end, 0xFFFFFFFFFFFFFFFE, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
         pipe_probe_fail(bs"pipe-probe: lseek on a pipe was not ESPIPE\n");
     }
     let got: usize = match el0_read(read_end, buffer as []u8) {
@@ -306,10 +308,10 @@ private fn pipe_probe_alone() {
 
 private fn pipe_probe_broken_child(write_end: usize) {
     pipe_probe_write(write_end, bs"x");
-    svc5(EXIT_SYSCALL, 2, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 2, 0, 0, 0, 0);
 }
 
-private fn pipe_probe_broken() {
+private fn pipe_probe_broken() !{unsafe} {
     let (read_end, write_end) = pipe_probe_pipe(0);
     pipe_probe_close(read_end);
     pipe_probe_sigpipe(1);
@@ -321,13 +323,13 @@ private fn pipe_probe_broken() {
         pipe_probe_fail(bs"pipe-probe: the write end did not poll POLLERR with no reader\n");
     }
     pipe_probe_sigpipe(0);
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { pipe_probe_broken_child(write_end); }
     pipe_probe_forked(child);
     pipe_probe_close(write_end);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    let reaped: usize = svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0);
+    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) };
     // Linux's status word for a SIGPIPE end: the signal in the low byte.
     if (reaped != child || status[0] as usize != SIGPIPE || status[1] != 0) {
         pipe_probe_fail(bs"pipe-probe: a writer that did not ignore SIGPIPE was not ended by it\n");
@@ -335,7 +337,7 @@ private fn pipe_probe_broken() {
     pipe_probe_say(bs"pipe-probe: EPIPE and POLLERR with no reader, and SIGPIPE ends a writer that does not ignore it\n");
 }
 
-private fn pipe_probe_stream_child(read_end: usize, write_end: usize) {
+private fn pipe_probe_stream_child(read_end: usize, write_end: usize) !{unsafe} {
     pipe_probe_close(read_end);
     pipe_probe_move_to(1);
     let mut message: [u8; PIPE_PROBE_MESSAGE];
@@ -344,19 +346,19 @@ private fn pipe_probe_stream_child(read_end: usize, write_end: usize) {
         for index: usize in 0..<PIPE_PROBE_MESSAGE {
             message[index] = pipe_probe_byte(sent + index);
         }
-        if (svc5(WRITE_SYSCALL, write_end, message as *u8 as usize,
-                 PIPE_PROBE_MESSAGE, 0, 0) != PIPE_PROBE_MESSAGE) {
-            svc5(EXIT_SYSCALL, 3, 0, 0, 0, 0);
+        if (unsafe { svc5(WRITE_SYSCALL, write_end, message as *u8 as usize,
+                 PIPE_PROBE_MESSAGE, 0, 0) } != PIPE_PROBE_MESSAGE) {
+            svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
         }
         sent = sent + PIPE_PROBE_MESSAGE;
     }
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
-private fn pipe_probe_stream() {
+private fn pipe_probe_stream() !{unsafe} {
     let (read_end, write_end) = pipe_probe_pipe(0);
     pipe_probe_move_to(0);
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { pipe_probe_stream_child(read_end, write_end); }
     pipe_probe_forked(child);
     pipe_probe_close(write_end);
@@ -384,7 +386,7 @@ private fn pipe_probe_stream() {
     pipe_probe_close(read_end);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    let reaped: usize = svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0);
+    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) };
     if (reaped != child || status[0] != 0 || status[1] != 0) {
         pipe_probe_fail(bs"pipe-probe: the writer on cpu 1 did not exit 0\n");
     }
@@ -394,23 +396,23 @@ private fn pipe_probe_stream() {
     pipe_probe_say(bs"pipe-probe: 12000 bytes written on cpu 1 in 100-byte writes were read on cpu 0 whole and in order\n");
 }
 
-private fn pipe_probe_wake_child(read_end: usize, write_end: usize) {
+private fn pipe_probe_wake_child(read_end: usize, write_end: usize) !{unsafe} {
     pipe_probe_close(read_end);
     pipe_probe_move_to(1);
     // 50 ms, long enough that the parent's ppoll is asleep by then.
     let mut delay: [u8; 16];
     for index: usize in 0..<16 { delay[index] = 0; }
     delay[8] = 0x80; delay[9] = 0xF0; delay[10] = 0xFA; delay[11] = 0x02;
-    svc5(NANOSLEEP_SYSCALL, delay as *u8 as usize, 0, 0, 0, 0);
+    unsafe { svc5(NANOSLEEP_SYSCALL, delay as *u8 as usize, 0, 0, 0, 0); }
     if (pipe_probe_write(write_end, bs"R") != 1) {
-        svc5(EXIT_SYSCALL, 3, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
     }
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
 private fn pipe_probe_wake() {
     let (read_end, write_end) = pipe_probe_pipe(0);
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { pipe_probe_wake_child(read_end, write_end); }
     pipe_probe_forked(child);
     pipe_probe_close(write_end);
@@ -438,7 +440,7 @@ private fn pipe_probe_wake() {
 private fn pipe_probe_two_pipes(wait: usize) {
     let (idle_read, idle_write) = pipe_probe_pipe(0);
     let (read_end, write_end) = pipe_probe_pipe(0);
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { pipe_probe_wake_child(read_end, write_end); }
     pipe_probe_forked(child);
     pipe_probe_close(write_end);
@@ -479,10 +481,10 @@ private fn pipe_probe_mixed_wake() {
 
 // fstat(fd): (answer, st_mode, st_rdev, st_size) from the asm-generic
 // AArch64 struct stat, little-endian.
-private fn pipe_probe_stat(fd: usize) -> (usize, usize, usize, usize) {
+private fn pipe_probe_stat(fd: usize) -> (usize, usize, usize, usize) !{unsafe} {
     let mut stat: [u8; 128];
     for index: usize in 0..<128 { stat[index] = 0xA5; }
-    let answer: usize = svc5(FSTAT_SYSCALL, fd, stat as *u8 as usize, 0, 0, 0);
+    let answer: usize = unsafe { svc5(FSTAT_SYSCALL, fd, stat as *u8 as usize, 0, 0, 0) };
     let mut mode: usize = 0;
     let mut rdev: usize = 0;
     let mut size: usize = 0;
@@ -500,19 +502,19 @@ private fn pipe_probe_stat(fd: usize) -> (usize, usize, usize, usize) {
 // and /dev/null are S_IFCHR|0666 as chars 1:5 and 1:3 and answer any
 // lseek with 0 (drivers/char/mem.c null_lseek); an ext2 and a procfs
 // directory are S_IFDIR. Each closes once, then is EBADF.
-private fn pipe_probe_kinds() {
+private fn pipe_probe_kinds() !{unsafe} {
     let (tty_answer, tty_mode, tty_rdev, tty_size) = pipe_probe_stat(0);
     if (tty_answer != 0 || (tty_mode & S_IFMT) != S_IFCHR) {
         pipe_probe_fail(bs"fd-kinds: terminal fstat\n");
     }
-    if (svc5(LSEEK_SYSCALL, 0, 0, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
+    if (svc5_plain(LSEEK_SYSCALL, 0, 0, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
         pipe_probe_fail(bs"fd-kinds: terminal lseek\n");
     }
-    let zero: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/zero" as *u8 as usize, 0, 0, 0);
-    let null: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/null" as *u8 as usize, 2, 0, 0);
-    let bin: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/bin" as *u8 as usize, O_DIRECTORY, 0, 0);
+    let zero: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/zero" as *u8 as usize, 0, 0, 0) };
+    let null: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/null" as *u8 as usize, 2, 0, 0) };
+    let bin: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, "/bin" as *u8 as usize, O_DIRECTORY, 0, 0) };
     let proc_path: usize = "/proc" as *u8 as usize;
-    let proc: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, proc_path, O_DIRECTORY, 0, 0);
+    let proc: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, proc_path, O_DIRECTORY, 0, 0) };
     if (zero >= PIPE_PROBE_ERROR_FLOOR || null >= PIPE_PROBE_ERROR_FLOOR ||
         bin >= PIPE_PROBE_ERROR_FLOOR || proc >= PIPE_PROBE_ERROR_FLOOR) {
         pipe_probe_fail(bs"fd-kinds: open\n");
@@ -523,8 +525,8 @@ private fn pipe_probe_kinds() {
         null_answer != 0 || null_mode != 0x21B6 || null_rdev != 0x103) {
         pipe_probe_fail(bs"fd-kinds: device fstat\n");
     }
-    if (svc5(LSEEK_SYSCALL, zero, 5, SEEK_SET, 0, 0) != 0 ||
-        svc5(LSEEK_SYSCALL, null, 7, SEEK_END, 0, 0) != 0) {
+    if (svc5_plain(LSEEK_SYSCALL, zero, 5, SEEK_SET, 0, 0) != 0 ||
+        svc5_plain(LSEEK_SYSCALL, null, 7, SEEK_END, 0, 0) != 0) {
         pipe_probe_fail(bs"fd-kinds: device lseek\n");
     }
     let (bin_answer, bin_mode, bin_rdev, bin_size) = pipe_probe_stat(bin);
@@ -539,20 +541,20 @@ private fn pipe_probe_kinds() {
     // made too early. Under a directory the path starts there: /bin has no
     // `proc`. The (null) stat buffer is never written.
     let name: usize = proc_path + 1;
-    if (svc5(NEWFSTATAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_ENOTDIR ||
-        svc5(OPENAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_ENOTDIR ||
-        svc5(OPENAT_SYSCALL, bin, name, 0, 0, 0) != LINUX_ENOENT) {
+    if (unsafe { svc5(NEWFSTATAT_SYSCALL, zero, name, 0, 0, 0) } != LINUX_ENOTDIR ||
+        unsafe { svc5(OPENAT_SYSCALL, zero, name, 0, 0, 0) } != LINUX_ENOTDIR ||
+        unsafe { svc5(OPENAT_SYSCALL, bin, name, 0, 0, 0) } != LINUX_ENOENT) {
         pipe_probe_fail(bs"fd-kinds: dirfd\n");
     }
-    if (svc5(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != 0 || svc5(CLOSE_SYSCALL, null, 0, 0, 0, 0) != 0 ||
-        svc5(CLOSE_SYSCALL, bin, 0, 0, 0, 0) != 0 || svc5(CLOSE_SYSCALL, proc, 0, 0, 0, 0) != 0) {
+    if (svc5_plain(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != 0 || svc5_plain(CLOSE_SYSCALL, null, 0, 0, 0, 0) != 0 ||
+        svc5_plain(CLOSE_SYSCALL, bin, 0, 0, 0, 0) != 0 || svc5_plain(CLOSE_SYSCALL, proc, 0, 0, 0, 0) != 0) {
         pipe_probe_fail(bs"fd-kinds: close\n");
     }
     let (gone_answer, gone_mode, gone_rdev, gone_size) = pipe_probe_stat(zero);
-    if (gone_answer != LINUX_EBADF || svc5(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != LINUX_EBADF ||
-        svc5(LSEEK_SYSCALL, zero, 0, SEEK_SET, 0, 0) != LINUX_EBADF ||
-        svc5(NEWFSTATAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_EBADF ||
-        svc5(OPENAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_EBADF) {
+    if (gone_answer != LINUX_EBADF || svc5_plain(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != LINUX_EBADF ||
+        svc5_plain(LSEEK_SYSCALL, zero, 0, SEEK_SET, 0, 0) != LINUX_EBADF ||
+        unsafe { svc5(NEWFSTATAT_SYSCALL, zero, name, 0, 0, 0) } != LINUX_EBADF ||
+        unsafe { svc5(OPENAT_SYSCALL, zero, name, 0, 0, 0) } != LINUX_EBADF) {
         pipe_probe_fail(bs"fd-kinds: closed fd not EBADF\n");
     }
     pipe_probe_say(bs"fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, /bin and /proc match Linux\n");
@@ -576,7 +578,7 @@ private fn pipe_probe_field(stat: borrow []const u8, offset: usize, width: usize
 // and a file of the image keeps the time it was built with. Linux's answers
 // for an ext2 of 1 KiB blocks; its times are the last tick's, so there the
 // first read has to be of the coarse clock.
-private fn pipe_probe_times() {
+private fn pipe_probe_times() !{unsafe} {
     let directory: usize = "/file-times" as *u8 as usize;
     let path: usize = "/file-times/f" as *u8 as usize;
     let mut before: [u8; 128];
@@ -588,20 +590,20 @@ private fn pipe_probe_times() {
         before[index] = 0xA5; after[index] = 0xA5; file[index] = 0xA5;
         parent[index] = 0xA5; image[index] = 0xA5;
     }
-    let mut failed: usize = svc5(CLOCK_GETTIME_SYSCALL, 0, before as *u8 as usize, 0, 0, 0);
-    failed = failed | svc5(MKDIRAT_SYSCALL, AT_FDCWD, directory, 0x1ED, 0, 0);
-    let fd: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, path, O_CREAT | 1, 0x1A4, 0);
-    if (fd >= PIPE_PROBE_ERROR_FLOOR || svc5(WRITE_SYSCALL, fd, path, 5, 0, 0) != 5) {
+    let mut failed: usize = unsafe { svc5(CLOCK_GETTIME_SYSCALL, 0, before as *u8 as usize, 0, 0, 0) };
+    failed = failed | unsafe { svc5(MKDIRAT_SYSCALL, AT_FDCWD, directory, 0x1ED, 0, 0) };
+    let fd: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD, path, O_CREAT | 1, 0x1A4, 0) };
+    if (fd >= PIPE_PROBE_ERROR_FLOOR || unsafe { svc5(WRITE_SYSCALL, fd, path, 5, 0, 0) } != 5) {
         pipe_probe_fail(bs"file-times: create\n");
     }
-    failed = failed | svc5(FSTAT_SYSCALL, fd, file as *u8 as usize, 0, 0, 0) |
-        svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0) |
-        svc5(NEWFSTATAT_SYSCALL, AT_FDCWD, directory, parent as *u8 as usize, 0, 0) |
-        svc5(NEWFSTATAT_SYSCALL, AT_FDCWD, "/hello.txt" as *u8 as usize,
-             image as *u8 as usize, 0, 0) |
-        svc5(UNLINKAT_SYSCALL, AT_FDCWD, path, 0, 0, 0) |
-        svc5(UNLINKAT_SYSCALL, AT_FDCWD, directory, AT_REMOVEDIR, 0, 0) |
-        svc5(CLOCK_GETTIME_SYSCALL, 0, after as *u8 as usize, 0, 0, 0);
+    failed = failed | unsafe { svc5(FSTAT_SYSCALL, fd, file as *u8 as usize, 0, 0, 0) } |
+        svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0) |
+        unsafe { svc5(NEWFSTATAT_SYSCALL, AT_FDCWD, directory, parent as *u8 as usize, 0, 0) } |
+        unsafe { svc5(NEWFSTATAT_SYSCALL, AT_FDCWD, "/hello.txt" as *u8 as usize,
+             image as *u8 as usize, 0, 0) } |
+        unsafe { svc5(UNLINKAT_SYSCALL, AT_FDCWD, path, 0, 0, 0) } |
+        unsafe { svc5(UNLINKAT_SYSCALL, AT_FDCWD, directory, AT_REMOVEDIR, 0, 0) } |
+        unsafe { svc5(CLOCK_GETTIME_SYSCALL, 0, after as *u8 as usize, 0, 0, 0) };
     if (failed != 0) { pipe_probe_fail(bs"file-times: a call failed\n"); }
     let first: usize = pipe_probe_field(before as []const u8, 0, 8);
     let last: usize = pipe_probe_field(after as []const u8, 0, 8);
@@ -627,55 +629,55 @@ private fn pipe_probe_times() {
     pipe_probe_say(bs"file-times: a new file and directory carry the clock's time, a device and their blocks; the image's keep theirs\n");
 }
 
-private fn pipe_probe_status(read_end: usize, write_end: usize) {
+private fn pipe_probe_status(read_end: usize, write_end: usize) !{unsafe} {
     let (read_answer, read_mode, read_rdev, read_size) = pipe_probe_stat(read_end);
     let (write_answer, write_mode, write_rdev, write_size) = pipe_probe_stat(write_end);
     // fs/pipe.c get_pipe_inode: S_IFIFO|0600.
     if (read_answer != 0 || read_mode != 0x1180 || write_answer != 0 || write_mode != 0x1180) {
         pipe_probe_fail(bs"fd-kinds: pipe fstat\n");
     }
-    if (svc5(FCNTL_SYSCALL, read_end, F_GETFL, 0, 0, 0) != 0 ||
-        svc5(FCNTL_SYSCALL, write_end, F_GETFL, 0, 0, 0) != 1) {
+    if (svc5_plain(FCNTL_SYSCALL, read_end, F_GETFL, 0, 0, 0) != 0 ||
+        svc5_plain(FCNTL_SYSCALL, write_end, F_GETFL, 0, 0, 0) != 1) {
         pipe_probe_fail(bs"pipe-probe: incorrect pipe status flags\n");
     }
-    let file: usize = svc5(OPENAT_SYSCALL, AT_FDCWD,
-                           "/hello.txt" as *u8 as usize, 2, 0, 0);
+    let file: usize = unsafe { svc5(OPENAT_SYSCALL, AT_FDCWD,
+                           "/hello.txt" as *u8 as usize, 2, 0, 0) };
     if (file >= PIPE_PROBE_ERROR_FLOOR) {
         pipe_probe_fail(bs"pipe-probe: open for status flags failed\n");
     }
     let (file_answer, file_mode, file_rdev, file_size) = pipe_probe_stat(file);
     if (file_answer != 0 || (file_mode & S_IFMT) != S_IFREG || file_size == 0 ||
-        svc5(LSEEK_SYSCALL, file, 0, SEEK_END, 0, 0) != file_size ||
-        svc5(LSEEK_SYSCALL, file, 0, SEEK_SET, 0, 0) != 0) {
+        svc5_plain(LSEEK_SYSCALL, file, 0, SEEK_END, 0, 0) != file_size ||
+        svc5_plain(LSEEK_SYSCALL, file, 0, SEEK_SET, 0, 0) != 0) {
         pipe_probe_fail(bs"fd-kinds: file fstat\n");
     }
-    let alias: usize = svc5(FCNTL_SYSCALL, file, F_DUPFD_CLOEXEC, 0, 0, 0);
+    let alias: usize = svc5_plain(FCNTL_SYSCALL, file, F_DUPFD_CLOEXEC, 0, 0, 0);
     if (alias >= PIPE_PROBE_ERROR_FLOOR || alias == file ||
-        svc5(FCNTL_SYSCALL, file, F_GETFL, 0, 0, 0) != (O_LARGEFILE | 2) ||
-        svc5(FCNTL_SYSCALL, alias, F_GETFL, 0, 0, 0) != (O_LARGEFILE | 2)) {
+        svc5_plain(FCNTL_SYSCALL, file, F_GETFL, 0, 0, 0) != (O_LARGEFILE | 2) ||
+        svc5_plain(FCNTL_SYSCALL, alias, F_GETFL, 0, 0, 0) != (O_LARGEFILE | 2)) {
         pipe_probe_fail(bs"pipe-probe: incorrect open or duplicate status flags\n");
     }
     pipe_probe_close(file);
     pipe_probe_close(alias);
-    if (svc5(FCNTL_SYSCALL, file, F_GETFL, 0, 0, 0) != LINUX_EBADF) {
+    if (svc5_plain(FCNTL_SYSCALL, file, F_GETFL, 0, 0, 0) != LINUX_EBADF) {
         pipe_probe_fail(bs"pipe-probe: closed descriptor did not return EBADF\n");
     }
-    let socket: usize = svc5(SOCKET_SYSCALL, 2, 1, 0, 0, 0);
+    let socket: usize = svc5_plain(SOCKET_SYSCALL, 2, 1, 0, 0, 0);
     if (socket >= PIPE_PROBE_ERROR_FLOOR ||
-        svc5(FCNTL_SYSCALL, socket, F_GETFL, 0, 0, 0) != 2) {
+        svc5_plain(FCNTL_SYSCALL, socket, F_GETFL, 0, 0, 0) != 2) {
         pipe_probe_fail(bs"pipe-probe: incorrect stream socket status flags\n");
     }
     // net/socket.c sock_alloc: S_IFSOCK|0777; socket_file_ops do not seek.
     let (socket_answer, socket_mode, socket_rdev, socket_size) = pipe_probe_stat(socket);
     if (socket_answer != 0 || socket_mode != 0xC1FF ||
-        svc5(LSEEK_SYSCALL, socket, 0, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
+        svc5_plain(LSEEK_SYSCALL, socket, 0, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
         pipe_probe_fail(bs"fd-kinds: socket fstat or lseek\n");
     }
     pipe_probe_close(socket);
     pipe_probe_say(bs"fd-status: open and duplicate share flags, pipe ends and sockets report access, closed fd returns EBADF\n");
 }
 
-fn pipe_probe() {
+fn pipe_probe() !{unsafe} {
     // Whatever the shell left open above stderr goes, so the pairs below
     // take known numbers.
     for fd: usize in 3..<PIPE_PROBE_HIGHEST_FD { pipe_probe_close(fd); }
@@ -696,21 +698,21 @@ fn pipe_probe() {
     let mut argv: [usize; 2];
     argv[0] = "/bin/pipe-cloexec-check" as *u8 as usize;
     argv[1] = 0;
-    svc5(EXECVE_SYSCALL, "/bin/pipe-cloexec-check" as *u8 as usize,
-         argv as *usize as usize, 0, 0, 0);
+    unsafe { svc5(EXECVE_SYSCALL, "/bin/pipe-cloexec-check" as *u8 as usize,
+         argv as *usize as usize, 0, 0, 0); }
     pipe_probe_fail(bs"pipe-probe: execve returned\n");
 }
 
 fn pipe_cloexec_check() {
-    let kept_read: usize = svc5(FCNTL_SYSCALL, 3, F_SETFD, 0, 0, 0);
-    let kept_write: usize = svc5(FCNTL_SYSCALL, 4, F_SETFD, 0, 0, 0);
-    let gone_read: usize = svc5(FCNTL_SYSCALL, 5, F_SETFD, 0, 0, 0);
-    let gone_write: usize = svc5(FCNTL_SYSCALL, 6, F_SETFD, 0, 0, 0);
+    let kept_read: usize = svc5_plain(FCNTL_SYSCALL, 3, F_SETFD, 0, 0, 0);
+    let kept_write: usize = svc5_plain(FCNTL_SYSCALL, 4, F_SETFD, 0, 0, 0);
+    let gone_read: usize = svc5_plain(FCNTL_SYSCALL, 5, F_SETFD, 0, 0, 0);
+    let gone_write: usize = svc5_plain(FCNTL_SYSCALL, 6, F_SETFD, 0, 0, 0);
     if (kept_read == 0 && kept_write == 0 &&
         gone_read == LINUX_EBADF && gone_write == LINUX_EBADF) {
         pipe_probe_say(bs"pipe-cloexec: execve closed the O_CLOEXEC pair at 5 and 6 and kept the plain pair at 3 and 4\n");
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     pipe_probe_say(bs"pipe-cloexec: execve did not honor pipe2's O_CLOEXEC\n");
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }

@@ -32,6 +32,7 @@
 | `--confine-raw-authority` | - | only the --raw-mint-file files may mint raw authority |
 | `--raw-mint-file` | `<path>` | a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable) |
 | `--extern-call-file` | `<path>` | a file whose `unsafe` may only call extern functions under --confine-raw-authority (repeatable) |
+| `--unsafe-call-file` | `<path>` | a file whose `unsafe` may only call an `unsafe fn`, or a built-in that counts as one, under --confine-raw-authority (repeatable) |
 | `--authority-mint-file` | `<path>` | a file whose `unsafe` may only make an authority (a literal of its type) under --confine-raw-authority (repeatable) |
 | `--require-execution-model` | `<path>` | check the execution-model declarations in this file |
 | `--check-diagnostic-event-ids` | `<path>` | check resolved diagnostic event IDs declared in this file |
@@ -88,6 +89,7 @@
 | `rawderef.tsv` | every raw-pointer dereference (#639) |
 | `rawsites.tsv` | raw-authority site count per file (#739) |
 | `externcalls.tsv` | marked extern call count per file (#2137) |
+| `unsafecalls.tsv` | marked `unsafe fn` call count per file (#2137) |
 | `callgraph.tsv` | the resolved call graph (docs/CALL_GRAPH.md) |
 | `symbols.tsv` | each compiled definition by its symbol, with its direct callees (docs/CALL_GRAPH.md) |
 | `useclosure.tsv` | each file's use edges, then names used from outside its use closure (#1860) |

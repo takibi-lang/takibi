@@ -11,11 +11,11 @@ type ty =
   | TIsize  (* pointer-sized signed integer *)
   | TUsize  (* pointer-sized unsigned integer; maps to i64 on 64-bit targets *)
   | TVoid
-  | TFun of ty list * ty * string list option * string option
-    (* Parameters, result, checker-only call-effect contract and optional
+  | TFun of ty list * ty * Ast.fn_row * string option
+    (* Parameters, result, checker-only call contract and optional
        concrete source key. The latter survives inferred aliases and static
        instantiation, but never appears in source types or generated code.
-       An absent row is unknown; Some [] is an explicit empty contract. *)
+       An absent effect row is unknown; Some [] is an explicit empty one. *)
   | TVar of tv ref
   | TPtr of ty            (* *T    -- regular pointer, non-volatile *)
   | TIo  of ty            (* io T  -- volatile-qualified value type; *io T = TPtr(TIo T) *)
@@ -263,12 +263,12 @@ let rec to_string t =
   | TAlignedPtr (n, t) -> Printf.sprintf "*align(%d) %s" n (to_string t)
   | TRef t -> Printf.sprintf "&%s" (to_string t)
   | TRefMut t -> Printf.sprintf "&mut %s" (to_string t)
-  | TFun (ps, r, effects, _) ->
-      let suffix = match effects with
+  | TFun (ps, r, row, _) ->
+      let suffix = match row.row_effects with
         | None -> ""
         | Some es -> Printf.sprintf " !{%s}" (String.concat ", " es)
       in
-      Printf.sprintf "(%s) -> %s%s"
+      Printf.sprintf "%s(%s) -> %s%s" (if row.row_unsafe then "unsafe fn" else "")
         (String.concat ", " (List.map to_string ps)) (to_string r) suffix
   | TStruct s -> s
   | TView (s, []) -> Printf.sprintf "view %s" s
@@ -325,8 +325,8 @@ let rec occurs rv = function
 
 let rec function_effect_rows t =
   match repr t with
-  | TFun (params, ret, effects, origin) ->
-      (effects, origin)
+  | TFun (params, ret, row, origin) ->
+      (row, origin)
       :: (List.concat_map function_effect_rows params
           @ function_effect_rows ret)
   | TPtr t | TIo t | TArray (t, _) | TSlice (t, _, _)
@@ -342,7 +342,10 @@ let require_writable_pointer_effect_invariance t1 t2 =
   let fail () = raise (Unify_error
     "function-pointer effect contracts are invariant behind writable pointers") in
   if List.length rows1 <> List.length rows2 then fail ();
-  List.iter2 (fun (row1, origin1) (row2, origin2) ->
+  List.iter2 (fun ((row1 : Ast.fn_row), origin1) ((row2 : Ast.fn_row), origin2) ->
+    if row1.row_unsafe <> row2.row_unsafe then raise (Unify_error
+      "`fn` and `unsafe fn` are different types behind a writable pointer");
+    let row1 = row1.row_effects and row2 = row2.row_effects in
     match row1, row2 with
     | None, None -> ()
     | Some actual, Some expected ->
@@ -503,7 +506,15 @@ and unify_inner t1 t2 =
       if n1 <> n2 then
         raise (Unify_error (Printf.sprintf "array size mismatch: %d vs %d" n1 n2));
       unify_stored ~writable:false t1 t2
-  | TFun (ps1, r1, effects1, origin1), TFun (ps2, r2, effects2, origin2) ->
+  | TFun (ps1, r1, row1, origin1), TFun (ps2, r2, row2, origin2) ->
+      (* As in Rust, a function that asks nothing may stand where a caller
+         is ready to show something, and not the reverse. *)
+      if row1.row_unsafe && not row2.row_unsafe then
+        raise (Unify_error
+          "an `unsafe fn` cannot be used as an ordinary function: a call \
+           through the type `fn` would not have to show its condition. Pass a \
+           function that shows it and calls this one in `unsafe`, or make the \
+           destination an `unsafe fn(...)` (GitHub issue #2137)");
       if List.length ps1 <> List.length ps2 then
         raise (Unify_error "argument count mismatch");
       (* The caller passes what [t2] asks for, and [t1] receives it, so a
@@ -525,7 +536,7 @@ and unify_inner t1 t2 =
           | _ -> p1 in
         unify_stored ~writable:false p2 p1) ps1 ps2;
       unify_stored ~writable:false r1 r2;
-      (match effects1, effects2 with
+      (match row1.row_effects, row2.row_effects with
        | _, None -> ()
        | None, Some _ ->
            raise (Unify_error
@@ -1093,9 +1104,9 @@ let rec of_ast_in_scope scope = function
   | Ast.TypePtr   t      -> reject_nested_pointer t; TPtr   (of_ast_in_scope scope t)
   | Ast.TypeIo    t      -> TIo (of_ast_in_scope scope t)
   | Ast.TypeArray (t, n) -> TArray (of_ast_in_scope scope t, n)
-  | Ast.TypeFn (ps, r, effects) ->
+  | Ast.TypeFn (ps, r, row) ->
       TFun (List.map (of_ast_in_scope scope) ps,
-            of_ast_in_scope scope r, effects, None)
+            of_ast_in_scope scope r, row, None)
   | Ast.TypeNamed s      ->
       (match List.assoc_opt s !type_param_bindings with
        | Some t -> t

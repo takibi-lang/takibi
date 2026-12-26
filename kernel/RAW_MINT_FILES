@@ -100,7 +100,23 @@ extern kernel/init/test_driver.tkb
 extern kernel/kernel/process.tkb
 extern kernel/kernel/syscall.tkb
 
-# Authorities (#2137): `authority <file>` is the other narrow kind. An `unsafe`
+# Calls of an `unsafe fn` (#2137): `call <file>` is a narrow kind too. An
+# `unsafe` in such a file may hold one call, with plain arguments, of a
+# function that the program declares `unsafe fn` or of a built-in that counts as
+# one, and nothing else. A built-in that turns a number into a region, an
+# atomic, and cache or translation work stay in the mint files. The reason
+# stands at each call.
+call kernel/kernel/fd_table.tkb
+call kernel/kernel/pool_walk_contention_evidence.tkb
+call kernel/kernel/process.tkb
+call kernel/kernel/thread_group.tkb
+call kernel/mm/address_space.tkb
+call kernel/mm/page.tkb
+call kernel/mm/process_image.tkb
+call kernel/platform/qemu/boot.tkb
+call kernel/platform/rpi5/boot.tkb
+
+# Authorities (#2137): `authority <file>` is the third narrow kind. An `unsafe`
 # in such a file may hold one literal of an authority, with plain parts, and
 # nothing else. The compiler derives which types are authorities and lists the
 # literals (mints.tsv of --facts); the reason stands at each. Most are the one

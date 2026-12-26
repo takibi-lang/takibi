@@ -1030,6 +1030,14 @@ condition below applies, and reports the land afterwards.
   old name and the assembly symbol is renamed (`_asm`); `kernel/RAW_MINT_FILES`
   has a second kind of entry, `extern <file>`, for files whose `unsafe` only
   calls an extern function. [active] #2137
+- 2026-12-26 #2137 form of `unsafe fn` (implementation note, proposal until the
+  maintainer confirms it): spelled as in Rust, `unsafe` directly before `fn`, in
+  a declaration and in a function type. An ordinary function may stand where an
+  `unsafe fn(...)` is expected and not the reverse. An `extern fn` takes no word.
+  Whether a built-in counts as an `unsafe fn` is a field of its row in the
+  compiler's tables, with the condition as text. `!{unsafe}` stays beside the
+  new word until it is removed. `kernel/RAW_MINT_FILES` has a third narrow kind
+  of entry, `call <file>`. [active] #2137
 - 2026-12-24 #2209 arch interface (maintainer, option A): an operation that
   neutral code calls is declared once on the neutral side without a body, and
   the compiler refuses an implementation with a weaker signature. Only

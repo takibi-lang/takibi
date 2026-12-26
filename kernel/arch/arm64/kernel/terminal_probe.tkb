@@ -1,3 +1,4 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_fail.tkb";
@@ -11,9 +12,9 @@ private fn terminal_probe_write(bytes: borrow []const u8) !{unsafe} {
     while (done < bytes.len) {
         // Raw ABI input only: these syscalls read the readonly bytes.
         // The bridge exposes no writable slice or checked mutation.
-        let count: usize = svc5(64, 1, ((unsafe { bytes as *u8 }) as usize) + done,
-                               bytes.len - done, 0, 0);
-        if (count == 0 || count >= TERMINAL_PROBE_ERROR) { svc5(93, 1, 0, 0, 0, 0); }
+        let count: usize = unsafe { svc5(64, 1, (bytes as *u8 as usize) + done,
+                               bytes.len - done, 0, 0) };
+        if (count == 0 || count >= TERMINAL_PROBE_ERROR) { svc5_plain(93, 1, 0, 0, 0, 0); }
         done = done + count;
     }
 }
@@ -48,19 +49,19 @@ private fn terminal_probe_read_u64(bytes: borrow [u8; 40..], field: {0..<5 as us
     return word;
 }
 
-private fn terminal_probe_set(bytes: borrow [u8; 40..], request: usize) {
-    if (svc5(29, 0, request, bytes as *u8 as usize, 0, 0) != 0) {
+private fn terminal_probe_set(bytes: borrow [u8; 40..], request: usize) !{unsafe} {
+    if (unsafe { svc5(29, 0, request, bytes as *u8 as usize, 0, 0) } != 0) {
         terminal_probe_fail(src_loc());
     }
 }
 
-private fn terminal_probe_pin(cpu: usize) {
+private fn terminal_probe_pin(cpu: usize) !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
     // cpu past the low byte leaves the mask empty as it always did.
     if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
-    if (svc5(122, 0, 8, mask as *u8 as usize, 0, 0) != 0) { terminal_probe_fail(src_loc()); }
+    if (unsafe { svc5(122, 0, 8, mask as *u8 as usize, 0, 0) } != 0) { terminal_probe_fail(src_loc()); }
 }
 
 private fn terminal_probe_read(bytes: borrow uninit [u8; 64..], cpu: usize) -> usize
@@ -103,8 +104,8 @@ private fn terminal_probe_readable(expected: usize) !{unsafe} {
     // struct pollfd: fd 0, events POLLIN, revents.
     let mut poll: [u8; 8] = { 0, 0, 0, 0, 1, 0, 0, 0 };
     let mut count: [u8; 4] = { 0xFF, 0xFF, 0xFF, 0xFF };
-    if (svc5(73, poll as *u8 as usize, 1, 0, 0, 0) != 1 || poll[6] != 1 ||
-        svc5(29, 0, 0x541B, count as *u8 as usize, 0, 0) != 0 ||
+    if (unsafe { svc5(73, poll as *u8 as usize, 1, 0, 0, 0) } != 1 || poll[6] != 1 ||
+        unsafe { svc5(29, 0, 0x541B, count as *u8 as usize, 0, 0) } != 0 ||
         count[0] as usize != expected || count[1] != 0 || count[2] != 0 || count[3] != 0) {
         terminal_probe_fail(src_loc());
     }
@@ -113,27 +114,27 @@ private fn terminal_probe_readable(expected: usize) !{unsafe} {
 fn terminal_probe() !{unsafe} {
     // Input-generated signals address the foreground group. Keep this probe
     // out of the launching shell's session before exercising those signals.
-    if (svc5(157, 0, 0, 0, 0, 0) >= TERMINAL_PROBE_ERROR) { terminal_probe_fail(src_loc()); }
+    if (svc5_plain(157, 0, 0, 0, 0, 0) >= TERMINAL_PROBE_ERROR) { terminal_probe_fail(src_loc()); }
     let mut original: [u8; 40];
     let mut settings: [u8; 40];
     for index: usize in 0..<40 { original[index] = 0xA5; }
-    if (svc5(29, 0, 0x5401, original as *u8 as usize, 0, 0) != 0) { terminal_probe_fail(src_loc()); }
+    if (unsafe { svc5(29, 0, 0x5401, original as *u8 as usize, 0, 0) } != 0) { terminal_probe_fail(src_loc()); }
     for index: usize in 36..<40 {
         if (original[index] != 0xA5) { terminal_probe_fail(src_loc()); }
     }
-    if (svc5(29, 999, 0x5401, original as *u8 as usize, 0, 0) != 0xFFFFFFFFFFFFFFF7 ||
-        svc5(29, 0, 0xFFFF, 0, 0, 0) != 0xFFFFFFFFFFFFFFE7 ||
-        svc5(29, 0, 0x5401, 0x7FFFFFFFF000, 0, 0) != 0xFFFFFFFFFFFFFFF2 ||
-        svc5(29, 0, 0x5402, 0x7FFFFFFFF000, 0, 0) != 0xFFFFFFFFFFFFFFF2 ||
-        svc5(29, 0, 0x541B, 0x7FFFFFFFF000, 0, 0) != 0xFFFFFFFFFFFFFFF2 ||
-        svc5(29, 0, 0x5414, 0, 0, 0) != 0xFFFFFFFFFFFFFFE7) { terminal_probe_fail(src_loc()); }
-    let file: usize = svc5(56, 0xFFFFFFFFFFFFFF9C,
-                           "/hello.txt" as *u8 as usize, 0, 0, 0);
+    if (unsafe { svc5(29, 999, 0x5401, original as *u8 as usize, 0, 0) } != 0xFFFFFFFFFFFFFFF7 ||
+        unsafe { svc5(29, 0, 0xFFFF, 0, 0, 0) } != 0xFFFFFFFFFFFFFFE7 ||
+        unsafe { svc5(29, 0, 0x5401, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2 ||
+        unsafe { svc5(29, 0, 0x5402, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2 ||
+        unsafe { svc5(29, 0, 0x541B, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2 ||
+        unsafe { svc5(29, 0, 0x5414, 0, 0, 0) } != 0xFFFFFFFFFFFFFFE7) { terminal_probe_fail(src_loc()); }
+    let file: usize = unsafe { svc5(56, 0xFFFFFFFFFFFFFF9C,
+                           "/hello.txt" as *u8 as usize, 0, 0, 0) };
     if (file >= TERMINAL_PROBE_ERROR ||
-        svc5(29, file, 0x5401, original as *u8 as usize, 0, 0) != 0xFFFFFFFFFFFFFFE7) {
+        unsafe { svc5(29, file, 0x5401, original as *u8 as usize, 0, 0) } != 0xFFFFFFFFFFFFFFE7) {
         terminal_probe_fail(src_loc());
     }
-    svc5(57, file, 0, 0, 0, 0);
+    svc5_plain(57, file, 0, 0, 0, 0);
     let mut size: [u8; 24];
     for index: usize in 0..<24 { size[index] = 0xA5; }
     terminal_probe_size(size[8..<16]);
@@ -150,13 +151,13 @@ fn terminal_probe() !{unsafe} {
         // shared state; all three setters use the same validation policy.
         for request: usize in 0x5402..<0x5405 {
             settings[0] = settings[0] | 1;
-            if (svc5(29, 0, request, settings as *u8 as usize, 0, 0) != 0xFFFFFFFFFFFFFFEA) {
+            if (unsafe { svc5(29, 0, request, settings as *u8 as usize, 0, 0) } != 0xFFFFFFFFFFFFFFEA) {
                 terminal_probe_fail(src_loc());
             }
             settings[0] = original[0];
         }
         settings[22] = 1;
-        if (svc5(29, 0, 0x5402, settings as *u8 as usize, 0, 0) != 0xFFFFFFFFFFFFFFEA) {
+        if (unsafe { svc5(29, 0, 0x5402, settings as *u8 as usize, 0, 0) } != 0xFFFFFFFFFFFFFFEA) {
             terminal_probe_fail(src_loc());
         }
         settings[22] = 0;
@@ -173,7 +174,7 @@ fn terminal_probe() !{unsafe} {
         let reply = alias[8..<44];
         // Complement the expected bytes so every omitted store is observable.
         for index: usize in 0..<36 { reply[index] = settings[index] ^ 0xFF; }
-        if (svc5(29, 1, 0x5401, reply as *u8 as usize, 0, 0) != 0) { terminal_probe_fail(src_loc()); }
+        if (unsafe { svc5(29, 1, 0x5401, reply as *u8 as usize, 0, 0) } != 0) { terminal_probe_fail(src_loc()); }
         for index: usize in 0..<36 {
             if (reply[index] != settings[index]) { terminal_probe_fail(src_loc()); }
         }
@@ -253,7 +254,7 @@ fn terminal_probe() !{unsafe} {
         for index: usize in 0..<8 { mask[index] = 0; }
         mask[0] = 6;
         mask[2] = 8;
-        if (svc5(135, 0, mask as *u8 as usize, 0, 8, 0) != 0) { terminal_probe_fail(src_loc()); }
+        if (unsafe { svc5(135, 0, mask as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
         terminal_probe_write(bs"termios: masked signals input\n");
         terminal_probe_pin(cpu);
         terminal_probe_expect(bs"\n", cpu);
@@ -268,20 +269,20 @@ fn terminal_probe() !{unsafe} {
         terminal_probe_u64(action as [u8; 32..], 0, unsafe { sigchld_probe_handler_address_asm() });
         terminal_probe_u64(action as [u8; 32..], 1, 0x04000004);
         terminal_probe_u64(action as [u8; 32..], 2, unsafe { sigchld_probe_restorer_address_asm() });
-        if (svc5(134, 2, action as *u8 as usize, 0, 8, 0) != 0) { terminal_probe_fail(src_loc()); }
+        if (unsafe { svc5(134, 2, action as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
         let mut waited: [u8; 8];
         for index: usize in 0..<8 { waited[index] = mask[index]; }
         waited[0] = 4;
-        if (svc5(137, waited as *u8 as usize, 0, 0, 8, 0) != 3 ||
-            svc5(137, waited as *u8 as usize, 0, 0, 8, 0) != 20) { terminal_probe_fail(src_loc()); }
-        if (svc5(135, 1, mask as *u8 as usize, 0, 8, 0) != 0) { terminal_probe_fail(src_loc()); }
+        if (unsafe { svc5(137, waited as *u8 as usize, 0, 0, 8, 0) } != 3 ||
+            unsafe { svc5(137, waited as *u8 as usize, 0, 0, 8, 0) } != 20) { terminal_probe_fail(src_loc()); }
+        if (unsafe { svc5(135, 1, mask as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
         // Linux: a signal the tty raises is SI_KERNEL (0x80), si_pid 0.
         if (terminal_probe_read_u64(record as [u8; 40..], 0) != 1 ||
             terminal_probe_read_u64(record as [u8; 40..], 1) != 2 ||
             terminal_probe_read_u64(record as [u8; 40..], 2) != 0x80 ||
             terminal_probe_read_u64(record as [u8; 40..], 3) != 0) { terminal_probe_fail(src_loc()); }
         for index: usize in 0..<32 { action[index] = 0; }
-        if (svc5(134, 2, action as *u8 as usize, 0, 8, 0) != 0) { terminal_probe_fail(src_loc()); }
+        if (unsafe { svc5(134, 2, action as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
         terminal_probe_write(bs"termios: signals PASS\n");
         terminal_probe_write(bs"termios: orphan SUSP input\n");
         terminal_probe_expect(bs"\n", cpu);
@@ -291,11 +292,11 @@ fn terminal_probe() !{unsafe} {
         // foreground group before the host sees the fatal-input marker.
         mask[0] = 0;
         mask[2] = 1;
-        if (svc5(135, 0, mask as *u8 as usize, 0, 8, 0) != 0) { terminal_probe_fail(src_loc()); }
+        if (unsafe { svc5(135, 0, mask as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
         for signum: usize in 2..<4 {
-            let child: usize = svc5(220, 0x11, 0, 0, 0, 0);
+            let child: usize = svc5_plain(220, 0x11, 0, 0, 0, 0);
             if (child == 0) {
-                if (svc5(157, 0, 0, 0, 0, 0) >= TERMINAL_PROBE_ERROR) { terminal_probe_fail(src_loc()); }
+                if (svc5_plain(157, 0, 0, 0, 0, 0) >= TERMINAL_PROBE_ERROR) { terminal_probe_fail(src_loc()); }
                 terminal_probe_pin(cpu);
                 if (signum == 2) { terminal_probe_write(bs"termios: fatal INT arm\n"); }
                 else { terminal_probe_write(bs"termios: fatal QUIT arm\n"); }
@@ -306,18 +307,18 @@ fn terminal_probe() !{unsafe} {
                 terminal_probe_fail(src_loc());
             }
             if (child >= TERMINAL_PROBE_ERROR ||
-                svc5(137, mask as *u8 as usize, 0, 0, 8, 0) != 17) { terminal_probe_fail(src_loc()); }
+                unsafe { svc5(137, mask as *u8 as usize, 0, 0, 8, 0) } != 17) { terminal_probe_fail(src_loc()); }
             let mut status: [u8; 4];
             terminal_probe_reap(child, status as []u8);
             if (status[0] != signum as u8 || status[1] != 0) { terminal_probe_fail(src_loc()); }
             if (signum == 2) { terminal_probe_write(bs"termios: fatal INT PASS\n"); }
             else { terminal_probe_write(bs"termios: fatal QUIT PASS\n"); }
         }
-        if (svc5(135, 1, mask as *u8 as usize, 0, 8, 0) != 0) { terminal_probe_fail(src_loc()); }
+        if (unsafe { svc5(135, 1, mask as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
         terminal_probe_set(original as [u8; 40..], 0x5404);
     }
     terminal_probe_write(bs"termios: every check PASS\n");
-    svc5(93, 0, 0, 0, 0, 0);
+    svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
 // Audited ioctl output: the kernel clears eight bytes before writing rows
@@ -325,7 +326,7 @@ fn terminal_probe() !{unsafe} {
 private fn terminal_probe_size(output: borrow uninit [u8; 8..]) !{unsafe}
         ensures init(output[0..<8]) {
     let raw: *u8 = unsafe { output as *u8 };
-    if (svc5(29, 0, 0x5413, raw as usize, 0, 0) != 0) {
+    if (unsafe { svc5(29, 0, 0x5413, raw as usize, 0, 0) } != 0) {
         terminal_probe_fail(src_loc());
     }
     unsafe { assume_init(output[0..<8]); }
@@ -337,6 +338,6 @@ private fn terminal_probe_reap(child: usize, output: borrow uninit [u8; 4..])
         !{unsafe} ensures init(output[0..<4]) {
     if (child == 0 || child >= TERMINAL_PROBE_ERROR) { terminal_probe_fail(src_loc()); }
     let raw: *u8 = unsafe { output as *u8 };
-    if (svc5(260, child, raw as usize, 0, 0, 0) != child) { terminal_probe_fail(src_loc()); }
+    if (unsafe { svc5(260, child, raw as usize, 0, 0, 0) } != child) { terminal_probe_fail(src_loc()); }
     unsafe { assume_init(output[0..<4]); }
 }

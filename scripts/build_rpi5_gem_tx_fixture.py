@@ -83,12 +83,12 @@ fn gem_fixture_sentinel_arm(buffer: usize) !{unsafe} {
     for offset: usize in 0..<64 {
         gem_fixture_store(buffer + offset * 8, 0xA5A5A5A5A5A5A5A5);
     }
-    dma_prepare_tx(unsafe { buffer as *u8 }, 512);
-    dma_finish_rx(unsafe { buffer as *align(64) u8 }, 512);
+    unsafe { dma_prepare_tx(buffer as *u8, 512); }
+    unsafe { dma_finish_rx(buffer as *align(64) u8, 512); }
 }
 
 fn gem_fixture_sentinel_changed(buffer: usize) -> usize !{unsafe} {
-    dma_finish_rx(unsafe { buffer as *align(64) u8 }, 512);
+    unsafe { dma_finish_rx(buffer as *align(64) u8, 512); }
     let mut changed: usize = 0;
     for offset: usize in 0..<64 {
         if (gem_fixture_load(buffer + offset * 8) != 0xA5A5A5A5A5A5A5A5) {
@@ -105,12 +105,12 @@ fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) !{unsafe} {
     for offset: usize in 0..<256 {
         gem_fixture_store(buffer + offset * 8, 0xA5A5A5A5A5A5A5A5);
     }
-    dma_prepare_tx(unsafe { buffer as *u8 }, 2048);
-    dma_finish_rx(unsafe { buffer as *align(64) u8 }, 2048);
+    unsafe { dma_prepare_tx(buffer as *u8, 2048); }
+    unsafe { dma_finish_rx(buffer as *align(64) u8, 2048); }
     let bus: usize = buffer + boot_once_get(&rp1_dma_pci_offset);
     gem_fixture_store(desc, (bus & 0xFFFFFFFC) | 2);
     gem_fixture_store(desc + 8, bus >> 32);
-    dma_prepare_tx(unsafe { desc as *u8 }, 16);
+    unsafe { dma_prepare_tx(desc as *u8, 16); }
     let mut desc_bus: Rp1DmaAddress = gem_fixture_bus_address(desc);
     gem.rbqp = rp1_dma_low(desc_bus);
     gem.rbqph = rp1_dma_high(desc_bus);
@@ -126,8 +126,8 @@ fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) !{unsafe} {
     let frames: u32 = gem.frames_rx;
     let rsr: u32 = gem.rsr;
     let isr: u32 = gem.isr;
-    dma_finish_rx(unsafe { desc as *align(64) u8 }, 64);
-    dma_finish_rx(unsafe { buffer as *align(64) u8 }, 2048);
+    unsafe { dma_finish_rx(desc as *align(64) u8, 64); }
+    unsafe { dma_finish_rx(buffer as *align(64) u8, 2048); }
     let own: usize = gem_fixture_load(desc) & 1;
     let mut changed: usize = 0;
     for offset: usize in 0..<256 {
@@ -155,7 +155,7 @@ fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) !{unsafe} {
 fn gem_fixture_rx_control() !{unsafe} {
     pcie2_dma_inbound_setup();
     let desc: usize = set_once_get(&gem_rx_ring_cpu_address);
-    dma_finish_rx(unsafe { desc as *align(64) u8 }, 64);
+    unsafe { dma_finish_rx(desc as *align(64) u8, 64); }
     let inside_bus: usize = (gem_fixture_load(desc) & 0xFFFFFFFC) |
                             (gem_fixture_load(desc + 8) << 32);
     let inside: usize = inside_bus - boot_once_get(&rp1_dma_pci_offset);

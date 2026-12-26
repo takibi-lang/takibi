@@ -6,8 +6,13 @@ let read_type = "IoReadSpan"
 let write_type = "IoWriteSpan"
 let is_type n = n = read_type || n = write_type
 let loc = Ast.compiler_loc "io_span"
-let names = ["io_read_span"; "io_write_span"; "io_span_length";
-             "io_span_end"; "io_readv"; "io_writev"]
+let system_call = Builtin_safety.Needs
+  "the call crosses the synchronous syscall ABI, and the kernel uses the spans \
+   only during it"
+let table = Builtin_safety.[
+  "io_read_span", Safe; "io_write_span", Safe; "io_span_length", Safe;
+  "io_span_end", Safe; "io_readv", system_call; "io_writev", system_call]
+let names = List.map fst table
 let constructor = function
   | "io_read_span" -> Some read_type
   | "io_write_span" -> Some write_type

@@ -530,10 +530,14 @@ private fn mmu_init_root_physical(l1_physical: usize, l2_physical: usize) {
 // paths, which both pass their already-resolved bootstrap root explicitly.
 // The root-register value is composed here and decoded by mmu_root_table_of
 // below; arch-neutral code sees neither format (GitHub issue #1590).
-fn mmu_activate_root(l1_physical: usize, asid: usize) {
+//
+// Unsafe: the caller shows that l1_physical is the root of a live table that
+// maps the kernel as every root does, and that asid is its number.
+unsafe fn mmu_activate_root(l1_physical: usize, asid: usize) !{unsafe} {
     let ttbr: usize = l1_physical | (asid << 48);
     dsb_ish();
-    msr_ttbr0_el1(ttbr);
+    // The caller's condition, passed on.
+    unsafe { msr_ttbr0_el1(ttbr); }
     isb();
 }
 
@@ -547,9 +551,12 @@ inline fn mmu_root_table_of(root_value: usize) -> usize {
     return root_value & TTBR0_BADDR_MASK;
 }
 
-fn kernel_mmu_activate(l1_physical: usize, asid: usize) {
-    // Attr0 Device-nGnRnE; Attr1 Normal WB RA/WA.
-    msr_mair_el1(0xff00);
+// Turns translation on for this core. Unsafe: as mmu_activate_root, and the
+// table maps the code that runs now at its own address.
+unsafe fn kernel_mmu_activate(l1_physical: usize, asid: usize) !{unsafe} {
+    // Attr0 Device-nGnRnE; Attr1 Normal WB RA/WA. The two attributes that
+    // every descriptor of this kernel names.
+    unsafe { msr_mair_el1(0xff00); }
 
     // 37-bit VA, 40-bit PA, 4KB granule, WB inner-shareable walks, TTBR1
     // disabled.
@@ -560,9 +567,11 @@ fn kernel_mmu_activate(l1_physical: usize, asid: usize) {
     // in 16 bits while the hardware compares 8 and two address spaces
     // silently share a tag.
     if (mmu_asid_bits() == 16) { tcr = tcr | (1 << 36); }
-    msr_tcr_el1(tcr);
+    // The geometry that the tables of this file are built for.
+    unsafe { msr_tcr_el1(tcr); }
 
-    mmu_activate_root(l1_physical, asid);
+    // The caller's condition, passed on.
+    unsafe { mmu_activate_root(l1_physical, asid); }
     // GitHub issue #446: LOCAL, deliberately, and the one place in this
     // file that stays that way. A core turning its own MMU on is discarding
     // whatever its own TLB holds from before there was a translation
@@ -598,6 +607,7 @@ fn kernel_mmu_activate(l1_physical: usize, asid: usize) {
     let sctlr_enabled: usize =
         (sctlr | 1 | (1 << 2) | (1 << 12) | (1 << 19))
         & ~(((1 as usize) << 1) | ((1 as usize) << 23));
-    msr_sctlr_el1(sctlr_enabled);
+    // The root is in place, and it maps this code at its own address.
+    unsafe { msr_sctlr_el1(sctlr_enabled); }
     isb();
 }

@@ -283,7 +283,7 @@ fn sv32_setup() -> bool !{unsafe} {
                                      Sv32Mapping::UserData)) == false) {
         return false;
     }
-    kernel_mmu_activate(root_physical, HARNESS_ASID);
+    unsafe { kernel_mmu_activate(root_physical, HARNESS_ASID); }
     return true;
 }
 

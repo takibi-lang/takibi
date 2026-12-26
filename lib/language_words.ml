@@ -112,35 +112,66 @@ let hard_keywords = List.map fst classified_hard_keywords
    to a variable named `state` report a contextual keyword. *)
 let contextual_keywords = ["protocol"; "module"]
 
-let compiler_builtins = [
-  "slice_copy"; "slice_eq"; "zero_fill"; "assume_init"; "place_take"; "place_put"; "place_borrow"; "place_is_full"; "min"; "max";
-  "src_loc";
-  "stopped_read"; "stopped_store";
-  "guarded_ref";
-  "i32_min";
-  "wrapping_mul_u32";
-  "dma_publish"; "dma_consume"; "signal_fence";
-  "interrupt_wait"; "interrupt_notify";
-  "dma_prepare_tx"; "dma_prepare_rx"; "dma_finish_rx";
-  "dma_cpu_slice"; "dma_begin_rx"; "dma_finish_owned_rx";
-  "dma_begin_tx"; "dma_finish_owned_tx";
-  "dma_device_span"; "dma_span_address"; "dma_span_length";
-  "checked_add_usize"; "checked_mul_usize";
+(* GitHub issue #2137: each built-in with whether its safety depends on its
+   arguments. One that does counts as an `unsafe fn` (Builtin_safety). The
+   others take what types check (a slice, a token, a cell, a field), or
+   nothing. *)
+let cache_range = Builtin_safety.Needs
+  "the range is live memory that belongs to this transfer: cache work on \
+   another range loses what a CPU wrote there, or faults"
+
+let builtin_table = Builtin_safety.[
+  "slice_copy", Safe; "slice_eq", Safe; "zero_fill", Safe;
+  "assume_init", Needs "something that the checker cannot see wrote every byte";
+  "place_take", Safe; "place_put", Safe; "place_borrow", Safe; "place_is_full", Safe;
+  "min", Safe; "max", Safe;
+  "src_loc", Safe;
+  "stopped_read", Safe; "stopped_store", Safe;
+  "guarded_ref", Safe;
+  "i32_min", Safe;
+  "wrapping_mul_u32", Safe;
+  "dma_publish", Safe; "dma_consume", Safe; "signal_fence", Safe;
+  "interrupt_wait", Safe; "interrupt_notify", Safe;
+  "dma_prepare_tx", cache_range; "dma_prepare_rx", cache_range;
+  "dma_finish_rx", cache_range;
+  "dma_cpu_slice", Safe; "dma_begin_rx", Safe; "dma_finish_owned_rx", Safe;
+  "dma_begin_tx", Safe; "dma_finish_owned_tx", Safe;
+  "dma_device_span", Safe;
+  "dma_span_address", Needs "the raw bus address goes to the descriptor of the \
+                             device that the span is for, and nowhere else";
+  "dma_span_length", Safe;
+  "checked_add_usize", Safe; "checked_mul_usize", Safe;
   (* GitHub issue #17/#467: the closed atomic set comes from Atomic_spec,
      the same source used by typing, effect inference, and code generation.
      It is reserved for the same reason as every builtin above -- infer_expr
      dispatches on the name before it consults fenv, so a user function of
      the same name would be silently unreachable. *)
-] @ Io_span.names @ Instr_spec.names (* GitHub issue #1005: the instruction table *)
-  @ Atomic_spec.names @ List.map fst Atomic_spec.cell_ops @ [
+] @ Io_span.table
+  (* GitHub issue #1005: the instruction table *)
+  @ List.map (fun (spec : Instr_spec.t) -> spec.name, spec.safety) Instr_spec.all
+  @ List.map (fun name -> name, Atomic_spec.safety) Atomic_spec.names
+  @ List.map (fun (name, _) -> name, Builtin_safety.Safe) Atomic_spec.cell_ops
+  @ Builtin_safety.[
   (* GitHub issue #299: the publication record's four operations. Reserved
      for the same reason -- and additionally because a user function named
      publish_commit that did NOT commit would be the most misleading name
      available in this language. *)
-  "publish_begin"; "publish_commit"; "publish_abandon"; "publish_copy";
+  "publish_begin", Safe; "publish_commit", Safe; "publish_abandon", Safe;
+  "publish_copy", Safe;
   (* GitHub issue #131: the two place operations of a stored linear field. *)
-  "field_take"; "field_put";
+  "field_take", Safe; "field_put", Safe;
 ]
+
+let compiler_builtins = List.map fst builtin_table
+
+module StringMap = Map.Make (String)
+let builtin_conditions = List.fold_left (fun conditions (name, safety) ->
+  Option.fold ~none:conditions (Builtin_safety.condition safety)
+    ~some:(fun condition -> StringMap.add name condition conditions))
+  StringMap.empty builtin_table
+
+(* What a caller of this built-in has to show in `unsafe`, if anything. *)
+let builtin_condition name = StringMap.find_opt name builtin_conditions
 
 (* GitHub issue #1003/#1005: the builtins that each lower to one named
    machine instruction, marked in WORDS.md; Instr_spec owns them. *)

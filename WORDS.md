@@ -95,131 +95,133 @@ The complete inventory of source words the compiler gives a meaning, generated f
 
 ## Compiler builtins
 
-| Builtin | Kind |
-| --- | --- |
-| `slice_copy` | general |
-| `slice_eq` | general |
-| `zero_fill` | general |
-| `assume_init` | general |
-| `place_take` | general |
-| `place_put` | general |
-| `place_borrow` | general |
-| `place_is_full` | general |
-| `min` | general |
-| `max` | general |
-| `src_loc` | general |
-| `stopped_read` | general |
-| `stopped_store` | general |
-| `guarded_ref` | general |
-| `i32_min` | general |
-| `wrapping_mul_u32` | general |
-| `dma_publish` | general |
-| `dma_consume` | general |
-| `signal_fence` | general |
-| `interrupt_wait` | general |
-| `interrupt_notify` | general |
-| `dma_prepare_tx` | general |
-| `dma_prepare_rx` | general |
-| `dma_finish_rx` | general |
-| `dma_cpu_slice` | general |
-| `dma_begin_rx` | general |
-| `dma_finish_owned_rx` | general |
-| `dma_begin_tx` | general |
-| `dma_finish_owned_tx` | general |
-| `dma_device_span` | general |
-| `dma_span_address` | general |
-| `dma_span_length` | general |
-| `checked_add_usize` | general |
-| `checked_mul_usize` | general |
-| `io_read_span` | general |
-| `io_write_span` | general |
-| `io_span_length` | general |
-| `io_span_end` | general |
-| `io_readv` | general |
-| `io_writev` | general |
-| `mrs_cntfrq_el0` | instruction |
-| `mrs_cntpct_el0` | instruction |
-| `mrs_sctlr_el1` | instruction |
-| `mrs_esr_el1` | instruction |
-| `mrs_far_el1` | instruction |
-| `mrs_elr_el1` | instruction |
-| `mrs_spsr_el1` | instruction |
-| `mrs_id_aa64mmfr0_el1` | instruction |
-| `mrs_mpidr_el1` | instruction |
-| `mrs_daif` | instruction |
-| `msr_cntp_tval_el0` | instruction |
-| `msr_cntp_ctl_el0` | instruction |
-| `msr_sctlr_el1` | instruction |
-| `msr_mair_el1` | instruction |
-| `msr_tcr_el1` | instruction |
-| `msr_ttbr0_el1` | instruction |
-| `tlbi_vae1is` | instruction |
-| `tlbi_aside1is` | instruction |
-| `msr_daifclr_irq` | instruction |
-| `msr_daifset_irq` | instruction |
-| `tlbi_vmalle1` | instruction |
-| `tlbi_vmalle1is` | instruction |
-| `dsb_ish` | instruction |
-| `dsb_ishst` | instruction |
-| `isb` | instruction |
-| `wfi` | instruction |
-| `smc4` | instruction |
-| `hvc4` | instruction |
-| `svc5` | instruction |
-| `fence` | instruction |
-| `fence_i` | instruction |
-| `sfence_vma` | instruction |
-| `sfence_vma_asid` | instruction |
-| `sfence_vma_va` | instruction |
-| `csrr_sstatus` | instruction |
-| `csrw_sstatus` | instruction |
-| `csrr_sie` | instruction |
-| `csrw_sie` | instruction |
-| `csrsi_sstatus_sie` | instruction |
-| `csrci_sstatus_sie` | instruction |
-| `read_tp` | instruction |
-| `csrr_sip` | instruction |
-| `csrw_sip` | instruction |
-| `csrr_stvec` | instruction |
-| `csrw_stvec` | instruction |
-| `csrr_sscratch` | instruction |
-| `csrw_sscratch` | instruction |
-| `csrr_sepc` | instruction |
-| `csrw_sepc` | instruction |
-| `csrr_scause` | instruction |
-| `csrr_stval` | instruction |
-| `csrr_satp` | instruction |
-| `csrw_satp` | instruction |
-| `csrr_time` | instruction |
-| `csrr_timeh` | instruction |
-| `csrw_stimecmp` | instruction |
-| `csrw_stimecmph` | instruction |
-| `atomic_load_acquire` | atomic (atomic_spec.ml) |
-| `atomic_store_release` | atomic (atomic_spec.ml) |
-| `atomic_load_relaxed` | atomic (atomic_spec.ml) |
-| `atomic_store_relaxed` | atomic (atomic_spec.ml) |
-| `atomic_swap_acquire` | atomic (atomic_spec.ml) |
-| `atomic_fetch_add_relaxed` | atomic (atomic_spec.ml) |
-| `atomic_compare_exchange_acquire` | atomic (atomic_spec.ml) |
-| `atomic_compare_exchange_acq_rel` | atomic (atomic_spec.ml) |
-| `atomic_compare_swap_acquire` | atomic (atomic_spec.ml) |
-| `atomic_compare_swap_acq_rel` | atomic (atomic_spec.ml) |
-| `atomic_word_load` | atomic (atomic_spec.ml) |
-| `atomic_word_store` | atomic (atomic_spec.ml) |
-| `atomic_word_load_relaxed` | atomic (atomic_spec.ml) |
-| `atomic_word_store_relaxed` | atomic (atomic_spec.ml) |
-| `atomic_word_swap` | atomic (atomic_spec.ml) |
-| `atomic_word_fetch_add` | atomic (atomic_spec.ml) |
-| `atomic_word_compare_exchange` | atomic (atomic_spec.ml) |
-| `atomic_word_compare_swap` | atomic (atomic_spec.ml) |
-| `atomic_word_compare_swap_acq_rel` | atomic (atomic_spec.ml) |
-| `atomic_word_compare_exchange_acq_rel` | atomic (atomic_spec.ml) |
-| `publish_begin` | general |
-| `publish_commit` | general |
-| `publish_abandon` | general |
-| `publish_copy` | general |
-| `field_take` | general |
-| `field_put` | general |
+A call of a builtin with a condition needs `unsafe`, as a call of an `unsafe fn` does (SPEC.md "unsafe fn").
+
+| Builtin | Kind | The caller must show |
+| --- | --- | --- |
+| `slice_copy` | general | - |
+| `slice_eq` | general | - |
+| `zero_fill` | general | - |
+| `assume_init` | general | something that the checker cannot see wrote every byte |
+| `place_take` | general | - |
+| `place_put` | general | - |
+| `place_borrow` | general | - |
+| `place_is_full` | general | - |
+| `min` | general | - |
+| `max` | general | - |
+| `src_loc` | general | - |
+| `stopped_read` | general | - |
+| `stopped_store` | general | - |
+| `guarded_ref` | general | - |
+| `i32_min` | general | - |
+| `wrapping_mul_u32` | general | - |
+| `dma_publish` | general | - |
+| `dma_consume` | general | - |
+| `signal_fence` | general | - |
+| `interrupt_wait` | general | - |
+| `interrupt_notify` | general | - |
+| `dma_prepare_tx` | general | the range is live memory that belongs to this transfer: cache work on another range loses what a CPU wrote there, or faults |
+| `dma_prepare_rx` | general | the range is live memory that belongs to this transfer: cache work on another range loses what a CPU wrote there, or faults |
+| `dma_finish_rx` | general | the range is live memory that belongs to this transfer: cache work on another range loses what a CPU wrote there, or faults |
+| `dma_cpu_slice` | general | - |
+| `dma_begin_rx` | general | - |
+| `dma_finish_owned_rx` | general | - |
+| `dma_begin_tx` | general | - |
+| `dma_finish_owned_tx` | general | - |
+| `dma_device_span` | general | - |
+| `dma_span_address` | general | the raw bus address goes to the descriptor of the device that the span is for, and nowhere else |
+| `dma_span_length` | general | - |
+| `checked_add_usize` | general | - |
+| `checked_mul_usize` | general | - |
+| `io_read_span` | general | - |
+| `io_write_span` | general | - |
+| `io_span_length` | general | - |
+| `io_span_end` | general | - |
+| `io_readv` | general | the call crosses the synchronous syscall ABI, and the kernel uses the spans only during it |
+| `io_writev` | general | the call crosses the synchronous syscall ABI, and the kernel uses the spans only during it |
+| `mrs_cntfrq_el0` | instruction | - |
+| `mrs_cntpct_el0` | instruction | - |
+| `mrs_sctlr_el1` | instruction | - |
+| `mrs_esr_el1` | instruction | - |
+| `mrs_far_el1` | instruction | - |
+| `mrs_elr_el1` | instruction | - |
+| `mrs_spsr_el1` | instruction | - |
+| `mrs_id_aa64mmfr0_el1` | instruction | - |
+| `mrs_mpidr_el1` | instruction | - |
+| `mrs_daif` | instruction | - |
+| `msr_cntp_tval_el0` | instruction | - |
+| `msr_cntp_ctl_el0` | instruction | - |
+| `msr_sctlr_el1` | instruction | the new translation keeps every live address mapped as its type says |
+| `msr_mair_el1` | instruction | the new translation keeps every live address mapped as its type says |
+| `msr_tcr_el1` | instruction | the new translation keeps every live address mapped as its type says |
+| `msr_ttbr0_el1` | instruction | the new translation keeps every live address mapped as its type says |
+| `tlbi_vae1is` | instruction | - |
+| `tlbi_aside1is` | instruction | - |
+| `msr_daifclr_irq` | instruction | - |
+| `msr_daifset_irq` | instruction | - |
+| `tlbi_vmalle1` | instruction | - |
+| `tlbi_vmalle1is` | instruction | - |
+| `dsb_ish` | instruction | - |
+| `dsb_ishst` | instruction | - |
+| `isb` | instruction | - |
+| `wfi` | instruction | - |
+| `smc4` | instruction | the call that the firmware makes of these numbers touches no memory that this program relies on, and starts a CPU only at an entry made for it |
+| `hvc4` | instruction | the call that the firmware makes of these numbers touches no memory that this program relies on, and starts a CPU only at an entry made for it |
+| `svc5` | instruction | every address among the arguments is one that the kernel may read or write for this call, and no mapping in use goes away |
+| `fence` | instruction | - |
+| `fence_i` | instruction | - |
+| `sfence_vma` | instruction | - |
+| `sfence_vma_asid` | instruction | - |
+| `sfence_vma_va` | instruction | - |
+| `csrr_sstatus` | instruction | - |
+| `csrw_sstatus` | instruction | the next trap entry or return finds a valid address or stack there |
+| `csrr_sie` | instruction | - |
+| `csrw_sie` | instruction | - |
+| `csrsi_sstatus_sie` | instruction | - |
+| `csrci_sstatus_sie` | instruction | - |
+| `read_tp` | instruction | - |
+| `csrr_sip` | instruction | - |
+| `csrw_sip` | instruction | - |
+| `csrr_stvec` | instruction | - |
+| `csrw_stvec` | instruction | the next trap entry or return finds a valid address or stack there |
+| `csrr_sscratch` | instruction | - |
+| `csrw_sscratch` | instruction | the next trap entry or return finds a valid address or stack there |
+| `csrr_sepc` | instruction | - |
+| `csrw_sepc` | instruction | the next trap entry or return finds a valid address or stack there |
+| `csrr_scause` | instruction | - |
+| `csrr_stval` | instruction | - |
+| `csrr_satp` | instruction | - |
+| `csrw_satp` | instruction | the new translation keeps every live address mapped as its type says |
+| `csrr_time` | instruction | - |
+| `csrr_timeh` | instruction | - |
+| `csrw_stimecmp` | instruction | - |
+| `csrw_stimecmph` | instruction | - |
+| `atomic_load_acquire` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_store_release` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_load_relaxed` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_store_relaxed` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_swap_acquire` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_fetch_add_relaxed` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_compare_exchange_acquire` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_compare_exchange_acq_rel` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_compare_swap_acquire` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_compare_swap_acq_rel` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
+| `atomic_word_load` | atomic (atomic_spec.ml) | - |
+| `atomic_word_store` | atomic (atomic_spec.ml) | - |
+| `atomic_word_load_relaxed` | atomic (atomic_spec.ml) | - |
+| `atomic_word_store_relaxed` | atomic (atomic_spec.ml) | - |
+| `atomic_word_swap` | atomic (atomic_spec.ml) | - |
+| `atomic_word_fetch_add` | atomic (atomic_spec.ml) | - |
+| `atomic_word_compare_exchange` | atomic (atomic_spec.ml) | - |
+| `atomic_word_compare_swap` | atomic (atomic_spec.ml) | - |
+| `atomic_word_compare_swap_acq_rel` | atomic (atomic_spec.ml) | - |
+| `atomic_word_compare_exchange_acq_rel` | atomic (atomic_spec.ml) | - |
+| `publish_begin` | general | - |
+| `publish_commit` | general | - |
+| `publish_abandon` | general | - |
+| `publish_copy` | general | - |
+| `field_take` | general | - |
+| `field_put` | general | - |
 
 ## Reserved, not public
 

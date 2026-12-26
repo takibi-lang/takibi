@@ -26,7 +26,7 @@ let VIRT_TEST_BYTES: usize = 0x1000;
 let FINISHER_PASS: u32 = 0x5555;
 
 fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
-    let RegionBytes::Assumed(window) = region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) else {};
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) } else {};
     match io_handle_attach(&finisher, window) {
         IoAttach::TooSmall => { return false; }
         IoAttach::Attached => { return true; }

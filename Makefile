@@ -2194,23 +2194,25 @@ $(KERNEL_PEER_READ_O): $(KERNEL_PEER_READ_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS
 
 -include $(KERNEL_PEER_READ_O).facts/deps.d
 
+# No symbols in this ELF and the ones below from the same object: the fixture
+# image holds them, and its free blocks have a floor.
 $(KERNEL_PEER_READ_ELF): $(KERNEL_PEER_READ_O)
-	$(LLD) -pie --no-dynamic-linker -e peer_read $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e peer_read $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_CORE_READ_ELF): $(KERNEL_PEER_READ_O)
-	$(LLD) -pie --no-dynamic-linker -e core_read $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e core_read $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_CONSOLE_ELF): $(KERNEL_PEER_READ_O)
-	$(LLD) -pie --no-dynamic-linker -e peer_console $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e peer_console $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_TTY_ELF): $(KERNEL_PEER_READ_O)
-	$(LLD) -pie --no-dynamic-linker -e peer_tty $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e peer_tty $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
@@ -2254,13 +2256,15 @@ $(KERNEL_PIPE_PROBE_O): $(KERNEL_PIPE_PROBE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DE
 
 -include $(KERNEL_PIPE_PROBE_O).facts/deps.d
 
+# No symbols in this ELF and the ones below from the same object: the fixture
+# image holds them, and its free blocks have a floor.
 $(KERNEL_PIPE_PROBE_ELF): $(KERNEL_PIPE_PROBE_O)
-	$(LLD) -pie --no-dynamic-linker -e pipe_probe $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e pipe_probe $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PIPE_CLOEXEC_CHECK_ELF): $(KERNEL_PIPE_PROBE_O)
-	$(LLD) -pie --no-dynamic-linker -e pipe_cloexec_check $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e pipe_cloexec_check $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
@@ -4223,13 +4227,16 @@ clean:
 KERNEL_DMA_SRCS := kernel/platform/qemu/uart.tkb kernel/platform/rpi5/pcie.tkb kernel/platform/qemu/usb_disk_absent.tkb kernel/platform/qemu/mmu_layout.tkb kernel/boot/fdt.tkb kernel/platform/qemu/memory.tkb kernel/drivers/net/virtio_net.tkb kernel/drivers/block/virtio_blk.tkb kernel/platform/qemu/init.tkb
 # GitHub issue #637 stage 3: the production kernels confine raw access to
 # the files in kernel/RAW_MINT_FILES (a ratchet; see that file).
-KERNEL_RAW_MINT_FILES := $(shell grep -v '^\#\|^extern \|^authority ' kernel/RAW_MINT_FILES | grep -v '^$$')
+KERNEL_RAW_MINT_FILES := $(shell grep -v '^\#\|^extern \|^call \|^authority ' kernel/RAW_MINT_FILES | grep -v '^$$')
 # GitHub issue #2137: the `extern <file>` entries, whose `unsafe` may only
 # call an extern function.
 KERNEL_EXTERN_CALL_FILES := $(shell sed -n 's/^extern //p' kernel/RAW_MINT_FILES)
+# Its `call <file>` entries, whose `unsafe` may only call an `unsafe fn` or a
+# built-in that counts as one.
+KERNEL_UNSAFE_CALL_FILES := $(shell sed -n 's/^call //p' kernel/RAW_MINT_FILES)
 # Its `authority <file>` entries, whose `unsafe` may only make an authority.
 KERNEL_AUTHORITY_MINT_FILES := $(shell sed -n 's/^authority //p' kernel/RAW_MINT_FILES)
-KERNEL_RAW_CONFINE := --confine-raw-authority $(foreach f,$(KERNEL_RAW_MINT_FILES),--raw-mint-file $(f)) $(foreach f,$(KERNEL_EXTERN_CALL_FILES),--extern-call-file $(f)) $(foreach f,$(KERNEL_AUTHORITY_MINT_FILES),--authority-mint-file $(f)) --dma-fixed-module dma
+KERNEL_RAW_CONFINE := --confine-raw-authority $(foreach f,$(KERNEL_RAW_MINT_FILES),--raw-mint-file $(f)) $(foreach f,$(KERNEL_EXTERN_CALL_FILES),--extern-call-file $(f)) $(foreach f,$(KERNEL_UNSAFE_CALL_FILES),--unsafe-call-file $(f)) $(foreach f,$(KERNEL_AUTHORITY_MINT_FILES),--authority-mint-file $(f)) --dma-fixed-module dma
 # GitHub issue #988: every kernel file with a mutable global states its
 # execution model (a static_assert naming a constant, or an exemption with a
 # reason in kernel/EXECUTION_MODEL); replaces check_execution_model_coverage.py.

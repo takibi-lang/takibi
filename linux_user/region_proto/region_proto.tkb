@@ -334,7 +334,7 @@ fn test_chunk_regrow() !{unsafe} {
     let mut previous_address: usize = 0;
     let mut previous_generation: usize = 0;
     for cycle: usize in 0..<4 {
-        let RegionBytes::Assumed(bytes) = region_bytes_assume(address, 4096) else {};
+        let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume(address, 4096) } else {};
         match region_pool_grow(guard, bytes, 4096) {
             RegionGrow(Node)::TooSmall(back) => {
                 region_release(back); region_pool_unlock(guard);
@@ -417,7 +417,7 @@ fn test_generation_exhaustion() !{unsafe} {
         RegionPoolAlloc(Node)::Allocated(wrong) => { region_free(guard, wrong); region_pool_unlock(guard); uart_puts("exhaustion: unexpected slot\n"); return; }
     }
     let address: usize = unsafe { &recycling_page.bytes[0] as usize };
-    let RegionBytes::Assumed(bytes) = region_bytes_assume(address, 4096) else {};
+    let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume(address, 4096) } else {};
     match region_pool_grow(guard, bytes, 4096) {
         RegionGrow(Node)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: growth failed\n"); return; }
         RegionGrow(Node)::Misaligned(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: growth failed\n"); return; }
@@ -480,7 +480,7 @@ enum ChunkAnswer { Holds; TooSmall; Misaligned; Wrong; }
 private fn try_chunk(address: usize, bytes: usize, least: usize)
         -> ChunkAnswer !{unsafe} {
     let guard = region_pool_lock(&wide_pool);
-    let RegionBytes::Assumed(chunk) = region_bytes_assume(address, bytes) else {};
+    let RegionBytes::Assumed(chunk) = unsafe { region_bytes_assume(address, bytes) } else {};
     match region_pool_grow(guard, chunk, least) {
         RegionGrow(WideRecord)::TooSmall(back) => {
             region_release(back);
@@ -504,13 +504,13 @@ private fn try_chunk(address: usize, bytes: usize, least: usize)
         }
     }
     // Every slot of the chunk, by address: aligned, and inside the bytes.
-    let mut place: usize = region_pool_first_unproven(&wide_pool);
+    let mut place: usize = unsafe { region_pool_first_unproven(&wide_pool) };
     while (place != 0) {
         if (place % 64 != 0 || place < address + 4 * sizeof(usize) ||
                 place + sizeof(WideRecord) > address + bytes) {
             answer = ChunkAnswer::Wrong;
         }
-        place = region_pool_next_unproven(&wide_pool, place);
+        place = unsafe { region_pool_next_unproven(&wide_pool, place) };
     }
     match region_pool_shrink(guard) {
         RegionShrink(WideRecord)::Nothing => { answer = ChunkAnswer::Wrong; }

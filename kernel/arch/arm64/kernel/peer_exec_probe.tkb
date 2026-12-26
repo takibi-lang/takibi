@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/lib/private_syscall.tkb";
 
@@ -28,18 +30,18 @@ const PEER_EXEC_ARRIVAL_POLLS: usize = 1000000;
 private fn peer_exec_fail(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    el0_write(1, line);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 // Pin to one CPU and wait until this process is running there.
-private fn peer_exec_move_to(cpu: u8) {
+private fn peer_exec_move_to(cpu: u8) !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
     // cpu past the low byte leaves the mask empty as it always did.
     if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) != 0) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
         peer_exec_fail(bs"peer-exec: the affinity mask was refused\n");
     }
     let mut here: u8 = 99;
@@ -56,12 +58,12 @@ private fn peer_exec_move_to(cpu: u8) {
     }
 }
 
-private fn peer_exec_image_exec() {
+private fn peer_exec_image_exec() !{unsafe} {
     let mut argv: [usize; 2];
     argv[0] = "/bin/peer-exec-image" as *u8 as usize;
     argv[1] = 0;
-    svc5(EXECVE_SYSCALL, "/bin/peer-exec-image" as *u8 as usize,
-         argv as *usize as usize, 0, 0, 0);
+    unsafe { svc5(EXECVE_SYSCALL, "/bin/peer-exec-image" as *u8 as usize,
+         argv as *usize as usize, 0, 0, 0); }
     peer_exec_fail(bs"peer-exec: execve returned\n");
 }
 
@@ -71,8 +73,8 @@ fn peer_exec() {
 }
 
 fn peer_exec_image() {
-    let answer: usize = svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_EXEC_TAG,
-                             0, 0, 0, 0);
+    let answer: usize = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_EXEC_TAG,
+                                   0, 0, 0, 0);
     if (answer == PEER_EXEC_ON_CORE0) {
         peer_exec_move_to(1);
         peer_exec_image_exec();
@@ -80,5 +82,5 @@ fn peer_exec_image() {
     if (answer != PEER_EXEC_ON_PEER) {
         peer_exec_fail(bs"peer-exec: the exec on cpu 1 did not both commit and run there\n");
     }
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

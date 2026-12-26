@@ -4000,7 +4000,7 @@ let function_value name =
     raise (Error (Printf.sprintf
       "function '%s' passes a small variant or an array-holding value in the convention non-Takibi code uses (extern or --external-entry); it cannot be used as a function value"
       name));
-  (TypeFn (param_asts, ret_ast, None), f)
+  (TypeFn (param_asts, ret_ast, safe_row None), f)
 
 (* What a pointer to a place points to: the checker's rule for a register
    (#2525), so that accesses through the pointer stay volatile. *)

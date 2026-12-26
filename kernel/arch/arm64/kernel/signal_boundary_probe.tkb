@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_clock.tkb";
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
@@ -30,18 +32,18 @@ extern symbol signal_terminal_handler;
 private fn boundary_fail(line: borrow []const u8) !{unsafe, noreturn} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(64, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    svc5(93, 1, 0, 0, 0, 0);
+    el0_write(1, line);
+    svc5_plain(93, 1, 0, 0, 0, 0);
     while (true) { }
 }
 
 private fn boundary_line(line: borrow []const u8) !{unsafe} {
-    svc5(64, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+    el0_write(1, line);
 }
 
 private fn boundary_memory() !{unsafe} {
-    let old_break: usize = svc5(214, 0, 0, 0, 0, 0);
-    let first: usize = svc5(222, 0, 4096, 3, 0x22, 0xFFFFFFFFFFFFFFFF);
+    let old_break: usize = svc5_plain(214, 0, 0, 0, 0, 0);
+    let first: usize = unsafe { svc5(222, 0, 4096, 3, 0x22, 0xFFFFFFFFFFFFFFFF) };
     if (first >= 0xFFFFFFFFFFFFF000 || first == 0) {
         boundary_fail(bs"boundary: FAIL first mmap\n");
         return;
@@ -51,11 +53,11 @@ private fn boundary_memory() !{unsafe} {
     let first_pointer: *u8 = unsafe { first as *u8 };
     let first_bytes: [u8; 4096..] = unsafe { first_pointer[0..<4096] };
     for index: usize in 0..<4096 { first_bytes[index] = 0xA5; }
-    if (svc5(215, first, 4096, 0, 0, 0) != 0) {
+    if (unsafe { svc5(215, first, 4096, 0, 0, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL munmap\n");
         return;
     }
-    let second: usize = svc5(222, 0, 4096, 3, 0x22, 0xFFFFFFFFFFFFFFFF);
+    let second: usize = unsafe { svc5(222, 0, 4096, 3, 0x22, 0xFFFFFFFFFFFFFFFF) };
     if (second != first) {
         boundary_fail(bs"boundary: FAIL mmap did not reuse address\n");
         return;
@@ -69,13 +71,13 @@ private fn boundary_memory() !{unsafe} {
         }
     }
     boundary_line(bs"boundary: mmap reuse zero-filled\n");
-    if (svc5(214, second + 1, 0, 0, 0, 0) != old_break ||
-        svc5(214, 0, 0, 0, 0, 0) != old_break) {
+    if (unsafe { svc5(214, second + 1, 0, 0, 0, 0) } != old_break ||
+        svc5_plain(214, 0, 0, 0, 0, 0) != old_break) {
         boundary_fail(bs"boundary: FAIL brk crossed mapping\n");
         return;
     }
     boundary_line(bs"boundary: brk mapping collision refused\n");
-    if (svc5(215, second, 4096, 0, 0, 0) != 0) {
+    if (unsafe { svc5(215, second, 4096, 0, 0, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL final munmap\n");
     }
 }
@@ -86,15 +88,15 @@ fn signal_boundary_probe() !{unsafe} {
     action[1] = 0x04000004;
     action[2] = signal_boundary_restorer as usize;
     action[3] = 0;
-    if (svc5(134, 10, action as *usize as usize, 0, 8, 0) != 0) {
+    if (unsafe { svc5(134, 10, action as *usize as usize, 0, 8, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL sigaction\n");
         return;
     }
     for mode: usize in 0..<7 {
-        let child: usize = svc5(220, 17, 0, 0, 0, 0);
+        let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
         if (child == 0) {
             let result: usize = unsafe { signal_boundary_run(mode) };
-            svc5(93, result, 0, 0, 0, 0);
+            svc5_plain(93, result, 0, 0, 0, 0);
             return;
         }
         if (child >= 0xFFFFFFFFFFFFF000) {
@@ -107,7 +109,7 @@ fn signal_boundary_probe() !{unsafe} {
         // has 11 in its low byte (GitHub issue #882), not exit code 139.
         let mut expected: u8 = 11;
         if (mode == 0 || mode == 4) { expected = 0; }
-        if (svc5(260, child, status as *u8 as usize, 0, 0, 0) != child ||
+        if (unsafe { svc5(260, child, status as *u8 as usize, 0, 0, 0) } != child ||
             status[0] != expected || status[1] != 0) {
             boundary_fail(bs"boundary: FAIL signal child status\n");
             return;
@@ -128,7 +130,7 @@ fn signal_boundary_probe() !{unsafe} {
     boundary_spin();
     boundary_spin_end();
     boundary_wait_named();
-    svc5(93, 0, 0, 0, 0, 0);
+    svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
 const INTERRUPT_EINTR: usize = 0xFFFFFFFFFFFFFFFC;
@@ -137,25 +139,25 @@ const INTERRUPT_EINTR: usize = 0xFFFFFFFFFFFFFFFC;
 // `linger_ms` more and exits 0. Returns its pid to the parent.
 private fn interrupt_sender(target: usize, signum: usize, delay_ms: usize,
                             linger_ms: usize) -> usize !{unsafe} {
-    let child: usize = svc5(220, 17, 0, 0, 0, 0);
+    let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child != 0) { return child; }
     let mut pause: [usize; 2];
     pause[0] = 0;
     pause[1] = delay_ms * 1000000;
-    svc5(101, pause as *usize as usize, 0, 0, 0, 0);
-    svc5(129, target, signum, 0, 0, 0);
+    unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+    svc5_plain(129, target, signum, 0, 0, 0);
     if (linger_ms != 0) {
         pause[1] = linger_ms * 1000000;
-        svc5(101, pause as *usize as usize, 0, 0, 0, 0);
+        unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
     }
-    svc5(93, 0, 0, 0, 0, 0);
+    svc5_plain(93, 0, 0, 0, 0, 0);
     return 0;
 }
 
 private fn interrupt_reap(child: usize) -> bool !{unsafe} {
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    return svc5(260, child, status as *u8 as usize, 0, 0, 0) == child &&
+    return unsafe { svc5(260, child, status as *u8 as usize, 0, 0, 0) } == child &&
            status[0] == 0 && status[1] == 0;
 }
 
@@ -176,16 +178,16 @@ private fn boundary_interrupts() !{unsafe} {
     action[1] = 0x04000000;
     action[2] = signal_boundary_restorer as usize;
     action[3] = 0;
-    if (svc5(134, 10, action as *usize as usize, 0, 8, 0) != 0) {
+    if (unsafe { svc5(134, 10, action as *usize as usize, 0, 8, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL interrupt sigaction\n");
         return;
     }
     action[1] = 0x14000000;
-    if (svc5(134, 12, action as *usize as usize, 0, 8, 0) != 0) {
+    if (unsafe { svc5(134, 12, action as *usize as usize, 0, 8, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL restart sigaction\n");
         return;
     }
-    let me: usize = svc5(172, 0, 0, 0, 0, 0);
+    let me: usize = svc5_plain(172, 0, 0, 0, 0, 0);
     let mut ran: [usize; 1];
 
     // nanosleep never restarts: EINTR even under SA_RESTART, with the
@@ -305,8 +307,8 @@ private fn boundary_interrupts() !{unsafe} {
     let mut no_wait: [usize; 2];
     no_wait[0] = 0;
     no_wait[1] = 0;
-    if (svc5(73, pollfd as *u8 as usize, 1, no_wait as *usize as usize,
-             poll_mask as *usize as usize, 8) >= 0xFFFFFFFFFFFFF001) {
+    if (unsafe { svc5(73, pollfd as *u8 as usize, 1, no_wait as *usize as usize,
+             poll_mask as *usize as usize, 8) } >= 0xFFFFFFFFFFFFF001) {
         boundary_fail(bs"boundary: FAIL ppoll sigmask refused\n");
         return;
     }
@@ -318,7 +320,7 @@ private fn spin_pin(cpu: {0..<2 as usize}) -> bool !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << cpu) as u8;
-    if (svc5(122, 0, 8, mask as *u8 as usize, 0, 0) != 0) { return false; }
+    if (unsafe { svc5(122, 0, 8, mask as *u8 as usize, 0, 0) } != 0) { return false; }
     match el0_getcpu() {
         El0CpuResult::Ready(actual) => { return actual == cpu; }
         El0CpuResult::Failed(code) => { return false; }
@@ -328,19 +330,19 @@ private fn spin_pin(cpu: {0..<2 as usize}) -> bool !{unsafe} {
 // A child on CPU 0 that sleeps 100 ms, sends `signum` to `target` (none
 // for 0), sleeps `linger_ms` more and exits 0. Returns its pid.
 private fn spin_sender(target: usize, signum: usize, linger_ms: usize) -> usize !{unsafe} {
-    let child: usize = svc5(220, 17, 0, 0, 0, 0);
+    let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child != 0) { return child; }
-    if (spin_pin(0) == false) { svc5(93, 1, 0, 0, 0, 0); }
+    if (spin_pin(0) == false) { svc5_plain(93, 1, 0, 0, 0, 0); }
     let mut pause: [usize; 2];
     pause[0] = 0;
     pause[1] = 100000000;
-    svc5(101, pause as *usize as usize, 0, 0, 0, 0);
-    if (signum != 0) { svc5(129, target, signum, 0, 0, 0); }
+    unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+    if (signum != 0) { svc5_plain(129, target, signum, 0, 0, 0); }
     if (linger_ms != 0) {
         pause[1] = linger_ms * 1000000;
-        svc5(101, pause as *usize as usize, 0, 0, 0, 0);
+        unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
     }
-    svc5(93, 0, 0, 0, 0, 0);
+    svc5_plain(93, 0, 0, 0, 0, 0);
     return 0;
 }
 
@@ -356,8 +358,8 @@ private fn boundary_spin() !{unsafe} {
     action[1] = 0x14000000;
     action[2] = signal_boundary_restorer as usize;
     action[3] = 0;
-    if (svc5(134, 17, action as *usize as usize, 0, 8, 0) != 0 ||
-        svc5(134, 10, action as *usize as usize, 0, 8, 0) != 0) {
+    if (unsafe { svc5(134, 17, action as *usize as usize, 0, 8, 0) } != 0 ||
+        unsafe { svc5(134, 10, action as *usize as usize, 0, 8, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL spin sigaction\n");
         return;
     }
@@ -368,7 +370,7 @@ private fn boundary_spin() !{unsafe} {
             boundary_fail(bs"boundary: FAIL spin getaffinity\n");
         }
     }
-    let me: usize = svc5(172, 0, 0, 0, 0, 0);
+    let me: usize = svc5_plain(172, 0, 0, 0, 0, 0);
     // GitHub issue #950: the handler, run at a syscall return outside the
     // spin, leaves the caller's x21 alone.
     if (unsafe { signal_spin_stray(me, 10) } != 0) {
@@ -394,7 +396,7 @@ private fn boundary_spin() !{unsafe} {
             boundary_fail(bs"boundary: FAIL spinning process lost its registers\n");
             return;
         }
-        if (svc5(122, 0, 8, everywhere as *u8 as usize, 0, 0) != 0) {
+        if (unsafe { svc5(122, 0, 8, everywhere as *u8 as usize, 0, 0) } != 0) {
             boundary_fail(bs"boundary: FAIL spin unpin\n");
             return;
         }
@@ -419,10 +421,10 @@ private fn spin_end_status(child: usize) -> usize !{unsafe} {
     for poll: usize in 0..<200 {
         let mut status: [u8; 4];
         for index: usize in 0..<4 { status[index] = 0xFF; }
-        if (svc5(260, child, status as *u8 as usize, 1, 0, 0) == child) {
+        if (unsafe { svc5(260, child, status as *u8 as usize, 1, 0, 0) } == child) {
             return (status[0] as usize) | ((status[1] as usize) << 8);
         }
-        svc5(101, pause as *usize as usize, 0, 0, 0, 0);
+        unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
     }
     return 0xFFFF;
 }
@@ -447,18 +449,18 @@ private fn boundary_spin_end() !{unsafe} {
     }
     let mut term_set: [usize; 1];
     term_set[0] = 1 << 14;
-    if (svc5(135, 0, term_set as *usize as usize, 0, 8, 0) != 0) {
+    if (unsafe { svc5(135, 0, term_set as *usize as usize, 0, 8, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL spin-end block\n");
         return;
     }
-    let spinner: usize = svc5(220, 17, 0, 0, 0, 0);
+    let spinner: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (spinner == 0) {
-        if (spin_pin(1) == false) { svc5(93, 1, 0, 0, 0, 0); }
+        if (spin_pin(1) == false) { svc5_plain(93, 1, 0, 0, 0, 0); }
         unsafe { signal_spin_forever(term_set as *usize as usize, 0); }
-        svc5(93, 1, 0, 0, 0, 0);
+        svc5_plain(93, 1, 0, 0, 0, 0);
         return;
     }
-    if (svc5(135, 1, term_set as *usize as usize, 0, 8, 0) != 0 ||
+    if (unsafe { svc5(135, 1, term_set as *usize as usize, 0, 8, 0) } != 0 ||
         spinner >= 0xFFFFFFFFFFFFF000 || spin_pin(0) == false) {
         boundary_fail(bs"boundary: FAIL spin-end setup\n");
         return;
@@ -466,8 +468,8 @@ private fn boundary_spin_end() !{unsafe} {
     let mut pause: [usize; 2];
     pause[0] = 0;
     pause[1] = 100000000;
-    svc5(101, pause as *usize as usize, 0, 0, 0, 0);
-    svc5(129, spinner, 15, 0, 0, 0);
+    unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+    svc5_plain(129, spinner, 15, 0, 0, 0);
     if (spin_end_status(spinner) != 15) {
         boundary_fail(bs"boundary: FAIL spinning process outlived SIGTERM\n");
         return;
@@ -476,27 +478,27 @@ private fn boundary_spin_end() !{unsafe} {
     let mut segv: bool = false;
     for attempt: usize in 0..<3 {
         if (segv == false) {
-            let child: usize = svc5(220, 17, 0, 0, 0, 0);
+            let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
             if (child == 0) {
                 let mut action: [usize; 4];
                 action[0] = signal_exit_handler as usize;
                 action[1] = 0x04000000;
                 action[2] = signal_boundary_restorer as usize;
                 action[3] = 0;
-                if (svc5(134, 10, action as *usize as usize, 0, 8, 0) != 0 ||
+                if (unsafe { svc5(134, 10, action as *usize as usize, 0, 8, 0) } != 0 ||
                     spin_pin(1) == false) {
-                    svc5(93, 1, 0, 0, 0, 0);
+                    svc5_plain(93, 1, 0, 0, 0, 0);
                 }
                 unsafe { signal_spin_forever(0, 1); }
-                svc5(93, 1, 0, 0, 0, 0);
+                svc5_plain(93, 1, 0, 0, 0, 0);
                 return;
             }
             if (child >= 0xFFFFFFFFFFFFF000) {
                 boundary_fail(bs"boundary: FAIL spin-end fork\n");
                 return;
             }
-            svc5(101, pause as *usize as usize, 0, 0, 0, 0);
-            svc5(129, child, 10, 0, 0, 0);
+            unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+            svc5_plain(129, child, 10, 0, 0, 0);
             let status: usize = spin_end_status(child);
             if (status == 11) {
                 segv = true;
@@ -507,7 +509,7 @@ private fn boundary_spin_end() !{unsafe} {
         }
     }
     if (segv == false ||
-        svc5(122, 0, 8, everywhere as *u8 as usize, 0, 0) != 0) {
+        unsafe { svc5(122, 0, 8, everywhere as *u8 as usize, 0, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL spin-end bad stack never reached its spin\n");
         return;
     }
@@ -516,13 +518,13 @@ private fn boundary_spin_end() !{unsafe} {
 
 // A child that sleeps `delay_ms` and exits `code`. Returns its pid.
 private fn wait_named_child(delay_ms: usize, code: usize) -> usize !{unsafe} {
-    let child: usize = svc5(220, 17, 0, 0, 0, 0);
+    let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child != 0) { return child; }
     let mut pause: [usize; 2];
     pause[0] = 0;
     pause[1] = delay_ms * 1000000;
-    svc5(101, pause as *usize as usize, 0, 0, 0, 0);
-    svc5(93, code, 0, 0, 0, 0);
+    unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+    svc5_plain(93, code, 0, 0, 0, 0);
     return 0;
 }
 
@@ -536,7 +538,7 @@ private fn wait_named_child(delay_ms: usize, code: usize) -> usize !{unsafe} {
 private fn boundary_wait_named() !{unsafe} {
     let mut default_action: [usize; 4];
     for index: usize in 0..<4 { default_action[index] = 0; }
-    if (svc5(134, 17, default_action as *usize as usize, 0, 8, 0) != 0) {
+    if (unsafe { svc5(134, 17, default_action as *usize as usize, 0, 8, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL wait-named sigaction\n");
         return;
     }
@@ -548,7 +550,7 @@ private fn boundary_wait_named() !{unsafe} {
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (svc5(260, slow, status as *u8 as usize, 0, 0, 0) != slow ||
+    if (unsafe { svc5(260, slow, status as *u8 as usize, 0, 0, 0) } != slow ||
         status[0] != 0 || status[1] != 7) {
         boundary_fail(bs"boundary: FAIL wait4(pid) answered by a sibling\n");
         return;
@@ -562,10 +564,10 @@ private fn boundary_wait_named() !{unsafe} {
     for round: usize in 0..<8 {
         let mut spinners: [usize; 2];
         for index: usize in 0..<2 {
-            let child: usize = svc5(220, 17, 0, 0, 0, 0);
+            let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
             if (child == 0) {
                 unsafe { signal_spin_forever(0, 0); }
-                svc5(93, 1, 0, 0, 0, 0);
+                svc5_plain(93, 1, 0, 0, 0, 0);
                 return;
             }
             if (child >= 0xFFFFFFFFFFFFF000) {
@@ -574,11 +576,11 @@ private fn boundary_wait_named() !{unsafe} {
             }
             spinners[index] = child;
         }
-        svc5(129, spinners[0], 9, 0, 0, 0);
-        svc5(129, spinners[1], 9, 0, 0, 0);
+        svc5_plain(129, spinners[0], 9, 0, 0, 0);
+        svc5_plain(129, spinners[1], 9, 0, 0, 0);
         for index: usize in 0..<2 {
             for byte: usize in 0..<4 { status[byte] = 0xFF; }
-            if (svc5(260, spinners[index], status as *u8 as usize, 0, 0, 0) !=
+            if (unsafe { svc5(260, spinners[index], status as *u8 as usize, 0, 0, 0) } !=
                     spinners[index] || status[0] != 9 || status[1] != 0) {
                 boundary_fail(bs"boundary: FAIL wait4(pid) of a killed spinner answered by a sibling\n");
                 return;
@@ -606,17 +608,17 @@ fn signal_terminal_probe() !{unsafe} {
     action[1] = 0x04000000;
     action[2] = signal_boundary_restorer as usize;
     action[3] = 0;
-    if (svc5(134, 10, action as *usize as usize, 0, 8, 0) != 0) {
+    if (unsafe { svc5(134, 10, action as *usize as usize, 0, 8, 0) } != 0) {
         boundary_fail(bs"signal-terminal: FAIL interrupt sigaction\n");
         return;
     }
     action[0] = signal_terminal_handler as usize;
     action[1] = 0x14000000;
-    if (svc5(134, 12, action as *usize as usize, 0, 8, 0) != 0) {
+    if (unsafe { svc5(134, 12, action as *usize as usize, 0, 8, 0) } != 0) {
         boundary_fail(bs"signal-terminal: FAIL restart sigaction\n");
         return;
     }
-    let me: usize = svc5(172, 0, 0, 0, 0, 0);
+    let me: usize = svc5_plain(172, 0, 0, 0, 0, 0);
     let mut ran: [usize; 1];
     let mut byte: [u8; 1];
     byte[0] = 0;
@@ -634,14 +636,14 @@ fn signal_terminal_probe() !{unsafe} {
 
     // Under SA_RESTART: the handler runs, the read blocks again, and it
     // returns the byte the driver types then.
-    let restarter: usize = svc5(220, 17, 0, 0, 0, 0);
+    let restarter: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (restarter == 0) {
         let mut pause: [usize; 2];
         pause[0] = 0;
         pause[1] = 100000000;
-        svc5(101, pause as *usize as usize, 0, 0, 0, 0);
-        svc5(129, me, 12, 0, 0, 0);
-        svc5(93, 0, 0, 0, 0, 0);
+        unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
+        svc5_plain(129, me, 12, 0, 0, 0);
+        svc5_plain(93, 0, 0, 0, 0, 0);
         return;
     }
     if (restarter >= 0xFFFFFFFFFFFFF000) {
@@ -656,12 +658,12 @@ fn signal_terminal_probe() !{unsafe} {
         return;
     }
     boundary_line(bs"signal-terminal: read restarted under SA_RESTART, then read the typed byte\n");
-    svc5(93, 0, 0, 0, 0, 0);
+    svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
 fn signal_terminal_skip() !{unsafe} {
     boundary_line(bs"signal-terminal: rows not run on the board: a stray byte on its UART line would end the read\n");
-    svc5(93, 0, 0, 0, 0, 0);
+    svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
 private fn interrupt_clock(output: borrow uninit [u64; 2..])
@@ -714,17 +716,17 @@ private fn pl_mask(how: usize) -> usize !{unsafe} {
     set[0] = PL_SIGUSR1_BIT;
     let mut old: [usize; 1];
     old[0] = 0;
-    svc5(135, how, set as *usize as usize, old as *usize as usize, 8, 0);
-    svc5(135, 0, 0, old as *usize as usize, 8, 0);
+    unsafe { svc5(135, how, set as *usize as usize, old as *usize as usize, 8, 0); }
+    unsafe { svc5(135, 0, 0, old as *usize as usize, 8, 0); }
     return old[0];
 }
 
 private fn boundary_poll_linux() !{unsafe} {
-    let me: usize = svc5(172, 0, 0, 0, 0, 0);
+    let me: usize = svc5_plain(172, 0, 0, 0, 0, 0);
     let mut ran: [usize; 1];
     let mut fds: [u8; 8];
     for index: usize in 0..<8 { fds[index] = 0; }
-    if (svc5(59, fds as *u8 as usize, 0, 0, 0, 0) != 0) {
+    if (unsafe { svc5(59, fds as *u8 as usize, 0, 0, 0, 0) } != 0) {
         boundary_fail(bs"boundary: FAIL poll-linux pipe2\n");
         return;
     }
@@ -747,9 +749,9 @@ private fn boundary_poll_linux() !{unsafe} {
     // signal_pending is looked at; poll_select_finish then restores the
     // old mask at once (restore_saved_sigmask_unless), so the signal the
     // temporary mask let through stays pending, its handler not run.
-    svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0);
+    unsafe { svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0); }
     pl_mask(0);
-    svc5(129, me, 10, 0, 0, 0);
+    svc5_plain(129, me, 10, 0, 0, 0);
     one[0] = pl_word(read_fd, 1);
     let counted: usize = interrupt_svc_output(73, one_at, 1,
         zero_at, empty_at, ran as []usize);
@@ -760,13 +762,13 @@ private fn boundary_poll_linux() !{unsafe} {
     interrupt_svc_output(135, 1, usr1 as *usize as usize, 0, 8, ran as []usize);
     let counted_ok: bool = counted == 1 && counted_ran == 0 && ran[0] == 1;
     pl_mask(0);
-    svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0);
+    unsafe { svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0); }
     pl_row(bs"ready count beats a pending signal, old mask back at once", counted_ok);
 
     // do_poll: no count, signal_pending -> -ERESTARTNOHAND even with a
     // zero timeout; the handler runs under the temporary mask and
     // sigreturn restores the old one (SIGUSR1 blocked again).
-    svc5(129, me, 10, 0, 0, 0);
+    svc5_plain(129, me, 10, 0, 0, 0);
     one[0] = pl_word(read_fd, 1);
     let beaten: usize = interrupt_svc_output(73, one_at, 1,
         zero_at, empty_at, ran as []usize);
@@ -812,16 +814,16 @@ private fn boundary_poll_linux() !{unsafe} {
     left[0] = 0;
     left[1] = 100000000;
     one[0] = pl_word(read_fd, 1);
-    let expired: usize = svc5(73, one_at, 1,
-                              left as *usize as usize, 0, 0);
+    let expired: usize = unsafe { svc5(73, one_at, 1,
+                              left as *usize as usize, 0, 0) };
     let expired_ok: bool = expired == 0 && left[0] == 0 && left[1] == 0;
-    svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0);
+    unsafe { svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0); }
     left[0] = 4;
     left[1] = 0;
     one[0] = pl_word(read_fd, 1);
-    let ready: usize = svc5(73, one_at, 1,
-                            left as *usize as usize, 0, 0);
-    svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0);
+    let ready: usize = unsafe { svc5(73, one_at, 1,
+                            left as *usize as usize, 0, 0) };
+    unsafe { svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0); }
     pl_row(bs"expiry and ready returns write the time left back",
            expired_ok && ready == 1 &&
            ((left[0] == 3 && left[1] != 0) || (left[0] == 4 && left[1] == 0)));
@@ -846,49 +848,49 @@ private fn boundary_poll_linux() !{unsafe} {
     for index: usize in 0..<8 { hup[index] = 0; }
     let mut err: [u8; 8];
     for index: usize in 0..<8 { err[index] = 0; }
-    svc5(59, hup as *u8 as usize, 0, 0, 0, 0);
-    svc5(59, err as *u8 as usize, 0, 0, 0, 0);
-    svc5(57, hup[4] as usize, 0, 0, 0, 0);
-    svc5(57, err[0] as usize, 0, 0, 0, 0);
+    unsafe { svc5(59, hup as *u8 as usize, 0, 0, 0, 0); }
+    unsafe { svc5(59, err as *u8 as usize, 0, 0, 0, 0); }
+    svc5_plain(57, hup[4] as usize, 0, 0, 0, 0);
+    svc5_plain(57, err[0] as usize, 0, 0, 0, 0);
     let mut set: [usize; 4];
     set[0] = pl_word(0xFFFFFFFF, 1);
     set[1] = pl_word(200, 1);
     set[2] = pl_word(hup[0] as usize, 0);
     set[3] = pl_word(err[4] as usize, 0);
-    let found: usize = svc5(73, set as *usize as usize, 4,
-                            zero_at, 0, 0);
+    let found: usize = unsafe { svc5(73, set as *usize as usize, 4,
+                            zero_at, 0, 0) };
     pl_row(bs"negative fd skipped with revents 0",
            pl_revents(set[0]) == 0 && found == 3);
     pl_row(bs"closed fd POLLNVAL, POLLHUP and POLLERR unrequested",
            pl_revents(set[1]) == 0x20 && pl_revents(set[2]) == 0x10 &&
            pl_revents(set[3]) == 0x08);
-    svc5(57, hup[0] as usize, 0, 0, 0, 0);
-    svc5(57, err[4] as usize, 0, 0, 0, 0);
+    svc5_plain(57, hup[0] as usize, 0, 0, 0, 0);
+    svc5_plain(57, err[4] as usize, 0, 0, 0, 0);
 
     // do_sys_poll: nfds > rlimit(RLIMIT_NOFILE) is EINVAL; nfds equal to
     // it is not. Soft limit 8 here, then the default 1024 again.
     let mut limit: [usize; 2];
     limit[0] = 0;
     limit[1] = 0;
-    svc5(261, 0, 7, 0, limit as *usize as usize, 0);
+    unsafe { svc5(261, 0, 7, 0, limit as *usize as usize, 0); }
     let soft: usize = limit[0];
     let mut lowered: [usize; 2];
     lowered[0] = 8;
     lowered[1] = limit[1];
-    svc5(261, 0, 7, lowered as *usize as usize, 0, 0);
+    unsafe { svc5(261, 0, 7, lowered as *usize as usize, 0, 0); }
     let mut nine: [usize; 9];
     for index: usize in 0..<9 { nine[index] = pl_word(0xFFFFFFFF, 1); }
-    let over: usize = svc5(73, nine as *usize as usize, 9,
-                           zero_at, 0, 0);
-    let at: usize = svc5(73, nine as *usize as usize, 8,
-                         zero_at, 0, 0);
-    svc5(261, 0, 7, limit as *usize as usize, 0, 0);
+    let over: usize = unsafe { svc5(73, nine as *usize as usize, 9,
+                           zero_at, 0, 0) };
+    let at: usize = unsafe { svc5(73, nine as *usize as usize, 8,
+                         zero_at, 0, 0) };
+    unsafe { svc5(261, 0, 7, limit as *usize as usize, 0, 0); }
     let mut at_default: usize = 1;
     if (soft == 1024) {
         let mut wide: [usize; 1024];
         for index: usize in 0..<1024 { wide[index] = pl_word(0xFFFFFFFF, 1); }
-        at_default = svc5(73, wide as *usize as usize, 1024,
-                          zero_at, 0, 0);
+        at_default = unsafe { svc5(73, wide as *usize as usize, 1024,
+                          zero_at, 0, 0) };
     }
     pl_row(bs"nfds above RLIMIT_NOFILE EINVAL, equal to it accepted",
            over == PL_EINVAL && at == 0 && at_default == 0);
@@ -896,10 +898,10 @@ private fn boundary_poll_linux() !{unsafe} {
     // set_user_sigmask (kernel/signal.c): with a mask, sigsetsize must be
     // sizeof(sigset_t), 8; without one it is not looked at.
     one[0] = pl_word(read_fd, 1);
-    let mis_sized: usize = svc5(73, one_at, 1,
-                                zero_at, empty_at, 16);
-    let unmasked: usize = svc5(73, one_at, 1,
-                               zero_at, 0, 16);
+    let mis_sized: usize = unsafe { svc5(73, one_at, 1,
+                                zero_at, empty_at, 16) };
+    let unmasked: usize = unsafe { svc5(73, one_at, 1,
+                               zero_at, 0, 16) };
     pl_row(bs"sigsetsize not 8 EINVAL, with a mask only",
            mis_sized == PL_EINVAL && unmasked == 0);
 
@@ -919,7 +921,7 @@ private fn boundary_poll_linux() !{unsafe} {
     // do_select: a descriptor counts once in every set it is ready in, and
     // the sets come back with the ready bits alone. An nfds that stops below
     // a bit leaves that descriptor out.
-    svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0);
+    unsafe { svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0); }
     wanted[0] = (1 << (read_fd & 63)) | (1 << (write_fd & 63));
     let mut writable: [usize; 1];
     writable[0] = wanted[0];
@@ -931,7 +933,7 @@ private fn boundary_poll_linux() !{unsafe} {
         writable[0] == 1 << (write_fd & 63) && urgent[0] == 0;
     wanted[0] = 1 << (read_fd & 63);
     let below: usize = unsafe { signal_select(read_fd, wanted_at, 0, 0, zero_at, 0) };
-    svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0);
+    unsafe { svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0); }
     pl_row(bs"pselect6: ready bits counted per set, below nfds only",
            both_ok && below == 0 && wanted[0] == 0);
 
@@ -964,6 +966,6 @@ private fn boundary_poll_linux() !{unsafe} {
     pl_row(bs"pselect6: sigsetsize not 8 EINVAL, expiry clears the sets and the timeout",
            mis_paired == PL_EINVAL && lapsed == 0 && wanted[0] == 0 &&
            left[0] == 0 && left[1] == 0);
-    svc5(57, read_fd, 0, 0, 0, 0);
-    svc5(57, write_fd, 0, 0, 0, 0);
+    svc5_plain(57, read_fd, 0, 0, 0, 0);
+    svc5_plain(57, write_fd, 0, 0, 0, 0);
 }

@@ -21,7 +21,7 @@ let mut fb_standin: IoHandle(FbRegs);
 
 fn fb_standin_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     let RegionBytes::Assumed(own) =
-        region_bytes_assume(fb_standin_registers, FB_REGS_BYTES) else {};
+        unsafe { region_bytes_assume(fb_standin_registers, FB_REGS_BYTES) } else {};
     match io_handle_attach(&fb_standin, own) {
         IoAttach::TooSmall => { return false; }
         IoAttach::Attached => {}

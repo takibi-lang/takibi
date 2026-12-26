@@ -176,11 +176,13 @@ private fn address_space_active_slot_here() -> usize {
 // its process, and all of them have to run under the one number that a TLBI
 // for the root names (kernel/mm/asid.tkb). The pin is no lock, so the hold
 // nests none.
-private fn address_space_install_here(evidence: borrow AddressSpaceBackingExists[slot]) {
+private fn address_space_install_here(evidence: borrow AddressSpaceBackingExists[slot]) !{unsafe} {
     let mut tables: AddressSpaceTables = evidence.value;
     preempt_off (cpu) {
+        // The backing exists for as long as `evidence` is borrowed, and its
+        // tables with it.
         if (evidence.slot == 0) {
-            mmu_activate_root(tables.l1_physical, tables.asid);
+            unsafe { mmu_activate_root(tables.l1_physical, tables.asid); }
         } else {
             let mut root: AddressSpaceRoot = evidence.target;
             match address_space_backing_pin(&address_space_backing_pool, root) {
@@ -191,7 +193,7 @@ private fn address_space_install_here(evidence: borrow AddressSpaceBackingExists
                     let hold = asid_install_begin();
                     let (number, generation) = asid_install_choose(hold, cpu, tables.l1_physical,
                         backing.tables.asid, backing.tables.asid_generation);
-                    mmu_activate_root(tables.l1_physical, number);
+                    unsafe { mmu_activate_root(tables.l1_physical, number); }
                     backing.tables.asid = number;
                     backing.tables.asid_generation = generation;
                     asid_install_end(hold);
@@ -827,8 +829,9 @@ private fn address_space_inspect_stopped(
         pool: *RegionPool(AddressSpaceBacking) @ backing, root: AddressSpaceRoot)
         -> RegionInspectionProbe(AddressSpaceBacking)[backing, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
-    return region_pool_inspect_unproven__AddressSpaceBacking(pool, &kernel_world_stop,
-        root.backing.address, root.backing.generation);
+    // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
+    return unsafe { region_pool_inspect_unproven__AddressSpaceBacking(pool, &kernel_world_stop,
+        root.backing.address, root.backing.generation) };
 }
 
 fn address_space_diagnostic_snapshot(
@@ -2844,8 +2847,8 @@ fn address_space_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 
 // Roots, address-space numbers and the TLB.
 fn mmu_init_kernel_identity_tables();
-fn kernel_mmu_activate(root_physical: usize, asid: usize);
-fn mmu_activate_root(root_physical: usize, asid: usize);
+unsafe fn kernel_mmu_activate(root_physical: usize, asid: usize) !{unsafe};
+unsafe fn mmu_activate_root(root_physical: usize, asid: usize) !{unsafe};
 fn mmu_init_root(run: borrow PageRunOwner[root_run]);
 fn mmu_root_table_of(root_value: usize) -> usize;
 fn mmu_root_branch_table_of(root_physical: usize) -> usize;

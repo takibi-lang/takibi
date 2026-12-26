@@ -43,7 +43,7 @@ def problems(probe, watcher, syscall):
     name = said[1].upper() + '_SYSCALL'
     value = re.search(rf'\bconst {name}: usize = (\w+);', code)
     watched = re.search(r'^DISPATCHED_SYSCALL = (0x[0-9a-fA-F_]+|\d+)$', watcher, re.M)
-    if value is None or f'svc5({name},' not in code:
+    if value is None or f'svc5_plain({name},' not in code:
         errors.append('probe must declare and issue its reported syscall')
     number = value and private_value(value[1])
     if number is None or watched is None or number != int(watched[1], 0):

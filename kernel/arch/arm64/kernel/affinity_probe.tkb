@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_clock.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
@@ -84,17 +86,17 @@ const AFFINITY_REMOTE_ROUNDS: usize = 2000000;
 private fn affinity_say(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+    el0_write(1, line);
 }
 
 private fn affinity_fail(line: borrow []const u8) {
     affinity_say(line);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 // Keep the failing ABI answer in the UART evidence, without changing success output.
 private fn affinity_expect_result(label: borrow []const u8,
-        actual: usize, expected: usize) {
+        actual: usize, expected: usize) !{unsafe} {
     if (actual == expected) { return; }
     affinity_say(label);
     let mut answer: [u8; 19];
@@ -108,8 +110,8 @@ private fn affinity_expect_result(label: borrow []const u8,
         digits[index] = byte;
     }
     answer[18] = 10;
-    svc5(WRITE_SYSCALL, 1, answer as *u8 as usize, 19, 0, 0);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    unsafe { svc5(WRITE_SYSCALL, 1, answer as *u8 as usize, 19, 0, 0); }
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 // Byte 0 holds CPUs 0-7 and byte 7 holds CPUs 56-63.
@@ -155,11 +157,11 @@ private fn affinity_cpu() -> usize  {
 // lifetime is a tenth of the core-0 spinner's -- a lost signal here costs the
 // lane two seconds rather than twenty, and the lifetime is not what this is
 // measuring.
-private fn affinity_peer_spinner() {
+private fn affinity_peer_spinner() !{unsafe} {
     let mut mask: [u8; 8];
     affinity_mask_fill(mask as []u8, 2, 0);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) != 0) {
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     affinity_spin_for(AFFINITY_PEER_SPINNER_NS);
 }
@@ -193,7 +195,7 @@ private fn affinity_spin_for(limit: usize) {
             spinning = false;
         }
     }
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
 // GitHub issue #776: the target of a mask change made by ANOTHER process.
@@ -204,11 +206,11 @@ private fn affinity_spin_for(limit: usize) {
 // narrows its mask to CPU 0 alone, and SYSCALLS.md's sched_setaffinity row
 // says a process on a peer its mask no longer names is handed back at its
 // next syscall. The exit status says which step failed.
-private fn affinity_remote_target() {
+private fn affinity_remote_target() !{unsafe} {
     let mut mask: [u8; 8];
     affinity_mask_fill(mask as []u8, 2, 0);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) != 0) {
-        svc5(EXIT_SYSCALL, 3, 0, 0, 0, 0);
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+        svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
     }
     let mut arrived: bool = false;
     let mut attempts: usize = 0;
@@ -216,10 +218,10 @@ private fn affinity_remote_target() {
         attempts = attempts + 1;
         if (affinity_cpu() == 1) { arrived = true; }
     }
-    if (arrived == false) { svc5(EXIT_SYSCALL, 2, 0, 0, 0, 0); }
+    if (arrived == false) { svc5_plain(EXIT_SYSCALL, 2, 0, 0, 0, 0); }
     affinity_mask_fill(mask as []u8, 3, 0);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) != 0) {
-        svc5(EXIT_SYSCALL, 3, 0, 0, 0, 0);
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+        svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
     }
     // Poll its OWN mask until the parent's narrowing is visible, then ask
     // getcpu once. That getcpu is the next syscall after the change, so the
@@ -233,22 +235,22 @@ private fn affinity_remote_target() {
     while (rounds < AFFINITY_REMOTE_ROUNDS) {
         rounds = rounds + 1;
         affinity_mask_fill(mask as []u8, 0, 0);
-        if (svc5(GETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) == 8 &&
+        if (unsafe { svc5(GETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } == 8 &&
             affinity_mask_is(mask as []u8, 1)) {
             if (affinity_cpu() == 0) {
-                svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+                svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
             }
-            svc5(EXIT_SYSCALL, 4, 0, 0, 0, 0);
+            svc5_plain(EXIT_SYSCALL, 4, 0, 0, 0, 0);
         }
     }
-    svc5(EXIT_SYSCALL, 5, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 5, 0, 0, 0, 0);
 }
 
 fn affinity_probe() !{unsafe} {
     let mut mask: [u8; 8];
     affinity_mask_fill(mask as []u8, 0, 0);
     let mask_address: usize = mask as *u8 as usize;
-    if (svc5(GETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != 8 ||
+    if (unsafe { svc5(GETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 8 ||
         (mask[0] & 1) == 0) {
         affinity_fail(bs"affinity: the default mask did not cover cpu 0\n");
     }
@@ -277,21 +279,21 @@ fn affinity_probe() !{unsafe} {
     }
 
     affinity_mask_fill(mask as []u8, 1, 0);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != 0) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 0) {
         affinity_fail(bs"affinity: cpu 0 alone was refused\n");
     }
     affinity_mask_fill(mask as []u8, 0, 0);
-    if (svc5(GETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != 8 ||
+    if (unsafe { svc5(GETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 8 ||
         affinity_mask_is(mask as []u8, 1) == false) {
         affinity_fail(bs"affinity: cpu 0 alone did not read back\n");
     }
 
     affinity_mask_fill(mask as []u8, 0, 0);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != LINUX_EINVAL) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != LINUX_EINVAL) {
         affinity_fail(bs"affinity: an empty mask was accepted\n");
     }
     affinity_mask_fill(mask as []u8, 0, 0x80);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != LINUX_EINVAL) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != LINUX_EINVAL) {
         affinity_fail(bs"affinity: a mask naming no online cpu was accepted\n");
     }
     // The lowest cpu this kernel did NOT bring up. Two vCPUs make that cpu 2
@@ -299,51 +301,51 @@ fn affinity_probe() !{unsafe} {
     // said "offline" on one platform and "online and now schedulable" on the
     // other once #579 widened the set.
     affinity_mask_fill(mask as []u8, offline_bit, 0);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != LINUX_EINVAL) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != LINUX_EINVAL) {
         affinity_fail(
             bs"affinity: a mask naming only an offline cpu was accepted\n");
     }
     affinity_mask_fill(mask as []u8, 1, 0);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 4, mask_address, 0, 0) != LINUX_EINVAL) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 4, mask_address, 0, 0) } != LINUX_EINVAL) {
         affinity_fail(bs"affinity: a 4-byte mask was accepted\n");
     }
-    if (svc5(GETAFFINITY_SYSCALL, 0, 12, mask_address, 0, 0) != LINUX_EINVAL) {
+    if (unsafe { svc5(GETAFFINITY_SYSCALL, 0, 12, mask_address, 0, 0) } != LINUX_EINVAL) {
         affinity_fail(bs"affinity: a 12-byte read was accepted\n");
     }
-    if (svc5(GETAFFINITY_SYSCALL, AFFINITY_ABSENT_PID, 8, mask_address,
-             0, 0) != LINUX_ESRCH) {
+    if (unsafe { svc5(GETAFFINITY_SYSCALL, AFFINITY_ABSENT_PID, 8, mask_address,
+             0, 0) } != LINUX_ESRCH) {
         affinity_fail(bs"affinity: an absent pid was not ESRCH\n");
     }
 
     // A child inherits the mask its parent set.
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         affinity_mask_fill(mask as []u8, 0, 0);
-        if (svc5(GETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) == 8 &&
+        if (unsafe { svc5(GETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } == 8 &&
             affinity_mask_is(mask as []u8, 1)) {
-            svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+            svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
         }
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     if (child >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: fork failed\n");
     }
-    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child ||
+    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
         status[0] != 0 || status[1] != 0) {
         affinity_fail(bs"affinity: the child did not inherit cpu 0 alone\n");
     }
     affinity_say(bs"affinity: default covers cpu 0; cpu 0 alone reads back and is inherited; empty and offline-only masks, short and odd sizes refused; absent pid ESRCH\n");
 
     // Pin to CPU 1, with the spinner keeping core 0 busy behind.
-    let spinner: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let spinner: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (spinner == 0) { affinity_spinner(); }
     if (spinner >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: fork failed\n");
     }
     affinity_mask_fill(mask as []u8, 2, 0);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != 0) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 0) {
         affinity_fail(bs"affinity: cpu 1 alone was refused\n");
     }
     let mut on_peer: bool = false;
@@ -366,7 +368,7 @@ fn affinity_probe() !{unsafe} {
     sigset_buffer[1] = 0xFFFFFFFFFFFFFFFF;
     sigset_buffer[2] = canary;
     let oldset: usize = sigset_buffer[1..<2] as *usize as usize;
-    if (svc5(RT_SIGPROCMASK_SYSCALL, SIG_BLOCK, 0, oldset, SIGSET_BYTES, 0) != 0 ||
+    if (unsafe { svc5(RT_SIGPROCMASK_SYSCALL, SIG_BLOCK, 0, oldset, SIGSET_BYTES, 0) } != 0 ||
         sigset_buffer[0] != canary || (sigset_buffer[1] >> 56) != 0 ||
         sigset_buffer[2] != canary) {
         affinity_fail(
@@ -374,83 +376,83 @@ fn affinity_probe() !{unsafe} {
     }
     // kill is admitted on a peer since GitHub issue #583's first increment;
     // signal 0 to an absent pid is ESRCH, an answer only a lookup produces.
-    if (svc5(KILL_SYSCALL, AFFINITY_ABSENT_PID, 0, 0, 0, 0) != LINUX_ESRCH) {
+    if (svc5_plain(KILL_SYSCALL, AFFINITY_ABSENT_PID, 0, 0, 0, 0) != LINUX_ESRCH) {
         affinity_fail(bs"affinity: kill asked from cpu 1 did not answer\n");
     }
     // GitHub issue #583's second increment: the descriptor table and a
     // path's mode, from CPU 1. Each answer is one only a working call gives:
     // faccessat of a file the image has is 0, F_DUPFD returns a descriptor
     // at or above the floor it was asked for, and dup3 returns the target.
-    if (svc5(FACCESSAT_SYSCALL, LINUX_AT_FDCWD, (unsafe { bs"/hello.txt\0" as *u8 }) as usize,
-             LINUX_R_OK, 0, 0) != 0) {
+    if (unsafe { svc5(FACCESSAT_SYSCALL, LINUX_AT_FDCWD, (unsafe { bs"/hello.txt\0" as *u8 }) as usize,
+             LINUX_R_OK, 0, 0) } != 0) {
         affinity_fail(bs"affinity: faccessat asked from cpu 1 did not answer\n");
     }
-    let duplicate: usize = svc5(FCNTL_SYSCALL, 1, LINUX_F_DUPFD,
-                                AFFINITY_DUP_FLOOR, 0, 0);
+    let duplicate: usize = svc5_plain(FCNTL_SYSCALL, 1, LINUX_F_DUPFD,
+                                      AFFINITY_DUP_FLOOR, 0, 0);
     if (duplicate < AFFINITY_DUP_FLOOR || duplicate >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: fcntl F_DUPFD asked from cpu 1 did not answer\n");
     }
-    if (svc5(DUP3_SYSCALL, duplicate, duplicate + 1, 0, 0, 0) != duplicate + 1) {
+    if (svc5_plain(DUP3_SYSCALL, duplicate, duplicate + 1, 0, 0, 0) != duplicate + 1) {
         affinity_fail(bs"affinity: dup3 asked from cpu 1 did not answer\n");
     }
-    svc5(CLOSE_SYSCALL, duplicate + 1, 0, 0, 0, 0);
-    svc5(CLOSE_SYSCALL, duplicate, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, duplicate + 1, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, duplicate, 0, 0, 0, 0);
     // The third increment: this process's own memory, from CPU 1. An
     // anonymous page is taken from the top of the heap arena, above the
     // break brk reports (GitHub issue #630), and munmap gives it back.
-    let heap_break: usize = svc5(BRK_SYSCALL, 0, 0, 0, 0, 0);
-    let page: usize = svc5(MMAP_SYSCALL, 0, 4096, LINUX_PROT_READ_WRITE,
-                           LINUX_MAP_PRIVATE_ANONYMOUS, LINUX_NO_FD);
+    let heap_break: usize = svc5_plain(BRK_SYSCALL, 0, 0, 0, 0, 0);
+    let page: usize = unsafe { svc5(MMAP_SYSCALL, 0, 4096, LINUX_PROT_READ_WRITE,
+                           LINUX_MAP_PRIVATE_ANONYMOUS, LINUX_NO_FD) };
     if (heap_break == 0 || page < heap_break ||
         page >= AFFINITY_ERROR_FLOOR || (page & 4095) != 0) {
         affinity_fail(bs"affinity: brk and mmap asked from cpu 1 did not answer\n");
     }
-    if (svc5(MUNMAP_SYSCALL, page, 4096, 0, 0, 0) != 0) {
+    if (unsafe { svc5(MUNMAP_SYSCALL, page, 4096, 0, 0, 0) } != 0) {
         affinity_fail(bs"affinity: munmap asked from cpu 1 did not answer\n");
     }
     // #1330: descriptor rejection is a handler result, not CPU placement.
     let mut descriptor_bytes: [u8; 256];
     for index: usize in 0..<256 { descriptor_bytes[index] = 0; }
-    if (svc5(READ_SYSCALL, AFFINITY_ABSENT_PID, descriptor_bytes as *u8 as usize, 1, 0, 0) != LINUX_EBADF ||
-        svc5(WRITE_SYSCALL, AFFINITY_ABSENT_PID, descriptor_bytes as *u8 as usize, 1, 0, 0) != LINUX_EBADF) {
+    if (unsafe { svc5(READ_SYSCALL, AFFINITY_ABSENT_PID, descriptor_bytes as *u8 as usize, 1, 0, 0) } != LINUX_EBADF ||
+        unsafe { svc5(WRITE_SYSCALL, AFFINITY_ABSENT_PID, descriptor_bytes as *u8 as usize, 1, 0, 0) } != LINUX_EBADF) {
         affinity_fail(bs"affinity: invalid descriptor results changed on cpu 1\n");
     }
     let descriptor_address: usize = descriptor_bytes as *u8 as usize;
-    let listener: usize = svc5(SOCKET_SYSCALL, 2, 1, 0, 0, 0);
+    let listener: usize = svc5_plain(SOCKET_SYSCALL, 2, 1, 0, 0, 0);
     if (listener >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: socket allocation failed on cpu 1\n");
     }
     affinity_expect_result(bs"affinity: socket dup3 on cpu 1 expected EINVAL, actual=",
-        svc5(DUP3_SYSCALL, listener, listener, 0, 0, 0), LINUX_EINVAL);
+        svc5_plain(DUP3_SYSCALL, listener, listener, 0, 0, 0), LINUX_EINVAL);
     // #1116: a socket that has never connected is valid, but cannot receive.
     // The read handler distinguishes ENOTCONN from an invalid descriptor.
     affinity_expect_result(bs"affinity: socket read on cpu 1 expected ENOTCONN, actual=",
-        svc5(READ_SYSCALL, listener, descriptor_address, 1, 0, 0),
+        unsafe { svc5(READ_SYSCALL, listener, descriptor_address, 1, 0, 0) },
         LINUX_ENOTCONN);
     // #1986: F_DUPFD and dup3 share a socket as they share a file, and the
     // copy outlives the original.
-    let copy: usize = svc5(FCNTL_SYSCALL, listener, LINUX_F_DUPFD,
-                           AFFINITY_DUP_FLOOR, 0, 0);
+    let copy: usize = svc5_plain(FCNTL_SYSCALL, listener, LINUX_F_DUPFD,
+                                 AFFINITY_DUP_FLOOR, 0, 0);
     if (copy < AFFINITY_DUP_FLOOR || copy >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: fcntl F_DUPFD of a socket did not answer\n");
     }
     affinity_expect_result(bs"affinity: socket close on cpu 1 expected zero, actual=",
-        svc5(CLOSE_SYSCALL, listener, 0, 0, 0, 0), 0);
+        svc5_plain(CLOSE_SYSCALL, listener, 0, 0, 0, 0), 0);
     affinity_expect_result(bs"affinity: socket copy read expected ENOTCONN, actual=",
-        svc5(READ_SYSCALL, copy, descriptor_address, 1, 0, 0),
+        unsafe { svc5(READ_SYSCALL, copy, descriptor_address, 1, 0, 0) },
         LINUX_ENOTCONN);
     // A socket onto a free number, a terminal over a socket, a socket over
     // a terminal.
-    if (svc5(DUP3_SYSCALL, copy, copy + 1, 0, 0, 0) != copy + 1 ||
-        svc5(DUP3_SYSCALL, 1, copy + 1, 0, 0, 0) != copy + 1 ||
-        svc5(DUP3_SYSCALL, copy, copy + 1, 0, 0, 0) != copy + 1) {
+    if (svc5_plain(DUP3_SYSCALL, copy, copy + 1, 0, 0, 0) != copy + 1 ||
+        svc5_plain(DUP3_SYSCALL, 1, copy + 1, 0, 0, 0) != copy + 1 ||
+        svc5_plain(DUP3_SYSCALL, copy, copy + 1, 0, 0, 0) != copy + 1) {
         affinity_fail(bs"affinity: dup3 of or over a socket did not answer\n");
     }
     // A closed source is EBADF and leaves the target open.
     affinity_expect_result(bs"affinity: dup3 of a closed fd expected EBADF, actual=",
-        svc5(DUP3_SYSCALL, AFFINITY_ABSENT_PID, copy, 0, 0, 0), LINUX_EBADF);
-    if (svc5(CLOSE_SYSCALL, copy, 0, 0, 0, 0) != 0 ||
-        svc5(CLOSE_SYSCALL, copy + 1, 0, 0, 0, 0) != 0) {
+        svc5_plain(DUP3_SYSCALL, AFFINITY_ABSENT_PID, copy, 0, 0, 0), LINUX_EBADF);
+    if (svc5_plain(CLOSE_SYSCALL, copy, 0, 0, 0, 0) != 0 ||
+        svc5_plain(CLOSE_SYSCALL, copy + 1, 0, 0, 0, 0) != 0) {
         affinity_fail(bs"affinity: socket copies did not close\n");
     }
     // Null-terminated /proc in owned storage for the raw syscall ABI.
@@ -461,14 +463,14 @@ fn affinity_probe() !{unsafe} {
     proc_path[3] = 0x6f;
     proc_path[4] = 0x63;
     proc_path[5] = 0;
-    let directory: usize = svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
-        proc_path as *u8 as usize, 0x10000, 0, 0);
+    let directory: usize = unsafe { svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
+        proc_path as *u8 as usize, 0x10000, 0, 0) };
     if (directory >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: procfs open failed on cpu 1\n");
     }
     for index: usize in 0..<256 { descriptor_bytes[index] = 0xA5; }
-    let directory_bytes: usize = svc5(GETDENTS_SYSCALL, directory,
-        descriptor_bytes as *u8 as usize, 256, 0, 0);
+    let directory_bytes: usize = unsafe { svc5(GETDENTS_SYSCALL, directory,
+        descriptor_bytes as *u8 as usize, 256, 0, 0) };
     if (directory_bytes < 32 || directory_bytes > 256 ||
         descriptor_bytes[26] != 0xA5 || descriptor_bytes[27] != 0xA5 ||
         descriptor_bytes[28] != 0xA5 || descriptor_bytes[29] != 0xA5 ||
@@ -477,7 +479,7 @@ fn affinity_probe() !{unsafe} {
         descriptor_bytes[21] != 0x6b || descriptor_bytes[22] != 0x69 ||
         descriptor_bytes[23] != 0x62 || descriptor_bytes[24] != 0x69 ||
         descriptor_bytes[25] != 0 ||
-        svc5(CLOSE_SYSCALL, directory, 0, 0, 0, 0) != 0) {
+        svc5_plain(CLOSE_SYSCALL, directory, 0, 0, 0, 0) != 0) {
         affinity_fail(bs"affinity: procfs directory result changed on cpu 1\n");
     }
     // The first record is "takibi"; its NUL is at 25, before six padding bytes.
@@ -490,7 +492,7 @@ fn affinity_probe() !{unsafe} {
         affinity_fail(bs"affinity: descriptor calls moved the pinned caller\n");
     }
     // The same handler and errno run on the CPU admitted by this task's mask.
-    if (svc5(PARENT_PROGRESS_SYSCALL, 0, 0, 0, 0, 0) != LINUX_EINVAL) {
+    if (svc5_plain(PARENT_PROGRESS_SYSCALL, 0, 0, 0, 0, 0) != LINUX_EINVAL) {
         affinity_fail(bs"affinity: parent_progress asked from cpu 1 did not answer\n");
     }
     if (affinity_cpu() != 1) {
@@ -519,7 +521,7 @@ fn affinity_probe() !{unsafe} {
     for cpu: usize in 2..<8 {
         if ((online & (1 << cpu)) != 0) {
             affinity_mask_fill(mask as []u8, (1 << cpu) as u8, 0);
-            if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != 0) {
+            if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 0) {
                 affinity_fail(
                     bs"affinity: an online cpu was refused its own mask\n");
             }
@@ -542,8 +544,8 @@ fn affinity_probe() !{unsafe} {
     // until it is gone either way, which is also what keeps core 0 busy
     // until the line above has been drained.
     for index: usize in 0..<4 { status[index] = 0; }
-    svc5(KILL_SYSCALL, spinner, SIGTERM, 0, 0, 0);
-    if (svc5(WAIT4_SYSCALL, spinner, status as *u8 as usize, 0, 0, 0) !=
+    svc5_plain(KILL_SYSCALL, spinner, SIGTERM, 0, 0, 0);
+    if (unsafe { svc5(WAIT4_SYSCALL, spinner, status as *u8 as usize, 0, 0, 0) } !=
             spinner) {
         affinity_fail(bs"affinity: the spinner was not reaped\n");
     }
@@ -554,7 +556,7 @@ fn affinity_probe() !{unsafe} {
     // the boot. The comment above the pinned line says the same thing from
     // the other side.
     affinity_mask_fill(mask as []u8, 1, 0);
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != 0) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 0) {
         affinity_fail(bs"affinity: cpu 0 alone was refused\n");
     }
     let mut back: bool = false;
@@ -611,8 +613,8 @@ fn affinity_probe() !{unsafe} {
     //
     // This parent is back on core 0 by now, which is what makes it the
     // sender side.
-    let peer_spinner: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD,
-                                   0, 0, 0, 0);
+    let peer_spinner: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD,
+                                         0, 0, 0, 0);
     if (peer_spinner == 0) { affinity_peer_spinner(); }
     if (peer_spinner >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: fork failed\n");
@@ -638,18 +640,18 @@ fn affinity_probe() !{unsafe} {
     while (pinned == false && pin_polls < AFFINITY_PEER_PIN_POLLS) {
         pin_polls = pin_polls + 1;
         affinity_mask_fill(mask as []u8, 0, 0);
-        if (svc5(GETAFFINITY_SYSCALL, peer_spinner, 8, mask_address, 0, 0)
+        if (unsafe { svc5(GETAFFINITY_SYSCALL, peer_spinner, 8, mask_address, 0, 0) }
                 == 8 && affinity_mask_is(mask as []u8, 2)) {
             pinned = true;
         } else {
-            svc5(NANOSLEEP_SYSCALL, pin_nap as *u8 as usize, 0, 0, 0, 0);
+            unsafe { svc5(NANOSLEEP_SYSCALL, pin_nap as *u8 as usize, 0, 0, 0, 0); }
         }
     }
     if (pinned == false) {
         affinity_fail(bs"affinity: the peer spinner never pinned to cpu 1\n");
     }
     for index: usize in 0..<4 { status[index] = 0; }
-    svc5(KILL_SYSCALL, peer_spinner, SIGTERM, 0, 0, 0);
+    svc5_plain(KILL_SYSCALL, peer_spinner, SIGTERM, 0, 0, 0);
     // GitHub issue #571: WHICH answer, not merely that it was wrong. The
     // first wait4 for a child that exited on a peer answers something other
     // than its pid about 3 times in 40, and the three possible answers lead
@@ -657,8 +659,8 @@ fn affinity_probe() !{unsafe} {
     // parent told it has no children at all, and another pid is the wrong
     // child collected. Retrying until the answer agreed hid that, so the
     // first answer is classified here instead.
-    let reaped: usize = svc5(WAIT4_SYSCALL, peer_spinner,
-                             status as *u8 as usize, 0, 0, 0);
+    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, peer_spinner,
+                             status as *u8 as usize, 0, 0, 0) };
     if (reaped == 0) {
         affinity_fail(
             bs"affinity: the peer spinner was not reaped: answered 0\n");
@@ -690,7 +692,7 @@ fn affinity_probe() !{unsafe} {
     // ANOTHER process while that one runs on CPU 1. The writer and the
     // peer's syscall gate meet on the mask under the process-run lock; the
     // target must be handed back at its next syscall.
-    let target: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let target: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (target == 0) { affinity_remote_target(); }
     if (target >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: fork failed\n");
@@ -702,22 +704,22 @@ fn affinity_probe() !{unsafe} {
     while (target_on_peer == false && on_peer_polls < AFFINITY_PEER_PIN_POLLS) {
         on_peer_polls = on_peer_polls + 1;
         affinity_mask_fill(mask as []u8, 0, 0);
-        if (svc5(GETAFFINITY_SYSCALL, target, 8, mask_address, 0, 0) == 8 &&
+        if (unsafe { svc5(GETAFFINITY_SYSCALL, target, 8, mask_address, 0, 0) } == 8 &&
             affinity_mask_is(mask as []u8, 3)) {
             target_on_peer = true;
         } else {
-            svc5(NANOSLEEP_SYSCALL, pin_nap as *u8 as usize, 0, 0, 0, 0);
+            unsafe { svc5(NANOSLEEP_SYSCALL, pin_nap as *u8 as usize, 0, 0, 0, 0); }
         }
     }
     if (target_on_peer == false) {
         affinity_fail(bs"affinity: the remote target never reported running on cpu 1\n");
     }
     affinity_mask_fill(mask as []u8, 1, 0);
-    if (svc5(SETAFFINITY_SYSCALL, target, 8, mask_address, 0, 0) != 0) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, target, 8, mask_address, 0, 0) } != 0) {
         affinity_fail(bs"affinity: narrowing another process's mask was refused\n");
     }
     for index: usize in 0..<4 { status[index] = 0; }
-    if (svc5(WAIT4_SYSCALL, target, status as *u8 as usize, 0, 0, 0) !=
+    if (unsafe { svc5(WAIT4_SYSCALL, target, status as *u8 as usize, 0, 0, 0) } !=
             target) {
         affinity_fail(bs"affinity: the remote target was not reaped\n");
     }
@@ -741,5 +743,5 @@ fn affinity_probe() !{unsafe} {
     }
     affinity_say(
         bs"affinity: a process on cpu 1 whose mask another process narrowed to cpu 0 was handed back at its next syscall\n");
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

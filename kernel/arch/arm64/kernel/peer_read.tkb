@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
@@ -80,14 +82,14 @@ private fn peer_read_cpu() -> usize  {
     }
 }
 
-fn peer_read() {
+fn peer_read() !{unsafe} {
     let mut buffer: [u8; PEER_READ_CHUNK];
 
     // The busy-pair replacement enters only after peer exit. Registration
     // still happens before open(), so every operation remains constrained.
-    let peer_cpu: usize = svc5(
+    let peer_cpu: usize = svc5_plain(
         WORKLOAD_PROGRESS_SYSCALL, PEER_READ_TAG, 0, 0, 0, 0);
-    if (peer_cpu == 0) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
+    if (peer_cpu == 0) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
     // GitHub issue #581: PIN to the CPU that answer names, the way the
     // console writer and the terminal reader already do. Registration used
     // to be the placement too -- it excluded this pid from core 0 through a
@@ -95,7 +97,7 @@ fn peer_read() {
     // were outside the peer-safety table and needed an admission the table
     // could not give. They are in the table now, so where this runs is its
     // own mask rather than a rule that had to know its pid.
-    if (peer_pin(peer_cpu) == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
+    if (peer_pin(peer_cpu) == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
     // Do not spend the bounded read attempts before the handoff lands.
     while (peer_read_cpu() != peer_cpu) {}
 
@@ -111,23 +113,23 @@ fn peer_read() {
     nap[10] = 0x0F;
     let mut peers_ready: bool = false;
     for poll: usize in 0..<PEER_READ_START_POLLS {
-        if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_READ_READY_TAG,
+        if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_READ_READY_TAG,
                 0, 0, 0, 0) == 1) {
             peers_ready = true;
             break;
         }
-        svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0);
+        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
     }
-    if (peers_ready == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
+    if (peers_ready == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
 
     for attempt: usize in 0..<PEER_READ_ATTEMPTS {
         let mut valid: bool = peer_read_cpu() == peer_cpu;
         let mut bytes: usize = 0;
         let mut checksum: usize = 0;
         if (valid) {
-            let fd: usize = svc5(OPENAT_SYSCALL, 0,
+            let fd: usize = unsafe { svc5(OPENAT_SYSCALL, 0,
                                   "/peer-read.bin" as *u8 as usize,
-                                  0, 0, 0);
+                                  0, 0, 0) };
             for chunk: usize in 0..<PEER_READ_CHUNKS {
                 if (valid) {
                     if (peer_read_cpu() != peer_cpu) {
@@ -151,25 +153,25 @@ fn peer_read() {
                     }
                 }
             }
-            svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+            svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
             if (valid && bytes == PEER_READ_CHUNK * PEER_READ_CHUNKS &&
                 checksum == PEER_READ_CHECKSUM) {
-                if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_READ_TAG,
-                         bytes, checksum, 0, 0) == 2) {
-                    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+                if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_READ_TAG,
+                               bytes, checksum, 0, 0) == 2) {
+                    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
                 }
             }
         }
     }
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
-fn core_read() {
+fn core_read() !{unsafe} {
     let mut buffer: [u8; PEER_READ_CHUNK];
     // The competing reader is the core-0 half of the evidence. With an unset
     // affinity mask now admitting every online CPU, ask for core 0 instead
     // of waiting on a CPU identity that scheduling does not promise.
-    if (peer_pin(0) == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
+    if (peer_pin(0) == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
     while (peer_read_cpu() != 0) {}
     let mut nap: [u8; 16];
     for index: usize in 0..<16 { nap[index] = 0; }
@@ -179,30 +181,30 @@ fn core_read() {
     nap[10] = 0x0F;
     let mut peer_ready: bool = false;
     for poll: usize in 0..<PEER_READ_START_POLLS {
-        if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG,
+        if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG,
                 0, 0, 0, 0) == 1) {
             peer_ready = true;
             break;
         }
-        svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0);
+        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
     }
-    if (peer_ready == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
+    if (peer_ready == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
     for attempt: usize in 0..<64 {
         // The kernel empties its block caches here, so this pass and the
         // peer's read from the device and not from the store.
-        svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG, 0, 0, 0, 0);
-        let fd: usize = svc5(OPENAT_SYSCALL, 0,
+        svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG, 0, 0, 0, 0);
+        let fd: usize = unsafe { svc5(OPENAT_SYSCALL, 0,
                               "/peer-read.bin" as *u8 as usize,
-                              0, 0, 0);
+                              0, 0, 0) };
         for chunk: usize in 0..<PEER_READ_CHUNKS {
             match el0_read(fd, buffer as []u8) {
                 El0ReadResult::Read(count) => {}
                 El0ReadResult::Failed(code) => {}
             }
         }
-        svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+        svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
     }
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
 // GitHub issue #9: a fixture places itself now. Its progress handler names
@@ -218,20 +220,20 @@ private fn peer_cpu_bit(cpu: usize) -> u8 {
     return 0;
 }
 
-private fn peer_pin(cpu: usize) -> bool {
+private fn peer_pin(cpu: usize) -> bool !{unsafe} {
     let bit: u8 = peer_cpu_bit(cpu);
     if (bit == 0) { return false; }
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = bit;
-    return svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) == 0;
+    return unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } == 0;
 }
 
 // GitHub issue #843: a named failure line, then leave.
 private fn peer_console_say(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: this syscall reads the readonly bytes.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    el0_write(1, line);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 // The writer's report was refused: say what the first write returned, then
@@ -240,16 +242,16 @@ private fn peer_console_refused(first: usize) !{unsafe} {
     let label = bs"peer console: refused first=0x";
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { label as *u8 }) as usize, label.len, 0, 0);
+    el0_write(1, label);
     let digits = bs"0123456789abcdef";
     let mut number: [u8; 8];
     for index: usize in 0..<8 {
         let digit: usize = (first >> ((7 - index) * 4)) & 15;
         number[index] = digits[digit];
     }
-    svc5(WRITE_SYSCALL, 1, number as *u8 as usize, 8, 0, 0);
-    svc5(WRITE_SYSCALL, 1, (unsafe { bs"\n" as *u8 }) as usize, 1, 0, 0);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    unsafe { svc5(WRITE_SYSCALL, 1, number as *u8 as usize, 8, 0, 0); }
+    unsafe { svc5(WRITE_SYSCALL, 1, (unsafe { bs"\n" as *u8 }) as usize, 1, 0, 0); }
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 // GitHub issue #534: a real EL0 writer on the admitted peer. Each line is
@@ -261,11 +263,11 @@ private fn peer_console_refused(first: usize) !{unsafe} {
 private fn peer_console_order_write(bytes: borrow []const u8, cpu: usize,
         step: usize) -> bool !{unsafe} {
     if (peer_read_cpu() != cpu) { return false; }
-    if (svc5(WRITE_SYSCALL, 1, (unsafe { bytes as *u8 }) as usize, bytes.len, 0, 0) != bytes.len) {
+    if (el0_write(1, bytes) != bytes.len) {
         return false;
     }
     return peer_read_cpu() == cpu &&
-        svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, 0x663, step, 0, 0) == step;
+        svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, 0x663, step, 0, 0) == step;
 }
 
 fn peer_console() !{unsafe} {
@@ -290,16 +292,16 @@ fn peer_console() !{unsafe} {
     let mut peer_cpu: usize = 0;
     #[expect(unbounded_poll, reason = "the kernel answers PEER_CONSOLE_ABANDONED once the filesystem reader is reaped without its report (GitHub issue #843)")]
     while (peer_cpu == 0) {
-        peer_cpu = svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
-                        0, 0, 0, 0);
+        peer_cpu = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
+                              0, 0, 0, 0);
         if (peer_cpu == 0) {
-            svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0);
+            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
         }
     }
     if (peer_cpu == PEER_CONSOLE_ABANDONED) {
         peer_console_say(bs"peer console: the filesystem reader failed, so this writer's turn never came\n");
     }
-    if (peer_pin(peer_cpu) == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
+    if (peer_pin(peer_cpu) == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
     while (peer_read_cpu() != peer_cpu) {}
 
     // The legacy peer ring stays held through these writes. A regression
@@ -311,7 +313,7 @@ fn peer_console() !{unsafe} {
     if (peer_pin(peer_cpu) == false) { peer_console_refused(0); }
     while (peer_read_cpu() != peer_cpu) {}
     if (peer_console_order_write(bs"console order: 3 migrating peer\n", peer_cpu, 3) == false) { peer_console_refused(0); }
-    let child: usize = svc5(220, 17, 0, 0, 0, 0);
+    let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child == 0) {
         if (peer_pin(0) == false) { peer_console_refused(0); }
         while (peer_read_cpu() != 0) {}
@@ -319,36 +321,35 @@ fn peer_console() !{unsafe} {
         // the fork; if it was refused it has left, this child is no longer
         // its child, and the step would never move.
         let mut polls: usize = 0;
-        while (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, 0x663, 0, 0, 0) < 4) {
+        while (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, 0x663, 0, 0, 0) < 4) {
             polls = polls + 1;
             if (polls >= PEER_CONSOLE_CHILD_POLLS) {
                 peer_console_say(bs"peer console: the child never saw its parent's fourth write\n");
             }
-            svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0);
+            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
         }
         if (peer_console_order_write(bs"console order: 5 child core0\n", 0, 5) == false) { peer_console_refused(0); }
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     if (peer_console_order_write(bs"console order: 4 parent peer\n", peer_cpu, 4) == false) { peer_console_refused(0); }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 255; }
-    if (svc5(260, child, status as *u8 as usize, 0, 0, 0) != child ||
+    if (unsafe { svc5(260, child, status as *u8 as usize, 0, 0, 0) } != child ||
         status[0] != 0 || status[1] != 0 || status[2] != 0 || status[3] != 0) {
         peer_console_refused(0);
     }
     if (peer_console_order_write(bs"console order: 6 parent peer\n", peer_cpu, 6) == false) { peer_console_refused(0); }
 
-    let first: usize = svc5(WRITE_SYSCALL, 1,
-                              (unsafe { output as *u8 }) as usize, output.len, 0, 0);
+    let first: usize = el0_write(1, output);
     let mut total: usize = first;
     // The first count is actual shared-queue admission, not ring capacity.
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, first, 0, 0, 0) == 0) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, first, 0, 0, 0) == 0) {
         peer_console_refused(first);
     }
     while (total < output.len) {
-        let wrote: usize = svc5(
-            WRITE_SYSCALL, 1, (unsafe { output as *u8 }) as usize + total,
-            output.len - total, 0, 0);
+        let wrote: usize = unsafe { svc5(
+            WRITE_SYSCALL, 1, output as *u8 as usize + total,
+            output.len - total, 0, 0) };
         total = total + wrote;
     }
     // Only a UART-BREAK DDB lane answers anything but 2 here: it keeps this
@@ -358,8 +359,8 @@ fn peer_console() !{unsafe} {
     // some CPU to be in EL0 when the BREAK lands, and a pause made of
     // getcpu calls kept this CPU in EL1 most of the time. The sum rides
     // in the poll's unused argument so the loop is not optimized away.
-    let mut action: usize = svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
-                                 first, total, 0, 0);
+    let mut action: usize = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
+                                       first, total, 0, 0);
     #[expect(unbounded_poll, reason = "the kernel answers 2 at once unless a UART-BREAK DDB lane is armed, and there the debugger's entry releases the hold")]
     while (action != 2) {
         if (action == 0) {
@@ -369,20 +370,20 @@ fn peer_console() !{unsafe} {
             // GitHub issue #657: the debugger half has not asked for the hold
             // yet. Sleep rather than spin; the spin below is for the late
             // BREAK, which lands only after the hold is armed.
-            svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0);
-            action = svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
-                          0, 0, spin, 0);
+            unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
+            action = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
+                                0, 0, spin, 0);
         } else {
             for pause: usize in 0..<PEER_CONSOLE_POLL_PAUSE {
                 spin = spin ^ (spin << 13);
                 spin = spin ^ (spin >> 7);
                 spin = spin ^ (spin << 17);
             }
-            action = svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
-                          0, 0, spin, 0);
+            action = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG,
+                                0, 0, spin, 0);
         }
     }
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
 private fn peer_uname_field_tail_zero(
@@ -408,13 +409,13 @@ private fn peer_uname_field_tail_zero(
 // Returns the position-weighted sum of `machine`, or 0 for any failure, so
 // one number carries the whole verdict to the kernel.
 private fn peer_identity(peer_cpu: usize)
-        -> usize {
+        -> usize !{unsafe} {
     let mut uts: [u8; PEER_IDENT_UTSNAME_BUFFER_BYTES];
     let mut info: [u8; PEER_IDENT_SYSINFO_BYTES];
     for index: usize in 0..<PEER_IDENT_UTSNAME_BUFFER_BYTES { uts[index] = 0xFF; }
     for index: usize in 0..<PEER_IDENT_SYSINFO_BYTES { info[index] = 0; }
-    if (svc5(UNAME_SYSCALL, (uts[PEER_IDENT_UTSNAME_SENTINEL_BYTES..<PEER_IDENT_UTSNAME_END] as *u8) as usize,
-             0, 0, 0, 0) != 0) {
+    if (unsafe { svc5(UNAME_SYSCALL, (uts[PEER_IDENT_UTSNAME_SENTINEL_BYTES..<PEER_IDENT_UTSNAME_END] as *u8) as usize,
+             0, 0, 0, 0) } != 0) {
         return 0;
     }
     if (peer_read_cpu() != peer_cpu) { return 0; }
@@ -436,7 +437,7 @@ private fn peer_identity(peer_cpu: usize)
         peer_uname_field_tail_zero(fields[5 * UTSNAME_FIELD_BYTES..<6 * UTSNAME_FIELD_BYTES], 6) == false) {
         return 0;
     }
-    if (svc5(SYSINFO_SYSCALL, info as *u8 as usize, 0, 0, 0, 0) != 0) {
+    if (unsafe { svc5(SYSINFO_SYSCALL, info as *u8 as usize, 0, 0, 0, 0) } != 0) {
         return 0;
     }
     if (peer_read_cpu() != peer_cpu) { return 0; }
@@ -455,8 +456,8 @@ private fn peer_identity(peer_cpu: usize)
     // getcwd returns the byte count including the terminator, so 2 for `/`.
     let mut cwd: [u8; PEER_IDENT_CWD_BYTES];
     for index: usize in 0..<PEER_IDENT_CWD_BYTES { cwd[index] = 0xFF; }
-    if (svc5(GETCWD_SYSCALL, cwd as *u8 as usize, PEER_IDENT_CWD_BYTES,
-             0, 0, 0) != 2) {
+    if (unsafe { svc5(GETCWD_SYSCALL, cwd as *u8 as usize, PEER_IDENT_CWD_BYTES,
+             0, 0, 0) } != 2) {
         return 0;
     }
     if (cwd[0] != 0x2F || cwd[1] != 0) { return 0; }
@@ -464,9 +465,9 @@ private fn peer_identity(peer_cpu: usize)
     // set_tid_address answers the current pid, so getpid -- which the table
     // has admitted all along -- is what says whether it answered about this
     // process. A peer reading another CPU's current would show up here.
-    let pid: usize = svc5(GETPID_SYSCALL, 0, 0, 0, 0, 0);
+    let pid: usize = svc5_plain(GETPID_SYSCALL, 0, 0, 0, 0, 0);
     if (pid == 0) { return 0; }
-    if (svc5(SET_TID_ADDRESS_SYSCALL, 0, 0, 0, 0, 0) != pid) { return 0; }
+    if (unsafe { svc5(SET_TID_ADDRESS_SYSCALL, 0, 0, 0, 0, 0) } != pid) { return 0; }
     if (peer_read_cpu() != peer_cpu) { return 0; }
     // prlimit64 as a pure read: new_limit null, old_limit written. The soft
     // limit must be a real number and must not exceed the hard one, which is
@@ -474,8 +475,8 @@ private fn peer_identity(peer_cpu: usize)
     // still hold 0xFF and fail both halves.
     let mut rlimit: [u8; PEER_IDENT_RLIMIT_BYTES];
     for index: usize in 0..<PEER_IDENT_RLIMIT_BYTES { rlimit[index] = 0xFF; }
-    if (svc5(PRLIMIT64_SYSCALL, 0, PEER_IDENT_RLIMIT_NOFILE, 0,
-             rlimit as *u8 as usize, 0) != 0) {
+    if (unsafe { svc5(PRLIMIT64_SYSCALL, 0, PEER_IDENT_RLIMIT_NOFILE, 0,
+             rlimit as *u8 as usize, 0) } != 0) {
         return 0;
     }
     let mut soft: usize = 0;
@@ -502,8 +503,8 @@ private fn peer_identity(peer_cpu: usize)
     }
     let mut readback: [u8; PEER_IDENT_RLIMIT_BYTES];
     for index: usize in 0..<PEER_IDENT_RLIMIT_BYTES { readback[index] = 0xFF; }
-    if (svc5(PRLIMIT64_SYSCALL, 0, PEER_IDENT_RLIMIT_NOFILE,
-             set_limit as *u8 as usize, readback as *u8 as usize, 0) != 0) {
+    if (unsafe { svc5(PRLIMIT64_SYSCALL, 0, PEER_IDENT_RLIMIT_NOFILE,
+             set_limit as *u8 as usize, readback as *u8 as usize, 0) } != 0) {
         return 0;
     }
     for index: usize in 0..<PEER_IDENT_RLIMIT_BYTES {
@@ -511,8 +512,8 @@ private fn peer_identity(peer_cpu: usize)
     }
     if (peer_read_cpu() != peer_cpu) { return 0; }
     for index: usize in 0..<PEER_IDENT_RLIMIT_BYTES { readback[index] = 0xFF; }
-    if (svc5(PRLIMIT64_SYSCALL, 0, PEER_IDENT_RLIMIT_NOFILE, 0,
-             readback as *u8 as usize, 0) != 0) {
+    if (unsafe { svc5(PRLIMIT64_SYSCALL, 0, PEER_IDENT_RLIMIT_NOFILE, 0,
+             readback as *u8 as usize, 0) } != 0) {
         return 0;
     }
     for index: usize in 0..<8 {
@@ -522,15 +523,15 @@ private fn peer_identity(peer_cpu: usize)
         if (readback[index] != rlimit[index]) { return 0; }
     }
     if (peer_read_cpu() != peer_cpu) { return 0; }
-    if (svc5(PRLIMIT64_SYSCALL, 0, PEER_IDENT_RLIMIT_NOFILE,
-             rlimit as *u8 as usize, 0, 0) != 0) {
+    if (unsafe { svc5(PRLIMIT64_SYSCALL, 0, PEER_IDENT_RLIMIT_NOFILE,
+             rlimit as *u8 as usize, 0, 0) } != 0) {
         return 0;
     }
     if (peer_read_cpu() != peer_cpu) { return 0; }
     // chdir to the one directory this kernel has. It stores nothing, so the
     // answer is the whole evidence: 0 for `/`, and ENOENT is a negative
     // number, which this returns as a large unsigned value.
-    if (svc5(CHDIR_SYSCALL, "/" as *u8 as usize, 0, 0, 0, 0) != 0) {
+    if (unsafe { svc5(CHDIR_SYSCALL, "/" as *u8 as usize, 0, 0, 0, 0) } != 0) {
         return 0;
     }
     if (peer_read_cpu() != peer_cpu) { return 0; }
@@ -539,7 +540,7 @@ private fn peer_identity(peer_cpu: usize)
     // call that answered without writing.
     let mut itimer: [u8; PEER_IDENT_ITIMER_BYTES];
     for index: usize in 0..<PEER_IDENT_ITIMER_BYTES { itimer[index] = 0xFF; }
-    if (svc5(SETITIMER_SYSCALL, 0, 0, itimer as *u8 as usize, 0, 0) != 0) {
+    if (unsafe { svc5(SETITIMER_SYSCALL, 0, 0, itimer as *u8 as usize, 0, 0) } != 0) {
         return 0;
     }
     let mut itimer_clean: bool = true;
@@ -554,7 +555,7 @@ private fn peer_identity(peer_cpu: usize)
     for index: usize in 1..<5 { sigaction[index] = 0xFFFFFFFFFFFFFFFF; }
     sigaction[5] = sigaction_canary;
     let oldact: usize = sigaction[1..<5] as *usize as usize;
-    if (svc5(RT_SIGACTION_SYSCALL, PEER_IDENT_SIGACTION_SIGNUM, 0, oldact, 8, 0) != 0) {
+    if (unsafe { svc5(RT_SIGACTION_SYSCALL, PEER_IDENT_SIGACTION_SIGNUM, 0, oldact, 8, 0) } != 0) {
         return 0;
     }
     let mut sigaction_clean: bool = sigaction[0] == sigaction_canary &&
@@ -592,8 +593,8 @@ fn peer_tty() !{unsafe} {
         El0TermiosResult::Ready => {}
         El0TermiosResult::Failed(code) => {
         let error = bs"peer tty: terminal settings failed\n";
-        svc5(WRITE_SYSCALL, 1, (unsafe { error as *u8 }) as usize, error.len, 0, 0);
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        el0_write(1, error);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
             return;
         }
     }
@@ -601,23 +602,23 @@ fn peer_tty() !{unsafe} {
     for index: usize in 0..<4 { raw_terminal[index] = 0; raw_terminal[12 + index] = 0; }
     // DDB deliberately holds a peer output record here. TCSETS applies
     // immediately; a draining change would wait for the BREAK we must enable.
-    if (svc5(29, 0, 0x5402, raw_terminal as *u8 as usize, 0, 0) != 0) {
+    if (unsafe { svc5(29, 0, 0x5402, raw_terminal as *u8 as usize, 0, 0) } != 0) {
         let error = bs"peer tty: terminal settings failed\n";
-        svc5(WRITE_SYSCALL, 1, (unsafe { error as *u8 }) as usize, error.len, 0, 0);
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        el0_write(1, error);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     let mut byte: [u8; 4];
-    let peer_cpu: usize = svc5(
+    let peer_cpu: usize = svc5_plain(
         WORKLOAD_PROGRESS_SYSCALL, PEER_TTY_TAG, 0, 0, 0, 0);
     if (peer_cpu == 0) {
         let error = bs"peer tty: registration failed\n";
-        svc5(WRITE_SYSCALL, 1, (unsafe { error as *u8 }) as usize, error.len, 0, 0);
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        el0_write(1, error);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     // The persistent shell starts this one only after the console writer's
     // verdict, so its registration succeeds first try and names the CPU to
     // pin to (GitHub issue #9).
-    if (peer_pin(peer_cpu) == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
+    if (peer_pin(peer_cpu) == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
     while (peer_read_cpu() != peer_cpu) {}
     // The identity reads go out on the same call that used to announce
     // reading with two zeros: this process is already pinned to the peer and
@@ -626,10 +627,10 @@ fn peer_tty() !{unsafe} {
     let identity: usize = peer_identity(peer_cpu);
     if (identity == 0) {
         let error = bs"peer tty: identity or CPU placement failed\n";
-        svc5(WRITE_SYSCALL, 1, (unsafe { error as *u8 }) as usize, error.len, 0, 0);
+        el0_write(1, error);
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_TTY_TAG, 9, identity, 0, 0) != 1) {
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_TTY_TAG, 9, identity, 0, 0) != 1) {
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     let mut count: usize = 0;
     let mut sum: usize = 0;
@@ -658,11 +659,11 @@ fn peer_tty() !{unsafe} {
             }
         }
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_TTY_TAG, count, sum, 0, 0) == 2) {
-        if (svc5(29, 0, 0x5403, saved_terminal as *u8 as usize, 0, 0) != 0) {
-            svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_TTY_TAG, count, sum, 0, 0) == 2) {
+        if (unsafe { svc5(29, 0, 0x5403, saved_terminal as *u8 as usize, 0, 0) } != 0) {
+            svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
         }
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }

@@ -1,0 +1,62 @@
+use "kernel/lib/private_syscall.tkb";
+
+// System calls of the EL0 fixtures that take plain numbers only (GitHub
+// issue #2137). `svc5` counts as an `unsafe fn`, since the kernel reads,
+// writes or unmaps the memory that some calls name. A call in the list below
+// names no memory of the caller, whatever its arguments are, so svc5_plain is
+// an ordinary function. It answers ENOSYS for any other call. With a constant
+// number the list is decided at compile time and only the `svc` is left.
+//
+// Current limitations (2026-12-26):
+// - The list is reviewed against Linux's meaning of each number. No check
+//   compares it with the kernel's own implementation.
+// - A call that takes an address belongs in a wrapper with a typed buffer
+//   (el0_write.tkb, el0_read.tkb), or in `unsafe { svc5(...) }` at its site.
+//   There the mark says one thing in every fixture: each address is that of a
+//   live buffer of the caller, long enough for the call, or one that the test
+//   wants the kernel to refuse.
+
+const EL0_PLAIN_REFUSED: usize = 0xFFFFFFFFFFFFFFDA; // -ENOSYS
+
+// One function, and not a predicate beside it: the compiler emits a copy of
+// each into every program, whose place in the disk image is limited.
+inline fn svc5_plain(number: usize, a: usize, b: usize, c: usize, d: usize,
+                     e: usize) -> usize !{unsafe} {
+    let mut plain: bool = false;
+    // The first ones name none for any arguments: a bit for each number.
+    if (number < 64) {
+        // dup, dup3, ftruncate, fchmod, close, lseek.
+        let calls: usize = (1 << 23) | (1 << 24) | (1 << 46) | (1 << 52) | (1 << 57) | (1 << 62);
+        plain = ((calls >> number) & 1) != 0;
+    } else if (number < 128) {
+        // 82, 83 fsync, fdatasync; 93, 94 exit, exit_group; 124 sched_yield.
+        let calls: usize = (1 << 18) | (1 << 19) | (1 << 29) | (1 << 30) | (1 << 60);
+        plain = ((calls >> (number & 63)) & 1) != 0;
+    } else if (number < 192) {
+        // 129 to 131 kill, tkill, tgkill; 143 to 147 setregid to setresuid;
+        // 149 setresgid; 154 to 157 setpgid, getpgid, getsid, setsid;
+        // 166 umask; 172 to 178 getpid to gettid.
+        let calls: usize = (0x7 << 1) | (0x1F << 15) | (1 << 21) | (0xF << 26) |
+            (1 << 38) | (0x7F << 44);
+        plain = ((calls >> (number & 63)) & 1) != 0;
+    }
+    // Sockets: socket, listen, shutdown. membarrier. Takibi's private calls.
+    else if (number == 198 || number == 201 || number == 210 || number == 283 ||
+             number == TAKIBI_NR_WORKLOAD_PROGRESS || number == TAKIBI_NR_PARENT_PROGRESS ||
+             number == TAKIBI_NR_UART_RX_WAIT) { plain = true; }
+    // The next ones name none with these arguments. fcntl: F_DUPFD to F_SETFL
+    // and F_DUPFD_CLOEXEC; the lock commands take an address.
+    if (number == 25) { plain = b <= 4 || b == 1030; }
+    // clone as fork: the child gets a copy of the memory, and no new stack.
+    if (number == 220) { plain = a == 0x11 && b == 0 && c == 0 && d == 0; }
+    // wait4 without a status word and without a usage record.
+    if (number == 260) { plain = b == 0 && d == 0; }
+    // accept and accept4 without an address.
+    if (number == 202 || number == 242) { plain = b == 0 && c == 0; }
+    // reboot without a command string; brk that only asks.
+    if (number == 142) { plain = d == 0; }
+    if (number == 214) { plain = a == 0; }
+    if (plain == false) { return EL0_PLAIN_REFUSED; }
+    // The call names no memory of the caller.
+    return unsafe { svc5(number, a, b, c, d, e) };
+}

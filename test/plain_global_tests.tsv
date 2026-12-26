@@ -639,8 +639,6 @@
 
 0	1	#2443: two names need no line
 
-1	0	#2461: DMA without Zicbom
-
 0	1	#2461: a value parameter as a type
 
 0	1	#2463: base *io u32
@@ -961,7 +959,7 @@
 
 1	0	DMA RX alignment follows the target and exposes DMA_CACHE_LINE
 
-3	4	DMA RX fixed array range cannot exceed its allocation
+2	2	DMA RX fixed array range cannot exceed its allocation
 
 1	0	DWARF debug info (-g): a stable_replace() result's un-normalized variant-named local type produces no typeless local-variable metadata
 
@@ -2553,8 +2551,6 @@
 
 1	0	inspection: indices retain pool and controller
 
-0	1	inspection: no_copy payload cannot be copied
-
 0	1	inspection: pointer cannot be used after a resume
 
 0	1	inspection: pointer cannot outlive view
@@ -2594,8 +2590,6 @@
 1	0	isize range arithmetic can bridge to a proven usize subslice bound
 
 1	0	issue #100 positive control: an IN-RANGE literal struct field (declare, assign, read as an array index, pass to a refined parameter, read through a pointer) compiles with zero trap sites -- this basic mechanism already worked before the literal-value fix; this regression-covers it staying that way
-
-1	0	issue #1393: size facts report a missing recount alongside an emitted obligation
 
 2	0	issue #1487: publish_copy writes the destination only on a matched recheck
 
@@ -3369,10 +3363,6 @@
 1	0	region slice: use-then-release lifecycle is accepted
 
 0	1	region slice: writing through the slice after release is rejected
-
-0	1	region_bytes_typed: an index the count does not bound is refused
-
-1	0	region_bytes_typed: typed region indexed under a count check
 
 0	1	requires init (#2259) through a local is refused
 

@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/lib/private_syscall.tkb";
 
@@ -34,8 +36,8 @@ const PEER_FORK_ARRIVAL_POLLS: usize = 1000000;
 private fn peer_fork_fail(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    el0_write(1, line);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 private fn peer_fork_cpu() -> u8 {
@@ -46,13 +48,13 @@ private fn peer_fork_cpu() -> u8 {
 }
 
 // Pin to one CPU and wait until this process is running there.
-private fn peer_fork_move_to(cpu: u8) {
+private fn peer_fork_move_to(cpu: u8) !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
     // cpu past the low byte leaves the mask empty as it always did.
     if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) != 0) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
         peer_fork_fail(bs"peer-fork: the affinity mask was refused\n");
     }
     let mut here: u8 = peer_fork_cpu();
@@ -66,21 +68,21 @@ private fn peer_fork_move_to(cpu: u8) {
 
 // Fork; the child exits with its CPU number, and the parent reaps it and
 // answers the kernel's verdict on where the fork ran.
-private fn peer_fork_round(cpu: u8) -> usize {
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+private fn peer_fork_round(cpu: u8) -> usize !{unsafe} {
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
-        svc5(EXIT_SYSCALL, peer_fork_cpu() as usize, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, peer_fork_cpu() as usize, 0, 0, 0, 0);
     }
     if (child >= PEER_FORK_ERROR_FLOOR) {
         peer_fork_fail(bs"peer-fork: fork failed\n");
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child ||
+    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
         status[0] != 0 || status[1] != cpu) {
         peer_fork_fail(bs"peer-fork: wait4 did not reap a child that ran on the pinned cpu\n");
     }
-    return svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_FORK_TAG, 0, 0, 0, 0);
+    return svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_FORK_TAG, 0, 0, 0, 0);
 }
 
 fn peer_fork() {
@@ -92,5 +94,5 @@ fn peer_fork() {
     if (peer_fork_round(1) != PEER_FORK_ON_PEER) {
         peer_fork_fail(bs"peer-fork: the fork on cpu 1 did not run there\n");
     }
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

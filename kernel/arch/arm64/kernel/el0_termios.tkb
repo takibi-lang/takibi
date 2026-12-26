@@ -11,7 +11,7 @@ fn el0_tcgets(fd: usize, output: borrow uninit [u8; 36..])
             El0TermiosResult::Failed(code) => true
         } {
     let raw: *u8 = unsafe { output as *u8 };
-    let code: usize = svc5(29, fd, 0x5401, raw as usize, 0, 0);
+    let code: usize = unsafe { svc5(29, fd, 0x5401, raw as usize, 0, 0) };
     if (code == 0) {
         unsafe { assume_init(output[0..<36]); }
         return El0TermiosResult::Ready;

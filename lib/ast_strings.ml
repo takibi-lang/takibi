@@ -48,7 +48,8 @@ let item (top : Ast.toplevel) : item =
     | Ast.TypeSlice (t, _, _) | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t | Ast.TypeRef t | Ast.TypeRefMut t
     | Ast.TypeAlignedPtr (_, t) -> ty t
-    | Ast.TypeFn (ts, r, effs) -> list ty ts; ty r; opt (list plain) effs
+    | Ast.TypeFn (ts, r, { row_unsafe = _; row_effects }) ->
+        list ty ts; ty r; opt (list plain) row_effects
     | Ast.TypeNamed s -> plain s
     | Ast.TypeView (s, args) | Ast.TypeIndexed (s, args) ->
         comma s; list static_arg args

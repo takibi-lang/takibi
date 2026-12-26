@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_clock.tkb";
@@ -71,19 +73,19 @@ fn busy_loop_b() { busy_loop_run(BUSY_LOOP_TAG_B); }
 /* The placement test's only control: keep CPU 0 busy until the kernel records
  * an unpinned child's peer sample. The bound makes a missing peer selection
  * a test failure rather than an unending shell wait. */
-fn busy_loop_placement_guard() {
+fn busy_loop_placement_guard() !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = 1;
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8,
-             mask as *u8 as usize, 0, 0) != 0) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
+             mask as *u8 as usize, 0, 0) } != 0) {
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
     let mut state: usize = 0xD1B54A32D192ED03;
     let start_ns: usize = busy_loop_clock_monotonic_ns();
     if (start_ns == 0xFFFFFFFFFFFFFFFF) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
     for round: usize in 0..<PLACEMENT_GUARD_MAX_ROUNDS {
@@ -92,9 +94,9 @@ fn busy_loop_placement_guard() {
             state = state ^ (state >> 7);
             state = state ^ (state << 17);
         }
-        if (svc5(WORKLOAD_PROGRESS_SYSCALL,
-                 ORDINARY_PLACEMENT_GUARD_TAG, 0, 0, 0, 0) == 1) {
-            svc5(WORKLOAD_EXIT_SYSCALL, state & 1, 0, 0, 0, 0);
+        if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL,
+                       ORDINARY_PLACEMENT_GUARD_TAG, 0, 0, 0, 0) == 1) {
+            svc5_plain(WORKLOAD_EXIT_SYSCALL, state & 1, 0, 0, 0, 0);
             return;
         }
         let now_ns: usize = busy_loop_clock_monotonic_ns();
@@ -104,7 +106,7 @@ fn busy_loop_placement_guard() {
             break;
         }
     }
-    svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 private fn busy_loop_clock_monotonic_ns() -> usize  {
@@ -117,21 +119,20 @@ private fn busy_loop_clock_monotonic_ns() -> usize  {
 
 /* Report the placement recorded while the foreground pipeline ran. */
 fn busy_loop_placement_report() !{unsafe} {
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL,
-             ORDINARY_PLACEMENT_REPORT_TAG, 0, 0, 0, 0) != 1) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL,
+                   ORDINARY_PLACEMENT_REPORT_TAG, 0, 0, 0, 0) != 1) {
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
     let line: []const u8 =
         bs"smp placement: BusyBox sleep applet ran on a peer without affinity\n";
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    if (svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize,
-             line.len, 0, 0) != line.len) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (el0_write(1, line) != line.len) {
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
-    svc5(WORKLOAD_EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(WORKLOAD_EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
 /* The peer UART-wake lane needs a second runnable process on CPU 1 while
@@ -141,15 +142,15 @@ fn busy_loop_peer_spin() !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = 2;
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8,
-             mask as *u8 as usize, 0, 0) != 0) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
+             mask as *u8 as usize, 0, 0) } != 0) {
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
     let ready: []const u8 = bs"peer spin: pinned to cpu 1\n";
-    svc5(WRITE_SYSCALL, 1, (unsafe { ready as *u8 }) as usize, ready.len, 0, 0);
+    el0_write(1, ready);
     while (true) {
-        svc5(GETPID_SYSCALL, 0, 0, 0, 0, 0);
+        svc5_plain(GETPID_SYSCALL, 0, 0, 0, 0, 0);
     }
 }
 
@@ -158,18 +159,18 @@ fn busy_loop_peer_spin() !{unsafe} {
  * call names CPU 1, then this process pins itself there before asking to
  * block. */
 fn busy_loop_peer_net_wake() !{unsafe} {
-    let peer_cpu: usize = svc5(
+    let peer_cpu: usize = svc5_plain(
         WORKLOAD_PROGRESS_SYSCALL, PEER_NET_WAKE_TAG, 0, 0, 0, 0);
     if (peer_cpu == 0 || peer_cpu >= 8) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << peer_cpu) as u8;
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8,
-             mask as *u8 as usize, 0, 0) != 0) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
+             mask as *u8 as usize, 0, 0) } != 0) {
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
     while (true) {
@@ -180,33 +181,31 @@ fn busy_loop_peer_net_wake() !{unsafe} {
     }
 
     let waiting: []const u8 = bs"peer NetRx fixture: pinned to cpu 1\n";
-    if (svc5(WRITE_SYSCALL, 1, (unsafe { waiting as *u8 }) as usize,
-             waiting.len, 0, 0) != waiting.len) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (el0_write(1, waiting) != waiting.len) {
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
 
-    let resumed: usize = svc5(
+    let resumed: usize = svc5_plain(
         WORKLOAD_PROGRESS_SYSCALL, PEER_NET_WAKE_TAG, 1, 0, 0, 0);
     if (resumed != 1) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
     let line: []const u8 = bs"workload: peer NetRx waiter resumed on cpu 1\n";
-    if (svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize,
-             line.len, 0, 0) != line.len) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (el0_write(1, line) != line.len) {
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
-    svc5(WORKLOAD_EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(WORKLOAD_EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
-fn busy_loop_run(tag: usize) {
+fn busy_loop_run(tag: usize) !{unsafe} {
     let mut online_mask: [u8; 8];
     match el0_getaffinity(0, online_mask as []u8) {
         El0AffinityResult::Ready => {}
         El0AffinityResult::Failed(code) => {
-            svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+            svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
             return;
         }
     }
@@ -222,12 +221,12 @@ fn busy_loop_run(tag: usize) {
     } else if (tag == BUSY_LOOP_TAG_B) {
         worker_mask[0] = 2;
     } else {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8,
-             worker_mask as *u8 as usize, 0, 0) != 0) {
-        svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
+             worker_mask as *u8 as usize, 0, 0) } != 0) {
+        svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
     let mut state: usize = 0x9E3779B97F4A7C15 ^ tag;
@@ -245,7 +244,7 @@ fn busy_loop_run(tag: usize) {
             state = state ^ (state << 17);
         }
         if (done == 0 || done == 1) {
-            let answer: usize = svc5(
+            let answer: usize = svc5_plain(
                 WORKLOAD_PROGRESS_SYSCALL, tag, state,
                 BUSY_LOOP_ROUND_STEPS, 0, 0);
             /* 2 is the kernel asking this entry to die, so that init has to
@@ -253,16 +252,16 @@ fn busy_loop_run(tag: usize) {
              * only this one. Nothing else here decides to exit: a workload
              * that stopped on its own would prove nothing about init. */
             if (answer == WORKLOAD_ANSWER_EXIT) {
-                svc5(WORKLOAD_EXIT_SYSCALL, 0, 0, 0, 0, 0);
+                svc5_plain(WORKLOAD_EXIT_SYSCALL, 0, 0, 0, 0, 0);
             }
             if (answer == WORKLOAD_ANSWER_SIGTERM) {
-                let pid: usize = svc5(GETPID_SYSCALL, 0, 0, 0, 0, 0);
-                svc5(KILL_SYSCALL, pid, LINUX_SIGTERM, 0, 0, 0);
+                let pid: usize = svc5_plain(GETPID_SYSCALL, 0, 0, 0, 0, 0);
+                svc5_plain(KILL_SYSCALL, pid, LINUX_SIGTERM, 0, 0, 0);
             }
             if (answer == WORKLOAD_ANSWER_WIDEN_AFFINITY) {
-                if (svc5(SETAFFINITY_SYSCALL, 0, 8,
-                         online_mask as *u8 as usize, 0, 0) != 0) {
-                    svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+                if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
+                         online_mask as *u8 as usize, 0, 0) } != 0) {
+                    svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
                     return;
                 }
                 done = 0;
@@ -275,9 +274,9 @@ fn busy_loop_run(tag: usize) {
                 } else {
                     target_mask[0] = 2;
                 }
-                if (svc5(SETAFFINITY_SYSCALL, 0, 8,
-                         target_mask as *u8 as usize, 0, 0) != 0) {
-                    svc5(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
+                if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
+                         target_mask as *u8 as usize, 0, 0) } != 0) {
+                    svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
                     return;
                 }
                 done = 0;
@@ -290,8 +289,8 @@ fn busy_loop_run(tag: usize) {
                 let mut argv: [usize; 2];
                 argv[0] = path as usize;
                 argv[1] = 0;
-                svc5(EXECVE_SYSCALL, path as usize,
-                    argv as *usize as usize, 0, 0, 0);
+                unsafe { svc5(EXECVE_SYSCALL, path as usize,
+                    argv as *usize as usize, 0, 0, 0); }
                 // An allocation failure is transient while another exec is
                 // committing. A successful exec never returns here.
                 done = 0;

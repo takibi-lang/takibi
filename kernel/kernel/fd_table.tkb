@@ -4124,7 +4124,8 @@ private fn fd_context_inspect_stopped(
         pool: *RegionPool(ProcessFdContext) @ contexts, words: ProcessPoolHandleWords)
         -> RegionInspectionProbe(ProcessFdContext)[contexts, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
-    return region_pool_inspect_unproven__ProcessFdContext(pool, &kernel_world_stop, words.address, words.generation);
+    // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
+    return unsafe { region_pool_inspect_unproven__ProcessFdContext(pool, &kernel_world_stop, words.address, words.generation) };
 }
 
 private fn fd_block_inspect_stopped(
@@ -4132,7 +4133,8 @@ private fn fd_block_inspect_stopped(
         pool: *RegionPool(FdBlock) @ blocks, address: usize, generation: usize)
         -> RegionInspectionProbe(FdBlock)[blocks, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
-    return region_pool_inspect_unproven__FdBlock(pool, &kernel_world_stop, address, generation);
+    // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
+    return unsafe { region_pool_inspect_unproven__FdBlock(pool, &kernel_world_stop, address, generation) };
 }
 
 // The diagnostic snapshot covers the first descriptor block only. Absence

@@ -48,6 +48,7 @@ let fact_files = [
   ("rawderef.tsv", "every raw-pointer dereference (#639)");
   ("rawsites.tsv", "raw-authority site count per file (#739)");
   ("externcalls.tsv", "marked extern call count per file (#2137)");
+  ("unsafecalls.tsv", "marked `unsafe fn` call count per file (#2137)");
   ("callgraph.tsv", "the resolved call graph (docs/CALL_GRAPH.md)");
   ("symbols.tsv", "each compiled definition by its symbol, with its direct callees (docs/CALL_GRAPH.md)");
   ("useclosure.tsv", "each file's use edges, then names used from outside its use closure (#1860)");
@@ -113,7 +114,7 @@ let () =
   let forbid_unsafe = ref false in
   let confine_raw_authority = ref false in
   let raw_mint_files = ref [] in
-  let extern_call_files = ref [] and authority_mint_files = ref [] in
+  let extern_call_files = ref [] and unsafe_call_files = ref [] and authority_mint_files = ref [] in
   let execution_model_file = ref "" in
   let diagnostic_event_file = ref "" in
   let device_semantics_files = ref [] in
@@ -171,6 +172,8 @@ let () =
       "a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable)";
     flag "--extern-call-file" Policy ~arg:path (add extern_call_files)
       "a file whose `unsafe` may only call extern functions under --confine-raw-authority (repeatable)";
+    flag "--unsafe-call-file" Policy ~arg:path (add unsafe_call_files)
+      "a file whose `unsafe` may only call an `unsafe fn`, or a built-in that counts as one, under --confine-raw-authority (repeatable)";
     flag "--authority-mint-file" Policy ~arg:path (add authority_mint_files)
       "a file whose `unsafe` may only make an authority (a literal of its type) under --confine-raw-authority (repeatable)";
     flag "--require-execution-model" Policy ~arg:path (set execution_model_file)
@@ -429,7 +432,7 @@ let () =
                    ~policy_files:(List.filter (fun e -> not (Module_scope.is_module_entry e))
                                     (List.rev !device_semantics_files
                                      @ List.rev !raw_mint_files
-                                     @ List.rev !extern_call_files @ List.rev !authority_mint_files)
+                                     @ List.rev !extern_call_files @ List.rev !unsafe_call_files @ List.rev !authority_mint_files)
                                   @ (if !kernel_caller_rules <> "" then [!kernel_caller_rules]
                                      else if !dma_rx_caller_rules <> "" then [!dma_rx_caller_rules]
                                      else [])
@@ -646,9 +649,11 @@ let () =
         Printf.eprintf "Error: %s requires --confine-raw-authority\n" flag;
         exit 1
       end) ["--raw-mint-file", !raw_mint_files; "--extern-call-file", !extern_call_files;
+            "--unsafe-call-file", !unsafe_call_files;
             "--authority-mint-file", !authority_mint_files];
     if !confine_raw_authority then begin
       let narrow = Raw_authority_policy.[extern_calls, !extern_call_files;
+                                         unsafe_calls, !unsafe_call_files;
                                          authority_mints, !authority_mint_files] in
       let errors = Raw_authority_policy.check ~source_program:source_prog
           ~mint_files:(expand "mint list" !raw_mint_files)
@@ -676,10 +681,13 @@ let () =
       List.iter (fun (file, n) -> Printf.fprintf out "%d\t%s\n" n file)
         (Raw_authority_policy.site_counts ~source_program:source_prog ());
       close_out out;
-      let out = open_out (fact "externcalls.tsv") in
-      List.iter (fun (file, n) -> Printf.fprintf out "%d\t%s\n" n file)
-        (Raw_authority_policy.(narrow_counts extern_calls) source_prog);
-      close_out out
+      List.iter (fun (table, kind) ->
+        let out = open_out (fact table) in
+        List.iter (fun (file, n) -> Printf.fprintf out "%d\t%s\n" n file)
+          (Raw_authority_policy.narrow_counts kind source_prog);
+        close_out out)
+        Raw_authority_policy.["externcalls.tsv", extern_calls;
+                              "unsafecalls.tsv", unsafe_calls]
     end;
 
     if facts_on then begin

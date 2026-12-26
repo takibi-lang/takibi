@@ -19,21 +19,24 @@ let declared program = List.fold_left (fun names -> function
    call. A field reached through a raw pointer, and its address, are raw sites
    of their own wherever they stand. *)
 let rec plain (e : Ast.expr) = match e.desc with
-  | Ast.Var _ | IntLit _ | BoolLit _ | EnumVariant _ -> true
+  | Ast.Var _ | IntLit _ | BoolLit _ | EnumVariant _ | SizeOf _ -> true
   | FieldGet (inner, _) | AddrOf inner -> plain inner
   | _ -> false
 
-let is_call externs (e : Ast.expr) = match e.desc with
-  | Ast.Call (name, args) -> Names.mem name externs && List.for_all plain args
+(* One call of what [named] picks. *)
+let is_call named (e : Ast.expr) = match e.desc with
+  | Ast.Call (name, args) -> named name && List.for_all plain args
   | _ -> false
 
 (* The body of the block form, `unsafe { e; }`. *)
-let only_call_block externs (body : Ast.stmt list) = match body with
-  | [{ desc = Ast.Expr e; _ }] -> is_call externs e
+let only_call_block named (body : Ast.stmt list) = match body with
+  | [{ desc = Ast.Expr e; _ }] -> is_call named e
   | _ -> false
 
-let is_wrapper externs (f : Ast.func) = f.is_inline && match f.body with
-  | [{ desc = Ast.UnsafeBlock body; _ }] -> only_call_block externs body
+let is_wrapper externs (f : Ast.func) =
+  let named name = Names.mem name externs in
+  f.is_inline && match f.body with
+  | [{ desc = Ast.UnsafeBlock body; _ }] -> only_call_block named body
   | [{ desc = Ast.Expr { desc = Ast.Unsafe e; _ }; _ }]
-  | [{ desc = Ast.Return (Some { desc = Ast.Unsafe e; _ }); _ }] -> is_call externs e
+  | [{ desc = Ast.Return (Some { desc = Ast.Unsafe e; _ }); _ }] -> is_call named e
   | _ -> false

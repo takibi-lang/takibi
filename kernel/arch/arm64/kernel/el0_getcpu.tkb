@@ -16,7 +16,7 @@ private fn el0_getcpu_output(output: borrow uninit [u8; 4..]) -> El0OutputResult
             El0OutputResult::Failed(code) => true
         } {
     let raw: *u8 = unsafe { output as *u8 };
-    let code: usize = svc5(168, raw as usize, 0, 0, 0, 0);
+    let code: usize = unsafe { svc5(168, raw as usize, 0, 0, 0, 0) };
     if (code == 0) {
         unsafe { assume_init(output[0..<4]); }
         return El0OutputResult::Ready;

@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/lib/private_syscall.tkb";
@@ -51,8 +53,8 @@ const PEER_TRUNCATE_ROUNDS: usize = 400;
 private fn peer_mutate_fail(line: borrow []const u8) !{unsafe, noreturn} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    el0_write(1, line);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     while (true) { }
 }
 
@@ -73,19 +75,19 @@ private fn peer_mutate_back_on_cpu1() {
     }
 }
 
-private fn peer_mutate_wait() {
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+private fn peer_mutate_wait() !{unsafe} {
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         let mut mask: [u8; 8];
         for index: usize in 0..<8 { mask[index] = 0; }
         mask[0] = 1;
-        svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0);
+        unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0); }
         // 300 ms, long enough that the parent is asleep in wait4 first.
         let mut nap: [usize; 2];
         nap[0] = 0;
         nap[1] = 300000000;
-        svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0);
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0); }
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     if (child >= PEER_MUTATE_ERROR_FLOOR) {
         peer_mutate_fail(bs"peer-mutate: fork failed\n");
@@ -93,11 +95,11 @@ private fn peer_mutate_wait() {
     peer_mutate_back_on_cpu1();
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child ||
+    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
         status[0] != 0 || status[1] != 0) {
         peer_mutate_fail(bs"peer-mutate: wait4 did not reap the child with status 0\n");
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_WAIT_TAG, 0, 0, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_WAIT_TAG, 0, 0, 0, 0) != 1) {
         peer_mutate_fail(bs"peer-mutate: wait4 did not both block and reap on a peer\n");
     }
 }
@@ -111,14 +113,14 @@ private fn peer_mutate_wait() {
 private fn peer_mutate_truncate_race() !{unsafe} {
     let path: []const u8 = bs"/peer-truncate\0";
     let path_address: usize = (unsafe { path as *u8 }) as usize;
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         let mut mask: [u8; 8];
         for index: usize in 0..<8 { mask[index] = 0; }
         mask[0] = 1;
-        svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0);
+        unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0); }
         while (true) {
-            svc5(TRUNCATE_SYSCALL, path_address, 0, 0, 0, 0);
+            unsafe { svc5(TRUNCATE_SYSCALL, path_address, 0, 0, 0, 0); }
         }
     }
     if (child >= PEER_MUTATE_ERROR_FLOOR) {
@@ -126,21 +128,21 @@ private fn peer_mutate_truncate_race() !{unsafe} {
     }
     peer_mutate_back_on_cpu1();
     for round: usize in 0..<PEER_TRUNCATE_ROUNDS {
-        let fd: usize = svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
-                             path_address, LINUX_O_CREAT_WRONLY, 0x180, 0);
+        let fd: usize = unsafe { svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
+                             path_address, LINUX_O_CREAT_WRONLY, 0x180, 0) };
         if (fd >= PEER_MUTATE_ERROR_FLOOR) {
             peer_mutate_fail(bs"peer-mutate: /peer-truncate did not open\n");
         }
-        svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
-        if (svc5(UNLINKAT_SYSCALL, LINUX_AT_FDCWD, path_address,
-                 0, 0, 0) != 0) {
+        svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+        if (unsafe { svc5(UNLINKAT_SYSCALL, LINUX_AT_FDCWD, path_address,
+                 0, 0, 0) } != 0) {
             peer_mutate_fail(bs"peer-mutate: /peer-truncate did not unlink\n");
         }
     }
-    svc5(KILL_SYSCALL, child, LINUX_SIGKILL, 0, 0, 0);
+    svc5_plain(KILL_SYSCALL, child, LINUX_SIGKILL, 0, 0, 0);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child) {
+    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child) {
         peer_mutate_fail(bs"peer-mutate: the truncate child was not reaped\n");
     }
 }
@@ -149,7 +151,7 @@ fn peer_mutate() !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = 2;
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) != 0) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
         peer_mutate_fail(bs"peer-mutate: cpu 1 alone was refused\n");
     }
     let mut here: usize = peer_mutate_cpu();
@@ -161,48 +163,48 @@ fn peer_mutate() !{unsafe} {
     }
     let made: []const u8 = bs"/peer-mutate\0";
     let moved: []const u8 = bs"/peer-mutated\0";
-    if (svc5(MKDIRAT_SYSCALL, LINUX_AT_FDCWD, (unsafe { made as *u8 }) as usize, 0x1ED,
-             0, 0) != 0) {
+    if (unsafe { svc5(MKDIRAT_SYSCALL, LINUX_AT_FDCWD, made as *u8 as usize, 0x1ED,
+             0, 0) } != 0) {
         peer_mutate_fail(bs"peer-mutate: mkdirat failed\n");
     }
-    if (svc5(RENAMEAT_SYSCALL, LINUX_AT_FDCWD, (unsafe { made as *u8 }) as usize,
-             LINUX_AT_FDCWD, (unsafe { moved as *u8 }) as usize, 0) != 0) {
+    if (unsafe { svc5(RENAMEAT_SYSCALL, LINUX_AT_FDCWD, made as *u8 as usize,
+             LINUX_AT_FDCWD, moved as *u8 as usize, 0) } != 0) {
         peer_mutate_fail(bs"peer-mutate: renameat failed\n");
     }
-    if (svc5(UNLINKAT_SYSCALL, LINUX_AT_FDCWD, (unsafe { moved as *u8 }) as usize,
-             LINUX_AT_REMOVEDIR, 0, 0) != 0) {
+    if (unsafe { svc5(UNLINKAT_SYSCALL, LINUX_AT_FDCWD, moved as *u8 as usize,
+             LINUX_AT_REMOVEDIR, 0, 0) } != 0) {
         peer_mutate_fail(bs"peer-mutate: unlinkat failed\n");
     }
     let file: []const u8 = bs"/mutable.txt\0";
     let mut original: [u8; 64];
-    let read_fd: usize = svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
-                              (unsafe { file as *u8 }) as usize, 0, 0, 0);
+    let read_fd: usize = unsafe { svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
+                              file as *u8 as usize, 0, 0, 0) };
     if (read_fd >= PEER_MUTATE_ERROR_FLOOR) {
         peer_mutate_fail(bs"peer-mutate: /mutable.txt did not open for reading\n");
     }
     let length: usize = peer_mutate_read(read_fd, original as []u8);
-    svc5(CLOSE_SYSCALL, read_fd, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, read_fd, 0, 0, 0, 0);
     if (length == 0 || length >= 64) {
         peer_mutate_fail(bs"peer-mutate: /mutable.txt was not a small file\n");
     }
     if (length < 64) {
-        let write_fd: usize = svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
-                                   (unsafe { file as *u8 }) as usize, LINUX_O_WRONLY, 0, 0);
+        let write_fd: usize = unsafe { svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
+                                   file as *u8 as usize, LINUX_O_WRONLY, 0, 0) };
         if (write_fd >= PEER_MUTATE_ERROR_FLOOR) {
             peer_mutate_fail(bs"peer-mutate: /mutable.txt did not open for writing\n");
         }
-        let wrote: usize = svc5(WRITE_SYSCALL, write_fd,
-                                original[0..<length] as *u8 as usize, length, 0, 0);
-        svc5(CLOSE_SYSCALL, write_fd, 0, 0, 0, 0);
+        let wrote: usize = unsafe { svc5(WRITE_SYSCALL, write_fd,
+                                original[0..<length] as *u8 as usize, length, 0, 0) };
+        svc5_plain(CLOSE_SYSCALL, write_fd, 0, 0, 0, 0);
         if (wrote != length) {
             peer_mutate_fail(bs"peer-mutate: the write back to /mutable.txt failed\n");
         }
-        if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_MUTATION_TAG, 0, 0, 0, 0) != 1) {
+        if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_MUTATION_TAG, 0, 0, 0, 0) != 1) {
             peer_mutate_fail(bs"peer-mutate: the four mutations did not all complete on a peer\n");
         }
         peer_mutate_wait();
         peer_mutate_truncate_race();
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     } else {
         peer_mutate_fail(bs"peer-mutate: read length exceeded buffer\n");
     }

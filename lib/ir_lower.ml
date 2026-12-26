@@ -79,7 +79,7 @@ let rec bare t = match shape t with
   | TypeView (s, _) -> TypeView (s, [])
   | TypeVariant (s, _, targs) -> TypeVariant (s, [], List.map bare targs)
   | TypeTuple ts -> TypeTuple (List.map bare ts)
-  | TypeFn (args, ret, _) -> TypeFn (List.map bare args, bare ret, None)
+  | TypeFn (args, ret, _) -> TypeFn (List.map bare args, bare ret, safe_row None)
   | t -> t
 
 (* `*io T` and `*T` are different: their accesses are. *)

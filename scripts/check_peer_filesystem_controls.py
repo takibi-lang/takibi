@@ -84,22 +84,22 @@ def problems(tree: dict[str, str]) -> list[str]:
     # The literal pin appears in the console writer too, so the reader's is
     # named by the line that follows only it.
     reader_pin = ("if (peer_pin(peer_cpu) == false) "
-                  "{ svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }\n"
+                  "{ svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }\n"
                   "    // Do not spend the bounded read attempts")
     if reader_pin not in payload:
         result.append("the peer reader no longer pins itself to the cpu its "
                       "progress handler names")
     core_reader_pin = (
         "if (peer_pin(0) == false) "
-        "{ svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }\n"
+        "{ svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }\n"
         "    while (peer_read_cpu() != 0) {}")
     if core_reader_pin not in payload:
         result.append("the competing reader still assumes an unset affinity "
                       "mask keeps it on core 0")
     core_ready_call = (
-        "if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG,")
+        "if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG,")
     peer_ready_call = (
-        "if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_READ_READY_TAG,")
+        "if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_READ_READY_TAG,")
     if core_ready_call not in payload:
         result.append("the core reader no longer waits for the peer's pinned "
                       "arrival")
@@ -177,18 +177,18 @@ def main() -> int:
             "kernel/kernel/process.tkb",
             "return (kernel_process_online_mask() & (1 << bit)) != 0;",
             "return cpu == 0;"),
-        "reader pin": ("kernel/arch/arm64/kernel/peer_read.tkb", "if (peer_pin(peer_cpu) == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }\n    // Do not spend the bounded read attempts", "// Do not spend the bounded read attempts"),
+        "reader pin": ("kernel/arch/arm64/kernel/peer_read.tkb", "if (peer_pin(peer_cpu) == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }\n    // Do not spend the bounded read attempts", "// Do not spend the bounded read attempts"),
         "core reader pin": (
             "kernel/arch/arm64/kernel/peer_read.tkb",
-            "if (peer_pin(0) == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }\n    while (peer_read_cpu() != 0) {}",
+            "if (peer_pin(0) == false) { svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0); }\n    while (peer_read_cpu() != 0) {}",
             "while (peer_read_cpu() != 0) {}"),
         "core reader start gate": (
             "kernel/arch/arm64/kernel/peer_read.tkb",
-            "if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG,",
+            "if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG,",
             "if (false) {"),
         "peer reader start gate": (
             "kernel/arch/arm64/kernel/peer_read.tkb",
-            "if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_READ_READY_TAG,",
+            "if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_READ_READY_TAG,",
             "if (false) {"),
         "qemu stop": ("scripts/run_kernel_qemutest.sh", "--stop-marker", "--old-stop-marker"),
     }

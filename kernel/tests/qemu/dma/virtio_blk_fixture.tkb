@@ -147,14 +147,14 @@ fn dma_fixture_authority(cpu_expected: bool) {
 
 fn dma_fixture_attach_registers(phase: borrow BootPhase[boot]) !{unsafe} {
     let address: usize = (&dma_fixture_register_file[0]) as usize;
-    let RegionBytes::Assumed(registers) = region_bytes_assume(
-        address, DMA_FIXTURE_REGISTER_BYTES) else {};
+    let RegionBytes::Assumed(registers) = unsafe { region_bytes_assume(
+        address, DMA_FIXTURE_REGISTER_BYTES) } else {};
     match io_handle_attach(&virtio_blk_regs, registers) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "register window"); }
     }
-    let RegionBytes::Assumed(device) = region_bytes_assume(
-        address, DMA_FIXTURE_REGISTER_BYTES) else {};
+    let RegionBytes::Assumed(device) = unsafe { region_bytes_assume(
+        address, DMA_FIXTURE_REGISTER_BYTES) } else {};
     match io_handle_attach(&dma_fixture_registers, device) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "device window"); }
@@ -168,13 +168,13 @@ fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) !{unsafe} {
         QemuAttach::Refused => { dma_fixture_require(false, "GIC window"); }
     }
     let address: usize = (&dma_fixture_net_register_file[0]) as usize;
-    let RegionBytes::Assumed(registers) = region_bytes_assume(address, DMA_FIXTURE_REGISTER_BYTES) else {};
+    let RegionBytes::Assumed(registers) = unsafe { region_bytes_assume(address, DMA_FIXTURE_REGISTER_BYTES) } else {};
     match io_handle_attach(&virtio_net_regs, registers) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "net register window"); }
     }
-    let RegionBytes::Assumed(device) = region_bytes_assume(
-        address, DMA_FIXTURE_REGISTER_BYTES) else {};
+    let RegionBytes::Assumed(device) = unsafe { region_bytes_assume(
+        address, DMA_FIXTURE_REGISTER_BYTES) } else {};
     match io_handle_attach(&dma_fixture_net_registers, device) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "net device window"); }

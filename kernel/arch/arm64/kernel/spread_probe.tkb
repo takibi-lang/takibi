@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/lib/private_syscall.tkb";
 
@@ -57,12 +59,12 @@ const SPREAD_NO_CPU: usize = 250;
 private fn spread_say(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+    el0_write(1, line);
 }
 
 private fn spread_fail(line: borrow []const u8) {
     spread_say(line);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 private fn spread_cpu() -> usize  {
@@ -88,11 +90,11 @@ private fn spread_spin(chunks: usize) -> usize {
     return cpu;
 }
 
-private fn spread_set_mask(pid: usize, low: u8) -> bool {
+private fn spread_set_mask(pid: usize, low: u8) -> bool !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = low;
-    return svc5(SETAFFINITY_SYSCALL, pid, 8, mask as *u8 as usize, 0, 0) == 0;
+    return unsafe { svc5(SETAFFINITY_SYSCALL, pid, 8, mask as *u8 as usize, 0, 0) } == 0;
 }
 
 // The exit status is its final CPU. The kernel observation, not an early
@@ -106,19 +108,19 @@ private fn spread_leave_child() {
     }
     let last: usize = spread_cpu();
     if (acc == 0 || last > 15) {
-        svc5(EXIT_SYSCALL, SPREAD_NO_CPU, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, SPREAD_NO_CPU, 0, 0, 0, 0);
     }
-    svc5(EXIT_SYSCALL, last, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, last, 0, 0, 0, 0);
 }
 
-private fn spread_leave() {
+private fn spread_leave() !{unsafe} {
     // Pinned to CPU 1 first, so the child inherits CPU 1 and nothing can
     // take it while this process runs there; the next mask is what decides
     // where it starts.
     if (spread_set_mask(0, 2) == false) {
         spread_fail(bs"spread: cpu 1 alone was refused\n");
     }
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { spread_leave_child(); }
     if (child >= SPREAD_ERROR_FLOOR) {
         spread_fail(bs"spread: fork failed\n");
@@ -133,8 +135,8 @@ private fn spread_leave() {
     if (here != 1) {
         spread_fail(bs"spread: the parent never returned to cpu 1\n");
     }
-    let probe: usize = svc5(WORKLOAD_PROGRESS_SYSCALL, STACK_OWNER_PROBE_TAG,
-                            child, 0, 0, 0);
+    let probe: usize = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, STACK_OWNER_PROBE_TAG,
+                                  child, 0, 0, 0);
     if (probe == 0) {
         spread_fail(bs"spread: the child was not Ready with an unowned stack\n");
     }
@@ -147,18 +149,18 @@ private fn spread_leave() {
     spread_say(bs"spread: a Ready process was refused while another cpu owned its stack, and taken once it was released\n");
     // Before arming, neither a premature poll nor a non-child can claim
     // the protocol. A second arm below must also be refused.
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, SPREAD_TIMER_PROBE_TAG,
-             child, 0, 0, 0) < SPREAD_ERROR_FLOOR ||
-        svc5(WORKLOAD_PROGRESS_SYSCALL, SPREAD_TIMER_PROBE_TAG,
-             0, 1, 0, 0) < SPREAD_ERROR_FLOOR) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, SPREAD_TIMER_PROBE_TAG,
+                   child, 0, 0, 0) < SPREAD_ERROR_FLOOR ||
+        svc5_plain(WORKLOAD_PROGRESS_SYSCALL, SPREAD_TIMER_PROBE_TAG,
+                   0, 1, 0, 0) < SPREAD_ERROR_FLOOR) {
         spread_fail(bs"spread: the timer observation accepted an invalid request\n");
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, SPREAD_TIMER_PROBE_TAG,
-             child, 1, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, SPREAD_TIMER_PROBE_TAG,
+                   child, 1, 0, 0) != 1) {
         spread_fail(bs"spread: the EL0 timer observation could not be armed\n");
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, SPREAD_TIMER_PROBE_TAG,
-             child, 1, 0, 0) < SPREAD_ERROR_FLOOR) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, SPREAD_TIMER_PROBE_TAG,
+                   child, 1, 0, 0) < SPREAD_ERROR_FLOOR) {
         spread_fail(bs"spread: the timer observation accepted a repeated arm\n");
     }
     let mut nap: [usize; 2];
@@ -166,20 +168,20 @@ private fn spread_leave() {
     nap[1] = SPREAD_LEAVE_POLL_NS;
     let mut observed: bool = false;
     for poll: usize in 0..<SPREAD_LEAVE_WATCHDOG_POLLS {
-        let result: usize = svc5(WORKLOAD_PROGRESS_SYSCALL,
-                                 SPREAD_TIMER_PROBE_TAG, child, 0, 0, 0);
+        let result: usize = svc5_plain(WORKLOAD_PROGRESS_SYSCALL,
+                                       SPREAD_TIMER_PROBE_TAG, child, 0, 0, 0);
         if (result == 2) { observed = true; break; }
         if (result != 0) {
             spread_fail(bs"spread: the EL0 timer observation was refused\n");
         }
-        svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0);
+        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0); }
     }
     if (observed == false) {
         spread_fail(bs"spread: the child never completed EL0 timer ToIdle\n");
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child ||
+    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
         status[0] != 0) {
         spread_fail(bs"spread: the spinning child was not reaped as an exit\n");
     }
@@ -189,11 +191,11 @@ private fn spread_leave() {
     spread_say(bs"spread: a child spinning without a syscall left the cpu its mask stopped naming\n");
 }
 
-fn spread_probe() {
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+fn spread_probe() !{unsafe} {
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         let child_cpu: usize = spread_spin(SPREAD_CHILD_CHUNKS);
-        svc5(EXIT_SYSCALL, child_cpu, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, child_cpu, 0, 0, 0, 0);
     }
     if (child >= SPREAD_ERROR_FLOOR) {
         spread_fail(bs"spread: fork failed\n");
@@ -201,7 +203,7 @@ fn spread_probe() {
     let parent_cpu: usize = spread_spin(SPREAD_PARENT_CHUNKS);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child ||
+    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
         status[0] != 0) {
         spread_fail(bs"spread: the child was not reaped as an exit\n");
     }
@@ -214,5 +216,5 @@ fn spread_probe() {
     }
     spread_say(bs"spread: two unpinned compute-bound processes ended on different cpus\n");
     spread_leave();
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

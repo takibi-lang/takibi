@@ -600,7 +600,8 @@ private fn page_frames_give(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fs
 private fn page_frames_reclaim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn],
         pool: borrow &mut BootPagePool, extents: borrow region(PageExtent)[eb, en],
         physical: usize, count: usize) -> bool !{unsafe} {
-    match memory_map_frames(physical, count) {
+    // page_extent_frames_give refuses pages whose permission is in place.
+    match unsafe { memory_map_frames(physical, count) } {
         RegionTyped(PageFrame)::Misaligned(bytes) => {
             region_release(bytes);
             return false;
@@ -1405,7 +1406,8 @@ fn page_allocator_init() !{unsafe} {
     // region claims without the atomic step.
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
     let pool = memory_map_pool_record_unlocked(unlocked);
-    let RegionOf(PageMeta)::Taken(boot) = region_of_unlocked(page_bootstrap_meta) else {
+    // No other core or handler runs yet that could claim the same array.
+    let RegionOf(PageMeta)::Taken(boot) = unsafe { region_of_unlocked(page_bootstrap_meta) } else {
         RegionOf(PageMeta)::Gone => {
             locked_cell_give_unlocked(&boot_page_pool_cell, unlocked);
             return;
@@ -1435,10 +1437,12 @@ fn page_allocator_init() !{unsafe} {
 // The bootstrap pages' permissions, every one in its place (#746).
 private fn page_allocator_init_frames(g: borrow LockedCellUnlocked[&boot_page_pool_cell])
         !{unsafe} {
-    let RegionOf(u8)::Taken(tags) = region_of_unlocked(page_bootstrap_frame_tags) else {
+    // As in page_allocator_init: nothing else runs yet.
+    let RegionOf(u8)::Taken(tags) = unsafe { region_of_unlocked(page_bootstrap_frame_tags) } else {
         RegionOf(u8)::Gone => { kernel_invariant_stop(); return; }
     };
-    match memory_map_frames(usable_ram_start, BOOTSTRAP_PAGE_COUNT) {
+    // The bootstrap pages, once, before anything takes one.
+    match unsafe { memory_map_frames(usable_ram_start, BOOTSTRAP_PAGE_COUNT) } {
         RegionTyped(PageFrame)::Misaligned(bytes) => {
             region_release(bytes);
             region_release(tags);
@@ -1526,9 +1530,10 @@ fn page_allocator_apply_memory(memory: FdtMemoryMap)
         locked_cell_give_unlocked(&boot_page_pool_cell, unlocked);
         return PageAllocatorMemoryResult::Invalid;
     }
-    // The one place RAM becomes the allocator's own metadata.
+    // The one place RAM becomes the allocator's own metadata. The plan chose
+    // the range inside RAM and clear of everything in use.
     let RegionBytes::Assumed(bytes) =
-        memory_map_metadata_bytes(plan.base, plan.span) else {};
+        unsafe { memory_map_metadata_bytes(plan.base, plan.span) } else {};
     let RegionSplit(u8)::Split(meta_split) = region_split(bytes, plan.metadata_bytes) else {
         RegionSplit(u8)::TooShort(whole) => {
             region_release(whole);
@@ -1628,8 +1633,9 @@ fn page_allocator_apply_memory(memory: FdtMemoryMap)
     pool.available_walk_ticks = (counter_read() - walk_started) as usize;
     // The bootstrap places are retired: every bootstrap page is in an
     // extent's places now, or out with an owner that gives it back there
-    // by address. The store's bootstrap array becomes an empty one.
-    match memory_map_frames(usable_ram_start, 0) {
+    // by address. The store's bootstrap array becomes an empty one. No page is
+    // named here.
+    match unsafe { memory_map_frames(usable_ram_start, 0) } {
         RegionTyped(PageFrame)::Misaligned(no_bytes) => {
             region_release(no_bytes);
             places_keep(slots);
@@ -1969,7 +1975,8 @@ private fn page_extent_frames_install(metas: borrow region(PageMeta)[mb, mn],
         slots: borrow slots(PageExtentFrames)[sb, sn], j: usize @ s,
         start: usize, pages: usize, first_index: usize,
         tags: sink region(u8)[tb, tn]) -> bool !{unsafe} {
-    match memory_map_frames(start, pages) {
+    // One extent's pages, once, when its places are built.
+    match unsafe { memory_map_frames(start, pages) } {
         RegionTyped(PageFrame)::Misaligned(bytes) => {
             region_release(bytes);
             region_release(tags);

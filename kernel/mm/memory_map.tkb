@@ -40,21 +40,23 @@ fn memory_map_pool_record_unlocked(g: borrow LockedCellUnlocked[&boot_page_pool_
 // The runtime page metadata's bytes: `span` bytes at `base`, which
 // page_allocator_plan_metadata chose inside RAM the DTB reported, clear of
 // the live DTB and of the bootstrap pages in use. Minted once, at boot.
-fn memory_map_metadata_bytes(base: usize, span: usize) -> RegionBytes !{unsafe} {
-    return region_bytes_assume(base, span);
+// Unsafe: the caller shows that.
+unsafe fn memory_map_metadata_bytes(base: usize, span: usize) -> RegionBytes !{unsafe} {
+    // The caller's condition, passed on.
+    return unsafe { region_bytes_assume(base, span) };
 }
 
 // No bytes at all, for an empty array (the page allocator's places before
 // and after the bootstrap window). Nothing can be reached through it.
 fn memory_map_empty_bytes() -> RegionBytes !{unsafe} {
-    return region_bytes_assume((&boot_page_pool_cell) as usize, 0);
+    return unsafe { region_bytes_assume((&boot_page_pool_cell) as usize, 0) };
 }
 
 // An empty extent table, the allocator's until memory is applied. It holds
 // no bytes, so nothing can be reached through it.
 fn memory_map_empty_extents() -> RegionTyped(PageExtent) !{unsafe} {
     let RegionBytes::Assumed(none) =
-        region_bytes_assume((&boot_page_pool_cell) as usize, 0) else {};
+        unsafe { region_bytes_assume((&boot_page_pool_cell) as usize, 0) } else {};
     return region_bytes_typed__PageExtent(none);
 }
 
@@ -71,9 +73,11 @@ fn memory_map_metadata_records(bytes: sink region(u8)[c, n])
 // `count` pages of RAM from `base` as page permissions: the bootstrap
 // pages and each discovered extent, once, when the allocator builds their
 // places; and a transferred page or run its holder gives back by address
-// (see the limitations above).
-fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame) !{unsafe} {
-    let RegionBytes::Assumed(bytes) = region_bytes_assume(base, count * PAGE_SIZE) else {};
+// (see the limitations above). Unsafe: the caller shows that the pages are
+// one of these, and that nobody else has their permission.
+unsafe fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame) !{unsafe} {
+    // The caller's condition, passed on.
+    let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume(base, count * PAGE_SIZE) } else {};
     return region_bytes_typed__PageFrame(bytes);
 }
 

@@ -53,9 +53,7 @@ let source_assertions = unsafe_scopes
     ~in_block:(fun body -> not (Init_state.assume_init_only_stmts body))
 
 (* GitHub issue #637 stage 3: the built-in that turns an address into a
-   byte region is a mint wherever it is called. Its `unsafe` effect makes a
-   caller declare it, but a call is not a local unsafe assertion, so it is
-   counted here by name. *)
+   byte region is a mint wherever it is called, so it is counted by name. *)
 let address_mint_builtins = [ "region_bytes_assume" ]
 
 (* GitHub issue #989 (#567 Stage 3): a raw atomic intrinsic call makes a
@@ -149,14 +147,36 @@ let sites_of ~in_expr ~in_block program =
     Sites.add (Ast.source_file_of_loc loc, loc.Lexing.pos_lnum, loc.pos_cnum) () sites)
     Sites.empty
 
+let call_assertions calls = sites_of ~in_expr:(Extern_call.is_call calls)
+    ~in_block:(Extern_call.only_call_block calls)
+
 let extern_calls = {
   flag = "--extern-call-file";
   only = "one call of an extern function with plain arguments";
   no_grant = "marks no extern call";
   assertions = (fun program ->
     let externs = Extern_call.declared program in
-    sites_of ~in_expr:(Extern_call.is_call externs)
-      ~in_block:(Extern_call.only_call_block externs) program) }
+    call_assertions (fun name -> Extern_call.Names.mem name externs) program) }
+
+(* What asks its caller for a proof and has a body or a lowering of its own: an
+   `unsafe fn` of the program, a built-in that counts as one, and a region
+   operation that does. *)
+let asks_its_caller program =
+  let declared = List.fold_left (fun names -> function
+    | Ast.FuncDef { is_unsafe = true; name; _ } -> Extern_call.Names.add name names
+    | _ [@catch_all "declares no `unsafe fn` with a body"] -> names) Extern_call.Names.empty program in
+  fun name -> Extern_call.Names.mem name declared
+    || Language_words.builtin_condition name <> None
+    || name = "region_of_unlocked"
+    || match Region_spec.find name with Some row -> row.unproven | None -> false
+
+(* A listed file still may not call what is counted by name above: those calls
+   stay in the mint files. *)
+let unsafe_calls = {
+  flag = "--unsafe-call-file";
+  only = "one call of an `unsafe fn` with plain arguments";
+  no_grant = "marks no call of an `unsafe fn`";
+  assertions = (fun program -> call_assertions (asks_its_caller program) program) }
 
 (* The making of an authority (Ir_mint). A literal of another type under an
    `unsafe` is an unnecessary one, which the compiler refuses. *)
@@ -239,10 +259,11 @@ let check ?(source_program = []) ?(narrow = []) ~mint_files () =
 (* GitHub issue #739: every counted raw site, declared or not, keyed by its
    normalized source file. The compiler's own virtual files are left out:
    they are never a mint-list entry. An `unsafe` of a narrow kind is counted
-   by [narrow_counts], not here. *)
+   by [narrow_counts], not here, and one that holds only a call counted by
+   name counts once, as that call. *)
 let site_counts ?(source_program = []) () =
   let narrow = List.map (fun kind -> kind.assertions source_program)
-      [extern_calls; authority_mints] in
+      [extern_calls; unsafe_calls; authority_mints] in
   let files =
     List.map (fun site -> site.Type_inf.raw_file) (Type_inf.raw_deref_sites ())
     @ List.map (fun (loc, _) -> Ast.source_file_of_loc loc)

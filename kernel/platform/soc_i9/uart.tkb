@@ -21,8 +21,9 @@ const SOC_I9_UART_BASE: usize = 0x10000000;
 const SOC_I9_UART_BYTES: usize = 0x100;
 
 fn platform_init(phase: borrow BootPhase[boot]) !{unsafe} {
+    // The board's own UART window, attached here only.
     let RegionBytes::Assumed(window) =
-        region_bytes_assume(SOC_I9_UART_BASE, SOC_I9_UART_BYTES) else {};
+        unsafe { region_bytes_assume(SOC_I9_UART_BASE, SOC_I9_UART_BYTES) } else {};
     match io_handle_attach(&uart, window) {
         IoAttach::TooSmall => { kernel_invariant_stop(); }
         IoAttach::Attached => {}

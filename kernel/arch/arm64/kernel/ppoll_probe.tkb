@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 
 /* A ppoll on the terminal beside a runnable process. A static-PIE EL0
@@ -58,47 +60,47 @@ const PPOLL_PROBE_PAUSE: usize = 65536;
 private fn ppoll_probe_say(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+    el0_write(1, line);
 }
 
 // GitHub issue #902: the child waits on a dup of fd 0, not on fd 0 itself,
 // and reads through it: readiness and reads follow the descriptor's object,
 // the terminal, whatever its number. A kernel that looked at fd 0 only
 // answered this ppoll 0 at once, and the child exited 1.
-private fn ppoll_probe_child() {
-    let terminal: usize = svc5(DUP3_SYSCALL, 0, PPOLL_PROBE_DUP_FD, 0, 0, 0);
+private fn ppoll_probe_child() !{unsafe} {
+    let terminal: usize = svc5_plain(DUP3_SYSCALL, 0, PPOLL_PROBE_DUP_FD, 0, 0, 0);
     if (terminal != PPOLL_PROBE_DUP_FD) {
-        svc5(EXIT_SYSCALL, 4, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 4, 0, 0, 0, 0);
     }
     let mut pollfd: [u8; 8];
     for index: usize in 0..<8 { pollfd[index] = 0; }
     pollfd[0] = terminal as u8;
     pollfd[4] = POLLIN;
     let mut byte: [u8; 1];
-    let ready: usize = svc5(PPOLL_SYSCALL, pollfd as *u8 as usize, 1, 0, 0, 0);
+    let ready: usize = unsafe { svc5(PPOLL_SYSCALL, pollfd as *u8 as usize, 1, 0, 0, 0) };
     if (ready != 1 || (pollfd[6] & POLLIN) == 0) {
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     let read_failed: bool = match el0_read(terminal, byte as []u8) { El0ReadResult::Read(count) => { count != 1 } El0ReadResult::Failed(code) => { true } };
     if (read_failed) {
-        svc5(EXIT_SYSCALL, 2, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 2, 0, 0, 0, 0);
     }
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
 // pause(): no fds, no timeout, no mask. Only a signal ends it, and this
 // child catches none, so its only way out is the parent's SIGTERM.
-private fn ppoll_probe_pause_child() {
-    svc5(PPOLL_SYSCALL, 0, 0, 0, 0, 0);
-    svc5(EXIT_SYSCALL, 3, 0, 0, 0, 0);
+private fn ppoll_probe_pause_child() !{unsafe} {
+    unsafe { svc5(PPOLL_SYSCALL, 0, 0, 0, 0, 0); }
+    svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
 }
 
-private fn ppoll_probe_pause() {
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+private fn ppoll_probe_pause() !{unsafe} {
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { ppoll_probe_pause_child(); }
     if (child >= PPOLL_PROBE_ERROR_FLOOR) {
         ppoll_probe_say(bs"ppoll-probe: pause fork failed\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     // The driver types this byte once the kernel says the pause blocked.
     let mut byte: [u8; 1];
@@ -106,28 +108,28 @@ private fn ppoll_probe_pause() {
     if (read_failed) {
         ppoll_probe_say(bs"ppoll-probe: pause read failed\n");
     }
-    svc5(KILL_SYSCALL, child, SIGTERM, 0, 0, 0);
+    svc5_plain(KILL_SYSCALL, child, SIGTERM, 0, 0, 0);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    let reaped: usize = svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0,
-                             0, 0);
+    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0,
+                             0, 0) };
     // Linux's status word for a SIGTERM end: the signal in the low byte.
     // 128 + SIGTERM in the exit byte was this kernel's wrong form until
     // GitHub issue #882, and is no longer accepted.
     if (reaped == child && status[0] as usize == SIGTERM && status[1] == 0) {
         ppoll_probe_say(
             bs"ppoll-probe: pause() blocked until SIGTERM ended it\n");
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     ppoll_probe_say(bs"ppoll-probe: pause() did not end by SIGTERM\n");
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 // GitHub issue #1221: the terminal is writable when its transmit queue has
 // room, and poll says so. fd 1 is the console here; a 1 s timeout gives the
 // queue time to drain should a burst of boot output have filled it. A
 // kernel that never reported POLLOUT answered 0 after the timeout.
-private fn ppoll_probe_writable() {
+private fn ppoll_probe_writable() !{unsafe} {
     // One little-endian pollfd between two eight-byte sentinels.
     let canary: usize = 0xA5A5A5A5A5A5A5A5;
     let inputs: usize = 1 | ((POLLOUT as usize) << 32);
@@ -139,13 +141,13 @@ private fn ppoll_probe_writable() {
     let mut timeout: [usize; 2];
     timeout[0] = 1;
     timeout[1] = 0;
-    let ready: usize = svc5(PPOLL_SYSCALL, pollfd, 1,
-                            timeout as *usize as usize, 0, 0);
+    let ready: usize = unsafe { svc5(PPOLL_SYSCALL, pollfd, 1,
+                            timeout as *usize as usize, 0, 0) };
     let expected: usize = inputs | ((POLLOUT as usize) << 48);
     if (ready != 1 || guarded[0] != canary || guarded[1] != expected ||
             guarded[2] != canary) {
         ppoll_probe_say(bs"ppoll-probe: unexpected POLLOUT result or write extent\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     ppoll_probe_say(bs"ppoll-probe: the terminal reported POLLOUT\n");
 }
@@ -154,12 +156,12 @@ private fn ppoll_probe_writable() {
 // descriptor; both answer POLLIN | POLLOUT and the call counts two. Linux
 // reports DEFAULT_POLLMASK whatever the access mode, so the read-only zero
 // device is writable to poll too.
-private fn ppoll_probe_devices() {
-    let zero: usize = svc5(OPENAT_SYSCALL, 0, "/dev/zero" as *u8 as usize, 0, 0, 0);
-    let null: usize = svc5(OPENAT_SYSCALL, 0, "/dev/null" as *u8 as usize, O_RDWR, 0, 0);
+private fn ppoll_probe_devices() !{unsafe} {
+    let zero: usize = unsafe { svc5(OPENAT_SYSCALL, 0, "/dev/zero" as *u8 as usize, 0, 0, 0) };
+    let null: usize = unsafe { svc5(OPENAT_SYSCALL, 0, "/dev/null" as *u8 as usize, O_RDWR, 0, 0) };
     if (zero >= PPOLL_PROBE_ERROR_FLOOR || null >= PPOLL_PROBE_ERROR_FLOOR) {
         ppoll_probe_say(bs"ppoll-probe: opening /dev/zero or /dev/null failed\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     let mut pollfds: [u8; 16];
     for index: usize in 0..<16 { pollfds[index] = 0; }
@@ -168,43 +170,43 @@ private fn ppoll_probe_devices() {
     pollfds[8] = (null & 0xFF) as u8;
     pollfds[12] = POLLIN | POLLOUT;
     // No timeout: both are ready, so the call returns at once, as Linux's.
-    let ready: usize = svc5(PPOLL_SYSCALL, pollfds as *u8 as usize, 2, 0, 0, 0);
-    svc5(CLOSE_SYSCALL, zero, 0, 0, 0, 0);
-    svc5(CLOSE_SYSCALL, null, 0, 0, 0, 0);
+    let ready: usize = unsafe { svc5(PPOLL_SYSCALL, pollfds as *u8 as usize, 2, 0, 0, 0) };
+    svc5_plain(CLOSE_SYSCALL, zero, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, null, 0, 0, 0, 0);
     if (ready != 2 || pollfds[6] != (POLLIN | POLLOUT) || pollfds[7] != 0 ||
             pollfds[14] != (POLLIN | POLLOUT) || pollfds[15] != 0) {
         ppoll_probe_say(bs"ppoll-probe: /dev/zero or /dev/null was not POLLIN | POLLOUT\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     ppoll_probe_say(bs"ppoll-probe: /dev/zero and /dev/null reported POLLIN | POLLOUT\n");
 }
 
-private fn ppoll_probe_timed() {
+private fn ppoll_probe_timed() !{unsafe} {
     let mut fds: [u8; 8];
     for index: usize in 0..<8 { fds[index] = 0; }
-    if (svc5(PIPE2_SYSCALL, fds as *u8 as usize, 0, 0, 0, 0) != 0) {
+    if (unsafe { svc5(PIPE2_SYSCALL, fds as *u8 as usize, 0, 0, 0, 0) } != 0) {
         ppoll_probe_say(bs"ppoll-probe: timed pipe2 failed\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     let read_fd: usize = fds[0] as usize;
     let write_fd: usize = fds[4] as usize;
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         // struct timespec {0 s, 50000000 ns}, little-endian.
         let mut nap: [u8; 16];
         for index: usize in 0..<16 { nap[index] = 0; }
         nap[8] = 0x80; nap[9] = 0xF0; nap[10] = 0xFA; nap[11] = 0x02;
-        svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0);
+        unsafe { svc5(NANOSLEEP_SYSCALL, nap as *u8 as usize, 0, 0, 0, 0); }
         let mut byte: [u8; 1];
         byte[0] = 0x61;
-        svc5(WRITE_SYSCALL, write_fd, byte as *u8 as usize, 1, 0, 0);
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        unsafe { svc5(WRITE_SYSCALL, write_fd, byte as *u8 as usize, 1, 0, 0); }
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     if (child >= PPOLL_PROBE_ERROR_FLOOR) {
         ppoll_probe_say(bs"ppoll-probe: timed fork failed\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
-    svc5(CLOSE_SYSCALL, write_fd, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, write_fd, 0, 0, 0, 0);
     let mut pollfd: [u8; 8];
     for index: usize in 0..<8 { pollfd[index] = 0; }
     pollfd[0] = read_fd as u8;
@@ -213,11 +215,11 @@ private fn ppoll_probe_timed() {
     let mut timeout: [u8; 16];
     for index: usize in 0..<16 { timeout[index] = 0; }
     timeout[9] = 0xA3; timeout[10] = 0xE1; timeout[11] = 0x11;
-    let ready: usize = svc5(PPOLL_SYSCALL, pollfd as *u8 as usize, 1,
-                            timeout as *u8 as usize, 0, 0);
+    let ready: usize = unsafe { svc5(PPOLL_SYSCALL, pollfd as *u8 as usize, 1,
+                            timeout as *u8 as usize, 0, 0) };
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0);
+    unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0); }
     if (ready == 1 && (pollfd[6] & POLLIN) != 0) {
         ppoll_probe_say(
             bs"ppoll-probe: a byte written during a timed ppoll was reported\n");
@@ -225,15 +227,15 @@ private fn ppoll_probe_timed() {
     }
     ppoll_probe_say(
         bs"ppoll-probe: a timed ppoll reported 0 with a byte in its pipe\n");
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
-fn ppoll_probe() {
-    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+fn ppoll_probe() !{unsafe} {
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { ppoll_probe_child(); }
     if (child >= PPOLL_PROBE_ERROR_FLOOR) {
         ppoll_probe_say(bs"ppoll-probe: fork failed\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
@@ -244,8 +246,8 @@ fn ppoll_probe() {
     let mut spin: usize = 0x9E3779B97F4A7C15;
     let mut reaped: usize = 0;
     while (reaped == 0) {
-        reaped = svc5(WAIT4_SYSCALL, child, status as *u8 as usize, WNOHANG,
-                      0, 0);
+        reaped = unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, WNOHANG,
+                      0, 0) };
         if (reaped == 0) {
             for pause: usize in 0..<PPOLL_PROBE_PAUSE {
                 spin = spin ^ (spin << 13);
@@ -264,5 +266,5 @@ fn ppoll_probe() {
         ppoll_probe_pause();
     }
     ppoll_probe_say(bs"ppoll-probe: the child's ppoll or read failed\n");
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }

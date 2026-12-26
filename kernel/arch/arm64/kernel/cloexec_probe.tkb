@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 /* Close-on-exec across execve: two static-PIE EL0 programs linked from this
  * one object, kept free of writable globals and compiled with trap sites rejected.
  *
@@ -45,109 +47,109 @@ const SETFD_FD: usize = 22;
 private fn cloexec_say(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+    el0_write(1, line);
 }
 
-fn cloexec_probe() {
-    let source: usize = svc5(OPENAT_SYSCALL, 0, "/hello.txt" as *u8 as usize,
-                             0, 0, 0);
-    if (svc5(FCNTL_SYSCALL, source, F_SETFD, FD_CLOEXEC, 0, 0) != 0) {
+fn cloexec_probe() !{unsafe} {
+    let source: usize = unsafe { svc5(OPENAT_SYSCALL, 0, "/hello.txt" as *u8 as usize,
+                             0, 0, 0) };
+    if (svc5_plain(FCNTL_SYSCALL, source, F_SETFD, FD_CLOEXEC, 0, 0) != 0) {
         cloexec_say(bs"cloexec: could not flag the source descriptor\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
-    let cloexec: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD_CLOEXEC,
-                              CLOEXEC_DUPFD, 0, 0);
-    let kept: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, KEPT_DUPFD, 0, 0);
+    let cloexec: usize = svc5_plain(FCNTL_SYSCALL, source, F_DUPFD_CLOEXEC,
+                                    CLOEXEC_DUPFD, 0, 0);
+    let kept: usize = svc5_plain(FCNTL_SYSCALL, source, F_DUPFD, KEPT_DUPFD, 0, 0);
     // The occupied minimum must be skipped in favor of the first free slot.
-    let flagged: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, KEPT_DUPFD, 0, 0);
+    let flagged: usize = svc5_plain(FCNTL_SYSCALL, source, F_DUPFD, KEPT_DUPFD, 0, 0);
     if (cloexec != CLOEXEC_DUPFD || kept != KEPT_DUPFD ||
         flagged != SETFD_FD) {
         cloexec_say(bs"cloexec: could not place descriptors 20-22\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
-    if (svc5(FCNTL_SYSCALL, source, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
-        svc5(FCNTL_SYSCALL, cloexec, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
-        svc5(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != 0) {
+    if (svc5_plain(FCNTL_SYSCALL, source, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
+        svc5_plain(FCNTL_SYSCALL, cloexec, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
+        svc5_plain(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != 0) {
         cloexec_say(bs"cloexec: duplicate has the wrong initial descriptor flag\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     // GitHub issue #2530: dup(2) takes the lowest free number and leaves the
     // flag of the descriptor that it copies behind.
-    let lowest: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, 0, 0, 0);
-    svc5(CLOSE_SYSCALL, lowest, 0, 0, 0, 0);
-    let twin: usize = svc5(DUP_SYSCALL, cloexec, 0, 0, 0, 0);
-    if (twin != lowest || svc5(FCNTL_SYSCALL, twin, F_GETFD, 0, 0, 0) != 0 ||
-        svc5(LSEEK_SYSCALL, twin, 2, SEEK_SET, 0, 0) != 2 ||
-        svc5(LSEEK_SYSCALL, cloexec, 0, SEEK_CUR, 0, 0) != 2 ||
-        svc5(CLOSE_SYSCALL, twin, 0, 0, 0, 0) != 0 ||
-        svc5(DUP_SYSCALL, twin, 0, 0, 0, 0) != LINUX_EBADF) {
+    let lowest: usize = svc5_plain(FCNTL_SYSCALL, source, F_DUPFD, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, lowest, 0, 0, 0, 0);
+    let twin: usize = svc5_plain(DUP_SYSCALL, cloexec, 0, 0, 0, 0);
+    if (twin != lowest || svc5_plain(FCNTL_SYSCALL, twin, F_GETFD, 0, 0, 0) != 0 ||
+        svc5_plain(LSEEK_SYSCALL, twin, 2, SEEK_SET, 0, 0) != 2 ||
+        svc5_plain(LSEEK_SYSCALL, cloexec, 0, SEEK_CUR, 0, 0) != 2 ||
+        svc5_plain(CLOSE_SYSCALL, twin, 0, 0, 0, 0) != 0 ||
+        svc5_plain(DUP_SYSCALL, twin, 0, 0, 0, 0) != LINUX_EBADF) {
         cloexec_say(bs"cloexec: dup is not the lowest descriptor for the same file\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
-    if (svc5(LSEEK_SYSCALL, kept, 1, SEEK_SET, 0, 0) != 1 ||
-        svc5(LSEEK_SYSCALL, cloexec, 0, SEEK_CUR, 0, 0) != 1 ||
-        svc5(LSEEK_SYSCALL, source, 0, SEEK_CUR, 0, 0) != 1) {
+    if (svc5_plain(LSEEK_SYSCALL, kept, 1, SEEK_SET, 0, 0) != 1 ||
+        svc5_plain(LSEEK_SYSCALL, cloexec, 0, SEEK_CUR, 0, 0) != 1 ||
+        svc5_plain(LSEEK_SYSCALL, source, 0, SEEK_CUR, 0, 0) != 1) {
         cloexec_say(bs"cloexec: duplicate did not share the original file offset\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     cloexec_say(bs"cloexec: both fcntl duplicates share the original file offset\n");
-    if (svc5(LSEEK_SYSCALL, kept, 0xFFFFFFFFFFFFFFFF, SEEK_END, 0, 0) != HELLO_FIXTURE_LENGTH - 1 ||
-        svc5(LSEEK_SYSCALL, kept, ~HELLO_FIXTURE_LENGTH, SEEK_END, 0, 0) != LINUX_EINVAL ||
-        svc5(LSEEK_SYSCALL, kept, 0, SEEK_CUR, 0, 0) != HELLO_FIXTURE_LENGTH - 1) {
+    if (svc5_plain(LSEEK_SYSCALL, kept, 0xFFFFFFFFFFFFFFFF, SEEK_END, 0, 0) != HELLO_FIXTURE_LENGTH - 1 ||
+        svc5_plain(LSEEK_SYSCALL, kept, ~HELLO_FIXTURE_LENGTH, SEEK_END, 0, 0) != LINUX_EINVAL ||
+        svc5_plain(LSEEK_SYSCALL, kept, 0, SEEK_CUR, 0, 0) != HELLO_FIXTURE_LENGTH - 1) {
         cloexec_say(bs"cloexec: SEEK_END returned the wrong offset or moved it on EINVAL\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     cloexec_say(bs"cloexec: SEEK_END uses the file extent and preserves the offset on EINVAL\n");
-    svc5(CLOSE_SYSCALL, source, 0, 0, 0, 0);
-    if (svc5(FCNTL_SYSCALL, source, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != LINUX_EBADF ||
-        svc5(FCNTL_SYSCALL, flagged, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != 0 ||
-        svc5(FCNTL_SYSCALL, kept, F_SETFD, FD_CLOEXEC, 0, 0) != 0 ||
-        svc5(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
-        svc5(FCNTL_SYSCALL, kept, F_SETFD, UNUSED_FD_FLAG, 0, 0) != 0) {
+    svc5_plain(CLOSE_SYSCALL, source, 0, 0, 0, 0);
+    if (svc5_plain(FCNTL_SYSCALL, source, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != LINUX_EBADF ||
+        svc5_plain(FCNTL_SYSCALL, flagged, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != 0 ||
+        svc5_plain(FCNTL_SYSCALL, kept, F_SETFD, FD_CLOEXEC, 0, 0) != 0 ||
+        svc5_plain(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
+        svc5_plain(FCNTL_SYSCALL, kept, F_SETFD, UNUSED_FD_FLAG, 0, 0) != 0) {
         cloexec_say(bs"cloexec: F_SETFD did not mask unused flag bits\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
-    if (svc5(FCNTL_SYSCALL, source, F_GETFD, 0, 0, 0) != LINUX_EBADF ||
-        svc5(FCNTL_SYSCALL, cloexec, F_GETFD, 0, 0, 0) != 1 ||
-        svc5(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != 0 ||
-        svc5(FCNTL_SYSCALL, flagged, F_GETFD, 0, 0, 0) != 1) {
+    if (svc5_plain(FCNTL_SYSCALL, source, F_GETFD, 0, 0, 0) != LINUX_EBADF ||
+        svc5_plain(FCNTL_SYSCALL, cloexec, F_GETFD, 0, 0, 0) != 1 ||
+        svc5_plain(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != 0 ||
+        svc5_plain(FCNTL_SYSCALL, flagged, F_GETFD, 0, 0, 0) != 1) {
         cloexec_say(bs"cloexec: F_GETFD returned unexpected descriptor flags\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     cloexec_say(bs"cloexec: F_GETFD reports flags per descriptor\n");
     let mut limits: [usize; 2] = { 0, 0 };
-    if (svc5(PRLIMIT64_SYSCALL, 0, RLIMIT_NOFILE, 0, limits as *usize as usize, 0) != 0) {
+    if (unsafe { svc5(PRLIMIT64_SYSCALL, 0, RLIMIT_NOFILE, 0, limits as *usize as usize, 0) } != 0) {
         cloexec_say(bs"cloexec: could not read RLIMIT_NOFILE\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     let soft: usize = limits[0];
-    if (svc5(FCNTL_SYSCALL, kept, F_DUPFD, soft, 0, 0) != LINUX_EINVAL ||
-        svc5(FCNTL_SYSCALL, kept, F_DUPFD_CLOEXEC, soft, 0, 0) != LINUX_EINVAL ||
-        svc5(FCNTL_SYSCALL, kept, F_DUPFD, soft + 1, 0, 0) != LINUX_EINVAL ||
-        svc5(FCNTL_SYSCALL, kept, F_DUPFD_CLOEXEC, soft + 1, 0, 0) != LINUX_EINVAL ||
-        svc5(FCNTL_SYSCALL, source, F_DUPFD, soft, 0, 0) != LINUX_EBADF ||
-        svc5(FCNTL_SYSCALL, source, F_DUPFD_CLOEXEC, soft, 0, 0) != LINUX_EBADF) {
+    if (svc5_plain(FCNTL_SYSCALL, kept, F_DUPFD, soft, 0, 0) != LINUX_EINVAL ||
+        svc5_plain(FCNTL_SYSCALL, kept, F_DUPFD_CLOEXEC, soft, 0, 0) != LINUX_EINVAL ||
+        svc5_plain(FCNTL_SYSCALL, kept, F_DUPFD, soft + 1, 0, 0) != LINUX_EINVAL ||
+        svc5_plain(FCNTL_SYSCALL, kept, F_DUPFD_CLOEXEC, soft + 1, 0, 0) != LINUX_EINVAL ||
+        svc5_plain(FCNTL_SYSCALL, source, F_DUPFD, soft, 0, 0) != LINUX_EBADF ||
+        svc5_plain(FCNTL_SYSCALL, source, F_DUPFD_CLOEXEC, soft, 0, 0) != LINUX_EBADF) {
         cloexec_say(bs"cloexec: fcntl duplication returned the wrong limit error\n");
-        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     cloexec_say(bs"cloexec: fcntl duplication checks the current descriptor limit\n");
     let mut argv: [usize; 2];
     argv[0] = "/bin/cloexec-check" as *u8 as usize;
     argv[1] = 0;
-    svc5(EXECVE_SYSCALL, "/bin/cloexec-check" as *u8 as usize,
-         argv as *usize as usize, 0, 0, 0);
+    unsafe { svc5(EXECVE_SYSCALL, "/bin/cloexec-check" as *u8 as usize,
+         argv as *usize as usize, 0, 0, 0); }
     cloexec_say(bs"cloexec: execve returned\n");
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 fn cloexec_check() {
-    let cloexec: usize = svc5(FCNTL_SYSCALL, CLOEXEC_DUPFD, F_SETFD, 0, 0, 0);
-    let kept: usize = svc5(FCNTL_SYSCALL, KEPT_DUPFD, F_SETFD, 0, 0, 0);
-    let flagged: usize = svc5(FCNTL_SYSCALL, SETFD_FD, F_SETFD, 0, 0, 0);
+    let cloexec: usize = svc5_plain(FCNTL_SYSCALL, CLOEXEC_DUPFD, F_SETFD, 0, 0, 0);
+    let kept: usize = svc5_plain(FCNTL_SYSCALL, KEPT_DUPFD, F_SETFD, 0, 0, 0);
+    let flagged: usize = svc5_plain(FCNTL_SYSCALL, SETFD_FD, F_SETFD, 0, 0, 0);
     if (cloexec == LINUX_EBADF && flagged == LINUX_EBADF && kept == 0) {
         cloexec_say(bs"cloexec: execve closed fds 20 and 22, kept fd 21\n");
-        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     cloexec_say(bs"cloexec: close-on-exec descriptors survived execve\n");
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }

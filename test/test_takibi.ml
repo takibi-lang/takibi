@@ -1521,7 +1521,7 @@ let rec show_type = function
   | Ast.TypePtr t       -> "*" ^ show_type t
   | Ast.TypeIo  t       -> "io " ^ show_type t
   | Ast.TypeArray (t,n) -> Printf.sprintf "[%s; %d]" (show_type t) n
-  | Ast.TypeFn (ps, r, effects) ->
+  | Ast.TypeFn (ps, r, { row_effects = effects; row_unsafe = _ }) ->
       let suffix = match effects with
         | None -> ""
         | Some es -> Printf.sprintf " !{%s}" (String.concat ", " es)
@@ -3161,19 +3161,19 @@ let parser_tests = [
 
   Alcotest.test_case "fn pointer type with no args parses" `Quick (fun () ->
     match parse "fn f(h: fn() -> void) {}" with
-    | [Ast.FuncDef { params = [("h", Some (Ast.TypeFn ([], Ast.TypeVoid, None)))]; _ }] -> ()
+    | [Ast.FuncDef { params = [("h", Some (Ast.TypeFn ([], Ast.TypeVoid, { row_unsafe = false; row_effects = None })))]; _ }] -> ()
     | _ -> Alcotest.fail "expected param h: fn() -> void"
   );
 
   Alcotest.test_case "fn pointer type with one arg parses" `Quick (fun () ->
     match parse "fn f(h: fn(i32) -> u8) {}" with
-    | [Ast.FuncDef { params = [("h", Some (Ast.TypeFn ([Ast.TypeI32], Ast.TypeU8, None)))]; _ }] -> ()
+    | [Ast.FuncDef { params = [("h", Some (Ast.TypeFn ([Ast.TypeI32], Ast.TypeU8, { row_effects = None; _ })))]; _ }] -> ()
     | _ -> Alcotest.fail "expected param h: fn(i32) -> u8"
   );
 
   Alcotest.test_case "fn pointer type with multiple args parses" `Quick (fun () ->
     match parse "fn f(h: fn(i32, u8) -> i32) {}" with
-    | [Ast.FuncDef { params = [("h", Some (Ast.TypeFn ([Ast.TypeI32; Ast.TypeU8], Ast.TypeI32, None)))]; _ }] -> ()
+    | [Ast.FuncDef { params = [("h", Some (Ast.TypeFn ([Ast.TypeI32; Ast.TypeU8], Ast.TypeI32, { row_effects = None; _ })))]; _ }] -> ()
     | _ -> Alcotest.fail "expected param h: fn(i32, u8) -> i32"
   );
 
@@ -3181,7 +3181,7 @@ let parser_tests = [
     match parse "fn foo() {} fn f() { let h: fn() -> void = foo; }" with
     | [Ast.FuncDef _; Ast.FuncDef { body = [s]; _ }] ->
         (match s.desc with
-         | Ast.Let (false, "h", Some (Ast.TypeFn ([], Ast.TypeVoid, None)), Some _, None) -> ()
+         | Ast.Let (false, "h", Some (Ast.TypeFn ([], Ast.TypeVoid, { row_unsafe = false; row_effects = None })), Some _, None) -> ()
          | _ -> Alcotest.fail "expected Let(h, TypeFn([], void), Some(foo))")
     | _ -> Alcotest.fail "unexpected structure"
   );
@@ -3191,9 +3191,10 @@ let parser_tests = [
       "fn f(safe: fn !{}() -> void,
             blocking: fn !{may_block}(i32) -> i32) {}" with
     | [Ast.FuncDef { params =
-          [("safe", Some (Ast.TypeFn ([], Ast.TypeVoid, Some [])));
+          [("safe", Some (Ast.TypeFn ([], Ast.TypeVoid, { row_effects = Some []; _ })));
            ("blocking", Some (Ast.TypeFn
-             ([Ast.TypeI32], Ast.TypeI32, Some ["may_block"])))]; _ }] -> ()
+             ([Ast.TypeI32], Ast.TypeI32,
+              { row_effects = Some ["may_block"]; _ })))]; _ }] -> ()
     | _ -> Alcotest.fail "expected explicit function-pointer effect rows"
   );
 
@@ -3938,8 +3939,8 @@ let pool_page_2540 grow = Printf.sprintf {|
 struct Page { words: [u64; 512]; }
 const CHUNK_PAGES: usize = 1;
 private let mut pool: RegionPool(Page);
-fn f(address: usize, bytes: usize) {
-    let RegionBytes::Assumed(chunk) = region_bytes_assume(address, bytes) else {};
+fn f(address: usize, bytes: usize) !{unsafe} {
+    let RegionBytes::Assumed(chunk) = unsafe { region_bytes_assume(address, bytes) } else {};
     let g = region_pool_lock(&pool);
     match %s {
         RegionGrow(Page)::Grown => {}
@@ -3950,15 +3951,17 @@ fn f(address: usize, bytes: usize) {
 }
 |} grow
 
+(* The unlocked claim is an `unsafe fn`; without the effect it stands bare. *)
 let claim_2419 effects claim = Printf.sprintf {|
 private region let mut bytes: [u8; 64];
 fn probe() %s {
-    let RegionOf(u8)::Taken(memory) = %s(bytes) else {
+    let RegionOf(u8)::Taken(memory) = %s else {
         RegionOf(u8)::Gone => { return; }
     };
     region_release(memory);
 }
-|} effects claim
+|} effects (if contains_substring effects "unsafe"
+              then "unsafe { " ^ claim ^ "(bytes) }" else claim ^ "(bytes)")
 
 let backing_probe use = Printf.sprintf {|
 private region let mut bytes: [u8; 64];
@@ -5214,7 +5217,7 @@ let pool_slot_word_tests =
        machine, and a look at the model. *)
     Alcotest.test_case "pool words: the generation's readers and writers" `Quick (fun () ->
       let rec head = function
-        | ("private" | "inline") :: rest -> head rest
+        | ("private" | "inline" | "unsafe") :: rest -> head rest
         | "fn" :: name :: _ ->
             Some (List.hd (String.split_on_char '@'
               (List.hd (String.split_on_char '(' name))))
@@ -5272,7 +5275,7 @@ let pool_slot_word_tests =
 let region_inspection_tests =
   let wrap body = region_inspection_fixture ({|
     fn probe() !{unsafe} {
-      match region_pool_inspect_unproven__Node(&pool, &controller, 0, 0) {
+      match unsafe { region_pool_inspect_unproven__Node(&pool, &controller, 0, 0) } {
         RegionInspectionProbe(Node)::Busy => {}
         RegionInspectionProbe(Node)::Stale => {}
         RegionInspectionProbe(Node)::Inspected(inspected) => {
@@ -5305,8 +5308,8 @@ let region_inspection_tests =
         struct no_copy Node { value: usize; }
         let mut pool: RegionPool(Node);
         let mut controller: u8;
-        fn probe() {
-          match region_pool_inspect_unproven__Node(&pool, &controller, 0, 0) {
+        fn probe() !{unsafe} {
+          match unsafe { region_pool_inspect_unproven__Node(&pool, &controller, 0, 0) } {
             RegionInspectionProbe(Node)::Busy => {}
             RegionInspectionProbe(Node)::Stale => {}
             RegionInspectionProbe(Node)::Inspected(inspected) => {
@@ -5318,8 +5321,8 @@ let region_inspection_tests =
       |});
     Alcotest.test_case "inspection: wrong pool is refused" `Quick
       (expect_region_error "static value mismatch" (region_inspection_fixture {|
-        fn probe() {
-          match region_pool_inspect_unproven__Node(&other, &controller, 0, 0) {
+        fn probe() !{unsafe} {
+          match unsafe { region_pool_inspect_unproven__Node(&other, &controller, 0, 0) } {
             RegionInspectionProbe(Node)::Busy => {}
             RegionInspectionProbe(Node)::Stale => {}
             RegionInspectionProbe(Node)::Inspected(inspected) => {
@@ -5330,8 +5333,8 @@ let region_inspection_tests =
       |}));
     Alcotest.test_case "inspection: wrong controller is refused" `Quick
       (expect_region_error "static value mismatch" (region_inspection_fixture {|
-        fn probe() {
-          match region_pool_inspect_unproven__Node(&pool, &other_controller, 0, 0) {
+        fn probe() !{unsafe} {
+          match unsafe { region_pool_inspect_unproven__Node(&pool, &other_controller, 0, 0) } {
             RegionInspectionProbe(Node)::Busy => {}
             RegionInspectionProbe(Node)::Stale => {}
             RegionInspectionProbe(Node)::Inspected(inspected) => {
@@ -5993,12 +5996,12 @@ let infer_tests = [
          private let mut assigned: Rec;
          private let mut plain: Plain;
          extern fn device(p: *Rec);
-         fn write(i: {0..<4 as usize}) {
+         fn write(i: {0..<4 as usize}) !{unsafe} {
            let a = publish_begin(&ring[i]); a.v = 1; publish_commit(a, 1);
            let b = publish_begin(&open_ring[i]); b.v = 1; publish_commit(b, 1);
            let c = publish_begin(&aliased); c.v = 1; publish_commit(c, 1);
            let d = publish_begin(&cleaned); d.v = 1;
-           dma_prepare_tx(&cleaned, sizeof(Rec)); publish_commit(d, 1);
+           unsafe { dma_prepare_tx(&cleaned, sizeof(Rec)); } publish_commit(d, 1);
          }
          fn read(i: {0..<4 as usize}) -> usize {
            let mut out: Rec;
@@ -8196,7 +8199,7 @@ fn probe() {
         ["Maybe$fn1_2u8_3u64"; "Maybe$fn1_3u64_2u8";
          "Maybe$fn2_2u82u8_3u64"; "Maybe$fn1_10borrow_Big_3u64"]
         (List.map (fun ps -> Generic_variant.instance_name "Maybe"
-           [Ast.TypeFn (fst ps, snd ps, None)])
+           [Ast.TypeFn (fst ps, snd ps, Ast.safe_row None)])
           [([Ast.TypeU8], Ast.TypeU64); ([Ast.TypeU64], Ast.TypeU8);
            ([Ast.TypeU8; Ast.TypeU8], Ast.TypeU64);
            ([Ast.TypeBorrow (Ast.TypeNamed "Big")], Ast.TypeU64)]));
@@ -8712,8 +8715,8 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
     (fun () -> ignore (infer_regions
       "struct Node { key: usize; value: usize; }
        let mut pool: RegionPool(Node);
-       fn f(address: usize) {
-         let RegionBytes::Assumed(chunk) = region_bytes_assume(address, 4096) else {};
+       fn f(address: usize) !{unsafe} {
+         let RegionBytes::Assumed(chunk) = unsafe { region_bytes_assume(address, 4096) } else {};
          let g = region_pool_lock(&pool);
          match region_pool_grow(g, chunk, 4096) {
            RegionGrow(Node)::Grown => {}
@@ -11736,9 +11739,9 @@ fn view_bytes(value: &mut ByteView) -> u8 {
     return bytes[0];
 }
 let mut status: [u8; 64] align(64);
-fn receive() {
-    dma_prepare_rx(status, 64);
-    dma_finish_rx(status, 64);
+fn receive() !{unsafe} {
+    unsafe { dma_prepare_rx(status, 64); }
+    unsafe { dma_finish_rx(status, 64); }
 }
 struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
 struct dma_fixed SplitDmaBuffer { private bytes: [u8; 1088]; }
@@ -11796,9 +11799,9 @@ fn packed_array_size_again() -> usize {
               emitted);
           check_site "bounded byte view" ":3:17" "size-byte-view"
             "sizeof(ByteView) >= 3";
-          check_site "DMA preparation extent" ":8:28" "size-dma-range"
+          check_site "DMA preparation extent" ":8:37" "size-dma-range"
             "dma_prepare_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
-          check_site "DMA completion extent" ":9:27" "size-dma-range"
+          check_site "DMA completion extent" ":9:36" "size-dma-range"
             "dma_finish_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
           check_site "fixed DMA allocation extent" ":13:1" "size-dma-lines"
             "sizeof((Ast.TypeArray (Ast.TypeU8, 1088))) is a multiple of 64\n(set-logic QF_LIA)\n(assert (not (= (mod (* 1088 1) 64) 0)))\n(check-sat)";
@@ -16542,7 +16545,7 @@ linear struct Owner746b[page: usize] {
     (fun () -> ignore (infer_regions "struct Meta744 { occupied: u8; next: usize; }
         private let mut backing744: [u8; 64] align(16);
         fn use744(i: usize) -> usize !{unsafe} {
-          let RegionBytes::Assumed(bytes) = region_bytes_assume((&backing744) as usize, 64) else {};
+          let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume((&backing744) as usize, 64) } else {};
           match region_bytes_typed__Meta744(bytes) {
             RegionTyped(Meta744)::Misaligned(back) => { region_release(back); return 0; }
             RegionTyped(Meta744)::Typed(meta) => {
@@ -16558,7 +16561,7 @@ linear struct Owner746b[page: usize] {
     (expect_region_error "region_at requires" "struct Meta744 { occupied: u8; next: usize; }
         private let mut backing744: [u8; 64] align(16);
         fn use744(i: usize) -> usize !{unsafe} {
-          let RegionBytes::Assumed(bytes) = region_bytes_assume((&backing744) as usize, 64) else {};
+          let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume((&backing744) as usize, 64) } else {};
           match region_bytes_typed__Meta744(bytes) {
             RegionTyped(Meta744)::Misaligned(back) => { region_release(back); return 0; }
             RegionTyped(Meta744)::Typed(meta) => {
@@ -17494,7 +17497,7 @@ linear struct Owner746b[page: usize] {
         }
         private let mut uart7p: IoHandle(Uart7p);
         fn attach7p(address: usize, bytes: usize) -> bool !{unsafe} {
-          let RegionBytes::Assumed(window) = region_bytes_assume(address, bytes) else {};
+          let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(address, bytes) } else {};
           match io_handle_attach(&uart7p, window) {
             IoAttach::TooSmall => { return false; }
             IoAttach::Attached => { return true; }
@@ -17515,7 +17518,7 @@ linear struct Owner746b[page: usize] {
       }
       fn phase_end(p: sink BootPhase[boot]) { let held: usize = p.held; }
       fn attach_phase(phase: borrow BootPhase[boot], base: usize) !{unsafe} {
-        let RegionBytes::Assumed(window) = region_bytes_assume(base, 4) else {};
+        let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, 4) } else {};
         match io_handle_attach(&phase_regs, window) {
           IoAttach::Attached => {} IoAttach::TooSmall => {}
         }
@@ -17534,7 +17537,7 @@ linear struct Owner746b[page: usize] {
         }
         private let mut uart7p: IoHandle(Uart7p);
         fn attach7p(address: usize, bytes: usize) -> bool !{unsafe} {
-          let RegionBytes::Assumed(window) = region_bytes_assume(address, bytes) else {};
+          let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(address, bytes) } else {};
           match io_handle_attach(&uart7p, window) {
             IoAttach::TooSmall => { return false; }
             IoAttach::Attached => { return true; }
@@ -17552,7 +17555,7 @@ linear struct Owner746b[page: usize] {
         }
         private let mut uart7p: IoHandle(Uart7p);
         fn attach7p(address: usize, bytes: usize) -> bool !{unsafe} {
-          let RegionBytes::Assumed(window) = region_bytes_assume(address, bytes) else {};
+          let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(address, bytes) } else {};
           match io_handle_attach(&uart7p, window) {
             IoAttach::TooSmall => { return false; }
             IoAttach::Attached => { return true; }
@@ -17580,7 +17583,7 @@ linear struct Owner746b[page: usize] {
         }
         private let mut uart7p: IoHandle(Uart7p);
         fn attach7p(address: usize, bytes: usize) -> bool !{unsafe} {
-          let RegionBytes::Assumed(window) = region_bytes_assume(address, bytes) else {};
+          let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(address, bytes) } else {};
           match io_handle_attach(&uart7p, window) {
             IoAttach::TooSmall => { return false; }
             IoAttach::Attached => { return true; }
@@ -19833,7 +19836,7 @@ linear struct Owner746b[page: usize] {
      refined control and mass-storage lengths, and the 13-byte CSW. *)
   Alcotest.test_case "fixed DMA span address needs a trusted boundary" `Quick
     (expect_type_error
-       "dma_span_address exports a raw bus address; use unsafe"
+       "the built-in 'dma_span_address' counts as an `unsafe fn`"
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed DmaFixed596 { private bytes: [u8; 64]; }
         private let mut dma_fixed596: DmaFixed596 align(64);
@@ -24937,27 +24940,27 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
           negative/positive alignment cases in isolation. *)
        expect_ok
          "fn cache_ops(p: *align(DMA_CACHE_LINE) u8,
-                       n: multiple(DMA_CACHE_LINE) usize) {
-            dma_prepare_tx(p, n);
-            dma_prepare_rx(p, n);
-            dma_finish_rx(p, n);
+                       n: multiple(DMA_CACHE_LINE) usize) !{unsafe} {
+           unsafe { dma_prepare_tx(p, n); }
+           unsafe { dma_prepare_rx(p, n); }
+            unsafe { dma_finish_rx(p, n); }
           }" ();
        expect_type_error "raw pointer"
-         "fn bad_cache_ptr(n: usize) { dma_prepare_tx(n, n); }" ();
+         "fn bad_cache_ptr(n: usize) !{unsafe} { unsafe { dma_prepare_tx(n, n); } }" ();
        expect_type_error "cannot unify"
-         "fn bad_cache_len(p: *align(DMA_CACHE_LINE) u8, n: i32) { dma_finish_rx(p, n); }" ());
+         "fn bad_cache_len(p: *align(DMA_CACHE_LINE) u8, n: i32) !{unsafe} { unsafe { dma_finish_rx(p, n); } }" ());
 
   Alcotest.test_case
     "DMA RX alignment follows the target and exposes DMA_CACHE_LINE" `Quick
     (fun () ->
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        expect_type_error "*align(64)"
-         "fn f(p: *align(32) u8) { dma_prepare_rx(p, 64); }" ();
+         "fn f(p: *align(32) u8) !{unsafe} { unsafe { dma_prepare_rx(p, 64); } }" ();
        expect_ok
          "let mut buf: [u8; 64] align(DMA_CACHE_LINE);
-          fn f(p: *align(DMA_CACHE_LINE) u8) {
-            dma_prepare_rx(p, 64);
-            dma_finish_rx(p, 64);
+          fn f(p: *align(DMA_CACHE_LINE) u8) !{unsafe} {
+           unsafe { dma_prepare_rx(p, 64); }
+            unsafe { dma_finish_rx(p, 64); }
           }
           fn g() { f(buf); }" ();
        expect_type_error "cannot be redefined"
@@ -24969,18 +24972,18 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
     (fun () ->
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        expect_codegen_ok
-         "fn receive(p: *align(DMA_CACHE_LINE) u8, sectors: usize) {
+         "fn receive(p: *align(DMA_CACHE_LINE) u8, sectors: usize) !{unsafe} {
             let length: multiple(DMA_CACHE_LINE) usize =
                 sectors * 512;
-            dma_prepare_rx(p, length);
-            dma_finish_rx(p, length + DMA_CACHE_LINE);
-            dma_prepare_tx(p, 8);
+           unsafe { dma_prepare_rx(p, length); }
+           unsafe { dma_finish_rx(p, length + DMA_CACHE_LINE); }
+            unsafe { dma_prepare_tx(p, 8); }
           }
           fn line_size() -> usize { return DMA_CACHE_LINE; }" ();
        expect_type_error "cannot prove this usize value is a multiple of 64"
-         "fn bad(p: *align(64) u8, n: usize) { dma_prepare_rx(p, n); }" ();
+         "fn bad(p: *align(64) u8, n: usize) !{unsafe} { unsafe { dma_prepare_rx(p, n); } }" ();
        expect_type_error "cannot prove this usize value is a multiple of 64"
-         "fn bad(p: *align(64) u8) { dma_finish_rx(p, 8); }" ();
+         "fn bad(p: *align(64) u8) !{unsafe} { unsafe { dma_finish_rx(p, 8); } }" ();
        expect_type_error "cannot prove this usize value is a multiple of 64"
          "fn bad(n: usize) -> multiple(64) usize {
             return n as multiple(64) usize;
@@ -25000,8 +25003,8 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
          "fn bad(p: *multiple(64) usize) -> *usize { return p; }" ();
        expect_codegen_ok
          "struct Desc align(64) { flags: u32; }
-          fn receive(p: *align(64) u8) {
-            dma_finish_rx(p, sizeof(Desc));
+          fn receive(p: *align(64) u8) !{unsafe} {
+            unsafe { dma_finish_rx(p, sizeof(Desc)); }
           }" ();
        expect_type_error "positive power-of-two"
          "fn bad(n: multiple(3) usize) {}" ();
@@ -25017,49 +25020,49 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        expect_codegen_ok
          "let mut status: [u8; 64] align(64);
-          fn receive() {
-            dma_prepare_rx(status, 64);
-            dma_finish_rx(status, 64);
+          fn receive() !{unsafe} {
+           unsafe { dma_prepare_rx(status, 64); }
+            unsafe { dma_finish_rx(status, 64); }
           }" ();
        expect_type_error "exceeds fixed allocation 'status' (64 bytes)"
          "let mut status: [u8; 64] align(64);
-          fn bad() { dma_prepare_rx(status, 128); }" ();
+          fn bad() !{unsafe} { unsafe { dma_prepare_rx(status, 128); } }" ();
        expect_type_error "exceeds fixed allocation 'words' (64 bytes)"
          "let mut words: [u32; 16] align(64);
-          fn bad() { dma_finish_rx(words, 128); }" ();
+          fn bad() !{unsafe} { unsafe { dma_finish_rx(words, 128); } }" ();
        expect_codegen_ok
          "let mut status: [u8; 64] align(64);
-          fn receive() {
+          fn receive() !{unsafe} {
             let first = status;
             let second = first;
-            dma_prepare_rx(second, 64);
-            dma_finish_rx(second, 64);
+           unsafe { dma_prepare_rx(second, 64); }
+            unsafe { dma_finish_rx(second, 64); }
           }" ();
        expect_type_error "exceeds fixed allocation 'status' (64 bytes)"
          "let mut status: [u8; 64] align(64);
-          fn bad() {
+          fn bad() !{unsafe} {
             let first = status;
             let second = first;
-            dma_prepare_rx(second, 128);
+            unsafe { dma_prepare_rx(second, 128); }
           }" ();
        expect_type_error "exceeds fixed allocation 'words' (64 bytes)"
          "let mut words: [u32; 16] align(64);
-          fn bad() {
+          fn bad() !{unsafe} {
             let p = words as *align(64) u8;
-            dma_finish_rx(p, 128);
+            unsafe { dma_finish_rx(p, 128); }
           }" ();
        expect_codegen_ok
          "let mut status: [u8; 64] align(64);
-          fn receive(status: *align(64) u8) {
-            dma_prepare_rx(status, 128);
+          fn receive(status: *align(64) u8) !{unsafe} {
+            unsafe { dma_prepare_rx(status, 128); }
           }" ();
        Target_info.reset ());
 
   Alcotest.test_case "dma_finish_rx rejects an unproven pointer, dma_prepare_tx accepts it" `Quick
     (fun () ->
        expect_type_error "cannot pass unproven"
-         "fn f(p: *u8) { dma_finish_rx(p, 512); }" ();
-       expect_ok "fn f(p: *u8) { dma_prepare_tx(p, 512); }" ());
+         "fn f(p: *u8) !{unsafe} { unsafe { dma_finish_rx(p, 512); } }" ();
+       expect_ok "fn f(p: *u8) !{unsafe} { unsafe { dma_prepare_tx(p, 512); } }" ());
 
   (* GitHub issue #227 item 2: `vector_table { N => target; ... }` declares
      the target's hardware exception vector table -- checked exhaustively
@@ -26092,17 +26095,17 @@ fn hidden_witnessed() -> usize {
     (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
        let base =
          "linear view G2228[id: usize];
-          fn enable2228() { csrw_sstatus(csrr_sstatus() | 2); }
+          fn enable2228() !{unsafe} { unsafe { csrw_sstatus(csrr_sstatus() | 2); } }
           fn mask2228() !{masks_irq} { csrw_sie(csrr_sie() & 1); }
-          fn restore2228(old: usize) !{restores_saved_irq} { csrw_sstatus(old); }
+          fn restore2228(old: usize) !{unsafe, restores_saved_irq} { unsafe { csrw_sstatus(old); } }
           fn take2228() -> G2228[1] !{irq_masking_guard} { mask2228(); return view G2228[1]; }
           fn put2228(g: sink G2228[1]) { restore2228(2); }
           fn backoff2228() !{requires_irq_unmasked} {}
           " in
-       let under what = base ^ "fn f() { let g = take2228(); " ^ what ^ " put2228(g); }" in
+       let under what = base ^ "fn f() !{unsafe} { let g = take2228(); " ^ what ^ " put2228(g); }" in
        expect_type_error "reaches csrw_sstatus (enable2228 -> csrw_sstatus)"
          (under "enable2228();") ();
-       expect_type_error "'csrw_sstatus' reaches csrw_sstatus" (under "csrw_sstatus(2);") ();
+       expect_type_error "'csrw_sstatus' reaches csrw_sstatus" (under "unsafe { csrw_sstatus(2); }") ();
        expect_type_error "'csrw_sie' reaches csrw_sie" (under "csrw_sie(0);") ();
        (* What masks and what puts a saved state back say so. *)
        expect_ok (under "mask2228(); let s = csrr_sstatus(); restore2228(s);") ();
@@ -26117,8 +26120,8 @@ fn hidden_witnessed() -> usize {
                           restore2228(s); backoff2228(); }") ();
        (* The read inside a write is no save: the restore after it belongs to
           the save before the mask. *)
-       expect_ok (base ^ "fn f() { let s = csrr_sstatus(); mask2228();
-                          csrw_sstatus(csrr_sstatus() | 256); restore2228(s); backoff2228(); }") ();
+       expect_ok (base ^ "fn f() !{unsafe} { let s = csrr_sstatus(); mask2228();
+                          unsafe { csrw_sstatus(csrr_sstatus() | 256); } restore2228(s); backoff2228(); }") ();
        (* SIE alone: the instruction says which, as msr_daifset_irq does. *)
        expect_type_error "'csrsi_sstatus_sie' reaches csrsi_sstatus_sie"
          (under "csrsi_sstatus_sie();") ();
@@ -26139,16 +26142,16 @@ fn hidden_witnessed() -> usize {
   Alcotest.test_case "issue #2228: the issue's two programs" `Quick
     (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
        let program enable body = "linear struct G[unit: usize] { private flags: usize; }
-         fn restore(flags: usize) !{restores_saved_irq} { if (flags == 0) { csrw_sstatus(2); } }
-         fn take() -> G[0] !{irq_masking_guard} { csrw_sstatus(0); let mut g: G[0] = { 0 }; return g; }
+         fn restore(flags: usize) !{unsafe, restores_saved_irq} { if (flags == 0) { unsafe { csrw_sstatus(2); } } }
+         fn take() -> G[0] !{unsafe, irq_masking_guard} { unsafe { csrw_sstatus(0); } let mut g: G[0] = { 0 }; return g; }
          fn give(g: sink G[0]) { restore(g.flags); }
-         fn enable() { " ^ enable ^ " }
-         fn f() { let a = take(); " ^ body ^ " give(a); }
+         fn enable() !{unsafe} { " ^ enable ^ " }
+         fn f() !{unsafe} { let a = take(); " ^ body ^ " give(a); }
          fn main() -> i32 { f(); return 0; }" in
        let refused = expect_type_error "cannot restore IRQs while 'a' (G) is live" in
        List.iter (fun set ->
          refused (program set "enable();") ();
-         refused (program "" set) ()) ["csrw_sstatus(2);"; "csrsi_sstatus_sie();"]));
+         refused (program "" set) ()) ["unsafe { csrw_sstatus(2); }"; "csrsi_sstatus_sie();"]));
 
   Alcotest.test_case "issue #2228: every row that can write the interrupt mask has a role" `Quick
     (fun () ->
@@ -26281,7 +26284,7 @@ fn hidden_witnessed() -> usize {
        Target_info.configure ~pointer_bits:32 "riscv32-unknown-none-elf";
        List.iter (fun write -> expect_type_error
          ("may mask interrupts via stop1937 -> hart1937 -> " ^ write)
-         ("fn hart1937(v: usize) { " ^ write ^ "(v); }
+         ("fn hart1937(v: usize) !{unsafe} { unsafe { " ^ write ^ "(v); } }
            fn stop1937() !{nmi} { hart1937(0); }") ())
          ["csrw_sstatus"; "csrw_sie"]);
 
@@ -26306,14 +26309,14 @@ fn hidden_witnessed() -> usize {
   Alcotest.test_case "issues #2228, #2560: the RISC-V mask instructions in an nmi root" `Quick
     (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
        List.iter (fun (body, what) ->
-         let source role = "fn helper2560() { " ^ body ^ "; }
+         let source role = "fn helper2560() !{unsafe} { " ^ body ^ "; }
            fn stop2560() !{" ^ role ^ "} { helper2560(); }" in
          expect_type_error ("nmi function 'stop2560' may " ^ what) (source "nmi") ();
          List.iter (fun role -> expect_ok (source role) ())
            ["interrupt"; "exception"; "debug_stopped"])
          ["csrsi_sstatus_sie()", "unmask interrupts via stop2560 -> helper2560 -> csrsi_sstatus_sie";
           "csrci_sstatus_sie()", "mask interrupts via stop2560 -> helper2560 -> csrci_sstatus_sie";
-          "csrw_sstatus(0)", "mask interrupts via stop2560 -> helper2560 -> csrw_sstatus"]));
+          "unsafe { csrw_sstatus(0) }", "mask interrupts via stop2560 -> helper2560 -> csrw_sstatus"]));
 
   (* GitHub issue #920 (decisions 2 and 3): the debug/crash stop escalates
      to the pseudo-NMI, so a held core may own any lock. Its caller is a
@@ -27147,22 +27150,22 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        expect_ok
-         "fn issue226_one_arg_calls(v: usize) {
+         "fn issue226_one_arg_calls(v: usize) !{unsafe} {
             msr_cntp_tval_el0(v);
             msr_cntp_ctl_el0(v);
-            msr_sctlr_el1(v);
-            msr_mair_el1(v);
-            msr_tcr_el1(v);
-            msr_ttbr0_el1(v);
+           unsafe { msr_sctlr_el1(v); }
+           unsafe { msr_mair_el1(v); }
+           unsafe { msr_tcr_el1(v); }
+            unsafe { msr_ttbr0_el1(v); }
             tlbi_vae1is(v);
             tlbi_aside1is(v);
           }" ();
        expect_type_error "expects one argument"
-         "fn bad_msr_call() { msr_ttbr0_el1(); }" ();
+         "fn bad_msr_call() !{unsafe} { unsafe { msr_ttbr0_el1(); } }" ();
        expect_type_error "expects one argument"
          "fn bad_tlbi_call(a: usize, b: usize) { tlbi_vae1is(a, b); }" ();
        expect_type_error "cannot unify"
-         "fn bad_msr_type(v: i32) { msr_ttbr0_el1(v); }" ());
+         "fn bad_msr_type(v: i32) !{unsafe} { unsafe { msr_ttbr0_el1(v); } }" ());
 
   Alcotest.test_case "issue #226: smc4 takes four usize and returns usize"
     `Quick
@@ -27170,25 +27173,25 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        ignore (ensure_default_target ());
        Llvm_gen.configured_cpu := "cortex-a53";
        expect_ok
-         "fn issue226_smc4(a: usize, b: usize, c: usize, d: usize) -> usize {
-            return smc4(a, b, c, d);
+         "fn issue226_smc4(a: usize, b: usize, c: usize, d: usize) -> usize !{unsafe} {
+            return unsafe { smc4(a, b, c, d) };
           }" ();
        expect_type_error "expects four arguments"
-         "fn bad_smc4(a: usize) { let r: usize = smc4(a, a, a); }" ();
+         "fn bad_smc4(a: usize) !{unsafe} { let r: usize = unsafe { smc4(a, a, a) }; }" ();
        expect_type_error "cannot unify"
-         "fn bad_smc4_type(a: i32) { let r: usize = smc4(a, a, a, a); }" ());
+         "fn bad_smc4_type(a: i32) !{unsafe} { let r: usize = unsafe { smc4(a, a, a, a) }; }" ());
 
   Alcotest.test_case "issue #237: hvc4 takes four usize and returns usize"
     `Quick
     (fun () ->
        expect_ok
-         "fn issue237_hvc4(a: usize, b: usize, c: usize, d: usize) -> usize {
-            return hvc4(a, b, c, d);
+         "fn issue237_hvc4(a: usize, b: usize, c: usize, d: usize) -> usize !{unsafe} {
+            return unsafe { hvc4(a, b, c, d) };
           }" ();
        expect_type_error "expects four arguments"
-         "fn bad_hvc4(a: usize) { let r: usize = hvc4(a, a, a); }" ();
+         "fn bad_hvc4(a: usize) !{unsafe} { let r: usize = unsafe { hvc4(a, a, a) }; }" ();
        expect_type_error "cannot unify"
-         "fn bad_hvc4_type(a: i32) { let r: usize = hvc4(a, a, a, a); }" ());
+         "fn bad_hvc4_type(a: i32) !{unsafe} { let r: usize = unsafe { hvc4(a, a, a, a) }; }" ());
 
   (* GitHub issue #17: the closed atomic set. Same coverage shape as the
      #226 intrinsics above -- arity, argument type, cannot-be-redefined --
@@ -27216,7 +27219,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        List.iter (fun call ->
-         expect_type_error "raw atomic operation"
+         expect_type_error "counts as an `unsafe fn`"
            (Printf.sprintf
               "fn bad_unguarded(addr: usize, v: usize) -> usize { return %s; }"
               call) ())
@@ -27224,7 +27227,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
           "atomic_swap_acquire(addr, v)";
           "atomic_fetch_add_relaxed(addr, v)";
           "atomic_compare_exchange_acquire(addr, v, v)"];
-       expect_type_error "raw atomic operation"
+       expect_type_error "counts as an `unsafe fn`"
          "fn bad_unguarded_store(addr: usize, v: usize) {
             atomic_store_release(addr, v);
           }" ());
@@ -27468,7 +27471,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          "fn cas_as_bool(addr: usize, v: usize) -> bool !{unsafe} {
             return unsafe { atomic_compare_swap_acquire(addr, 0, v) };
           }" ();
-       expect_type_error "raw atomic operation"
+       expect_type_error "counts as an `unsafe fn`"
          "fn cas_unguarded(addr: usize, v: usize) -> usize {
             match atomic_compare_swap_acquire(addr, 0, v) {
               CasResult::Swapped => { return 0; }
@@ -28758,8 +28761,8 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        let _ = gen_codegen
-         "fn codegen_issue226_regs(v: usize) -> usize {
-            msr_ttbr0_el1(v);
+         "fn codegen_issue226_regs(v: usize) -> usize !{unsafe} {
+            unsafe { msr_ttbr0_el1(v); }
             tlbi_vae1is(v);
             tlbi_vmalle1is();
             wfi();
@@ -28802,8 +28805,8 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        Llvm_gen.configured_cpu := "cortex-a53";
        let _ = gen_codegen
          "fn codegen_issue226_smc4(a: usize, b: usize, c: usize, d: usize)
-               -> usize {
-            return smc4(a, b, c, d);
+               -> usize !{unsafe} {
+            return unsafe { smc4(a, b, c, d) };
           }"
        in
        let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_issue226_smc4" with
@@ -28823,8 +28826,8 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     (fun () ->
        let _ = gen_codegen
          "fn codegen_issue237_hvc4(a: usize, b: usize, c: usize, d: usize)
-               -> usize {
-            return hvc4(a, b, c, d);
+               -> usize !{unsafe} {
+            return unsafe { hvc4(a, b, c, d) };
           }"
        in
        let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_issue237_hvc4" with
@@ -28843,13 +28846,13 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        expect_ok
-         "fn issue228_svc5(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize {
-            return svc5(nr, a, b, c, d, e);
+         "fn issue228_svc5(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize !{unsafe} {
+            return unsafe { svc5(nr, a, b, c, d, e) };
           }" ();
        expect_type_error "expects six arguments"
-         "fn bad_svc5(a: usize) { let r: usize = svc5(a, a, a, a, a); }" ();
+         "fn bad_svc5(a: usize) !{unsafe} { let r: usize = unsafe { svc5(a, a, a, a, a) }; }" ();
        expect_type_error "cannot unify"
-         "fn bad_svc5_type(a: i32) { let r: usize = svc5(a, a, a, a, a, a); }" ());
+         "fn bad_svc5_type(a: i32) !{unsafe} { let r: usize = unsafe { svc5(a, a, a, a, a, a) }; }" ());
 
   Alcotest.test_case "issue #228: svc5 cannot be redefined" `Quick
     (fun () ->
@@ -28861,8 +28864,8 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     (fun () ->
        let _ = gen_codegen
          "fn codegen_issue228_svc5(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize)
-               -> usize {
-            return svc5(nr, a, b, c, d, e);
+               -> usize !{unsafe} {
+            return unsafe { svc5(nr, a, b, c, d, e) };
           }"
        in
        let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_issue228_svc5" with
@@ -30717,10 +30720,10 @@ fn check() {
        let (_ : Llvm_target.TargetMachine.t) =
          Llvm_gen.setup_target ~triple:"thumbv7em-none-eabi" ~cpu:"cortex-m7" () in
        let _ = gen_codegen
-         "fn codegen_dma_cache(p: *align(32) u8, n: multiple(32) usize) {
-            dma_prepare_tx(p, n);
-            dma_prepare_rx(p, n);
-            dma_finish_rx(p, n);
+         "fn codegen_dma_cache(p: *align(32) u8, n: multiple(32) usize) !{unsafe} {
+           unsafe { dma_prepare_tx(p, n); }
+           unsafe { dma_prepare_rx(p, n); }
+            unsafe { dma_finish_rx(p, n); }
           }"
        in
        let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_dma_cache" with
@@ -32161,11 +32164,11 @@ fn check() {
   Alcotest.test_case "issue #1005: a call with the wrong operand count is rejected from the row" `Quick
     (fun () ->
        expect_type_error "expects one argument: msr_tcr_el1(v)"
-         "fn bad_write() { msr_tcr_el1(); }" ();
+         "fn bad_write() !{unsafe} { unsafe { msr_tcr_el1(); } }" ();
        expect_type_error "expects four arguments"
-         "fn bad_trap() -> usize { return hvc4(1, 2, 3); }" ();
+         "fn bad_trap() -> usize !{unsafe} { return unsafe { hvc4(1, 2, 3) }; }" ();
        expect_type_error "expects six arguments"
-         "fn bad_svc() -> usize { return svc5(1); }" ());
+         "fn bad_svc() -> usize !{unsafe} { return unsafe { svc5(1) }; }" ());
 
   Alcotest.test_case "issue #1005: a name with no row is an unresolved identifier" `Quick
     (fun () ->
@@ -32235,7 +32238,9 @@ fn check() {
            | Takibi.Instr_spec.Read ->
                Printf.sprintf "fn rv_row() -> usize { return %s(); }" name
            | Takibi.Instr_spec.Write1 ->
-               Printf.sprintf "fn rv_row(v: usize) { %s(v); }" name
+               Printf.sprintf (if spec.safety = Takibi.Builtin_safety.Safe
+                 then "fn rv_row(v: usize) { %s(v); }"
+                 else "fn rv_row(v: usize) !{unsafe} { unsafe { %s(v); } }") name
            | _ -> Printf.sprintf "fn rv_row() { %s(); }" name in
          let dis = riscv32_disassemble src in
          if not (contains_substring dis ("\t" ^ insn ^ "\n")) then
@@ -32280,7 +32285,7 @@ fn check() {
          expect_type_error "dsb_ish is an AArch64 instruction"
            "fn rv_dsb() { dsb_ish(); }" ();
          expect_type_error "svc5 is an AArch64 instruction"
-           "fn rv_svc() -> usize { return svc5(1, 2, 3, 4, 5, 6); }" ());
+           "fn rv_svc() -> usize !{unsafe} { return unsafe { svc5(1, 2, 3, 4, 5, 6) }; }" ());
        (* ARM64 and AMD64 do not gain the RISC-V rows. *)
        with_codegen_target "aarch64-none-elf" (fun () ->
          expect_type_error
@@ -32338,10 +32343,10 @@ fn check() {
   Alcotest.test_case "issue #1867: riscv32 DMA cache builtins lower to Zicbom with fences" `Quick
     (fun () ->
        let text = riscv32_disassemble ~features:"+m,+a,+zicsr,+zifencei,+zicbom"
-           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) {
-              dma_prepare_tx(p, DMA_CACHE_LINE);
-              dma_prepare_rx(p, DMA_CACHE_LINE);
-              dma_finish_rx(p, DMA_CACHE_LINE);
+           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) !{unsafe} {
+           unsafe { dma_prepare_tx(p, DMA_CACHE_LINE); }
+           unsafe { dma_prepare_rx(p, DMA_CACHE_LINE); }
+              unsafe { dma_finish_rx(p, DMA_CACHE_LINE); }
             }" in
        (* "      20: \tcbo.clean\t(t0)" -> "cbo.clean (t0)" *)
        let norm = List.filter_map (fun l ->
@@ -32373,7 +32378,7 @@ fn check() {
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->
          expect_codegen_error
            "dma_prepare_tx on target 'riscv32-unknown-none-elf' needs the Zicbom extension (+zicbom in --features)"
-           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) { dma_prepare_tx(p, DMA_CACHE_LINE); }" ()));
+           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) !{unsafe} { unsafe { dma_prepare_tx(p, DMA_CACHE_LINE); } }" ()));
 
   (* GitHub issue #1557: a riscv32 program that does not define the
      function behind interrupt_wait or interrupt_notify (#85) is refused by
@@ -32400,10 +32405,10 @@ fn check() {
          with_codegen_target triple (fun () ->
            ignore (gen_codegen
              "fn arm_events() { interrupt_wait(); interrupt_notify(); }
-              fn arm_dma(p: *align(DMA_CACHE_LINE) u8) {
-                dma_prepare_tx(p, DMA_CACHE_LINE);
-                dma_prepare_rx(p, DMA_CACHE_LINE);
-                dma_finish_rx(p, DMA_CACHE_LINE);
+              fn arm_dma(p: *align(DMA_CACHE_LINE) u8) !{unsafe} {
+           unsafe { dma_prepare_tx(p, DMA_CACHE_LINE); }
+           unsafe { dma_prepare_rx(p, DMA_CACHE_LINE); }
+                unsafe { dma_finish_rx(p, DMA_CACHE_LINE); }
               }");
            let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
            List.iter (fun insn ->
@@ -33413,10 +33418,10 @@ fn check() {
        in
        let _ = gen_codegen
          "fn codegen_dma_cache_aarch64(p: *align(64) u8,
-                                       n: multiple(64) usize) {
-            dma_prepare_tx(p, n);
-            dma_prepare_rx(p, n);
-            dma_finish_rx(p, n);
+                                       n: multiple(64) usize) !{unsafe} {
+           unsafe { dma_prepare_tx(p, n); }
+           unsafe { dma_prepare_rx(p, n); }
+            unsafe { dma_finish_rx(p, n); }
           }"
        in
        let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_dma_cache_aarch64" with
@@ -33442,10 +33447,10 @@ fn check() {
          Llvm_gen.setup_target ~triple:"x86_64-none-elf" ()
        in
        let _ = gen_codegen
-         "fn codegen_dma_cache_x86(p: *align(32) u8, n: usize) {
-            dma_prepare_tx(p, n);
-            dma_prepare_rx(p, n);
-            dma_finish_rx(p, n);
+         "fn codegen_dma_cache_x86(p: *align(32) u8, n: usize) !{unsafe} {
+           unsafe { dma_prepare_tx(p, n); }
+           unsafe { dma_prepare_rx(p, n); }
+            unsafe { dma_finish_rx(p, n); }
           }"
        in
        let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_dma_cache_x86" with
@@ -33471,7 +33476,7 @@ fn check() {
        in
        expect_type_error
          "no DMA cache-maintenance contract"
-         "fn f(p: *align(32) u8, n: usize) { dma_prepare_tx(p, n); }" ());
+         "fn f(p: *align(32) u8, n: usize) !{unsafe} { unsafe { dma_prepare_tx(p, n); } }" ());
 
   Alcotest.test_case
     "GitHub issue #79: a refined `io` global (the common_stm32/uart.tkb \
@@ -37842,6 +37847,189 @@ let mint_tests =
   ]
 
 (* GitHub issue #2137: a call of an extern function needs `unsafe`. *)
+(* GitHub issue #2137, `unsafe fn`: the condition is the caller's. *)
+let unsafe_fn_tests =
+  let accepted name src = Alcotest.test_case name `Quick (expect_ok src) in
+  let refused name fragment src =
+    Alcotest.test_case name `Quick (expect_type_error fragment src) in
+  let word = "unsafe fn word2137(a: usize) -> usize { return a; }
+    fn plain2137(a: usize) -> usize { return a; }
+    " in
+  let bare = "'word2137' is an `unsafe fn`" in
+  let held = "holds an `unsafe fn`" in
+  let ordinary = "an `unsafe fn` cannot be used as an ordinary function" in
+  let differs = "different types behind a writable pointer" in
+  let policy ?(infer = infer_files) name ~mints ~calls src expected =
+    Alcotest.test_case name `Quick (fun () -> with_codegen_target "aarch64-none-elf" @@ fun () ->
+      let lexbuf = Lexing.from_string src in
+      Lexing.set_filename lexbuf "calls.tkb";
+      let source_program = Parser.program Lexer.read lexbuf in
+      ignore (infer ["calls.tkb", src]);
+      let errors = Raw_authority_policy.check ~source_program ~mint_files:mints
+          ~narrow:Raw_authority_policy.[unsafe_calls, calls] () in
+      Alcotest.(check int) "refusals" (List.length expected) (List.length errors);
+      List.iter2 (fun part (_, message) ->
+        if not (contains_substring message part) then
+          Alcotest.failf "expected '%s' in: %s" part message) expected errors) in
+  let caller = word ^ "fn f(n: usize) -> usize !{unsafe} { return unsafe { word2137(sizeof(u32)) }; }
+    fn g(n: usize) !{unsafe} { unsafe { hvc4(n, n, n, n); } }" in
+  [ refused "a bare call" bare (word ^ "fn f() -> usize { return word2137(1); }");
+    refused "a bare call as a statement in a function that says unsafe" bare
+      (word ^ "fn f() !{unsafe} { word2137(1); }");
+    refused "a bare call after a marked one" bare
+      (word ^ "fn f() !{unsafe} { unsafe { word2137(1); } word2137(1); }");
+    refused "a bare call in the body of another one" bare
+      (word ^ "unsafe fn f(a: usize) -> usize { return word2137(a); }");
+    refused "a bare recursive call" "'f' is an `unsafe fn`"
+      "unsafe fn f(a: usize) -> usize { if (a == 0) { return 0; } return f(a - 1); }";
+    refused "a bare call in a generic function" bare
+      (word ^ "fn g(T: type, value: T) -> T { word2137(1); return value; }
+               fn f() -> usize { let n: usize = 3; return g(n); }");
+    refused "a bare call of a generic one" "'g' is an `unsafe fn`"
+      "unsafe fn g(T: type, p: *T) -> usize { return sizeof(T); }
+       fn f() -> usize { let mut x: u32 = 3; return g(&x); }";
+    refused "the unsafe one of two overloads" "'g' is an `unsafe fn`"
+      "unsafe fn g(p: u32) -> usize { return 1; } fn g(p: u64) -> usize { return 2; }
+       fn f() -> usize { let a: u32 = 1; return g(a); }";
+    accepted "the other one of two overloads"
+      "unsafe fn g(p: u32) -> usize { return 1; } fn g(p: u64) -> usize { return 2; }
+       fn f() -> usize { let a: u64 = 1; return g(a); }";
+    accepted "marked calls, in both forms"
+      (word ^ "unsafe fn g(T: type, p: *T) -> usize { return sizeof(T); }
+               fn f() -> usize !{unsafe} { let mut x: u32 = 3;
+                 unsafe { word2137(1); } return unsafe { g(&x) }; }");
+    accepted "after every other word of a header"
+      "private inline unsafe fn a() {} private noinline unsafe fn b() {} inline unsafe fn c() {}
+       private unsafe fn d() {}
+       fn f() !{unsafe} { unsafe { a(); b(); c(); d(); } }";
+    Alcotest.test_case "the word does not mark the body" `Quick (fun () ->
+      expect_type_error "unsafe"
+        "unsafe fn f(a: usize) -> usize !{unsafe} { let p = a as *usize; return *p; }" ();
+      expect_type_error "contains an unsafe expression but does not declare !{unsafe}"
+        (word ^ "unsafe fn f(a: usize) -> usize { return unsafe { word2137(a) }; }") ());
+    Alcotest.test_case "the mark on such a call is never unnecessary, and one on an ordinary call is"
+      `Quick (fun () ->
+        expect_unnecessary_unsafe 0 (word ^ "fn f() !{unsafe} { unsafe { word2137(1); } }") ();
+        expect_unnecessary_unsafe 1 (word ^ "fn f() !{unsafe} { unsafe { plain2137(1); } }") ());
+    Alcotest.test_case "it is no ordinary function value" `Quick (fun () ->
+      List.iter (fun src -> expect_type_error ordinary (word ^ src) ())
+        ["fn g(h: fn(usize) -> usize) {} fn f() { g(word2137); }";
+         "fn f() { let h: fn(usize) -> usize = word2137; }";
+         "fn f() !{unsafe} { let h: fn(usize) -> usize = unsafe { word2137 }; }";
+         "fn f() { let mut h = plain2137; h = word2137; }";
+         "fn f() -> fn(usize) -> usize { return word2137; }";
+         "struct H { h: fn(usize) -> usize; } fn f() { let mut s: H = { word2137 }; }";
+         "variant V { A(fn(usize) -> usize); B; } fn f() { let v: V = V::A(word2137); }";
+         "fn f() { let mut t: [fn(usize) -> usize; 1]; t[0] = word2137; }";
+         (* a parameter goes the other way *)
+         "fn takes(h: fn(usize) -> usize) {} fn g(h: fn(unsafe fn(usize) -> usize)) {}
+          fn f() { g(takes); }"]);
+    Alcotest.test_case "a call through an `unsafe fn` value needs unsafe" `Quick (fun () ->
+      List.iter (fun src -> expect_type_error held (word ^ src) ())
+        ["fn g(h: unsafe fn(usize) -> usize) -> usize { return h(1); }";
+         "fn f() -> usize { let h = word2137; return h(1); }";
+         "fn f() -> usize { let h: unsafe fn(usize) -> usize = plain2137; return h(1); }"]);
+    accepted "an `unsafe fn` value, called in unsafe, and an ordinary function as one"
+      (word ^ "fn g(h: unsafe fn(usize) -> usize) -> usize !{unsafe} { return unsafe { h(1) }; }
+               fn f() -> usize { return g(word2137) + g(plain2137); }
+               fn takes(h: unsafe fn(usize) -> usize) {} fn k(h: fn(fn(usize) -> usize)) {}
+               fn m() { k(takes); }");
+    Alcotest.test_case "behind a writable pointer the two are different types" `Quick (fun () ->
+      List.iter (fun src -> expect_type_error differs (word ^ src) ())
+        ["fn set(p: *unsafe fn(usize) -> usize) {}
+          fn f() { let mut h: fn(usize) -> usize = plain2137; set(&h); }";
+         "fn set(p: *fn(usize) -> usize) {}
+          fn f() { let mut h: unsafe fn(usize) -> usize = plain2137; set(&h); }"]);
+    Alcotest.test_case "an extern function is a value of neither type" `Quick
+      (expect_type_error "cannot be used as a value"
+        "extern fn e() -> usize; fn f() { let h: unsafe fn() -> usize = e; }");
+    Alcotest.test_case "a declaration without a body agrees in both directions" `Quick (fun () ->
+      expect_type_error "it is an `unsafe fn` and the declaration is not"
+        "fn a(); unsafe fn a() {}" ();
+      expect_type_error "the declaration is an `unsafe fn` and it is not"
+        "unsafe fn a(); fn a() {}" ();
+      expect_type_error "'a' is an `unsafe fn`" "unsafe fn a(); unsafe fn a() {} fn f() { a(); }" ();
+      expect_ok "unsafe fn a(); unsafe fn a() {} fn f() !{unsafe} { unsafe { a(); } }" ();
+      expect_ok "unsafe fn a(); extern fn a(); fn f() !{unsafe} { unsafe { a(); } }" ();
+      expect_ok "fn a(); extern fn a(); fn f() !{unsafe} { unsafe { a(); } }" ());
+    Alcotest.test_case "every built-in with a condition is refused bare and accepted marked"
+      `Quick (fun () ->
+        let word = "fn f(n: usize, p: *align(64) u8) !{unsafe} { " in
+        let calls = [
+          Some "aarch64-none-elf",
+          [ "msr_sctlr_el1(n)"; "msr_mair_el1(n)"; "msr_tcr_el1(n)"; "msr_ttbr0_el1(n)";
+            "smc4(n, n, n, n)"; "hvc4(n, n, n, n)"; "svc5(n, n, n, n, n, n)";
+            "dma_prepare_tx(p, 64)"; "dma_prepare_rx(p, 64)"; "dma_finish_rx(p, 64)";
+            "atomic_load_acquire(n)"; "atomic_store_release(n, n)" ];
+          Some "riscv32-unknown-none-elf",
+          [ "csrw_satp(n)"; "csrw_stvec(n)"; "csrw_sscratch(n)"; "csrw_sepc(n)";
+            "csrw_sstatus(n)" ] ] in
+        List.iter (fun (target, bodies) ->
+          with_codegen_target (Option.get target) (fun () ->
+            List.iter (fun call ->
+              let name = String.sub call 0 (String.index call '(') in
+              expect_type_error (Printf.sprintf "the built-in '%s' counts as an `unsafe fn`" name)
+                (word ^ call ^ "; }") ();
+              ignore (infer_files ["", word ^ "unsafe { " ^ call ^ "; } }"])) bodies)) calls;
+        let tried = List.concat_map (fun (_, bodies) ->
+          List.map (fun c -> String.sub c 0 (String.index c '(')) bodies) calls in
+        (* The rows with their own tests: any other new row belongs above. *)
+        let elsewhere = [ "dma_span_address"; "assume_init"; "io_readv"; "io_writev" ] in
+        List.iter (fun (name, _) ->
+          if not (List.mem name tried || List.mem name elsewhere
+                  || String.starts_with ~prefix:"atomic_" name) then
+            Alcotest.failf "'%s' has a condition and no test" name)
+          (Language_words.StringMap.bindings Language_words.builtin_conditions));
+    Alcotest.test_case "a built-in without a condition needs no mark" `Quick (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () -> expect_ok
+        "fn f(n: usize) { isb(); dsb_ish(); tlbi_vmalle1(); tlbi_vae1is(n); mrs_sctlr_el1();
+           msr_daifset_irq(); }" ());
+      with_codegen_target "riscv32-unknown-none-elf" (fun () -> expect_ok
+        "fn f(n: usize) { fence(); sfence_vma(); sfence_vma_asid(n); csrr_satp(); csrw_sie(n); }" ()));
+    Alcotest.test_case "a region operation without a proof is refused bare" `Quick (fun () ->
+      expect_region_error "'region_bytes_assume' is an `unsafe fn`"
+        "fn f(a: usize) { let RegionBytes::Assumed(b) = region_bytes_assume(a, 64) else {};
+           region_release(b); }" ();
+      ignore (infer_regions
+        "fn f(a: usize) !{unsafe} {
+           let RegionBytes::Assumed(b) = unsafe { region_bytes_assume(a, 64) } else {};
+           region_release(b); }"));
+    policy "a file listed for these calls may make them" ~mints:[] ~calls:["calls.tkb"] caller [];
+    policy "a mint file may make them" ~mints:["calls.tkb"] ~calls:[] caller [];
+    policy "a file on no list may not" ~mints:[] ~calls:["other.tkb"] caller
+      ["raw-authority confinement"; "raw-authority confinement"];
+    policy "nor may a listed file hide an access in an argument" ~mints:[] ~calls:["calls.tkb"]
+      (word ^ "fn f(p: *usize) -> usize !{unsafe} { return unsafe { word2137(*p) }; }")
+      ["only for one call of an `unsafe fn`"; "raw-authority confinement: raw"];
+    Alcotest.test_case "each marked call is counted, so that a listed file without one is stale"
+      `Quick (fun () -> with_codegen_target "aarch64-none-elf" @@ fun () ->
+        let count src =
+          let lexbuf = Lexing.from_string src in
+          Lexing.set_filename lexbuf "/calls.tkb";
+          Raw_authority_policy.(narrow_counts unsafe_calls) (Parser.program Lexer.read lexbuf) in
+        Alcotest.(check (list (pair string int))) "calls" ["/calls.tkb", 2] (count caller);
+        Alcotest.(check (list (pair string int))) "none" [] (count word));
+    policy "nor call an extern function" ~mints:[] ~calls:["calls.tkb"]
+      "extern fn e2137(); fn f() !{unsafe} { unsafe { e2137(); } }"
+      ["only for one call of an `unsafe fn`"];
+    policy ~infer:infer_region_files "nor make a region" ~mints:[] ~calls:["calls.tkb"]
+      "fn f(a: usize) !{unsafe} {
+         let RegionBytes::Assumed(b) = unsafe { region_bytes_assume(a, 64) } else {};
+         region_release(b); }"
+      ["an address becomes a region"];
+    policy "nor change the translation" ~mints:[] ~calls:["calls.tkb"]
+      "fn g(a: usize) !{unsafe} { unsafe { msr_ttbr0_el1(a); } }"
+      ["raw translation intrinsic"];
+    Alcotest.test_case "a marked call of a counted built-in is one raw site" `Quick (fun () ->
+      with_codegen_target "aarch64-none-elf" @@ fun () ->
+      let src = "fn g(a: usize) !{unsafe} { unsafe { msr_ttbr0_el1(a); } }" in
+      let lexbuf = Lexing.from_string src in
+      Lexing.set_filename lexbuf "/calls.tkb";
+      let source_program = Parser.program Lexer.read lexbuf in
+      ignore (infer_files ["/calls.tkb", src]);
+      Alcotest.(check (list (pair string int))) "sites" ["/calls.tkb", 1]
+        (Raw_authority_policy.site_counts ~source_program ())) ]
+
 let extern_call_tests =
   let accepted name src = Alcotest.test_case name `Quick (expect_ok src) in
   let refused name src = Alcotest.test_case name `Quick
@@ -38021,7 +38209,7 @@ let raw_authority_policy_tests = [
 
   Alcotest.test_case "address-to-region call requires a declared mint file" `Quick
     (fun () ->
-      let source = "fn attach() !{unsafe} { let mapped = region_bytes_assume(4096, 64); } fn quiet() -> usize { return 0; } fn main() -> usize { return 42; }" in
+      let source = "fn attach() !{unsafe} { let mapped = unsafe { region_bytes_assume(4096, 64) }; } fn quiet() -> usize { return 0; } fn main() -> usize { return 42; }" in
       let source_program = parse source in
       let errors = List.filter (fun (_, message) ->
           contains_substring message "an address becomes a region")
@@ -38249,7 +38437,7 @@ let raw_authority_policy_tests = [
 
   Alcotest.test_case "raw-site counts cover declared and undeclared files" `Quick
     (fun () ->
-      let source = "fn attach() !{unsafe} { let mapped = region_bytes_assume(4096, 64); } fn main() -> usize { return 42; }" in
+      let source = "fn attach() !{unsafe} { let mapped = unsafe { region_bytes_assume(4096, 64) }; } fn main() -> usize { return 42; }" in
       let source_program = parse source in
       ignore (infer_files [("mint.tkb", "fn load(pointer: *usize) -> usize !{unsafe} { return unsafe { *pointer }; } fn load2(pointer: *usize) -> usize !{unsafe} { return unsafe { *pointer }; }");
         ("quiet.tkb", "fn safe() -> usize { return 42; }")]);
@@ -39781,7 +39969,7 @@ let definite_init_tests =
             fn f() -> usize { let mut v: Pad203; init(&v); let x: u64 = v.b;
               return &v as usize; }"));
     t "issue #203: assume_init needs unsafe"
-      (expect_type_error "assume_init asserts"
+      (expect_type_error "the built-in 'assume_init' counts as an `unsafe fn`"
          "fn f(dst: borrow uninit []u8) { assume_init(dst); }");
     t "issue #203: unsafe assume_init discharges a borrow uninit parameter"
       (expect_ok "fn f(dst: borrow uninit []u8) !{unsafe} { unsafe { assume_init(dst); } }");
@@ -45044,8 +45232,8 @@ let function_value_effect_tests =
       (fun () ->
         Compilation_state.reset ();
         Fun.protect ~finally:Compilation_state.reset (fun () ->
-          let source = Types.TFun ([], Types.TVoid, Some ["unsafe"], Some "trial1493") in
-          let expected = Types.TFun ([], Types.TVoid, Some ["unsafe"], None) in
+          let source = Types.TFun ([], Types.TVoid, Ast.safe_row (Some ["unsafe"]), Some "trial1493") in
+          let expected = Types.TFun ([], Types.TVoid, Ast.safe_row (Some ["unsafe"]), None) in
           Types.unify source expected;
           let before = !(Types.function_effect_obligations) in
           let failed = try
@@ -47317,7 +47505,7 @@ let per_cpu_interrupt_tests =
         ignore (held_guard_sites
           [("p.tkb", program "csrci_sstatus_sie(); bump(); csrsi_sstatus_sie();")]);
         List.iter (fun body -> expect_type_error written (program body) ())
-          ["csrci_sstatus_sie(); csrsi_sstatus_sie(); bump();"; "csrw_sstatus(0); bump();"]));
+          ["csrci_sstatus_sie(); csrsi_sstatus_sie(); bump();"; "unsafe { csrw_sstatus(0); } bump();"]));
     Alcotest.test_case "a forged proof" `Quick (fun () ->
       (* The view is made in its own file only. *)
       let judge use = ignore (held_guard_sites [("cpu.tkb", prelude ^ switch); ("driver.tkb", use)]) in
@@ -49188,9 +49376,9 @@ let located_error_tests =
     case ~codegen:"aarch64-none-elf" "#2461: a local above the limit" 1 "a local may take at most"
       "fn f() {\n  let mut a: [u8; 1073741825]; a[0] = 1; }";
     case ~codegen:"aarch64-none-elf" "#2461: smc4 for a core without EL3" 2 "smc4 needs a target with EL3"
-      "fn f() -> usize {\n  return smc4(1, 2, 3, 4); }";
+      "fn f() -> usize !{unsafe} {\n  return unsafe { smc4(1, 2, 3, 4) }; }";
     case ~codegen:"riscv32-none-elf" "#2461: DMA without Zicbom" 3 "needs the Zicbom extension"
-      "let mut b: [u8; 64] align(64);\nfn f() {\n  dma_prepare_tx(&b, 64); }";
+      "let mut b: [u8; 64] align(64);\nfn f() !{unsafe} {\n  unsafe { dma_prepare_tx(&b, 64) }; }";
   ]
 
 let exact_constant_tests =
@@ -51611,8 +51799,8 @@ fn push(h: &mut H, n: usize) { h.len = n; }
           let old = csrr_sie(); csrw_sie(0); let mut g: Irq[0] = { old }; return g; }
         fn put_back(flags: usize) !{restores_saved_irq} { csrw_sie(flags); }
         fn give(g: sink Irq[0]) { put_back(g.flags); }
-        fn enable() { csrw_sstatus(csrr_sstatus() | 2); }
-        fn f() { enable(); let a = take(); give(a); csrw_sstatus(csrr_sstatus()); }"
+        fn enable() !{unsafe} { unsafe { csrw_sstatus(csrr_sstatus() | 2); } }
+        fn f() !{unsafe} { enable(); let a = take(); give(a); unsafe { csrw_sstatus(csrr_sstatus()); } }"
         [ "[interrupts not known, may unmask]";
           "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ();
       contains "f" "fn f() { csrci_sstatus_sie(); csrsi_sstatus_sie(); }"
@@ -51620,18 +51808,22 @@ fn push(h: &mut H, n: usize) { h.len = n; }
     Alcotest.test_case "every public region operation has a row, and no other" `Quick (fun () ->
       let public = Hashtbl.create 64 in
       List.iter (function
-        | Ast.FuncDef { name; is_private = false; _ } ->
-            Hashtbl.replace public name (Region_spec.find name)
+        | Ast.FuncDef { name; is_private = false; is_unsafe; _ } ->
+            Hashtbl.replace public name (Region_spec.find name, is_unsafe)
         | _ -> ())
         (Region_builtin.run ~enabled:true (parse region_program));
-      let missing = Hashtbl.fold (fun name row acc ->
+      let missing = Hashtbl.fold (fun name (row, _) acc ->
         if row = None && name <> "f" && name <> "h" && name <> "t" && name <> "end_" then name :: acc
         else acc) public [] in
       Alcotest.(check (list string)) "without a row" [] missing;
-      let used = Hashtbl.fold (fun _ row acc -> Option.to_list row @ acc) public [] in
+      let used = Hashtbl.fold (fun _ (row, _) acc -> Option.to_list row @ acc) public [] in
       let stale = List.filter_map (fun (row : Region_spec.t) ->
         if List.memq row used then None else Some row.name) Region_spec.all in
-      Alcotest.(check (list string)) "without an operation" [] stale);
+      Alcotest.(check (list string)) "without an operation" [] stale;
+      let differs = Hashtbl.fold (fun name (row, is_unsafe) acc -> match row with
+        | Some (row : Region_spec.t) when row.unproven <> is_unsafe -> name :: acc
+        | Some _ | None -> acc) public [] in
+      Alcotest.(check (list string)) "`unsafe fn` in one of the two only" [] differs);
     Alcotest.test_case "pool operations say what they do" `Quick (fun () ->
       with_ir ~regions:true region_program (fun types prog ->
         let results = Ir_lower.lower_program types prog in
@@ -52276,11 +52468,11 @@ fn f() -> usize { { let k = h; if (k(1) == 9) { return 0; } } let k = h; return 
     with_codegen_target "aarch64-none-elf"
       (expect_type_error "where *align(64) u8 is required"
     {|let mut rx: [u8; DMA_CACHE_LINE] align(DMA_CACHE_LINE);
-fn receive() -> u8 {
+fn receive() -> u8 !{unsafe} {
     let mut rx: [u8; DMA_CACHE_LINE];
     zero_fill(rx as []u8);
-    dma_prepare_rx(rx, DMA_CACHE_LINE);
-    dma_finish_rx(rx, DMA_CACHE_LINE);
+    unsafe { dma_prepare_rx(rx, DMA_CACHE_LINE); }
+    unsafe { dma_finish_rx(rx, DMA_CACHE_LINE); }
     return rx[0];
 }|}));
   Alcotest.test_case "&name is the global beside a local of that name" `Quick (expect_ok
@@ -53388,6 +53580,7 @@ let named_groups_unisolated = [
   "init-path-facts", init_path_fact_tests;
   "raw-authority-policy", raw_authority_policy_tests;
   "extern-call", extern_call_tests;
+  "unsafe-fn", unsafe_fn_tests;
   "execution-model-policy", execution_model_policy_tests;
   "witness-changes", witness_change_tests;
   "record-loan-contracts", record_loan_contract_tests;

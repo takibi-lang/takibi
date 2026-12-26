@@ -121,7 +121,7 @@ let rec runtime_shape (t : type_expr) : type_expr =
   | TypeSlice (t, _, a) -> TypeSlice (go t, 0, a)
   | TypeArray (t, n) -> TypeArray (go t, n)
   | TypeTuple ts -> TypeTuple (List.map go ts)
-  | TypeFn (ps, r, _) -> TypeFn (List.map go ps, go r, None)
+  | TypeFn (ps, r, _) -> TypeFn (List.map go ps, go r, safe_row None)
   | t -> t
 
 (* GitHub issue #2299: instances that share a definition may differ in what

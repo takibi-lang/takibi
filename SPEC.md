@@ -3393,9 +3393,11 @@ reversing this). `--forbid-unsafe` remains the opt-in, whole-program
 that stronger guarantee.
 
 `!{unsafe}` therefore says that a function contains unsafe code, not that its
-caller must do something. A condition the caller must meet cannot be written in
-the language yet; state it in a comment on the function. #2137 replaces this
-effect with `unsafe fn`, which states such a condition.
+caller must do something. `unsafe fn` says that its caller must (see "unsafe
+fn" below). The two are independent: an `unsafe fn` whose body holds an
+`unsafe` block declares `!{unsafe}` as well, and one whose body holds none does
+not. A caller declares it, because its call stands in a block. #2137 removes
+the effect later.
 
 `noreturn` is a checked contract on a Takibi function and a trusted contract
 on an extern function. A Takibi body must have no reachable normal return or
@@ -3727,8 +3729,8 @@ they add no LLVM parameter, field, instruction, or metadata.
 
 ### Which functions can be values
 
-A function type holds the parameter types, the result type and an effect row.
-A declaration can ask more of its caller, and only a direct call is checked
+A function type holds the parameter types, the result type, an effect row and
+whether a call needs `unsafe` (see "unsafe fn" below). A declaration can ask more of its caller, and only a direct call is checked
 against that. A function that asks more cannot be used as a value (GitHub
 issue #2236). It is a compile error to name one as a local value, an argument,
 a field, an element or an assigned global when its declaration has:
@@ -5721,8 +5723,8 @@ match region_split(rest, wanted) {                   // run-time split point
   `requires_mmu`.
 - `region_of_unlocked(g)` is the same claim with a plain load and store, for
   code that runs before the MMU is on. The author vouches that no other core
-  or interrupt handler claims `g` at the same time, so the call is refused in
-  a function that does not declare `!{unsafe}`.
+  or interrupt handler claims `g` at the same time, so the call needs
+  `unsafe`.
 - `region_split_static(r, k)` requires `k <= n` and `region_at(r, i)`
   requires `i < n`, shown at the call (see `where` below).
   `region_split(r, k)` is the run-time checked split.
@@ -6016,7 +6018,7 @@ value the caller saved first -- the kernel's interrupt mask -- and
 `region_pool_unlock_saved(guard)` releases it and hands the value back to be
 restored; the built-in has no CPU-specific code. `region_bytes_assume(address,
 bytes)` is the page allocator's boundary: it makes a byte region from an
-address the caller asserts is its alone, carries the `unsafe` effect, and is
+address the caller asserts is its alone, is an `unsafe fn`, and is
 the one way a byte region comes from an address.
 
 **Pins** share a Live slot among several holders, for an object that
@@ -6812,7 +6814,8 @@ moved across functions.
 
 - `fn(T...) -> R`, `fn !{}(T...) -> R`, and
   `fn !{may_block}(T...) -> R` are first-class function pointer types (see
-  "Blocking and Interrupt Effects" above).
+  "Blocking and Interrupt Effects" above). `unsafe fn(T...) -> R`, with or
+  without a row, is the type of a function whose call needs `unsafe`.
 - `extern fn name(params) -> ret;` declares an externally-defined
   (assembly-implemented) function, emitting an LLVM `declare`. `extern
   fn` is **not** overloadable -- its unmangled symbol name is an external
@@ -6831,7 +6834,8 @@ moved across functions.
   ```
 
   The wrapper says in its own effect row what the extern's row says. An extern
-  without a row may mask interrupts, and so may a wrapper of it.
+  without a row may mask interrupts, and so may a wrapper of it. An
+  `extern fn` needs no word `unsafe`, and `unsafe extern fn` is a syntax error.
 - A call of a function's name calls the function, whatever else has the
   name. It is a compile error while a function value of that name is in
   scope: a parameter, a local, a loop variable, a match payload or a global
@@ -7035,7 +7039,7 @@ moved across functions.
   `always-inline` pass. Takibi does not otherwise inline ordinary `fn`
   definitions implicitly. A `-g` build inlines only a wrapper of an extern
   function, that is, an `inline fn` whose whole body is one `unsafe` call of an
-  extern with plain arguments: names, literals, their fields and addresses
+  extern with plain arguments: names, literals, `sizeof`, their fields and addresses
   (GitHub issue #2137). The assembly behind it may read its return address or
   its caller's frame, which must be the same caller in both builds. Every other
   function keeps its call there, for GDB stepping and local-variable
@@ -7100,8 +7104,9 @@ fn mmu_pte_clear(l3: usize, i: {0..<512 as usize}) { ... }
 Every function of that name in the program, each overload and an `extern fn`
 included, must state the same interface: the parameter types with their modes
 (`borrow`, `sink`, `borrow uninit`, ...) and static indices, the result type,
-the written effects in any order, and the `where`, `borrows`, `requires` and
-`ensures` clauses. Any difference is an error, in either direction. An added
+the written effects in any order, `unsafe` before `fn`, and the `where`,
+`borrows`, `requires` and `ensures` clauses. An `extern fn` may implement
+either kind, since a call of it by its own name needs `unsafe` anyway. Any difference is an error, in either direction. An added
 effect asks more of a caller and a dropped one tells it less, so a stronger
 implementation means that the declaration must change.
 
@@ -7658,6 +7663,52 @@ Two things are not derived. A value that merely stands beside an `unsafe` as a
 witness, with no field of it used, gives no reason; and neither does an address
 that reaches an `unsafe` through a function that takes the bare number.
 
+### unsafe fn
+
+`unsafe fn` declares a function whose safety depends on something that its
+types do not say (GitHub issue #2137). A comment on the function states the
+condition, and each caller shows it:
+
+```takibi
+// The caller shows that a page is mapped at `address`.
+unsafe fn first_word(address: usize) -> u32 !{unsafe} {
+    return unsafe { *(address as *u32) };
+}
+fn boot_word() -> u32 !{unsafe} {
+    // The boot page is mapped for as long as the kernel runs.
+    return unsafe { first_word(BOOT_PAGE) };
+}
+```
+
+- `unsafe` stands directly before `fn`, after `private`, `inline` or
+  `noinline`: `private inline unsafe fn f() { ... }`. A generic function and a
+  declaration without a body take it too.
+- A call outside `unsafe { }` is an error, in every form: a direct call, a call
+  that resolves to an `unsafe fn` among overloads, a call in a generic
+  function, a recursive one, and one in the body of another `unsafe fn`.
+- The word asks something of the caller and allows nothing in the body. An
+  operation there that needs `unsafe { }` still needs it.
+- In a function type `unsafe` is part of the type. An `unsafe fn` cannot stand
+  where a `fn(...)` is expected, since a call through that type would show
+  nothing; pass a function that shows the condition instead. An ordinary
+  function may stand where an `unsafe fn(...)` is expected, as in Rust. Behind
+  a writable pointer or slice the two are different types in both directions.
+  A call through a value of type `unsafe fn(...)` needs `unsafe { }`: the
+  value's name says which condition holds.
+- `--external-entry` and an entry of a `vector_table` may name an `unsafe fn`.
+  The assembly that enters it upholds the condition.
+
+A compiler built-in whose safety depends on its arguments counts as an
+`unsafe fn`: [WORDS.md](WORDS.md) says for each built-in what its caller must
+show. These are the writes of translation and trap registers (`msr_sctlr_el1`,
+`msr_mair_el1`, `msr_tcr_el1`, `msr_ttbr0_el1`, `csrw_satp`, `csrw_stvec`,
+`csrw_sscratch`, `csrw_sepc`, `csrw_sstatus`), the calls into other software
+(`smc4`, `hvc4`, `svc5`), cache work on a range (`dma_prepare_tx`,
+`dma_prepare_rx`, `dma_finish_rx`), `dma_span_address`, `assume_init`, the
+`atomic_*` operations on an address, `io_readv` and `io_writev`. So do the
+region operations `region_bytes_assume`, `region_of_unlocked` and those whose
+name says `unproven`. A built-in is not a function value.
+
 ### unsafe { stmt* } -- block form
 
 GitHub issue #315: `unsafe { ... }` also accepts a statement list, not
@@ -7728,17 +7779,24 @@ Path spellings are normalized lexically, including absolute/relative paths,
 `.` and `..`. Generic instance positions retain the original source boundary.
 Compiler-generated region primitives have their own virtual trusted source.
 
-Two flags name files that may use `unsafe` for one thing only. A file declared
+Three flags name files that may use `unsafe` for one thing only. A file declared
 with repeatable `--authority-mint-file <path>` may make an authority: one
 literal whose parts are names, literals, variants and their fields. A file
 declared with repeatable `--extern-call-file <path>` (GitHub issue
 #2137) may use `unsafe` for one thing: a single call of an `extern fn` with
-plain arguments, which are names, literals, variants, their fields and
-addresses. Anything else in that `unsafe`, an index, a cast, another call or a
-second statement, is refused there, so listing a large file for its extern
-calls grants it no raw access. A file may be on both lists. An entry that marks
-nothing of its kind, or that is a mint file too, is an error. `--facts DIR` counts these calls per file in
-`DIR/externcalls.tsv`, apart from the raw sites of `rawsites.tsv`.
+plain arguments, which are names, literals, `sizeof`, variants, their fields
+and addresses. Anything else in that `unsafe`, an index, a cast, another call
+or a second statement, is refused there, so listing a large file for its extern
+calls grants it no raw access. A file declared with repeatable
+`--unsafe-call-file <path>` may use it for a single call, with plain arguments,
+of an `unsafe fn` of the program or of a built-in that counts as one.
+`region_bytes_assume`, the raw atomics, and the cache and translation built-ins
+stay in the mint files all the same. A file may be on several of these lists.
+An entry that marks nothing of its kind, or that is a mint file too, is an
+error. `--facts DIR` counts the extern calls per file in `DIR/externcalls.tsv`
+and the calls of an `unsafe fn` in `DIR/unsafecalls.tsv`, apart from the raw
+sites of `rawsites.tsv`. A built-in that `rawsites.tsv` counts by its name
+counts once there, with the `unsafe` around its plain call.
 
 This policy changes neither pointer representation nor runtime behavior. It
 confines trust, rather than proving the physical claims within a declared mint

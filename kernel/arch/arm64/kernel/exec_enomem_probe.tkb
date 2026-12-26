@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_fail.tkb";
 /* Real EL0 execve exhaustion and retry, driven by GDB on CPU 0 and CPU 1.
@@ -13,7 +15,7 @@ const EXEC_ENOMEM_MARKER: usize = 0x700;
 private fn exec_enomem_say(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(64, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+    el0_write(1, line);
 }
 
 // GitHub issue #1412: the failing check names itself by its src_loc().
@@ -22,11 +24,11 @@ private fn exec_enomem_fail(loc: SrcLoc) {
                 bs"exec_enomem_probe", loc);
 }
 
-private fn exec_enomem_run(cpu: {0..<2 as usize}) {
+private fn exec_enomem_run(cpu: {0..<2 as usize}) !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << cpu) as u8;
-    if (svc5(122, 0, 8, mask as *u8 as usize, 0, 0) != 0) {
+    if (unsafe { svc5(122, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
         exec_enomem_fail(src_loc());
     }
     match el0_getcpu() {
@@ -42,9 +44,9 @@ private fn exec_enomem_run(cpu: {0..<2 as usize}) {
         args[1] = "exec-enomem: cpu 1 retry replaced the image" as *u8 as usize;
     }
     args[2] = 0;
-    svc5(172, EXEC_ENOMEM_MARKER, cpu, 0, 0, 0);
-    let refused: usize = svc5(221, "/bin/echo" as *u8 as usize,
-             args as *usize as usize, 0, 0, 0);
+    svc5_plain(172, EXEC_ENOMEM_MARKER, cpu, 0, 0, 0);
+    let refused: usize = unsafe { svc5(221, "/bin/echo" as *u8 as usize,
+             args as *usize as usize, 0, 0, 0) };
     if (refused != EXEC_ENOMEM_RESULT && refused != EXEC_EIO_RESULT) {
         exec_enomem_fail(src_loc());
     }
@@ -61,9 +63,9 @@ private fn exec_enomem_run(cpu: {0..<2 as usize}) {
     } else {
         exec_enomem_say(bs"exec-enomem: cpu 1 returned ENOMEM and this image kept running\n");
     }
-    svc5(221, "/bin/echo" as *u8 as usize, args as *usize as usize, 0, 0, 0);
+    unsafe { svc5(221, "/bin/echo" as *u8 as usize, args as *usize as usize, 0, 0, 0); }
     exec_enomem_say(bs"exec-enomem: FAIL the unforced retry returned\n");
-    svc5(93, 1, 0, 0, 0, 0);
+    svc5_plain(93, 1, 0, 0, 0, 0);
 }
 
 fn exec_enomem_cpu0() { exec_enomem_run(0); }

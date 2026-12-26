@@ -2,7 +2,8 @@
 // device window (GitHub issue #637 stage 3, step A). Two sources: the fixed
 // platform address the console starts at, and the boot DTB's reg entries,
 // each checked before it is used. Drivers receive IoHandles and reach their
-// registers through them; nothing else here is meant to grow.
+// registers through them; nothing else here is meant to grow. Each `unsafe`
+// says that the window is that device's and is attached here only.
 
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
@@ -21,12 +22,12 @@ must_use variant QemuAttach {
 // The GIC's two windows, from the DTB's cortex-a15-gic reg entries.
 fn qemu_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_bytes: usize,
                    cpu_base: usize, cpu_bytes: usize) -> QemuAttach !{unsafe} {
-    let RegionBytes::Assumed(dist) = region_bytes_assume(dist_base, dist_bytes) else {};
+    let RegionBytes::Assumed(dist) = unsafe { region_bytes_assume(dist_base, dist_bytes) } else {};
     match io_handle_attach(&gicd, dist) {
         IoAttach::TooSmall => { return QemuAttach::Refused; }
         IoAttach::Attached => {}
     }
-    let RegionBytes::Assumed(cpu) = region_bytes_assume(cpu_base, cpu_bytes) else {};
+    let RegionBytes::Assumed(cpu) = unsafe { region_bytes_assume(cpu_base, cpu_bytes) } else {};
     match io_handle_attach(&gicc, cpu) {
         IoAttach::TooSmall => { return QemuAttach::Refused; }
         IoAttach::Attached => {}
@@ -48,7 +49,7 @@ fn qemu_uart_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
 // checked by its reader. The one mint of the UART's registers.
 fn qemu_uart_attach_window(phase: borrow BootPhase[boot], base: usize, bytes: usize)
         -> QemuAttach !{unsafe} {
-    let RegionBytes::Assumed(window) = region_bytes_assume(base, bytes) else {};
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&uart, window) {
         IoAttach::TooSmall => { return QemuAttach::Refused; }
         IoAttach::Attached => {
@@ -105,8 +106,8 @@ fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: usize)
                         if (net_found) {
                             return QemuVirtioDtbResult::Invalid;
                         }
-                        let RegionBytes::Assumed(window) = region_bytes_assume(
-                            transport.base, transport.size) else {};
+                        let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(
+                            transport.base, transport.size) } else {};
                         match io_handle_attach(&virtio_net_regs, window) {
                             IoAttach::TooSmall => {
                                 return QemuVirtioDtbResult::Invalid;
@@ -121,8 +122,8 @@ fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: usize)
                         if (block_found) {
                             return QemuVirtioDtbResult::Invalid;
                         }
-                        let RegionBytes::Assumed(window) = region_bytes_assume(
-                            transport.base, transport.size) else {};
+                        let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(
+                            transport.base, transport.size) } else {};
                         match io_handle_attach(&virtio_blk_regs, window) {
                             IoAttach::TooSmall => {
                                 return QemuVirtioDtbResult::Invalid;

@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/lib/private_syscall.tkb";
 /* What one move between cores costs (GitHub issue #503, the question #582
  * asked). A static-PIE EL0 program, kept free of writable globals and
@@ -38,17 +40,17 @@ const MOVECOST_ROUNDS: usize = 8;
 private fn movecost_fail(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    el0_write(1, line);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
-private fn movecost_pin(cpu: usize) -> bool {
+private fn movecost_pin(cpu: usize) -> bool !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
     // cpu past the low byte leaves the mask empty as it always did.
     if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
-    return svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) == 0;
+    return unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } == 0;
 }
 
 // One read-modify-write per cache line, so every line is brought in and
@@ -62,13 +64,13 @@ private fn movecost_pass(set: borrow [u8; 262144..]) {
 
 private fn movecost_measured_pass(set: borrow [u8; 262144..], round: usize,
                                   cold: usize) -> bool {
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, MOVE_COST_TAG, MOVE_COST_BEGIN,
-             0, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, MOVE_COST_TAG, MOVE_COST_BEGIN,
+                   0, 0, 0) != 1) {
         return false;
     }
     movecost_pass(set);
-    return svc5(WORKLOAD_PROGRESS_SYSCALL, MOVE_COST_TAG, MOVE_COST_END,
-                round, cold, 0) == 1;
+    return svc5_plain(WORKLOAD_PROGRESS_SYSCALL, MOVE_COST_TAG, MOVE_COST_END,
+                      round, cold, 0) == 1;
 }
 
 fn movecost_probe() !{unsafe} {
@@ -76,7 +78,7 @@ fn movecost_probe() !{unsafe} {
     // 3 and 2 on the board, where neither is core 0.
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
-    if (svc5(GETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) != 8) {
+    if (unsafe { svc5(GETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 8) {
         movecost_fail(bs"movecost: the online mask could not be read\n");
     }
     let online: usize = mask[0] as usize;
@@ -95,9 +97,9 @@ fn movecost_probe() !{unsafe} {
     if (second == 8) {
         movecost_fail(bs"movecost: fewer than two cpus are online\n");
     }
-    let base: usize = svc5(MMAP_SYSCALL, 0, MOVECOST_BYTES,
+    let base: usize = unsafe { svc5(MMAP_SYSCALL, 0, MOVECOST_BYTES,
                            LINUX_PROT_READ_WRITE,
-                           LINUX_MAP_PRIVATE_ANONYMOUS, LINUX_NO_FD);
+                           LINUX_MAP_PRIVATE_ANONYMOUS, LINUX_NO_FD) };
     if (base >= MOVECOST_ERROR_FLOOR || base == 0) {
         movecost_fail(bs"movecost: the working set could not be mapped\n");
     }
@@ -127,9 +129,9 @@ fn movecost_probe() !{unsafe} {
     if (movecost_pin(0) == false) {
         movecost_fail(bs"movecost: cpu 0 was refused\n");
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, MOVE_COST_TAG, MOVE_COST_SUMMARY,
-             0, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, MOVE_COST_TAG, MOVE_COST_SUMMARY,
+                   0, 0, 0) != 1) {
         movecost_fail(bs"movecost: the kernel did not report the records\n");
     }
-    svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

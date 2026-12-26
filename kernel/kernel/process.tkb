@@ -697,11 +697,13 @@ private fn region_pool_space_full(
 // one after `slot`; 0 at the end. Every slot is validated again under the
 // lock before a record is read.
 private fn process_pool_first_slot() -> usize !{unsafe} {
-    return region_pool_first_unproven(&scheduled_process_pool);
+    // This pool never gives a chunk back, so the walk reads live chunks only.
+    return unsafe { region_pool_first_unproven(&scheduled_process_pool) };
 }
 
 private fn process_pool_next_slot(slot: usize) -> usize !{unsafe} {
-    return region_pool_next_unproven(&scheduled_process_pool, slot);
+    // As above.
+    return unsafe { region_pool_next_unproven(&scheduled_process_pool, slot) };
 }
 private let mut scheduled_process_pool_ready: AtomicWord;
 
@@ -1872,13 +1874,14 @@ fn kernel_process_current_stopped_record(
 // refuses stale current handles and out-of-stack addresses without locks.
 fn kernel_process_crash_frame_usable(
         stopped: borrow MachineStopped[&kernel_world_stop], cpu: CpuHere,
-        frame_sp: usize) -> bool {
+        frame_sp: usize) -> bool !{unsafe} {
     if (execution_state[cpu].current_live == false) { return false; }
     let mut handle: ProcessHandle = execution_state[cpu].current_handle;
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return false; }
     if (region_pool_lock_contended_hint(&scheduled_process_pool)) { return false; }
-    let occupant: usize = region_pool_generation_unproven__ProcessRecord(
-        &scheduled_process_pool, region_held_address(handle.pool_index));
+    let slot: usize = region_held_address(handle.pool_index);
+    // No chunk of this pool is ever freed, so a slot address stays readable.
+    let occupant: usize = unsafe { region_pool_generation_unproven__ProcessRecord(&scheduled_process_pool, slot) };
     let generation_matches: bool = occupant != 0 && occupant == handle.generation;
     if (generation_matches == false || (frame_sp & 15) != 0) { return false; }
     let mut record = kernel_process_current_stopped_record(stopped, cpu);
@@ -2104,8 +2107,9 @@ private fn scheduled_process_record_stopped(
         scope: borrow MachineStopped[stop], slot: ProcessSlot)
         -> ProcessRecordStopped[stop] !{unsafe} {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return ProcessRecordStopped::Absent; }
-    let generation: usize = region_pool_generation_unproven__ProcessRecord(
-        &scheduled_process_pool, slot.word);
+    // No chunk of this pool is ever freed, so a slot address stays readable.
+    let generation: usize = unsafe { region_pool_generation_unproven__ProcessRecord(
+        &scheduled_process_pool, slot.word) };
     if (generation == 0) { return ProcessRecordStopped::Absent; }
     match process_record_inspect_stopped(stopped, &scheduled_process_pool, slot.word, generation) {
         RegionInspectionProbe(ProcessRecord)::Busy => { return ProcessRecordStopped::Absent; }
@@ -2124,8 +2128,9 @@ private fn process_record_inspect_stopped(
         pool: *RegionPool(ProcessRecord) @ records, address: usize, generation: usize)
         -> RegionInspectionProbe(ProcessRecord)[records, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
-    return region_pool_inspect_unproven__ProcessRecord(pool, &kernel_world_stop,
-        address, generation);
+    // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
+    return unsafe { region_pool_inspect_unproven__ProcessRecord(pool, &kernel_world_stop,
+        address, generation) };
 }
 
 private linear struct ProcessRecordStoppedView[stop: addr, pool: addr] {
@@ -2218,8 +2223,9 @@ fn kernel_process_ddb_copy(
     while (slot != 0 && probes < DDB_PROCESS_PROBE_BUDGET &&
             count < DDB_PROCESS_RECORDS) {
         let next: usize = process_pool_next_slot(slot);
-        let generation: usize = region_pool_generation_unproven__ProcessRecord(
-            &scheduled_process_pool, slot);
+        // No chunk of this pool is ever freed, so a slot address stays readable.
+        let generation: usize = unsafe { region_pool_generation_unproven__ProcessRecord(
+            &scheduled_process_pool, slot) };
         if (generation != 0) {
         match process_record_inspect_stopped(stopped, &scheduled_process_pool, slot, generation) {
             RegionInspectionProbe(ProcessRecord)::Busy => {

@@ -459,7 +459,9 @@ gives no access.
 
 A built-in whose safety depends on its arguments counts as an `unsafe fn`.
 Examples are the instructions that change address translation, and cache
-invalidation of a caller-supplied range.
+invalidation of a caller-supplied range. Each row of the built-in tables of the
+compiler states whether its built-in does, and [WORDS.md](../WORDS.md) prints
+what the caller must show.
 
 ### Table of operations
 
@@ -503,8 +505,8 @@ and "goal" is the rule.
 | `p[a..<b]`, `raw as &T`, `raw as &mut T`; `&p.f`, `p.f as []T` or `p as []const u8` as a reference or a slice, for `p: *T` | the pointee is live and initialized, and the borrow rules hold | nothing | now yes, goal yes |
 | **Calls** | | | |
 | direct call; `borrow mut` argument | what the signature says | F1, F2 | no |
-| call of an `unsafe fn` | what its comment says | F1, F2 | not in the language yet; goal yes |
-| call through a function pointer | as the pointer type says; a function that asks more is not a value (#2236) | every fact about places reachable by arguments or authorities; all moves of its arguments | no; an `unsafe fn` cannot become an ordinary pointer |
+| call of an `unsafe fn` | what its comment says | F1, F2 | now yes, goal yes |
+| call through a function pointer | as the pointer type says; a function that asks more is not a value (#2236) | every fact about places reachable by arguments or authorities; all moves of its arguments | no; yes through the type `unsafe fn(...)`. An `unsafe fn` cannot become an ordinary pointer |
 | `extern fn` | what its declaration says | as an indirect call | now yes, goal yes; it is not a value |
 | `return`, `break`, `continue` | no borrow of a local leaves its scope | facts about ended places | no |
 | **Authorities** | | | |
@@ -522,7 +524,7 @@ and "goal" is the rule.
 | `region_split`, `region_merge`, `region_count`, `region_release`, `places_*`, `slots_*` | the region | facts about it when it is consumed | no |
 | `region_at` | borrow of the region; `&mut` needs it exclusively | F1 | no |
 | `region_into_bytes`, `region_bytes_typed` | the region | the target is uninitialized unless zeroed | `region_bytes_typed` to a type with a claim: now yes, goal yes; otherwise no |
-| `region_bytes_assume`, `*_unproven` | the caller shows what the name claims | nothing | now no, goal yes |
+| `region_bytes_assume`, `*_unproven` | the caller shows what the name claims | nothing | now yes, goal yes |
 | `io_handle_attach` | consumes the byte region of the registers | nothing | no |
 | `region_table_lock`, `region_pool_lock`, `region_pool_unlock` | as any lock | F3 at the release | no |
 | `region_pool_grow`, `region_pool_shrink`, the pool's counts | the pool guard; growing consumes a region, whose size and address are checked (SPEC.md) | the chunk that leaves the pool | no |
@@ -557,8 +559,8 @@ and "goal" is the rule.
 | **Devices** | | | |
 | `io struct` register, `IoHandle` read and write | the handle, or the declared register block | nothing; F4 | no |
 | `dma_publish`, `dma_consume` | none; orders memory against a device | nothing | no |
-| `dma_prepare_tx(p, n)` | the range is live | nothing | now no, goal yes |
-| `dma_prepare_rx(p, n)`, `dma_finish_rx(p, n)` | exclusive on whole cache lines | facts about the range | now no, goal yes |
+| `dma_prepare_tx(p, n)` | the range is live | nothing | now yes, goal yes |
+| `dma_prepare_rx(p, n)`, `dma_finish_rx(p, n)` | exclusive on whole cache lines | facts about the range | now yes, goal yes |
 | `dma_begin_*`, `dma_finish_owned_*`, protocol transitions | the token; D2 or D3 | facts and borrows from the consumed token | no; the observation is trusted and limited to named files |
 | `P_init`, `P_release` | the whole region, exclusively; the initial state's owner | facts and borrows from the consumed authority | no |
 | `P_S_f`, `P_S_set_f`: data that a state's owner carries | the owner; shared or exclusive | `P_S_set_f`: facts about the field | no |
@@ -574,9 +576,9 @@ and "goal" is the rule.
 | `mrs_*`, `csrr_*`, `read_tp` | none | nothing | no |
 | `isb`, `dsb_*`, `fence*`, `wfi`, `interrupt_wait`, `interrupt_notify` | none | nothing | no |
 | `tlbi_*`, `sfence_vma*` | none; removing a translation twice is harmless | nothing | no |
-| `msr_*`, `csrw_*` that change translation, vectors or the stack | every live place keeps its address | every fact, unless the caller shows otherwise | now no, goal yes |
-| `msr_*`, `csrw_*` that mask or unmask interrupts | none | unmasking ends what P4 relied on | no |
-| `smc4`, `hvc4`, `svc5` | what the callee does | as an `extern fn` | now no, goal yes |
+| `msr_*`, `csrw_*` that change translation, vectors or the stack | every live place keeps its address | every fact, unless the caller shows otherwise | now yes, goal yes |
+| `msr_*`, `csrw_*` that mask or unmask interrupts | none | unmasking ends what P4 relied on | no; `csrw_sstatus` yes, because it also writes the bits of the trap return |
+| `smc4`, `hvc4`, `svc5` | what the callee does | as an `extern fn` | now yes, goal yes |
 | `vector_table`, `exception_entry`, `exception_restore` | the saved frame belongs to the interrupted context | nothing in that context | trusted generated code |
 
 Two points need more than a cell:
@@ -678,8 +680,8 @@ still let some programs through; they are in the issue tracker, not here.
 | `unsafe` for a read through `*T` or `*io T` | enforced | `lib/ir_raw_read.ml`; Alcotest group `raw-read` |
 | `unsafe` for a call of an `extern fn` | enforced | - |
 | `unsafe` for making an authority | enforced for the types that the compiler derives (SPEC.md, "Making an authority"). Not seen: a value that only stands beside an `unsafe` as a witness, and an address that reaches one through a function that takes a number. Generated code is not asked | `lib/ir_mint.ml`; Alcotest group `mint`; `--facts mints.tsv` |
-| `unsafe fn` | not enforced | #2137 |
-| `unsafe` for built-ins that depend on their arguments | not enforced: `msr_ttbr0_el1(0)`, `dma_finish_rx` and `region_bytes_assume` compile. The kernel limits translation instructions to named files | no issue yet |
+| `unsafe fn` | enforced for each direct call and each call through a value. Which functions of the kernel must be one is a judgment that the compiler does not make, and most are not marked yet | Alcotest group `unsafe-fn`; #2137 |
+| `unsafe` for built-ins that depend on their arguments | enforced. That a built-in without a condition is safe for every argument is reviewed, not checked | `lib/builtin_safety.ml`; Alcotest group `unsafe-fn` |
 
 The common IR (#2133) must be able to express every row of the operation
 table, and the reference interpreter (#2134) checks programs against this

@@ -156,13 +156,13 @@ fn app_main() !{unsafe} {
     uart_puts("\n");
     // Walk with no lock; each slot is checked again under the lock.
     let mut seen: usize = 0;
-    let mut at: usize = region_pool_first_unproven(&pool);
+    let mut at: usize = unsafe { region_pool_first_unproven(&pool) };
     while (at != 0) {
         let g = region_pool_lock(&pool);
         let mut r: RegionHeld(Rec) = region_held_at(g, at);
         region_pool_unlock(g);
         seen = seen + held_value(r);
-        at = region_pool_next_unproven(&pool, at);
+        at = unsafe { region_pool_next_unproven(&pool, at) };
     }
     uart_puts("walk sum: ");
     uart_print(seen);

@@ -52,6 +52,13 @@ let by_name = List.fold_left (fun specs spec ->
   StringMap.add spec.name spec specs
 ) StringMap.empty all
 
+(* GitHub issues #17, #2137: the address is a bare number, and the order is an
+   argument that the compiler cannot see. The operations of an AtomicWord,
+   [cell_ops] below, take a typed cell and are safe. *)
+let safety = Builtin_safety.Needs
+  "the address is a live, aligned word that is accessed only in this way, and \
+   the memory order is the one that the protocol needs"
+
 let find name = StringMap.find_opt name by_name
 let is_intrinsic name = Option.is_some (find name)
 let names = List.map (fun spec -> spec.name) all

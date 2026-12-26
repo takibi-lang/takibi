@@ -75,7 +75,8 @@ fn fb_attach(phase: borrow BootPhase[boot]) -> FbAttach !{unsafe} {
         FbAttach::BadGeometry => { return FbAttach::BadGeometry; }
         FbAttach::NoPixelMemory => { return FbAttach::NoPixelMemory; }
     }
-    let RegionBytes::Assumed(pixels) = region_bytes_assume(FB_MEM_BASE, FB_MEM_WINDOW_BYTES) else {};
+    // The contract's own addresses, and nothing else claims them.
+    let RegionBytes::Assumed(pixels) = unsafe { region_bytes_assume(FB_MEM_BASE, FB_MEM_WINDOW_BYTES) } else {};
     match io_handle_attach(&fb_mem, pixels) {
         IoAttach::TooSmall => { return FbAttach::NoPixelMemory; }
         IoAttach::Attached => {}
@@ -89,7 +90,8 @@ fn fb_attach(phase: borrow BootPhase[boot]) -> FbAttach !{unsafe} {
 // A process that maps the pixels needs no more than this.
 fn fb_attach_registers(phase: borrow BootPhase[boot], registers: usize,
                        pixels_base: usize, pixels_bytes: usize) -> FbAttach !{unsafe} {
-    let RegionBytes::Assumed(window) = region_bytes_assume(registers, FB_REGS_BYTES) else {};
+    // The caller names a register block of this contract.
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(registers, FB_REGS_BYTES) } else {};
     match io_handle_attach(&fb_regs, window) {
         IoAttach::TooSmall => { return FbAttach::NoRegisters; }
         IoAttach::Attached => {}

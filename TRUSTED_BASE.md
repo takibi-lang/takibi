@@ -136,8 +136,9 @@ raw-field reference mints, local unsafe assertions and calls of
 `region_bytes_assume` to explicitly declared mint files (`--raw-mint-file`).
 Both maintained kernels build with it; their list is `kernel/RAW_MINT_FILES`.
 Its narrow kinds of entry (#2137) let a file mark one thing and nothing else:
-`extern <file>` (`--extern-call-file`) calls of extern functions, and
-`authority <file>` (`--authority-mint-file`) literals that make an authority to
+`extern <file>` (`--extern-call-file`) calls of extern functions,
+`call <file>` (`--unsafe-call-file`) calls of an `unsafe fn` or of a built-in
+that counts as one, and `authority <file>` (`--authority-mint-file`) literals that make an authority to
 access memory. The compiler derives which types are authorities and lists the
 literals (`--facts mints.tsv`).
 The list is a ratchet the compiler enforces: an entry that does not exist, or
@@ -1036,6 +1037,12 @@ rules globally.
   argument, or whose types carry the condition, says why once. Any other caller
   says at the call why the condition holds, for example that a resumed frame's
   address space is current. No check compares these reasons with the assembly.
+- An `unsafe fn` states its condition in a comment, and each call of one says in
+  `unsafe` why it holds (#2137). The compiler checks that the mark is there,
+  not that the reason is true. The table of built-ins marks those that count as
+  one (WORDS.md); that the others are safe for every argument is trusted. So is
+  the list of system calls in `kernel/arch/arm64/kernel/el0_plain.tkb` that name
+  no memory of the caller.
 - Boot, exception entry, context switching, user entry, and architectural
   probe assembly trust instruction semantics, register-save conventions,
   stack setup, privilege transitions, and linker placement. Generated layout

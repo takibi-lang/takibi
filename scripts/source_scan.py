@@ -67,11 +67,11 @@ def per_file(function):
 
 
 # GitHub issue #1296: the one spelling of lib/parser.mly's function header,
-# `private? (inline | noinline)? fn NAME`. Six checks once spelled it without
+# `private? (inline | noinline)? unsafe? fn NAME`. Six checks once spelled it without
 # `inline`, so a stop in an inline function counted against the function above
 # it. scripts/check_function_header_parser.py refuses a second spelling.
 _HEADER_PRIVATE = r"(?:private\s+)?"
-_HEADER_REST = r"(?:(?:inline|noinline)\s+)?fn\s+"
+_HEADER_REST = r"(?:(?:inline|noinline)\s+)?(?:unsafe\s+)?fn\s+"
 # GitHub issue #2209: `fn NAME(...) ...;` declares an interface and has no
 # body, so a scan that goes on to the next `{` would read another function's.
 # After the name: anything up to a `;` outside brackets, where a brace may
@@ -263,8 +263,10 @@ def module_files(root=".") -> dict:
 
 
 # The narrow kinds of entry in kernel/RAW_MINT_FILES (#2137): the `unsafe` of
-# such a file may only call an extern function, or only make an authority.
+# such a file may only call an extern function, only call an `unsafe fn` or a
+# built-in that counts as one, or only make an authority.
 EXTERN_ENTRY = "extern "
+CALL_ENTRY = "call "
 AUTHORITY_ENTRY = "authority "
 
 
@@ -286,7 +288,7 @@ def policy_list(path, root=".") -> list:
     files = []
     for line in pathlib.Path(path).read_text().splitlines():
         entry = line.strip()
-        if not entry or entry.startswith(("#", EXTERN_ENTRY, AUTHORITY_ENTRY)):
+        if not entry or entry.startswith(("#", EXTERN_ENTRY, CALL_ENTRY, AUTHORITY_ENTRY)):
             continue
         if "/" in entry or entry.endswith(".tkb"):
             files.append(entry)

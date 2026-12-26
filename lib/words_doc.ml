@@ -33,8 +33,11 @@ let markdown () =
   p "| Keyword |\n| --- |\n";
   List.iter (fun w -> p "| %s |\n" (code w)) Language_words.contextual_keywords;
   p "\n## Compiler builtins\n\n";
-  p "| Builtin | Kind |\n| --- | --- |\n";
-  List.iter (fun w -> p "| %s | %s |\n" (code w) (builtin_kind w))
+  p "A call of a builtin with a condition needs `unsafe`, as a call of an \
+     `unsafe fn` does (SPEC.md \"unsafe fn\").\n\n";
+  p "| Builtin | Kind | The caller must show |\n| --- | --- | --- |\n";
+  List.iter (fun w -> p "| %s | %s | %s |\n" (code w) (builtin_kind w)
+      (Option.value (Language_words.builtin_condition w) ~default:"-"))
     Language_words.compiler_builtins;
   p "\n## Reserved, not public\n\n";
   p "No user source may call or define these.\n\n";

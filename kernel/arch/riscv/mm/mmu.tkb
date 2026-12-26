@@ -63,12 +63,17 @@ fn sv32_asid_number_bits(kept: usize) -> usize {
 // translation in use is the same; the flush drops entries the probe's
 // ASID may have tagged.
 fn mmu_asid_bits() -> usize {
+    return sv32_asid_number_bits(sv32_asid_bits_kept());
+}
+
+// Both writes keep the root and the mode, so every address keeps its meaning.
+private inline fn sv32_asid_bits_kept() -> usize !{unsafe} {
     let old: usize = csrr_satp();
-    csrw_satp(old | (SV32_SATP_ASID_MASK << SV32_SATP_ASID_SHIFT));
+    unsafe { csrw_satp(old | (SV32_SATP_ASID_MASK << SV32_SATP_ASID_SHIFT)); }
     let kept: usize = (csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK;
-    csrw_satp(old);
+    unsafe { csrw_satp(old); }
     sfence_vma();
-    return sv32_asid_number_bits(kept);
+    return kept;
 }
 
 // Every TLB entry on this hart, every ASID (see the limitation above).
@@ -277,9 +282,13 @@ private const SV32_SATP_PPN_LOW_MASK: usize = 0xFFFFF;
 // work, so that costs no switch there. A caller must stay inside the width
 // mmu_asid_bits reports, as asid.tkb does: past it, two numbers could share
 // a tag that reads back as one of them.
-fn mmu_activate_root(root_physical: usize, asid: usize) {
-    csrw_satp(SV32_SATP_MODE_SV32 | ((asid & SV32_SATP_ASID_MASK) << SV32_SATP_ASID_SHIFT)
-              | (root_physical >> 12));
+//
+// Unsafe: the caller shows that root_physical is the root of a live table that
+// maps the kernel as every root does, and that asid is its number.
+unsafe fn mmu_activate_root(root_physical: usize, asid: usize) !{unsafe} {
+    // The caller's condition, passed on.
+    unsafe { csrw_satp(SV32_SATP_MODE_SV32 | ((asid & SV32_SATP_ASID_MASK) << SV32_SATP_ASID_SHIFT)
+              | (root_physical >> 12)); }
     if (asid == 0 ||
             ((csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK) != asid) {
         sfence_vma();
@@ -294,7 +303,10 @@ inline fn mmu_root_table_of(root_value: usize) -> usize {
 // Turn translation on for this hart. The kernel runs identity-mapped, so
 // the next fetch continues at the same address. The flush drops whatever
 // this hart's TLB held before and, like arm64's tlbi vmalle1, is local.
-fn kernel_mmu_activate(root_physical: usize, asid: usize) {
-    mmu_activate_root(root_physical, asid);
+// Unsafe: as mmu_activate_root, and the table maps the code that runs now at
+// its own address.
+unsafe fn kernel_mmu_activate(root_physical: usize, asid: usize) !{unsafe} {
+    // The caller's condition, passed on.
+    unsafe { mmu_activate_root(root_physical, asid); }
     sfence_vma();
 }

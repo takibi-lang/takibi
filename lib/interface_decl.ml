@@ -95,9 +95,11 @@ let rec ty names t =
   | TypePtr t -> TypePtr (go t)
   | TypeIo t -> TypeIo (go t)
   | TypeArray (t, n) -> TypeArray (go t, n)
-  | TypeFn (args, ret, effects) ->
+  | TypeFn (args, ret, row) ->
       let args = List.map go args in
-      TypeFn (args, go ret, Option.map (List.sort_uniq compare) effects)
+      TypeFn (args, go ret,
+        { row with row_effects =
+            Option.map (List.sort_uniq compare) row.row_effects })
   | TypeView (n, args) -> TypeView (n, List.map (static names) args)
   | TypeIndexed (n, args) -> TypeIndexed (n, List.map (static names) args)
   | TypeVariant (n, args, payloads) ->
@@ -179,6 +181,7 @@ let clause names (c : Init_state.clause) =
 (* ---- One signature --------------------------------------------------------- *)
 
 type signature = {
+  asks : bool;   (* `unsafe fn` *)
   parameters : (type_expr option * Init_state.qual option) list;
   result : type_expr option;
   effects : string list option;
@@ -199,7 +202,7 @@ let signature (f : func) =
   let result = Option.map (ty names) f.ret_type in
   let where = List.map (fun (a, cmp, b) ->
     let a = static names a in (a, cmp, static names b)) f.where_clauses in
-  { parameters; result; where;
+  { asks = f.is_unsafe; parameters; result; where;
     effects = Option.map (List.sort_uniq compare) f.effects;
     lock = Option.map (fun (c : Projected_lock_decl.contract) ->
       { c with parameter = value c.parameter })
@@ -229,6 +232,11 @@ let difference (declaration : func) stated found =
   let gone = missing_words (words found.effects) (words stated.effects)
   and added = missing_words (words stated.effects) (words found.effects) in
   List.find_map Fun.id [
+    when_ (found.asks && not stated.asks)
+      "it is an `unsafe fn` and the declaration is not, so a caller of the \
+       declaration would not show its condition";
+    when_ (stated.asks && not found.asks)
+      "the declaration is an `unsafe fn` and it is not";
     parameter;
     when_ (stated.result <> found.result) "its result type differs";
     when_ (gone <> []) ("it does not state the effect " ^ quoted gone);
@@ -242,20 +250,22 @@ let difference (declaration : func) stated found =
     when_ (stated.clauses <> found.clauses)
       "its 'requires' and 'ensures' clauses differ" ]
 
-(* An assembly implementation is a function without clauses. *)
-let implementation = function
-  | FuncDef f -> Some f
-  | ExternFuncDef (name, params, ret_type, effects, def_loc) ->
+(* An assembly implementation is a function without clauses. A call of it
+   needs `unsafe` by its own rule, so it agrees with either declaration. *)
+let implementation (d : func) = function
+  | FuncDef f when f.name = d.name -> Some f
+  | ExternFuncDef (name, params, ret_type, effects, def_loc)
+    when name = d.name ->
       Some { name; params; ret_type; effects; body = []; is_inline = false;
-             is_noinline = false; is_private = false; where_clauses = [];
+             is_noinline = false; is_private = false;
+             is_unsafe = d.is_unsafe; where_clauses = [];
              borrow_contract = None; def_loc }
   | _ -> None
 
 let check (prog : toplevel list) =
   if !declared <> [] then begin
-    let functions = List.filter_map implementation prog in
     let errors = List.concat_map (fun d ->
-      match List.filter (fun f -> f.name = d.name) functions with
+      match List.filter_map (implementation d) prog with
       | [] -> [(d.def_loc, Printf.sprintf
           "function '%s' is declared here, but nothing in the program implements it"
           d.name)]

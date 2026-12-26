@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/lib/private_syscall.tkb";
 
@@ -33,8 +35,8 @@ const LINUX_REBOOT_CMD_RESTART: usize = 0x01234567;
 
 private fn hang_core_fail(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    el0_write(1, line);
+    svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 private fn hang_core_cpu() -> u8 {
@@ -44,11 +46,11 @@ private fn hang_core_cpu() -> u8 {
     }
 }
 
-fn hang_core() {
+fn hang_core() !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << HANG_CORE_INITIATOR) as u8;
-    if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) != 0) {
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
         hang_core_fail(bs"hang-core: the affinity mask was refused\n");
     }
     let mut here: u8 = hang_core_cpu();
@@ -58,21 +60,21 @@ fn hang_core() {
     if (here != HANG_CORE_INITIATOR) {
         hang_core_fail(bs"hang-core: never arrived on cpu 1\n");
     }
-    if (svc5(WORKLOAD_PROGRESS_SYSCALL, HANG_CORE_TAG, HANG_CORE_ARM,
-             HANG_CORE_TARGET, 0, 0) != 1) {
+    if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, HANG_CORE_TAG, HANG_CORE_ARM,
+                   HANG_CORE_TARGET, 0, 0) != 1) {
         hang_core_fail(bs"hang-core: the kernel refused to arm the masked spin\n");
     }
     let mut spinning: bool = false;
     let mut polls: usize = 0;
     while (spinning == false && polls < HANG_CORE_POLLS) {
-        spinning = svc5(WORKLOAD_PROGRESS_SYSCALL, HANG_CORE_TAG,
-                        HANG_CORE_SPINNING, 0, 0, 0) == HANG_CORE_TARGET + 1;
+        spinning = svc5_plain(WORKLOAD_PROGRESS_SYSCALL, HANG_CORE_TAG,
+                              HANG_CORE_SPINNING, 0, 0, 0) == HANG_CORE_TARGET + 1;
         polls = polls + 1;
     }
     if (spinning == false) {
         hang_core_fail(bs"hang-core: cpu 2 never began its masked spin\n");
     }
-    svc5(REBOOT_SYSCALL, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
-         LINUX_REBOOT_CMD_RESTART, 0, 0);
+    svc5_plain(REBOOT_SYSCALL, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+               LINUX_REBOOT_CMD_RESTART, 0, 0);
     hang_core_fail(bs"hang-core: reboot returned while cpu 2 spun masked\n");
 }

@@ -45,7 +45,8 @@ let mut riscv_plic: IoHandle(RiscvPlicRegs);
 fn riscv_plic_attach(phase: borrow BootPhase[boot], base: usize, size: usize)
         -> bool !{unsafe} {
     if (size < RISCV_PLIC_BYTES) { return false; }
-    let RegionBytes::Assumed(window) = region_bytes_assume(base, RISCV_PLIC_BYTES) else {};
+    // The device tree's window, whose size was checked, or the board's own.
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, RISCV_PLIC_BYTES) } else {};
     match io_handle_attach(&riscv_plic, window) {
         IoAttach::TooSmall => { return false; }
         IoAttach::Attached => { return true; }

@@ -3271,8 +3271,8 @@ let rec contains_kinded_variant_ty t = match repr t with
 
 let type_has_explicit_function_effect senv ty =
   let rec visit seen = function
-    | Ast.TypeFn (args, ret, effects) ->
-        Option.is_some effects
+    | Ast.TypeFn (args, ret, row) ->
+        Option.is_some row.row_effects
         || List.exists (visit seen) args || visit seen ret
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
@@ -4863,10 +4863,6 @@ let check_region_claims senv eenv loc fname (param_tys : ty list) =
           "%s lets arbitrary bytes stand for a value whose type claims more \
            than its bytes (%s); write `unsafe { %s(...) }` to mark it \
            (GitHub issue #2243)" fname why fname))) (claim_of elem).bytes
-  | None, _ when String.starts_with ~prefix:"__region_claim_unlocked__" fname ->
-      (* Region_backing refuses it outside a `!{unsafe}` function; an
-         `unsafe` block around it is allowed and is not an unnecessary one. *)
-      if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
   | None, slot :: _ when fname = "region_slot_zero" ->
       let elem = match strip_singleton slot with
         | TIndexedStruct (name, _) -> after "RegionSlot__" name
@@ -5599,6 +5595,21 @@ let check_builtin_not_shadowed tyenv (e : Ast.expr) =
   | Ast.Call (name, _) -> check name
   | _ -> ()
 
+(* GitHub issue #2137: the one gate of every call that has to show a
+   condition, whoever is called. *)
+let require_unsafe_call loc message =
+  if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
+  else raise (TypeError (loc, message ()))
+
+let check_builtin_condition (e : Ast.expr) = match e.desc with
+  | Ast.Call (name, _) ->
+      Option.iter (fun condition ->
+        require_unsafe_call e.loc (fun () -> Printf.sprintf
+          "the built-in '%s' counts as an `unsafe fn`: write \
+           `unsafe { %s(...) }` where it is shown that %s (GitHub issue #2137)"
+          name name condition)) (Language_words.builtin_condition name)
+  | _ [@catch_all "calls no built-in"] -> ()
+
 (* GitHub issue #2400: the same for a function of the program. A call of its
    name is resolved to the function, also to an instance of a generic one
    ("name$..."), before any binding is looked at. *)
@@ -5725,6 +5736,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
   check_owned_index_at tyenv e;
   check_builtin_not_shadowed tyenv e;
   check_function_not_shadowed tyenv fenv e;
+  check_builtin_condition e;
   match e.desc with
   | (Index (b, _) | FieldGet (b, _))
     when guarded_ref_rooted b
@@ -5792,7 +5804,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  "function '%s' has no run-time code, so it cannot be used as a value: its body is a struct literal, which only a global's initializer may ask for" name))
            | Some _ when StringSet.mem name !extern_functions ->
                raise (TypeError (e.loc, Printf.sprintf
-                 "extern function '%s' cannot be used as a value: its call needs `unsafe`, which a function type cannot state; use a function that calls it (GitHub issue #2137)"
+                 "extern function '%s' cannot be used as a value; use a function that calls it in `unsafe` (GitHub issue #2137)"
                  name))
            | Some [(target, ft)] ->
                resolved_function_values :=
@@ -7797,18 +7809,6 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
         let vt = infer_expr senv eenv tyenv fenv v in
         unify_at v.loc vt TUsize
       in
-      (* The gate. Raw atomics are reachable only from inside `unsafe { }`:
-         an atomic's correctness lives entirely in an ordering argument the
-         compiler cannot see, which is exactly what `unsafe` is for. *)
-      if !unsafe_depth = 0 then
-        raise (TypeError (e.loc, Printf.sprintf
-          ("'%s' is a raw atomic operation whose correctness rests on a "
-           ^^ "memory-ordering argument the compiler cannot check (GitHub "
-           ^^ "issue #17); write `unsafe { ... }` around it, or use the "
-           ^^ "lock or the publication record built on top of it")
-          fname))
-      else
-        note_type_checker_unsafe_use ();
       (* GitHub issue #1548: the same target gate as the instruction rows. *)
       (match Target_info.configured_triple () with
        | Some triple when not (Atomic_spec.target_supported triple) ->
@@ -8209,9 +8209,6 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
         match repr (infer_expr senv eenv tyenv fenv span) with
         | TIndexedStruct (n, [_]) when n = required -> ()
         | _ -> raise (TypeError (span.loc, name ^ " expects " ^ required ^ " arguments"))) spans;
-      if !unsafe_depth = 0 then
-        raise (TypeError (e.loc, name ^ " crosses the synchronous syscall ABI; use unsafe"));
-      note_type_checker_unsafe_use ();
       TUsize
   | Call (name, _) when List.mem name Io_span.names ->
       raise (TypeError (e.loc, "invalid arguments to " ^ name))
@@ -8274,12 +8271,6 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
        | TStruct name when name = Dma_fixed_registry.span_type || Io_span.is_type name -> ()
        | _ -> raise (TypeError (span.loc, Printf.sprintf
            "%s expects a %s" operation Dma_fixed_registry.span_type)));
-      if operation = "dma_span_address" then begin
-        if !unsafe_depth = 0 then
-          raise (TypeError (e.loc,
-            "dma_span_address exports a raw bus address; use unsafe at the device descriptor boundary"));
-        note_type_checker_unsafe_use ()
-      end;
       TUsize
   | Call (("dma_span_address" | "dma_span_length") as operation, _) ->
       raise (TypeError (e.loc, Printf.sprintf
@@ -8685,10 +8676,6 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
          make the place initialized for check_init_flow. *)
       (match args with
        | [d] ->
-           if fname = "assume_init" && !unsafe_depth = 0 then
-             raise (TypeError (e.loc,
-               "assume_init asserts that bytes are initialized with no \
-                evidence the checker can see; write it inside `unsafe { ... }`"));
            let dt = infer_expr senv eenv tyenv fenv d in
            (match fname, repr dt with
             | "zero_fill", (TSlice (p, _, _) | TPtr p | TAlignedPtr (_, p) | TRefMut p) ->
@@ -8866,11 +8853,6 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
           fname));
       let ft_opt = match direct with
         | Some [(target, ft)] ->
-            if StringSet.mem fname !extern_functions then
-              if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
-              else raise (TypeError (e.loc, Printf.sprintf
-                "'%s' is an extern function: the compiler does not see its body, so a call needs `unsafe { %s(...) }` where its condition is shown to hold, or a wrapper function that does this once (GitHub issue #2137)"
-                fname fname));
             record_call_target e.loc fname target;
             Some (instantiate_static_params ft)
         | Some candidates ->
@@ -8964,12 +8946,32 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            raise (TypeError (e.loc,
              Printf.sprintf "Undefined function: %s" fname))
        | Some ft ->
-           let (param_tys, ret_ty, call_effects, effect_origin) = match repr ft with
-             | TFun (ps, r, effects, origin) -> (ps, r, effects, origin)
+           let (param_tys, ret_ty, row, effect_origin) = match repr ft with
+             | TFun (ps, r, row, origin) -> (ps, r, row, origin)
              | _ ->
                  raise (TypeError (e.loc,
                    Printf.sprintf "'%s' is not a function or function pointer" fname))
            in
+           let call_effects = row.Ast.row_effects in
+           if row.row_unsafe then require_unsafe_call e.loc (fun () ->
+             if direct = None then Printf.sprintf
+               "'%s' holds an `unsafe fn`, whose caller must uphold a condition; \
+                write `unsafe { %s(...) }` where it is shown to hold (GitHub \
+                issue #2137)" fname fname
+             else if StringSet.mem fname !extern_functions then Printf.sprintf
+               "'%s' is an extern function: the compiler does not see its body, so a call needs `unsafe { %s(...) }` where its condition is shown to hold, or a wrapper function that does this once (GitHub issue #2137)"
+               fname fname
+             else if String.starts_with ~prefix:"__region_claim_unlocked__" fname then
+               "region_of_unlocked claims with a plain load and store, so two \
+                cores could both get the region; use region_of, or write \
+                `unsafe { region_of_unlocked(...) }` where nothing else can \
+                claim at the same time (GitHub issues #2419, #2137)"
+             else
+               let written = List.hd (String.split_on_char '$' fname) in
+               Printf.sprintf
+               "'%s' is an `unsafe fn`: its caller must uphold the condition \
+                that its declaration states, so write `unsafe { %s(...) }` where \
+                it is shown to hold (GitHub issue #2137)" written written);
            if not (StringMap.mem (loc_key e.loc) !resolved_call_targets) then begin
              resolved_indirect_call_effects := StringMap.add
                (loc_key e.loc) call_effects !resolved_indirect_call_effects;
@@ -13563,11 +13565,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
     | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) -> validate_static_type loc t
-    | Ast.TypeFn (args, ret, effects) ->
+    | Ast.TypeFn (args, ret, row) ->
         List.iter (no_value loc) args;
         Option.iter
           (validate_effects ~allow_declaration_only:false ~allow_noreturn:false loc "function pointer type" "fn")
-          effects;
+          row.row_effects;
         List.iter (validate_static_type loc) args;
         validate_static_type loc ret
     | Ast.TypeTuple ts ->
@@ -13957,8 +13959,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     reject_io_value loc ty;
     validate_static_type loc ty;
     match ty with
-    | Ast.TypeFn (args, ret, effects) when scoped_callback_signature ty <> None ->
-        if effects = None then raise (TypeError (loc,
+    | Ast.TypeFn (args, ret, row) when scoped_callback_signature ty <> None ->
+        if row.row_effects = None then raise (TypeError (loc,
           "scoped borrowed callbacks require an explicit effect contract"));
         List.iter (function
           | Ast.TypeBorrow (Ast.TypeIndexed _ as owner) as param ->
@@ -15232,7 +15234,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         (match Option.bind fdef.ret_type region_return_annotation with
          | Some (_, holder, _) ->
              Hashtbl.replace function_holder key
-               (TFun (pts, TView ("__holder", [ static_of_ast scope holder ]), None, None))
+               (TFun (pts, TView ("__holder", [ static_of_ast scope holder ]),
+                     Ast.safe_row None, None))
          | None -> ());
         if fdef.where_clauses <> [] then begin
           let terms = List.concat_map (fun (a, _, b) ->
@@ -15240,7 +15243,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             fdef.where_clauses in
           Hashtbl.replace function_where key
             (List.map (fun (_, c, _) -> c) fdef.where_clauses,
-             TFun (pts @ [ TView ("__where", terms) ], rt, None, None))
+             TFun (pts @ [ TView ("__where", terms) ], rt, Ast.safe_row None, None))
         end;
         let old = Option.value (StringMap.find_opt fdef.name m) ~default:[] in
         let old = List.filter (fun (k, _) -> k <> key) old in
@@ -15248,7 +15251,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           List.filter (fun eff -> match Effect_rules.find eff with
             | Some rule -> Effect_rules.in_function_type rule | None -> false) effects)
           fdef.effects in
-        StringMap.add fdef.name ((key, TFun (pts, rt, call_effects, Some key)) :: old) m
+        let row = { Ast.row_unsafe = fdef.is_unsafe; row_effects = call_effects } in
+        StringMap.add fdef.name ((key, TFun (pts, rt, row, Some key)) :: old) m
     | Ast.ExternFuncDef (name, params, ret_ty, effects_for_extern, eloc) ->
         check_reserved_fn eloc name;
         if Option.value (StringMap.find_opt name fn_occurrences) ~default:0 > 1 then
@@ -15268,7 +15272,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               Some (List.filter (fun eff -> match Effect_rules.find eff with
                 | Some rule -> Effect_rules.in_function_type rule | None -> false) effects)
         in
-        StringMap.add name ((key, TFun (pts, rt, call_effects, Some key)) :: old) m
+        let row = { Ast.row_unsafe = true; row_effects = call_effects } in
+        StringMap.add name ((key, TFun (pts, rt, row, Some key)) :: old) m
     | Ast.ConstDef _ -> m
     | Ast.LetDef _    -> m
     | Ast.ExternSymbolDef _ -> m

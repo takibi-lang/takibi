@@ -412,7 +412,7 @@ fn send_timeout_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool,
 }
 
 fn virtio_fixture_attach_registers(phase: borrow BootPhase[boot], address: usize) !{unsafe} {
-    let RegionBytes::Assumed(registers) = region_bytes_assume(address, 128 * 4) else {};
+    let RegionBytes::Assumed(registers) = unsafe { region_bytes_assume(address, 128 * 4) } else {};
     match io_handle_attach(&virtio_net_regs, registers) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { check(false, "native fake MMIO window refused"); }

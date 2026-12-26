@@ -637,9 +637,10 @@ let rec type_text (t : Ast.type_expr) =
       let t = (match access with
         | SliceReadonly -> "const " | SliceWritable -> "") ^ type_text t in
       if n = 0 then "[]" ^ t else Printf.sprintf "[%s; %d..]" t n
-  | TypeFn (args, ret, effects) ->
-      Printf.sprintf "fn%s(%s) -> %s"
-        (match effects with
+  | TypeFn (args, ret, row) ->
+      Printf.sprintf "%sfn%s(%s) -> %s"
+        (if row.row_unsafe then "unsafe " else "")
+        (match row.row_effects with
          | None -> "" | Some es -> Printf.sprintf " !{%s}" (String.concat ", " es))
         (list type_text args) (type_text ret)
   | TypeNamed s -> s

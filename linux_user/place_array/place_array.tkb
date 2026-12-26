@@ -187,11 +187,11 @@ fn test_put_back() !{unsafe} {
     let mut frame_tags: [u8; 4];
     zero_fill(frames as []Frame);
     zero_fill(&frame_tags);
-    let RegionBytes::Assumed(whole) = region_bytes_assume((&frames) as usize, 4 * 64) else {};
+    let RegionBytes::Assumed(whole) = unsafe { region_bytes_assume((&frames) as usize, 4 * 64) } else {};
     let RegionTyped(Frame)::Typed(r) = region_bytes_typed__Frame(whole) else {
         RegionTyped(Frame)::Misaligned(back) => { region_release(back); return; }
     };
-    let RegionBytes::Assumed(t) = region_bytes_assume((&frame_tags) as usize, 4) else {};
+    let RegionBytes::Assumed(t) = unsafe { region_bytes_assume((&frame_tags) as usize, 4) } else {};
     let PlacesFrom(Frame)::Made(arr) = places_from_bytes(r, t) else {
         PlacesFrom(Frame)::TooFew(back) => { region_release(back); return; }
     };
@@ -220,7 +220,7 @@ fn test_put_back() !{unsafe} {
             uart_puts("\n");
         }
     }
-    let RegionBytes::Assumed(again) = region_bytes_assume(((&frames) as usize) + 3 * 64, 64) else {};
+    let RegionBytes::Assumed(again) = unsafe { region_bytes_assume(((&frames) as usize) + 3 * 64, 64) } else {};
     match region_bytes_typed__Frame(again) {
         RegionTyped(Frame)::Misaligned(back) => { region_release(back); }
         RegionTyped(Frame)::Typed(f) => {
@@ -230,7 +230,7 @@ fn test_put_back() !{unsafe} {
         }
     }
     // Off an element boundary, and outside the array: Foreign.
-    let RegionBytes::Assumed(skew) = region_bytes_assume(((&frames) as usize) + 8, 64) else {};
+    let RegionBytes::Assumed(skew) = unsafe { region_bytes_assume(((&frames) as usize) + 8, 64) } else {};
     match region_bytes_typed__Frame(skew) {
         RegionTyped(Frame)::Misaligned(back) => { region_release(back); }
         RegionTyped(Frame)::Typed(f) => {
@@ -239,7 +239,7 @@ fn test_put_back() !{unsafe} {
             uart_puts("\n");
         }
     }
-    let RegionBytes::Assumed(outside) = region_bytes_assume(((&frames) as usize) + 4 * 64, 64) else {};
+    let RegionBytes::Assumed(outside) = unsafe { region_bytes_assume(((&frames) as usize) + 4 * 64, 64) } else {};
     match region_bytes_typed__Frame(outside) {
         RegionTyped(Frame)::Misaligned(back) => { region_release(back); }
         RegionTyped(Frame)::Typed(f) => {

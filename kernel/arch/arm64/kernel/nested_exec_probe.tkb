@@ -1,3 +1,5 @@
+use "kernel/arch/arm64/kernel/el0_plain.tkb";
+use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_fail.tkb";
 /* Refused nested execs must leave the child alive and able to exec again.
  * Run on core 0 and a peer after the existing init.sh evidence fixtures.
@@ -9,8 +11,8 @@ const NESTED_EXIT: usize = 93;
 private fn nested_fail_line(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(NESTED_WRITE, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    svc5(NESTED_EXIT, 1, 0, 0, 0, 0);
+    el0_write(1, line);
+    svc5_plain(NESTED_EXIT, 1, 0, 0, 0, 0);
 }
 
 // GitHub issue #1412: the failing check names itself by its src_loc().
@@ -23,8 +25,8 @@ private fn nested_check_executable_link(limit: usize) -> bool !{unsafe} {
     let expected: []const u8 = bs"/bin/nested-exec";
     let mut output: [u8; 32];
     for index: usize in 0..<32 { output[index] = 0xA5; }
-    let result: usize = svc5(78, 0, "/proc/self/exe" as *u8 as usize,
-        output as *u8 as usize, limit, 0);
+    let result: usize = unsafe { svc5(78, 0, "/proc/self/exe" as *u8 as usize,
+        output as *u8 as usize, limit, 0) };
     let count: usize = min(expected.len, limit);
     if (result != count) { return false; }
     for index: usize in 0..<32 {
@@ -40,7 +42,7 @@ private fn nested_check_executable_link(limit: usize) -> bool !{unsafe} {
 private fn nested_check_zero_device(fd: usize) -> bool !{unsafe} {
     let mut output: [u8; 16];
     for index: usize in 0..<16 { output[index] = 0xA5; }
-    if (svc5(63, fd, output as *u8 as usize, 8, 0, 0) != 8) { return false; }
+    if (unsafe { svc5(63, fd, output as *u8 as usize, 8, 0, 0) } != 8) { return false; }
     for index: usize in 0..<8 {
         if (output[index] != 0 || output[index + 8] != 0xA5) { return false; }
     }
@@ -50,16 +52,16 @@ private fn nested_check_zero_device(fd: usize) -> bool !{unsafe} {
 // GitHub issue #2495: run a program at a fixed address in a child. It exits
 // with the number of the check that failed.
 private fn nested_run_fixed(path: *u8, vector: usize) -> bool !{unsafe} {
-    let child: usize = svc5(220, 17, 0, 0, 0, 0);
+    let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child == 0) {
-        svc5(NESTED_EXEC, path as usize, vector, 0, 0, 0);
-        svc5(NESTED_EXIT, 99, 0, 0, 0, 0);
+        unsafe { svc5(NESTED_EXEC, path as usize, vector, 0, 0, 0) };
+        svc5_plain(NESTED_EXIT, 99, 0, 0, 0, 0);
         return false;
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
     return child < 0xFFFFFFFFFFFFF000 &&
-        svc5(260, child, status as *u8 as usize, 0, 0, 0) == child &&
+        unsafe { svc5(260, child, status as *u8 as usize, 0, 0, 0) } == child &&
         status[0] == 0 && status[1] == 0;
 }
 
@@ -68,27 +70,27 @@ fn nested_exec_probe() !{unsafe} {
     for index: usize in 0..<10 { args[index] = 0; }
     args[0] = "caller-name-is-replaced" as *u8 as usize;
     let vector: usize = args as *usize as usize;
-    if (svc5(NESTED_EXEC, "" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFFE) { nested_fail(src_loc()); }
-    if (svc5(NESTED_EXEC, "/nested/5.sh" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFD8) { nested_fail(src_loc()); }
-    if (svc5(NESTED_EXEC, "/nested/cycle.sh" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFD8) { nested_fail(src_loc()); }
-    if (svc5(NESTED_EXEC, "/nested/invalid.sh" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
-    if (svc5(NESTED_EXEC, "/nested/missing.sh" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFFE) { nested_fail(src_loc()); }
-    if (svc5(NESTED_EXEC, "/nested/denied.sh" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF3) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "" as *u8 as usize,
+             vector, 0, 0, 0) } != 0xFFFFFFFFFFFFFFFE) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/nested/5.sh" as *u8 as usize,
+             vector, 0, 0, 0) } != 0xFFFFFFFFFFFFFFD8) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/nested/cycle.sh" as *u8 as usize,
+             vector, 0, 0, 0) } != 0xFFFFFFFFFFFFFFD8) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/nested/invalid.sh" as *u8 as usize,
+             vector, 0, 0, 0) } != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/nested/missing.sh" as *u8 as usize,
+             vector, 0, 0, 0) } != 0xFFFFFFFFFFFFFFFE) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/nested/denied.sh" as *u8 as usize,
+             vector, 0, 0, 0) } != 0xFFFFFFFFFFFFFFF3) { nested_fail(src_loc()); }
     // GitHub issue #1040: an executable ELF the validator refuses is ENOEXEC;
     // the old kernel ran BusyBox in its place. /nested/et-exec is linked at a
     // Linux linker's usual address, where this kernel has no user memory
     // (#2495). /nested/wide-span has a PT_LOAD span over 256 MiB (2 MiB before
     // #1041), and differs in that one field from /etc/interp-other (ELIBBAD).
-    if (svc5(NESTED_EXEC, "/nested/et-exec" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
-    if (svc5(NESTED_EXEC, "/nested/wide-span" as *u8 as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/nested/et-exec" as *u8 as usize,
+             vector, 0, 0, 0) } != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/nested/wide-span" as *u8 as usize,
+             vector, 0, 0, 0) } != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
     // GitHub issue #2495: the same program for each of the two user windows,
     // 0x40000000 on the RPi5 and 0x80000000 on QEMU. The one that is not for
     // this machine lies in the kernel or past the window.
@@ -98,8 +100,8 @@ fn nested_exec_probe() !{unsafe} {
         fixed_here = "/nested/fixed-2g";
         fixed_elsewhere = "/nested/fixed-1g";
     }
-    if (svc5(NESTED_EXEC, fixed_elsewhere as usize,
-             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, fixed_elsewhere as usize,
+             vector, 0, 0, 0) } != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
     if (nested_run_fixed(fixed_here, vector) == false) { nested_fail(src_loc()); }
     // GitHub issue #2382: 527 strings of 241 bytes, with their pointers,
     // are 131223 bytes, past the 131072 that argv and envp may take
@@ -112,61 +114,61 @@ fn nested_exec_probe() !{unsafe} {
     for index: usize in 0..<527 { many[index] = large as *u8 as usize; }
     many[527] = 0;
     let past_limit: usize = many as *usize as usize;
-    if (svc5(NESTED_EXEC, "/nested/4.sh" as *u8 as usize,
-             past_limit, 0, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/nested/4.sh" as *u8 as usize,
+             past_limit, 0, 0, 0) } != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
     // GitHub issue #2091: envp is checked as argv is. An unreadable vector
     // and an unreadable string are EFAULT. args[4] on is the environment.
     args[4] = 0x7FFFFFFFF000;
     let environment: usize = vector + 32;
-    if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
-             vector, 0x7FFFFFFFF000, 0, 0) != 0xFFFFFFFFFFFFFFF2 ||
-        svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
-             vector, environment, 0, 0) != 0xFFFFFFFFFFFFFFF2) { nested_fail(src_loc()); }
-    if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
-             vector, past_limit, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
+             vector, 0x7FFFFFFFF000, 0, 0) } != 0xFFFFFFFFFFFFFFF2 ||
+        unsafe { svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
+             vector, environment, 0, 0) } != 0xFFFFFFFFFFFFFFF2) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
+             vector, past_limit, 0, 0) } != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
     // argv and envp share the limit: neither half of the strings is past it.
     many[264] = 0;
-    if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize, past_limit,
-             past_limit, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
+    if (unsafe { svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize, past_limit,
+             past_limit, 0, 0) } != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
     args[4] = 0;
     if (nested_check_executable_link(32) == false ||
         nested_check_executable_link(4) == false) { nested_fail(src_loc()); }
-    let zero: usize = svc5(56, 0, "/dev/zero" as *u8 as usize, 0, 0, 0);
+    let zero: usize = unsafe { svc5(56, 0, "/dev/zero" as *u8 as usize, 0, 0, 0) };
     let inherited_zero: usize = 41;
     if (zero >= 0xFFFFFFFFFFFFF000 ||
-        svc5(24, zero, inherited_zero, 0, 0, 0) != inherited_zero ||
-        svc5(57, zero, 0, 0, 0, 0) != 0 ||
+        svc5_plain(24, zero, inherited_zero, 0, 0, 0) != inherited_zero ||
+        svc5_plain(57, zero, 0, 0, 0, 0) != 0 ||
         nested_check_zero_device(inherited_zero) == false) {
         nested_fail(src_loc());
     }
     // GitHub issue #1989: readlinkat checks a relative path's dirfd first,
     // as Linux's path_init: ENOTDIR here, EBADF once it is closed (below).
     // args[0] is a relative name.
-    if (svc5(78, inherited_zero, args[0], vector, 1, 0) != 0xFFFFFFFFFFFFFFEC) {
+    if (unsafe { svc5(78, inherited_zero, args[0], vector, 1, 0) } != 0xFFFFFFFFFFFFFFEC) {
         nested_fail(src_loc());
     }
-    let child: usize = svc5(220, 17, 0, 0, 0, 0);
+    let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child == 0) {
         if (nested_check_executable_link(32) == false ||
             nested_check_zero_device(inherited_zero) == false ||
-            svc5(57, inherited_zero, 0, 0, 0, 0) != 0) {
+            svc5_plain(57, inherited_zero, 0, 0, 0, 0) != 0) {
             nested_fail(src_loc());
         }
-        svc5(NESTED_EXIT, 0, 0, 0, 0, 0);
+        svc5_plain(NESTED_EXIT, 0, 0, 0, 0, 0);
         return;
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
     if (child >= 0xFFFFFFFFFFFFF000 ||
-        svc5(260, child, status as *u8 as usize, 0, 0, 0) != child ||
+        unsafe { svc5(260, child, status as *u8 as usize, 0, 0, 0) } != child ||
         status[0] != 0 || status[1] != 0 ||
         nested_check_zero_device(inherited_zero) == false ||
-        svc5(57, inherited_zero, 0, 0, 0, 0) != 0 ||
-        svc5(78, inherited_zero, args[0], vector, 1, 0) != 0xFFFFFFFFFFFFFFF7) {
+        svc5_plain(57, inherited_zero, 0, 0, 0, 0) != 0 ||
+        unsafe { svc5(78, inherited_zero, args[0], vector, 1, 0) } != 0xFFFFFFFFFFFFFFF7) {
         nested_fail(src_loc());
     }
     let line: []const u8 = bs"nested: executable link survives refused exec and fork; short copy leaves tail intact\nnested: zero device copied zeros through duplicate and inherited descriptors\nnested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok\n";
-    svc5(NESTED_WRITE, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+    el0_write(1, line);
     // GitHub issue #1039: roughly 470 argv bytes, past the 288 bytes that
     // the initial stack once had for strings.
     // The two pads are $0 and $1 of the -c script.
@@ -188,7 +190,7 @@ fn nested_exec_probe() !{unsafe} {
     args[5] = "" as *u8 as usize;
     args[6] = "/" as *u8 as usize;
     args[7] = 0;
-    svc5(NESTED_EXEC, "/bin/sh" as *u8 as usize, vector, 0, 0, 0);
+    unsafe { svc5(NESTED_EXEC, "/bin/sh" as *u8 as usize, vector, 0, 0, 0); }
     nested_fail(src_loc());
 }
 
