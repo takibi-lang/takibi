@@ -399,7 +399,6 @@ private inline fn block_read_with(slot: borrow BlockSlot[0],
     if (block_run_wanted(slot, device, block)) {
         if (block_run_read(slot, device, block)) {
             if (block_run_take(slot, device, block, destination)) {
-                block_cache_fill(slot, device.backend, block, destination, epoch);
                 return BlockIoResult::Ok;
             }
         }
@@ -414,6 +413,9 @@ private inline fn block_read_with(slot: borrow BlockSlot[0],
 }
 
 // Shared cache/run lookup and epoch sampling; this stage acquires no device.
+// What the run answers is not put in the block cache too: the run keeps it, and
+// a streamed file would pay a second copy of each block and push the metadata
+// out (GitHub issue #2591).
 private fn block_read_start(slot: borrow BlockSlot[0],
                            device: KernelBlockDevice, block: usize,
                            destination: borrow [u8; KERNEL_BLOCK_SIZE..])
@@ -426,7 +428,6 @@ private fn block_read_start(slot: borrow BlockSlot[0],
     // leaves the filled copy stale (GitHub issue #553).
     let mut epoch: BlockCacheEpoch = block_cache_epoch_of(device.backend, block);
     if (block_run_take(slot, device, block, destination)) {
-        block_cache_fill(slot, device.backend, block, destination, epoch);
         return BlockReadStart::Hit;
     }
     return BlockReadStart::Read(epoch);
@@ -465,7 +466,6 @@ private fn block_read_driver_with(slot: borrow BlockSlot[0],
             BlockDriverIoResult::Invalid => { }
             BlockDriverIoResult::Ok => {
                 if (block_run_take(slot, device, block, destination)) {
-                    block_cache_fill(slot, device.backend, block, destination, epoch);
                     return BlockDriverIoResult::Ok;
                 }
             }
@@ -745,7 +745,7 @@ fn block_forget_all() !{unsafe} {
     let guard = block_device_take(slot);
     block_store_drop_all(guard);
     block_device_give(guard);
-    block_cache_forget_all(slot);
+    block_cache_forget_all();
     block_slot_release(slot);
 }
 
