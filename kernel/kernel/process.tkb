@@ -10928,6 +10928,26 @@ private fn kernel_process_itimer_fire_bucket(
     }
 }
 
+// Takes `bit` from what each thread of the group was woken for and, with
+// `own`, from what was sent to it alone.
+private fn kernel_process_signal_forget(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        member: ProcessHandle, bit: u64, own: bool) !{unsafe} {
+    let mut cursor = ThreadGroupStep::At(thread_group_first(guard, member));
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ThreadGroupStep::End => { walking = false; }
+            ThreadGroupStep::At(thread) => {
+                let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, thread);
+                run.routed = run.routed & ~bit;
+                if (own) { run.own_pending = run.own_pending & ~bit; }
+                cursor = thread_group_next(guard, thread);
+            }
+        }
+    }
+}
+
 fn kernel_process_current_set_signal_action(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         signum: usize, action: SignalAction) {
@@ -10938,12 +10958,14 @@ fn kernel_process_current_set_signal_action(
     if (signum >= 1 && signum <= PROCESS_SIGNAL_ACTIONS) {
         let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
         // POSIX: setting an action that ignores the signal discards a
-        // pending instance of it, blocked or not.
+        // pending instance of it, blocked or not, of the process and of each
+        // thread.
         let guard = process_run_lock();
         let signals: &mut ProcessSignals = thread_group_signals_locked(guard, current_task);
         process_signal_action_store(signals, index, action);
         if (process_signal_ignored(signals, index)) {
             process_signal_pending_clear(signals, kernel_process_signal_bit(index));
+            kernel_process_signal_forget(guard, current_task, kernel_process_signal_bit(index), true);
         }
         process_run_unlock(guard);
     }
@@ -11288,6 +11310,10 @@ private fn kernel_process_signal_notify(
     let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, thread);
     let signals: &mut ProcessSignals = thread_group_signals_locked(guard, thread);
     if (thread_group_members(guard, thread) > 1) {
+        // One thread at most has the bit: one that it was left with, by an
+        // instance that went another way, would see this one too, and its
+        // next wait would end with EINTR and no handler.
+        kernel_process_signal_forget(guard, thread, bit, false);
         run.routed = run.routed | bit;
         signals.routed = signals.routed | bit;
     }
