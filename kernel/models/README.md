@@ -1280,19 +1280,25 @@ together. Three things keep them in step:
    stamp says only "look again", not what is wrong, and it fires whether or
    not any test exercises the change.
 
-## AsidRollover.tla -- address-space numbers across a rollover (#2458)
+## AsidRollover.tla -- address-space numbers across a rollover (#2458, #2373)
 
 A rollover flushes every TLB and starts to give the ASIDs out again while the
 other cores go on running under theirs, and their TLBs fill again at once.
 One hold of the ASID lock takes a number, records it as the one the core runs
 under and writes the root register. A rollover in that hold copies the
-recorded numbers, and the new generation passes over the copies (#1738).
+records, and the new generation passes over the copied numbers (#1738).
+The threads of a process run one space on several cores, and a TLBI for it
+names the one number written down for it. So a space that a core ran at the
+rollover keeps its number, whichever core installs it next.
 
-Two cores, four address spaces, three numbers. The hardware may translate at
+Two cores, four address spaces, three numbers, and both cores may run one
+space. The hardware may translate at
 any time, so a core has an entry for its root from the install on and right
 after every flush. `Safety` is `OwnTranslations` (a core never uses an entry
 that another address space left), `OwnNumbers` (two cores never run two
-address spaces under one number) and `NoStop` (no switch gives the kernel up).
+address spaces under one number), `OneNumber` (every entry of a space is under
+the number written down for it, so a TLBI misses none) and `NoStop` (no switch
+gives the kernel up).
 
 - `fixed` holds `Safety` over three generations; `ends` holds it over two and
   `SwitchEnds`: every switch ends, with no other core taking a step for it.
@@ -1305,15 +1311,24 @@ address spaces under one number) and `NoStop` (no switch gives the kernel up).
   it void stops the kernel, as an exit did (#1737, #2026); violates `NoStop`.
 - `twoholds`: the number is taken in one hold and installed in another;
   violates `OwnTranslations`.
+- `newnumber`: a space whose number is of an old generation gets a new one,
+  although another core still runs it under the old, the kernel when threads
+  came (#2373); violates `OneNumber`.
+- `readbefore`: the stamp is read before the hold, so two cores that install
+  one space both find it old; violates `OneNumber`.
+
+The other faulty variants run each space on one core only.
 
 Left out: the barriers of the flush and of the register write, and the
-hardware's own rules for both. `CommitChecked`, `Choose` and `InstallChosen`
-exist only in the faulty variants.
+hardware's own rules for both; how a record names its space, which here is the
+space itself and in the kernel its number with its root's L1 page. `CommitChecked`,
+`Choose`, `InstallChosen`, `ReadStamp` and `CommitRead` exist only in the
+faulty variants.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Prepare` | `address_space_prepare_held` | the process is reserved for this core and nothing is taken yet | the liveness of the root -- irrelevant to `OwnTranslations`: a root that is not live is refused before anything is taken | `978e4e608f34` |
-| `Commit` | `address_space_commit_held`, `address_space_install_here`, `asid_install_begin`, `asid_install_end`, `asid_assign_locked`, `asid_rollover`, `asid_is_kept` | the compare, the assignment with its rollover, the record and the register write are one hold | the backing's own copy of the number, written after the hold -- irrelevant to `OwnTranslations`: only the core that holds the process reads it, and a rollover in between makes its stamp old | `36ae1869773d` |
+| `Commit` | `address_space_commit_held`, `address_space_install_here`, `asid_install_begin`, `asid_install_choose`, `asid_install_end`, `asid_assign_locked`, `asid_rollover`, `asid_is_kept`, `asid_is_kept_for` | the read of the space's number and stamp, the compare, the assignment with its rollover, the record, the register write and the write of the number and stamp are one hold | the TLBI's own read of the number, which takes no lock -- irrelevant to `OneNumber`: the number of a space that a core runs does not change | `1ac1ecdff84e` |
 | `Leave` | `address_space_activate_held` | the kernel's root is installed and the record stays | that the kernel's root has a number of its own -- irrelevant to `OwnNumbers`: number 1 is never given out | `2d5d8e7f8247` |
 
 ## SharedAddressSpace.tla -- two threads on one page (#2372)

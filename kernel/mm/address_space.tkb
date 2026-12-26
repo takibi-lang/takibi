@@ -28,9 +28,9 @@ use "kernel/kernel/process_backing_state.tkb";
 // kernel/arch/@/mm/user_pte.tkb (GitHub issue #1562); the protection enums
 // are in kernel/mm/user_protection.tkb, which that file uses.
 
-// PTE mutation is serialized by process ownership today: a process is never
-// scheduled on two cores at once, and clone/exec/reap mutate only roots which
-// their caller owns. That software-writer exclusion is distinct from the
+// PTE mutation of a root that threads run on is serialized by the hold of the
+// address space's maps (address_space_hold); clone, exec and reap also mutate
+// roots that nobody runs on yet or any more. That software-writer exclusion is distinct from the
 // hardware page-table walker, which takes no kernel lock. Every last-level
 // mutation therefore uses the MMU layer's break-before-make sequence,
 // which also has to complete before an unmapped page may be released.
@@ -171,27 +171,35 @@ private fn address_space_active_slot_here() -> usize {
 // so every rollover sees either the core's old number or its new one. Root 0's
 // number is never handed out, so no rollover has to know who runs under it.
 //
-// The backing takes the number after the hold, whose lock nests no other. A
-// rollover in between only makes the stamp old, which the next activation
-// sees. No other core activates this root meanwhile: it is one process's, and
-// the caller holds that process as Running.
+// The backing's number and stamp are read and written in the same hold. Other
+// cores may install this root at the same time, one for each running thread of
+// its process, and all of them have to run under the one number that a TLBI
+// for the root names (kernel/mm/asid.tkb). The pin is no lock, so the hold
+// nests none.
 private fn address_space_install_here(evidence: borrow AddressSpaceBackingExists[slot]) {
-    let mut backing: AddressSpaceTables = evidence.value;
+    let mut tables: AddressSpaceTables = evidence.value;
     preempt_off (cpu) {
-        let mut fresh: bool = false;
         if (evidence.slot == 0) {
-            mmu_activate_root(backing.l1_physical, backing.asid);
+            mmu_activate_root(tables.l1_physical, tables.asid);
         } else {
-            let (hold, number, generation) = asid_install_begin(
-                cpu, backing.asid, backing.asid_generation);
-            mmu_activate_root(backing.l1_physical, number);
-            asid_install_end(hold);
-            fresh = generation != backing.asid_generation;
-            backing.asid = number;
-            backing.asid_generation = generation;
+            let mut root: AddressSpaceRoot = evidence.target;
+            match address_space_backing_pin(&address_space_backing_pool, root) {
+                // The caller read the backing under its process just now.
+                RegionPinned(AddressSpaceBacking)::Stale => { kernel_invariant_stop(); }
+                RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
+                    let backing: &mut AddressSpaceBacking = region_pin_record(pin);
+                    let hold = asid_install_begin();
+                    let (number, generation) = asid_install_choose(hold, cpu, tables.l1_physical,
+                        backing.tables.asid, backing.tables.asid_generation);
+                    mmu_activate_root(tables.l1_physical, number);
+                    backing.tables.asid = number;
+                    backing.tables.asid_generation = generation;
+                    asid_install_end(hold);
+                    address_space_backing_unpin(pin);
+                }
+            }
         }
         address_space_active[cpu].slot = evidence.slot;
-        if (fresh) { address_space_backing_write(evidence, backing); }
     }
 }
 
@@ -544,9 +552,10 @@ private fn address_space_backing_read_checked(root: AddressSpaceRoot)
     }
 }
 
-// Writes a whole backing back. Writers are serialized by process ownership
-// (this file's header), so a read, a change and this write are not raced by
-// another writer of the same backing. Never allocates: a backing that is
+// Writes a whole backing back: when its root is made, before a process can
+// run on it, and when it is released, after the last one has left it. An
+// install writes only the number and its stamp, under the ASID lock
+// (address_space_install_here), so it never meets this one. Never allocates: a backing that is
 // written was validated by a checked read or published by ensure first.
 // The whole-record write can replace the tables within the same pool handle.
 private fn address_space_backing_write(

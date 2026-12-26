@@ -31,6 +31,16 @@
 // entries it made stay behind. Linux's arm64 active_asids and reserved_asids
 // are the same scheme. kernel/models/AsidRollover.tla checks it.
 //
+// **A SPACE THAT RUNS THROUGH A ROLLOVER KEEPS ITS NUMBER.** Threads of one
+// process run on several cores with one address space, and one TLBI by number
+// has to reach the entries of all of them. So when a second core installs a
+// space whose number was kept for a first, it takes the kept number and not a
+// new one (Linux: check_update_reserved_asid). A bare number does not name
+// the space, because every generation hands the numbers out again: each
+// record holds the root's L1 page beside it. A new space on the page of a
+// dead one is no match either, for its number is another one: the dead one's
+// is not handed out while a record of it is left.
+//
 // Why there is no free list any more, and no linear AsidOwner: a freed
 // ASID used to be returned to a SlotMap so it could be handed out again.
 // With a generation there is nothing to return -- an abandoned number is
@@ -59,9 +69,10 @@
 //   asid_boot_config.tkb, written once by asid_init's call;
 //   the existing getters remain plain loads. Mint uniqueness and boot order
 //   remain the reviewed source/caller boundary, not a whole-epoch proof.
-// - ONLY asid_install_begin RECORDS A RUNNING NUMBER. That every write of
+// - ONLY asid_install_choose RECORDS A RUNNING NUMBER. That every write of
 //   TTBR0_EL1 with a process's root stands between it and asid_install_end is
-//   the reviewed boundary (one function, address_space_install_here):
+//   the reviewed boundary (one function, address_space_install_here), and
+//   so is that a space's number and stamp are read and written in that hold:
 //   mmu_activate_root takes plain numbers.
 // - THE FLUSH HAS TO REACH EVERY CORE. mmu_tlb_invalidate_all does on arm64.
 //   On riscv it is this hart's only; an SMP riscv kernel that runs this file
@@ -106,6 +117,11 @@ use "kernel/lib/occupancy.tkb";
 // advances the generation, resets the counter and bumps the rollover
 // count as one step, and four separate cells would be four locks with an
 // order to get right (issue #466). One cell, one critical section.
+struct AsidInstalled {
+    number: usize;
+    l1_physical: usize;
+}
+
 struct AsidState {
     // The next number to hand out. Bootstrap takes 1 once; every rollover
     // resumes at 2 because root 0 keeps ASID 1 permanently. ASID 0 is never
@@ -117,11 +133,12 @@ struct AsidState {
     generation: usize;
     // How many times the counter has wrapped. The cost of the scheme.
     rollover_count: usize;
-    // Per core: the number of its last process root. A core that went on to
-    // root 0 keeps its record, which only costs a number.
-    running: [usize; KERNEL_MAX_CORES];
-    // running as it was at this generation's rollover: not handed out now.
-    kept: [usize; KERNEL_MAX_CORES];
+    // Per core: its last process root and that root's number. A core that
+    // went on to root 0 keeps its record, which only costs a number.
+    running: [AsidInstalled; KERNEL_MAX_CORES];
+    // running as it was at this generation's rollover: handed out now only to
+    // the root it names.
+    kept: [AsidInstalled; KERNEL_MAX_CORES];
 }
 
 // Zeroed from .bss like every global, which is NOT the starting state
@@ -170,24 +187,32 @@ fn asid_counters() -> (usize, usize, usize) {
     return counters;
 }
 
-// Starts an install of a process's root on this core: the number that the
-// address space with this stamp runs under from now on, its own while the
-// stamp is current and else a new one, and that number's generation. The
-// caller writes TTBR0_EL1 before it ends the hold, so no rollover falls in
-// between (GitHub issue #2026).
-fn asid_install_begin(cpu: CpuHere, number: usize, stamp: usize)
-        -> (LockedCellGuard[&asid_cell], usize, usize) {
-    let guard = locked_cell_take(&asid_cell);
+// Starts an install of a process's root on this core. The caller reads the
+// space's number and stamp, writes both back and writes TTBR0_EL1 before it
+// ends the hold: no rollover falls in between (GitHub issue #2026), and two
+// cores that install one space agree on its number.
+fn asid_install_begin() -> LockedCellGuard[&asid_cell] {
+    return locked_cell_take(&asid_cell);
+}
+
+// (number, generation) that the space with this root runs under from now on:
+// its own number while the stamp is current, or while a core ran the space at
+// the last rollover, and else a new one. A space that some core still runs
+// never gets a new one: its core's record was copied at every rollover since
+// the stamp.
+fn asid_install_choose(guard: borrow LockedCellGuard[&asid_cell], cpu: CpuHere,
+                       l1_physical: usize, number: usize, stamp: usize) -> (usize, usize) {
     let mut state: AsidState = locked_cell_load(guard, &asid_cell);
     let mut value: usize = number;
     // A stamp of 0 is "never assigned"; the generation starts at 1.
-    if (state.generation != stamp) {
+    if (state.generation != stamp && asid_is_kept_for(&state, number, l1_physical) == false) {
         let (fresh, _generation) = asid_assign_locked(&state);
         value = fresh;
     }
-    state.running[cpu_here_index(cpu)] = value;
+    let mut installed: AsidInstalled = { value, l1_physical };
+    state.running[cpu_here_index(cpu)] = installed;
     locked_cell_store(guard, &asid_cell, state);
-    return (guard, value, state.generation);
+    return (value, state.generation);
 }
 
 fn asid_install_end(guard: sink LockedCellGuard[&asid_cell]) {
@@ -266,7 +291,16 @@ private fn asid_assign_locked(state: borrow &mut AsidState) -> (usize, usize) {
 
 private fn asid_is_kept(state: borrow &mut AsidState, number: usize) -> bool {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
-        if (state.kept[cpu] == number) { return true; }
+        if (state.kept[cpu].number == number) { return true; }
+    }
+    return false;
+}
+
+private fn asid_is_kept_for(state: borrow &mut AsidState, number: usize,
+                            l1_physical: usize) -> bool {
+    for cpu: usize in 0..<KERNEL_MAX_CORES {
+        if (state.kept[cpu].number == number &&
+                state.kept[cpu].l1_physical == l1_physical) { return true; }
     }
     return false;
 }

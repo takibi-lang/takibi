@@ -98,6 +98,10 @@ EventWait fixed Branch: only variant latemask reads event before it masks
 AsidRollover fixed CommitChecked: only variant atprepare takes the number at the prepare
 AsidRollover fixed Choose: only variant twoholds takes the number in a hold of its own
 AsidRollover fixed InstallChosen: only variant twoholds installs a number that an earlier hold took
+AsidRollover fixed ReadStamp: only variant readbefore reads the stamp before the hold
+AsidRollover fixed CommitRead: only variant readbefore installs by a stamp read before the hold
 AsidRollover ends CommitChecked: only variant atprepare takes the number at the prepare
 AsidRollover ends Choose: only variant twoholds takes the number in a hold of its own
 AsidRollover ends InstallChosen: only variant twoholds installs a number that an earlier hold took
+AsidRollover ends ReadStamp: only variant readbefore reads the stamp before the hold
+AsidRollover ends CommitRead: only variant readbefore installs by a stamp read before the hold

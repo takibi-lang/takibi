@@ -280,6 +280,7 @@ def rollover_case(events, diagnostic):
                 threading=SimpleNamespace(
                     Thread=lambda **_: SimpleNamespace(start=lambda: None)))
             namespace["RollingCommit"].rolls = {"every caller": 1}
+            namespace["Install"].thread_installs = 1
             clock.events = sorted(
                 ((at, lambda data=data: namespace["observe_chunk"](data))
                  for at, data in events), key=lambda event: event[0])

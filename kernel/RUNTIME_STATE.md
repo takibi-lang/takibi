@@ -196,7 +196,7 @@ section's entries stopped being plain unsynchronized globals:
 | what | what changed |
 |---|---|
 | `page.tkb`'s `boot_page_pool` | one acquire of `page_allocator_lock` covers each allocator entry point; `page_alloc_boot`/`page_free_boot` are the MMU-off window's lock-free path, because AArch64 has no exclusives on Device memory |
-| `asid.tkb`'s `asid_cell` (next number, generation, each core's running number and the numbers kept back since the last rollover) | one hold takes, records and installs a number, and no rollover needs another core to stop (#1738); the file's execution-model assertion was deleted, since nothing there is left to assert |
+| `asid.tkb`'s `asid_cell` (next number, generation, each core's running number with its root, and those kept back since the last rollover) | one hold reads a space's number and stamp, takes, records and installs a number and writes both back, so all cores that run one space agree on it (#2373), and no rollover needs another core to stop (#1738); the file's execution-model assertion was deleted, since nothing there is left to assert |
 | `address_space.tkb`'s `address_space_active` | a per-CPU store (`struct per_cpu`, #704), reached only with the CPU authority a `preempt_off` block mints -- it was never shared state, it was PER-CORE state stored as one global |
 | `process_image.tkb`'s `process_image_contexts` | removed (#981): every image reader takes its root as a parameter -- a map operation its target, a fault the current process's root, an install or unmap the root its `ProcessImagePages` were mapped into. The ext2 exec staging (source, pair source, block buffer) is a `ProcessImageSlot` pool slot (#638), not per-CPU |
 

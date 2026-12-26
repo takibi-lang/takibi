@@ -442,7 +442,8 @@ check_model WorldStop NoUnstoppedRead 8 \
     subset:CInitSubset:NoUnstoppedRead:violated \
     ungatedstart:CInitUngatedStart:NoUnstoppedRead:violated:10
 
-# GitHub issue #2458: ASIDs across a rollover with no core stopped. The
+# GitHub issues #2458 and #2373: ASIDs across a rollover with no core stopped,
+# and one address space on two cores. The
 # violations of nokeep, livekeep and twoholds lie deeper than this length.
 check_model AsidRollover Safety 4 \
     fixed:CInitFixed:pass:ok \
@@ -450,7 +451,9 @@ check_model AsidRollover Safety 4 \
     nokeep:CInitNoKeep:OwnNumbers:ok \
     livekeep:CInitLiveKeep:OwnTranslations:ok \
     atprepare:CInitAtPrepare:NoStop:violated \
-    twoholds:CInitTwoHolds:OwnTranslations:ok
+    twoholds:CInitTwoHolds:OwnTranslations:ok \
+    newnumber:CInitNewNumber:OneNumber:violated:6 \
+    readbefore:CInitReadBefore:OneNumber:violated:6
 
 # GitHub issue #2372: two threads touch, write, unmap and map one page. The
 # bounds are the lengths of TLC's traces.

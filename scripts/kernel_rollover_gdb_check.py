@@ -15,6 +15,10 @@ finds. Two things are judged, until the boot's shell is there:
   TTBR0_EL1 for another address space. A rollover restarts the numbers at 2
   while the other cores keep running under theirs; the kernel that did not
   keep those numbers back gave them out again within a few commits.
+- #2373: threads of one process run on several cores with one address space,
+  and a TLBI names it by one number. So the number is also the one that every
+  other core has in TTBR0_EL1 for the same address space. Rollovers are added
+  for this while a core runs an address space that several cores have run.
 - #1737, #632, #2026: no caller stops the kernel. An exit has no later try, so
   its rollover happens while the world stop is held, as by another core: the
   kernel that needed the stop for a rollover stopped for good there.
@@ -42,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from progress_timeout import ProgressTimeout  # noqa: E402
 from await_timing import AwaitTiming  # noqa: E402
 from gdb_progress import DONE, QUIET, continue_by_ticks  # noqa: E402
+from struct_layout_gdb import read_structs  # noqa: E402
 
 
 SERIAL_PORT = int(os.environ["AFFINITY_GDB_SERIAL_PORT"])
@@ -53,6 +58,8 @@ BOOT_TIMEOUT = float(os.environ.get("AFFINITY_GDB_BOOT_TIMEOUT", "120"))
 BATCH_CEILING = float(os.environ.get("GDB_BATCH_TIMEOUT", "600")) - 10.0
 
 LABEL = "kernel/qemu affinity-rollover"
+# Beside the kernel.elf that this debugs.
+STRUCTS = Path(__file__).resolve().parent.parent / "kernel/build/qemu/main.o.facts/structs.tsv"
 # The boot reached the persistent shell.
 BOOT_DONE = b"interactive shell: uart blocked\n"
 FAILED = b"oops: "
@@ -79,6 +86,10 @@ WAITS = (
 # fixtures, and the scheduler's and the blocking switch are rare once the
 # machine is idle.
 ROLLS = 8
+# Commits that roll over because threads run, and how many installs beside a
+# running thread of the same process, under a void number, the lane needs.
+THREAD_ROLLS = 24
+THREAD_INSTALLS = 1
 EXIT = "kernel_process_exit_reserved"
 TTBR_TABLE = 0x0000_FFFF_FFFF_FFFE
 COMMITS = {
@@ -195,11 +206,40 @@ def write_word(address: int, value: int) -> None:
     gdb.selected_inferior().write_memory(address, value.to_bytes(8, "little"))
 
 
+def asid_word(field: str) -> int:
+    """The address of a field of AsidState, by the compiler's own layout."""
+    rows = dict(read_structs(STRUCTS).get("AsidState", ()))
+    return kernel_word("asid_cell") + int(rows[field])
+
+
 def need_rollover() -> None:
-    """Void every number and exhaust the counter (AsidState's first two words)."""
-    cell = kernel_word("asid_cell")
-    write_word(cell, read_word(kernel_word("asid_last")) + 1)
-    write_word(cell + 8, read_word(cell + 8) + 1)
+    """Do a rollover's bookkeeping and exhaust the counter once more.
+
+    Nothing was handed out in the generation that starts here, so the missing
+    flush is made up for by the rollover that the next assignment finds.
+    """
+    # `kept` follows `running` and has the same type.
+    size = asid_word("kept") - asid_word("running")
+    running = gdb.selected_inferior().read_memory(asid_word("running"), size)  # gdb-memory-read: kernel data, CPU stopped at EL1
+    gdb.selected_inferior().write_memory(asid_word("kept"), running.tobytes())
+    write_word(asid_word("next"), read_word(kernel_word("asid_last")) + 1)
+    generation = asid_word("generation")
+    write_word(generation, read_word(generation) + 1)
+
+
+def roots_elsewhere() -> list[tuple[int, int, int]]:
+    """(core, root, number) of every other core's TTBR0_EL1."""
+    here = gdb.selected_thread()
+    found = []
+    try:
+        for thread in gdb.selected_inferior().threads():
+            if thread.num != here.num:
+                thread.switch()
+                ttbr = int(gdb.parse_and_eval("(unsigned long)$TTBR0_EL1"))
+                found.append((thread.num - 1, ttbr & TTBR_TABLE, ttbr >> 48))
+    finally:
+        here.switch()
+    return found
 
 
 class RollingCommit(gdb.Breakpoint):
@@ -219,6 +259,12 @@ class RollingCommit(gdb.Breakpoint):
         if self.rolls.get(where, ROLLS) < ROLLS:
             need_rollover()
             self.rolls[where] += 1
+        elif Install.thread_rolls < THREAD_ROLLS:
+            running = {root for _, root, _ in roots_elsewhere()} & Install.threaded
+            if running:
+                need_rollover()
+                Install.thread_rolls += 1
+                Install.void = running
         return False
 
 
@@ -262,30 +308,38 @@ class Install(gdb.Breakpoint):
 
     installs = 0
     shared: str | None = None
+    # Roots that two cores ran at once, those that ran at the last rollover
+    # made for them, and the installs of one of the latter.
+    threaded: set[int] = set()
+    void: set[int] = set()
+    thread_rolls = 0
+    thread_installs = 0
 
     def __init__(self):
         super().__init__("mmu_activate_root", internal=True)
 
     def stop(self) -> bool:
-        type(self).installs += 1
-        here = gdb.selected_thread()
+        kind = type(self)
+        kind.installs += 1
+        here = gdb.selected_thread().num - 1
         root, number = (int(gdb.parse_and_eval(f"(unsigned long)${name}"))
                         for name in ("x0", "x1"))
-        try:
-            for thread in gdb.selected_inferior().threads():
-                if thread.num == here.num:
-                    continue
-                thread.switch()
-                ttbr = int(gdb.parse_and_eval("(unsigned long)$TTBR0_EL1"))
-                other = ttbr & TTBR_TABLE
-                if ttbr >> 48 == number and other != root:
-                    type(self).shared = (
-                        f"core {here.num - 1} installs root {root:#x} under number "
-                        f"{number} while core {thread.num - 1} runs root "
-                        f"{other:#x} under it")
+        beside = False
+        for core, other, other_number in roots_elsewhere():
+            if other_number == number and other != root:
+                kind.shared = (f"core {here} installs root {root:#x} under number "
+                               f"{number} while core {core} runs root {other:#x} under it")
+                return True
+            if other == root and number > 1:
+                if other_number != number:
+                    kind.shared = (f"core {here} installs root {root:#x} under number "
+                                   f"{number} while core {core} runs it under {other_number}")
                     return True
-        finally:
-            here.switch()
+                kind.threaded.add(root)
+                beside = True
+        if beside and root in kind.void:
+            kind.thread_installs += 1
+        kind.void.discard(root)
         return False
 
 
@@ -298,7 +352,7 @@ class FailStop(Exception):
 
 
 class SharedNumber(Exception):
-    """Two cores have one number for two address spaces."""
+    """Two cores have one number for two spaces, or two for one."""
 
 
 def refuse_false_report() -> None:
@@ -377,19 +431,24 @@ def roll_over_in_commits() -> None:
         if outcome == DONE:
             break
         if not advanced or capture_timeout.expired(time.monotonic()):
-            cell = kernel_word("asid_cell")
             gdb.execute("thread apply all bt 8")
             raise RuntimeError(
                 "the boot stalled while commits rolled over: "
                 f"{RollingCommit.rolls}, exits under a held stop: "
                 f"{ExitUnderStop.exits}, held now: {bool(ExitUnderStop.held)}, "
-                f"next number {read_word(cell)}, generation {read_word(cell + 8)}")
+                f"next number {read_word(asid_word('next'))}, "
+                f"generation {read_word(asid_word('generation'))}")
     for breakpoint_ in breakpoints:
         breakpoint_.delete()
     ExitUnderStop.release()
     missing = [name for name, rolls in RollingCommit.rolls.items() if rolls == 0]
     if missing:
         raise RuntimeError(f"no commit from {', '.join(missing)}")
+    if Install.thread_installs < THREAD_INSTALLS:
+        raise RuntimeError(
+            "no thread was installed after a rollover beside another one of its "
+            f"process: {Install.thread_rolls} rollovers, "
+            f"{len(Install.threaded)} threaded roots")
 
 
 def main() -> None:
@@ -428,7 +487,9 @@ def run(timing) -> None:
                   f"{len(RollingCommit.rolls)} callers, "
                   f"{ExitUnderStop.exits} of them in an exit while the world stop "
                   f"was held; in {Install.installs} installs no number was in use "
-                  "on another core for another address space; the boot finished; "
+                  "on another core for another address space, and "
+                  f"{Install.thread_installs} thread(s) installed after a rollover beside "
+                  "another of the same process took its number; the boot finished; "
                   f"core 0 held for {HOLD_TICKS} ticks in each of "
                   f"{len(WAITS)} bring-up waits still reported core 1")
 
