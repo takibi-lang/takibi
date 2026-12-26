@@ -75,6 +75,8 @@ LIMIT = 256 << 20  # bytes of one download
 NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+-]*")
 PIN_URL_RE = re.compile(r"^([A-Z0-9_]+)_URL\s*:?=\s*(\S+\.apk)\s*$", re.M)
 PIN_SHA_RE = re.compile(r"^([A-Z0-9_]+)_SHA256\s*:?=\s*([0-9a-f]{64})\s*$", re.M)
+# The files that pin the packages, each read on its own.
+PIN_FILES = ("Makefile", "scripts/cpython_canary_packages.mk")
 # Package name -> the aports directories of the libraries linked into it, each
 # with the reason. Read from the binaries of the 2026-12 pins:
 #   * busybox-extras holds no utmps code: its configuration has UTMP and WTMP
@@ -83,7 +85,8 @@ PIN_SHA_RE = re.compile(r"^([A-Z0-9_]+)_SHA256\s*:?=\s*([0-9a-f]{64})\s*$", re.M
 #     loads libutmps.so, and no program has a socket path.
 # libgcc is not listed. busybox.static is stripped and does not show it, but
 # long double arithmetic in musl's printf needs it on AArch64. The GCC Runtime
-# Library Exception is meant for that case.
+# Library Exception is meant for that case. CPython's packages hold no static
+# library and load every shared one from another of them.
 LINKED = {
     "busybox-static": (
         ("main/musl", "a static program; MUSL_LOCPATH is among its strings"),
@@ -122,6 +125,10 @@ def read_pins(text: str) -> list[tuple[str, str]]:
     if not pins:
         raise Problem("the pin list names no package")
     return pins
+
+
+def project_pins() -> list[tuple[str, str]]:
+    return sorted({pin for name in PIN_FILES for pin in read_pins((ROOT / name).read_text())})
 
 
 def package_file(url: str) -> tuple[str, str]:
@@ -639,13 +646,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("action", choices=("collect", "check"))
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--pins", type=Path, default=ROOT / "Makefile")
+    parser.add_argument("--pins", type=Path,
+                        help="the one file that pins the packages, not " + " and ".join(PIN_FILES))
     parser.add_argument("--manifest-only", action="store_true",
                         help="check: do not compare the packages with the pins")
     args = parser.parse_args()
     try:
-        pins = None if args.manifest_only and args.action == "check" \
-            else read_pins(args.pins.read_text())
+        if args.manifest_only and args.action == "check":
+            pins = None
+        else:
+            pins = read_pins(args.pins.read_text()) if args.pins else project_pins()
         if args.action == "collect":
             if not allowed_output(args.directory):
                 raise Problem("DIR must be outside the repository or under _build")

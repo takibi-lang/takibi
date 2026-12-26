@@ -369,7 +369,8 @@ suffix is description; dispatch reads only the prefix.
 ### Changing a pinned package
 
 The Alpine packages of the root filesystem are pinned in the Makefile as
-`X_URL` and `X_SHA256`. Alpine removes a superseded revision, so
+`X_URL` and `X_SHA256`, those of the CPython image in
+`scripts/cpython_canary_packages.mk`. Alpine removes a superseded revision, so
 `scripts/fetch_pinned.sh` tries `TAKIBI_PINNED_CACHE`, then a release of this
 repository, then the URL, and accepts only the pinned sha256. The release's
 `manifest.json` is committed unchanged as `scripts/<release>.json`. A release
@@ -387,11 +388,6 @@ is never changed, so a new pin needs a new one:
    an approved DIR is published.
 4. Commit its `manifest.json` as `scripts/fixtures-<date>.json` in place of
    the old one, and set `release=` in `scripts/fetch_pinned.sh`.
-
-The packages of the CPython canary are pinned in
-`scripts/cpython_canary_packages.mk` (#2367). No release holds them yet, musl
-excepted, so a machine without a copy takes them from Alpine, and CI from its
-cache. A release collected with `--pins` from both files will hold them.
 
 The releases are temporary. The maintainer deletes them after the move to
 Debian (#2498). A clean build of an older commit then finds its packages only

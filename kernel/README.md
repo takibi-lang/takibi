@@ -630,8 +630,8 @@ version that Alpine removes stops a later build. Symbolic links are hard links
 in this image, because the ext2 path lookup does not follow symbolic links.
 
 The pins are in `scripts/cpython_canary_packages.mk`, and `scripts/fetch_pinned.sh`
-fetches them as it does the Makefile's own (#1533). The project's release does not
-hold these packages yet, musl excepted, so they come from Alpine.
+fetches them as it does the Makefile's own (#1533). The project's release
+holds them with their source.
 
 `kernel/tests/cpython/checks.py` holds the checks of what CPython can do today:
 files, a file mapping, child processes, threads, signals and SQLite. A change that
