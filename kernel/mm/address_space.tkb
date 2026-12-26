@@ -1806,19 +1806,6 @@ private inline fn cow_mapping_loan(slot: usize @ s, generation: usize @ g,
 
 private inline fn cow_mapping_loan_end(loan: sink CowMappingLoan[s, g, t, i, p]) {}
 
-// Only the COW slow path revalidates the range's snapshot against the
-// active root. A process generation alone does not identify its backing.
-fn address_space_resolve_current_cow(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
-    let mut active: AddressSpaceRoot = kernel_process_current_root(current);
-    if (address_space_root_same(active, root) == false) { return false; }
-    let hold = address_space_hold(active);
-    let writable: bool = address_space_make_writable(hold, active, index);
-    address_space_hold_end(hold);
-    return writable;
-}
-
 // Whether the page takes a write now. GitHub issue #2372: another thread may
 // have resolved it since the caller saw it, so one that is writable is done.
 fn address_space_make_writable(held: borrow AddressSpaceMapsHeld, root: AddressSpaceRoot,

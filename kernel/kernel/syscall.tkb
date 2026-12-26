@@ -16554,25 +16554,17 @@ private inline fn syscall_mprotect_current(
             MmapRegionProtect::Refused => { return SyscallAction::Resume(LINUX_EACCES); }
         }
     }
-    let class: usize = user_current_page_class_at(current_authority, first);
-    let mut index: usize = first;
-    while (index <= last) {
-        if (index >= USER_SPACE_PAGE_COUNT ||
-            user_current_page_class_at(current_authority, index) != class) {
-            return SyscallAction::Resume(LINUX_EINVAL);
-        }
-        index = index + 1;
-    }
+    let class: usize = match user_current_range_class(current_authority, first, last,
+                                                      prot == LINUX_PROT_READ) {
+        UserRangeClass::Mixed => { return SyscallAction::Resume(LINUX_EINVAL); }
+        UserRangeClass::One(found) => { found }
+    };
     // The only transition outside the region: downgrading a currently read-write data/heap/stack range to
     // read-only+XN. Once downgraded (or if the range is already
     // text/rodata), the page is bit-identical to ELF-loaded rodata, so
     // re-widening permissions is refused rather than risked -- a real
     // error, never false success.
-    if (prot == LINUX_PROT_READ && class == 3) {
-        user_current_range_reprotect(current_authority, first, last, UserProtection::R);
-        return SyscallAction::Resume(0);
-    }
-    if (prot == (LINUX_PROT_READ | LINUX_PROT_WRITE) && class == 3) {
+    if ((prot == LINUX_PROT_READ || prot == (LINUX_PROT_READ | LINUX_PROT_WRITE)) && class == 3) {
         return SyscallAction::Resume(0);
     }
     return SyscallAction::Resume(LINUX_EACCES);

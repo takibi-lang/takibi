@@ -2299,7 +2299,9 @@ fn process_image_handle_current_data_abort(
         return false;
     }
     let index: usize = (fault_address - USER_TEXT_VA) / PAGE_SIZE;
-    return address_space_resolve_current_cow(current, target, index);
+    // Another thread may have dropped or changed the page since the access
+    // (#2372), so it is judged as it is now.
+    return process_image_user_copy_fault(target, index, true);
 }
 
 private fn process_image_page_readable(root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
@@ -2307,9 +2309,9 @@ private fn process_image_page_readable(root: AddressSpaceRoot, index: usize) -> 
 }
 
 // GitHub issue #2372: a copy between the kernel and page `index` of the user
-// window faulted. True when the page allows the access now, so that the copy
-// may go on: it was not touched yet, it was copy-on-write, or another thread
-// changed it meanwhile.
+// window faulted, or a store of EL0 met a page it may not write. True when the
+// page allows the access now, so that the access may go on: it was not touched
+// yet, it was copy-on-write, or another thread changed it meanwhile.
 fn process_image_user_copy_fault(root: AddressSpaceRoot, index: usize, write: bool)
         -> bool !{unsafe} {
     let held = address_space_hold(root);

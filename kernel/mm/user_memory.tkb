@@ -181,12 +181,6 @@ private fn user_page_class_at(root: AddressSpaceRoot, index: usize) -> usize {
     }
 }
 
-inline fn user_current_page_class_at(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        index: usize) -> usize !{unsafe} {
-    return user_page_class_at(kernel_process_current_root(current), index);
-}
-
 fn user_range_leaf_table_span(address: usize, length: usize) -> (bool, usize, usize) {
     if (address < USER_TEXT_VA || address >= USER_TEXT_VA + USER_RANGE_WINDOW ||
         length == 0 || length > USER_RANGE_WINDOW ||
@@ -251,6 +245,18 @@ private fn user_range_span_ok(walk: AddressSpaceWalk, address: usize, length: us
     return true;
 }
 
+// The same for the running process. A refusal is looked at again in a hold:
+// another thread's write takes a page off copy-on-write, and its descriptor is
+// empty for a moment then (mmu_pte_replace, #2372).
+private fn user_current_span_ok(population: MmapRegionPopulation, address: usize,
+                                length: usize, mode: UserAccessMode) -> bool !{unsafe} {
+    if (user_range_span_ok(population.walk, address, length, mode)) { return true; }
+    let held = address_space_hold(population.root);
+    let allowed: bool = user_range_span_ok(population.walk, address, length, mode);
+    address_space_hold_end(held);
+    return allowed;
+}
+
 // `root` is the address-space slot the buffer actually belongs to (the
 // caller's currently-active root, normally `kernel_process_current_root()`
 // -- GitHub issue #263: this used to always validate against root 0's page
@@ -264,7 +270,7 @@ fn user_range_check_read(
     // fails the span check below.
     let mut population: MmapRegionPopulation =
         mmap_region_populate_current(current, address, length);
-    if (user_range_span_ok(population.walk, address, length, UserAccessMode::Read) == false) {
+    if (user_current_span_ok(population, address, length, UserAccessMode::Read) == false) {
         return UserReadRangeResult::Fault;
     }
     match user_range_base(address, length) {
@@ -282,7 +288,7 @@ fn user_range_check_write(
         -> UserWriteRangeResult[process] !{unsafe} {
     let mut population: MmapRegionPopulation =
         mmap_region_populate_current(current, address, length);
-    if (user_range_span_ok(population.walk, address, length, UserAccessMode::Write) == false) {
+    if (user_current_span_ok(population, address, length, UserAccessMode::Write) == false) {
         return UserWriteRangeResult::Fault;
     }
     match user_range_base(address, length) {
@@ -677,13 +683,30 @@ private fn user_range_reprotect(root: AddressSpaceRoot, first_leaf_table: usize,
     }
 }
 
-inline fn user_current_range_reprotect(
+must_use variant UserRangeClass { Mixed; One(usize); }
+
+// The class (user_page_class_at) that every page of [first, last] has, looked
+// at in one hold, since a page has none for a moment while another thread's
+// write takes it off copy-on-write. With `read_only` a read-write range is
+// made read-only in the same hold.
+fn user_current_range_class(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        first_leaf_table: usize, last_leaf_table: usize, protection: UserProtection) !{unsafe} {
+        first: usize, last: usize, read_only: bool) -> UserRangeClass !{unsafe} {
     let mut root: AddressSpaceRoot = kernel_process_current_root(current);
     let held = address_space_hold(root);
-    user_range_reprotect(root, first_leaf_table, last_leaf_table, protection);
+    let class: usize = user_page_class_at(root, first);
+    let mut one: bool = true;
+    let mut index: usize = first;
+    while (one && index <= last) {
+        one = index < USER_SPACE_PAGE_COUNT && user_page_class_at(root, index) == class;
+        index = index + 1;
+    }
+    if (one && read_only && class == 3) {
+        user_range_reprotect(root, first, last, UserProtection::R);
+    }
     address_space_hold_end(held);
+    if (one == false) { return UserRangeClass::Mixed; }
+    return UserRangeClass::One(class);
 }
 
 // Boot-time negative-test coverage for issue #174: overflow, cross-page,
