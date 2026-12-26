@@ -22,7 +22,7 @@ Each row records where it came from. The periods are not equally complete:
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
 | `audit` | 2967 | 2026-10-12 .. 2026-12-26 | a row of a session audit's defect table (complete from 2026-10-11) |
-| `issue+commit` | 479 | 2026-08-27 .. 2026-12-26 | reconstructed from a closed issue's Found-by and its closing commit only |
+| `issue+commit` | 481 | 2026-08-27 .. 2026-12-26 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
 
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 25 |
 | model | 54 |
 | test | 549 |
-| tooling | 646 |
+| tooling | 648 |
 | docs | 104 |
 | hardware | 14 |
 | other | 34 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 74 |
 | compiler-lint | 35 |
 | runtime-check | 11 |
-| test | 839 |
+| test | 841 |
 | qemu | 61 |
 | hardware | 63 |
 | review | 1745 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 32 |
 | model check | 70 |
 | build check | 839 |
-| test | 707 |
+| test | 709 |
 | none | 647 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 389 | 222 | 7 | 11 | 148 | 272 | 28 | 6 | 9 | 0 | 0 | 1092 |
+| 2026-12 | 389 | 222 | 7 | 11 | 148 | 274 | 28 | 6 | 9 | 0 | 0 | 1094 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 11 | 19 | 2 | 226 | 16 | 27 | 790 | 1 | 1092 |
+| 2026-12 | 11 | 19 | 2 | 228 | 16 | 27 | 790 | 1 | 1094 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 278 | 21 | 13 | 289 | 328 | 163 | 1092 |
+| 2026-12 | 278 | 21 | 13 | 289 | 330 | 163 | 1094 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1044,3 +1044,5 @@ every total and trend below leaves them out.
 | D5100 | 2026-12-26 | test | four faults of riscv32-core-qemu-controls were planted by a kernel text that #2613 to #2616 had changed, so the controls stopped at the first one and tested nothing | build check | #2372 |
 | D5101 | 2026-12-26 | test | the fake java of slowcheck_run_tlc.py made its ready file before the text was in it, and the parent could read an empty directory name and report a leak | test | - |
 | D5102 | 2026-12-26 | model | OneNumber came into AsidRollover's Safety, and the table still expected Apalache to find nothing for nokeep, which breaks it at 4 steps | test | #2373 |
+| D5103 | 2026-12-26 | tooling | the CPython canary runner lost 10 s after every command: it looked for the shell's prompt behind the newline that ends the status marker, and the prompt's pattern needs that newline, so the wait always ran into its limit | test | #2367,#1711 |
+| D5104 | 2026-12-26 | tooling | fixture_sources.py collect stopped for every new pin: gitlab.alpinelinux.org answers git with a page for browsers, five APKBUILDs have forms that the script refused, and the URL of one upstream archive is gone | test | #1533,#1711 |
