@@ -106,7 +106,7 @@ private let mut virtio_used_slots: [VirtioUsedSlot; 3];
 
 private linear struct VirtioUsedGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
-private fn virtio_used_lock(lock: *SpinLock @ address)
+private fn virtio_used_lock(lock: &SpinLock @ address)
         -> VirtioUsedGuard[address]
         !{unsafe, no_handler_lock, acquires_lock_30_virtio_used, lock_guard_30_virtio_used} {
     let held = spinlock_acquire(lock);
@@ -115,7 +115,7 @@ private fn virtio_used_lock(lock: *SpinLock @ address)
     return guard;
 }
 
-private fn virtio_used_unlock(guard: sink VirtioUsedGuard[address], lock: *SpinLock @ address) {
+private fn virtio_used_unlock(guard: sink VirtioUsedGuard[address], lock: &SpinLock @ address) {
     spinlock_release(guard.held, lock);
 }
 

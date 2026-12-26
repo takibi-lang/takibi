@@ -7762,11 +7762,22 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       if Instr_spec.returns_value spec.shape then TUsize else TVoid
 
   | Call (fname, cell :: rest) when Atomic_spec.is_cell_op fname ->
-      let ct = infer_expr senv eenv tyenv fenv cell in
-      (match struct_instance (repr ct) with
-       | Some (s, _) when s = Atomic_spec.cell_type -> ()
-       | _ -> raise (TypeError (cell.loc, Printf.sprintf
-           "%s takes a pointer to an %s cell" fname Atomic_spec.cell_type)));
+      let ct = infer_lent_arg senv eenv tyenv fenv cell `Ref in
+      let is_word t = match struct_instance t with
+        | Some (s, _) -> s = Atomic_spec.cell_type | None -> false in
+      (match strip_singleton ct with
+       | TRef c | TRefMut c when is_word c -> ()
+       | TPtr c | TAlignedPtr (_, c) when is_word c ->
+           (* A raw pointer may hold any address (GitHub issue #2137). *)
+           raise (TypeError (cell.loc, Printf.sprintf
+             "%s takes a `&%s`, and this is a raw pointer, which may hold any \
+              address: pass `&` of the cell, make the parameter a `&%s`, or \
+              write `unsafe { p as &%s }` where the cell is shown to be live \
+              (GitHub issue #2137)" fname Atomic_spec.cell_type
+             Atomic_spec.cell_type Atomic_spec.cell_type))
+       | _ [@catch_all "every other type is refused"] ->
+           raise (TypeError (cell.loc, Printf.sprintf
+             "%s takes a `&%s`" fname Atomic_spec.cell_type)));
       let spec = Option.get
         (Atomic_spec.find (Option.get (Atomic_spec.cell_intrinsic fname))) in
       let usize_args n =
@@ -7915,19 +7926,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
          reference, not a raw pointer, so the token made from it and the
          stores through that token are not raw access. A raw `*T` argument
          keeps its raw meaning. *)
-      let rec infer_record_arg arg wrap =
-        match arg.Ast.desc with
-        | Ast.AddrOf inner ->
-            let t = infer_addrof_wrapped senv eenv tyenv fenv arg inner wrap in
-            Expr_types.record Expr_types.actual arg t;
-            t
-        (* The mark that a record behind a raw pointer needs (#2137). *)
-        | Ast.Unsafe ({ desc = Ast.AddrOf _; _ } as inner) ->
-            let t = in_unsafe_expr arg inner (fun () -> infer_record_arg inner wrap) in
-            Expr_types.record Expr_types.actual arg t;
-            t
-        | _ -> infer_expr senv eenv tyenv fenv arg
-      in
+      let infer_record_arg = infer_lent_arg senv eenv tyenv fenv in
       let record_of_ty t (arg : Ast.expr) what =
         match strip_singleton (repr t) with
         | TPtr inner | TAlignedPtr (_, inner) | TRef inner | TRefMut inner ->
@@ -8868,6 +8867,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               | TView (a, _), TView (b, _) -> a = b
               | TVariant (a, _, _), TVariant (b, _, _) -> a = b
               | TPtr a, TPtr b -> same_shape a b
+              | TRef a, TRef b | TRefMut a, (TRef b | TRefMut b) -> same_shape a b
               | TFun _, TFun _ -> to_ast actual = to_ast expected
               | a, b -> a = b
             in
@@ -8880,6 +8880,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                   a = b && List.length xs = List.length ys
                   && List.for_all2 same_instance xs ys
               | TPtr a, TPtr b -> same_instance a b
+              | TRef a, TRef b | TRefMut a, (TRef b | TRefMut b) -> same_instance a b
               | a, b -> same_shape a b
             in
             (* A test or a literal raises the length known of a slice. The
@@ -8890,16 +8891,27 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                   known >= least && access = access' && same_shape a b
               | _ -> false
             in
-            let matches ?(longer=false) ?(shape=same_shape) ~loose (_, ft) = match repr ft with
-              | TFun (ps, _, _, _) when List.length ps = List.length arg_tys ->
-                  List.for_all2 (fun at pt ->
-                    match repr at with
-                    | TVar { contents = Unbound _ } -> loose
-                    | TRefinedInt (_, _, base) -> repr base = repr pt
-                    | actual -> shape actual (repr pt)
+            let rec is_address (arg : Ast.expr) = match arg.desc with
+              | AddrOf _ -> true
+              | Unsafe e -> is_address e
+              | _ [@catch_all "only `&place` changes with the parameter"] -> false in
+            let fitting_params ft = match repr ft with
+              | TFun (ps, _, _, _) when List.length ps = List.length arg_tys -> Some ps
+              | _ -> None in
+            let matches ?(longer=false) ?(shape=same_shape) ~loose (_, ft) = match fitting_params ft with
+              | Some ps ->
+                  List.for_all2 (fun ((arg : Ast.expr), at) pt ->
+                    match repr at, strip_singleton pt with
+                    | TVar { contents = Unbound _ }, _ -> loose
+                    | TRefinedInt (_, _, base), _ -> repr base = repr pt
+                    (* `&place` is the reference that the parameter asks for,
+                       as check_expr reads it below (GitHub issue #2137). *)
+                    | (TPtr a | TAlignedPtr (_, a)), (TRef b | TRefMut b)
+                      when is_address arg -> shape a b
+                    | actual, _ -> shape actual (repr pt)
                         || (longer && fits_longer actual (repr pt))
-                  ) arg_tys ps
-              | _ -> false
+                  ) (List.combine args arg_tys) ps
+              | None -> false
             in
             let select ?longer ~loose () =
               match List.filter (matches ?longer ~loose) candidates with
@@ -8931,7 +8943,20 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              | [] ->
                  let unresolved = List.exists (fun t -> match repr t with
                    | TVar { contents = Unbound _ } -> true | _ -> false) arg_tys in
-                 let why = if unresolved then
+                 let why = if List.exists (fun (_, ft) -> match fitting_params ft with
+                   | Some ps ->
+                       List.exists2 (fun at pt ->
+                         match strip_singleton at, strip_singleton pt with
+                         | (TPtr a | TAlignedPtr (_, a)), (TRef b | TRefMut b) ->
+                             same_shape a b
+                         | _ [@catch_all "any other pair has the general text"] ->
+                             false) arg_tys ps
+                   | None -> false)
+                   candidates then
+                   "it takes a reference, and this is a raw pointer, which may \
+                    hold any address; pass `&` of the object or make the \
+                    parameter a `&T` (GitHub issue #2137)"
+                 else if unresolved then
                    "argument type is not determined; add an explicit type annotation or 'as' cast"
                  else "no overload has exactly matching parameter types" in
                  raise (TypeError (e.loc, Printf.sprintf "cannot resolve overload '%s': %s" fname why))
@@ -9733,6 +9758,23 @@ and check_place_writable senv eenv tyenv fenv (e : Ast.expr) : unit =
    &mut T). The addressable-place and non-aliasable-storage checks are shared.
    A shared place cannot produce a writable alias, and a reference derived
    from a raw field is separately recorded as a trusted mint for confinement. *)
+(* An argument that a built-in takes as a reference: `&place` is one, and a
+   raw pointer keeps its raw type. *)
+and infer_lent_arg senv eenv tyenv fenv (arg : Ast.expr) wrap : ty =
+  match arg.desc with
+  | Ast.AddrOf inner ->
+      let t = infer_addrof_wrapped senv eenv tyenv fenv arg inner wrap in
+      Expr_types.record Expr_types.actual arg t;
+      t
+  (* The mark that a place behind a raw pointer needs (#2137). *)
+  | Ast.Unsafe ({ desc = Ast.AddrOf _; _ } as inner) ->
+      let t = in_unsafe_expr arg inner (fun () ->
+        infer_lent_arg senv eenv tyenv fenv inner wrap) in
+      Expr_types.record Expr_types.actual arg t;
+      t
+  | _ [@catch_all "not written as an address"] ->
+      infer_expr senv eenv tyenv fenv arg
+
 and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
     (wrap : [`Ptr | `Ref | `RefMut]) : ty =
   match inner.desc, !guarded_ref_result with

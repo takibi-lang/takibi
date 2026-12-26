@@ -48,7 +48,7 @@ const THREAD_GROUP_CHUNK_PAGES: usize = 1;
 
 private let mut thread_group_pool: RegionPool(ThreadGroup);
 
-private fn thread_group_pool_lock(pool: *RegionPool(ThreadGroup) @ groups)
+private fn thread_group_pool_lock(pool: &RegionPool(ThreadGroup) @ groups)
         -> RegionPoolGuard(ThreadGroup)[groups] !{unsafe, acquires_lock_40_thread_group_pool,
           single_instance_lock, lock_guard_40_thread_group_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
@@ -350,7 +350,7 @@ fn thread_group_inherit(guard: borrow ProcessRunGuard[&scheduled_process_run_loc
 
 private fn thread_group_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        pool: *RegionPool(ThreadGroup) @ groups, words: ProcessPoolHandleWords)
+        pool: &RegionPool(ThreadGroup) @ groups, words: ProcessPoolHandleWords)
         -> RegionInspectionProbe(ThreadGroup)[groups, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.

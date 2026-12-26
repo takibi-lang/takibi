@@ -408,9 +408,9 @@ fn test_generation_exhaustion() !{unsafe} {
     // the last-issued counter one allocation before its 46-bit limit.
     static_assert(sizeof(RegionPool(Node)) == 24, "generation injection needs three words");
     let metadata: *PoolCounterInjection = unsafe { (&exhaustion_pool) as *PoolCounterInjection };
-    // Raw writes (#2158): the region or handle in hand is the right to these
-    // elements.
-    unsafe { metadata.words[2] = 0x3ffffffffffe; }
+    // The lock is held, so nobody else reads this word. The pool is shared, so
+    // the word is written as a cell, as region_alloc does (#2137).
+    unsafe { atomic_store_relaxed(&metadata.words[2] as usize, 0x3ffffffffffe); }
     match region_alloc(guard) {
         RegionPoolAlloc(Node)::Full => {}
         RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(guard); uart_puts("exhaustion: full burned a stamp\n"); return; }

@@ -411,7 +411,7 @@ private let mut tcp_connection_pool: RegionPool(TcpConnection);
 const TCP_CONNECTION_CHUNK_PAGES: usize = 1;
 
 private fn tcp_connection_pool_lock(
-        pool: *RegionPool(TcpConnection) @ conns)
+        pool: &RegionPool(TcpConnection) @ conns)
         -> RegionPoolGuard(TcpConnection)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
           lock_guard_40_tcp_connection_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
@@ -746,7 +746,7 @@ const TCP_FRAME_CHUNK_PAGES: usize = 2;
 // The pool's identity is the global's address, which a signature cannot
 // name (#370), so it comes in through the pointer: callers pass
 // &tcp_frame_pool.
-private fn tcp_frame_pool_lock(pool: *RegionPool(NetFrame) @ frames)
+private fn tcp_frame_pool_lock(pool: &RegionPool(NetFrame) @ frames)
         -> RegionPoolGuard(NetFrame)[frames] !{unsafe, acquires_lock_39_tcp_frame_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_tcp_frame_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::TcpFrame); }
@@ -1263,7 +1263,7 @@ private fn tcp_connection_pool_return_empty(
 
 // A pin on the connection an (address, generation) pair names, or Stale.
 // The pool lock is held only for the check; the pin outlives it.
-private fn tcp_connection_pin(pool: *RegionPool(TcpConnection) @ conns,
+private fn tcp_connection_pin(pool: &RegionPool(TcpConnection) @ conns,
                               address: usize, generation: usize)
         -> RegionPinned(TcpConnection)[conns] !{unsafe} {
     let guard = tcp_connection_pool_lock(pool);
@@ -1596,7 +1596,7 @@ fn tcp_connection_alloc() -> TcpConnectionAllocResult !{unsafe} {
 
 // A fresh slot made into a connection with its frames, published and
 // pinned for its first owner.
-private fn tcp_connection_open_slot(pool: *RegionPool(TcpConnection) @ conns,
+private fn tcp_connection_open_slot(pool: &RegionPool(TcpConnection) @ conns,
                                     slot: sink RegionSlot(TcpConnection)[conns, k])
         -> TcpConnectionAllocResult !{unsafe} {
     // Zeroed: a recycled slot holds its last occupant, the frame links are
@@ -1842,7 +1842,7 @@ fn tcp_pin_cost_clock() -> i64 {
 // only so the cost line below can compare the two.
 #[test_only]
 private fn tcp_connection_pool_lock_uncounted(
-        pool: *RegionPool(TcpConnection) @ conns)
+        pool: &RegionPool(TcpConnection) @ conns)
         -> RegionPoolGuard(TcpConnection)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
           lock_guard_40_tcp_connection_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
@@ -2343,7 +2343,7 @@ fn retx_kept_free(slot: usize) {
     }
 }
 
-private fn tcp_retx_pool_lock(pool: *RegionPool(RetxEntry) @ entries)
+private fn tcp_retx_pool_lock(pool: &RegionPool(RetxEntry) @ entries)
         -> RegionPoolGuard(RetxEntry)[entries] !{unsafe, acquires_lock_39_tcp_retx_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_tcp_retx_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::TcpRetx); }

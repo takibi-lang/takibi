@@ -4560,10 +4560,10 @@ linear struct ProofOwner[p: addr, k: usize] {
 must_use variant ProofTaken {
     Ready(exists p: addr. exists k: usize. ProofOwner[p,k]);
 }
-fn lock_cell(m: *ProofMutex @ address) !{locks, unsafe, acquires(m)} {
+fn lock_cell(m: &ProofMutex @ address) !{locks, unsafe, acquires(m)} {
     while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
 }
-fn unlock_cell(m: *ProofMutex @ address) !{locks, unsafe, releases(m)} {
+fn unlock_cell(m: &ProofMutex @ address) !{locks, unsafe, releases(m)} {
     atomic_word_store(&m.word, 0);
 }
 fn mint(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofOwner[p,k] {
@@ -4578,7 +4578,7 @@ const WAITERS: usize = 1;
 struct no_copy OwnerMutex { private word: AtomicWord lockword(0, owner); }
 fn owner_running(seen: usize) -> bool { return seen > 64; }
 fn park(context: usize) {}
-fn wait_cell(m: *OwnerMutex @ address, context: usize) !{locks, unsafe} {
+fn wait_cell(m: &OwnerMutex @ address, context: usize) !{locks, unsafe} {
     let seen: usize = atomic_word_load(&m.word);
     if (seen == 0) { return; }
     if (owner_running(seen)) { return; }
@@ -4586,7 +4586,7 @@ fn wait_cell(m: *OwnerMutex @ address, context: usize) !{locks, unsafe} {
         park(context);
     }
 }
-fn release_cell(m: *OwnerMutex @ address) !{locks, unsafe, releases(m)} {
+fn release_cell(m: &OwnerMutex @ address) !{locks, unsafe, releases(m)} {
     let mut seen: usize = atomic_word_load(&m.word);
     while (atomic_word_compare_exchange_acq_rel(&m.word, seen, 0) == false) {
         seen = atomic_word_load(&m.word);
@@ -4661,13 +4661,13 @@ fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofTaken !{locks,unsafe} {
    test_case "failed compare-exchange is not an acquire" `Quick
      (expect_type_error "does not make the declared transition" (atomic_word_fixture ^ {|
 struct no_copy ProofMutex { private word: AtomicWord lockword(0, 1); }
-fn wrong(m: *ProofMutex @ address) !{locks,unsafe,acquires(m)} {
+fn wrong(m: &ProofMutex @ address) !{locks,unsafe,acquires(m)} {
     if (atomic_word_compare_exchange(&m.word, 0, 1)) { return; }
 }
 |}));
    test_case "an owner word takes, waits and releases with a flag" `Quick (fun () ->
      ignore (infer_regions (owner_word_fixture ^ {|
-fn acquire_cell(m: *OwnerMutex @ address, me: usize, context: usize)
+fn acquire_cell(m: &OwnerMutex @ address, me: usize, context: usize)
         !{locks, unsafe, acquires(m)} {
     let word: usize = me * 4;
     while (atomic_word_compare_exchange(&m.word, 0, word | LOCKED) == false) {
@@ -4677,27 +4677,27 @@ fn acquire_cell(m: *OwnerMutex @ address, me: usize, context: usize)
 |})));
    test_case "an owner word acquire must write a nonzero word" `Quick
      (expect_type_error "invalid atomic operation on the declared lock cell" (owner_word_fixture ^ {|
-fn acquire_cell(m: *OwnerMutex @ address, me: usize) !{locks, unsafe, acquires(m)} {
+fn acquire_cell(m: &OwnerMutex @ address, me: usize) !{locks, unsafe, acquires(m)} {
     while (atomic_word_compare_exchange(&m.word, 0, me) == false) {}
 }
 |}));
    test_case "setting the waiters flag is not an acquire" `Quick
      (expect_type_error "does not make the declared transition" (owner_word_fixture ^ {|
-fn acquire_cell(m: *OwnerMutex @ address) !{locks, unsafe, acquires(m)} {
+fn acquire_cell(m: &OwnerMutex @ address) !{locks, unsafe, acquires(m)} {
     let seen: usize = atomic_word_load(&m.word);
     while (atomic_word_compare_exchange(&m.word, seen, seen | WAITERS) == false) {}
 }
 |}));
    test_case "a failed owner release keeps the hold" `Quick
      (expect_type_error "does not make the declared transition" (owner_word_fixture ^ {|
-fn release_once(m: *OwnerMutex @ address) !{locks, unsafe, releases(m)} {
+fn release_once(m: &OwnerMutex @ address) !{locks, unsafe, releases(m)} {
     let seen: usize = atomic_word_load(&m.word);
     if (atomic_word_compare_exchange_acq_rel(&m.word, seen, 0)) { return; }
 }
 |}));
    test_case "the lock cell cannot be bound to a local" `Quick
      (expect_type_error "cannot be copied or cast" (owner_word_fixture ^ {|
-fn acquire_cell(m: *OwnerMutex @ address) !{locks, unsafe, acquires(m)} {
+fn acquire_cell(m: &OwnerMutex @ address) !{locks, unsafe, acquires(m)} {
     let alias = &m.word;
     while (atomic_word_compare_exchange(&m.word, 0, LOCKED) == false) {}
 }
@@ -4729,7 +4729,7 @@ fn inspect(owner: borrow ProofOwner[p,k]) {
 |}));
    test_case "lock address cannot reach an unverified helper" `Quick
      (expect_region_error "projected lock address escapes" (projected_lock_fixture ^ {|
-fn legacy(m: *ProofMutex @ address) !{locks,unsafe} { atomic_word_store(&m.word, 0); }
+fn legacy(m: &ProofMutex @ address) !{locks,unsafe} { atomic_word_store(&m.word, 0); }
 fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) !{locks,unsafe} {
     legacy(&region_pin_record(pin).mutex);
     region_unpin(pin);
@@ -8871,7 +8871,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
            fn bump(core: {0..<4 as usize}) -> usize {\n\
            \  return atomic_word_fetch_add(&ticks[core], 1);\n\
            }\n" ]);
-      expect_type_error_files "takes a pointer to an AtomicWord cell"
+      expect_type_error_files "takes a `&AtomicWord`"
         [ "cell.tkb", atomic_word_fixture;
           "user.tkb",
           "fn bump(address: usize) -> usize {\n\
@@ -20265,11 +20265,11 @@ let codegen_tests = [
         struct dma_fixed DmaSlot596 { private bytes: [u8; 64]; }
         private let mut dma_slot596: DmaSlot596 align(64);
         linear struct DmaGuard596[lock: addr] { private flags: usize; }
-        fn dma_lock596(m: *SpinLock @ lock) -> DmaGuard596[lock] !{unsafe} {
+        fn dma_lock596(m: &SpinLock @ lock) -> DmaGuard596[lock] !{unsafe} {
           let mut guard: DmaGuard596[lock] = unsafe { { 0 } };
           return guard;
         }
-        fn dma_unlock596(guard: sink DmaGuard596[lock], m: *SpinLock @ lock) {}
+        fn dma_unlock596(guard: sink DmaGuard596[lock], m: &SpinLock @ lock) {}
         fn dma_exchange596(replacement: DmaSlot596Authority)
             -> Place(DmaSlot596Authority) {
           let guard = dma_lock596(&dma_owner_DmaSlot596.mutex);
@@ -20289,16 +20289,16 @@ let codegen_tests = [
   Alcotest.test_case "fixed DMA owner slot take is refused on an interrupt path (issue #1096)" `Quick
     (expect_type_error "takes a lock no handler may reach via dma_irq1096 -> dma_take1096 -> dma_lock1096 -> spinlock_acquire"
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
-        extern fn spinlock_acquire(m: *SpinLock) !{no_handler_lock};
+        extern fn spinlock_acquire(m: &SpinLock) !{no_handler_lock};
         struct dma_fixed DmaSlot1096 { private bytes: [u8; 64]; }
         private let mut dma_slot1096: DmaSlot1096 align(64);
         linear struct DmaGuard1096[lock: addr] { private held: usize; }
-        fn dma_lock1096(m: *SpinLock @ lock) -> DmaGuard1096[lock] !{unsafe} {
+        fn dma_lock1096(m: &SpinLock @ lock) -> DmaGuard1096[lock] !{unsafe} {
           unsafe { spinlock_acquire(m); }
           let mut guard: DmaGuard1096[lock] = { 1 };
           return guard;
         }
-        fn dma_unlock1096(guard: sink DmaGuard1096[lock], m: *SpinLock @ lock) {
+        fn dma_unlock1096(guard: sink DmaGuard1096[lock], m: &SpinLock @ lock) {
           let held: usize = guard.held;
         }
         fn dma_take1096() -> Place(DmaSlot1096Authority) {
@@ -27514,7 +27514,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        expect_type_error "two observations"
          "struct no_copy AtomicWord { private value: usize; }
           struct Gate { claimed: AtomicWord; }
-          fn cell_cas_then_load(g: *Gate, v: usize) -> usize {
+          fn cell_cas_then_load(g: &Gate, v: usize) -> usize {
             if (atomic_word_compare_exchange(&(*g).claimed, 0, v)) { return 0; }
             return atomic_word_load(&(*g).claimed);
           }" ();
@@ -27893,7 +27893,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          expect_codegen_ok
            "struct no_copy AtomicWord { private value: usize; }
             struct Gate { word: AtomicWord; }
-            fn commit(g: *Gate, w: usize) -> usize {
+            fn commit(g: &Gate, w: usize) -> usize {
               match atomic_word_compare_swap_acq_rel(&(*g).word, w, w + 1) {
                 CasResult::Swapped => { return 0; }
                 CasResult::Observed(seen) => { return seen; }
@@ -36486,8 +36486,8 @@ fn neither() { n = 3; }
 struct no_copy Mutex { private word: AtomicWord lockword(%s, owner); }
 struct Record { mutex: Mutex; }
 linear struct Owner[p: addr, k: usize] { private pin: RegionPin(Record)[p,k] owns_lock(region_pin_record, mutex); }
-fn lock_cell(m: *Mutex @ address, me: usize) !{locks, unsafe, acquires(m)} { while (atomic_word_compare_exchange(&m.word, %s, me | 1) == false) {} }
-fn unlock_cell(m: *Mutex @ address) !{locks, unsafe, releases(m)} { atomic_word_store(&m.word, %s); }
+fn lock_cell(m: &Mutex @ address, me: usize) !{locks, unsafe, acquires(m)} { while (atomic_word_compare_exchange(&m.word, %s, me | 1) == false) {} }
+fn unlock_cell(m: &Mutex @ address) !{locks, unsafe, releases(m)} { atomic_word_store(&m.word, %s); }
 |} free free free in
   [
     bad "a guard in a variant local (#1776)" "lock order violation"
@@ -37407,7 +37407,7 @@ let raw_read_tests =
   refused "read: a register of an io struct" "fn f(r: *Regs) -> u32 { return r.ctrl; }";
   refused "read: an io field of a plain struct" "fn f(d: *Dev) -> u32 { return d.status; }";
   accepted "read: the address of a register" "fn f(r: *Regs) -> usize { return &r.ctrl as usize; }";
-  accepted "read: an atomic operation" "fn f(p: *Word) -> usize { return atomic_word_load(&p.count); }";
+  accepted "read: an atomic operation" "fn f(p: &Word) -> usize { return atomic_word_load(&p.count); }";
   accepted "read: the caller of a marked reader"
     "fn get(p: *usize) -> usize !{unsafe} { return unsafe { *p }; }
      fn f(p: *usize) -> usize { return get(p); }";
@@ -37844,6 +37844,69 @@ let mint_tests =
         | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f" in
       Alcotest.(check string) "the same code" (ir "{ { n, { 1, 2, 3 } }, 7 }")
         (ir "unsafe { { { n, { 1, 2, 3 } }, 7 } }"));
+  ]
+
+(* GitHub issue #2137: an operation on a cell or a pool takes a reference. A
+   raw pointer may hold any address, so it needs the mark that turns it into
+   one. Each refused form was accepted with no mark before. *)
+let cell_reference_tests =
+  let cells f = [ "", atomic_word_fixture ^ "struct no_copy Word { count: AtomicWord; }
+    let mut word: Word; " ^ f ] in
+  let pools f = [ "", "struct Node { key: usize; value: usize; }
+    let mut pool: RegionPool(Node); " ^ f ] in
+  let accepted name files = Alcotest.test_case name `Quick (fun () ->
+    ignore (infer_region_files files)) in
+  let refused name message files = Alcotest.test_case name `Quick (fun () ->
+    match infer_region_files files with
+    | _ -> Alcotest.failf "expected TypeError containing %S" message
+    | exception Types.TypeError (_, text) ->
+        if not (contains_substring text message) then
+          Alcotest.failf "TypeError %S does not contain %S" text message
+    | exception Types.MultiTypeError errors ->
+        if not (List.exists (fun (_, text) -> contains_substring text message) errors)
+        then Alcotest.failf "no error contains %S" message) in
+  let raw_cell = "this is a raw pointer, which may hold any address"
+  and behind = "making a reference through the raw pointer type *Word" in
+  let raw_pool = "it takes a reference, and this is a raw pointer" in
+  let word_operation (name, more) = refused ("cell: " ^ name ^ " of a raw pointer") raw_cell
+    (cells (Printf.sprintf "fn f(p: *AtomicWord) { %s(p%s); }" name more)) in
+  List.map word_operation [
+    "atomic_word_load", ""; "atomic_word_store", ", 7";
+    "atomic_word_load_relaxed", ""; "atomic_word_store_relaxed", ", 7";
+    "atomic_word_swap", ", 7"; "atomic_word_fetch_add", ", 1";
+    "atomic_word_compare_exchange", ", 0, 1";
+    "atomic_word_compare_exchange_acq_rel", ", 0, 1" ]
+  @ [
+  refused "cell: a literal address" raw_cell (cells
+    "fn f() { let p: *AtomicWord = 0x1000; atomic_word_store(p, 7); }");
+  refused "cell: a raw pointer with an identity" raw_cell (cells
+    "fn f(p: *AtomicWord @ i) -> usize { return atomic_word_load(p); }");
+  refused "cell: a field behind a raw pointer" behind (cells
+    "fn f(p: *Word) -> usize { return atomic_word_load(&p.count); }");
+  accepted "cell: a global, a reference and one with an identity" (cells
+    "fn f(p: &Word, q: &AtomicWord @ i) -> usize {
+       return atomic_word_load(&word.count) + atomic_word_load(&p.count) + atomic_word_load(q); }
+     fn g() -> usize { return f(&word, &word.count); }");
+  accepted "cell: a raw pointer that the program marks" (cells
+    "fn f(p: *AtomicWord, w: *Word) -> usize !{unsafe} {
+       return atomic_word_load(unsafe { p as &AtomicWord }) + atomic_word_load(unsafe { &w.count }); }");
+  refused "pool: region_pool_lock of a raw pointer" raw_pool (pools
+    "fn f(p: *RegionPool(Node)) { let g = region_pool_lock(p); region_pool_unlock(g); }");
+  refused "pool: region_pool_lock_saving of a raw pointer" raw_pool (pools
+    "fn f(p: *RegionPool(Node)) { let g = region_pool_lock_saving(p, 0); region_pool_unlock(g); }");
+  refused "pool: region_pool_lock_is_held of a raw pointer" raw_pool (pools
+    "fn f(p: *RegionPool(Node)) -> bool { return region_pool_lock_is_held(p); }");
+  refused "pool: region_pool_lock_contended_hint of a raw pointer" raw_pool (pools
+    "fn f(p: *RegionPool(Node)) -> bool { return region_pool_lock_contended_hint(p); }");
+  accepted "pool: a reference keeps the identity of the pool" (pools
+    "fn take(p: &RegionPool(Node) @ b) -> RegionPoolGuard(Node)[b] { return region_pool_lock(p); }
+     fn give(g: sink RegionPoolGuard(Node)[&pool]) { region_pool_unlock(g); }
+     fn f() -> bool { let g = take(&pool); give(g); return region_pool_lock_is_held(&pool); }");
+  refused "pool: a guard of another pool" "&other" (pools
+    "let mut other: RegionPool(Node);
+     fn take(p: &RegionPool(Node) @ b) -> RegionPoolGuard(Node)[b] { return region_pool_lock(p); }
+     fn give(g: sink RegionPoolGuard(Node)[&pool]) { region_pool_unlock(g); }
+     fn f() { let g = take(&other); give(g); }");
   ]
 
 (* GitHub issue #2137: a call of an extern function needs `unsafe`. *)
@@ -40804,8 +40867,8 @@ let infer_production_boot_snapshot code =
     const KERNEL_MAX_CORES: usize = 4;
     struct cpu_authority CpuHere { private id: {0..<KERNEL_MAX_CORES as usize}; }
     struct no_copy AtomicWord { private value: usize; }
-    fn spin_lock(word: borrow *AtomicWord) !{locks, unsafe} {}
-    fn spin_unlock(word: borrow *AtomicWord) !{locks, unsafe} {}
+    fn spin_lock(word: &AtomicWord) !{locks, unsafe} {}
+    fn spin_unlock(word: &AtomicWord) !{locks, unsafe} {}
     fn task_mutex_spin(m: &TaskMutex @ id, owner: usize) !{locks, unsafe} {}
     fn task_mutex_wake(address: usize) {}
   |} in
@@ -40873,9 +40936,9 @@ let infer_production_spinlock code =
     const KERNEL_MAX_CORES: usize = 4;
     struct cpu_authority CpuHere { private id: {0..<KERNEL_MAX_CORES as usize}; }
     struct no_copy AtomicWord { private value: usize; }
-    fn spin_lock(word: borrow *AtomicWord) !{locks, unsafe} {}
-    fn spin_unlock(word: borrow *AtomicWord) !{locks, unsafe} {}
-    fn spin_lock_is_held(word: borrow *AtomicWord) -> bool !{unsafe} { return true; }
+    fn spin_lock(word: &AtomicWord) !{locks, unsafe} {}
+    fn spin_unlock(word: &AtomicWord) !{locks, unsafe} {}
+    fn spin_lock_is_held(word: &AtomicWord) -> bool !{unsafe} { return true; }
     fn preempt_count_add(delta: usize) -> usize { return 1; }
   |} in
   let authority_private = parse_at "kernel/kernel/cpu_authority.tkb"
@@ -40936,12 +40999,12 @@ let production_spinlock_tests =
     bad "#638 R2: sleeping under a slot wrapper of a real SpinLock guard is refused"
       "while PreemptOff 'guard' is held" (fixture ^ {|
         linear struct WrapGuard[lock: addr] { private held: SpinLockGuard[lock]; }
-        fn wrap_lock(lock: *SpinLock @ a) -> WrapGuard[a] !{unsafe} {
+        fn wrap_lock(lock: &SpinLock @ a) -> WrapGuard[a] !{unsafe} {
           let held = unsafe { spinlock_acquire(lock) };
           let mut guard: WrapGuard[a] = { held };
           return guard;
         }
-        fn wrap_unlock(guard: sink WrapGuard[a], lock: *SpinLock @ a) !{unsafe} {
+        fn wrap_unlock(guard: sink WrapGuard[a], lock: &SpinLock @ a) !{unsafe} {
           spinlock_release(guard.held, lock);
         }
         fn probe() !{unsafe} {
@@ -41031,8 +41094,8 @@ let infer_production_retx code =
     declarations in
   let primitives = parse_at "kernel/kernel/cpu_authority.tkb" {|
     struct no_copy AtomicWord { private value: usize; }
-    fn spin_lock(word: *AtomicWord) !{locks, unsafe} {}
-    fn spin_unlock(word: *AtomicWord) !{locks, unsafe} {}
+    fn spin_lock(word: &AtomicWord) !{locks, unsafe} {}
+    fn spin_unlock(word: &AtomicWord) !{locks, unsafe} {}
     fn task_mutex_spin(m: &TaskMutex @ id, owner: usize) !{locks, unsafe} {}
     fn task_mutex_wake(address: usize) {}
     fn preempt_count_add(value: usize) -> usize { return 1; }
@@ -46726,6 +46789,19 @@ let caller_policy_result ?home ?caller ~direct value_use =
   result
 
 let caller_policy_tests = [
+  (* GitHub issue #2137: `private(module)` has a parenthesis of its own. *)
+  Alcotest.test_case "call graph: the signature after `private(module)`" `Quick (fun () ->
+    let file = Filename.temp_file "signature_2137" ".tkb" in
+    let signature qualifiers =
+      Out_channel.with_open_text file (fun oc -> output_string oc
+        (qualifiers ^ "fn f(p: borrow *u8, n: usize) -> bool { return true; }"));
+      let tokens = Array.to_list (Option.get (Call_graph.lex_file file)) in
+      Call_graph.params_of tokens, Call_graph.returns_of tokens in
+    Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
+      List.iter (fun qualifiers ->
+        Alcotest.(check (pair (list string) string)) qualifiers
+          (["p: borrow*u8"; "n: usize"], "bool") (signature qualifiers))
+        [ ""; "private "; "private(prof) "; "private(prof) inline "; "unsafe " ]));
   Alcotest.test_case "allowed callers: a direct row accepts a direct call" `Quick (fun () ->
     match caller_policy_result ~direct:true false with
     | Ok _ -> ()
@@ -50734,7 +50810,7 @@ let ir_borrow_tests =
                    plain: usize; }
     let mut cells: Cells;
     fn bump(c: &AtomicWord) -> usize { return atomic_word_fetch_add(c, 1); }
-    fn peek(l: *Lock) -> usize { return atomic_word_load(&l.word); }
+    fn peek(l: &Lock) -> usize { return atomic_word_load(&l.word); }
     " ^ text in
   let guard_row = ["B3 guard outlives its authority, certain, authority"] in
   let scope text = authority_guard_fixture ^ text in
@@ -53581,6 +53657,7 @@ let named_groups_unisolated = [
   "raw-authority-policy", raw_authority_policy_tests;
   "extern-call", extern_call_tests;
   "unsafe-fn", unsafe_fn_tests;
+  "cell-reference", cell_reference_tests;
   "execution-model-policy", execution_model_policy_tests;
   "witness-changes", witness_change_tests;
   "record-loan-contracts", record_loan_contract_tests;

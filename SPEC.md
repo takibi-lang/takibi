@@ -5555,22 +5555,22 @@ anything.
 **Atomic cells (GitHub issue #637 stage 3).** A word shared without a lock
 is declared as an `AtomicWord` (`struct no_copy AtomicWord { private value:
 usize; }`, kernel/lib/atomic_word.tkb) and reached only through ten
-built-in operations that take a pointer to one:
+built-in operations that take a reference to one:
 
 ```
-atomic_word_load(cell: *AtomicWord) -> usize                  // acquire
-atomic_word_store(cell: *AtomicWord, value: usize)            // release
-atomic_word_load_relaxed(cell: *AtomicWord) -> usize          // relaxed
-atomic_word_store_relaxed(cell: *AtomicWord, value: usize)    // relaxed
-atomic_word_swap(cell: *AtomicWord, value: usize) -> usize    // acquire
-atomic_word_fetch_add(cell: *AtomicWord, value: usize) -> usize   // relaxed
-atomic_word_compare_exchange(cell: *AtomicWord, expected: usize,
+atomic_word_load(cell: &AtomicWord) -> usize                  // acquire
+atomic_word_store(cell: &AtomicWord, value: usize)            // release
+atomic_word_load_relaxed(cell: &AtomicWord) -> usize          // relaxed
+atomic_word_store_relaxed(cell: &AtomicWord, value: usize)    // relaxed
+atomic_word_swap(cell: &AtomicWord, value: usize) -> usize    // acquire
+atomic_word_fetch_add(cell: &AtomicWord, value: usize) -> usize   // relaxed
+atomic_word_compare_exchange(cell: &AtomicWord, expected: usize,
                              desired: usize) -> bool          // acquire
-atomic_word_compare_exchange_acq_rel(cell: *AtomicWord, expected: usize,
+atomic_word_compare_exchange_acq_rel(cell: &AtomicWord, expected: usize,
                              desired: usize) -> bool          // acq_rel
-atomic_word_compare_swap(cell: *AtomicWord, expected: usize,
+atomic_word_compare_swap(cell: &AtomicWord, expected: usize,
                          desired: usize) -> CasResult         // acquire
-atomic_word_compare_swap_acq_rel(cell: *AtomicWord, expected: usize,
+atomic_word_compare_swap_acq_rel(cell: &AtomicWord, expected: usize,
                          desired: usize) -> CasResult         // acq_rel
 ```
 
@@ -5581,15 +5581,19 @@ before" in these terms. Programs may rely on the orderings, not on the
 instruction a target uses for them.
 
 They need no `unsafe`: the field is private to its file, so every access to
-the cell is one of these atomic instructions, and the cell's address comes
-from a checked place rather than an integer. They contribute
+the cell is one of these atomic instructions, and the operand is a `&AtomicWord`,
+which leads to a live cell. A `*AtomicWord` is refused, since a raw pointer may
+hold any address (GitHub issue #2137): `unsafe { p as &AtomicWord }` marks the
+place where the cell is shown to be live. The operations on a region pool that
+take the pool itself, `region_pool_lock` among them, take a `&RegionPool(T)` for
+the same reason. They contribute
 `requires_mmu`, as the intrinsics do, and each lowers to the intrinsic named
 in its comment. The ordering argument between accesses is still the
 user's; what the type removes is the raw address. The spinlock word inside
 `Mutex` and `TaskMutex` is such a cell.
 
 A cell may be used through a shared reference: `&p.word` is accepted as the
-operand, or as a raw pointer to the cell, when `p` is a `&T`. The same holds for
+operand when `p` is a `&T`. The same holds for
 a `no_copy` struct that has only cells in it, such as `Atomic(E)` or a lock. It
 does not hold for the other fields of `T`, for `&mut`, or for a struct that has
 a plain field beside the cell.

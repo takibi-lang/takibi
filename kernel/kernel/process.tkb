@@ -802,7 +802,7 @@ private linear struct SpareStackRunGuard[lock: addr] {
     private flags: usize;
 }
 
-private fn scheduled_process_spare_lock(lock: *Mutex @ address)
+private fn scheduled_process_spare_lock(lock: &Mutex @ address)
         -> SpareStackRunGuard[address]
         !{unsafe, acquires_lock_40_spare_stack, lock_guard_40_spare_stack,
           irq_masking_guard} {
@@ -813,7 +813,7 @@ private fn scheduled_process_spare_lock(lock: *Mutex @ address)
 }
 
 private fn scheduled_process_spare_unlock(
-        guard: sink SpareStackRunGuard[address], lock: *Mutex @ address) {
+        guard: sink SpareStackRunGuard[address], lock: &Mutex @ address) {
     mutex_release(lock, guard.flags);
 }
 
@@ -2125,7 +2125,7 @@ private fn scheduled_process_record_stopped(
 // scripts/check_stopped_pool_inspection.py). Never waits on the pool lock.
 private fn process_record_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        pool: *RegionPool(ProcessRecord) @ records, address: usize, generation: usize)
+        pool: &RegionPool(ProcessRecord) @ records, address: usize, generation: usize)
         -> RegionInspectionProbe(ProcessRecord)[records, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
@@ -14312,7 +14312,7 @@ fn kernel_process_crash_trace_ring_probe() -> bool {
                 // on, only these two words. A record being rewritten (commit 0) is
                 // left out, and nothing is read across a reset (odd generation).
                 let newest: usize = kernel_crash_trace_slot(kernel_crash_trace_cpu(), 18);
-                let commit: *AtomicWord = &kernel_crash_trace[
+                let commit: &AtomicWord = &kernel_crash_trace[
                     newest * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
                     KERNEL_PROCESS_TRACE_SEQUENCE_WORD];
                 let committed: usize = atomic_word_load(commit);

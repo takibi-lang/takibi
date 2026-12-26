@@ -197,7 +197,7 @@ private let mut gem_tx_ring_slot: GemTxRingSlot;
 // under GemRingGuard does not compile.
 private linear struct GemRingGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
-private fn gem_ring_lock(lock: *SpinLock @ address) -> GemRingGuard[address]
+private fn gem_ring_lock(lock: &SpinLock @ address) -> GemRingGuard[address]
         !{unsafe, no_handler_lock, acquires_lock_30_gem_ring, lock_guard_30_gem_ring} {
     let held = spinlock_acquire(lock);
     // The guard of the same lock is inside.
@@ -205,7 +205,7 @@ private fn gem_ring_lock(lock: *SpinLock @ address) -> GemRingGuard[address]
     return guard;
 }
 
-private fn gem_ring_unlock(guard: sink GemRingGuard[address], lock: *SpinLock @ address) {
+private fn gem_ring_unlock(guard: sink GemRingGuard[address], lock: &SpinLock @ address) {
     spinlock_release(guard.held, lock);
 }
 

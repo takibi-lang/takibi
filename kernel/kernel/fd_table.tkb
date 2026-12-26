@@ -195,7 +195,7 @@ private let mut fd_block_pool: RegionPool(FdBlock);
 // adjacent removes padding without narrowing either handle word.
 const FD_BLOCK_CHUNK_PAGES: usize = 1;
 
-private fn fd_block_pool_lock(pool: *RegionPool(FdBlock) @ blocks)
+private fn fd_block_pool_lock(pool: &RegionPool(FdBlock) @ blocks)
         -> RegionPoolGuard(FdBlock)[blocks] !{unsafe, acquires_lock_39_fd_block_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_fd_block_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::FdBlock); }
@@ -251,7 +251,7 @@ private fn fd_block_unpin(pin: sink RegionPin(FdBlock)[p, k]) !{unsafe} {
 }
 
 // A pin on the block an (address, generation) pair names, or Stale.
-private fn fd_block_pin(pool: *RegionPool(FdBlock) @ blocks, address: usize,
+private fn fd_block_pin(pool: &RegionPool(FdBlock) @ blocks, address: usize,
                         generation: usize)
         -> RegionPinned(FdBlock)[blocks] !{unsafe} {
     let guard = fd_block_pool_lock(pool);
@@ -327,7 +327,7 @@ private let mut fd_context_pool: RegionPool(ProcessFdContext);
 // the process record keeps; the pointer dies with the pin.
 const FD_CONTEXT_CHUNK_PAGES: usize = 1;
 
-private fn fd_context_pool_lock(pool: *RegionPool(ProcessFdContext) @ contexts)
+private fn fd_context_pool_lock(pool: &RegionPool(ProcessFdContext) @ contexts)
         -> RegionPoolGuard(ProcessFdContext)[contexts] !{unsafe, acquires_lock_39_fd_context_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_fd_context_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::FdContext); }
@@ -382,14 +382,14 @@ private fn fd_context_unpin(pin: sink RegionPin(ProcessFdContext)[p, k]) !{unsaf
 // A pin on the context a process slot's handle names, or Stale. The slot
 // form reads the handle under the run lock; a caller that already holds an
 // authority over the record reads it there and pins by the words.
-private fn fd_context_pin(pool: *RegionPool(ProcessFdContext) @ contexts,
+private fn fd_context_pin(pool: &RegionPool(ProcessFdContext) @ contexts,
                           process: usize)
         -> RegionPinned(ProcessFdContext)[contexts] !{unsafe} {
     return fd_context_pin_words(pool,
         scheduled_process_fd_context_handle(process));
 }
 
-private fn fd_context_pin_words(pool: *RegionPool(ProcessFdContext) @ contexts,
+private fn fd_context_pin_words(pool: &RegionPool(ProcessFdContext) @ contexts,
                                 words: ProcessPoolHandleWords)
         -> RegionPinned(ProcessFdContext)[contexts] !{unsafe} {
     let guard = fd_context_pool_lock(pool);
@@ -481,7 +481,7 @@ private fn fd_block_alloc() -> FdBlockAllocResult !{unsafe} {
 // A fresh, zeroed block made Live. Zeroed IS the empty run:
 // UnifiedFdKind::Empty is declaration-order tag zero and every other field
 // of an unused FdEntry is 0/false.
-private fn fd_block_publish(pool: *RegionPool(FdBlock) @ blocks,
+private fn fd_block_publish(pool: &RegionPool(FdBlock) @ blocks,
                             fresh: sink RegionSlot(FdBlock)[blocks, k])
         -> FdBlockAllocResult !{unsafe} {
     region_slot_zero(fresh);
@@ -836,7 +836,7 @@ fn fd_context_allocate(process: usize @ identity)
 // A fresh, zeroed context made Live; its handle goes into the process
 // record. Zeroed is the empty table: UnifiedFdKind::Empty is tag zero and
 // the heap fields start at 0.
-private fn fd_context_publish(pool: *RegionPool(ProcessFdContext) @ contexts,
+private fn fd_context_publish(pool: &RegionPool(ProcessFdContext) @ contexts,
                               process: usize @ identity,
                               fresh: sink RegionSlot(ProcessFdContext)[contexts, k])
         -> ProcessFdContextReady[identity] !{unsafe} {
@@ -865,7 +865,7 @@ private fn fd_context_publish(pool: *RegionPool(ProcessFdContext) @ contexts,
     return ProcessFdContextReady::Ready(view ProcessFdContextExists[identity]);
 }
 
-private fn fd_context_discard(pool: *RegionPool(ProcessFdContext) @ contexts,
+private fn fd_context_discard(pool: &RegionPool(ProcessFdContext) @ contexts,
                               words: ProcessPoolHandleWords) !{unsafe} {
     match fd_context_pin_words(pool, words) {
         RegionPinned(ProcessFdContext)::Stale => {
@@ -1060,7 +1060,7 @@ private let mut object_pool: RegionPool(SharedObject);
 // the pin, and an object is never freed under one.
 const OBJECT_CHUNK_PAGES: usize = 1;
 
-private fn object_pool_lock(pool: *RegionPool(SharedObject) @ objects)
+private fn object_pool_lock(pool: &RegionPool(SharedObject) @ objects)
         -> RegionPoolGuard(SharedObject)[objects] !{unsafe, acquires_lock_39_object_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_object_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::Object); }
@@ -1113,7 +1113,7 @@ private fn object_unpin(pin: sink RegionPin(SharedObject)[p, k]) !{unsafe} {
 }
 
 // A pin on the object a handle names, or Stale.
-private fn object_pin_handle(pool: *RegionPool(SharedObject) @ objects,
+private fn object_pin_handle(pool: &RegionPool(SharedObject) @ objects,
                              handle: UnifiedObjectHandle)
         -> RegionPinned(SharedObject)[objects] !{unsafe} {
     let guard = object_pool_lock(pool);
@@ -2166,7 +2166,7 @@ private fn unified_object_alloc_with_status(kind: UnifiedFdKind, flags: u32)
 
 // A fresh, zeroed object of `kind`, made Live. Zeroed is the empty record:
 // UnifiedFdKind::Empty and UnifiedListenerState::Closed are tag zero.
-private fn unified_object_publish(pool: *RegionPool(SharedObject) @ objects,
+private fn unified_object_publish(pool: &RegionPool(SharedObject) @ objects,
                                   kind: UnifiedFdKind, flags: u32,
                                   fresh: sink RegionSlot(SharedObject)[objects, k])
         -> UnifiedObjectResult !{unsafe} {
@@ -4121,7 +4121,7 @@ must_use variant FdDiagnosticResult {
 
 private fn fd_context_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        pool: *RegionPool(ProcessFdContext) @ contexts, words: ProcessPoolHandleWords)
+        pool: &RegionPool(ProcessFdContext) @ contexts, words: ProcessPoolHandleWords)
         -> RegionInspectionProbe(ProcessFdContext)[contexts, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
@@ -4130,7 +4130,7 @@ private fn fd_context_inspect_stopped(
 
 private fn fd_block_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        pool: *RegionPool(FdBlock) @ blocks, address: usize, generation: usize)
+        pool: &RegionPool(FdBlock) @ blocks, address: usize, generation: usize)
         -> RegionInspectionProbe(FdBlock)[blocks, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.

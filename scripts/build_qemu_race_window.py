@@ -63,8 +63,8 @@ MEET_LIMIT_SECONDS = 20
 RACE_678_REFUSED = (
     "    // race window 678 (scripts/build_qemu_race_window.py)\n"
     "    let race_678_phase: usize =\n"
-    "        atomic_word_load(freelist_probe_locked_phase_address()) + 1;\n"
-    "    if (atomic_word_load(freelist_probe_armed_address()) == 1 &&\n"
+    "        atomic_word_load(&freelist_probe_locked_phase) + 1;\n"
+    "    if (atomic_word_load(&freelist_probe_armed) == 1 &&\n"
     "        peer_tally_count(&freelist_probe_tally, cpu) >= FREELIST_CONTENTION_ROUNDS) {\n"
     "        atomic_word_store(&race_678_refused[cpu], race_678_phase);\n"
     "    }\n")
@@ -104,7 +104,7 @@ WINDOWS = {
              RACE_678_DONE +
              "    // race window 678 (scripts/build_qemu_race_window.py)\n"
              "    let race_678_phase: usize =\n"
-             "        atomic_word_load(freelist_probe_locked_phase_address()) + 1;\n"
+             "        atomic_word_load(&freelist_probe_locked_phase) + 1;\n"
              "    let race_678_start: u64 = counter_read();\n"
              "    let mut race_678_waiting: usize = 1;\n"
              "    #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peers have asked again\")]\n"
@@ -125,9 +125,9 @@ WINDOWS = {
              "    }\n"),
         ],
         "check": [("kernel/freelist_contention_evidence.tkb",
-                   "    return atomic_word_load(freelist_probe_armed_address()) == 1 &&\n"
+                   "    return atomic_word_load(&freelist_probe_armed) == 1 &&\n"
                    "           peer_tally_count(&freelist_probe_tally, cpu) < FREELIST_CONTENTION_ROUNDS;\n",
-                   "    return atomic_word_load(freelist_probe_armed_address()) == 1;\n"),
+                   "    return atomic_word_load(&freelist_probe_armed) == 1;\n"),
                   # This kernel refuses nobody, so only the extra round counts.
                   ("kernel/freelist_contention_evidence.tkb", RACE_678_REFUSED, ""),
                   ("kernel/freelist_contention_evidence.tkb",
@@ -136,14 +136,14 @@ WINDOWS = {
                   '    // an old rendezvous sequence must never authorize another allocation.\n'
                   '    while (peer_tally_count(&freelist_probe_tally, cpu) <\n'
                   '               FREELIST_CONTENTION_ROUNDS &&\n'
-                  '           atomic_word_load(freelist_probe_armed_address()) == 1) {\n'
+                  '           atomic_word_load(&freelist_probe_armed) == 1) {\n'
                   '        let sequence: usize = peer_tally_count(&freelist_probe_tally, cpu) + 1;\n'
                   '        if (freelist_probe_cycle(cpu, sequence)) {\n'
                   '            peer_tally_add(&freelist_probe_tally, cpu);\n'
                   '        }\n'
                   '    }\n',
                   '    for round: usize in 0..<FREELIST_CONTENTION_ROUNDS {\n'
-                  '        if (atomic_word_load(freelist_probe_armed_address()) == 1) {\n'
+                  '        if (atomic_word_load(&freelist_probe_armed) == 1) {\n'
                   '            if (freelist_probe_cycle(cpu, round + 1)) {\n'
                   '                peer_tally_add(&freelist_probe_tally, cpu);\n'
                   '            }\n'
@@ -633,7 +633,7 @@ RACE_1339_MEET = (
     "\n"
     "// The first of a pair waits for the second. A first that waited in vain\n"
     "// counts for both, so that the next pair starts even.\n"
-    "fn race_1339_meet(arrived: *AtomicWord) {\n"
+    "fn race_1339_meet(arrived: &AtomicWord) {\n"
     "    let ticket: usize = atomic_word_fetch_add(arrived, 1);\n"
     "    if ((ticket & 1) != 0) { return; }\n"
     "    let start: u64 = counter_read();\n"

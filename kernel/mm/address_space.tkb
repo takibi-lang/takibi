@@ -261,7 +261,7 @@ private fn address_space_backing_missing_note() {
 fn address_space_backing_pool_init_before_secondary() {}
 
 private fn address_space_backing_pool_lock(
-        pool: *RegionPool(AddressSpaceBacking) @ backings)
+        pool: &RegionPool(AddressSpaceBacking) @ backings)
         -> RegionPoolGuard(AddressSpaceBacking)[backings] !{unsafe, acquires_lock_40_address_space_backing_pool, single_instance_lock,
           lock_guard_40_address_space_backing_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
@@ -320,7 +320,7 @@ private fn address_space_backing_unpin(
 
 // A pin on the backing a process slot's handle names, or Stale.
 private fn address_space_backing_pin(
-        pool: *RegionPool(AddressSpaceBacking) @ backings, root: AddressSpaceRoot)
+        pool: &RegionPool(AddressSpaceBacking) @ backings, root: AddressSpaceRoot)
         -> RegionPinned(AddressSpaceBacking)[backings] !{unsafe} {
     let guard = address_space_backing_pool_lock(pool);
     let mut handle: RegionHandle(AddressSpaceBacking) =
@@ -826,7 +826,7 @@ must_use variant AddressSpaceDiagnosticResult {
 // Never waits for a lock held by a stopped CPU or creates a missing backing.
 private fn address_space_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        pool: *RegionPool(AddressSpaceBacking) @ backing, root: AddressSpaceRoot)
+        pool: &RegionPool(AddressSpaceBacking) @ backing, root: AddressSpaceRoot)
         -> RegionInspectionProbe(AddressSpaceBacking)[backing, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.

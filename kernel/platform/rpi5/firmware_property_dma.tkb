@@ -62,7 +62,7 @@ private linear struct FirmwarePropertyGuard[lock: addr] {
     private held: SpinLockGuard[lock];
 }
 
-private fn firmware_property_lock(lock: *SpinLock @ address)
+private fn firmware_property_lock(lock: &SpinLock @ address)
         -> FirmwarePropertyGuard[address]
         !{unsafe, no_handler_lock, acquires_lock_30_firmware_property,
           lock_guard_30_firmware_property} {
@@ -73,7 +73,7 @@ private fn firmware_property_lock(lock: *SpinLock @ address)
 }
 
 private fn firmware_property_unlock(guard: sink FirmwarePropertyGuard[address],
-                                    lock: *SpinLock @ address) {
+                                    lock: &SpinLock @ address) {
     spinlock_release(guard.held, lock);
 }
 

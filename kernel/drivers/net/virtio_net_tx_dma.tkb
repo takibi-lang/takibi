@@ -178,7 +178,7 @@ private linear struct VirtioPktGuard[lock: addr] { private held: SpinLockGuard[l
 
 // Packet slots and the retained receive handoff exchange owners
 // under this short guard.
-private fn virtio_pkt_lock(lock: *SpinLock @ address)
+private fn virtio_pkt_lock(lock: &SpinLock @ address)
         -> VirtioPktGuard[address]
         !{unsafe, no_handler_lock, acquires_lock_30_virtio_pkt, lock_guard_30_virtio_pkt} {
     let held = spinlock_acquire(lock);
@@ -187,7 +187,7 @@ private fn virtio_pkt_lock(lock: *SpinLock @ address)
     return guard;
 }
 
-private fn virtio_pkt_unlock(guard: sink VirtioPktGuard[address], lock: *SpinLock @ address) {
+private fn virtio_pkt_unlock(guard: sink VirtioPktGuard[address], lock: &SpinLock @ address) {
     spinlock_release(guard.held, lock);
 }
 

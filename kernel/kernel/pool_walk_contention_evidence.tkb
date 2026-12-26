@@ -86,16 +86,6 @@ private let mut pool_walk_admitted: AtomicWord;
 private let mut pool_walk_floor_bad: AtomicWord;
 private let mut pool_walk_steps: AtomicWord;
 
-private fn pool_walk_armed_address() -> *AtomicWord { return &pool_walk_armed; }
-private fn pool_walk_seq_address() -> *AtomicWord { return &pool_walk_seq; }
-private fn pool_walk_released_seq_address() -> *AtomicWord { return &pool_walk_released_seq; }
-private fn pool_walk_target_address() -> *AtomicWord { return &pool_walk_target; }
-private fn pool_walk_rounds_met_address() -> *AtomicWord { return &pool_walk_rounds_met; }
-private fn pool_walk_refused_address() -> *AtomicWord { return &pool_walk_refused; }
-private fn pool_walk_admitted_address() -> *AtomicWord { return &pool_walk_admitted; }
-private fn pool_walk_floor_bad_address() -> *AtomicWord { return &pool_walk_floor_bad; }
-private fn pool_walk_steps_address() -> *AtomicWord { return &pool_walk_steps; }
-
 private fn pool_walk_lock() -> RegionPoolGuard(PoolWalkItem)[&pool_walk_pool] !{unsafe, acquires_lock_40_pool_walk_pool, single_instance_lock,
           lock_guard_40_pool_walk_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
@@ -199,25 +189,25 @@ private fn pool_walk_init() -> bool !{unsafe} {
 // Armed for `cpu` while it is a peer: the run function holds it until
 // disarmed, so it cannot re-enter an armed probe (GitHub issue #860).
 fn pool_walk_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
-    return atomic_word_load(pool_walk_armed_address()) == 1 &&
+    return atomic_word_load(&pool_walk_armed) == 1 &&
            peer_tally_is_peer(&pool_walk_held_seq, cpu);
 }
 
 // One enumeration with no lock. Every slot is validated under the lock;
 // the round's record is where this core stops and hands the round over.
 private fn pool_walk_once(cpu: usize) !{unsafe} {
-    let round: usize = atomic_word_load(pool_walk_seq_address());
-    let target: usize = atomic_word_load(pool_walk_target_address());
+    let round: usize = atomic_word_load(&pool_walk_seq);
+    let target: usize = atomic_word_load(&pool_walk_target);
     // No chunk leaves this pool while the probe is armed.
     let mut cursor: usize = unsafe { region_pool_first_unproven(&pool_walk_pool) };
     let mut budget: usize = POOL_WALK_STEP_BUDGET;
     let mut crossed: bool = false;
     while (cursor != 0 && budget != 0 && crossed == false) {
         budget = budget - 1;
-        atomic_word_fetch_add(pool_walk_steps_address(), 1);
+        atomic_word_fetch_add(&pool_walk_steps, 1);
         if (cursor == atomic_word_load(&pool_walk_floor)) {
             if (pool_walk_read(pool_walk_held_at(cursor)) != POOL_WALK_SENTINEL) {
-                atomic_word_fetch_add(pool_walk_floor_bad_address(), 1);
+                atomic_word_fetch_add(&pool_walk_floor_bad, 1);
             }
         } else if (round != 0 && cursor == target &&
                    peer_tally_count(&pool_walk_held_seq, cpu) < round) {
@@ -227,14 +217,14 @@ private fn pool_walk_once(cpu: usize) !{unsafe} {
             if (region_held_address(held) != 0) {
                 crossed = true;
                 peer_tally_set(&pool_walk_held_seq, cpu, round);
-                if (peer_await_primary(pool_walk_released_seq_address(), round,
-                                       pool_walk_armed_address())) {
+                if (peer_await_primary(&pool_walk_released_seq, round,
+                                       &pool_walk_armed)) {
                     if (pool_walk_read(held) == 0) {
-                        atomic_word_fetch_add(pool_walk_refused_address(), 1);
+                        atomic_word_fetch_add(&pool_walk_refused, 1);
                     } else {
-                        atomic_word_fetch_add(pool_walk_admitted_address(), 1);
+                        atomic_word_fetch_add(&pool_walk_admitted, 1);
                     }
-                    atomic_word_fetch_add(pool_walk_rounds_met_address(), 1);
+                    atomic_word_fetch_add(&pool_walk_rounds_met, 1);
                 }
                 peer_tally_set(&pool_walk_probed_seq, cpu, round);
             }
@@ -248,7 +238,7 @@ private fn pool_walk_once(cpu: usize) !{unsafe} {
 fn pool_walk_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (peer_tally_is_peer(&pool_walk_held_seq, cpu) == false) { return; }
     peer_tally_enter(&pool_walk_held_seq, cpu);
-    while (atomic_word_load(pool_walk_armed_address()) == 1) {
+    while (atomic_word_load(&pool_walk_armed) == 1) {
         pool_walk_once(cpu);
     }
     peer_tally_leave(&pool_walk_held_seq, cpu);
@@ -263,15 +253,15 @@ private fn pool_walk_report(stage: *u8) !{unsafe} {
     kernel_boot_log("pool walk counts: rounds=");
     uart_put_udec(POOL_WALK_ROUNDS);
     kernel_boot_log(" met=");
-    uart_put_udec(atomic_word_load(pool_walk_rounds_met_address()));
+    uart_put_udec(atomic_word_load(&pool_walk_rounds_met));
     kernel_boot_log(" refused=");
-    uart_put_udec(atomic_word_load(pool_walk_refused_address()));
+    uart_put_udec(atomic_word_load(&pool_walk_refused));
     kernel_boot_log(" admitted=");
-    uart_put_udec(atomic_word_load(pool_walk_admitted_address()));
+    uart_put_udec(atomic_word_load(&pool_walk_admitted));
     kernel_boot_log(" floor_bad=");
-    uart_put_udec(atomic_word_load(pool_walk_floor_bad_address()));
+    uart_put_udec(atomic_word_load(&pool_walk_floor_bad));
     kernel_boot_log(" steps=");
-    uart_put_udec(atomic_word_load(pool_walk_steps_address()));
+    uart_put_udec(atomic_word_load(&pool_walk_steps));
     kernel_boot_log("\n");
 }
 
@@ -290,14 +280,14 @@ private fn pool_walk_round(round: usize) -> PoolWalkRound !{unsafe} {
     if (region_held_address(held) == 0) {
         return PoolWalkRound::Failed("pool-full");
     }
-    atomic_word_store(pool_walk_target_address(), region_held_address(held));
-    atomic_word_store(pool_walk_seq_address(), round);
+    atomic_word_store(&pool_walk_target, region_held_address(held));
+    atomic_word_store(&pool_walk_seq, round);
     // The walker has to hold the reference BEFORE the record goes.
     let walker_held: bool = pool_walk_await(&pool_walk_held_seq, round);
     let freed: bool = pool_walk_release(held);
     if (freed == false) { return PoolWalkRound::Failed("record-not-freed"); }
     if (walker_held == false) { return PoolWalkRound::Failed("walk-never-held-it"); }
-    atomic_word_store(pool_walk_released_seq_address(), round);
+    atomic_word_store(&pool_walk_released_seq, round);
     if (pool_walk_await(&pool_walk_probed_seq, round) == false) {
         return PoolWalkRound::Failed("walk-never-probed-it");
     }
@@ -313,12 +303,12 @@ fn pool_walk_contention_probe() -> bool !{allocates, unsafe} {
     peer_tally_reset(&pool_walk_held_seq, online);
     peer_tally_reset(&pool_walk_probed_seq, online);
     let peers: usize = peer_tally_peers(&pool_walk_held_seq);
-    atomic_word_store(pool_walk_armed_address(), 1);
+    atomic_word_store(&pool_walk_armed, 1);
     // Every peer's own entry count, each wait bounded by that peer's ticks.
     let entered: bool = peers > 0 && peer_tally_peers_entered(
         &pool_walk_held_seq, PeerTickPolicy::Entry);
     if (entered == false) {
-        atomic_word_store(pool_walk_armed_address(), 0);
+        atomic_word_store(&pool_walk_armed, 0);
         pool_walk_report("secondary-never-entered");
         return false;
     }
@@ -336,7 +326,7 @@ fn pool_walk_contention_probe() -> bool !{allocates, unsafe} {
             }
         }
     }
-    atomic_word_store(pool_walk_armed_address(), 0);
+    atomic_word_store(&pool_walk_armed, 0);
     let settled: bool = peer_tally_peers_left(&pool_walk_held_seq,
                                               PeerTickPolicy::Entry);
     if (rounds_ok == false) {
@@ -348,10 +338,10 @@ fn pool_walk_contention_probe() -> bool !{allocates, unsafe} {
         return false;
     }
     pool_walk_report("complete");
-    let met: usize = atomic_word_load(pool_walk_rounds_met_address());
-    let refused: usize = atomic_word_load(pool_walk_refused_address());
-    let admitted: usize = atomic_word_load(pool_walk_admitted_address());
-    let floor_bad: usize = atomic_word_load(pool_walk_floor_bad_address());
+    let met: usize = atomic_word_load(&pool_walk_rounds_met);
+    let refused: usize = atomic_word_load(&pool_walk_refused);
+    let admitted: usize = atomic_word_load(&pool_walk_admitted);
+    let floor_bad: usize = atomic_word_load(&pool_walk_floor_bad);
     // Every round, every peer.
     if (met != POOL_WALK_ROUNDS * peers) {
         kernel_boot_log("pool walk: a round ended without the walk holding the freed record's reference, so it proved nothing\n");

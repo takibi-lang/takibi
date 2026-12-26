@@ -251,7 +251,7 @@ fn process_image_record_missing_uses() -> usize {
     return atomic_word_load(&process_image_record_missing_count);
 }
 
-private fn process_image_pool_lock(pool: *RegionPool(ProcessImageRecord) @ images)
+private fn process_image_pool_lock(pool: &RegionPool(ProcessImageRecord) @ images)
         -> RegionPoolGuard(ProcessImageRecord)[images] !{unsafe, acquires_lock_39_process_image_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_process_image_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::ProcessImage); }
@@ -350,7 +350,7 @@ private fn process_image_record_unpin(
 // the root form reads the handle from the address space, the words form takes
 // one its caller has.
 private fn process_image_record_pin(
-        pool: *RegionPool(ProcessImageRecord) @ images, root: AddressSpaceRoot)
+        pool: &RegionPool(ProcessImageRecord) @ images, root: AddressSpaceRoot)
         -> RegionPinned(ProcessImageRecord)[images] !{unsafe} {
     return process_image_record_pin_words(pool,
         process_image_record_handle_of_root(root));
@@ -380,7 +380,7 @@ fn process_image_record_handle_of_root(root: AddressSpaceRoot)
 }
 
 private fn process_image_record_pin_words(
-        pool: *RegionPool(ProcessImageRecord) @ images,
+        pool: &RegionPool(ProcessImageRecord) @ images,
         words: ProcessPoolHandleWords)
         -> RegionPinned(ProcessImageRecord)[images] !{unsafe} {
     let guard = process_image_pool_lock(pool);
@@ -455,7 +455,7 @@ must_use variant ProcessImageDiagnosticCount {
 
 private fn process_image_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        pool: *RegionPool(ProcessImageRecord) @ images, words: ProcessPoolHandleWords)
+        pool: &RegionPool(ProcessImageRecord) @ images, words: ProcessPoolHandleWords)
         -> RegionInspectionProbe(ProcessImageRecord)[images, &kernel_world_stop]
         !{unsafe, irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
@@ -768,7 +768,7 @@ private fn process_image_record_allocate_with_reservation(root: AddressSpaceRoot
 }
 
 private fn process_image_record_publish(
-        pool: *RegionPool(ProcessImageRecord) @ images, root: AddressSpaceRoot,
+        pool: &RegionPool(ProcessImageRecord) @ images, root: AddressSpaceRoot,
         fresh: sink RegionSlot(ProcessImageRecord)[images, k]) -> ProcessImageRecordReady !{unsafe} {
     region_slot_zero(fresh);
     process_image_record_reset(region_slot_record(fresh));
@@ -796,7 +796,7 @@ private fn process_image_record_publish(
 }
 
 private fn process_image_record_discard(
-        pool: *RegionPool(ProcessImageRecord) @ images,
+        pool: &RegionPool(ProcessImageRecord) @ images,
         words: ProcessPoolHandleWords) !{unsafe} {
     match process_image_record_pin_words(pool, words) {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_missing_note(); }
@@ -3157,7 +3157,7 @@ private let mut mmap_region_pool: RegionPool(VmaTable);
 // One record, which fills them beside the pool's own words.
 const MMAP_REGION_CHUNK_PAGES: usize = 4;
 
-private fn mmap_region_pool_lock(pool: *RegionPool(VmaTable) @ tables)
+private fn mmap_region_pool_lock(pool: &RegionPool(VmaTable) @ tables)
         -> RegionPoolGuard(VmaTable)[tables] !{unsafe, acquires_lock_39_mmap_region_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_mmap_region_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::MmapRegion); }
@@ -3212,7 +3212,7 @@ private fn mmap_region_unpin(pin: sink RegionPin(VmaTable)[p, k]) !{unsafe} {
     }
 }
 
-private fn mmap_region_pin_words(pool: *RegionPool(VmaTable) @ tables,
+private fn mmap_region_pin_words(pool: &RegionPool(VmaTable) @ tables,
                                  words: ProcessPoolHandleWords)
         -> RegionPinned(VmaTable)[tables] !{unsafe} {
     let guard = mmap_region_pool_lock(pool);

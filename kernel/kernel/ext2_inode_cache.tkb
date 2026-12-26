@@ -174,7 +174,7 @@ private fn ext2_inode_index_remove(
     return true;
 }
 
-private fn ext2_inode_pool_lock(pool: *RegionPool(Ext2InodeLifetime) @ records)
+private fn ext2_inode_pool_lock(pool: &RegionPool(Ext2InodeLifetime) @ records)
         -> RegionPoolGuard(Ext2InodeLifetime)[records]
         !{unsafe, acquires_lock_39_ext2_inode_pool, single_instance_lock,
           no_handler_lock, lock_guard_39_ext2_inode_pool} {

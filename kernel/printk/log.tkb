@@ -220,18 +220,18 @@ private fn kernel_log_head_advance(expected: u64, by: usize) -> CasU64 !{unsafe}
 }
 
 // The word stores and loads the protocol above is made of.
-private fn kernel_log_publish(word: *AtomicWord, value: usize) !{unsafe} {
+private fn kernel_log_publish(word: &AtomicWord, value: usize) !{unsafe} {
     atomic_word_store(word, value);
 }
 
-private fn kernel_log_observe(word: *AtomicWord) -> usize !{unsafe} {
+private fn kernel_log_observe(word: &AtomicWord) -> usize !{unsafe} {
     return atomic_word_load(word);
 }
 
 // Every compare-swap of the ring, acq_rel: a commit must release
 // (LogRingCommit+unfixed-writer). One helper, so emitted_map.txt ties every
 // compare-swap to one CASAL.
-private fn kernel_log_cas(word: *AtomicWord, expected: usize, desired: usize)
+private fn kernel_log_cas(word: &AtomicWord, expected: usize, desired: usize)
         -> CasResult {
     return atomic_word_compare_swap_acq_rel(word, expected, desired);
 }

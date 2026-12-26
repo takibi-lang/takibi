@@ -30,7 +30,7 @@ struct PoolCounterPlant { words: [usize; 3]; }
 private fn mutex_irq_save() -> usize { return 1; }
 private fn mutex_irq_restore(flags: usize) {}
 
-private fn pool_test_lock(pool: *RegionPool(PoolNode) @ p) -> RegionPoolGuard(PoolNode)[p]
+private fn pool_test_lock(pool: &RegionPool(PoolNode) @ p) -> RegionPoolGuard(PoolNode)[p]
         !{unsafe, acquires_lock_40_pool_test, single_instance_lock, lock_guard_40_pool_test,
           irq_masking_guard} {
     return region_pool_lock_saving(pool, mutex_irq_save());

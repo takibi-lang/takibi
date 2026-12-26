@@ -81,7 +81,7 @@ private linear struct VirtioBlkReceiveGuard[lock: addr] {
 
 // Each holder only moves one Place value; the guard's own span keeps it on
 // its CPU.
-private fn virtio_blk_receive_lock(lock: *SpinLock @ address)
+private fn virtio_blk_receive_lock(lock: &SpinLock @ address)
         -> VirtioBlkReceiveGuard[address]
         !{unsafe, no_handler_lock, acquires_lock_30_virtio_blk_receive,
           lock_guard_30_virtio_blk_receive} {
@@ -93,7 +93,7 @@ private fn virtio_blk_receive_lock(lock: *SpinLock @ address)
 
 private fn virtio_blk_receive_unlock(
         guard: sink VirtioBlkReceiveGuard[address],
-        lock: *SpinLock @ address) {
+        lock: &SpinLock @ address) {
     spinlock_release(guard.held, lock);
 }
 

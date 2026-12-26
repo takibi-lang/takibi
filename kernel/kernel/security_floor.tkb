@@ -42,10 +42,6 @@ must_use variant SecurityFloor {
 // core.
 private let mut security_floor_degraded: AtomicWord;
 
-private fn security_floor_word() -> *AtomicWord {
-    return &security_floor_degraded;
-}
-
 // The name as /proc/takibi/security lists it.
 fn security_property_name(property: SecurityProperty) -> []const u8 {
     match property {
@@ -99,9 +95,9 @@ fn security_floor_degrade(property: SecurityProperty,
         return SecurityFloor::Refused;
     }
     let bit: usize = security_property_bit(property);
-    let mut old: usize = atomic_word_load(security_floor_word());
-    while (atomic_word_compare_exchange(security_floor_word(), old, old | bit) == false) {
-        old = atomic_word_load(security_floor_word());
+    let mut old: usize = atomic_word_load(&security_floor_degraded);
+    while (atomic_word_compare_exchange(&security_floor_degraded, old, old | bit) == false) {
+        old = atomic_word_load(&security_floor_degraded);
     }
     kernel_boot_log("WARNING security floor: degraded ");
     kernel_boot_log_text(security_property_log_name(property));
@@ -112,5 +108,5 @@ fn security_floor_degrade(property: SecurityProperty,
 }
 
 fn security_floor_is_degraded(property: SecurityProperty) -> bool {
-    return (atomic_word_load(security_floor_word()) & security_property_bit(property)) != 0;
+    return (atomic_word_load(&security_floor_degraded) & security_property_bit(property)) != 0;
 }

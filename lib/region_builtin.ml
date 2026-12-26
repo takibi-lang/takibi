@@ -556,14 +556,14 @@ must_use variant @SH@ {
     Chunk(exists c: addr. exists o: usize. exists n: usize. region__u8[c, o, n]);
 }
 
-fn region_pool_lock(p: *@P@ @ b) -> @PG@[b] !{unsafe} {
+fn region_pool_lock(p: &@P@ @ b) -> @PG@[b] !{unsafe} {
     return region_pool_lock_saving(p, 0);
 }
 
 // The same lock, carrying a value the caller saved before taking it. The
 // kernel masks interrupts first and passes the previous mask here; the
 // built-in has no CPU-specific code of its own (#672).
-fn region_pool_lock_saving(p: *@P@ @ b, saved: usize) -> @PG@[b] !{unsafe} {
+fn region_pool_lock_saving(p: &@P@ @ b, saved: usize) -> @PG@[b] !{unsafe} {
     let word: usize = p as usize;
     while (unsafe { atomic_compare_exchange_acquire(word, 0, 1) } == false) {
         while (unsafe { atomic_load_acquire(word) } != 0) { }
@@ -684,7 +684,8 @@ fn region_alloc(g: borrow @PG@[b]) -> @PA@[b] !{unsafe} {
         while (i < count) {
             if ((pool_slot_load(chunk, i) & 3) == @T@__REGION_FREE) {
                 let next: usize = generation + 1;
-                unsafe { *pool_word(g.pool, 2) = next; }
+                // The pool is shared, so its own words are written as cells.
+                unsafe { atomic_store_relaxed(pool_word(g.pool, 2) as usize, next); }
                 pool_generation_store(pool_slot_word(chunk, i), next);
                 pool_slot_store(chunk, i,
                     pool_generation_bits__@T@(next) | @T@__REGION_OUT);
@@ -875,11 +876,11 @@ must_use variant @IP@[pool: addr, scope: addr] {
 
 // The caller shows that nobody frees the slot, or shrinks the pool, while
 // the result lives: the machine is stopped, by the holder of `controller`.
-unsafe fn region_pool_inspect_unproven__@T@(C: type, p: *@P@ @ b,
+unsafe fn region_pool_inspect_unproven__@T@(C: type, p: &@P@ @ b,
         controller: *C @ scope, address: usize, generation: usize)
         -> @IP@[b, scope] !{unsafe} {
     if (unsafe { atomic_load_acquire(p as usize) } != 0) { return @IP@::Busy; }
-    let (chunk, slot) = pool_find__@T@(unsafe { p.first }, address);
+    let (chunk, slot) = pool_find__@T@(p.first, address);
     if (chunk == 0) { return @IP@::Stale; }
     let w: usize = pool_slot_load(chunk, slot);
     // Live, or Held for its owner's life (#745).
@@ -896,8 +897,8 @@ unsafe fn region_pool_inspect_unproven__@T@(C: type, p: *@P@ @ b,
 // state or address, read with no lock: for a stopped-machine walk that
 // has an address and must name its occupant to inspect it (#745). The caller
 // shows that no chunk leaves the pool during the walk.
-unsafe fn region_pool_generation_unproven__@T@(p: *@P@ @ b, address: usize) -> usize !{unsafe} {
-    let (chunk, slot) = pool_find__@T@(unsafe { p.first }, address);
+unsafe fn region_pool_generation_unproven__@T@(p: &@P@ @ b, address: usize) -> usize !{unsafe} {
+    let (chunk, slot) = pool_find__@T@(p.first, address);
     if (chunk == 0) { return 0; }
     let w: usize = pool_slot_load(chunk, slot);
     if ((w & 3) != @T@__REGION_LIVE &&
@@ -1040,13 +1041,13 @@ fn region_held_at(g: borrow @PG@[b], address: usize) -> @HR@ !{unsafe} {
 // a pool walked this way is never shrunk (TRUSTED_BASE.md). Every slot a
 // walk yields is validated again, under the lock, by region_probe_held.
 // The caller of either shows that no chunk leaves the pool during the walk.
-unsafe fn region_pool_first_unproven(p: *@P@ @ b) -> usize !{unsafe} {
+unsafe fn region_pool_first_unproven(p: &@P@ @ b) -> usize !{unsafe} {
     let chunk: usize = unsafe { atomic_load_acquire(&p.first as usize) };
     if (chunk == 0) { return 0; }
     return pool_records__@T@(chunk);
 }
 
-unsafe fn region_pool_next_unproven(p: *@P@ @ b, after: usize) -> usize !{unsafe} {
+unsafe fn region_pool_next_unproven(p: &@P@ @ b, after: usize) -> usize !{unsafe} {
     let mut chunk: usize = unsafe { atomic_load_acquire(&p.first as usize) };
     while (chunk != 0) {
         let base: usize = pool_records__@T@(chunk);
@@ -1084,7 +1085,7 @@ fn region_pool_held_count(g: borrow @PG@[b]) -> usize !{unsafe} {
 
 // Whether the pool's lock is held, for a debugger that has stopped every
 // core and must not wait on a lock an interrupted core holds.
-fn region_pool_lock_is_held(p: *@P@ @ b) -> bool !{unsafe} {
+fn region_pool_lock_is_held(p: &@P@ @ b) -> bool !{unsafe} {
     return unsafe { atomic_load_acquire(p as usize) } != 0;
 }
 
@@ -1093,7 +1094,7 @@ fn region_pool_lock_is_held(p: *@P@ @ b) -> bool !{unsafe} {
 // stale the moment it is read and orders nothing; never use it to decide
 // ownership, for an assertion, or to skip taking the lock. Inline so the
 // uncontended lock path pays one load and a branch.
-inline fn region_pool_lock_contended_hint(p: *@P@ @ b) -> bool !{unsafe} {
+inline fn region_pool_lock_contended_hint(p: &@P@ @ b) -> bool !{unsafe} {
     return unsafe { *((p as usize) as *usize) } != 0;
 }
 
@@ -1222,7 +1223,10 @@ fn region_pool_shrink(g: borrow @PG@[b]) -> @SH@ !{unsafe, changes_witness_@IV@}
         }
         if (all_free) {
             let next: usize = unsafe { *pool_word(chunk, 0) };
-            if (previous == 0) { unsafe { *pool_word(g.pool, 1) = next; } }
+            // As in region_alloc: the pool's own word is written as a cell.
+            if (previous == 0) {
+                unsafe { atomic_store_relaxed(pool_word(g.pool, 1) as usize, next); }
+            }
             else { unsafe { *pool_word(previous, 0) = next; } }
             return @SH@::Chunk(region_bytes_mint(chunk, unsafe { *pool_word(chunk, 2) }));
         }

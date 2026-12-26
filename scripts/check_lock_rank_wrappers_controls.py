@@ -14,7 +14,7 @@ private fn unranked_pool_lock() -> RegionPoolGuard(ProcessRecord)[&scheduled_pro
 '''
 
 UNRANKED_MUTEX = '''
-fn unranked_mutex_lock(lock: *Mutex @ address) -> SomeGuard[address] {
+fn unranked_mutex_lock(lock: &Mutex @ address) -> SomeGuard[address] {
     let mut guard: SomeGuard[address] = { mutex_acquire(lock) };
     return guard;
 }

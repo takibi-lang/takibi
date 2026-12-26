@@ -27,7 +27,7 @@ struct Ext2FilePosition {
 
 private let mut ext2_file_position_pool: RegionPool(Ext2FilePosition);
 
-private fn ext2_position_pool_lock(pool: *RegionPool(Ext2FilePosition) @ records)
+private fn ext2_position_pool_lock(pool: &RegionPool(Ext2FilePosition) @ records)
         -> RegionPoolGuard(Ext2FilePosition)[records]
         !{unsafe, acquires_lock_39_ext2_position_pool, single_instance_lock,
           no_handler_lock, lock_guard_39_ext2_position_pool} {

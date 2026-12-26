@@ -116,7 +116,7 @@ must_use variant PipeAllocResult {
     Allocated((usize, usize));
 }
 
-private fn pipe_pool_lock(pool: *RegionPool(Pipe) @ pipes)
+private fn pipe_pool_lock(pool: &RegionPool(Pipe) @ pipes)
         -> RegionPoolGuard(Pipe)[pipes] !{unsafe, acquires_lock_40_pipe_pool, single_instance_lock,
           lock_guard_40_pipe_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
@@ -167,7 +167,7 @@ private fn pipe_unpin(pin: sink RegionPin(Pipe)[p, k]) !{unsafe} {
     }
 }
 
-private fn pipe_pin(pool: *RegionPool(Pipe) @ pipes, address: usize,
+private fn pipe_pin(pool: &RegionPool(Pipe) @ pipes, address: usize,
                     generation: usize) -> RegionPinned(Pipe)[pipes] !{unsafe} {
     let guard = pipe_pool_lock(pool);
     let mut handle: RegionHandle(Pipe) = region_handle_from(guard, address, generation);
@@ -235,7 +235,7 @@ private inline fn pipe_publish_slot(opening: borrow RegionPoolGuard(Pipe)[p],
 
 // Zeroed (a recycled slot holds its last occupant's bytes, and a zero
 // TaskMutex is a free one), both ends open, then published.
-private fn pipe_open_slot(pool: *RegionPool(Pipe) @ pipes,
+private fn pipe_open_slot(pool: &RegionPool(Pipe) @ pipes,
                           slot: sink RegionSlot(Pipe)[pipes, k])
         -> PipeAllocResult !{unsafe} {
     region_slot_zero(slot);

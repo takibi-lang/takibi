@@ -32,7 +32,7 @@ fn peer_round_reset(round: &mut PeerRound) !{unsafe} {
 // False when a peer did not arrive in time or `armed` was cleared; a timeout
 // clears `armed` itself, so the other participants give up as well.
 fn peer_round_meet(round: &mut PeerRound, self_cpu: usize, online: usize,
-                   sequence: usize, armed: *AtomicWord) -> bool !{unsafe} {
+                   sequence: usize, armed: &AtomicWord) -> bool !{unsafe} {
     if (self_cpu < KERNEL_MAX_CORES) {
         let own: {0..<KERNEL_MAX_CORES as usize} = self_cpu;
         atomic_word_store(&round.arrived[own], sequence);
@@ -62,7 +62,7 @@ fn peer_round_meet(round: &mut PeerRound, self_cpu: usize, online: usize,
 // for one such wait could expire while core 0 was still correctly waiting for
 // a later peer on a loaded host. Core 0's bounded waits therefore bound this
 // one, and each caller's core 0 must do one of the two on every path.
-fn peer_await_primary(cell: *AtomicWord, value: usize, armed: *AtomicWord)
+fn peer_await_primary(cell: &AtomicWord, value: usize, armed: &AtomicWord)
         -> bool !{unsafe} {
     while (atomic_word_load(cell) < value && atomic_word_load(armed) == 1) { }
     return atomic_word_load(cell) >= value;

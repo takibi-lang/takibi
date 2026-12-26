@@ -106,28 +106,7 @@ private let mut freelist_probe_locked_phase: AtomicWord;
 private let mut freelist_probe_armed: AtomicWord;
 // Completed rounds and the inside-the-run level, one word per core
 // (GitHub issue #756: every online peer, index 0 is core 0's).
-private let mut freelist_probe_tally: PeerTally;
-private let mut freelist_probe_duplicates: AtomicWord;
-private let mut freelist_probe_empty: AtomicWord;
-private let mut freelist_probe_overlap: AtomicWord;
-// The two per-round barriers over every online core: `arrived` before the
-// pop commits (unlocked) or is taken (locked), `marked` after every core has
-// marked what it popped and before any core gives it back.
-private let mut freelist_probe_arrived: PeerRound;
-private let mut freelist_probe_marked: PeerRound;
-
-private fn freelist_probe_armed_address() -> *AtomicWord {
-    return &freelist_probe_armed;
-}
-
-private fn freelist_probe_duplicates_address() -> *AtomicWord {
-    return &freelist_probe_duplicates;
-}
-
-private fn freelist_probe_empty_address() -> *AtomicWord {
-    return &freelist_probe_empty;
-}
-
+//
 // GitHub issue #510: entries into a peer's run function, counted per peer in
 // freelist_probe_tally (peer_tally_enter). This is what core 0's entry gate
 // waits on.
@@ -145,18 +124,15 @@ private fn freelist_probe_empty_address() -> *AtomicWord {
 // rendezvous. Gating on the per-round cycle count instead would deadlock:
 // that count only advances after a rendezvous with core 0, and core 0 is the
 // one waiting.
-private fn freelist_probe_overlap_address() -> *AtomicWord {
-    return &freelist_probe_overlap;
-}
-
-private fn freelist_probe_locked_phase_address() -> *AtomicWord {
-    return &freelist_probe_locked_phase;
-}
-
-private fn freelist_probe_held_address(
-        index: {0..<FREELIST_CONTENTION_SLOTS as usize}) -> *AtomicWord {
-    return &freelist_probe_held[index];
-}
+private let mut freelist_probe_tally: PeerTally;
+private let mut freelist_probe_duplicates: AtomicWord;
+private let mut freelist_probe_empty: AtomicWord;
+private let mut freelist_probe_overlap: AtomicWord;
+// The two per-round barriers over every online core: `arrived` before the
+// pop commits (unlocked) or is taken (locked), `marked` after every core has
+// marked what it popped and before any core gives it back.
+private let mut freelist_probe_arrived: PeerRound;
+private let mut freelist_probe_marked: PeerRound;
 
 // A peer can own its bit only after a successful compare-exchange that
 // observed admission open. The idle loop's earlier check is just a hint.
@@ -209,7 +185,7 @@ private fn freelist_probe_close_admission() -> bool {
 }
 
 private fn freelist_probe_close() -> FreelistProbeDrain !{unsafe} {
-    atomic_word_store(freelist_probe_armed_address(), 0);
+    atomic_word_store(&freelist_probe_armed, 0);
     if (freelist_probe_close_admission() == false) {
         return FreelistProbeDrain::ClosureBusy;
     }
@@ -240,7 +216,7 @@ private fn freelist_probe_rendezvous(cpu: usize, sequence: usize,
         -> FreelistProbeRendezvousResult !{unsafe} {
     let online: usize = peer_tally_online(&freelist_probe_tally);
     if (peer_round_meet(round, cpu, online, sequence,
-                        freelist_probe_armed_address())) {
+                        &freelist_probe_armed)) {
         return FreelistProbeRendezvousResult::Met;
     }
     return FreelistProbeRendezvousResult::TimedOut;
@@ -252,14 +228,14 @@ private fn freelist_probe_record_pop(core: &mut FreelistCore(FREELIST_CONTENTION
         -> bool !{unsafe} {
     match result {
         FreelistPopResult::Empty => {
-            if (atomic_word_load( freelist_probe_locked_phase_address()) == 0) {
+            if (atomic_word_load( &freelist_probe_locked_phase) == 0) {
                 match freelist_probe_rendezvous(
                         cpu, sequence, &freelist_probe_marked) {
                     FreelistProbeRendezvousResult::TimedOut => {}
                     FreelistProbeRendezvousResult::Met => {}
                 }
             }
-            atomic_word_fetch_add(freelist_probe_empty_address(), 1);
+            atomic_word_fetch_add(&freelist_probe_empty, 1);
             return false;
         }
         // The probe's core is initialized each phase and issues far below
@@ -269,12 +245,12 @@ private fn freelist_probe_record_pop(core: &mut FreelistCore(FREELIST_CONTENTION
             let index: usize = freelist_owner_index(owner);
             if (index < FREELIST_CONTENTION_SLOTS) {
                 let previous: usize =
-                    atomic_word_swap(freelist_probe_held_address(index), 1);
+                    atomic_word_swap(&freelist_probe_held[index], 1);
                 if (previous != 0) {
                     atomic_word_fetch_add(
-                        freelist_probe_duplicates_address(), 1);
+                        &freelist_probe_duplicates, 1);
                 }
-                if (atomic_word_load( freelist_probe_locked_phase_address()) == 0) {
+                if (atomic_word_load( &freelist_probe_locked_phase) == 0) {
                     match freelist_probe_rendezvous(
                             cpu, sequence, &freelist_probe_marked) {
                         FreelistProbeRendezvousResult::TimedOut => {}
@@ -282,7 +258,7 @@ private fn freelist_probe_record_pop(core: &mut FreelistCore(FREELIST_CONTENTION
                     }
                 }
                 atomic_word_store(
-                    freelist_probe_held_address(index), 0);
+                    &freelist_probe_held[index], 0);
             }
             freelist_core_remove(core, owner);
             return true;
@@ -292,7 +268,7 @@ private fn freelist_probe_record_pop(core: &mut FreelistCore(FREELIST_CONTENTION
 
 private fn freelist_probe_cycle(cpu: usize, sequence: usize)
         -> bool !{unsafe} {
-    let locked: bool = atomic_word_load(freelist_probe_locked_phase_address()) == 1;
+    let locked: bool = atomic_word_load(&freelist_probe_locked_phase) == 1;
     let mut taken: bool = false;
     if (locked) {
         match freelist_probe_rendezvous(
@@ -344,7 +320,7 @@ private fn freelist_probe_cycle(cpu: usize, sequence: usize)
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
 fn freelist_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
-    return atomic_word_load(freelist_probe_armed_address()) == 1 &&
+    return atomic_word_load(&freelist_probe_armed) == 1 &&
            peer_tally_count(&freelist_probe_tally, cpu) < FREELIST_CONTENTION_ROUNDS;
 }
 
@@ -365,7 +341,7 @@ fn freelist_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{uns
     // an old rendezvous sequence must never authorize another allocation.
     while (peer_tally_count(&freelist_probe_tally, cpu) <
                FREELIST_CONTENTION_ROUNDS &&
-           atomic_word_load(freelist_probe_armed_address()) == 1) {
+           atomic_word_load(&freelist_probe_armed) == 1) {
         let sequence: usize = peer_tally_count(&freelist_probe_tally, cpu) + 1;
         if (freelist_probe_cycle(cpu, sequence)) {
             peer_tally_add(&freelist_probe_tally, cpu);
@@ -382,11 +358,11 @@ private fn freelist_contention_report(stage: *u8) !{unsafe} {
     kernel_boot_log("freelist contention counts:");
     peer_tally_put_counts(&freelist_probe_tally);
     kernel_boot_log(" duplicates=");
-    uart_put_udec(atomic_word_load(freelist_probe_duplicates_address()));
+    uart_put_udec(atomic_word_load(&freelist_probe_duplicates));
     kernel_boot_log(" empty=");
-    uart_put_udec(atomic_word_load(freelist_probe_empty_address()));
+    uart_put_udec(atomic_word_load(&freelist_probe_empty));
     kernel_boot_log(" overlap=");
-    uart_put_udec(atomic_word_load(freelist_probe_overlap_address()));
+    uart_put_udec(atomic_word_load(&freelist_probe_overlap));
     kernel_boot_log("\n");
 }
 
@@ -396,9 +372,9 @@ private fn freelist_probe_open(proof: sink FreelistProbeQuiesced[&freelist_probe
                                 locked: bool) !{unsafe} {
     freelist_probe_release_quiesced(proof);
     peer_tally_reset(&freelist_probe_tally, kernel_online_core_count());
-    atomic_word_store(freelist_probe_duplicates_address(), 0);
-    atomic_word_store(freelist_probe_empty_address(), 0);
-    atomic_word_store(freelist_probe_overlap_address(), 0);
+    atomic_word_store(&freelist_probe_duplicates, 0);
+    atomic_word_store(&freelist_probe_empty, 0);
+    atomic_word_store(&freelist_probe_overlap, 0);
     peer_round_reset(&freelist_probe_arrived);
     peer_round_reset(&freelist_probe_marked);
     let guard = locked_cell_take(&freelist_probe);
@@ -407,11 +383,11 @@ private fn freelist_probe_open(proof: sink FreelistProbeQuiesced[&freelist_probe
     freelist_core_init(core);
     locked_cell_give(&freelist_probe, guard);
     if (locked) {
-        atomic_word_store(freelist_probe_locked_phase_address(), 1);
+        atomic_word_store(&freelist_probe_locked_phase, 1);
     } else {
-        atomic_word_store(freelist_probe_locked_phase_address(), 0);
+        atomic_word_store(&freelist_probe_locked_phase, 0);
     }
-    atomic_word_store(freelist_probe_armed_address(), 1);
+    atomic_word_store(&freelist_probe_armed, 1);
     atomic_word_store(&freelist_probe_admission, 1);
 }
 
@@ -428,14 +404,14 @@ private fn freelist_contention_run() -> FreelistProbeProgress !{unsafe} {
         }
     }
 
-    if (atomic_word_load(freelist_probe_armed_address()) == 0) {
+    if (atomic_word_load(&freelist_probe_armed) == 0) {
         return FreelistProbeProgress::RendezvousTimeout;
     }
 
     // With per-round rendezvous this is the slowest peer's completion count
     // at the instant the primary finishes, not a scheduler-granularity
     // metric.
-    atomic_word_store(freelist_probe_overlap_address(),
+    atomic_word_store(&freelist_probe_overlap,
         peer_tally_peers_least(&freelist_probe_tally));
 
     if (peer_tally_peers_reached(&freelist_probe_tally,
@@ -481,7 +457,7 @@ private fn freelist_contention_phase(proof: sink FreelistProbeQuiesced[&freelist
             } else {
                 let primary: usize = peer_tally_count(&freelist_probe_tally, 0);
                 let peers_least: usize = peer_tally_peers_least(&freelist_probe_tally);
-                let empty: usize = atomic_word_load(freelist_probe_empty_address());
+                let empty: usize = atomic_word_load(&freelist_probe_empty);
                 if (primary == FREELIST_CONTENTION_ROUNDS &&
                     peers_least == FREELIST_CONTENTION_ROUNDS && empty == 0) {
                     return FreelistProbePhaseResult::Complete(next);
@@ -495,7 +471,7 @@ private fn freelist_contention_phase(proof: sink FreelistProbeQuiesced[&freelist
 }
 
 fn freelist_contention_duplicates() -> usize !{unsafe} {
-    return atomic_word_load(freelist_probe_duplicates_address());
+    return atomic_word_load(&freelist_probe_duplicates);
 }
 
 // TWO phases, and the verdict needs BOTH to come out right.

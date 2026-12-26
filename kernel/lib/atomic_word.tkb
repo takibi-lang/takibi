@@ -8,13 +8,13 @@
 // `AtomicWord` is one `usize` of storage (the same layout, so zero-initialised
 // storage and an external debugger's view of it are unchanged), and the
 // compiler's built-in operations atomic_word_load / _store / _swap /
-// _fetch_add / _compare_exchange take a pointer to one (GitHub issue #637
-// stage 3, step C). They need no `unsafe`: the field is private to this
-// file, so the cell is reached only through them, and each is one atomic
-// instruction. A per-CPU word is an array of them
-// indexed by a refined core number, which removes the address arithmetic along
-// with its `unsafe` block. The ordering stays in each operation's name, as it
-// is in the intrinsics (SPEC.md, "Atomic Operations").
+// _fetch_add / _compare_exchange take a `&AtomicWord` (GitHub issues #637
+// stage 3, step C, and #2137). They need no `unsafe`, and refuse a raw pointer,
+// which may hold any address. The field is private to this file, so the cell is
+// reached only through them, and each is one atomic instruction. A per-CPU word
+// is an array of them indexed by a refined core number, which removes the
+// address arithmetic along with its `unsafe` block. The ordering stays in each
+// operation's name, as it is in the intrinsics (SPEC.md, "Atomic Operations").
 //
 // The compiler, not this file, turns a cell into the intrinsics' address.
 // A direct intrinsic call is a raw site (GitHub issue #989): only a file on

@@ -29,7 +29,7 @@ fn report(flag: bool) {
 }
 
 fn spinlock_roundtrip() -> i32 !{unsafe} {
-    let lock: *AtomicWord = &demo_lock;
+    let lock: &AtomicWord = &demo_lock;
 
     report(spin_lock_is_held(lock));
 

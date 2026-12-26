@@ -138,7 +138,7 @@ fn pool_lock_check_reset() {
 // SHAPE matches the kernel backend, where it is the DAIF.I bit read
 // before masking. A stand-in whose signature differs from the real thing
 // is a stand-in that stops catching signature drift.
-fn pool_lock_acquire(tag: usize, lock: *Mutex @ id) -> usize !{locks} {
+fn pool_lock_acquire(tag: usize, lock: &Mutex @ id) -> usize !{locks} {
     let slot_value: usize = pool_lock_slot_of(tag);
     if (tag == 0) {
         atomic_word_fetch_add(&pool_lock_untracked_tag_zero, 1);
@@ -207,7 +207,7 @@ private fn pool_lock_release_tag(tag: usize) {
     if (found == false) { atomic_word_fetch_add(&pool_lock_unbalanced, 1); }
 }
 
-fn pool_lock_release(tag: usize, lock: *Mutex @ id, flags: usize) !{locks} {
+fn pool_lock_release(tag: usize, lock: &Mutex @ id, flags: usize) !{locks} {
     pool_lock_release_tag(tag);
 }
 

@@ -114,7 +114,7 @@ private fn block_cache_bucket_epoch(bucket: {0..<BLOCK_CACHE_BUCKETS as usize})
 // A compare-swap loop, not atomic_word_fetch_add, whose order is relaxed:
 // acq_rel keeps the release that publishes this slot's copy before the count
 // that retires the others' (#533).
-private fn block_cache_count_add(count: *AtomicWord) {
+private fn block_cache_count_add(count: &AtomicWord) {
     let mut expected: usize = atomic_word_load(count);
     let mut counted: bool = false;
     while (counted == false) {

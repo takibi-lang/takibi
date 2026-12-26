@@ -14,21 +14,23 @@ struct Cell[p: addr] {
 }
 private let mut cells: IntrusivePool(Cell[&connections]);
 linear struct CellGuard[lock: addr] { private flags: usize; }
-fn cell_lock(mutex: *Mutex @ lock) -> CellGuard[lock] !{unsafe} borrows(mutex) {
+fn cell_lock(mutex: &Mutex @ lock) -> CellGuard[lock] !{unsafe} borrows(mutex) {
     let flags: usize = mutex_acquire(mutex);
     // The lock was taken just above.
     let mut guard: CellGuard[lock] = unsafe { { flags } };
     return guard;
 }
-fn cell_unlock(mutex: *Mutex @ lock, guard: sink CellGuard[lock]) borrows(mutex) {
+fn cell_unlock(mutex: &Mutex @ lock, guard: sink CellGuard[lock]) borrows(mutex) {
     mutex_release(mutex, guard.flags);
 }
-fn cell_exchange(cell: borrow *Cell[p], next: CellLink[p]) -> CellLink[p] !{unsafe} {
-    let guard = cell_lock(&cell.mutex);
+// The caller shows that `cell` leads to a cell of a live pool slot. A struct
+// with an index, as Cell[p] is, cannot stand behind `&`.
+unsafe fn cell_exchange(cell: borrow *Cell[p], next: CellLink[p]) -> CellLink[p] !{unsafe} {
+    let guard = cell_lock(unsafe { &cell.mutex });
     // Raw writes (#2158): a cell's storage is written while its pool or guard
     // makes it this test's own.
     let old: Place(CellLink[p]) = unsafe { place_put(guard, &cell.mutex, cell.owner, next) };
-    cell_unlock(&cell.mutex, guard);
+    cell_unlock(unsafe { &cell.mutex }, guard);
     match old {
         Place::Empty => { return CellLink::Empty; }
         Place::Full(link) => { return link; }
@@ -79,8 +81,9 @@ fn app_main() !{unsafe} {
                 IntrusivePoolInsertResult::Allocated(cell_owner) => {
                     let cell: *Cell[&connections] = intrusive_pool_ref(&cells, cell_owner);
                     uart_puts("displaced: ");
-                    report_empty(cell_exchange(cell, CellLink::Held(owner)));
-                    let recovered = cell_exchange(cell, CellLink::Empty);
+                    // cell_owner keeps the slot live, here and in the two calls below.
+                    report_empty(unsafe { cell_exchange(cell, CellLink::Held(owner)) });
+                    let recovered = unsafe { cell_exchange(cell, CellLink::Empty) };
                     match recovered {
                         CellLink::Empty => { uart_puts("recovery failed\n"); }
                         CellLink::Held(recovered_owner) => {
@@ -97,7 +100,7 @@ fn app_main() !{unsafe} {
                         }
                     }
                     uart_puts("second recovery: ");
-                    report_empty(cell_exchange(cell, CellLink::Empty));
+                    report_empty(unsafe { cell_exchange(cell, CellLink::Empty) });
                     let guard = intrusive_pool_lock(&cells);
                     let result = intrusive_pool_remove(&cells, guard, cell_owner);
                     intrusive_pool_unlock(&cells, guard);

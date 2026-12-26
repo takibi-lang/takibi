@@ -93,18 +93,6 @@ private let mut contention_failed_removes: AtomicWord;
 // The slowest peer's count at the moment the primary stopped competing.
 private let mut contention_overlap: AtomicWord;
 
-private fn contention_armed_address() -> *AtomicWord {
-    return &contention_armed;
-}
-
-private fn contention_failed_removes_address() -> *AtomicWord {
-    return &contention_failed_removes;
-}
-
-private fn contention_overlap_address() -> *AtomicWord {
-    return &contention_overlap;
-}
-
 
 private fn contention_pool_lock()
         -> RegionPoolGuard(ContentionItem)[&contention_pool] !{unsafe, acquires_lock_40_contention_pool, single_instance_lock,
@@ -197,7 +185,7 @@ private fn contention_cycle() -> bool !{unsafe} {
     let mut held: RegionHeld(ContentionItem) = contention_hold();
     if (region_held_address(held) == 0) { return false; }
     if (contention_release(held) == false) {
-        atomic_word_fetch_add(contention_failed_removes_address(), 1);
+        atomic_word_fetch_add(&contention_failed_removes, 1);
         return false;
     }
     // Outside the lock, on both cores, for the reason
@@ -226,16 +214,16 @@ fn pool_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe}
     // is not a round, so this retries rather than publishing one it did
     // not complete.
     while (peer_tally_count(&contention_tally, cpu) == 0 &&
-           atomic_word_load(contention_armed_address()) == 1) {
+           atomic_word_load(&contention_armed) == 1) {
         if (contention_cycle()) { peer_tally_add(&contention_tally, cpu); }
     }
     while (peer_tally_count(&contention_tally, 0) == 0 &&
-           atomic_word_load(contention_armed_address()) == 1) { }
+           atomic_word_load(&contention_armed) == 1) { }
     // The SAME count the primary does, so the verdict is not a comparison
     // between two numbers that depend on how fast each core happened to
     // run. Stops early only if the primary gives up on it.
     while (peer_tally_count(&contention_tally, cpu) < CONTENTION_ROUNDS &&
-           atomic_word_load(contention_armed_address()) == 1) {
+           atomic_word_load(&contention_armed) == 1) {
         if (contention_cycle()) { peer_tally_add(&contention_tally, cpu); }
     }
     // Released AFTER the last cycle's free, so a core 0 that sees zero
@@ -245,7 +233,7 @@ fn pool_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe}
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
 fn pool_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
-    return atomic_word_load(contention_armed_address()) == 1 &&
+    return atomic_word_load(&contention_armed) == 1 &&
            peer_tally_count(&contention_tally, cpu) < CONTENTION_ROUNDS;
 }
 
@@ -265,11 +253,11 @@ private fn contention_report(stage: *u8) !{unsafe} {
     kernel_boot_log("pool contention counts:");
     peer_tally_put_counts(&contention_tally);
     kernel_boot_log(" refused=");
-    uart_put_udec(atomic_word_load(contention_failed_removes_address()));
+    uart_put_udec(atomic_word_load(&contention_failed_removes));
     kernel_boot_log(" live=");
     uart_put_udec(contention_live_count());
     kernel_boot_log(" overlap=");
-    uart_put_udec(atomic_word_load(contention_overlap_address()));
+    uart_put_udec(atomic_word_load(&contention_overlap));
     kernel_boot_log("\n");
 }
 
@@ -317,8 +305,8 @@ fn pool_contention_probe() -> bool !{unsafe} {
     kernel_boot_log("\n");
 
     peer_tally_reset(&contention_tally, kernel_online_core_count());
-    atomic_word_store(contention_overlap_address(), 0);
-    atomic_word_store(contention_armed_address(), 1);
+    atomic_word_store(&contention_overlap, 0);
+    atomic_word_store(&contention_armed, 1);
 
     // Wait for every peer to be IN, before starting. Arming and
     // immediately running was the first version and it measured nothing:
@@ -335,7 +323,7 @@ fn pool_contention_probe() -> bool !{unsafe} {
     // fails the probe rather than hanging the boot.
     if (peer_tally_peers_reached(&contention_tally, 1,
                                  PeerTickPolicy::Entry) == false) {
-        atomic_word_store(contention_armed_address(), 0);
+        atomic_word_store(&contention_armed, 0);
         contention_report("secondary-never-entered");
         return false;
     }
@@ -352,7 +340,7 @@ fn pool_contention_probe() -> bool !{unsafe} {
     // not. What is asserted is only that it is not zero, which is what
     // makes the run contention among every online core rather than cores
     // taking turns.
-    atomic_word_store(contention_overlap_address(),
+    atomic_word_store(&contention_overlap,
                       peer_tally_peers_least(&contention_tally));
 
     // Now let every peer reach the same count, unimpeded. Bounded, so a
@@ -361,7 +349,7 @@ fn pool_contention_probe() -> bool !{unsafe} {
     // that varies between a board and an emulator.
     let finished: bool = peer_tally_peers_reached(
         &contention_tally, CONTENTION_ROUNDS, PeerTickPolicy::Finish);
-    atomic_word_store(contention_armed_address(), 0);
+    atomic_word_store(&contention_armed, 0);
     if (finished == false) {
         contention_report("secondary-never-finished");
         return false;
@@ -390,8 +378,8 @@ fn pool_contention_probe() -> bool !{unsafe} {
     contention_report("complete");
     let primary: usize = peer_tally_count(&contention_tally, 0);
     let peers_least: usize = peer_tally_peers_least(&contention_tally);
-    let refused: usize = atomic_word_load(contention_failed_removes_address());
-    let overlap: usize = atomic_word_load(contention_overlap_address());
+    let refused: usize = atomic_word_load(&contention_failed_removes);
+    let overlap: usize = atomic_word_load(&contention_overlap);
     let live: usize = contention_live_count();
     return primary == CONTENTION_ROUNDS && peers_least == CONTENTION_ROUNDS &&
            overlap > 0 && refused == 0 && live == 0;

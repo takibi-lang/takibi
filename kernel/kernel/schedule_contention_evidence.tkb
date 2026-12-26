@@ -107,30 +107,6 @@ private let mut schedule_probe_overlap: AtomicWord;
 private let mut schedule_probe_duplicates: AtomicWord;
 private let mut schedule_probe_missing: AtomicWord;
 
-private fn schedule_probe_armed_address() -> *AtomicWord {
-    return &schedule_probe_armed;
-}
-
-private fn schedule_probe_overlap_address() -> *AtomicWord {
-    return &schedule_probe_overlap;
-}
-
-private fn schedule_probe_held_address() -> *AtomicWord {
-    return &schedule_probe_held;
-}
-
-private fn schedule_probe_duplicates_address() -> *AtomicWord {
-    return &schedule_probe_duplicates;
-}
-
-private fn schedule_probe_missing_address() -> *AtomicWord {
-    return &schedule_probe_missing;
-}
-
-private fn schedule_probe_phase_address() -> *AtomicWord {
-    return &schedule_probe_phase;
-}
-
 // One claim, through the REAL entry point.
 //
 // scheduled_process_ready_take is the function the scheduler calls, not a
@@ -142,7 +118,7 @@ private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock], handle: Pro
         !{unsafe} {
     match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => {
-            atomic_word_fetch_add(schedule_probe_missing_address(), 1);
+            atomic_word_fetch_add(&schedule_probe_missing, 1);
         }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             // Marked BEFORE the state is advanced, so the detector catches
@@ -150,21 +126,21 @@ private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock], handle: Pro
             // inside the same instruction". The mark is cleared only after
             // the release, which is what makes a window of a few
             // instructions observable at all.
-            let was: usize = atomic_word_swap(schedule_probe_held_address(), 1);
+            let was: usize = atomic_word_swap(&schedule_probe_held, 1);
             if (was != 0) {
                 atomic_word_fetch_add(
-                    schedule_probe_duplicates_address(), 1);
+                    &schedule_probe_duplicates, 1);
             }
             let (owner, ready) = resources;
             let back = scheduled_process_probe_start_and_yield(guard, owner, ready);
             scheduled_process_release_locked(owner, back);
-            atomic_word_store(schedule_probe_held_address(), 0);
+            atomic_word_store(&schedule_probe_held, 0);
         }
     }
 }
 
 private fn schedule_probe_cycle(handle: ProcessHandle) !{unsafe} {
-    if (atomic_word_load(schedule_probe_phase_address()) == 1) {
+    if (atomic_word_load(&schedule_probe_phase) == 1) {
         let guard = process_run_lock();
         // Recheck the gate while holding the same lock the teardown takes.
         // The loop condition alone leaves a check/acquire gap: core 1 may
@@ -173,7 +149,7 @@ private fn schedule_probe_cycle(handle: ProcessHandle) !{unsafe} {
         // pair on two different atomics does not close that gap.  Once core
         // 0 stores armed=0, either this section finishes before teardown, or
         // it enters afterwards and refuses to touch the handle.
-        if (atomic_word_load(schedule_probe_armed_address()) == 1) {
+        if (atomic_word_load(&schedule_probe_armed) == 1) {
             schedule_probe_claim(guard, handle);
         }
         process_run_unlock(guard);
@@ -187,7 +163,7 @@ private fn schedule_probe_cycle(handle: ProcessHandle) !{unsafe} {
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
 fn schedule_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
-    return atomic_word_load(schedule_probe_armed_address()) == 1 &&
+    return atomic_word_load(&schedule_probe_armed) == 1 &&
            peer_tally_count(&schedule_probe_tally, cpu) < SCHEDULE_CONTENTION_ROUNDS;
 }
 
@@ -235,15 +211,15 @@ fn schedule_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{uns
     // kernel/kernel/fd_table.tkb's probe has had both halves since it was
     // written; this is the same pair.
     while (peer_tally_count(&schedule_probe_tally, cpu) == 0 &&
-           atomic_word_load(schedule_probe_armed_address()) == 1) {
+           atomic_word_load(&schedule_probe_armed) == 1) {
         schedule_probe_cycle(handle);
         peer_tally_add(&schedule_probe_tally, cpu);
     }
     while (peer_tally_count(&schedule_probe_tally, 0) == 0 &&
-           atomic_word_load(schedule_probe_armed_address()) == 1) { }
+           atomic_word_load(&schedule_probe_armed) == 1) { }
     while (peer_tally_count(&schedule_probe_tally, cpu) <
                SCHEDULE_CONTENTION_ROUNDS &&
-           atomic_word_load(schedule_probe_armed_address()) == 1) {
+           atomic_word_load(&schedule_probe_armed) == 1) {
         schedule_probe_cycle(handle);
         peer_tally_add(&schedule_probe_tally, cpu);
     }
@@ -257,11 +233,11 @@ private fn schedule_contention_report(stage: *u8) !{unsafe} {
     kernel_boot_log("schedule contention counts:");
     peer_tally_put_counts(&schedule_probe_tally);
     kernel_boot_log(" duplicates=");
-    uart_put_udec(atomic_word_load(schedule_probe_duplicates_address()));
+    uart_put_udec(atomic_word_load(&schedule_probe_duplicates));
     kernel_boot_log(" missing=");
-    uart_put_udec(atomic_word_load(schedule_probe_missing_address()));
+    uart_put_udec(atomic_word_load(&schedule_probe_missing));
     kernel_boot_log(" overlap=");
-    uart_put_udec(atomic_word_load(schedule_probe_overlap_address()));
+    uart_put_udec(atomic_word_load(&schedule_probe_overlap));
     kernel_boot_log(" attempts=");
     uart_put_udec(atomic_word_load(&schedule_probe_attempts));
     kernel_boot_log("\n");
@@ -274,13 +250,13 @@ private fn schedule_contention_report(stage: *u8) !{unsafe} {
 // put a variable number of lines into a view that compares exactly.
 private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
         -> bool !{unsafe} {
-    atomic_word_store(schedule_probe_phase_address(), locked);
+    atomic_word_store(&schedule_probe_phase, locked);
     peer_tally_reset(&schedule_probe_tally, kernel_online_core_count());
-    atomic_word_store(schedule_probe_duplicates_address(), 0);
-    atomic_word_store(schedule_probe_missing_address(), 0);
-    atomic_word_store(schedule_probe_overlap_address(), 0);
-    atomic_word_store(schedule_probe_held_address(), 0);
-    atomic_word_store(schedule_probe_armed_address(), 1);
+    atomic_word_store(&schedule_probe_duplicates, 0);
+    atomic_word_store(&schedule_probe_missing, 0);
+    atomic_word_store(&schedule_probe_overlap, 0);
+    atomic_word_store(&schedule_probe_held, 0);
+    atomic_word_store(&schedule_probe_armed, 1);
 
     // Wait for a COMPLETED round, not merely for `active`, which the
     // secondary sets before its first cycle. Under issue #478's
@@ -291,7 +267,7 @@ private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
     let entered: bool = peer_tally_peers_reached(
         &schedule_probe_tally, 1, PeerTickPolicy::Entry);
     if (entered == false) {
-        atomic_word_store(schedule_probe_armed_address(), 0);
+        atomic_word_store(&schedule_probe_armed, 0);
         schedule_contention_report("secondary-never-completed-a-round");
         return false;
     }
@@ -302,13 +278,13 @@ private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
     }
 
     // The slowest peer's progress when core 0 finished.
-    atomic_word_store(schedule_probe_overlap_address(),
+    atomic_word_store(&schedule_probe_overlap,
         peer_tally_peers_least(&schedule_probe_tally));
 
     let finished: bool = peer_tally_peers_reached(
         &schedule_probe_tally, SCHEDULE_CONTENTION_ROUNDS,
         PeerTickPolicy::Finish);
-    atomic_word_store(schedule_probe_armed_address(), 0);
+    atomic_word_store(&schedule_probe_armed, 0);
     // Printed on EVERY exit path, including the give-ups. Two probes in
     // this tree shipped with early returns that printed nothing, and a run
     // that could not set itself up looked identical to one whose counter
@@ -321,7 +297,7 @@ private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
 }
 
 fn schedule_contention_duplicate_count() -> usize !{unsafe} {
-    return atomic_word_load(schedule_probe_duplicates_address());
+    return atomic_word_load(&schedule_probe_duplicates);
 }
 
 #[expect(wall_clock_hold, reason = "deliberate hold: a whole-phase collision retry budget")]
@@ -429,7 +405,7 @@ fn schedule_contention_probe() -> bool !{unsafe} {
     // for. Asserted, because "no duplicates" from a phase the second core
     // barely joined says nothing -- and issue #478 makes that the default
     // outcome rather than an unlucky one.
-    let shared: usize = atomic_word_load(schedule_probe_overlap_address());
+    let shared: usize = atomic_word_load(&schedule_probe_overlap);
 
     // Give the record and its kernel stack run back, so the boot
     // accounting still balances -- but only once the secondary has

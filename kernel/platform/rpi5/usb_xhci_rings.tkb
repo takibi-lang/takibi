@@ -138,7 +138,7 @@ private let mut xhci_ring_slots: [XhciRingSlot; 4];
 // compile.
 private linear struct XhciRingGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
-private fn xhci_ring_lock(lock: *SpinLock @ address) -> XhciRingGuard[address]
+private fn xhci_ring_lock(lock: &SpinLock @ address) -> XhciRingGuard[address]
         !{unsafe, no_handler_lock, acquires_lock_30_xhci_ring, lock_guard_30_xhci_ring} {
     let held = spinlock_acquire(lock);
     // The guard of the same lock is inside.
@@ -147,7 +147,7 @@ private fn xhci_ring_lock(lock: *SpinLock @ address) -> XhciRingGuard[address]
 }
 
 private fn xhci_ring_unlock(guard: sink XhciRingGuard[address],
-                            lock: *SpinLock @ address) {
+                            lock: &SpinLock @ address) {
     spinlock_release(guard.held, lock);
 }
 

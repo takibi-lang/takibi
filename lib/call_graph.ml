@@ -179,6 +179,13 @@ let canonical (tokens : token list) =
     Buffer.add_string buf tok.text; tok.word) false tokens);
   Buffer.contents buf
 
+(* A definition from its `fn` on: the parenthesis of `private(module) fn` opens
+   no parameter list (GitHub issue #2137). *)
+let rec from_fn = function
+  | tok :: _ as tokens when tok.text = "fn" -> tokens
+  | _ :: rest -> from_fn rest
+  | [] -> []
+
 (* "name: type" for each parameter between the definition's first
    parenthesis and its match, split at commas outside any bracket. *)
 let params_of (tokens : token list) =
@@ -198,7 +205,7 @@ let params_of (tokens : token list) =
             | _ -> depth in
           split depth (tok :: current) acc rest
   in
-  split 0 [] [] (to_paren tokens)
+  split 0 [] [] (to_paren (from_fn tokens))
   |> List.map (function
     | name :: colon :: ty when colon.text = ":" -> name.text ^ ": " ^ canonical ty
     | other -> canonical other)
@@ -228,7 +235,7 @@ let returns_of (tokens : token list) =
             | ")" | "]" | "}" -> depth - 1
             | _ -> depth in
           collect depth (tok :: acc) rest in
-  match after_params 0 tokens with
+  match after_params 0 (from_fn tokens) with
   | arrow :: rest when arrow.text = "->" ->
       (match collect 0 [] rest with [] -> "-" | ty -> canonical ty)
   | _ -> "-"

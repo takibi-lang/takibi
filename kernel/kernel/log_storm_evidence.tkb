@@ -63,7 +63,7 @@ private fn log_storm_write_share(round: usize) -> bool !{unsafe} {
 // the whole count out while CPU 1 ticked and a later writer was still
 // masked. Each online secondary's window runs on its own ticks in turn, so
 // the wait ends early only once every one of them has had its budget.
-private fn log_storm_wait_peers(cell: *AtomicWord, value: usize) -> bool
+private fn log_storm_wait_peers(cell: &AtomicWord, value: usize) -> bool
         !{unsafe} {
     let online: usize = kernel_online_core_count();
     for cpu: usize in 1..<KERNEL_MAX_CORES {

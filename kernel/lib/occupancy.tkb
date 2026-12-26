@@ -208,7 +208,7 @@ fn world_stop_interrupt_hold() !{interrupt, unsafe} {
     world_stop_hold(&kernel_world_stop);
 }
 
-private fn world_stop_hold(stop: *WorldStop @ id) !{interrupt, unsafe} {
+private fn world_stop_hold(stop: &WorldStop @ id) !{interrupt, unsafe} {
     let generation: usize =
         atomic_word_load(&(*stop).requested);
     if (generation == 0) { return; }
@@ -248,7 +248,7 @@ must_use variant WorldStopClaimResult {
     StopHeld;
 }
 
-private fn world_stop_claim_as(stop: *WorldStop @ id, holder: usize)
+private fn world_stop_claim_as(stop: &WorldStop @ id, holder: usize)
         -> WorldStopClaimResult !{unsafe} {
     match atomic_word_compare_swap(&(*stop).claimed, 0, holder) {
         CasResult::Swapped => { return WorldStopClaimResult::Acquired; }
@@ -261,13 +261,13 @@ private fn world_stop_claim_as(stop: *WorldStop @ id, holder: usize)
     }
 }
 
-private fn world_stop_claim(stop: *WorldStop @ id)
+private fn world_stop_claim(stop: &WorldStop @ id)
         -> WorldStopClaimResult !{unsafe} {
     return world_stop_claim_as(stop, WORLD_STOP_CLAIM_STOP);
 }
 
 #[test_only]
-private fn world_stop_begin_config(stop: *WorldStop @ id, cores: usize,
+private fn world_stop_begin_config(stop: &WorldStop @ id, cores: usize,
                                    spins: usize, notify: bool,
                                    stale_ack_probe: bool)
         -> WorldStopResult[id] !{unsafe} {
@@ -285,7 +285,7 @@ private fn world_stop_begin_config(stop: *WorldStop @ id, cores: usize,
 }
 
 // The caller owns the claim gate, including on every refusal return.
-private fn world_stop_begin_claimed(stop: *WorldStop @ id, mask: usize,
+private fn world_stop_begin_claimed(stop: &WorldStop @ id, mask: usize,
                                     spins: usize, notify: bool,
                                     stale_ack_probe: bool, debug: bool)
         -> WorldStopResult[id] !{unsafe} {
@@ -350,7 +350,7 @@ private fn world_stop_begin_claimed(stop: *WorldStop @ id, mask: usize,
 }
 
 #[test_only]
-fn world_stop_begin(stop: *WorldStop @ id, cores: usize, spins: usize)
+fn world_stop_begin(stop: &WorldStop @ id, cores: usize, spins: usize)
         -> WorldStopResult[id] !{unsafe} {
     return world_stop_begin_config(stop, cores, spins, true, false);
 }
@@ -457,7 +457,7 @@ private fn world_stop_machine_begin_kind(spins: usize, debug: bool)
 
 private inline fn cpu_participants_end(participants: sink CpuParticipants[id]) {}
 
-fn machine_stop_release(machine: sink MachineStopped[id], stop: *WorldStop @ id)
+fn machine_stop_release(machine: sink MachineStopped[id], stop: &WorldStop @ id)
         !{unsafe} {
     let irq_flags: usize = machine.irq_flags;
     cpu_participants_end(machine.participants);
@@ -465,7 +465,7 @@ fn machine_stop_release(machine: sink MachineStopped[id], stop: *WorldStop @ id)
     mutex_irq_restore(irq_flags);
 }
 
-fn machine_stop_partial_release(pending: sink MachineStopPartial[id], stop: *WorldStop @ id)
+fn machine_stop_partial_release(pending: sink MachineStopPartial[id], stop: &WorldStop @ id)
         !{unsafe} {
     let irq_flags: usize = pending.irq_flags;
     world_stop_partial_release(pending.partial, stop);
@@ -593,7 +593,7 @@ must_use variant WorldStopClaimProbeResult {
 // a broken claim invariant; it never authorizes another inspection.
 #[test_only]
 fn world_stop_busy_claim_probe(stopped: borrow WorldStopped[id],
-                               stop: *WorldStop @ id)
+                               stop: &WorldStop @ id)
         -> WorldStopClaimProbeResult !{unsafe} {
     match world_stop_claim(stop) {
         WorldStopClaimResult::Acquired => { return WorldStopClaimProbeResult::UnexpectedUnclaimed; }
@@ -607,7 +607,7 @@ fn world_stop_busy_claim_probe(stopped: borrow WorldStopped[id],
 // absence of an acknowledgement is not silently promoted to a full token.
 #[test_only]
 fn world_stop_begin_nonack_probe(
-        stop: *WorldStop @ id, cores: usize, spins: usize)
+        stop: &WorldStop @ id, cores: usize, spins: usize)
         -> WorldStopResult[id] !{unsafe} {
     return world_stop_begin_config(stop, cores, spins, false, false);
 }
@@ -616,12 +616,12 @@ fn world_stop_begin_nonack_probe(
 // deliberately impersonates a late peer write rather than sending an SGI.
 #[test_only]
 fn world_stop_begin_stale_ack_probe(
-        stop: *WorldStop @ id, cores: usize, spins: usize)
+        stop: &WorldStop @ id, cores: usize, spins: usize)
         -> WorldStopResult[id] !{unsafe} {
     return world_stop_begin_config(stop, cores, spins, false, true);
 }
 
-private fn world_stop_resume(stop: *WorldStop @ id)
+private fn world_stop_resume(stop: &WorldStop @ id)
         !{unsafe, changes_witness_WorldStopped, changes_witness_WorldStopPartial,
           changes_witness_MachineStopped, changes_witness_MachineStopPartial,
           changes_witness_CpuParticipants, changes_witness_CpuStart,
@@ -644,7 +644,7 @@ private inline fn world_stop_partial_end(partial: sink WorldStopPartial[id]) {}
 
 #[test_only]
 fn world_stop_release(stopped: sink WorldStopped[id],
-                      stop: *WorldStop @ id) !{unsafe} {
+                      stop: &WorldStop @ id) !{unsafe} {
     world_stopped_end(stopped);
     world_stop_resume(stop);
 }
@@ -657,7 +657,7 @@ linear struct WorldResumeTick[stop: addr, peer: usize] {
 }
 #[test_only]
 fn world_stop_release_for_tick(stopped: sink WorldStopped[id],
-                               stop: *WorldStop @ id,
+                               stop: &WorldStop @ id,
                                peer: {0..<KERNEL_MAX_CORES as usize} @ p)
         -> WorldResumeTick[id, p] !{unsafe} {
     let mut baseline: PeerTickStamp[p] = peer_tick_stamp(peer);
@@ -676,7 +676,7 @@ fn world_resume_tick_observed(ticket: borrow WorldResumeTick[id, p]) -> bool !{u
 fn world_resume_tick_cancel(ticket: sink WorldResumeTick[id, p]) {}
 
 fn world_stop_partial_release(partial: sink WorldStopPartial[id],
-                              stop: *WorldStop @ id) !{unsafe} {
+                              stop: &WorldStop @ id) !{unsafe} {
     world_stop_partial_end(partial);
     world_stop_resume(stop);
 }
@@ -689,7 +689,7 @@ fn world_stop_reporter_word(which: usize) -> usize !{unsafe} {
     return world_stop_word_of(&kernel_world_stop, which);
 }
 
-private fn world_stop_word_of(stop: *WorldStop @ id, which: usize) -> usize
+private fn world_stop_word_of(stop: &WorldStop @ id, which: usize) -> usize
         !{unsafe} {
     if (which == 0) { return atomic_word_load(&(*stop).claimed); }
     if (which == 1) { return atomic_word_load(&(*stop).owner); }
@@ -701,7 +701,7 @@ fn world_stop_reporter_ack(cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize
     return world_stop_ack_of(&kernel_world_stop, cpu);
 }
 
-private fn world_stop_ack_of(stop: *WorldStop @ id,
+private fn world_stop_ack_of(stop: &WorldStop @ id,
                              cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize
         !{unsafe} {
     return atomic_word_load(&(*stop).ack[cpu]);
@@ -727,7 +727,7 @@ private fn occupancy_cpu() -> {0..<KERNEL_MAX_CORES as usize} {
 // and, more to the point here, so a drain that sees 0 is seeing a core
 // that has really finished.
 #[test_only]
-fn occupancy_enter(region: *Occupancy @ id) -> Occupying[id] !{unsafe} {
+fn occupancy_enter(region: &Occupancy @ id) -> Occupying[id] !{unsafe} {
     let cpu: {0..<KERNEL_MAX_CORES as usize} = occupancy_cpu();
     atomic_word_store(&(*region).inside[cpu], 1);
     let mut visit: Occupying[id] = { cpu };
@@ -735,7 +735,7 @@ fn occupancy_enter(region: *Occupancy @ id) -> Occupying[id] !{unsafe} {
 }
 
 #[test_only]
-fn occupancy_leave(visit: sink Occupying[id], region: *Occupancy @ id)
+fn occupancy_leave(visit: sink Occupying[id], region: &Occupancy @ id)
         !{unsafe} {
     let cpu: usize = visit.cpu;
     if (cpu < KERNEL_MAX_CORES) {
@@ -750,7 +750,7 @@ fn occupancy_leave(visit: sink Occupying[id], region: *Occupancy @ id)
 // a deadline converts it; a caller without one picks a number and lives
 // with `Busy`.
 #[test_only]
-fn occupancy_drain(region: *Occupancy @ id, spins: usize)
+fn occupancy_drain(region: &Occupancy @ id, spins: usize)
         -> OccupancyDrainResult[id] !{unsafe} {
     let mut remaining: usize = spins;
     let mut empty: bool = false;
