@@ -2,11 +2,11 @@
   "date": "2026-12-26",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "6488fd3e1f58f483faed9dcdfbfbb6514f0533757a52d6dea78754d4c57c6a21",
-  "workload": "The whole stack on main f5e480966: linked QEMU and RPi5 kernels, self-test and production, against f5e480966 (scripts/space_delta.py), and the riscv32 core lane's images against the stack before the join.",
+  "source_sha256": "78bba0945b6aff2afbcbf8aa79b8c0a80ee08da34f05f85c41cd39c35139f3a5",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d9044acc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-26 incremental/measured). Linked kernels, scripts/space_delta.py against 1162fa1e4: the lock sampler stops in images without the boot report, the block cache has one write count per bucket and one for all, and a descriptor lookup pins its context once (#2591).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. arm64: text +12492 bytes (QEMU) and +11876 (RPi5), ext2_file_maps (4992 bytes) the largest new object. riscv32 core image: text and read-only data +16148 bytes and BSS +9856, all of it main's: one set of block_store, and file_lock_cell. The join adds no page pool, allocation class or lifetime.",
-  "next_trigger": "A block device on the SoC's board, a second hart, the page cache of #2369, or another change that adds storage, an allocation class or a feature."
+  "assessment": "Smaller everywhere. Test kernels: text QEMU 997456 to 997128 bytes and RPi5 4455028 to 4454668; production text QEMU 746540 to 746280 and RPi5 4203336 to 4203040; data 8 bytes more in each. block_cache_writes goes from 2048 to 512 bytes, with one new word for all writes; the end of the QEMU image moves down by 32 KiB (0x41290000 to 0x41288000), RPi5's does not move. riscv32 core image: text 1689428 to 1689084, BSS 1149272 to 1148504. No new pool, allocation class or lifetime.",
+  "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
