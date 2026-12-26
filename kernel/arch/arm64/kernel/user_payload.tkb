@@ -2247,7 +2247,9 @@ private fn maps_probe_child(child: usize, status: usize) !{unsafe} {
     payload_put_u64(word[0..<8], 0xFF);
     let base: *u8 = word as *u8;
     fail_if(src_loc(), svc5(260, child, ptr_of(base, 0), 0, 0, 0) != child);
-    fail_if(src_loc(), (payload_read_u64(base, 0) & 0xFFFFFFFF) != status);
+    // Without the core-dump flag: a host whose core_pattern is a pipe sets it
+    // whatever the core limit is, and this kernel writes no core.
+    fail_if(src_loc(), (payload_read_u64(base, 0) & 0xFFFFFF7F) != status);
 }
 
 fn maps_probe() !{unsafe} {
