@@ -2,11 +2,11 @@
   "date": "2026-12-26",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "5f76f412fcb8fd125ba9c1b1f2727a2768b96ad78426a9ef4875dab423b3d2ee",
-  "workload": "Pull requests #2586, #2587 and #2594 merged on e9d92e8d7: the linked QEMU and RPi5 kernels against those of e9d92e8d7.",
+  "source_sha256": "56ded358186224ac4fe4df3c1f61157e1326177c85f3cbe2d7eb2027cfcad8d0",
+  "workload": "Pull requests #2613 to #2616 merged on 7dfb8ebec: the linked QEMU and RPi5 kernels against those of 7dfb8ebec.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. The syscall scratch grows from 11696 to 76208 bytes for four cores, which are paths of 4095 bytes that the kernel stack no longer holds. An address space with mappings has a chunk of four pages for its maps, and an exec holds up to 33 pages for its strings. Production text grows by 7268 bytes on QEMU and 9732 on the RPi5.",
-  "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
+  "assessment": "Accepted. One new pool holds a thread group for each process, two in a page; its contents were in the process record. Production text grows by 4940 bytes on QEMU and 4476 on the RPi5, data by 24 bytes, BSS not at all.",
+  "next_trigger": "Threads that share these records (#2617), or another kernel change that adds storage, an allocation class or a feature."
 }

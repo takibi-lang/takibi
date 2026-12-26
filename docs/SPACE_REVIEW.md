@@ -3721,3 +3721,23 @@ bitmaps. The chunk goes back with the address space. An exec holds the pages of
 its strings, one for an ordinary exec and 33 at most, until the new image is
 mapped, and truncate holds one page for its path. No other pool or lifetime is
 added. Adopted.
+
+## Pull requests #2613 to #2616, on 7dfb8ebec (linked images)
+
+`scripts/space_delta.py 7dfb8ebec`:
+
+| Image | text | data | bss |
+| --- | ---: | ---: | ---: |
+| QEMU test | +5052 | +24 | 0 |
+| QEMU production | +4940 | +24 | 0 |
+| RPi5 test | +4492 | +24 | 0 |
+| RPi5 production | +4476 | +24 | 0 |
+
+One new pool, thread_group_pool, is the 24 bytes of data. Each process has one
+record in it with its signals, action table and umask, which were in the process
+record before; a page holds two. The record goes back with the last process
+record that names it, and an empty page goes back to the allocator. The image
+record and the program break moved to the address space, which already had a
+record of its own. usable_ram_start does not move. The pools were not sampled in
+a boot; the step to real threads (#2617) is the workload that shares these
+records. Adopted.
