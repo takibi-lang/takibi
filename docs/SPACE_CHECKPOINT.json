@@ -2,11 +2,11 @@
   "date": "2026-12-25",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "6a40d8732db41a8dda106fab398512165b8921958adeb57b0e17dca016e0357a",
-  "workload": "Pull requests #2548 and #2552 to #2558 merged on 5f3b35b3b: the linked QEMU and RPi5 kernels against those of 5f3b35b3b.",
+  "source_sha256": "8e068d88d39cd2c042dd9b7cb76b324246e419371b1af4394c095b41a3b9b09b",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto f5e48096: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). The riscv32 line on main 5f3b35b3b, #2521 (the ext2 file map) with it: linked QEMU and RPi5 kernels, self-test and production, against 5f3b35b3b, and the riscv32 core lane's images against the line before the join.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted as a stopgap until the page cache of #2369. A static store of disk blocks takes 16.25 MiB of bss on both arm64 kernels, and usable_ram_start moves up by 0x1040000 on QEMU and 0x1080000 on the RPi5. Production text grows by 11444 bytes on QEMU and 21900 on the RPi5, 10198 of these the USB provisioning image. The record lock table adds 3088 bytes.",
-  "next_trigger": "The page cache of #2369, or the next kernel change that adds storage, an allocation class or a feature."
+  "assessment": "Accepted. arm64: text +4512 bytes (QEMU) and +4792 (RPi5), BSS +4992 for ext2_file_maps (1248 for each of four ext2 slots), the allocator starts where it did. riscv32: text and read-only data +9532 bytes in the kernel image, BSS unchanged. The join adds no page pool, allocation class or lifetime.",
+  "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
