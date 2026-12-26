@@ -15,18 +15,18 @@
 
     .section .text, "ax"
 
-/* caller_frame_address() -> usize: the caller's s0. */
+/* caller_frame_address_asm() -> usize: the caller's s0. */
     .balign 4
-    .globl caller_frame_address
-    .type caller_frame_address, @function
-caller_frame_address:
+    .globl caller_frame_address_asm
+    .type caller_frame_address_asm, @function
+caller_frame_address_asm:
     mv    a0, s0
     ret
 
-/* caller_stack_address() -> usize: the caller's sp. */
+/* caller_stack_address_asm() -> usize: the caller's sp. */
     .balign 4
-    .globl caller_stack_address
-    .type caller_stack_address, @function
-caller_stack_address:
+    .globl caller_stack_address_asm
+    .type caller_stack_address_asm, @function
+caller_stack_address_asm:
     mv    a0, sp
     ret

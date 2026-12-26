@@ -17,7 +17,7 @@ fn point_sum(p: *Point) -> i32 {
     return p.x + p.y;
 }
 
-fn point_swap(p: *Point) {
+fn point_swap(p: &mut Point) {
     let tmp: i32 = p.x;
     p.x = p.y;
     p.y = tmp;

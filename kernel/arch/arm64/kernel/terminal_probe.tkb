@@ -33,8 +33,8 @@ private fn terminal_probe_word(bytes: borrow [u8; 40..], field: {0..<4 as usize}
 // user_payload_asm.S (sigchld_probe_*), which record si_signo, si_code and
 // si_pid of the frame the kernel built, through TPIDR_EL0.
 extern fn sigchld_probe_arm(record: usize);
-extern fn sigchld_probe_handler_address() -> usize;
-extern fn sigchld_probe_restorer_address() -> usize;
+extern fn sigchld_probe_handler_address_asm() -> usize;
+extern fn sigchld_probe_restorer_address_asm() -> usize;
 
 private fn terminal_probe_u64(bytes: borrow [u8; 32..], field: {0..<4 as usize},
                               word: usize) {
@@ -99,7 +99,7 @@ private fn terminal_probe_expect(bytes: borrow []const u8, cpu: usize) {
 
 // Waits for a committed line without taking it, then asks FIONREAD for its
 // length. The word starts as all ones so that a short store shows.
-private fn terminal_probe_readable(expected: usize) {
+private fn terminal_probe_readable(expected: usize) !{unsafe} {
     // struct pollfd: fd 0, events POLLIN, revents.
     let mut poll: [u8; 8] = { 0, 0, 0, 0, 1, 0, 0, 0 };
     let mut count: [u8; 4] = { 0xFF, 0xFF, 0xFF, 0xFF };
@@ -110,7 +110,7 @@ private fn terminal_probe_readable(expected: usize) {
     }
 }
 
-fn terminal_probe() {
+fn terminal_probe() !{unsafe} {
     // Input-generated signals address the foreground group. Keep this probe
     // out of the launching shell's session before exercising those signals.
     if (svc5(157, 0, 0, 0, 0, 0) >= TERMINAL_PROBE_ERROR) { terminal_probe_fail(src_loc()); }
@@ -259,14 +259,15 @@ fn terminal_probe() {
         terminal_probe_expect(bs"\n", cpu);
         // GitHub issue #895: ^C is left pending for an SA_SIGINFO handler,
         // which the unmask below runs; QUIT and SUSP are consumed first.
+        // `record` lives past that handler.
         let mut record: [u8; 40];
         for index: usize in 0..<40 { record[index] = 0; }
-        sigchld_probe_arm(record as *u8 as usize);
+        unsafe { sigchld_probe_arm(record as *u8 as usize); }
         let mut action: [u8; 32];
         for index: usize in 0..<32 { action[index] = 0; }
-        terminal_probe_u64(action as [u8; 32..], 0, sigchld_probe_handler_address());
+        terminal_probe_u64(action as [u8; 32..], 0, unsafe { sigchld_probe_handler_address_asm() });
         terminal_probe_u64(action as [u8; 32..], 1, 0x04000004);
-        terminal_probe_u64(action as [u8; 32..], 2, sigchld_probe_restorer_address());
+        terminal_probe_u64(action as [u8; 32..], 2, unsafe { sigchld_probe_restorer_address_asm() });
         if (svc5(134, 2, action as *u8 as usize, 0, 8, 0) != 0) { terminal_probe_fail(src_loc()); }
         let mut waited: [u8; 8];
         for index: usize in 0..<8 { waited[index] = mask[index]; }

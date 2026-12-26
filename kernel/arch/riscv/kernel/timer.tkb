@@ -56,11 +56,11 @@ fn riscv_software_interrupt_enable() {
 }
 
 fn riscv_interrupts_on() {
-    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+    csrsi_sstatus_sie();
 }
 
 fn riscv_interrupts_off() !{masks_irq} {
-    csrw_sstatus(csrr_sstatus() & (RISCV_HALF_MAX ^ RISCV_SSTATUS_SIE));
+    csrci_sstatus_sie();
 }
 
 // Park the hart for good: `while (true) { riscv_park_wait(); }`. Never in

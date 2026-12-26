@@ -20,6 +20,10 @@ type t = {
 let all = [
   { name = "atomic_load_acquire"; operation = Load; ordering = Acquire };
   { name = "atomic_store_release"; operation = Store; ordering = Release };
+  (* GitHub issue #2182: a flag or a note that one CPU's own interrupt shares
+     with the code it takes needs no order, only one whole access. *)
+  { name = "atomic_load_relaxed"; operation = Load; ordering = Relaxed };
+  { name = "atomic_store_relaxed"; operation = Store; ordering = Relaxed };
   { name = "atomic_swap_acquire"; operation = Exchange; ordering = Acquire };
   { name = "atomic_fetch_add_relaxed"; operation = Fetch_add;
     ordering = Relaxed };
@@ -65,6 +69,8 @@ let ordering_name = function
 let cell_ops = [
   ("atomic_word_load", "atomic_load_acquire");
   ("atomic_word_store", "atomic_store_release");
+  ("atomic_word_load_relaxed", "atomic_load_relaxed");
+  ("atomic_word_store_relaxed", "atomic_store_relaxed");
   ("atomic_word_swap", "atomic_swap_acquire");
   ("atomic_word_fetch_add", "atomic_fetch_add_relaxed");
   ("atomic_word_compare_exchange", "atomic_compare_exchange_acquire");

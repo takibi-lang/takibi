@@ -1,0 +1,16 @@
+// GitHub issue #2550: a `tx` region that the device reads while the CPU stores
+// entries into it, such as xHCI's DCBAA. `make modelcheck` checks that the
+// generated model passes, and that the model without the clean of a store
+// (--internal-tla-omit-cache store) violates Safety.
+protocol LiveTable[inst: usize] retains region(u8)[b, n] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+
+    transition start(Ready) -> Live[fresh req];
+    observe reset(Live[req]) -> Quiet[req] quiesces | Running;
+    transition reclaim(Live[req], Quiet[req]) -> Ready;
+
+    property disjoint;
+    model cells 2;
+}

@@ -31,7 +31,7 @@ let none = { bytes = None; zero = None; owned = None; publish = None }
 (* The declarations a named type stands for. *)
 type names = {
   fields : string -> (string * Ast.type_expr) list option;
-  enum : string -> (bool * int list) option;
+  enum : string -> (bool * Exact_int.integer list) option;
     (* Whether the enum is non-exhaustive, and the values of its cases. *)
   variant : string -> Ast.type_expr list ->
             (string * Ast.type_expr option) list option;
@@ -68,15 +68,15 @@ let of_type ?(zero_variant = true) (names : names) (ty : Ast.type_expr) : t =
     | TypeU16Be | TypeU32Be | TypeVoid -> none
     | TypeBool -> claim "a bool field"
     | TypeSrcLoc -> claim "a SrcLoc field"
-    | TypeRefined (lo, hi, _, _) ->
+    | TypeRefined (lo, hi, _, _) [@catch_all "the bounds decide; every base is an integer"] ->
         let zero =
           if lo <= 0 && 0 < hi then None
           else Some (Printf.sprintf "a refined integer {%d..<%d} excludes 0" lo hi) in
         claim ?zero "a refined integer field"
-    | TypeMultiple _ -> claim "a multiple(N) integer field"
+    | TypeMultiple _ [@catch_all "every base is an integer"] -> claim "a multiple(N) integer field"
     | TypeSingleton (base, StaticInt 0) ->
         claim ?zero:(go seen base).zero "a singleton integer field"
-    | TypeSingleton (_, _) ->
+    | TypeSingleton (_, _) [@catch_all "a known value other than 0, whatever its type"] ->
         claim ~zero:"a singleton integer other than 0" "a singleton integer field"
     (* An opaque handle is a permission. Any other raw pointer is raw data:
        what it points at is trusted where it is dereferenced. *)
@@ -84,12 +84,12 @@ let of_type ?(zero_variant = true) (names : names) (ty : Ast.type_expr) : t =
         (match pointee with
          | TypeNamed name when names.handle name ->
              permission "an affine or linear handle"
-         | _ -> none) [@warning "-4"]
-    | TypeRef _ | TypeRefMut _ ->
+         | _ [@catch_all "raw data, whatever it points at"] -> none) [@warning "-4"]
+    | (TypeRef _ | TypeRefMut _) [@catch_all "the claim is about the pointer"] ->
         claim ~zero:"a reference (zero is null)" "a reference field"
-    | TypeFn _ ->
+    | TypeFn _ [@catch_all "the claim is about the pointer"] ->
         claim ~zero:"a function pointer (zero is null)" "a function pointer field"
-    | TypeSlice (_, least, _) ->
+    | TypeSlice (_, least, _) [@catch_all "the claim is about the pointer and the length"] ->
         let zero =
           if least = 0 then None
           else Some (Printf.sprintf
@@ -100,12 +100,13 @@ let of_type ?(zero_variant = true) (names : names) (ty : Ast.type_expr) : t =
         go seen inner
     | TypeTuple parts ->
         List.fold_left (fun acc part -> join acc (go seen part)) none parts
-    | TypeExists (_, _, body) -> go seen body
+    | TypeExists (_, _, body) [@catch_all "the sort is erased; the body is stored"] -> go seen body
     | TypeView _ -> permission "an erased view"
     | TypeVariant (name, _, args) -> variant seen name args
     | TypeNamed name | TypeIndexed (name, _) -> named seen name
     (* Resolved by Monomorphize before any of these questions is asked. *)
-    | TypeKind | TypeGenericInst _ | TypeIntLit _ | TypeArraySym _ | TypeSliceSym _ ->
+    | (TypeKind | TypeGenericInst _ | TypeIntLit _ | TypeArraySym _ | TypeSliceSym _)
+      [@catch_all "refused whole"] ->
         let why = "a type that is not resolved here" in
         claim ~zero:why why
   (* Zero is the tag of the first case. *)
@@ -128,7 +129,7 @@ let of_type ?(zero_variant = true) (names : names) (ty : Ast.type_expr) : t =
     match names.enum name with
     | Some (true, _) -> none
     | Some (false, values) ->
-        let zero = if List.mem 0 values then None
+        let zero = if List.mem Exact_int.zero values then None
           else Some (Printf.sprintf "exhaustive enum '%s' has no 0 case" name) in
         claim ?zero (Printf.sprintf "exhaustive enum '%s'" name)
     | None ->

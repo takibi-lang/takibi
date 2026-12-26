@@ -12,8 +12,9 @@ must_use generic variant Snapshot(T: type) { Unpublished; Copied(*T); }
 struct publish Event { seq: usize; code: usize; }
 struct publish Pair { seq: usize; left: u8; right: u8; }
 
-fn copy_of(T: type, src: *T, dst: *T) -> Snapshot(T) {
-    if (publish_copy(src, dst) == 0) { return Snapshot::Unpublished; }
+fn copy_of(T: type, src: *T, dst: *T) -> Snapshot(T) !{unsafe} {
+    // Raw writes (#2158): the target is the caller's own local.
+    if (unsafe { publish_copy(src, dst) } == 0) { return Snapshot::Unpublished; }
     return Snapshot::Copied(dst);
 }
 

@@ -26,7 +26,8 @@
 // cell. Three separate compile errors follow, none of which needed a
 // convention:
 //
-//   - reaching the value with no guard is a missing argument;
+//   - reaching the value with no guard is a missing argument, and inside
+//     this file `guarded_by(lock)` asks for it at each access;
 //   - reaching it with ANOTHER cell's guard is a static value mismatch,
 //     because `[cell: addr]` carries the identity of the cell that minted
 //     it (issue #351's mechanism, unchanged);
@@ -78,7 +79,8 @@
 // - NO READER/WRITER DISTINCTION. Guarded load/store take the same exclusion,
 //   and locked_cell_record hands out a `&mut T`; a read-only holder gets the same exclusion a writer does.
 // - THE _boot COPIES ARE AN ESCAPE HATCH and are `!{unsafe}` so that
-//   every use is visible in the trusted-base inventory. It exists for the
+//   every use is visible in the trusted-base inventory. Each makes an
+//   unlocked guard of its own. It exists for the
 //   MMU-off window, where a lock cannot be taken at all (spin_lock is
 //   `!{requires_mmu}`: AArch64 has no exclusives on Device-typed memory)
 //   and does not need to be, since that code runs before PSCI has been
@@ -100,7 +102,7 @@ use "kernel/lib/task_mutex.tkb";
 
 generic struct LockedCell(T: type) {
     // First, on purpose. See "WHY THE VALUE IS THE FIRST FIELD" above.
-    private value: T;
+    private value: T guarded_by(lock);
     private lock: Mutex;
 }
 
@@ -114,8 +116,9 @@ fn locked_cell_initial(T: type, value: T) -> LockedCell(T) {
 
 // Private: only this file may mint one, which is what makes "you hold a
 // guard" mean "you called locked_cell_take". `[cell: addr]` is the
-// identity of the cell it came from.
-private linear struct LockedCellGuard[cell: addr] {
+// identity of the cell it came from, and `guards` says which lock of that
+// cell it holds. That the function below takes that lock is trusted.
+private linear struct LockedCellGuard[cell: addr] guards(LockedCell.lock) {
     private flags: usize;
 }
 
@@ -140,12 +143,12 @@ fn locked_cell_give(T: type, cell: &LockedCell(T) @ id,
 // The value as a record (GitHub issue #2476), for a T that is a struct whose
 // parts are passed on by `&mut`. A field access through it is not a raw
 // access. The compiler ties the result to the guard, so it cannot be used
-// after the give, and refuses another cell's guard. The cast is trusted for
-// one thing: the reference is exclusive while it is used. The lock excludes
-// other CPUs; that the holder makes no second reference is its own part.
+// after the give, and refuses another cell's guard. The lock excludes other
+// CPUs, and the compiler refuses a second reference of the holder while this
+// one is used (#2509).
 inline fn locked_cell_record(T: type, g: borrow LockedCellGuard[id],
-                             cell: *LockedCell(T) @ id) -> &mut T @ id !{unsafe} {
-    return unsafe { &(*cell).value };
+                             cell: &LockedCell(T) @ id) -> &mut T @ id {
+    return &guarded_ref(g, cell.value);
 }
 
 // A guard without the lock, for the windows that cannot take it: the
@@ -155,8 +158,9 @@ inline fn locked_cell_record(T: type, g: borrow LockedCellGuard[id],
 //
 // GitHub issue #2227: a type of its own, because it masks no interrupt: an
 // `!{interrupt}` call under it needs another proof. The accessors above
-// refuse it, and neither guard can be given back as the other.
-private linear struct LockedCellUnlocked[cell: addr] {
+// refuse it, and neither guard can be given back as the other. It names the
+// same lock, because it stands for it: nobody else can hold the cell then.
+private linear struct LockedCellUnlocked[cell: addr] guards(LockedCell.lock) {
     private unit: usize;
 }
 
@@ -169,23 +173,26 @@ fn locked_cell_take_unlocked(T: type, cell: &LockedCell(T) @ id)
 fn locked_cell_give_unlocked(T: type, cell: &LockedCell(T) @ id,
                              g: sink LockedCellUnlocked[id]) !{unsafe} {}
 
+// Ends such a guard inside this file, as part of a value copy below.
+private inline fn locked_cell_end_unlocked(g: sink LockedCellUnlocked[id]) {}
+
 // The value as a record under a guard taken without the lock. What excludes
 // other CPUs is whatever justified locked_cell_take_unlocked.
 inline fn locked_cell_record_unlocked(T: type, g: borrow LockedCellUnlocked[id],
-                                      cell: *LockedCell(T) @ id) -> &mut T @ id !{unsafe} {
-    return unsafe { &(*cell).value };
+                                      cell: &LockedCell(T) @ id) -> &mut T @ id {
+    return &guarded_ref(g, cell.value);
 }
 
 // Value operations do not export an alias. Both the guard and its cell are
 // borrowed for the operation, and their static cell identities must agree.
 fn locked_cell_load(T: type, g: borrow LockedCellGuard[id],
                     cell: borrow &LockedCell(T) @ id) -> T {
-    return (*cell).value;
+    return guarded_ref(g, cell.value);
 }
 
 fn locked_cell_store(T: type, g: borrow LockedCellGuard[id],
-                     cell: borrow &mut LockedCell(T) @ id, value: T) {
-    (*cell).value = value;
+                     cell: borrow &LockedCell(T) @ id, value: T) {
+    guarded_ref(g, cell.value) = value;
 }
 
 // Observability, and public for the same reason spin_lock_is_held is: a
@@ -238,12 +245,17 @@ fn guarded_field_give(g: sink GuardedFieldGuard[id], m: &TaskMutex @ id) {
 // negative control; ordinary PID minting uses guarded load/store instead.
 fn locked_cell_load_boot(T: type, cell: borrow &LockedCell(T) @ id)
         -> T !{unsafe} {
-    return (*cell).value;
+    let mut g: LockedCellUnlocked[id] = { 0 };
+    let mut value: T = guarded_ref(g, cell.value);
+    locked_cell_end_unlocked(g);
+    return value;
 }
 
-fn locked_cell_store_boot(T: type, cell: borrow &mut LockedCell(T) @ id,
+fn locked_cell_store_boot(T: type, cell: borrow &LockedCell(T) @ id,
                          value: T) !{unsafe} {
-    (*cell).value = value;
+    let mut g: LockedCellUnlocked[id] = { 0 };
+    guarded_ref(g, cell.value) = value;
+    locked_cell_end_unlocked(g);
 }
 
 // A reporter copies values without locking. This is not a consistent snapshot
@@ -251,5 +263,8 @@ fn locked_cell_store_boot(T: type, cell: borrow &mut LockedCell(T) @ id,
 // and exports no alias.
 fn locked_cell_load_reporter(T: type, cell: borrow &LockedCell(T) @ id)
         -> T !{unsafe} {
-    return (*cell).value;
+    let mut g: LockedCellUnlocked[id] = { 0 };
+    let mut value: T = guarded_ref(g, cell.value);
+    locked_cell_end_unlocked(g);
+    return value;
 }

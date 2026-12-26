@@ -43,8 +43,9 @@ PATH_REF = re.compile(r"(?:scripts|kernel/tests)/[A-Za-z0-9_./-]+")
 WORD = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 IMPORT = re.compile(r"^\s*(?:from\s+([A-Za-z_]\w*)\s+import|import\s+([A-Za-z_][\w, ]*))", re.M)
 # Read by a lane but not scanned: the key's own definition lists every keyed
-# script, and following it would make every lane need all of them.
-NOT_SCANNED = {"scripts/lane_inputs.json"}
+# script, and following it would make every lane need all of them; the trust
+# ledger names land.sh as a text that it reads, and starts no lane.
+NOT_SCANNED = {"scripts/lane_inputs.json", "scripts/check_trust_ledger.py"}
 # A make invocation in a script: `make`/`$MAKE`/`$(MAKE)` in command position
 # of a shell line, or "make" as the first element of a Python argv list.
 MAKE_LINE = re.compile(r"^(?:.*(?:^|[;&|(]|\bthen|\bdo|\belse)[ \t]*(?:env[ \t]+(?:\S+=\S*[ \t]+)*)?(?:make|\"?\$\{?MAKE\}?\"?|\$\(MAKE\))[ \t].*|.*\[[ \t]*[\"\']make[\"\'][ \t]*,.*)$", re.M)

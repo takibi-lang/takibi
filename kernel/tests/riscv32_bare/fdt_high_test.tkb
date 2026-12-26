@@ -7,21 +7,27 @@
 // fdt_high_line returns the line to print.
 
 use "kernel/boot/fdt.tkb";
+use "kernel/lib/atomic_word.tkb";
 
 const TREE_BYTES: usize = 512;
 const TREE_STRINGS: usize = 400;
-struct TreeBuffer align(8) { bytes: [u8; TREE_BYTES]; }
-let mut high_tree: TreeBuffer;
-let mut tree_at: usize;
+// In words of this target, 4 bytes each.
+private let mut high_tree: [AtomicWord; TREE_BYTES / 4] align(8);
+private let mut tree_at: AtomicWord;
 
+private fn tree_address() -> usize { return (&high_tree[0]) as usize; }
+
+private fn tree_seek(at: usize) { atomic_word_store(&tree_at, at); }
+
+// The next word, its highest byte first.
 private fn tree_word(value: u32) {
-    for i: usize in 0..<4 {
-        let at: usize = tree_at + i;
-        if (at < TREE_BYTES) {
-            high_tree.bytes[at] = (value >> (24 - (i as u32) * 8)) as u8;
-        }
+    let at: usize = atomic_word_load(&tree_at);
+    let word: usize = at / 4;
+    if (word < TREE_BYTES / 4) {
+        atomic_word_store(&high_tree[word],
+            ((value >> 24) | ((value >> 8) & 0xFF00) | ((value << 8) & 0xFF0000) | (value << 24)) as usize);
     }
-    tree_at = tree_at + 4;
+    tree_seek(at + 4);
 }
 
 private fn tree_wide(value: u64) {
@@ -46,13 +52,13 @@ private fn tree_reg(base: u64, size: u64) {
 // size is 0).
 private fn tree_build(ram: u64, ram_size: u64, device: u64,
                       reserved: u64, reserved_size: u64) {
-    for i: usize in 0..<TREE_BYTES { high_tree.bytes[i] = 0; }
-    tree_at = 40;
+    for i: usize in 0..<TREE_BYTES / 4 { atomic_word_store(&high_tree[i], 0); }
+    tree_seek(40);
     if (reserved_size != 0) {
         tree_wide(reserved);
         tree_wide(reserved_size);
     }
-    tree_at = 72;
+    tree_seek(72);
     tree_word(1); tree_word(0);
     tree_prop(4, 0); tree_word(2);
     tree_prop(4, 15); tree_word(2);
@@ -70,12 +76,16 @@ private fn tree_build(ram: u64, ram_size: u64, device: u64,
     tree_word(2);
     tree_word(2);
     tree_word(9);
-    let end: usize = tree_at;
+    let end: usize = atomic_word_load(&tree_at);
     // At these offsets of the strings block: 0, 15, 27, 39, 43, 54.
-    let names: [const u8; 63..] =
-        bs"#address-cells\0#size-cells\0device_type\0reg\0compatible\0rng-seed\0";
-    for i: usize in 0..<63 { high_tree.bytes[TREE_STRINGS + i] = names[i]; }
-    tree_at = 0;
+    let names: [const u8; 64..] =
+        bs"#address-cells\0#size-cells\0device_type\0reg\0compatible\0rng-seed\0\0";
+    tree_seek(TREE_STRINGS);
+    for i: usize in 0..<16 {
+        tree_word(((names[4 * i] as u32) << 24) | ((names[4 * i + 1] as u32) << 16) |
+                  ((names[4 * i + 2] as u32) << 8) | (names[4 * i + 3] as u32));
+    }
+    tree_seek(0);
     tree_word(0xd00dfeed);
     tree_word(TREE_BYTES as u32);
     tree_word(72);
@@ -91,7 +101,7 @@ private fn tree_build(ram: u64, ram_size: u64, device: u64,
 // The tree's only usable region is [base, base + size), or there is none if
 // size is 0.
 private fn tree_ram_is(base: usize, size: usize) -> bool !{unsafe} {
-    match fdt_detect_memory(&high_tree as usize) {
+    match fdt_detect_memory(tree_address()) {
         FdtMemoryResult::Invalid => { return false; }
         FdtMemoryResult::NotFound => { return size == 0; }
         FdtMemoryResult::Found(map) => {
@@ -108,7 +118,7 @@ private fn tree_ram_is(base: usize, size: usize) -> bool !{unsafe} {
 }
 
 private fn tree_device_is(base: usize) -> bool !{unsafe} {
-    match fdt_find_compatible_reg(&high_tree as usize, bs"dev") {
+    match fdt_find_compatible_reg(tree_address(), bs"dev") {
         FdtDeviceRegionResult::Invalid => { return base == 0; }
         FdtDeviceRegionResult::NotFound => { return false; }
         FdtDeviceRegionResult::Found(region) => { return region.base == base; }
@@ -116,7 +126,7 @@ private fn tree_device_is(base: usize) -> bool !{unsafe} {
 }
 
 private fn tree_seed_is(word0: u64, word1: u64) -> bool !{unsafe} {
-    match fdt_find_boot_seed(&high_tree as usize) {
+    match fdt_find_boot_seed(tree_address()) {
         FdtBootSeedResult::Missing => { return false; }
         FdtBootSeedResult::Found(seed) => {
             return seed.word0 == word0 && seed.word1 == word1;

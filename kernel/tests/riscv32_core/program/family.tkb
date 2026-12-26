@@ -32,31 +32,36 @@ const PID_LIMIT: usize = 100000;
 
 // siginfo_t (128 bytes), as waitid fills it: si_signo, si_errno, si_code,
 // si_pid, si_uid, si_status. The word after them must stay as it was.
-private let mut info: [u32; 32];
+private let mut info: [AtomicWord; 32];
 // struct rusage of rv32, 72 bytes, and a word after it.
-private let mut usage: [u32; 19];
-private let mut ends: [u32; 2];
-private let mut page: [u32; 1024] align(4096);
+private let mut usage: [AtomicWord; 19];
+private let mut ends: [AtomicWord; 2];
+private let mut page: [AtomicWord; 1024] align(4096);
+
+private fn info_word(k: {0..<32 as usize}) -> u32 { return atomic_word_load(&info[k]) as u32; }
+private fn usage_word(k: {0..<19 as usize}) -> u32 { return atomic_word_load(&usage[k]) as u32; }
+private fn page_word(k: {0..<1024 as usize}) -> usize { return atomic_word_load(&page[k]); }
+private fn pipe_end(k: {0..<2 as usize}) -> usize { return atomic_word_load(&ends[k]); }
 
 private fn yield_once() !{unsafe} {
-    let answer: usize = user_syscall(SYS_SCHED_YIELD, 0, 0, 0);
+    let answer: usize = unsafe { user_syscall(SYS_SCHED_YIELD, 0, 0, 0) };
 }
 
 private fn info_clear() {
-    for i: usize in 0..<32 { info[i] = UNTOUCHED; }
-    for i: usize in 0..<19 { usage[i] = UNTOUCHED; }
+    for i: usize in 0..<32 { atomic_word_store(&info[i], UNTOUCHED as usize); }
+    for i: usize in 0..<19 { atomic_word_store(&usage[i], UNTOUCHED as usize); }
 }
 
 private fn wait_for(kind: usize, pid: usize, options: usize) -> usize !{unsafe} {
     info_clear();
-    return user_syscall6(SYS_WAITID, kind, pid, (info as *u32) as usize, options,
-                         (usage as *u32) as usize, 0);
+    return unsafe { user_syscall6(SYS_WAITID, kind, pid, (&info[0]) as usize, options,
+                         (&usage[0]) as usize, 0) };
 }
 
 private fn info_is(signum: u32, code: u32, pid: usize, status: u32) -> bool {
-    return info[0] == signum && info[1] == 0 && info[2] == code &&
-           info[3] == pid as u32 && info[4] == 0 && info[5] == status &&
-           info[8] == UNTOUCHED;
+    return info_word(0) == signum && info_word(1) == 0 && info_word(2) == code &&
+           info_word(3) == pid as u32 && info_word(4) == 0 && info_word(5) == status &&
+           info_word(8) == UNTOUCHED;
 }
 
 private fn ended(pid: usize, status: u32) -> bool {
@@ -64,21 +69,22 @@ private fn ended(pid: usize, status: u32) -> bool {
 }
 
 private fn pipe_open() -> bool !{unsafe} {
-    return user_syscall(SYS_PIPE2, (ends as *u32) as usize, 0, 0) == 0;
+    return unsafe { user_syscall(SYS_PIPE2, (&ends[0]) as usize, 0, 0) } == 0;
 }
 
 private fn pipe_close() !{unsafe} {
-    let first: usize = user_syscall(SYS_CLOSE, ends[0] as usize, 0, 0);
-    let second: usize = user_syscall(SYS_CLOSE, ends[1] as usize, 0, 0);
+    let first: usize = fd_close(pipe_end(0));
+    let second: usize = fd_close(pipe_end(1));
 }
 
 // One byte, which carries nothing but the turn.
-private let mut turn: [u8; 1];
 private fn turn_give() -> bool !{unsafe} {
-    return user_syscall(SYS_WRITE, ends[1] as usize, (turn as *u8) as usize, 1) == 1;
+    let mut turn: [u8; 1] = { 0 };
+    return fd_write(pipe_end(1), turn as []const u8) == 1;
 }
 private fn turn_take() -> bool !{unsafe} {
-    return user_syscall(SYS_READ, ends[0] as usize, (turn as *u8) as usize, 1) == 1;
+    let mut turn: [u8; 1] = { 0 };
+    return fd_read(pipe_end(0), turn as []u8) == 1;
 }
 
 // The child writes to the page first and must read its own word; then it waits
@@ -86,29 +92,29 @@ private fn turn_take() -> bool !{unsafe} {
 // too: `mine` is in both.
 private fn fork_copies() -> usize !{unsafe} {
     if (pipe_open() == false) { return 1; }
-    page[0] = 1;
-    page[1023] = 1;
-    let parent: usize = user_syscall(SYS_GETPID, 0, 0, 0);
+    atomic_word_store(&page[0], 1);
+    atomic_word_store(&page[1023], 1);
+    let parent: usize = me();
     let pid: usize = fork();
     if (pid >= PID_LIMIT) { return 2; }
     if (pid == 0) {
-        page[0] = 2;
-        if (user_syscall(SYS_GETPID, 0, 0, 0) == parent) { leave(11); }
+        atomic_word_store(&page[0], 2);
+        if (me() == parent) { leave(11); }
         if (turn_take() == false) { leave(12); }
-        if (page[0] != 2 || page[1023] != 1) { leave(13); }
-        page[1023] = 2;
+        if (page_word(0) != 2 || page_word(1023) != 1) { leave(13); }
+        atomic_word_store(&page[1023], 2);
         leave(10);
     }
-    if (page[0] != 1) { return 3; }
+    if (page_word(0) != 1) { return 3; }
     // The child lives: it waits for the pipe.
     if (wait_for(P_PID, pid, WEXITED | WNOHANG) != 0) { return 4; }
     if (info_is(0, 0, 0, 0) == false) { return 5; }
-    page[1023] = 3;
+    atomic_word_store(&page[1023], 3);
     if (turn_give() == false) { return 6; }
     if (wait_for(P_PID, pid, WEXITED) != 0) { return 7; }
     if (ended(pid, 10) == false) { return 8; }
-    if (usage[0] != 0 || usage[17] != 0 || usage[18] != UNTOUCHED) { return 9; }
-    if (page[0] != 1 || page[1023] != 3) { return 10; }
+    if (usage_word(0) != 0 || usage_word(17) != 0 || usage_word(18) != UNTOUCHED) { return 9; }
+    if (page_word(0) != 1 || page_word(1023) != 3) { return 10; }
     pipe_close();
     return 0;
 }
@@ -121,18 +127,18 @@ private fn wait_refusals() -> usize !{unsafe} {
     if (wait_for(P_PID, 0, WEXITED) != EINVAL) { return 4; }
     if (wait_for(P_ALL, 0, 0) != EINVAL) { return 5; }
     if (wait_for(7, 0, WEXITED) != EINVAL) { return 6; }
-    if (info[0] != UNTOUCHED) { return 7; }
+    if (info_word(0) != UNTOUCHED) { return 7; }
     // rv32 has no wait4.
-    if (user_syscall6(SYS_WAIT4, 0xFFFFFFFF, 0, 0, 0, 0, 0) != ENOSYS) { return 8; }
+    if (unsafe { user_syscall6(SYS_WAIT4, 0xFFFFFFFF, 0, 0, 0, 0, 0) } != ENOSYS) { return 8; }
     let pid: usize = fork();
     if (pid == 0) { leave(0x1FF); }
-    // The kernel's own memory is no place for the answer, and the child stays.
-    if (user_syscall6(SYS_WAITID, P_PID, pid, 0x80200000, WEXITED, 0, 0) != EFAULT) { return 9; }
+    // Refused: the kernel's own memory is no place for the answer, and the child stays.
+    if (unsafe { user_syscall6(SYS_WAITID, P_PID, pid, 0x80200000, WEXITED, 0, 0) } != EFAULT) { return 9; }
     if (wait_for(P_ALL, 0, WEXITED) != 0 || ended(pid, 0xFF) == false) { return 10; }
-    // No record asked for.
+    // No record asked for, so the kernel writes nothing.
     let other: usize = fork();
     if (other == 0) { leave(0); }
-    if (user_syscall6(SYS_WAITID, P_ALL, 0, 0, WEXITED, 0, 0) != 0) { return 11; }
+    if (unsafe { user_syscall6(SYS_WAITID, P_ALL, 0, 0, WEXITED, 0, 0) } != 0) { return 11; }
     if (wait_for(P_PID, other, WEXITED) != ECHILD) { return 12; }
     return 0;
 }
@@ -152,7 +158,7 @@ private fn wait_sleeps() -> usize !{unsafe} {
         yield_once();
         leave(22);
     }
-    if (wait_for(P_ALL, 0, WEXITED | WNOHANG) != 0 || info[3] != 0) { return 2; }
+    if (wait_for(P_ALL, 0, WEXITED | WNOHANG) != 0 || info_word(3) != 0) { return 2; }
     if (wait_for(P_ALL, 0, WEXITED) != 0) { return 3; }
     if (ended(quick, 22) == false) { return 4; }
     if (turn_give() == false) { return 5; }
@@ -169,7 +175,7 @@ private fn forks_come_back() -> usize !{unsafe} {
     for i: usize in 0..<CHILDREN {
         let pid: usize = fork();
         if (pid == 0) {
-            page[i % 1024] = 7;
+            atomic_word_store(&page[i % 1024], 7);
             leave(i % 200);
         }
         if (pid >= PID_LIMIT) { return 1; }
@@ -186,17 +192,17 @@ private fn fork_shares_device() -> usize !{unsafe} {
     let pixels: usize = fb_map(fd, PAGE_BYTES, PROT_READ_WRITE, 0);
     if (pixels % PAGE_BYTES != 0) { return 2; }
     let first: *u8 = bytes_at(pixels);
-    first[0] = 0x21;
+    unsafe { first[0] = 0x21; }
     let pid: usize = fork();
     if (pid >= PID_LIMIT) { return 3; }
     if (pid == 0) {
         if (first[0] != 0x21) { leave(31); }
-        first[0] = 0x43;
+        unsafe { first[0] = 0x43; }
         leave(30);
     }
     if (wait_for(P_PID, pid, WEXITED) != 0 || ended(pid, 30) == false) { return 4; }
     if (first[0] != 0x43) { return 5; }
-    if (user_syscall(SYS_CLOSE, fd, 0, 0) != 0) { return 6; }
+    if (fd_close(fd) != 0) { return 6; }
     return 0;
 }
 
@@ -205,7 +211,14 @@ extern symbol signal_handler;
 extern symbol signal_handler_odd;
 extern symbol signal_registers_back;
 extern symbol signal_area;
+// kill(pid, number) with every other register set, for registers_kept: the pid
+// is the program's own, and the number's handler is one of family.S.
 extern fn signal_registers(number: usize, pid: usize) -> usize;
+
+private fn signal_registers_self() -> usize !{unsafe} {
+    return unsafe { signal_registers(SIGUSR1, me()) };
+}
+
 const AREA_COUNT: usize = 0;
 const AREA_SPOIL: usize = 1;
 const AREA_ENTRY: usize = 2;
@@ -238,11 +251,11 @@ const SIG_SETMASK: usize = 2;
 // The last page of the user window, where a handler returns to.
 const RETURN_PAGE: usize = 0x7FFFF000;
 
-private let mut action: [u32; 4];
-private let mut sigset: [u32; 2];
-private let mut old_set: [u32; 2];
-private let mut stack_record: [u32; 3];
-private let mut other_stack: [u32; 1024] align(16);
+private let mut old_set: [AtomicWord; 2];
+private fn old_set_word(k: {0..<2 as usize}) -> u32 { return atomic_word_load(&old_set[k]) as u32; }
+
+// Only handlers run on it.
+private let mut other_stack: [AtomicWord; 1024] align(16);
 
 private fn area(word: usize) -> u32 !{unsafe} {
     let words: *u32 = words_at(signal_area);
@@ -250,32 +263,29 @@ private fn area(word: usize) -> u32 !{unsafe} {
 }
 private fn area_set(word: usize, value: u32) !{unsafe} {
     let words: *u32 = words_at(signal_area);
-    words[word as isize] = value;
+    unsafe { words[word as isize] = value; }
 }
 
 private fn signal_bit(number: {1..<32 as usize}) -> u32 { return (1 as u32) << ((number - 1) as u32); }
 
 // The handler of family.S for `number`, with `mask` blocked meanwhile.
 private fn handle(number: usize, flags: u32, mask: u32) -> bool !{unsafe} {
-    action[0] = signal_handler as u32;
-    action[1] = flags;
-    action[2] = mask;
-    action[3] = 0;
-    return user_syscall6(SYS_RT_SIGACTION, number, (action as *u32) as usize, 0, 8, 0, 0) == 0;
+    let mut action: [u32; 4] = { signal_handler as u32, flags, mask, 0 };
+    // The handler of family.S saves what it changes, for any signal.
+    return unsafe { user_syscall6(SYS_RT_SIGACTION, number, (action as *u32) as usize, 0, 8, 0, 0) } == 0;
 }
 
 private fn mask_change(how: usize, mask: u32) -> bool !{unsafe} {
-    sigset[0] = mask;
-    sigset[1] = 0;
-    return user_syscall6(SYS_RT_SIGPROCMASK, how, (sigset as *u32) as usize,
-                         (old_set as *u32) as usize, 8, 0, 0) == 0;
+    let mut sigset: [u32; 2] = { mask, 0 };
+    return unsafe { user_syscall6(SYS_RT_SIGPROCMASK, how, (sigset as *u32) as usize,
+                         (&old_set[0]) as usize, 8, 0, 0) } == 0;
 }
 
 private fn send(pid: usize, number: usize) -> usize !{unsafe} {
-    return user_syscall(SYS_KILL, pid, number, 0);
+    return unsafe { user_syscall(SYS_KILL, pid, number, 0) };
 }
 
-private fn me() -> usize !{unsafe} { return user_syscall(SYS_GETPID, 0, 0, 0); }
+private fn me() -> usize !{unsafe} { return unsafe { user_syscall(SYS_GETPID, 0, 0, 0) }; }
 
 // The registers that signal_registers left at `first`, but sp, a0, a1 and a7.
 private fn registers_kept(first: usize) -> bool !{unsafe} {
@@ -295,7 +305,7 @@ private fn handler_returns() -> usize !{unsafe} {
     if (handle(SIGUSR1, 0, signal_bit(SIGUSR2)) == false) { return 1; }
     if (mask_change(SIG_SETMASK, signal_bit(SIGTERM)) == false) { return 2; }
     let runs: u32 = area(AREA_COUNT);
-    if (signal_registers(SIGUSR1, me()) != 0) { return 3; }
+    if (signal_registers_self() != 0) { return 3; }
     if (area(AREA_COUNT) != runs + 1) { return 4; }
     if (registers_kept(AREA_AFTER) == false) { return 5; }
     let at: u32 = area(AREA_ENTRY + 3);
@@ -324,12 +334,12 @@ private fn handler_returns() -> usize !{unsafe} {
         area(AREA_FRAME + FRAME_MASK + 1) != 0) {
         return 10;
     }
-    if (mask_change(SIG_SETMASK, 0) == false || old_set[0] != signal_bit(SIGTERM) ||
-        old_set[1] != 0) {
+    if (mask_change(SIG_SETMASK, 0) == false || old_set_word(0) != signal_bit(SIGTERM) ||
+        old_set_word(1) != 0) {
         return 11;
     }
-    // The kernel does not write to the page for a program either.
-    if (user_syscall6(SYS_RT_SIGPROCMASK, SIG_BLOCK, 0, RETURN_PAGE, 8, 0, 0) != EFAULT) {
+    // Refused: the kernel does not write to the page for a program either.
+    if (unsafe { user_syscall6(SYS_RT_SIGPROCMASK, SIG_BLOCK, 0, RETURN_PAGE, 8, 0, 0) } != EFAULT) {
         return 12;
     }
     return 0;
@@ -341,7 +351,7 @@ private fn handler_in_child() -> usize !{unsafe} {
     let runs: u32 = area(AREA_COUNT);
     let pid: usize = fork();
     if (pid == 0) {
-        if (signal_registers(SIGUSR1, me()) != 0) { leave(41); }
+        if (signal_registers_self() != 0) { leave(41); }
         if (area(AREA_COUNT) != runs + 1 || registers_kept(AREA_AFTER) == false) { leave(42); }
         leave(40);
     }
@@ -352,23 +362,23 @@ private fn handler_in_child() -> usize !{unsafe} {
 
 // On the other stack, with uc_stack as sigaltstack was given it.
 private fn handler_on_other_stack() -> usize !{unsafe} {
-    let low: usize = (other_stack as *u32) as usize;
-    stack_record[0] = low as u32;
-    stack_record[1] = 0;
-    stack_record[2] = 4096;
-    if (user_syscall(SYS_SIGALTSTACK, (stack_record as *u32) as usize, 0, 0) != 0) { return 1; }
+    let low: usize = (&other_stack[0]) as usize;
+    let mut stack_record: [u32; 3] = { low as u32, 0, 4096 };
+    // `other_stack` has 4096 bytes that nothing else uses.
+    if (unsafe { user_syscall(SYS_SIGALTSTACK, (stack_record as *u32) as usize, 0, 0) } != 0) { return 1; }
     if (handle(SIGUSR1, SA_ONSTACK, 0) == false) { return 2; }
-    if (signal_registers(SIGUSR1, me()) != 0) { return 3; }
+    if (signal_registers_self() != 0) { return 3; }
     if (area(AREA_ENTRY + 3) as usize != low + 4096 - 944) { return 4; }
     if (area(AREA_FRAME + FRAME_STACK) as usize != low || area(AREA_FRAME + FRAME_STACK + 1) != 0 ||
         area(AREA_FRAME + FRAME_STACK + 2) != 4096) {
         return 5;
     }
     if (registers_kept(AREA_AFTER) == false) { return 6; }
-    // Still set after the return, and taken away.
+    // Still set after the return, and taken away. The kernel reads the record
+    // before it writes the old one there.
     stack_record[1] = 2;
     let record: usize = (stack_record as *u32) as usize;
-    if (user_syscall(SYS_SIGALTSTACK, record, record, 0) != 0) { return 7; }
+    if (unsafe { user_syscall(SYS_SIGALTSTACK, record, record, 0) } != 0) { return 7; }
     if (stack_record[0] as usize != low || stack_record[1] != 0 || stack_record[2] != 4096) {
         return 8;
     }
@@ -428,8 +438,9 @@ private fn default_kills() -> usize !{unsafe} {
     if (killed(itself, SIGKILL as u32) == false) { return 4; }
     let writer: usize = fork();
     if (writer == 0) {
-        let page: *u32 = words_at(RETURN_PAGE);
-        page[0] = 0;
+        let returned: *u32 = words_at(RETURN_PAGE);
+        // Ends the child.
+        unsafe { returned[0] = 0; }
         leave(63);
     }
     if (killed(writer, SIGSEGV) == false) { return 5; }
@@ -465,7 +476,7 @@ private fn wait_interrupted() -> usize !{unsafe} {
         let answer: usize = wait_for(P_PID, pid, WEXITED);
         if (area(AREA_COUNT) != runs + 1) { return 2; }
         if (round == 0) {
-            if (answer != EINTR || info[0] != UNTOUCHED) { return 3; }
+            if (answer != EINTR || info_word(0) != UNTOUCHED) { return 3; }
             if (wait_for(P_PID, pid, WEXITED) != 0) { return 4; }
         } else if (answer != 0) {
             return 5;
@@ -486,24 +497,24 @@ private fn child_signal() -> usize !{unsafe} {
         yield_once();
         leave(80);
     }
-    sigset[0] = 0;
-    if (user_syscall(SYS_RT_SIGSUSPEND, (sigset as *u32) as usize, 8, 0) != EINTR) { return 3; }
+    let mut sigset: [u32; 2] = { 0, 0 };
+    if (unsafe { user_syscall(SYS_RT_SIGSUSPEND, (sigset as *u32) as usize, 8, 0) } != EINTR) { return 3; }
     if (area(AREA_COUNT) != runs + 1) { return 4; }
     if (area(AREA_FRAME) != SIGCHLD as u32 || area(AREA_FRAME + 2) != CLD_EXITED ||
         area(AREA_FRAME + 3) != pid as u32 || area(AREA_FRAME + 5) != 80) {
         return 5;
     }
     if (mask_change(SIG_UNBLOCK, signal_bit(SIGCHLD)) == false ||
-        old_set[0] != signal_bit(SIGCHLD)) {
+        old_set_word(0) != signal_bit(SIGCHLD)) {
         return 6;
     }
     if (wait_for(P_PID, pid, WEXITED) != 0 || ended(pid, 80) == false) { return 7; }
     return 0;
 }
 
+// Both only change the program's own words that they are given: two and one.
 extern fn call_without_stack(seen: usize, offset: usize) -> usize;
 extern fn reservation_after_call(word: usize) -> usize;
-private let mut seen: [u32; 2];
 
 // What the kernel's tp is for hart 1 to 3: the id shifted by this (#2511).
 const HART_OFFSET_SHIFT: usize = 16;
@@ -513,8 +524,9 @@ const HART_OFFSET_SHIFT: usize = 16;
 // one, and must not leave its stack's address in sp.
 private fn call_with_no_stack() -> usize !{unsafe} {
     let pid: usize = me();
+    let mut seen: [u32; 2] = { 0, 0 };
     for hart: usize in 1..<4 {
-        if (call_without_stack((seen as *u32) as usize, hart << HART_OFFSET_SHIFT) != pid) { return 1; }
+        if (unsafe { call_without_stack((seen as *u32) as usize, hart << HART_OFFSET_SHIFT) } != pid) { return 1; }
         if (seen[0] != 0) { return 2; }
         if (seen[1] != (hart << HART_OFFSET_SHIFT) as u32) { return 3; }
         let child: usize = fork();
@@ -527,31 +539,26 @@ private fn call_with_no_stack() -> usize !{unsafe} {
 // GitHub issue #2064: a reservation does not outlive a trap, during which
 // another process may have run and stored to the word.
 private fn reservation_ends() -> usize !{unsafe} {
-    page[0] = 5;
-    if (reservation_after_call((page as *u32) as usize) == 0) { return 1; }
-    if (page[0] != 5) { return 2; }
+    atomic_word_store(&page[0], 5);
+    if (unsafe { reservation_after_call((&page[0]) as usize) } == 0) { return 1; }
+    if (page_word(0) != 5) { return 2; }
     return 0;
 }
-
-// struct itimerval of rv32: the interval's seconds and microseconds, then the
-// value's.
-private let mut timer: [u32; 4];
 
 // GitHub issue #2206: 32 bits of microseconds end after 4294 s. A day until the
 // signal and 5000 s between two are kept as they were given. Nothing waits here.
 private fn long_timer() -> usize !{unsafe} {
+    // struct itimerval of rv32: the interval's seconds and microseconds, then the
+    // value's.
+    let mut timer: [u32; 4] = { 5000, 250000, 86400, 0 };
     let record: usize = (timer as *u32) as usize;
-    timer[0] = 5000;
-    timer[1] = 250000;
-    timer[2] = 86400;
-    timer[3] = 0;
-    if (user_syscall(SYS_SETITIMER, 0, record, 0) != 0) { return 1; }
+    if (unsafe { user_syscall(SYS_SETITIMER, 0, record, 0) } != 0) { return 1; }
     for i: usize in 0..<4 { timer[i] = UNTOUCHED; }
-    if (user_syscall(SYS_GETITIMER, 0, record, 0) != 0) { return 2; }
+    if (unsafe { user_syscall(SYS_GETITIMER, 0, record, 0) } != 0) { return 2; }
     if (timer[0] != 5000 || timer[1] != 250000) { return 3; }
     // A run of this lane takes less than a minute.
     if (timer[2] < 86340 || timer[2] >= 86400 || timer[3] >= 1000000) { return 4; }
-    if (user_syscall(SYS_SETITIMER, 0, 0, 0) != 0) { return 5; }
+    if (unsafe { user_syscall(SYS_SETITIMER, 0, 0, 0) } != 0) { return 5; }
     return 0;
 }
 
@@ -575,28 +582,29 @@ private fn odd_around(from: usize, to: usize) -> bool {
 // GitHub issue #2531: every record that a call here takes or gives, `skew` bytes
 // after a multiple of 16. The answers are those that a Linux gives the same calls.
 private fn records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+    // Each record fits in the odd buffer behind `skew`.
     // struct itimerval, in and out.
     odd_clear();
     odd_put(skew, 5000);
     odd_put(skew + 4, 250000);
     odd_put(skew + 8, 86400);
     odd_put(skew + 12, 0);
-    if (user_syscall(SYS_SETITIMER, 0, odd_address(skew), 0) != 0) { return 1; }
+    if (unsafe { user_syscall(SYS_SETITIMER, 0, odd_address(skew), 0) } != 0) { return 1; }
     odd_clear();
-    if (user_syscall(SYS_GETITIMER, 0, odd_address(skew), 0) != 0) { return 2; }
+    if (unsafe { user_syscall(SYS_GETITIMER, 0, odd_address(skew), 0) } != 0) { return 2; }
     if (odd_word(skew) != 5000 || odd_word(skew + 4) != 250000 ||
         odd_word(skew + 8) < 86340 || odd_word(skew + 8) >= 86400 ||
         odd_around(skew, skew + 16) == false) {
         return 3;
     }
-    if (user_syscall(SYS_SETITIMER, 0, 0, 0) != 0) { return 4; }
+    if (unsafe { user_syscall(SYS_SETITIMER, 0, 0, 0) } != 0) { return 4; }
     // sigset_t, in and out.
     odd_clear();
     odd_put(skew, signal_bit(SIGUSR2));
     odd_put(skew + 4, 0x80000000);
-    if (user_syscall6(SYS_RT_SIGPROCMASK, SIG_SETMASK, odd_address(skew), 0, 8, 0, 0) != 0) { return 5; }
+    if (unsafe { user_syscall6(SYS_RT_SIGPROCMASK, SIG_SETMASK, odd_address(skew), 0, 8, 0, 0) } != 0) { return 5; }
     odd_clear();
-    if (user_syscall6(SYS_RT_SIGPROCMASK, SIG_BLOCK, 0, odd_address(skew), 8, 0, 0) != 0) { return 6; }
+    if (unsafe { user_syscall6(SYS_RT_SIGPROCMASK, SIG_BLOCK, 0, odd_address(skew), 8, 0, 0) } != 0) { return 6; }
     if (odd_word(skew) != signal_bit(SIGUSR2) || odd_word(skew + 4) != 0x80000000 ||
         odd_around(skew, skew + 8) == false) {
         return 7;
@@ -606,7 +614,7 @@ private fn records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
     let runs: u32 = area(AREA_COUNT);
     odd_put(skew, 0);
     odd_put(skew + 4, 0);
-    if (user_syscall(SYS_RT_SIGSUSPEND, odd_address(skew), 8, 0) != EINTR ||
+    if (unsafe { user_syscall(SYS_RT_SIGSUSPEND, odd_address(skew), 8, 0) } != EINTR ||
         area(AREA_COUNT) != runs + 1) {
         return 9;
     }
@@ -617,27 +625,27 @@ private fn records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
     odd_put(skew + 4, SA_RESTART);
     odd_put(skew + 8, signal_bit(SIGTERM));
     odd_put(skew + 12, 0);
-    if (user_syscall6(SYS_RT_SIGACTION, SIGUSR2, odd_address(skew), 0, 8, 0, 0) != 0) { return 11; }
+    if (unsafe { user_syscall6(SYS_RT_SIGACTION, SIGUSR2, odd_address(skew), 0, 8, 0, 0) } != 0) { return 11; }
     odd_clear();
-    if (user_syscall6(SYS_RT_SIGACTION, SIGUSR2, 0, odd_address(skew), 8, 0, 0) != 0) { return 12; }
+    if (unsafe { user_syscall6(SYS_RT_SIGACTION, SIGUSR2, 0, odd_address(skew), 8, 0, 0) } != 0) { return 12; }
     if (odd_word(skew) != signal_handler as u32 || odd_word(skew + 4) != SA_RESTART ||
         odd_word(skew + 8) != signal_bit(SIGTERM) || odd_word(skew + 12) != 0 ||
         odd_around(skew, skew + 16) == false) {
         return 13;
     }
     // stack_t, in and out; the stack itself is at an odd address too.
-    let low: u32 = ((other_stack as *u32) as usize + skew) as u32;
+    let low: u32 = ((&other_stack[0]) as usize + skew) as u32;
     odd_clear();
     odd_put(skew, low);
     odd_put(skew + 4, 0);
     odd_put(skew + 8, 4000);
-    if (user_syscall(SYS_SIGALTSTACK, odd_address(skew), 0, 0) != 0) { return 14; }
-    if (handle(SIGUSR1, SA_ONSTACK, 0) == false || signal_registers(SIGUSR1, me()) != 0 ||
+    if (unsafe { user_syscall(SYS_SIGALTSTACK, odd_address(skew), 0, 0) } != 0) { return 14; }
+    if (handle(SIGUSR1, SA_ONSTACK, 0) == false || signal_registers_self() != 0 ||
         registers_kept(AREA_AFTER) == false || area(AREA_ENTRY + 3) != ((low + 4000 - 944) & 0xFFFFFFF0)) {
         return 15;
     }
     odd_put(skew + 4, 2);
-    if (user_syscall(SYS_SIGALTSTACK, odd_address(skew), odd_address(skew + 16), 0) != 0) { return 16; }
+    if (unsafe { user_syscall(SYS_SIGALTSTACK, odd_address(skew), odd_address(skew + 16), 0) } != 0) { return 16; }
     if (odd_word(skew + 16) != low || odd_word(skew + 20) != 0 || odd_word(skew + 24) != 4000 ||
         odd_around(skew + 16, skew + 28) == false) {
         return 17;
@@ -659,11 +667,11 @@ private fn sets_at(skew: {1..<4 as usize}, from: usize, to: usize) -> usize !{un
     odd_put(skew + 52, 8);
     odd_put(skew + 64, 0);
     odd_put(skew + 68, 0);
-    // One word each, both ready.
+    // Every set and record is inside the odd buffer. One word each, both ready.
     odd_put(skew, from_bit | to_bit);
     odd_put(skew + 16, to_bit);
-    if (user_syscall6(SYS_PSELECT6_TIME64, 32, odd_address(skew), odd_address(skew + 16), 0,
-                      odd_address(skew + 32), odd_address(skew + 48)) != 2 ||
+    if (unsafe { user_syscall6(SYS_PSELECT6_TIME64, 32, odd_address(skew), odd_address(skew + 16), 0,
+                      odd_address(skew + 32), odd_address(skew + 48)) } != 2 ||
         odd_word(skew) != from_bit || odd_word(skew + 16) != to_bit ||
         odd_around(skew, skew + 4) == false || odd_around(skew + 16, skew + 20) == false) {
         return 32;
@@ -672,34 +680,34 @@ private fn sets_at(skew: {1..<4 as usize}, from: usize, to: usize) -> usize !{un
     odd_put(skew, to_bit);
     odd_put(skew + 4, 0);
     odd_put(skew + 8, 0);
-    if (user_syscall6(SYS_PSELECT6_TIME64, 65, odd_address(skew), 0, 0,
-                      odd_address(skew + 32), 0) != 0 ||
+    if (unsafe { user_syscall6(SYS_PSELECT6_TIME64, 65, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), 0) } != 0 ||
         odd_word(skew) != 0 || odd_around(skew, skew + 12) == false) {
         return 33;
     }
     // Descriptor 33 is closed: not looked at below 33, EBADF above.
     odd_put(skew, from_bit);
     odd_put(skew + 4, 2);
-    if (user_syscall6(SYS_PSELECT6_TIME64, 33, odd_address(skew), 0, 0,
-                      odd_address(skew + 32), 0) != 1 ||
+    if (unsafe { user_syscall6(SYS_PSELECT6_TIME64, 33, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), 0) } != 1 ||
         odd_word(skew) != from_bit || odd_word(skew + 4) != 0) {
         return 34;
     }
     odd_put(skew + 4, 2);
-    if (user_syscall6(SYS_PSELECT6_TIME64, 34, odd_address(skew), 0, 0,
-                      odd_address(skew + 32), 0) != EBADF ||
+    if (unsafe { user_syscall6(SYS_PSELECT6_TIME64, 34, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), 0) } != EBADF ||
         odd_word(skew) != from_bit || odd_word(skew + 4) != 2) {
         return 35;
     }
     // A sigset_t is 8 bytes on rv32 too.
     odd_put(skew + 52, 4);
-    if (user_syscall6(SYS_PSELECT6_TIME64, 32, odd_address(skew), 0, 0,
-                      odd_address(skew + 32), odd_address(skew + 48)) != EINVAL) {
+    if (unsafe { user_syscall6(SYS_PSELECT6_TIME64, 32, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), odd_address(skew + 48)) } != EINVAL) {
         return 36;
     }
     // FIONREAD's int, of a terminal with nothing typed.
     odd_clear();
-    if (user_syscall(SYS_IOCTL, 0, FIONREAD, odd_address(skew)) != 0 ||
+    if (unsafe { user_syscall(SYS_IOCTL, 0, FIONREAD, odd_address(skew)) } != 0 ||
         odd_word(skew) != 0 || odd_around(skew, skew + 4) == false) {
         return 37;
     }
@@ -710,24 +718,25 @@ private fn sets_at(skew: {1..<4 as usize}, from: usize, to: usize) -> usize !{un
 private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
     // The two descriptors of pipe2, then an array of struct iovec with one byte
     // each, one struct pollfd and a time64 struct timespec.
+    // Each record fits in the odd buffer behind `skew`.
     odd_clear();
-    if (user_syscall(SYS_PIPE2, odd_address(skew), 0, 0) != 0 ||
+    if (unsafe { user_syscall(SYS_PIPE2, odd_address(skew), 0, 0) } != 0 ||
         odd_around(skew, skew + 8) == false) {
         return 21;
     }
     let from: usize = odd_word(skew) as usize;
     let to: usize = odd_word(skew + 4) as usize;
-    turn[0] = 0x71;
+    let mut sent: [u8; 1] = { 0x71 };
     for k: usize in 0..<2 {
-        odd_put(skew + 8 * k, key_of_turn() as u32);
+        odd_put(skew + 8 * k, ((sent as *u8) as usize) as u32);
         odd_put(skew + 8 * k + 4, 1);
     }
-    if (user_syscall(SYS_WRITEV, to, odd_address(skew), 2) != 2) { return 22; }
+    if (unsafe { user_syscall(SYS_WRITEV, to, odd_address(skew), 2) } != 2) { return 22; }
     odd_clear();
     odd_put(skew, from as u32);
     odd_put(skew + 4, POLLIN);
     for k: usize in 0..<4 { odd_put(skew + 16 + 4 * k, 0); }
-    if (user_syscall6(SYS_PPOLL_TIME64, odd_address(skew), 1, odd_address(skew + 16), 0, 8, 0) != 1 ||
+    if (unsafe { user_syscall6(SYS_PPOLL_TIME64, odd_address(skew), 1, odd_address(skew + 16), 0, 8, 0) } != 1 ||
         odd_word(skew + 4) != (POLLIN | (POLLIN << 16)) || odd_around(skew, skew + 8) == false) {
         return 23;
     }
@@ -738,18 +747,18 @@ private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
         odd_put(skew + 8 * k, odd_address(skew + 32 + 8 * k) as u32);
         odd_put(skew + 8 * k + 4, 1);
     }
-    if (user_syscall(SYS_READV, from, odd_address(skew), 2) != 2 ||
+    if (unsafe { user_syscall(SYS_READV, from, odd_address(skew), 2) } != 2 ||
         odd_byte(skew + 32) != 0x71 || odd_byte(skew + 40) != 0x71 ||
         odd_around(skew + 32, skew + 33) == false || odd_around(skew + 40, skew + 41) == false) {
         return 24;
     }
-    if (user_syscall(SYS_CLOSE, from, 0, 0) != 0 || user_syscall(SYS_CLOSE, to, 0, 0) != 0) { return 25; }
+    if (fd_close(from) != 0 || fd_close(to) != 0) { return 25; }
     // siginfo_t and struct rusage of waitid.
     let pid: usize = fork();
     if (pid == 0) { leave(99); }
     odd_clear();
-    if (user_syscall6(SYS_WAITID, P_PID, pid, odd_address(skew), WEXITED,
-                      odd_address(skew + 160), 0) != 0) {
+    if (unsafe { user_syscall6(SYS_WAITID, P_PID, pid, odd_address(skew), WEXITED,
+                      odd_address(skew + 160), 0) } != 0) {
         return 26;
     }
     if (odd_word(skew) != SIGCHLD as u32 || odd_word(skew + 8) != CLD_EXITED ||
@@ -760,7 +769,7 @@ private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
     }
     // Two time64 struct timespec, out and in, and struct rlimit64.
     odd_clear();
-    if (user_syscall(SYS_CLOCK_GETTIME64, CLOCK_MONOTONIC, odd_address(skew), 0) != 0 ||
+    if (unsafe { user_syscall(SYS_CLOCK_GETTIME64, CLOCK_MONOTONIC, odd_address(skew), 0) } != 0 ||
         odd_word(skew + 4) != 0 || odd_word(skew + 8) >= 1000000000 || odd_word(skew + 12) != 0 ||
         odd_around(skew, skew + 16) == false) {
         return 28;
@@ -769,23 +778,21 @@ private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
     // No tick yet, so no sleep: one nanosecond count too large, and none.
     odd_put(skew + 8, 1000000000);
     let too_large: usize =
-        user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0, odd_address(skew), 0, 0, 0);
+        unsafe { user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0, odd_address(skew), 0, 0, 0) };
     odd_put(skew + 8, 0);
     if (too_large != EINVAL ||
-        user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0, odd_address(skew), 0, 0, 0) != 0) {
+        unsafe { user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0, odd_address(skew), 0, 0, 0) } != 0) {
         return 29;
     }
     odd_clear();
-    if (user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, 0, odd_address(skew), 0, 0) != 0 ||
+    if (unsafe { user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, 0, odd_address(skew), 0, 0) } != 0 ||
         odd_word(skew + 4) != 0 || odd_word(skew) == 0 || odd_word(skew + 8) < odd_word(skew) ||
         odd_around(skew, skew + 16) == false ||
-        user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, odd_address(skew), 0, 0, 0) != 0) {
+        unsafe { user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, odd_address(skew), 0, 0, 0) } != 0) {
         return 30;
     }
     return 0;
 }
-
-private fn key_of_turn() -> usize { return (turn as *u8) as usize; }
 
 // The framebuffer's struct fb_cmap, with its three arrays at odd addresses.
 private fn colours_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
@@ -796,8 +803,8 @@ private fn colours_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
     odd_put(skew + 4, 16);
     for k: usize in 0..<3 { odd_put(skew + 8 + 4 * k, odd_address(skew + 32 + 32 * k) as u32); }
     odd_put(skew + 20, 0);
-    if (user_syscall(SYS_IOCTL, fd, FBIOPUTCMAP, odd_address(skew)) != 0) { return 42; }
-    if (user_syscall(SYS_CLOSE, fd, 0, 0) != 0) { return 43; }
+    if (unsafe { user_syscall(SYS_IOCTL, fd, FBIOPUTCMAP, odd_address(skew)) } != 0) { return 42; }
+    if (fd_close(fd) != 0) { return 43; }
     return 0;
 }
 
@@ -811,13 +818,10 @@ private fn records_anywhere() -> usize !{unsafe} {
         if (third != 0) { return 100 * skew + third; }
     }
     // A handler that returns with its frame at an odd address.
-    action[0] = signal_handler_odd as u32;
-    action[1] = 0;
-    action[2] = 0;
-    action[3] = 0;
-    if (user_syscall6(SYS_RT_SIGACTION, SIGUSR1, (action as *u32) as usize, 0, 8, 0, 0) != 0) { return 1; }
+    let mut action: [u32; 4] = { signal_handler_odd as u32, 0, 0, 0 };
+    if (unsafe { user_syscall6(SYS_RT_SIGACTION, SIGUSR1, (action as *u32) as usize, 0, 8, 0, 0) } != 0) { return 1; }
     let runs: u32 = area(AREA_COUNT);
-    if (signal_registers(SIGUSR1, me()) != 0 || area(AREA_COUNT) != runs + 1 ||
+    if (signal_registers_self() != 0 || area(AREA_COUNT) != runs + 1 ||
         registers_kept(AREA_AFTER) == false) {
         return 2;
     }

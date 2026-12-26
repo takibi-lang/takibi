@@ -44,11 +44,11 @@ def main() -> int:
         (base, True, ""),
         # The PolarFire web summary's 0x4C4 (CBS_IDLESLOPE_Q_B in the
         # vendor header), in place of TBQPH's 0x4C8.
-        (planted(base, GEM, "tbqph: u32 at 0x4C8", "tbqph: u32 at 0x4C4"),
+        (planted(base, GEM, "tbqph: Rp1DmaHigh at 0x4C8", "tbqph: Rp1DmaHigh at 0x4C4"),
          False, "Rp1GemRegs.tbqph at 0x4c4"),
         # The #733 shape: a queue-1 bank register declared as queue 0's.
-        (planted(base, GEM, "    tbqph: u32 at 0x4C8;\n",
-                 "    tbqph: u32 at 0x4C8;\n    tbqp_q1: u32 at 0x440;\n"),
+        (planted(base, GEM, "    tbqph: Rp1DmaHigh at 0x4C8;\n",
+                 "    tbqph: Rp1DmaHigh at 0x4C8;\n    tbqp_q1: u32 at 0x440;\n"),
          False, "Rp1GemRegs.tbqp_q1 is not in its offset table"),
         (planted(base, GIC, "icfgr: [u32; 64] at 0xC00", "icfgr: [u32; 128] at 0xC00"),
          False, "GicV2Distributor.icfgr has 128 elements"),

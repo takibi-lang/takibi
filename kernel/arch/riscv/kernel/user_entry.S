@@ -67,7 +67,7 @@ LEAF ordinary_depart_idle
     .size ordinary_depart_idle, . - ordinary_depart_idle
 
 LEAF ordinary_depart_ordinary
-    lla     t2, ordinary_resume_from_process
+    lla     t2, ordinary_resume_from_process_asm
     j       ordinary_context_save
     .size ordinary_depart_ordinary, . - ordinary_depart_ordinary
 
@@ -98,15 +98,15 @@ LEAF close_depart_idle
     j       kernel_idle_block_enter
     .size close_depart_idle, . - close_depart_idle
 
-LEAF ordinary_resume_from_process
+LEAF ordinary_resume_from_process_asm
     li      a1, 0
     j       ordinary_context_resume
-    .size ordinary_resume_from_process, . - ordinary_resume_from_process
+    .size ordinary_resume_from_process_asm, . - ordinary_resume_from_process_asm
 
-LEAF ordinary_resume_from_irq
+LEAF ordinary_resume_from_irq_asm
     li      a1, 1
     j       ordinary_context_resume
-    .size ordinary_resume_from_irq, . - ordinary_resume_from_irq
+    .size ordinary_resume_from_irq_asm, . - ordinary_resume_from_irq_asm
 
 /* No fence here. The departed hart set the task's stack_owner_cpu to unowned
  * under the run lock, after its save and from its next stack, and
@@ -178,21 +178,21 @@ idle_stack_enter:
     jr      t2
     .size idle_stack_enter, . - idle_stack_enter
 
-/* kernel_invariant_stop (cpu_stop.S) with a frame to report: its address
+/* kernel_invariant_stop_asm (cpu_stop.S) with a frame to report: its address
  * comes in a0, and ra is the caller to name. */
-LEAF kernel_invariant_stop_with_frame
+LEAF kernel_invariant_stop_with_frame_asm
     csrci   sstatus, 2
     mv      a2, ra
     mv      a1, a0
     li      a0, 1
     j       kernel_invariant_evidence
-    .size kernel_invariant_stop_with_frame, . - kernel_invariant_stop_with_frame
+    .size kernel_invariant_stop_with_frame_asm, . - kernel_invariant_stop_with_frame_asm
 
 /* The deliberate debugger stop; the trap path steps over the ebreak. */
-LEAF kernel_ddb_breakpoint
+LEAF kernel_ddb_breakpoint_asm
     ebreak
     ret
-    .size kernel_ddb_breakpoint, . - kernel_ddb_breakpoint
+    .size kernel_ddb_breakpoint_asm, . - kernel_ddb_breakpoint_asm
 
 /* The caller's sp: a leaf that pushes nothing. */
 LEAF kernel_stack_read_sp_riscv
@@ -246,7 +246,7 @@ el1_resume_probe_landing:
     ret
     .size el1_resume_probe_landing, . - el1_resume_probe_landing
 
-LEAF el1_resume_probe_landing_address
+LEAF el1_resume_probe_landing_address_asm
     lla     a0, el1_resume_probe_landing
     ret
-    .size el1_resume_probe_landing_address, . - el1_resume_probe_landing_address
+    .size el1_resume_probe_landing_address_asm, . - el1_resume_probe_landing_address_asm

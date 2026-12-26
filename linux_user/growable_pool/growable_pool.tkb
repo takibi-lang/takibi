@@ -51,7 +51,7 @@ use "linux_user/growable_pool/growable_pool_lib.tkb";
 
 // Capture the transcript without external I/O while pool proofs are live.
 // app_main flushes it after this function returns, including early failures.
-fn growable_pool_exercise() {
+fn growable_pool_exercise() !{unsafe} {
     page_allocator_init();
     uart_puts("growable_pool\n");
 
@@ -101,9 +101,13 @@ fn growable_pool_exercise() {
     uart_print(page_allocator_live_count());
     uart_puts("\n");
 
-    *growable_pool_ref(&pool_a, a0) = 111;
-    *growable_pool_ref(&pool_a, a1) = 222;
-    *growable_pool_ref(&pool_a, a2) = 333;
+    // Raw writes (#2158): a reference is written while its slot is allocated to
+    // this test.
+    unsafe {
+        *growable_pool_ref(&pool_a, a0) = 111;
+        *growable_pool_ref(&pool_a, a1) = 222;
+        *growable_pool_ref(&pool_a, a2) = 333;
+    }
     let read_a0: usize = *growable_pool_ref(&pool_a, a0);
     let read_a1: usize = *growable_pool_ref(&pool_a, a1);
     let read_a2: usize = *growable_pool_ref(&pool_a, a2);
@@ -229,8 +233,10 @@ fn growable_pool_exercise() {
     uart_print(growable_pool_active_chunks(&pool_d));
     uart_puts("\n");
 
-    *growable_pool_ref_at(&pool_d, 0) = 111;
-    *growable_pool_ref_at(&pool_d, 3) = 333;
+    unsafe {
+        *growable_pool_ref_at(&pool_d, 0) = 111;
+        *growable_pool_ref_at(&pool_d, 3) = 333;
+    }
     let pool_d_read0: usize = *growable_pool_ref_at(&pool_d, 0);
     let pool_d_read2: usize = *growable_pool_ref_at(&pool_d, 2);
     let pool_d_read3: usize = *growable_pool_ref_at(&pool_d, 3);

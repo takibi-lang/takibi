@@ -66,17 +66,24 @@ let rec mentions_type_param (t : Ast.type_expr) : bool =
   | Ast.TypeNamed n | Ast.TypeIndexed (n, _) -> mem_type n
   | Ast.TypeGenericInst (n, args) ->
       mem_type n || List.exists mentions_type_param args
+  | Ast.TypeVariant (_, _, args) -> List.exists mentions_type_param args
   | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeArray (t, _)
   | Ast.TypeSlice (t, _, _) | Ast.TypeBorrow t | Ast.TypeBorrowMut t
   | Ast.TypeSink t | Ast.TypeRef t | Ast.TypeRefMut t
   | Ast.TypeAlignedPtr (_, t) | Ast.TypeSingleton (t, _)
-  | Ast.TypeExists (_, _, t) | Ast.TypeRefined (_, _, t, _)
+  | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t)
   | Ast.TypeArraySym (t, _) | Ast.TypeSliceSym (t, _) ->
       mentions_type_param t
+  | Ast.TypeExists (_, sort, t) ->
+      mentions_type_param sort || mentions_type_param t
   | Ast.TypeTuple ts -> List.exists mentions_type_param ts
   | Ast.TypeFn (ps, r, _) ->
       List.exists mentions_type_param ps || mentions_type_param r
-  | _ -> false
+  | Ast.TypeBool | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
+  | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64
+  | Ast.TypeU16Be | Ast.TypeU32Be | Ast.TypeSrcLoc | Ast.TypeIsize
+  | Ast.TypeUsize | Ast.TypeVoid | Ast.TypeKind | Ast.TypeView _
+  | Ast.TypeIntLit _ -> false
 
 (* The generic functions of the program that Monomorphize ran on last; its
    output has only their instances. Type_inf refuses a call that a function

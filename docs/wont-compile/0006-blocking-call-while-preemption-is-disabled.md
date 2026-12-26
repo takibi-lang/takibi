@@ -66,8 +66,8 @@ private let mut scratch: [Scratch; 4];
 
 extern fn disk_wait() !{may_block};
 
-fn disk_read_into(cpu: CpuHere) {
-    disk_wait();
+fn disk_read_into(cpu: CpuHere) !{unsafe} {
+    unsafe { disk_wait(); }
     scratch[cpu].bytes[0] = 1;
 }
 
@@ -101,8 +101,8 @@ private let mut scratch: [Scratch; 4];
 
 extern fn disk_wait() !{may_block};
 
-fn parse_block() {
-    disk_wait();
+fn parse_block() !{unsafe} {
+    unsafe { disk_wait(); }
     preempt_off (cpu) {
         scratch[cpu].bytes[0] = 1;
     }

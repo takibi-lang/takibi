@@ -8,6 +8,19 @@
 // silicon revision must be followed, not refused), and the refusals: a
 // block that overlaps the capability block, is misaligned, or ends past the
 // window. Then the HCSPARAMS1/HCCPARAMS1 fields the driver uses.
+//
+// GitHub issue #2494: last, the address words. The registers and TRB dwords
+// that take a DMA address have types that only kernel/drivers/dma_address.tkb
+// makes, so the test writes them the way the driver does, through a handle
+// to a block in RAM, and reads the words back as numbers: which half goes
+// where, the bus offset, and the flags in the low bits.
+
+use "linux_user/common_linux/uart.tkb";
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/boot_once.tkb";
+use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/usb/xhci_regs.tkb";
+use "kernel/drivers/usb/xhci_trb.tkb";
 
 const WINDOW: usize = 0x100000;
 
@@ -54,7 +67,133 @@ fn params(label: *u8, hcsparams1: u32, hccparams1: u32) {
     uart_puts("\r\n");
 }
 
-fn app_main() {
+// RP1's inbound offset, as the boot DTB's dma-ranges give it.
+let mut rp1_dma_pci_offset: BootOnce(usize);
+fn boot_once_unwritten_stop() { linux_exit(1); }
+
+struct FakeRuntime { words: [u32; 16]; }
+private region let mut fake_runtime: [FakeRuntime; 1];
+let mut fake_xhci_rt: IoHandle(XhciRuntimeRegs);
+// The same words as the controller sees them.
+io struct FakeRuntimeWords { words: [u32; 16] at 0x00; }
+let mut fake_xhci_words: IoHandle(FakeRuntimeWords);
+
+fn attach_runtime(phase: borrow BootPhase[boot]) !{unsafe} {
+    let RegionOf(FakeRuntime)::Taken(memory) = region_of(fake_runtime) else {
+        RegionOf(FakeRuntime)::Gone => { return; }
+    };
+    let RegionBytes::Assumed(window) = region_into_bytes(memory) else {};
+    let address: usize = region_bytes_address(window);
+    match io_handle_attach(&fake_xhci_rt, window) {
+        IoAttach::Attached => {}
+        IoAttach::TooSmall => { uart_puts("runtime window refused\r\n"); }
+    }
+    let RegionBytes::Assumed(words) = region_bytes_assume(address, 64) else {};
+    match io_handle_attach(&fake_xhci_words, words) {
+        IoAttach::Attached => {}
+        IoAttach::TooSmall => { uart_puts("word window refused\r\n"); }
+    }
+}
+
+fn pair(label: *u8, low: u32, high: u32) {
+    uart_puts(label);
+    uart_puts("low=");
+    uart_print(low);
+    uart_puts(" high=");
+    uart_print(high);
+    uart_puts("\r\n");
+}
+
+// A buffer that goes to a device, for the addresses a span gives.
+const TEST_BUF: usize = 64;
+
+protocol TestBuf[inst: usize] retains region(u8)[b, TEST_BUF] tx {
+    state Free access write;
+    state Held[req] device;
+    state Posted[req] device;
+    init Free;
+    transition hold(Free) -> Held[fresh req];
+    transition post(Held[req]) -> Posted[req];
+    property disjoint;
+    model cells 2;
+}
+private region let mut test_buffer: [u8; 64] align(64);
+private let mut test_cpu: AtomicWord;
+private let mut test_firmware: AtomicWord;
+
+// Where the buffer lies, which the test's bus offset is chosen from.
+fn hold(s: borrow TestBuf_Held[b, o, 64, r]) !{unsafe} {
+    let mut span: DmaDeviceSpan = TestBuf_Held_span(s);
+    atomic_word_store(&test_cpu, unsafe { dma_span_address(span) });
+}
+
+fn post(s: borrow TestBuf_Held[b, o, 64, r]) !{unsafe} {
+    let mut span: DmaDeviceSpan = TestBuf_Held_span(s);
+    let cpu: usize = unsafe { dma_span_address(span) };
+    let mut bus: Rp1DmaAddress = rp1_span_bus_address(span);
+    address_words(bus);
+    // The mailbox word: refused above 4 GiB, else the address and channel.
+    match firmware_span_address(span, 8) {
+        FirmwareSpanAddress::OutOfReach => {
+            if ((cpu >> 32) != 0) { atomic_word_store(&test_firmware, 1); }
+        }
+        FirmwareSpanAddress::Reachable(word) => {
+            if ((cpu >> 32) == 0 && firmware_word_answers(word, (cpu as u32) | 8)) {
+                atomic_word_store(&test_firmware, 1);
+            }
+        }
+    }
+}
+
+fn stuck(gone: sink TestBuf_Posted[b, o, 64, r]) { stuck(gone); }
+
+// The buffer stays with the device: the process ends while it holds it.
+fn span_words() -> i32 !{unsafe} {
+    let RegionOf(u8)::Taken(memory) = region_of(test_buffer) else {
+        RegionOf(u8)::Gone => { return 1; }
+    };
+    let free = TestBuf_init(memory);
+    match TestBuf_hold(free) {
+        TestBuf_hold_Result::Held(held) => {
+            // The inbound offset that gives the buffer a bus address with two
+            // known, different halves.
+            let mut phase = boot_phase_mint();
+            boot_once_set(&rp1_dma_pci_offset, phase,
+                          0x1212345640 - atomic_word_load(&test_cpu));
+            attach_runtime(phase);
+            boot_phase_end(phase);
+            let posted = TestBuf_post(held);
+            pair("mailbox word ", atomic_word_load(&test_firmware) as u32, 0);
+            linux_exit(0);
+            stuck(posted);
+        }
+    }
+    return 0;
+}
+
+fn address_words(bus: Rp1DmaAddress) !{unsafe} {
+    let mut table: Rp1DmaAddress = bus;
+    fake_xhci_rt.erstba_lo = rp1_dma_low(table);
+    fake_xhci_rt.erstba_hi = rp1_dma_high(table);
+    pair("erstba      ", fake_xhci_words.words[12], fake_xhci_words.words[13]);
+    fake_xhci_rt.erdp_lo = rp1_dma_low_flags(table, 1 << 3);
+    fake_xhci_rt.erdp_hi = rp1_dma_high(table);
+    pair("erdp ehb    ", fake_xhci_words.words[14], fake_xhci_words.words[15]);
+    // A register word that is read keeps its type and its value.
+    let mut read: Rp1DmaLow = fake_xhci_rt.erstba_lo;
+    fake_xhci_rt.erdp_lo = read;
+    pair("erdp copied ", fake_xhci_words.words[14], fake_xhci_words.words[15]);
+    pair("none        ", rp1_dma_low_bits(rp1_dma_low(rp1_dma_none())),
+         rp1_dma_high_bits(rp1_dma_high(rp1_dma_none())));
+
+    let mut link: Trb = xhci_trb_address(table, 1, 0, 0);
+    pair("trb pointer ", xhci_trb_dw0(link), xhci_trb_dw1(link));
+    let mut setup: Trb = xhci_trb_setup(0x01000680, 0x00120000, 3, 7);
+    pair("trb packet  ", xhci_trb_dw0(setup), xhci_trb_dw1(setup));
+    pair("trb setup   ", setup.dw2, setup.dw3);
+}
+
+fn app_main() !{unsafe} {
     uart_puts("sizes cap=");
     uart_print(sizeof(XhciCapabilityRegs) as u32);
     uart_puts(" op=");
@@ -81,4 +220,6 @@ fn app_main() {
     // a 4-port part with CSZ clear.
     params("csz set     ", 0x02000140, 0x0240FE6D);
     params("csz clear   ", 0x04000140, 0x0240FE69);
+
+    span_words();
 }

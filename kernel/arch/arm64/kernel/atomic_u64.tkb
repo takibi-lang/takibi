@@ -81,6 +81,10 @@ inline fn atomic_u64_cell_load(cell: &AtomicU64Cell) -> u64 {
     return atomic_word_load(&(*cell).word) as u64;
 }
 
-inline fn atomic_u64_cell_store(cell: &AtomicU64Cell, value: u64) {
+// One store here, but a sequence lock on RV32. The lock class is declared for
+// both, so that shared code which RV32 could not run is refused here too: an
+// `nmi` root may not reach a writer (GitHub issue #1937).
+inline fn atomic_u64_cell_store(cell: &AtomicU64Cell, value: u64)
+        !{acquires_lock_99_u64_cell} {
     atomic_word_store(&(*cell).word, value as usize);
 }

@@ -102,8 +102,8 @@ forty-character line takes 3.5 ms, and the scheduler tick is 15.6 ms.
 ```takibi
 extern fn uart_wait_ready() !{may_block};
 
-fn uart_put(c: u8) {
-    uart_wait_ready();
+fn uart_put(c: u8) !{unsafe} {
+    unsafe { uart_wait_ready(); }
 }
 
 fn timer_irq_handler() !{interrupt} {
@@ -147,7 +147,7 @@ interrupt function 'timer_irq_handler' may block via
 ```takibi
 extern fn ack_irq();
 
-fn handler_helper() { ack_irq(); }
+fn handler_helper() !{unsafe} { unsafe { ack_irq(); } }
 
 fn timer_irq_handler() !{interrupt} { handler_helper(); }
 ```

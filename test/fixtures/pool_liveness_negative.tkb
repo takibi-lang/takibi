@@ -15,7 +15,7 @@ let mut control_absent: usize;
 
 fn escape_the_proof(address: usize) -> *usize !{unsafe} {
     match intrusive_pool_probe_slot(&control_pool, address) {
-        IntrusiveSlotProbe::NoPayload => { return &control_absent; }
+        IntrusiveSlotProbe::NoPayload => { return unsafe { &control_absent }; }
         IntrusiveSlotProbe::Live(slot_view) => {
             let payload: *usize =
                 intrusive_pool_payload_of(&control_pool, slot_view);

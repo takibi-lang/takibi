@@ -14,9 +14,11 @@ use "kernel/tests/riscv32_bare/range_words_test.tkb";
 // linux_user/common_linux/syscall.S
 extern fn linux_alignment_check(on: usize);
 
-fn app_main() {
-    linux_alignment_check(1);
+fn app_main() !{unsafe} {
+    // Compiled code and the checks below make no misaligned access; one that is
+    // made ends the program, which is the purpose.
+    unsafe { linux_alignment_check(1); }
     let line = range_words_line();
-    linux_alignment_check(0);
+    unsafe { linux_alignment_check(0); }
     for index: usize in 0..<line.len { uart_putc(line[index]); }
 }

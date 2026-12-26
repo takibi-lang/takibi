@@ -1340,13 +1340,17 @@ fn intrusive_pool_link_partial(T: type, pool: &mut IntrusivePool(T) @ pool_id,
     // that would re-admit a chunk (notably intrusive_pool_remove freeing a
     // slot back into it) goes through here.
     if (header.corrupt_free_chain_count != 0) { return; }
-    header.prev_partial = 0;
-    header.next_partial = atomic_word_load(&pool.partial_head);
+    // Raw writes (#2158): chunk headers and free slots belong to the pool,
+    // which its caller serializes.
+    unsafe {
+        header.prev_partial = 0;
+        header.next_partial = atomic_word_load(&pool.partial_head);
+    }
     if (atomic_word_load(&pool.partial_head) != 0) {
-        intrusive_chunk_header_at(pool, atomic_word_load(&pool.partial_head)).prev_partial = base;
+        unsafe { intrusive_chunk_header_at(pool, atomic_word_load(&pool.partial_head)).prev_partial = base; }
     }
     atomic_word_store(&pool.partial_head, base);
-    header.on_partial = 1;
+    unsafe { header.on_partial = 1; }
 }
 
 fn intrusive_pool_unlink_partial(T: type, pool: &mut IntrusivePool(T) @ pool_id,
@@ -1354,31 +1358,35 @@ fn intrusive_pool_unlink_partial(T: type, pool: &mut IntrusivePool(T) @ pool_id,
     let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, base);
     if (header.on_partial == 0) { return; }
     if (header.prev_partial != 0) {
-        intrusive_chunk_header_at(pool, header.prev_partial).next_partial = header.next_partial;
+        unsafe { intrusive_chunk_header_at(pool, header.prev_partial).next_partial = header.next_partial; }
     } else {
         atomic_word_store(&pool.partial_head, header.next_partial);
     }
     if (header.next_partial != 0) {
-        intrusive_chunk_header_at(pool, header.next_partial).prev_partial = header.prev_partial;
+        unsafe { intrusive_chunk_header_at(pool, header.next_partial).prev_partial = header.prev_partial; }
     }
-    header.prev_partial = 0;
-    header.next_partial = 0;
-    header.on_partial = 0;
+    unsafe {
+        header.prev_partial = 0;
+        header.next_partial = 0;
+        header.on_partial = 0;
+    }
 }
 
 fn intrusive_pool_unlink_chunk(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                                base: usize) !{unsafe} {
     let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, base);
     if (header.prev_chunk != 0) {
-        intrusive_chunk_header_at(pool, header.prev_chunk).next_chunk = header.next_chunk;
+        unsafe { intrusive_chunk_header_at(pool, header.prev_chunk).next_chunk = header.next_chunk; }
     } else {
         atomic_word_store(&pool.chunk_head, header.next_chunk);
     }
     if (header.next_chunk != 0) {
-        intrusive_chunk_header_at(pool, header.next_chunk).prev_chunk = header.prev_chunk;
+        unsafe { intrusive_chunk_header_at(pool, header.next_chunk).prev_chunk = header.prev_chunk; }
     }
-    header.prev_chunk = 0;
-    header.next_chunk = 0;
+    unsafe {
+        header.prev_chunk = 0;
+        header.next_chunk = 0;
+    }
 }
 
 // Hands one fully-empty chunk's page back to the provider. Both lists are
@@ -1434,7 +1442,7 @@ private fn intrusive_pool_scrub_chunk(T: type, pool: &mut IntrusivePool(T) @ poo
     // the forged-header hazard with the roles reversed.
     let span: isize = intrusive_pool_chunk_bytes(pool) as isize;
     for i: isize in 0..<span {
-        bytes[i] = 0;
+        unsafe { bytes[i] = 0; }
     }
 }
 
@@ -1461,17 +1469,19 @@ fn intrusive_pool_grow_one_chunk(T: type, pool: &mut IntrusivePool(T) @ pool_id)
             // pages themselves back.
             let _run_index: usize = page_run_owner_transfer_index(run_owner) as usize;
             let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, base);
-            header.pool_tag = atomic_word_load(&pool.pool_tag);
-            header.next_chunk = atomic_word_load(&pool.chunk_head);
-            header.prev_chunk = 0;
-            header.next_partial = 0;
-            header.prev_partial = 0;
-            header.on_partial = 0;
-            header.free_head = 0;
-            header.live_count = 0;
-            header.corrupt_free_chain_count = 0;
+            unsafe {
+                header.pool_tag = atomic_word_load(&pool.pool_tag);
+                header.next_chunk = atomic_word_load(&pool.chunk_head);
+                header.prev_chunk = 0;
+                header.next_partial = 0;
+                header.prev_partial = 0;
+                header.on_partial = 0;
+                header.free_head = 0;
+                header.live_count = 0;
+                header.corrupt_free_chain_count = 0;
+            }
             if (atomic_word_load(&pool.chunk_head) != 0) {
-                intrusive_chunk_header_at(pool, atomic_word_load(&pool.chunk_head)).prev_chunk = base;
+                unsafe { intrusive_chunk_header_at(pool, atomic_word_load(&pool.chunk_head)).prev_chunk = base; }
             }
             atomic_word_store(&pool.chunk_head, base);
             atomic_word_fetch_add(&pool.chunk_count, 1);
@@ -1481,11 +1491,13 @@ fn intrusive_pool_grow_one_chunk(T: type, pool: &mut IntrusivePool(T) @ pool_id)
                 let slot_address: usize =
                     base + remaining * stride;
                 let slot: *IntrusiveSlot(T) = intrusive_slot_at(pool, slot_address);
-                slot.generation = 0;
+                unsafe { slot.generation = 0; }
                 // generation is 0, so this slot's storage is the link's,
                 // not a payload's (GitHub issue #348).
-                *intrusive_slot_link_at(pool, slot_address) = header.free_head;
-                header.free_head = slot_address;
+                unsafe {
+                    *intrusive_slot_link_at(pool, slot_address) = header.free_head;
+                    header.free_head = slot_address;
+                }
             }
             intrusive_pool_link_partial(pool, base);
             return IntrusivePoolGrowResult::Grown;
@@ -1612,7 +1624,7 @@ private fn intrusive_pool_insert_unchecked(T: type, pool: &mut IntrusivePool(T) 
     // itself is not out of memory, and the very next insert proves it by
     // growing a fresh chunk, since quarantining left partial_head empty.
     if (intrusive_chunk_slot_in_range(pool, base, slot_address) == false) {
-        header.corrupt_free_chain_count = header.corrupt_free_chain_count + 1;
+        unsafe { header.corrupt_free_chain_count = header.corrupt_free_chain_count + 1; }
         intrusive_pool_unlink_partial(pool, base);
         return IntrusivePoolInsertResult::OutOfMemory;
     }
@@ -1630,7 +1642,7 @@ private fn intrusive_pool_insert_unchecked(T: type, pool: &mut IntrusivePool(T) 
     // above already proved this address is one of this chunk's slots --
     // which is why the two checks are in this order and not the other.
     if (slot.generation != 0) {
-        header.corrupt_free_chain_count = header.corrupt_free_chain_count + 1;
+        unsafe { header.corrupt_free_chain_count = header.corrupt_free_chain_count + 1; }
         intrusive_pool_unlink_partial(pool, base);
         return IntrusivePoolInsertResult::OutOfMemory;
     }
@@ -1638,7 +1650,7 @@ private fn intrusive_pool_insert_unchecked(T: type, pool: &mut IntrusivePool(T) 
     // slot's storage (GitHub issue #348), and stamping is exactly the
     // moment that storage stops being the chain's and becomes the
     // caller's payload.
-    header.free_head = *intrusive_slot_link_at(pool, slot_address);
+    unsafe { header.free_head = *intrusive_slot_link_at(pool, slot_address); }
     let generation: usize = atomic_word_load(&pool.next_generation);
     if (generation == INTRUSIVE_POOL_LAST_GENERATION) {
         atomic_word_store(&pool.next_generation, 0);
@@ -1664,10 +1676,10 @@ private fn intrusive_pool_insert_unchecked(T: type, pool: &mut IntrusivePool(T) 
         };
         let span: isize = sizeof(T) as isize;
         for i: isize in 0..<span {
-            bytes[i] = 0;
+            unsafe { bytes[i] = 0; }
         }
     }
-    slot.generation = generation;
+    unsafe { slot.generation = generation; }
     atomic_word_fetch_add(&pool.live_count, 1);
     // Read BEFORE the increment: allocating out of a chunk that was empty
     // spends one of the held-back reserve, and after `+ 1` there is no
@@ -1675,7 +1687,7 @@ private fn intrusive_pool_insert_unchecked(T: type, pool: &mut IntrusivePool(T) 
     if (header.live_count == 0 && atomic_word_load(&pool.empty_chunk_count) > 0) {
         atomic_word_store(&pool.empty_chunk_count, atomic_word_load(&pool.empty_chunk_count) - 1);
     }
-    header.live_count = header.live_count + 1;
+    unsafe { header.live_count = header.live_count + 1; }
     // Full now: it has nothing left to hand out, so it leaves the partial
     // list and rejoins on its next free.
     if (header.free_head == 0) { intrusive_pool_unlink_partial(pool, base); }
@@ -1770,11 +1782,13 @@ fn intrusive_pool_remove(T: type, pool: &mut IntrusivePool(T) @ pool_id,
     // mirror of insert's, and it is what keeps the two readings of this
     // slot's shared storage (GitHub issue #348) from ever both looking
     // valid. The payload's bytes are the chain's again from here.
-    slot.generation = 0;
-    *intrusive_slot_link_at(pool, slot_address) = header.free_head;
-    header.free_head = slot_address;
+    unsafe {
+        slot.generation = 0;
+        *intrusive_slot_link_at(pool, slot_address) = header.free_head;
+        header.free_head = slot_address;
+    }
     atomic_word_store(&pool.live_count, atomic_word_load(&pool.live_count) - 1);
-    header.live_count = header.live_count - 1;
+    unsafe { header.live_count = header.live_count - 1; }
     // Was full, now has a free slot again.
     intrusive_pool_link_partial(pool, base);
     if (header.live_count == 0 && header.corrupt_free_chain_count == 0) {
@@ -2540,7 +2554,7 @@ fn intrusive_pool_boot_probe() -> bool !{unsafe} {
     // this kernel has mapped; a write and a read back is the cheapest
     // thing that fails loudly if it is not.
     let p0: *usize = intrusive_pool_ref(&pool, a0);
-    *p0 = 0xFEEDFACE;
+    unsafe { *p0 = 0xFEEDFACE; }
     let mut slot0: IntrusiveSlotAddress = intrusive_owner_slot(a0);
     let generation0: usize = intrusive_owner_generation(a0);
     let p0_again: *usize = intrusive_pool_ref(&pool, a0);

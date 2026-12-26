@@ -6,8 +6,20 @@
 
 // The spin a real S-mode preemption interrupts; 1 when its registers
 // survived. `rounds` is at least 1.
-extern fn el1_preempt_spin(rounds: usize) -> usize;
+extern fn el1_preempt_spin_asm(rounds: usize) -> usize;
+// Safe for every value: it counts in registers and writes only its own stack
+// frame. Zero rounds count through the whole word.
+inline fn el1_preempt_spin(rounds: usize) -> usize !{unsafe} {
+    return unsafe { el1_preempt_spin_asm(rounds) };
+}
 
 // The loop alone: a tick with its sepc in [begin, end) interrupted it.
-extern fn el1_preempt_spin_begin_address() -> usize;
-extern fn el1_preempt_spin_end_address() -> usize;
+extern fn el1_preempt_spin_begin_address_asm() -> usize;
+// Safe, with the next: each gives the address of a label.
+inline fn el1_preempt_spin_begin_address() -> usize !{unsafe} {
+    return unsafe { el1_preempt_spin_begin_address_asm() };
+}
+extern fn el1_preempt_spin_end_address_asm() -> usize;
+inline fn el1_preempt_spin_end_address() -> usize !{unsafe} {
+    return unsafe { el1_preempt_spin_end_address_asm() };
+}

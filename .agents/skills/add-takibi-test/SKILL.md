@@ -12,6 +12,10 @@ Choose the tier by what the verdict must observe, not by convenience.
 Use `test/test_takibi.ml` when the question is compile-time acceptance,
 rejection, or generated LLVM shape. These tests never execute the compiled
 program. Prefer an in-process `expect_type_error` test for rejection behavior.
+A test's program protects its mutable globals, also when it expects another
+error (SPEC.md, "Mutable Globals"); a local or `AtomicWord` is often enough.
+test/plain_global_tests.tsv holds the older exceptions and takes no new one.
+When you change a listed test, convert it and delete its row.
 
 `make test` lists every failing Alcotest case through
 `scripts/list_dune_test_failures.sh`; Alcotest's ordinary terminal reporter

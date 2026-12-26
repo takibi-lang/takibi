@@ -47,7 +47,7 @@ kernel/drivers/net/virtio_net.tkb	virtio_net_rx_acquire_locked	ladder	1	handler	
 kernel/drivers/net/virtio_net.tkb	virtio_net_rx_acquire_locked	unmodelled	1	handler	#1031	a used entry naming a descriptor whose buffer the protocol calls empty: the device's answer; NetRxAcquire::None follows
 kernel/drivers/net/virtio_net.tkb	virtio_net_tx_finish	ladder	1	handler	#740	TX packet slot empty after the completion wait; returns false after the stop
 kernel/drivers/net/virtio_net_tx_dma.tkb	virtio_pkt_lost	ladder	1	-	#131	a displaced or misplaced packet owner: a slot never holds two owners
-kernel/drivers/virtio_used.tkb	virtio_used_lost	ladder	1	-	#131	a displaced used-ring owner: a slot never holds two owners
+kernel/drivers/virtio_used.tkb	virtio_owner_lost	ladder	1	-	#131	a displaced owner of a virtqueue's memory (used ring, descriptor table, avail ring): a slot never holds two owners
 kernel/kernel/cpu_authority.tkb	preempt_off_enter	unmodelled	2	-	#638	TPIDR_EL1 and MPIDR name the same CPU, and the CPU is active: register facts no type states
 kernel/kernel/cpu_authority.tkb	preempt_off_exit	ladder	1	-	#638	a decrement when the preemption count is zero: the compiler pairs lexical regions; short-hold lock wrappers and carried spans also use this leaf and rely on their existing count balance
 kernel/kernel/cpu_authority.tkb	preempt_span_begin_for_start	unmodelled	1	-	#638	MPIDR must name an active CPU when the lifecycle span captures the index for task start
@@ -124,6 +124,7 @@ kernel/platform/rpi5/usb_xhci_dma.tkb	msc_cbw_fail_device	ladder	1	-	#720	stale 
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_out_take	ladder	1	-	#720	owner Place empty on take, as virtio_blk_receive_take
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_out_fail_cpu	ladder	1	-	#720	stale CPU-side authority, as virtio_blk_receive_fail_cpu
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_out_fail_device	ladder	1	-	#720	stale device-side authority, as virtio_blk_receive_fail_device
+kernel/platform/rpi5/usb_xhci_bus.tkb	xhci_dcbaa_lost	ladder	1	-	#720	a displaced owner of the device context base address array, as xhci_ring_lost
 kernel/platform/rpi5/usb_xhci_rings.tkb	xhci_ring_lost	ladder	1	-	#720	a displaced ring owner: a slot never holds two owners
 kernel/platform/rpi5/usb_xhci_rings.tkb	xhci_input_lost	ladder	1	-	#720	a displaced input-context owner
 kernel/platform/rpi5/usb_xhci_rings.tkb	xhci_table_lost	ladder	1	-	#720	a displaced session-table owner

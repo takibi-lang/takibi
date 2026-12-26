@@ -181,7 +181,9 @@ fn check_allocation_transfer() -> AllocationTransferTest !{unsafe} {
             let ptr = allocation_transfer(live, owner);
             checked = pool_lock_held_depth_now() == 1;
             intrusive_allocation_view_drop(live);
-            *ptr = 321;
+            // Raw writes (#2158): a slot is written while this test has it
+            // allocated.
+            unsafe { *ptr = 321; }
             checked = checked && *ptr == 321 && pool_lock_held_depth_now() == 0;
         }
     }
@@ -205,7 +207,7 @@ fn check_allocation_transfer() -> AllocationTransferTest !{unsafe} {
             let ptr = transfer_current(source, current);
             checked = checked && pool_lock_held_depth_now() == 1;
             transfer_live_drop(source);
-            *ptr = 654;
+            unsafe { *ptr = 654; }
             checked = checked && *ptr == 654 && pool_lock_held_depth_now() == 0;
         }
     }
@@ -291,7 +293,7 @@ fn check_generation_exhaustion() -> bool !{unsafe} {
     return ok;
 }
 
-fn app_main() {
+fn app_main() !{unsafe} {
     page_allocator_init();
     uart_puts("intrusive_pool\n");
     let mut inspection_pool: IntrusivePool(usize);
@@ -426,8 +428,10 @@ fn app_main() {
                     huge_beyond_first_page = huge_beyond_first_page + 1;
                 }
                 let payload: *HugePayload = intrusive_pool_ref(&pool_huge, h);
-                payload.tag = huge_placed + 1;
-                payload.tail = 0xC0FFEE + huge_placed;
+                unsafe {
+                    payload.tag = huge_placed + 1;
+                    payload.tail = 0xC0FFEE + huge_placed;
+                }
                 if (intrusive_pool_ref(&pool_huge, h).tag != huge_placed + 1 ||
                     intrusive_pool_ref(&pool_huge, h).tail != 0xC0FFEE + huge_placed) {
                     huge_values_ok = false;
@@ -561,8 +565,10 @@ fn app_main() {
             return;
         }
     };
-    *intrusive_pool_ref(&pool_a, a0) = 111;
-    *intrusive_pool_ref(&pool_a, a1) = 222;
+    unsafe {
+        *intrusive_pool_ref(&pool_a, a0) = 111;
+        *intrusive_pool_ref(&pool_a, a1) = 222;
+    }
     uart_puts("two live slots hold distinct values: ");
     uart_print(*intrusive_pool_ref(&pool_a, a0) == 111 &&
                     *intrusive_pool_ref(&pool_a, a1) == 222);
@@ -716,7 +722,7 @@ fn app_main() {
         intrusive_pool_unlock(&pool_g, g11);
         match r11 {
             IntrusivePoolInsertResult::Allocated(o) => {
-                *intrusive_pool_ref(&pool_g, o) = wanted + 1;
+                unsafe { *intrusive_pool_ref(&pool_g, o) = wanted + 1; }
                 intrusive_owner_drop(o);
                 wanted = wanted + 1;
             }
@@ -800,7 +806,7 @@ fn app_main() {
         intrusive_pool_unlock(&pool_r, g12);
         match r12 {
             IntrusivePoolInsertResult::Allocated(o) => {
-                intrusive_pool_ref(&pool_r, o).tag = filled + 1;
+                unsafe { intrusive_pool_ref(&pool_r, o).tag = filled + 1; }
                 intrusive_owner_drop(o);
                 filled = filled + 1;
             }
@@ -1049,7 +1055,7 @@ fn app_main() {
     let c_slot0: usize = intrusive_pool_first_slot(&pool_c);
     let c_slot1: usize = intrusive_pool_next_slot(&pool_c, c_slot0);
     let poison: usize = 0x4141414141410;
-    *intrusive_slot_link_at(&pool_c, c_slot1) = poison;
+    unsafe { *intrusive_slot_link_at(&pool_c, c_slot1) = poison; }
 
     // The poisoned slot is itself a perfectly legitimate free slot, so
     // this allocation must still succeed -- it is the one AFTER it that
@@ -1210,7 +1216,7 @@ fn app_main() {
     uart_print(live_generation != 0 &&
                     intrusive_chunk_base_of(&pool_c, live_slot) != poisoned_base);
     uart_puts("\n");
-    *intrusive_slot_link_at(&pool_c, free_head) = live_slot;
+    unsafe { *intrusive_slot_link_at(&pool_c, free_head) = live_slot; }
 
     let alias_before: usize = intrusive_pool_corrupt_free_chain_count(&pool_c);
     let g26 = intrusive_pool_lock(&pool_c);
@@ -1323,9 +1329,11 @@ fn app_main() {
     uart_puts("\n");
 
     let mut u0_slot: IntrusiveSlotAddress = intrusive_owner_slot(u0);
-    intrusive_pool_ref(&pool_u, u0).a = 1;
-    intrusive_pool_ref(&pool_u, u0).b = 2;
-    intrusive_pool_ref(&pool_u, u0).c = 3;
+    unsafe {
+        intrusive_pool_ref(&pool_u, u0).a = 1;
+        intrusive_pool_ref(&pool_u, u0).b = 2;
+        intrusive_pool_ref(&pool_u, u0).c = 3;
+    }
     let g29 = intrusive_pool_lock(&pool_u);
     let removed12: bool =
         intrusive_remove_succeeded(intrusive_pool_remove(&pool_u, g29, u0));
@@ -1372,13 +1380,15 @@ fn app_main() {
     // so its chunk is free to wreck.
     let u_base: usize = intrusive_slot_address_chunk_base(&pool_u, u0_slot);
     let u_header: *IntrusiveChunkHeader = intrusive_chunk_header_at(&pool_u, u_base);
-    u_header.next_chunk = 1;
-    u_header.prev_chunk = 1;
-    u_header.next_partial = 1;
-    u_header.prev_partial = 1;
-    u_header.on_partial = 1;
-    u_header.free_head = 1;
-    u_header.live_count = 0xFFFF;
+    unsafe {
+        u_header.next_chunk = 1;
+        u_header.prev_chunk = 1;
+        u_header.next_partial = 1;
+        u_header.prev_partial = 1;
+        u_header.on_partial = 1;
+        u_header.free_head = 1;
+        u_header.live_count = 0xFFFF;
+    }
     uart_puts("a wrecked chunk header cannot widen what validates ");
     uart_puts("(real slot yes, off-by-one no, past the chunk no): ");
     uart_print(intrusive_slot_address_is_valid(&pool_u, u0_slot));
@@ -1410,7 +1420,7 @@ fn app_main() {
         intrusive_pool_unlock(&pool_x, g31);
         match r31 {
             IntrusivePoolInsertResult::Allocated(o) => {
-                intrusive_pool_ref(&pool_x, o).tag = placed + 1;
+                unsafe { intrusive_pool_ref(&pool_x, o).tag = placed + 1; }
                 intrusive_owner_drop(o);
                 placed = placed + 1;
             }

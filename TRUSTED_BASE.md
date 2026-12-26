@@ -135,6 +135,8 @@ MMIO, DMA, and context-switching code still require reviewed unsafe sites.
 raw-field reference mints, local unsafe assertions and calls of
 `region_bytes_assume` to explicitly declared mint files (`--raw-mint-file`).
 Both maintained kernels build with it; their list is `kernel/RAW_MINT_FILES`.
+Its second kind of entry, `extern <file>` (`--extern-call-file`, #2137), lets a
+file mark calls of extern functions and nothing else.
 The list is a ratchet the compiler enforces: an entry that does not exist, or
 that this compilation reads and that holds no counted site, is rejected (a
 file only the other target compiles is skipped). `--facts rawsites.tsv`
@@ -188,7 +190,11 @@ definitions the compiler generates -- among them the permanent table's
 generation rule (#709): a slot freed in its last generation is retired, never
 handed out again, so a generation is never issued twice; `region_free` and
 `region_alloc` in lib/region_builtin.ml, checked at the boundary by
-linux_user/region_table_retire through a test-only flag, not proved; and references the name-based check
+linux_user/region_table_retire through a test-only flag, not proved; that a
+region pool's generation word on a 32-bit target is read only under the pool's
+lock, under a pin or with the machine stopped (#2421), which
+kernel/models/PoolGeneration.tla takes from reading lib/region_builtin.ml;
+and references the name-based check
 cannot see -- symbol names inside inline assembly strings and linker-script
 symbol references -- which the check does not inspect.
 
@@ -308,7 +314,8 @@ It does not make neighboring operations correct and does not weaken ownership
 rules globally.
 
 - Raw pointers and casts trust address validity, bounds, alignment, provenance,
-  lifetime, and aliasing as applicable. A string-literal address, a kernel
+  lifetime, and aliasing as applicable. A write through a `*T` stands in an
+  `unsafe` block; a read through one carries no mark. A string-literal address, a kernel
   memory cast, and an MMIO cast have different rationales and are inventoried
   separately.
 - The boot-phase mint (GitHub issue #1013). `boot_phase_mint`
@@ -413,6 +420,7 @@ rules globally.
   fails it until a sourced table is added. The block base addresses and
   windows are outside it.
 - Raw atomic intrinsics (`atomic_load_acquire`, `atomic_store_release`,
+  `atomic_load_relaxed`, `atomic_store_relaxed`,
   `atomic_swap_acquire`, `atomic_fetch_add_relaxed`, and
   `atomic_compare_exchange_acquire`) make a cross-core ordering or atomicity
   claim. The inventory reports these blocks as `raw atomic operation`. The
@@ -435,9 +443,8 @@ rules globally.
   2026-10-25): three groups, by what a call can break; only (a) is confined.
   (a) Raw-pointer cache maintenance, `dma_prepare_tx` (clean) and
   `dma_prepare_rx`/`dma_finish_rx` (invalidate): direct calls only in
-  `exception_evidence.tkb` (crash-snapshot writeback, no DMA transition)
-  and `usb_xhci_bus.tkb`'s `xhci_dcbaa_store` (guarded DCBAA stores
-  followed by an audited raw clean), both mint-listed. Protocol and
+  `exception_evidence.tkb` (crash-snapshot writeback, no DMA transition),
+  which is mint-listed. Protocol and
   dma_fixed cache work reaches the same
   lowerings only through generated wrappers (`__protocol_dma_*`) on their
   checked publish/finish edges. Under `--confine-raw-authority` each direct
@@ -503,7 +510,16 @@ rules globally.
   fetches TRBs only after a doorbell and that a doorbell is rung only from
   a publishing lowering, after the generated clean; the `observe` lowerings of the files in
   `kernel/DEVICE_SEMANTICS_FILES`, which assert completion and quiescence
-  like a dma_fixed mint file; `unsafe dma_span_address` and the bus
+  like a dma_fixed mint file; for a `device access write` state (GitHub issue
+  #2550), whose memory the device reads while the CPU writes it, what the
+  compiler cannot see and the declaring file states: that no more entries are
+  pushed than the device has consumed plus the ring's length, that an element
+  which is stored again is not in use, that `last` names the field the device
+  reads first, and that a structure with an index is declared as a ring and
+  not as a table. The order is not trusted: a plain write there does not
+  compile, no operation moves the index before its entries are clean, and
+  the linked images are checked for it (`check_live_write_order`);
+  `unsafe dma_span_address` and the bus
   translation applied at its one site, `kernel/drivers/dma_address.tkb`. Also trusted: that a stored
   owner is the one the device was programmed with. An owner kept in a
   `Place(exists b: addr. ...)` slot has an existential region identity,
@@ -546,22 +562,23 @@ rules globally.
   rewrites for the whole session, are rx owners read through snapshot
   observations: trusted, the event TRB's Cycle bit as the mark of a whole
   entry, and that the output context's slot and EP0 words are written when
-  Address Device completes. The DCBAA remains a session-long checked array.
-  `xhci_dcbaa_program` converts the table address while borrowing the
-  block-device guard and programs DCBAAP. The compiled caller policy
-  confines programming to setup and `xhci_dcbaa_store` to setup and matched
-  slot publication. For the configured single
+  Address Device completes. The DCBAA (`usb_xhci_bus.tkb`) is a `device
+  access write` table: emptied and published for a session, written one
+  whole entry at a time while the controller runs, and returned only on the
+  confirmed reset that the rings' observation reads. Trusted: that the
+  controller reads a slot's entry only for a slot that is enabled, so the
+  entry which `xhci_dcbaa_publish` stores is not in use. The compiled
+  caller policy confines `xhci_dcbaa_start` to setup and
+  `xhci_dcbaa_store` to matched slot publication. For the configured single
   slot, a successful matching Enable Slot completion with an ID in 1..64
   permits a private linear update view indexed by slot and guarded command
-  generation. The two checked table stores and the clean produce the
-  publication view consumed by Address Device submission. The same device
-  guard serializes the sequence. Event truth, cache-line sharing and
-  device visibility remain audited premises. The output context remains
+  generation. The checked table store, whose clean the compiler emits,
+  produces the publication view consumed by Address Device submission. The
+  same device guard serializes the sequence. Event truth remains an audited
+  premise. The output context remains
   live through confirmed controller reset, including if Address Device
-  is abandoned or fails. Whole-table ownership, concurrent commands
+  is abandoned or fails. Concurrent commands
   and sub-region authority remain separate from these transient views.
-  `usb_xhci.tkb` remains off `kernel/RAW_MINT_FILES`; the audited clean
-  is in `kernel/platform/rpi5/usb_xhci_bus.tkb`.
   Every device-visible address of a span is minted in one file,
   `kernel/drivers/dma_address.tkb` (2026-10-29, #1162), under one rule: a
   span's CPU physical address is `dma_span_address`, and a device sees it
@@ -569,9 +586,20 @@ rules globally.
   (`virtio_span_address`), the boot-DTB-validated `rp1_dma_pci_offset` for
   RP1's GEM and xHCI (`rp1_span_bus_address`); the CPU-side DDB look takes
   the physical address (`dma_span_cpu_address`). Each function's callers
-  are fixed in `scripts/allowed_callers.tsv`. Trusted: that a driver names
-  its own bus's function, and that a device touches only the span's bytes;
-  on RP1 the PCIe inbound window bounds the second to one 256 KiB arena in
+  are fixed in `scripts/allowed_callers.tsv`. That a driver uses its own
+  bus's function is the compiler's since #2494 and #1171: the functions
+  answer a type of the bus, whose field is private to the file, and the
+  registers, descriptors, TRBs and pointer tables take that type, so a
+  number, another bus's address, or the low half where the high one belongs
+  does not compile (`dma-address` in `test/test_takibi.ml` holds the list of
+  fields). Trusted there: that a field that takes an address is declared with
+  one of the types, which the compiler cannot know (no function takes a
+  number since #2550: the virtio descriptor tables, the avail rings and the
+  DCBAA have a span of their `device access write` state);
+  word 0 of a GEM descriptor, a plain `u32` because the ring's snapshot tests
+  its ownership bit, so a driver can still assign it a number; and that a
+  TRB made by `xhci_trb_plain` is of a type without an address. Also
+  trusted: that a device touches only the span's bytes; on RP1 the PCIe inbound window bounds the second to one 256 KiB arena in
   hardware (#1032, `pcie2_dma_inbound_setup`), and the board's DTB gives GEM
   and xHCI no IOMMU; within the arena, and on QEMU, it stays trusted. The
   gem-tx lane's `window-closed` mode is board evidence of it, for GEM and xHCI:
@@ -582,13 +610,14 @@ rules globally.
   `kernel/drivers/block/memory.tkb` left the list too (2026-10-26, #637):
   its USB run read slices `block_run_data` with a compiler-proved bound.
   `kernel/drivers/net/virtio_net.tkb` keeps one raw site (2026-10-28, #637):
-  its descriptor tables and avail rings are a typed global written through
-  checked indexes, and its span export is the mint's
-  `virtio_span_address`. DDB's lock-free acquire load of the RX used index
+  its descriptor tables and avail rings are the owners described below, and
+  its span export is the mint's `virtio_span_address`. The used rings' CPU addresses for that look come
+  from `dma_span_cpu_address`, not from the address given to the device
+  (#2494). DDB's lock-free acquire load of the RX used index
   requires the same stopped-machine witness as the GEM look below (#1164).
   `kernel/drivers/block/virtio_blk.tkb` left the list (2026-10-29): its
-  descriptor table and avail ring are a typed global written through
-  checked indexes (#1161), and its span export moved to the mint (#1162).
+  descriptor table and avail ring are owners written through checked
+  indexes (#1161, #2550), and its span export moved to the mint (#1162).
   A snapshot observation (decision E1) trusts its lowering's validity test:
   that an element whose ownership marker says "written" (for an xHCI event
   ring, a Cycle bit equal to the consumer cycle state) was completely
@@ -610,12 +639,21 @@ rules globally.
   read back zero) ends the device's writes to a used ring. The block reset
   path's final MMIO read now constructs a private linear
   VirtioUsedResetConfirmation[&virtio_blk_regs], consumed by the quiescence
-  action. The compiler excludes fabrication outside its file and reuse;
+  action, and a linear VirtioBlockReset, consumed by the same action of the
+  queue's other memory. The compiler excludes fabrication outside its file and reuse;
   hardware reset semantics remain trusted. The mint selects only
   VIRTIO_USED_BLK, and its sole compiled caller is virtio_blk_reset, which
   requests and polls reset while holding BlockDeviceGuard. The allowed
   caller table checks that repository boundary, not general device/region
-  identity or the temporal meaning of a status read. A transmit the bounded wait cannot confirm parks its buffer
+  identity or the temporal meaning of a status read. The descriptor tables
+  and avail rings (`kernel/drivers/virtio_queue.tkb`, block and net, #2550)
+  are `device access write` owners. Trusted: that a driver describes a
+  descriptor and offers a head only while the device does not hold them (block
+  has one request in flight; net posts a descriptor again only after its used
+  entry), which also bounds the pushes by the ring's length; and that the
+  driver writes the notify register with the number of the bell that
+  `virtio_queue_submit` returns, which is linear, so it cannot be dropped, and
+  exists only after the index is visible. A transmit the bounded wait cannot confirm parks its buffer
   in a terminal device state, so no later write to it type-checks.
   The RP1 GEM descriptor rings (`kernel/drivers/net/rp1_gem_desc.tkb`) are
   rx owners, since GEM writes back into the descriptors it owns: trusted,
@@ -680,14 +718,14 @@ rules globally.
   debugger-visible mirror uses the compiler publication protocol. Readers
   check `publish_copy` success before consuming output. A failed recheck
   leaves the observed destination unchanged.
-  A single atomic claim protects both reader cells from same-CPU reentry;
-  different CPUs claim different cells. A checked, address-indexed linear
-  reader token is required by the copy and render helpers and can only be
-  consumed by release against the same claim word. The terminal exception
-  context supplies physical CPU stability. The exact adapters connect the
-  reader's claim to the same `CpuHere` used for staging and observed access.
+  A single atomic claim protects both reader records from same-CPU reentry;
+  different CPUs claim different cells. The records are inside the claimed
+  cell, so the compiler refuses an access without the claim, or with another
+  cell's. Trusted is the mint in `kernel/lib/claim_cell.tkb`: that a claim
+  exists only after the swap found the word free. The terminal exception
+  context supplies physical CPU stability.
   `scripts/check_exception_cpu_snapshots.py` closes the exact publisher,
-  reader adapters, terminal no-rearm flag and nested-array aliases.
+  reader adapters and terminal no-rearm flag.
   The mirror's class `publish` is the compiler's, and
   `scripts/buildcheck_global_protection.py` accepts it: the global is private and
   only the publication built-ins and a cache clean reach it. That one writer
@@ -711,6 +749,14 @@ rules globally.
   detected and gives the initial value. Reads remain plain loads without readiness
   checks; dynamic ASID allocation/generation/rollover retain their existing
   separate LockedCell protocol.
+- Root 0's record, `address_space_backing_root0`, is the one production global
+  that no type protects. It is alone in `kernel/mm/boot_root_storage.tkb`, and
+  each use is inside `unsafe`, which asserts one writer on the boot core before
+  CPU_ON and no write after that. `scripts/allowed_callers.tsv` confines the
+  writer to the boot-root constructor, `scripts/check_asid_boot_config.py` fixes
+  the text of the file, with the order around MMU activation, and
+  `scripts/buildcheck_global_protection.py` fixes its uses, layout, callers and
+  publication assembly. A read before the write is not detected.
 - WorldStop's private generation uses the existing AtomicWord, like its
   other fields. The recursive composite classification checks field types;
   it does not prove the stop protocol. The existing claim gate still
@@ -867,9 +913,9 @@ rules globally.
   `init_fields` transfers only fields. Mutable aggregate calls discard
   pre-call padding facts; whole-byte output contracts can restore them.
   A struct value brings no padding, a variant's unused bytes are padding, and
-  a byte view through a reference needs a type without padding. The same view
-  through a raw pointer, of an element of an untracked slice or of an
-  ordinary global is not checked.
+  a byte view of storage that is no tracked place (behind a reference or a raw
+  pointer, a slice element, an ordinary global) needs a type without padding.
+  A read through a raw pointer that was cast to another type is not checked.
   Z3 re-checks finite leaf coverage at tracked reads, whole-record contracts
   and output returns, plus the existing interval goals. Its premises are
   the flow checker's state facts and layout leaves, not an independently
@@ -974,7 +1020,12 @@ rules globally.
   `RecordLifetime.tla` models that ordering (`ReadsOnlyLiveRecords`).
 - `extern fn` and `extern symbol` declarations trust the linked symbol's ABI,
   effects, lifetime behavior, and implementation. Checker-only borrow and
-  effect contracts cannot be verified against an unavailable body.
+  effect contracts cannot be verified against an unavailable body. Every call
+  of an `extern fn` stands in `unsafe` (#2137), so what is trusted about a call
+  is written in one of two places. A wrapper whose extern is safe for every
+  argument, or whose types carry the condition, says why once. Any other caller
+  says at the call why the condition holds, for example that a resumed frame's
+  address space is current. No check compares these reasons with the assembly.
 - Boot, exception entry, context switching, user entry, and architectural
   probe assembly trust instruction semantics, register-save conventions,
   stack setup, privilege transitions, and linker placement. Generated layout
@@ -1297,20 +1348,16 @@ inventory's.
 Language guarantee changes belong in `SPEC.md` and must also be reflected here
 when they change the meaning of a trusted boundary.
 
-### Virtio block queue setup address boundary
+### Virtio queue lock and address boundary
 
-`scripts/check_virtio_queue_mints.py` confines the private block queue
-container to its guarded payload and the two reviewed setup address
-initializers. Setup borrows the block-device guard; its closed body uses
-each immutable address only in the corresponding low/high MMIO stores.
-The compiler's ordinary guarded_ref address prohibition is unchanged.
-The compiler caller policy also restricts setup to the guarded
-initialization/reset caller. The source policy rejects other container
-copies, pointers, integer aliases, stores, returns and captures. This is
-bounded repository enforcement, not general integer noninterference.
-Trusted: fixed physical mapping and offset-zero layout, hardware retaining
-the programmed addresses, and the existing DMA ownership/barrier protocol.
-A CPU lock does not prove device quiescence or whole-ring ownership.
+The queues' memory and addresses are the compiler's since GitHub issue #2550
+(`kernel/drivers/virtio_queue.tkb`, above). `scripts/check_virtio_net_queue_lock.py`
+holds what is left of the former source policy: the net driver's receive and
+refill try the block-device lock before they change anything, and a transmit
+gives it back before it waits. It is bounded repository enforcement.
+Trusted: fixed physical mapping, hardware retaining the programmed addresses,
+and that the registers of a queue get the addresses of that queue's owners.
+A CPU lock does not prove device quiescence.
 
 The net used-ring address metadata is `[AtomicWord; 2]`: queue setup publishes
 it with a release store and the stopped DDB adapter loads it acquire. The

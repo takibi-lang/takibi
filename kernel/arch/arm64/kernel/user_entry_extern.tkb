@@ -9,17 +9,32 @@ extern fn user_code_sync(address: usize, length: usize);
 
 // The allocator's kernel view is identity mapped. Synchronize only the
 // owned page before publishing its executable user mapping.
-inline fn user_code_sync_page(page: borrow PageOwner[id])
+inline fn user_code_sync_page(page: borrow PageOwner[id]) !{unsafe}
         requires init(page_bytes(page)[0..<PAGE_SIZE])
         ensures init(page_bytes(page)[0..<PAGE_SIZE]) {
-    user_code_sync(page_physical_address(page), PAGE_SIZE);
+    // The borrowed owner keeps the page live, and the range is that page.
+    let address: usize = page_physical_address(page);
+    unsafe { user_code_sync(address, PAGE_SIZE); }
 }
 
-extern fn el0_context_set_x0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
+extern fn el0_context_set_x0_asm(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
+// Safe for every value: it is a register of the user program, and the borrowed
+// frame is a saved El0 context.
+inline fn el0_context_set_x0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+    unsafe { el0_context_set_x0_asm(frame, value); }
+}
 extern fn el0_context_set_elr_el1(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
 extern fn el0_context_set_sp_el0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
 extern fn el0_context_set_tpidr_el0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
-extern fn el0_context_retry_syscall(frame: borrow FrameRef[process, ExceptionLevel::El0]);
+extern fn el0_context_retry_syscall_asm(frame: borrow FrameRef[process, ExceptionLevel::El0]);
+// Safe for every El0 frame: it moves the program's own PC back by one
+// instruction, whatever that instruction is.
+inline fn el0_context_retry_syscall(frame: borrow FrameRef[process, ExceptionLevel::El0]) !{unsafe} {
+    unsafe { el0_context_retry_syscall_asm(frame); }
+}
+// The caller has made the frame's process current on this CPU, its address
+// space included, and has given up the stack it stands on. The type shows only
+// that the frame is a saved one and that nobody else resumes it.
 extern fn el0_context_resume(frame: sink FrameRef[process, level]) !{noreturn};
 // GitHub issue #1194: resume a hand-made El1 frame for real and come back. The
 // run saves what the eret would lose, enters el0_context_resume, and returns
@@ -32,24 +47,44 @@ fn el1_resume_probe_checked(frame_address: usize,
         results: borrow uninit [usize; 10..]) !{unsafe}
         ensures init(results[0..<10]) {
     let raw: *usize = unsafe { results as *usize };
-    el1_resume_probe_run(frame_address, raw);
+    unsafe { el1_resume_probe_run(frame_address, raw); }
     unsafe { assume_init(results[0..<10]); }
 }
 
-extern fn el1_resume_probe_landing_address() -> usize;
+extern fn el1_resume_probe_landing_address_asm() -> usize;
+// Safe: it gives the address of a label.
+inline fn el1_resume_probe_landing_address() -> usize !{unsafe} {
+    return unsafe { el1_resume_probe_landing_address_asm() };
+}
 // GitHub issue #638 stage 8: the spin a real EL1 preemption interrupts; 1 when
 // its registers survived.
-extern fn el1_preempt_spin(rounds: usize) -> usize;
-extern fn el1_preempt_spin_begin_address() -> usize;
-extern fn el1_preempt_spin_end_address() -> usize;
+extern fn el1_preempt_spin_asm(rounds: usize) -> usize;
+// Safe for every value: it counts in registers and writes only its own stack
+// frame. Zero rounds count through the whole word.
+inline fn el1_preempt_spin(rounds: usize) -> usize !{unsafe} {
+    return unsafe { el1_preempt_spin_asm(rounds) };
+}
+extern fn el1_preempt_spin_begin_address_asm() -> usize;
+// Safe, with the next: each gives the address of a label.
+inline fn el1_preempt_spin_begin_address() -> usize !{unsafe} {
+    return unsafe { el1_preempt_spin_begin_address_asm() };
+}
+extern fn el1_preempt_spin_end_address_asm() -> usize;
+inline fn el1_preempt_spin_end_address() -> usize !{unsafe} {
+    return unsafe { el1_preempt_spin_end_address_asm() };
+}
 
-// Resume a frame whose process the caller does not name.
-fn frame_any_resume(any: sink AnyFrame) {
+// Resume a frame whose process the caller does not name. The caller owes what
+// el0_context_resume asks.
+fn frame_any_resume(any: sink AnyFrame) !{unsafe} {
     match any {
-        AnyFrame::Frame(frame) => { el0_context_resume(frame); }
+        AnyFrame::Frame(frame) => { unsafe { el0_context_resume(frame); } }
     }
 }
 
+// The idle entries leave the current stack for this CPU's idle stack. The
+// caller has published what its path gives up (the exited, blocked, yielded or
+// preempted process, or the boot context) and holds nothing on the old stack.
 extern fn kernel_idle_exit_enter() !{noreturn};
 extern fn kernel_idle_yield_enter() !{noreturn};
 extern fn kernel_idle_block_enter() !{noreturn};
@@ -65,9 +100,19 @@ extern fn kernel_idle_boot_enter() !{noreturn};
 // GitHub issue #638 stage 2: TPIDR_EL1, this core's index times the
 // per-core stack group stride. Called only by cpu_authority.tkb's
 // preempt_slot() (the compiler caller policy).
-extern fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop};
+extern fn kernel_invariant_stop_with_frame_asm(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop};
+// Safe for every caller, as kernel_invariant_stop is: the borrowed frame is
+// only read.
+inline fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop, unsafe} {
+    unsafe { kernel_invariant_stop_with_frame_asm(frame); }
+}
 
-extern fn kernel_ddb_breakpoint();
+extern fn kernel_ddb_breakpoint_asm();
+// Safe for every caller: the debugger's handler returns to the next
+// instruction with every register restored.
+inline fn kernel_ddb_breakpoint() !{unsafe} {
+    unsafe { kernel_ddb_breakpoint_asm(); }
+}
 extern fn kernel_ddb_guarded_read_u8(address: usize) -> usize !{unsafe};
 extern symbol kernel_ddb_memory_fault_return;
 extern fn kernel_ddb_restore_fault_state(esr_el1: usize, far_el1: usize);
@@ -94,16 +139,17 @@ fn crash_snapshot_copy_leveled_frame(frame: sink LeveledFrame[process],
         ensures init(output[0..<4]) {
     let raw: *usize = unsafe { output as *usize };
     match frame {
-        LeveledFrame::El0(user_frame) => { crash_snapshot_copy_saved_frame(user_frame, raw); }
-        LeveledFrame::El1(kernel_frame) => { crash_snapshot_copy_saved_frame(kernel_frame, raw); }
+        LeveledFrame::El0(user_frame) => { unsafe { crash_snapshot_copy_saved_frame(user_frame, raw); } }
+        LeveledFrame::El1(kernel_frame) => { unsafe { crash_snapshot_copy_saved_frame(kernel_frame, raw); } }
     }
     unsafe { assume_init(output[0..<4]); }
 }
 
-fn kernel_current_sync_fail_stop_leveled(frame: sink LeveledFrame[process]) !{noreturn} {
+// Safe for every frame: it reports the frame and never returns.
+fn kernel_current_sync_fail_stop_leveled(frame: sink LeveledFrame[process]) !{noreturn, unsafe} {
     match frame {
-        LeveledFrame::El0(user_frame) => { kernel_current_sync_fail_stop(user_frame); }
-        LeveledFrame::El1(kernel_frame) => { kernel_current_sync_fail_stop(kernel_frame); }
+        LeveledFrame::El0(user_frame) => { unsafe { kernel_current_sync_fail_stop(user_frame); } }
+        LeveledFrame::El1(kernel_frame) => { unsafe { kernel_current_sync_fail_stop(kernel_frame); } }
     }
 }
 

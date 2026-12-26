@@ -19,6 +19,7 @@
 use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/virtio_used.tkb";
+use "kernel/drivers/virtio_queue.tkb";
 use "kernel/lib/set_once.tkb";
 use "kernel/drivers/dma_fixed.tkb";
 module dma;  // #1008: the fixed-DMA claim files, listed by kernel/drivers/dma_fixed.tkb
@@ -50,6 +51,22 @@ fn virtio_blk_used_claim() -> bool {
             return true;
         }
     }
+}
+
+// The descriptor table and avail ring (virtio_queue.tkb, GitHub issue #2550).
+private region let mut virtio_blk_desc_table: [VirtqDesc; 8] align(64);
+private region let mut virtio_blk_avail_ring: [VirtqAvail; 1] align(64);
+
+// The block queue, parked Idle. A later call finds its memory gone and changes
+// nothing.
+fn virtio_queue_claim_block(guard: borrow BlockDeviceGuard[&block_device_lock]) {
+    let RegionOf(VirtqDesc)::Taken(table) = region_of(virtio_blk_desc_table) else {
+        RegionOf(VirtqDesc)::Gone => { return; }
+    };
+    let RegionOf(VirtqAvail)::Taken(ring) = region_of(virtio_blk_avail_ring) else {
+        RegionOf(VirtqAvail)::Gone => { region_release(table); return; }
+    };
+    virtio_queue_claim(guard, VIRTIO_USED_BLK, table, ring);
 }
 
 // The descriptor still exposes one status byte at offset 1024.
@@ -145,7 +162,7 @@ private fn virtio_blk_request_fail_cpu(stale: sink *VirtioBlkRequestTransmitCpu)
     kernel_invariant_stop();
 }
 
-fn virtio_blk_request_fail_device(stale: sink *VirtioBlkRequestTransmitDevice) {
+fn virtio_blk_request_fail_device(stale: sink *VirtioBlkRequestTransmitDevice) !{noreturn} {
     kernel_invariant_stop();
 }
 
@@ -231,19 +248,18 @@ private fn virtio_blk_data_settle() {
 // No snapshot (the ring is not live) counts as pending.
 fn virtio_blk_used_pending(guard: borrow BlockDeviceGuard[&block_device_lock])
         -> bool {
-    match virtio_used_snapshot(VIRTIO_USED_BLK) {
+    let seen: VirtioRingIndex = virtio_blk_status(guard).used_seen;
+    match virtio_used_snapshot(VIRTIO_USED_BLK, seen) {
         VirtioUsedSeen::Unavailable => { return true; }
-        VirtioUsedSeen::Seen(ring) => {
-            return virtio_blk_status(guard).used_seen == ring.idx;
-        }
+        VirtioUsedSeen::Seen(used) => { return seen == used.idx; }
     }
 }
 
 // The used ring's idx from one snapshot, for the timeout record.
 fn virtio_blk_used_index() -> usize {
-    match virtio_used_snapshot(VIRTIO_USED_BLK) {
+    match virtio_used_snapshot(VIRTIO_USED_BLK, virtio_ring_index_zero()) {
         VirtioUsedSeen::Unavailable => { return 0; }
-        VirtioUsedSeen::Seen(ring) => { return (ring.idx as u16) as usize; }
+        VirtioUsedSeen::Seen(used) => { return (used.idx as u16) as usize; }
     }
 }
 
@@ -261,14 +277,17 @@ fn virtio_blk_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
     while (counter_read() - reset_start < reset_ticks &&
            virtio_blk_regs.status != 0) {
     }
+    // The used ring, then the descriptor table and avail ring, come back only
+    // on that readback; without it the queue stays with the device.
     match virtio_used_reclaim_block_after_reset(guard) {
-        VirtioUsedResetOutcome::Unconfirmed => {
-            status.disabled = true;
-            virtio_blk_status_store(guard, status);
-            return false;
+        VirtioUsedResetOutcome::Unconfirmed => {}
+        VirtioUsedResetOutcome::Confirmed(reset) => {
+            if (virtio_queue_reclaim_block(guard, reset)) { return true; }
         }
-        VirtioUsedResetOutcome::Confirmed => { return true; }
     }
+    status.disabled = true;
+    virtio_blk_status_store(guard, status);
+    return false;
 }
 
 must_use variant VirtioBlkReceiveUsed {
@@ -281,15 +300,14 @@ must_use variant VirtioBlkReceiveUsed {
 fn virtio_blk_receive_settle_used(guard: borrow BlockDeviceGuard[&block_device_lock],
                                   device: sink *VirtioBlkReceiveDevice)
         -> VirtioBlkReceiveUsed !{unsafe} {
-    let VirtioUsedSeen::Seen(ring) = virtio_used_snapshot(VIRTIO_USED_BLK) else {
+    let mut status: VirtioBlkStatus = virtio_blk_status(guard);
+    let VirtioUsedSeen::Seen(used) = virtio_used_snapshot(VIRTIO_USED_BLK, status.used_seen) else {
         VirtioUsedSeen::Unavailable => { return VirtioBlkReceiveUsed::Pending(device); }
     };
-    let mut status: VirtioBlkStatus = virtio_blk_status(guard);
-    if (status.used_seen == ring.idx) {
+    if (status.used_seen == used.idx) {
         return VirtioBlkReceiveUsed::Pending(device);
     }
-    let slot: {0..<8 as usize} = ((status.used_seen as u16) as usize) % 8;
-    let written: u32 = ring.ring[slot].len;
+    let written: u32 = used.entry.len;
     dma_consume();
     status.used_seen = virtio_ring_index_next(status.used_seen);
     virtio_blk_status_store(guard, status);

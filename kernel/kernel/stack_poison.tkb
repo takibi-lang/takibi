@@ -69,10 +69,10 @@ fn stack_run_poison_depth(run: borrow StackBacking[r], offset: usize,
 // Fill [from, to) with `poison`.
 fn stack_poison_fill(from: usize, to: usize, poison: u8) !{unsafe} {
     if (from >= to) { return; }
-    let bytes: *u8 = unsafe { from as *u8 };
-    let count: isize = (to - from) as isize;
-    for i: isize in 0..<count {
-        bytes[i] = poison;
+    // The callers name stack memory that holds nothing in use.
+    unsafe {
+        let bytes: *u8 = from as *u8;
+        for i: isize in 0..<((to - from) as isize) { bytes[i] = poison; }
     }
 }
 

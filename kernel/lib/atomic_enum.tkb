@@ -23,3 +23,13 @@ fn atomic_enum_store(T: type, cell: &Atomic(T), value: T) {
 fn atomic_enum_load(T: type, cell: &Atomic(T)) -> T {
     return (atomic_word_load(&(*cell).code) as u8) as T;
 }
+
+// GitHub issue #2182: the same without an order, for a note that this CPU's
+// own interrupt shares with the code it takes.
+inline fn atomic_enum_store_relaxed(T: type, cell: &Atomic(T), value: T) {
+    atomic_word_store_relaxed(&(*cell).code, value as usize);
+}
+
+inline fn atomic_enum_load_relaxed(T: type, cell: &Atomic(T)) -> T {
+    return (atomic_word_load_relaxed(&(*cell).code) as u8) as T;
+}

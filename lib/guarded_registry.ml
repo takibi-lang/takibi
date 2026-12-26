@@ -5,7 +5,11 @@
    Clang's GUARDED_BY: the declaration claims only the field it is written on.
 
    L is a global, or a field of the same struct (GitHub issue #2135): a lock
-   that lies beside the data it protects. *)
+   that lies beside the data it protects.
+
+   A guard's type may say which lock its guards hold (GitHub issue #2509):
+   `linear struct G[c: addr] guards(S.lock)`. The index of a G is then the
+   address of the S, and not of its lock. *)
 
 type lock =
   | Global of string
@@ -14,14 +18,29 @@ type lock =
 let fields : (string * string, lock) Hashtbl.t = Hashtbl.create 4
 let pending : (string * string) list ref = ref []
 
+(* Each plain struct and generic template that the parser completed: its
+   fields, the private ones among them, and where it stands. *)
+type record = { names : string list; hidden : string list; at : Ast.loc }
+let records : (string, record) Hashtbl.t = Hashtbl.create 64
+(* An instance of a generic struct -> its template. *)
+let templates : (string, string) Hashtbl.t = Hashtbl.create 16
+
+(* A guard's type -> the struct and the field of `guards(S.lock)`. *)
+type clause = { of_struct : string; lock_field : string; written : Ast.loc }
+let clauses : (string, clause) Hashtbl.t = Hashtbl.create 8
+
 let reset () =
   Hashtbl.reset fields;
+  Hashtbl.reset records;
+  Hashtbl.reset templates;
+  Hashtbl.reset clauses;
   pending := []
 
 let note field lock = pending := (field, lock) :: !pending
 
 (* A plain struct's declaration completes: its pending fields are its own. *)
-let finish name all_fields =
+let finish ~at ~hidden name all_fields =
+  Hashtbl.replace records name { names = all_fields; hidden; at };
   List.iter (fun (field, lock) ->
     Hashtbl.replace fields (name, field)
       (if List.mem lock all_fields then Own_field lock else Global lock))
@@ -36,6 +55,7 @@ let take_pending () =
 
 (* An instance of a generic struct has the declarations of its template. *)
 let instantiate ~template name all_fields =
+  Hashtbl.replace templates name template;
   List.iter (fun field ->
     Option.iter (Hashtbl.replace fields (name, field))
       (Hashtbl.find_opt fields (template, field))) all_fields
@@ -43,3 +63,15 @@ let instantiate ~template name all_fields =
 let lock_of name field = Hashtbl.find_opt fields (name, field)
 
 let lock_name = function Global l | Own_field l -> l
+
+let record_of name = Hashtbl.find_opt records name
+let clause_of guard = Hashtbl.find_opt clauses guard
+let declare_guard name clause = Hashtbl.replace clauses name clause
+
+(* The clause of guard type [guard], if it is about [sname] or about the
+   template that [sname] is an instance of. *)
+let clause_for ~guard sname =
+  let declared = Option.value (Hashtbl.find_opt templates sname) ~default:sname in
+  match Hashtbl.find_opt clauses guard with
+  | Some c when c.of_struct = declared -> Some c
+  | _ -> None

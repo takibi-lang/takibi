@@ -504,6 +504,12 @@ reframing is why the stage was split:
 
 ### 6.2 Stage 3a: intraprocedural field-path tracking (normative, implemented)
 
+**Since then:** the ownership pass is on the common IR. It tracks a field of a
+field (`h.a.b`), and it refuses to move an affine value out of a global, an
+element, or a place behind a pointer or a reference (GitHub issue #2104;
+[docs/OWNERSHIP_LIST.md](docs/OWNERSHIP_LIST.md)). So nothing below is left
+untracked now.
+
 **Scope, deliberately narrow.** A `path` is either a bare local/parameter
 name, or ONE level of field projection through a bare local/parameter
 name (`h.t`). `f().t`, `arr[i].t`, and any deeper chain (`h.a.b`) are NOT

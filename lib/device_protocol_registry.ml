@@ -120,4 +120,9 @@ let own_lines = "__protocol_dma_own_lines"
 (* GitHub issue #720 decision E1: invalidate one element's lines before a
    snapshot copies it. *)
 let refresh_at = "__protocol_dma_refresh_at"
-let builtins = [ clean; prepare_rx; finish_rx; span; own_lines; refresh_at ]
+(* GitHub issue #2550: write one element's lines back after the CPU stored it
+   in a table that the device is reading. *)
+let clean_at = "__protocol_dma_clean_at"
+let builtins = [ clean; prepare_rx; finish_rx; span; own_lines; refresh_at;
+                 clean_at ]
+let of_one_element = [ refresh_at; clean_at ]

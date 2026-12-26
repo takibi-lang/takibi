@@ -166,7 +166,7 @@ let item (top : Ast.toplevel) : item =
        plain p.proto_name; list typed_param p.proto_params;
        (let (s, t, ss) = p.proto_region in comma s; ty t; list plain ss);
        opt plain p.proto_direction; list proto_item p.proto_items
-   | Ast.UseDef s -> plain s);
+   | Ast.UseDef (s, _) -> comma s);
   Array.of_list (List.rev !acc)
 
 (* The items of the last program read: every planning scan reads the same

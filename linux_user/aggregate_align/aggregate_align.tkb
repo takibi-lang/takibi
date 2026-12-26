@@ -1,0 +1,153 @@
+// A struct with align(N) keeps its alignment as the payload of a variant and
+// as a part of a tuple (GitHub issue #2075). The sizes are checked in the
+// compiler as well; what needs a run is where the payload really lies: in a
+// local, an array element, a field, an argument and a result.
+
+use "linux_user/common_linux/uart.tkb";
+
+struct A align(16) { x: u32; }
+struct B align(32) { x: u64; y: u64; z: u64; w: u64; }
+variant V { None; Small(u8); One(A); Two(B); }
+variant Outer { Empty; In(V); }
+struct Holder { n: u8; v: V; last: u8; }
+
+// Prints only what is wrong, so the expected output has no such line.
+noinline fn check(ok: bool, name: *u8) {
+    if (ok) { return; }
+    uart_puts("wrong: ");
+    uart_puts(name);
+    uart_puts("\r\n");
+}
+
+noinline fn make_a(x: u32) -> A { let mut a: A = { x }; return a; }
+noinline fn make_b(x: u64) -> B {
+    let mut b: B = { x, x + 1, x + 2, x + 3 };
+    return b;
+}
+noinline fn make_v(kind: u32) -> V {
+    if (kind == 0) { return V::None; }
+    if (kind == 1) { return V::Small(9); }
+    if (kind == 2) { return V::One(make_a(70)); }
+    return V::Two(make_b(500));
+}
+
+noinline fn value_of(v: V) -> u64 {
+    match v {
+        V::One(a) => { return a.x as u64; }
+        V::Two(b) => { return b.x + b.y + b.z + b.w; }
+        V::Small(s) => { return s as u64; }
+        V::None => { return 0; }
+    }
+}
+
+// Where the variant and its payload lie: One at 16, Two at 32.
+noinline fn check_place(v: borrow &V, two: bool, name: *u8) {
+    let base = v as usize;
+    check(base % 32 == 0, name);
+    match *v {
+        V::One(a) => { check(two == false && (a as usize) == base + 16, name); }
+        V::Two(b) => { check(two && (b as usize) == base + 32, name); }
+        V::Small(_) => { check(false, name); }
+        V::None => { check(false, name); }
+    }
+}
+
+noinline fn argument(before: u8, v: V, after: u8) -> u64 {
+    let mut copy: V = v;
+    check_place(&copy, true, "argument");
+    return value_of(v) + (before as u64) + (after as u64);
+}
+
+noinline fn tuple(kind: u32) -> (u8, V, u8, V) {
+    return (3, make_v(kind), 4, make_v(3));
+}
+
+noinline fn nested(kind: u32) -> Outer { return Outer::In(make_v(kind)); }
+
+noinline fn locals() {
+    // A small local before the variant would move it off its alignment.
+    let mut pad: u8 = 1;
+    let mut v: V = make_v(2);
+    check_place(&v, false, "local");
+    check(value_of(v) == 70, "local value");
+    v = make_v(3);
+    check_place(&v, true, "assigned local");
+    check(value_of(v) == 2006, "assigned value");
+    check(value_of(make_v(1)) == 9, "small payload");
+    check(value_of(make_v(0)) == 0, "no payload");
+    pad = pad + 1;
+    check(pad == 2, "neighbour");
+    match v {
+        V::Two(mut b) => {
+            check((&b as usize) % 32 == 0, "payload binder");
+            check(b.w == 503, "payload binder value");
+        }
+        _ => { check(false, "payload binder case"); }
+    }
+}
+
+noinline fn check_holder(h: borrow &Holder) {
+    check((h as usize) % 32 == 0, "array element");
+}
+
+noinline fn fields() {
+    let mut rows: [Holder; 3];
+    for i: usize in 0..<3 {
+        let mut h: Holder;
+        h.n = i as u8;
+        h.v = make_v(3);
+        h.last = 200 + (i as u8);
+        rows[i] = h;
+    }
+    for i: usize in 0..<3 {
+        check_holder(&rows[i]);
+        check(value_of(rows[i].v) == 2006, "array element value");
+        check(rows[i].n == (i as u8) && rows[i].last == 200 + (i as u8),
+              "fields around the variant");
+    }
+}
+
+noinline fn tuples() {
+    let (p, a, q, b) = tuple(2);
+    check(p == 3 && q == 4 && value_of(a) == 70, "tuple parts");
+    let mut last: V = b;
+    check_place(&last, true, "tuple last part");
+    check(value_of(last) == 2006, "tuple last value");
+}
+
+noinline fn nests() {
+    match nested(3) {
+        Outer::In(mut v) => {
+            check_place(&v, true, "nested variant");
+            check(value_of(v) == 2006, "nested value");
+        }
+        Outer::Empty => { check(false, "nested case"); }
+    }
+}
+
+fn sizes() {
+    static_assert(sizeof(V) == 64);
+    static_assert(alignof(V) == 32);
+    static_assert(sizeof(Outer) == 96);
+    static_assert(alignof(Outer) == 32);
+    static_assert(offsetof(Holder, v) == 32);
+    static_assert(offsetof(Holder, last) == 96);
+    static_assert(sizeof(Holder) == 128);
+    static_assert(sizeof((u8, A)) == 32);
+    static_assert(alignof((u8, A)) == 16);
+    static_assert(sizeof((u8, A, u8, B)) == 96);
+    let mut folded: [u8; sizeof(V)];
+    zero_fill(&folded);
+    check((folded as []const u8).len == 64, "folded size");
+}
+
+fn app_main() {
+    uart_puts("=== aggregate align ===\r\n");
+    sizes();
+    locals();
+    fields();
+    tuples();
+    nests();
+    check(argument(1, make_v(3), 2) == 2009, "argument value");
+    uart_puts("done\r\n");
+}

@@ -48,7 +48,7 @@ private let mut irq_nest: [IrqNestShadow; KERNEL_MAX_CORES];
 
 fn enable_irq() {
     irq_ordinary_unmask();
-    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+    csrsi_sstatus_sie();
 }
 
 fn disable_irq() !{masks_irq} {
@@ -77,14 +77,14 @@ fn irq_nest_open() -> usize !{masks_irq} {
         irq_nest[cpu].interrupted = interrupted;
     } else { }
     irq_ordinary_mask();
-    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+    csrsi_sstatus_sie();
     return interrupted;
 }
 
 // The same handler, before it returns: sstatus.SIE first, so nothing nests
 // into the exit path, then the mask it interrupted.
 fn irq_nest_close(interrupted: usize) !{restores_saved_irq} {
-    csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
+    csrci_sstatus_sie();
     if (interrupted == 0) {
         irq_ordinary_unmask();
     } else {
@@ -113,7 +113,7 @@ inline fn irq_cpu_masked() -> bool {
 }
 
 inline fn irq_cpu_mask() !{masks_irq} {
-    csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
+    csrci_sstatus_sie();
 }
 
 #[test_only]
@@ -126,7 +126,7 @@ inline fn irq_cpu_mask_save() -> usize {
 
 #[test_only]
 inline fn irq_cpu_unmask() {
-    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+    csrsi_sstatus_sie();
 }
 
 // Every return to U, with sstatus.SIE clear: U runs with the ordinary

@@ -5,7 +5,15 @@
 // (#1890); the walk reads the record through frame_record.tkb (#1863).
 
 // The calling function's s0: its CFA, with its frame record just below.
-extern fn caller_frame_address() -> usize;
+extern fn caller_frame_address_asm() -> usize;
+// Safe, with the next: each reads one register. The wrapper is inlined in
+// every build, so the caller is the function that calls the wrapper.
+inline fn caller_frame_address() -> usize !{unsafe} {
+    return unsafe { caller_frame_address_asm() };
+}
 
 // The calling function's sp, which bounds a walk of its frame chain.
-extern fn caller_stack_address() -> usize;
+extern fn caller_stack_address_asm() -> usize;
+inline fn caller_stack_address() -> usize !{unsafe} {
+    return unsafe { caller_stack_address_asm() };
+}

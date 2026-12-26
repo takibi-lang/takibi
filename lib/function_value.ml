@@ -77,10 +77,10 @@ let rec statics bound (ty : Ast.type_expr) : Ast.static_arg list =
   | Ast.TypeView (_, args) | Ast.TypeIndexed (_, args) -> free args
   | Ast.TypeVariant (_, args, payloads) ->
       free args @ List.concat_map (statics bound) payloads
-  | Ast.TypeExists (n, _, t) -> statics (n :: bound) t
+  | Ast.TypeExists (n, _, t) [@catch_all "a sort is an integer or an enum"] -> statics (n :: bound) t
   | Ast.TypeTuple ts -> List.concat_map (statics bound) ts
   (* A parameter that is itself a function type names no static of this one. *)
-  | Ast.TypeFn _ -> []
+  | Ast.TypeFn _ [@catch_all "its arguments are its own"] -> []
   | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)
   | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t)
   | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
@@ -106,7 +106,7 @@ let rec static_text = function
    Any other form is a relation or a mode that the type cannot write. *)
 let is_borrowed_owner ty = match[@ocaml.warning "-4"] ty with
   | Ast.TypeBorrow (Ast.TypeIndexed _) -> true
-  | _ -> false
+  | _ [@catch_all "the one form; every other one is a demand"] -> false
 
 (* A name written once accepts any argument. A name written twice, a constant
    and an expression each exclude some. *)

@@ -18,22 +18,28 @@ fn print_text(s: borrow *u8) {
     while (s[i] != 0) { uart_putc(s[i]); i = i + 1; }
 }
 
-fn app_main() {
+fn app_main() !{unsafe} {
     let mut alloc: BumpAlloc;
     zero_fill(&alloc);
     let buf1: *u8 = bump_alloc(&alloc, 4);
-    buf1[0] = 'A';
-    buf1[1] = 'B';
-    buf1[2] = 'C';
-    buf1[3] = '\0';
+    // Raw writes (#2158): the allocator is the test's own, and no other name
+    // writes it.
+    unsafe {
+        buf1[0] = 'A';
+        buf1[1] = 'B';
+        buf1[2] = 'C';
+        buf1[3] = '\0';
+    }
     print_text(buf1);
     uart_puts("\r\n");
 
     let buf2: *u8 = bump_alloc(&alloc, 4);
-    buf2[0] = 'X';
-    buf2[1] = 'Y';
-    buf2[2] = 'Z';
-    buf2[3] = '\0';
+    unsafe {
+        buf2[0] = 'X';
+        buf2[1] = 'Y';
+        buf2[2] = 'Z';
+        buf2[3] = '\0';
+    }
     print_text(buf2);
     uart_puts("\r\n");
 

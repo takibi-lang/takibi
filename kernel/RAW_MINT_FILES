@@ -27,16 +27,19 @@ kernel/drivers/net/virtio_net.tkb
 # virtio_net: 1 site left, DDB used-index read, #1164 (its queues are a
 # typed global written through checked indexes since 2026-10-28, #637).
 kernel/kernel/stack_poison.tkb
-kernel/lib/locked_cell.tkb
-# locked_cell: the value of a cell as a `&mut` record under its guard, one
-# site for the lock and one for the unlocked guard (#2476). The two casts of
-# memory_map.tkb and the freelist probe go through them.
+# boot_root_storage: root 0's static record, which no type protects (#2138,
+# maintainer decision of 2026-12-24); it holds nothing else.
+kernel/mm/boot_root_storage.tkb
 kernel/mm/memory_map.tkb
 kernel/mm/user_memory.tkb
 kernel/platform/qemu/device_map.tkb
 kernel/platform/rpi5/device_map.tkb
 # page.tkb is also the one place a page run becomes a region
 # (page_run_into_region, #743); it leaves with #744.
+
+# kernel/lib/locked_cell.tkb left (2026-12-25, #2509): the value is guarded_by
+# the lock beside it, and `return &guarded_ref(g, cell.value)` lends it under
+# the guard of that cell.
 
 # kernel/drivers/block/virtio_blk.tkb left (2026-10-29, #1162): after its
 # typed queue (#1161) its one raw site was the span address export, which
@@ -54,10 +57,9 @@ kernel/platform/rpi5/device_map.tkb
 # kernel/kernel/process.tkb was split (2026-10-13): its raw stack bytes
 # are kernel/kernel/stack_poison.tkb, listed under K.
 # kernel/platform/rpi5/usb_xhci.tkb was split (2026-10-13, #720): its rings,
-# tables and contexts are device-protocol owners in usb_xhci_rings.tkb, and
-# its one remaining raw step, the bus-address export of a device span, is
-# kernel/platform/rpi5/usb_xhci_bus.tkb.
-kernel/platform/rpi5/usb_xhci_bus.tkb
+# tables and contexts are device-protocol owners in usb_xhci_rings.tkb.
+# kernel/platform/rpi5/usb_xhci_bus.tkb left (2026-12-25, #2550): the DCBAA is
+# a device-protocol owner too.
 
 # R: to be rewritten to authority-derived access, then removed
 # kernel/init/test_driver.tkb left (2026-10-24, #981; the exec half is
@@ -72,3 +74,27 @@ kernel/arch/arm64/kernel/exception_evidence.tkb
 # rises by one, the raw sites do not. Removal tracked in #1883.
 kernel/kernel/ddb_output.tkb
 kernel/printk/log.tkb
+
+# Extern calls (#2137): `extern <file>` is the second kind of entry. An
+# `unsafe` in such a file may hold one call of an `extern fn` and nothing
+# else, so a listed file may still do no raw access. A mint file needs no such
+# entry. Two groups:
+# Wrappers: each function here is safe for every argument, or its types carry
+# the condition; the reason stands at the wrapper.
+extern kernel/arch/arm64/boot/boot_extern.tkb
+extern kernel/arch/arm64/kernel/arch_frame.tkb
+extern kernel/arch/arm64/kernel/cache_geometry_extern.tkb
+extern kernel/arch/arm64/kernel/caller_frame_extern.tkb
+extern kernel/arch/arm64/kernel/cpu_stop_extern.tkb
+extern kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb
+extern kernel/arch/arm64/kernel/pmu_extern.tkb
+extern kernel/arch/arm64/kernel/user_access_extern.tkb
+extern kernel/kernel/cpu_authority.tkb
+extern kernel/mm/user_access.tkb
+# Callers that show a condition no type carries yet: the ends of a context (a
+# resume, an idle entry, a departure). The reason stands at each call.
+extern kernel/arch/arm64/kernel/secondary.tkb
+extern kernel/init/production.tkb
+extern kernel/init/test_driver.tkb
+extern kernel/kernel/process.tkb
+extern kernel/kernel/syscall.tkb

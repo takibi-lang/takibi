@@ -24,10 +24,11 @@ region, so its callers are a column too. There is no computed "crosses regions" 
 a read below a write can still see an earlier run's value (MoveCostOpen does).
 
 A use that is not `store[authority].field...` (an address, a whole element) is
-refused: it would carry the field out of what this list can see. Two exact
-exception publication/render borrows are admitted only while the independent
-whole-file snapshot policy closes their adapters: the copy destination is a
-writer and the borrowed renderer input a reader. Other addresses still fail.
+refused: it would carry the field out of what this list can see. The address of
+a `ClaimCell` field is admitted, and counts as a read and a write: the compiler
+lends its value only to who claimed it (kernel/lib/claim_cell.tkb). The address
+of an `AtomicWord` field is admitted as the operand of a load or a store of the
+cell, and counts as that read or write (#2182).
 """
 
 import re
@@ -45,6 +46,9 @@ COLUMNS = ("store", "field", "verdict", "regions", "writers", "readers", "caller
 
 FUNCTION = function_header()
 STRUCT = re.compile(r"\bstruct\s+per_cpu\s+(\w+)\s*\{([^}]*)\}")
+CLAIM = re.compile(r"(\w+)\s*:\s*ClaimCell\(")
+CELL = re.compile(r"(\w+)\s*:\s*AtomicWord\b")
+CELL_USE = re.compile(r"\batomic_word_(load|store)(?:_relaxed)?\s*\(\s*$")
 FIELD = re.compile(r"(?:^|[;{\s])(?:private\s+)?(\w+)\s*:", re.M)
 GLOBAL = re.compile(r"\blet\s+mut\s+(\w+)\s*:\s*\[\s*(\w+)\s*;\s*KERNEL_MAX_CORES\s*\]")
 REGION = re.compile(r"\bpreempt_off\s*\(\s*\w+\s*\)\s*\{")
@@ -80,28 +84,17 @@ def blocks_of(code):
 
 
 @per_file
-def scan_file(code, path=None):
+def scan_file(code):
     """One file's declared fields, its uses {key: (writers, readers, regions)},
     and its refused shapes."""
-    # Only the reviewed snapshot borrows are admitted. Their
-    # complete adapters/whole-file alias boundary are validated by the same
-    # bounded policy as publication admission, not by file or store alone.
-    borrowed = {}
-    from check_exception_cpu_snapshots import PATH, problems as snapshot_problems
-    if path == PATH and not snapshot_problems(code):
-        borrowed = {
-            ('crash_snapshot_per_core', 'crash_snapshot_copy_published', 'observed'): 'write',
-            ('crash_snapshot_per_core', 'crash_snapshot_render_core', 'observed'): 'read',
-            ('crash_snapshot_reading_per_core', 'crash_snapshot_copy_published', 'staging'): 'write',
-            ('crash_snapshot_reading_per_core', 'crash_snapshot_render', 'active'): 'read-write',
-            ('crash_snapshot_reading_per_core', 'crash_snapshot_render_cached', 'active'): 'read-write',
-        }
     # A file that declares no per_cpu struct has no field and no store.
     if "per_cpu" not in code:
         return frozen_scan((), {}, ())
-    fields = set()
+    fields, claimed, cells = set(), set(), set()
     for name, body in STRUCT.findall(code):
         fields.update((name, field) for field in FIELD.findall(body))
+        claimed.update((name, field) for field in CLAIM.findall(body))
+        cells.update((name, field) for field in CELL.findall(body))
     types = {name for name, _ in fields}
     stores = {g: t for g, t in GLOBAL.findall(code) if t in types}
     uses = {}
@@ -130,8 +123,11 @@ def scan_file(code, path=None):
             # preceding function for every field use (including controls).
             index = bisect_right(start_offsets, match.start()) - 1
             function = starts[index][2] if index >= 0 else "<top level>"
-            borrow_mode = borrowed.get((store, function, field)) if match.group(1) else None
-            if field is None or (match.group(1) and borrow_mode is None):
+            lent = bool(match.group(1)) and (element, field) in claimed
+            cell = None
+            if match.group(1) and (element, field) in cells:
+                cell = CELL_USE.search(body[max(0, match.start() - 64):match.start()])
+            if field is None or (match.group(1) and not lent and not cell):
                 line = body.count("\n", 0, match.start()) + 1
                 problems.append(f"line {line}: {store} is used other than as "
                                 f"{store}[authority].field")
@@ -146,15 +142,17 @@ def scan_file(code, path=None):
                     region = (function, start)
             entry = uses.setdefault((element, field), (set(), set(), set(), set()))
             entry[2].add(region)
-            if re.search(r"\breturn\s+$", body[max(0, match.start() - 16):match.start()]):
+            before = match.start() - len(cell.group(0)) if cell else match.start()
+            if re.search(r"\breturn\s+$", body[max(0, before - 16):before]):
                 entry[3].add(function)
+            if cell:
+                entry[0 if cell.group(1) == "store" else 1].add(function)
+                continue
             assign = match.group(4)
             stopped_destination = match.start() in stopped_destinations
-            if assign or stopped_destination or borrow_mode in ('write', 'read-write'):
+            if assign or stopped_destination or lent:
                 entry[0].add(function)
-            if borrow_mode in ('read', 'read-write') or (borrow_mode is None and
-                                         not stopped_destination and
-                                         (not assign or assign.strip() != "=")):
+            if not stopped_destination and (not assign or assign.strip() != "="):
                 entry[1].add(function)
     return frozen_scan(fields, uses, problems)
 
@@ -194,7 +192,7 @@ def problems_of(texts, rows):
     declared = set()
     uses = {}
     for path, text in sorted(texts.items()):
-        fields, file_uses, file_problems = scan_file(masked(text), path)
+        fields, file_uses, file_problems = scan_file(masked(text))
         problems += [f"{path}: {p}" for p in file_problems]
         declared |= fields
         uses.update(file_uses)
@@ -258,7 +256,19 @@ def controls():
     stopped_row = dict(row, regions="3", writers="put,stop_put", readers="get,stop_put")
     if problems_of({"a": stopped}, [stopped_row]):
         sys.exit("ERROR per-cpu-carried-fields: stopped destination and value were not distinguished")
+    cell = source.replace("x: usize;", "x: ClaimCell(T);").replace("g[c].x = 1;", "let p = &g[c].x;")
+    if problems_of({"a": cell}, [dict(row, readers="get,put")]):
+        sys.exit("ERROR per-cpu-carried-fields: control: the address of a claim cell was refused")
+    word = (source.replace("x: usize;", "x: AtomicWord;")
+            .replace("g[c].x = 1;", "atomic_word_store_relaxed(&g[c].x, 1);")
+            .replace("return g[c].x;", "return atomic_word_load_relaxed(&g[c].x);"))
+    if problems_of({"a": word}, [row]):
+        sys.exit("ERROR per-cpu-carried-fields: control: a cell's load and store were not counted")
     cases = {
+        "cell lent": ({"a": word + "fn o() { preempt_off (c) { take(&g[c].x); } }\n"}, [row]),
+        "new cell writer": ({"a": word + "fn o() { preempt_off (c) { atomic_word_store(&g[c].x, 1); } }\n"}, [row]),
+        "new caller of a returning cell reader": ({"a": word + "fn o() -> usize { return get(); }\n"}, [row]),
+        "claim cell not counted": ({"a": cell}, [row]),
         "new stopped writer": ({"a": stopped}, [row]),
         "no row": ({"a": source}, []),
         "new reader": ({"a": source + "fn o() -> usize { preempt_off (c) { return g[c].x; } }\n"}, [row]),
@@ -275,43 +285,7 @@ def controls():
     for label, (texts, rows) in cases.items():
         if not problems_of(texts, rows):
             sys.exit(f"ERROR per-cpu-carried-fields: control '{label}' was not refused")
-    return len(cases) + 3
-
-
-def snapshot_controls(texts):
-    """The two field borrows require independent closed-adapter evidence."""
-    from check_exception_cpu_snapshots import PATH, problems as snapshot_problems
-    from control_patch import replace_in_function
-    source = texts[PATH]
-    if snapshot_problems(source):
-        sys.exit('ERROR per-cpu-carried-fields: snapshot policy baseline is not positive')
-    _, uses, errors = scan_file(masked(source), PATH)
-    writers, readers, regions, accessors = uses[('CrashSnapshotCell', 'observed')]
-    if (errors or writers != {'crash_snapshot_copy_published'} or
-            readers != {'crash_snapshot_render_core', 'crash_snapshot_render_every_core'} or
-            len(regions) != 3 or accessors):
-        sys.exit('ERROR per-cpu-carried-fields: checked copy must count as writer and both render paths as readers')
-    extra = source + '\nfn escaped(cpu: CpuHere) { let alias = &crash_snapshot_per_core[cpu].capture; }\n'
-    whole = source + '\nfn escaped(cpu: CpuHere) { let alias = &crash_snapshot_per_core[cpu]; }\n'
-    overwrite = replace_in_function(source, 'fn crash_snapshot_publish(',
-        'write.process_pid = crash_snapshot_per_core[cpu].capture.process_pid;',
-        'write.process_pid = crash_snapshot_per_core[cpu].capture.process_pid; write.process_pid = 0;')
-    wrong_borrow = replace_in_function(source, 'fn crash_snapshot_copy_published(',
-        '&crash_snapshot_per_core[cpu].observed', '&crash_snapshot_per_core[cpu].capture')
-    alias = replace_in_function(source, 'fn crash_snapshot_copy_published(',
-        'return CrashSnapshotReadResult::Ready;',
-        'let alias = &crash_snapshot_per_core[cpu].observed; return CrashSnapshotReadResult::Ready;')
-    cases = [(PATH, changed) for changed in (extra, whole, overwrite, wrong_borrow, alias)]
-    cases.append(('kernel/elsewhere.tkb', source))
-    for path, changed in cases:
-        _, _, errors = scan_file(masked(changed), path)
-        if not errors:
-            sys.exit('ERROR per-cpu-carried-fields: an unconfined snapshot borrow was admitted')
-    # Comments do not affect the independent body policy or the accounting.
-    _, changed, errors = scan_file(masked(source + '\n// prose only\n'), PATH)
-    if errors or changed != uses:
-        sys.exit('ERROR per-cpu-carried-fields: prose changed snapshot accounting')
-    return len(cases) + 2
+    return len(cases) + 5
 
 
 def main():
@@ -319,7 +293,6 @@ def main():
     texts = {}
     for path in kernel_tree(ROOT, "*.tkb"):
         texts[str(path.relative_to(ROOT))] = path.read_text()
-    count += snapshot_controls(texts)
     rows = read_table(TABLE)
     problems = problems_of(texts, rows)
     if problems:

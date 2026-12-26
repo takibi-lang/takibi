@@ -106,8 +106,7 @@ private const SV32_ENTRY_RWX: usize = 0xE;
 private fn sv32_entry_write(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
     // `base` is a resolved physical page-table address, identity mapped
     // in kernel RAM; this file is the trust root that says so.
-    let entry: *usize = unsafe { (base + index * 4) as *usize };
-    *entry = value;
+    unsafe { *((base + index * 4) as *usize) = value; }
 }
 
 private fn sv32_entry_read(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {

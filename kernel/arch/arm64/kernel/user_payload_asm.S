@@ -14,14 +14,14 @@
  */
     .section .text, "ax"
 
-    .global busy_spin
-    .type busy_spin, %function
+    .global busy_spin_asm
+    .type busy_spin_asm, %function
 /* x0 = iteration count. Clobbers only x0 (caller-saved). A tight
  * subs/b.ne loop, matching the original inline fixture's timing exactly --
  * this project's scheduler-preemption tests are calibrated against real
  * wall-clock timing on RPi5 hardware, so this loop body must stay exactly
  * two instructions, the same as before this file existed. */
-busy_spin:
+busy_spin_asm:
 .Lbusy_spin_loop:
     subs    x0, x0, #1
     b.ne    .Lbusy_spin_loop
@@ -47,7 +47,7 @@ scheduler_probe_run:
     dup     v8.16b, w2
     mov     x21, x0
     mov     x0, x3
-    bl      busy_spin
+    bl      busy_spin_asm
     mov     x0, x21
 
     mov     x9, #0
@@ -96,15 +96,15 @@ sigchld_probe_arm:
     msr     tpidr_el0, x0
     ret
 
-    .global sigchld_probe_handler_address
-    .type sigchld_probe_handler_address, %function
-sigchld_probe_handler_address:
+    .global sigchld_probe_handler_address_asm
+    .type sigchld_probe_handler_address_asm, %function
+sigchld_probe_handler_address_asm:
     adr     x0, sigchld_probe_handler
     ret
 
-    .global sigchld_probe_restorer_address
-    .type sigchld_probe_restorer_address, %function
-sigchld_probe_restorer_address:
+    .global sigchld_probe_restorer_address_asm
+    .type sigchld_probe_restorer_address_asm, %function
+sigchld_probe_restorer_address_asm:
     adr     x0, sigchld_probe_restorer
     ret
 
@@ -136,9 +136,9 @@ sigchld_probe_restorer:
  * ss_sp, ss_flags and ss_size, +56 the stack_t that query wrote, +80 the
  * stack_t the caller prepared for the change. Returns through
  * sigchld_probe_restorer. */
-    .global altstack_probe_handler_address
-    .type altstack_probe_handler_address, %function
-altstack_probe_handler_address:
+    .global altstack_probe_handler_address_asm
+    .type altstack_probe_handler_address_asm, %function
+altstack_probe_handler_address_asm:
     adr     x0, altstack_probe_handler
     ret
 
@@ -179,9 +179,9 @@ xfail_probe_touch:
 /* GitHub issue #1147: mmap(NULL, length, prot, flags, -1, 0) for
  * user_payload's shared-mapping probe. svc5 sets x0-x4 only, and Linux
  * refuses an offset (x5) that is not page-aligned, so x5 is zeroed here. */
-    .global shared_probe_mmap
-    .type shared_probe_mmap, %function
-shared_probe_mmap:
+    .global shared_probe_mmap_asm
+    .type shared_probe_mmap_asm, %function
+shared_probe_mmap_asm:
     mov     x3, x2
     mov     x2, x1
     mov     x1, x0
@@ -193,9 +193,9 @@ shared_probe_mmap:
     ret
 
 /* GitHub issue #2371: mmap(2) with all six arguments, in their order. */
-    .global file_probe_mmap
-    .type file_probe_mmap, %function
-file_probe_mmap:
+    .global file_probe_mmap_asm
+    .type file_probe_mmap_asm, %function
+file_probe_mmap_asm:
     mov     x8, #222
     svc     #0
     ret

@@ -22,7 +22,7 @@ Makefile's rule for `linux_user`.
 
 | Exit status | Meaning |
 | --- | --- |
-| the program's own | it ran to its end, or called `linux_exit`. As for a process, the low 8 bits of the integer that the entry function returns; 0 when it returns nothing. Another result type is refused |
+| the program's own | it ran to its end, or called `linux_exit` (the wrapper of the external `linux_exit_asm`). As for a process, the low 8 bits of the integer that the entry function returns; 0 when it returns nothing. Another result type is refused |
 | 124 | **violation**: a rule of the memory model, or something the checker claimed, does not hold |
 | 125 | **trap**: a check that the program itself makes has failed. This is defined behaviour |
 | 126 | **refused**: the interpreter cannot run this |
@@ -54,6 +54,7 @@ it was made from, also through a cast to `usize`, arithmetic and a cast back.
 | an access is inside the object its pointer was made from | section 8, obligation 1 |
 | that object is live: not a local whose scope or function has ended | obligation 1; section 2, "live" |
 | every byte that a read needs was written; padding, and the payloads of other cases, are not needed | obligation 2 |
+| a stored struct, variant or tuple brings no padding: a copy, a call result, a by-value argument, a payload and an element that `slice_copy` wrote leave the padding of their target unwritten, also where it was cleared before. A byte read of it is reported (#2468) | obligation 2 |
 | a moved value is not read again | section 8, "move a linear value" |
 | a value is one of its type: `bool`, an exhaustive enum, a variant's case, `*align(N)`, `multiple(N)` | obligation 3 |
 | a value is in the range of its type **at that instruction** | the checker's own facts, F1 to F6 |
@@ -162,7 +163,7 @@ It stops with status 126. It never skips such an instruction:
 - `publish_*` records
 - `io_read_span`, `io_readv` and the like
 - every `extern fn` except `linux_write` to descriptors 1 and 2, and
-  `linux_exit`; external symbols
+  `linux_exit_asm`; external symbols
 - a function that does not lower, though none is known
 - more instructions than `--internal-ir-run-limit` (100,000,000)
 - "internal: ...": the IR contradicts itself. This is a defect. One such check

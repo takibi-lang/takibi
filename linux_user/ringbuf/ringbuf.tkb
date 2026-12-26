@@ -10,7 +10,7 @@
 // (cap is a runtime field, not a literal the checker can fold), so
 // indexing still decays the field to a pointer and uses ordinary
 // pointer indexing -- exactly the same trust level the original
-// `*i32` field already had, not a new unsafe escape.
+// `*i32` field already had. The store says so with `unsafe`.
 struct RingBuf {
     buf:  [i32; 4];
     head: isize;
@@ -19,22 +19,27 @@ struct RingBuf {
     cap:  isize;
 }
 
-fn rb_push(rb: *RingBuf, val: i32) {
+fn rb_push(rb: *RingBuf, val: i32) !{unsafe} {
     let cap: isize = rb.cap;
     if (cap == 0) { return; }
     let buf: *i32 = rb.buf;
-    buf[rb.tail] = val;
-    rb.tail = (rb.tail + 1) % cap;
-    rb.size = rb.size + 1;
+    // Raw writes (#2158): the ring is the caller's own local or global.
+    unsafe {
+        buf[rb.tail] = val;
+        rb.tail = (rb.tail + 1) % cap;
+        rb.size = rb.size + 1;
+    }
 }
 
-fn rb_pop(rb: *RingBuf) -> i32 {
+fn rb_pop(rb: *RingBuf) -> i32 !{unsafe} {
     let cap: isize = rb.cap;
     if (cap == 0) { return 0; }
     let buf: *i32 = rb.buf;
     let val: i32 = buf[rb.head];
-    rb.head = (rb.head + 1) % cap;
-    rb.size = rb.size - 1;
+    unsafe {
+        rb.head = (rb.head + 1) % cap;
+        rb.size = rb.size - 1;
+    }
     return val;
 }
 

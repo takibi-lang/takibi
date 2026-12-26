@@ -173,13 +173,15 @@ fn free_retx_chain(head: Place(exists p: addr. exists a: usize. IntrusiveOwner[p
                 let e: *RetxEntry = intrusive_pool_ref(&retxs, branded);
                 let g1 = slot_lock(&e.mutex);
                 let carried: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) =
-                    place_take(g1, &e.mutex, e.frame);
+                    // Raw writes (#2158): an object is written while this test
+                    // has it allocated.
+                    unsafe { place_take(g1, &e.mutex, e.frame) };
                 slot_unlock(g1, &e.mutex);
                 freed_frames = freed_frames + free_frame(carried);
                 let e2: *RetxEntry = intrusive_pool_ref(&retxs, branded);
                 let g2 = slot_lock(&e2.mutex);
                 let following: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) =
-                    place_take(g2, &e2.mutex, e2.next);
+                    unsafe { place_take(g2, &e2.mutex, e2.next) };
                 slot_unlock(g2, &e2.mutex);
                 let g3 = intrusive_pool_lock(&retxs);
                 let removed1: bool =
@@ -224,14 +226,16 @@ fn push_retx(conn: borrow *TcpConnection) -> bool !{unsafe} {
                 }
                 IntrusivePoolInsertResult::Allocated(entry_owner) => {
                     let e: *RetxEntry = intrusive_pool_ref(&retxs, entry_owner);
-                    e.mutex = 0;
-                    e.kind = 2;
-                    e.expected_ack = 2000;
-                    e.sent_at = 0;
-                    e.retries = 0;
+                    unsafe {
+                        e.mutex = 0;
+                        e.kind = 2;
+                        e.expected_ack = 2000;
+                        e.sent_at = 0;
+                        e.retries = 0;
+                    }
                     let g1 = slot_lock(&e.mutex);
-                    let d1: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = place_put(
-                        g1, &e.mutex, e.frame, frame_owner);
+                    let d1: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = unsafe { place_put(
+                        g1, &e.mutex, e.frame, frame_owner) };
                     slot_unlock(g1, &e.mutex);
                     if (frame_link_occupied(d1)) {
                         intrusive_owner_drop(entry_owner);
@@ -240,15 +244,15 @@ fn push_retx(conn: borrow *TcpConnection) -> bool !{unsafe} {
                     // Splice: entry.next takes the old head, then the
                     // connection points at the entry.
                     let g2 = slot_lock(&conn.mutex);
-                    let old_head: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = place_take(
-                        g2, &conn.mutex, conn.retx);
+                    let old_head: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = unsafe { place_take(
+                        g2, &conn.mutex, conn.retx) };
                     slot_unlock(g2, &conn.mutex);
                     let e2: *RetxEntry = intrusive_pool_ref(&retxs, entry_owner);
                     let g3 = slot_lock(&e2.mutex);
                     let d3: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) =
                         match old_head {
-                            Place::Empty => { place_take(g3, &e2.mutex, e2.next) }
-                            Place::Full(o) => { place_put(g3, &e2.mutex, e2.next, o) }
+                            Place::Empty => { unsafe { place_take(g3, &e2.mutex, e2.next) } }
+                            Place::Full(o) => { unsafe { place_put(g3, &e2.mutex, e2.next, o) } }
                         };
                     slot_unlock(g3, &e2.mutex);
                     if (retx_link_occupied(d3)) {
@@ -256,8 +260,8 @@ fn push_retx(conn: borrow *TcpConnection) -> bool !{unsafe} {
                         return false;
                     }
                     let g4 = slot_lock(&conn.mutex);
-                    let d4: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = place_put(
-                        g4, &conn.mutex, conn.retx, entry_owner);
+                    let d4: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = unsafe { place_put(
+                        g4, &conn.mutex, conn.retx, entry_owner) };
                     slot_unlock(g4, &conn.mutex);
                     if (retx_link_occupied(d4)) { return false; }
                     return true;
@@ -304,15 +308,17 @@ fn app_main() !{unsafe} {
             IntrusivePoolInsertResult::Exhausted => { going = false; }
             IntrusivePoolInsertResult::Allocated(conn_owner) => {
                 let conn: *TcpConnection = intrusive_pool_ref(&conns, conn_owner);
-                conn.mutex = 0;
-                conn.state = 1;
-                conn.local_port = 80;
-                conn.remote_port = (40000 + built) as u16;
-                conn.snd_nxt = 1000;
-                conn.rcv_nxt = 1;
-                conn.rx_len = 0;
-                conn.rx_off = 0;
-                conn.open = true;
+                unsafe {
+                    conn.mutex = 0;
+                    conn.state = 1;
+                    conn.local_port = 80;
+                    conn.remote_port = (40000 + built) as u16;
+                    conn.snd_nxt = 1000;
+                    conn.rcv_nxt = 1;
+                    conn.rx_len = 0;
+                    conn.rx_off = 0;
+                    conn.open = true;
+                }
 
                 // rx buffer: syscall_socket_buffer[slot * 1460 ..]
                 let fg = intrusive_pool_lock(&frames);
@@ -329,10 +335,10 @@ fn app_main() !{unsafe} {
                     }
                     IntrusivePoolInsertResult::Allocated(rx_owner) => {
                         let rx: *NetFrame = intrusive_pool_ref(&frames, rx_owner);
-                        rx.len = 0;
+                        unsafe { rx.len = 0; }
                         let g1 = slot_lock(&conn.mutex);
-                        let d1: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = place_put(
-                            g1, &conn.mutex, conn.rx, rx_owner);
+                        let d1: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = unsafe { place_put(
+                            g1, &conn.mutex, conn.rx, rx_owner) };
                         slot_unlock(g1, &conn.mutex);
                         if (frame_link_occupied(d1)) { stale_slots = stale_slots + 1; }
 
@@ -348,8 +354,10 @@ fn app_main() !{unsafe} {
                             IntrusivePoolInsertResult::Exhausted => { going = false; }
                             IntrusivePoolInsertResult::Allocated(tx_owner) => {
                                 let tx: *NetFrame = intrusive_pool_ref(&frames, tx_owner);
-                                tx.len = 54;                 // a SYN-ACK
-                                tx.bytes[0] = 0x45;
+                                unsafe {
+                                    tx.len = 54;                 // a SYN-ACK
+                                    tx.bytes[0] = 0x45;
+                                }
                                 let mut tx_slot: IntrusiveSlotAddress =
                                     intrusive_owner_slot(tx_owner);
 
@@ -368,14 +376,16 @@ fn app_main() !{unsafe} {
                                     IntrusivePoolInsertResult::Allocated(retx_owner) => {
                                         let e: *RetxEntry =
                                             intrusive_pool_ref(&retxs, retx_owner);
-                                        e.mutex = 0;
-                                        e.kind = 1;
-                                        e.expected_ack = 1001;
-                                        e.sent_at = 0;
-                                        e.retries = 0;
+                                        unsafe {
+                                            e.mutex = 0;
+                                            e.kind = 1;
+                                            e.expected_ack = 1001;
+                                            e.sent_at = 0;
+                                            e.retries = 0;
+                                        }
                                         let g2 = slot_lock(&e.mutex);
-                                        let d2: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = place_put(
-                                            g2, &e.mutex, e.frame, tx_owner);
+                                        let d2: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = unsafe { place_put(
+                                            g2, &e.mutex, e.frame, tx_owner) };
                                         slot_unlock(g2, &e.mutex);
                                         if (frame_link_occupied(d2)) {
                                             stale_slots = stale_slots + 1;
@@ -386,8 +396,8 @@ fn app_main() !{unsafe} {
                                         let e2: *RetxEntry =
                                             intrusive_pool_ref(&retxs, retx_owner);
                                         let g3 = slot_lock(&e2.mutex);
-                                        let held: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = place_take(
-                                            g3, &e2.mutex, e2.frame);
+                                        let held: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = unsafe { place_take(
+                                            g3, &e2.mutex, e2.frame) };
                                         slot_unlock(g3, &e2.mutex);
                                         match held {
                                             Place::Empty => {}
@@ -397,8 +407,8 @@ fn app_main() !{unsafe} {
                                                     moved_frames = moved_frames + 1;
                                                 }
                                                 let g4 = slot_lock(&e2.mutex);
-                                                let d4: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = place_put(
-                                                    g4, &e2.mutex, e2.frame, back);
+                                                let d4: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = unsafe { place_put(
+                                                    g4, &e2.mutex, e2.frame, back) };
                                                 slot_unlock(g4, &e2.mutex);
                                                 if (frame_link_occupied(d4)) {
                                                     stale_slots = stale_slots + 1;
@@ -407,8 +417,8 @@ fn app_main() !{unsafe} {
                                         }
 
                                         let g5 = slot_lock(&conn.mutex);
-                                        let d5: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = place_put(
-                                            g5, &conn.mutex, conn.retx, retx_owner);
+                                        let d5: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) = unsafe { place_put(
+                                            g5, &conn.mutex, conn.retx, retx_owner) };
                                         slot_unlock(g5, &conn.mutex);
                                         if (retx_link_occupied(d5)) {
                                             stale_slots = stale_slots + 1;
@@ -495,19 +505,19 @@ fn app_main() !{unsafe} {
 
                 let g1 = slot_lock(&conn.mutex);
                 let parked_rx: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) =
-                    place_take(g1, &conn.mutex, conn.rx);
+                    unsafe { place_take(g1, &conn.mutex, conn.rx) };
                 slot_unlock(g1, &conn.mutex);
                 frames_freed = frames_freed + free_frame(parked_rx);
 
                 let g2 = slot_lock(&conn.mutex);
                 let parked_inetd: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) =
-                    place_take(g2, &conn.mutex, conn.inetd);
+                    unsafe { place_take(g2, &conn.mutex, conn.inetd) };
                 slot_unlock(g2, &conn.mutex);
                 frames_freed = frames_freed + free_frame(parked_inetd);
 
                 let g3 = slot_lock(&conn.mutex);
                 let chain: Place(exists p: addr. exists a: usize. IntrusiveOwner[p, a]) =
-                    place_take(g3, &conn.mutex, conn.retx);
+                    unsafe { place_take(g3, &conn.mutex, conn.retx) };
                 slot_unlock(g3, &conn.mutex);
                 let (entries, chain_frames) = free_retx_chain(chain);
                 retxs_freed = retxs_freed + entries;

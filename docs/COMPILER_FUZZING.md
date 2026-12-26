@@ -40,6 +40,32 @@ The execution-timeout control requires a linked executable and checks that
 the timed-out command is that executable; a separate negative control ensures
 that a compiler timeout cannot satisfy it.
 
+## Mutated programs of the test suite
+
+Most programs that people type are wrong, and the generated ones are not. So
+the short run also compiles 200 mutated programs (GitHub issue #2461). It reads
+the programs in the string literals of `test/test_takibi.ml`, about 4,900, and
+replaces one type, number, operator or name in each. It compiles the result
+without linking it, for the host, for AArch64 with or without `-g`, or for
+RV32. There is no expected result: the compiler accepts the program, or refuses
+it with a file and a line. A signal, an uncaught exception, an internal error, a
+timeout, or a message without a line fails the run. An accepted program is not
+executed.
+
+A hash of the seed and of the program's text chooses the programs and their
+mutations. So one more test changes at most one case of the short run, and
+moving a test changes none.
+
+`KNOWN_FAILURES` in the script lists the failures that have an open issue, each
+with a small program that is compiled in every run. The run fails when that
+program no longer shows the failure, so a repair must remove the entry. The run
+also fails when no mutated program is accepted, since then none reached code
+generation. Of 200 programs about 10 are accepted. A new failure is shortened by
+line deletion, and each cause is reported once.
+
+The mutated programs need 6 to 11 CPU seconds in the short run, more on a busy
+host, and their control one more. Their budget is 120 seconds of wall time.
+
 ## Detection control
 
 The short target additionally builds a compiler from the committed HEAD in
@@ -58,7 +84,10 @@ as reading a value that was moved out. Natively that program gives the
 expected result, so nothing else can find it. The original compiler must
 reject it.
 
-The failure is reduced by bounded line deletion, keeping the C inputs and
+In the same compiler, an unknown name ends in an uncaught exception. Forty
+mutated programs must find it.
+
+The refinement failure is reduced by bounded line deletion, keeping the C inputs and
 oracle unchanged. A deletion survives only if the smaller program compiles,
 links and fails with the same diagnostic class. At most 64 deletion attempts
 are made. The minimized result is replayed with the modified compiler; the
@@ -69,7 +98,7 @@ Each subprocess has a five-second default limit. The normal short campaign
 has a 60-second budget, checked between programs. The scratch build is its
 own Make step with no time limit: a build follows the machine's load, and a
 limit on it failed a land under a parallel build. The timed part of the short
-Make target (campaign, control and replays) has a 180-second outer limit.
+Make target (campaigns, controls and replays) has a 300-second outer limit.
 Exhausting a budget fails instead of silently dropping required cases.
 
 ## Longer runs and artifacts
@@ -77,6 +106,9 @@ Exhausting a budget fails instead of silently dropping required cases.
 ```
 make compiler-fuzz-long FUZZ_SEED=20261003 FUZZ_CASES=4000 FUZZ_SECONDS=600
 ```
+
+It also compiles 10,000 mutated programs (`FUZZ_MUTATED`), in at most
+`FUZZ_SECONDS` more.
 
 The longer target omits the already gated scratch control. For direct use,
 `python3 scripts/fuzz_compiler.py --help` lists the command and output bounds.

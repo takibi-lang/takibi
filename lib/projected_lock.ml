@@ -248,6 +248,14 @@ let check ~program ~functions ~definition ~target ~function_values ~fields ~vari
                 fail loc "lockword(free, owner) needs the free value 0: an acquire writes \
                           the owner or-ed with a nonzero literal, which can be any other word";
               true in
+        let word = match held with
+          | Projected_lock_decl.Held_literal held -> [free; held]
+          | Held_owner -> [free] in
+        List.iter (fun value ->
+          let value = Exact_int.of_unsigned_int64 value in
+          if not (Const_env.holds Ast.TypeUsize value) then
+            fail loc (Printf.sprintf "the lockword value %s does not fit the word"
+                        (Exact_int.to_string value))) word;
         if not distinct || field record member <> Some (Ast.TypeNamed "AtomicWord") ||
            not (No_copy_registry.is_no_copy record) then
           fail loc "lockword needs a distinct free and held value on an AtomicWord of a no_copy struct";

@@ -7,14 +7,14 @@
 
 /* Clear SUM and return 1: S-mode always has the bit, so unlike AArch64's
  * FEAT_PAN probe there is no unsupported case. sstatus is per hart. */
-    .global user_access_pan_enable
-    .type user_access_pan_enable, %function
-user_access_pan_enable:
+    .global user_access_pan_enable_asm
+    .type user_access_pan_enable_asm, %function
+user_access_pan_enable_asm:
     li      t0, SSTATUS_SUM
     csrc    sstatus, t0
     li      a0, 1
     ret
-    .size user_access_pan_enable, . - user_access_pan_enable
+    .size user_access_pan_enable_asm, . - user_access_pan_enable_asm
 
     .global user_access_open
     .type user_access_open, %function

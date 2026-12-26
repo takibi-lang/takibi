@@ -47,7 +47,9 @@ let fact_files = [
   ("deps.d", "Make depfile: the use closure, then the policy files the compile read");
   ("rawderef.tsv", "every raw-pointer dereference (#639)");
   ("rawsites.tsv", "raw-authority site count per file (#739)");
+  ("externcalls.tsv", "marked extern call count per file (#2137)");
   ("callgraph.tsv", "the resolved call graph (docs/CALL_GRAPH.md)");
+  ("symbols.tsv", "each compiled definition by its symbol, with its direct callees (docs/CALL_GRAPH.md)");
   ("useclosure.tsv", "each file's use edges, then names used from outside its use closure (#1860)");
   ("generated-switches.tsv", "generated exception stack handoff edges (docs/CALL_GRAPH.md)");
   ("source-signatures.tsv", "source function return signatures, including unused generic templates (docs/CALL_GRAPH.md)");
@@ -55,6 +57,7 @@ let fact_files = [
   ("globals.tsv", "each mutable global's protection, then every use (docs/GLOBAL_PROTECTION.md)");
   ("fields.tsv", "each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md)");
   ("heldguards.tsv", "the guards held at each call");
+  ("percpu.tsv", "each access to a plain per-CPU field, and whether an interrupt or an nmi function can meet it (#2182, #2562)");
   ("overflow.tsv", "each checked arithmetic site and its operand facts");
   ("rangeobl", "SMT-LIB obligations and size-omissions.tsv (docs/RANGE_OBLIGATIONS.md)");
   ("structs.tsv", "every struct's LLVM field offsets, then its .size and .members");
@@ -97,7 +100,6 @@ let () =
   let report_phase = ref false in
   let ir_dir = ref "" in
   let require_ir = ref false in
-  let require_global_protection = ref false in
   let ir_run = ref "" in
   let ir_borrows = ref "" in
   let ir_ownership = ref "" in
@@ -110,6 +112,7 @@ let () =
   let forbid_unsafe = ref false in
   let confine_raw_authority = ref false in
   let raw_mint_files = ref [] in
+  let extern_call_files = ref [] in
   let execution_model_file = ref "" in
   let diagnostic_event_file = ref "" in
   let device_semantics_files = ref [] in
@@ -165,6 +168,8 @@ let () =
       "only the --raw-mint-file files may mint raw authority";
     flag "--raw-mint-file" Policy ~arg:path (add raw_mint_files)
       "a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable)";
+    flag "--extern-call-file" Policy ~arg:path (add extern_call_files)
+      "a file whose `unsafe` may only call extern functions under --confine-raw-authority (repeatable)";
     flag "--require-execution-model" Policy ~arg:path (set execution_model_file)
       "check the execution-model declarations in this file";
     flag "--check-diagnostic-event-ids" Policy ~arg:path (set diagnostic_event_file)
@@ -192,18 +197,19 @@ let () =
     flag "--facts" Facts ~arg:dir (set facts_dir)
       "write every fact file (listed below) into this directory";
     flag "--generate" Generated
-      (Choice ([("effects", None); ("words", None); ("cli", None);
+      (Choice ([("effects", None); ("words", None); ("declarations", None);
+                ("cli", None);
                 ("tla", Some "<dir>"); ("protocol-source", Some "<dir>")],
                fun kind dir -> generate := Some (kind, dir)))
-      "print EFFECTS.md, WORDS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit";
+      "print EFFECTS.md, WORDS.md, DECLARATIONS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit";
     (* GitHub issue #778: a model-check fault control only. *)
     flag "--internal-tla-omit-cache" Development
-      ~arg:("publish|finish|refresh", "'publish', 'finish' or 'refresh'")
+      ~arg:("publish|finish|refresh|store", "'publish', 'finish', 'refresh' or 'store'")
       (Arg (fun v ->
          match Protocol_decl.omit_of_string v with
          | Some o -> tla_omit := Some o
          | None ->
-             Printf.eprintf "Error: --internal-tla-omit-cache requires 'publish', 'finish' or 'refresh'\n";
+             Printf.eprintf "Error: --internal-tla-omit-cache requires 'publish', 'finish', 'refresh' or 'store'\n";
              exit 1))
       "with --generate tla, leave one cache step out (fault control)";
     (* GitHub issue #976 (docs/VERIFICATION_DESIGN.md). *)
@@ -269,8 +275,6 @@ let () =
       "lower the program to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md)";
     flag "--require-ir" Development (on require_ir)
       "with --facts, reject a function or global that the common IR cannot express, and write ir-coverage.tsv (docs/COMMON_IR.md)";
-    flag "--require-global-protection" Development (on require_global_protection)
-      "reject a mutable global that states no protection (SPEC.md, \"Mutable Globals\"; GitHub issue #2138); it becomes the rule for every program when the kernel's last one has a form";
     flag "--internal-ir-run" Development ~arg:("<function>", "a function name")
       (Arg (fun v -> ir_run := v))
       "run this function in the reference interpreter of the common IR instead of generating code; exits with the program's status, or 124 after a violation, 125 after a trap and 126 for what it cannot run (docs/IR_INTERPRETER.md)";
@@ -318,6 +322,8 @@ let () =
   (match !generate with
    | Some ("effects", _) -> print_string (Effect_rules.markdown ()); exit 0
    | Some ("words", _) -> print_string (Words_doc.markdown ()); exit 0
+   | Some ("declarations", _) ->
+       print_string (Declaration_rules.markdown ()); exit 0
    | Some ("cli", _) ->
        print_string (Cli_flags.markdown ~facts:fact_files flags); exit 0
    | _ -> ());
@@ -419,7 +425,8 @@ let () =
         ~policy:(Use_resolver.policy_inputs ~closure:(List.map fst resolved)
                    ~policy_files:(List.filter (fun e -> not (Module_scope.is_module_entry e))
                                     (List.rev !device_semantics_files
-                                     @ List.rev !raw_mint_files)
+                                     @ List.rev !raw_mint_files
+                                     @ List.rev !extern_call_files)
                                   @ (if !kernel_caller_rules <> "" then [!kernel_caller_rules]
                                      else if !dma_rx_caller_rules <> "" then [!dma_rx_caller_rules]
                                      else [])
@@ -515,13 +522,12 @@ let () =
        program naming IoHandle, RegionBytes or region_bytes_assume used to
        pass type checking and stop in code generation with "Unknown named
        type: IoHandle__T", which names neither the flag nor the source. *)
-    if (not !regions) && Region_builtin.mentions_builtins prog then begin
-      Printf.eprintf
-        "Error: this program uses region built-ins (region, places, slots, \
-         RegionPool, IoHandle, RegionBytes, region_of, ...); compile with \
-         --regions\n";
-      exit 1
-    end;
+    if not !regions then
+      Option.iter (fun loc ->
+        report_error loc "this program uses region built-ins (region, places, \
+          slots, RegionPool, IoHandle, RegionBytes, region_of, ...); compile \
+          with --regions";
+        exit 1) (Region_builtin.mentions_builtins prog);
     let prog =
       if not !regions then prog
       else begin
@@ -623,26 +629,32 @@ let () =
       | _ -> ()) prog;
 
     enter "policy";
-    (* GitHub issue #2138: every mutable global states what protects it. The
-       check always runs, because it also accepts the `unsafe` around a global
-       of that kind as necessary. *)
+    (* GitHub issue #2138: every mutable global states what protects it. No
+       flag turns this off. It also accepts the `unsafe` around a global of
+       that kind as necessary. The in-process compiler tests apply it in
+       test/test_takibi.ml (hold_to_global_rule). *)
     (let errors = Global_protection.errors source_prog in
-     if !require_global_protection && errors <> [] then begin
+     if errors <> [] then begin
        List.iter (fun (loc, message) -> report_error loc message) errors;
        exit 1
      end);
-    if !raw_mint_files <> [] && not !confine_raw_authority then begin
-      Printf.eprintf "Error: --raw-mint-file requires --confine-raw-authority\n";
-      exit 1
-    end;
+    List.iter (fun (flag, files) ->
+      if files <> [] && not !confine_raw_authority then begin
+        Printf.eprintf "Error: %s requires --confine-raw-authority\n" flag;
+        exit 1
+      end) ["--raw-mint-file", !raw_mint_files; "--extern-call-file", !extern_call_files];
     if !confine_raw_authority then begin
       let errors = Raw_authority_policy.check ~source_program:source_prog
-          ~mint_files:(expand "mint list" !raw_mint_files) () in
+          ~mint_files:(expand "mint list" !raw_mint_files)
+          ~extern_call_files:!extern_call_files () in
       List.iter (fun (loc, message) -> report_error loc message) errors;
       (* GitHub issue #739: the mint list is a ratchet; an entry that no
          longer exists or holds no raw site is rejected. *)
       let stale = Raw_authority_policy.stale_entries ~source_program:source_prog
           ~compiled_files ~mint_files:(file_entries !raw_mint_files) ()
+        @ Raw_authority_policy.stale_extern_call_entries ~source_program:source_prog
+            ~compiled_files ~mint_files:(expand "mint list" !raw_mint_files)
+            !extern_call_files
         @ List.map (fun m -> ("", m)) (Module_scope.stale_module_entries
             ~list_name:"mint list" ~no_grant:"holds a raw site"
             ~granted_files:(List.map fst (Raw_authority_policy.site_counts
@@ -657,6 +669,10 @@ let () =
       let out = open_out (fact "rawsites.tsv") in
       List.iter (fun (file, n) -> Printf.fprintf out "%d\t%s\n" n file)
         (Raw_authority_policy.site_counts ~source_program:source_prog ());
+      close_out out;
+      let out = open_out (fact "externcalls.tsv") in
+      List.iter (fun (file, n) -> Printf.fprintf out "%d\t%s\n" n file)
+        (Raw_authority_policy.extern_call_counts source_prog);
       close_out out
     end;
 
@@ -709,11 +725,14 @@ let () =
             List.iter (Printf.eprintf "Error: ext2-release-log: %s\n") problems;
             exit 1
       end;
-      if facts_on then
+      if facts_on then begin
+        Out_channel.with_open_bin (fact "symbols.tsv") (fun out ->
+          Call_graph.write_symbols out graph prog_types);
         Out_channel.with_open_bin (fact "callgraph.tsv") (fun out ->
           Out_channel.with_open_bin (fact "source-signatures.tsv") (fun signatures ->
             Call_graph.write_table ~source_signatures:(signatures, source_prog)
               out graph prog_types))
+      end
     end;
 
     enter "unused-check";
@@ -763,7 +782,9 @@ let () =
       if !ir_borrows <> "" then
         Ir_borrow.write ~changes:guards.changes !ir_borrows program;
       if !ir_guards <> "" then Ir_guards.write !ir_guards guards;
-      refuse (Ir_check.errors ~guards program);
+      let per_cpu = Ir_per_cpu.check program in
+      if facts_on then Ir_per_cpu.write (fact "percpu.tsv") per_cpu;
+      refuse (Ir_check.errors ~guards ~per_cpu program);
       if facts_on then Ir_guards.write_sites (fact "heldguards.tsv") guards;
       if !ir_run <> "" then begin
         let entry = match List.find_opt (function
@@ -1024,7 +1045,9 @@ let () =
          instead of an uncaught OCaml exception trace. Every other
          Llvm_gen.Error is an internal-consistency failure and reads
          better this way too. *)
-      Printf.eprintf "Error: %s\n" (Binding_name.source_text msg);
+      (match !Llvm_gen.error_loc with
+       | Some loc -> report_error loc msg
+       | None -> Printf.eprintf "Error: %s\n" (Binding_name.source_text msg));
       exit 1
   | Typechecker.MultiTypeError errors ->
       (* GitHub issue #327 Stage 1: Type_inf.infer_program's Pass 3 keeps

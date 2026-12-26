@@ -241,6 +241,29 @@ def main():
     out = defect_rebase.rebuild(base, mine, base + [landed], {})[0]
     if [line.split("\t")[-1] for line in out[2:]] != ["-", "D0008"]:
         failures.append(f"duplicate_of kept the id from before the relog: {out[1:]}")
+    # GitHub issue #2566: so does an id in the text of the branch's own row,
+    # but not one that names no renumbered row, nor any in upstream's rows.
+    CASES.note()
+    def naming(row, new_id, text):
+        cells = row.rstrip("\n").split("\t")
+        cells[0], cells[5] = new_id, text
+        return "\t".join(cells)
+    theirs = naming(ROW1, "D0003", "the rule of D0002, by another author").replace(":1\t", ":9\t")
+    old = [naming(ROW2, "D0002", "first"), naming(ROW1, "D0003", "the rule of D0002, not D0001 (D0002)")]
+    out, renamed, notes = defect_rebase.rebuild(
+        base, base + old, base + [landed, theirs.replace("D0003", "D0008")], {})
+    if [line.split("\t")[5] for line in out[2:]] != [
+            "the rule of D0002, by another author", "first", "the rule of D0009, not D0001 (D0009)"] \
+            or "D0010 root_cause D0002 -> D0009" not in notes:
+        failures.append(f"an id in a row's text kept its number from before the relog: {out[1:]}, {notes}")
+    # And the rewritten copy is still known as the landed row (#1895).
+    CASES.note()
+    again = defect_rebase.rebuild(base, base + old, out, {})
+    if again[0] != out or again[1] != {"D0002": "D0009", "D0003": "D0010"}:
+        failures.append(f"a landed row whose text a relog rewrote was appended again: {again[0][1:]}")
+    CASES.note()
+    if len({ledger.twin_key(dict(zip(ledger.COLUMNS, line.split("\t")))) for line in (old[1], out[-1])}) != 1:
+        failures.append("the ledger check does not know a copy whose text a relog rewrote")
     # GitHub issue #2473: only an abbreviated hash is remapped. A word such as
     # a fixture's `a` is not one, though a rewritten commit begins with it.
     CASES.note()

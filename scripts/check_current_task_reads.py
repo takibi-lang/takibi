@@ -46,7 +46,6 @@ LISTED = {
     "kernel_process_crash_frame_usable": STOPPED,
     "kernel_process_current_read_here": ACCESSOR,
     "kernel_process_current_stopped_crash_detail": STOPPED,
-    "kernel_process_execution_stop_publish": STOPPED,
     "kernel_process_exit_reserved": WRITER,
     "kernel_process_migrate_current": WRITER,
     "kernel_process_schedule_reserved": WRITER,

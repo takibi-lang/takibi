@@ -36,13 +36,23 @@ def resolve(capture, elf, instructions):
         raise ValueError("call instruction is outside executable ELF segments")
     candidates = [text for address, text, _ in instructions if address == call]
     if len(candidates) != 1 or not re.fullmatch(
-            r"bl\s+0x[0-9a-f]+ <kernel_invariant_stop(?:_with_frame)?>", candidates[0]):
+            r"bl\s+0x[0-9a-f]+ <kernel_invariant_stop(?:_with_frame)?_asm>", candidates[0]):
         raise ValueError("unsupported call instruction or assembly boundary")
     target = re.search(r"<(\w+)>", candidates[0]).group(1)
     if target not in STOP_ENTRIES:
         raise ValueError("unsupported stop entry")
     return {"status": "resolved", "caller_return_pc": pc, "call_pc": call,
             "entry": target, "elf_sha256": digest}
+
+
+def stopped_function(entry, frames):
+    """The function that stopped: a wrapper of the entry (#2137), inlined into
+    it in a debug build, has the name of the entry without `_asm`."""
+    if frames and frames[0]["function"] == entry.removesuffix("_asm"):
+        frames = frames[1:]
+    if not frames or frames[0]["function"] is None:
+        raise ValueError("exact ELF has no caller symbol")
+    return frames[0]
 
 
 def validate_ram(capture, directory):
@@ -85,9 +95,8 @@ def main():
         elf = args.elf.read_bytes()
         report["input_elf_sha256"] = hashlib.sha256(elf).hexdigest()
         report.update(resolve(capture, elf, parse_instructions(objdump_lines(str(args.elf)))))
-        report["symbol"] = symbolize("llvm-addr2line-20", str(args.elf), [report["call_pc"]], 30)[0]
-        if report["symbol"]["function"] is None:
-            raise ValueError("exact ELF has no caller symbol")
+        report["symbol"] = stopped_function(report["entry"], symbolize(
+            "llvm-addr2line-20", str(args.elf), [report["call_pc"]], 30, inlines=True))
         (args.out / "kernel.elf").write_bytes(elf)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         report.update(status="unresolved", reason=str(error))

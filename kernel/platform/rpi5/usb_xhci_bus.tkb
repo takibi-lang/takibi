@@ -1,28 +1,147 @@
-// Fixed device-context base address array for the xHCI controller.
-// CPU stores require the block-device guard. The controller reads the
-// table through its fixed bus mapping after cache writeback. This file
-// confines the address conversion and cache operation to that table.
+// The xHCI Device Context Base Address Array: entry 0 names the scratchpad
+// buffer array, entry N the output context of device slot N. The CPU stores a
+// slot's entry while the controller runs and may read the array, so it is a
+// `device access write` state of a `tx` device protocol (GitHub issue #2550):
+// its address comes from the owner's span, and the only write is
+// XhciDcbaa_Live_store, whose entry is visible to the controller when the call
+// returns, before any later command's doorbell.
+//
+// This is a device-semantics file (kernel/DEVICE_SEMANTICS_FILES); what it
+// trusts:
+//   - xhci_dcbaa_reset_seen: xhci_halt_and_reset confirmed HCHalted and HCRST
+//     (xhci_reset_state.quiesced), after which the controller reads no array;
+//   - that the driver stores a slot's entry only between that slot's Enable
+//     Slot and Address Device commands (xhci_dcbaa_publish), when the
+//     controller does not use the entry.
+//
+// Current limitations (2026-12-25):
+// - One array for the one controller, 72 entries: the 65 that the controller
+//   may read, and what fills the last cache line.
 
-struct XhciDcbaa {
-    private words: [u32; 65 * 2] guarded_by(block_device_lock);
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/drivers/block/device_lock.tkb";
+use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/usb/xhci_trb.tkb";
+use "kernel/platform/rpi5/usb_xhci_rings.tkb";
+
+const XHCI_DCBAA_ENTRIES: usize = 72;
+
+protocol XhciDcbaa[inst: usize] retains region(XhciPtr)[b, XHCI_DCBAA_ENTRIES] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+    transition xhci_dcbaa_go(Ready) -> Live[fresh req];
+    observe xhci_dcbaa_reset_seen(Live[req], device: borrow BlockDeviceGuard[&block_device_lock]) -> Quiet[req] quiesces | Running;
+    transition xhci_dcbaa_reclaim(Live[req], Quiet[req]) -> Ready;
+    property disjoint;
+    model cells 2;
 }
 
-private let mut xhci_dcbaa: XhciDcbaa align(64);
+fn xhci_dcbaa_go(s: borrow XhciDcbaa_Live[b, o, 72, r]) {}
+fn xhci_dcbaa_reset_seen(s: borrow XhciDcbaa_Live[b, o, 72, r],
+        device: borrow BlockDeviceGuard[&block_device_lock])
+        -> XhciDcbaa_xhci_dcbaa_reset_seen_Raw {
+    if (xhci_rings_quiesced(device)) { return XhciDcbaa_xhci_dcbaa_reset_seen_Raw::Quiet; }
+    return XhciDcbaa_xhci_dcbaa_reset_seen_Raw::Running;
+}
+fn xhci_dcbaa_reclaim(s: borrow XhciDcbaa_Live[b, o, 72, r]) {}
 
-// The device reads the offset-zero table after writeback. Both operations
-// need the same guard as the CPU stores. Keep the raw conversion here.
-fn xhci_dcbaa_program(guard: borrow BlockDeviceGuard[&block_device_lock]) !{unsafe} {
-    static_assert(offsetof(XhciDcbaa, words) == 0, "DCBAA words start at the device address");
-    static_assert(sizeof(XhciDcbaa) == 65 * 2 * 4, "DCBAA retains its device extent");
-    let base: usize = &xhci_dcbaa as usize;
-    let dma: usize = base + boot_once_get(&rp1_dma_pci_offset);
-    rp1_xhci_op.dcbaap_lo = (dma & 0xFFFFFFFF) as u32;
-    rp1_xhci_op.dcbaap_hi = ((dma >> 32) & 0xFFFFFFFF) as u32;
+// The array may not cross a PAGESIZE boundary (xHCI 1.2, table 6-1).
+private region let mut xhci_dcbaa: [XhciPtr; 72] align(1024);
+
+variant XhciDcbaaHeld {
+    Ready(exists b: addr. exists o: usize. XhciDcbaa_Ready[b, o, 72]);
+    Live(exists b: addr. exists o: usize. exists r: usize. XhciDcbaa_Live[b, o, 72, r]);
+}
+struct XhciDcbaaSlot { private held: Place(XhciDcbaaHeld) guarded_by(block_device_lock); }
+private let mut xhci_dcbaa_slot: XhciDcbaaSlot;
+
+// A slot never holds two owners.
+private fn xhci_dcbaa_lost(held: sink XhciDcbaaHeld) { kernel_invariant_stop(); }
+
+private fn xhci_dcbaa_park(guard: borrow BlockDeviceGuard[&block_device_lock], held: XhciDcbaaHeld) {
+    match place_put(guard, xhci_dcbaa_slot.held, held) {
+        Place::Empty => {}
+        Place::Full(other) => { xhci_dcbaa_lost(other); }
+    }
 }
 
+// The array back in the CPU's hands for a new controller session: the first
+// time from its backing global, later only on a confirmed reset.
+private fn xhci_dcbaa_take_ready(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bool {
+    match place_take(guard, xhci_dcbaa_slot.held) {
+        Place::Empty => {
+            let RegionOf(XhciPtr)::Taken(memory) = region_of(xhci_dcbaa) else {
+                RegionOf(XhciPtr)::Gone => { return false; }
+            };
+            xhci_dcbaa_park(guard, XhciDcbaaHeld::Ready(XhciDcbaa_init(memory)));
+            return true;
+        }
+        Place::Full(held) => {
+            let XhciDcbaaHeld::Live(live) = held else {
+                XhciDcbaaHeld::Ready(ready) => {
+                    xhci_dcbaa_park(guard, XhciDcbaaHeld::Ready(ready));
+                    return true;
+                }
+            };
+            match XhciDcbaa_xhci_dcbaa_reset_seen(live, guard) {
+                XhciDcbaa_xhci_dcbaa_reset_seen_Outcome::Quiet(quiet) => {
+                    xhci_dcbaa_park(guard, XhciDcbaaHeld::Ready(
+                        XhciDcbaa_xhci_dcbaa_reclaim(live, quiet)));
+                    return true;
+                }
+                XhciDcbaa_xhci_dcbaa_reset_seen_Outcome::Running => {
+                    xhci_dcbaa_park(guard, XhciDcbaaHeld::Live(live));
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+// A new session's array, handed to the controller: every entry zero but the
+// scratchpad buffer array's. Its address is for DCBAAP. Busy while an earlier
+// session may still read it.
+fn xhci_dcbaa_start(guard: borrow BlockDeviceGuard[&block_device_lock],
+        scratch_array: Rp1DmaAddress) -> XhciBusAddress !{unsafe} {
+    if (xhci_dcbaa_take_ready(guard) == false) { return XhciBusAddress::Busy; }
+    let Place::Full(held) = place_take(guard, xhci_dcbaa_slot.held) else {
+        Place::Empty => { return XhciBusAddress::Busy; }
+    };
+    let XhciDcbaaHeld::Ready(ready) = held else {
+        XhciDcbaaHeld::Live(live) => {
+            xhci_dcbaa_park(guard, XhciDcbaaHeld::Live(live));
+            return XhciBusAddress::Busy;
+        }
+    };
+    let mut none: XhciPtr = xhci_ptr(rp1_dma_none());
+    for i: usize in 0..<72 { XhciDcbaa_Ready_write(ready, i, none); }
+    let mut scratch: XhciPtr = xhci_ptr(scratch_array);
+    XhciDcbaa_Ready_write(ready, 0, scratch);
+    let XhciDcbaa_xhci_dcbaa_go_Result::Live(live) = XhciDcbaa_xhci_dcbaa_go(ready) else {};
+    let mut span: DmaDeviceSpan = XhciDcbaa_Live_span(live);
+    let mut address: Rp1DmaAddress = rp1_span_bus_address(span);
+    xhci_dcbaa_park(guard, XhciDcbaaHeld::Live(live));
+    return XhciBusAddress::Known(address);
+}
+
+// A device slot's entry, visible to the controller on return. False, and
+// nothing stored, while no session holds the array.
 fn xhci_dcbaa_store(guard: borrow BlockDeviceGuard[&block_device_lock],
-        low: {0..<130 as usize}, high: {0..<130 as usize}, address: usize) !{unsafe} {
-    guarded_ref(guard, xhci_dcbaa.words)[low] = (address & 0xFFFFFFFF) as u32;
-    guarded_ref(guard, xhci_dcbaa.words)[high] = ((address >> 32) & 0xFFFFFFFF) as u32;
-    unsafe { dma_prepare_tx(&xhci_dcbaa as *u8, sizeof(XhciDcbaa)); }
+        entry: {1..<65 as usize}, address: Rp1DmaAddress) -> bool {
+    let Place::Full(held) = place_take(guard, xhci_dcbaa_slot.held) else {
+        Place::Empty => { return false; }
+    };
+    match held {
+        XhciDcbaaHeld::Ready(ready) => {
+            xhci_dcbaa_park(guard, XhciDcbaaHeld::Ready(ready));
+            return false;
+        }
+        XhciDcbaaHeld::Live(live) => {
+            let mut pointer: XhciPtr = xhci_ptr(address);
+            XhciDcbaa_Live_store(live, entry, pointer);
+            xhci_dcbaa_park(guard, XhciDcbaaHeld::Live(live));
+            return true;
+        }
+    }
 }

@@ -86,6 +86,7 @@ let USER_PROGRAM: [u32; 16] = {
 // The user page's mapping; the runner's control plants UserCodeWithoutU.
 let USER_CODE_MAPPING: Sv32Mapping = Sv32Mapping::UserCode;
 
+// Each takes one trap and returns after it (probes.S).
 extern fn rv_probe_breakpoint();
 extern fn rv_probe_illegal();
 
@@ -219,7 +220,7 @@ fn riscv_user_syscall(number: usize, a0: usize, a1: usize, a2: usize) -> usize {
     return ENOSYS_RESULT;
 }
 
-fn traps_check(dtb: usize) {
+fn traps_check(dtb: usize) !{unsafe} {
     let mut ticks: usize = 0;
     match fdt_find_timebase_frequency(dtb) {
         FdtTimebaseResult::Found(hz) => { ticks = hz / TIMER_MS_PER_SECOND; }
@@ -230,8 +231,8 @@ fn traps_check(dtb: usize) {
         uart_puts(timebase_fail_line());
         stop();
     }
-    rv_probe_breakpoint();
-    rv_probe_illegal();
+    unsafe { rv_probe_breakpoint(); }
+    unsafe { rv_probe_illegal(); }
     riscv_timer_interrupt_enable();
     riscv_timer_arm(ticks);
     while (riscv_trap_timer_count(0) == 0) {
@@ -304,7 +305,7 @@ fn harness_user() !{unsafe} {
         stop();
     }
     let kernel_top: usize = (&user_trap_stack[0]) as usize + 8192;
-    riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
+    unsafe { riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
                                             USER_STACK_VA + USER_PAGE_BYTES,
-                                            USER_TP));
+                                            USER_TP)); }
 }

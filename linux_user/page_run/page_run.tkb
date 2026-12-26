@@ -44,7 +44,9 @@ fn app_main() !{unsafe} {
     let bytes: *u8 = unsafe { r_base as *u8 };
     let span: isize = (4 * PAGE_SIZE) as isize;
     for i: isize in 0..<span {
-        bytes[i] = ((i % 251) & 0xFF) as u8;
+        // Raw writes (#2158): the bytes are of a run that this test has
+        // allocated.
+        unsafe { bytes[i] = ((i % 251) & 0xFF) as u8; }
     }
     let mut intact: bool = true;
     for i: isize in 0..<span {

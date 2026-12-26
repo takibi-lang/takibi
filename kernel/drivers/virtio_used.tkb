@@ -5,8 +5,8 @@
 // its own, declared by the driver that owns the queue, and nothing reads it
 // except through a snapshot observation (decision E1): the generated peek
 // reads idx first and then copies the ring whole (GitHub issue #2493). The
-// driver compares the copy's idx with its shadow and reads the entries from
-// the copy.
+// driver gets the copy's idx and its entry at the driver's shadow, and
+// compares the two indexes.
 //
 // This is a device-semantics file (kernel/DEVICE_SEMANTICS_FILES); what it
 // trusts:
@@ -49,13 +49,16 @@ struct VirtqUsedElem {
 }
 
 // The used ring of an 8-entry queue (virtio 1.x, 2.7.8), padded to two
-// whole cache lines so the region owns every line it touches.
+// whole cache lines so the region owns every line it touches. The padding is
+// in words: a debug build loads each member of it by itself, and a byte array
+// made that 58 loads and as many stack slots (GitHub issue #2561).
 struct VirtqUsedRing {
     flags: u16;
     idx: VirtioRingIndex;
     ring: [VirtqUsedElem; 8];
     avail_event: u16;
-    reserved: [u8; 58];
+    reserved: u16;
+    reserved_words: [u64; 7];
 }
 
 protocol VirtioUsed[inst: usize] retains region(VirtqUsedRing)[b, VIRTIO_USED_ONE] rx {
@@ -116,7 +119,10 @@ private fn virtio_used_unlock(guard: sink VirtioUsedGuard[address], lock: *SpinL
 }
 
 // A slot never holds two owners.
-private fn virtio_used_lost(held: sink VirtioUsedHeld) { kernel_invariant_stop(); }
+private fn virtio_used_lost(held: sink VirtioUsedHeld) { virtio_owner_lost(); }
+
+// A queue memory owner that no slot could take: a slot never holds two.
+fn virtio_owner_lost() { kernel_invariant_stop(); }
 
 private fn virtio_used_take(i: usize) -> Place(VirtioUsedHeld) {
     if (i >= VIRTIO_USED_QUEUES) { return Place::Empty; }
@@ -147,16 +153,28 @@ fn virtio_used_claim(i: usize, memory: region(VirtqUsedRing)[b, 1]) {
     virtio_used_park(i, VirtioUsedHeld::Ready(VirtioUsed_init(memory)));
 }
 
-// The ring zeroed and handed to the device; the address to program into
-// QueueDeviceLow/High, or 0 when queue `i` holds no Ready ring.
-fn virtio_used_go(i: usize) -> usize !{unsafe} {
+// Where a ring that was handed to the device lies: for QueueDeviceLow/High,
+// and for the CPU's stopped-machine look at the ring (DDB).
+struct VirtioUsedAddress {
+    device: VirtioDmaAddress;
+    cpu: usize;
+}
+
+must_use variant VirtioUsedStart {
+    NotReady;
+    Live(VirtioUsedAddress);
+}
+
+// The ring zeroed and handed to the device; NotReady when queue `i` holds no
+// Ready ring.
+fn virtio_used_go(i: usize) -> VirtioUsedStart !{unsafe} {
     let Place::Full(held) = virtio_used_take(i) else {
-        Place::Empty => { return 0; }
+        Place::Empty => { return VirtioUsedStart::NotReady; }
     };
     let VirtioUsedHeld::Ready(ready) = held else {
         VirtioUsedHeld::Live(live) => {
             virtio_used_park(i, VirtioUsedHeld::Live(live));
-            return 0;
+            return VirtioUsedStart::NotReady;
         }
     };
     // A reclaimed ring still holds the device's last idx; the driver's
@@ -166,23 +184,33 @@ fn virtio_used_go(i: usize) -> usize !{unsafe} {
     fresh.idx = virtio_ring_index_zero();
     VirtioUsed_Ready_write(ready, 0, fresh);
     let mut span: DmaDeviceSpan = VirtioUsed_Ready_span(ready);
-    let address: usize = virtio_span_address(span);
+    let mut address: VirtioUsedAddress = {
+        virtio_span_address(span), dma_span_cpu_address(span) };
     match VirtioUsed_virtio_used_publish(ready) {
         VirtioUsed_virtio_used_publish_Result::Live(live) => {
             virtio_used_park(i, VirtioUsedHeld::Live(live));
         }
     }
-    return address;
+    return VirtioUsedStart::Live(address);
 }
 
 must_use variant VirtioUsedSeen {
     Unavailable;
-    Seen(VirtqUsedRing);
+    Seen(VirtioUsedView);
 }
 
-// Queue `i`'s live used ring: idx, and entries at least as new as idx.
-// The device writes an entry and then idx (GitHub issue #2484).
-fn virtio_used_snapshot(i: usize) -> VirtioUsedSeen {
+// What one copy of a used ring says to a driver: idx, and the entry at the
+// driver's own shadow of it. The entry is the device's only when idx is past
+// the shadow, which the driver checks.
+struct VirtioUsedView {
+    idx: VirtioRingIndex;
+    entry: VirtqUsedElem;
+}
+
+// Queue `i`'s live used ring at the shadow `seen`: idx, and an entry at least
+// as new as idx. The device writes an entry and then idx (GitHub issue #2484).
+// The ring's copy stays in this frame (GitHub issue #2561).
+fn virtio_used_snapshot(i: usize, seen: VirtioRingIndex) -> VirtioUsedSeen {
     let Place::Full(held) = virtio_used_take(i) else {
         Place::Empty => { return VirtioUsedSeen::Unavailable; }
     };
@@ -195,9 +223,11 @@ fn virtio_used_snapshot(i: usize) -> VirtioUsedSeen {
     match VirtioUsed_virtio_used_peek(live, 0) {
         VirtioUsed_virtio_used_peek_Outcome::UsedCopy(entry) => {
             let mut copy: VirtqUsedRing = VirtioUsed_UsedCopy_value(entry);
+            let slot: {0..<8 as usize} = ((seen as u16) as usize) % 8;
+            let mut shown: VirtioUsedView = { copy.idx, copy.ring[slot] };
             VirtioUsed_UsedCopy_release(live, entry);
             virtio_used_park(i, VirtioUsedHeld::Live(live));
-            return VirtioUsedSeen::Seen(copy);
+            return VirtioUsedSeen::Seen(shown);
         }
         VirtioUsed_virtio_used_peek_Outcome::UsedUnread => {
             virtio_used_park(i, VirtioUsedHeld::Live(live));
@@ -212,20 +242,29 @@ fn virtio_used_snapshot(i: usize) -> VirtioUsedSeen {
 // The block slot ties this device observation to its actual used ring; no net
 // queue can be reclaimed through this entry. The caller retains its guard.
 must_use variant VirtioUsedResetOutcome {
-    Confirmed;
+    Confirmed(VirtioBlockReset[0]);
     Unconfirmed;
+}
+
+// The evidence of that observation, for the block queue's other memory
+// (virtio_queue_reclaim_block, GitHub issue #2550).
+linear struct VirtioBlockReset[unit: usize] { private observed: usize; }
+fn virtio_block_reset_spend(reset: sink VirtioBlockReset[0]) {}
+private fn virtio_block_reset() -> VirtioUsedResetOutcome {
+    let mut reset: VirtioBlockReset[0] = { 1 };
+    return VirtioUsedResetOutcome::Confirmed(reset);
 }
 
 fn virtio_used_reclaim_block_after_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
         -> VirtioUsedResetOutcome {
     if (virtio_blk_regs.status != 0) { return VirtioUsedResetOutcome::Unconfirmed; }
     let Place::Full(held) = virtio_used_take(VIRTIO_USED_BLK) else {
-        Place::Empty => { return VirtioUsedResetOutcome::Confirmed; }
+        Place::Empty => { return virtio_block_reset(); }
     };
     let VirtioUsedHeld::Live(live) = held else {
         VirtioUsedHeld::Ready(ready) => {
             virtio_used_park(VIRTIO_USED_BLK, VirtioUsedHeld::Ready(ready));
-            return VirtioUsedResetOutcome::Confirmed;
+            return virtio_block_reset();
         }
     };
     let mut confirmation: VirtioUsedResetConfirmation[&virtio_blk_regs] = { 1 };
@@ -238,5 +277,5 @@ fn virtio_used_reclaim_block_after_reset(guard: borrow BlockDeviceGuard[&block_d
             virtio_used_park(VIRTIO_USED_BLK, VirtioUsedHeld::Live(live));
         }
     }
-    return VirtioUsedResetOutcome::Confirmed;
+    return virtio_block_reset();
 }

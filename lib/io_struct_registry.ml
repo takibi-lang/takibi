@@ -5,21 +5,45 @@
 
 let structs : (string, unit) Hashtbl.t = Hashtbl.create 8
 
-let reset () = Hashtbl.reset structs
+(* GitHub issue #2494: a register may have the type of a plain struct whose
+   only field is one private u32. The private field makes a value something
+   that only the struct's own file can build, so a register that takes a DMA
+   address refuses a number and another bus's address. *)
+let words : (string, [ `Plain | `Word ]) Hashtbl.t = Hashtbl.create 4
+
+(* `struct Name` without a modifier begins; its fields are not known yet. *)
+let begin_plain name = Hashtbl.replace words name `Plain
+
+let finish_struct name fields private_fields =
+  match Hashtbl.find_opt words name, fields with
+  | Some `Plain, [ (field, Ast.TypeU32) ]
+    when private_fields = [ field ]
+         && Guarded_registry.lock_of name field = None ->
+      Hashtbl.replace words name `Word
+  | _ -> Hashtbl.remove words name
+
+let is_word name = Hashtbl.find_opt words name = Some `Word
+
+let reset () = Hashtbl.reset structs; Hashtbl.reset words
 let mark name = Hashtbl.replace structs name ()
 let is_io name = Hashtbl.mem structs name
 
 (* Size and alignment of a register field's type, known at parse time:
    fixed-width integers and arrays of them. *)
-let rec size_align (t : Ast.type_expr) =
+let rec integer_size_align (t : Ast.type_expr) =
   match t with
   | Ast.TypeU8 | Ast.TypeI8 -> Some (1, 1)
   | Ast.TypeU16 | Ast.TypeI16 -> Some (2, 2)
   | Ast.TypeU32 | Ast.TypeI32 -> Some (4, 4)
   | Ast.TypeU64 | Ast.TypeI64 | Ast.TypeUsize -> Some (8, 8)
   | Ast.TypeArray (elem, n) ->
-      Option.map (fun (s, a) -> (s * n, a)) (size_align elem)
+      Option.map (fun (s, a) -> (s * n, a)) (integer_size_align elem)
   | _ -> None
+
+let size_align (t : Ast.type_expr) =
+  match t with
+  | Ast.TypeNamed name when is_word name -> Some (4, 4)
+  | _ -> integer_size_align t
 
 (* Lay the fields out at their offsets: sorted, each naturally aligned, no
    overlap, gaps as `__io_gap<n>: [u8; k]`. Errors name the field. *)
@@ -31,7 +55,9 @@ let layout (fields : (string * Ast.type_expr * int) list) =
     | (name, ty, offset) :: rest ->
         (match size_align ty with
          | None -> Error (Printf.sprintf
-             "io struct field '%s' must be a fixed-width integer or an array of them" name)
+             "io struct field '%s' must be a fixed-width integer or an array of them, \
+              or a plain struct declared before it whose only field is one private u32"
+             name)
          | Some (size, align) ->
              if offset mod align <> 0 then
                Error (Printf.sprintf

@@ -1,0 +1,17 @@
+// GitHub issue #2550: a `tx` ring whose entries the device reads up to an index
+// that the CPU moves, such as a virtqueue's avail ring. `make modelcheck` checks
+// that the generated model passes, and that the model without the clean before
+// the index (--internal-tla-omit-cache store) violates Safety.
+protocol LiveRing[inst: usize] retains region(Ring)[b, n] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+
+    transition start(Ready) -> Live[fresh req];
+    transition kick(Live[req]) first entries last index -> Live[fresh again];
+    observe reset(Live[req]) -> Quiet[req] quiesces | Running;
+    transition reclaim(Live[req], Quiet[req]) -> Ready;
+
+    property disjoint;
+    model cells 2;
+}

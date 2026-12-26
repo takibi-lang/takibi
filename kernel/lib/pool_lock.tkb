@@ -50,6 +50,54 @@
 use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/lib/mutex.tkb";
 
+// IRQs masked, as a value (GitHub issues #638 and #2182). It holds what the
+// save found, and giving it back restores that. The compiler reads the mask
+// from it: while one is live, a per-CPU field that an interrupt function
+// writes may be used, and an `interrupt` function may be called. Every mask
+// outside a lock is one of these. A lock keeps the saved word in its own guard
+// (mutex_irq_save below).
+linear struct IrqMaskGuard[unit: usize] {
+    private flags: usize;
+}
+
+// Trusted: irq_save masks, or finds IRQs masked.
+private inline fn irq_mask_saved() -> IrqMaskGuard[0] !{irq_masking_guard} {
+    let mut guard: IrqMaskGuard[0] = { irq_save() };
+    return guard;
+}
+
+// Ends the guard and gives the word that a restore needs.
+private inline fn irq_mask_word(guard: sink IrqMaskGuard[0]) -> usize {
+    return guard.flags;
+}
+
+// The sampler's hooks run under the mask, on this function's caller's frame:
+// inline, so that the chain irqsoff_walk records starts at that caller.
+private inline fn irq_mask_opened() -> IrqMaskGuard[0] !{irq_masking_guard} {
+    let guard: IrqMaskGuard[0] = irq_mask_saved();
+    if (guard.flags == 0) { irqsoff_open(); }
+    return guard;
+}
+
+private inline fn irq_mask_closed(guard: sink IrqMaskGuard[0]) !{restores_saved_irq} {
+    if (guard.flags == 0) { irqsoff_close(); }
+    let flags: usize = irq_mask_word(guard);
+    if (flags == 0) { enable_irq(); }
+}
+
+fn irq_mask_take() -> IrqMaskGuard[0] !{irq_masking_guard} {
+    return irq_mask_opened();
+}
+
+// The mask without the sampler's hook, for the profiler's own accounting.
+inline fn irq_mask_take_unsampled() -> IrqMaskGuard[0] !{irq_masking_guard} {
+    return irq_mask_saved();
+}
+
+fn irq_mask_give(guard: sink IrqMaskGuard[0]) !{restores_saved_irq} {
+    irq_mask_closed(guard);
+}
+
 // GitHub issue #451: the interrupt-mask half of every Mutex in this
 // kernel, kept here rather than in kernel/lib/mutex.tkb so that the Mutex
 // itself stays host-compilable -- linux_user substitutes this file and
@@ -62,32 +110,12 @@ use "kernel/lib/mutex.tkb";
 fn mutex_irq_save() -> usize {
     // GitHub issue #920: masked by either DAIF.I or the GIC priority mask
     // (kernel/arch/arm64/boot/cpu.tkb), and masks only if neither did.
-    let flags: usize = irq_save();
-    if (flags == 0) { irqsoff_open(); }
-    return flags;
+    return irq_mask_word(irq_mask_opened());
 }
 
-// Enables ONLY if the matching save is the one that masked.
+// Enables ONLY if the matching save is the one that masked. The guard is made
+// again from the word that mutex_irq_save gave to a lock's guard.
 fn mutex_irq_restore(flags: usize) !{restores_saved_irq} {
-    if (flags == 0) { irqsoff_close(); }
-    if (flags == 0) { enable_irq(); }
-}
-
-// GitHub issue #638 stage 4: IRQs masked with no lock, as a guard. A call
-// to an `interrupt` function from a function that is not itself one needs
-// a live irq_masking_guard (the compiler checks it), and a test that drives
-// a tick path from task context holds this one around the call.
-linear struct IrqMaskGuard[unit: usize] {
-    private flags: usize;
-}
-
-#[test_only]
-fn irq_mask_take() -> IrqMaskGuard[0] !{irq_masking_guard} {
-    let mut guard: IrqMaskGuard[0] = { mutex_irq_save() };
-    return guard;
-}
-
-#[test_only]
-fn irq_mask_give(guard: sink IrqMaskGuard[0]) {
-    mutex_irq_restore(guard.flags);
+    let mut guard: IrqMaskGuard[0] = { flags };
+    irq_mask_closed(guard);
 }

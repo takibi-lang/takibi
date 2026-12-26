@@ -86,7 +86,52 @@ fn test_match_int_lit() {
     uart_puts(classify_or(99));
 }
 
+// Values of a 64-bit base from 2^62 on (GitHub issue #2529).
+enum Wide: u64 { Low = 0x4000000000000000; Next; Top = 0xFFFFFFFFFFFFFFFF; }
+
+noinline fn classify_u64(v: u64) -> *u8 {
+    match v {
+        0xFFFFFFFFFFFFFFFF => { return "u64 top\r\n"; }
+        0x4000000000000000 | 0x8000000000000000 => { return "u64 bit\r\n"; }
+        _ => { return "u64 other\r\n"; }
+    }
+}
+
+noinline fn classify_i64(v: i64) -> *u8 {
+    match v {
+        -9223372036854775808 => { return "i64 least\r\n"; }
+        9223372036854775807 => { return "i64 greatest\r\n"; }
+        0xFFFFFFFFFFFFFFFF => { return "i64 -1\r\n"; }
+        _ => { return "i64 other\r\n"; }
+    }
+}
+
+noinline fn classify_wide(v: u64) -> *u8 {
+    match v as Wide {
+        Wide::Low => { return "low\r\n"; }
+        Wide::Next => { return "next\r\n"; }
+        Wide::Top => { return "top\r\n"; }
+        miss => { return "miss\r\n"; }
+    }
+}
+
+fn test_64_bits() {
+    uart_puts(classify_u64(0xFFFFFFFFFFFFFFFF));
+    uart_puts(classify_u64(0x4000000000000000));
+    uart_puts(classify_u64(0x8000000000000000));
+    uart_puts(classify_u64(0xC000000000000000));
+    uart_puts(classify_i64(-9223372036854775808));
+    uart_puts(classify_i64(9223372036854775807));
+    uart_puts(classify_i64(-1));
+    uart_puts(classify_i64(0));
+    uart_puts(classify_wide(0x4000000000000000));
+    uart_puts(classify_wide(0x4000000000000001));
+    uart_puts(classify_wide(0xFFFFFFFFFFFFFFFF));
+    uart_puts(classify_wide(0));
+}
+
 fn app_main() {
     test_match_int_lit();
+    test_64_bits();
     test_outer_name();
 }

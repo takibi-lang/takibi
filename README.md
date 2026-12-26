@@ -342,6 +342,7 @@ compiler's flags are generated into [`CLI.md`](CLI.md).
   model, and the solver boundary;
 - [`EFFECTS.md`](EFFECTS.md) -- the effects;
 - [`WORDS.md`](WORDS.md) -- keywords and built-in names;
+- [`DECLARATIONS.md`](DECLARATIONS.md) -- the rules of each declaration form;
 - [`CLI.md`](CLI.md) -- compiler flags;
 - [`TRUSTED_BASE.md`](TRUSTED_BASE.md) -- the trust that remains;
 - [`OWNERSHIP_KERNEL.md`](OWNERSHIP_KERNEL.md) -- the ownership checker's

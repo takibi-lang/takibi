@@ -5,15 +5,13 @@
    at joins or invalidation points whenever every incoming path cannot support
    them.
 
-   [integer] uses a sign plus an unsigned Int64 magnitude.  Unlike OCaml int
-   or signed Int64 bounds, it represents the complete mathematical range
-   needed by all Takibi integer bases: -2^63 through 2^64-1. *)
+   [integer] (Exact_int) represents the complete mathematical range needed by
+   all Takibi integer bases: -2^63 through 2^64-1. *)
 
 type signedness = Signed | Unsigned
 type base = { signedness : signedness; bits : int }
 
-type sign = Negative | Zero | Positive
-type integer = { sign : sign; magnitude : int64 }
+include Exact_int
 
 type interval = { lo : integer; hi : integer }  (* inclusive *)
 
@@ -24,41 +22,6 @@ type t = {
   excluded : integer list;
 }
 
-let compare_magnitude = Int64.unsigned_compare
-
-let compare_integer a b =
-  match a.sign, b.sign with
-  | Negative, Negative -> compare_magnitude b.magnitude a.magnitude
-  | Negative, _ -> -1
-  | _, Negative -> 1
-  | Zero, Zero -> 0
-  | Zero, Positive -> -1
-  | Positive, Zero -> 1
-  | Positive, Positive -> compare_magnitude a.magnitude b.magnitude
-
-let equal_integer a b = compare_integer a b = 0
-
-let zero = { sign = Zero; magnitude = 0L }
-
-let positive magnitude =
-  if magnitude = 0L then zero else { sign = Positive; magnitude }
-
-let negative magnitude =
-  if magnitude = 0L then zero else { sign = Negative; magnitude }
-
-let of_signed_int64 value =
-  if value = 0L then zero
-  else if value > 0L then positive value
-  else negative (Int64.neg value)
-
-let of_unsigned_int64 = positive
-
-let to_string value =
-  match value.sign with
-  | Zero -> "0"
-  | Positive -> Printf.sprintf "%Lu" value.magnitude
-  | Negative -> Printf.sprintf "-%Lu" value.magnitude
-
 let validate_base base =
   if not (List.mem base.bits [8; 16; 32; 64]) then
     invalid_arg "Value_facts: integer width must be 8, 16, 32, or 64"
@@ -67,16 +30,8 @@ let power_of_two bits = Int64.shift_left 1L bits
 
 let full_interval base =
   validate_base base;
-  match base.signedness, base.bits with
-  | Unsigned, 64 ->
-      { lo = zero; hi = positive Int64.minus_one }
-  | Unsigned, bits ->
-      { lo = zero; hi = positive (Int64.pred (power_of_two bits)) }
-  | Signed, 64 ->
-      { lo = negative Int64.min_int; hi = positive Int64.max_int }
-  | Signed, bits ->
-      let half = power_of_two (bits - 1) in
-      { lo = negative half; hi = positive (Int64.pred half) }
+  let lo, hi = limits ~signed:(base.signedness = Signed) base.bits in
+  { lo; hi }
 
 let unknown base =
   { base; interval = full_interval base; exact = None; excluded = [] }

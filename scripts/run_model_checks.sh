@@ -167,6 +167,19 @@ check_model AtomicU64Cell Safety 7 \
     nocas:CInitNoCas:ViewOk:violated \
     norecheck:CInitNoRecheck:ViewOk:violated:6
 
+# GitHub issue #2421: a RegionPool slot whose generation has a word of its own
+# (32-bit words), on weak memory. anyorder passes with no order between the two
+# words but the lock's. The pinunlocked and wrap violations are 11 steps deep
+# and nozero's 6, TLC's to find; Apalache's short run of those shows only that
+# they run (nozero at 6 took 63 s).
+check_model PoolGeneration Safety 4 \
+    fixed:CInitFixed:pass:ok \
+    anyorder:CInitAnyOrder:pass:ok \
+    pinunlocked:CInitPinUnlocked:NoStalePin:ok \
+    noorder:CInitNoOrder:NoStalePin:violated \
+    nozero:CInitNoZero:RightAllocation:ok \
+    wrap:CInitWrap:RightAllocation:ok
+
 # GitHub issue #1841 slice 21: why a riscv32 hart is sent an SSWI, and the
 # quiescent stop its handler defers to the unmask. Each control breaks one
 # of the three orders and leaves a reason nobody looks at again.
@@ -468,8 +481,10 @@ done
 # declaration's model with one kind of step left out by the generator.
 # GitHub issue #801: RxTransfer:refresh leaves out a snapshot observation's
 # per-element invalidate.
+# GitHub issue #2550: LiveTable:store and LiveRing:store leave out the clean of
+# what the CPU writes while the device reads.
 for control in TxTransfer:publish RxTransfer:publish RxTransfer:finish \
-        RxTransfer:refresh; do
+        RxTransfer:refresh LiveTable:store LiveRing:store; do
     "$TAKIBI" "$MODELS/protocols/${control%%:*}.tkb" --generate tla "$GEN" \
         --internal-tla-omit-cache "${control##*:}" || {
         echo "FAIL modelcheck: takibi --internal-tla-omit-cache rejected $control"
@@ -490,6 +505,10 @@ check_model RxTransfer_omitpublish Safety 8 generated:CInit:Safety:violated
 check_model RxTransfer_omitfinish Safety 8 generated:CInit:Safety:violated
 check_model RxTransfer_omitrefresh Safety 8 generated:CInit:Safety:violated
 check_model PacketBuffer Safety 8 generated:CInit:pass:ok
+check_model LiveTable Safety 8 generated:CInit:pass:ok
+check_model LiveTable_omitstore Safety 8 generated:CInit:Safety:violated
+check_model LiveRing Safety 8 generated:CInit:pass:ok
+check_model LiveRing_omitstore Safety 8 generated:CInit:Safety:violated
 MDIR="$MODELS"
 
 # Run. A job's own exit status is not the verdict -- an unfixed variant is

@@ -974,6 +974,12 @@ condition below applies, and reports the land afterwards.
 - 2026-12-24 #2135 step 4 (maintainer): `guarded_by` names a field of the same
   struct, so a lock inside a struct can protect the data beside it. [active]
   #2135
+- 2026-12-24 #2135 #2509 which lock a guard holds (maintainer, option C): the
+  guard's type names the lock field once, `guards(LockedCell.lock)`, and its
+  index is the address of the struct. Signatures do not change; a struct with
+  two locks has two guard types. Rejected: Clang's `REQUIRES(c.mu)` form, which
+  makes a private lock field part of public signatures. Not covered: a lock in
+  another struct than the data. [active] #2135 #2509
 - 2026-12-24 #2301 overloads (maintainer): a call is selected by variant
   instance and by slice length. Two overloads that differ only in the range of
   an integer or in the minimum length of a slice are refused, because a test
@@ -1002,6 +1008,10 @@ condition below applies, and reports the land afterwards.
   a slice; an extern that is safe for every argument gets one reviewed wrapper
   instead of a `safe` word, so the wrappers are the boundary of the trusted
   code. [active] #2137
+- 2026-12-24 #2137 names of extern wrappers (maintainer): the wrapper takes the
+  old name and the assembly symbol is renamed (`_asm`); `kernel/RAW_MINT_FILES`
+  has a second kind of entry, `extern <file>`, for files whose `unsafe` only
+  calls an extern function. [active] #2137
 - 2026-12-24 #2209 arch interface (maintainer, option A): an operation that
   neutral code calls is declared once on the neutral side without a body, and
   the compiler refuses an implementation with a weaker signature. Only
@@ -1044,6 +1054,13 @@ condition below applies, and reports the land afterwards.
   although they used the protocol types. Rejected: a repair and a link check
   for each driver, which a new driver forgets. Speed is looked at when it
   becomes a problem. [active] #2493 #2494
+- 2026-12-24 #2494 #1171 type of a register that takes a DMA address
+  (maintainer): a register of an `io struct` may have the type of a struct
+  with exactly one private u32 field, and nothing wider. Each bus has its own
+  types, which only kernel/drivers/dma_address.tkb makes. Rejected: `private`
+  on a register, because the block's own file could still write a number;
+  registers as blocks of their own, because each needs a new trusted mint.
+  [active] #2494 #1171
 - 2026-12-24 #2495 user programs at fixed addresses (maintainer): the kernel
   loads ET_EXEC as well as ET_DYN, as Linux does; Takibi's riscv32 programs
   are linked at fixed addresses, which gives slightly smaller code. arm64 stays
@@ -1084,3 +1101,59 @@ condition below applies, and reports the land afterwards.
 - 2026-12-24 #2368 random bytes without a seed (maintainer): getrandom answers
   with bytes that can be predicted, the boot log warns, and
   /proc/takibi/security lists `random-key`. [active] #2368
+- 2026-12-25 #2138 reach of the global protection rule: it holds for every
+  program that the `takibi` command compiles, without a flag, linux_user
+  included. The compiler's unit tests meet it by default as well (maintainer).
+  The tests that did not meet it that day stand in
+  test/plain_global_tests.tsv, a list that can only shrink; they are converted
+  together with the syntax edition and not in bulk before it, and a listed
+  test that is changed for another reason is converted with it.
+  [active] #2138 #2551 #1009
+- 2026-12-25 #1937 the 2026-12-20 rule of #1841 and #1929, that no cell writer
+  and no masking lock is reachable from an `nmi` root, is the compiler's now,
+  still with no allowlist; it replaces scripts/buildcheck_nmi_reachable.py.
+  No effect or word is new: `atomic_u64_cell_store` declares the lock class
+  `acquires_lock_99_u64_cell` on both architectures. [active] #1937 #1929 #1841
+- 2026-12-25 #2182 per-CPU fields and interrupts (maintainer): a plain per-CPU
+  field that only the process switch writes may be read with preemption off;
+  one that an interrupt function writes itself is accessed masked or is a
+  cell; a function that switches from an interrupt takes a value that proves
+  that the preempt count was zero. The value is a type, not a keyword, and the
+  run-time check stays at the one place that makes it. Linux v6.12 relies on
+  the same argument for `rq->curr` in `__schedule()`. [active] #2182
+- 2026-12-25 #2472 the order rule of #2227 covers a mask that is saved in a
+  plain integer, too: it is not given back under a guard that may be newer. It
+  adds no word. [active] #2472 #2227
+- 2026-12-25 #2560 an `nmi` function does not unmask interrupts either, and
+  what the debug stop's interrupt enters is held to `nmi` by a build check on
+  the call graph, because no function type says `nmi`. [active] #2560 #1937
+- 2026-12-25 #2550 memory that the device reads while the CPU writes it
+  (maintainer): a state kind of its own; its span has the device address, and
+  a CPU write goes only through publishing operations whose order the compiler
+  emits. `addressed` keeps its meaning. The spelling is an agent's choice and
+  adds no keyword: `state Live[req] device access write;` in a `tx` protocol,
+  `_store` for a table, and for a ring `_push` with one edge marked
+  `first <entries> last <index>`. The index is the owner's private count, so
+  no operation moves it before its entries. The notify register's write stays
+  in the driver, owed by a linear value that only the submission returns.
+  [active] #2550 #2494
+- 2026-12-25 #2140 what a lock proves ends with that hold of it. A survey showed
+  that ranges, variant cases, references, slices and `Place::Empty` already
+  end so; `region_probe_held` does since this entry, as a property of its row
+  in Region_spec that the borrow analysis reads. Still open, because it needs a
+  word in the language: a witness that a program's own function makes under a
+  lent guard, and a function that gives up a lock it was only lent. Both
+  kernels make 49 kinds of owner or witness under a lent guard, and 11 of them
+  must outlive it (pins, slots, process states, device capabilities), so the
+  type cannot tell the two apart. Of the 13 P11 cases of #1712, judged by
+  their descriptions and not by ports: this rule refuses 2026-31589 and
+  2026-64109, whose stale value is a reference; it would refuse 2025-38234
+  with the open part; the guarded-field rule and not this one covers
+  2026-72493, 2026-139121, 2026-139120, 2023-53824 and 2026-68374; nothing
+  here covers 2026-74591 (a copied index), 2025-39964 (a state left half
+  written over a wait), 2026-98981, 2026-63952 and 2025-39977 (an order of
+  steps). [active] #2140 #1712
+- 2026-12-24 #2481 byte views of padded structs (maintainer): refused through a
+  raw pointer, of a slice element and of a global, as through a reference
+  (#2416). `unsafe` does not lift it; views that are only written stay
+  accepted. [active] #2481

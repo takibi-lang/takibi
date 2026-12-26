@@ -1,0 +1,61 @@
+// An xHCI Transfer Request Block, a pointer table entry, and the only
+// functions that build them.
+//
+// GitHub issue #2494. A TRB is 4 dwords whatever its type field says (dw3
+// bits 15:10), and every ring is an array of them. Dwords 0 and 1 are a DMA
+// address in most types, the packet itself in a Setup Stage TRB, and what
+// the controller reports in an event. They are private, so a driver cannot
+// write a number where the controller expects an address:
+//   - xhci_trb_address takes an address of RP1's bus;
+//   - xhci_trb_setup takes the 8 bytes of a setup packet, and sets the TRB
+//     type and the Immediate Data bit itself, which tell the controller that
+//     the two dwords are data (xHCI 1.2, 6.4.1.2.1);
+//   - xhci_trb_plain has zero in both.
+// Trusted: that a caller of xhci_trb_plain names a type that has no address.
+
+use "kernel/drivers/dma_address.tkb";
+
+struct Trb {
+    private dw0: u32;
+    private dw1: u32;
+    dw2: u32;
+    dw3: u32;
+}
+
+// `flags`: what the type keeps in the pointer's low bits (Set TR Dequeue
+// Pointer's Dequeue Cycle State), else 0.
+inline fn xhci_trb_address(address: Rp1DmaAddress, flags: {0..<16 as u32}, dw2: u32,
+                           dw3: u32) -> Trb {
+    let mut trb: Trb = {
+        rp1_dma_low_bits(rp1_dma_low_flags(address, flags)),
+        rp1_dma_high_bits(rp1_dma_high(address)), dw2, dw3 };
+    return trb;
+}
+
+inline fn xhci_trb_plain(dw2: u32, dw3: u32) -> Trb {
+    let mut trb: Trb = { 0, 0, dw2, dw3 };
+    return trb;
+}
+
+// TRB type 2 with IDT, a transfer length of 8, the cycle bit, and the
+// transfer type of the data stage (dw3 bits 17:16).
+inline fn xhci_trb_setup(packet_low: u32, packet_high: u32, cycle: u32,
+                         data_stage: u32) -> Trb {
+    let mut trb: Trb = {
+        packet_low, packet_high, 8,
+        (cycle & 1) | (1 << 6) | (2 << 10) | ((data_stage & 3) << 16) };
+    return trb;
+}
+
+// One entry of the device context base address array or of the scratchpad
+// buffer array.
+struct XhciPtr { private lo: Rp1DmaLow; private hi: Rp1DmaHigh; }
+
+inline fn xhci_ptr(address: Rp1DmaAddress) -> XhciPtr {
+    let mut pointer: XhciPtr = { rp1_dma_low(address), rp1_dma_high(address) };
+    return pointer;
+}
+
+// An event's TRB Pointer, as the controller wrote it.
+inline fn xhci_trb_dw0(trb: Trb) -> u32 { return trb.dw0; }
+inline fn xhci_trb_dw1(trb: Trb) -> u32 { return trb.dw1; }

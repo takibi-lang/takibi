@@ -64,13 +64,17 @@ fn diagnostic_commit(ring: *DiagnosticRing, reservation: DiagnosticReservation,
         !{unsafe} {
     let base: usize = reservation.base;
     if (base <= DIAGNOSTIC_STORAGE_WORDS - DIAGNOSTIC_WORDS) {
-        ring.records[base + 1] = reservation.cpu;
-        ring.records[base + 2] = event;
-        ring.records[base + 3] = a;
-        ring.records[base + 4] = b;
-        ring.records[base + 5] = c;
-        ring.records[base + 6] = d;
-        ring.records[base + 7] = 0;
+        // Raw writes (#2158): the rings are globals of this single-threaded
+        // test.
+        unsafe {
+            ring.records[base + 1] = reservation.cpu;
+            ring.records[base + 2] = event;
+            ring.records[base + 3] = a;
+            ring.records[base + 4] = b;
+            ring.records[base + 5] = c;
+            ring.records[base + 6] = d;
+            ring.records[base + 7] = 0;
+        }
         unsafe {
             atomic_store_release(diagnostic_record_address(ring, base),
                                  reservation.sequence);

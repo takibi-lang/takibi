@@ -54,19 +54,22 @@ fn loan_owned(owner: borrow LoanOwner[g]) -> &mut LoanRecord @ g !{unsafe} { ret
 fn loan_running_record(running: borrow LoanRunning[s]) -> &mut LoanRecord @ s !{unsafe} {
     return unsafe { &loan_records().slots[running.slot] };
 }
-fn loan_remove_slot(guard: borrow LoanRunGuard[lock], slot: {0..<2 as usize}) !{record_mutates_LoanRunGuard} {
-    loan_records().slots[slot].generation = 0;
+fn loan_remove_slot(guard: borrow LoanRunGuard[lock], slot: {0..<2 as usize}) !{unsafe, record_mutates_LoanRunGuard} {
+    // Raw writes (#2158): the records are globals of this single-threaded test.
+    unsafe { loan_records().slots[slot].generation = 0; }
 }
 fn loan_owner_end(owner: sink LoanOwner[g]) {}
 fn loan_running_end(running: sink LoanRunning[s]) {}
-fn loan_remove(guard: borrow LoanRunGuard[lock], owner: sink LoanOwner[g]) !{record_mutates_LoanOwner} {
-    loan_records().slots[owner.slot].generation = 0;
+fn loan_remove(guard: borrow LoanRunGuard[lock], owner: sink LoanOwner[g]) !{unsafe, record_mutates_LoanOwner} {
+    unsafe { loan_records().slots[owner.slot].generation = 0; }
 }
 
-fn loan_fixture_reset() {
+fn loan_fixture_reset() !{unsafe} {
     loan_backing_claim();
-    loan_records().slots[0].generation = 7; loan_records().slots[0].value = 40;
-    loan_records().slots[1].generation = 8; loan_records().slots[1].value = 80;
+    unsafe {
+        loan_records().slots[0].generation = 7; loan_records().slots[0].value = 40;
+        loan_records().slots[1].generation = 8; loan_records().slots[1].value = 80;
+    }
 }
 fn loan_fixture_handle(slot: {0..<2 as usize}, generation: usize) -> LoanHandle {
     let mut handle: LoanHandle = { slot, generation }; return handle;
@@ -145,9 +148,9 @@ private inline fn payload(live: borrow PoolLive[g]) -> &mut TransferRecord @ g !
 private inline fn transfer(source: borrow PoolLive[g], destination: borrow Running[g]) -> &mut TransferRecord @ g !{loan_transfer} {
     return payload(source);
 }
-fn loan_transferred_after_pool_release() -> usize {
+fn loan_transferred_after_pool_release() -> usize !{unsafe} {
     transfer_backing_claim();
-    transfer_record().record.value = 120;
+    unsafe { transfer_record().record.value = 120; }
     let live = live_new(1); let running = running_new(1);
     let mut value: usize = 0;
     { let ptr = transfer(live, running); live_end(live); ptr.value = ptr.value + 1; value = ptr.value; }
@@ -173,7 +176,7 @@ fn loan_transferred_through_accessor() -> usize {
 }
 
 // Exercise a reference-return consumer's checked field indexing and raw widening.
-fn loan_reference_field_index() -> usize {
+fn loan_reference_field_index() -> usize !{unsafe} {
     let owner = loan_mint_owner(0, 7);
     let mut value: usize = 0;
     {
@@ -182,7 +185,7 @@ fn loan_reference_field_index() -> usize {
         let words = record.words as [usize; 2..];
         let sum: usize = words[0] + words[1];
         let raw = record as *LoanRecord;
-        raw.value = sum;
+        unsafe { raw.value = sum; }
         value = raw.value;
     }
     loan_owner_end(owner);

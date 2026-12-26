@@ -39,7 +39,7 @@ module dma;  // #1008: the fixed-DMA claim files, listed by kernel/drivers/dma_f
 io struct Rpi5MailboxRegs {
     read: u32 at 0x00;     // mailbox 0: firmware to CPU
     status0: u32 at 0x18;
-    write: u32 at 0x20;    // mailbox 1: CPU to firmware
+    write: FirmwareMailboxWord at 0x20;    // mailbox 1: CPU to firmware
     status1: u32 at 0x38;
 }
 
@@ -137,16 +137,15 @@ fn rpi5_firmware_property(message: [u32; 32..]) -> Rpi5PropertyResult !{unsafe} 
             }
             let device = dma_begin_rx(cpu, FirmwareProperty);
             let mut span = dma_device_span(device, FirmwareProperty, 0, 128);
-            let mut posted: u32 = RPI5_MAILBOX_CHANNEL_PROPERTY;
-            match firmware_span_address(span) {
+            let FirmwareSpanAddress::Reachable(posted) =
+                firmware_span_address(span, RPI5_MAILBOX_CHANNEL_PROPERTY) else {
                 FirmwareSpanAddress::OutOfReach => {
                     // Nothing is posted. The address never changes, so the
                     // buffer is of no use in this boot.
                     firmware_property_put(FirmwarePropertyAuthority::Device(device));
                     return Rpi5PropertyResult::Unavailable;
                 }
-                FirmwareSpanAddress::Reachable(address) => { posted = posted | address; }
-            }
+            };
             let start: u64 = counter_read();
             let window: u64 = counter_frequency() * RPI5_MAILBOX_TIMEOUT_SECONDS;
             let mut sent: bool = false;
@@ -159,7 +158,7 @@ fn rpi5_firmware_property(message: [u32; 32..]) -> Rpi5PropertyResult !{unsafe} 
                         sent = true;
                     }
                 } else if ((rpi5_mailbox.status0 & RPI5_MAILBOX_EMPTY) == 0) {
-                    answered = rpi5_mailbox.read == posted;
+                    answered = firmware_word_answers(posted, rpi5_mailbox.read);
                 }
             }
             if (answered == false) {

@@ -38,9 +38,10 @@ noinline fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} {
     return 0;
 }
 
-fn test_memcmp(a: *u8, b: *u8) {
+fn test_memcmp(a: *u8, b: *u8) !{unsafe} {
     let same: i32 = memcmp(a, b, 1);
-    b[0] = 'z';
+    // Raw writes (#2158): the caller passes its own array.
+    unsafe { b[0] = 'z'; }
     let differ: i32 = memcmp(a, b, 1);
     uart_puts("memcmp: ");
     uart_print(same);

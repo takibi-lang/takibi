@@ -22,7 +22,10 @@ constant struct-literal evaluator, the struct-layout reporter behind
 skips the mapping breaks struct literals long before anyone notices an
 offset. `alignof` reports the effective alignment rather than the ABI
 alignment, because LLVM has nowhere to record a declared `align(N)`, and
-alignment propagates outward from a member to its containing struct.
+alignment propagates outward from a member to its containing struct,
+variant or tuple. `explicit_members` lays out all three, `tuple_members` maps
+a tuple component to its LLVM member, and storage of any type takes its
+alignment from `storage_align` (#2075).
 
 Struct offsets are the ABI; the LLVM member list is not. A by-value argument
 is nevertheless lowered from the member list, so materializing padding as
@@ -124,6 +127,23 @@ regression test that consumes the new proof through an index or indexed
 assignment, not only through a function call: call arguments read the resolved
 type environment directly, while indexing goes through code generation's own
 separate re-derivation.
+
+## Catch-all arms and dropped types
+
+An arm `| _ -> false` in a match on a type, an expression or the IR answers
+for every form that nobody named, and `TypeVariant (name, _, _)` drops the
+types inside. `make compiler-matches-check` (in `make langcheck`, #2450) counts
+both for each file in `scripts/compiler_match_ledger.tsv`; the counts only
+fall, and a new file starts at zero. Name the forms. When the answer does hold
+for every form, say why in the pattern, and the arm is not counted:
+
+```ocaml
+| (TypeRef _ | TypeRefMut _) [@catch_all "the claim is about the pointer"] -> ...
+```
+
+After a count fell, and after a join of two branches,
+`python3 scripts/buildcheck_compiler_matches.py --renew` writes the record.
+The files go to zero in the order that `--order` prints.
 
 ## Facts about a named value
 

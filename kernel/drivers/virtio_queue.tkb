@@ -1,0 +1,327 @@
+// GitHub issue #2550: the descriptor table and the avail ring of a modern
+// (Version 2) virtio-mmio virtqueue. The CPU writes both while the device may
+// read them, so both are `device access write` states of `tx` device protocols:
+// their addresses come from the owners' spans, and the only writes are
+//   - VirtioDesc_Live_store: one whole descriptor, visible to the device when
+//     the call returns;
+//   - VirtioAvail_Live_push: one ring entry, beyond avail.idx;
+//   - VirtioAvail_virtio_avail_kick: every pushed entry made visible, then
+//     avail.idx, made visible. Only then is there a VirtioQueueBell, which the
+//     driver must turn into the write of the notify register.
+// The compiler emits that order and counts the index itself. It is the order of
+// Linux v6.12's virtqueue_add_split(), virtio_wmb() before avail->idx, and of
+// its virtqueue_kick_prepare(), a barrier before the notification.
+//
+// A ring entry is a VirtqHead, which only virtio_queue_describe makes, after it
+// has stored that descriptor. So a descriptor that was never written cannot be
+// offered to the device.
+//
+// This is a device-semantics file (kernel/DEVICE_SEMANTICS_FILES); what it
+// trusts:
+//   - virtio_desc_quiet, virtio_avail_quiet: a VirtioBlockReset says that the
+//     block device's status register read back zero following a reset (virtio
+//     1.x, 2.1), so it reads no queue. virtio_used.tkb makes that evidence.
+//   - that a driver describes only a descriptor that the device has given back,
+//     offers no more than VIRTIO_QUEUE_LEN of them at once, and offers the head
+//     of a chain after the chain's other descriptors.
+//
+// Current limitations (2026-12-25):
+// - Three queues, numbered as their used rings are (VIRTIO_USED_*), of 8
+//   entries each, all under block_device_lock.
+// - The net queues are never taken back: their driver has no reset.
+
+use "kernel/lib/task_mutex.tkb";
+use "kernel/drivers/block/device_lock.tkb";
+use "kernel/drivers/virtio_ring.tkb";
+use "kernel/drivers/virtio_used.tkb";
+use "kernel/drivers/dma_address.tkb";
+
+const VIRTIO_QUEUE_LEN: usize = 8;
+const VIRTIO_QUEUE_ONE: usize = 1;
+
+// virtio 1.x, 2.7.5. Its fields fill its 16 bytes.
+struct VirtqDesc {
+    addr: VirtioDmaAddress;
+    len: u32;
+    flags: u16;
+    next: u16;
+}
+
+// The number of a descriptor that has been written, for the avail ring.
+struct VirtqHead { private index: u16; }
+
+// virtio 1.x, 2.7.6, padded to one whole cache line so that the region owns
+// every line it touches.
+struct VirtqAvail {
+    flags: u16;
+    idx: u16;
+    ring: [VirtqHead; 8];
+    used_event: u16;
+    reserved: [u8; 42];
+}
+
+protocol VirtioDesc[inst: usize] retains region(VirtqDesc)[b, VIRTIO_QUEUE_LEN] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+    transition virtio_desc_publish(Ready) -> Live[fresh req];
+    observe virtio_desc_quiet(Live[req], confirmation: sink VirtioQueueResetConfirmation[&block_device_lock]) -> DescQuiet[req] quiesces | DescBusy;
+    transition virtio_desc_reclaim(Live[req], DescQuiet[req]) -> Ready;
+    property disjoint;
+    model cells 2;
+}
+
+protocol VirtioAvail[inst: usize] retains region(VirtqAvail)[b, VIRTIO_QUEUE_ONE] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+    transition virtio_avail_publish(Ready) -> Live[fresh req];
+    transition virtio_avail_kick(Live[req]) first ring last idx -> Live[fresh again];
+    observe virtio_avail_quiet(Live[req], confirmation: sink VirtioQueueResetConfirmation[&block_device_lock]) -> AvailQuiet[req] quiesces | AvailBusy;
+    transition virtio_avail_reclaim(Live[req], AvailQuiet[req]) -> Ready;
+    property disjoint;
+    model cells 2;
+}
+
+// Only virtio_queue_reclaim_block makes this confirmation, from a reset evidence.
+private linear struct VirtioQueueResetConfirmation[device: addr] {
+    private observed: usize;
+}
+
+fn virtio_desc_publish(s: borrow VirtioDesc_Live[b, o, 8, r]) {}
+fn virtio_desc_quiet(s: borrow VirtioDesc_Live[b, o, 8, r],
+        confirmation: sink VirtioQueueResetConfirmation[&block_device_lock])
+        -> VirtioDesc_virtio_desc_quiet_Raw {
+    let observed: usize = confirmation.observed;
+    return VirtioDesc_virtio_desc_quiet_Raw::DescQuiet;
+}
+fn virtio_desc_reclaim(s: borrow VirtioDesc_Live[b, o, 8, r]) {}
+fn virtio_avail_publish(s: borrow VirtioAvail_Live[b, o, 1, r]) {}
+// The doorbell is the driver's: each has its own registers (VirtioQueueBell).
+fn virtio_avail_kick(s: borrow VirtioAvail_Live[b, o, 1, r]) {}
+fn virtio_avail_quiet(s: borrow VirtioAvail_Live[b, o, 1, r],
+        confirmation: sink VirtioQueueResetConfirmation[&block_device_lock])
+        -> VirtioAvail_virtio_avail_quiet_Raw {
+    let observed: usize = confirmation.observed;
+    return VirtioAvail_virtio_avail_quiet_Raw::AvailQuiet;
+}
+fn virtio_avail_reclaim(s: borrow VirtioAvail_Live[b, o, 1, r]) {}
+
+// One queue that the device does not read, and one that it does.
+private linear struct VirtioQueueIdle[db: addr, dof: usize, ab: addr, aof: usize] {
+    private desc: VirtioDesc_Ready[db, dof, 8];
+    private avail: VirtioAvail_Ready[ab, aof, 1];
+}
+// It knows its own number, so it goes back to its own slot and doorbell.
+linear struct VirtioQueueLive[db: addr, dof: usize, dr: usize, ab: addr, aof: usize, ar: usize] {
+    private queue: {0..<3 as usize};
+    private desc: VirtioDesc_Live[db, dof, 8, dr];
+    private avail: VirtioAvail_Live[ab, aof, 1, ar];
+}
+variant VirtioQueueHeld {
+    Idle(exists db: addr. exists dof: usize. exists ab: addr. exists aof: usize.
+         VirtioQueueIdle[db, dof, ab, aof]);
+    Live(exists db: addr. exists dof: usize. exists dr: usize.
+         exists ab: addr. exists aof: usize. exists ar: usize.
+         VirtioQueueLive[db, dof, dr, ab, aof, ar]);
+}
+struct VirtioQueueSlot {
+    private held: Place(VirtioQueueHeld) guarded_by(block_device_lock);
+}
+private let mut virtio_queue_slots: [VirtioQueueSlot; 3];
+
+// A slot never holds two owners.
+private fn virtio_queue_lost(held: sink VirtioQueueHeld) { virtio_owner_lost(); }
+
+private fn virtio_queue_park(guard: borrow BlockDeviceGuard[&block_device_lock],
+        queue: {0..<3 as usize}, held: VirtioQueueHeld) {
+    match place_put(guard, virtio_queue_slots[queue].held, held) {
+        Place::Empty => {}
+        Place::Full(other) => { virtio_queue_lost(other); }
+    }
+}
+
+private inline fn virtio_queue_idle(desc: VirtioDesc_Ready[db, dof, 8],
+        avail: VirtioAvail_Ready[ab, aof, 1]) -> VirtioQueueIdle[db, dof, ab, aof] {
+    let mut idle: VirtioQueueIdle[db, dof, ab, aof] = { desc, avail };
+    return idle;
+}
+
+// Parks a queue's memory Idle; each driver declares its own (virtio_blk_dma.tkb,
+// virtio_net_tx_dma.tkb), so nothing else can reach it.
+fn virtio_queue_claim(guard: borrow BlockDeviceGuard[&block_device_lock],
+        queue: {0..<3 as usize}, table: region(VirtqDesc)[db, 8], ring: region(VirtqAvail)[ab, 1]) {
+    virtio_queue_park(guard, queue,
+        VirtioQueueHeld::Idle(virtio_queue_idle(VirtioDesc_init(table), VirtioAvail_init(ring))));
+}
+
+private inline fn virtio_queue_live(queue: {0..<3 as usize}, desc: VirtioDesc_Live[db, dof, 8, dr],
+        avail: VirtioAvail_Live[ab, aof, 1, ar]) -> VirtioQueueLive[db, dof, dr, ab, aof, ar] {
+    let mut live: VirtioQueueLive[db, dof, dr, ab, aof, ar] = { queue, desc, avail };
+    return live;
+}
+
+// Where a live queue lies, for QueueDescLow/High and QueueDriverLow/High.
+struct VirtioQueueAddress {
+    desc: VirtioDmaAddress;
+    avail: VirtioDmaAddress;
+}
+must_use variant VirtioQueueStart {
+    NotIdle;
+    Live(VirtioQueueAddress);
+}
+
+// The queue emptied and handed to the device; NotIdle when it is not here.
+fn virtio_queue_go(guard: borrow BlockDeviceGuard[&block_device_lock],
+        queue: {0..<3 as usize}) -> VirtioQueueStart !{unsafe} {
+    let Place::Full(held) = place_take(guard, virtio_queue_slots[queue].held) else {
+        Place::Empty => { return VirtioQueueStart::NotIdle; }
+    };
+    let VirtioQueueHeld::Idle(idle) = held else {
+        VirtioQueueHeld::Live(live) => {
+            virtio_queue_park(guard, queue, VirtioQueueHeld::Live(live));
+            return VirtioQueueStart::NotIdle;
+        }
+    };
+    let desc_ready = field_take(idle.desc);
+    let avail_ready = field_take(idle.avail);
+    let mut unused: VirtqDesc = { virtio_dma_none(), 0, 0, 0 };
+    for i: usize in 0..<8 { VirtioDesc_Ready_write(desc_ready, i, unused); }
+    // Stale entries past idx are never read, and idx starts at zero.
+    let mut empty: VirtqAvail = VirtioAvail_Ready_read(avail_ready, 0);
+    empty.flags = 0;
+    VirtioAvail_Ready_write(avail_ready, 0, empty);
+    let VirtioDesc_virtio_desc_publish_Result::Live(desc) =
+        VirtioDesc_virtio_desc_publish(desc_ready) else {};
+    let VirtioAvail_virtio_avail_publish_Result::Live(avail) =
+        VirtioAvail_virtio_avail_publish(avail_ready) else {};
+    let mut desc_span: DmaDeviceSpan = VirtioDesc_Live_span(desc);
+    let mut avail_span: DmaDeviceSpan = VirtioAvail_Live_span(avail);
+    let mut address: VirtioQueueAddress = {
+        virtio_span_address(desc_span), virtio_span_address(avail_span) };
+    virtio_queue_park(guard, queue,
+        VirtioQueueHeld::Live(virtio_queue_live(queue, desc, avail)));
+    return VirtioQueueStart::Live(address);
+}
+
+must_use variant VirtioQueueTake {
+    NotLive;
+    Live(exists db: addr. exists dof: usize. exists dr: usize.
+         exists ab: addr. exists aof: usize. exists ar: usize.
+         VirtioQueueLive[db, dof, dr, ab, aof, ar]);
+}
+
+// The live queue out of its slot, to describe and offer buffers. It goes back
+// through virtio_queue_submit, or virtio_queue_put when nothing was offered.
+fn virtio_queue_take(guard: borrow BlockDeviceGuard[&block_device_lock],
+        queue: {0..<3 as usize}) -> VirtioQueueTake {
+    let Place::Full(held) = place_take(guard, virtio_queue_slots[queue].held) else {
+        Place::Empty => { return VirtioQueueTake::NotLive; }
+    };
+    match held {
+        VirtioQueueHeld::Live(live) => { return VirtioQueueTake::Live(live); }
+        VirtioQueueHeld::Idle(idle) => {
+            virtio_queue_park(guard, queue, VirtioQueueHeld::Idle(idle));
+            return VirtioQueueTake::NotLive;
+        }
+    }
+}
+
+fn virtio_queue_put(guard: borrow BlockDeviceGuard[&block_device_lock],
+        live: VirtioQueueLive[db, dof, dr, ab, aof, ar]) {
+    let queue: {0..<3 as usize} = live.queue;
+    virtio_queue_park(guard, queue, VirtioQueueHeld::Live(live));
+}
+
+// Writes one descriptor, whole, and names it for the avail ring.
+fn virtio_queue_describe(live: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
+        index: {0..<8 as usize}, desc: VirtqDesc) -> VirtqHead {
+    VirtioDesc_Live_store(live.desc, index, desc);
+    let mut head: VirtqHead = { index as u16 };
+    return head;
+}
+
+// Puts a chain on the avail ring; the device is told by virtio_queue_submit.
+fn virtio_queue_offer(live: VirtioQueueLive[db, dof, dr, ab, aof, ar],
+        head: VirtqHead) -> VirtioQueueLive[db, dof, dr, ab, aof, ar] {
+    let queue: {0..<3 as usize} = live.queue;
+    let desc = field_take(live.desc);
+    let mut avail = field_take(live.avail);
+    VirtioAvail_Live_push(avail, head);
+    return virtio_queue_live(queue, desc, avail);
+}
+
+// Makes every chain offered visible to the device, then the index that counts
+// them, and puts the queue back. The caller rings the bell it gets.
+fn virtio_queue_submit(guard: borrow BlockDeviceGuard[&block_device_lock],
+        live: VirtioQueueLive[db, dof, dr, ab, aof, ar]) -> VirtioQueueBell[0] {
+    let queue: {0..<3 as usize} = live.queue;
+    let desc = field_take(live.desc);
+    let offered = field_take(live.avail);
+    let VirtioAvail_virtio_avail_kick_Result::Live(avail) =
+        VirtioAvail_virtio_avail_kick(offered) else {};
+    virtio_queue_park(guard, queue,
+        VirtioQueueHeld::Live(virtio_queue_live(queue, desc, avail)));
+    let mut bell: VirtioQueueBell[0] = { queue };
+    return bell;
+}
+
+// Owed after a submission: the write of the queue's number to its device's
+// notify register, which the driver makes with virtio_queue_bell_number.
+// avail.idx is visible to the device before the bell exists.
+linear struct VirtioQueueBell[unit: usize] { private queue: {0..<3 as usize}; }
+
+// The queue's number at its own device: the block device has queue 0, and the
+// net device has RX as queue 0 and TX as queue 1.
+fn virtio_queue_bell_number(bell: sink VirtioQueueBell[0]) -> i32 {
+    if (bell.queue == VIRTIO_USED_NET_TX) { return 1; }
+    return 0;
+}
+
+// The count of chains offered since the queue started, modulo 2^16: avail.idx.
+// Zero while the queue is not live.
+fn virtio_queue_offered(guard: borrow BlockDeviceGuard[&block_device_lock],
+        queue: {0..<3 as usize}) -> usize {
+    let VirtioQueueTake::Live(live) = virtio_queue_take(guard, queue) else {
+        VirtioQueueTake::NotLive => { return 0; }
+    };
+    let offered: usize = VirtioAvail_Live_pushed(live.avail);
+    virtio_queue_put(guard, live);
+    return offered;
+}
+
+// The block queue taken back on the evidence of the device's reset; false when
+// it stays with the device.
+fn virtio_queue_reclaim_block(guard: borrow BlockDeviceGuard[&block_device_lock],
+        reset: sink VirtioBlockReset[0]) -> bool {
+    virtio_block_reset_spend(reset);
+    let VirtioQueueTake::Live(live) = virtio_queue_take(guard, VIRTIO_USED_BLK) else {
+        VirtioQueueTake::NotLive => { return true; }
+    };
+    let desc = field_take(live.desc);
+    let avail = field_take(live.avail);
+    let mut for_desc: VirtioQueueResetConfirmation[&block_device_lock] = { 1 };
+    let mut for_avail: VirtioQueueResetConfirmation[&block_device_lock] = { 1 };
+    let VirtioDesc_virtio_desc_quiet_Outcome::DescQuiet(desc_quiet) =
+        VirtioDesc_virtio_desc_quiet(desc, for_desc) else {
+        VirtioDesc_virtio_desc_quiet_Outcome::DescBusy => {
+            virtio_queue_reset_lost(for_avail);
+            virtio_queue_put(guard, virtio_queue_live(VIRTIO_USED_BLK, desc, avail));
+            return false;
+        }
+    };
+    let VirtioAvail_virtio_avail_quiet_Outcome::AvailQuiet(avail_quiet) =
+        VirtioAvail_virtio_avail_quiet(avail, for_avail) else {
+        VirtioAvail_virtio_avail_quiet_Outcome::AvailBusy => {
+            VirtioDesc_DescQuiet_spend(desc_quiet);
+            virtio_queue_put(guard, virtio_queue_live(VIRTIO_USED_BLK, desc, avail));
+            return false;
+        }
+    };
+    let table = VirtioDesc_virtio_desc_reclaim(desc, desc_quiet);
+    let ring = VirtioAvail_virtio_avail_reclaim(avail, avail_quiet);
+    virtio_queue_park(guard, VIRTIO_USED_BLK,
+        VirtioQueueHeld::Idle(virtio_queue_idle(table, ring)));
+    return true;
+}
+private fn virtio_queue_reset_lost(confirmation: sink VirtioQueueResetConfirmation[&block_device_lock]) {}
