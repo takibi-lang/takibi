@@ -50,9 +50,15 @@ fn wall_clock_epoch_from_rtc() -> bool {
 // at the read, computed by the caller, which owns the counter. The
 // caller does not call this for a reading before the fixed epoch, so a
 // clock that was never set (or a machine started before it) keeps the
-// fixed date; the epoch recorded here may still land a second under it,
-// by the uptime the read itself took.
+// fixed date. The epoch itself is still floored at the fixed epoch: a
+// reading at or just after it, less the uptime the read took, would
+// otherwise put the wall clock before the fixed date every lane and
+// fixture image is stamped with.
 fn wall_clock_epoch_set(phase: borrow BootPhase[boot], epoch: u64) {
+    if (epoch < WALL_CLOCK_EPOCH) {
+        boot_once_set(&wall_clock_boot_epoch, phase, WALL_CLOCK_EPOCH);
+        return;
+    }
     boot_once_set(&wall_clock_boot_epoch, phase, epoch);
 }
 
