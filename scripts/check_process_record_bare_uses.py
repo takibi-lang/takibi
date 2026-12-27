@@ -14,6 +14,13 @@ GitHub issue #2135: the family links and the times are also copied out one
 field at a time, for a record that the caller has already. Those functions
 return no part, so each one that is given a cell must ask for the run lock's
 guard, or for the proof that no CPU runs.
+
+GitHub issue #2620: a take that writes nothing into the record ties its result
+to the run guard (`@ lock`), so its owner ends with that hold. The compiler
+does not keep the tie on an owner that a function hands back, so every function
+whose result carries an owner either spells the tie again or is one of the
+listed places where the owner outlives the lock, and no new type or global may
+carry one.
 """
 
 import bisect
@@ -168,6 +175,7 @@ LASTING_OWNER_RESULTS = frozenset((
 OWNER_WORD_RE = re.compile(
     r"\b(?:ScheduledProcessOwner\b|" + "|".join(sorted(OWNER_VARIANTS)) + r"\b)")
 TYPE_BLOCK_RE = re.compile(r"\b(?:struct|variant)\s+(\w+)[^{;]*\{")
+GLOBAL_RE = re.compile(r"^(?:private\s+)?let\s+(?:mut\s+)?(\w+)\s*:([^;=]*)", re.M)
 EFFECTS_RE = re.compile(r"!\s*\{[^{}]*\}")
 TIE_RE = re.compile(r"@\s*\w+\s*(?:borrows\s*\([^()]*\))?\s*$")
 FN_RE = function_header(suffix=r"\(")
@@ -243,8 +251,8 @@ def problems(text: str) -> list[str]:
 
 @per_file
 def owner_results(code: str) -> tuple:
-    """(the types of one file that carry an owner; its functions whose result
-    carries one, each with whether that result spells a tie)."""
+    """(the types and globals of one file that carry an owner; its functions
+    whose result carries one, each with whether that result spells a tie)."""
     code = EFFECTS_RE.sub("", BOUNDED_TYPE_RE.sub("Bounded", code))
     types = []
     for match in TYPE_BLOCK_RE.finditer(code):
@@ -255,6 +263,8 @@ def owner_results(code: str) -> tuple:
             end += 1
         if OWNER_WORD_RE.search(code, match.end(), end):
             types.append(match[1])
+    types += [match[1] for match in GLOBAL_RE.finditer(code)
+              if OWNER_WORD_RE.search(match[2])]
     functions = []
     for match in FN_CANDIDATE_RE.finditer(code):
         header = FN_RE.match(code, code.rfind("\n", 0, match.start()) + 1)

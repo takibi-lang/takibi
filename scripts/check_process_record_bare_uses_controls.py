@@ -136,6 +136,8 @@ def main() -> int:
             "        -> ScheduledProcessOwner[process] { return owner; }\n",
         "unreviewed carrier": source +
             "\nvariant Unreviewed { Kept(exists p: usize. ScheduledProcessOwner[p]); }\n",
+        "unreviewed global": source +
+            "\nprivate let mut unreviewed: Place(exists p: usize. ScheduledProcessOwner[p]);\n",
     }
     for name, changed in owner_controls.items():
         assert changed != source, f"control {name} did not change the input"
