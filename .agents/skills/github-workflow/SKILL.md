@@ -155,6 +155,7 @@ the agent making the commit, applied only to that invocation:
 - Codex: `OpenAI Codex <codex-agent@takibi.invalid>`
 - Claude Code: `Anthropic Claude Code <claude-code-agent@takibi.invalid>`
 - GitHub Copilot CLI: `GitHub Copilot CLI <copilot-cli-agent@takibi.invalid>`
+- Muse: `Muse <muse-agent@takibi.invalid>`
 
 Set author and committer environment variables on `git commit`; never change
 repository or global `user.name` or `user.email`. After committing, report the
