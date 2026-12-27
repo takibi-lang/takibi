@@ -23,11 +23,13 @@
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
 use "kernel/arch/riscv/kernel/frame_resume.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/lib/user_abi.tkb";
 use "kernel/mm/user_memory.tkb";
 
 const SIGFRAME_SIZE: usize = 944;
 const SIGFRAME_UC_STACK: usize = 136;
 const SIGFRAME_UC_SIGMASK: usize = 148;
+const SIGFRAME_SIGINFO: usize = 0;
 // MINSIGSTKSZ (uapi asm-generic/signal.h), the smallest alternate stack
 // accepted.
 const LINUX_MINSIGSTKSZ: usize = 2048;
@@ -39,14 +41,26 @@ private const SIGFRAME_RESERVED: usize = 932;
 private const SIGFRAME_END_MAGIC: usize = 936;
 private const SIGFRAME_END_SIZE: usize = 940;
 
+// The top of the free user stack under an interrupted sp: riscv has no red
+// zone, so it is the sp itself.
+inline fn signal_frame_stack_top(user_sp: usize) -> usize {
+    return user_sp;
+}
+
+// The frame's lowest byte, below `top`, where the handler's sp will be.
+inline fn signal_frame_base(top: usize) -> SignalFramePlace {
+    if (top < SIGFRAME_SIZE + 16) { return SignalFramePlace::Refused; }
+    return SignalFramePlace::At((top - SIGFRAME_SIZE) & ~15);
+}
+
 // Write the interrupted machine context into the zeroed frame at `range`,
 // joining each write's result to `sofar`: a0 as `value`, sp as `user_sp`, and
-// everything else as `frame` holds it.
+// everything else as `frame` holds it. The ABI has no restorer.
 inline fn signal_context_write(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         range: borrow UserWriteRange[current_process],
         frame: borrow FrameRef[process, ExceptionLevel::El0],
-        value: usize, user_sp: usize, sofar: UserWriteResult)
+        value: usize, user_sp: usize, restorer: usize, sofar: UserWriteResult)
         -> UserWriteResult !{unsafe} {
     let mut written: UserWriteResult = user_write_join(sofar,
         user_write_u32(current_authority, range, SIGFRAME_PC, frame_return_address(frame) as u32));
@@ -60,10 +74,10 @@ inline fn signal_context_write(
     return written;
 }
 
-// Whether rt_sigreturn reads a frame at `base`: from any address, as Linux's
-// riscv rt_sigreturn does.
-inline fn signal_frame_address_valid(base: usize) -> bool {
-    return true;
+// The frame that an rt_sigreturn called with the sp `user_sp` reads: at that
+// sp, whatever its alignment, as Linux's riscv rt_sigreturn does.
+inline fn signal_return_frame(user_sp: usize) -> SignalFramePlace {
+    return SignalFramePlace::At(user_sp);
 }
 
 // The one copy of what the check judges and the restore installs.

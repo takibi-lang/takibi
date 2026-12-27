@@ -9927,12 +9927,14 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
                               signum: usize,
                               restore_mask: u64, child_pid: usize,
                               child_status: ProcessEnd, sender_pid: usize, own: bool,
-                              top: usize, altstack: SignalAltStack)
+                              top: usize, altstack: SignalAltStack, restorer: usize)
         -> (bool, usize)
         !{unsafe} {
     let user_sp: usize = frame_user_stack(frame);
-    if (top < SIGFRAME_SIZE + 16) { return (false, 0); }
-    let base: usize = (top - SIGFRAME_SIZE) & ~15;
+    let base: usize = match signal_frame_base(top) {
+        SignalFramePlace::Refused => { return (false, 0); }
+        SignalFramePlace::At(found) => { found }
+    };
     // The stack below SP may not be populated yet: EL0 grows it by
     // faulting, and this write is the kernel's. Ask the same growth path a
     // translation fault on the frame's lowest byte would, with interrupts
@@ -9957,25 +9959,27 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
             // it (the terminal's ^C, ^\ and ^Z; no process has pid 0), which
             // Linux reports as SI_KERNEL with si_pid and si_uid 0 (GitHub
             // issue #895).
-            // The offsets are lp64's; ilp32's lie 4 lower (#1563).
+            // The offsets are lp64's; ilp32's lie 4 lower (#1563). The
+            // record is where the architecture puts it in the frame (#2704).
+            let info: usize = SIGFRAME_SIGINFO;
             let pid_at: usize = user_abi_siginfo_pid_offset(user_abi_current());
-            written = user_write_join(written, user_write_u32(current_authority, range, 0, signum as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, info, signum as u32));
             if (signum == LINUX_SIGCHLD && child_pid != 0) {
-                written = user_write_join(written, user_write_u32(current_authority, range, 8,
+                written = user_write_join(written, user_write_u32(current_authority, range, info + 8,
                     syscall_sigchld_code(child_status)));
-                written = user_write_join(written, user_write_u32(current_authority, range, pid_at,
+                written = user_write_join(written, user_write_u32(current_authority, range, info + pid_at,
                     child_pid as u32));
-                written = user_write_join(written, user_write_u32(current_authority, range, pid_at + 8,
+                written = user_write_join(written, user_write_u32(current_authority, range, info + pid_at + 8,
                     syscall_sigchld_status(child_status)));
             } else if (sender_pid == 0) {
-                written = user_write_join(written, user_write_u32(current_authority, range, 8,
+                written = user_write_join(written, user_write_u32(current_authority, range, info + 8,
                     LINUX_SI_KERNEL));
             } else {
                 if (own) {
-                    written = user_write_join(written, user_write_u32(current_authority, range, 8,
+                    written = user_write_join(written, user_write_u32(current_authority, range, info + 8,
                         LINUX_SI_TKILL));
                 }
-                written = user_write_join(written, user_write_u32(current_authority, range, pid_at,
+                written = user_write_join(written, user_write_u32(current_authority, range, info + pid_at,
                     sender_pid as u32));
             }
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_SIGMASK,
@@ -9990,7 +9994,7 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
             written = user_write_join(written, user_write_word(current_authority, range,
                 SIGFRAME_UC_STACK + user_abi_stack_size_offset(abi), altstack.size));
             written = signal_context_write(current_authority, range, frame,
-                                           value, user_sp, written);
+                                           value, user_sp, restorer, written);
             match written {
                 UserWriteResult::Fault => { return (false, 0); }
                 UserWriteResult::Written => { return (true, base); }
@@ -10260,7 +10264,7 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
     // on it, the frame stacks below the interrupted SP as usual.
     let mut altstack: SignalAltStack =
         kernel_process_current_signal_altstack(current_authority);
-    let mut top: usize = frame_user_stack(here);
+    let mut top: usize = signal_frame_stack_top(frame_user_stack(here));
     if ((handler.flags & LINUX_SA_ONSTACK) != 0 &&
         signal_altstack_state(altstack, top) == 0) {
         top = altstack.sp + altstack.size;
@@ -10269,7 +10273,8 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
         here, value, signum, restore_mask,
         taken_signal_child_pid(taken),
         taken_signal_child_status(taken),
-        taken_signal_sender_pid(taken), taken_signal_by_tkill(taken), top, altstack);
+        taken_signal_sender_pid(taken), taken_signal_by_tkill(taken), top, altstack,
+        handler.restorer);
     if (written == false) {
         kernel_process_trace_signal_take(signum, ProcessTraceSignalFrameFault);
         return (false, 0);
@@ -10630,21 +10635,19 @@ private fn signal_return_exit_action(frame: borrow FrameRef[process, ExceptionLe
     kernel_invariant_stop_with_frame(frame);
 }
 
-// True when the instruction `frame` resumes at is an SVC. An unreadable PC
-// is not one: the process faults there before it can make a syscall.
+// True when the instruction `frame` resumes at makes a syscall (an SVC). An
+// unreadable PC is not one: the process faults there before it can make one.
 private fn signal_resumes_at_svc(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                                  frame: borrow FrameRef[process, ExceptionLevel::El0]) -> bool !{unsafe} {
-    match user_range_check_read(current_authority, frame_return_address(frame), 4) {
+    match user_range_check_read(current_authority, frame_return_address(frame),
+                                SYSCALL_INSTRUCTION_BYTES) {
         UserReadRangeResult::Fault => { return false; }
-        UserReadRangeResult::Ok(range) => {
-            let (read_ok, instruction) = user_read_u32(range, 0);
-            return read_ok && (instruction & SYSCALL_INSTRUCTION_MASK) == SYSCALL_INSTRUCTION;
-        }
+        UserReadRangeResult::Ok(range) => { return syscall_instruction_in(range); }
     }
 }
 
-// rt_sigreturn: put back what syscall_signal_frame_write saved. The frame
-// is wherever the handler left SP, which is where the restorer calls from.
+// rt_sigreturn: put back what syscall_signal_frame_write saved. The
+// architecture finds the frame from the SP the restorer calls with (#2704).
 fn syscall_signal_return(current_authority: ProcessCurrent[current_process, ProcessState::Running], frame: MaybeFrame) -> SyscallAction !{unsafe} {
     match frame {
         MaybeFrame::NoFrame => {
@@ -10658,10 +10661,12 @@ fn syscall_signal_return(current_authority: ProcessCurrent[current_process, Proc
 
 private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_process, ProcessState::Running], here: borrow FrameRef[process, ExceptionLevel::El0])
         -> SyscallAction !{unsafe} {
-    let base: usize = frame_user_stack(here);
-    if (signal_frame_address_valid(base) == false) {
-        return kernel_syscall_exit_current_process_frame(here, current_authority, process_end_signaled(LINUX_SIGSEGV));
-    }
+    let base: usize = match signal_return_frame(frame_user_stack(here)) {
+        SignalFramePlace::Refused => {
+            return kernel_syscall_exit_current_process_frame(here, current_authority, process_end_signaled(LINUX_SIGSEGV));
+        }
+        SignalFramePlace::At(found) => { found }
+    };
     match user_range_check_read(current_authority, base,
                                 SIGFRAME_SIZE) {
         UserReadRangeResult::Fault => {

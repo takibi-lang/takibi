@@ -40,6 +40,10 @@
 
 variant UserAbi { Lp64; Ilp32; }
 
+// GitHub issue #2704: where the architecture puts a signal frame on the user
+// stack, or that it cannot be there (kernel/arch/@/kernel/signal_frame.tkb).
+variant SignalFramePlace { Refused; At(usize); }
+
 inline fn user_abi_word_bytes(abi: UserAbi) -> {4..<9 as usize} {
     match abi {
         UserAbi::Lp64 => { return 8; }
