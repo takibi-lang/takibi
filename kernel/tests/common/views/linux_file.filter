@@ -27,5 +27,6 @@
 ^userspace positioned I/O:
 ^userspace record locks:
 ^userspace file attributes:
+^userspace descriptor flags:
 ^userspace signal conformance:
 ^userspace signal xfail #

@@ -219,7 +219,7 @@ private noinline fn unified_fd_table_probe_next(process: usize) -> usize !{unsaf
         UnifiedFdAllocResult::Refused(_) => { return 0; }
         UnifiedFdAllocResult::Allocated(place) => {
             let mut next: usize = unified_fd_place_number(place);
-            if (unified_fd_replace(process, 0, next) != UnifiedFdReplaced::Busy) { next = 1; }
+            if (unified_fd_replace(process, 0, next, false) != UnifiedFdReplaced::Busy) { next = 1; }
             unified_fd_place_cancel(place);
             return next;
         }

@@ -1325,6 +1325,12 @@ linuxcheck: linuxbuild compiler-fuzz
 	 exp=$$(grep '^userspace file attributes: ' kernel/tests/common/views/linux_file.expected); \
 	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  file attribute probe (host Linux)"; \
 	 else echo "FAIL  file attribute probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
+	@# GitHub issue #2706: the descriptor flag probe, the same way.
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_DESCRIPTOR_FLAGS_LINUX_ELF)
+	@got=$$(bash scripts/qemu_user.sh $(KERNEL_DESCRIPTOR_FLAGS_LINUX_ELF)); \
+	 exp=$$(grep '^userspace descriptor flags: ' kernel/tests/common/views/linux_file.expected); \
+	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  descriptor flag probe (host Linux)"; \
+	 else echo "FAIL  descriptor flag probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
 	@# GitHub issue #999: the signal conformance rows, the same way.
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF)
 	@got=$$(bash scripts/qemu_user.sh $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF)); \
@@ -1509,6 +1515,8 @@ KERNEL_POSITIONED_IO_LINUX_ELF := $(KERNEL_BUILD_DIR)/positioned_io_probe.elf
 KERNEL_FILE_LOCK_LINUX_ELF := $(KERNEL_BUILD_DIR)/file_lock_probe.elf
 # GitHub issue #2433: its file attribute probe alone, for host Linux.
 KERNEL_FILE_ATTRIBUTE_LINUX_ELF := $(KERNEL_BUILD_DIR)/file_attribute_probe.elf
+# GitHub issue #2706: its descriptor flag probe alone, for host Linux.
+KERNEL_DESCRIPTOR_FLAGS_LINUX_ELF := $(KERNEL_BUILD_DIR)/descriptor_flags_probe.elf
 # GitHub issue #999: its signal conformance probe alone, for host Linux.
 KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF := $(KERNEL_BUILD_DIR)/signal_conformance_probe.elf
 # GitHub issue #999: its SIGCHLD siginfo probe and expected-fail rows alone.
@@ -2014,7 +2022,7 @@ endef
 # so the resulting ET_DYN ELF has zero dynamic relocations -- verified
 # empirically before this rule existed (see HISTORY.md's #241 entry).
 $(KERNEL_RPI5_USER_PAYLOAD_TKB_O): $(KERNEL_RPI5_USER_PAYLOAD_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
-	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone file_mmap_probe_alone maps_probe_alone thread_probe_alone thread_probe_run thread_signal_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone path_slash_probe_alone positioned_io_probe_alone file_lock_probe_alone file_attribute_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
+	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone file_mmap_probe_alone maps_probe_alone thread_probe_alone thread_probe_run thread_signal_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone path_slash_probe_alone positioned_io_probe_alone file_lock_probe_alone file_attribute_probe_alone descriptor_flags_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
 
 $(KERNEL_RPI5_USER_PAYLOAD_ASM_O): $(KERNEL_RPI5_USER_PAYLOAD_ASM_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
@@ -2102,6 +2110,10 @@ $(KERNEL_FILE_LOCK_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_U
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_FILE_ATTRIBUTE_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e file_attribute_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+$(KERNEL_DESCRIPTOR_FLAGS_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
+	$(LLD) -pie --no-dynamic-linker -e descriptor_flags_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)

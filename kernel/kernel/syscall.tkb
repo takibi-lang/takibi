@@ -2625,8 +2625,8 @@ fn kernel_listener_set_port(fd: usize, port: u16) -> bool {
 
 // dup3's copy: `new_fd`, or the errno. A connection whose last reference is
 // new_fd has a close of its own, which the caller makes first (#1986).
-fn kernel_fd_replace(old_fd: usize, new_fd: usize) -> usize !{unsafe} {
-    match unified_fd_replace(kernel_syscall_process_key(), old_fd, new_fd) {
+fn kernel_fd_replace(old_fd: usize, new_fd: usize, close_on_exec: bool) -> usize !{unsafe} {
+    match unified_fd_replace(kernel_syscall_process_key(), old_fd, new_fd, close_on_exec) {
         UnifiedFdReplaced::BadDescriptor => { return LINUX_EBADF; }
         UnifiedFdReplaced::Busy => { return LINUX_EBUSY; }
         UnifiedFdReplaced::NoMemory => { return syscall_fd_refused(UnifiedFdRefusal::Memory); }
@@ -2877,7 +2877,8 @@ enum SyscallConnectedRelease: u8 { Descriptor; Transport; Replace; }
 private fn syscall_connected_release_frame(
         entry: sink FrameRef[frame_process, ExceptionLevel::El0],
         current: sink ProcessCurrent[process, ProcessState::Running],
-        fd: usize, mode: SyscallConnectedRelease, source_fd: usize) -> SyscallAction !{unsafe} {
+        fd: usize, mode: SyscallConnectedRelease, source_fd: usize,
+        close_on_exec: bool) -> SyscallAction !{unsafe} {
     let UnifiedSocketResult::Found(handle) = unified_socket_lookup(
             kernel_syscall_process_key(), fd, UnifiedFdKind::Connection) else {
         UnifiedSocketResult::Missing => {
@@ -2962,7 +2963,7 @@ private fn syscall_connected_release_frame(
     if (closed) {
         if (mode == SyscallConnectedRelease::Replace) {
             return syscall_finish_current(MaybeFrame::Frame(entry),
-                SyscallAction::Resume(kernel_fd_replace(source_fd, fd)), resumed);
+                SyscallAction::Resume(kernel_fd_replace(source_fd, fd, close_on_exec)), resumed);
         }
         syscall_test_evidence_record_connected_close();
         return syscall_finish_current(MaybeFrame::Frame(entry),
@@ -14138,7 +14139,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let oldfd: usize = x0;
         let newfd: usize = x1;
         let flags: usize = x2;
-        if (flags != 0 || oldfd == newfd) {
+        if ((flags | LINUX_O_CLOEXEC) != LINUX_O_CLOEXEC || oldfd == newfd) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         // Linux's ksys_dup3 (fs/file.c) looks at both numbers before it
@@ -14152,7 +14153,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 MaybeFrame::Frame(entry) => {
                     if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
                     return syscall_connected_release_frame(entry, current_authority,
-                        newfd, SyscallConnectedRelease::Replace, oldfd);
+                        newfd, SyscallConnectedRelease::Replace, oldfd, close_on_exec);
                 }
                 MaybeFrame::NoFrame => {
                     if (kernel_connected_descriptor_close(newfd) == false) {
@@ -14160,12 +14161,14 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                             SyscallAction::Resume(LINUX_EAGAIN), current_authority);
                     }
                     return syscall_finish_current(MaybeFrame::NoFrame,
-                        SyscallAction::Resume(kernel_fd_replace(oldfd, newfd)), current_authority);
+                        SyscallAction::Resume(kernel_fd_replace(oldfd, newfd, close_on_exec)),
+                        current_authority);
                 }
             }
         }
-        let replaced: usize = kernel_fd_replace(oldfd, newfd);
+        let replaced: usize = kernel_fd_replace(oldfd, newfd, close_on_exec);
         // As close(2): a listener's last reference resets its queue at once.
+        let close_on_exec: bool = flags != 0;
         listener_orphans_reap();
         return syscall_finish_current(frame, SyscallAction::Resume(replaced), current_authority);
     }
@@ -14184,7 +14187,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     MaybeFrame::Frame(entry) => {
                         if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
                         return syscall_connected_release_frame(entry, current_authority,
-                            x0, SyscallConnectedRelease::Descriptor, 0);
+                            x0, SyscallConnectedRelease::Descriptor, 0, false);
                     }
                     MaybeFrame::NoFrame => {
                         if (kernel_connected_descriptor_close(x0) == false) {
@@ -14348,7 +14351,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             match frame {
                 MaybeFrame::Frame(entry) => {
                     return syscall_connected_release_frame(entry, current_authority,
-                        fd, SyscallConnectedRelease::Transport, 0);
+                        fd, SyscallConnectedRelease::Transport, 0, false);
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_current(MaybeFrame::NoFrame,
