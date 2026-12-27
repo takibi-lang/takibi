@@ -90,6 +90,7 @@
 | `rawsites.tsv` | raw-authority site count per file (#739) |
 | `externcalls.tsv` | marked extern call count per file (#2137) |
 | `unsafecalls.tsv` | marked `unsafe fn` call count per file (#2137) |
+| `unsafereach.tsv` | each function that contains unsafe code or reaches it, and how (#2137) |
 | `callgraph.tsv` | the resolved call graph (docs/CALL_GRAPH.md) |
 | `symbols.tsv` | each compiled definition by its symbol, with its direct callees (docs/CALL_GRAPH.md) |
 | `useclosure.tsv` | each file's use edges, then names used from outside its use closure (#1860) |

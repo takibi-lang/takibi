@@ -444,9 +444,8 @@ keeps the borrow alive. This may be relaxed when a real case shows it is too
 strict.
 
 `unsafe { }` says these are met here. `unsafe fn` passes a condition to the
-caller, and states it in a comment. `!{unsafe}`, which only says that a
-function contains `unsafe`, is removed; the compiler lists such functions
-instead (#2137).
+caller, and states it in a comment. No effect says that a function contains
+`unsafe`: the compiler lists the functions that reach it (#2137).
 
 `unsafe` is needed to:
 

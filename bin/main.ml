@@ -49,6 +49,7 @@ let fact_files = [
   ("rawsites.tsv", "raw-authority site count per file (#739)");
   ("externcalls.tsv", "marked extern call count per file (#2137)");
   ("unsafecalls.tsv", "marked `unsafe fn` call count per file (#2137)");
+  ("unsafereach.tsv", "each function that contains unsafe code or reaches it, and how (#2137)");
   ("callgraph.tsv", "the resolved call graph (docs/CALL_GRAPH.md)");
   ("symbols.tsv", "each compiled definition by its symbol, with its direct callees (docs/CALL_GRAPH.md)");
   ("useclosure.tsv", "each file's use edges, then names used from outside its use closure (#1860)");
@@ -807,6 +808,18 @@ let () =
       if facts_on then Ir_per_cpu.write (fact "percpu.tsv") per_cpu;
       refuse (Ir_check.errors ~guards ~per_cpu program);
       if facts_on then Ir_mint.write (fact "mints.tsv") program;
+      if facts_on then begin
+        let out = open_out (fact "unsafereach.tsv") in
+        Printf.fprintf out "file\tline\tfunction\thow\tthrough\n";
+        List.iter (fun (name, loc, how, via) ->
+          let (loc : Lexing.position) = Ast.source_loc loc in
+          Printf.fprintf out "%s\t%d\t%s\t%s\t%s\n"
+            loc.pos_fname loc.pos_lnum name how via
+        ) (List.sort (fun (a, (la : Lexing.position), _, _) (b, lb, _, _) ->
+             compare (la.pos_fname, la.pos_lnum, a) (lb.pos_fname, lb.pos_lnum, b))
+             !Type_inf.unsafe_reach);
+        close_out out
+      end;
       if facts_on then Ir_guards.write_sites (fact "heldguards.tsv") guards;
       if facts_on then begin
         let sources = Hashtbl.create 1024 in

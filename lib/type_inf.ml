@@ -3370,6 +3370,10 @@ let inferred_effect_locs : Lexing.position StringMap.t ref = ref StringMap.empty
 
 let inferred_effect_location key = StringMap.find_opt key !inferred_effect_locs
 
+(* GitHub issue #2137: each function that contains unsafe code or reaches it:
+   its name, its place, how, and through which function. *)
+let unsafe_reach : (string * Lexing.position * string * string) list ref = ref []
+
 (* GitHub issue #102: per-variable align(N) info, consulted by AddrOf/Var
    (array decay) in infer_expr to prove *align(N) T for `&x` / an aligned
    array's own name. Two-tier, mirroring how tyenv itself already models
@@ -3846,8 +3850,16 @@ let check_initializer_function (senv : senv) eenv fenv genv (f : Ast.func) =
   (match StringMap.find_opt f.name fenv with
    | Some [_] -> ()
    | _ -> fail f.def_loc "it cannot be overloaded");
-  if Option.value f.effects ~default:[] <> [] then
+  if List.exists (fun eff -> not (Effect_rules.dropped eff))
+      (Option.value f.effects ~default:[]) then
     fail f.def_loc "it cannot have an effect";
+  (* GitHub issue #2137: the compiler works the call out, so no run of the
+     unsafe code would be there to see. *)
+  let unsafe_code = ref false in
+  Option.iter (Cas_load_rule.iter_expr (fun (e : Ast.expr) ->
+      match e.desc with Ast.Unsafe _ -> unsafe_code := true | _ -> ()))
+    (Initializer_function.literal f);
+  if !unsafe_code then fail f.def_loc "it cannot contain unsafe code";
   Option.iter (fun demand -> fail f.def_loc (Printf.sprintf
       "a caller there is not checked against %s" (Function_value.describe demand)))
     (Function_value.first_lost Function_value.Function_value
@@ -12641,6 +12653,7 @@ let reset_compilation_state () =
   Hashtbl.reset active_binding_types;
   active_overflow_audit_sites := [];
   inferred_effect_locs := StringMap.empty;
+  unsafe_reach := [];
   type_checker_unsafe_use_marker := 0;  (* GitHub issue #328, fresh per compilation / per unit test *)
   type_checker_lint_active := false;
   extern_functions := StringSet.empty;
@@ -13499,6 +13512,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   in
   let validate_effects ~allow_declaration_only ~allow_noreturn loc kind name effects =
     let seen = ref StringSet.empty in
+    let effects = List.filter (fun eff -> not (Effect_rules.dropped eff)) effects in
     List.iter (fun eff ->
       let rule = match Effect_rules.find eff with
         | Some rule -> rule
@@ -18801,6 +18815,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let callable_keys = StringMap.fold (fun key _ keys ->
     StringSet.add key keys) declared_effects StringSet.empty in
   inferred_effect_locs := effect_locs;
+  (* Stands in a body's indirect effects for a call through a value, which
+     may run any function that the program uses as one. No effect has this
+     name. *)
+  let value_call = "<value call>" in
   let summarize_effect_body body =
     let callees = ref StringSet.empty in
     let direct_effects = ref StringSet.empty in
@@ -18845,6 +18863,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             let target = Option.value
               (StringMap.find_opt (loc_key e.loc) !resolved_call_targets)
               ~default:name in
+            if not (StringSet.mem target callable_keys
+                    || Language_words.is_reserved_function_name name
+                    || StringMap.mem (loc_key e.loc)
+                         !resolved_indirect_effect_targets) then
+              indirect_effects := StringSet.add value_call !indirect_effects;
             if StringSet.mem target callable_keys then
               callees := StringSet.add target !callees
             else if not (Language_words.is_reserved_function_name name) then
@@ -18930,11 +18953,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         StringSet.add key found
     | _ -> found
   ) declared_effects StringSet.empty in
-  let explicit_unsafe = StringMap.fold (fun key effects unsafe ->
-    match effects with
-    | Some effects when List.mem "unsafe" effects -> StringSet.add key unsafe
-    | _ -> unsafe
-  ) declared_effects StringSet.empty in
   let close_property seed direct_property =
     let rec loop current =
       let next = StringMap.fold
@@ -18951,8 +18969,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     loop seed
   in
   let operational_effects = Effect_rules.effect_free_forbidden in
-  let compositional_effects = List.filter (fun name -> name <> "unsafe")
-      Effect_rules.propagating in
+  let compositional_effects = Effect_rules.propagating in
   let closed_effects = List.map (fun eff ->
     (eff, close_property (explicit_effect eff)
       (fun direct indirect _ _ ->
@@ -18961,9 +18978,18 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      @ [Effect_rules.any_lock_class; Effect_rules.masks_irq_annotation;
         Effect_rules.may_unmask]) in
   let closed_effect eff = List.assoc eff closed_effects in
-  let may_unsafe = close_property explicit_unsafe
-    (fun _ indirect direct_unsafe _ ->
-      direct_unsafe || StringSet.mem "unsafe" indirect) in
+  (* GitHub issue #2137: the functions that reach unsafe code, derived from
+     the bodies. A call through a value counts once any function that is used
+     as a value reaches it: a function type does not say. *)
+  let used_as_values = StringMap.fold (fun _ target targets ->
+    StringSet.add target targets) !resolved_function_values StringSet.empty in
+  let unsafe_by_calls = close_property StringSet.empty
+    (fun _ _ direct_unsafe _ -> direct_unsafe) in
+  let unsafe_value = StringSet.choose_opt
+      (StringSet.inter used_as_values unsafe_by_calls) in
+  let may_unsafe = close_property unsafe_by_calls
+    (fun _ indirect _ _ ->
+      unsafe_value <> None && StringSet.mem value_call indirect) in
   let may_reach_unknown = close_property StringSet.empty
     (fun _ _ _ unknown_indirect -> unknown_indirect) in
   let exception_roots = StringMap.fold (fun key effects roots ->
@@ -18991,8 +19017,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           let rec search = function
             | [] -> None
             | callee :: rest ->
-                if StringSet.mem callee
-                     (if eff = "unsafe" then may_unsafe else closed_effect eff) then
+                if StringSet.mem callee (closed_effect eff) then
                   (match find_effect_path eff visited callee with
                    | Some path -> Some (display_effect_key key :: path)
                    | None -> search rest)
@@ -19028,8 +19053,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      whether each saved flow was sound. Checking after inference also covers
      forward definitions, recursive helpers and global initializers. *)
   let check_function_value_effects (loc, source, source_row, destination, destination_row, writable) =
-    let reaches key eff = StringSet.mem key
-      (if eff = "unsafe" then may_unsafe else closed_effect eff) in
+    let reaches key eff = StringSet.mem key (closed_effect eff) in
     let unknown = function
       | Some key -> StringSet.mem key may_reach_unknown
       | None -> false in
@@ -19328,14 +19352,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   end;
   StringMap.iter (fun key effects_opt ->
     let effects = Option.value effects_opt ~default:[] in
-    (match StringMap.find_opt key effect_summaries with
-     | Some (_, _, _, _, true, _)
-       when (Option.get (Effect_rules.find "unsafe")).declaration =
-            Effect_rules.Local_required && not (List.mem "unsafe" effects) ->
-         raise (TypeError (StringMap.find key effect_locs, Printf.sprintf
-           "function '%s' contains an unsafe expression but does not declare !{unsafe}"
-           (display_effect_key key)))
-     | _ -> ());
     let check_forbidden role =
       let rule = Option.get (Effect_rules.find role) in
       List.iter (fun eff ->
@@ -19540,6 +19556,17 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               f.name))
         end
     | _ -> ()) prog;
+  unsafe_reach := StringSet.fold (fun key rows ->
+    let how, via = match StringMap.find_opt key effect_summaries with
+      | Some (_, _, _, _, true, _) -> ("contains", "")
+      | Some (callees, _, _, _, _, _)
+        when StringSet.exists (fun c -> StringSet.mem c may_unsafe) callees ->
+          ("calls", display_effect_key (StringSet.choose
+             (StringSet.filter (fun c -> StringSet.mem c may_unsafe) callees)))
+      | _ -> ("value call",
+              Option.fold ~none:"" ~some:display_effect_key unsafe_value) in
+    (display_effect_key key, StringMap.find key effect_locs, how, via) :: rows
+  ) may_unsafe [];
   let functions = StringMap.mapi (fun key info ->
     let declared = match StringMap.find_opt key declared_effects with
       | Some (Some effects) -> effects

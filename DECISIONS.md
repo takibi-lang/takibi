@@ -1056,8 +1056,8 @@ condition below applies, and reports the land afterwards.
   a declaration and in a function type. An ordinary function may stand where an
   `unsafe fn(...)` is expected and not the reverse. An `extern fn` takes no word.
   Whether a built-in counts as an `unsafe fn` is a field of its row in the
-  compiler's tables, with the condition as text. `!{unsafe}` stays beside the
-  new word until it is removed. `kernel/RAW_MINT_FILES` has a third narrow kind
+  compiler's tables, with the condition as text. `!{unsafe}` is
+  removed: which functions reach unsafe code is derived from the bodies. `kernel/RAW_MINT_FILES` has a third narrow kind
   of entry, `call <file>`. [active] #2137
 - 2026-12-24 #2209 arch interface (maintainer, option A): an operation that
   neutral code calls is declared once on the neutral side without a body, and

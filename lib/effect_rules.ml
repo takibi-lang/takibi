@@ -1,5 +1,4 @@
-type declaration = Inferred | Required | Local_required | Checked_noreturn
-  | Kernel_stop
+type declaration = Inferred | Required | Checked_noreturn | Kernel_stop
 
 (* GitHub issue #2236: what becomes of an effect word when the function that
    declares it is used as a value and called through a function type. Every
@@ -262,10 +261,6 @@ let rules = [
     as_value = Carried; propagates = true; effect_free_forbidden = false;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
-  { name = "unsafe"; declaration = Local_required; declaration_role = false;
-    as_value = Carried; propagates = true; effect_free_forbidden = false;
-    excludes_declared = []; excludes_reachable = [];
-    rejects_unknown_indirect = false; forbids_reentry = false };
   { name = "interrupt"; declaration = Required; declaration_role = true;
     as_value = Refused "it may run only while IRQs are masked"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["may_block"; "no_handler_lock"; "allocates"; "logs"; "exception"; "mmu_off"];
@@ -353,6 +348,11 @@ let rules = [
 let find name = match List.find_opt (fun rule -> rule.name = name) rules with
   | Some _ as rule -> rule
   | None -> dynamic_rule name
+(* GitHub issue #2137: `unsafe` was an effect. The compiler derives which
+   functions reach unsafe code, so the word is accepted and says nothing until
+   the tree has dropped it. *)
+let dropped word = word = "unsafe"
+
 let in_function_type rule = match rule.as_value with
   | Carried -> true
   | Body_only _ | Refused _ -> false
@@ -366,7 +366,6 @@ let yes_no = function true -> "yes" | false -> "no"
 let declaration_text = function
   | Inferred -> "inferred"
   | Required -> "explicit"
-  | Local_required -> "local explicit + inferred"
   | Checked_noreturn -> "checked body / trusted extern"
   | Kernel_stop -> "with `noreturn`; checked body / trusted extern"
 let list_text = function [] -> "-" | xs -> String.concat ", " xs

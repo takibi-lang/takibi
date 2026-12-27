@@ -18414,17 +18414,30 @@ linear struct Owner746b[page: usize] {
       Alcotest.(check (list string)) "leaf effects" ["may_block"; "unsafe"] leaf.effects;
       Alcotest.(check (list string)) "caller effects" ["may_block"; "unsafe"] top.effects);
 
-  Alcotest.test_case "unsafe effect requires a direct declaration and propagates" `Quick
+  Alcotest.test_case "unsafe code is derived, not declared" `Quick
     (fun () ->
-      expect_type_error "does not declare !{unsafe}"
-        "fn unsafe_missing_decl(p: *u8) { let s = unsafe { p[0..<1] }; }" ();
       let inferred = infer
-        "fn unsafe_leaf(p: *u8) !{unsafe} { let s = unsafe { p[0..<1] }; }
+        "fn unsafe_leaf(p: *u8) { let s = unsafe { p[0..<1] }; }
          fn unsafe_caller(p: *u8) { unsafe_leaf(p); }" in
       let leaf = Types.StringMap.find "unsafe_leaf" inferred.functions in
       let caller = Types.StringMap.find "unsafe_caller" inferred.functions in
       Alcotest.(check (list string)) "leaf effects" ["unsafe"] leaf.effects;
       Alcotest.(check (list string)) "caller effects" ["unsafe"] caller.effects);
+
+  (* GitHub issue #2137: through a value, once any function used as a value
+     reaches unsafe code; a program with none has no such call. *)
+  Alcotest.test_case "unsafe code is derived through a function value" `Quick
+    (fun () ->
+      let effects body =
+        let inferred = infer
+          ("fn through(f: fn !{}() -> void) !{} { f(); }\n" ^ body) in
+        (Types.StringMap.find "through" inferred.functions).effects in
+      Alcotest.(check (list string)) "a value that reaches it" ["unsafe"]
+        (effects "fn leaf() !{} { let x: u32 = unsafe { 1 }; }
+                  fn user() { through(leaf); }");
+      Alcotest.(check (list string)) "no value reaches it" []
+        (effects "fn leaf() !{} {} fn other(p: *u8) { let s = unsafe { p[0..<1] }; }
+                  fn user() { through(leaf); }"));
 
   (* GitHub issue #315: unsafe { stmt* } -- block-granularity sibling of
      unsafe { expr }, added so a stretch of statements sharing one trust
@@ -18436,10 +18449,9 @@ linear struct Owner746b[page: usize] {
      through the same positive/negative-control pairing already used for
      the expr form above. *)
   Alcotest.test_case
-    "unsafe { stmt* } requires !{unsafe} on its enclosing function, same \
-     as unsafe { expr }" `Quick
-    (expect_type_error "does not declare !{unsafe}"
-       "fn block315_missing_decl(p: *u8) { unsafe { let s = p[0..<4]; } }");
+    "unsafe { stmt* } asks nothing of the signature of its function" `Quick
+    (expect_ok
+       "fn block315_no_decl(p: *u8) { unsafe { let s = p[0..<4]; } }");
 
   Alcotest.test_case
     "unsafe { stmt* } covers MULTIPLE unproven ops with one wrap (the \
@@ -18515,16 +18527,11 @@ linear struct Owner746b[page: usize] {
         }
         fn safe_caller_contract(p: *u8) !{} { unsafe_leaf_contract(p); }");
 
-  Alcotest.test_case "unsafe function-pointer effects are checked" `Quick
-    (fun () ->
-      expect_ok
-        "fn unsafe_callback(p: *u8) !{unsafe} { let s = unsafe { p[0..<1] }; }
-         fn install_unsafe(cb: fn !{unsafe}(*u8) -> void) {}
-         fn use_unsafe_callback() { install_unsafe(unsafe_callback); }" ();
-      expect_type_error "destination contract does not allow"
-        "fn unsafe_callback_bad(p: *u8) !{unsafe} { let s = unsafe { p[0..<1] }; }
-         fn install_safe(cb: fn !{}(*u8) -> void) {}
-         fn reject_unsafe_callback() { install_safe(unsafe_callback_bad); }" ());
+  Alcotest.test_case "unsafe code is no part of a function type" `Quick
+    (expect_ok
+       "fn reads(p: *u8) !{} { let s = unsafe { p[0..<1] }; }
+        fn install(cb: fn !{}(*u8) -> void) {}
+        fn use_reads() { install(reads); }");
 
   Alcotest.test_case "Slice 4: interrupt root rejects a transitive blocking call" `Quick
     (expect_type_error
@@ -36760,8 +36767,8 @@ let e: [fn() -> u32; 2] = { one, later };
 let mut f: fn !{unsafe}(*u32) -> u32 = reads;
 fn later() -> u32 { return a() + b() + c(); }|}));
     refused "another type" "argument count" "let mut a: fn(u32) -> u32 = one;";
-    refused "an effect outside the row" "may have effect unsafe"
-      "let mut a: fn !{}(*u32) -> u32 = reads;";
+    refused "an effect outside the row" "may have effect may_block"
+      "let mut a: fn !{}() -> void = blocks;";
     refused "an effect of a callee" "may have effect may_block"
       "let mut a: fn !{unsafe}() -> void = hidden;";
     refused "the same in a struct literal" "may have effect may_block"
@@ -36849,14 +36856,14 @@ let mut w: Word = word_initial(3);|})));
     in_owner "one that makes a permission" "cannot make a permission"
       "fn forge() -> Guard[1] { return { 1 }; }";
     in_owner "one with an effect" "cannot have an effect"
-      "fn forge() -> Word !{unsafe} { return { 1 }; }";
+      "fn forge() -> Word !{may_block} { return { 1 }; }";
     in_owner "one with a 'where' clause" "'where' clause"
       "fn forge(n: usize) -> Word where n < 4 { return { n }; }";
     in_owner "one that reads a mutable global" "each part must be"
       "let mut now: usize = 1; fn forge() -> Word { return { now }; }";
     in_owner "one that calls an ordinary function" "each part must be"
       "fn forge() -> Word { return { at_run_time() }; }";
-    in_owner "one with an unsafe part" "each part must be"
+    in_owner "one with an unsafe part" "cannot contain unsafe code"
       "fn forge() -> Word { return { unsafe { 1 } }; }" ]
 
 (* GitHub issues #1718, #2039, #2294, #2295, #2307: what is reached through
@@ -38540,7 +38547,7 @@ let raw_read_tests =
     "fn f(p: *S) -> usize !{unsafe} { let n: usize = unsafe { p.a }; return n + p.a; }";
   refused "read: publish_copy's source" ~message:"publish_copy reads its source through the raw pointer type"
     "fn f(s: *Ev, d: &mut Ev) -> usize { return publish_copy(s, d); }";
-  refused "read: the function says unsafe" ~message:"does not declare !{unsafe}"
+  accepted "read: the mark is all that the function needs"
     "fn f(p: *usize) -> usize { return unsafe { *p }; }";
   (* What stays free. *)
   accepted "read: addresses" "fn f(p: *S) -> usize {
@@ -39205,7 +39212,7 @@ let unsafe_fn_tests =
     Alcotest.test_case "the word does not mark the body" `Quick (fun () ->
       expect_type_error "unsafe"
         "unsafe fn f(a: usize) -> usize !{unsafe} { let p = a as *usize; return *p; }" ();
-      expect_type_error "contains an unsafe expression but does not declare !{unsafe}"
+      expect_ok
         (word ^ "unsafe fn f(a: usize) -> usize { return unsafe { word2137(a) }; }") ());
     Alcotest.test_case "the mark on such a call is never unnecessary, and one on an ordinary call is"
       `Quick (fun () ->
@@ -39392,9 +39399,8 @@ let extern_call_tests =
     accepted "a wrapper has callers without unsafe"
       (ext ^ "inline fn poke(word: usize) -> usize !{unsafe} { return unsafe { poke2137(word) }; }
               fn f() -> usize { return poke(1); }");
-    Alcotest.test_case "the marked call must stand in a function that says unsafe" `Quick
-      (expect_type_error "contains an unsafe expression but does not declare !{unsafe}"
-        (ext ^ "fn f() { unsafe { quiet2137(); } }"));
+    Alcotest.test_case "the mark is all that the function with the call needs" `Quick
+      (expect_ok (ext ^ "fn f() { unsafe { quiet2137(); } }"));
     Alcotest.test_case "an extern function is no value, marked or not" `Quick (fun () ->
       List.iter (fun value -> expect_type_error "cannot be used as a value"
           (ext ^ "fn f() !{unsafe} { let g: fn !{}() -> void = " ^ value ^ "; g(); }") ())
@@ -46626,11 +46632,10 @@ let function_value_effect_tests =
         "fn first1493() {} let mut unknown1493: fn() -> void = first1493;
          fn hidden1493() !{unsafe} { unknown1493(); }
          fn probe1493() { let callback: fn !{unsafe}() -> void = hidden1493; }");
-    Alcotest.test_case "transitive inferred unsafe is a real effect" `Quick
-      (expect_type_error "destination contract does not allow"
-        "fn raw1493() !{unsafe} {}
-         fn wrapper1493() !{locks} { raw1493(); }
-         fn probe1493() { let callback: fn !{locks}() -> void = wrapper1493; }");
+    accept "reaching unsafe code is no part of a function type"
+      "fn raw1493() !{} { let x: u32 = unsafe { 1 }; }
+       fn wrapper1493() !{locks} { raw1493(); }
+       fn probe1493() { let callback: fn !{locks}() -> void = wrapper1493; }";
     Alcotest.test_case "hidden no_handler_lock cannot enter unsafe slot" `Quick
       (expect_type_error "destination contract does not allow"
         "extern fn lock1493() !{no_handler_lock};

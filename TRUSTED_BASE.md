@@ -326,7 +326,7 @@ rules globally.
   memory cast, and an MMIO cast have different rationales and are inventoried
   separately.
 - The boot-phase mint (GitHub issue #1013). `boot_phase_mint`
-  (`kernel/lib/boot_once.tkb`) is `!{unsafe}` and is called once, at the top
+  (`kernel/lib/boot_once.tkb`) is called once, at the top
   of each platform's `main` (and of the two QEMU test fixtures that attach
   the bootstrap console). Every `BootOnce` write borrows the token it
   returns, and `boot_phase_end` consumes it just before `CPU_ON`, so no
@@ -348,7 +348,7 @@ rules globally.
   CPU_ON hardware completion. Scheduling keeps the conservative contiguous
   prefix, separately from the world-stop possible-participant mask.
 - The test-driver phase (GitHub issue #1462). `test_driver_phase_begin`
-  (`kernel/kernel/test_driver_phase.tkb`) is `!{unsafe}` and is called once,
+  (`kernel/kernel/test_driver_phase.tkb`) is called once,
   in `kernel_test_driver_run`, with `kernel_test_driver_phase_premise()`
   (`kernel/kernel/process.tkb`) as its argument, and stops unless that is
   true: CPU 0, the boot handoff not yet done, and the current record is the

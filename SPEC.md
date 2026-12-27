@@ -3385,30 +3385,17 @@ allocate the initial page-table pages through the reviewed static page
 allocator. `mmu_off`, like `interrupt` and `exception`, is not legal in a
 function-pointer row; `requires_mmu` is.
 
-`unsafe` records unchecked memory reasoning. Every function that directly
-contains an `unsafe { ... }` expression must declare `!{unsafe}` -- a local,
-self-declaration-only requirement at the definition site, not a required
-annotation on every caller. Reachability through resolved direct calls is
-still inferred for `fn !{unsafe}(...)` callback-contract compatibility (a
-function reaching unsafe cannot satisfy a callback slot whose own row omits
-it) and for the function's own reported effect list, but an ordinary
-explicit effect row on a *caller* (`!{may_block}`, or a bare `!{}`) no
-longer rejects a call path that reaches unsafe code -- unlike `may_block`/
-`interrupt`/`exception`, which are real control-flow/concurrency hazards a
-caller's own reasoning must compose with, `unsafe` here means only "one
-bounded, local proof was done by hand," and mandating it propagate through
-every explicitly-contracted caller does not scale in code that touches
-MMIO/syscalls/interrupts constantly (see HISTORY.md's 2026-08-15 entry
-reversing this). `--forbid-unsafe` remains the opt-in, whole-program
-"reject if unsafe is reachable anywhere" mode for a subtree that wants
-that stronger guarantee.
-
-`!{unsafe}` therefore says that a function contains unsafe code, not that its
-caller must do something. `unsafe fn` says that its caller must (see "unsafe
-fn" below). The two are independent: an `unsafe fn` whose body holds an
-`unsafe` block declares `!{unsafe}` as well, and one whose body holds none does
-not. A caller declares it, because its call stands in a block. #2137 removes
-the effect later.
+`unsafe` is no effect (GitHub issue #2137). `unsafe { }` discharges what the
+types do not prove, `unsafe fn` states what a caller must show, and which
+functions reach unsafe code the compiler derives from the bodies. A function
+reaches it when it contains `unsafe { }`, when it calls a function that reaches
+it, or when it calls through a value while some function that the program uses
+as a value reaches it: a function type does not say which function it holds.
+No declaration states it and no function type carries it. `--facts DIR` writes
+`DIR/unsafereach.tsv` with each such function: its file and line, `contains`,
+`calls` or `value call`, and the callee through which it gets there.
+`--forbid-unsafe` refuses a program that has any. The word `unsafe` in a
+`!{...}` list is accepted and says nothing until the tree has dropped it.
 
 `noreturn` is a checked contract on a Takibi function and a trusted contract
 on an extern function. A Takibi body must have no reachable normal return or
@@ -3735,8 +3722,8 @@ The row follows `fn` in a function-pointer type so it cannot be confused
 with the enclosing function declaration's postfix row. No row means
 **unknown**, not effect-free. `!{}` is a checked operational-effect-free
 contract; `!{may_block}` permits blocking, `!{allocates}` allocation,
-`!{locks}` lock acquisition, `!{logs}` logging, `!{requires_mmu}` an
-MMU-dependent operation, and `!{unsafe}` unchecked memory reasoning.
+`!{locks}` lock acquisition, `!{logs}` logging and `!{requires_mmu}` an
+MMU-dependent operation.
 `interrupt`, `exception`, and `mmu_off` are declaration roles and are not
 legal in a function-pointer row.
 
@@ -3747,8 +3734,8 @@ its concrete source through inferred aliases and static instantiation and
 checks each explicit destination after inference: arguments, initializers,
 assignments and returns follow the same rule. A nonempty declaration row is
 not a closed upper bound on ordinary direct calls. For example, a callback
-marked `!{unsafe}` that calls a `!{may_block}` helper cannot enter a
-`fn !{unsafe}() -> void` contract. A reachable effect-unknown indirect call also
+marked `!{locks}` that calls a `!{may_block}` helper cannot enter a
+`fn !{locks}() -> void` contract. A reachable effect-unknown indirect call also
 prevents verification of an explicit destination contract. Inferred aliases
 called indirectly retain the concrete body's transitive effects; an unknown
 row remains unknown. An inferred mutable function value keeps the actual row
@@ -7662,8 +7649,7 @@ Currently gates these categories:
   instance of a generic function and for a pointer with an identity
   (`*T @ i`). An address reads nothing and needs no mark: `&p.f` or an array
   field as a raw pointer. Neither does `guarded_ref(g, p.f)` or an
-  operation of an `AtomicWord` behind `p`. The function that holds the mark declares `!{unsafe}`; its
-  callers do not. The mark covers the place it names, so
+  operation of an `AtomicWord` behind `p`. The mark covers the place it names, so
   `(unsafe { *p }).f` is one read inside it. As for a write, an unproved index
   inside the mark loses its check. Take a `&T`, a value or a slice instead
   where the caller can give one:
@@ -7803,8 +7789,7 @@ fn my_lock_take(m: &TaskMutex @ id) -> MyGuard[id]
 ```
 
 The mark stands around the literal alone, in a `let mut` with a type, in a
-`return` or in the payload of a variant. The function that has it declares
-`!{unsafe}`; its callers do not. A mark around a literal of a linear or affine
+`return` or in the payload of a variant. A mark around a literal of a linear or affine
 type is never reported as unnecessary, because the type may be an authority in
 another program that uses the file.
 
@@ -7887,11 +7872,6 @@ an early draft of this feature wrapped an entire loop body and was
 reverted for exactly this reason). The per-expression form remains the
 default for an isolated unproven operation; reach for the block form
 only when several sit back-to-back with nothing else between them.
-
-This is independent of `!{unsafe}` (the function-level declaration,
-above): a function using only the block form still needs its own
-`!{unsafe}`, and the block form is not a way to make `!{unsafe}` alone
-sufficient for a whole function body.
 
 ### Unnecessary-unsafe error
 
