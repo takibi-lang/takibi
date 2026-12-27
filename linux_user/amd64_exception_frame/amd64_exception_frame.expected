@@ -1,0 +1,7 @@
+ok user trap, no error code: the frame and the return to user
+ok kernel trap, error code: the frame and the return to the kernel
+ok kernel trap, another frame: swapgs on the return to user only
+ok user trap, another frame: swapgs on the entry only
+ok after_switch: the hook gets the frame that dispatch returned
+ok all 256 stubs push their vector and an error code
+ok exception_restore resumes a built frame in user and kernel mode

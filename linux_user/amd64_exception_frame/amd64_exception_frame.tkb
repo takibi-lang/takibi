@@ -1,0 +1,347 @@
+// GitHub issue #2698: the AMD64 exception_entry and exception_restore, run
+// on the host CPU. This file is compiled for an AMD64 kernel target, so the
+// entry and the restore are what a kernel links. harness.S pushes what the
+// CPU pushes on a trap and stands in for the privileged instructions.
+
+use "linux_user/common_linux/uart.tkb";
+use "linux_user/common_linux/print.tkb";
+
+// Not in the CPU's order: the generated code takes each offset from the
+// declaration.
+struct packed Frame {
+    ss: usize; r15: usize; vector: usize; rax: usize; cs: usize; rbx: usize;
+    error_code: usize; rcx: usize; rflags: usize; rdx: usize; r8: usize;
+    rsi: usize; rip: usize; rdi: usize; r9: usize; rbp: usize; rsp: usize;
+    r10: usize; r11: usize; r12: usize; r13: usize; r14: usize;
+}
+
+extern fn harness_install();
+extern fn harness_entry(which: usize) -> usize;
+extern fn harness_trap(stub: usize, cs: usize, error: usize, rflags: usize,
+                       has_error: usize);
+extern fn harness_restore(frame: usize);
+extern fn harness_word(i: usize) -> usize;
+extern fn harness_reset();
+extern fn harness_resumed_address() -> usize;
+extern fn harness_interrupted_address() -> usize;
+extern fn harness_other_frame() -> usize;
+extern fn harness_kernel_stack_address() -> usize;
+
+const WORD_RSP: usize = 15;
+const WORD_RFLAGS: usize = 16;
+const WORD_CLI: usize = 17;
+const WORD_SWAPGS: usize = 18;
+const WORD_IRET: usize = 19;
+const WORD_IRET_CS: usize = 20;
+const WORD_IRET_SS: usize = 21;
+
+const STUB_BYTES: usize = 16;
+const USER_CS: usize = 0x33;
+const USER_SS: usize = 0x2b;
+const KERNEL_CS: usize = 0x10;
+const KERNEL_SS: usize = 0x18;
+const DF_AND_AC: usize = 0x40400;
+// CF, PF, ZF, IF, DF, AC and the fixed bit 1.
+const INTERRUPTED_RFLAGS: usize = 0x40647;
+// The same without DF and AC, with SF.
+const RETURNED_RFLAGS: usize = 0x2c7;
+// The flags that the checks compare: CF, PF, ZF, SF, DF and AC.
+const COMPARED_FLAGS: usize = 0x404c5;
+
+// What dispatch does with the frame.
+enum Step: usize {
+    ModifyUser; SwitchToUser; ModifyKernel; SwitchToKernel; OnlyNumbers;
+}
+
+struct Expected {
+    step: Step;
+    vector: usize;
+    error_code: usize;
+    cs: usize;
+    swapgs_at_dispatch: usize;
+    dispatched: usize;
+    hooked: usize;
+    hook_frame: usize;
+    failures: usize;
+}
+
+let mut expected: Expected;
+
+// The extern calls of the harness that return a value.
+fn word(i: usize) -> usize !{unsafe} { return unsafe { harness_word(i) }; }
+fn resumed_address() -> usize !{unsafe} { return unsafe { harness_resumed_address() }; }
+fn interrupted_address() -> usize !{unsafe} { return unsafe { harness_interrupted_address() }; }
+fn other_stack_frame() -> usize !{unsafe} { return unsafe { harness_other_frame() }; }
+
+fn expect(what: *u8, got: usize, want: usize) !{unsafe} {
+    if (got != want) {
+        unsafe { expected.failures = expected.failures + 1; }
+        uart_puts("FAIL ");
+        uart_puts(what);
+        uart_puts(": got ");
+        uart_print(got);
+        uart_puts(", want ");
+        uart_println(want);
+    }
+}
+
+fn expect_interrupted_registers(f: *Frame) !{unsafe} {
+    unsafe {
+        expect("frame rax", f.rax, 0x1100);
+        expect("frame rbx", f.rbx, 0x1101);
+        expect("frame rcx", f.rcx, 0x1102);
+        expect("frame rdx", f.rdx, 0x1103);
+        expect("frame rsi", f.rsi, 0x1104);
+        expect("frame rdi", f.rdi, 0x1105);
+        expect("frame rbp", f.rbp, 0x1106);
+        expect("frame r8", f.r8, 0x1107);
+        expect("frame r9", f.r9, 0x1108);
+        expect("frame r10", f.r10, 0x1109);
+        expect("frame r11", f.r11, 0x110a);
+        expect("frame r12", f.r12, 0x110b);
+        expect("frame r13", f.r13, 0x110c);
+        expect("frame r14", f.r14, 0x110d);
+        expect("frame r15", f.r15, 0x110e);
+    }
+}
+
+fn set_registers(f: *Frame, base: usize) !{unsafe} {
+    unsafe {
+        f.rax = base; f.rbx = base + 1; f.rcx = base + 2; f.rdx = base + 3;
+        f.rsi = base + 4; f.rdi = base + 5; f.rbp = base + 6;
+        f.r8 = base + 7; f.r9 = base + 8; f.r10 = base + 9;
+        f.r11 = base + 10; f.r12 = base + 11; f.r13 = base + 12;
+        f.r14 = base + 13; f.r15 = base + 14;
+    }
+}
+
+fn set_return(f: *Frame, cs: usize, ss: usize) !{unsafe} {
+    let rip: usize = resumed_address();
+    let rsp: usize = interrupted_address() - 64;
+    unsafe {
+        f.rip = rip;
+        f.cs = cs;
+        f.ss = ss;
+        f.rflags = RETURNED_RFLAGS;
+        f.rsp = rsp;
+    }
+}
+
+// A frame on the second stack, for dispatch to return in place of its own.
+fn other_frame(cs: usize, ss: usize) -> usize !{unsafe} {
+    let other_sp: usize = other_stack_frame();
+    let other: *Frame = unsafe { other_sp as *Frame };
+    set_registers(other, 0x3300);
+    set_return(other, cs, ss);
+    return other_sp;
+}
+
+fn check_interrupted_frame(frame_sp: usize) !{unsafe} {
+    let f: *Frame = unsafe { frame_sp as *Frame };
+    let cs: usize = unsafe { expected.cs };
+    expect("frame alignment", frame_sp % 16, 0);
+    expect("DF and AC in dispatch", read_rflags() & DF_AND_AC, 0);
+    expect("swapgs before dispatch", word(WORD_SWAPGS),
+           unsafe { expected.swapgs_at_dispatch });
+    expect_interrupted_registers(f);
+    expect("frame rip", unsafe { f.rip }, resumed_address());
+    expect("frame cs", unsafe { f.cs }, cs);
+    expect("frame ss", unsafe { f.ss }, USER_SS);
+    expect("frame rsp", unsafe { f.rsp }, interrupted_address());
+    expect("frame rflags", unsafe { f.rflags } & COMPARED_FLAGS,
+           INTERRUPTED_RFLAGS & COMPARED_FLAGS);
+}
+
+fn on_trap(frame_sp: usize) -> usize !{unsafe} {
+    let f: *Frame = unsafe { frame_sp as *Frame };
+    unsafe { expected.dispatched = expected.dispatched + 1; }
+    expect("vector", unsafe { f.vector }, unsafe { expected.vector });
+    expect("error_code", unsafe { f.error_code },
+           unsafe { expected.error_code });
+    let step: Step = unsafe { expected.step };
+    match step {
+        Step::OnlyNumbers => { return frame_sp; }
+        Step::ModifyUser => {
+            check_interrupted_frame(frame_sp);
+            set_registers(f, 0x2200);
+            unsafe { f.rflags = RETURNED_RFLAGS; }
+            return frame_sp;
+        }
+        Step::ModifyKernel => {
+            check_interrupted_frame(frame_sp);
+            set_registers(f, 0x2200);
+            set_return(f, KERNEL_CS, KERNEL_SS);
+            return frame_sp;
+        }
+        Step::SwitchToUser => {
+            check_interrupted_frame(frame_sp);
+            return other_frame(USER_CS, USER_SS);
+        }
+        Step::SwitchToKernel => {
+            check_interrupted_frame(frame_sp);
+            return other_frame(KERNEL_CS, KERNEL_SS);
+        }
+    }
+}
+
+fn on_switched(frame_sp: usize) !{unsafe} {
+    unsafe {
+        expected.hooked = expected.hooked + 1;
+        expected.hook_frame = frame_sp;
+    }
+}
+
+exception_entry amd64_entry {
+    frame: Frame;
+    dispatch: on_trap;
+}
+
+exception_entry amd64_hooked {
+    frame: Frame;
+    dispatch: on_trap;
+    after_switch: on_switched;
+}
+
+exception_restore amd64_resume {
+    frame: Frame;
+}
+
+// The registers that the resumed code found.
+fn expect_resumed(base: usize) !{unsafe} {
+    let mut i: usize = 0;
+    while (i < 15) {
+        expect("resumed register", word(i), base + i);
+        i = i + 1;
+    }
+    expect("resumed flags", word(WORD_RFLAGS) & COMPARED_FLAGS,
+           RETURNED_RFLAGS & COMPARED_FLAGS);
+}
+
+fn expect_counts(cli: usize, swapgs: usize, iret: usize) !{unsafe} {
+    expect("cli", word(WORD_CLI), cli);
+    expect("swapgs", word(WORD_SWAPGS), swapgs);
+    expect("iretq to ring 0", word(WORD_IRET), iret);
+    if (iret != 0) {
+        expect("iretq cs", word(WORD_IRET_CS), KERNEL_CS);
+        expect("iretq ss", word(WORD_IRET_SS), KERNEL_SS);
+    }
+}
+
+fn trap(which: usize, vector: usize, cs: usize, has_error: usize,
+        step: Step) !{unsafe} {
+    let mut error_code: usize = 0;
+    if (has_error != 0) { error_code = 0xbeef; }
+    let mut swapgs: usize = 0;
+    if (cs == USER_CS) { swapgs = 1; }
+    unsafe {
+        expected.step = step;
+        expected.vector = vector;
+        expected.cs = cs;
+        expected.error_code = error_code;
+        expected.swapgs_at_dispatch = swapgs;
+        expected.dispatched = 0;
+        expected.hooked = 0;
+    }
+    unsafe { harness_reset(); }
+    unsafe {
+        harness_trap(harness_entry(which) + vector * STUB_BYTES, cs, 0xbeef,
+                     INTERRUPTED_RFLAGS, has_error);
+    }
+    expect("dispatch ran", unsafe { expected.dispatched }, 1);
+}
+
+fn report(what: *u8) !{unsafe} {
+    if (unsafe { expected.failures } == 0) {
+        uart_puts("ok ");
+        uart_puts(what);
+        uart_puts("\r\n");
+    }
+    unsafe { expected.failures = 0; }
+}
+
+fn test_returns() !{unsafe} {
+    trap(0, 32, USER_CS, 0, Step::ModifyUser);
+    expect_resumed(0x2200);
+    expect("resumed rsp", word(WORD_RSP),
+           interrupted_address());
+    expect_counts(1, 2, 0);
+    report("user trap, no error code: the frame and the return to user");
+
+    trap(0, 14, KERNEL_CS, 1, Step::ModifyKernel);
+    expect_resumed(0x2200);
+    expect("resumed rsp", word(WORD_RSP),
+           interrupted_address() - 64);
+    expect_counts(1, 0, 1);
+    report("kernel trap, error code: the frame and the return to the kernel");
+
+    trap(0, 13, KERNEL_CS, 1, Step::SwitchToUser);
+    expect_resumed(0x3300);
+    expect_counts(1, 1, 0);
+    report("kernel trap, another frame: swapgs on the return to user only");
+
+    trap(0, 3, USER_CS, 0, Step::SwitchToKernel);
+    expect_resumed(0x3300);
+    expect_counts(1, 1, 1);
+    report("user trap, another frame: swapgs on the entry only");
+}
+
+fn test_after_switch() !{unsafe} {
+    trap(1, 33, USER_CS, 0, Step::SwitchToUser);
+    expect_resumed(0x3300);
+    expect("after_switch ran", unsafe { expected.hooked }, 1);
+    expect("after_switch frame", unsafe { expected.hook_frame },
+           other_stack_frame());
+    expect_counts(2, 2, 0);
+    report("after_switch: the hook gets the frame that dispatch returned");
+}
+
+// The CPU's list, written here a second time: the stubs must push a zero
+// where the CPU pushes nothing.
+fn cpu_pushes_error_code(vector: usize) -> usize {
+    if (vector == 8 || vector == 10 || vector == 11 || vector == 12
+        || vector == 13 || vector == 14 || vector == 17 || vector == 21
+        || vector == 29 || vector == 30) {
+        return 1;
+    }
+    return 0;
+}
+
+fn test_every_vector() !{unsafe} {
+    for vector: usize in 0..<256 {
+        let has_error: usize = cpu_pushes_error_code(vector);
+        trap(0, vector, USER_CS, has_error, Step::OnlyNumbers);
+        expect("resumed rax", word(0), 0x1100);
+        expect("resumed r15", word(14), 0x110e);
+    }
+    report("all 256 stubs push their vector and an error code");
+}
+
+fn resume_built_frame(cs: usize, ss: usize) !{unsafe} {
+    let frame_sp: usize = other_stack_frame();
+    let f: *Frame = unsafe { frame_sp as *Frame };
+    set_registers(f, 0x4400);
+    set_return(f, cs, ss);
+    unsafe {
+        f.vector = 0;
+        f.error_code = 0;
+    }
+    unsafe { harness_reset(); }
+    unsafe { harness_restore(frame_sp); }
+    expect_resumed(0x4400);
+}
+
+fn test_restore() !{unsafe} {
+    resume_built_frame(USER_CS, USER_SS);
+    expect_counts(1, 1, 0);
+    resume_built_frame(KERNEL_CS, KERNEL_SS);
+    expect_counts(1, 0, 1);
+    report("exception_restore resumes a built frame in user and kernel mode");
+}
+
+fn app_main() !{unsafe} {
+    unsafe { harness_install(); }
+    test_returns();
+    test_after_switch();
+    test_every_vector();
+    test_restore();
+}

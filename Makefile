@@ -808,7 +808,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
                              callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice range_words slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
-                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once claim_cell guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot protocol_live region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg aggregate_align struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck
+                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once claim_cell guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot protocol_live region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg aggregate_align struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck amd64_exception_frame
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
 # operations on stdin). It is built with the others, outside the loop below.
@@ -1015,6 +1015,16 @@ $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o: $(EXT2_HOST_DIR)/host_stubs.S | $(LIN
 	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
 	$(record_inputs)
 $(EXT2_HOST_DIR)/ext2_host.exe: $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o | $(EXT2_HOST_CALLGRAPH)
+
+# GitHub issue #2698: the AMD64 exception_entry and exception_restore. The
+# program is compiled for an AMD64 kernel target, because a hosted target has
+# no lowering; harness.S pushes the CPU's words and stands in for cli, swapgs
+# and an iretq to ring 0.
+$(LINUX_USER_DIR)/amd64_exception_frame/amd64_exception_frame_exe.o: LINUX_USER_EXTRA_FLAGS := --target x86_64-unknown-none-elf
+$(LINUX_USER_BUILD_DIR)/amd64_exception_frame_harness.o: $(LINUX_USER_DIR)/amd64_exception_frame/harness.S | $(LINUX_USER_BUILD_DIR)
+	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
+$(LINUX_USER_DIR)/amd64_exception_frame/amd64_exception_frame.exe: $(LINUX_USER_BUILD_DIR)/amd64_exception_frame_harness.o
 
 # GitHub issue #445: the kernel's own spinlock, compiled and run natively.
 # The same source the kernel links, not a copy -- see the freelist/slotmap
@@ -4126,6 +4136,36 @@ endif
 ## change that only ran `make kernelbuild` before landing can still break
 ## `make allcheck` elsewhere. Run this after any lib/*.ml change, before
 ## considering it done.
+# -- test/amd64_entry_image: a freestanding AMD64 image (GitHub issue #2698) --
+# The generated exception_entry and exception_restore on a CPU: it traps from
+# ring 0 and ring 3, returns and prints. amd64-entry-image only builds it and
+# is part of allbuild; amd64-entry-qemu runs it and is in no aggregate.
+AMD64_ENTRY_DIR   := test/amd64_entry_image
+AMD64_ENTRY_BUILD := _build/amd64-entry-image
+AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf
+
+# A kernel target, but no kernel compile: it takes no kernel regions, device
+# semantics or AArch64 flags (scripts/check_kernel_compile_flags.py).
+define AMD64_ENTRY_COMPILE
+	$(NICE_HEAVY) $(TAKIBI) $< -o $@ --target x86_64-unknown-none-elf --external-entry kmain --external-entry kernel_done --check-unused-file $<
+endef
+$(AMD64_ENTRY_BUILD)/kernel.o: $(AMD64_ENTRY_DIR)/kernel.tkb kernel/printk/number.tkb $(TAKIBI)
+	@mkdir -p $(AMD64_ENTRY_BUILD)
+	$(AMD64_ENTRY_COMPILE)
+$(AMD64_ENTRY_BUILD)/boot.o: $(AMD64_ENTRY_DIR)/boot.S
+	@mkdir -p $(AMD64_ENTRY_BUILD)
+	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
+$(AMD64_ENTRY_IMAGE): $(AMD64_ENTRY_DIR)/link.ld $(AMD64_ENTRY_BUILD)/boot.o $(AMD64_ENTRY_BUILD)/kernel.o
+	$(LLD) -static -nostdlib -T $< -o $@ $(filter %.o,$^)
+
+.PHONY: amd64-entry-image amd64-entry-qemu
+## amd64-entry-image: build the freestanding AMD64 exception-entry image
+amd64-entry-image: $(AMD64_ENTRY_IMAGE)
+
+## amd64-entry-qemu: run it under QEMU (needs qemu-system-x86_64)
+amd64-entry-qemu: amd64-entry-image
+	bash $(AMD64_ENTRY_DIR)/run_qemu.sh $(AMD64_ENTRY_IMAGE)
+
 .PHONY: allbuild
 allbuild:
 	@$(WORKER_LAND_WAIT)
@@ -4135,11 +4175,11 @@ allbuild:
 	@# gone with the wall clock it was cut for: db9ecb8 drives that control's
 	@# state machine in process against a fake clock, 13.4s -> 0.06s, and a
 	@# check with no clock cannot be starved by a build.
-	@status=0; $(MAKE) langcheck slowcheck test linuxbuild kernelbuild \
+	@status=0; $(MAKE) langcheck slowcheck test linuxbuild kernelbuild amd64-entry-image \
 		|| status=$$?; \
 	if [ $$status -eq 0 ]; then \
 		$(KERNEL_BUILD_LOCK_RUN) $(EXT2_HOST_SIGNATURE_CHECK) || exit $$?; \
-		echo "PASS allbuild: langcheck + slowcheck + compiler unit + linux_user + kernel (RPi5+QEMU), all build-only"; \
+		echo "PASS allbuild: langcheck + slowcheck + compiler unit + linux_user + kernel (RPi5+QEMU) + AMD64 entry image, all build-only"; \
 	else \
 		echo "FAIL allbuild: one or more lanes failed to build (see the lane output above)" >&2; \
 		exit $$status; \

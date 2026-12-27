@@ -144,16 +144,21 @@ let interrupt_event_asm ~notify triple =
    it for the type checker (which rejects the declaration on a configured
    target without one) and for codegen.  GitHub issue #1671 adds riscv32:
    x1-x31 and sepc/sstatus/scause/stval, ending in sret, with the frame,
-   dispatch, after_switch and stack_guard keys (Riscv32_frame). *)
-type exception_frame_kind = Aarch64_frame | Riscv32_frame
+   dispatch, after_switch and stack_guard keys (Riscv32_frame).  GitHub
+   issue #2698 adds an AMD64 kernel: the general registers, the vector
+   number, the error code and the CPU's own five words, ending in iretq,
+   with the frame, dispatch and after_switch keys (Amd64_frame).  A hosted
+   x86-64 target has no lowering. *)
+type exception_frame_kind = Aarch64_frame | Riscv32_frame | Amd64_frame
 
 let exception_frame_kind ~what triple =
   if starts_with triple "aarch64" then Ok Aarch64_frame
   else if starts_with triple "riscv32" then Ok Riscv32_frame
+  else if amd64_kernel_codegen triple then Ok Amd64_frame
   else
     Error (Printf.sprintf
       "%s has no lowering for target '%s': its generated entry saves and \
-       restores an AArch64 or riscv32 exception frame"
+       restores an AArch64, riscv32 or AMD64 kernel exception frame"
       what triple)
 
 (* Which declaration keys a frame kind lowers. The type checker refuses
@@ -164,11 +169,25 @@ let exception_frame_key_lowered kind key =
   | Riscv32_frame ->
       List.mem key ["frame"; "dispatch"; "after_switch"; "stack_guard_shift";
                     "stack_guard_stack"; "stack_guard_handler"]
+  | Amd64_frame -> List.mem key ["frame"; "dispatch"; "after_switch"]
+
+(* The refusal of a key that [exception_frame_key_lowered] does not take. *)
+let exception_frame_keys_taken = function
+  | Aarch64_frame -> "AArch64 takes every key"
+  | Riscv32_frame ->
+      "riscv32 takes only frame, dispatch, after_switch and the stack_guard \
+       keys"
+  | Amd64_frame -> "AMD64 takes only frame, dispatch and after_switch"
+
+let exception_frame_arch_name = function
+  | Aarch64_frame -> "AArch64"
+  | Riscv32_frame -> "riscv32"
+  | Amd64_frame -> "AMD64"
 
 (* Every kernel stack holds a word, so its size is at least one bit position
    below the address's width. *)
 let exception_frame_address_bits = function
-  | Aarch64_frame -> 64
+  | Aarch64_frame | Amd64_frame -> 64
   | Riscv32_frame -> 32
 
 let exception_frame_lowering ~what triple =

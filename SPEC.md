@@ -5440,7 +5440,8 @@ racy `wfi` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
 likewise rejected at type check on a target with no DMA cache-maintenance
 contract, which includes riscv64; so are a device protocol's generated
 cache steps and a `dma_fixed` record's allocation. The same rule covers
-`exception_entry` / `exception_restore` declarations (AArch64 and riscv32), the
+`exception_entry` / `exception_restore` declarations (AArch64, riscv32 and
+AMD64 kernel targets), the
 publication record operations `publish_begin` / `publish_commit` /
 `publish_abandon` / `publish_copy` (AArch64 and x86-64), and
 `io_readv` / `io_writev` (AArch64 or native Linux/AMD64), and
@@ -7100,6 +7101,49 @@ moved across functions.
   address. Only a trap from
   S is tested, before anything is stored: a trap from U starts at the top of
   its kernel stack. The handler runs with `sstatus.SIE` clear.
+- On AMD64 kernel targets (GitHub issue #2698; "AMD64 kernel targets" below)
+  `exception_entry` takes only `frame`, `dispatch` and `after_switch`, and
+  `exception_restore` takes `frame` and `after_switch`; every other key is a
+  type error. There is no stack guard: the CPU pushes its own words before
+  any test of `rsp` could run, so an overflow is met by a guard page and a
+  double-fault stack of the TSS. The frame struct must be `struct packed`
+  with exactly the `usize` fields `rax`, `rbx`, `rcx`, `rdx`, `rsi`, `rdi`,
+  `rbp`, `r8`..`r15`, `vector`, `error_code`, `rip`, `cs`, `rflags`, `rsp`
+  and `ss`, in any order; the frame is 176 bytes. No vector register is in
+  it, since kernel code uses none, and no FS or GS base, which are not the
+  entry's to change.
+  - The CPU does not say which vector it delivered, so `exception_entry
+    name` defines 256 stubs: **stub `n` is at `name + 16 * n`**, and the IDT
+    gate of vector `n` points at it. `name` itself is not a function to
+    call. A stub pushes `n`, after a zero for every vector but 8, 10, 11,
+    12, 13, 14, 17, 21, 29 and 30, for which the CPU pushes an error code.
+    One declaration serves the whole IDT; a program with several
+    declarations may point each gate at any of them.
+  - The entry first gives `rflags` the value 2, which clears `DF`, `AC` and
+    `IF` whatever the interrupted code had; then it saves every field, runs
+    `swapgs` if the low two bits of the saved `cs` are not zero, clears
+    `rbp`, and calls `dispatch` with the frame address in `rdi` on a stack
+    aligned to 16 bytes. After `dispatch` it runs `cli` before `rsp` moves
+    to the returned frame. With `after_switch`, it calls the hook with the
+    new `rsp` and runs `cli` again.
+  - The restore pushes `ss`, `rsp`, `rflags`, `cs` and `rip` below the frame,
+    reloads the registers, runs `swapgs` if the low two bits of that `cs`
+    are not zero, and executes `iretq`. **The 40 bytes below a frame are
+    therefore overwritten** (and, with `after_switch`, the stack of the
+    hook): a frame that is resumed, one that `dispatch` returns or that
+    `exception_restore` is given, sits on a kernel stack with that room
+    below it, at a 16-byte aligned address, since a hook is called with
+    `rsp` at the frame.
+  - `exception_restore` takes the frame address in `rdi`, runs `cli` before
+    `rsp` moves, calls its `after_switch` the same way, and runs the same
+    restore.
+  - What the program must hold, and the compiler does not check: the gates
+    are interrupt gates; a gate that ring 3 may use by `int` is not one of a
+    vector with an error code, since `int` pushes none; no external
+    interrupt is delivered on such a vector; `swapgs` is judged by `cs`
+    alone, which is wrong for a trap that arrives in ring 0 with the user's
+    GS base -- an NMI, debug or machine-check exception between an entry or
+    a return and its `swapgs`, and a fault of the `iretq` itself.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding
@@ -8020,8 +8064,9 @@ Its object differs from a hosted Linux one in three ways:
 
 These are properties of the code that `takibi` generates. An assembly file
 and an object of another compiler that are linked with it must be built the
-same way. Interrupt and exception entry and interrupt event wait have no AMD64
-lowering yet, the privileged instructions are the builtins of "AMD64 kernel
+same way. `exception_entry` and `exception_restore` have an AMD64 lowering
+(above). Interrupt event wait has none yet, `vector_table` is AArch64 only,
+the privileged instructions are the builtins of "AMD64 kernel
 instruction builtins" above, and the instruction, barrier and atomic builtins
 recognize only the spelling `x86_64`.
 

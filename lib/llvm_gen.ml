@@ -9771,6 +9771,96 @@ let gen_riscv32_exception_restore name frame after_switch =
   emit_riscv32_after_switch after_switch;
   emit_riscv32_exception_restore name off total
 
+(* GitHub issue #2698: the AMD64 lowering. The CPU does not say which vector
+   it delivered, so the declaration emits one stub per vector: stub n is at
+   the symbol + 16 * n, and an IDT gate points at it. A stub pushes a zero
+   error code where the CPU pushes none, then the vector, so every entry has
+   the same seven words on its stack: vector, error code, rip, cs, rflags,
+   rsp, ss. *)
+let amd64_vector_count = 256
+let amd64_stub_bytes = 16
+
+(* The vectors for which the CPU pushes an error code (Intel SDM volume 3,
+   table of exceptions and interrupts; AMD APM volume 2 for 29 and 30). *)
+let amd64_vector_has_error_code vector =
+  List.mem vector [8; 10; 11; 12; 13; 14; 17; 21; 29; 30]
+
+let amd64_general_registers =
+  ["rax"; "rbx"; "rcx"; "rdx"; "rsi"; "rdi"; "rbp"; "r8"; "r9"; "r10"; "r11";
+   "r12"; "r13"; "r14"; "r15"]
+
+(* The seven words above the allocation, lowest first. *)
+let amd64_stub_words =
+  ["vector"; "error_code"; "rip"; "cs"; "rflags"; "rsp"; "ss"]
+
+(* Restore from the frame at rsp, with the interrupt flag clear. The CPU reads
+   its five words from a place of its own, so they are pushed below the frame
+   in iretq's order; every later offset moves by the 40 bytes pushed. swapgs
+   runs on a return to user mode only: the low two bits of the cs returned to
+   are not zero there. *)
+let emit_amd64_exception_restore name off =
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  List.iteri (fun pushed word -> a "\tpushq %d(%%rsp)\n" (off word + 8 * pushed))
+    ["ss"; "rsp"; "rflags"; "cs"; "rip"];
+  List.iter (fun reg -> a "\tmovq %d(%%rsp), %%%s\n" (off reg + 40) reg)
+    amd64_general_registers;
+  a "\ttestb $3, 8(%%rsp)\n\tjz .L%s_to_kernel\n\tswapgs\n.L%s_to_kernel:\n\tiretq\n"
+    name name
+
+(* The after_switch hook, with rsp at the frame about to be restored. cli
+   again: the restore's mask does not depend on what the hook reaches. *)
+let emit_amd64_after_switch after_switch =
+  Option.iter (fun hook -> Printf.ksprintf (Buffer.add_string raw_asm_buf)
+    "\tmovq %%rsp, %%rdi\n\tcall %s\n\tcli\n" hook) after_switch
+
+(* The stack: the CPU aligns rsp to 16 bytes before it pushes, and the stub
+   leaves seven words, so the allocation is the frame plus 8 and dispatch is
+   called on an aligned stack with the frame at rsp. *)
+let gen_amd64_exception_entry name frame dispatch after_switch =
+  let (off, total) = exception_frame_offsets "exception_entry" name frame in
+  let allocation = total + 8 in
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\t.section .text, \"ax\"\n\t.balign %d\n\t.global %s\n%s:\n"
+    amd64_stub_bytes name name;
+  for vector = 0 to amd64_vector_count - 1 do
+    if not (amd64_vector_has_error_code vector) then a "\tpushq $0\n";
+    a "\tpushq $%d\n\tjmp .L%s_common\n\t.balign %d, 0xcc\n"
+      vector name amd64_stub_bytes
+  done;
+  (* A trap leaves DF and AC as the interrupted code had them: compiled code
+     needs DF clear, and AC opens user pages under SMAP. popfq of 2 clears
+     both and IF, on a CPU with or without SMAP. *)
+  a ".L%s_common:\n\tpushq $2\n\tpopfq\n\tsubq $%d, %%rsp\n" name allocation;
+  List.iter (fun reg -> a "\tmovq %%%s, %d(%%rsp)\n" reg (off reg))
+    amd64_general_registers;
+  let pushed word =
+    let rec index i = function
+      | [] -> raise (Error (Printf.sprintf "BUG: '%s' is no stub word" word))
+      | w :: rest -> if w = word then i else index (i + 1) rest in
+    allocation + 8 * index 0 amd64_stub_words in
+  (* swapgs only when the trap came from user mode. *)
+  a "\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n\tswapgs\n.L%s_from_kernel:\n"
+    (pushed "cs") name name;
+  List.iter (fun word ->
+    a "\tmovq %d(%%rsp), %%rax\n\tmovq %%rax, %d(%%rsp)\n" (pushed word) (off word))
+    amd64_stub_words;
+  (* Dispatch is a new call-chain root, as on AArch64. It may set IF, so cli
+     comes before rsp moves to the returned frame. *)
+  a "\txorl %%ebp, %%ebp\n\tmovq %%rsp, %%rdi\n\tcall %s\n\tcli\n\tmovq %%rax, %%rsp\n"
+    dispatch;
+  emit_amd64_after_switch after_switch;
+  emit_amd64_exception_restore name off
+
+(* Reached by an ordinary call with the frame address in rdi. cli before rsp
+   moves to the frame, as on the other targets. *)
+let gen_amd64_exception_restore name frame after_switch =
+  let (off, _) = exception_frame_offsets "exception_restore" name frame in
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\t.section .text, \"ax\"\n\t.global %s\n%s:\n\tcli\n\tmovq %%rdi, %%rsp\n"
+    name name;
+  emit_amd64_after_switch after_switch;
+  emit_amd64_exception_restore name off
+
 let exception_frame_kind what =
   match Target_info.exception_frame_kind ~what (target_triple !the_module) with
   | Ok kind -> kind
@@ -9780,21 +9870,26 @@ let gen_exception_entry name frame dispatch tail before after_switch guard dispa
   match exception_frame_kind "exception_entry" with
   | Target_info.Aarch64_frame ->
       gen_aarch64_exception_entry name frame dispatch tail before after_switch guard dispatch_stack
-  | Target_info.Riscv32_frame ->
-      let lowered key = Target_info.exception_frame_key_lowered Target_info.Riscv32_frame key in
+  | (Target_info.Riscv32_frame | Target_info.Amd64_frame) as kind ->
+      let lowered key = Target_info.exception_frame_key_lowered kind key in
       if (tail <> None && not (lowered "tail"))
          || (before <> None && not (lowered "before"))
          || (after_switch <> None && not (lowered "after_switch"))
+         || (guard <> None && not (lowered "stack_guard_shift"))
          || (dispatch_stack <> None && not (lowered "dispatch_stack")) then
         raise (Error (Printf.sprintf
-          "BUG: exception_entry '%s' uses a key riscv32 has no lowering for \
-           -- type_inf.ml should have already rejected this" name));
-      gen_riscv32_exception_entry name frame dispatch after_switch guard
+          "BUG: exception_entry '%s' uses a key %s has no lowering for \
+           -- type_inf.ml should have already rejected this" name
+          (Target_info.exception_frame_arch_name kind)));
+      if kind = Target_info.Riscv32_frame then
+        gen_riscv32_exception_entry name frame dispatch after_switch guard
+      else gen_amd64_exception_entry name frame dispatch after_switch
 
 let gen_exception_restore name frame after_switch =
   match exception_frame_kind "exception_restore" with
   | Target_info.Aarch64_frame -> gen_aarch64_exception_restore name frame after_switch
   | Target_info.Riscv32_frame -> gen_riscv32_exception_restore name frame after_switch
+  | Target_info.Amd64_frame -> gen_amd64_exception_restore name frame after_switch
 
 (* Check the target-width values already produced by global initialization. *)
 let check_diagnostic_event_ids file prog =

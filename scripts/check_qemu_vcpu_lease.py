@@ -25,8 +25,9 @@ EXEMPT = {"scripts/qemu.sh", "scripts/check_qemu_vcpu_lease.py",
           "scripts/qemu_vcpu_lease.py", "scripts/slowcheck_resource_lease.sh",
           # GitHub issue #1553: only probes that qemu-system-riscv32 exists.
           "scripts/buildcheck_hardware_lock.py"}
-# GitHub issue #1553: the riscv32 guests take the same budget.
-DIRECT = re.compile(r"qemu-system-(?:aarch64|riscv32)")
+# GitHub issue #1553: the riscv32 guests take the same budget, and so do the
+# AMD64 guests (#2698).
+DIRECT = re.compile(r"qemu-system-(?:aarch64|riscv32|x86_64)")
 # A colon-terminated binary name is diagnostic text, not that executable.
 # Exclude only this occurrence; another bare name on the same line still fails.
 TERMINATING_DIAGNOSTIC = re.compile(r": terminating\b")
@@ -93,6 +94,7 @@ def main():
         ('x.py', 'subprocess.run(["qemu-system-aarch64", "-smp", "2"])', True),
         ('x.py', 'rx = "qemu-system-aarch64: terminatingly"', True),
         ('x.py', 'subprocess.run(["qemu-system-riscv32", "-M", "virt"])', True),
+        ('x.sh', 'qemu-system-x86_64 -kernel image.elf', True),
     )
     for name, text, refused in diagnostic_cases:
         if bool(problems(name, text)) != refused:

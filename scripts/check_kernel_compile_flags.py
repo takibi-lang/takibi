@@ -21,7 +21,7 @@ KERNEL_QEMU_COMPILE_FLAGS / KERNEL_RPI5_COMPILE_FLAGS. This check refuses:
   a loosened kernel. OPT_OUT_EXEMPT names the compiles that are not the
   production kernel and loosen on purpose, each with its reason.
 
-EXEMPT_DEFINES names the one invocation that compiles for a kernel target
+EXEMPT_DEFINES names each invocation that compiles for a kernel target
 but is not a kernel compile, and why.
 """
 
@@ -54,6 +54,9 @@ EXEMPT_DEFINES = {
     # EL0 user payloads: separate programs linked into the image as data,
     # not kernel sources; they take no kernel regions or device semantics.
     "KERNEL_EL0_COMPILE",
+    # The freestanding AMD64 exception-entry image of test/ (#2698): its own
+    # small kernel for another architecture, with no kernel flag set yet.
+    "AMD64_ENTRY_COMPILE",
 }
 KERNEL_MARK = re.compile(r"\$\((QEMU|RPI5)_TARGET\)|\$\(KERNEL_\w+_(TKB|SRCS)\)"
                          r"|\$<|(^|[\s/])kernel/\S+\.tkb")

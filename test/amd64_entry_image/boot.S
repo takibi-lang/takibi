@@ -1,0 +1,209 @@
+# GitHub issue #2698: what a freestanding AMD64 image needs around the
+# generated exception entry. QEMU's -kernel starts it by the PVH note, in
+# 32-bit protected mode without paging. This file enters long mode, maps the
+# first gigabyte one to one, loads a GDT and a TSS, points the 256 IDT gates
+# at the generated stubs, and calls kmain. It also holds the few instructions
+# that the Takibi side cannot write, and the program that runs in ring 3.
+#
+# Test code: every page is open to ring 3, and there is one CPU.
+
+    .set KERNEL_CS, 0x08
+    .set KERNEL_DS, 0x10
+    .set TSS_SELECTOR, 0x28
+
+    .section .note.PVH, "a", @note
+    .balign 4
+    .long 4, 8, 18              # XEN_ELFNOTE_PHYS32_ENTRY
+    .asciz "Xen"
+    .quad pvh_start
+
+    .section .text.boot, "ax"
+    .code32
+    .global pvh_start
+pvh_start:
+    cli
+    cld
+    movl $pdpt, %eax            # present, writable, user
+    orl $7, %eax
+    movl %eax, pml4
+    movl $pd, %eax
+    orl $7, %eax
+    movl %eax, pdpt
+    xorl %ecx, %ecx             # 512 pages of 2 MiB
+1:  movl %ecx, %eax
+    shll $21, %eax
+    orl $0x87, %eax
+    movl %eax, pd(,%ecx,8)
+    incl %ecx
+    cmpl $512, %ecx
+    jne 1b
+    movl %cr4, %eax
+    orl $0x20, %eax             # PAE
+    movl %eax, %cr4
+    movl $pml4, %eax
+    movl %eax, %cr3
+    movl $0xc0000080, %ecx      # EFER
+    rdmsr
+    orl $0x100, %eax            # long mode
+    wrmsr
+    movl %cr0, %eax
+    orl $0x80010000, %eax       # paging, write protect
+    movl %eax, %cr0
+    lgdtl gdt_pointer
+    ljmpl $KERNEL_CS, $long_start
+
+    .code64
+long_start:
+    movw $KERNEL_DS, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    xorl %eax, %eax
+    movw %ax, %fs
+    movw %ax, %gs
+    movabsq $boot_stack_top, %rsp
+
+    # The TSS descriptor holds the address in four pieces.
+    leaq tss(%rip), %rax
+    leaq gdt+TSS_SELECTOR(%rip), %rdi
+    movw $103, (%rdi)
+    movw %ax, 2(%rdi)
+    shrq $16, %rax
+    movb %al, 4(%rdi)
+    movb $0x89, 5(%rdi)
+    movb $0, 6(%rdi)
+    movb %ah, 7(%rdi)
+    shrq $16, %rax
+    movl %eax, 8(%rdi)
+    movl $0, 12(%rdi)
+    leaq trap_stack_top(%rip), %rax
+    movq %rax, tss+4(%rip)      # RSP0: the stack of a trap from ring 3
+    movw $104, tss+102(%rip)    # no I/O permission map
+    movw $TSS_SELECTOR, %ax
+    ltr %ax
+
+    # Gate n is an interrupt gate at the entry's stub n, 16 bytes each.
+    xorl %ecx, %ecx
+2:  movq %rcx, %rax
+    shlq $4, %rax               # a gate is 16 bytes too
+    leaq idt(%rip), %rdi
+    addq %rax, %rdi
+    leaq trap_entry(%rip), %rdx
+    addq %rax, %rdx
+    movw %dx, (%rdi)
+    movw $KERNEL_CS, 2(%rdi)
+    movb $0, 4(%rdi)
+    movb $0x8e, 5(%rdi)
+    shrq $16, %rdx
+    movw %dx, 6(%rdi)
+    shrq $16, %rdx
+    movl %edx, 8(%rdi)
+    movl $0, 12(%rdi)
+    incl %ecx
+    cmpl $256, %ecx
+    jne 2b
+    movb $0xee, idt+128*16+5(%rip)  # ring 3 may use int $0x80
+    lidt idt_pointer(%rip)
+
+    movb $0xff, %al             # both 8259s masked
+    outb %al, $0x21
+    outb %al, $0xa1
+
+    call kmain
+    movl $0x11, %edi
+
+# void exit_qemu(code: usize): isa-debug-exit, or a halt without it.
+    .global exit_qemu
+exit_qemu:
+    movl %edi, %eax
+    outl %eax, $0xf4
+1:  hlt
+    jmp 1b
+
+# A trap from ring 0 without an error code.
+    .global trap_breakpoint
+trap_breakpoint:
+    int3
+    ret
+
+# A trap from ring 0 with an error code: #GP(0x100), a selector past the GDT.
+# The faulting instruction is 2 bytes long.
+    .global trap_bad_selector
+trap_bad_selector:
+    movw $0x100, %ax
+    movw %ax, %fs
+    ret
+
+    .global user_code_address
+user_code_address:
+    leaq user_program(%rip), %rax
+    ret
+    .global user_stack_address
+user_stack_address:
+    leaq user_stack_top(%rip), %rax
+    ret
+    .global kernel_done_address
+kernel_done_address:
+    leaq kernel_done(%rip), %rax
+    ret
+# The stack that kernel_done starts on, as after a call.
+    .global kernel_done_stack_address
+kernel_done_stack_address:
+    leaq boot_stack_top-8(%rip), %rax
+    ret
+# A frame that exception_restore resumes, with room below it.
+    .global first_frame_address
+first_frame_address:
+    leaq frame_stack_top-192(%rip), %rax
+    ret
+
+# Ring 3. rbx and rax pass values to the kernel, and the kernel's answer
+# comes back in rax. hlt is privileged, so the last trap is a #GP.
+user_program:
+    movq $0x1111, %rbx
+    int $0x80
+    movq %rax, %rcx
+    int $0x80
+    hlt
+    jmp user_program
+
+    .section .data
+    .balign 8
+gdt:
+    .quad 0
+    .quad 0x00af9a000000ffff    # 0x08 ring 0 code
+    .quad 0x00cf92000000ffff    # 0x10 ring 0 data
+    .quad 0x00cff2000000ffff    # 0x18 ring 3 data
+    .quad 0x00affa000000ffff    # 0x20 ring 3 code
+    .quad 0, 0                  # 0x28 TSS
+gdt_end:
+gdt_pointer:
+    .word gdt_end - gdt - 1
+    .quad gdt
+idt_pointer:
+    .word 256 * 16 - 1
+    .quad idt
+
+    .section .bss
+    .balign 4096
+pml4:
+    .skip 4096
+pdpt:
+    .skip 4096
+pd:
+    .skip 4096
+idt:
+    .skip 256 * 16
+tss:
+    .skip 104
+    .balign 16
+    .skip 16384
+boot_stack_top:
+    .skip 16384
+trap_stack_top:
+    .skip 16384
+frame_stack_top:
+    .skip 16384
+user_stack_top:
+
+    .section .note.GNU-stack,"",@progbits

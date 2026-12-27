@@ -12836,6 +12836,15 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
        "scause", Ast.TypeUsize; "stval", Ast.TypeUsize;
        "kernel_tp", Ast.TypeUsize]
   in
+  (* GitHub issue #2698: the AMD64 set. rsp is one of the five words that the
+     CPU pushes; vector and error_code are pushed by the generated stub or by
+     the CPU. No vector registers: kernel code uses none (#2669). *)
+  let amd64_exception_frame_register_set =
+    List.map (fun name -> (name, Ast.TypeUsize))
+      ["rax"; "rbx"; "rcx"; "rdx"; "rsi"; "rdi"; "rbp"; "r8"; "r9"; "r10";
+       "r11"; "r12"; "r13"; "r14"; "r15"; "vector"; "error_code"; "rip"; "cs";
+       "rflags"; "rsp"; "ss"]
+  in
   (* Shared by ExceptionEntryDef and ExceptionRestoreDef: `frame` must name a
      `struct packed` whose fields are EXACTLY
      aarch64_exception_frame_register_set, one of each. Looked up directly
@@ -12859,18 +12868,24 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         if not is_packed then
           raise (TypeError (loc, Printf.sprintf
             "%s '%s' frame '%s' must be a packed struct" decl_kind decl_name frame));
-        let (register_set, arch_name) =
-          match Target_info.configured_exception_frame_kind () with
-          | Target_info.Aarch64_frame -> (aarch64_exception_frame_register_set, "AArch64")
-          | Target_info.Riscv32_frame -> (riscv32_exception_frame_register_set, "riscv32")
+        let kind = Target_info.configured_exception_frame_kind () in
+        let register_set =
+          match kind with
+          | Target_info.Aarch64_frame -> aarch64_exception_frame_register_set
+          | Target_info.Riscv32_frame -> riscv32_exception_frame_register_set
+          | Target_info.Amd64_frame -> amd64_exception_frame_register_set
         in
+        let arch_name = Target_info.exception_frame_arch_name kind in
         let seen = Hashtbl.create 70 in
         List.iter (fun (fname, fty) ->
           match List.assoc_opt fname register_set with
           | None -> raise (TypeError (loc, Printf.sprintf
               "%s '%s' frame '%s' has field '%s', which is not %s %s exception-frame register name"
               decl_kind decl_name frame fname
-              (if arch_name = "AArch64" then "an" else "a") arch_name))
+              (match kind with
+               | Target_info.Riscv32_frame -> "a"
+               | Target_info.Aarch64_frame | Target_info.Amd64_frame -> "an")
+              arch_name))
           | Some expected_ty ->
               if fty <> expected_ty then
                 raise (TypeError (loc, Printf.sprintf
@@ -14926,13 +14941,15 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         (* GitHub issue #1671: the riscv32 lowering is frame, dispatch,
            after_switch (#1841) and the stack guard (#2511); the other keys
            describe AArch64 mechanisms (TPIDR_EL1 per-core stacks, DAIF
-           ordering) that have no riscv32 form yet. *)
+           ordering) that have no riscv32 form yet. AMD64 (#2698) has no
+           stack guard either: the CPU pushes its frame before any test. *)
         let kind = Target_info.configured_exception_frame_kind () in
         List.iter (fun (key, _) ->
           if not (Target_info.exception_frame_key_lowered kind key) then
             raise (TypeError (loc, Printf.sprintf
-              "exception_entry '%s' key '%s' has no riscv32 lowering (riscv32 takes only frame, dispatch, after_switch and the stack_guard keys)"
-              name key)))
+              "exception_entry '%s' key '%s' has no %s lowering (%s)"
+              name key (Target_info.exception_frame_arch_name kind)
+              (Target_info.exception_frame_keys_taken kind))))
           fields;
         (match (!dispatch_name, !tail) with
          | (Some _, None) | (None, Some _) -> ()

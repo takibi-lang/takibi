@@ -20321,6 +20321,140 @@ let amd64_link_high obj =
     amd64_run [| "ld.lld-20"; "--image-base=0xffffffff80000000"; "-e"; "main";
                  "--defsym=ext_sink=0xffffffff80000000"; "-o"; elf; obj |])
 
+let replace_once ~sub ~by s =
+  let n = String.length sub in
+  let rec find i =
+    if i + n > String.length s then
+      Alcotest.failf "test body does not contain %S" sub
+    else if String.sub s i n = sub then i else find (i + 1) in
+  let i = find 0 in
+  String.sub s 0 i ^ by ^ String.sub s (i + n) (String.length s - i - n)
+
+(* GitHub issue #2698: the AMD64 exception entry. The frame declares its
+   fields in no order that the CPU has, so each offset of the expected code
+   comes from this list. *)
+let amd64_frame_fields =
+  ["ss"; "r15"; "vector"; "rax"; "cs"; "rbx"; "error_code"; "rcx"; "rflags";
+   "rdx"; "r8"; "rsi"; "rip"; "rdi"; "r9"; "rbp"; "rsp"; "r10"; "r11"; "r12";
+   "r13"; "r14"]
+
+let amd64_frame_src ?(fields = amd64_frame_fields) ?(packed = "packed ") () =
+  "struct " ^ packed ^ "AmdFrame { "
+  ^ String.concat " " (List.map (fun f -> f ^ ": usize;") fields) ^ " }\n"
+
+let amd64_entry_functions = "fn d(sp: usize) -> usize { return sp; }
+  fn hook(sp: usize) {}\n"
+
+let amd64_entry_src = amd64_frame_src () ^ amd64_entry_functions
+  ^ "exception_entry e { frame: AmdFrame; dispatch: d; }
+     exception_restore r { frame: AmdFrame; after_switch: hook; }\n"
+
+(* The address and the text of each instruction of [symbol] in a dump, with
+   its relocations, without the padding after a function. *)
+let amd64_instructions dump symbol =
+  let rec skip = function
+    | [] -> Alcotest.failf "no <%s> in:\n%s" symbol dump
+    | line :: rest ->
+        if Takibi.Text_search.contains line ("<" ^ symbol ^ ">:") then rest
+        else skip rest in
+  let rec take acc = function
+    | [] -> List.rev acc
+    | line :: _ when String.ends_with ~suffix:">:" line
+                     || String.starts_with ~prefix:"Disassembly" line ->
+        List.rev acc
+    | line :: rest ->
+        (match String.index_opt line ':' with
+         | None -> take acc rest
+         | Some i ->
+             let address =
+               int_of_string ("0x" ^ String.trim (String.sub line 0 i)) in
+             let text =
+               String.sub line (i + 1) (String.length line - i - 1)
+               |> String.map (function '\t' -> ' ' | c -> c)
+               |> String.split_on_char ' ' |> List.filter (( <> ) "")
+               |> String.concat " " in
+             if text = "" then take acc rest
+             else take ((address, text) :: acc) rest) in
+  take [] (skip (String.split_on_char '\n' dump))
+
+(* The vectors whose stub at [symbol] + 16 * vector is wrong: it must push a
+   zero where the CPU pushes no error code, push its vector, and jump to the
+   code after the last stub. The list of vectors with an error code is the
+   CPU's (Intel SDM volume 3; AMD APM volume 2 for 29 and 30). *)
+let amd64_stub_faults instructions =
+  let base = fst (List.hd instructions) in
+  let common = base + 256 * 16 in
+  List.filter (fun vector ->
+    let at = base + 16 * vector in
+    let stub =
+      List.filter_map (fun (address, text) ->
+        if address >= at && address < at + 16 && text <> "int3" then
+          Some (address, text) else None) instructions in
+    let pushes =
+      (if List.mem vector [8; 10; 11; 12; 13; 14; 17; 21; 29; 30] then []
+       else ["pushq $0x0"])
+      @ [Printf.sprintf "pushq $0x%x" vector] in
+    match stub, List.rev stub with
+    | (first, _) :: _, (_, jump) :: _ ->
+        first <> at
+        || List.map snd stub <> pushes @ [jump]
+        || not (String.starts_with
+                  ~prefix:(Printf.sprintf "jmp 0x%x " common) jump)
+    | _ -> true) (List.init 256 Fun.id)
+
+(* Jump and call targets depend on where a function lands. *)
+let amd64_without_targets (_, text) =
+  if String.starts_with ~prefix:"je " text then "je"
+  else if String.starts_with ~prefix:"callq " text then "callq"
+  else match String.index_opt text ':' with
+    | Some i when String.ends_with ~suffix:"-0x4" text ->
+        String.trim (String.sub text (i + 1) (String.length text - i - 1))
+    | _ -> text
+
+let amd64_without_padding instructions =
+  List.rev
+    (let rec drop = function
+       | (_, text) :: rest when String.starts_with ~prefix:"nop" text
+                                || text = "int3" -> drop rest
+       | rest -> rest in
+     drop (List.rev instructions))
+
+(* The code after the stubs and the restore, as the frame's offsets say. *)
+let amd64_frame_code () =
+  let offset field =
+    let rec index i = function
+      | [] -> Alcotest.failf "no field %s" field
+      | f :: rest -> if f = field then i else index (i + 1) rest in
+    8 * index 0 amd64_frame_fields in
+  let at n = if n = 0 then "(%rsp)" else Printf.sprintf "0x%x(%%rsp)" n in
+  let registers =
+    ["rax"; "rbx"; "rcx"; "rdx"; "rsi"; "rdi"; "rbp"; "r8"; "r9"; "r10";
+     "r11"; "r12"; "r13"; "r14"; "r15"] in
+  (* 22 fields are 176 bytes; 8 more keep the stack aligned after the seven
+     words of the CPU and the stub. *)
+  let allocation = 184 in
+  let restore =
+    List.mapi (fun i word -> "pushq " ^ at (offset word + 8 * i))
+      ["ss"; "rsp"; "rflags"; "cs"; "rip"]
+    @ List.map (fun r -> "movq " ^ at (offset r + 40) ^ ", %" ^ r) registers
+    @ ["testb $0x3, 0x8(%rsp)"; "je"; "swapgs"; "iretq"] in
+  let entry =
+    ["pushq $0x2"; "popfq"; Printf.sprintf "subq $0x%x, %%rsp" allocation]
+    @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers
+    @ ["testb $0x3, " ^ at (allocation + 24); "je"; "swapgs"]
+    @ List.concat (List.mapi (fun i word ->
+        ["movq " ^ at (allocation + 8 * i) ^ ", %rax";
+         "movq %rax, " ^ at (offset word)])
+        ["vector"; "error_code"; "rip"; "cs"; "rflags"; "rsp"; "ss"])
+    @ ["xorl %ebp, %ebp"; "movq %rsp, %rdi"; "callq";
+       "R_X86_64_PLT32 d-0x4"; "cli"; "movq %rax, %rsp"]
+    @ restore in
+  let resume =
+    ["cli"; "movq %rdi, %rsp"; "movq %rsp, %rdi"; "callq";
+     "R_X86_64_PLT32 hook-0x4"; "cli"]
+    @ restore in
+  entry, resume
+
 (* Each instruction of a dump with its function, and None for the start of a
    function. *)
 let amd64_lines text =
@@ -32597,6 +32731,111 @@ fn check() {
          ignore (Llvm_gen.setup_target ~triple:"x86_64-pc-linux-gnu"
                    ~features:"+avx2" ())));
 
+  (* GitHub issue #2698: exception_entry and exception_restore on AMD64. *)
+  Alcotest.test_case "issue #2698: an AMD64 exception frame with a wrong field or key is refused" `Quick
+    (fun () ->
+       let entry ?fields ?packed ?(keys = "") () =
+         amd64_frame_src ?fields ?packed () ^ amd64_entry_functions
+         ^ "exception_entry e { frame: AmdFrame; dispatch: d; " ^ keys ^ " }" in
+       let restore ?fields () =
+         amd64_frame_src ?fields () ^ "exception_restore r { frame: AmdFrame; }" in
+       let renamed old name =
+         List.map (fun f -> if f = old then name else f) amd64_frame_fields in
+       let without name = List.filter (( <> ) name) amd64_frame_fields in
+       with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+         ignore (gen_codegen (entry ()));
+         expect_type_error
+           "exception_entry 'e' frame 'AmdFrame' has field 'x0', which is not an AMD64 exception-frame register name"
+           (entry ~fields:(renamed "rax" "x0") ()) ();
+         expect_type_error "frame 'AmdFrame' is missing register field 'vector'"
+           (entry ~fields:(without "vector") ()) ();
+         expect_type_error "frame 'AmdFrame' is missing register field 'error_code'"
+           (restore ~fields:(without "error_code") ()) ();
+         expect_type_error "frame 'AmdFrame' field 'vector' has the wrong type"
+           (replace_once ~sub:"vector: usize" ~by:"vector: u32" (entry ())) ();
+         expect_type_error "frame 'AmdFrame' must be a packed struct"
+           (entry ~packed:"" ()) ();
+         List.iter (fun key ->
+           expect_type_error
+             (Printf.sprintf
+                "exception_entry 'e' key '%s' has no AMD64 lowering (AMD64 takes only frame, dispatch and after_switch)"
+                key)
+             (entry ~keys:(key ^ ": d;") ()) ())
+           ["before"; "tail"; "dispatch_stack"; "stack_guard_shift";
+            "stack_guard_stack"; "stack_guard_handler"];
+         expect_type_error "exception_restore 'r' has unknown key 'dispatch'"
+           (amd64_frame_src () ^ amd64_entry_functions
+            ^ "exception_restore r { frame: AmdFrame; dispatch: d; }") ();
+         expect_type_error
+           "has field 'x0', which is not an AMD64 exception-frame register name"
+           (exc_frame_src ^ "exception_restore r { frame: ExcFrame; }") ());
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_type_error
+           "is not an AArch64 exception-frame register name" (entry ()) ());
+       (* A hosted x86-64 program cannot execute the entry. *)
+       List.iter (fun triple ->
+         with_codegen_target triple (fun () ->
+           expect_type_error
+             (Printf.sprintf "exception_entry has no lowering for target '%s'" triple)
+             (entry ()) ();
+           expect_type_error
+             (Printf.sprintf "exception_restore has no lowering for target '%s'" triple)
+             (restore ()) ()))
+         ["x86_64-pc-linux-gnu"; "x86_64-unknown-linux-gnu"]);
+
+  Alcotest.test_case "issue #2698: the AMD64 object has a stub for each vector" `Quick
+    (fun () ->
+       List.iter (fun triple ->
+         amd64_object ~source:amd64_entry_src ~triple ~frame_pointers:true
+           (fun obj ->
+              let text = amd64_dump obj in
+              Alcotest.(check (list int)) (triple ^ " wrong stubs") []
+                (amd64_stub_faults (amd64_instructions text "e"));
+              Alcotest.(check (list string)) "no vector register" []
+                (amd64_vector_or_x87 text);
+              Alcotest.(check (list string)) "no foreign relocation" []
+                (amd64_foreign_relocations text)))
+         ["x86_64-unknown-none-elf"; "amd64-unknown-none-elf"];
+       (* The reader sees each planted fault in the generated assembly. *)
+       with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+         ignore (gen_codegen amd64_entry_src);
+         let asm = Buffer.contents Llvm_gen.raw_asm_buf in
+         let planted name find replace expected =
+           let broken = replace_once ~sub:find ~by:replace asm in
+           Alcotest.(check bool) (name ^ " planted") true (broken <> asm);
+           amd64_assemble broken (fun obj ->
+             let faults =
+               amd64_stub_faults (amd64_instructions (amd64_dump obj) "e") in
+             Alcotest.(check (list int)) name expected
+               (List.filteri (fun i _ -> i < List.length expected) faults)) in
+         planted "no zero for vector 3" "\tpushq $0\n\tpushq $3\n"
+           "\tpushq $3\n" [3];
+         planted "a zero over the error code of vector 14" "\tpushq $14\n"
+           "\tpushq $0\n\tpushq $14\n" [14];
+         planted "vector 200 pushes another number" "\tpushq $200\n"
+           "\tpushq $201\n" [200];
+         planted "stub 5 is not padded"
+           "\tpushq $5\n\tjmp .Le_common\n\t.balign 16, 0xcc\n"
+           "\tpushq $5\n\tjmp .Le_common\n" [5; 6]));
+
+  Alcotest.test_case "issue #2698: the AMD64 object saves and restores each frame field at its offset" `Quick
+    (fun () ->
+       let entry_code, resume_code = amd64_frame_code () in
+       amd64_object ~source:amd64_entry_src ~triple:"x86_64-unknown-none-elf"
+         ~frame_pointers:true (fun obj ->
+           let text = amd64_dump obj in
+           let after_stubs =
+             let instructions = amd64_instructions text "e" in
+             let base = fst (List.hd instructions) in
+             List.filter (fun (address, _) -> address >= base + 256 * 16)
+               instructions in
+           let code instructions =
+             List.map amd64_without_targets
+               (amd64_without_padding instructions) in
+           Alcotest.(check (list string)) "entry" entry_code (code after_stubs);
+           Alcotest.(check (list string)) "restore" resume_code
+             (code (amd64_instructions text "r"))));
+
   (* GitHub issue #1005: the instruction table. Every instruction builtin
      comes from one Instr_spec row: its arity from the row's shape, its
      name only while the row exists, its asm only for the targets the row
@@ -43597,15 +43836,6 @@ let protocol_ok_body = {|
     property disjoint;
     property prepared_before_read;
     model cells 2;|}
-
-let replace_once ~sub ~by s =
-  let n = String.length sub in
-  let rec find i =
-    if i + n > String.length s then
-      Alcotest.failf "test body does not contain %S" sub
-    else if String.sub s i n = sub then i else find (i + 1) in
-  let i = find 0 in
-  String.sub s 0 i ^ by ^ String.sub s (i + n) (String.length s - i - n)
 
 let protocol_mutant ~sub ~by fragment =
   expect_type_error fragment

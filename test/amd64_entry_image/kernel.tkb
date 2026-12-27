@@ -1,0 +1,176 @@
+// GitHub issue #2698: a freestanding AMD64 image on the generated exception
+// entry. It traps from ring 0 with and without an error code, goes to ring 3
+// by exception_restore, traps from there twice, and comes back to ring 0 by
+// an iretq of the last trap. swapgs is judged by the GS base in dispatch.
+
+use "kernel/printk/number.tkb";
+
+struct packed TrapFrame {
+    rax: usize; rbx: usize; rcx: usize; rdx: usize; rsi: usize; rdi: usize;
+    rbp: usize; r8: usize; r9: usize; r10: usize; r11: usize; r12: usize;
+    r13: usize; r14: usize; r15: usize; vector: usize; error_code: usize;
+    rip: usize; cs: usize; rflags: usize; rsp: usize; ss: usize;
+}
+
+extern fn exit_qemu(code: usize) !{noreturn};
+extern fn trap_breakpoint();
+extern fn trap_bad_selector();
+extern fn user_code_address() -> usize;
+extern fn user_stack_address() -> usize;
+extern fn kernel_done_address() -> usize;
+extern fn kernel_done_stack_address() -> usize;
+extern fn first_frame_address() -> usize;
+extern fn resume_frame(frame_sp: usize) !{noreturn};
+
+const KERNEL_CS: usize = 0x08;
+const KERNEL_SS: usize = 0x10;
+const USER_CS: usize = 0x23;
+const USER_SS: usize = 0x1b;
+// IF and the fixed bit 1.
+const USER_RFLAGS: usize = 0x202;
+// The two GS bases, told apart by their values.
+const KERNEL_GS: usize = 0x4000;
+const USER_GS: usize = 0x5000;
+const EXIT_PASS: usize = 0x10;
+const EXIT_FAIL: usize = 0x11;
+
+// How far the run has come: each trap moves it on.
+let mut step: usize = 0;
+
+fn uart_putc(c: u8) {
+    while ((inb_com1_lsr() & 0x20) == 0) {}
+    outb_com1_data(c as usize);
+}
+
+fn uart_puts(s: *u8) !{unsafe} {
+    let mut at: *u8 = s;
+    while (unsafe { *at } != 0) {
+        uart_putc(unsafe { *at });
+        at = at + 1;
+    }
+}
+
+fn fail(what: *u8) !{unsafe} {
+    uart_puts("amd64 entry: FAIL ");
+    uart_puts(what);
+    uart_puts("\r\n");
+    unsafe { exit_qemu(EXIT_FAIL); }
+}
+
+fn check(holds: bool, what: *u8) !{unsafe} {
+    if (holds == false) { fail(what); }
+}
+
+fn report(frame_sp: usize) !{unsafe} {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    uart_puts("trap vector=");
+    uart_put_udec(unsafe { f.vector });
+    uart_puts(" error=");
+    uart_put_udec(unsafe { f.error_code });
+    uart_puts(" cs=");
+    uart_put_udec(unsafe { f.cs });
+    uart_puts("\r\n");
+}
+
+// Every trap runs with the kernel's GS base, from either ring.
+fn check_gs(from_user: bool) !{unsafe} {
+    let base: usize = rdmsr_gs_base();
+    check(base == KERNEL_GS, "the GS base in a trap is not the kernel's");
+    if (from_user) {
+        let other: usize = rdmsr_kernel_gs_base();
+        check(other == USER_GS, "swapgs did not keep the user's GS base");
+    }
+}
+
+fn trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
+    report(frame_sp);
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let at: usize = unsafe { step };
+    let vector: usize = unsafe { f.vector };
+    let error: usize = unsafe { f.error_code };
+    let cs: usize = unsafe { f.cs };
+    check_gs(cs == USER_CS);
+    if (at == 0) {
+        check(vector == 3 && error == 0 && cs == KERNEL_CS, "int3 in ring 0");
+    } else if (at == 1) {
+        check(vector == 13 && error == 0x100 && cs == KERNEL_CS,
+              "bad selector in ring 0");
+        unsafe { f.rip = f.rip + 2; }
+    } else if (at == 2) {
+        check(vector == 128 && cs == USER_CS, "first int 0x80");
+        check(unsafe { f.rbx } == 0x1111, "rbx from ring 3");
+        check(unsafe { f.ss } == USER_SS, "ss from ring 3");
+        unsafe { f.rax = 0x2222; }
+    } else if (at == 3) {
+        check(vector == 128 && cs == USER_CS, "second int 0x80");
+        check(unsafe { f.rcx } == 0x2222, "the answer in ring 3");
+    } else if (at == 4) {
+        check(vector == 13 && error == 0 && cs == USER_CS, "hlt in ring 3");
+        // Out of ring 3 by the iretq of this trap: no swapgs may run.
+        let rip: usize = unsafe { kernel_done_address() };
+        let rsp: usize = unsafe { kernel_done_stack_address() };
+        unsafe {
+            f.rip = rip;
+            f.cs = KERNEL_CS;
+            f.ss = KERNEL_SS;
+            f.rsp = rsp;
+            f.rflags = 2;
+        }
+    } else {
+        fail("a trap too many");
+    }
+    unsafe { step = at + 1; }
+    return frame_sp;
+}
+
+exception_entry trap_entry {
+    frame: TrapFrame;
+    dispatch: trap_dispatch;
+}
+
+exception_restore resume_frame {
+    frame: TrapFrame;
+}
+
+fn enter_user() !{unsafe} {
+    let frame_sp: usize = unsafe { first_frame_address() };
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let rip: usize = unsafe { user_code_address() };
+    let rsp: usize = unsafe { user_stack_address() };
+    unsafe {
+        f.rax = 0; f.rbx = 0; f.rcx = 0; f.rdx = 0; f.rsi = 0; f.rdi = 0;
+        f.rbp = 0; f.r8 = 0; f.r9 = 0; f.r10 = 0; f.r11 = 0; f.r12 = 0;
+        f.r13 = 0; f.r14 = 0; f.r15 = 0; f.vector = 0; f.error_code = 0;
+        f.rip = rip;
+        f.cs = USER_CS;
+        f.rflags = USER_RFLAGS;
+        f.rsp = rsp;
+        f.ss = USER_SS;
+        resume_frame(frame_sp);
+    }
+}
+
+// Reached by the iretq of the last trap from ring 3.
+fn kernel_done() !{unsafe} {
+    check(unsafe { step } == 5, "the run ended early");
+    check(rdmsr_gs_base() == KERNEL_GS,
+          "the return to ring 0 swapped the GS base");
+    uart_puts("amd64 entry: PASS\r\n");
+    unsafe { exit_qemu(EXIT_PASS); }
+}
+
+fn kmain() !{unsafe} {
+    uart_puts("amd64 entry: boot\r\n");
+    // A GS base decides what a %gs address names (GitHub issue #2137). No
+    // code of this image, the generated entry included, addresses memory
+    // through GS: the two values only mark the bases for rdmsr to read back.
+    unsafe { wrmsr_gs_base(KERNEL_GS); }
+    // The base that swapgs brings in: no %gs access runs on either side of
+    // it, so no live address moves.
+    unsafe { wrmsr_kernel_gs_base(USER_GS); }
+    unsafe { trap_breakpoint(); }
+    check(unsafe { step } == 1, "no return from int3");
+    unsafe { trap_bad_selector(); }
+    check(unsafe { step } == 2, "no return from the bad selector");
+    enter_user();
+}
