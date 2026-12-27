@@ -4036,3 +4036,16 @@ riscv32 target names these files. On the future x86 image the new storage is
 the caller's: the scan's list of at most 64 functions, one record for each
 function that a driver reads, and one record of at most 8 I/O APICs. None is
 a global, and none is measured until a kernel holds one.
+
+## virtio-pci transport review (#2673)
+
+Measured 2026-12-27 with `scripts/space_delta.py c043d4751`, the base of the
+change. No kernel target compiles `kernel/drivers/virtio_pci_transport.tkb`
+or `kernel/arch/amd64/kernel/virtio_bus.tkb`, and arm64 reaches the MMIO
+transport through `kernel/arch/arm64/kernel/virtio_bus.tkb`: text, data, BSS
+and `usable_ram_start` of both linked arm64 test kernels are unchanged, and
+both production images are byte-identical. riscv32 images were not measured;
+no riscv32 target names these files. On the future x86 image the transport
+adds two write-once device records of four windows each and ten words of
+state, and maps at most 64 KiB of a notify structure for each device. None is
+measured until a kernel holds it.
