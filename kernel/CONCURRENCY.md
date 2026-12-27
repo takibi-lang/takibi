@@ -639,6 +639,13 @@ ids, alternate signal stack) in `ProcessIdentityPart`, which only the
 process itself reaches, or fork before the child is published
 (`kernel/kernel/process_exec_state.tkb`).
 
+The family links and the thread links are in `ProcessFamilyPart`
+(`kernel/kernel/process_family_state.tkb`), and the CPU times and ITIMER_REAL
+in `ProcessTimePart` (`kernel/kernel/process_time_state.tkb`), both under the
+run lock. Whether the process has a parent, is an orphan and has a child are
+atomic cells: the process reads them of itself with no lock, on a tick and on
+a syscall return, and they are written only with the guard.
+
 The handle of a process's address-space backing is in its record twice
 (`kernel/kernel/process_backing_state.tkb`). One copy is read under the run
 lock, by whoever has a slot or a pid. The other is read by the process

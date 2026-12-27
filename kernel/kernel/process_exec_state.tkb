@@ -20,6 +20,7 @@
 //   stop may be writing.
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/kernel/process_time_state.tkb";
 
 struct ProcessExecPart {
     // Bounded kernel-owned diagnostic copy. procfs must never retain or
@@ -58,6 +59,9 @@ struct ProcessIdentityPart {
     private executable_path_length: {0..<257 as usize};
     // GitHub issue #1138: sigaltstack(2)'s stack.
     signal_altstack: SignalAltStack;
+    // GitHub issue #2373: the word that this thread's exit clears
+    // (CLONE_CHILD_CLEARTID, set_tid_address), 0 for none.
+    clear_tid: usize;
 }
 
 struct ProcessIdentityCell {
@@ -147,6 +151,7 @@ fn process_exec_image_live_stopped(stopped: borrow MachineStopped[&kernel_world_
 // a debug build's 16 KiB kernel stack. The caller retains its own authority.
 private fn scheduled_process_diagnostic_record_fill(
         record: borrow &ProcessRecord, parent_pid: usize, resident_pages: usize,
+        cpu: ProcessCpuTime, cpu_children: ProcessCpuTime,
         snapshot: borrow uninit &mut ProcessDiagnosticSnapshot)
         ensures init_fields(snapshot) {
     let exec: &ProcessExecPart = &record.exec.part;
@@ -165,10 +170,8 @@ private fn scheduled_process_diagnostic_record_fill(
     snapshot.resident_pages = resident_pages;
     snapshot.start_time_ticks =
         process_fixed_start_time(&record.fixed);
-    snapshot.cpu.user_ticks = record.cpu_user_ticks;
-    snapshot.cpu.system_ticks = record.cpu_system_ticks;
-    snapshot.cpu_children.user_ticks = record.cpu_children_user_ticks;
-    snapshot.cpu_children.system_ticks = record.cpu_children_system_ticks;
+    snapshot.cpu = cpu;
+    snapshot.cpu_children = cpu_children;
     snapshot.command_line_length =
         exec.command_line_length &
         PROCESS_COMMAND_LENGTH_MASK;
@@ -189,8 +192,10 @@ fn scheduled_process_diagnostic_fill_locked(
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return false; }
     };
-    scheduled_process_diagnostic_record_fill(
-        scheduled_process_record_found(found, guard), parent_pid, 0, snapshot);
+    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let mut cpu: ProcessCpuTime = process_cpu_time_locked(guard, &record.time);
+    let mut children: ProcessCpuTime = process_children_cpu_time_locked(guard, &record.time);
+    scheduled_process_diagnostic_record_fill(record, parent_pid, 0, cpu, children, snapshot);
     return true;
 }
 
@@ -199,7 +204,9 @@ fn scheduled_process_diagnostic_copy_stopped(
         record: borrow &ProcessRecord, parent_pid: usize, resident_pages: usize,
         snapshot: borrow uninit &mut ProcessDiagnosticSnapshot)
         ensures init_fields(snapshot) {
-    scheduled_process_diagnostic_record_fill(record, parent_pid, resident_pages, snapshot);
+    scheduled_process_diagnostic_record_fill(record, parent_pid, resident_pages,
+        process_cpu_time_stopped(stopped, &record.time),
+        process_children_cpu_time_stopped(stopped, &record.time), snapshot);
 }
 
 // Whoever resets the syscall state of every process: no execve is in flight.

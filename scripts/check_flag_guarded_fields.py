@@ -30,6 +30,17 @@ Copying an unset field into a local is harmless; only USING it is not, and
 the flag arrives before any use. Accepting that shape is what keeps this
 check at zero findings on a clean tree instead of three it cannot explain.
 
+WHERE A PAIR IS LOOKED FOR
+
+In the file that declares it. The two may be fields of one struct, or `X` of a
+struct `NPart` and `has_X` of `NFlags` (GitHub issue #2135: a flag that is read
+with no lock is a cell of its own).
+
+A pair of an `NPart` is a part that other files reach through accessors, so it
+is looked for in each file that `use`s the declaring file too. There, a
+function `..._X` of the declaring file that reads `.X` is a getter: it only
+copies, and a call of it is a read of `X`.
+
 This is a lint over text, not a proof over a program. It does not follow
 the flag into a helper, and a function that checks a DIFFERENT record's
 flag satisfies it. It is cheap, it runs on every build, and it caught the
@@ -51,15 +62,25 @@ FUNCTION = function_header()
 
 
 def struct_flag_pairs(text):
-    """Field names X where some struct declares both `X` and `has_X`."""
-    pairs = {}
-    for match in re.finditer(r'struct\s+(\w+)\s*\{(.*?)\n\}', text, re.S):
-        names = set(re.findall(r'^\s*(?:private\s+)?(\w+)\s*:',
-                               match.group(2), re.M))
+    """Field names X where a struct declares both `X` and `has_X`, or a
+    struct `NPart` declares `X` and `NFlags` declares `has_X`."""
+    structs = {}
+    for match in re.finditer(r'struct\s+(\w+)\s*\{(.*?)\n\}', code_skeleton(text), re.S):
+        structs[match.group(1)] = set(re.findall(r'^\s*(?:private\s+)?(\w+)\s*:',
+                                                 match.group(2), re.M))
+    pairs, part_pairs = set(), set()
+    for struct, names in structs.items():
+        values = names
+        if struct.endswith("Flags"):
+            values = names | structs.get(struct[:-len("Flags")] + "Part", set())
         for name in names:
-            if name.startswith("has_") and name[4:] in names:
-                pairs.setdefault(name[4:], set()).add(match.group(1))
-    return pairs
+            if name.startswith("has_") and name[4:] in values:
+                pairs.add(name[4:])
+        for name in names:
+            flags = structs.get(struct[:-len("Part")] + "Flags", set())
+            if struct.endswith("Part") and "has_" + name in names | flags:
+                part_pairs.add(name)
+    return frozenset(pairs), frozenset(part_pairs)
 
 
 def functions(text):
@@ -94,19 +115,47 @@ def after_read(lines):
     return text if len(ends) < READ_THEN_CHECK_ENDS else text[:ends[READ_THEN_CHECK_ENDS - 1].end()]
 
 
+def getters_of(text, pairs):
+    """(function name, field) for each getter of the declaring file's text."""
+    found = set()
+    for name, _, body in functions(text):
+        for field in pairs:
+            if (name.endswith("_" + field)
+                    and not name.endswith("has_" + field)
+                    and not name.endswith("set_" + field)
+                    and re.search(r'\.' + field + r'\b', "\n".join(body))):
+                found.add((name, field))
+    return frozenset(found)
+
+
+def declarations(text):
+    """(pairs, pairs of a part, getters of those) that a file declares."""
+    pairs, part_pairs = struct_flag_pairs(text)
+    return pairs, part_pairs, getters_of(text, part_pairs)
+
+
 @per_file
-def findings_for_text(path, text):
-    pairs = struct_flag_pairs(text)
+def findings_for_text(path, text, used_pairs=frozenset(), used_getters=frozenset()):
+    pairs, _, getters = declarations(text)
+    pairs, getters = pairs | used_pairs, getters | used_getters
     if not pairs:
         return ()
     out = []
     for name, start, body in functions(text):
-        for field in pairs:
+        for field in sorted(pairs):
+            # A getter of this field copies it and no more: its callers are
+            # asked.
+            if (name, field) in getters:
+                continue
             # A read is any mention that is not an assignment target and
             # not the flag itself. An assignment may end its line, which is
-            # why `=` at end of line counts as one.
-            read = re.compile(r'\.' + field + r'\b(?!\s*=(?:[^=]|$))')
-            flag = re.compile(r'\bhas_' + field + r'\b')
+            # why `=` at end of line counts as one. A call of a getter is a
+            # read too.
+            spellings = [r'\.' + field + r'\b(?!\s*=(?:[^=]|$))']
+            spellings += [r'\b' + getter + r'\(' for getter, of in sorted(getters)
+                          if of == field]
+            read = re.compile("|".join(spellings))
+            flag = re.compile(r'(?:\b|_)has_' + field + r'\b')
             flag_read = re.compile(r'\.has_' + field + r'\b')
             first_read = next(
                 (i for i, line in enumerate(body)
@@ -123,14 +172,26 @@ def findings_for_text(path, text):
     return tuple(out)
 
 
+def findings_in(texts):
+    """`texts` maps each path, from the repository root, to its text."""
+    declared = {str(path): declarations(text) for path, text in texts.items()}
+    findings = []
+    for path, text in sorted(texts.items()):
+        pairs, getters = frozenset(), frozenset()
+        for used in re.findall(r'^use\s+"([^"]+)"\s*;', text, re.M):
+            if used in declared:
+                pairs |= declared[used][1]
+                getters |= declared[used][2]
+        findings.extend(findings_for_text(path, text, pairs, getters))
+    return findings
+
+
 def main(argv):
     roots = [pathlib.Path(a) for a in argv[1:]] or [pathlib.Path("kernel")]
-    findings = []
-    files = 0
-    for root in roots:
-        for path in sorted(root.rglob("*.tkb")):
-            files += 1
-            findings.extend(findings_for_text(path, path.read_text()))
+    texts = {path: path.read_text()
+             for root in roots for path in root.rglob("*.tkb")}
+    findings = findings_in(texts)
+    files = len(texts)
     for path, line, function, field in findings:
         print("  %s:%d: %s() reads .%s before asking has_%s"
               % (path, line, function, field, field))

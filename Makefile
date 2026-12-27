@@ -636,6 +636,8 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/process_fixed_state.tkb \
 	kernel/kernel/process_backing_state.tkb \
 	kernel/kernel/process_handle_state.tkb \
+	kernel/kernel/process_family_state.tkb \
+	kernel/kernel/process_time_state.tkb \
 	kernel/kernel/thread_group.tkb \
 	kernel/kernel/futex.tkb \
 	kernel/kernel/futex_wait.tkb \

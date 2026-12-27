@@ -77,6 +77,21 @@ def main() -> int:
         "backing accessor": parts +
             "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
             "        -> &mut ProcessBackingOwnCell @ record { return &record.backing_own; }\n",
+        "public family part": replace_once(
+            parts, "private part: ProcessFamilyPart;", "part: ProcessFamilyPart;"),
+        "public time part": replace_once(
+            parts, "private part: ProcessTimePart;", "part: ProcessTimePart;"),
+        "public family flag": replace_once(
+            parts, "private orphaned: AtomicWord;", "orphaned: AtomicWord;"),
+        "family field without the guard": replace_in_function(
+            parts, "fn process_family_parent(",
+            "guard: borrow ProcessRunGuard[lock],", ""),
+        "time field without the guard": replace_in_function(
+            parts, "fn process_itimer_real_set_due(",
+            "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
+        "unreviewed family accessor": parts +
+            "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
+            "        -> &mut ProcessFamilyPart @ record { return &record.family.part; }\n",
         "unreviewed group accessor": parts +
             "\nfn unreviewed(group: borrow &mut ThreadGroup)\n"
             "        -> &mut ProcessSignals @ group { return &group.signals; }\n",

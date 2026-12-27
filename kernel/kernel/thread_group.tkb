@@ -17,6 +17,7 @@
 // - Each lookup takes the pool's lock under the run lock.
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/kernel/process_family_state.tkb";
 use "kernel/kernel/process_handle_state.tkb";
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process_signal_state.tkb";
@@ -30,7 +31,8 @@ struct ThreadGroup {
     // The records that name this group. The last one frees it.
     private members: usize;
     // The first thread, which is the last to go, and the list of all of
-    // them, through ProcessRecord.thread_next.
+    // them, through ProcessFamilyPart.thread_next
+    // (kernel/kernel/process_family_state.tkb).
     private leader: ProcessHandle;
     private first: ProcessHandle;
     // exit_group, a fatal signal or an execve ends the other threads, and
@@ -141,9 +143,9 @@ private fn thread_group_link(guard: borrow ProcessRunGuard[&scheduled_process_ru
     let mut following: ProcessHandle = member;
     if (others) { following = group.first; }
     group.first = member;
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, member);
-    record.has_thread_next = others;
-    if (others) { record.thread_next = following; }
+    let family: &mut ProcessFamilyPart = scheduled_process_family_live_locked(guard, member);
+    family.has_thread_next = others;
+    if (others) { family.thread_next = following; }
 }
 
 // The new record joins the group of the thread that makes it.
@@ -194,7 +196,7 @@ private fn thread_group_unlink(guard: borrow ProcessRunGuard[&scheduled_process_
     let mut cursor: ProcessHandle = group.first;
     let mut remaining: usize = group.members;
     if (scheduled_process_handle_is_slot(cursor, slot)) {
-        let leaving: &ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
+        let leaving: &ProcessFamilyPart = scheduled_process_family_live_locked(guard, cursor);
         if (leaving.has_thread_next) {
             let mut following: ProcessHandle = leaving.thread_next;
             thread_group_of_words(guard, words).first = following;
@@ -203,15 +205,16 @@ private fn thread_group_unlink(guard: borrow ProcessRunGuard[&scheduled_process_
     }
     while (remaining != 0) {
         remaining = remaining - 1;
-        let at: &mut ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
+        let at: &mut ProcessFamilyPart = scheduled_process_family_live_locked(guard, cursor);
         if (at.has_thread_next == false) { return; }
         let mut next: ProcessHandle = at.thread_next;
         if (scheduled_process_handle_is_slot(next, slot)) {
-            let gone: &ProcessRecord = scheduled_process_record_live_locked(guard, next);
+            let gone: &ProcessFamilyPart = scheduled_process_family_live_locked(guard, next);
             let more: bool = gone.has_thread_next;
             let mut after: ProcessHandle = next;
             if (more) { after = gone.thread_next; }
-            let before: &mut ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
+            let before: &mut ProcessFamilyPart =
+                scheduled_process_family_live_locked(guard, cursor);
             before.has_thread_next = more;
             if (more) { before.thread_next = after; }
             return;
@@ -432,9 +435,9 @@ variant ThreadGroupStep {
 
 fn thread_group_next(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                      member: ProcessHandle) -> ThreadGroupStep !{unsafe} {
-    let record: &ProcessRecord = scheduled_process_record_live_locked(guard, member);
-    if (record.has_thread_next == false) { return ThreadGroupStep::End; }
-    let mut next: ProcessHandle = record.thread_next;
+    let family: &ProcessFamilyPart = scheduled_process_family_live_locked(guard, member);
+    if (family.has_thread_next == false) { return ThreadGroupStep::End; }
+    let mut next: ProcessHandle = family.thread_next;
     return ThreadGroupStep::At(next);
 }
 

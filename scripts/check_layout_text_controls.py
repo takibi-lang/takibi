@@ -8,11 +8,20 @@ are laid out, and still refuse a read the flag does not follow closely.
 """
 
 from control_patch import ControlAnchorError, replace_once
-from check_flag_guarded_fields import findings_for_text
+from check_flag_guarded_fields import findings_for_text, findings_in
 from layout_text import LayoutSource, layout_count
 from pass_line import CaseCount, report_pass
 
 STRUCT = "struct R {\n    next: usize;\n    has_next: bool;\n}\n"
+# GitHub issue #2135: a part behind accessors, its flag a cell of its own.
+STATE = ("struct LPart {\n    next: usize;\n}\nstruct LFlags {\n    private has_next: AtomicWord;\n}\n"
+         "fn l_next(c: &LCell) -> usize {\n    return c.part.next;\n}\n"
+         "fn l_has_next(f: &LFlags) -> bool {\n    return atomic_word_load(&f.has_next) != 0;\n}\n")
+
+
+def user_guarded(body, use='use "state.tkb";\n'):
+    return not findings_in({"state.tkb": STATE,
+                            "user.tkb": use + "fn f(r: R) {\n" + body + "\n}\n"})
 
 
 def guarded(body):
@@ -64,6 +73,11 @@ def main():
     expect("no flag is refused", not guarded(read))
     expect("a flag in a comment is no flag", not guarded(read + "    // r.has_next\n"))
     expect("flag first", guarded("    if (r.has_next) {\n" + read + "    }"))
+    expect("a part's field in a file that uses it", not user_guarded("    let a = r.next;"))
+    expect("a part's getter is a read", not user_guarded("    let a = l_next(&r.cell);"))
+    expect("the flag's reader guards the getter",
+           user_guarded("    if (l_has_next(&r.flags)) {\n    let a = l_next(&r.cell);\n    }"))
+    expect("a file that does not use it is not asked", user_guarded("    let a = r.next;", ""))
     report_pass("layout-text controls",
                 "anchors survive a relayout and are still refused when absent or doubled; "
                 "flag-guarded verdicts ignore line breaks", cases=cases.ran)

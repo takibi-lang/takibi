@@ -1,0 +1,121 @@
+// A process's CPU time and its interval timer (GitHub issue #2135;
+// process_signal_state.tkb has the rule). Private fields are private to a
+// file, so other files reach these only as below. The run lock protects all
+// of it: the tick of any CPU charges a tick and fires a timer. So every view
+// of the part takes the guard of that lock, and a record view made without
+// the lock, such as the running process's own, cannot name a field of it.
+//
+// Current limitations, which nothing here enforces:
+//
+// - Inside this file a function could still name `part` through a record it
+//   reached with another authority; that is checked by reading.
+// - The guard does not say which record: a function that has it can name any
+//   process. All records are under that one lock, so this is not a race.
+// - The reader for the debugger trusts MachineStopped: a CPU that did not
+//   stop may be writing.
+use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/process.tkb";
+
+struct ProcessTimePart {
+    // GitHub issue #1309: CPU time for getrusage and /proc/<pid>/stat, in
+    // timer ticks (PROCESS_CPU_TICKS_PER_SECOND). Sampled: the tick charges
+    // whichever process it interrupted, by the level it interrupted, so a
+    // process that runs between ticks is charged nothing and one a tick
+    // lands on is charged the whole tick, as Linux's tick accounting does.
+    // The child pair is what the children that have exited used, added when
+    // each exits. A zeroed record has used nothing, so a fork child starts at
+    // zero; execve keeps them.
+    cpu_user_ticks: usize;
+    cpu_system_ticks: usize;
+    cpu_children_user_ticks: usize;
+    cpu_children_system_ticks: usize;
+    // GitHub issue #1172: setitimer's ITIMER_REAL. itimer_real_due is the
+    // absolute generic-counter time of the next SIGALRM, 0 while disarmed;
+    // the interval is kept in ticks for the rearm and in microseconds for
+    // getitimer, so the value reported is the value set. Written by the
+    // process's own setitimer and by whichever core's tick fires it. A zeroed
+    // record is disarmed, so a fork child starts without a timer, as on
+    // Linux; execve keeps it, as on Linux.
+    itimer_real_due: u64;
+    itimer_real_interval_ticks: u64;
+    itimer_real_interval_us: u64;
+}
+
+struct ProcessTimeCell {
+    private part: ProcessTimePart;
+}
+
+// The accessor: the only function that returns the part.
+
+inline fn scheduled_process_time_live_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        handle: ProcessHandle)
+        -> &mut ProcessTimePart @ &scheduled_process_run_lock !{unsafe} {
+    return &scheduled_process_record_live_locked(guard, handle).time.part;
+}
+
+// For a record that the caller has already, so that it is looked up once.
+// These copy: the compiler refuses to return a part that is lent from a record
+// view, because it is tied to that view and not to the guard. However the
+// record was reached, the guard is what these ask for.
+inline fn process_itimer_real_due(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessTimeCell) -> u64 {
+    return cell.part.itimer_real_due;
+}
+
+inline fn process_itimer_real_interval_ticks(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessTimeCell) -> u64 {
+    return cell.part.itimer_real_interval_ticks;
+}
+
+// The tick's rearm or disarm.
+inline fn process_itimer_real_set_due(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessTimeCell, due: u64) {
+    cell.part.itimer_real_due = due;
+}
+
+inline fn process_cpu_time_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessTimeCell) -> ProcessCpuTime {
+    let mut time: ProcessCpuTime = { cell.part.cpu_user_ticks, cell.part.cpu_system_ticks };
+    return time;
+}
+
+inline fn process_children_cpu_time_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessTimeCell) -> ProcessCpuTime {
+    let mut time: ProcessCpuTime = { cell.part.cpu_children_user_ticks,
+                                     cell.part.cpu_children_system_ticks };
+    return time;
+}
+
+// The part as a zeroed record has it, for a record that is removed in this
+// hold.
+fn process_time_reset(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessTimeCell) {
+    cell.part.cpu_user_ticks = 0;
+    cell.part.cpu_system_ticks = 0;
+    cell.part.cpu_children_user_ticks = 0;
+    cell.part.cpu_children_system_ticks = 0;
+    cell.part.itimer_real_due = 0;
+    cell.part.itimer_real_interval_ticks = 0;
+    cell.part.itimer_real_interval_us = 0;
+}
+
+// For the debugger: no CPU runs, so none is in a hold of the run lock.
+fn process_cpu_time_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+                            cell: borrow &ProcessTimeCell) -> ProcessCpuTime {
+    let mut time: ProcessCpuTime = { cell.part.cpu_user_ticks, cell.part.cpu_system_ticks };
+    return time;
+}
+
+fn process_children_cpu_time_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+                                     cell: borrow &ProcessTimeCell) -> ProcessCpuTime {
+    let mut time: ProcessCpuTime = { cell.part.cpu_children_user_ticks,
+                                     cell.part.cpu_children_system_ticks };
+    return time;
+}

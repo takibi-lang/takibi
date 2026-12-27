@@ -9,6 +9,11 @@ GitHub issue #2325: the parts of a ProcessRecord that one authority protects
 are private to PARTS_PATH, and the compiler refuses their use elsewhere. This
 keeps the fields private and lets only the listed accessors return a part. It
 reads tracked source only and does not prove the mint or allocator protocol.
+
+GitHub issue #2135: the family links and the times are also copied out one
+field at a time, for a record that the caller has already. Those functions
+return no part, so each one that is given a cell must ask for the run lock's
+guard, or for the proof that no CPU runs.
 """
 
 import bisect
@@ -27,6 +32,8 @@ EXEC_PATH = pathlib.Path("kernel/kernel/process_exec_state.tkb")
 FIXED_PATH = pathlib.Path("kernel/kernel/process_fixed_state.tkb")
 BACKING_PATH = pathlib.Path("kernel/kernel/process_backing_state.tkb")
 HANDLE_PATH = pathlib.Path("kernel/kernel/process_handle_state.tkb")
+FAMILY_PATH = pathlib.Path("kernel/kernel/process_family_state.tkb")
+TIME_PATH = pathlib.Path("kernel/kernel/process_time_state.tkb")
 # struct -> its fields that must be private.
 PART_FIELDS = {
     "ProcessRunCell": ("part",), "ProcessSignals": ("table", "actions"),
@@ -39,6 +46,9 @@ PART_FIELDS = {
     "ProcessBackingSharedCell": ("words",), "ProcessBackingOwnCell": ("words",),
     "ProcessHandleCell": ("words",),
     "ProcessFixedCell": ("pid", "start_time_ticks", "kernel_thread", "stack_run"),
+    "ProcessFamilyCell": ("part",),
+    "ProcessFamilyFlags": ("has_parent", "orphaned", "has_first_child"),
+    "ProcessTimeCell": ("part",),
 }
 # Only their own file may call them: an owner does not say that its process
 # runs nowhere, and a whole group would show its other fields.
@@ -73,10 +83,22 @@ PART_ACCESSORS = {
         "running: borrow ProcessCurrent[process, phase]",
     "scheduled_process_identity_owned":
         "owner: borrow ScheduledProcessOwner[process]",
+    # Any run lock's guard: a probe walks a parent's children with a guard
+    # that it forges, to show what happens without the lock.
+    "scheduled_process_family_live_locked": "guard: borrow ProcessRunGuard[lock]",
+    "scheduled_process_family_found":
+        "found: sink ProcessRecordLockedView[lock, pool], "
+        "guard: borrow ProcessRunGuard[lock]",
+    "scheduled_process_time_live_locked":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
 }
+# The cells that are also read and written one field at a time.
+CELL_PARAMETERS = re.compile(r":\s*borrow\s+&(?:mut\s+)?Process(?:Family|Time)Cell\b")
+CELL_AUTHORITIES = ("guard: borrow ProcessRunGuard[", "stopped: borrow MachineStopped[")
 PART_RETURN_RE = re.compile(
-    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*(?:Process(?:Run|Exec|Identity|BackingShared|BackingOwn|Fixed|Handle)(?:Part|Cell)"
+    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*(?:Process(?:Run|Exec|Identity|BackingShared|BackingOwn|Fixed|Handle|Family|Time)(?:Part|Cell)"
     r"|ProcessSignals|ThreadGroup)\b")
+FIELD_ACCESS_RE = re.compile(r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*(?:->[^{}]*?)?\{")
 BUDGET = 0
 RAW_CALLS = Counter()
 OWNER_MINTS = Counter({name: 1 for name in (
@@ -180,7 +202,8 @@ def parts_text() -> str:
     """Every file that could name a part: the state files and process.tkb."""
     return "\n".join(path.read_text() for path in (PARTS_PATH, EXEC_PATH, FIXED_PATH, BACKING_PATH,
                                                    GROUP_PATH,
-                                                   HANDLE_PATH, PATH))
+                                                   HANDLE_PATH, FAMILY_PATH,
+                                                   TIME_PATH, PATH))
 
 
 def part_problems(text: str) -> list[str]:
@@ -199,6 +222,10 @@ def part_problems(text: str) -> list[str]:
             result.append(f"{name} returns a part of ProcessRecord and is not reviewed")
         elif not found.get(name, "").startswith(PART_ACCESSORS[name]):
             result.append(f"{name} must take `{PART_ACCESSORS[name]}`")
+    for match in FIELD_ACCESS_RE.finditer(text):
+        name, parameters = match[1], " ".join(match[2].split())
+        if CELL_PARAMETERS.search(parameters) and not parameters.startswith(CELL_AUTHORITIES):
+            result.append(f"{name} must take the guard of the run lock or MachineStopped")
     for name in PRIVATE_ACCESSORS:
         header = function_header(name, suffix=r"\b").search(text)
         if header is None or not header_is_private(header):
