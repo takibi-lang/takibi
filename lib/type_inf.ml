@@ -16902,18 +16902,23 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let has_annotation effects word = match effects with
     | Some effects -> List.mem word effects
     | None -> false in
+  let irq_guard guards loc effects ret =
+    if not (has_annotation effects Effect_rules.irq_masking_guard_annotation)
+    then guards
+    else match ret with
+      | Some ret when is_linear_type ret ->
+          add_lock_guard_types loc ret
+            { Effect_rules.rank = 0; label = "irq" } guards
+      | Some _ -> raise (TypeError (loc,
+          "irq_masking_guard annotation requires a linear returned guard type"))
+      | None -> raise (TypeError (loc,
+          "irq_masking_guard annotation requires a returned guard type")) in
   let irq_guard_types =
     List.fold_left (fun guards -> function
-      | Ast.FuncDef f when has_annotation f.effects
-                             Effect_rules.irq_masking_guard_annotation ->
-          (match f.ret_type with
-           | Some ret when is_linear_type ret ->
-               add_lock_guard_types f.def_loc ret
-                 { Effect_rules.rank = 0; label = "irq" } guards
-           | Some _ -> raise (TypeError (f.def_loc,
-               "irq_masking_guard annotation requires a linear returned guard type"))
-           | None -> raise (TypeError (f.def_loc,
-               "irq_masking_guard annotation requires a returned guard type")))
+      | Ast.FuncDef f -> irq_guard guards f.def_loc f.effects f.ret_type
+      (* GitHub issue #2740: the word of an extern was accepted and ignored. *)
+      | Ast.ExternFuncDef (_, _, ret, effects, loc) ->
+          irq_guard guards loc effects ret
       | _ -> guards) StringMap.empty prog
   in
   (* A supported linear holder carries its single stored owner's guard

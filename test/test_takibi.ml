@@ -27010,6 +27010,17 @@ fn hidden_witnessed() -> usize {
           fn silent_call2740() !{unsafe} {
             let answer: usize = unsafe { silent2740() };
             backoff2740();
+          }") ();
+       (* The word that makes a guard was ignored on an extern, too. *)
+       expect_type_error "'held' (Taken2740) is live"
+         (base ^
+         "linear view Taken2740[id: usize];
+          extern fn take2740() -> Taken2740[1] !{irq_masking_guard};
+          extern fn give2740(g: sink Taken2740[1]) !{restores_saved_irq};
+          fn held2740() !{unsafe} {
+            let held = unsafe { take2740() };
+            backoff2740();
+            unsafe { give2740(held); }
           }") ());
 
   (* The table that scripts/buildcheck_irq_wait.py reads: at each call whether

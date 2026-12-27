@@ -3563,7 +3563,8 @@ trusted rather than summarised -- in particular a `msr_daifclr_irq` inside
 it, handing the mask from `DAIF.I` to the priority mask, is not a restore.
 On an `extern fn` the word says that the call returns with IRQs masked, as a
 context switch does that resumes under the mask, and it is trusted (GitHub
-issue #2740). The word is checker-only.
+issue #2740). The word is checker-only. `irq_masking_guard` on an `extern fn`
+makes its linear result a guard, as on a function with a body.
 
 The `requires_irq_unmasked` walk joins the arms of a `match`, so one mask state
 cannot say that a function returns masked in one variant case only. Give the
