@@ -254,17 +254,103 @@ at length 6 it was the slowest model job (about 220 s).
 | `CloneReschedule` | `kernel_syscall_clone_child_return`, `kernel_syscall_resume_return`, `kernel_process_syscall_return_target`, `kernel_process_syscall_return_schedule`, `process_selected_frame_headroom`, `process_resume_admit_scheduled`, `kernel_process_schedule_reserved` | a deferred request can save the installed child frame and make the unstarted child Ready before the physical clone handoff; the reserved successor replaces it while this core still owns the Ready parent's stack | why the request is pending -- irrelevant to `StackSafety`: it changes no physical ownership, and the successor was reserved before replacement | `76054084740f` |
 | `Wait4Block` | `syscall_wait_child`, `kernel_process_block_to_idle` | a parent blocks before its child exits, with no successor | the #550 window -- modelled elsewhere: `Wait4Block.Wait4Decide`; ext2 reader admission -- irrelevant to `NoLostWakeup`: a separate wait reason serves the ext2 paths | `0bd30adec19e` |
 | `Nap` | `kernel_process_block_to_idle` | a process blocks for anything but a child's exit, with no successor | what it waits for -- irrelevant to `StackSafety`: every other wait reason blocks and wakes the same way | `b1d46bbab9a4` |
-| `Wake` | `kernel_process_tick_wake_scan` | a napping process becomes Ready wherever its stack is | the other wakers (UART, network, signal) -- irrelevant to `StackSafety`: each makes a Blocked process Ready and moves no stack | `b20467cfe211` |
+| `Wake` | `kernel_process_tick_wake_scan`, `kernel_process_tick_wake_one`, `kernel_process_uart_wake`, `kernel_process_uart_tx_wake_all`, `kernel_process_signal_wake`, `kernel_process_pipe_wake`, `kernel_process_poll_wake`, `kernel_process_futex_wake`, `kernel_process_keyed_wake_one`, `kernel_process_ext2_wake`, `kernel_process_ext2_keyed_wake`, `kernel_process_terminal_settings_wake`, `kernel_process_wait4_wake_threads` | a napping process becomes Ready wherever its stack is | which wait ends (a deadline, the terminal, a pipe, a poll, a futex, ext2, the terminal settings, a signal) -- irrelevant to `StackSafety`: each makes a Blocked process Ready and moves no stack; a signal or a sibling thread's call that ends a wait4 before the child exits -- irrelevant to `StackSafety`: the model's `Nap` then `Wake` gives the same states, since `Blocked` differs from `Napping` only in what `ChildExit` does to it and the wake comes first | `1c880768d8b2` |
 | `ChildExit` | `kernel_process_child_exit`, `kernel_syscall_exit_current_process`, `kernel_syscall_exit_current_process_frame`, `kernel_syscall_exit_child_after_fds`, `signal_return_exit` | the child becomes a zombie and wakes a Blocked parent, leaving it Ready with its continuation; the core still stands on the zombie's stack. The exit runs from a syscall or, since #949, from the return-to-EL0 hook after `SwitchComplete` has settled the core on the process's stack: the same `Settled` state the action requires. A framed syscall exit completes descriptor teardown before publishing the zombie | TCP lock wait that switches directly to a successor -- modelled elsewhere: `StackOwnership.SwitchAway`; TCP lock wait with no successor, including the selected EL0 signal return's reserved TaskMutex park through the idle departure (#1481) -- modelled elsewhere: `StackOwnership.Nap`; zombie draining -- guarded: `scheduled_process_exited_take` fail-stops with `reap-on-owned-stack`; SIGCHLD -- irrelevant to `StackSafety`: it moves no stack and no core's current process; CPU-time accounting (#1309) -- irrelevant to `StackSafety`: it adds to counters under the run lock and moves no stack; the init-child exit log line (#887) -- irrelevant to `StackSafety`: it only reads the record under the run lock and writes the log | `df2b51f7706e` |
 | `ChildExitStart` | `kernel_process_child_exit` | the same exit reserving the woken parent for this core at once, only when no core owns the parent's stack; `Commit` makes it current | affinity -- irrelevant to `StartsOnFreeStack`: it only forbids some starts, and the model already allows each one it forbids; a process asleep in the kernel is not taken as the successor (#1768) -- irrelevant to `StartsOnFreeStack`: the direct start is of a parent in wait4, which waits at EL0; CPU-time accounting (#1309) -- irrelevant to `StartsOnFreeStack`: it adds to counters under the run lock and starts nothing | `65ece652b38f` |
 | `ChildExitHandoff` | `kernel_process_child_exit` | the same exit taking, in the same hold, another Ready process whose stack no core owns (a parent not in wait4, or `kernel_process_next_ready`'s successor) and reserving it for this core; a parent the exit wakes is not taken there (#1831); `Commit` makes it current | affinity -- irrelevant to `StartsOnFreeStack`: it only forbids some takes, and the model already allows each one it forbids; a successor asleep in the kernel, whatever its wait reason (#1768) -- irrelevant to `StartsOnFreeStack`: it is released Ready instead and the core idles, which `ChildExit` covers; CPU-time accounting (#1309) -- irrelevant to `StartsOnFreeStack`: it adds to counters under the run lock and starts nothing | `65ece652b38f` |
 | `IdleEnter` | `kernel_process_stack_idle_complete`, `kernel_process_stack_idle_blocked`, `kernel_idle_exit_reenter`, `kernel_idle_block_reenter` | a core with no current process moves to its idle stack and releases the one it stood on; the reenter resets the idle stack's preempt word (#1381) | the orphan check in the same hold (#1310) -- modelled elsewhere: `OrphanReap.ChildLeave`; the parked `kernel_activity` word (#1322) -- irrelevant to `StackSafety`: a diagnostic byte in the record under the run lock, it moves no stack | `c8f56ceb8b74` |
-| `Wait4Reap` | `kernel_syscall_wait4_deliver` | the parent reaps once the child's stack is free | which process reaps (a deferred reap, an exiting parent's drain) -- guarded: `scheduled_process_exited_take` fail-stops with `reap-on-owned-stack` | `3b65c0f24f35` |
+| `Wait4Reap` | `kernel_syscall_wait4_deliver`, `kernel_process_reap_claim` | the parent reaps once the child's stack is free | which process reaps (a deferred reap, an exiting parent's drain) -- guarded: `scheduled_process_exited_take` fail-stops with `reap-on-owned-stack` | `e6ca02bad419` |
 | `LeaveBegin` | `kernel_process_core0_leave_excluded`, `kernel_process_migrate_current` | a running process stops being its core's current process and stays Running | why it leaves (affinity or the tick) -- irrelevant to `StackSafety`: the model lets a running process leave at any step, which covers every reason; syscall affinity re-admission -- irrelevant to `StackSafety`: it leaves both the current process and physical stack owner unchanged, and a committed departure still leaves the outgoing stack held through `LeaveComplete` | `e0c29fa207e8` |
 | `LeaveComplete` | `kernel_process_stack_idle_yield`, `kernel_idle_yield_reenter` | on the idle stack, the process the core stood on is made Ready and its stack released; the reenter resets the idle stack's preempt word (#1381) | the parked `kernel_activity` word (#1322) -- irrelevant to `StackSafety`: a diagnostic byte in the record under the run lock, it moves no stack | `bb1717787623` |
 | `InterruptDepart` | `kernel_process_stack_interrupt_depart` | an interrupt from EL0 moves the core to its IRQ stack and releases the interrupted process's stack; the process stays current and Running, and `SwitchComplete` takes it back at the return; the generated entry zeroes the IRQ stack's preempt word (#1382, `IRQ_ENTRY_RESETS`) | which interrupt it was -- irrelevant to `StackSafety`: every lower-EL IRQ enters through the same hook; the parked `kernel_activity` word (#1322) -- irrelevant to `StackSafety`: a diagnostic byte in the record under the run lock, it moves no stack | `9a5f7392c3b9` |
 | `TickLeave` | `kernel_process_tick_leave_excluded`, `kernel_idle_tick_reenter` | inside that interrupt, a process that may no longer run here is made Ready, its stack already free, and the core idles; the reenter resets the idle stack's preempt word (#1381, `TICK_IDLE_RESETS`) | why it may not run here (its mask), including the spread test hook, and the hook's observation after Ready publication -- irrelevant to `StackSafety`: the model lets it leave at any interrupt, and the observation changes neither stack ownership nor process state | `e6fc10847bbb` |
 | `PreemptEL1` | `kernel_tick`, `kernel_process_stack_switch_complete` | a tick taken at EL1 inside a syscall leaves the process Ready while this core still owns and stands on its stack, which still holds live kernel frames; the release is `SwitchComplete`'s, at the return into the successor, and the core that takes the process takes the stack (GitHub issue #992) | that an EL1 switch is produced only inside the stage 8 window or the stage 9 (c) real window around /bin/protocol-trace's ext2 reads (`kernel/kernel/el1_preempt_scenario.tkb`) -- irrelevant to `StackSafety`: outside it `kernel_tick`'s El1 branch requests a reschedule, taken at the syscall return as `SwitchAway`, so the kernel's behaviours are a subset of the model's, and /bin/protocol-trace's window replays the real ones; the tick's CPU-time charge (#1309) -- irrelevant to `StackSafety`: it adds to a counter under the run lock, on both levels, and changes no state, owner or current process; the tick's note of the wall clock (#2165) -- irrelevant to `StackSafety`: one atomic word raised to the current second, which no switch reads; the El1 frame's registers -- irrelevant to `StackSafety`: the frame type (`FrameRef[process, ExceptionLevel::El1]`) keeps deliveries out of it, and no register moves a stack; the preempt count the switch leaves on the preempted stack (#638 slices 2 and 3: a per-stack word, zero at a switch and checked zero at the resume) -- irrelevant to `StackSafety`: a word on that stack's own run, it moves no stack; the consult's refusal of a tick that interrupted a masked priority mask, and the El1 resume's stop on a masked shadow (#638 stage 9) -- irrelevant to `StackSafety`: a refusal only removes switches, and the stop moves no stack; the real window's cross-CPU phase (#638 stage 9), whose switch marks a per-CPU flag and whose resume on another CPU counts -- irrelevant to `StackSafety`: the model's PreemptEL1 already lets any core take the process and its stack, and the flag and counter move no stack | `b0cd1447044a` |
+
+The kernel state behind the model, checked against the compiled kernels
+(`docs/MODEL_STATE_CHECK.md`, #2141):
+
+| Variable | Kernel state | Changed in |
+| --- | --- | --- |
+| `state` | `ProcessStateCell.value` | hold of `ProcessRunGuard` |
+| `reapPending` | `ProcessStateCell.value` | hold of `ProcessRunGuard` |
+| `current` | `ExecutionState.current_handle`, `ExecutionState.current_live` | hold of `ProcessRunGuard` |
+| `stands` | `ExecutionState.stack_handle`, `ExecutionState.stack_live` | hold of `ProcessRunGuard` |
+| `owner` | `ProcessSchedulePart.stack_owner_word` | hold of `ProcessRunGuard` |
+| `reserved` | none: a linear reservation token in the reserving function's locals | - |
+| `interrupted` | none: the CPU's exception level | - |
+| `idleRaised` | none: the preempt word on the idle stack, written by the compiler's preempt-count sequences | - |
+| `irqRaised` | none: the preempt word on the IRQ stack, written by the generated exception entry | - |
+
+These functions write that state for their caller, so their callers are the
+writers the tables must name:
+
+| Accessor | Why its callers are the writers |
+| --- | --- |
+| `execution_current_set_handle` | the one store of the current handle; the caller decides which process is current |
+| `execution_current_set_live` | the one store of the current live bit; the caller decides whether the core has a current process |
+| `execution_stack_set_handle` | the one store of the physical stack's handle; the caller has moved, or is about to move, the stack |
+| `execution_stack_set_live` | the one store of the physical stack's live bit; the caller decides |
+| `process_schedule_set_stack_owner_of` | the stack owner word by handle; the caller decides the core |
+| `scheduled_process_block` | a transition on a `Running` token; the caller decides to block |
+| `scheduled_process_yield` | a transition on a `Running` token; the caller decides to give the process up |
+| `scheduled_process_wake` | a transition on a `Blocked` token; the caller decides what woke it |
+| `scheduled_process_wake_keeping_wait4` | a transition on a `Blocked` token, keeping the wait4 continuation |
+| `scheduled_process_exit` | a transition on a `Running` token; the caller decides to exit |
+| `scheduled_process_exited_take` | takes an `Exited` record for one reaper; the caller decides to reap |
+| `scheduled_process_cancel_clone` | a transition on a `Constructing` token; the caller decides the clone failed |
+| `scheduled_process_finish_clone` | a transition on a `Constructing` token; the caller installs the child's frame |
+| `scheduled_process_publish` | the new record becomes `Constructing`; the caller is creating it |
+| `scheduled_process_start_publish` | a transition on a `Ready` token; the caller decides to start it |
+| `scheduled_process_record_reset` | writes a record free before its removal; the caller decides to remove |
+| `scheduled_process_slot_remove` | zeroes and frees a record; the caller decides to remove |
+| `process_pool_alloc_held` | zeroes a new slot that nothing names yet; the caller is creating a record |
+| `kernel_process_yield_handle` | yields the process a handle names; the caller decides which one |
+| `scheduled_process_start_on` | a transition on a `Ready` token; the caller decides to start it |
+| `scheduled_process_start_observed` | the same start with its queue removal and note; the caller decides to start it |
+| `scheduled_process_probe_start` | the same start for a probe's own process; the probe decides |
+| `execution_current_set_live_here` | takes the run lock around the one store; the caller decides |
+
+These write that state and perform no action of the model:
+
+| Writes with no action | Variables | Why it needs none | Reviewed |
+| --- | --- | --- | --- |
+| `kernel_process_clone_begin` | `state` | irrelevant to `StackSafety`: it creates the child's record as Constructing, the state `Init` already gives the child | `0d171c03f4eb` |
+| `kernel_process_clone_rollback` | `current`, `state` | irrelevant to `StackSafety`: a clone that fails gives the parent back as current on its own stack and removes the child, which is the state before `CloneBegin` | `1838105ef733` |
+| `kernel_process_secondary_start_reserved` | `state` | irrelevant to `StackSafety`: a reservation given back returns the record to Ready with no stack or current process changed, which is the state before `Reserve` | `863e058125cb` |
+| `kernel_process_exit_reserved` | `state`, `reapPending` | irrelevant to `StackSafety`: a refused reservation gives the successor back Ready, holding no stack and nobody's reserved successor, and the successor's wait4 marker is consumed only after the reservation checked the child's stack | `0968a31ec168` |
+| `kernel_process_schedule_cancel_reserved` | `state` | irrelevant to `StackSafety`: a reservation given back returns the record to Ready with no stack or current process changed, which is the state before `Reserve` | `b0fff4ba3d9f` |
+| `kernel_process_ext2_drain_land` | `state` | irrelevant to `StackSafety`: a resuming record becomes plainly Running, the same model state | `e99baa2f6d46` |
+| `scheduled_process_alloc_pending` | `state` | irrelevant to `StackSafety`: it creates, rolls back or removes a record that no core runs and no stack owner names, outside the processes `Init` starts with | `7cbc1485c16f` |
+| `scheduled_process_alloc_unpublished` | `state`, `owner` | irrelevant to `StackSafety`: it creates, rolls back or removes a record that no core runs and no stack owner names, outside the processes `Init` starts with | `1384554bfbb2` |
+| `scheduled_process_alloc_finish` | `state`, `owner` | irrelevant to `StackSafety`: it creates, rolls back or removes a record that no core runs and no stack owner names, outside the processes `Init` starts with | `608b6ed043a1` |
+| `scheduled_process_alloc_abandon` | `state`, `owner` | irrelevant to `StackSafety`: it creates, rolls back or removes a record that no core runs and no stack owner names, outside the processes `Init` starts with | `ae54a4c41035` |
+| `scheduled_process_reap_remove_record` | `state`, `owner` | irrelevant to `StackSafety`: it removes a record already taken for its reap (`Wait4Reap`), which no model action reads | `d2f0a829cfef` |
+| `scheduled_process_alloc_boot_thread` | `state`, `owner` | irrelevant to `StackSafety`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `c726f5182c87` |
+| `kernel_process_init_publish` | `state`, `owner` | irrelevant to `StackSafety`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `d1c7a0423644` |
+| `kernel_process_boot_handoff` | `state`, `current`, `stands`, `owner` | irrelevant to `StackSafety`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `aafc8eeecec8` |
+| `kernel_process_execution_reset` | `current`, `stands` | irrelevant to `StackSafety`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `cebf5ff911a3` |
+| `kernel_process_start_handle` | `state`, `stands`, `owner` | irrelevant to `StackSafety`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `81faf44f5733` |
+| `scheduled_process_release_every_process` | `state`, `owner` | irrelevant to `StackSafety`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `de448b480cc4` |
+| `fd_refcount_contention_probe` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `f775e8c91d93` |
+| `kernel_process_clone_unselectable_probe` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `b6dc450ec7c9` |
+| `kernel_process_execution_observation_probe_held` | `current`, `stands` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `0bbd5f9803eb` |
+| `kernel_process_exit_continuation_probe` | `state`, `current` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `bee246ed2659` |
+| `kernel_process_exit_waiter_probe` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `b158df60a977` |
+| `kernel_process_fanout_probe` | `current` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `9f1552b219a5` |
+| `kernel_process_probe_run_to_exit_locked` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `aec3dba5ecf1` |
+| `kernel_process_ready_order_probe` | `state`, `owner` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `30e9c425a569` |
+| `kernel_process_scheduler_probe_stack_arrive` | `stands`, `owner` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `4f526cdd1251` |
+| `kernel_process_scheduler_probe_stack_depart` | `stands`, `owner` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `5aa6b443f8b1` |
+| `kernel_process_stack_owner_probe` | `owner` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `b06e1c41b6fb` |
+| `kernel_process_scheduler_probe` | `current` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `1b104ffcfcf5` |
+| `scheduled_process_probe_root_acquire` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `c2e072e6876b` |
+| `scheduled_process_probe_cycle` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `cefee0c77e4c` |
+| `scheduled_process_probe_cycle_locked` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `17137a86e9af` |
+| `scheduled_process_probe_publish_ready` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `2e191e21f4f1` |
+| `scheduled_process_probe_root_release` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `6649aa3ae1ed` |
+| `scheduled_process_probe_second_reaper` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `a91086102ece` |
+| `scheduled_process_probe_slot_release` | `state`, `owner` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `f89d9f702dc4` |
+| `scheduled_process_probe_start_and_yield` | `state` | irrelevant to `StackSafety`: a boot probe or contention fixture on records it made itself, which stand for no model process | `28111f5ad97d` |
 
 `CloneParentExclusive` covers the interval from `CloneBegin` to
 `CloneFinish`: the constructing child's parent stack is owned by the
@@ -764,10 +850,46 @@ continuation skipped uncounted" is that shape.
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Reserve` | `kernel_log_reserve` | one compare-swap on the head takes k sequences, retried from the value a failed swap observed | the head's load before the swap -- irrelevant to `NoDoubleOwner`: only the swap decides, the load seeds its expected value | `664373e50e73` |
-| `Claim`, `Refuse` | `kernel_log_claim`, `kernel_log_previous_done`, `kernel_log_discard_slots` | the occupant's load, the compare-swap from it to (s, Reserved) when it is finished and older or Free, and on refusal the claimed slots Discarded and the record's sequences counted in `kernel_log_discarded` | the reserving core in the state word -- irrelevant to `NoTornRead`: the reader compares whole words, so a further field only narrows what matches | `500b90a7a4b6` |
+| `Claim`, `Refuse` | `kernel_log_reserve`, `kernel_log_claim`, `kernel_log_previous_done`, `kernel_log_discard_slots` | the occupant's load, the compare-swap from it to (s, Reserved) when it is finished and older or Free, and on refusal the claimed slots Discarded and the record's sequences counted in `kernel_log_discarded` | the reserving core in the state word -- irrelevant to `NoTornRead`: the reader compares whole words, so a further field only narrows what matches | `d0497f7b4b7c` |
 | `Write` | `kernel_log_write` | each slot's text words, then the first slot's tick and metadata, all before the commit | packing the staged line's bytes into words -- irrelevant to `NoTornRead`: the model's text is one value per slot and each word store lands in its own slot | `a6219164dcb9` |
 | `Commit`, `CommitLost` | `kernel_log_commit`, `kernel_log_discard` | release compare-swap (s, Reserved) to (s, Committed), continuations first and the first slot last; a failed swap is counted in `kernel_log_commit_lost` | giving a whole token up (`kernel_log_discard`) -- modelled elsewhere: `Refuse` | `4d5dbf682033` |
 | `ReadHead`, `HeadCopy`, `HeadCheck`, `ContCopy`, `ContCheck` | `kernel_log_snapshot_build`, `kernel_log_snapshot_record`, `kernel_log_slot_view`, `kernel_log_still`, `kernel_log_copy_slot_text` | the first slot's acquire load and classification, the text copy, its re-load; each continuation's load, copy and re-load; Discarded skipped as reported, anything else counted lost | records of more than two slots -- irrelevant to `NoTornRead`: each further continuation is the same `ContCopy`, `ContCheck` pair on its own slot; the snapshot's headers and timestamp formatting -- irrelevant to `NoTornRead`: derived from fields read between the two loads | `6e3e4023133b` |
+The ring's shared words, checked against the compiled kernels
+(`docs/MODEL_STATE_CHECK.md`, #2141):
+
+| Variable | Kernel state | Changed in |
+| --- | --- | --- |
+| `head` | `kernel_log_head` | one atomic read-modify-write |
+| `word` | `kernel_log_slots` | one atomic read-modify-write |
+| `word` | `kernel_log_owner` | hold of `LogReservation` |
+| `text` | `kernel_log_text`, `kernel_log_ticks`, `kernel_log_meta` | hold of `LogReservation` |
+| `reported` | `kernel_log_discarded` | one atomic read-modify-write |
+| `reported` | `kernel_log_last_discarded` | one atomic operation |
+| `wpc` | none: each writer's program counter | - |
+| `wseq` | none: the writer's reservation token and locals | - |
+| `wk` | none: the writer's reservation token and locals | - |
+| `wi` | none: the writer's loop locals | - |
+| `rpc` | none: the reader's program counter | - |
+| `rnext` | none: the reader's cursor, in its locals | - |
+| `rspan` | none: the reader's locals | - |
+| `copyH` | none: the reader's copy | - |
+| `copyC` | none: the reader's copy | - |
+| `returned` | none: ghost, what the reader returned | - |
+| `tornReturned` | none: ghost, for `NoTornRead` | - |
+| `needless` | none: ghost, for `NoNeedlessRefusal` | - |
+
+| Accessor | Why its callers are the writers |
+| --- | --- |
+| `kernel_log_head_advance` | the head's one compare-swap; the caller reserves |
+| `kernel_log_note_given_up` | a writer's report of the sequences it gave up; the caller refuses or discards |
+
+These write that state and perform no action of the model, or one of another row:
+
+| Writes with no action | Variables | Why it needs none | Reviewed |
+| --- | --- | --- | --- |
+| `kernel_log_init` | `head`, `word`, `reported` | irrelevant to `NoTornRead`: the boot reset, before any other CPU writes or reads, and the model starts at `Init` | `fcaa8be8c7de` |
+| `kernel_log_discard` | `reported` | modelled elsewhere: `LogRing.Refuse` | `739dbb1fd22b` |
+
 Slice 4 adds the table when the ring code lands (`Reserve`, `Claim`,
 `Refuse` to the reservation function; `Write` to the token's text writes;
 `Commit` to the commit; the reader's actions to the syslog and DDB
@@ -1279,6 +1401,11 @@ together. Three things keep them in step:
    whose digest moved, old and new (#1029). The
    stamp says only "look again", not what is wrong, and it fires whether or
    not any test exercises the change.
+4. **Writers and steps, for a model with a state table** (StackOwnership and
+   LogRing, #2141). The build compares the table with what every compiled
+   function writes: a function that writes the state and is in no table
+   fails, and so does a step that writes in two lock holds.
+   docs/MODEL_STATE_CHECK.md has the rules and their limits.
 
 ## AsidRollover.tla -- address-space numbers across a rollover (#2458, #2373)
 

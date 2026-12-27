@@ -3018,6 +3018,15 @@ $(MODEL_MAP_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_DIR)/mo
 	python3 scripts/buildcheck_model_function_map.py $(MODEL_MAP_TABLES)
 	@touch $@
 
+## kernel/models/README.md's state tables against what each function of both
+## kernels writes and how it holds the lock around it (GitHub issue #2141,
+## docs/MODEL_STATE_CHECK.md), from the compiler's skeleton facts.
+MODEL_STATE_FACTS = $(KERNEL_QEMU_MAIN_O).facts/skeleton.tsv $(KERNEL_RPI5_MAIN_O).facts/skeleton.tsv
+MODEL_STATE_STAMP = $(KERNEL_DIR)/build/model_state.ok
+$(MODEL_STATE_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_DIR)/models/README.md $(wildcard $(KERNEL_DIR)/models/*.tla) scripts/buildcheck_model_state.py scripts/buildcheck_model_function_map.py scripts/pass_line.py
+	python3 scripts/buildcheck_model_state.py $(MODEL_STATE_FACTS)
+	@touch $@
+
 ## GitHub issue #1586: every lock guard type held across the in-place sleep
 ## is on the reviewed list in the script, from both kernels' facts.
 SLEEP_HELD_GUARDS_STAMP = $(KERNEL_DIR)/build/sleep_held_guards.ok
@@ -3134,7 +3143,7 @@ $(FRAME_API_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_DIR)/RA
 	@touch $@
 
 .PHONY: _kernelbuild
-_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _kernel-memory-map-check $(MODEL_MAP_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(IRQ_WAIT_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP) $(USE_CLOSURE_STAMP) $(IR_COVERAGE_STAMP)
+_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _kernel-memory-map-check $(MODEL_MAP_STAMP) $(MODEL_STATE_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(IRQ_WAIT_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP) $(USE_CLOSURE_STAMP) $(IR_COVERAGE_STAMP)
 	python3 scripts/buildcheck_kernel_asm_entries.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv
 	python3 scripts/check_probe_visit_latch.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 	python3 scripts/buildcheck_copyout_caller_inventory.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv

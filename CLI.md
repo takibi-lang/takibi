@@ -103,6 +103,7 @@
 | `percpu.tsv` | each access to a plain per-CPU field, and whether an interrupt or an nmi function can meet it (#2182, #2562) |
 | `mints.tsv` | each type that is an authority to access memory, with the reason, then every literal of a linear or affine type (#2137) |
 | `overflow.tsv` | each checked arithmetic site and its operand facts |
+| `skeleton.tsv` | each function's blocks, writes and calls, for the model state check (docs/MODEL_STATE_CHECK.md) |
 | `rangeobl` | SMT-LIB obligations and size-omissions.tsv (docs/RANGE_OBLIGATIONS.md) |
 | `structs.tsv` | every struct's LLVM field offsets, then its .size and .members |
 | `frame-offsets.inc` | each exception frame's offsets as GAS .equ constants |

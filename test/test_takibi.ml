@@ -38517,6 +38517,93 @@ let raw_lend_tests =
          return use_in(&p.q); }"));
 ]
 
+(* GitHub issue #2141: --facts skeleton.tsv, which the model state check
+   reads (docs/MODEL_STATE_CHECK.md). It asks what each function writes and
+   through which parameter, what a call's arguments refer to, and where a
+   value of a guard's type is given up. *)
+let skeleton_tests = [
+  Alcotest.test_case "writes, argument places, escapes and consumes" `Quick
+    (fun () ->
+      let source = Filename.temp_file "skeleton" ".tkb" in
+      let object_file = source ^ ".o" and facts = source ^ ".facts" in
+      Fun.protect ~finally:(fun () -> List.iter (fun path ->
+        try Unix.unlink path with Unix.Unix_error _ -> ())
+        [source; object_file]) (fun () ->
+        Out_channel.with_open_bin source (fun oc -> output_string oc
+          {|struct no_copy AtomicWord { private value: usize; }
+struct Cell2141 { value: usize; }
+struct Row2141 { cell: Cell2141; spare: usize; }
+let mut rows2141: [Row2141; 4];
+let mut word2141: AtomicWord;
+linear struct Guard2141[n: usize] { private flags: usize; }
+fn take2141() -> Guard2141[0] !{unsafe} {
+    let mut g: Guard2141[0] = unsafe { { 0 } };
+    return g;
+}
+fn end2141(g: sink Guard2141[n]) {}
+fn set2141(cell: &mut Cell2141, value: usize) { (*cell).value = value; }
+fn leaf2141() {}
+fn entry2141() -> usize !{unsafe} {
+    let g = take2141();
+    unsafe { set2141(&rows2141[1].cell, 3); }
+    unsafe { rows2141[2].spare = 4; }
+    atomic_word_store(&word2141, 1);
+    let old: usize = atomic_word_fetch_add(&word2141, 1);
+    let f: fn() = leaf2141;
+    f();
+    end2141(g);
+    return old;
+}
+|});
+        let compiler = takibi_cli_path () in
+        let stdout, stdin, stderr = Unix.open_process_args_full compiler
+          [| compiler; source; "--facts"; facts; "--internal-allow-unused";
+             "-o"; object_file |] (Unix.environment ()) in
+        close_out_noerr stdin;
+        let out = read_all stdout and err = read_all stderr in
+        if Unix.close_process_full (stdout, stdin, stderr) <> Unix.WEXITED 0 then
+          Alcotest.failf "compiler failed: %s" (out ^ err);
+        let lines =
+          In_channel.with_open_bin (Filename.concat facts "skeleton.tsv")
+            In_channel.input_all
+          |> String.split_on_char '\n' |> List.filter ((<>) "") in
+        Alcotest.(check string) "format line"
+          "# takibi skeleton, format 1; see docs/MODEL_STATE_CHECK.md"
+          (List.hd lines);
+        let body name =
+          let rec skip = function
+            | [] -> Alcotest.failf "no function %s" name
+            | line :: rest ->
+                (match String.split_on_char '\t' line with
+                 | "F" :: key :: _ when key = name -> rest
+                 | _ -> skip rest) in
+          let rec take = function
+            | line :: rest when not (String.starts_with ~prefix:"F\t" line) ->
+                String.split_on_char '\t' line :: take rest
+            | _ -> [] in
+          take (skip lines) in
+        let rows name = body name
+          |> List.filter (fun row -> List.hd row <> "B") in
+        let check_rows name expected =
+          Alcotest.(check (list (list string))) name expected (rows name) in
+        Alcotest.(check bool) "a struct says what it holds by value" true
+          (List.mem "S\tRow2141\tcell\tCell2141" lines);
+        (* A write through a parameter starts at that parameter. *)
+        Alcotest.(check bool) "parameter write" true
+          (List.mem ["W"; "store"; "p:0/Cell2141.value"; "-"] (rows "set2141"));
+        check_rows "entry2141" [
+          ["C"; "take2141"];
+          ["R"; "Guard2141"];
+          ["C"; "set2141"; "g:rows2141/Row2141.cell"; "-"];
+          ["W"; "store"; "g:rows2141/Row2141.spare"; "-"];
+          ["W"; "astore"; "g:word2141"; "-"];
+          ["W"; "rmw"; "g:word2141"; "-"];
+          ["V"; "leaf2141"];
+          ["I"];
+          ["X"; "Guard2141"];
+          ["C"; "end2141"; "-"] ]))
+]
+
 (* GitHub issue #2137: a literal that makes an authority from nothing needs
    `unsafe`. The compiler derives which types are authorities (Ir_mint). *)
 let mint_tests =
@@ -54518,6 +54605,7 @@ let named_groups_unisolated = [
   "raw-lend", raw_lend_tests;
   "raw-read", raw_read_tests;
   "mint", mint_tests;
+  "skeleton", skeleton_tests;
   "raw-write", raw_write_tests;
   "declaration-rules", declaration_rule_tests;
   "use_resolver", use_resolver_tests;

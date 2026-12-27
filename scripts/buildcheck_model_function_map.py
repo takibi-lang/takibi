@@ -4,6 +4,10 @@
 Usage: buildcheck_model_function_map.py [--restamp] <qemu main.o>.facts/callgraph.tsv
                                                     <rpi5 main.o>.facts/callgraph.tsv
 
+A "Writes with no action" row (GitHub issue #2141,
+scripts/buildcheck_model_state.py) is stamped with the hash of its one
+function.
+
 GitHub issues #601, #616 and #617. kernel/models/README.md maps each model action
 to the Takibi functions it abstracts, and says what the action keeps and
 what it drops. The model and the code are never compiled together, so this
@@ -108,6 +112,10 @@ UNMAPPED_CALLERS = {
 }
 SITE_MARK_RE = re.compile(r"^\s*// model action: `(\w+)\.(\w+)`\s*$")
 ACTIVITY_NAME = "kernel_activity_name"
+# The heading of the table of functions that write a model's state and
+# perform no action of it; buildcheck_model_state.py reads what they say,
+# and their Reviewed stamps are kept here with the action rows' (#2141).
+NO_ACTION_HEADER = "Writes with no action"
 
 
 class Program:
@@ -155,17 +163,36 @@ def read_tables(paths: list[str]) -> list[dict]:
     return rows
 
 
-def table_rows(text: str) -> list[tuple[str, list[str]]]:
-    """(model, cells) for every action row, model from the section heading."""
+def model_tables(text: str) -> list[tuple[str, str, list[str], str]]:
+    """(model, the table's first heading, cells, line) for every row whose
+    first cell is backquoted, the model from the section heading."""
     rows = []
-    model = None
-    for line in text.splitlines():
+    model = header = None
+    for line in text.splitlines(keepends=True):
         heading = SECTION_RE.match(line)
         if heading:
             model = heading.group(1)
+        if not line.startswith("|"):
+            header = None
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if header is None:
+            header = cells[0]
         elif line.startswith("| `") and model:
-            rows.append((model, [c.strip() for c in line.strip("|").split("|")]))
+            rows.append((model, header, cells, line))
     return rows
+
+
+def table_rows(text: str) -> list[tuple[str, list[str]]]:
+    """(model, cells) for every action row."""
+    return [(model, cells) for model, header, cells, _ in model_tables(text)
+            if header == "Action"]
+
+
+def writer_rows(text: str) -> list[tuple[str, list[str]]]:
+    """(model, cells) for every 'Writer with no action' row (#2141)."""
+    return [(model, cells) for model, header, cells, _ in model_tables(text)
+            if header == NO_ACTION_HEADER]
 
 
 def defined_names(tla: str) -> set[str]:
@@ -348,6 +375,27 @@ def reservation_errors(readme_rows: list[tuple[str, list[str]]],
     return errors
 
 
+def writer_row_errors(cells: list[str], program: Program,
+                      reviewed: dict[str, str] | None = None) -> list[str]:
+    """A 'no action' row's stamp is the digest of the one function it names."""
+    if len(cells) != 4:
+        return [f"{cells[0]} has {len(cells)} cells, not 4"]
+    names = NAME_RE.findall(cells[0])
+    if len(names) != 1 or not program.defined(names[0]):
+        return [f"{cells[0]} must name one function that a compiled kernel "
+                "defines"]
+    stamp = f"`{row_hash(names, program)}`"
+    name = names[0]
+    if cells[3] != stamp or (reviewed is not None
+                             and reviewed.get(name) != program.digest(name)):
+        return [f"{cells[0]}: it changed since its 'no action' row was "
+                f"reviewed ({cells[3]}, now {stamp}; {name}: "
+                f"{(reviewed or {}).get(name, '(not recorded)')} -> "
+                f"{program.digest(name)}). Re-read why it needs no action, "
+                "then run `make model-map-restamp`"]
+    return []
+
+
 def read_digests(text: str) -> dict[str, str]:
     """name -> digest as last reviewed, from function_map_digests.tsv."""
     out = {}
@@ -358,9 +406,12 @@ def read_digests(text: str) -> dict[str, str]:
     return out
 
 
-def write_digests(readme_rows: list[tuple[str, list[str]]], program: Program) -> str:
+def write_digests(readme_rows: list[tuple[str, list[str]]], program: Program,
+                  writers: list[tuple[str, list[str]]] = ()) -> str:
     names = sorted({name for _, cells in readme_rows if len(cells) == 5
-                    for name in stamped_names(cells)})
+                    for name in stamped_names(cells)}
+                   | {name for _, cells in writers
+                      for name in NAME_RE.findall(cells[0])})
     return ("# Written by `make model-map-restamp` (GitHub issue #1029): each\n"
             "# function a kernel/models/README.md row stamps, and its digest as\n"
             "# reviewed. Do not edit by hand.\n"
@@ -376,15 +427,19 @@ def moved_names(cells: list[str], program: Program, reviewed: dict[str, str]) ->
 
 
 def restamp(text: str, program: Program) -> str:
-    lines = []
-    for line in text.splitlines(keepends=True):
-        if line.startswith("| `"):
-            cells = line.rstrip("\n").strip("|").split("|")
-            if len(cells) == 5:
-                cells[4] = " `" + row_hash(stamped_names(cells), program) + "` "
-                line = "|" + "|".join(cells) + "|\n"
-        lines.append(line)
-    return "".join(lines)
+    stamped = {}
+    for _, header, cells, line in model_tables(text):
+        if header == "Action" and len(cells) == 5:
+            names = stamped_names(cells)
+        elif header == NO_ACTION_HEADER and len(cells) == 4:
+            names = NAME_RE.findall(cells[0])
+        else:
+            continue
+        parts = line.rstrip("\n").strip("|").split("|")
+        parts[-1] = " `" + row_hash(names, program) + "` "
+        stamped[line] = "|" + "|".join(parts) + "|\n"
+    return "".join(stamped.get(line, line)
+                   for line in text.splitlines(keepends=True))
 
 
 def changed(rows: list[dict], name: str, column: str, value) -> list[dict]:
@@ -554,6 +609,21 @@ def controls_fail(tla_defs: dict[str, set[str]], rows: list[dict],
     return failed
 
 
+def writer_controls(rows: list[dict],
+                    writers: list[tuple[str, list[str]]]) -> list[str]:
+    """Every 'no action' row must lose its stamp when its function changes."""
+    program = Program(rows)
+    failed = []
+    for _, cells in writers:
+        names = NAME_RE.findall(cells[0])
+        if len(cells) != 4 or len(names) != 1 or not program.defined(names[0]):
+            continue
+        moved = Program(changed(rows, names[0], "body_hash", "0" * 32))
+        if not writer_row_errors(cells, moved):
+            failed.append(f"{cells[0]} keeps its stamp when it changes")
+    return failed
+
+
 def main() -> int:
     args = sys.argv[1:]
     restamping = args[:1] == ["--restamp"]
@@ -572,14 +642,22 @@ def main() -> int:
     if restamping:
         README.write_text(restamp(README.read_text(encoding="utf-8"), program),
                           encoding="utf-8")
-    readme_rows = table_rows(README.read_text(encoding="utf-8"))
+    readme = README.read_text(encoding="utf-8")
+    readme_rows = table_rows(readme)
+    writers = writer_rows(readme)
     if restamping:
-        DIGESTS.write_text(write_digests(readme_rows, program), encoding="utf-8")
+        DIGESTS.write_text(write_digests(readme_rows, program, writers),
+                           encoding="utf-8")
     reviewed = (read_digests(DIGESTS.read_text(encoding="utf-8"))
                 if DIGESTS.exists() else {})
     failed = False
     for model, cells in readme_rows:
         for error in row_errors(model, cells, tla_defs, program, reviewed):
+            print(f"ERROR model-function-map: kernel/models/README.md "
+                  f"{model}: {error}")
+            failed = True
+    for model, cells in writers:
+        for error in writer_row_errors(cells, program, reviewed):
             print(f"ERROR model-function-map: kernel/models/README.md "
                   f"{model}: {error}")
             failed = True
@@ -591,7 +669,8 @@ def main() -> int:
               "drops a path without saying why that is safe, or maps code "
               "changed since its review")
         return 1
-    if not_refused := controls_fail(tla_defs, rows, readme_rows):
+    if not_refused := (controls_fail(tla_defs, rows, readme_rows)
+                       + writer_controls(rows, writers)):
         print("FAIL model-function-map: negative control(s) "
               f"{', '.join(not_refused)} were not refused, so this check "
               "proves nothing")

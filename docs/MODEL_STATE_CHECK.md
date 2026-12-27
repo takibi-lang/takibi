@@ -1,0 +1,98 @@
+# The model state check
+
+GitHub issue #2141. `scripts/buildcheck_model_state.py` compares a TLA+
+model under `kernel/models/` with what the compiled kernel writes, and with
+the lock that it holds while it writes. `make kernelbuild` runs it on the
+skeleton facts of the QEMU and the RPi5 kernel.
+
+`buildcheck_model_function_map.py` asks that a function which a model names
+still exists and that it did not change since review. It cannot see a
+function that no row names. This check starts from the other side, from the
+state.
+
+It covers `StackOwnership.tla` and `LogRing.tla`. The other models have no
+state table yet (#2141 is open).
+
+## The tables
+
+Each covered model has these tables in its section of
+`kernel/models/README.md`, beside its action table.
+
+The state table has one row for each TLA+ variable:
+
+| Variable | Kernel state | Changed in |
+| --- | --- | --- |
+
+The kernel state is a list of globals and `Struct.field` names, or
+`none: <why>` with `-` in the last cell. A variable may have more than one
+row, and two variables may share one location (a state and its payload). The
+last cell is one of:
+
+- ``hold of `Type` ``: every write is made while a value of the guard type is
+  held, and one step does not give the hold up between its writes;
+- `one atomic read-modify-write`: every write is a read-modify-write, and a
+  step has one;
+- `one atomic operation`: a read-modify-write or an atomic store, and one in
+  a step.
+
+The accessor table names the functions that write for their caller. Their
+writes count as the caller's writes.
+
+The "Writes with no action" table names a function, the variables that it
+writes without an action of the model changing them, and why that is safe.
+The reason has one of the forms of the dropped column (modelled elsewhere,
+guarded, irrelevant to a property). The Reviewed cell is a hash of the
+function's compiled body, as in the action table, so `make
+model-map-restamp` rewrites it and a changed function asks for a new review.
+
+## What fails
+
+- a variable of the model with no state row, or a state that neither kernel
+  declares;
+- a function that writes mapped state and is not in an action row, not in the
+  "Writes with no action" table and not an accessor;
+- a function in an action row that writes a variable which none of its
+  actions changes, unless a "Writes with no action" row names that variable;
+- a write without the hold, or a write after a hold that already wrote was
+  given up;
+- a plain store, or a second read-modify-write, where the table asks for one
+  atomic operation;
+- an accessor or a "Writes with no action" row for a function that writes no
+  mapped state.
+
+Each run also plants defects and requires the check to refuse them: every
+writer is taken out of the tables in turn, a variable loses its state row, a
+hold is split between two writes, a read-modify-write becomes a plain store
+and gets a second one.
+
+## The skeleton
+
+`--facts DIR` writes `skeleton.tsv` (`lib/ir_skeleton.ml`) from the common
+IR ([COMMON_IR.md](COMMON_IR.md)). For each function it has the block graph,
+and in each block the writes, the calls with what their arguments refer to,
+and the values that a call gives or takes. It knows no model and no lock. A
+new consumer changes the first line, which names the format.
+
+A write is named by where its place starts (a global, a parameter, or
+unknown) and by the struct fields on the way. A write of a whole struct
+counts as a write of each field that the struct holds by value. A write
+that starts at a parameter counts where the function is called. A reference
+to mapped state that is stored, returned or given to an extern function
+counts as a write.
+
+## Limits
+
+- A write that a machine instruction or assembly makes is not seen.
+- A pointer that was loaded from memory, returned by a call or made from an
+  integer starts at unknown. A write through it is found only by the field
+  names of its own path, so a write of a mapped global through such a
+  pointer is not found.
+- Only writes are checked. A step that reads in one hold and writes in
+  another is not found.
+- The same instruction after a release counts as the next turn of a loop, so
+  a loop that writes one state in two holds by one instruction is not found.
+- A call is followed for its holds only when the callee is in a row of the
+  same action.
+- The check does not show that a function performs the action of its row,
+  only that the action changes what the function writes. That stays with the
+  review and the trace checks.
