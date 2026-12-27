@@ -198,6 +198,54 @@ let mints program = List.concat_map (fun (f : func) ->
     | _ [@catch_all "no literal of an owning type"] -> ());
   List.rev !sites) program.functions
 
+(* The built-ins that hand out an authority on the caller's word alone: the
+   claim of a region without the atomic, a byte region at any address, and a
+   view into a stopped pool. *)
+let trusting_builtins = [ "region_bytes_assume"; "region_of_unlocked";
+                          "__region_claim_unlocked__";
+                          "region_pool_inspect_unproven" ]
+
+let is_trusting_builtin key =
+  List.exists (fun name -> String.starts_with ~prefix:name key) trusting_builtins
+
+let rec type_name t = match Ir_lower.shape t with
+  | TypeNamed n | TypeIndexed (n, _) | TypeView (n, _) | TypeVariant (n, _, _) -> n
+  | TypePtr t -> "*" ^ type_name t
+  | TypeTuple ts -> String.concat "," (List.map type_name ts)
+  | _ [@catch_all "no name"] -> "?"
+
+(* The places of the program's text where a value of an owning type comes from
+   outside the language, so no literal shows: an extern function's result, a
+   built-in that takes the caller's word, a cast to a pointer to an opaque
+   type, and an entry that assembly calls with one. *)
+let crossings (program : program) =
+  let owning t = Ir_lower.is_owning t in
+  let entered = List.concat_map (function
+    | Entry key -> [key]
+    | Vector { target; _ } -> [target]
+    | Exception_entry { parts; _ } | Exception_restore { parts; _ } ->
+        List.map snd parts) program.entries in
+  List.concat_map (fun (f : func) ->
+    let sites = ref [] in
+    let add kind loc ty =
+      if not (generated loc) then
+        sites := (kind, type_name ty, loc, f.key) :: !sites in
+    if List.mem f.key entered || List.mem (source_name f.key) entered then
+      List.iter (fun (l : local) -> match l.kind with
+        | Param (Owned | Sunk) when owning l.local_ty ->
+            add "entry" l.local_loc l.local_ty
+        | Param _ | Binding | Slot -> ()) f.locals;
+    instrs f (fun i -> match i.op, i.ty with
+      | Call { callee = Extern _; _ }, Some ty when owning ty ->
+          add "extern" i.loc ty
+      | Call { callee = Direct body; _ }, Some ty
+      | Pool { body; _ }, Some ty when is_trusting_builtin body ->
+          add "builtin" i.loc ty
+      | Convert { from; _ }, Some ty when owning ty && not (owning from) ->
+          add "cast" i.loc ty
+      | _ [@catch_all "nothing from outside"] -> ());
+    List.rev !sites) program.functions
+
 (* The functions of the program that give a value of the type, for the
    message: at most three, and not the one that has the literal. *)
 let givers program name (f : func) =
@@ -228,7 +276,8 @@ let errors program =
 
 (* The list for a reader: each authority with its reason, then each literal
    of an owning type. `unsafe` and `compiler` (generated text) make an
-   authority; `free` makes none. *)
+   authority; `free` makes none. After the literals come the [crossings]:
+   `extern`, `builtin`, `cast` and `entry`. *)
 let write path program =
   let authorities = authorities program in
   let one_line text = String.map (function '\n' | '\t' -> ' ' | c -> c) text in
@@ -238,7 +287,12 @@ let write path program =
       (if not (Types.StringMap.mem name authorities) then "free"
        else if generated i.loc then "compiler" else "unsafe")
       (Ast.source_file_of_loc i.loc) i.loc.Lexing.pos_lnum
-      (i.loc.pos_cnum - i.loc.pos_bol + 1) (source_name f.key)) (mints program) in
+      (i.loc.pos_cnum - i.loc.pos_bol + 1) (source_name f.key)) (mints program)
+    @ List.map (fun (kind, name, (loc : Ast.loc), key) ->
+        Printf.sprintf "mint\t%s\t%s\t%s:%d:%d\t%s\n" name kind
+          (Ast.source_file_of_loc loc) loc.Lexing.pos_lnum
+          (loc.pos_cnum - loc.pos_bol + 1) (source_name key))
+        (crossings program) in
   Out_channel.with_open_bin path (fun out ->
     Types.StringMap.iter (fun name reason ->
       Printf.fprintf out "authority\t%s\t%s\n" name (one_line (reason_text reason))) authorities;

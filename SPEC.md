@@ -7796,6 +7796,12 @@ another program that uses the file.
 `--facts DIR` writes `DIR/mints.tsv`: each authority with its reason, then each
 literal of a linear or affine type, which is `unsafe`, `free` (no authority) or
 `compiler` (in code that the compiler wrote, which no program text can enter).
+After the literals stand the places of the program's text where a value of such
+a type comes from outside the language, so no literal shows: `extern` (the
+result of an extern function), `builtin` (`region_bytes_assume`,
+`region_of_unlocked` or an `unproven` view of a pool, each of which takes the
+caller's word), `cast` (a cast to a pointer to an opaque type) and `entry` (a
+parameter of a function that assembly enters).
 
 Two things are not derived. A value that merely stands beside an `unsafe` as a
 witness, with no field of it used, gives no reason; and neither does an address

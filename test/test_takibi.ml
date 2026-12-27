@@ -39088,6 +39088,42 @@ let mint_tests =
         | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f" in
       Alcotest.(check string) "the same code" (ir "{ { n, { 1, 2, 3 } }, 7 }")
         (ir "unsafe { { { n, { 1, 2, 3 } }, 7 } }"));
+    (* What has no literal: each place that takes a value of an owning type
+       from outside the language is listed. *)
+    Alcotest.test_case "the list names what comes from outside the language" `Quick (fun () ->
+      let source = "linear opaque struct Handle2137;
+           extern fn open2137() -> *Handle2137;
+           extern fn close2137(h: sink *Handle2137);
+           fn entry2137(h: sink *Handle2137) { unsafe { close2137(h); } }
+           fn taken(a: usize) {
+             let h: *Handle2137 = unsafe { open2137() };
+             unsafe { close2137(h); }
+             let c: *Handle2137 = unsafe { a as *Handle2137 };
+             unsafe { close2137(c); }
+           }
+           fn window(a: usize) {
+             let RegionBytes::Assumed(w) = unsafe { region_bytes_assume(a, 64) } else {};
+             region_release(w);
+           }" in
+      Compilation_state.reset ();
+      ignore (Llvm_gen.setup_target ~triple:"x86_64-pc-linux-gnu" ());
+      let lexbuf = Lexing.from_string source in
+      let prog = Declared_type_resolver.run (Region_builtin.lower (Monomorphize.run
+          (Dma_fixed_record.run (Publish_record.run
+             (Region_builtin.run ~enabled:true (Parser.program Lexer.read lexbuf)))))) in
+      let recording = !Expr_types.enabled in
+      Expr_types.enabled := true;
+      let program = Fun.protect ~finally:(fun () ->
+          Expr_types.enabled := recording;
+          if not recording then Expr_types.reset ()) (fun () ->
+        fst (Ir_lower.write ~tables:[] ~sources:[] ~entries:["entry2137"]
+               (Type_inf.infer_program prog) prog)) in
+      let listed = Ir_mint.crossings program in
+      Alcotest.(check (list (triple string string string))) "kind, type, function"
+        [ "builtin", "RegionBytes", "window"; "cast", "*Handle2137", "taken";
+          "entry", "*Handle2137", "entry2137"; "extern", "*Handle2137", "taken" ]
+        (List.sort compare
+           (List.map (fun (kind, name, _, key) -> (kind, name, key)) listed)));
   ]
 
 (* GitHub issue #2137: an operation on a cell or a pool takes a reference. A
