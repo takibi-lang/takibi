@@ -1,8 +1,9 @@
-// A record's places on the scheduler's queues and what its kernel activity
-// was when it left a CPU (GitHub issue #2135; process_signal_state.tkb has the
-// rule and the shape). Private fields are private to a file, so other files
-// reach these only as below. The run lock protects all of it: any CPU queues
-// a record, and takes off what another CPU left.
+// A record's affinity mask, its places on the scheduler's queues and what its
+// kernel activity was when it left a CPU (GitHub issue #2135;
+// process_signal_state.tkb has the rule and the shape). Private fields are
+// private to a file, so other files reach these only as below. The run lock
+// protects all of it: any CPU queues a record, takes off what another CPU
+// left, and sets the mask of another process.
 //
 // Current limitations, which nothing here enforces:
 //
@@ -18,6 +19,9 @@ use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
 
 struct ProcessSchedulePart {
+    // GitHub issue #9: sched_setaffinity's mask, one bit per CPU. 0 means
+    // the process never set one, which is every online CPU.
+    affinity_mask: usize;
     // GitHub issues #829, #2154: this record's places on the queues of
     // process_queues (process.tkb). The first is for its state: a Ready queue
     // while it is Ready, a queue of the core it blocked on while it is Blocked
@@ -47,6 +51,21 @@ inline fn scheduled_process_schedule_found(
 
 // For a record that the caller has already, one value at a time, as the family
 // links are copied (process_family_state.tkb).
+//
+// The mask is read under a guard of any lock address, as some readers have
+// (kernel_process_cpu_allows_slot); it is written under the run lock.
+inline fn process_schedule_affinity(
+        guard: borrow ProcessRunGuard[lock],
+        cell: borrow &ProcessScheduleCell) -> usize {
+    return cell.part.affinity_mask;
+}
+
+inline fn process_schedule_set_affinity(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessScheduleCell, mask: usize) {
+    cell.part.affinity_mask = mask;
+}
+
 inline fn process_schedule_next(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessScheduleCell,
@@ -115,6 +134,11 @@ fn process_schedule_reset(
 }
 
 // For the debugger: no CPU runs, so none is in a hold of the run lock.
+fn process_schedule_affinity_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+                                     cell: borrow &ProcessScheduleCell) -> usize {
+    return cell.part.affinity_mask;
+}
+
 fn process_schedule_queue_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                                   cell: borrow &ProcessScheduleCell,
                                   lane: {0..<PROCESS_QUEUE_LANES as usize}) -> usize {

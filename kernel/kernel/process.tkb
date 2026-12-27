@@ -383,8 +383,9 @@ struct ProcessRecord {
     // GitHub issue #2135: the wait that a syscall has decided on, as atomic
     // cells (kernel/kernel/process_wait_state.tkb).
     decision: ProcessWaitDecision;
-    // GitHub issues #829, #2154, #2135: the places on the scheduler's queues
-    // and the kernel activity parked with the stack, under the run lock
+    // GitHub issues #9, #829, #2154, #2135: the affinity mask, the places on
+    // the scheduler's queues and the kernel activity parked with the stack,
+    // under the run lock
     // (kernel/kernel/process_schedule_state.tkb).
     schedule: ProcessScheduleCell;
     // GitHub issue #2135: the thread's own signal state, under the run lock.
@@ -406,11 +407,8 @@ struct ProcessRecord {
     // also reads without it (kernel/kernel/process_family_state.tkb).
     family: ProcessFamilyCell;
     family_flags: ProcessFamilyFlags;
-    // GitHub issue #9: sched_setaffinity's mask, one bit per CPU. 0 means
-    // the process never set one, which is every online CPU.
-    affinity_mask: usize;
     // GitHub issue #686: a placement pin taken by the process itself and
-    // kept across returns to EL0. While it is here affinity_mask cannot
+    // kept across returns to EL0. While it is here the affinity mask cannot
     // change, so no migration can move the process; it is released only
     // when the record is reaped, after the physical stack is unowned.
     private pin: Place(ProcessPin[self]) guarded_by(scheduled_process_run_lock);
@@ -1725,7 +1723,7 @@ private fn scheduled_process_ddb_record(
     result.pending_signals = thread_group_pending_stopped(stopped,
         process_handle_stopped(stopped, &record.handles, PROCESS_HANDLE_THREAD_GROUP));
     result.signal_mask = process_signal_mask_stopped(stopped, &record.run);
-    result.affinity_mask = record.affinity_mask;
+    result.affinity_mask = process_schedule_affinity_stopped(stopped, &record.schedule);
     let queued_core: usize = process_queue_core_plus_one(
         process_schedule_queue_stopped(stopped, &record.schedule, PROCESS_LANE_STATE));
     result.tick_wake_core = queued_core;
@@ -2309,7 +2307,7 @@ fn scheduled_process_affinity_mask(guard: borrow ProcessRunGuard[lock],
         ProcessRecordLookup::Absent => { return 0; }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    return record.affinity_mask;
+    return process_schedule_affinity(guard, &record.schedule);
 }
 
 // GitHub issue #686: a pinned process keeps its mask.
@@ -2328,7 +2326,7 @@ fn scheduled_process_set_affinity_mask(
     if (place_is_full(guard, record.pin)) {
         return ProcessAffinityWrite::Pinned;
     }
-    record.affinity_mask = mask;
+    process_schedule_set_affinity(guard, &record.schedule, mask);
     // GitHub issue #2154: a Ready process keeps its age on the new queue
     // only through its stamp; it goes to the back of that queue.
     if (process_state_kind(&record.state) == ProcessSlotState::Ready) {
@@ -2358,7 +2356,8 @@ fn kernel_process_pin_current_locked(
             let Place::Empty = place_put(guard,
                 scheduled_process_record_current(current).pin,
                 view ProcessPin[process]);
-            scheduled_process_record_current(current).affinity_mask = 1 << cpu;
+            process_schedule_set_affinity(
+                guard, &scheduled_process_record_current(current).schedule, 1 << cpu);
             return ProcessPinResult::Pinned;
         }
         Place::Full(earlier) => {
@@ -2495,7 +2494,9 @@ private fn scheduled_process_record_reset_syscall_state(
     // The boot thread's mask is not sched_setaffinity's: it is what keeps
     // the thread on the CPU that runs boot (#831), and a whole-world reset
     // of syscall state leaves it.
-    if (process_fixed_kernel_thread(&record.fixed) == false) { record.affinity_mask = 0; }
+    if (process_fixed_kernel_thread(&record.fixed) == false) {
+        process_schedule_set_affinity(guard, &record.schedule, 0);
+    }
 }
 
 // GitHub issue #392: both directions between a pid and a slot, asked
@@ -2946,8 +2947,14 @@ fn scheduled_process_set_command_line(guard: borrow ProcessRunGuard[&scheduled_p
 // execve keeps it, which this record does by surviving the exec.
 private fn scheduled_process_copy_affinity_mask(parent: borrow ProcessCurrent[p, ProcessState::Running],
         child: borrow ScheduledProcessOwner[c]) !{unsafe} {
-    scheduled_process_record_owned(child).affinity_mask =
-        scheduled_process_record_current(parent).affinity_mask;
+    // In one hold: sched_setaffinity on another CPU writes the parent's mask.
+    let guard = process_run_lock();
+    let record: &mut ProcessRecord = scheduled_process_record_live_locked(
+        guard, kernel_process_handle_of_current(parent));
+    let mask: usize = process_schedule_affinity(guard, &record.schedule);
+    process_schedule_set_affinity(
+        guard, &scheduled_process_record_owned(child).schedule, mask);
+    process_run_unlock(guard);
 }
 
 // GitHub issue #392: where kernel/kernel/fd_table.tkb keeps this
@@ -3898,8 +3905,9 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult
             scheduled_process_record_owned(creating).saved_sp = 0;
             scheduled_process_record_owned(creating).stack_owner_cpu =
                 PROCESS_STACK_UNOWNED;
-            scheduled_process_record_owned(creating).affinity_mask = 1 << bit;
             let ready_guard = process_run_lock();
+            process_schedule_set_affinity(
+                ready_guard, &scheduled_process_record_owned(creating).schedule, 1 << bit);
             process_ready_enqueue(ready_guard, slot, process_state_new_ready(
                 &scheduled_process_record_owned(creating).state));
             process_run_unlock(ready_guard);
@@ -4717,7 +4725,8 @@ private fn process_ready_enqueue(guard: borrow ProcessRunGuard[&scheduled_proces
     let stamp: u64 = guarded_ref(guard, process_queues.ready_stamp) + 1;
     guarded_ref(guard, process_queues.ready_stamp) = stamp;
     process_schedule_set_ready_stamp(guard, &record.schedule, stamp);
-    process_ready_place(guard, slot, record.affinity_mask);
+    let mask: usize = process_schedule_affinity(guard, &record.schedule);
+    process_ready_place(guard, slot, mask);
 }
 
 // On the queue of `mask`, or on none when it names no CPU that exists.
@@ -4990,8 +4999,8 @@ private fn scheduled_process_probe_publish_ready(handle: ProcessHandle)
     // GitHub issue #693 step 6: the record is already in the pool, so a
     // peer can see it; written under the run guard. No caller holds it.
     let guard = process_run_lock();
-    scheduled_process_record_live_locked(guard, handle).affinity_mask =
-        1 << KERNEL_MAX_CORES;
+    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
+    process_schedule_set_affinity(guard, &record.schedule, 1 << KERNEL_MAX_CORES);
     process_state_probe_set(
         &scheduled_process_record_live_locked(guard, handle).state,
         ProcessSlotState::Ready);
@@ -7845,7 +7854,8 @@ private fn kernel_process_next_ready(
             let pid: usize = process_fixed_pid(&record.fixed);
             let next: usize = process_schedule_next(guard, &record.schedule, PROCESS_LANE_STATE);
             if (process_slot_same(slot, from) == false &&
-                kernel_process_mask_allows(record.affinity_mask, cpu) &&
+                kernel_process_mask_allows(
+                    process_schedule_affinity(guard, &record.schedule), cpu) &&
                 workload_busy_starve_skips(pid) == false) {
                 match scheduled_process_handle_of_slot(guard, slot) {
                     ProcessHandleOfSlot::Absent => {}
