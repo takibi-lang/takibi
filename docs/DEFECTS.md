@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3004 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3005 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 482 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 25 |
 | model | 54 |
 | test | 556 |
-| tooling | 650 |
+| tooling | 651 |
 | docs | 106 |
 | hardware | 14 |
 | other | 34 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 74 |
 | compiler-lint | 35 |
 | runtime-check | 11 |
-| test | 852 |
+| test | 853 |
 | qemu | 61 |
 | hardware | 63 |
 | review | 1761 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 545 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 845 |
+| build check | 846 |
 | test | 726 |
 | none | 649 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 392 | 235 | 7 | 11 | 155 | 276 | 30 | 6 | 9 | 0 | 0 | 1121 |
+| 2026-12 | 392 | 235 | 7 | 11 | 155 | 277 | 30 | 6 | 9 | 0 | 0 | 1122 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 11 | 19 | 2 | 239 | 16 | 27 | 806 | 1 | 1121 |
+| 2026-12 | 11 | 19 | 2 | 240 | 16 | 27 | 806 | 1 | 1122 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 279 | 22 | 13 | 295 | 347 | 165 | 1121 |
+| 2026-12 | 279 | 22 | 13 | 296 | 347 | 165 | 1122 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1084,3 +1084,4 @@ every total and trend below leaves them out.
 | D5154 | 2026-12-27 | test | a new address sweep of the pool test ran more instructions in the interpreter than linuxcheck allows for one program | test | #2593 |
 | D5155 | 2026-12-27 | kernel | after a join rv32 answered none of main's five new system calls for threads (futex, tkill, tgkill, prctl, membarrier): its number table is the branch's and the calls are main's | build check | #2373,#2374,#2375,#2585 |
 | D5156 | 2026-12-27 | test | the test disk had 126 free blocks after a join, under its floor of 128: each side had added programs and shrunk /pad for its own only | build check | #2593,#658 |
+| D5200 | 2026-12-27 | tooling | the debug kernel's idle loop waited through inline fn idle_wait, which a -g build keeps as a function, so takibi-park-threads found no wfi in kernel_idle_loop; gdb -batch went on after the error and concurrent_fault staged with unparked vCPUs, hanging when a frozen one held the run lock | build check | #795,#2593 |

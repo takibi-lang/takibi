@@ -2792,6 +2792,7 @@ KERNEL_GDB_HELPER_NAMES_STAMP := _build/gdb-helper-names.stamp
 $(KERNEL_GDB_HELPER_NAMES_STAMP): $(KERNEL_QEMU_DEBUG_ELF) $(KERNEL_DEBUG_METADATA) $(wildcard scripts/*.gdb) $(wildcard scripts/*.py) $(wildcard scripts/*.sh)
 	python3 scripts/buildcheck_gdb_helper_names.py $(KERNEL_QEMU_DEBUG_ELF) --metadata $(KERNEL_DEBUG_METADATA)
 	python3 scripts/buildcheck_gdb_helper_names.py $(KERNEL_QEMU_DEBUG_ELF) --metadata $(KERNEL_DEBUG_METADATA) --controls
+	python3 scripts/buildcheck_gdb_park_target.py $(KERNEL_QEMU_DEBUG_ELF)
 	touch $@
 
 .PHONY: _kernelbuild-qemu-debug
