@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3054 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3056 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,8 +69,8 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 399 |
-| class `not-a-defect` (the row records no defect) | 83 |
+| class `worker-slip` (a slip in a worker's own procedure) | 400 |
+| class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 168 |
 
 ## Totals
@@ -1137,3 +1137,5 @@ every total and trend below leaves them out.
 | D5442 | 2026-12-27 | worker-slip | two commits made while a land held the host sized an array with a constant declared later and left two accessors with no caller | type system | #2135 |
 | D5443 | 2026-12-27 | kernel | a second lookup of the same record in a test-only probe made the test-only text 4 bytes larger than its ceiling | build check | #2135 |
 | D5444 | 2026-12-27 | tooling | a GDB helper of the peer-exit lane still read affinity_mask as a member of ProcessRecord after the field had moved into a part, so every QEMU kernel lane stopped at the build checks | build check | #2135 |
+| D5580 | 2026-12-27 | not-a-defect | kernelcheck-qemu failed with No space left on device while the disk of a shared host was nearly full; it passed when run again with space | none | #2135 |
+| D5581 | 2026-12-27 | worker-slip | a removal of a test log directory was appended to a test command and the permission rules refused the whole command; nothing was removed | none | #2135 |
