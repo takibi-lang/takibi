@@ -10296,6 +10296,21 @@ fn kernel_process_current_signal_mask() -> u64 {
     return mask;
 }
 
+// The signals pending for the current thread or for its process, whichever
+// thread was woken for them, that the thread blocks.
+fn kernel_process_current_signals_blocked() -> u64 {
+    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return 0; }
+    };
+    let guard = process_run_lock();
+    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, current_task);
+    let pending: u64 = thread_group_signals_locked(guard, current_task).pending_signals[0] |
+        run.own_pending;
+    let blocked: u64 = pending & run.signal_mask;
+    process_run_unlock(guard);
+    return blocked;
+}
+
 fn kernel_process_current_set_signal_mask(mask: u64) {
     let guard = process_run_lock();
     match kernel_process_current_read() {

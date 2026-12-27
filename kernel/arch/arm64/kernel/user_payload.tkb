@@ -1387,6 +1387,7 @@ fn initial_user_payload() !{unsafe} {
         positioned_io_probe();
         file_lock_probe();
         file_attribute_probe();
+        descriptor_flags_probe();
         signal_conformance_probe();
         // GitHub issue #1373: an EL0 fault the kernel does not resolve ends
         // only the faulting child, so the #946 row runs its fault here.
@@ -3928,6 +3929,7 @@ const F_RDLCK: usize = 0;
 const F_WRLCK: usize = 1;
 const F_UNLCK: usize = 2;
 const EOVERFLOW_RC: usize = 0xFFFFFFFFFFFFFFB5;
+const EDEADLK_RC: usize = 0xFFFFFFFFFFFFFFDD;
 
 fn file_lock_probe_alone() !{unsafe} {
     file_lock_probe();
@@ -3981,6 +3983,130 @@ private fn lock_probe_split_child(area: usize, fd: usize) -> usize !{unsafe} {
     return wrong;
 }
 
+// 50 ms, in which another process of the probe comes to its wait. No answer
+// below depends on it, except that a wait would not have been one.
+private fn lock_probe_pause() !{unsafe} {
+    let mut time: [u8; 16];
+    payload_put_u64(time[0..<8], 0);
+    payload_put_u64(time[8..<16], 50000000);
+    let time_base: *u8 = time as *u8;
+    svc5(101, ptr_of(time_base, 0), 0, 0, 0, 0);
+}
+
+private fn lock_probe_flag(area: usize, index: usize) -> bool !{unsafe} {
+    return payload_read_u64(unsafe { area as *u8 }, 2048 + index * 8) != 0;
+}
+
+private fn lock_probe_flag_set(area: usize, index: usize) !{unsafe} {
+    payload_write_u64(unsafe { area as *u8 }, 2048 + index * 8, 1);
+}
+
+private fn lock_probe_flag_wait(area: usize, index: usize) !{unsafe} {
+    while (lock_probe_flag(area, index) == false) { lock_probe_pause(); }
+}
+
+// A child that holds a write lock on byte 100 until it exits, 200 ms after
+// it has set flag INDEX; just before the exit it sets the next flag.
+private fn lock_probe_holder(area: usize, fd: usize, index: usize) -> usize !{unsafe} {
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let wrong: usize =
+            (lock_probe_call(area + 64, fd, F_SETLKW, F_WRLCK, 100, 1) != 0) as usize;
+        lock_probe_flag_set(area, index);
+        for round: usize in 0..<4 { lock_probe_pause(); }
+        lock_probe_flag_set(area, index + 1);
+        svc5(93, wrong, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), child >= 0x8000000000000000);
+    lock_probe_flag_wait(area, index);
+    return child;
+}
+
+// F_SETLKW. Each process has a struct flock of its own in AREA.
+private fn lock_probe_waits(area: usize, fd: usize) !{unsafe} {
+    // Until the holder unlocks, or makes its write lock a read lock.
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 0, 2) != 0);
+    let waiter: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (waiter == 0) {
+        let mut wrong: usize =
+            (lock_probe_call(area + 64, fd, F_SETLKW, F_RDLCK, 1, 1) != 0) as usize;
+        wrong = wrong + ((lock_probe_flag(area, 0) == false) as usize);
+        wrong = wrong + ((lock_probe_call(area + 64, fd, F_SETLKW, F_WRLCK, 0, 1) != 0) as usize);
+        wrong = wrong + ((lock_probe_flag(area, 1) == false) as usize);
+        svc5(93, wrong, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), waiter >= 0x8000000000000000);
+    lock_probe_pause();
+    lock_probe_flag_set(area, 0);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 1, 1) != 0);
+    lock_probe_pause();
+    lock_probe_flag_set(area, 1);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_UNLCK, 0, 0) != 0);
+    lock_probe_end(waiter);
+
+    // Until the holder's exit.
+    let first: usize = lock_probe_holder(area, fd, 2);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLKW, F_WRLCK, 100, 1) != 0);
+    fail_if(src_loc(), lock_probe_flag(area, 3) == false);
+    lock_probe_end(first);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_UNLCK, 0, 0) != 0);
+
+    // Until a handler has run; with SA_RESTART the wait goes on.
+    let mut record: [u8; 40];
+    for index: usize in 0..<40 { record[index] = 0; }
+    let record_base: *u8 = record as *u8;
+    unsafe { sigchld_probe_arm(ptr_of(record_base, 0)); }
+    signal_conformance_alarm_action(0);
+    let second: usize = lock_probe_holder(area, fd, 4);
+    signal_conformance_alarm(20000);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLKW, F_WRLCK, 100, 1) != EINTR_RC);
+    fail_if(src_loc(), payload_read_u64(record_base, 0) != 1);
+    signal_conformance_alarm_action(SA_RESTART);
+    signal_conformance_alarm(20000);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLKW, F_WRLCK, 100, 1) != 0);
+    fail_if(src_loc(), payload_read_u64(record_base, 0) != 2 || lock_probe_flag(area, 5) == false);
+    lock_probe_end(second);
+
+    // Two that wait for each other: the one that comes second is told.
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 0, 1) != 0);
+    let other: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (other == 0) {
+        let wrong: usize =
+            (lock_probe_call(area + 64, fd, F_SETLK, F_WRLCK, 1, 1) != 0) as usize;
+        lock_probe_flag_set(area, 6);
+        let answer: usize = lock_probe_call(area + 64, fd, F_SETLKW, F_WRLCK, 0, 1);
+        if (answer == EDEADLK_RC) { lock_probe_flag_set(area, 7); }
+        svc5(93, wrong + ((answer != 0 && answer != EDEADLK_RC) as usize), 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), other >= 0x8000000000000000);
+    lock_probe_flag_wait(area, 6);
+    lock_probe_pause();
+    let mine: usize = lock_probe_call(area, fd, F_SETLKW, F_WRLCK, 1, 1);
+    fail_if(src_loc(), mine != 0 && mine != EDEADLK_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_UNLCK, 0, 0) != 0);
+    lock_probe_end(other);
+    fail_if(src_loc(), (mine == EDEADLK_RC) == lock_probe_flag(area, 7));
+}
+
+// Bytes counted from the end of a file of ten.
+private fn lock_probe_from_end(area: usize, fd: usize) !{unsafe} {
+    let bytes: *u8 = unsafe { area as *u8 };
+    fail_if(src_loc(), svc5(68, fd, area, 10, 0, 0) != 10);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK | 0x20000, 0 - 2, 1) != 0);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK | 0x20000, 5, 0) != 0);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK | 0x20000, 0 - 11, 1) != EINVAL_RC);
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let mut wrong: usize = (lock_probe_call(area, fd, F_GETLK, F_WRLCK, 0, 15) != 0) as usize;
+        wrong = wrong + ((payload_read_u64(bytes, 8) != 8 || payload_read_u64(bytes, 16) != 1) as usize);
+        wrong = wrong + ((lock_probe_call(area, fd, F_GETLK, F_WRLCK, 9, 0) != 0) as usize);
+        wrong = wrong + ((payload_read_u64(bytes, 8) != 15 || payload_read_u64(bytes, 16) != 0) as usize);
+        svc5(93, wrong, 0, 0, 0, 0);
+    }
+    lock_probe_end(child);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_UNLCK, 0, 0) != 0);
+}
+
 fn file_lock_probe() !{unsafe} {
     let area: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
     fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
@@ -4015,6 +4141,9 @@ fn file_lock_probe() !{unsafe} {
     }
     lock_probe_end(last);
 
+    lock_probe_waits(area, fd);
+    lock_probe_from_end(area, fd);
+
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, 3, 0, 1) != EINVAL_RC);
     fail_if(src_loc(), lock_probe_call(area, fd, F_GETLK, F_UNLCK, 0, 1) != EINVAL_RC);
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, 0x50000, 0, 1) != EINVAL_RC);
@@ -4028,7 +4157,7 @@ fn file_lock_probe() !{unsafe} {
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 0, 1) != EBADF_RC);
     fail_if(src_loc(), svc5(215, area, 4096, 0, 0, 0) != 0);
     let message: []const u8 =
-        bs"userspace record locks: another process gets EAGAIN and F_GETLK's answer, locks join and split, a close and an exit drop them, EINVAL, EOVERFLOW, EBADF, EFAULT ok\n";
+        bs"userspace record locks: another process gets EAGAIN and F_GETLK's answer, locks join and split, a close and an exit drop them, F_SETLKW waits for an unlock, a read lock and an exit, EINTR, EDEADLK, SEEK_END, EINVAL, EOVERFLOW, EBADF, EFAULT ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }
@@ -4125,6 +4254,70 @@ fn file_attribute_probe() !{unsafe} {
     fail_if(src_loc(), svc5(215, area, 4096, 0, 0, 0) != 0);
     let message: []const u8 =
         bs"userspace file attributes: fchmodat and fchmod set the mode, utimensat the times, now, one alone or neither; no extended attributes; EPERM, EBADF, EFAULT, EINVAL, ENOENT ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
+/* GitHub issue #2706: dup3 sets close-on-exec in the same step.
+ * `descriptor_flags_probe_alone` runs under qemu-aarch64 in `make linuxcheck`
+ * against this line of the linux_file view. */
+const DUP3_SYSCALL: usize = 24;
+const O_CLOEXEC_FLAG: usize = 0x80000;
+const O_NONBLOCK_FLAG: usize = 0x800;
+
+fn descriptor_flags_probe_alone() !{unsafe} {
+    descriptor_flags_probe();
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+// Whether descriptor 9 of this process is open in a program that a child
+// execs: the shell fails when it cannot write there.
+private fn descriptor_probe_survives_exec() -> bool !{unsafe} {
+    let mut area: [u8; 80];
+    for index: usize in 0..<80 { area[index] = 0; }
+    // argv at 0, its strings at 32, the status at 72. The null that ends
+    // argv is the empty envp.
+    let words: []const u8 = bs"/bin/sh\0sh\0-c\0exec 2>/dev/null; : >&9\0";
+    for index: usize in 0..<38 { area[32 + index] = words[index]; }
+    let strings: usize = ptr_of(area as *u8, 40);
+    payload_put_u64(area[0..<8], strings);
+    payload_put_u64(area[8..<16], strings + 3);
+    payload_put_u64(area[16..<24], strings + 6);
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let start: usize = (area as *u8) as usize;
+        svc5(221, start + 32, start, start + 24, 0, 0);
+        svc5(93, 99, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), child >= 0x8000000000000000);
+    payload_put_u64(area[72..<80], 0xFF);
+    fail_if(src_loc(), svc5_buffer(260, child, area[72..<80], 0, 0, 0) != child);
+    let status: usize = payload_get_u64(area[72..<80]) & 0xFFFFFFFF;
+    // An exit by itself, and not 99: the exec worked.
+    fail_if(src_loc(), (status & 0xFF) != 0 || status == 99 << 8);
+    return status == 0;
+}
+
+fn descriptor_flags_probe() !{unsafe} {
+    let mut fds: [u8; 8];
+    payload_pipe(src_loc(), fds as []u8);
+    let read_fd: usize = payload_get_u64(fds[0..<8]) & 0xFFFFFFFF;
+    let write_fd: usize = payload_get_u64(fds[0..<8]) >> 32;
+    fail_if(src_loc(), svc5(DUP3_SYSCALL, write_fd, 9, O_CLOEXEC_FLAG, 0, 0) != 9);
+    fail_if(src_loc(), svc5(25, 9, 1, 0, 0, 0) != 1 || svc5(25, write_fd, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), descriptor_probe_survives_exec());
+    // Over an open descriptor, without the flag.
+    fail_if(src_loc(), svc5(DUP3_SYSCALL, write_fd, 9, 0, 0, 0) != 9);
+    fail_if(src_loc(), svc5(25, 9, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), descriptor_probe_survives_exec() == false);
+    fail_if(src_loc(), svc5(DUP3_SYSCALL, write_fd, 9, O_NONBLOCK_FLAG, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(DUP3_SYSCALL, write_fd, 9, O_CLOEXEC_FLAG | 1, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(DUP3_SYSCALL, 9, 9, O_CLOEXEC_FLAG, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(57, 9, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, read_fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, write_fd, 0, 0, 0, 0) != 0);
+    let message: []const u8 =
+        bs"userspace descriptor flags: dup3 with O_CLOEXEC is closed by an exec and without it stays open, EINVAL for other flags ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }
@@ -4279,6 +4472,29 @@ fn signal_conformance_probe() !{unsafe} {
     let me: usize = svc5(172, 0, 0, 0, 0, 0);
     fail_if(src_loc(), svc5(129, me, SIGALRM, 0, 0, 0) != 0);
     fail_if(src_loc(), payload_read_u64(record_base, 0) != 3);
+    // #2604: rt_sigpending has it, and one sent to this thread alone, but no
+    // blocked signal that nobody sent.
+    let user_bit: u64 = (1 << (SIGUSR1 - 1)) as u64;
+    mask[0] = user_bit | (1 << (SIGTERM - 1)) as u64;
+    fail_if(src_loc(), svc5(135, 0, mask as *u64 as usize, 0, 8, 0) != 0);
+    fail_if(src_loc(), svc5(136, mask as *u64 as usize, 8, 0, 0, 0) != 0 ||
+                       mask[0] != alarm_bit);
+    fail_if(src_loc(), svc5(130, svc5(178, 0, 0, 0, 0, 0), SIGUSR1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(136, mask as *u64 as usize, 8, 0, 0, 0) != 0 ||
+                       mask[0] != (alarm_bit | user_bit));
+    fail_if(src_loc(), svc5(136, mask as *u64 as usize, 9, 0, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(136, 0, 8, 0, 0, 0) != EFAULT_RC);
+    // To ignore a signal discards it.
+    let mut ignore: [u8; 32];
+    for index: usize in 0..<32 { ignore[index] = 0; }
+    ignore[0] = 1;
+    fail_if(src_loc(), svc5(134, SIGUSR1, ptr_of(ignore as *u8, 0), 0, 8, 0) != 0);
+    fail_if(src_loc(), svc5(136, mask as *u64 as usize, 8, 0, 0, 0) != 0 ||
+                       mask[0] != alarm_bit);
+    ignore[0] = 0;
+    fail_if(src_loc(), svc5(134, SIGUSR1, ptr_of(ignore as *u8, 0), 0, 8, 0) != 0);
+    mask[0] = saved[0] | alarm_bit;
+    fail_if(src_loc(), svc5(135, 2, mask as *u64 as usize, 0, 8, 0) != 0);
     mask[0] = saved[0] & ~alarm_bit;
     fail_if(src_loc(), svc5(133, mask as *u64 as usize, 8, 0, 0, 0) != EINTR_RC);
     fail_if(src_loc(), payload_read_u64(record_base, 0) != 4 ||
@@ -4303,7 +4519,7 @@ fn signal_conformance_probe() !{unsafe} {
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(3)) & 0x7F) != SIGBUS);
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(4)) & 0x7F) != SIGTRAP);
     let message: []const u8 =
-        bs"userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok\n";
+        bs"userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, rt_sigpending of the process and the thread, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

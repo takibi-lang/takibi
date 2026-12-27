@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Controls for check_guest_syscalls_dispatched.py (#792)."""
 
+import re
+
 from control_patch import replace_once
 from check_guest_syscalls_dispatched import (
     EXPECTED_ENOSYS, RV32_ABSENT, RV32_TKB, RV32_UNSERVED, SYSCALL_TKB, kernel_sources, problems)
@@ -21,6 +23,7 @@ def main() -> int:
     kernel = sources[SYSCALL_TKB]
     probe = sources[PROBE]
     assert kernel.count(YIELD_ARM) == 1  # the real dispatch arm
+    rv32_words = int(re.search(r'SYSCALL_RV32_TABLE: \[u16; (\d+)\]', sources[RV32_TKB])[1])
     controls = {
         # #665 itself: the probe issues 124 and the kernel has no arm for it.
         # Only the dispatch function's arm counts; the peer-safety helper's
@@ -87,7 +90,8 @@ def main() -> int:
         'an arm of the match that the check cannot read': {
             SYSCALL_TKB: replace_once(kernel, MATCH_ARM, '        45..<127 => {\n')},
         'a row of the rv32 table removed': {
-            RV32_TKB: replace_once(replace_once(sources[RV32_TKB], '    142, 142,', ''), '[u16; 190]', '[u16; 188]')},
+            RV32_TKB: replace_once(replace_once(sources[RV32_TKB], '    142, 142,', ''),
+                                   f'[u16; {rv32_words}]', f'[u16; {rv32_words - 2}]')},
         'an absent number that the rv32 table lists': {
             RV32_TKB: replace_once(sources[RV32_TKB], '    291, 291,', '    291, 80,')},
     }

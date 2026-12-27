@@ -225,7 +225,6 @@ ref	kernel/init/boot_prologue.tkb	kernel_irq_stack_arm	fn	kernel/kernel/process.
 ref	kernel/init/boot_prologue.tkb	platform_init	fn	kernel/platform/qemu/uart.tkb
 ref	kernel/init/boot_prologue.tkb	platform_init	fn	kernel/platform/rpi5/uart.tkb
 ref	kernel/init/contention_probes.tkb	kernel_ddb_stopped_roots_probe	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
-ref	kernel/init/contention_probes.tkb	process_image_stopped_pool_busy_probe	fn	kernel/mm/process_image.tkb
 ref	kernel/init/exec.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout.tkb
 ref	kernel/init/exec.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
 ref	kernel/init/exec.tkb	kernel_syscall_persistent_shell_active	fn	kernel/kernel/syscall_test_lifecycle.tkb

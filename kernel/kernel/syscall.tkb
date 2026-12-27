@@ -204,6 +204,7 @@ const LINUX_MSG_NOSIGNAL: usize = 0x4000;
 const AARCH64_NR_LSEEK: usize = 62;
 let LINUX_ESPIPE: usize = 0 - 29;
 let LINUX_ENOLCK: usize = 0 - 37;
+let LINUX_EDEADLK: usize = 0 - 35;
 let LINUX_EOVERFLOW: usize = 0 - 75;
 let LINUX_EBADF: usize = 0 - 9;
 let LINUX_EFAULT: usize = 0 - 14;
@@ -2637,8 +2638,8 @@ fn kernel_listener_set_port(fd: usize, port: u16) -> bool {
 
 // dup3's copy: `new_fd`, or the errno. A connection whose last reference is
 // new_fd has a close of its own, which the caller makes first (#1986).
-fn kernel_fd_replace(old_fd: usize, new_fd: usize) -> usize !{unsafe} {
-    match unified_fd_replace(kernel_syscall_process_key(), old_fd, new_fd) {
+fn kernel_fd_replace(old_fd: usize, new_fd: usize, close_on_exec: bool) -> usize !{unsafe} {
+    match unified_fd_replace(kernel_syscall_process_key(), old_fd, new_fd, close_on_exec) {
         UnifiedFdReplaced::BadDescriptor => { return LINUX_EBADF; }
         UnifiedFdReplaced::Busy => { return LINUX_EBUSY; }
         UnifiedFdReplaced::NoMemory => { return syscall_fd_refused(UnifiedFdRefusal::Memory); }
@@ -2889,7 +2890,8 @@ enum SyscallConnectedRelease: u8 { Descriptor; Transport; Replace; }
 private fn syscall_connected_release_frame(
         entry: sink FrameRef[frame_process, ExceptionLevel::El0],
         current: sink ProcessCurrent[process, ProcessState::Running],
-        fd: usize, mode: SyscallConnectedRelease, source_fd: usize) -> SyscallAction !{unsafe} {
+        fd: usize, mode: SyscallConnectedRelease, source_fd: usize,
+        close_on_exec: bool) -> SyscallAction !{unsafe} {
     let UnifiedSocketResult::Found(handle) = unified_socket_lookup(
             kernel_syscall_process_key(), fd, UnifiedFdKind::Connection) else {
         UnifiedSocketResult::Missing => {
@@ -2974,7 +2976,7 @@ private fn syscall_connected_release_frame(
     if (closed) {
         if (mode == SyscallConnectedRelease::Replace) {
             return syscall_finish_current(MaybeFrame::Frame(entry),
-                SyscallAction::Resume(kernel_fd_replace(source_fd, fd)), resumed);
+                SyscallAction::Resume(kernel_fd_replace(source_fd, fd, close_on_exec)), resumed);
         }
         syscall_test_evidence_record_connected_close();
         return syscall_finish_current(MaybeFrame::Frame(entry),
@@ -9250,7 +9252,7 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize)
         return SyscallExt2ReadMode::None;
     }
     // A successful exec retains its count until image preparation ends
-    // (#597). lseek's SEEK_END reads ext2's inode size.
+    // (#597). lseek's SEEK_END reads ext2's inode size, and so does a lock's.
     if (number == AARCH64_NR_OPENAT || number == AARCH64_NR_CLOSE ||
         number == AARCH64_NR_NEWFSTATAT || number == AARCH64_NR_EXECVE ||
         number == AARCH64_NR_EXECVEAT || number == 21 || number == 48 ||
@@ -9258,7 +9260,8 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize)
         number == AARCH64_NR_LLISTXATTR || number == AARCH64_NR_STATFS || syscall_is_statx(number) ||
         (number == 80 && (kernel_syscall_file_is_open(fd) ||
                           kernel_syscall_directory_is_open(fd))) ||
-        (number == AARCH64_NR_LSEEK && kernel_syscall_file_is_open(fd))) {
+        (number == AARCH64_NR_LSEEK && kernel_syscall_file_is_open(fd)) ||
+        (number == AARCH64_NR_FCNTL && syscall_fcntl_is_lock(fd, flags))) {
         return SyscallExt2ReadMode::Poll;
     }
     return SyscallExt2ReadMode::None;
@@ -9406,35 +9409,65 @@ private fn syscall_lock_range(base: usize, start: u64, length: u64) -> SyscallLo
     return SyscallLockRange::Bytes(((first - back) as usize, (first - 1) as usize));
 }
 
-// F_GETLK, F_SETLK and F_SETLKW (GitHub issue #2377) on an open ext2 file.
-private fn syscall_fcntl_lock(current: borrow ProcessCurrent[process, ProcessState::Running],
-        fd: usize, cmd: usize, address: usize) -> usize !{unsafe} {
+// The lock, and the open file that the descriptor names.
+struct SyscallLockWanted {
+    lock: FileLockRequest;
+    file: UnifiedObjectHandle;
+}
+
+must_use variant SyscallLockCall { Answer(usize); Set(SyscallLockWanted); }
+
+// Whether the call is F_GETLK, F_SETLK or F_SETLKW on an open ext2 file. Each
+// is an ext2 reader, since only the structure says whether SEEK_END needs the
+// file's size.
+private fn syscall_fcntl_is_lock(fd: usize, cmd: usize) -> bool {
+    return user_abi_fcntl_locks(user_abi_current()) &&
+        (cmd == LINUX_F_GETLK || cmd == LINUX_F_SETLK || cmd == LINUX_F_SETLKW) &&
+        kernel_syscall_file_is_open(fd) &&
+        procfs_inode_is_ours(kernel_syscall_file_inode(fd)) == false;
+}
+
+// F_GETLK's whole answer, or what F_SETLK and F_SETLKW ask for.
+private fn syscall_lock_call(reader: borrow &SyscallExt2Reader,
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        fd: usize, cmd: usize, address: usize) -> SyscallLockCall !{unsafe} {
+    let UnifiedFileResult::Found(opened) = kernel_syscall_file_lookup(fd) else {
+        UnifiedFileResult::Missing => { return SyscallLockCall::Answer(LINUX_EBADF); }
+    };
     let UserReadRangeResult::Ok(range) = user_range_check_read(current, address, FLOCK_BYTES) else {
-        UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+        UserReadRangeResult::Fault => { return SyscallLockCall::Answer(LINUX_EFAULT); }
     };
     let (kind_ok, kind_word) = user_read_u32(range, 0);
     let (start_ok, start) = user_read_u64(range, 8);
     let (length_ok, length) = user_read_u64(range, 16);
-    if (kind_ok == false || start_ok == false || length_ok == false) { return LINUX_EFAULT; }
+    if (kind_ok == false || start_ok == false || length_ok == false) {
+        return SyscallLockCall::Answer(LINUX_EFAULT);
+    }
     let kind: u32 = kind_word & 0xFFFF;
     let whence: u32 = kind_word >> 16;
+    let inode: usize = unified_file_inode(opened);
     let mut base: usize = 0;
     if (whence == 1) {
         base = kernel_syscall_file_offset(fd);
+    } else if (whence == 2) {
+        let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
+            SyscallFilesystemReady::Unconfigured => { return SyscallLockCall::Answer(LINUX_EBADF); }
+            SyscallFilesystemReady::Configured(found) => { found }
+        };
+        base = ext2_inode_size(&mount, inode);
     } else if (whence != 0) {
-        return LINUX_EINVAL;
+        return SyscallLockCall::Answer(LINUX_EINVAL);
     }
     let SyscallLockRange::Bytes(bytes) = syscall_lock_range(base, start, length) else {
-        SyscallLockRange::Errno(errno) => { return errno; }
+        SyscallLockRange::Errno(errno) => { return SyscallLockCall::Answer(errno); }
     };
     let (first, last) = bytes;
     let owner: usize = unified_fd_table_identity(kernel_syscall_process_key());
-    let inode: usize = kernel_syscall_file_inode(fd);
     if (cmd == LINUX_F_GETLK) {
-        if (kind != FLOCK_READ && kind != FLOCK_WRITE) { return LINUX_EINVAL; }
+        if (kind != FLOCK_READ && kind != FLOCK_WRITE) { return SyscallLockCall::Answer(LINUX_EINVAL); }
         let UserWriteRangeResult::Ok(answer) =
                 user_range_check_write(current, address, FLOCK_BYTES) else {
-            UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+            UserWriteRangeResult::Fault => { return SyscallLockCall::Answer(LINUX_EFAULT); }
         };
         // With no lock in the way l_type is F_UNLCK and the rest as it was.
         let written: UserWriteResult = match file_lock_test(owner, inode, first, last,
@@ -9445,28 +9478,107 @@ private fn syscall_fcntl_lock(current: borrow ProcessCurrent[process, ProcessSta
             FileLockTest::Held(lock) => { syscall_fcntl_lock_held(current, answer, lock) }
         };
         match written {
-            UserWriteResult::Fault => { return LINUX_EFAULT; }
-            UserWriteResult::Written => { return 0; }
+            UserWriteResult::Fault => { return SyscallLockCall::Answer(LINUX_EFAULT); }
+            UserWriteResult::Written => { return SyscallLockCall::Answer(0); }
         }
     }
     let mut wanted = FileLockKind::Unlock;
     if (kind == FLOCK_READ) {
-        if (kernel_syscall_file_readable(fd) == false) { return LINUX_EBADF; }
+        if (kernel_syscall_file_readable(fd) == false) { return SyscallLockCall::Answer(LINUX_EBADF); }
         wanted = FileLockKind::Read;
     } else if (kind == FLOCK_WRITE) {
-        if (kernel_syscall_file_writable(fd) == false) { return LINUX_EBADF; }
+        if (kernel_syscall_file_writable(fd) == false) { return SyscallLockCall::Answer(LINUX_EBADF); }
         wanted = FileLockKind::Write;
     } else if (kind != FLOCK_UNLOCK) {
-        return LINUX_EINVAL;
+        return SyscallLockCall::Answer(LINUX_EINVAL);
     }
-    match file_lock_set(owner, kernel_process_current_group_pid(current), inode, first, last, wanted) {
-        FileLockSet::Done => { return 0; }
-        FileLockSet::Conflict => { return LINUX_EAGAIN; }
-        FileLockSet::Full => {
-            kernel_boot_log_resource_exhausted("file locks", FILE_LOCK_SLOTS);
-            return LINUX_ENOLCK;
+    let mut request: FileLockRequest = {
+        owner, kernel_process_current_group_pid(current), inode, first, last, wanted
+    };
+    let mut asked: SyscallLockWanted = { request, opened };
+    return SyscallLockCall::Set(asked);
+}
+
+// The rest of the call, which may sleep: the caller is no ext2 reader.
+private noinline fn syscall_lock_finish(
+        current: sink ProcessCurrent[process, ProcessState::Running], frame: MaybeFrame,
+        fd: usize, wait: bool, call: SyscallLockCall) -> SyscallAction
+        !{unsafe, may_block, changes_witness_ProcessCurrent} {
+    let mut answer: usize = 0;
+    match call {
+        SyscallLockCall::Answer(value) => { answer = value; }
+        SyscallLockCall::Set(asked) => {
+            let mut wanted: SyscallLockWanted = asked;
+            answer = syscall_lock_set(current, &wanted.lock, wait);
+            // Another thread may have closed the descriptor before the lock was
+            // made, and its close then dropped nothing. Linux drops the locks
+            // here too (fcntl_setlk).
+            if (answer == 0 && wanted.lock.kind != FileLockKind::Unlock &&
+                syscall_file_is(fd, wanted.file) == false) {
+                file_lock_drop(wanted.lock.owner, wanted.lock.inode);
+                answer = LINUX_EBADF;
+            }
         }
     }
+    let MaybeFrame::Frame(entry) = frame else {
+        MaybeFrame::NoFrame => {
+            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(answer), current);
+        }
+    };
+    return syscall_finish_wait(current, entry, answer, 0);
+}
+
+private fn syscall_file_is(fd: usize, before: UnifiedObjectHandle) -> bool {
+    match kernel_syscall_file_lookup(fd) {
+        UnifiedFileResult::Missing => { return false; }
+        UnifiedFileResult::Found(now) => { return unified_object_handle_same(before, now); }
+    }
+}
+
+private fn syscall_lock_set(current: borrow ProcessCurrent[process, ProcessState::Running],
+        request: borrow &FileLockRequest, wait: bool) -> usize !{unsafe, may_block} {
+    match file_lock_set(request, false) {
+        FileLockSet::Done => { return 0; }
+        FileLockSet::Conflict => {}
+        FileLockSet::Deadlock => { return LINUX_EDEADLK; }
+        FileLockSet::Full => { return syscall_lock_full(); }
+        FileLockSet::Wait(ticket) => { return LINUX_EAGAIN; }
+    }
+    if (wait == false) { return LINUX_EAGAIN; }
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return LINUX_EAGAIN; }
+    };
+    while (true) {
+        // On the queue first, then the try, as in kernel/models/Futex.tla.
+        futex_queue(current, futex_key_file_lock(request.inode), FUTEX_EVERY_WAITER, 0);
+        let mut waits: usize = 0;
+        let mut answer: usize = 0;
+        match file_lock_set(request, true) {
+            FileLockSet::Done => {}
+            FileLockSet::Conflict => { answer = LINUX_EAGAIN; }
+            FileLockSet::Deadlock => { answer = LINUX_EDEADLK; }
+            FileLockSet::Full => { answer = syscall_lock_full(); }
+            FileLockSet::Wait(ticket) => { waits = ticket; }
+        }
+        while (waits != 0 && answer == 0 && futex_is_queued(current)) {
+            if (kernel_process_current_poll_signal_pending()) { answer = LINUX_EINTR; }
+            else {
+                match kernel_process_futex_park(original) {
+                    ProcessExt2Park::RetryAcquire => {}
+                    ProcessExt2Park::NoOrdinaryStack => {}
+                }
+            }
+        }
+        let queued: bool = futex_unqueue(current);
+        if (waits != 0) { file_lock_wait_end(waits); }
+        if (waits == 0 || answer != 0) { return answer; }
+    }
+    return LINUX_EAGAIN;
+}
+
+private fn syscall_lock_full() -> usize !{unsafe} {
+    kernel_boot_log_resource_exhausted("file locks", FILE_LOCK_SLOTS);
+    return LINUX_ENOLCK;
 }
 
 // F_GETLK's answer: the lock in the way.
@@ -13286,9 +13398,7 @@ fn syscall_socket(family: usize, type_: usize, protocol: usize)
     }
 }
 
-fn syscall_fcntl(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-                 fd: usize, cmd: usize, arg: usize)
-        -> usize !{unsafe} {
+fn syscall_fcntl(fd: usize, cmd: usize, arg: usize) -> usize !{unsafe} {
     if (cmd == LINUX_F_GETFD) {
         let answer: usize = match unified_fd_snapshot(kernel_syscall_process_key(), fd) {
             UnifiedFdSnapshot::Missing => { LINUX_EBADF }
@@ -13327,12 +13437,6 @@ fn syscall_fcntl(current_authority: borrow ProcessCurrent[current_process, Proce
             return LINUX_EINVAL;
         }
         return syscall_fd_duplicate_from(fd, arg, cmd == LINUX_F_DUPFD_CLOEXEC);
-    }
-    if (user_abi_fcntl_locks(user_abi_current()) &&
-        (cmd == LINUX_F_GETLK || cmd == LINUX_F_SETLK || cmd == LINUX_F_SETLKW) &&
-        kernel_syscall_file_is_open(fd) &&
-        procfs_inode_is_ours(kernel_syscall_file_inode(fd)) == false) {
-        return syscall_fcntl_lock(current_authority, fd, cmd, arg);
     }
     return LINUX_ENOSYS;
 }
@@ -13447,6 +13551,31 @@ fn syscall_sigprocmask(current_authority: borrow ProcessCurrent[current_process,
     }
     if (nset != 0) { kernel_process_current_set_signal_mask(new_mask); }
     return 0;
+}
+
+// The signals that wait for this thread or for its process and that the
+// thread blocks. Linux copies as many bytes of its set as are asked for.
+private noinline fn syscall_sigpending(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        uset: usize, sigsetsize: usize) -> usize !{unsafe} {
+    if (sigsetsize > 8) { return LINUX_EINVAL; }
+    if (sigsetsize == 0) { return 0; }
+    let blocked: u64 = kernel_process_current_signals_blocked();
+    match user_range_check_write(current_authority, uset, sigsetsize) {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        UserWriteRangeResult::Ok(range) => {
+            for index: usize in 0..<8 {
+                if (index < sigsetsize) {
+                    let byte: u8 = ((blocked >> ((index * 8) as u64)) & 0xFF) as u8;
+                    match user_write_byte(current_authority, range, index, byte) {
+                        UserWriteResult::Fault => { return LINUX_EFAULT; }
+                        UserWriteResult::Written => {}
+                    }
+                }
+            }
+            return 0;
+        }
+    }
 }
 
 private noinline fn syscall_sched_setaffinity(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
@@ -13714,6 +13843,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let fd: usize = x4;
         reader_fd = fd;
         reader_flags = flags;
+    }
+    if (number == AARCH64_NR_FCNTL) {
+        let cmd: usize = x1;
+        reader_flags = cmd;
     }
     let read_mode: SyscallExt2ReadMode = syscall_ext2_read_mode(number, reader_fd, reader_flags);
     let mut reader_cancelled: bool = false;
@@ -14141,8 +14274,14 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let fd: usize = x0;
         let cmd: usize = x1;
         let arg: usize = x2;
+        if (syscall_fcntl_is_lock(fd, cmd)) {
+            let call = syscall_lock_call(ext2_reader, current_authority, fd, cmd, arg);
+            // A wait for a lock must not keep a writer of the file system out.
+            if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+            return syscall_lock_finish(current_authority, frame, fd, cmd == LINUX_F_SETLKW, call);
+        }
         return syscall_finish_current(frame,
-            SyscallAction::Resume(syscall_fcntl(current_authority, fd, cmd, arg)), current_authority);
+            SyscallAction::Resume(syscall_fcntl(fd, cmd, arg)), current_authority);
     }
 
     if (number == 23) {
@@ -14160,9 +14299,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let oldfd: usize = x0;
         let newfd: usize = x1;
         let flags: usize = x2;
-        if (flags != 0 || oldfd == newfd) {
+        if ((flags | LINUX_O_CLOEXEC) != LINUX_O_CLOEXEC || oldfd == newfd) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
+        let close_on_exec: bool = flags != 0;
         // Linux's ksys_dup3 (fs/file.c) looks at both numbers before it
         // closes anything.
         if (unified_fd_kind(kernel_syscall_process_key(), oldfd) == UnifiedFdKind::Empty ||
@@ -14174,7 +14314,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 MaybeFrame::Frame(entry) => {
                     if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
                     return syscall_connected_release_frame(entry, current_authority,
-                        newfd, SyscallConnectedRelease::Replace, oldfd);
+                        newfd, SyscallConnectedRelease::Replace, oldfd, close_on_exec);
                 }
                 MaybeFrame::NoFrame => {
                     if (kernel_connected_descriptor_close(newfd) == false) {
@@ -14182,11 +14322,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                             SyscallAction::Resume(LINUX_EAGAIN), current_authority);
                     }
                     return syscall_finish_current(MaybeFrame::NoFrame,
-                        SyscallAction::Resume(kernel_fd_replace(oldfd, newfd)), current_authority);
+                        SyscallAction::Resume(kernel_fd_replace(oldfd, newfd, close_on_exec)),
+                        current_authority);
                 }
             }
         }
-        let replaced: usize = kernel_fd_replace(oldfd, newfd);
+        let replaced: usize = kernel_fd_replace(oldfd, newfd, close_on_exec);
         // As close(2): a listener's last reference resets its queue at once.
         listener_orphans_reap();
         return syscall_finish_current(frame, SyscallAction::Resume(replaced), current_authority);
@@ -14206,7 +14347,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     MaybeFrame::Frame(entry) => {
                         if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
                         return syscall_connected_release_frame(entry, current_authority,
-                            x0, SyscallConnectedRelease::Descriptor, 0);
+                            x0, SyscallConnectedRelease::Descriptor, 0, false);
                     }
                     MaybeFrame::NoFrame => {
                         if (kernel_connected_descriptor_close(x0) == false) {
@@ -14370,7 +14511,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             match frame {
                 MaybeFrame::Frame(entry) => {
                     return syscall_connected_release_frame(entry, current_authority,
-                        fd, SyscallConnectedRelease::Transport, 0);
+                        fd, SyscallConnectedRelease::Transport, 0, false);
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_current(MaybeFrame::NoFrame,
@@ -14409,6 +14550,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     // fork and no vfork, and clone3 (435) answers ENOSYS, on which a C library
     // asks clone.
     if (number == AARCH64_NR_CLONE) {
+        let clone_flags: usize = x0;
+        let newsp: usize = x1;
+        let parent_tidptr: usize = x2;
         // musl's vfork() is not a vfork syscall: it is
         // clone(CLONE_VM|CLONE_VFORK|SIGCHLD, 0), measured at 0x4111 coming
         // out of the pinned BusyBox init. Both shapes become the same
@@ -14422,12 +14566,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // would see the pre-fork value here and the child's value on Linux.
         // musl's posix_spawn makes the same call with a stack (#2258), which
         // kernel_syscall_clone_child_return gives the child.
-        if (x0 != 0x11 && x0 != 0x4111) {
-            if ((x0 & LINUX_CLONE_THREAD_SHARES) != LINUX_CLONE_THREAD_SHARES ||
-                (x0 & ~LINUX_CLONE_THREAD_MAY) != 0 || x1 == 0) {
+        if (clone_flags != 0x11 && clone_flags != 0x4111) {
+            if ((clone_flags & LINUX_CLONE_THREAD_SHARES) != LINUX_CLONE_THREAD_SHARES ||
+                (clone_flags & ~LINUX_CLONE_THREAD_MAY) != 0 || newsp == 0) {
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
             }
-            return syscall_clone_thread(current_authority, frame, x0, x2);
+            return syscall_clone_thread(current_authority, frame, clone_flags, parent_tidptr);
         }
         return syscall_clone_current(current_authority, frame);
     }
@@ -14555,6 +14699,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     if (number == 135) {
         return syscall_finish_answer(frame, syscall_sigprocmask(current_authority, x0, x1, x2, x3),
                                      current_authority);
+    }
+    if (number == 136) {
+        let uset: usize = x0;
+        let sigsetsize: usize = x1;
+        return syscall_finish_current(frame, SyscallAction::Resume(
+            syscall_sigpending(current_authority, uset, sigsetsize)), current_authority);
     }
     if (number == AARCH64_NR_RT_SIGSUSPEND) {
         return syscall_finish_current(frame, syscall_signal_suspend(current_authority, x0, x1), current_authority);
@@ -15533,13 +15683,21 @@ private fn syscall_futex_wait(current: sink ProcessCurrent[process, ProcessState
         }
     }
     let answer: usize = syscall_futex_sleep(current, address, expected, bitset, private_word, deadline);
+    return syscall_finish_wait(current, entry, answer, deadline);
+}
+
+// The answer of a call that slept in place, `deadline` being when it would
+// have stopped, or 0.
+private fn syscall_finish_wait(current: sink ProcessCurrent[process, ProcessState::Running],
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0], answer: usize, deadline: u64)
+        -> SyscallAction !{unsafe, changes_witness_ProcessCurrent} {
     if (answer == LINUX_EINTR) {
         // A handler runs first, and then the call is made again or answers
         // EINTR. Missing: the signal ends the process, on the way out.
         match kernel_process_current_signal_interrupt(current) {
             ProcessSignalInterrupt::Missing => {}
             ProcessSignalInterrupt::Interrupt(interruption) => {
-                // futex_unqueue has dropped the wait's deadline.
+                // futex_unqueue has dropped the record's deadline.
                 let mut ended: SignalInterruption = { interruption.signum, interruption.flags, deadline };
                 return syscall_signal_resume(current, entry, SignalEntry::Interrupted(ended));
             }

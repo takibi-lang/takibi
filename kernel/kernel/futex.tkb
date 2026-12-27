@@ -99,34 +99,39 @@ private fn futex_matches(guard: borrow ProcessRunGuard[&scheduled_process_run_lo
         wait.order < before;
 }
 
+private fn futex_first_shared(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                              key: borrow &FutexKey, bitset: u32) -> FutexWaiter !{unsafe} {
+    let mut first = FutexWaiter::None;
+    let mut before: usize = ~(0 as usize);
+    let mut cursor = scheduled_process_first_slot();
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ProcessSlotCursor::Done => { walking = false; }
+            ProcessSlotCursor::At(slot) => {
+                match scheduled_process_handle_of_slot(guard, slot) {
+                    ProcessHandleOfSlot::Absent => {}
+                    ProcessHandleOfSlot::Live(thread) => {
+                        if (futex_matches(guard, thread, key, bitset, before)) {
+                            before = scheduled_process_record_live_locked(guard, thread).futex.order;
+                            first = FutexWaiter::Thread(thread);
+                        }
+                    }
+                }
+                cursor = scheduled_process_next_slot(slot);
+            }
+        }
+    }
+    return first;
+}
+
 // The one that has waited longest.
 private fn futex_first(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                        member: ProcessHandle, key: borrow &FutexKey, bitset: u32) -> FutexWaiter
         !{unsafe} {
+    if (key.shared) { return futex_first_shared(guard, key, bitset); }
     let mut first = FutexWaiter::None;
     let mut before: usize = ~(0 as usize);
-    if (key.shared) {
-        let mut cursor = scheduled_process_first_slot();
-        let mut walking: bool = true;
-        while (walking) {
-            match cursor {
-                ProcessSlotCursor::Done => { walking = false; }
-                ProcessSlotCursor::At(slot) => {
-                    match scheduled_process_handle_of_slot(guard, slot) {
-                        ProcessHandleOfSlot::Absent => {}
-                        ProcessHandleOfSlot::Live(thread) => {
-                            if (futex_matches(guard, thread, key, bitset, before)) {
-                                before = scheduled_process_record_live_locked(guard, thread).futex.order;
-                                first = FutexWaiter::Thread(thread);
-                            }
-                        }
-                    }
-                    cursor = scheduled_process_next_slot(slot);
-                }
-            }
-        }
-        return first;
-    }
     let mut cursor = ThreadGroupStep::At(thread_group_first(guard, member));
     let mut walking: bool = true;
     while (walking) {
@@ -144,6 +149,12 @@ private fn futex_first(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
     return first;
 }
 
+private fn futex_wake_one(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                          thread: ProcessHandle) !{unsafe} {
+    scheduled_process_record_live_locked(guard, thread).futex.queued = false;
+    kernel_process_futex_wake(guard, thread);
+}
+
 private fn futex_wake_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                              member: ProcessHandle, key: borrow &FutexKey, count: usize, bitset: u32)
         -> usize !{unsafe} {
@@ -152,13 +163,32 @@ private fn futex_wake_locked(guard: borrow ProcessRunGuard[&scheduled_process_ru
         match futex_first(guard, member, key, bitset) {
             FutexWaiter::None => { return woken; }
             FutexWaiter::Thread(thread) => {
-                scheduled_process_record_live_locked(guard, thread).futex.queued = false;
-                kernel_process_futex_wake(guard, thread);
+                futex_wake_one(guard, thread);
                 woken = woken + 1;
             }
         }
     }
     return woken;
+}
+
+// The key of a wait for a record lock of a file (kernel/kernel/file_lock.tkb).
+// A futex word is at a multiple of 4, so no word has it.
+fn futex_key_file_lock(inode: usize) -> FutexKey {
+    let mut key: FutexKey = { true, inode * 4 + 1 };
+    return key;
+}
+
+// Every waiter for a key that is not one process's own, by any caller.
+fn futex_wake_shared(key: FutexKey) !{unsafe} {
+    let guard = process_run_lock();
+    let mut waiting: bool = key.shared;
+    while (waiting) {
+        match futex_first_shared(guard, &key, 0xFFFFFFFF) {
+            FutexWaiter::None => { waiting = false; }
+            FutexWaiter::Thread(thread) => { futex_wake_one(guard, thread); }
+        }
+    }
+    process_run_unlock(guard);
 }
 
 fn futex_wake(current: borrow ProcessCurrent[process, ProcessState::Running],

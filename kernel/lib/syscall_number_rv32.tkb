@@ -58,10 +58,10 @@
 //   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 95;
+const SYSCALL_RV32_ENTRIES: usize = 96;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 190] = {
+let SYSCALL_RV32_TABLE: [u16; 192] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -103,6 +103,7 @@ let SYSCALL_RV32_TABLE: [u16; 190] = {
     133, 133,    // rt_sigsuspend (8-byte sigset on both)
     134, 134,    // rt_sigaction (struct sigaction per user ABI)
     135, 135,    // rt_sigprocmask (8-byte sigset on both)
+    136, 136,    // rt_sigpending (8-byte sigset on both)
     139, 139,    // rt_sigreturn (the frame per architecture, signal_frame.tkb)
     142, 142,    // reboot
     143, 143,    // setregid: uid_t and gid_t are 32 bits on both ABIs

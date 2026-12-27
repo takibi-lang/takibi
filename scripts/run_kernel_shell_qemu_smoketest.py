@@ -46,7 +46,13 @@ HTTPD_PROCESS = b"/bin/httpd -f -p 8080 -h"
 # /proc/takibi/fan and /proc/takibi/thermal render "none"; (#1827) nor a
 # tachometer, so /proc/takibi/fan_rpm does too; (#2322) nor a firmware that
 # sets the clock, so /proc/takibi/clock does too.
-COMMAND_LINE = (b"x=; ls -1 --color=never /proc/takibi; cat /proc/takibi/security "
+# GitHub issue #2376: before that it writes a file and calls fsync. The marker
+# comes after fsync has returned, and synced_file_problem then looks at the
+# disk image with the guest still running.
+SYNCED_PATH = "/fsync-kept"
+SYNCED_BYTES = 40 * 1024
+COMMAND_LINE = (b"x=; /bin/busybox dd if=/bin/busybox of=" + SYNCED_PATH.encode() +
+                b" bs=1k count=40 conv=fsync 2>/dev/null; ls -1 --color=never /proc/takibi; cat /proc/takibi/security "
                 b"/proc/takibi/fan /proc/takibi/thermal /proc/takibi/fan_rpm "
                 b"/proc/takibi/clock; echo " +
                 typed_marker(COMMAND_RESULT) + b"\n")
@@ -155,6 +161,26 @@ def drain_terminal(terminal, transcript):
 
 def command_answered(normalized):
     return COMMAND_OUTPUT in WORKLOAD_LINE.sub(b"", normalized)
+
+
+def synced_file_problem(image):
+    """What the disk image has wrong of the file the guest has synced, or None.
+
+    A guest that is killed now leaves this image: nothing here asks the kernel
+    or QEMU to stop first.
+    """
+    parts = []
+    for path in ("/bin/busybox", SYNCED_PATH):
+        shown = subprocess.run(["debugfs", "-R", f"cat {path}", image],
+                               capture_output=True, check=False)
+        if shown.returncode != 0:
+            return f"debugfs could not read {path}: {shown.stderr.decode(errors='replace')}"
+        parts.append(shown.stdout)
+    source, copy = parts
+    if len(copy) != SYNCED_BYTES or copy != source[:SYNCED_BYTES]:
+        return (f"{SYNCED_PATH} has {len(copy)} bytes on the disk image after fsync, "
+                f"not the {SYNCED_BYTES} written")
+    return None
 
 
 def verify_uart_transcript(pid, terminal_transcript, stop_marker, command):
@@ -357,6 +383,9 @@ def run_one(command, http_offset):
                     if (command_sent and not stop_sent and
                             command_answered(normalized)):
                         startup_timing.record("command response", True, arrived_at)
+                        problem = synced_file_problem(os.path.join(ARTIFACT_DIR, "ext2.img"))
+                        if problem is not None:
+                            fail(pid, transcript, problem)
                         os.write(terminal, stop_line)
                         stop_sent = True
                     if stop_sent and stop_marker in normalized:
