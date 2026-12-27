@@ -204,6 +204,7 @@
    "scripts/fixtures/race633-phase-timeout/reverted.log",
    "scripts/fixtures/race633-phase-timeout/reverted/kernel-churn-qemu/churn-transcript.log",
    "scripts/gdb_bound.sh",
+   "scripts/gdb_from_reset.py",
    "scripts/gdb_interrupt.py",
    "scripts/gdb_progress.py",
    "scripts/gdb_tick_count.py",
