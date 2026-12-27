@@ -2,11 +2,13 @@
 """The kernel's hand-copied user ABI numbers are Linux's.
 
 GitHub issue #2739. The expected side is not in the tree: the installed Linux
-uapi headers (/usr/include/linux and asm-generic, Debian's linux-libc-dev,
-which the C library's headers depend on) are read by the host's C compiler,
-one _Static_assert for each number. No header text and no table of Linux's
-values is copied here; the tables below hold names. The uapi values are a
-binary interface, so any header version that has a name gives its value.
+uapi headers are read by the host's C compiler, one _Static_assert for each
+number. They are the host's own (/usr/include, linux-libc-dev, which the C
+library's headers depend on) and arm64's (/usr/aarch64-linux-gnu/include,
+Ubuntu's linux-libc-dev-arm64-cross); --arm64-include names another copy of
+the latter. A missing header fails the check. No header text and no table of
+Linux's values is copied here; the tables below hold names. The uapi values are
+a binary interface, so any header version that has a name gives its value.
 
 Compared:
 
@@ -14,34 +16,41 @@ Compared:
   LINUX_<NAME>, with <NAME>; and any other with a literal value whose whole
   name is a macro of those headers. EXPRESSION below spells a name that the
   headers spell otherwise; NOT_IN_UAPI names those that no uapi header has.
-- AARCH64_NR_<NAME> with __NR_<name> of asm-generic/unistd.h, arm64's table.
+- AARCH64_NR_<NAME> with __NR_<name> of arm64's asm/unistd.h.
+- the SIGFRAME_<NAME> constants of kernel/arch/arm64 (SIGNAL_FRAME): the
+  offsets of arm64's struct ucontext, sigcontext and fpsimd_context behind a
+  siginfo, and the values that go with them.
 - a `struct LinuxStat` of kernel/arch: every field needs a static_assert of
   its offset, and each offset and the size are compared with struct stat. The
   compiler holds the struct to the assertions.
 - the per-ABI layout functions of kernel/lib/user_abi*.tkb and struct
   LinuxStatx, as linux_user/user_abi_linux prints them.
 
-The views: "arm64" is asm-generic with a 64-bit long, "riscv32" asm-generic
-with a 32-bit long and 8-byte aligned 64-bit integers (the compiler's -m32
--malign-double), "x86_64" the host's own asm headers. Code outside kernel/arch
-is compared in all three.
+The views: "arm64" is arm64's own headers, "riscv32" asm-generic with a 32-bit
+long and 8-byte aligned 64-bit integers (the compiler's -m32 -malign-double),
+"x86_64" the host's own asm headers. Code outside kernel/arch is compared in
+all three.
 
 Current limitations (2026-12-27). Keep this list current as call sites
 change; a limitation that goes stale is worse than none.
-- arm64's and riscv's own asm headers are not installed. arm64 gives
-  ARM64_ONLY values of its own; a constant that needs one is not compared and
-  is listed in NOT_COMPARED. That an architecture uses asm-generic for every
-  other name and record is trusted.
+- riscv's own asm headers are not read: that riscv takes asm-generic for every
+  name and record is trusted, and its signal frame is compared with nothing.
+- The host's gcc (x86-64) lays out arm64's records; that AArch64 gives the same
+  layout for them is trusted. So is the frame's part that no uapi header says
+  (arch/arm64/kernel/signal.c): siginfo first and the ucontext after it, and
+  the FPSIMD record first in sigcontext's __reserved.
 - Not seen at all: a value or an offset written as a number inside an
   expression or a call (most writers of kernel/kernel/syscall.tkb but stat and
-  statx), the signal frame's offsets (arm64's and riscv's ucontext), a constant
-  whose name is neither LINUX_ nor a macro, and the riscv32 call numbers.
+  statx; the register counts of the signal frame), a constant whose name is
+  neither LINUX_ nor a macro (nor SIGFRAME_ for arm64), and the riscv32 call
+  numbers.
 - That a constant is used where Linux means that name is not checked.
 
-Usage: buildcheck_user_abi_linux.py <user_abi_linux.exe>
+Usage: buildcheck_user_abi_linux.py [--arm64-include DIR] <user_abi_linux.exe>
 The controls run first: planted wrong numbers, each of which must be refused.
 """
 
+import argparse
 import pathlib
 import re
 import subprocess
@@ -57,32 +66,26 @@ code_of = per_file(code_only)
 
 LINUX_STAT_FILE = "kernel/arch/arm64/kernel/user_stat.tkb"
 
-# view -> (compiler flags, whether asm/ is replaced by asm-generic/)
+# view -> (compiler flags, whose asm/ headers: "arm64" for a header tree of its
+# own, "generic" for the host's with asm/ taken from asm-generic/, "host")
 VIEWS = {
-    "arm64": (("-m64",), True),
-    "riscv32": (("-m32", "-malign-double"), True),
-    "x86_64": (("-m64",), False),
+    "arm64": (("-m64",), "arm64"),
+    "riscv32": (("-m32", "-malign-double"), "generic"),
+    "x86_64": (("-m64",), "host"),
 }
+ARM64_INCLUDE = "/usr/aarch64-linux-gnu/include"
+ARM64_PACKAGE = "linux-libc-dev-arm64-cross"
+# Headers that only a tree of arm64's own has (asm/) or that show it is whole.
+ARM64_PROBE = ("asm/fcntl.h", "asm/signal.h", "asm/sigcontext.h",
+               "asm/ucontext.h", "asm/unistd.h", "linux/types.h")
 VIEW_OF_ARCH = {"arm64": "arm64", "riscv": "riscv32", "x86_64": "x86_64"}
 VIEW_OF_ABI = {"lp64": ("arm64", "x86_64"), "ilp32": ("riscv32",)}
 
-# The asm/ headers that the generic views take from asm-generic/. The others
+# The asm/ headers that the generic view takes from asm-generic/. The others
 # (types, bitsperlong, posix_types) follow the compiler's word size.
 GENERIC_ASM = ("auxvec", "errno", "fcntl", "ioctl", "ioctls", "mman", "param",
                "poll", "resource", "siginfo", "signal", "socket", "sockios",
                "stat", "statfs", "termbits", "termios", "unistd")
-# What arm64's asm/signal.h does before it takes the generic one: struct
-# sigaction has sa_restorer. The value is in ARM64_ONLY, so not compared.
-ARM64_SIGNAL_SHIM = "#define SA_RESTORER 0x04000000\n"
-# arm64's asm/fcntl.h and asm/signal.h give these values of their own.
-ARM64_ONLY = ("O_DIRECT", "O_LARGEFILE", "O_DIRECTORY", "O_NOFOLLOW",
-              "O_TMPFILE", "MINSIGSTKSZ", "SIGSTKSZ", "SA_RESTORER")
-
-# What an AArch64 build of asm-generic/unistd.h asks for (arm64's asm/unistd.h).
-ARM64_UNISTD_WANTS = ("__ARCH_WANT_RENAMEAT", "__ARCH_WANT_NEW_STAT",
-                      "__ARCH_WANT_SET_GET_RLIMIT", "__ARCH_WANT_SYS_CLONE3",
-                      "__ARCH_WANT_MEMFD_SECRET")
-
 HEADERS = (
     "linux/types.h", "linux/auxvec.h", "linux/elf.h", "linux/errno.h",
     "linux/eventpoll.h", "linux/fb.h", "linux/fcntl.h", "linux/fs.h",
@@ -93,9 +96,11 @@ HEADERS = (
     "linux/uio.h", "linux/utsname.h", "linux/wait.h", "asm/ioctls.h",
     "asm/statfs.h", "asm/termbits.h",
 )
-# struct stat is asked of the generic view only: asm/stat.h of the host has
-# another, and linux/stat.h does not take it in.
+# struct stat is not asked of the host view: its asm/stat.h has another, and
+# linux/stat.h does not take it in.
 GENERIC_HEADERS = ("asm/stat.h", "asm/unistd.h")
+# arm64's signal frame; asm/ptrace.h gives the PSTATE bits.
+ARM64_HEADERS = ("asm/sigcontext.h", "asm/ucontext.h", "asm/ptrace.h")
 
 # A kernel name that the headers spell otherwise, as a C expression.
 CLONE_THREAD_SHARES = ("CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | "
@@ -155,6 +160,7 @@ NOT_IN_UAPI = {
     "LINUX_ST_VALID": "include/linux/statfs.h",
     "LINUX_SYSLOG_ACTION_READ_ALL": "include/linux/syslog.h",
     "LINUX_SYSLOG_ACTION_SIZE_BUFFER": "include/linux/syslog.h",
+    "SIGFRAME_SIGINFO": "struct rt_sigframe, arch/arm64/kernel/signal.c",
 }
 # A name of a Linux macro that the kernel uses for something else.
 NOT_LINUX = {
@@ -163,18 +169,45 @@ NOT_LINUX = {
     "IP_CHECKSUM": "an offset in the IPv4 header, not the socket option",
 }
 
+# A SIGFRAME_ constant of kernel/arch/arm64 -> what arm64's headers say. The
+# frame is struct rt_sigframe of arch/arm64/kernel/signal.c, which is no uapi
+# struct: a siginfo and then a ucontext.
+_UCONTEXT = "sizeof(siginfo_t)"
+_MCONTEXT = f"{_UCONTEXT} + __builtin_offsetof(struct ucontext, uc_mcontext)"
+_FPSIMD = f"{_MCONTEXT} + __builtin_offsetof(struct sigcontext, __reserved)"
+
+
+def _fpsimd(field):
+    return f"{_FPSIMD} + __builtin_offsetof(struct fpsimd_context, {field})"
+
+
+SIGNAL_FRAME = {
+    "SIGFRAME_SIZE": f"{_UCONTEXT} + sizeof(struct ucontext)",
+    "SIGFRAME_UCONTEXT": _UCONTEXT,
+    "SIGFRAME_UC_STACK":
+        f"{_UCONTEXT} + __builtin_offsetof(struct ucontext, uc_stack)",
+    "SIGFRAME_UC_SIGMASK":
+        f"{_UCONTEXT} + __builtin_offsetof(struct ucontext, uc_sigmask)",
+    "SIGFRAME_REGS": f"{_MCONTEXT} + __builtin_offsetof(struct sigcontext, regs)",
+    "SIGFRAME_SP": f"{_MCONTEXT} + __builtin_offsetof(struct sigcontext, sp)",
+    "SIGFRAME_PC": f"{_MCONTEXT} + __builtin_offsetof(struct sigcontext, pc)",
+    "SIGFRAME_PSTATE":
+        f"{_MCONTEXT} + __builtin_offsetof(struct sigcontext, pstate)",
+    "SIGFRAME_FPSIMD": _FPSIMD,
+    "SIGFRAME_FPSIMD_SIZE_AT": _fpsimd("head.size"),
+    "SIGFRAME_FPSR": _fpsimd("fpsr"),
+    "SIGFRAME_FPCR": _fpsimd("fpcr"),
+    "SIGFRAME_VREGS": _fpsimd("vregs"),
+    "SIGFRAME_FPSIMD_MAGIC": "FPSIMD_MAGIC",
+    "SIGFRAME_FPSIMD_SIZE": "sizeof(struct fpsimd_context)",
+    # The condition flags.
+    "SIGFRAME_PSTATE_USER_BITS":
+        "PSR_N_BIT | PSR_Z_BIT | PSR_C_BIT | PSR_V_BIT",
+}
+
 # Names that an architecture does not have; neutral code uses them only for
 # another one.
 ABSENT = {"riscv32": ("SA_RESTORER",)}
-
-# (file, name) that needs an ARM64_ONLY value: trusted, compared with nothing.
-NOT_COMPARED = frozenset({
-    ("kernel/arch/arm64/kernel/pipe_probe.tkb", "O_DIRECTORY"),
-    ("kernel/arch/arm64/kernel/pipe_probe.tkb", "O_LARGEFILE"),
-    ("kernel/arch/arm64/kernel/signal_frame.tkb", "LINUX_MINSIGSTKSZ"),
-    ("kernel/arch/arm64/kernel/user_abi_current.tkb", "LINUX_O_LARGEFILE"),
-    ("kernel/arch/arm64/kernel/user_payload.tkb", "SA_RESTORER"),
-})
 
 # struct LinuxStat's field -> struct stat's
 STAT_FIELDS = {
@@ -296,7 +329,7 @@ def views_of(name):
 
 
 def constant_entries(sources, macros, errnos):
-    """(entries, not compared, names compared)."""
+    """(entries, constants no view can compare, names compared)."""
     entries, skipped, names = [], set(), set()
     for name, text in sources.items():
         for match in CONST_RE.finditer(code_of(text)):
@@ -313,6 +346,13 @@ def constant_entries(sources, macros, errnos):
                 expression = EXPRESSION[constant]
             elif constant in NOT_IN_UAPI or constant in NOT_LINUX:
                 continue
+            elif (constant.startswith("SIGFRAME_")
+                  and name.startswith("kernel/arch/arm64/")):
+                if constant not in SIGNAL_FRAME:
+                    raise SystemExit(f"FAIL user-abi-linux: {where}: no expression "
+                                     "for it (SIGNAL_FRAME); name it there or in "
+                                     "NOT_IN_UAPI")
+                expression = SIGNAL_FRAME[constant]
             # LINUX_REBOOT_MAGIC1 is Linux's own name.
             elif constant.startswith("LINUX_") and constant not in macros:
                 expression = constant[len("LINUX_"):]
@@ -330,8 +370,6 @@ def constant_entries(sources, macros, errnos):
             compared = False
             for view in views:
                 if used & set(ABSENT.get(view, ())):
-                    continue
-                if view == "arm64" and used & set(ARM64_ONLY):
                     continue
                 compared = True
                 entries.append(Entry(view, expression, value,
@@ -397,40 +435,50 @@ def layout_entries(rows, sources):
     return entries
 
 
+def arm64_tree(include):
+    """arm64's header directory, or the failure that names what is missing."""
+    tree = pathlib.Path(include).resolve()
+    missing = [header for header in ARM64_PROBE if not (tree / header).is_file()]
+    if missing:
+        raise SystemExit(f"FAIL user-abi-linux: no {missing[0]} under {include}: "
+                         f"install {ARM64_PACKAGE}, or pass --arm64-include")
+    return tree
+
+
 class Headers:
     """The host C compiler over the installed uapi headers, one view at a time."""
 
-    def __init__(self, scratch):
+    def __init__(self, scratch, arm64_include):
         self.scratch = pathlib.Path(scratch)
+        self.arm64 = arm64_tree(arm64_include)
         multiarch = subprocess.run(["gcc", "-print-multiarch"], check=True,
                                    capture_output=True, text=True).stdout.strip()
         self.system = ["/usr/include", f"/usr/include/{multiarch}"]
-        for view, (_, generic) in VIEWS.items():
+        for view, (_, asm) in VIEWS.items():
             directory = self.scratch / view / "asm"
             directory.mkdir(parents=True)
-            if generic:
+            if asm == "generic":
                 for header in GENERIC_ASM:
-                    shim = f"#include <asm-generic/{header}.h>\n"
-                    if view == "arm64" and header == "signal":
-                        shim = ARM64_SIGNAL_SHIM + shim
-                    (directory / f"{header}.h").write_text(shim)
+                    (directory / f"{header}.h").write_text(
+                        f"#include <asm-generic/{header}.h>\n")
 
     def preamble(self, view):
-        headers = HEADERS + (GENERIC_HEADERS if VIEWS[view][1] else ())
-        lines = []
-        if view == "arm64":
-            lines += [f"#define {name}" for name in ARM64_UNISTD_WANTS]
-        lines += [f"#include <{header}>" for header in headers]
+        asm = VIEWS[view][1]
+        headers = HEADERS + (GENERIC_HEADERS if asm != "host" else ())
+        headers += ARM64_HEADERS if asm == "arm64" else ()
+        lines = [f"#include <{header}>" for header in headers]
         lines.append(f"#define HAS_RESTORER {0 if view == 'riscv32' else 1}")
         return lines
 
     def compile(self, view, lines, *options):
         source = self.scratch / f"{view}.c"
         source.write_text("\n".join(lines) + "\n")
-        command = ["gcc", *VIEWS[view][0], "-nostdinc", "-fdiagnostics-plain-output",
+        flags, asm = VIEWS[view]
+        command = ["gcc", *flags, "-nostdinc", "-fdiagnostics-plain-output",
                    "-isystem", str(self.scratch / view)]
-        for directory in self.system:
-            command += ["-isystem", directory]
+        # arm64's tree alone: a header it lacks must not come from the host's.
+        for directory in [self.arm64] if asm == "arm64" else self.system:
+            command += ["-isystem", str(directory)]
         return source, subprocess.run([*command, *options, str(source)],
                                       capture_output=True, text=True)
 
@@ -477,6 +525,9 @@ def all_entries(sources, rows, macros, errnos):
     return constants, records, layouts, skipped, names
 
 
+ARM64 = "kernel/arch/arm64/kernel/"
+SIGNAL_FRAME_FILE = ARM64 + "signal_frame.tkb"
+
 # (what is planted, file or None for the printed rows, old text, new text)
 CONTROLS = (
     ("a wrong flag of neutral code", "kernel/kernel/syscall.tkb",
@@ -494,14 +545,61 @@ CONTROLS = (
      "offsetof(LinuxStat, uid) == 24", "offsetof(LinuxStat, uid) == 28"),
     ("a wrong printed layout", None, "lp64 statfs_name_offset 64",
      "lp64 statfs_name_offset 56"),
+    # The values that only arm64's headers give. The first two plant
+    # asm-generic's O_DIRECTORY and O_LARGEFILE, so a view that read those
+    # instead of arm64's would accept them.
+    ("asm-generic's O_DIRECTORY for arm64", ARM64 + "pipe_probe.tkb",
+     "const O_DIRECTORY: usize = 0x4000;", "const O_DIRECTORY: usize = 0x10000;"),
+    ("asm-generic's O_LARGEFILE for arm64", ARM64 + "pipe_probe.tkb",
+     "const O_LARGEFILE: usize = 0x20000;", "const O_LARGEFILE: usize = 0x8000;"),
+    ("a wrong O_LARGEFILE of arm64's F_GETFL", ARM64 + "user_abi_current.tkb",
+     "const LINUX_O_LARGEFILE: u32 = 0x20000;",
+     "const LINUX_O_LARGEFILE: u32 = 0x8000;"),
+    ("asm-generic's MINSIGSTKSZ for arm64", SIGNAL_FRAME_FILE,
+     "const LINUX_MINSIGSTKSZ: usize = 5120;",
+     "const LINUX_MINSIGSTKSZ: usize = 2048;"),
+    ("a wrong SA_RESTORER", ARM64 + "user_payload.tkb",
+     "const SA_RESTORER: usize = 0x04000000;",
+     "const SA_RESTORER: usize = 0x08000000;"),
 )
+
+
+def signal_frame_controls(sources):
+    """One planted error for each SIGNAL_FRAME constant: its value plus 1, which
+    no offset of the layout is. A row whose constant the frame no longer has
+    gets a control without its text."""
+    declared = {match.group(1): match.group(0) for match in
+                CONST_RE.finditer(code_of(sources[SIGNAL_FRAME_FILE]))}
+    for constant in SIGNAL_FRAME:
+        line = declared.get(constant, f"const {constant} is not declared;")
+        head, _, value = line.rstrip(";").rpartition("=")
+        literal = LITERAL_RE.match(value.strip())
+        wrong = f"{head}= {int(literal.group(1), 0) + 1};" if literal else line
+        yield (f"a wrong {constant}", SIGNAL_FRAME_FILE, line.strip(),
+               wrong.strip())
+
+
+def missing_header_controls(scratch):
+    """What a tree without arm64's headers must do: fail, and name the package."""
+    empty = pathlib.Path(scratch) / "no-arm64-headers"
+    (empty / "asm").mkdir(parents=True)
+    failures = []
+    for what, tree in (("an absent header directory", empty / "absent"),
+                       ("a header directory without headers", empty)):
+        try:
+            arm64_tree(tree)
+        except SystemExit as error:
+            if ARM64_PACKAGE in str(error):
+                continue
+        failures.append(f"control not refused: {what}")
+    return failures
 
 
 def planted(sources, rows, macros, errnos, real):
     """(control, the entries that differ from the tree's own); no entries when
     the text to plant in is not in the tree."""
     known = {(e.view, e.what) for e in real}
-    for what, name, old, new in CONTROLS:
+    for what, name, old, new in (*CONTROLS, *signal_frame_controls(sources)):
         changed, printed = dict(sources), list(rows)
         if old not in (printed if name is None else changed[name]):
             yield what, []
@@ -517,12 +615,16 @@ def planted(sources, rows, macros, errnos, real):
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(__doc__)
-        return 2
-    run = subprocess.run([sys.argv[1]], capture_output=True, text=True, timeout=10)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--arm64-include", default=ARM64_INCLUDE,
+                        help="arm64's uapi headers (default: %(default)s)")
+    parser.add_argument("program", help="linux_user/user_abi_linux's executable")
+    arguments = parser.parse_args()
+    run = subprocess.run([arguments.program], capture_output=True, text=True,
+                         timeout=10)
     if run.returncode:
-        raise SystemExit(f"FAIL user-abi-linux: {sys.argv[1]} exited {run.returncode}")
+        raise SystemExit(f"FAIL user-abi-linux: {arguments.program} exited "
+                         f"{run.returncode}")
     rows = run.stdout.splitlines()
     sources = {path.relative_to(ROOT).as_posix(): path.read_text()
                for path in kernel_tree(ROOT)}
@@ -531,7 +633,8 @@ def main() -> int:
         (ROOT / "linux_user/user_abi_linux/user_abi_linux.tkb").read_text())
 
     with tempfile.TemporaryDirectory() as scratch:
-        headers = Headers(scratch)
+        headers = Headers(scratch, arguments.arm64_include)
+        missing_failures = missing_header_controls(scratch)
         macros, errnos = headers.names()
         constants, records, layouts, skipped, names = all_entries(
             sources, rows, macros, errnos)
@@ -540,19 +643,15 @@ def main() -> int:
         entries = real + [e for _, wrong in controls for e in wrong]
         refused = headers.refused(entries)
 
-    failures = []
+    failures = list(missing_failures)
     for i in sorted(i for i in refused if i < len(real)):
         said = refused[i]
         if said.startswith("static assertion failed"):
             said = f"another value for {entries[i].expression}"
         failures.append(f"{entries[i].what}: the {entries[i].view} headers give {said}")
-    for extra in sorted(skipped - NOT_COMPARED):
-        failures.append(f"{extra[0]}: {extra[1]} needs a value that only arm64's own "
-                        "headers give, so nothing compares it; if it is right, add it "
-                        "to NOT_COMPARED")
-    for gone in sorted(NOT_COMPARED - skipped):
-        failures.append(f"NOT_COMPARED names {gone[0]}: {gone[1]}, which is not "
-                        "skipped; remove the row")
+    for extra in sorted(skipped):
+        failures.append(f"{extra[0]}: {extra[1]} has no header view that can "
+                        "compare it (ABSENT)")
     # After the tree's own numbers: a wrong one there also leaves a control
     # without its text, and that must not be the message.
     at = len(real)
@@ -568,9 +667,8 @@ def main() -> int:
         return 1
     report_pass("user-abi-linux",
                 f"{len(names)} constants, {len(records)} struct stat numbers and "
-                f"{len(rows)} layout rows are Linux's by the installed headers "
-                f"({len(skipped)} constants need arm64's own headers); "
-                f"{len(controls)} planted errors refused",
+                f"{len(rows)} layout rows are Linux's by the installed headers; "
+                f"{len(controls)} planted errors and missing arm64 headers refused",
                 constants=len(names), records=len(records), layouts=len(layouts),
                 controls=len(controls))
     return 0

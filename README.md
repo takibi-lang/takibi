@@ -75,7 +75,8 @@ apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y git \
     opam cmake llvm-20 llvm-20-dev lld-20 libzstd-dev zlib1g-dev \
     qemu-system-arm qemu-user ipxe-qemu gdb-multiarch curl \
-    mtools cpio e2fsprogs e2tools python3-serial openjdk-21-jre-headless
+    mtools cpio e2fsprogs e2tools python3-serial openjdk-21-jre-headless \
+    linux-libc-dev-arm64-cross
 
 git clone https://github.com/takibi-lang/takibi.git
 cd takibi

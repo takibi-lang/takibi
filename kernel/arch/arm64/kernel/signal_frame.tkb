@@ -14,7 +14,11 @@
 // be read from user memory again after the check. The general and vector
 // registers need no check, so restore reads them directly.
 //
-// Current limitations (2026-12-23). Keep this list current as call sites
+// scripts/buildcheck_user_abi_linux.py compares each SIGFRAME_ constant here
+// with arm64's uapi headers (SIGNAL_FRAME): write a number of the layout as
+// such a constant, not inside an expression.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
 // - Only the FPSIMD record is written and accepted; no ESR or SVE record.
 // - signal_context_restore drops the `ok` of its register reads. It says only

@@ -159,8 +159,11 @@ jobs:
             # of scripts/ext2_eq.py and scripts/busybox_reference.sh (#1131).
             # openocd runs the RPi5 readback Tcl procs without an adapter
             # (check_rpi5_linux_readback_controls.py, #1679).
+            # linux-libc-dev-arm64-cross: arm64 uapi headers, against which
+            # scripts/buildcheck_user_abi_linux.py checks the kernel (#2739).
             retry sudo apt-get install -y --no-install-recommends \
               clang-20 llvm-20 llvm-20-dev lld-20 libzstd-dev cmake \
+              linux-libc-dev-arm64-cross \
               qemu-system-arm qemu-user ipxe-qemu gdb-multiarch \
               mtools cpio e2fsprogs e2tools python3-serial openocd
           '

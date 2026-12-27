@@ -843,6 +843,8 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
 # operations on stdin). It is built with the others, outside the loop below.
 # GitHub issue #2739: user_abi_linux prints the kernel's user ABI layouts, and
 # scripts/buildcheck_user_abi_linux.py compares them with Linux's headers.
+# USER_ABI_ARM64_INCLUDE: another copy of arm64's uapi headers than the
+# installed one, which is the script's default.
 LINUX_USER_DRIVERS       := ext2_host user_abi_linux
 LINUX_USER_BINS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIVERS),$(LINUX_USER_DIR)/$(e)/$(e).exe)
 LINUX_USER_OBJS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIVERS),$(LINUX_USER_DIR)/$(e)/$(e)_exe.o)
@@ -1222,7 +1224,7 @@ _linuxbuild: $(LINUX_USER_BINS)
 	@# GitHub issue #2508: a change of a used file compiles its programs again.
 	@python3 scripts/buildcheck_linux_user_deps.py $(LINUX_USER_OBJS)
 	@# GitHub issue #2739: the kernel's user ABI numbers against the installed headers.
-	@python3 scripts/buildcheck_user_abi_linux.py $(LINUX_USER_DIR)/user_abi_linux/user_abi_linux.exe
+	@python3 scripts/buildcheck_user_abi_linux.py $(addprefix --arm64-include ,$(USER_ABI_ARM64_INCLUDE)) $(LINUX_USER_DIR)/user_abi_linux/user_abi_linux.exe
 	@# GitHub issue #2133: every function of each program lowers to the common IR.
 	python3 scripts/buildcheck_ir_coverage.py $(EXT2_HOST_OBJECT).facts:$(EXT2_HOST_CALLGRAPH) $(addsuffix .facts,$(filter-out $(EXT2_HOST_OBJECT),$(LINUX_USER_BINS:.exe=_exe.o)))
 linuxbuild: build
