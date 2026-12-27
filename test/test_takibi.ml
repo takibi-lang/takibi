@@ -26430,7 +26430,7 @@ fn hidden_witnessed() -> usize {
      `break`, and a literal condition goes one way. *)
   Alcotest.test_case
     "#2136: the bare-mask states follow the paths that exist" `Quick
-    (fun () ->
+    (fun () -> with_codegen_target "aarch64-none-elf" (fun () ->
        let base = "fn need2136() !{requires_irq_unmasked} {}\n" in
        expect_ok (base ^
          "fn f() { msr_daifset_irq();
@@ -26442,7 +26442,7 @@ fn hidden_witnessed() -> usize {
        expect_type_error "masked them with no guard" (base ^
          "fn f(c: bool) { msr_daifset_irq();
             while (true) { if (c) { break; } msr_daifclr_irq(); }
-            need2136(); }") ());
+            need2136(); }") ()));
 
   Alcotest.test_case
     "issue #809: a world-stop back-off is not reached with IRQs masked"
