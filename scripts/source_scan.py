@@ -115,8 +115,12 @@ _TKB_TOKEN = re.compile(
 
 def _blank(match):
     token = match.group(0)
-    if token.startswith("//") or token.startswith("/*"):
-        return re.sub(r"[^\n]", " ", token)
+    # Without a second regex for each comment (#2771): every check that reads
+    # the kernel pays for this, and most comments are line comments.
+    if token.startswith("//"):
+        return " " * len(token)  # holds no newline
+    if token.startswith("/*"):
+        return "\n".join(" " * len(line) for line in token.split("\n"))
     return token
 
 

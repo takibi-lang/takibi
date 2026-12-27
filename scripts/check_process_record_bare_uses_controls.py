@@ -151,7 +151,13 @@ def main() -> int:
     for name, changed in owner_controls.items():
         assert changed != source, f"control {name} did not change the input"
         assert owner_problems({**owners, process: changed}), f"control {name} was accepted"
-    count = len(controls) + len(part_controls) + len(owner_controls)
+    # The scan passes over a file that names no owner; the first one that such
+    # a file keeps must still be seen.
+    other = next(path for path, code in owners.items() if "ScheduledProcess" not in code)
+    newcomer = owners[other] + (
+        "\nvariant Unreviewed { Kept(exists p: usize. ScheduledProcessOwner[p]); }\n")
+    assert owner_problems({**owners, other: newcomer}), "control owner in a new file was accepted"
+    count = len(controls) + len(part_controls) + len(owner_controls) + 1
     report_pass("process-record-bare-uses controls",
                 f"production passes and {count} marker/mint/part regressions fail",
                 controls=count)

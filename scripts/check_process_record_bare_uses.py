@@ -162,7 +162,9 @@ PRIVATE = (
 # functions whose result is an owner that outlives the run lock: a record just
 # allocated, the exited take (it wrote Reaping), and the starts (they wrote
 # Running).
-OWNER_VARIANTS = frozenset("ScheduledProcess" + name for name in (
+# What every owner type's name begins with: a file without it carries no owner.
+OWNER_PREFIX = "ScheduledProcess"
+OWNER_VARIANTS = frozenset(OWNER_PREFIX + name for name in (
     "AllocResult", "ReadyTakeResult", "ConstructingTakeResult",
     "ExitedTakeResult", "RunningTakeResult", "BlockedTakeResult"))
 LASTING_OWNER_RESULTS = frozenset((
@@ -175,7 +177,7 @@ LASTING_OWNER_RESULTS = frozenset((
     "scheduled_process_probe_root_acquire",
 ))
 OWNER_WORD_RE = re.compile(
-    r"\b(?:ScheduledProcessOwner\b|" + "|".join(sorted(OWNER_VARIANTS)) + r"\b)")
+    r"\b(?:" + OWNER_PREFIX + r"Owner\b|" + "|".join(sorted(OWNER_VARIANTS)) + r"\b)")
 TYPE_BLOCK_RE = re.compile(r"\b(?:struct|variant)\s+(\w+)[^{;]*\{")
 GLOBAL_RE = re.compile(r"^(?:private\s+)?let\s+(?:mut\s+)?(\w+)\s*:([^;=]*)", re.M)
 EFFECTS_RE = re.compile(r"!\s*\{[^{}]*\}")
@@ -289,6 +291,10 @@ def owner_results(code: str) -> tuple:
 def owner_problems(sources: dict) -> list[str]:
     result = []
     for path, code in sources.items():
+        # Most of the tree: neither blanked nor scanned (#2771). Blanking a
+        # comment adds no text, so the raw file answers this.
+        if OWNER_PREFIX not in code:
+            continue
         types, functions = owner_results(code_only_of_file(code))
         for name in types:
             if name not in OWNER_VARIANTS:

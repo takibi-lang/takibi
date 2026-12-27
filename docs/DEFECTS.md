@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3102 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3103 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 26 |
 | model | 54 |
 | test | 574 |
-| tooling | 670 |
+| tooling | 671 |
 | docs | 108 |
 | hardware | 14 |
 | other | 36 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 77 |
 | compiler-lint | 38 |
 | runtime-check | 11 |
-| test | 886 |
+| test | 887 |
 | qemu | 64 |
 | hardware | 63 |
 | review | 1786 |
@@ -113,7 +113,7 @@ every total and trend below leaves them out.
 | model check | 70 |
 | build check | 864 |
 | test | 748 |
-| none | 663 |
+| none | 664 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 407 | 245 | 8 | 11 | 173 | 296 | 32 | 6 | 11 | 0 | 0 | 1189 |
+| 2026-12 | 407 | 245 | 8 | 11 | 173 | 297 | 32 | 6 | 11 | 0 | 0 | 1190 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 273 | 19 | 27 | 831 | 1 | 1189 |
+| 2026-12 | 14 | 22 | 2 | 274 | 19 | 27 | 831 | 1 | 1190 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 292 | 22 | 13 | 314 | 369 | 179 | 1189 |
+| 2026-12 | 292 | 22 | 13 | 314 | 369 | 180 | 1190 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1185,3 +1185,4 @@ every total and trend below leaves them out.
 | D5879 | 2026-12-28 | test | the join chose the unsafe conditions of the AMD64 instruction rows, and the two GS base writes of the AMD64 entry image were not marked, so make allbuild failed from the commit that added the image | type system | #2698,#51 |
 | D5880 | 2026-12-28 | worker-slip | a patch of one hunk that resolved a committed conflict left its closing marker line in test/test_takibi.ml | none | #51 |
 | D5881 | 2026-12-28 | worker-slip | a list of commits in an unquoted shell variable reached a verification script as one argument, because zsh does not split words, and both runs stopped at once | none | #51 |
+| D5882 | 2026-12-28 | tooling | check_process_record_bare_uses_controls.py used about 1.9 s of its 2 s CPU budget: the owner scan blanked and read all 444 kernel files though 14 name an owner type, and comment blanking ran a second regular expression for each comment | none | #2771 |
