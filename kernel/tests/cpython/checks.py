@@ -7,6 +7,7 @@ of them passed. Work that the kernel does not serve yet (sockets, epoll) is
 absent: it joins with the change that makes it work.
 """
 
+import fcntl
 import glob
 import mmap
 import os
@@ -113,12 +114,35 @@ def database():
     connection.close()
 
 
+def file_locks():
+    path = os.path.join(TMP, "count")
+    pathlib.Path(path).write_text("0")
+
+    def add():
+        with open(path, "r+", encoding="ascii") as file:
+            for _ in range(10):
+                fcntl.lockf(file, fcntl.LOCK_EX)
+                value = int(os.pread(file.fileno(), 9, 0))
+                os.sched_yield()
+                os.pwrite(file.fileno(), str(value + 1).encode(), 0)
+                fcntl.lockf(file, fcntl.LOCK_UN)
+    children = []
+    for _ in range(3):
+        child_pid = os.fork()
+        if child_pid == 0:
+            add()
+            os._exit(0)
+        children.append(child_pid)
+    assert [os.waitpid(pid, 0)[1] for pid in children] == [0, 0, 0]
+    assert pathlib.Path(path).read_text() == "30"
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
 CHECKS = (files, map_file, child, no_child, broken_pipe, threads, thread_children,
-          signals, database, randomness)
+          signals, database, file_locks, randomness)
 
 
 def main():

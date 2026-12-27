@@ -1576,6 +1576,10 @@ fn unified_object_handle_new(slot: usize, generation: usize)
     return handle;
 }
 
+fn unified_object_handle_same(left: UnifiedObjectHandle, right: UnifiedObjectHandle) -> bool {
+    return left.slot == right.slot && left.generation == right.generation;
+}
+
 // GitHub issue #1627: a handle's two words, read by the fd refcount probe
 // (kernel/kernel/fd_refcount_contention_evidence.tkb), which keeps its
 // object's lookup key outside this file. Reading them grants nothing; every

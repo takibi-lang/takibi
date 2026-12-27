@@ -1409,6 +1409,9 @@ the word and sleeps; the hold that puts it to sleep asks whether it is still on
 the queue. `Safety` is `NoLostWake` (nobody sleeps whom the waker should have
 found) and `Counted` (as many waiters answer 0 as the waker has taken off).
 `AllEnd`, under TLC, is that both waits end without a timeout.
+The wait for a record lock (`syscall_lock_set`, #2377) is this wait too: its
+word is the table of locks, which `file_lock_set` reads after `futex_queue`,
+and `futex_wake_shared` is a wake for as many as wait.
 
 - `fixed` holds all of them.
 - `readfirst`: the word is read before the thread is on the queue; violates
@@ -1423,7 +1426,7 @@ found) and `Counted` (as many waiters answer 0 as the waker has taken off).
 | `Enqueue`, `Read` | `syscall_futex_sleep`, `futex_queue`, `futex_unqueue` | on the queue first, then the word, and off again when it is another | the key: by address, or by physical address for a shared page -- irrelevant to `NoLostWake`: one word has one key while it is mapped; a fault of the read -- irrelevant to `Counted`: it leaves the queue as another word does | `fac28e9c1191` |
 | `Sleep` | `kernel_process_futex_park`, `kernel_process_block_would_miss`, `futex_wait_woken` | the look at the queue is in the hold that publishes the sleep | the choice of the next process -- irrelevant to `NoLostWake`: it comes after | `daacddcc26b5` |
 | `Timeout`, `Answer` | `syscall_futex_sleep`, `futex_unqueue` | one hold takes the thread off and says whether it was on | a signal, which ends the wait as the deadline does -- irrelevant to `Counted`: the same hold decides; the record's deadline, cleared there -- irrelevant to `Counted`: the thread runs, and only a Blocked one's deadline is read | `66d008c0d2b4` |
-| `Wake` | `futex_wake`, `futex_first`, `kernel_process_futex_wake` | the one that has waited longest is taken off and made to run in one hold | the bitset and the number to wake -- irrelevant to `NoLostWake`: a call with a number is that many wakes; requeue -- irrelevant to `Counted`: the thread stays on a queue and is taken off once | `b6bdf086a54e` |
+| `Wake` | `futex_wake`, `futex_first`, `kernel_process_futex_wake` | the one that has waited longest is taken off and made to run in one hold | the bitset and the number to wake -- irrelevant to `NoLostWake`: a call with a number is that many wakes; requeue -- irrelevant to `Counted`: the thread stays on a queue and is taken off once | `e6ae735c986b` |
 
 ## WorldStopRetry.tla -- the Busy/Partial retry, any initiator (#641)
 
@@ -2085,8 +2088,8 @@ readers and signals.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `TryEnter` | `kernel_syscall_dispatch_action`, `kernel_ext2_read_enter` | A refused admission wakes the drain waiter as the last reader, then the poll path chooses Block (or, before #1647, WaitInterrupt) | Admission without a frame still answers WaitInterrupt -- irrelevant to `WriterFinishes`: only kernel-internal dispatch without an EL0 frame takes it | `12d4f0e04a9b` |
-| `WaitInterrupt` | `kernel_syscall_dispatch_action` | The pre-#1647 answer: wfe and rerun on the same CPU | Which interrupt ends the wfe -- irrelevant to `WriterFinishes`: none of them switches the CPU at EL1 | `2a2bb2d82d3e` |
+| `TryEnter` | `kernel_syscall_dispatch_action`, `kernel_ext2_read_enter` | A refused admission wakes the drain waiter as the last reader, then the poll path chooses Block (or, before #1647, WaitInterrupt) | Admission without a frame still answers WaitInterrupt -- irrelevant to `WriterFinishes`: only kernel-internal dispatch without an EL0 frame takes it | `70ce3aefc23e` |
+| `WaitInterrupt` | `kernel_syscall_dispatch_action` | The pre-#1647 answer: wfe and rerun on the same CPU | Which interrupt ends the wfe -- irrelevant to `WriterFinishes`: none of them switches the CPU at EL1 | `4abc403a2a26` |
 | `PublishBlocked` | `kernel_syscall_block_choose`, `kernel_process_block_ext2_poll_reader`, `kernel_process_block_current`, `kernel_process_block_would_miss` | Rewind, recheck the mutation and publish Blocked under the run lock that also takes this CPU's next Ready process | Address-space activation and stack handoff -- irrelevant to `WriterFinishes`: a failed reservation retries the syscall, as TryEnter | `b9d9430ef55b` |
 | `Schedule` | `kernel_process_next_ready` | An idle CPU starts a Ready process | Affinity to other CPUs -- irrelevant to `WriterFinishes`: the model has one CPU and pins both processes to it | `92158cdd726c` |
 | `Release` | `kernel_ext2_mutation_give` | End the mutation before waking its waiters | The drained mutation's filesystem work -- irrelevant to `WriterFinishes`: it precedes the release | `690e637d392f` |
