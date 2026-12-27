@@ -14,7 +14,7 @@
 # pinned package", says how to move to another release.
 set -euo pipefail
 
-release=fixtures-2026-12-24
+release=fixtures-2026-12-27
 releases=https://github.com/takibi-lang/takibi/releases/download
 
 url=$1 sha=$2 out=$3

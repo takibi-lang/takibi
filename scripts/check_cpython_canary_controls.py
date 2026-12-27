@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Controls of the CPython canary's reading and of its image (GitHub issue #2367).
 
-`make cpython-canary-qemu` is in no aggregate, so nothing else notices when one
-of its verdicts goes wrong. Without a guest this plants: a QEMU log whose
-syscalls interleave, block and fault; commands that fail in each way; a
+kernelcheck-dma-qemu shows that a good run passes, and nothing else shows that a
+bad one fails. Without a guest this plants: a QEMU log whose
+syscalls interleave, block and fault; commands that fail in each way; a console
+on which a command ends; a
 package that does not have its sha256; a .pyc that does not match its source;
 and a small tree, whose image must come out the same twice.
 """
 
+from argparse import Namespace
 import contextlib
 import io
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
@@ -115,6 +118,51 @@ def check_verdicts(log):
         expect(f"host reference {verdict}", any(blame in line for line in lines), True)
 
 
+    lines, passed = canary.report([good], {"print": canary.Outcome("FAIL", "why")}, None, None,
+                                  log, {}, TABLE, gate=True)
+    expect("a gate fails without a syscall list",
+           (passed, any("syscalls:" in line for line in lines), lines[-1]),
+           (False, False, "FAIL cpython canary: print FAIL (why)"))
+    expected = canary.COMMANDS[-1][2]
+    expect("all checks passed", bool(re.search(f"^{expected}$", "checks: 10 of 10 ok")), True)
+    expect("a check failed", bool(re.search(f"^{expected}$", "checks: 9 of 10 ok")), False)
+
+
+class Console:
+    """A session whose guest answers a typed command at once."""
+
+    def __init__(self, output):
+        self.text, self.output, self.timeouts = b"", output, 0
+
+    def normalized(self):
+        return self.text
+
+    def send(self, line):
+        self.text += line + self.output
+
+    def closed(self):
+        return False
+
+    def wait_for(self, predicate, seconds, **_):
+        found = predicate(self.text)
+        self.timeouts += not found
+        return found
+
+
+def check_follow(directory):
+    args = Namespace(progress_seconds=15, stall_seconds=2, limit_seconds=5)
+    command = canary.Command("print", ["python3", "-c", "print(42)"], "42")
+    log = reader.SyscallLog(directory / "no.log", PROBE)
+    for status, verdict in ((0, "PASS"), (1, "FAIL")):
+        console = Console(f"42\n\ncanary-end-1-{status}\n~ # \x1b[6n".encode("ascii"))
+        with patch.object(canary.churn, "shell_resync", return_value=True):
+            outcome = canary.follow(console, log, 1, command, args, TABLE)
+        expect(f"a command that ends with {status}", outcome.verdict, verdict)
+        # The prompt's line starts with the marker's newline: looking behind it
+        # cost every command the whole 10 s of the wait.
+        expect("its prompt is seen", console.timeouts, 0)
+
+
 def small_tree(symbolic):
     tree = image.Tree()
     tree.directory("lib")
@@ -210,6 +258,8 @@ def main() -> int:
         directory = Path(scratch)
         log = check_syscall_log(directory)
         check_verdicts(log)
+        with contextlib.redirect_stdout(io.StringIO()):
+            check_follow(directory)
         check_image(directory)
         check_pyc()
         check_fetch(directory)

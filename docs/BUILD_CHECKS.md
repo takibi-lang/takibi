@@ -265,7 +265,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_trusted_modules_controls.py` | Controls for `check_trusted_modules.py`: each of the three outside the list, a count over or under its row, a row for a deleted file, a zero, duplicate or reasonless row are refused; comments and `kernel/build` are not counted as unsafe or scanned; `--lower` lowers, never raises and drops a zero row |
 | `run_usb_root_qemu.sh` | `make usb-root-qemu-check` only (no aggregate): the RPi5 Linux RAM archive's `usb-root` on QEMU usb-storage with the mainline reference kernel; wrong-serial restore writes nothing, a corrupted 8 MiB prefix is restored and re-restored after `run` to the pristine digest, bytes beyond 8 MiB unchanged, ext2 postcheck of the prefix (#1657). Not covered: the archive's `/init` PID 1 branch, the pinned RPi5 kernel and a real USB stick |
 | `check_run_kernel_load_controls.py` | `run_kernel_load.py` reads a stress-ng skip as a skip, requires matching invocation arguments and phase order for supplied and automatic Linux comparisons, joins the RPi5 launch ELF and verified Linux fixture digest, and writes one ASCII table per program with a Takibi and a Linux column, saying when a column is missing or a sample failed (#1158, #1178) |
-| `check_cpython_canary_controls.py` | `make cpython-canary-qemu`, which is in no aggregate (#2367): `qemu_syscall_log.py` pairs planted interleaved, blocked, woken and faulting syscalls with their answers; `run_cpython_canary.py` fails a command that exits nonzero, prints the wrong line, hangs, is slow or stops, and lists the missing syscalls each time; `cpython_canary_image.py` refuses a package without its sha256, a dangling link, a stale `.pyc` and an image that differs from its tree, and gives the same bytes twice |
+| `check_cpython_canary_controls.py` | `make cpython-canary-qemu` and its gate in `kernelcheck-dma-qemu` (#2367, #1711): `qemu_syscall_log.py` pairs planted interleaved, blocked, woken and faulting syscalls with their answers; `run_cpython_canary.py` fails a command that exits nonzero, prints the wrong line, hangs, is slow or stops, lists the missing syscalls each time but in the gate, and sees the prompt after a command at once; `cpython_canary_image.py` refuses a package without its sha256, a dangling link, a stale `.pyc` and an image that differs from its tree, and gives the same bytes twice |
 | `check_net_link_wait_controls.py` | Controls for the shared host-side reachability wait |
 | `check_ns16550_lsr_reads.py` | every `.lsr` access in kernel/ and linux_user/ .tkb is the one read inside ns16550.tkb's `uart_lsr_read`, which latches BI for the interrupt service, so a TX-side LSR read cannot lose a BREAK (#1940) |
 | `check_ns16550_lsr_reads_controls.py` | Controls: a second LSR read in the driver or a test file, and an accessor without its read, are refused |
@@ -369,7 +369,8 @@ suffix is description; dispatch reads only the prefix.
 ### Changing a pinned package
 
 The Alpine packages of the root filesystem are pinned in the Makefile as
-`X_URL` and `X_SHA256`. Alpine removes a superseded revision, so
+`X_URL` and `X_SHA256`, those of the CPython image in
+`scripts/cpython_canary_packages.mk`. Alpine removes a superseded revision, so
 `scripts/fetch_pinned.sh` tries `TAKIBI_PINNED_CACHE`, then a release of this
 repository, then the URL, and accepts only the pinned sha256. The release's
 `manifest.json` is committed unchanged as `scripts/<release>.json`. A release
@@ -378,7 +379,9 @@ is never changed, so a new pin needs a new one:
 1. Change `X_URL` and `X_SHA256`. The build now takes that package from its
    URL, and `check_pinned_downloads.py` fails until step 4.
 2. Run `python3 scripts/fixture_sources.py collect DIR`. It needs the network
-   and fills DIR with the packages, their source and `manifest.json`. A new
+   and fills DIR with the packages, their source and `manifest.json`. The
+   aports files come from Alpine's GitHub mirror, and an upstream archive that
+   is gone from its URL comes from `distfiles.alpinelinux.org`. A new
    package may contain static libraries; the script's `LINKED` table names
    them.
 3. Ask the maintainer to approve DIR as the release `fixtures-<date>`. Only

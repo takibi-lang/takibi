@@ -1641,7 +1641,7 @@ $(KERNEL_USER_BUILD_DIR):
 kernel-fixture-static-apk: $(KERNEL_BUSYBOX_APK)
 
 kernel-fixture-apks: kernel-fixture-static-apk $(KERNEL_BUSYBOX_EXTRAS_APK) \
-	$(KERNEL_MUSL_APK) $(KERNEL_UTIL_LINUX_MISC_APK)
+	$(KERNEL_MUSL_APK) $(KERNEL_UTIL_LINUX_MISC_APK) cpython-canary-packages
 
 $(KERNEL_BUSYBOX_APK): | $(KERNEL_USER_BUILD_DIR)
 	scripts/fetch_pinned.sh $(KERNEL_BUSYBOX_URL) $(KERNEL_BUSYBOX_SHA256) $@
@@ -3612,19 +3612,22 @@ _load-qemu:
 
 ## cpython-canary-qemu / cpython-canary-image / cpython-canary-host: Alpine's
 ## CPython on the production QEMU kernel (#2367): run the two L1 commands of
-## #1711 and report the syscalls the kernel lacks, also when CPython fails.
-## A finder, deliberately in no aggregate, so it slows no land. The -host
-## target runs the same commands under qemu-aarch64 user mode, which says
-## whether the image itself works. The packages are cached outside the tree.
+## #1711 and kernel/tests/cpython/checks.py, and report the syscalls the kernel
+## lacks, also when CPython fails. kernelcheck-dma-qemu runs the same commands
+## without that report, in every land and CI run. The -host target runs them
+## under qemu-aarch64 user mode, which says whether the image itself works. The
+## packages are cached outside the tree.
 ## CPYTHON_CANARY_KERNEL=ELF boots another kernel; CPYTHON_CANARY_FLAGS goes to
 ## scripts/run_cpython_canary.py (for example --run 'python3 -B -m json.tool').
 CPYTHON_CANARY_DIR := _build/cpython-canary
 CPYTHON_CANARY_IMAGE := $(CPYTHON_CANARY_DIR)/ext2.img
 CPYTHON_CANARY_KERNEL ?=
 CPYTHON_CANARY_FLAGS ?=
-$(CPYTHON_CANARY_IMAGE): scripts/cpython_canary_image.py scripts/cpython_canary_packages.mk $(KERNEL_BUSYBOX_STATIC)
+$(CPYTHON_CANARY_IMAGE): scripts/cpython_canary_image.py scripts/cpython_canary_packages.mk kernel/tests/cpython/checks.py $(KERNEL_BUSYBOX_STATIC)
 	python3 scripts/cpython_canary_image.py --busybox $(KERNEL_BUSYBOX_STATIC) --out $@ --stage $(CPYTHON_CANARY_DIR)/stage
-.PHONY: cpython-canary-image cpython-canary-host cpython-canary-qemu
+.PHONY: cpython-canary-packages cpython-canary-image cpython-canary-host cpython-canary-qemu
+cpython-canary-packages:
+	@python3 scripts/cpython_canary_image.py --fetch-only
 cpython-canary-image:
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(CPYTHON_CANARY_IMAGE)
 cpython-canary-host: cpython-canary-image
@@ -4250,7 +4253,7 @@ kernelbuild-dma-qemu: build
 # QEMU lane count is at its limit, #1802 merges lanes), after the DMA guest
 # exits, so it adds no wall time to the critical path.
 kernelcheck-dma-qemu: kernelbuild-dma-qemu kernelbuild-production
-	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_FIXTURES_EXT2_IMAGE)
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_FIXTURES_EXT2_IMAGE) $(CPYTHON_CANARY_IMAGE)
 	@bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory _kernelcheck-dma-qemu
 
 .PHONY: _kernelcheck-dma-qemu _kernelcheck-production-qemu
@@ -4259,6 +4262,10 @@ _kernelcheck-dma-qemu:
 	@$(MAKE) --no-print-directory _kernelcheck-production-qemu
 	@# GitHub issue #2154: one vCPU, times in instruction counts.
 	@python3 scripts/run_kernel_sleepers_qemutest.py $(KERNEL_QEMU_PRODUCTION_ELF) $(KERNEL_SHELL_EXT2_IMAGE)
+	@# GitHub issue #1711: unmodified CPython on the production kernel.
+	@env KERNEL_QEMU_SHELL_SKIP_NETWORK=1 KERNEL_QEMU_SHELL_SERIAL_PORT=18569 \
+		python3 scripts/run_cpython_canary.py --gate --stall-seconds 120 --limit-seconds 300 \
+		--kernel $(KERNEL_QEMU_PRODUCTION_ELF) --image $(CPYTHON_CANARY_IMAGE) --stage $(CPYTHON_CANARY_DIR)/stage
 
 # An isolated ordinary call validates explicit provenance without a frame.
 KERNEL_INVARIANT_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-invariant-fixture.elf

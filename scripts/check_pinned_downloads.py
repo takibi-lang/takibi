@@ -26,7 +26,8 @@ In .github/workflows/*.yml (#1359) the scripts/*.sh rules apply to the
 `run:` text: CI must not fetch a URL that no sha256 pins.
 
 The project keeps the pinned packages in a release of its own, whose
-manifest is committed as scripts/<release>.json (#1533). A pinned package
+manifest is committed as scripts/<release>.json (#1533). A pinned package, of
+the Makefile or of the CPython canary (scripts/cpython_canary_packages.mk),
 without a row of the same name and sha256, or without its source there, is
 refused, so a pin and the release change together.
 
@@ -46,7 +47,7 @@ import tempfile
 from pathlib import Path
 
 from control_patch import replace_once
-from fixture_sources import (LINKED, Problem, package_file, read_pins,
+from fixture_sources import (LINKED, PIN_FILES, Problem, package_file, read_pins,
                              unlisted_pins, unnamed_sources)
 from pass_line import CaseCount, report_pass
 
@@ -148,10 +149,10 @@ NEW_RELEASE = (
     '(docs/BUILD_CHECKS.md, "Changing a pinned package")')
 
 
-def release_problems(makefile: str, manifest: dict) -> list[str]:
-    """The pinned packages that the committed manifest does not hold."""
+def release_problems(texts: list[str], manifest: dict) -> list[str]:
+    """The packages pinned in `texts` that the committed manifest does not hold."""
     try:
-        return (unlisted_pins(manifest, read_pins(makefile))
+        return ([item for text in texts for item in unlisted_pins(manifest, read_pins(text))]
                 + unnamed_sources(manifest, LINKED))
     except Problem as error:
         return [str(error)]
@@ -265,7 +266,8 @@ def main() -> int:
     manifest = json.loads(path.read_text())
     found = [f"Makefile {item}" for item in problems(text)]
     found += [f"{FETCH}, {item}" for item in fetch_problems(fetcher)]
-    held = release_problems(text, manifest)
+    pinning = [(ROOT / name).read_text() for name in PIN_FILES]
+    held = release_problems(pinning, manifest)
     found += [f"scripts/{path.name}: {item}" for item in held]
     if held:
         found.append(NEW_RELEASE)
@@ -294,17 +296,21 @@ def main() -> int:
         print(f"FAIL pinned-downloads: a {FETCH} without a sha256 check was not refused",
               file=sys.stderr)
         return 1
-    url, sha = read_pins(text)[0]
-    name = package_file(url)[1]
-    for case, makefile, changed, part in (
-            ("another hash", replace_once(text, sha, "0" * 64), manifest,
-             f"{name} ({'0' * 64}) is not in"),
-            ("another revision", replace_once(text, url, url.replace(".apk", "1.apk")), manifest,
-             f"{name.replace('.apk', '1.apk')} ({sha}) is not in"),
-            ("no source", text, {**manifest, "sources": manifest["sources"][1:]}, "source main/"),
-    ):
+    pin_cases = [("no source", pinning, {**manifest, "sources": manifest["sources"][1:]},
+                  "source main/")]
+    for index, pins in enumerate(pinning):
+        url, sha = read_pins(pins)[0]
+        name = package_file(url)[1]
+        for case, old, new, part in (
+                ("another hash", sha, "0" * 64, f"{name} ({'0' * 64}) is not in"),
+                ("another revision", url, url.replace(".apk", "1.apk"),
+                 f"{name.replace('.apk', '1.apk')} ({sha}) is not in")):
+            texts = list(pinning)
+            texts[index] = replace_once(pins, old, new)
+            pin_cases.append((f"{case} in {PIN_FILES[index]}", texts, manifest, part))
+    for case, texts, changed, part in pin_cases:
         CASES.note()
-        if not any(part in item for item in release_problems(makefile, changed)):
+        if not any(part in item for item in release_problems(texts, changed)):
             print(f"FAIL pinned-downloads: a pin with {case} was not refused", file=sys.stderr)
             return 1
     planted_yml = ("    steps:\n      - run: |\n"
@@ -350,7 +356,8 @@ def main() -> int:
     report_pass("pinned-downloads",
                 f"{len(URL_RE.findall(text))} downloaded package(s), each "
                 f"fetched by {FETCH} with a sha256 ({len(FETCH_CASES)} cases of cache, "
-                f"release and origin) and held with its source by {release[0]}, and "
+                f"release and origin), {len(manifest['packages'])} held with their source by "
+                f"{release[0]}, and "
                 f"{sh_urls} in {len(scripts)} scripts/*.sh, each with a "
                 "sha256 partner, and no unpinned fetch in "
                 f"{len(workflows)} workflow(s); planted unpinned ones are refused",
