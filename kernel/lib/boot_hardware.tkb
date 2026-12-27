@@ -1,0 +1,269 @@
+// What the platform tells the kernel at boot about the machine's CPUs,
+// interrupt controllers and PCI configuration windows (GitHub issue #2672).
+//
+// A platform fills this from whatever its firmware gives it (a PC's reads
+// ACPI tables, kernel/boot/acpi.tkb); a reader of these types does not know
+// the source. Memory and the boot seed are kernel/lib/boot_facts.tkb.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - No kernel target compiles this file yet: no platform fills it (the x86
+//   boot path is GitHub issue #2671). linux_user/acpi is its only caller.
+// - Each list keeps a fixed number of entries and counts every one found. A
+//   caller that must not run with part of a list compares the two counts.
+// - A CPU hardware id is listed once among those kept. Past BOOT_CPUS_MAX
+//   the count of CPUs found is not checked for repeats.
+// - Trusted: the firmware's addresses name the devices it says they do.
+
+const BOOT_CPUS_MAX: usize = 64;
+const BOOT_LINE_CONTROLLERS_MAX: usize = 8;
+// The interrupt lines of the PC's two 8259 controllers, which a machine may
+// route elsewhere on its line controllers.
+const BOOT_LEGACY_LINES: usize = 16;
+const BOOT_PCI_WINDOWS_MAX: usize = 8;
+
+// A controller that takes interrupt lines from devices. Its lines are
+// numbered first_line, first_line + 1, and so on.
+struct BootLineController {
+    hardware_id: u32;
+    base: u64;
+    first_line: u32;
+}
+
+// Where a legacy line arrives, and how it signals.
+struct BootLineRoute {
+    line: u32;
+    active_low: bool;
+    level_triggered: bool;
+}
+
+// Memory-mapped PCI configuration space: bus `first_bus` to `last_bus` of one
+// segment. `base` is the address of bus 0, whether or not bus 0 is in range.
+struct BootPciWindow {
+    base: u64;
+    segment: u16;
+    first_bus: u8;
+    last_bus: u8;
+}
+
+// A stated route of one legacy line, as BootHardware keeps it.
+struct BootLegacyRoute {
+    present: bool;
+    line: u32;
+    active_low: bool;
+    level_triggered: bool;
+}
+
+struct BootHardware {
+    private cpu_ids: [u64; BOOT_CPUS_MAX];
+    private cpus_kept: usize;
+    private cpus_found: usize;
+    // The registers of each CPU's own interrupt controller.
+    private local_controller_base: u64;
+    // Whether the legacy controllers exist and must be masked.
+    private legacy_controllers: bool;
+    private line_controllers: [BootLineController; BOOT_LINE_CONTROLLERS_MAX];
+    private line_controllers_kept: usize;
+    private line_controllers_found: usize;
+    private legacy_routes: [BootLegacyRoute; BOOT_LEGACY_LINES];
+    private pci_windows: [BootPciWindow; BOOT_PCI_WINDOWS_MAX];
+    private pci_windows_kept: usize;
+    private pci_windows_found: usize;
+}
+
+must_use variant BootCpuResult {
+    OutOfRange;
+    Found(u64);
+}
+
+must_use variant BootLineControllerResult {
+    OutOfRange;
+    Found(BootLineController);
+}
+
+must_use variant BootPciWindowResult {
+    OutOfRange;
+    Found(BootPciWindow);
+}
+
+must_use variant BootPciWindowAddResult {
+    Added;
+    // Bus numbers of the segment that a kept window already covers.
+    Overlaps;
+}
+
+fn boot_hardware_clear(hardware: borrow uninit &mut BootHardware) {
+    zero_fill(hardware);
+}
+
+// Forget the CPUs and the interrupt controllers, but not the PCI windows.
+fn boot_hardware_clear_interrupts(hardware: borrow &mut BootHardware) {
+    hardware.cpus_kept = 0;
+    hardware.cpus_found = 0;
+    hardware.local_controller_base = 0;
+    hardware.legacy_controllers = false;
+    hardware.line_controllers_kept = 0;
+    hardware.line_controllers_found = 0;
+    for i: usize in 0..<BOOT_LEGACY_LINES {
+        hardware.legacy_routes[i].present = false;
+    }
+}
+
+fn boot_hardware_clear_pci_windows(hardware: borrow &mut BootHardware) {
+    hardware.pci_windows_kept = 0;
+    hardware.pci_windows_found = 0;
+}
+
+fn boot_hardware_add_cpu(hardware: borrow &mut BootHardware, hardware_id: u64) {
+    for i: usize in 0..<BOOT_CPUS_MAX {
+        if (i < hardware.cpus_kept && hardware.cpu_ids[i] == hardware_id) {
+            return;
+        }
+    }
+    hardware.cpus_found = hardware.cpus_found + 1;
+    let index: usize = hardware.cpus_kept;
+    if (index < BOOT_CPUS_MAX) {
+        hardware.cpu_ids[index] = hardware_id;
+        hardware.cpus_kept = index + 1;
+    }
+}
+
+fn boot_hardware_set_local_controller(hardware: borrow &mut BootHardware,
+                                      base: u64, legacy_controllers: bool) {
+    hardware.local_controller_base = base;
+    hardware.legacy_controllers = legacy_controllers;
+}
+
+fn boot_hardware_add_line_controller(hardware: borrow &mut BootHardware,
+                                     hardware_id: u32, base: u64,
+                                     first_line: u32) {
+    hardware.line_controllers_found = hardware.line_controllers_found + 1;
+    let index: usize = hardware.line_controllers_kept;
+    if (index < BOOT_LINE_CONTROLLERS_MAX) {
+        hardware.line_controllers[index].hardware_id = hardware_id;
+        hardware.line_controllers[index].base = base;
+        hardware.line_controllers[index].first_line = first_line;
+        hardware.line_controllers_kept = index + 1;
+    }
+}
+
+// A later route of the same legacy line replaces the earlier one.
+fn boot_hardware_route_legacy_line(hardware: borrow &mut BootHardware,
+                                   source: {0..<BOOT_LEGACY_LINES as usize},
+                                   line: u32, active_low: bool,
+                                   level_triggered: bool) {
+    hardware.legacy_routes[source].present = true;
+    hardware.legacy_routes[source].line = line;
+    hardware.legacy_routes[source].active_low = active_low;
+    hardware.legacy_routes[source].level_triggered = level_triggered;
+}
+
+fn boot_hardware_add_pci_window(hardware: borrow &mut BootHardware,
+                                base: u64, segment: u16, first_bus: u8,
+                                last_bus: u8) -> BootPciWindowAddResult {
+    for i: usize in 0..<BOOT_PCI_WINDOWS_MAX {
+        if (i < hardware.pci_windows_kept &&
+            hardware.pci_windows[i].segment == segment &&
+            first_bus <= hardware.pci_windows[i].last_bus &&
+            hardware.pci_windows[i].first_bus <= last_bus) {
+            return BootPciWindowAddResult::Overlaps;
+        }
+    }
+    hardware.pci_windows_found = hardware.pci_windows_found + 1;
+    let index: usize = hardware.pci_windows_kept;
+    if (index < BOOT_PCI_WINDOWS_MAX) {
+        hardware.pci_windows[index].base = base;
+        hardware.pci_windows[index].segment = segment;
+        hardware.pci_windows[index].first_bus = first_bus;
+        hardware.pci_windows[index].last_bus = last_bus;
+        hardware.pci_windows_kept = index + 1;
+    }
+    return BootPciWindowAddResult::Added;
+}
+
+// The CPUs kept, which boot_hardware_cpu_at enumerates.
+fn boot_hardware_cpu_count(hardware: borrow &BootHardware) -> usize {
+    return hardware.cpus_kept;
+}
+
+fn boot_hardware_cpus_found(hardware: borrow &BootHardware) -> usize {
+    return hardware.cpus_found;
+}
+
+fn boot_hardware_cpu_at(hardware: borrow &BootHardware, index: usize)
+        -> BootCpuResult {
+    if (index < hardware.cpus_kept && index < BOOT_CPUS_MAX) {
+        return BootCpuResult::Found(hardware.cpu_ids[index]);
+    }
+    return BootCpuResult::OutOfRange;
+}
+
+fn boot_hardware_local_controller_base(hardware: borrow &BootHardware) -> u64 {
+    return hardware.local_controller_base;
+}
+
+fn boot_hardware_has_legacy_controllers(hardware: borrow &BootHardware)
+        -> bool {
+    return hardware.legacy_controllers;
+}
+
+fn boot_hardware_line_controller_count(hardware: borrow &BootHardware)
+        -> usize {
+    return hardware.line_controllers_kept;
+}
+
+fn boot_hardware_line_controllers_found(hardware: borrow &BootHardware)
+        -> usize {
+    return hardware.line_controllers_found;
+}
+
+fn boot_hardware_line_controller_at(hardware: borrow &BootHardware,
+                                    index: usize)
+        -> BootLineControllerResult {
+    if (index < hardware.line_controllers_kept &&
+        index < BOOT_LINE_CONTROLLERS_MAX) {
+        let mut controller: BootLineController = {
+            hardware.line_controllers[index].hardware_id,
+            hardware.line_controllers[index].base,
+            hardware.line_controllers[index].first_line
+        };
+        return BootLineControllerResult::Found(controller);
+    }
+    return BootLineControllerResult::OutOfRange;
+}
+
+// The route of a legacy line: what the firmware stated, else the line of the
+// same number, edge triggered and active high.
+fn boot_hardware_legacy_route(hardware: borrow &BootHardware,
+                              source: {0..<BOOT_LEGACY_LINES as usize})
+        -> BootLineRoute {
+    let mut route: BootLineRoute = { source as u32, false, false };
+    if (hardware.legacy_routes[source].present) {
+        route.line = hardware.legacy_routes[source].line;
+        route.active_low = hardware.legacy_routes[source].active_low;
+        route.level_triggered = hardware.legacy_routes[source].level_triggered;
+    }
+    return route;
+}
+
+fn boot_hardware_pci_window_count(hardware: borrow &BootHardware) -> usize {
+    return hardware.pci_windows_kept;
+}
+
+fn boot_hardware_pci_windows_found(hardware: borrow &BootHardware) -> usize {
+    return hardware.pci_windows_found;
+}
+
+fn boot_hardware_pci_window_at(hardware: borrow &BootHardware, index: usize)
+        -> BootPciWindowResult {
+    if (index < hardware.pci_windows_kept && index < BOOT_PCI_WINDOWS_MAX) {
+        let mut window: BootPciWindow = {
+            hardware.pci_windows[index].base,
+            hardware.pci_windows[index].segment,
+            hardware.pci_windows[index].first_bus,
+            hardware.pci_windows[index].last_bus
+        };
+        return BootPciWindowResult::Found(window);
+    }
+    return BootPciWindowResult::OutOfRange;
+}

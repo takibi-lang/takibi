@@ -1,0 +1,830 @@
+// Reader of the static ACPI tables a PC's firmware leaves in memory: the
+// RSDP, the XSDT, and the MADT, MCFG, FADT and HPET tables (GitHub issue
+// #2672). There is no AML interpreter.
+//
+// The input is an untrusted boot boundary. The reader takes byte slices, so
+// every read is inside the bytes its caller supplies, and it takes no table
+// whose stated length, checksum or content it refuses. It makes no address
+// into bytes: the platform does that, one table at a time:
+//
+//   1. acpi_rsdp_read on the RSDP the firmware named gives the XSDT's address;
+//   2. acpi_table_want on a table's header, the XSDT's included, says how
+//      many bytes to supply;
+//   3. acpi_root_entry on the XSDT's bytes gives each table's address;
+//   4. acpi_table_read on a table's bytes fills BootHardware
+//      (kernel/lib/boot_hardware.tkb) and AcpiPlatform.
+//
+// A length, a checksum or a value no caller could use refuses a table, which
+// is stricter than Linux about checksums. What Linux passes over is passed
+// over: a CPU listed twice, a disabled CPU, a reserved polarity or trigger,
+// and an entry of a type that is not read.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - No kernel target compiles this file yet: no platform calls it (the x86
+//   boot path is GitHub issue #2671). linux_user/acpi is its only caller.
+// - Only the XSDT is walked. An RSDP of revision 0 or 1, which has an RSDT
+//   only, is refused: the kernel starts from UEFI, whose firmware gives
+//   revision 2.
+// - A table of one of the four kinds longer than ACPI_TABLE_MAX is refused.
+// - Little-endian hosts only, as ACPI is.
+// - Trusted: the caller's bytes are the memory at the address asked for, and
+//   the addresses in an accepted table name what the firmware says.
+
+use "kernel/lib/boot_hardware.tkb";
+
+const ACPI_RSDP_V1_BYTES: usize = 20;
+const ACPI_RSDP_BYTES: usize = 36;
+const ACPI_HEADER_BYTES: usize = 36;
+const ACPI_TABLE_MAX: usize = 65536;
+const ACPI_XSDT_ENTRY_BYTES: usize = 8;
+
+const ACPI_MADT_ENTRIES_OFFSET: usize = 44;
+const ACPI_MCFG_ENTRIES_OFFSET: usize = 44;
+const ACPI_MCFG_ENTRY_BYTES: usize = 16;
+const ACPI_FADT_V1_BYTES: usize = 116;
+const ACPI_HPET_BYTES: usize = 56;
+
+const ACPI_MADT_LOCAL_APIC: u8 = 0;
+const ACPI_MADT_IO_APIC: u8 = 1;
+const ACPI_MADT_OVERRIDE: u8 = 2;
+const ACPI_MADT_LOCAL_ADDRESS: u8 = 5;
+const ACPI_MADT_LOCAL_X2APIC: u8 = 9;
+
+struct packed AcpiRsdp {
+    signature: [u8; 8];
+    checksum: u8;
+    oem_id: [u8; 6];
+    revision: u8;
+    rsdt_address: u32;
+    length: u32;
+    xsdt_address: u64;
+    extended_checksum: u8;
+    reserved: [u8; 3];
+}
+
+struct packed AcpiTableHeader {
+    signature: [u8; 4];
+    length: u32;
+    revision: u8;
+    checksum: u8;
+    oem_id: [u8; 6];
+    oem_table_id: [u8; 8];
+    oem_revision: u32;
+    creator_id: u32;
+    creator_revision: u32;
+}
+
+struct packed AcpiXsdtEntry {
+    address: u64;
+}
+
+// The generic address structure.
+struct packed AcpiAddress {
+    space: u8;
+    bit_width: u8;
+    bit_offset: u8;
+    access_size: u8;
+    address: u64;
+}
+
+struct packed AcpiMadtFixed {
+    local_address: u32;
+    flags: u32;
+}
+
+struct packed AcpiMadtLocalApic {
+    kind: u8;
+    length: u8;
+    processor: u8;
+    apic_id: u8;
+    flags: u32;
+}
+
+struct packed AcpiMadtIoApic {
+    kind: u8;
+    length: u8;
+    apic_id: u8;
+    reserved: u8;
+    address: u32;
+    first_line: u32;
+}
+
+struct packed AcpiMadtOverride {
+    kind: u8;
+    length: u8;
+    bus: u8;
+    source: u8;
+    line: u32;
+    flags: u16;
+}
+
+struct packed AcpiMadtLocalAddress {
+    kind: u8;
+    length: u8;
+    reserved: u16;
+    address: u64;
+}
+
+struct packed AcpiMadtLocalX2apic {
+    kind: u8;
+    length: u8;
+    reserved: u16;
+    apic_id: u32;
+    flags: u32;
+    processor: u32;
+}
+
+struct packed AcpiMcfgEntry {
+    base: u64;
+    segment: u16;
+    first_bus: u8;
+    last_bus: u8;
+    reserved: u32;
+}
+
+// The part of the FADT every revision has.
+struct packed AcpiFadtV1 {
+    header: [u8; 36];
+    facs: u32;
+    dsdt: u32;
+    model: u8;
+    profile: u8;
+    sci_interrupt: u16;
+    smi_command: u32;
+    acpi_enable: u8;
+    acpi_disable: u8;
+    s4_request: u8;
+    pstate_control: u8;
+    pm1a_event: u32;
+    pm1b_event: u32;
+    pm1a_control: u32;
+    pm1b_control: u32;
+    pm2_control: u32;
+    pm_timer: u32;
+    gpe0: u32;
+    gpe1: u32;
+    pm1_event_length: u8;
+    pm1_control_length: u8;
+    pm2_control_length: u8;
+    pm_timer_length: u8;
+    gpe0_length: u8;
+    gpe1_length: u8;
+    gpe1_base: u8;
+    cstate_control: u8;
+    c2_latency: u16;
+    c3_latency: u16;
+    flush_size: u16;
+    flush_stride: u16;
+    duty_offset: u8;
+    duty_width: u8;
+    day_alarm: u8;
+    month_alarm: u8;
+    century: u8;
+    boot_flags: u16;
+    reserved: u8;
+    flags: u32;
+}
+
+// Bytes 116 to 128.
+struct packed AcpiFadtReset {
+    register: AcpiAddress;
+    value: u8;
+}
+
+// Bytes 140 to 147.
+struct packed AcpiFadtDsdt {
+    address: u64;
+}
+
+// The body of the HPET table, after its header.
+struct packed AcpiHpetBody {
+    timer_block_id: u32;
+    base: AcpiAddress;
+    number: u8;
+    minimum_tick: u16;
+    protection: u8;
+}
+
+// The layouts above against the offsets ACPI gives. The compiler evaluates
+// these although nothing calls the function.
+fn acpi_layouts() {
+    static_assert(sizeof(AcpiRsdp) == ACPI_RSDP_BYTES, "RSDP");
+    static_assert(offsetof(AcpiRsdp, xsdt_address) == 24, "RSDP XSDT");
+    static_assert(sizeof(AcpiTableHeader) == ACPI_HEADER_BYTES, "header");
+    static_assert(sizeof(AcpiAddress) == 12, "generic address");
+    static_assert(sizeof(AcpiMadtLocalApic) == 8, "MADT local APIC");
+    static_assert(sizeof(AcpiMadtIoApic) == 12, "MADT I/O APIC");
+    static_assert(sizeof(AcpiMadtOverride) == 10, "MADT override");
+    static_assert(sizeof(AcpiMadtLocalAddress) == 12, "MADT address");
+    static_assert(sizeof(AcpiMadtLocalX2apic) == 16, "MADT x2APIC");
+    static_assert(sizeof(AcpiMcfgEntry) == ACPI_MCFG_ENTRY_BYTES, "MCFG");
+    static_assert(offsetof(AcpiFadtV1, dsdt) == 40, "FADT DSDT");
+    static_assert(offsetof(AcpiFadtV1, pm1a_control) == 64, "FADT PM1a");
+    static_assert(offsetof(AcpiFadtV1, flags) == 112, "FADT flags");
+    static_assert(sizeof(AcpiFadtV1) == ACPI_FADT_V1_BYTES, "FADT");
+    static_assert(sizeof(AcpiHpetBody) ==
+                  ACPI_HPET_BYTES - ACPI_HEADER_BYTES, "HPET");
+}
+
+// Why bytes were not taken.
+enum AcpiRefusal: u8 {
+    Truncated = 1;      // fewer bytes than the structure states or needs
+    BadSignature = 2;
+    BadLength = 3;      // a stated length the structure cannot have
+    BadChecksum = 4;
+    NoXsdt = 5;
+    BadContent = 6;     // a value or an entry no caller could use
+}
+
+must_use variant AcpiRsdpResult {
+    Refused(AcpiRefusal);
+    Found(u64);         // the XSDT's address
+}
+
+must_use variant AcpiRootEntry {
+    Refused(AcpiRefusal);
+    End;
+    Empty;              // a zero entry, which names no table
+    Table(u64);
+}
+
+must_use variant AcpiWant {
+    Refused(AcpiRefusal);
+    Skip;               // a kind that is not read
+    Bytes(usize);
+}
+
+must_use variant AcpiTableResult {
+    Refused(AcpiRefusal);
+    Ignored;            // a kind that is not read
+    Duplicate;          // a kind already read; the first one stands
+    Read;
+}
+
+// What reading one table's body, or one MADT entry, answered.
+must_use variant AcpiParse {
+    Refused(AcpiRefusal);
+    Parsed;
+}
+
+// A register the FADT names.
+variant AcpiRegister {
+    Absent;
+    Memory(u64);
+    Port(u64);
+    PciConfig(u64);
+}
+
+// What the FADT says about powering off and resetting.
+struct AcpiPower {
+    dsdt: u64;
+    pm1a_control: AcpiRegister;
+    pm1b_control: AcpiRegister;
+    reset: AcpiRegister;
+    reset_value: u8;
+}
+
+must_use variant AcpiPowerResult {
+    Missing;
+    Found(AcpiPower);
+}
+
+must_use variant AcpiTimerResult {
+    Missing;
+    Found(u64);         // the HPET's registers
+}
+
+// What the tables say that only the PC platform reads, and which kinds have
+// been read.
+struct AcpiPlatform {
+    private madt_read: bool;
+    private mcfg_read: bool;
+    private fadt_read: bool;
+    private hpet_read: bool;
+    private power: AcpiPower;
+    private hpet_base: u64;
+}
+
+enum AcpiKind: u8 {
+    Other = 0;
+    Madt = 1;
+    Mcfg = 2;
+    Fadt = 3;
+    Hpet = 4;
+    Xsdt = 5;
+}
+
+// Not zero_fill, which refuses a type that holds a variant.
+fn acpi_platform_clear(platform: borrow uninit &mut AcpiPlatform)
+        ensures init_fields(platform) {
+    platform.madt_read = false;
+    platform.mcfg_read = false;
+    platform.fadt_read = false;
+    platform.hpet_read = false;
+    platform.power.dsdt = 0;
+    platform.power.pm1a_control = AcpiRegister::Absent;
+    platform.power.pm1b_control = AcpiRegister::Absent;
+    platform.power.reset = AcpiRegister::Absent;
+    platform.power.reset_value = 0;
+    platform.hpet_base = 0;
+}
+
+fn acpi_checksum_holds(bytes: borrow []const u8) -> bool {
+    let mut sum: u32 = 0;
+    for byte in bytes {
+        sum = (sum + (byte as u32)) & 0xFF;
+    }
+    return sum == 0;
+}
+
+fn acpi_rsdp_read(bytes: borrow []const u8) -> AcpiRsdpResult {
+    if (bytes.len < ACPI_RSDP_V1_BYTES) {
+        return AcpiRsdpResult::Refused(AcpiRefusal::Truncated);
+    }
+    match bytes[0..<8] {
+        bs"RSD PTR " => {}
+        _ => { return AcpiRsdpResult::Refused(AcpiRefusal::BadSignature); }
+    }
+    if (acpi_checksum_holds(bytes[0..<ACPI_RSDP_V1_BYTES]) == false) {
+        return AcpiRsdpResult::Refused(AcpiRefusal::BadChecksum);
+    }
+    // The revision, at byte 15.
+    if (bytes[15] < 2) {
+        return AcpiRsdpResult::Refused(AcpiRefusal::NoXsdt);
+    }
+    if (bytes.len < ACPI_RSDP_BYTES) {
+        return AcpiRsdpResult::Refused(AcpiRefusal::Truncated);
+    }
+    let rsdp: &AcpiRsdp = bytes as &AcpiRsdp;
+    let length: usize = rsdp.length as usize;
+    if (length < ACPI_RSDP_BYTES) {
+        return AcpiRsdpResult::Refused(AcpiRefusal::BadLength);
+    }
+    if (length > bytes.len) {
+        return AcpiRsdpResult::Refused(AcpiRefusal::Truncated);
+    }
+    if (acpi_checksum_holds(bytes[0..<length]) == false) {
+        return AcpiRsdpResult::Refused(AcpiRefusal::BadChecksum);
+    }
+    let address: u64 = rsdp.xsdt_address;
+    if (address == 0) {
+        return AcpiRsdpResult::Refused(AcpiRefusal::NoXsdt);
+    }
+    return AcpiRsdpResult::Found(address);
+}
+
+private fn acpi_kind(header: borrow [const u8; 4..]) -> AcpiKind {
+    match header[0..<4] {
+        bs"APIC" => { return AcpiKind::Madt; }
+        bs"MCFG" => { return AcpiKind::Mcfg; }
+        bs"FACP" => { return AcpiKind::Fadt; }
+        bs"HPET" => { return AcpiKind::Hpet; }
+        bs"XSDT" => { return AcpiKind::Xsdt; }
+        _ => { return AcpiKind::Other; }
+    }
+}
+
+// The length a table's header states, when a table may have it.
+must_use variant AcpiLength {
+    Refused(AcpiRefusal);
+    Stated(usize);
+}
+
+private fn acpi_stated_length(header: borrow [const u8; ACPI_HEADER_BYTES..])
+        -> AcpiLength {
+    let fields: &AcpiTableHeader = header as &AcpiTableHeader;
+    let length: usize = fields.length as usize;
+    if (length < ACPI_HEADER_BYTES || length > ACPI_TABLE_MAX) {
+        return AcpiLength::Refused(AcpiRefusal::BadLength);
+    }
+    return AcpiLength::Stated(length);
+}
+
+// Entry `index` of the XSDT in `bytes`. The whole table is checked at each
+// call, so no entry of a refused table is ever given.
+fn acpi_root_entry(bytes: borrow []const u8, index: usize) -> AcpiRootEntry {
+    if (bytes.len < ACPI_HEADER_BYTES) {
+        return AcpiRootEntry::Refused(AcpiRefusal::Truncated);
+    }
+    match bytes[0..<4] {
+        bs"XSDT" => {}
+        _ => { return AcpiRootEntry::Refused(AcpiRefusal::BadSignature); }
+    }
+    let length: usize = match acpi_stated_length(bytes) {
+        AcpiLength::Stated(stated) => { stated }
+        AcpiLength::Refused(why) => { return AcpiRootEntry::Refused(why); }
+    };
+    if (length > bytes.len) {
+        return AcpiRootEntry::Refused(AcpiRefusal::Truncated);
+    }
+    let table: []const u8 = bytes[0..<length];
+    if (table.len < ACPI_HEADER_BYTES) {
+        return AcpiRootEntry::Refused(AcpiRefusal::BadLength);
+    }
+    let entry_bytes: []const u8 = table[ACPI_HEADER_BYTES..<table.len];
+    if (entry_bytes.len % ACPI_XSDT_ENTRY_BYTES != 0) {
+        return AcpiRootEntry::Refused(AcpiRefusal::BadLength);
+    }
+    if (acpi_checksum_holds(table) == false) {
+        return AcpiRootEntry::Refused(AcpiRefusal::BadChecksum);
+    }
+    if (index >= entry_bytes.len / ACPI_XSDT_ENTRY_BYTES) {
+        return AcpiRootEntry::End;
+    }
+    let start: usize = index * ACPI_XSDT_ENTRY_BYTES;
+    if (start > entry_bytes.len) { return AcpiRootEntry::End; }
+    let rest: []const u8 = entry_bytes[start..<entry_bytes.len];
+    if (rest.len < ACPI_XSDT_ENTRY_BYTES) { return AcpiRootEntry::End; }
+    let entry: &AcpiXsdtEntry =
+        rest[0..<ACPI_XSDT_ENTRY_BYTES] as &AcpiXsdtEntry;
+    let address: u64 = entry.address;
+    if (address == 0) { return AcpiRootEntry::Empty; }
+    return AcpiRootEntry::Table(address);
+}
+
+// How many bytes of the table that starts with `header` the platform must
+// supply to acpi_table_read.
+fn acpi_table_want(header: borrow []const u8) -> AcpiWant {
+    if (header.len < ACPI_HEADER_BYTES) {
+        return AcpiWant::Refused(AcpiRefusal::Truncated);
+    }
+    match acpi_kind(header) {
+        AcpiKind::Other => { return AcpiWant::Skip; }
+        AcpiKind::Madt => {}
+        AcpiKind::Mcfg => {}
+        AcpiKind::Fadt => {}
+        AcpiKind::Hpet => {}
+        AcpiKind::Xsdt => {}
+    }
+    match acpi_stated_length(header) {
+        AcpiLength::Stated(length) => { return AcpiWant::Bytes(length); }
+        AcpiLength::Refused(why) => { return AcpiWant::Refused(why); }
+    }
+}
+
+private fn acpi_madt_local_apic(entry: borrow []const u8,
+                                hardware: borrow &mut BootHardware)
+        -> AcpiParse {
+    if (entry.len < sizeof(AcpiMadtLocalApic)) {
+        return AcpiParse::Refused(AcpiRefusal::BadContent);
+    }
+    let fields: &AcpiMadtLocalApic = entry as &AcpiMadtLocalApic;
+    // Bit 0: the CPU is usable. 0xFF names every CPU, not one.
+    if ((fields.flags & 1) != 0 && fields.apic_id != 0xFF) {
+        boot_hardware_add_cpu(hardware, fields.apic_id as u64);
+    }
+    return AcpiParse::Parsed;
+}
+
+private fn acpi_madt_local_x2apic(entry: borrow []const u8,
+                                  hardware: borrow &mut BootHardware)
+        -> AcpiParse {
+    if (entry.len < sizeof(AcpiMadtLocalX2apic)) {
+        return AcpiParse::Refused(AcpiRefusal::BadContent);
+    }
+    let fields: &AcpiMadtLocalX2apic = entry as &AcpiMadtLocalX2apic;
+    let id: u32 = fields.apic_id;
+    if ((fields.flags & 1) != 0 && id != 0xFFFFFFFF) {
+        boot_hardware_add_cpu(hardware, id as u64);
+    }
+    return AcpiParse::Parsed;
+}
+
+private fn acpi_madt_io_apic(entry: borrow []const u8,
+                             hardware: borrow &mut BootHardware)
+        -> AcpiParse {
+    if (entry.len < sizeof(AcpiMadtIoApic)) {
+        return AcpiParse::Refused(AcpiRefusal::BadContent);
+    }
+    let fields: &AcpiMadtIoApic = entry as &AcpiMadtIoApic;
+    let base: u32 = fields.address;
+    if (base == 0) {
+        return AcpiParse::Refused(AcpiRefusal::BadContent);
+    }
+    boot_hardware_add_line_controller(hardware, fields.apic_id as u32,
+                                      base as u64, fields.first_line);
+    return AcpiParse::Parsed;
+}
+
+// An interrupt source override: where an ISA line arrives.
+private fn acpi_madt_override(entry: borrow []const u8,
+                              hardware: borrow &mut BootHardware)
+        -> AcpiParse {
+    if (entry.len < sizeof(AcpiMadtOverride)) {
+        return AcpiParse::Refused(AcpiRefusal::BadContent);
+    }
+    let fields: &AcpiMadtOverride = entry as &AcpiMadtOverride;
+    let source: usize = fields.source as usize;
+    // Bus 0 is ISA, the only bus the entry is defined for.
+    if (fields.bus == 0 && source < BOOT_LEGACY_LINES) {
+        // Bits 0-1 are the polarity (3: active low), bits 2-3 the trigger
+        // (3: level). Every other value is ISA's active high or edge.
+        let flags: u16 = fields.flags;
+        boot_hardware_route_legacy_line(hardware, source, fields.line,
+                                        (flags & 3) == 3,
+                                        (flags & 12) == 12);
+    }
+    return AcpiParse::Parsed;
+}
+
+// One entry of the MADT that names a CPU or a controller; an entry of a type
+// that is not read is passed over.
+private fn acpi_madt_entry(entry: borrow [const u8; 2..],
+                           hardware: borrow &mut BootHardware) -> AcpiParse {
+    let kind: u8 = entry[0];
+    if (kind == ACPI_MADT_LOCAL_APIC) {
+        return acpi_madt_local_apic(entry, hardware);
+    }
+    if (kind == ACPI_MADT_IO_APIC) {
+        return acpi_madt_io_apic(entry, hardware);
+    }
+    if (kind == ACPI_MADT_OVERRIDE) {
+        return acpi_madt_override(entry, hardware);
+    }
+    if (kind == ACPI_MADT_LOCAL_X2APIC) {
+        return acpi_madt_local_x2apic(entry, hardware);
+    }
+    return AcpiParse::Parsed;
+}
+
+// The entries of the MADT, each its own type and length.
+private fn acpi_madt_entries(table: borrow []const u8,
+                             hardware: borrow &mut BootHardware)
+        -> AcpiParse {
+    if (table.len < ACPI_MADT_ENTRIES_OFFSET) {
+        return AcpiParse::Refused(AcpiRefusal::BadLength);
+    }
+    let fixed: &AcpiMadtFixed =
+        table[ACPI_HEADER_BYTES..<ACPI_MADT_ENTRIES_OFFSET] as &AcpiMadtFixed;
+    let mut local_base: u64 = fixed.local_address as u64;
+    let legacy: bool = (fixed.flags & 1) != 0;
+    // What is left of the table, from the next entry on. Every entry is at
+    // least its own two-byte head, so the walk advances.
+    let mut rest: []const u8 =
+        table[ACPI_MADT_ENTRIES_OFFSET..<table.len];
+    while (rest.len != 0) {
+        let left: []const u8 = rest;
+        if (left.len < 2) {
+            return AcpiParse::Refused(AcpiRefusal::BadContent);
+        }
+        let size: usize = left[1] as usize;
+        if (size < 2 || size > left.len) {
+            return AcpiParse::Refused(AcpiRefusal::BadContent);
+        }
+        let entry: []const u8 = left[0..<size];
+        if (entry.len < 2) {
+            return AcpiParse::Refused(AcpiRefusal::BadContent);
+        }
+        // A local APIC address entry replaces the header's address.
+        if (entry[0] == ACPI_MADT_LOCAL_ADDRESS) {
+            if (entry.len < sizeof(AcpiMadtLocalAddress)) {
+                return AcpiParse::Refused(AcpiRefusal::BadContent);
+            }
+            let fields: &AcpiMadtLocalAddress = entry as &AcpiMadtLocalAddress;
+            local_base = fields.address;
+        } else {
+            match acpi_madt_entry(entry, hardware) {
+                AcpiParse::Refused(why) => { return AcpiParse::Refused(why); }
+                AcpiParse::Parsed => {}
+            }
+        }
+        rest = left[size..<left.len];
+    }
+    if (local_base == 0 || boot_hardware_cpu_count(hardware) == 0) {
+        return AcpiParse::Refused(AcpiRefusal::BadContent);
+    }
+    boot_hardware_set_local_controller(hardware, local_base, legacy);
+    return AcpiParse::Parsed;
+}
+
+// A refused MADT leaves no CPU and no controller behind.
+private fn acpi_madt_read(table: borrow []const u8,
+                          hardware: borrow &mut BootHardware) -> AcpiParse {
+    boot_hardware_clear_interrupts(hardware);
+    match acpi_madt_entries(table, hardware) {
+        AcpiParse::Refused(why) => {
+            boot_hardware_clear_interrupts(hardware);
+            return AcpiParse::Refused(why);
+        }
+        AcpiParse::Parsed => { return AcpiParse::Parsed; }
+    }
+}
+
+private fn acpi_mcfg_entries(table: borrow []const u8,
+                             hardware: borrow &mut BootHardware)
+        -> AcpiParse {
+    if (table.len < ACPI_MCFG_ENTRIES_OFFSET) {
+        return AcpiParse::Refused(AcpiRefusal::BadLength);
+    }
+    let entries: []const u8 = table[ACPI_MCFG_ENTRIES_OFFSET..<table.len];
+    if (entries.len % ACPI_MCFG_ENTRY_BYTES != 0) {
+        return AcpiParse::Refused(AcpiRefusal::BadLength);
+    }
+    let count: usize = entries.len / ACPI_MCFG_ENTRY_BYTES;
+    for index: usize in 0..<count {
+        let start: usize = index * ACPI_MCFG_ENTRY_BYTES;
+        if (start > entries.len) {
+            return AcpiParse::Refused(AcpiRefusal::BadLength);
+        }
+        let rest: []const u8 = entries[start..<entries.len];
+        if (rest.len < ACPI_MCFG_ENTRY_BYTES) {
+            return AcpiParse::Refused(AcpiRefusal::BadLength);
+        }
+        let entry: &AcpiMcfgEntry =
+            rest[0..<ACPI_MCFG_ENTRY_BYTES] as &AcpiMcfgEntry;
+        let base: u64 = entry.base;
+        let first_bus: u8 = entry.first_bus;
+        let last_bus: u8 = entry.last_bus;
+        // One bus of configuration space is 1 MiB.
+        let end_offset: u64 = ((last_bus as u64) + 1) << 20;
+        if (base == 0 || first_bus > last_bus ||
+            base > ~(0 as u64) - end_offset) {
+            return AcpiParse::Refused(AcpiRefusal::BadContent);
+        }
+        match boot_hardware_add_pci_window(hardware, base, entry.segment,
+                                           first_bus, last_bus) {
+            BootPciWindowAddResult::Added => {}
+            BootPciWindowAddResult::Overlaps => {
+                return AcpiParse::Refused(AcpiRefusal::BadContent);
+            }
+        }
+    }
+    return AcpiParse::Parsed;
+}
+
+// A refused MCFG leaves no window behind.
+private fn acpi_mcfg_read(table: borrow []const u8,
+                          hardware: borrow &mut BootHardware) -> AcpiParse {
+    boot_hardware_clear_pci_windows(hardware);
+    match acpi_mcfg_entries(table, hardware) {
+        AcpiParse::Refused(why) => {
+            boot_hardware_clear_pci_windows(hardware);
+            return AcpiParse::Refused(why);
+        }
+        AcpiParse::Parsed => { return AcpiParse::Parsed; }
+    }
+}
+
+private fn acpi_register(space: u8, address: u64) -> AcpiRegister {
+    if (address == 0) { return AcpiRegister::Absent; }
+    if (space == 0) { return AcpiRegister::Memory(address); }
+    if (space == 1) { return AcpiRegister::Port(address); }
+    if (space == 2) { return AcpiRegister::PciConfig(address); }
+    return AcpiRegister::Absent;
+}
+
+private fn acpi_fadt_read(table: borrow []const u8,
+                          platform: borrow &mut AcpiPlatform)
+        -> AcpiParse {
+    if (table.len < ACPI_FADT_V1_BYTES) {
+        return AcpiParse::Refused(AcpiRefusal::BadLength);
+    }
+    let fields: &AcpiFadtV1 = table as &AcpiFadtV1;
+    let mut dsdt: u64 = fields.dsdt as u64;
+    if (table.len >= 148) {
+        let extended: &AcpiFadtDsdt = table[140..<148] as &AcpiFadtDsdt;
+        if (extended.address != 0) { dsdt = extended.address; }
+    }
+    if (dsdt == 0) {
+        return AcpiParse::Refused(AcpiRefusal::BadContent);
+    }
+    platform.power.dsdt = dsdt;
+    // Each PM1 control register: the 64-bit field (at 172 and 184) when the
+    // table has it and it is set, else the port of the first revision.
+    platform.power.pm1a_control =
+        acpi_register(1, fields.pm1a_control as u64);
+    if (table.len >= 184) {
+        let extended: &AcpiAddress = table[172..<184] as &AcpiAddress;
+        if (extended.address != 0) {
+            platform.power.pm1a_control =
+                acpi_register(extended.space, extended.address);
+        }
+    }
+    platform.power.pm1b_control =
+        acpi_register(1, fields.pm1b_control as u64);
+    if (table.len >= 196) {
+        let extended: &AcpiAddress = table[184..<196] as &AcpiAddress;
+        if (extended.address != 0) {
+            platform.power.pm1b_control =
+                acpi_register(extended.space, extended.address);
+        }
+    }
+    platform.power.reset = AcpiRegister::Absent;
+    platform.power.reset_value = 0;
+    // Flag bit 10: the reset register is supported.
+    if ((fields.flags & 0x400) != 0 && table.len >= 129) {
+        let reset: &AcpiFadtReset = table[116..<129] as &AcpiFadtReset;
+        platform.power.reset = acpi_register(reset.register.space,
+                                             reset.register.address);
+        platform.power.reset_value = reset.value;
+    }
+    return AcpiParse::Parsed;
+}
+
+private fn acpi_hpet_read(table: borrow []const u8,
+                          platform: borrow &mut AcpiPlatform)
+        -> AcpiParse {
+    if (table.len < ACPI_HPET_BYTES) {
+        return AcpiParse::Refused(AcpiRefusal::BadLength);
+    }
+    let body: &AcpiHpetBody =
+        table[ACPI_HEADER_BYTES..<ACPI_HPET_BYTES] as &AcpiHpetBody;
+    let base: u64 = body.base.address;
+    // The registers are memory-mapped.
+    if (body.base.space != 0 || base == 0) {
+        return AcpiParse::Refused(AcpiRefusal::BadContent);
+    }
+    platform.hpet_base = base;
+    return AcpiParse::Parsed;
+}
+
+private fn acpi_already_read(platform: borrow &AcpiPlatform, kind: AcpiKind)
+        -> bool {
+    match kind {
+        AcpiKind::Madt => { return platform.madt_read; }
+        AcpiKind::Mcfg => { return platform.mcfg_read; }
+        AcpiKind::Fadt => { return platform.fadt_read; }
+        AcpiKind::Hpet => { return platform.hpet_read; }
+        AcpiKind::Xsdt => { return false; }
+        AcpiKind::Other => { return false; }
+    }
+}
+
+private fn acpi_note_read(platform: borrow &mut AcpiPlatform, kind: AcpiKind) {
+    match kind {
+        AcpiKind::Madt => { platform.madt_read = true; }
+        AcpiKind::Mcfg => { platform.mcfg_read = true; }
+        AcpiKind::Fadt => { platform.fadt_read = true; }
+        AcpiKind::Hpet => { platform.hpet_read = true; }
+        AcpiKind::Xsdt => {}
+        AcpiKind::Other => {}
+    }
+}
+
+private fn acpi_body_read(kind: AcpiKind, table: borrow []const u8,
+                          hardware: borrow &mut BootHardware,
+                          platform: borrow &mut AcpiPlatform) -> AcpiParse {
+    match kind {
+        AcpiKind::Madt => { return acpi_madt_read(table, hardware); }
+        AcpiKind::Mcfg => { return acpi_mcfg_read(table, hardware); }
+        AcpiKind::Fadt => { return acpi_fadt_read(table, platform); }
+        AcpiKind::Hpet => { return acpi_hpet_read(table, platform); }
+        // acpi_table_read gives these no body to read.
+        AcpiKind::Xsdt => { return AcpiParse::Parsed; }
+        AcpiKind::Other => { return AcpiParse::Parsed; }
+    }
+}
+
+// Read one table the XSDT names. A refused table changes nothing that an
+// earlier table gave.
+fn acpi_table_read(bytes: borrow []const u8,
+                   hardware: borrow &mut BootHardware,
+                   platform: borrow &mut AcpiPlatform) -> AcpiTableResult {
+    if (bytes.len < ACPI_HEADER_BYTES) {
+        return AcpiTableResult::Refused(AcpiRefusal::Truncated);
+    }
+    let kind: AcpiKind = acpi_kind(bytes);
+    // The XSDT is acpi_root_entry's.
+    if (kind == AcpiKind::Other || kind == AcpiKind::Xsdt) {
+        return AcpiTableResult::Ignored;
+    }
+    if (acpi_already_read(platform, kind)) {
+        return AcpiTableResult::Duplicate;
+    }
+    let length: usize = match acpi_stated_length(bytes) {
+        AcpiLength::Stated(stated) => { stated }
+        AcpiLength::Refused(why) => { return AcpiTableResult::Refused(why); }
+    };
+    if (length > bytes.len) {
+        return AcpiTableResult::Refused(AcpiRefusal::Truncated);
+    }
+    let table: []const u8 = bytes[0..<length];
+    if (acpi_checksum_holds(table) == false) {
+        return AcpiTableResult::Refused(AcpiRefusal::BadChecksum);
+    }
+    match acpi_body_read(kind, table, hardware, platform) {
+        AcpiParse::Refused(why) => { return AcpiTableResult::Refused(why); }
+        AcpiParse::Parsed => {
+            acpi_note_read(platform, kind);
+            return AcpiTableResult::Read;
+        }
+    }
+}
+
+fn acpi_power(platform: borrow &AcpiPlatform) -> AcpiPowerResult {
+    if (platform.fadt_read == false) { return AcpiPowerResult::Missing; }
+    let mut power: AcpiPower = {
+        platform.power.dsdt,
+        platform.power.pm1a_control,
+        platform.power.pm1b_control,
+        platform.power.reset,
+        platform.power.reset_value
+    };
+    return AcpiPowerResult::Found(power);
+}
+
+fn acpi_timer(platform: borrow &AcpiPlatform) -> AcpiTimerResult {
+    if (platform.hpet_read == false) { return AcpiTimerResult::Missing; }
+    return AcpiTimerResult::Found(platform.hpet_base);
+}

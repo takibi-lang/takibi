@@ -49,7 +49,7 @@ LONG = {"fdt": 10_000_000_000}
 LIMIT = 200_000_000
 SHORT = 1_000_000  # for a program listed above as too long
 # Left out of --quick.
-EXPENSIVE = {"block_cache", "intrusive_pool", "lz4", "pool_container", "pool_space_replay",
+EXPENSIVE = {"acpi", "block_cache", "intrusive_pool", "lz4", "pool_container", "pool_space_replay",
              "riscv_fdt", "tcp_pool_shape", "u64_div", "uart_rx_ring"}
 QUICK_LIMIT = 1_000_000  # below half a second of CPU time
 TOO_LONG = """{name} runs more than {limit} instructions in the interpreter, the limit

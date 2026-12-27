@@ -1,0 +1,156 @@
+entry 0x7fe00100: read
+entry 0x7fe00280: read
+entry 0x7fe00500: skipped
+entry 0x7fe00400: read
+entry 0x7fe00480: read
+entry: empty
+entry 0x7fe00280: duplicate
+cpus kept 3 found 3: 0x00000000 0x00000001 0x00000100
+local controller 0xfee10000 legacy yes
+line controllers kept 1 found 1
+  id 0 at 0xfec00000 first line 0
+legacy 0 -> 2
+legacy 5 -> 5 level
+legacy 9 -> 9 low level
+legacy 10 -> 21
+pci windows kept 2 found 2
+  segment 0 buses 0-255 base 0xb0000000
+  segment 1 buses 0-31 base 0x00000040_0x00000000
+dsdt 0x00000001_0x7fe00f00
+pm1a control port 0x00001804
+pm1b control port 0x00000608
+reset port 0x00000cf9
+reset value 15
+timer 0xfed00000
+-- rsdp
+rsdp good: xsdt 0x7fe00040
+rsdp 19 bytes: truncated
+rsdp 35 bytes: truncated
+rsdp signature: bad signature
+rsdp first checksum: bad checksum
+rsdp extended checksum: bad checksum
+rsdp revision 0: no xsdt
+rsdp length 35: bad length
+rsdp length huge: truncated
+rsdp xsdt 0: no xsdt
+-- xsdt
+xsdt entry 0: table 0x7fe00100
+xsdt entry 5: empty
+xsdt entry 7: end
+xsdt 35 bytes: truncated
+xsdt one byte short: truncated
+xsdt signature: bad signature
+xsdt checksum: bad checksum
+xsdt length 35: bad length
+xsdt length above the maximum: bad length
+xsdt half an entry: bad length
+xsdt no entry: end
+-- want
+want madt: bytes 216
+want xsdt: bytes 92
+want short header: truncated
+want length 35: bad length
+want length huge: bad length
+want unknown kind: skip
+-- madt
+madt one byte short: truncated; cpus 0 controllers 0 windows 0
+madt checksum: bad checksum; cpus 0 controllers 0 windows 0
+madt length 43: bad length; cpus 0 controllers 0 windows 0
+madt no entry: bad content; cpus 0 controllers 0 windows 0
+madt entry length 0: bad content; cpus 0 controllers 0 windows 0
+madt entry length 1: bad content; cpus 0 controllers 0 windows 0
+madt entry past the end: bad content; cpus 0 controllers 0 windows 0
+madt half a head: bad content; cpus 0 controllers 0 windows 0
+madt short cpu entry: bad content; cpus 0 controllers 0 windows 0
+madt line controller at 0: bad content; cpus 0 controllers 0 windows 0
+madt short line controller: bad content; cpus 0 controllers 0 windows 0
+madt short override: bad content; cpus 0 controllers 0 windows 0
+madt short x2apic entry: bad content; cpus 0 controllers 0 windows 0
+madt short address override: bad content; cpus 0 controllers 0 windows 0
+madt local controller at 0: bad content; cpus 0 controllers 0 windows 0
+madt no usable cpu: bad content; cpus 0 controllers 0 windows 0
+madt refused: bad content; cpus 0 controllers 0 windows 0
+madt then good: read; cpus 3 controllers 1 windows 0
+madt again: duplicate; cpus 3 controllers 1 windows 0
+-- mcfg
+mcfg length 40: bad length; cpus 0 controllers 0 windows 0
+mcfg half an entry: bad length; cpus 0 controllers 0 windows 0
+mcfg no entry: read; cpus 0 controllers 0 windows 0
+mcfg second base 0: bad content; cpus 0 controllers 0 windows 0
+mcfg first bus after last: bad content; cpus 0 controllers 0 windows 0
+mcfg window past the end: bad content; cpus 0 controllers 0 windows 0
+mcfg same buses twice: bad content; cpus 0 controllers 0 windows 0
+-- fadt
+fadt length 115: bad length; cpus 0 controllers 0 windows 0
+power missing
+timer missing
+fadt first revision: read; cpus 0 controllers 0 windows 0
+dsdt 0x7fe00f00
+pm1a control port 0x00000604
+pm1b control port 0x00000608
+reset absent
+reset value 0
+timer missing
+fadt cut in the reset register: read; cpus 0 controllers 0 windows 0
+dsdt 0x7fe00f00
+pm1a control port 0x00000604
+pm1b control port 0x00000608
+reset absent
+reset value 0
+timer missing
+fadt no dsdt: bad content; cpus 0 controllers 0 windows 0
+power missing
+timer missing
+fadt no reset flag, no pm1a: read; cpus 0 controllers 0 windows 0
+dsdt 0x7fe00f00
+pm1a control absent
+pm1b control port 0x00000608
+reset absent
+reset value 0
+timer missing
+fadt odd spaces: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control memory 0x00001804
+pm1b control absent
+reset absent
+reset value 15
+timer missing
+fadt reset in pci config: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control port 0x00001804
+pm1b control port 0x00000608
+reset pci config 0x00000cf9
+reset value 15
+timer missing
+-- hpet
+hpet length 55: bad length; cpus 0 controllers 0 windows 0
+timer missing
+hpet in port space: bad content; cpus 0 controllers 0 windows 0
+timer missing
+hpet at 0: bad content; cpus 0 controllers 0 windows 0
+timer missing
+-- pointers
+wild entry:
+entry 0xffffffff_0xfffffff0: outside memory
+entry 0x7fe00280: read
+entry 0x7fe00500: skipped
+entry 0x7fe00400: read
+entry 0x7fe00480: read
+entry: empty
+entry 0x7fe00280: duplicate
+wild xsdt: xsdt outside memory
+-- sweep, unsealed
+  at 0: all four read 0 refused 36 half facts 0
+  at 64: all four read 0 refused 91 half facts 0
+  at 256: all four read 0 refused 271 half facts 0
+  at 640: all four read 0 refused 211 half facts 0
+  at 1024: all four read 0 refused 71 half facts 0
+  at 1152: all four read 0 refused 51 half facts 0
+-- sweep, sealed
+  at 0: all four read 15 refused 13 half facts 0
+  at 64: all four read 59 refused 7 half facts 0
+  at 256: all four read 267 refused 3 half facts 0
+  at 640: all four read 190 refused 20 half facts 0
+  at 1024: all four read 66 refused 4 half facts 0
+  at 1152: all four read 46 refused 4 half facts 0
+done

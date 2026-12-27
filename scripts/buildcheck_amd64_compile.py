@@ -78,6 +78,7 @@ _POOL_WAIT = ("slot_pool_wait_arm", "slot_pool_wait_finish",
 # File -> the stubs compiled beside it.
 COVERED = dict.fromkeys("""
 kernel/benchmarks/service_space/fd_layout.tkb
+kernel/boot/acpi.tkb
 kernel/boot/fdt.tkb
 kernel/drivers/dma_fixed.tkb
 kernel/drivers/serial/ns16550.tkb
@@ -103,6 +104,7 @@ kernel/kernel/wait_status.tkb
 kernel/lib/atomic_enum.tkb
 kernel/lib/atomic_word.tkb
 kernel/lib/boot_facts.tkb
+kernel/lib/boot_hardware.tkb
 kernel/lib/boot_mark.tkb
 kernel/lib/boot_once.tkb
 kernel/lib/byte_slice.tkb
