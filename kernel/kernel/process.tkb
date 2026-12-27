@@ -10348,7 +10348,7 @@ fn kernel_process_current_signals_blocked() -> u64 {
         ProcessCurrentRead::Idle => { return 0; }
     };
     let guard = process_run_lock();
-    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, current_task);
+    let mut run: ProcessRunSeen = process_run_seen(guard, current_task);
     let pending: u64 = thread_group_signals_locked(guard, current_task).pending_signals[0] |
         run.own_pending;
     let blocked: u64 = pending & run.signal_mask;
