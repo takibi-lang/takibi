@@ -53,12 +53,6 @@ struct ProcessSignalMasks {
     private ignored: u64;
 }
 
-// A copy of a process's actions, for the fork that gives them to the child.
-struct ProcessSignalActions {
-    private table: [SignalAction; PROCESS_SIGNAL_ACTIONS];
-    private actions: ProcessSignalMasks;
-}
-
 struct ProcessSignals {
     // Indexed by signum - 1.
     private table: [SignalAction; PROCESS_SIGNAL_ACTIONS];
@@ -205,29 +199,6 @@ fn process_signal_action_store(signals: borrow &mut ProcessSignals,
     } else if (action.handler > 1) {
         signals.actions.caught = signals.actions.caught | bit;
     }
-}
-
-fn process_signals_actions(signals: borrow &ProcessSignals) -> ProcessSignalActions {
-    let mut copy: ProcessSignalActions;
-    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        let mut action: SignalAction = signals.table[index];
-        copy.table[index] = action;
-    }
-    copy.actions.caught = signals.actions.caught;
-    copy.actions.ignored = signals.actions.ignored;
-    return copy;
-}
-
-// Linux: a forked child inherits its parent's actions and mask. The caller's
-// hold is the one that publishes the child, so no sender finds the child with
-// another's actions.
-fn process_signals_inherit(source: borrow &ProcessSignalActions, child: borrow &mut ProcessSignals) {
-    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        let mut action: SignalAction = source.table[index];
-        child.table[index] = action;
-    }
-    child.actions.caught = source.actions.caught;
-    child.actions.ignored = source.actions.ignored;
 }
 
 // Linux's flush_signal_handlers, for execve: every caught signal goes back to

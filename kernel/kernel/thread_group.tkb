@@ -334,13 +334,19 @@ fn thread_group_set_umask_word(guard: borrow ProcessRunGuard[&scheduled_process_
 // publishes the process.
 fn thread_group_inherit(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                         parent: ProcessHandle, child: ProcessHandle) !{unsafe} {
-    // By value: nothing tells the compiler that these are two groups.
+    // By value: nothing tells the compiler that these are two groups. The masks
+    // of the child follow from the actions.
     let source: &ThreadGroup = thread_group_locked(guard, parent);
     let umask: usize = source.umask_from_default;
-    let mut actions: ProcessSignalActions = process_signals_actions(&source.signals);
+    let mut actions: [SignalAction; PROCESS_SIGNAL_ACTIONS];
+    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
+        actions[index] = process_signal_action(&source.signals, index);
+    }
     let copy: &mut ThreadGroup = thread_group_locked(guard, child);
     copy.umask_from_default = umask;
-    process_signals_inherit(&actions, &copy.signals);
+    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
+        process_signal_action_store(&copy.signals, index, actions[index]);
+    }
 }
 
 private fn thread_group_inspect_stopped(
