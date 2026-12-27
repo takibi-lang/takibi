@@ -3849,3 +3849,12 @@ The Makefile adds one line to the QEMU gdb-helper-names rule, which runs
 scripts/buildcheck_gdb_park_target.py on the linked debug kernel. No compile or
 link command changes, so every image is as the record of 772fdd51 measured it.
 
+
+## 2026-12-27 pull request #2715: the record lock wait (linked images)
+
+Against main 81e557057, scripts/space_delta.py. F_SETLKW keeps its waiters in a
+table of 64 beside the 64 locks: file_lock_cell 3088 to 5160 bytes on both
+targets. Test text grows 3168 bytes on QEMU and 3520 on RPi5, production text
+3152 and 3456. QEMU's usable_ram_start moves 32 KiB (0x41298000 to 0x412a0000),
+RPi5's stays at 0x1880000. No per-process or per-thread record grows. Adopted.
+A table in place of allocation keeps the wait from failing for memory.
