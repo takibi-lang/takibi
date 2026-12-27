@@ -4185,3 +4185,15 @@ are reused because none of those behaviours changes; the linked stack
 budgets also pass with 160 B left on both targets. RPi5 hardware was not
 run, and a fresh `space_delta.py` base comparison was not run in this
 checkout because its build target name contains rpi5.
+
+## 2026-12-27 #2732, #2756: neutral boot wording and one diagnostic (linked images)
+
+Against join-a 87beff0a1, scripts/space_delta.py. The platform passes the boot
+source's name to the `memory:` lines, the other neutral lines got shorter, and
+the compiler's raw translation message names its architecture. Text grows by 96
+bytes (QEMU) and 104 bytes (RPi5) in both the test and the production images;
+the production image files are 64 and 56 bytes smaller. Data and BSS keep
+their sizes, no data, BSS or read-only data symbol changes size, and
+usable_ram_start does not move. The QEMU compile allocates 1033 million words
+of a 1100 million budget. riscv32 images not measured. No pool, stack,
+allocation class or lifetime changes. Adopted.
