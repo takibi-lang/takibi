@@ -466,6 +466,18 @@ check_model SharedAddressSpace Safety 6 \
     norecheck:CInitNoRecheck:MappedOk:violated:10 \
     freefirst:CInitFreeFirst:TlbOk:violated:7
 
+# GitHub issue #2738: a TLB flush that other CPUs serve in an interrupt, as
+# AMD64's, under cli masking. The four masked waits deadlock, which is TLC's
+# to find. earlyfree's violation is 5 steps deep; the others run at 3 (5
+# took 17 to 53 s a variant).
+check_model TlbShootdown Safety 3 \
+    fixed:CInitFixed:pass:ok \
+    maskedfault:CInitMaskedFault:deadlock:ok \
+    maskedtaker:CInitMaskedTaker:deadlock:ok \
+    flushlocked:CInitFlushLocked:deadlock:ok \
+    lockhandler:CInitLockHandler:deadlock:ok \
+    earlyfree:CInitEarlyFree:TlbOk:violated:5
+
 # GitHub issues #2373 and #2374: how the threads of a process end, and futex
 # waits. The bounds are the lengths of TLC's traces.
 check_model ThreadGroupExit Safety 6 \

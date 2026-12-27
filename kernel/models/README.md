@@ -1369,6 +1369,45 @@ and is made writable in place, which is a change with no new frame.
 | `UnmapClear`, `UnmapInvalidate`, `UnmapFree`, `UnmapDone` | `mmap_region_unmap`, `mmap_region_unmap_held`, `mmap_region_clear_pages`, `address_space_hold_end` | the map goes, then the descriptor, then the TLB entries, then the frame, in one hold | that a range has many pages -- irrelevant to `TlbOk`: each goes through the same steps | `e643f097834e` |
 | `MapAgain` | `mmap_region_take`, `mmap_region_take_held` | the map is made in one hold | a fixed mapping over an old one, which clears the old pages in the same hold -- modelled elsewhere: `UnmapClear` | `b16cfda1dccf` |
 
+## TlbShootdown.tla -- a TLB flush that other CPUs serve in an interrupt (#2738)
+
+AMD64 masks interrupts with `cli`, and flushes a remote TLB by interrupting
+the other CPU and waiting for its answer. A CPU that waits for a lock with
+interrupts masked never answers, and the lock's holder may be the one waiting.
+arm64 broadcasts the invalidation in hardware, so the model is of a port that
+is not written; its purpose is the rule that the paths must keep.
+
+Three CPUs, one operation each: a user fault that copies a page, another taker
+of the maps lock that is entered masked, the release of a kernel stack, or a
+taker of the run lock. `TlbOk` (no TLB names a user frame given back) and
+`StackOk` (none names the stack once it is given back) hold, and TLC finds no
+deadlock.
+
+- `fixed` holds all of that, and two senders wait at once in it.
+- `maskedfault`: the fault keeps interrupts masked, as arm64's did before
+  #2738; deadlock.
+- `maskedtaker`: the fault is open and another taker of the maps lock is
+  masked (a signal frame written after a switch is one); deadlock.
+- `flushlocked`: the stack's flush is sent under the run lock or the
+  spare-stack lock; deadlock.
+- `lockhandler`: the flush handler takes the maps lock; deadlock.
+- `earlyfree`: the frame is given back before the acknowledgements; violates
+  `TlbOk`.
+
+The kernel has only the arm64 shape. `maskedtaker` and `flushlocked` describe
+paths that are masked today; `scripts/irq_wait_sites.tsv` lists them.
+
+Left out: the world stop, whose initiator waits masked and must send no flush
+inside its window; a sender that is switched out while it waits; how the
+requests are queued; and the reuse of a stack's address, which has to wait for
+the acknowledgements as the stack's pages do.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `FaultTake` | `process_image_user_copy_fault`, `address_space_hold` | the fault takes the maps lock, with interrupts as its entry left them | a fault that maps an absent page -- irrelevant to `TlbOk`: absent to present needs no remote flush | `baa925d58f97` |
+| `FaultFlush`, `FaultDone` | `address_space_resolve_cow`, `address_space_pte_write`, `mmu_pte_replace` | break, invalidate everywhere, make, and the old frame goes back after that, all under the maps lock | the frame with one user that is made writable where it is -- irrelevant to `TlbOk`: no frame changes hands | `5a29cc87c2bc` |
+| `ReleaseUnmap`, `ReleaseFlush`, `ReleaseDone` | `scheduled_process_park_stack_run`, `mmu_process_stack_release` | the unmap is under a masking lock, and the stack goes back after the invalidation | the cache of spare stacks, which keeps a run mapped -- irrelevant to `StackOk`: a kept run changes no mapping | `085f449b80aa` |
+
 ## ThreadGroupExit.tla -- how the threads of a process end (#2373)
 
 The threads of a process share its address space and its descriptors, and the
