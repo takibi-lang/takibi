@@ -4226,3 +4226,11 @@ struct statx is declared as `LinuxStatx` for its offsets and size, and arm64's
 changed size, and both `kernel-production.elf` images are byte-identical to the
 base. The riscv32 images, which have the statx writer, were not measured; the
 writer's offsets and size are the same numbers as before.
+
+## #2739 arm64 signal frame offsets named (measured)
+
+arm64's `signal_frame.tkb` names as constants the offsets that it wrote inside
+expressions (the ucontext, the FPSIMD record's size, FPSR, FPCR and vector
+words), so that the user ABI check compares them. Linked on QEMU and RPi5,
+`kernel.elf` and `kernel-production.elf` are byte-identical to the images of
+the commit before. Nothing else in the change is in a kernel image.
