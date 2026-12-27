@@ -154,3 +154,31 @@ unchanged. The compiler allocates 1,018,659,034 words for the QEMU kernel,
 A fork takes the run lock once more, to copy the parent's affinity mask, and
 the sigwait, sigsuspend and wait4 blocks write what a waker reads in a hold.
 No program was timed, and nothing ran on the RPi5.
+
+## The last three context switch fields (2026-12-27)
+
+`saved_sp`, `ordinary_saved_sp` and `stack_owner_cpu` move out of the body of
+`ProcessRecord`: the stack owner into the schedule part under the run lock, and
+the two stack pointers into one atomic word each. Base: the M2 line at
+`7ad107e41`. The measurement covers the whole branch on it: the fourth slice of
+the split, the lock-tied owners of #2620 and this change.
+
+`python3 scripts/space_delta.py 7ad107e41`:
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| --- | ---: | ---: | ---: | ---: |
+| text, production | 751780 | 753076 | 4221000 | 4222144 |
+| text, test root | 996764 | 998012 | 4466848 | 4467928 |
+| data, production | 3312 | 3312 | 4352 | 4352 |
+| bss, production | 18460672 | 18460672 | 19066880 | 19066880 |
+
+No data, BSS or read-only symbol changes its size, and the start of usable RAM
+does not move. `ProcessRecord` stays at 1936 bytes and a pool chunk of four
+pages holds eight records. The test-only text falls from 170464 to 170428
+bytes on QEMU and from 169268 to 169244 on RPi5, both under their ceilings. The
+deepest main kernel stack paths are those of the base (7136, 7040 and 8736
+bytes). The QEMU kernel compile allocates 1,014,096,486 words, 1,010,559,464 on
+the base, of a budget of 1,100,000,000.
+
+No pool, slot, header, allocation class or lifetime changes, and no hold of the
+run lock is added, so no board measurement was made.
