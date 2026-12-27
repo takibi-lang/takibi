@@ -559,10 +559,19 @@ exists is an audited premise (below), which `scheduled_process_record_current`
 and `scheduled_process_record_owned` stop on rather than absorb (GitHub issue
 #1289). Records leave the pool by a Reapable owner's removal, by an unpublished
 record's own rollback, by a probe's own slot, and by the boot table reset, which
-runs before dispatch opens. An owner outlives a run-lock hold only as a reserved
-Running take (only the process itself exits, and it runs nowhere yet), as the
-exclusive Reapable take, or while the record is being created and no handle
-exists; Ready and Blocked owners end in the hold or become Running first.
+runs before dispatch opens. An owner outlives a run-lock hold only as the one
+a start hands back (a reservation: the start wrote Running, and only the process
+itself exits, which runs nowhere yet), as the exclusive Reapable take, or while
+the record is being created and no handle exists. The compiler holds the other
+takes to this (GitHub issue #2620): the Ready, Constructing, Running and Blocked
+takes declare their result `@ lock`, so their owners and tokens cannot be used
+after the run guard is released, and a second take in a later hold makes no
+second owner. The compiler does not keep that tie on an owner that a function
+hands back, so `scripts/check_process_record_bare_uses.py` refuses such a
+function that neither repeats the tie nor is one of the listed ones. Two takes
+of one record within one hold both succeed; nothing counts them. That the
+running take is given a process that this CPU runs is its callers' premise,
+which no type states.
 The source check inventories entry and transition mints and requires
 that contract on every current-handle/current-live writer and state-writing
 primitive that consumes Running or Constructing. The synthetic early-Ready

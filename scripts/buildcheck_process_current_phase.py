@@ -317,6 +317,79 @@ private fn task_start_span_expiry_control(span: sink PreemptOff[1]) -> usize {{
     {body}
 }}
 """, accept, "value 'cpu' is derived from linear value 'span'"))
+    # GitHub issue #2620: a take that writes nothing into the record gives an
+    # owner for that hold of the run lock only. A record taken again in a later
+    # hold therefore has no second owner: the first one cannot be used.
+    for take, taken, case, key, drop in [
+            ('ready_take', 'Ready', 'Ready', 'handle: ProcessHandle',
+             'scheduled_process_locked_state_drop'),
+            ('constructing_take', 'Constructing', 'Constructing', 'handle: ProcessHandle',
+             'scheduled_process_state_drop'),
+            ('running_take', 'Running', 'Running', 'handle: ProcessHandle',
+             'scheduled_process_state_drop'),
+            ('blocked_take', 'Blocked', 'Blocked', 'handle: ProcessHandle',
+             'scheduled_process_locked_state_drop'),
+            ('blocked_take_slot', 'Blocked', 'Blocked', 'slot: ProcessSlot',
+             'scheduled_process_locked_state_drop')]:
+        name = key.split(':')[0]
+        for inside, outside, accepts in [
+                ('scheduled_process_owner_drop(owner);', '', True),
+                ('', 'scheduled_process_owner_drop(owner);', False)]:
+            cases.append((f"{take} owner {'within' if accepts else 'after'} its hold", f"""
+private fn taken_owner_control({key}) !{{unsafe}} {{
+    let guard = process_run_lock();
+    match scheduled_process_{take}(guard, {name}) {{
+        ScheduledProcess{taken}TakeResult::Missing => {{ process_run_unlock(guard); }}
+        ScheduledProcess{taken}TakeResult::{case}(resources) => {{
+            let (owner, state) = resources;
+            {drop}(state);
+            {inside}
+            process_run_unlock(guard);
+            {outside}
+        }}
+    }}
+}}
+""", accepts, "value 'owner' is derived from linear value 'guard'"))
+    cases.append(('one record taken in two holds', """
+private fn taken_twice_control(handle: ProcessHandle) !{unsafe} {
+    let guard = process_run_lock();
+    match scheduled_process_blocked_take(guard, handle) {
+        ScheduledProcessBlockedTakeResult::Missing => { process_run_unlock(guard); }
+        ScheduledProcessBlockedTakeResult::Blocked(resources) => {
+            let (first, state) = resources;
+            scheduled_process_locked_state_drop(state);
+            process_run_unlock(guard);
+            let later = process_run_lock();
+            match scheduled_process_blocked_take(later, handle) {
+                ScheduledProcessBlockedTakeResult::Missing => {}
+                ScheduledProcessBlockedTakeResult::Blocked(again) => {
+                    let (second, again_state) = again;
+                    scheduled_process_locked_state_drop(again_state);
+                    scheduled_process_owner_drop(second);
+                }
+            }
+            process_run_unlock(later);
+            scheduled_process_owner_drop(first);
+        }
+    }
+}
+""", False, "value 'first' is derived from linear value 'guard'"))
+    # The owner that does outlive the hold is the one a start gives back: the
+    # start has written Running into the record.
+    cases.append(('a started owner outlives the hold', """
+private fn started_owner_control(handle: ProcessHandle) !{unsafe} {
+    let guard = process_run_lock();
+    match scheduled_process_ready_take(guard, handle) {
+        ScheduledProcessReadyTakeResult::Missing => { process_run_unlock(guard); }
+        ScheduledProcessReadyTakeResult::Ready(resources) => {
+            let (owner, ready) = resources;
+            let (started, running) = scheduled_process_probe_start(guard, owner, ready);
+            process_run_unlock(guard);
+            scheduled_process_release(started, running);
+        }
+    }
+}
+""", True, ''))
     # The image's handle is in the address space (GitHub issue #2372), so the
     # retired tables name both.
     cases.extend([

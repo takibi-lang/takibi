@@ -23,7 +23,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only, function_header, header_is_private, per_file
+from source_scan import code_only, function_header, header_is_private, kernel_tree, per_file
 
 PATH = pathlib.Path("kernel/kernel/process.tkb")
 PARTS_PATH = pathlib.Path("kernel/kernel/process_signal_state.tkb")
@@ -149,6 +149,27 @@ PRIVATE = (
     "scheduled_process_locked_view_new",
     "scheduled_process_current_view_new",
 )
+# GitHub issue #2620: the variants whose payload is an owner, and the
+# functions whose result is an owner that outlives the run lock: a record just
+# allocated, the exited take (it wrote Reaping), and the starts (they wrote
+# Running).
+OWNER_VARIANTS = frozenset("ScheduledProcess" + name for name in (
+    "AllocResult", "ReadyTakeResult", "ConstructingTakeResult",
+    "ExitedTakeResult", "RunningTakeResult", "BlockedTakeResult"))
+LASTING_OWNER_RESULTS = frozenset((
+    "scheduled_process_owner_new",
+    "scheduled_process_alloc_finish",
+    "scheduled_process_alloc_unpublished",
+    "scheduled_process_exited_take",
+    "scheduled_process_start_observed",
+    "scheduled_process_probe_start",
+    "scheduled_process_probe_root_acquire",
+))
+OWNER_WORD_RE = re.compile(
+    r"\b(?:ScheduledProcessOwner\b|" + "|".join(sorted(OWNER_VARIANTS)) + r"\b)")
+TYPE_BLOCK_RE = re.compile(r"\b(?:struct|variant)\s+(\w+)[^{;]*\{")
+EFFECTS_RE = re.compile(r"!\s*\{[^{}]*\}")
+TIE_RE = re.compile(r"@\s*\w+\s*(?:borrows\s*\([^()]*\))?\s*$")
 FN_RE = function_header(suffix=r"\(")
 CONTRACT_RE = function_header(suffix=r"\([\s\S]*?\)\s*(?:->[^{}]+)?!\{([^}]*)\}")
 # GitHub issue #1573: unanchored literal prefixes, so re skips ahead with a
@@ -220,6 +241,57 @@ def problems(text: str) -> list[str]:
     return result
 
 
+@per_file
+def owner_results(code: str) -> tuple:
+    """(the types of one file that carry an owner; its functions whose result
+    carries one, each with whether that result spells a tie)."""
+    code = EFFECTS_RE.sub("", BOUNDED_TYPE_RE.sub("Bounded", code))
+    types = []
+    for match in TYPE_BLOCK_RE.finditer(code):
+        depth = 1
+        end = match.end()
+        while end < len(code) and depth:
+            depth += {"{": 1, "}": -1}.get(code[end], 0)
+            end += 1
+        if OWNER_WORD_RE.search(code, match.end(), end):
+            types.append(match[1])
+    functions = []
+    for match in FN_CANDIDATE_RE.finditer(code):
+        header = FN_RE.match(code, code.rfind("\n", 0, match.start()) + 1)
+        if header is None:
+            continue
+        depth = 0
+        position = header.end() - 1
+        while position < len(code):
+            depth += {"(": 1, ")": -1}.get(code[position], 0)
+            position += 1
+            if not depth:
+                break
+        opening = code.find("{", position)
+        result = code[position:opening if opening >= 0 else len(code)].strip()
+        if OWNER_WORD_RE.search(result):
+            functions.append((header[1], TIE_RE.search(result) is not None))
+    return tuple(types), tuple(functions)
+
+
+def owner_problems(sources: dict) -> list[str]:
+    result = []
+    for path, code in sources.items():
+        types, functions = owner_results(code_only_of_file(code))
+        for name in types:
+            if name not in OWNER_VARIANTS:
+                result.append(f"{path}: {name} carries a ScheduledProcessOwner and is not reviewed")
+        for name, tied in functions:
+            if not tied and name not in LASTING_OWNER_RESULTS:
+                result.append(f"{path}: {name} hands back an owner without `@ lock`, "
+                              "so it lasts after the hold that took it")
+    return result
+
+
+def owner_sources() -> dict:
+    return {str(path): path.read_text() for path in kernel_tree()}
+
+
 # Between the files of parts_text: each is blanked of comments once, so a
 # control that edits one file does not scan the others again.
 FILE_BREAK = "\f"
@@ -283,14 +355,16 @@ def part_problems(text: str) -> list[str]:
 
 def main() -> int:
     source = PATH.read_text()
-    failures = problems(source) + part_problems(parts_text())
+    failures = (problems(source) + part_problems(parts_text())
+                + owner_problems(owner_sources()))
     if failures:
         for failure in failures:
             print("FAIL process-record-bare-uses: " + failure, file=sys.stderr)
         return 1
     report_pass("process-record-bare-uses",
                 "no bare lookup, seven ownership mint bodies, private record parts, "
-                "private constructors, owned loan transfer and destructive teardown/removal contracts",
+                "private constructors, owned loan transfer and destructive teardown/removal contracts, "
+                "and no owner handed back past its hold unreviewed",
                 lines=len(source.splitlines()), owner_mints=sum(OWNER_MINTS.values()))
     return 0
 
