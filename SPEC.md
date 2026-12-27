@@ -3328,8 +3328,9 @@ contain `locks`, `may_block`, `allocates`, `logs` or
 Two more things are refused in that graph (GitHub issue #1937). One is a
 function that declares `acquires_lock_<rank>_<name>`, whether or not it also
 says `locks`. The other is a call that may mask interrupts: `msr_daifset_irq`,
-`csrci_sstatus_sie`, a write of the RISC-V `sstatus` or `sie` register, or a
-function that declares `masks_irq`. The save under a masking lock is such a call, so a lock that
+`csrci_sstatus_sie`, a write of the RISC-V `sstatus` or `sie` register, the
+AMD64 `cli_irq`, `write_rflags` or `write_cr8`, or a function that declares
+`masks_irq`. The save under a masking lock is such a call, so a lock that
 only tries and never waits is refused too. No function type says whether a
 function masks, so every call through a function value counts as one that may,
 whatever its effect row says. So does a call of an `extern fn` without an
@@ -3338,7 +3339,8 @@ handler only stores or passes on is not a call.
 
 Nor may the graph contain a call that may unmask interrupts (GitHub issue
 #2560): `msr_daifclr_irq`, `csrsi_sstatus_sie`, a whole write of the RISC-V
-`sstatus` or `sie`, or a function that declares `restores_saved_irq`. An
+`sstatus` or `sie`, the AMD64 `sti_irq`, `sti_hlt`, `write_rflags` or
+`write_cr8`, or a function that declares `restores_saved_irq`. An
 ordinary interrupt would run on top of the section that the handler
 interrupted. No function type says `nmi`, so the compiler does not know which
 function a non-maskable interrupt enters; in the kernel
@@ -3497,7 +3499,9 @@ the guard. On riscv32 the same holds for `csrsi_sstatus_sie`, which sets
 `sstatus.SIE`, and for `csrw_sstatus` and `csrw_sie`
 (#2228): one write masks or unmasks as its value says, which is not judged,
 so a function that only masks with one declares `masks_irq`.
-`csrci_sstatus_sie`, which clears `sstatus.SIE`, only masks. So is calling one of
+`csrci_sstatus_sie`, which clears `sstatus.SIE`, only masks. On an AMD64 kernel
+target the unmasking instructions are `sti_irq`, `sti_hlt`, `write_rflags` and
+`write_cr8`, and `cli_irq` only masks (#2697). So is calling one of
 these unmasking instructions directly or calling through a
 function pointer whose target may be unknown. This also applies when a direct
 callee contains an indirect call. A guard passed to the
@@ -5473,8 +5477,39 @@ translations) and `sfence_vma_va(va)` (one page, every address space; #1841); an
 like `msr_ttbr0_el1` and the `tlbi` operand forms. A RISC-V `wfi` is
 not `interrupt_wait()` either (#85).
 
+**AMD64 kernel instruction builtins** (GitHub issue #2697), the same shape.
+They lower only on an AMD64 kernel target spelled `x86_64` (see "AMD64 kernel
+targets"): a hosted program cannot execute them.
+
+- Control registers: `read_cr0`, `read_cr2`, `read_cr3`, `read_cr4`,
+  `read_cr8` and `write_cr0`, `write_cr2`, `write_cr3`, `write_cr4`,
+  `write_cr8`.
+- The interrupt flag: `cli_irq` and `sti_irq` (no argument); `sti_hlt`, the one
+  instruction pair `sti; hlt`, so that no interrupt is taken between them;
+  `read_rflags` (`pushfq` and a pop) and `write_rflags` (a push and `popfq`);
+  `hlt`. In the interrupt mask rules `read_rflags` is the save that `mrs_daif`
+  is on AArch64, and `write_cr8` is judged as a write of `sie` is.
+- `invlpg(va)`, `lgdt(address)` and `lidt(address)` (the address of the limit
+  and base in memory), `ltr(selector)`, `stac`, `clac`.
+- One row per model-specific register, never one chosen by an operand:
+  `rdmsr_<msr>() -> usize` and `wrmsr_<msr>(v: usize)` for `efer`, `pat`,
+  `apic_base`, `fs_base`, `gs_base` and `kernel_gs_base`; `wrmsr_star`,
+  `wrmsr_lstar`, `wrmsr_sfmask` and `wrmsr_tsc_deadline`.
+- `rdtsc() -> usize`, and `cpuid_eax`, `cpuid_ebx`, `cpuid_ecx` and
+  `cpuid_edx`, each `(leaf: usize, subleaf: usize) -> usize`: one register of
+  the answer, from the low 32 bits of each operand.
+- The serial port at COM1, one row per port and direction:
+  `inb_com1_data`, `inb_com1_ier`, `inb_com1_iir`, `inb_com1_lsr` (each
+  `() -> usize`) and `outb_com1_data`, `outb_com1_ier`, `outb_com1_fcr`,
+  `outb_com1_lcr`, `outb_com1_mcr` (each `(v: usize)`, the low byte).
+
+`write_cr0`, `write_cr3`, `write_cr4`, `invlpg`, `lgdt`, `lidt` and the
+`wrmsr_` rows of `efer`, `pat`, `apic_base` and the three segment bases are
+counted raw sites. There is no row for `xsave`, `xrstor`, `swapgs` or a port
+other than COM1's.
+
 Each instruction builtin lowers only on the targets its row in
-`lib/instr_spec.ml` lists (AArch64, x86-64, or `riscv32*`). Once a target
+`lib/instr_spec.ml` lists (AArch64, x86-64, AMD64 kernel, or `riscv32*`). Once a target
 is configured, a call to a builtin with no lowering there is a type error
 naming the row, for example `mrs_cntpct_el0 is an AArch64 instruction (mrs
 $0, cntpct_el0) with no lowering for target 'riscv32-unknown-none-elf'`;
@@ -7985,9 +8020,10 @@ Its object differs from a hosted Linux one in three ways:
 
 These are properties of the code that `takibi` generates. An assembly file
 and an object of another compiler that are linked with it must be built the
-same way. Interrupt and exception entry, most privileged instructions, and
-interrupt event wait have no AMD64 lowering yet, and the instruction, barrier
-and atomic builtins recognize only the spelling `x86_64`.
+same way. Interrupt and exception entry and interrupt event wait have no AMD64
+lowering yet, the privileged instructions are the builtins of "AMD64 kernel
+instruction builtins" above, and the instruction, barrier and atomic builtins
+recognize only the spelling `x86_64`.
 
 ## Known Limitations (Language-Level)
 

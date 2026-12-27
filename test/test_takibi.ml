@@ -379,6 +379,30 @@ let disassembled_instructions text =
         if t = "" then None else Some t
     | None -> None) (String.split_on_char '\n' text)
 
+(* GitHub issue #2697: the AMD64 kernel rows, and a source that uses one. *)
+let amd64_kernel_rows () =
+  List.filter (fun (spec : Takibi.Instr_spec.t) ->
+    List.mem_assoc Takibi.Instr_spec.Amd64_kernel spec.lowerings)
+    Takibi.Instr_spec.all
+
+(* A row with a condition is an `unsafe fn` (GitHub issue #2137). *)
+let row_use (spec : Takibi.Instr_spec.t) =
+  let effects, marked = match spec.safety with
+    | Takibi.Builtin_safety.Safe -> "", Printf.sprintf "%s"
+    | Takibi.Builtin_safety.Needs _ ->
+        " !{unsafe}", Printf.sprintf "unsafe { %s }" in
+  match spec.shape with
+  | Takibi.Instr_spec.Read ->
+      Printf.sprintf "fn row() -> usize%s { return %s; }" effects
+        (marked (spec.name ^ "()"))
+  | Takibi.Instr_spec.Write1 ->
+      Printf.sprintf "fn row(v: usize)%s { %s }" effects
+        (marked (spec.name ^ "(v);"))
+  | Takibi.Instr_spec.Read2 ->
+      Printf.sprintf "fn row(a: usize, b: usize) -> usize%s { return %s; }"
+        effects (marked (spec.name ^ "(a, b)"))
+  | _ -> Printf.sprintf "fn row()%s { %s }" effects (marked (spec.name ^ "();"))
+
 (* GitHub issue #315 follow-up: expect codegen to succeed AND to have
    recorded exactly [expected] "unnecessary unsafe" sites
    (Llvm_gen.unnecessary_unsafe_sites -- a statement/expr inside `unsafe`
@@ -26367,14 +26391,22 @@ fn hidden_witnessed() -> usize {
   Alcotest.test_case "issue #2228: every row that can write the interrupt mask has a role" `Quick
     (fun () ->
        let open Takibi.Instr_spec in
-       let writes (_, asm) =
+       let writes (arch, asm) =
          let has = contains_substring asm in
+         (* x86: cli, sti, popfq and a move into cr8. Whole words: csrw
+            stimecmp has "sti" in it. *)
+         let words = String.split_on_char ' '
+             (String.map (function ';' | ',' -> ' ' | c -> c) asm) in
          (has "msr" && not (has "mrs") && has "DAIF" || has "msr daif")
-         || (has "csr" && not (has "csrr ") && (has "sstatus" || has " sie")) in
+         || (has "csr" && not (has "csrr ") && (has "sstatus" || has " sie"))
+         || (arch = Amd64_kernel
+             && (List.exists (fun w -> List.mem w words) ["cli"; "sti"; "popfq"]
+                 || has ", %cr8")) in
        let writers = List.filter (fun spec -> List.exists writes spec.lowerings) all in
        Alcotest.(check (list string)) "the rows"
-         ["csrci_sstatus_sie"; "csrsi_sstatus_sie"; "csrw_sie"; "csrw_sstatus";
-          "msr_daifclr_irq"; "msr_daifset_irq"]
+         ["cli_irq"; "csrci_sstatus_sie"; "csrsi_sstatus_sie"; "csrw_sie";
+          "csrw_sstatus"; "msr_daifclr_irq"; "msr_daifset_irq"; "sti_hlt";
+          "sti_irq"; "write_cr8"; "write_rflags"]
          (List.sort compare (List.map (fun spec -> spec.name) writers));
        List.iter (fun spec -> Alcotest.(check bool) spec.name true
          (is_irq_mask spec.name || may_unmask spec.name)) writers);
@@ -32666,6 +32698,174 @@ fn check() {
          if not (contains_substring dis ("\t" ^ insn ^ "\n")) then
            Alcotest.failf "%s: expected %S in:\n%s" name insn dis) expected);
 
+  (* GitHub issue #2697: the rows of a kernel on AMD64. *)
+  Alcotest.test_case "issue #2697: every AMD64 kernel row disassembles to its instruction" `Quick
+    (fun () ->
+       let rdmsr n = [ "movl\t$" ^ n ^ ", %ecx"; "rdmsr"; "shlq\t$0x20, %rdx";
+                       "orq\t%rdx, %rax" ] in
+       let wrmsr n = [ "movq\t%rdi, %rax"; "movq\t%rdi, %rdx";
+                       "shrq\t$0x20, %rdx"; "movl\t$" ^ n ^ ", %ecx"; "wrmsr" ] in
+       let cpuid from = [ "movl\t%edi, %eax"; "movl\t%esi, %ecx"; "cpuid" ] @ from in
+       let inb port = [ "movl\t$" ^ port ^ ", %edx"; "xorl\t%eax, %eax";
+                        "inb\t%dx, %al" ] in
+       let outb port = [ "movq\t%rdi, %rax"; "movl\t$" ^ port ^ ", %edx";
+                         "outb\t%al, %dx" ] in
+       let expected = [
+         "read_cr0", ["movq\t%cr0, %rax"]; "write_cr0", ["movq\t%rdi, %cr0"];
+         "read_cr2", ["movq\t%cr2, %rax"]; "write_cr2", ["movq\t%rdi, %cr2"];
+         "read_cr3", ["movq\t%cr3, %rax"]; "write_cr3", ["movq\t%rdi, %cr3"];
+         "read_cr4", ["movq\t%cr4, %rax"]; "write_cr4", ["movq\t%rdi, %cr4"];
+         "read_cr8", ["movq\t%cr8, %rax"]; "write_cr8", ["movq\t%rdi, %cr8"];
+         "cli_irq", ["cli"]; "sti_irq", ["sti"]; "sti_hlt", ["sti"; "hlt"];
+         "hlt", ["hlt"]; "stac", ["stac"]; "clac", ["clac"];
+         "read_rflags", ["pushfq"; "popq\t%rax"];
+         "write_rflags", ["pushq\t%rdi"; "popfq"];
+         "invlpg", ["invlpg\t(%rdi)"]; "lgdt", ["lgdtq\t(%rdi)"];
+         "lidt", ["lidtq\t(%rdi)"]; "ltr", ["ltrw\t%di"];
+         "rdmsr_efer", rdmsr "0xc0000080"; "wrmsr_efer", wrmsr "0xc0000080";
+         "rdmsr_pat", rdmsr "0x277"; "wrmsr_pat", wrmsr "0x277";
+         "rdmsr_apic_base", rdmsr "0x1b"; "wrmsr_apic_base", wrmsr "0x1b";
+         "rdmsr_fs_base", rdmsr "0xc0000100";
+         "wrmsr_fs_base", wrmsr "0xc0000100";
+         "rdmsr_gs_base", rdmsr "0xc0000101";
+         "wrmsr_gs_base", wrmsr "0xc0000101";
+         "rdmsr_kernel_gs_base", rdmsr "0xc0000102";
+         "wrmsr_kernel_gs_base", wrmsr "0xc0000102";
+         "wrmsr_star", wrmsr "0xc0000081"; "wrmsr_lstar", wrmsr "0xc0000082";
+         "wrmsr_sfmask", wrmsr "0xc0000084";
+         "wrmsr_tsc_deadline", wrmsr "0x6e0";
+         "rdtsc", ["rdtsc"; "shlq\t$0x20, %rdx"; "orq\t%rdx, %rax"];
+         "cpuid_eax", cpuid [];
+         "cpuid_ebx", cpuid ["movl\t%ebx, %eax"];
+         "cpuid_ecx", cpuid ["movl\t%ecx, %eax"];
+         "cpuid_edx", cpuid ["movl\t%edx, %eax"];
+         "inb_com1_data", inb "0x3f8"; "outb_com1_data", outb "0x3f8";
+         "inb_com1_ier", inb "0x3f9"; "outb_com1_ier", outb "0x3f9";
+         "inb_com1_iir", inb "0x3fa"; "outb_com1_fcr", outb "0x3fa";
+         "outb_com1_lcr", outb "0x3fb"; "outb_com1_mcr", outb "0x3fc";
+         "inb_com1_lsr", inb "0x3fd";
+       ] in
+       Alcotest.(check (list string)) "every AMD64 kernel row has an expectation"
+         (List.sort compare (List.map (fun (spec : Takibi.Instr_spec.t) ->
+            spec.name) (amd64_kernel_rows ())))
+         (List.sort compare (List.map fst expected));
+       List.iter (fun (name, insns) ->
+         let dis = disassemble "x86_64-unknown-none-elf"
+             (row_use (Option.get (Takibi.Instr_spec.find name))) in
+         (* The comment llvm-objdump puts after an immediate is not part of
+            the instruction. *)
+         let body = List.map (fun insn ->
+             String.trim (List.hd (String.split_on_char '#' insn)))
+             (disassembled_instructions dis) in
+         let rec starts xs ys = match xs, ys with
+           | [], _ -> true
+           | x :: xs, y :: ys -> x = y && starts xs ys
+           | _ :: _, [] -> false in
+         let rec within ys =
+           starts insns ys || (ys <> [] && within (List.tl ys)) in
+         if not (within body) then
+           Alcotest.failf "%s: expected %s in:\n%s" name
+             (String.concat " / " insns) dis) expected);
+
+  Alcotest.test_case "issue #2697: other targets refuse the AMD64 kernel rows" `Quick
+    (fun () ->
+       (* A hosted x86-64 program is refused too: it cannot execute them. *)
+       List.iter (fun triple -> with_codegen_target triple (fun () ->
+         List.iter (fun (spec : Takibi.Instr_spec.t) ->
+           expect_type_error
+             (Printf.sprintf "%s is an AMD64 kernel instruction" spec.name)
+             (row_use spec) ()) (amd64_kernel_rows ())))
+         ["aarch64-none-elf"; "riscv32-unknown-none-elf";
+          "x86_64-unknown-linux-gnu"];
+       with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+         expect_type_error "cpuid_eax expects two arguments"
+           "fn f() -> usize { return cpuid_eax(1); }" ();
+         expect_type_error "is an AArch64 instruction"
+           "fn f() { msr_daifset_irq(); }" ()));
+
+  Alcotest.test_case "issue #2697: the AMD64 rows mask, save and may restore IRQs" `Quick
+    (fun () -> with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+       let base =
+         "linear view G2697[id: usize];
+          fn mask2697() !{masks_irq} { cli_irq(); }
+          fn restore2697(old: usize) !{restores_saved_irq, unsafe} { unsafe { write_rflags(old); } }
+          fn take2697() -> G2697[1] !{irq_masking_guard} { mask2697(); return view G2697[1]; }
+          fn put2697(g: sink G2697[1]) { restore2697(2); }
+          fn backoff2697() !{requires_irq_unmasked} {}
+          " in
+       let under what =
+         base ^ "fn f() !{unsafe} { let g = take2697(); " ^ what ^ " put2697(g); }" in
+       (* May unmask: refused while a guard is live, directly and through a
+          helper. *)
+       List.iter (fun (name, call) ->
+         expect_type_error (Printf.sprintf "'%s' reaches %s" name name)
+           (under call) ())
+         ["sti_irq", "sti_irq();"; "sti_hlt", "sti_hlt();";
+          "write_rflags", "unsafe { write_rflags(512); }"; "write_cr8", "write_cr8(0);"];
+       expect_type_error "reaches sti_irq (on2697 -> sti_irq)"
+         ("fn on2697() { sti_irq(); }" ^ under "on2697();") ();
+       (* Neither masks nor unmasks. *)
+       expect_ok (under "hlt(); let c = read_cr8(); let s = read_rflags(); mask2697();") ();
+       (* Masks. *)
+       expect_type_error "masked them with no guard"
+         (base ^ "fn f() { cli_irq(); backoff2697(); }") ();
+       expect_ok (base ^ "fn f() { cli_irq(); sti_irq(); backoff2697(); }") ();
+       expect_ok (base ^ "fn f() { cli_irq(); sti_hlt(); backoff2697(); }") ();
+       (* Saves: a restore puts back what read_rflags found. *)
+       expect_ok (base ^ "fn f() { let s = read_rflags(); cli_irq();
+                          restore2697(s); backoff2697(); }") ();
+       expect_type_error "masked them with no guard"
+         (base ^ "fn f() { cli_irq(); let s = read_rflags(); cli_irq();
+                  restore2697(s); backoff2697(); }") ();
+       (* The read inside a write is no save. *)
+       expect_ok (base ^ "fn f() !{unsafe} { let s = read_rflags(); cli_irq();
+                          unsafe { write_rflags(read_rflags() | 1024); }
+                          restore2697(s);
+                          backoff2697(); }") ();
+       (* #2472: a state from before the guard is not given back under it. *)
+       expect_type_error "gives back a saved interrupt mask that no guard holds"
+         (base ^ "fn f() { let s = read_rflags(); let g = take2697(); restore2697(s); put2697(g); }") ();
+       (* An interrupt function's call needs a mask that nothing undid. *)
+       let tick = base ^ "fn tick2697() !{interrupt} {}
+         fn g() !{interrupt} { sti_irq(); " in
+       expect_type_error "'tick2697' is an interrupt function" (tick ^ "tick2697(); }") ();
+       expect_ok (tick ^ "cli_irq(); tick2697(); }") ()));
+
+  Alcotest.test_case "issue #2697: AMD64 rows that change addresses are raw sites" `Quick
+    (fun () -> with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+       Alcotest.(check (list string)) "the raw AMD64 rows"
+         ["invlpg"; "lgdt"; "lidt"; "write_cr0"; "write_cr3"; "write_cr4";
+          "wrmsr_apic_base"; "wrmsr_efer"; "wrmsr_fs_base"; "wrmsr_gs_base";
+          "wrmsr_kernel_gs_base"; "wrmsr_pat"]
+         (List.sort compare (List.filter (fun name ->
+            List.mem name Takibi.Instr_spec.raw_site_names)
+            (List.map (fun (spec : Takibi.Instr_spec.t) -> spec.name)
+               (amd64_kernel_rows ()))));
+       List.iter (fun (spec : Takibi.Instr_spec.t) ->
+         let file = "consumer.tkb" and source = row_use spec in
+         let source_program =
+           let lexbuf = Lexing.from_string source in
+           Lexing.set_filename lexbuf file;
+           Parser.program Lexer.read lexbuf in
+         ignore (infer_files [file, source]);
+         (* The `unsafe` that a row with a condition needs is a site of its
+            own (#2137), so only the row's refusal is counted here. *)
+         let refusals mints =
+           Raw_authority_policy.check ~source_program ~mint_files:mints ()
+           |> List.map snd
+           |> List.filter (fun message ->
+                contains_substring message "raw translation intrinsic") in
+         if spec.raw_site then begin
+           Alcotest.(check int) (spec.name ^ " refused") 1 (List.length (refusals []));
+           Alcotest.(check bool) (spec.name ^ " diagnostic") true
+             (contains_substring (List.hd (refusals []))
+                (Printf.sprintf "raw translation intrinsic '%s'" spec.name));
+           Alcotest.(check int) (spec.name ^ " in a mint file") 0
+             (List.length (refusals [file]))
+         end else
+           Alcotest.(check int) (spec.name ^ " needs no mint") 0
+             (List.length (refusals []))) (amd64_kernel_rows ())));
+
   Alcotest.test_case "issue #1548: the raw atomics disassemble to RV32A on riscv32" `Quick
     (fun () ->
        let dis = riscv32_disassemble
@@ -38447,7 +38647,13 @@ let unsafe_fn_tests =
             "atomic_load_acquire(n)"; "atomic_store_release(n, n)" ];
           Some "riscv32-unknown-none-elf",
           [ "csrw_satp(n)"; "csrw_stvec(n)"; "csrw_sscratch(n)"; "csrw_sepc(n)";
-            "csrw_sstatus(n)" ] ] in
+            "csrw_sstatus(n)" ];
+          Some "x86_64-unknown-none-elf",
+          [ "write_cr0(n)"; "write_cr3(n)"; "write_cr4(n)"; "write_rflags(n)";
+            "lgdt(n)"; "lidt(n)"; "ltr(n)"; "wrmsr_efer(n)"; "wrmsr_pat(n)";
+            "wrmsr_apic_base(n)"; "wrmsr_fs_base(n)"; "wrmsr_gs_base(n)";
+            "wrmsr_kernel_gs_base(n)"; "wrmsr_star(n)"; "wrmsr_lstar(n)";
+            "wrmsr_sfmask(n)" ] ] in
         List.iter (fun (target, bodies) ->
           with_codegen_target (Option.get target) (fun () ->
             List.iter (fun call ->

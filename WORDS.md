@@ -196,6 +196,58 @@ A call of a builtin with a condition needs `unsafe`, as a call of an `unsafe fn`
 | `csrr_timeh` | instruction | - |
 | `csrw_stimecmp` | instruction | - |
 | `csrw_stimecmph` | instruction | - |
+| `read_cr0` | instruction | - |
+| `write_cr0` | instruction | the new translation keeps every live address mapped as its type says |
+| `read_cr2` | instruction | - |
+| `write_cr2` | instruction | - |
+| `read_cr3` | instruction | - |
+| `write_cr3` | instruction | the new translation keeps every live address mapped as its type says |
+| `read_cr4` | instruction | - |
+| `write_cr4` | instruction | the new translation keeps every live address mapped as its type says |
+| `read_cr8` | instruction | - |
+| `write_cr8` | instruction | - |
+| `cli_irq` | instruction | - |
+| `sti_irq` | instruction | - |
+| `sti_hlt` | instruction | - |
+| `read_rflags` | instruction | - |
+| `write_rflags` | instruction | the value keeps DF and AC as the code that runs next relies on |
+| `hlt` | instruction | - |
+| `invlpg` | instruction | - |
+| `lgdt` | instruction | the next trap entry or return finds a valid address or stack there |
+| `lidt` | instruction | the next trap entry or return finds a valid address or stack there |
+| `ltr` | instruction | the next trap entry or return finds a valid address or stack there |
+| `stac` | instruction | - |
+| `clac` | instruction | - |
+| `rdmsr_efer` | instruction | - |
+| `wrmsr_efer` | instruction | the new translation keeps every live address mapped as its type says |
+| `rdmsr_pat` | instruction | - |
+| `wrmsr_pat` | instruction | the new translation keeps every live address mapped as its type says |
+| `rdmsr_apic_base` | instruction | - |
+| `wrmsr_apic_base` | instruction | the new translation keeps every live address mapped as its type says |
+| `rdmsr_fs_base` | instruction | - |
+| `wrmsr_fs_base` | instruction | the new translation keeps every live address mapped as its type says |
+| `rdmsr_gs_base` | instruction | - |
+| `wrmsr_gs_base` | instruction | the new translation keeps every live address mapped as its type says |
+| `rdmsr_kernel_gs_base` | instruction | - |
+| `wrmsr_kernel_gs_base` | instruction | the new translation keeps every live address mapped as its type says |
+| `wrmsr_star` | instruction | the next trap entry or return finds a valid address or stack there |
+| `wrmsr_lstar` | instruction | the next trap entry or return finds a valid address or stack there |
+| `wrmsr_sfmask` | instruction | the next trap entry or return finds a valid address or stack there |
+| `wrmsr_tsc_deadline` | instruction | - |
+| `rdtsc` | instruction | - |
+| `cpuid_eax` | instruction | - |
+| `cpuid_ebx` | instruction | - |
+| `cpuid_ecx` | instruction | - |
+| `cpuid_edx` | instruction | - |
+| `inb_com1_data` | instruction | - |
+| `outb_com1_data` | instruction | - |
+| `inb_com1_ier` | instruction | - |
+| `outb_com1_ier` | instruction | - |
+| `inb_com1_iir` | instruction | - |
+| `outb_com1_fcr` | instruction | - |
+| `outb_com1_lcr` | instruction | - |
+| `outb_com1_mcr` | instruction | - |
+| `inb_com1_lsr` | instruction | - |
 | `atomic_load_acquire` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
 | `atomic_store_release` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
 | `atomic_load_relaxed` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |

@@ -15,6 +15,7 @@
 (* What the call looks like to the type rule and to the emitter. *)
 type shape =
   | Read          (* f() -> usize: `mrs $0, <reg>`, result through "=r" *)
+  | Read2         (* f(a, b) -> usize: two "r" inputs, one result (cpuid) *)
   | Bare          (* f() -> void *)
   | Write1        (* f(v) -> void: the value through one "r" input *)
   | Trap4         (* f(x0, x1, x2, x3) -> usize, fixed registers (SMCCC) *)
@@ -23,23 +24,31 @@ type shape =
 (* The checker rules that recognize a row. *)
 type role =
   | Plain
-  | Irq_unmask    (* msr DAIFClr, csrsi sstatus.SIE (#2228): the IRQ flow
-                     rule's restore (#351, #809) *)
-  | Irq_mask      (* msr DAIFSet, csrci sstatus.SIE: its mask *)
-  | Irq_save      (* mrs DAIF, csrr sstatus: the saved mask a restore puts
-                     back *)
-  | Irq_write     (* csrw sstatus, csrw sie: masks or unmasks, as the value
-                     says (#2228) *)
+  | Irq_unmask    (* msr DAIFClr, csrsi sstatus.SIE (#2228), sti: the IRQ
+                     flow rule's restore (#351, #809) *)
+  | Irq_mask      (* msr DAIFSet, csrci sstatus.SIE, cli: its mask *)
+  | Irq_save      (* mrs DAIF, csrr sstatus, pushfq: the saved mask a
+                     restore puts back *)
+  | Irq_write     (* csrw sstatus, csrw sie, popfq, mov to cr8: masks or
+                     unmasks, as the value says (#2228) *)
 
 (* GitHub issue #1548: the architectures a row can lower on. A triple
    outside these, or an architecture the row lists no asm for, rejects the
    call at type-check time (Type_inf, through Target_info) and again at
    codegen (Llvm_gen). *)
-type arch = Aarch64 | X86_64 | Riscv32
+type arch =
+  | Aarch64
+  | X86_64
+  (* GitHub issue #2697: an x86-64 kernel triple only
+     (Target_info.amd64_kernel_codegen). A hosted program cannot execute a
+     privileged instruction, and `pushfq` would write into its red zone. *)
+  | Amd64_kernel
+  | Riscv32
 
 let arch_description = function
   | Aarch64 -> "an AArch64"
   | X86_64 -> "an x86-64"
+  | Amd64_kernel -> "an AMD64 kernel"
   | Riscv32 -> "a RISC-V"
 
 let arch_of_triple triple =
@@ -111,6 +120,51 @@ let csrr csr =
 let csrw csr safety =
   { (write1 ("csrw_" ^ csr) "" safety) with
     lowerings = [Riscv32, "csrw " ^ csr ^ ", $0"] }
+
+(* GitHub issue #2697: the rows of a kernel on AMD64. A control register, an
+   MSR and a port are named by the builtin, never by an operand (#226). An
+   instruction that uses fixed registers moves its operand and result there
+   in its own asm and lists them as clobbered. *)
+let amd64 name shape constraints asm =
+  { name; shape; lowerings = [Amd64_kernel, asm]; constraints; role = Plain;
+    raw_site = false; safety = Safe }
+let amd64_read name asm = amd64 name Read "=r,~{memory}" asm
+let amd64_bare name asm = amd64 name Bare "~{memory}" asm
+(* The operand is why each of these rows states its safety, as write1 does. *)
+let amd64_write name asm safety =
+  { (amd64 name Write1 "r,~{memory}" asm) with safety }
+(* RFLAGS holds more than IF: DF, which compiled code takes to be clear, and
+   AC, which opens SMAP's window on user pages. *)
+let flags_state = Builtin_safety.Needs
+  "the value keeps DF and AC as the code that runs next relies on"
+
+(* rdmsr gives the value in edx:eax and takes the MSR's number in ecx; both
+   upper halves of rax and rdx are cleared. *)
+let amd64_rdmsr name msr =
+  amd64 name Read "={ax},~{cx},~{dx},~{flags},~{memory}"
+    (Printf.sprintf
+       "movl $$%s, %%ecx; rdmsr; shlq $$32, %%rdx; orq %%rdx, %%rax" msr)
+let amd64_wrmsr name msr safety =
+  { (amd64 name Write1 "r,~{ax},~{cx},~{dx},~{flags},~{memory}"
+       (Printf.sprintf
+          "movq $0, %%rax; movq $0, %%rdx; shrq $$32, %%rdx; \
+           movl $$%s, %%ecx; wrmsr" msr))
+    with safety }
+
+(* One register of cpuid's four. The leaf and subleaf are data the
+   instruction answers about, not a choice of register or instruction. *)
+let amd64_cpuid name register =
+  amd64 name Read2 "=&{ax},r,r,~{bx},~{cx},~{dx},~{memory}"
+    ("movl ${1:k}, %eax; movl ${2:k}, %ecx; cpuid" ^
+     (if register = "eax" then "" else "; movl %" ^ register ^ ", %eax"))
+
+(* The 16550 at COM1, 0x3F8 to 0x3FD: one row per register and direction. *)
+let amd64_inb name port =
+  amd64 name Read "={ax},~{dx},~{flags},~{memory}"
+    (Printf.sprintf "movl $$%d, %%edx; xorl %%eax, %%eax; inb %%dx, %%al" port)
+let amd64_outb name port =
+  amd64 name Write1 "r,~{ax},~{dx},~{memory}"
+    (Printf.sprintf "movq $0, %%rax; movl $$%d, %%edx; outb %%al, %%dx" port)
 
 let all = [
   (* GitHub issue #226/#227: system-register reads. *)
@@ -212,6 +266,75 @@ let all = [
      the time counter's two halves and stimecmp's two halves on RV32. *)
   csrr "time"; csrr "timeh";
   csrw "stimecmp" Safe; csrw "stimecmph" Safe;
+  (* GitHub issue #2697: AMD64 control registers. A write of CR0, CR3 or CR4
+     changes what every address means: a raw site, like msr_sctlr_el1. CR8 is
+     the APIC's task priority, which holds back interrupts by class: its
+     write is judged as csrw_sie is. The kernel's mask is IF (cli), not CR8
+     (maintainer, #2703). *)
+  amd64_read "read_cr0" "movq %cr0, $0";
+  { (amd64_write "write_cr0" "movq $0, %cr0" translation) with raw_site = true };
+  amd64_read "read_cr2" "movq %cr2, $0";
+  amd64_write "write_cr2" "movq $0, %cr2" Safe;
+  amd64_read "read_cr3" "movq %cr3, $0";
+  { (amd64_write "write_cr3" "movq $0, %cr3" translation) with raw_site = true };
+  amd64_read "read_cr4" "movq %cr4, $0";
+  { (amd64_write "write_cr4" "movq $0, %cr4" translation) with raw_site = true };
+  amd64_read "read_cr8" "movq %cr8, $0";
+  { (amd64_write "write_cr8" "movq $0, %cr8" Safe) with role = Irq_write };
+  (* The interrupt flag. `sti; hlt` is one row: an interrupt is not taken
+     between sti and the next instruction, so a wakeup that arrives before
+     the hlt ends it, and two rows could be moved apart. *)
+  { (amd64_bare "cli_irq" "cli") with role = Irq_mask };
+  { (amd64_bare "sti_irq" "sti") with role = Irq_unmask };
+  { (amd64_bare "sti_hlt" "sti; hlt") with role = Irq_unmask };
+  { (amd64_read "read_rflags" "pushfq; popq $0") with role = Irq_save };
+  { (amd64 "write_rflags" Write1 "r,~{dirflag},~{flags},~{memory}"
+       "pushq $0; popfq") with role = Irq_write; safety = flags_state };
+  amd64_bare "hlt" "hlt";
+  (* One page's translation by address, and the descriptor tables: lgdt and
+     lidt take the address of the 10-byte limit and base, ltr a selector. *)
+  { (amd64_write "invlpg" "invlpg ($0)" Safe) with raw_site = true };
+  { (amd64_write "lgdt" "lgdtq ($0)" trap_state) with raw_site = true };
+  { (amd64_write "lidt" "lidtq ($0)" trap_state) with raw_site = true };
+  amd64_write "ltr" "ltr ${0:w}" trap_state;
+  (* SMAP's window on user pages. *)
+  amd64_bare "stac" "stac";
+  amd64_bare "clac" "clac";
+  (* MSRs. A raw site changes what an address means: EFER (NX, long mode),
+     PAT (memory types), the APIC's window and the segment bases, among them
+     the per-CPU base. STAR, LSTAR and SFMASK set the system call entry, as
+     stvec does on RISC-V, and are not counted. *)
+  amd64_rdmsr "rdmsr_efer" "0xC0000080";
+  { (amd64_wrmsr "wrmsr_efer" "0xC0000080" translation) with raw_site = true };
+  amd64_rdmsr "rdmsr_pat" "0x277";
+  { (amd64_wrmsr "wrmsr_pat" "0x277" translation) with raw_site = true };
+  amd64_rdmsr "rdmsr_apic_base" "0x1B";
+  { (amd64_wrmsr "wrmsr_apic_base" "0x1B" translation) with raw_site = true };
+  amd64_rdmsr "rdmsr_fs_base" "0xC0000100";
+  { (amd64_wrmsr "wrmsr_fs_base" "0xC0000100" translation) with raw_site = true };
+  amd64_rdmsr "rdmsr_gs_base" "0xC0000101";
+  { (amd64_wrmsr "wrmsr_gs_base" "0xC0000101" translation) with raw_site = true };
+  amd64_rdmsr "rdmsr_kernel_gs_base" "0xC0000102";
+  { (amd64_wrmsr "wrmsr_kernel_gs_base" "0xC0000102" translation) with raw_site = true };
+  amd64_wrmsr "wrmsr_star" "0xC0000081" trap_state;
+  amd64_wrmsr "wrmsr_lstar" "0xC0000082" trap_state;
+  amd64_wrmsr "wrmsr_sfmask" "0xC0000084" trap_state;
+  amd64_wrmsr "wrmsr_tsc_deadline" "0x6E0" Safe;
+  amd64 "rdtsc" Read "={ax},~{dx},~{flags},~{memory}"
+    "rdtsc; shlq $$32, %rdx; orq %rdx, %rax";
+  amd64_cpuid "cpuid_eax" "eax";
+  amd64_cpuid "cpuid_ebx" "ebx";
+  amd64_cpuid "cpuid_ecx" "ecx";
+  amd64_cpuid "cpuid_edx" "edx";
+  amd64_inb "inb_com1_data" 0x3F8;
+  amd64_outb "outb_com1_data" 0x3F8;
+  amd64_inb "inb_com1_ier" 0x3F9;
+  amd64_outb "outb_com1_ier" 0x3F9;
+  amd64_inb "inb_com1_iir" 0x3FA;
+  amd64_outb "outb_com1_fcr" 0x3FA;
+  amd64_outb "outb_com1_lcr" 0x3FB;
+  amd64_outb "outb_com1_mcr" 0x3FC;
+  amd64_inb "inb_com1_lsr" 0x3FD;
 ]
 
 module StringMap = Map.Make (String)
@@ -230,11 +353,12 @@ let names = List.map (fun spec -> spec.name) all
 let arity = function
   | Read | Bare -> 0
   | Write1 -> 1
+  | Read2 -> 2
   | Trap4 -> 4
   | Trap6 -> 6
 
 let returns_value = function
-  | Read | Trap4 | Trap6 -> true
+  | Read | Read2 | Trap4 | Trap6 -> true
   | Bare | Write1 -> false
 
 (* The type rule's message for a call with the wrong number of arguments. *)
@@ -243,17 +367,21 @@ let arity_message spec =
   match spec.shape with
   | Read | Bare -> Printf.sprintf "%s expects no arguments: %s()" f f
   | Write1 -> Printf.sprintf "%s expects one argument: %s(v)" f f
+  | Read2 -> Printf.sprintf "%s expects two arguments: %s(a, b)" f f
   | Trap4 -> Printf.sprintf "%s expects four arguments: %s(x0, x1, x2, x3)" f f
   | Trap6 ->
       Printf.sprintf "%s expects six arguments: %s(nr, x0, x1, x2, x3, x4)" f f
 
 (* The asm for a target triple, or the reason the row has none there. *)
+let lowers triple (arch, _) = match arch with
+  | Amd64_kernel ->
+      arch_of_triple triple = Some X86_64
+      && Target_info.amd64_kernel_codegen triple
+  | Aarch64 | X86_64 | Riscv32 -> arch_of_triple triple = Some arch
+
 let asm_for_triple spec triple =
-  let lowered = match arch_of_triple triple with
-    | Some arch -> List.assoc_opt arch spec.lowerings
-    | None -> None in
-  match lowered with
-  | Some asm -> Ok asm
+  match List.find_opt (lowers triple) spec.lowerings with
+  | Some (_, asm) -> Ok asm
   | None ->
       let home, home_asm = List.hd spec.lowerings in
       Error (Printf.sprintf

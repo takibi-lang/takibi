@@ -24,7 +24,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from pass_line import report_pass  # noqa: E402
 
-ROW = re.compile(r'(?:\b(?:read|bare|write1)\s+|\bname = )"([a-z0-9_]+)"')
+ROW = re.compile(r'(?:\b(?:read|bare|write1|amd64|amd64_read|amd64_bare|'
+                 r'amd64_write|amd64_rdmsr|amd64_wrmsr|amd64_cpuid|amd64_inb|'
+                 r'amd64_outb)\s+|\bname = )"([a-z0-9_]+)"')
 
 
 def table_names(text):
@@ -59,7 +61,8 @@ def main(argv):
     root = pathlib.Path(argv[1]) if len(argv) > 1 else pathlib.Path(__file__).resolve().parent.parent
     table = root / "lib" / "instr_spec.ml"
     names = table_names(table.read_text(encoding="utf-8"))
-    if "msr_daifset_irq" not in names or "svc5" not in names:
+    if any(n not in names for n in ("msr_daifset_irq", "svc5", "cli_irq", "rdtsc",
+                                    "wrmsr_efer", "inb_com1_lsr")):
         print(f"FAIL instr-names-in-table: could not read the rows of {table} "
               f"(found {names!r})")
         return 1
