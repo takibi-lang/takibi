@@ -1207,6 +1207,9 @@ condition below applies, and reports the land afterwards.
   an agent to ext2 and ext4: writes are in place, a mapped block is checked as
   Linux checks it, block sizes are 1, 2 and 4 KiB, disk block numbers are 64
   bits, freed blocks are not zeroed. [active] #2662 #1099 #2691
+  Confirmed by the maintainer the same day, and aimed at from the ext2 stage
+  on, not left to ext4: writes in place, `fsync` that flushes, and Linux's
+  errors.
 - 2026-12-27 #2575 the memory map (maintainer): Linux's on AMD64 as on arm64;
   programs linked at fixed addresses run. [active] #2575 #51
 - 2026-12-27 #2685 takibi-kernel (maintainer): installing the package leaves
