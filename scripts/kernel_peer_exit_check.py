@@ -193,8 +193,9 @@ reach(reply)
 record = current_record(reply.cpu)
 if os.environ.get("KERNEL_PEER_EXIT_CONTROL") == "unpin":
     # Negative control: restore the formerly wide mask at the real reply.
-    gdb.execute(f"set ((struct ProcessRecord *){int(record.address)})->affinity_mask = 3")
-mask = int(record["affinity_mask"])
+    gdb.execute(f"set ((struct ProcessRecord *){int(record.address)})"
+                "->schedule.part.affinity_mask = 3")
+mask = int(record["schedule"]["part"]["affinity_mask"])
 if reply.cpu == 0 or mask != 1 << reply.cpu:
     raise gdb.GdbError("armed peer exit still permits migration before exit syscall")
 # Exercise the syscall-return scheduling path in this exact reply window.
