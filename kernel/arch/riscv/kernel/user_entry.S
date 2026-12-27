@@ -108,7 +108,7 @@ LEAF ordinary_resume_from_irq_asm
     j       ordinary_context_resume
     .size ordinary_resume_from_irq_asm, . - ordinary_resume_from_irq_asm
 
-/* No fence here. The departed hart set the task's stack_owner_cpu to unowned
+/* No fence here. The departed hart set the task's stack owner to unowned
  * under the run lock, after its save and from its next stack, and
  * process_resume_admit read that under the run lock before it gave out this
  * address: that release and that acquire order the loads below. */

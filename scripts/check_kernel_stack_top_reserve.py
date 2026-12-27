@@ -80,8 +80,8 @@ def process_errors(text):
     if re.search(r"KERNEL_PROCESS_STACK_SIZE\s*-\s*EXC_CONTEXT_SIZE", text):
         errors.append(f"{PROCESS}: a frame is placed at the stack's end, over "
                       "the preempt word")
-    if re.search(r"saved_sp\s*=\s*\n?\s*bottom \+ KERNEL_PROCESS_STACK_SIZE;",
-                 text):
+    if re.search(r"process_saved_frame_set\w*\([^;]*?,\s*bottom \+ "
+                 r"KERNEL_PROCESS_STACK_SIZE\);", text):
         errors.append(f"{PROCESS}: a first saved SP is the stack's end, so "
                       "the first push would overwrite the preempt word")
     if "KERNEL_STACK_RUN_BYTES - KERNEL_STACK_TOP_RESERVE" not in text:
@@ -146,6 +146,9 @@ def self_test(files):
         (PROCESS, "KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - "
                   "EXC_CONTEXT_SIZE",
          "KERNEL_PROCESS_STACK_SIZE - EXC_CONTEXT_SIZE"),
+        (PROCESS, "creating, bottom + KERNEL_PROCESS_STACK_SIZE - "
+                  "KERNEL_STACK_TOP_RESERVE);",
+         "creating, bottom + KERNEL_PROCESS_STACK_SIZE);"),
         (ENTRIES[0], ":lo12:irq_stack_top\n    str     xzr, [x9, x0]",
          ":lo12:irq_stack_top\n    nop"),
         (ENTRIES[1], "    str     xzr, [x0]\n", ""),

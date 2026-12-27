@@ -13,6 +13,7 @@
 // - kernel_process_schedulable_count walks the slots under the run lock but
 //   the count can be stale as soon as the lock is released.
 use "kernel/kernel/process.tkb";
+use "kernel/kernel/process_schedule_state.tkb";
 use "kernel/kernel/process_family_state.tkb";
 use "kernel/kernel/process_test_evidence.tkb";
 
@@ -91,7 +92,7 @@ fn kernel_process_clone_evidence(current_authority: borrow ProcessCurrent[curren
            process_state_kind(
                &scheduled_process_record_current(current_authority).state) ==
                ProcessSlotState::Running &&
-           scheduled_process_record_current(current_authority)
-               .saved_sp !=
+           process_saved_frame_sp(
+               &scheduled_process_record_current(current_authority).saved_frame) !=
                0;
 }

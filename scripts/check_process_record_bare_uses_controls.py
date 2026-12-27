@@ -95,6 +95,15 @@ def main() -> int:
         "schedule value without the guard": replace_in_function(
             parts, "fn process_schedule_next(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
+        "stack owner written without the guard": replace_in_function(
+            parts, "fn process_schedule_set_stack_owner(",
+            "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
+        "public saved frame word": replace_once(
+            parts, "struct ProcessSavedFrame {\n    private sp: AtomicWord;",
+            "struct ProcessSavedFrame {\n    sp: AtomicWord;"),
+        "public ordinary save word": replace_once(
+            parts, "struct ProcessOrdinarySave {\n    private sp: AtomicWord;",
+            "struct ProcessOrdinarySave {\n    sp: AtomicWord;"),
         "public family flag": replace_once(
             parts, "private orphaned: AtomicWord;", "orphaned: AtomicWord;"),
         "family field without the guard": replace_in_function(

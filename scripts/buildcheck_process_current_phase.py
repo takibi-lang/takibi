@@ -25,7 +25,7 @@ def main():
             ('Running', 'scheduled_process_yield', 'guard, ', ''),
             ('Running', 'scheduled_process_block', 'guard, ', ', ProcessWaitReason::ChildExit'),
             ('Running', 'scheduled_process_exit', '', ''),
-            ('Constructing', 'scheduled_process_finish_clone', '', ', frame'),
+            ('Constructing', 'scheduled_process_finish_clone', 'guard, ', ', frame'),
             ('Constructing', 'scheduled_process_cancel_clone', '', '')]:
         cases.append((transition, f'''
 private fn current_phase_control(

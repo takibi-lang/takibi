@@ -26,7 +26,7 @@
 //
 //      The SCHEDULER is the exception, and it is not a small one:
 //      kernel_process_timer_schedule is `!{interrupt}` and walks the
-//      process chain and writes saved_sp, and kernel_process_uart_wake
+//      process chain and writes the saved frame word, and kernel_process_uart_wake
 //      writes into a blocked process's saved frame. So this leg is "no
 //      handler enters a subsystem that will have a lock", not "no handler
 //      touches shared state" -- the scheduler's state is shared, and is

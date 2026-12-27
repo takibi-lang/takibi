@@ -369,12 +369,12 @@ struct ProcessRecord {
     // (kernel/kernel/process_backing_state.tkb).
     backing_shared: ProcessBackingSharedCell;
     backing_own: ProcessBackingOwnCell;
-    saved_sp: usize;
-    ordinary_saved_sp: usize;
-    // Physical SP_EL1 ownership, separate from logical Ready/Running state.
-    // The run lock serializes every transition. PROCESS_STACK_UNOWNED is the
-    // only value from which another CPU may acquire this stack.
-    stack_owner_cpu: usize;
+    // GitHub issue #2135: the two stack pointers of the context switch, as
+    // atomic cells: the frame that the process parked, and the context of a
+    // sleep inside the kernel, which the departure in assembly stores
+    // (kernel/kernel/process_schedule_state.tkb).
+    saved_frame: ProcessSavedFrame;
+    ordinary_save: ProcessOrdinarySave;
     // The scheduling state, with what a Blocked process waits for and a
     // pending wait4 continuation as its payload. Private to
     // process_wait.tkb, which is the only place it changes (GitHub issue
@@ -1701,7 +1701,7 @@ private fn scheduled_process_ddb_record(
         ProcessWaitReason::PollTable => { result.wait_reason = 16; }
         ProcessWaitReason::Futex => { result.wait_reason = 17; }
     }
-    result.saved_sp = record.saved_sp;
+    result.saved_sp = process_saved_frame_sp(&record.saved_frame);
     result.stack_bottom = 0;
     result.stack_top = 0;
     if (process_fixed_kernel_thread(&record.fixed)) {
@@ -1713,7 +1713,7 @@ private fn scheduled_process_ddb_record(
             process_fixed_stack_run(&record.fixed) + KERNEL_PROCESS_STACK_SIZE;
         result.stack_top = process_fixed_stack_run(&record.fixed) + KERNEL_STACK_RUN_BYTES;
     }
-    result.stack_owner_cpu = record.stack_owner_cpu;
+    result.stack_owner_cpu = process_schedule_stack_owner_stopped(stopped, &record.schedule);
     // The boot thread runs on root 0 (#831).
     if (process_fixed_kernel_thread(&record.fixed)) {
         result.root_slot = 0;
@@ -1915,7 +1915,8 @@ private fn kernel_process_protocol_observe(guard: borrow ProcessRunGuard[&schedu
                     seen = true;
                     pid = process_fixed_pid(&record.fixed);
                     state = kernel_process_protocol_state(process_state_kind(&record.state));
-                    owner = kernel_process_protocol_owner(record.stack_owner_cpu);
+                    owner = kernel_process_protocol_owner(
+                        process_schedule_stack_owner(guard, &record.schedule));
                     reason = kernel_process_protocol_reason(process_wait_reason(&record.state));
                     has_parent = process_family_has_parent(&record.family_flags);
                     parent = process_family_parent(guard, &record.family);
@@ -2380,8 +2381,8 @@ private fn scheduled_process_pin_release(
     match held {
         Place::Empty => {}
         Place::Full(pin) => {
-            if (scheduled_process_record_owned(owner).stack_owner_cpu !=
-                    PROCESS_STACK_UNOWNED) {
+            let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
+            if (process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {
                 kernel_invariant_stop();
             }
             process_pin_end(pin);
@@ -2519,7 +2520,7 @@ private inline fn scheduled_process_scalar_copy(record: borrow &mut ProcessRecor
         -> ProcessRecordScalarSnapshot {
     let mut snapshot: ProcessRecordScalarSnapshot = {
         process_fixed_pid(&record.fixed), process_state_kind(&record.state), process_wait_reason(&record.state),
-        record.saved_sp, process_fixed_stack_run(&record.fixed)
+        process_saved_frame_sp(&record.saved_frame), process_fixed_stack_run(&record.fixed)
     };
     return snapshot;
 }
@@ -2892,7 +2893,7 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
         ProcessRecordStopped::Present(inspected) => {
             let record = scheduled_process_stopped_transfer(inspected, stopped);
             wait_reason = process_wait_reason(&record.state);
-            saved_sp = record.saved_sp;
+            saved_sp = process_saved_frame_sp(&record.saved_frame);
             scheduled_process_stopped_view_drop(inspected);
         }
     }
@@ -3352,7 +3353,8 @@ fn scheduled_process_owner_slot(
 // resumes either; a delivery takes scheduled_process_parked_frame below.
 fn scheduled_process_saved_frame(
         owner: borrow ScheduledProcessOwner[process]) -> LeveledFrame[process] !{unsafe} {
-    let saved_sp: usize = scheduled_process_record_owned(owner).saved_sp;
+    let saved_sp: usize = process_saved_frame_sp(
+        &scheduled_process_record_owned(owner).saved_frame);
     // The word that this process left when it last left a CPU; whoever holds the
     // owner is the one that resumes it.
     return unsafe { frame_ref_from_saved(saved_sp, owner.generation) };
@@ -3452,9 +3454,8 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
         ProcessRecordLookup::Absent => { return; }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    record.saved_sp = 0;
-    record.ordinary_saved_sp = 0;
-    record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
+    process_saved_frame_set(guard, &record.saved_frame, 0);
+    process_ordinary_save_clear(guard, &record.ordinary_save);
     process_state_free(&record.state);
     process_schedule_reset(guard, &record.schedule);
     process_time_reset(guard, &record.time);
@@ -3906,9 +3907,6 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult
                     return ScheduledPooledProcessAllocResult::Full;
                 }
             }
-            scheduled_process_record_owned(creating).saved_sp = 0;
-            scheduled_process_record_owned(creating).stack_owner_cpu =
-                PROCESS_STACK_UNOWNED;
             let ready_guard = process_run_lock();
             process_schedule_set_affinity(
                 ready_guard, &scheduled_process_record_owned(creating).schedule, 1 << bit);
@@ -4100,10 +4098,8 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         scheduled_process_alloc_abandon(creating);
         return ScheduledProcessAllocResult::Full;
     }
-    scheduled_process_record_owned(creating).saved_sp =
-        bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE;
-    scheduled_process_record_owned(creating).stack_owner_cpu =
-        PROCESS_STACK_UNOWNED;
+    process_saved_frame_set_initial(
+        creating, bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE);
     let tick_divisor: u64 = counter_frequency() / 100;
     if (tick_divisor != 0) {
         process_fixed_set_start_time(creating, counter_read() / tick_divisor);
@@ -4188,7 +4184,7 @@ private fn scheduled_process_ready_takeable(guard: borrow ProcessRunGuard[lock],
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_state_kind(&record.state) != ProcessSlotState::Ready ||
-        record.stack_owner_cpu != PROCESS_STACK_UNOWNED) {
+        process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {
         return false;
     }
     // A Ready parent may still carry a blocked wait4 continuation when a
@@ -4199,7 +4195,7 @@ private fn scheduled_process_ready_takeable(guard: borrow ProcessRunGuard[lock],
         match kernel_process_pending_wait4_child(guard, handle) {
             ProcessNextReadyResult::Missing => { return false; }
             ProcessNextReadyResult::Next(child) => {
-                return scheduled_process_record_live_locked(guard, child).stack_owner_cpu ==
+                return process_schedule_stack_owner_of(guard, child) ==
                     PROCESS_STACK_UNOWNED;
             }
         }
@@ -4228,13 +4224,14 @@ private fn scheduled_process_constructing_state(
 }
 
 private fn scheduled_process_finish_clone(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Constructing],
         frame: borrow FrameRef[frame_process, ExceptionLevel::El0])
         -> ScheduledProcessState[process, ProcessState::Running] !{changes_witness_ProcessCurrent} {
     scheduled_process_state_drop(state);
-    scheduled_process_record_owned(owner).saved_sp =
-        frame_ref_address(frame);
+    process_saved_frame_set(guard, &scheduled_process_record_owned(owner).saved_frame,
+                            frame_ref_address(frame));
     process_state_run(&scheduled_process_record_owned(owner).state);
     return scheduled_process_running_state(owner);
 }
@@ -4300,10 +4297,11 @@ fn kernel_process_init_publish(handle: ProcessHandle, entry: usize,
         ScheduledProcessConstructingTakeResult::Constructing(resources) => {
             let (owner, constructing) = resources;
             scheduled_process_state_drop(constructing);
-            scheduled_process_record_owned(owner).saved_sp =
-                frame_ref_address(frame);
-            scheduled_process_record_owned(owner).stack_owner_cpu =
-                PROCESS_STACK_UNOWNED;
+            process_saved_frame_set(
+                guard, &scheduled_process_record_owned(owner).saved_frame,
+                frame_ref_address(frame));
+            process_schedule_set_stack_owner(
+                guard, &scheduled_process_record_owned(owner).schedule, PROCESS_STACK_UNOWNED);
             // Its image is an installed exec image, as a child's is after
             // its first exec, so its own exec tears that image down.
             scheduled_process_exec_live_locked(guard, handle).exec_image_live = true;
@@ -4330,7 +4328,7 @@ fn scheduled_process_exited_take(guard: borrow ProcessRunGuard[lock],
     // while the CPU that ran its exit still stands on its stack; the
     // collecting searches skip such a zombie, and the deferred reap runs
     // only after the release. A path that forgot would free a stack in use.
-    if (scheduled_process_record_live_locked(guard, handle).stack_owner_cpu !=
+    if (process_schedule_stack_owner_of(guard, handle) !=
             PROCESS_STACK_UNOWNED) {
         kernel_activity_set(KernelActivity::ReapOnOwnedStack);
         kernel_invariant_stop();
@@ -4387,8 +4385,8 @@ fn scheduled_process_start_check(
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Ready])
         -> ScheduledProcessStartCheck[process] {
-    if (scheduled_process_record_owned(owner).stack_owner_cpu !=
-            PROCESS_STACK_UNOWNED) {
+    let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
+    if (process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {
         return ScheduledProcessStartCheck::Standing(state);
     }
     scheduled_process_locked_state_drop(state);
@@ -4399,12 +4397,13 @@ fn scheduled_process_start_check(
 // The same for a process this CPU itself stands on: a block that would miss
 // restarts the very process that just blocked, in place.
 fn scheduled_process_restart_check(
+        guard: borrow ProcessRunGuard[lock],
         cpu: CpuHere,
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Ready])
         -> ScheduledProcessStartCheck[process] {
     let stack_owner: usize =
-        scheduled_process_record_owned(owner).stack_owner_cpu;
+        process_schedule_stack_owner(guard, &scheduled_process_record_owned(owner).schedule);
     if (stack_owner != PROCESS_STACK_UNOWNED && stack_owner != cpu_here_index(cpu)) {
         return ScheduledProcessStartCheck::Standing(state);
     }
@@ -4414,6 +4413,7 @@ fn scheduled_process_restart_check(
 }
 
 private inline fn scheduled_process_start_prepare(
+        guard: borrow ProcessRunGuard[lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Startable])
         -> usize {
@@ -4422,7 +4422,7 @@ private inline fn scheduled_process_start_prepare(
         stall_probe_event(scheduled_process_pid_of_slot(
             process_slot_of(owner.pool_index)), STALL_PROBE_START);
     }
-    return scheduled_process_record_owned(owner).stack_owner_cpu;
+    return process_schedule_stack_owner(guard, &scheduled_process_record_owned(owner).schedule);
 }
 
 private inline fn scheduled_process_start_publish(
@@ -4457,10 +4457,11 @@ private fn scheduled_process_start_stop() !{noreturn} {
 }
 
 private fn scheduled_process_start_on(
+        guard: borrow ProcessRunGuard[lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Startable],
         cpu: CpuHere) -> (ScheduledProcessState[process, ProcessState::Running], usize) borrows(cpu) {
-    let stack_owner: usize = scheduled_process_start_prepare(owner, state);
+    let stack_owner: usize = scheduled_process_start_prepare(guard, owner, state);
     let core = cpu_here_index(cpu);
     // GitHub issue #609: StackOwnership.tla's StartsOnFreeStack, checked
     // where every start passes. A process starts on a stack no core owns,
@@ -4489,7 +4490,7 @@ private inline fn scheduled_process_start_observed(
         -> (ScheduledProcessOwner[process],
             ScheduledProcessState[process, ProcessState::Running]) borrows(cpu) {
     process_queue_remove(guard, PROCESS_LANE_STATE, process_slot_of(owner.pool_index));
-    let (running, pid) = scheduled_process_start_on(owner, state, cpu);
+    let (running, pid) = scheduled_process_start_on(guard, owner, state, cpu);
     workload_settings_wake_note_running(guard, pid);
     return (owner, running);
 }
@@ -4505,7 +4506,7 @@ fn scheduled_process_probe_start(
             ScheduledProcessState[process, ProcessState::Running]) {
     process_queue_remove(guard, PROCESS_LANE_STATE, process_slot_of(owner.pool_index));
     preempt_off (cpu) {
-        let (running, ignored_pid) = scheduled_process_start_on(owner, state, cpu);
+        let (running, ignored_pid) = scheduled_process_start_on(guard, owner, state, cpu);
         return (owner, running);
     }
 }
@@ -4521,7 +4522,7 @@ fn scheduled_process_probe_start_and_yield(
         state: sink ScheduledProcessLockedState[process, ProcessState::Startable])
         -> ScheduledProcessLockedState[process, ProcessState::Ready] {
     preempt_off (cpu) {
-        let (running, ignored_pid) = scheduled_process_start_on(owner, state, cpu);
+        let (running, ignored_pid) = scheduled_process_start_on(guard, owner, state, cpu);
         scheduled_process_state_drop(running);
         process_ready_owed_settle(
             process_state_yield(&scheduled_process_record_owned(owner).state));
@@ -4895,7 +4896,7 @@ fn scheduled_process_reap_teardown(
     kernel_process_trace_record(
         ProcessTraceReap, scheduled_process_pid_of_slot(process_slot_of(owner.pool_index)),
         owner.generation, 0, 0, 4, 0, region_held_address(owner.pool_index),
-        scheduled_process_record_owned(owner).saved_sp, 0);
+        process_saved_frame_sp(&scheduled_process_record_owned(owner).saved_frame), 0);
     if (process_fixed_thread(&scheduled_process_record_owned(owner).fixed)) {
         scheduled_process_thread_detach(owner);
         scheduled_process_reap_measure_stack(owner);
@@ -5114,7 +5115,8 @@ fn scheduled_process_stack_top(handle: ProcessHandle) -> usize !{unsafe} {
     let guard = process_run_lock();
     let mut top: usize = 0;
     if (scheduled_process_handle_matches(handle)) {
-        top = scheduled_process_record_live_locked(guard, handle).saved_sp;
+        top = process_saved_frame_sp(
+            &scheduled_process_record_live_locked(guard, handle).saved_frame);
     }
     process_run_unlock(guard);
     return top;
@@ -5788,10 +5790,11 @@ fn kernel_process_stack_interrupt_depart() {
         let guard = process_run_lock();
         let mut physical: ProcessHandle = execution_state[execution_cpu].stack_handle;
         if (scheduled_process_handle_matches(physical) &&
-            scheduled_process_record_live_locked(guard, physical).stack_owner_cpu == core) {
+            process_schedule_stack_owner_of(guard, physical) == core) {
             let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, physical);
             process_schedule_park(guard, &parked_record.schedule);
-            parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
+            process_schedule_set_stack_owner(
+                guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
             execution_stack_set_live(guard, execution_cpu, false);
         }
         process_run_unlock(guard);
@@ -5964,13 +5967,14 @@ private inline fn kernel_process_stack_switch_claim(frame: borrow FrameRef[proce
         if (execution_state[execution_cpu].stack_live) {
             let mut outgoing: ProcessHandle = execution_state[execution_cpu].stack_handle;
             if (scheduled_process_handle_matches(outgoing) == false ||
-                scheduled_process_record_live_locked(guard, outgoing).stack_owner_cpu != core) {
+                process_schedule_stack_owner_of(guard, outgoing) != core) {
                 process_run_unlock(guard);
                 kernel_invariant_stop_with_frame(frame);
             }
             let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
             process_schedule_park(guard, &parked_record.schedule);
-            parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
+            process_schedule_set_stack_owner(
+                guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
             execution_stack_set_live(guard, execution_cpu, false);
             if (scheduled_process_state_of_locked(guard, outgoing) ==
                     ProcessSlotState::Exited) {
@@ -5988,14 +5992,15 @@ private inline fn kernel_process_stack_switch_claim(frame: borrow FrameRef[proce
         }
         if (scheduled_process_handle_matches(incoming) == false ||
             scheduled_process_state_of_locked(guard, incoming) != ProcessSlotState::Running ||
-            scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu !=
+            process_schedule_stack_owner_of(guard, incoming) !=
                 PROCESS_STACK_UNOWNED ||
             kernel_process_frame_belongs_to(incoming, frame) == false) {
             process_run_unlock(guard);
             kernel_invariant_stop_with_frame(frame);
         }
         let incoming_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, incoming);
-        incoming_record.stack_owner_cpu = core;
+        process_schedule_set_stack_owner(
+            guard, &incoming_record.schedule, core);
         process_schedule_unpark(guard, &incoming_record.schedule);
         execution_stack_set_handle(guard, execution_cpu, incoming);
         execution_stack_set_live(guard, execution_cpu, true);
@@ -6051,7 +6056,7 @@ fn kernel_process_stack_idle_complete() {
         let mut outgoing: ProcessHandle = execution_state[execution_cpu].stack_handle;
         if (scheduled_process_handle_matches(outgoing) == false ||
             scheduled_process_state_of_locked(guard, outgoing) != ProcessSlotState::Exited ||
-            scheduled_process_record_live_locked(guard, outgoing).stack_owner_cpu != core) {
+            process_schedule_stack_owner_of(guard, outgoing) != core) {
             process_run_unlock(guard);
             kernel_invariant_stop();
         }
@@ -6064,7 +6069,8 @@ fn kernel_process_stack_idle_complete() {
         address_space_activate_boot_root();
         let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
         process_schedule_park(guard, &parked_record.schedule);
-        parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
+        process_schedule_set_stack_owner(
+            guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
         execution_stack_set_live(guard, execution_cpu, false);
         workload_busy_peer_exit_stack_released(
             scheduled_process_pid_of_handle(outgoing), core);
@@ -6103,7 +6109,7 @@ fn kernel_process_stack_idle_yield() {
         let mut outgoing: ProcessHandle = execution_state[execution_cpu].stack_handle;
         if (scheduled_process_handle_matches(outgoing) == false ||
             scheduled_process_state_of_locked(guard, outgoing) != ProcessSlotState::Running ||
-            scheduled_process_record_live_locked(guard, outgoing).stack_owner_cpu != core) {
+            process_schedule_stack_owner_of(guard, outgoing) != core) {
             process_run_unlock(guard);
             kernel_invariant_stop();
         }
@@ -6111,7 +6117,8 @@ fn kernel_process_stack_idle_yield() {
         address_space_activate_boot_root();
         let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
         process_schedule_park(guard, &parked_record.schedule);
-        parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
+        process_schedule_set_stack_owner(
+            guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
         execution_stack_set_live(guard, execution_cpu, false);
         if (kernel_process_yield_handle(guard, outgoing) == false) {
             process_run_unlock(guard);
@@ -6143,14 +6150,15 @@ fn kernel_process_stack_idle_blocked() {
         if (scheduled_process_handle_matches(outgoing) == false ||
             (scheduled_process_state_of_locked(guard, outgoing) != ProcessSlotState::Blocked &&
              scheduled_process_state_of_locked(guard, outgoing) != ProcessSlotState::Ready) ||
-            scheduled_process_record_live_locked(guard, outgoing).stack_owner_cpu != core) {
+            process_schedule_stack_owner_of(guard, outgoing) != core) {
             process_run_unlock(guard);
             kernel_invariant_stop();
         }
         address_space_activate_boot_root();
         let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
         process_schedule_park(guard, &parked_record.schedule);
-        parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
+        process_schedule_set_stack_owner(
+            guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
         execution_stack_set_live(guard, execution_cpu, false);
         process_run_unlock(guard);
         // A wake that landed while this core stood on the stack left the
@@ -6698,7 +6706,7 @@ fn kernel_process_trace_wait4_deliver(parent: borrow ScheduledProcessOwner[proce
         scheduled_process_pid_of_slot(process_slot_of(parent.pool_index)),
         parent.generation, value, 0, 2, 0,
         region_held_address(parent.pool_index),
-        scheduled_process_record_owned(parent).saved_sp, status);
+        process_saved_frame_sp(&scheduled_process_record_owned(parent).saved_frame), status);
 }
 
 fn kernel_process_trace_fail_after_exec_requested() -> bool {
@@ -6969,8 +6977,7 @@ fn kernel_process_start_handle(guard: borrow ProcessRunGuard[&scheduled_process_
             let (owner, ready) = resources;
             let (started, running) =
                 scheduled_process_start_observed(guard, owner, ready, cpu);
-            scheduled_process_record_live_locked(guard, handle).stack_owner_cpu =
-                cpu_here_index(cpu);
+            process_schedule_set_stack_owner_of(guard, handle, cpu_here_index(cpu));
             execution_stack_set_handle(guard, cpu, handle);
             execution_stack_set_live(guard, cpu, true);
             scheduled_process_release(started, running);
@@ -7048,7 +7055,8 @@ fn kernel_process_execution_reset() !{changes_witness_ProcessCurrent, changes_wi
                 execution_current_set_live(start_guard, cpu, started);
             }
             let root_saved_sp: usize =
-                scheduled_process_record_live_locked(start_guard, root).saved_sp;
+                process_saved_frame_sp(
+                    &scheduled_process_record_live_locked(start_guard, root).saved_frame);
             process_run_unlock(start_guard);
             if (started) {
                 kernel_process_trace_record(
@@ -7340,7 +7348,8 @@ fn kernel_process_core0_leave_excluded(frame: borrow FrameRef[process, level])
             process_run_unlock(guard);
             return false;
         }
-        scheduled_process_record_live_locked(guard, execution_state[execution_cpu].current_handle).saved_sp = frame_ref_address(frame);
+        process_saved_frame_set_of(
+            guard, execution_state[execution_cpu].current_handle, frame_ref_address(frame));
         execution_current_set_live(guard, execution_cpu, false);
         atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 0);
         atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
@@ -7435,7 +7444,7 @@ fn kernel_process_migrate_current(pending: sink SyscallMigrationPermit[process],
                 scheduled_process_handle_matches(current) == false ||
                 scheduled_process_state_of_locked(guard, current) != ProcessSlotState::Running ||
                 kernel_process_frame_belongs_to(current, frame) == false ||
-                scheduled_process_record_live_locked(guard, current).stack_owner_cpu != here) {
+                process_schedule_stack_owner_of(guard, current) != here) {
             process_run_unlock(guard);
             preempt_span_end(span);
             return SyscallMigrationCommit::Refused(frame);
@@ -7452,7 +7461,7 @@ fn kernel_process_migrate_current(pending: sink SyscallMigrationPermit[process],
         }
         // The syscall has not run. Rewind only after the last admission check.
         el0_context_retry_syscall(frame);
-        scheduled_process_record_live_locked(guard, current).saved_sp = frame_ref_address(frame);
+        process_saved_frame_set_of(guard, current, frame_ref_address(frame));
         execution_current_set_live(guard, cpu, false);
         atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 0);
         atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0);
@@ -7707,7 +7716,7 @@ fn kernel_process_stack_owner_probe(pid: usize) -> usize !{unsafe} {
         ProcessHandleOfSlot::Live(found) => { found }
     };
     if (scheduled_process_record_state_locked(guard, slot) != ProcessSlotState::Ready ||
-        scheduled_process_record_live_locked(guard, handle).stack_owner_cpu !=
+        process_schedule_stack_owner_of(guard, handle) !=
             PROCESS_STACK_UNOWNED) {
         process_run_unlock(guard);
         return 0;
@@ -7715,7 +7724,7 @@ fn kernel_process_stack_owner_probe(pid: usize) -> usize !{unsafe} {
     let mut other_cpu: usize = 0;
     #[expect(fixed_core, reason = "two-CPU fixture: the other CPU of the core 0 / CPU 1 pair")]
     if (cpu_id() == 0) { other_cpu = 1; }
-    scheduled_process_record_live_locked(guard, handle).stack_owner_cpu = other_cpu;
+    process_schedule_set_stack_owner_of(guard, handle, other_cpu);
     let mut refused: bool = true;
     match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => {}
@@ -7725,7 +7734,7 @@ fn kernel_process_stack_owner_probe(pid: usize) -> usize !{unsafe} {
             refused = false;
         }
     }
-    scheduled_process_record_live_locked(guard, handle).stack_owner_cpu = PROCESS_STACK_UNOWNED;
+    process_schedule_set_stack_owner_of(guard, handle, PROCESS_STACK_UNOWNED);
     let mut accepted: bool = false;
     match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => {}
@@ -8038,7 +8047,7 @@ private fn kernel_process_secondary_start_reserved(
                 match admitted {
                     ProcessResumePrepared::Legacy => {}
                     ProcessResumePrepared::Ordinary(permit) => {
-                        let selected = process_resume_commit(owner, permit);
+                        let selected = process_resume_commit(guard, owner, permit);
                         scheduled_process_release(owner, running);
                         process_run_unlock(guard);
                         return ProcessSecondaryStart::Ordinary((selected, span));
@@ -8097,7 +8106,7 @@ private fn kernel_process_idle_left_at(guard: borrow ProcessRunGuard[process_run
         ProcessRecordLookup::Found(found) => {
             let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
             if (process_state_kind(&record.state) != ProcessSlotState::Ready ||
-                record.stack_owner_cpu != PROCESS_STACK_UNOWNED) { return 0; }
+                process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) { return 0; }
             let pid: usize = process_fixed_pid(&record.fixed);
             if (kernel_process_cpu_allows_slot(guard, cpu, slot) == false) { return 0; }
             return pid;
@@ -8310,7 +8319,7 @@ private fn kernel_process_schedule_reserved(
                         ProcessResumePrepared::Ordinary(permit)
                     }
                 };
-                scheduled_process_record_live_locked(guard, from).saved_sp = frame_ref_address(current);
+                process_saved_frame_set_of(guard, from, frame_ref_address(current));
                 match scheduled_process_running_take(guard, from) {
                     ScheduledProcessRunningTakeResult::Missing => {
                         process_resume_discard(admitted);
@@ -8358,7 +8367,7 @@ private fn kernel_process_schedule_reserved(
                 match admitted {
                     ProcessResumePrepared::Legacy => {}
                     ProcessResumePrepared::Ordinary(permit) => {
-                        let selected = process_resume_commit(owner, permit);
+                        let selected = process_resume_commit(guard, owner, permit);
                         scheduled_process_release(owner, running);
                         process_run_unlock(guard);
                         return FrameSwitch::Ordinary((selected, span));
@@ -9398,7 +9407,7 @@ private fn kernel_process_tick_leave_excluded(
             process_run_unlock(guard);
             return false;
         }
-        scheduled_process_record_live_locked(guard, outgoing).saved_sp = frame_ref_address(frame);
+        process_saved_frame_set_of(guard, outgoing, frame_ref_address(frame));
         // Leave its root before it can run elsewhere, as every idle entry does.
         address_space_activate_boot_root();
         execution_current_set_live(guard, execution_cpu, false);
@@ -9883,7 +9892,7 @@ private fn kernel_process_block_to_idle(
             return false;
         }
         if (kernel_process_block_would_miss(guard, from, reason)) { return false; }
-        scheduled_process_record_live_locked(guard, from).saved_sp = frame_ref_address(current);
+        process_saved_frame_set_of(guard, from, frame_ref_address(current));
         match scheduled_process_running_take(guard, from) {
             ScheduledProcessRunningTakeResult::Missing => { return false; }
             ScheduledProcessRunningTakeResult::Running(from_resources) => {
@@ -10014,7 +10023,7 @@ private fn kernel_process_block_reserved(
                         ProcessResumePrepared::Ordinary(permit)
                     }
                 };
-                scheduled_process_record_live_locked(guard, from).saved_sp = frame_ref_address(current);
+                process_saved_frame_set_of(guard, from, frame_ref_address(current));
                 match scheduled_process_running_take(guard, from) {
                     ScheduledProcessRunningTakeResult::Missing => {
                         process_resume_discard(admitted);
@@ -10043,7 +10052,7 @@ private fn kernel_process_block_reserved(
                                 let (from_owner, blocked) = resources;
                                 let ready = scheduled_process_wake(guard, from_owner, blocked);
                                 match scheduled_process_restart_check(
-                                        execution_cpu, from_owner, ready) {
+                                        guard, execution_cpu, from_owner, ready) {
                                     ScheduledProcessStartCheck::Startable(startable) => {
                                         let (restarted, from_running) =
                                             scheduled_process_start_observed(
@@ -10079,7 +10088,7 @@ private fn kernel_process_block_reserved(
                 match admitted {
                     ProcessResumePrepared::Legacy => {}
                     ProcessResumePrepared::Ordinary(permit) => {
-                        let selected = process_resume_commit(owner, permit);
+                        let selected = process_resume_commit(guard, owner, permit);
                         scheduled_process_release(owner, running);
                         process_run_unlock(guard);
                         return BlockSwitch::Ordinary((selected, span));
@@ -13355,7 +13364,8 @@ private fn kernel_process_ready_order_probe(oldest: usize, middle: usize, newest
             ScheduledProcessConstructingTakeResult::Constructing(resources) => {
                 let (owner, constructing) = resources;
                 scheduled_process_state_drop(constructing);
-                scheduled_process_record_owned(owner).stack_owner_cpu = PROCESS_STACK_UNOWNED;
+                process_schedule_set_stack_owner(
+                    guard, &scheduled_process_record_owned(owner).schedule, PROCESS_STACK_UNOWNED);
                 process_ready_enqueue(guard, slot, process_state_publish(
                     &scheduled_process_record_owned(owner).state));
                 scheduled_process_owner_drop(owner);
@@ -13752,10 +13762,9 @@ private fn kernel_process_scheduler_probe_stack_depart() -> bool {
         let guard = process_run_lock();
         let mut physical: ProcessHandle = execution_state[execution_cpu].stack_handle;
         let valid: bool = scheduled_process_handle_matches(physical) &&
-            scheduled_process_record_live_locked(guard, physical).stack_owner_cpu == core;
+            process_schedule_stack_owner_of(guard, physical) == core;
         if (valid) {
-            scheduled_process_record_live_locked(guard, physical).stack_owner_cpu =
-                PROCESS_STACK_UNOWNED;
+            process_schedule_set_stack_owner_of(guard, physical, PROCESS_STACK_UNOWNED);
             execution_stack_set_live(guard, execution_cpu, false);
         }
         process_run_unlock(guard);
@@ -13793,11 +13802,10 @@ private fn kernel_process_scheduler_probe_stack_arrive() -> bool {
             ProcessCurrentRead::Running(incoming) => {
                 arrived = scheduled_process_handle_matches(incoming) &&
                     scheduled_process_state_of_locked(guard, incoming) == ProcessSlotState::Running &&
-                    scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu ==
+                    process_schedule_stack_owner_of(guard, incoming) ==
                         PROCESS_STACK_UNOWNED;
                 if (arrived) {
-                    scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu =
-                        cpu_here_index(cpu);
+                    process_schedule_set_stack_owner_of(guard, incoming, cpu_here_index(cpu));
                     execution_stack_set_handle(guard, cpu, incoming);
                     execution_stack_set_live(guard, cpu, true);
                 }
@@ -14468,7 +14476,8 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
             // moves under the lock that orders them.
             process_test_evidence_record_clone();
             let child_saved_sp: usize =
-                scheduled_process_record_live_locked(publish_guard, child).saved_sp;
+                process_saved_frame_sp(
+                    &scheduled_process_record_live_locked(publish_guard, child).saved_frame);
             process_run_unlock(publish_guard);
             workload_busy_note_selected(
                 scheduled_process_pid_of_handle(child));
@@ -14511,10 +14520,10 @@ private fn kernel_process_clone_frame_inputs_locked(
             scheduled_process_same_slot(parent, physical) == false ||
             scheduled_process_same_generation(parent, physical) == false ||
             scheduled_process_same_slot(child, physical) ||
-            child_record.saved_sp == 0) {
+            process_saved_frame_sp(&child_record.saved_frame) == 0) {
         return CloneFrameInputsResult::Missing;
     }
-    let child_sp: usize = child_record.saved_sp;
+    let child_sp: usize = process_saved_frame_sp(&child_record.saved_frame);
     let ProcessRecordLookup::Found(found_parent) =
         scheduled_process_record_of_locked(guard, physical) else {
             ProcessRecordLookup::Absent => { return CloneFrameInputsResult::Missing; }
@@ -14523,7 +14532,7 @@ private fn kernel_process_clone_frame_inputs_locked(
     let base: usize = process_fixed_stack_run(&parent_record.fixed);
     let bottom: usize = base + KERNEL_PROCESS_STACK_SIZE;
     let top: usize = bottom + KERNEL_PROCESS_STACK_SIZE;
-    if (parent_record.stack_owner_cpu != cpu_here_index(cpu) ||
+    if (process_schedule_stack_owner(guard, &parent_record.schedule) != cpu_here_index(cpu) ||
             process_state_kind(&parent_record.state) != ProcessSlotState::Running ||
             kernel_stack_run_usable(base) == false || top <= bottom ||
             parent_sp < bottom || parent_sp >= top ||
@@ -14673,8 +14682,7 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
             let (owner, constructing) = resources;
             // Publish the parent's saved frame before Ready permits a peer
             // to restore it. The child's VM and FD setup already succeeded.
-            scheduled_process_record_live_locked(guard, parent_handle).saved_sp =
-                frame_ref_address(parent);
+            process_saved_frame_set_of(guard, parent_handle, frame_ref_address(parent));
             process_current_end(current_authority);
             if (kernel_process_yield_handle(guard, parent_handle) == false) {
                 scheduled_process_release(owner, constructing);
@@ -14709,7 +14717,7 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
                 if (has_older) { process.next_sibling = older; }
             }
             let running = scheduled_process_finish_clone(
-                owner, constructing, child);
+                guard, owner, constructing, child);
             scheduled_process_release(owner, running);
             process_run_unlock(guard);
             // The child took over the CPU above, as Running.
@@ -15194,7 +15202,8 @@ private fn kernel_process_exit_prepare_claimed(
 private fn scheduled_process_sleeps_in_kernel(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         process: ProcessHandle) -> bool {
-    return scheduled_process_record_live_locked(guard, process).ordinary_saved_sp != 0;
+    return process_ordinary_save_word(
+        &scheduled_process_record_live_locked(guard, process).ordinary_save) != 0;
 }
 
 private fn kernel_process_exit_reserved(
@@ -15245,7 +15254,7 @@ private fn kernel_process_exit_reserved(
                     // The caller reserves no process that sleeps in the
                     // kernel (scheduled_process_sleeps_in_kernel, #1768).
                     // None can become one after that check: a departing
-                    // sleeper publishes its save before its stack_owner_cpu
+                    // sleeper publishes its save before its stack owner
                     // is cleared, and scheduled_process_ready_take answers
                     // Missing until then.
                     process_resume_permit_end(permit);
@@ -15527,7 +15536,8 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
         child.generation,
         scheduled_process_pid_of_handle(parent), parent.generation, 2, 0,
         region_held_address(child.pool_index),
-        scheduled_process_record_current(current_authority).saved_sp,
+        process_saved_frame_sp(
+            &scheduled_process_record_current(current_authority).saved_frame),
         process_end_trace_aux(status));
     // GitHub issue #248: per-slot (indexed by the WAITING PARENT's own
     // pool_index), not a bare global -- see these fields' own header
@@ -15829,7 +15839,7 @@ private fn kernel_process_first_zombie_of(guard: borrow ProcessRunGuard[lock], p
         }
         if (scheduled_process_state_of_locked(guard, cursor) ==
                 ProcessSlotState::Exited &&
-            scheduled_process_record_live_locked(guard, cursor).stack_owner_cpu ==
+            process_schedule_stack_owner_of(guard, cursor) ==
                 PROCESS_STACK_UNOWNED) {
             return ProcessNextReadyResult::Next(cursor);
         }
@@ -16233,7 +16243,7 @@ private fn kernel_process_zombie_of_pid(guard: borrow ProcessRunGuard[lock], par
         if (scheduled_process_pid_of_handle(cursor) == pid &&
             scheduled_process_state_of_locked(guard, cursor) ==
                 ProcessSlotState::Exited &&
-            scheduled_process_record_live_locked(guard, cursor).stack_owner_cpu ==
+            process_schedule_stack_owner_of(guard, cursor) ==
                 PROCESS_STACK_UNOWNED) {
             return ProcessNextReadyResult::Next(cursor);
         }
@@ -16278,7 +16288,7 @@ fn kernel_process_child_zombie_stack_held(guard: borrow ProcessRunGuard[lock], p
         if ((pid == ~(0 as usize) ||
              scheduled_process_pid_of_handle(cursor) == pid) &&
             scheduled_process_state_of_locked(guard, cursor) == ProcessSlotState::Exited &&
-            scheduled_process_record_live_locked(guard, cursor).stack_owner_cpu !=
+            process_schedule_stack_owner_of(guard, cursor) !=
                 PROCESS_STACK_UNOWNED) {
             return true;
         }
@@ -16522,7 +16532,8 @@ fn kernel_process_child_exec_mark(current_authority: borrow ProcessCurrent[curre
                 scheduled_process_pid_of_handle(current), current.generation,
                 0, 0, kernel_process_crash_state(), kernel_process_crash_wait_reason(),
                 region_held_address(current.pool_index),
-                scheduled_process_record_current(current_authority).saved_sp, 0);
+                process_saved_frame_sp(
+                    &scheduled_process_record_current(current_authority).saved_frame), 0);
         }
     }
 }
@@ -16842,7 +16853,9 @@ private linear struct ProcessOrdinaryDestination[process: usize] {
     private address: usize;
 }
 
-private linear struct ProcessOrdinaryTarget[process: usize] {
+// Good without the lock: its process is Running on the CPU that takes the
+// target, and the record's save word was cleared in the hold that made it.
+private linear struct ProcessOrdinaryTarget[process: usize] outlives_guard {
     private sp: usize;
 }
 
@@ -16901,17 +16914,17 @@ private fn process_resume_admit(
         return ProcessResumeAdmission::Refused;
     }
     let record = scheduled_process_record_owned(owner);
-    let saved: usize = record.ordinary_saved_sp;
+    let saved: usize = process_ordinary_save_word(&record.ordinary_save);
     if (saved == 0) { return ProcessResumeAdmission::Legacy; }
     // Bit zero distinguishes the aligned caller-owned close slot.
     let sp: usize = saved & ~(0x1 as usize);
     let required: usize = match saved & 1 { 0 => { 176 } _ => { 192 } };
 
-    let frame: usize = record.saved_sp;
+    let frame: usize = process_saved_frame_sp(&record.saved_frame);
     let bottom: usize = kernel_stack_bottom(process_slot_of(handle.pool_index));
     if (bottom == 0 ||
         scheduled_process_wait_reason_of_locked(guard, handle) == ProcessWaitReason::ChildExit ||
-        record.stack_owner_cpu != PROCESS_STACK_UNOWNED ||
+        process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED ||
         frame < bottom ||
         frame - bottom > KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE ||
         frame % 16 != 0 || sp % 16 != 0 || sp < bottom ||
@@ -16952,7 +16965,7 @@ private fn process_selected_frame_headroom(
         owner: borrow ScheduledProcessOwner[process]) -> bool {
     let bottom: usize = kernel_stack_bottom(process_slot_of(owner.pool_index));
     let record = scheduled_process_record_owned(owner);
-    let frame_sp: usize = record.saved_sp;
+    let frame_sp: usize = process_saved_frame_sp(&record.saved_frame);
     let top_frame_offset: usize =
         KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE;
     if (bottom == 0 || frame_sp < bottom || frame_sp % 16 != 0 ||
@@ -16986,10 +16999,11 @@ private fn process_resume_discard(prepared: sink ProcessResumePrepared[process])
 }
 
 private fn process_resume_commit(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         permit: sink ProcessOrdinaryPermit[process]) -> ProcessOrdinaryTarget[process] {
     let record = scheduled_process_record_owned(owner);
-    record.ordinary_saved_sp = 0;
+    process_ordinary_save_clear(guard, &record.ordinary_save);
     let mut selected: ProcessOrdinaryTarget[process] = { permit.sp };
     return selected;
 }
@@ -17067,13 +17081,13 @@ private fn kernel_process_ext2_save_address(frame: borrow FrameRef[process, Exce
         if (execution_state[execution_cpu].stack_live &&
             process_wait_identity_matches(original, stack) &&
             process_wait_identity_matches(original, current) &&
-            scheduled_process_record_live_locked(guard, current).stack_owner_cpu ==
+            process_schedule_stack_owner_of(guard, current) ==
                 cpu_here_index(execution_cpu) &&
             bottom != 0 && sp >= bottom && sp - bottom >= ORDINARY_CONTEXT_BYTES &&
             sp < frame_ref_address(frame) &&
             kernel_process_frame_belongs_to(current, frame)) {
             address = region_held_address(current.pool_index) +
-                offsetof(ProcessRecord, ordinary_saved_sp);
+                offsetof(ProcessRecord, ordinary_save);
         }
         process_run_unlock(guard);
     }
@@ -17124,7 +17138,7 @@ fn kernel_process_close_slot_reserve(
         valid = bottom != 0 && sp >= bottom && address >= sp &&
             execution_state[cpu].stack_live &&
             process_wait_identity_matches(original, stack) &&
-            scheduled_process_record_live_locked(guard, current).stack_owner_cpu ==
+            process_schedule_stack_owner_of(guard, current) ==
                 cpu_here_index(cpu) &&
             kernel_process_frame_belongs_to(current, frame);
         process_run_unlock(guard);
@@ -17186,7 +17200,7 @@ private fn trial_process_close_park(
         return TrialClosePark::Retry(unsafe { view ProcessCurrent[process, ProcessState::Running] });
     }
     let address: usize = region_held_address(task.pool_index) +
-        offsetof(ProcessRecord, ordinary_saved_sp);
+        offsetof(ProcessRecord, ordinary_save);
     let mut destination: ProcessOrdinaryDestination[frame_process] = { address };
     preempt_span_resume(span);
     // `reserved` shows that the words lie on this stack below the frame, and the

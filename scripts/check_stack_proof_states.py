@@ -8,7 +8,8 @@ type checker enforces half of that: `scheduled_process_start_on` takes a
 `ProcessState::Reapable` one, and a Ready or Exited token is rejected as a
 static value mismatch. It cannot enforce the other half: the tokens are made
 by a few functions in kernel/kernel/process.tkb, and it is those functions'
-reading of `stack_owner_cpu` that makes the proof true. Nothing stops a later
+reading of the stack owner (`process_schedule_stack_owner`) that makes the proof
+true. Nothing stops a later
 edit from loosening a signature back to Ready, or from minting a token in a
 new place without reading the owner. This check pins the shape:
 
@@ -16,7 +17,7 @@ new place without reading the owner. This check pins the shape:
   reap that also took it is gone, #693 step 5);
 - the state constructors are called only from the named mint functions, and
   a token is never written as a literal anywhere else;
-- every mint function reads `stack_owner_cpu`, itself or through its named
+- every mint function reads the stack owner, itself or through its named
   predicate, whose refusal it must return on.
 
 The same file also pins the frame handle (GitHub issue #661, #637 stage 1 group
@@ -24,7 +25,7 @@ C). A saved exception frame is a `FrameRef`, made only by `frame_ref_from_entry`
 (an entry hands over the address; the level is read from the frame),
 `frame_ref_from_el0_entry` (the syscall entry's frame, or a probe's stand-in),
 `frame_ref_fresh` (a frame written whole first) and `frame_ref_from_saved`
-(rebuilt from a process record's saved_sp, for the process whose owner the one
+(rebuilt from a process record's saved frame, for the process whose owner the one
 caller `scheduled_process_saved_frame` holds); the
 callers of each are rows of scripts/allowed_callers.tsv (#567), and a
 parameter named for a frame address (`frame_sp`, `current_sp`, ...) is a bare
@@ -183,11 +184,20 @@ def functions(text: str) -> dict[str, tuple[str, str]]:
     return found
 
 
+# The readers of a record's stack owner that a guard gives, by record and by
+# handle (kernel/kernel/process_schedule_state.tkb).
+OWNER_READS = ("process_schedule_stack_owner(", "process_schedule_stack_owner_of(")
+
+
+def has_owner_read(body: str) -> bool:
+    return any(read in body for read in OWNER_READS)
+
+
 def reads_owner(table, mint: str) -> bool:
-    if "stack_owner_cpu" in table[mint][1]:
+    if has_owner_read(table[mint][1]):
         return True
     predicate = PREDICATES.get(mint)
-    if predicate not in table or "stack_owner_cpu" not in table[predicate][1]:
+    if predicate not in table or not has_owner_read(table[predicate][1]):
         return False
     body = " ".join(table[mint][1].split())
     return body.startswith(f"{{ if ({predicate}(guard, handle) == false) {{ return ")
@@ -196,7 +206,7 @@ def reads_owner(table, mint: str) -> bool:
 def check(text: str) -> tuple[list[str], int]:
     failures = []
     # GitHub issue #818: a signature, a constructor call or a
-    # stack_owner_cpu read that survives only in a comment is not code.
+    # stack owner read that survives only in a comment is not code.
     table = functions(code_only(text))
     for name, state in CONSUMERS.items():
         if name not in table:
@@ -221,7 +231,7 @@ def check(text: str) -> tuple[list[str], int]:
             failures.append(f"{mint} is missing")
         elif not reads_owner(table, mint):
             failures.append(f"{mint} mints a token without reading "
-                            "stack_owner_cpu")
+                            "the stack owner")
     for state, ctor in LITERALS.items():
         literal = re.compile(r"\bScheduledProcess(?:Locked)?State\[process, "
                              rf"ProcessState::{state}\] =")
@@ -273,7 +283,7 @@ def main() -> int:
         f"start takes only Startable and reap only Reapable; frame address "
         f"parameters stay in their seams and no direct default initialization; "
         f"{len(STARTABLE_MINTS) + len(REAPABLE_MINTS)} mint functions read "
-        f"stack_owner_cpu and nothing else builds the tokens "
+        f"the stack owner and nothing else builds the tokens "
         f"({examined} functions read)",
         functions=examined)
     return 0

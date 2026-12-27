@@ -44,9 +44,11 @@ def main() -> int:
         replace_once(
             source,
             "private fn scheduled_process_start_on(\n"
+            "        guard: borrow ProcessRunGuard[lock],\n"
             "        owner: borrow ScheduledProcessOwner[process],\n"
             "        state: sink ScheduledProcessLockedState[process, ProcessState::Startable],",
             "private fn scheduled_process_start_on(\n"
+            "        guard: borrow ProcessRunGuard[lock],\n"
             "        owner: borrow ScheduledProcessOwner[process],\n"
             "        state: sink ScheduledProcessLockedState[process, ProcessState::Ready],"),
         "scheduled_process_start_on must take a ProcessState::Startable")
@@ -79,27 +81,25 @@ def main() -> int:
         "a start check that stopped reading the stack owner",
         replace_once(
             source,
-            "    if (scheduled_process_record_owned(owner).stack_owner_cpu !=\n"
-            "            PROCESS_STACK_UNOWNED) {\n"
+            "    if (process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {\n"
             "        return ScheduledProcessStartCheck::Standing(state);",
             "    if (false) {\n"
             "        return ScheduledProcessStartCheck::Standing(state);"),
         "scheduled_process_start_check mints a token without reading "
-        "stack_owner_cpu")
+        "the stack owner")
 
-    # GitHub issue #818: the stack_owner_cpu read kept only in a comment.
+    # GitHub issue #818: the stack owner read kept only in a comment.
     failures += case(
         "a start check whose stack owner read is only a comment",
         replace_once(
             source,
-            "    if (scheduled_process_record_owned(owner).stack_owner_cpu !=\n"
-            "            PROCESS_STACK_UNOWNED) {\n"
+            "    if (process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {\n"
             "        return ScheduledProcessStartCheck::Standing(state);",
-            "    // reads stack_owner_cpu\n"
+            "    // reads process_schedule_stack_owner(\n"
             "    if (false) {\n"
             "        return ScheduledProcessStartCheck::Standing(state);"),
         "scheduled_process_start_check mints a token without reading "
-        "stack_owner_cpu")
+        "the stack owner")
 
     # GitHub issue #2154: the ready take reads the owner through a predicate.
     failures += case(
@@ -108,15 +108,15 @@ def main() -> int:
             replace_once(
                 source,
                 "    if (process_state_kind(&record.state) != ProcessSlotState::Ready ||\n"
-                "        record.stack_owner_cpu != PROCESS_STACK_UNOWNED) {\n"
+                "        process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {\n"
                 "        return false;",
                 "    if (process_state_kind(&record.state) != ProcessSlotState::Ready) {\n"
                 "        return false;"),
-            "                return scheduled_process_record_live_locked(guard, child).stack_owner_cpu ==\n"
+            "                return process_schedule_stack_owner_of(guard, child) ==\n"
             "                    PROCESS_STACK_UNOWNED;",
             "                return true;"),
         "scheduled_process_ready_take mints a token without reading "
-        "stack_owner_cpu")
+        "the stack owner")
     failures += case(
         "a ready take that ignores the predicate's refusal",
         replace_once(
@@ -125,7 +125,7 @@ def main() -> int:
             "        return ScheduledProcessReadyTakeResult::Missing;\n    }\n",
             "    let asked: bool = scheduled_process_ready_takeable(guard, handle);\n"),
         "scheduled_process_ready_take mints a token without reading "
-        "stack_owner_cpu")
+        "the stack owner")
 
     # GitHub issue #661: the frame handle's mint set and its bare-usize seams.
     def frames(name: str, text: str, wanted: str) -> list[str]:

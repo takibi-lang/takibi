@@ -1010,7 +1010,7 @@ fn workload_busy_peer_exit_stack_released(pid: usize, cpu: usize) {
 }
 
 // Called immediately before the target zombie's record is consumed. The
-// caller has already checked the real ProcessRecord's stack_owner_cpu, so the
+// caller has already checked the real ProcessRecord's stack owner, so the
 // fixed line is end-to-end evidence rather than a synthetic state probe.
 // This call runs after unlink releases its run guard. Registration and stack
 // release are already latched for this one lifetime; only this reaper sets

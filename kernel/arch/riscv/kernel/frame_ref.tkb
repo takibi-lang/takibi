@@ -75,7 +75,7 @@ unsafe fn frame_ref_fresh(sp: usize, generation: usize @ process)
     return frame;
 }
 
-// A frame parked in a process record's saved_sp; the level is read from it.
+// a frame parked in a process record's saved frame word; the level is read from it.
 //
 // Unsafe: the caller shows that `saved_sp` is what was saved when the process
 // `generation` last left a CPU, and that no other CPU resumes it now.

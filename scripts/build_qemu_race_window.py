@@ -202,8 +202,8 @@ WINDOWS = {
              + "    }\n"),
         ],
         "check": ("kernel/process.tkb",
-                  "    if (scheduled_process_record_owned(owner).stack_owner_cpu !=\n"
-                  "            PROCESS_STACK_UNOWNED) {\n"
+                  "    let record: &mut ProcessRecord = scheduled_process_record_owned(owner);\n"
+                  "    if (process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {\n"
                   "        return ScheduledProcessStartCheck::Standing(state);\n"
                   "    }\n"
                   "    scheduled_process_locked_state_drop(state);\n"

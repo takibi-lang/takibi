@@ -18,7 +18,7 @@
 //
 // What is trusted, and named: frame_ref_from_entry believes the address it is
 // given is the ExceptionFrame the CPU saved (an assembly entry hands it over
-// in x0, or a process record's saved_sp). Every access after that is bounded
+// in x0, or a record's saved frame). Every access after that is bounded
 // by ExceptionFrame's own layout, which the static_asserts below tie to the
 // contiguity the loops assume.
 //
@@ -26,7 +26,7 @@
 // - A FrameRef is indexed by the process whose generation its mint was given,
 //   and resume consumes it. Nothing checks that the address is that process's
 //   frame: the entry mint takes the CPU's current generation, the saved mint
-//   takes the owner of the record whose saved_sp it reads.
+//   takes the owner of the record whose saved frame it reads.
 // - The accessors do not check the address: a FrameRef that names memory that
 //   is not a live frame reads and writes that memory.
 // - Construction in this mint file remains trusted. The compiler rejects
@@ -112,9 +112,9 @@ unsafe fn frame_ref_fresh(sp: usize, generation: usize @ process)
     return frame;
 }
 
-// A frame parked in a process record: rebuilt from the saved_sp written when
+// A frame parked in a process record: rebuilt from the saved frame written when
 // that process last left the CPU, for the process whose generation is given.
-// Trusts that record's saved_sp; the level is read from the frame, so a
+// Trusts that record's saved frame; the level is read from the frame, so a
 // process preempted at EL1 (#992) comes back as an El1 frame.
 //
 // Unsafe: the caller shows that `saved_sp` is what was saved when the process
@@ -142,7 +142,7 @@ private inline fn frame_leveled_retag(frame: sink FrameRef[process, level])
     return LeveledFrame::El1(high);
 }
 
-// The address, to park a frame in a record's saved_sp, and for the one place
+// The address, to park a frame in a record's saved frame word, and for the one place
 // that still hands a frame to assembly as a bare integer.
 fn frame_ref_address(frame: borrow FrameRef[process, level]) -> usize {
     return frame.sp;

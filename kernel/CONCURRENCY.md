@@ -669,6 +669,18 @@ A record's affinity mask, its places on the scheduler's queues, and the kernel
 activity that the stack handoff parks, are in `ProcessSchedulePart` under the
 run lock (`kernel/kernel/process_schedule_state.tkb`). A fork copies the
 parent's mask in one hold, since `sched_setaffinity` on another CPU writes it.
+Which core stands on the record's stack is in that part too: every start and
+reap asks for it in the hold that decides, and the CPU that leaves the stack
+clears it in a hold.
+
+The two stack pointers of the context switch are one atomic cell each
+(`ProcessSavedFrame` and `ProcessOrdinarySave`, same file). The departing CPU
+stores the frame address in a hold of the run lock, and the departure in
+assembly stores the other word with a store-release before the handoff gives the
+stack up in a hold. A CPU starts the process only in a later hold, in which it
+sees no stack owner, so it sees both words. Takibi writes them with the guard,
+apart from a new record's first frame, which only its creator writes. They are
+read with no lock: by the process itself, the reaper of its record and a trace.
 
 The handle of a process's address-space backing is in its record twice
 (`kernel/kernel/process_backing_state.tkb`). One copy is read under the run

@@ -20,7 +20,7 @@ inside a 32 KiB virtual run with seven backed pages (28 KiB physical: the
 stack plus three poison pages). `arm64_ordinary_context_save` in
 `kernel/arch/arm64/kernel/user_entry.S` pushes the AAPCS64 callee-saved set
 (x19-x30, d8-d15, FPCR/FPSR; 176 bytes), stores the resulting SP in the
-record's `ordinary_saved_sp`, and branches to the successor or to idle.
+record's `ordinary_save` word, and branches to the successor or to idle.
 `arm64_ordinary_context_resume` reverses it and returns into the parked
 function. This is the same shape as Linux's `cpu_switch_to` and the BSDs'
 `cpu_switch`/`cpu_switchto`. `kernel_process_ext2_ordinary_park` and its
@@ -41,7 +41,7 @@ a mechanism.** Its signature needs two things most callers cannot supply:
 1. `frame: borrow FrameRef[process, ExceptionLevel::El0]`. The park uses it
    for three things: `kernel_process_ext2_save_address` checks that SP is
    below the frame and that the frame lies on the current process's stack;
-   `kernel_process_block_to_idle` stores its address in `saved_sp` so a
+   `kernel_process_block_to_idle` stores its address in `saved_frame` so a
    signal delivery or DDB can find the parked EL0 frame; and the landing
    passes it to `kernel_process_stack_switch_take`. None of these needs the
    caller's copy: a task that entered from EL0 has its frame at the canonical

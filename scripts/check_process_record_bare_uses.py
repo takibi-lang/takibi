@@ -60,6 +60,8 @@ PART_FIELDS = {
     "ProcessTimeCell": ("part",),
     "ProcessWaitCell": ("part",),
     "ProcessScheduleCell": ("part",),
+    # The two stack pointers of the context switch, one atomic word each.
+    "ProcessSavedFrame": ("sp",), "ProcessOrdinarySave": ("sp",),
     # Atomic cells that the running process writes with no lock.
     "ProcessWaitDecision": ("reason", "deadline_ticks", "deadline_result"),
 }

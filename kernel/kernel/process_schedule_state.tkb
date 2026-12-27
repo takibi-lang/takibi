@@ -1,9 +1,17 @@
-// A record's affinity mask, its places on the scheduler's queues and what its
-// kernel activity was when it left a CPU (GitHub issue #2135;
+// A record's affinity mask, its places on the scheduler's queues, the CPU that
+// stands on its kernel stack, what its kernel activity was when it left a CPU,
+// and the two stack pointers of its context switch (GitHub issue #2135;
 // process_signal_state.tkb has the rule and the shape). Private fields are
-// private to a file, so other files reach these only as below. The run lock
-// protects all of it: any CPU queues a record, takes off what another CPU
-// left, and sets the mask of another process.
+// private to a file, so other files reach these only as below.
+//
+// - ProcessSchedulePart is what the run lock protects, all of it: any CPU
+//   queues a record, takes off what another CPU left, sets the mask of another
+//   process, and asks whether a stack is free before it starts a process.
+// - ProcessSavedFrame and ProcessOrdinarySave are one atomic word each. The
+//   CPU that leaves a process stores them and the CPU that starts it reads
+//   them; the run lock, taken for the stack handoff, orders the two. A write
+//   from Takibi takes the guard. A read takes nothing: the process itself, the
+//   reaper of its record and a trace read the word with no lock.
 //
 // Current limitations, which nothing here enforces:
 //
@@ -11,12 +19,20 @@
 //   reached with another authority; that is checked by reading.
 // - The guard does not say which record: a function that has it can name any
 //   process. All records are under that one lock, so this is not a race.
-// - The parked words belong to the CPU that stands on the record's stack; that
-//   the caller is that CPU is checked by the handoff, not by these types.
+// - The parked words and the two stack pointers belong to the CPU that stands
+//   on the record's stack; that the caller is that CPU is checked by the
+//   handoff, not by these types.
+// - The departure in assembly (arm64_ordinary_context_save and its riscv32
+//   twin, and close_depart_idle) stores the word of ProcessOrdinarySave through
+//   its address, with no guard: a store-release, before the handoff gives the
+//   stack up in a hold of the run lock. That is trusted.
+// - That only the creator of a record writes its first saved frame is held by
+//   the caller list in scripts/allowed_callers.tsv.
 // - The readers for the debugger trust MachineStopped: a CPU that did not
 //   stop may be writing.
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/lib/atomic_word.tkb";
 
 // GitHub issue #2154: one record's place on one queue. `queue` is the queue's
 // number plus one, 0 for none; next and prev are records as links (slot | 1),
@@ -42,6 +58,12 @@ struct ProcessSchedulePart {
     queue_links: [ProcessQueueLink; PROCESS_QUEUE_LANES];
     // Orders the Ready ones by age.
     ready_stamp: u64;
+    // Physical SP_EL1 ownership, separate from logical Ready/Running state:
+    // the core that stands on this record's kernel stack, XORed with
+    // PROCESS_STACK_UNOWNED, so that a zeroed record has none. The accessors
+    // below take and answer the core, with PROCESS_STACK_UNOWNED for none,
+    // which is the only value from which another CPU may acquire this stack.
+    stack_owner_word: usize;
     // GitHub issue #1322: this process's kernel_activity word while it is off
     // a CPU. Saved and restored at the stack handoff.
     parked_activity: KernelActivity;
@@ -51,6 +73,20 @@ struct ProcessSchedulePart {
 
 struct ProcessScheduleCell {
     private part: ProcessSchedulePart;
+}
+
+// The exception frame that a process parked when it last left a CPU, as an
+// address on its kernel stack. For a new process it is the end of the run.
+struct ProcessSavedFrame {
+    private sp: AtomicWord;
+}
+
+// The stack pointer of a sleep inside the kernel, whose callee-saved registers
+// lie there; bit 0 marks the reserved close slot. 0 means that the process
+// resumes from its saved frame. The assembly stores it, so the cell is the
+// one word and nothing else.
+struct ProcessOrdinarySave {
+    private sp: AtomicWord;
 }
 
 // The accessor: the only function that returns the part.
@@ -76,6 +112,35 @@ inline fn process_schedule_set_affinity(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessScheduleCell, mask: usize) {
     cell.part.affinity_mask = mask;
+}
+
+// Which core stands on the record's stack, under a guard of any lock address,
+// as the takes have; it is written under the run lock.
+inline fn process_schedule_stack_owner(
+        guard: borrow ProcessRunGuard[lock],
+        cell: borrow &ProcessScheduleCell) -> usize {
+    return cell.part.stack_owner_word ^ PROCESS_STACK_UNOWNED;
+}
+
+inline fn process_schedule_set_stack_owner(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessScheduleCell, core: usize) {
+    cell.part.stack_owner_word = core ^ PROCESS_STACK_UNOWNED;
+}
+
+// The same by handle; a record that is gone stops the machine, as
+// scheduled_process_record_live_locked does.
+inline fn process_schedule_stack_owner_of(
+        guard: borrow ProcessRunGuard[lock], handle: ProcessHandle) -> usize !{unsafe} {
+    return process_schedule_stack_owner(
+        guard, &scheduled_process_record_live_locked(guard, handle).schedule);
+}
+
+inline fn process_schedule_set_stack_owner_of(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        handle: ProcessHandle, core: usize) !{unsafe} {
+    process_schedule_set_stack_owner(
+        guard, &scheduled_process_record_live_locked(guard, handle).schedule, core);
 }
 
 inline fn process_schedule_next(
@@ -130,6 +195,7 @@ fn process_schedule_reset(
     cell.part.ready_stamp = 0;
     cell.part.parked_activity = KernelActivity::None;
     cell.part.parked_syscall = 0;
+    cell.part.stack_owner_word = 0;
 }
 
 // For the debugger: no CPU runs, so none is in a hold of the run lock.
@@ -142,4 +208,46 @@ fn process_schedule_queue_stopped(stopped: borrow MachineStopped[&kernel_world_s
                                   cell: borrow &ProcessScheduleCell,
                                   lane: {0..<PROCESS_QUEUE_LANES as usize}) -> usize {
     return cell.part.queue_links[lane].queue;
+}
+
+fn process_schedule_stack_owner_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+                                        cell: borrow &ProcessScheduleCell) -> usize {
+    return cell.part.stack_owner_word ^ PROCESS_STACK_UNOWNED;
+}
+
+inline fn process_saved_frame_sp(cell: borrow &ProcessSavedFrame) -> usize {
+    return atomic_word_load_relaxed(&cell.sp);
+}
+
+inline fn process_saved_frame_set(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessSavedFrame, sp: usize) {
+    atomic_word_store_relaxed(&cell.sp, sp);
+}
+
+inline fn process_saved_frame_set_of(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        handle: ProcessHandle, sp: usize) !{unsafe} {
+    process_saved_frame_set(
+        guard, &scheduled_process_record_live_locked(guard, handle).saved_frame, sp);
+}
+
+// For a record that is being created: no other code has its handle.
+inline fn process_saved_frame_set_initial(
+        creating: borrow ScheduledProcessOwner[process], sp: usize) !{unsafe} {
+    atomic_word_store_relaxed(
+        &scheduled_process_record_owned(creating).saved_frame.sp, sp);
+}
+
+inline fn process_ordinary_save_word(cell: borrow &ProcessOrdinarySave) -> usize {
+    static_assert(sizeof(ProcessOrdinarySave) == sizeof(usize),
+                  "the departure in assembly stores one word at the cell's address");
+    return atomic_word_load_relaxed(&cell.sp);
+}
+
+// The resume takes the sleep over, or the record is removed.
+inline fn process_ordinary_save_clear(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessOrdinarySave) {
+    atomic_word_store_relaxed(&cell.sp, 0);
 }
