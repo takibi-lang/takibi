@@ -2690,3 +2690,42 @@ Properties:
   no walk is still owed.
 - `BlockedRegistered`: a Blocked waiter has its entry in the head.
 - `NoSleepWithSignal`: the waiter is never Blocked with a signal pending.
+
+## FdCall.tla -- a call on an open file whose number changes (#2612)
+
+A system call asks an open file several things: is it a file, which inode,
+where is its position. The threads of its process share the descriptor table,
+so another of them may close the number, or `dup3` another file over it,
+between any two steps. A call resolves the number once, in one hold of the
+table, and takes there what keeps the file until its end.
+
+Two files, one call with two questions, and a second thread that closes and
+replaces the number the call was given and closes the other one, releasing
+each old reference after its hold, and copying again only when its last
+copy's reference is gone (which keeps the states finite). `Safety` is `OneFile` (every answer comes
+from the file the lookup found), `FreeOk` (no record is freed that a
+reference or a hold still names) and `NoLeak` (once the call is done, a record
+without a descriptor reference is freed).
+
+- `fixed` holds `Safety`.
+- `perlookup`: each question looks the number up, as before #2612; violates
+  `OneFile`.
+- `pinlater`: the lookup and the hold are two steps; violates `OneFile`, the
+  call that found a file answering that it is not open.
+- `nohold`: one lookup and no hold; violates `OneFile`.
+- `killkeeps`: a killed call ends without giving its hold back; violates
+  `NoLeak`. Takibi refuses this one: the held file is linear.
+
+Left out: the position's own lock and the value of the position, which
+`Ext2KeyedWait.tla` and the file's operations cover; a second caller, whose
+hold is one more count of the same kind; and pipes, sockets and terminals,
+which the call does not hold.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Close` | `unified_fd_close_in` | one hold takes the entry out; the reference is released after it | the record locks the close drops -- irrelevant to `OneFile`: they name no record a call reads | `30de0d6ad166` |
+| `Replace` | `unified_fd_replace`, `fd_replace_in` | the new reference and the entry are one hold, the old file released after it | the refusals (a bad or reserved number, no memory, a full count) -- irrelevant to `Safety`: nothing changes | `54b300f956c3` |
+| `Release` | `unified_object_free_in`, `ext2_file_position_close_in` | the last reference detaches the record, and frees it when no operation or pin is left | the object's other resources (a listener, a pipe's end) -- irrelevant to `FreeOk`: a call holds neither | `241f17376ee6` |
+| `Resolve`, `Look`, `Pin` | `unified_call_file`, `fd_call_file_in`, `ext2_ofd_hold` | the entry is read and the operation counted, or the pin taken, under one hold of the table | kinds that hold nothing -- irrelevant to `OneFile`: their one lookup is their whole answer; a full operation count -- irrelevant to `Safety`: the call ends before it asks | `13e51a379bc3` |
+| `AskFirst`, `AskSecond`, `LookFirst`, `LookSecond` | `ext2_position_operation_snapshot`, `unified_call_object_offset`, `unified_call_object_offset_set` | a question reads the held record, never the number | the user copies and the file data -- irrelevant to `OneFile`: they are asked of the same record | `21046bc8ea59` |
+| `End`, `Kill` | `unified_call_file_end`, `unified_call_position_end`, `unified_call_object_end`, `ext2_ofd_hold_open`, `ext2_position_operation_end_in` | the hold is given back once, and the last one frees a detached record | the inode's reclaim, which the last give-back queues -- irrelevant to `NoLeak`: `Ext2DeferredReclaim.tla` covers the queue | `330c84dd3ac9` |

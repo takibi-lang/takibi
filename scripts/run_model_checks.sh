@@ -458,6 +458,16 @@ check_model AsidRollover Safety 4 \
     newnumber:CInitNewNumber:OneNumber:violated:6 \
     readbefore:CInitReadBefore:OneNumber:violated:6
 
+# GitHub issue #2612: a call that asks an open file two questions while
+# another thread closes and replaces its number. The longest control is at 4
+# steps.
+check_model FdCall Safety 6 \
+    fixed:CInitFixed:pass:ok \
+    perlookup:CInitPerLookup:OneFile:violated \
+    pinlater:CInitPinLater:OneFile:violated \
+    nohold:CInitNoHold:OneFile:violated \
+    killkeeps:CInitKillKeeps:NoLeak:violated
+
 # GitHub issue #2372: two threads touch, write, unmap and map one page. The
 # bounds are the lengths of TLC's traces.
 check_model SharedAddressSpace Safety 6 \

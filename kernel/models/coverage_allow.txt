@@ -105,3 +105,10 @@ AsidRollover ends Choose: only variant twoholds takes the number in a hold of it
 AsidRollover ends InstallChosen: only variant twoholds installs a number that an earlier hold took
 AsidRollover ends ReadStamp: only variant readbefore reads the stamp before the hold
 AsidRollover ends CommitRead: only variant readbefore installs by a stamp read before the hold
+# A call on an open file (#2612): the fixed design resolves and takes its hold
+# in one hold of the table, so the lookup-alone and per-question steps of the
+# controls are never enabled.
+FdCall fixed Look: only variant pinlater separates the lookup from the hold
+FdCall fixed Pin: only variant pinlater takes the hold in a step of its own
+FdCall fixed LookFirst: only variant perlookup looks the number up per question
+FdCall fixed LookSecond: only variant perlookup looks the number up per question

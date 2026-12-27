@@ -84,7 +84,6 @@ UNBOUND_ARMS: dict = {
     "ioctl": "#1925",
     "kill": "#1925",
     "listen": "#1925",
-    "lseek": "#1925",
     "madvise": "#1925",
     "mkdirat/unlinkat/renameat/truncate/ftruncate": "#1925",
     "mprotect": "#1925",
@@ -94,8 +93,6 @@ UNBOUND_ARMS: dict = {
     "pipe2": "#1925",
     "ppoll": "#1925",
     "prlimit64": "#1925",
-    "read": "#1925",
-    "readv": "#1925",
     "reboot": "#1925",
     "rt_sigprocmask": "#1925",
     "rt_sigsuspend": "#1925",
@@ -110,8 +107,6 @@ UNBOUND_ARMS: dict = {
     "syslog": "#1925",
     "umask": "#1925",
     "uname": "#1925",
-    "write": "#1925",
-    "writev": "#1925",
 }
 
 

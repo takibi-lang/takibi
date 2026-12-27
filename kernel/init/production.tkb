@@ -67,6 +67,11 @@ fn kernel_syscall_private(
 fn kernel_ext2_reclaim_drained_note() {
 }
 
+// The note that a call has resolved its descriptor (#2612): only a test
+// image's fixture changes the number there.
+fn kernel_syscall_descriptor_resolved_note(fd: usize) {
+}
+
 // kernel/kernel/syscall_test_lifecycle.tkb: no persistent-shell fixture runs,
 // so no checkpoint fires, and every listener is a persistent server's.
 fn syscall_test_lifecycle_persistent_shell_clear() {

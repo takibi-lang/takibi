@@ -230,6 +230,60 @@ private fn ext2_position_operation_register(
     return Ext2PositionOperationResult::Held(operation);
 }
 
+// A system call's hold of an open file description (GitHub issue #2612): one
+// operation counted while the descriptor still names it, and opened later, once,
+// into that operation. It is linear, so a call cannot drop it, and it is not the
+// operation itself, whose type only this file can write (the pool is private).
+// The counted operation keeps the record without the table's lock.
+linear struct Ext2OfdHold[records: addr] outlives_guard {
+    private position: RegionHeld(Ext2FilePosition);
+}
+
+must_use variant Ext2OfdHoldResult {
+    Missing;
+    Exhausted;
+    Held(exists records: addr. Ext2OfdHold[records]);
+}
+
+// Counted as any operation is (ext2_position_operation_begin); only the view
+// is given up, and the count stays until the opened operation ends.
+fn ext2_ofd_hold(position: RegionHeld(Ext2FilePosition)) -> Ext2OfdHoldResult !{unsafe} {
+    match ext2_position_operation_begin(position) {
+        Ext2PositionOperationResult::Missing => { return Ext2OfdHoldResult::Missing; }
+        Ext2PositionOperationResult::Exhausted => { return Ext2OfdHoldResult::Exhausted; }
+        Ext2PositionOperationResult::Held(operation) => {
+            let mut counted: RegionHeld(Ext2FilePosition) =
+                region_held_view_ref(operation.reference);
+            region_held_view_drop(operation.reference);
+            let mut hold: Ext2OfdHold[&ext2_file_position_pool] = { counted };
+            return Ext2OfdHoldResult::Held(hold);
+        }
+    }
+}
+
+private fn ext2_position_operation_counted(
+        held_record: sink RegionHeldView(Ext2FilePosition)[&ext2_file_position_pool, key])
+        -> Ext2PositionOperationResult {
+    let mut operation: Ext2PositionOperation[&ext2_file_position_pool, key] = { held_record };
+    return Ext2PositionOperationResult::Held(operation);
+}
+
+// The counted operation keeps the record, detached or not, so Missing is not
+// reached.
+fn ext2_ofd_hold_open(hold: sink Ext2OfdHold[records])
+        -> Ext2PositionOperationResult !{unsafe} {
+    let mut position: RegionHeld(Ext2FilePosition) = hold.position;
+    let guard = ext2_position_pool_lock(&ext2_file_position_pool);
+    let result: Ext2PositionOperationResult = match region_probe_held(guard, position) {
+        RegionHeldProbe(Ext2FilePosition)::Stale => { Ext2PositionOperationResult::Missing }
+        RegionHeldProbe(Ext2FilePosition)::Held(held_record) => {
+            ext2_position_operation_counted(held_record)
+        }
+    };
+    ext2_position_pool_unlock(guard);
+    return result;
+}
+
 // The position operation retains the OFD's inode reference even if the
 // descriptor table removes or reuses the descriptor while the syscall parks.
 fn ext2_position_operation_snapshot(operation: borrow Ext2PositionOperation[records, key])

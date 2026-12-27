@@ -63,6 +63,27 @@ const PROTOCOL_TRACE_REAL_ATTEMPTS: usize = 20;
 const KILL_SYSCALL: usize = 129;
 const SIGKILL_NUMBER: usize = 9;
 const PROTOCOL_TRACE_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
+// GitHub issue #2612: the fixture's tag and its operations
+// (kernel/kernel/fd_call_evidence.tkb).
+const PROTOCOL_TRACE_FD_CALL_TAG: usize = 32;
+const FD_CALL_REPLACE: usize = 1;
+const FD_CALL_CLOSE: usize = 2;
+const FD_CALL_CLOSE_KILL: usize = 3;
+const FD_CALL_REMEMBER: usize = 4;
+const FD_CALL_RELEASED: usize = 5;
+const FD_CALL_PENDING: usize = 6;
+const DUP_SYSCALL: usize = 23;
+const DUP3_SYSCALL: usize = 24;
+const IOCTL_SYSCALL: usize = 29;
+const READV_SYSCALL: usize = 65;
+const WRITEV_SYSCALL: usize = 66;
+const PREAD64_SYSCALL: usize = 67;
+const PWRITE64_SYSCALL: usize = 68;
+const FSTAT_SYSCALL: usize = 80;
+const SEEK_SET: usize = 0;
+const TCGETS_REQUEST: usize = 0x5401;
+const PROTOCOL_TRACE_EBADF: usize = 0xFFFFFFFFFFFFFFF7;
+const PROTOCOL_TRACE_ENOTTY: usize = 0xFFFFFFFFFFFFFFE7;
 // Every CPU the kernel can have, as an affinity mask.
 const PROTOCOL_TRACE_ANY_CPU: u8 = 0x0F;
 
@@ -483,6 +504,306 @@ private fn protocol_trace_open_rollback() !{unsafe} {
     }
 }
 
+// GitHub issue #2612: a call resolves its descriptor once and keeps the open
+// file until it ends. The kernel's fixture (workload tag 32) replaces or
+// closes the number just after the next call on it has looked it up, where
+// another thread's dup3 or close could land, and each call below must still
+// answer from the file it began with. A kernel that looked the number up
+// again answered from the other file, or EBADF.
+private fn protocol_trace_fd_expect(got: usize, want: usize, line: borrow []const u8) {
+    if (got != want) { protocol_trace_fail(line); }
+}
+
+private fn protocol_trace_fd_fixture(op: usize, fd: usize, other: usize) -> usize {
+    return svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_FD_CALL_TAG, op, fd, other, 0);
+}
+
+private fn protocol_trace_fd_arm(op: usize, fd: usize, other: usize) {
+    protocol_trace_fd_expect(protocol_trace_fd_fixture(op, fd, other), 0,
+        bs"protocol-trace: fd call: the change was not armed\n");
+}
+
+// The armed change was made, so the answer before this is one it could change.
+private fn protocol_trace_fd_made() {
+    protocol_trace_fd_expect(protocol_trace_fd_fixture(FD_CALL_PENDING, 0, 0), 0,
+        bs"protocol-trace: fd call: the change was not made\n");
+}
+
+private fn protocol_trace_fd_dup3(old_fd: usize, new_fd: usize) {
+    protocol_trace_fd_expect(svc5_plain(DUP3_SYSCALL, old_fd, new_fd, 0, 0, 0), new_fd,
+        bs"protocol-trace: fd call: dup3 failed\n");
+}
+
+private fn protocol_trace_fd_position(fd: usize) -> usize {
+    return svc5_plain(LSEEK_SYSCALL, fd, 0, SEEK_CUR, 0, 0);
+}
+
+private fn protocol_trace_fd_seek(fd: usize, offset: usize) {
+    protocol_trace_fd_expect(svc5_plain(LSEEK_SYSCALL, fd, offset, SEEK_SET, 0, 0), offset,
+        bs"protocol-trace: fd call: lseek failed\n");
+}
+
+// The openat and the write that the descriptor cases make, through the slice
+// wrappers of the EL0 fixtures.
+private fn protocol_trace_fd_open(path: borrow []const u8, flags: usize, mode: usize)
+        -> usize !{unsafe} {
+    return el0_openat(AT_FDCWD, path, flags, mode);
+}
+
+private fn protocol_trace_fd_write(fd: usize, bytes: borrow []const u8) -> usize !{unsafe} {
+    return el0_write(fd, bytes);
+}
+
+private fn protocol_trace_fd_read(fd: usize, out: borrow [u8; 8..], count: usize) -> usize !{unsafe} {
+    return unsafe { svc5(READ_SYSCALL, fd, out as *u8 as usize, count, 0, 0) };
+}
+
+private fn protocol_trace_fd_fstat(fd: usize, status: borrow [u8; 8..]) -> usize !{unsafe} {
+    return unsafe { svc5(FSTAT_SYSCALL, fd, status as *u8 as usize, 0, 0, 0) };
+}
+
+private fn protocol_trace_fd_readv(fd: usize, iov: borrow [usize; 2..]) -> usize !{unsafe} {
+    return unsafe { svc5(READV_SYSCALL, fd, iov as *usize as usize, 1, 0, 0) };
+}
+
+private fn protocol_trace_fd_create(path: borrow []const u8, bytes: borrow []const u8)
+        -> usize !{unsafe} {
+    let fd = protocol_trace_fd_open(path, PROTOCOL_TRACE_CREATE_FLAGS,
+                                    PROTOCOL_TRACE_CREATE_MODE);
+    if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
+        protocol_trace_fail(bs"protocol-trace: fd call: create failed\n");
+    }
+    protocol_trace_fd_expect(
+        protocol_trace_fd_write(fd, bytes),
+        bytes.len, bs"protocol-trace: fd call: the first write failed\n");
+    return fd;
+}
+
+private fn protocol_trace_fd_unlink(path: borrow []const u8) !{unsafe} {
+    protocol_trace_fd_expect(
+        el0_unlinkat(AT_FDCWD, path, 0), 0,
+        bs"protocol-trace: fd call: unlink failed\n");
+}
+
+// The first eight bytes of `fd`, by pread.
+private fn protocol_trace_fd_bytes(fd: usize, out: borrow [u8; 8..]) !{unsafe} {
+    for index: usize in 0..<8 { out[index] = 0; }
+    protocol_trace_fd_expect(unsafe { svc5(PREAD64_SYSCALL, fd, out as *u8 as usize, 8, 0, 0) }, 8,
+        bs"protocol-trace: fd call: pread failed\n");
+}
+
+// A regular ext2 file replaced by another during each call on it.
+private fn protocol_trace_fd_replaced() !{unsafe} {
+    let fd = protocol_trace_fd_create(bs"/fdcall-a\0", bs"aaaaaaaa");
+    let other = protocol_trace_fd_create(bs"/fdcall-b\0", bs"bbbbbbbbbbbb");
+    let keep = svc5_plain(DUP_SYSCALL, fd, 0, 0, 0, 0);
+    let mut buffer: [u8; 8];
+    let mut status: [u8; 128];
+    let mut iov: [usize; 2];
+    for index: usize in 0..<8 { buffer[index] = 0; }
+    for index: usize in 0..<128 { status[index] = 0; }
+    protocol_trace_fd_seek(fd, 3);
+    protocol_trace_fd_seek(other, 5);
+
+    protocol_trace_fd_arm(FD_CALL_REPLACE, fd, other);
+    protocol_trace_fd_expect(protocol_trace_fd_position(fd), 3,
+        bs"protocol-trace: fd call: lseek answered from another file\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_expect(protocol_trace_fd_position(fd), 5,
+        bs"protocol-trace: fd call: the number was not replaced\n");
+    protocol_trace_fd_dup3(keep, fd);
+
+    protocol_trace_fd_arm(FD_CALL_REPLACE, fd, other);
+    protocol_trace_fd_expect(protocol_trace_fd_fstat(fd, status as [u8; 8..]), 0,
+        bs"protocol-trace: fd call: fstat failed\n");
+    protocol_trace_fd_made();
+    // st_size, at byte 48 of the asm-generic struct stat.
+    protocol_trace_fd_expect(status[48] as usize, 8,
+        bs"protocol-trace: fd call: fstat answered from another file\n");
+    protocol_trace_fd_dup3(keep, fd);
+
+    protocol_trace_fd_arm(FD_CALL_REPLACE, fd, other);
+    protocol_trace_fd_expect(protocol_trace_fd_read(fd, buffer as [u8; 8..], 2), 2,
+        bs"protocol-trace: fd call: read failed\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_expect(buffer[0] as usize, 0x61,
+        bs"protocol-trace: fd call: read answered from another file\n");
+    protocol_trace_fd_expect(protocol_trace_fd_position(keep), 5,
+        bs"protocol-trace: fd call: read did not move its own file\n");
+    protocol_trace_fd_expect(protocol_trace_fd_position(other), 5,
+        bs"protocol-trace: fd call: read moved another file\n");
+    protocol_trace_fd_dup3(keep, fd);
+
+    protocol_trace_fd_arm(FD_CALL_REPLACE, fd, other);
+    protocol_trace_fd_expect(
+        protocol_trace_fd_write(fd, bs"x"), 1,
+        bs"protocol-trace: fd call: write failed\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_bytes(keep, buffer as [u8; 8..]);
+    protocol_trace_fd_expect(buffer[5] as usize, 0x78,
+        bs"protocol-trace: fd call: write did not reach its file\n");
+    protocol_trace_fd_bytes(other, buffer as [u8; 8..]);
+    protocol_trace_fd_expect(buffer[5] as usize, 0x62,
+        bs"protocol-trace: fd call: write reached another file\n");
+    protocol_trace_fd_dup3(keep, fd);
+
+    protocol_trace_fd_arm(FD_CALL_REPLACE, fd, other);
+    protocol_trace_fd_expect(unsafe { svc5(PREAD64_SYSCALL, fd, buffer as *u8 as usize, 4, 0, 0) }, 4,
+        bs"protocol-trace: fd call: pread64 failed\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_expect(buffer[0] as usize, 0x61,
+        bs"protocol-trace: fd call: pread64 answered from another file\n");
+    protocol_trace_fd_dup3(keep, fd);
+
+    protocol_trace_fd_arm(FD_CALL_REPLACE, fd, other);
+    protocol_trace_fd_expect(
+        unsafe { svc5(PWRITE64_SYSCALL, fd, bs"y" as *u8 as usize, 1, 7, 0) }, 1,
+        bs"protocol-trace: fd call: pwrite64 failed\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_bytes(keep, buffer as [u8; 8..]);
+    protocol_trace_fd_expect(buffer[7] as usize, 0x79,
+        bs"protocol-trace: fd call: pwrite64 did not reach its file\n");
+    protocol_trace_fd_dup3(keep, fd);
+
+    for index: usize in 0..<8 { buffer[index] = 0; }
+    iov[0] = buffer as *u8 as usize;
+    iov[1] = 2;
+    protocol_trace_fd_seek(fd, 0);
+    protocol_trace_fd_arm(FD_CALL_REPLACE, fd, other);
+    protocol_trace_fd_expect(protocol_trace_fd_readv(fd, iov as [usize; 2..]), 2,
+        bs"protocol-trace: fd call: readv failed\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_expect(buffer[0] as usize, 0x61,
+        bs"protocol-trace: fd call: readv answered from another file\n");
+    protocol_trace_fd_dup3(keep, fd);
+
+    iov[0] = (unsafe { bs"z" as *u8 }) as usize;
+    iov[1] = 1;
+    protocol_trace_fd_seek(fd, 0);
+    protocol_trace_fd_arm(FD_CALL_REPLACE, fd, other);
+    protocol_trace_fd_expect(unsafe { svc5(WRITEV_SYSCALL, fd, iov as *usize as usize, 1, 0, 0) }, 1,
+        bs"protocol-trace: fd call: writev failed\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_bytes(keep, buffer as [u8; 8..]);
+    protocol_trace_fd_expect(buffer[0] as usize, 0x7A,
+        bs"protocol-trace: fd call: writev did not reach its file\n");
+    protocol_trace_fd_bytes(other, buffer as [u8; 8..]);
+    protocol_trace_fd_expect(buffer[0] as usize, 0x62,
+        bs"protocol-trace: fd call: writev reached another file\n");
+    protocol_trace_fd_dup3(keep, fd);
+
+    // ioctl: a regular file answers ENOTTY, though the number then names the
+    // terminal, which would answer TCGETS.
+    protocol_trace_fd_arm(FD_CALL_REPLACE, fd, 1);
+    protocol_trace_fd_expect(unsafe { svc5(IOCTL_SYSCALL, fd, TCGETS_REQUEST,
+            status as *u8 as usize, 0, 0) }, PROTOCOL_TRACE_ENOTTY,
+        bs"protocol-trace: fd call: ioctl answered from another file\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_dup3(keep, fd);
+
+    // Closed, not replaced: the call finishes, and the number is free.
+    protocol_trace_fd_seek(fd, 1);
+    protocol_trace_fd_arm(FD_CALL_CLOSE, fd, 0);
+    protocol_trace_fd_expect(protocol_trace_fd_position(fd), 1,
+        bs"protocol-trace: fd call: lseek of a closed number failed\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_expect(protocol_trace_fd_position(fd), PROTOCOL_TRACE_EBADF,
+        bs"protocol-trace: fd call: the number was not closed\n");
+    protocol_trace_fd_dup3(keep, fd);
+
+    // A directory, then a procfs file: what a pin on the object keeps.
+    let directory = protocol_trace_fd_open(bs"/\0", 0, 0);
+    let spare = svc5_plain(DUP_SYSCALL, directory, 0, 0, 0, 0);
+    protocol_trace_fd_arm(FD_CALL_REPLACE, directory, other);
+    protocol_trace_fd_expect(protocol_trace_fd_position(directory), 0,
+        bs"protocol-trace: fd call: a directory lseek answered from a file\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_dup3(spare, directory);
+    protocol_trace_fd_arm(FD_CALL_REPLACE, directory, other);
+    protocol_trace_fd_expect(protocol_trace_fd_fstat(directory, status as [u8; 8..]),
+        0, bs"protocol-trace: fd call: a directory fstat failed\n");
+    protocol_trace_fd_made();
+    // st_mode's second byte, at byte 17: S_IFDIR.
+    protocol_trace_fd_expect((status[17] & 0xF0) as usize, 0x40,
+        bs"protocol-trace: fd call: a directory fstat answered from a file\n");
+    let security = protocol_trace_fd_open(bs"/proc/takibi/security\0", 0, 0);
+    let held = svc5_plain(DUP_SYSCALL, security, 0, 0, 0, 0);
+    for index: usize in 0..<8 { buffer[index] = 0; }
+    iov[0] = buffer as *u8 as usize;
+    iov[1] = 2;
+    protocol_trace_fd_arm(FD_CALL_REPLACE, security, other);
+    protocol_trace_fd_expect(protocol_trace_fd_read(security, buffer as [u8; 8..], 2), 2,
+        bs"protocol-trace: fd call: a procfs read failed\n");
+    protocol_trace_fd_made();
+    if (buffer[0] == 0x62) {
+        protocol_trace_fail(bs"protocol-trace: fd call: a procfs read answered from a file\n");
+    }
+    protocol_trace_fd_dup3(held, security);
+    protocol_trace_fd_arm(FD_CALL_REPLACE, security, other);
+    protocol_trace_fd_expect(protocol_trace_fd_readv(security, iov as [usize; 2..]), 2,
+        bs"protocol-trace: fd call: a procfs readv failed\n");
+    protocol_trace_fd_made();
+    if (buffer[0] == 0x62) {
+        protocol_trace_fail(bs"protocol-trace: fd call: a procfs readv answered from a file\n");
+    }
+    protocol_trace_fd_expect(protocol_trace_fd_position(held), 4,
+        bs"protocol-trace: fd call: the procfs position is wrong\n");
+
+    protocol_trace_fd_unlink(bs"/fdcall-a\0");
+    protocol_trace_fd_unlink(bs"/fdcall-b\0");
+    svc5_plain(CLOSE_SYSCALL, held, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, security, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, spare, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, directory, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, keep, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, other, 0, 0, 0, 0);
+    svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+}
+
+// An unlinked file whose only number goes during a read: the call's own end
+// is the last release, also where the process is killed inside the call.
+private fn protocol_trace_fd_last_release() !{unsafe} {
+    let mut buffer: [u8; 8];
+    for index: usize in 0..<8 { buffer[index] = 0; }
+    let fd = protocol_trace_fd_create(bs"/fdcall-c\0", bs"cccc");
+    protocol_trace_fd_unlink(bs"/fdcall-c\0");
+    protocol_trace_fd_seek(fd, 0);
+    protocol_trace_fd_expect(protocol_trace_fd_fixture(FD_CALL_REMEMBER, fd, 0), 1,
+        bs"protocol-trace: fd call: no open file to remember\n");
+    protocol_trace_fd_expect(protocol_trace_fd_fixture(FD_CALL_RELEASED, 0, 0), 0,
+        bs"protocol-trace: fd call: released while open\n");
+    protocol_trace_fd_arm(FD_CALL_CLOSE, fd, 0);
+    protocol_trace_fd_expect(protocol_trace_fd_read(fd, buffer as [u8; 8..], 4), 4,
+        bs"protocol-trace: fd call: read of a closed number failed\n");
+    protocol_trace_fd_made();
+    protocol_trace_fd_expect(buffer[0] as usize, 0x63,
+        bs"protocol-trace: fd call: read of a closed number answered wrong\n");
+    protocol_trace_fd_expect(protocol_trace_fd_fixture(FD_CALL_RELEASED, 0, 0), 1,
+        bs"protocol-trace: fd call: the call's end did not release the file\n");
+
+    let child = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let own = protocol_trace_fd_create(bs"/fdcall-d\0", bs"dddd");
+        protocol_trace_fd_unlink(bs"/fdcall-d\0");
+        protocol_trace_fd_expect(protocol_trace_fd_fixture(FD_CALL_REMEMBER, own, 0), 1,
+            bs"protocol-trace: fd call: the child has no open file\n");
+        protocol_trace_fd_arm(FD_CALL_CLOSE_KILL, own, 0);
+        protocol_trace_fd_read(own, buffer as [u8; 8..], 4);
+        protocol_trace_fail(bs"protocol-trace: fd call: the killed process returned\n");
+    }
+    if (child >= PROTOCOL_TRACE_ERROR_FLOOR) {
+        protocol_trace_fail(bs"protocol-trace: fd call: fork failed\n");
+    }
+    let mut ended: [u8; 4];
+    for index: usize in 0..<4 { ended[index] = 0xFF; }
+    if (el0_wait4(child, ended as []u8, 0) != child ||
+        ended[0] != 9 || ended[1] != 0) {
+        protocol_trace_fail(bs"protocol-trace: fd call: the child was not killed\n");
+    }
+    protocol_trace_fd_expect(protocol_trace_fd_fixture(FD_CALL_RELEASED, 0, 0), 1,
+        bs"protocol-trace: fd call: a killed call did not release the file\n");
+}
+
 fn protocol_trace_probe() {
     let mut opened: bool = false;
     // GitHub issue #665: yield once whether or not the window is deferred.
@@ -538,5 +859,7 @@ fn protocol_trace_probe() {
     protocol_trace_ext2_position();
     protocol_trace_deferred_reclaim();
     protocol_trace_open_rollback();
+    protocol_trace_fd_replaced();
+    protocol_trace_fd_last_release();
     svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

@@ -6,6 +6,8 @@ use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 use "kernel/mm/page.tkb";
 fn kernel_ext2_reclaim_drained_note() {
 }
+fn kernel_syscall_descriptor_resolved_note(fd: usize) {
+}
 fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
 }
 fn kernel_syscall_persistent_shell_active() -> bool {

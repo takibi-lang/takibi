@@ -1095,11 +1095,34 @@ others take the lowest free number first, in a hold of its own: the number is
 theirs from then on, as with Linux's `alloc_fd` and `fd_install`, and
 `FdPlace`, which is linear, owes it back until an object is installed or the
 number is given up. A lookup hands out the object's address and generation and
-keeps no reference. When another thread closes the descriptor meanwhile, the
-handle is stale and the call ends with `EBADF`, where Linux, which holds the
-file for the length of the call, finishes it. An object is released after the
-hold that took its entry out, because the last release of a file or of a pipe's
-end may wait. Not enforced: fork's child and the exit of the last user go
+keeps no reference: each use checks them, and two lookups of one number can
+answer from two files.
+
+A call that works on an open file therefore resolves its number once
+(`unified_call_file`, #2612): `lseek`, `fstat`, `ioctl`, and `read` and `write`
+in their plain, positioned and vectored forms, and the input of `sendfile`.
+One hold reads the entry and takes what keeps the file until the call ends: an
+operation on an ext2 file's open file description, or a region pin on a
+directory's or a procfs file's object. A close, `dup2` or `dup3` by another
+thread takes the number out at once, the call finishes on the file that it
+began with, as on Linux, and where that was the last number the call's own
+give-back is the last release. What `UnifiedCallFile` holds is linear, so no
+path drops it. The position path and the handlers of a directory or a procfs
+file are not given the number; only the kernel's own frameless dispatch looks
+an ext2 file up again by it.
+`kernel/models/FdCall.tla` is the model. The held file takes no object
+reference: record locks still go at the close. A call that is refused ext2
+reader admission before it used anything is run again and resolves again.
+
+Not held: pipes, sockets and terminals. A call that may sleep on one looks the
+number up again after the sleep, and ends with `EBADF` when it was closed,
+where Linux finishes it; what a close during a sleeping call should do is a
+decision of its own (#2612). The other calls on a descriptor (`getdents64`,
+`mmap`, `fcntl`, `ftruncate` and the rest) still look the number up once per
+question.
+
+An object is released after the hold that took its entry out, because the last
+release of a file or of a pipe's end may wait. Not enforced: fork's child and the exit of the last user go
 without the lock, because nobody else has the table then. `dup3` puts the copy
 in and takes the old entry out in one hold (#2601).
 

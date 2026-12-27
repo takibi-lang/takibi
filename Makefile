@@ -636,6 +636,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/task_mutex_spin_evidence.tkb \
 	kernel/kernel/task_mutex_trace_evidence.tkb \
 	kernel/kernel/ext2_deferred_reclaim_evidence.tkb \
+	kernel/kernel/fd_call_evidence.tkb \
 	kernel/kernel/test_control_evidence.tkb \
 	kernel/kernel/ddb_breakpoint_test.tkb \
 	kernel/kernel/ddb_output.tkb \

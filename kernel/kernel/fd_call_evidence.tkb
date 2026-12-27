@@ -1,0 +1,116 @@
+// Kernel-test file (scripts/trust_class.tsv): the test root's half of the
+// note that a system call has resolved its descriptor, linked only by the
+// test root (kernel/init/test_driver.tkb).
+//
+// GitHub issue #2612: a call resolves its descriptor once and keeps the open
+// file until it ends. /bin/protocol-trace (workload tag 32) arms one change
+// of a descriptor of its own, made just after the next call on that number
+// has resolved it -- where another thread's close or dup3 would land -- and
+// checks that the call still answers from the file it began with. It also
+// asks whether the open file's record is gone once that call has returned.
+//
+// kernel/init/production.tkb defines a note that does nothing, so a
+// production image carries no fixture.
+//
+// Current limitations (2026-12-27):
+// - The change is made by the caller itself, at one point of its own call,
+//   not by a peer thread at a time it chooses: the resolution is one hold of
+//   the table, so a peer's change lands before it or after it, and
+//   kernel/models/FdCall.tla covers the orders.
+// - One process arms at a time, and only it asks about what it remembered.
+
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/locked_cell.tkb";
+use "kernel/kernel/ext2_file_position.tkb";
+use "kernel/kernel/fd_table.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/syscall.tkb";
+use "kernel/printk/log.tkb";
+
+// The armed process's pid; 0 when nothing is armed.
+private let mut fd_call_pid: AtomicWord;
+private let mut fd_call_fd: AtomicWord;
+private let mut fd_call_action: AtomicWord;
+private let mut fd_call_other: AtomicWord;
+private let mut fd_call_position: LockedCell(RegionHeld(Ext2FilePosition));
+
+fn fd_call_evidence_execution_model_assumption() {
+    static_assert(KERNEL_ACTIVE_CORES >= 1,
+                  "each word is atomic and the position is in a locked cell");
+}
+
+const FD_CALL_REPLACE: usize = 1;
+const FD_CALL_CLOSE: usize = 2;
+const FD_CALL_CLOSE_KILL: usize = 3;
+const FD_CALL_REMEMBER: usize = 4;
+const FD_CALL_RELEASED: usize = 5;
+const FD_CALL_PENDING: usize = 6;
+const FD_CALL_SIGKILL: usize = 9;
+
+fn kernel_syscall_descriptor_resolved_note(fd: usize) !{unsafe} {
+    let armed: usize = atomic_word_load(&fd_call_pid);
+    if (armed == 0) { return; }
+    if (armed != kernel_process_current_pid() || fd != atomic_word_load(&fd_call_fd)) {
+        return;
+    }
+    atomic_word_store(&fd_call_pid, 0);
+    let process: usize = kernel_syscall_process_key();
+    let action: usize = atomic_word_load(&fd_call_action);
+    if (action == FD_CALL_REPLACE) {
+        let replaced: UnifiedFdReplaced =
+            unified_fd_replace(process, atomic_word_load(&fd_call_other), fd, false);
+        if (replaced != UnifiedFdReplaced::Ok) {
+            kernel_boot_log("fd call: the number was not replaced\n");
+        }
+        return;
+    }
+    match unified_fd_close(process, fd) {
+        UnifiedFdResult::Invalid => { kernel_boot_log("fd call: the number was not closed\n"); }
+        UnifiedFdResult::Ok => {}
+    }
+    if (action == FD_CALL_CLOSE_KILL) {
+        match kernel_process_signal_send(armed, FD_CALL_SIGKILL, armed) {
+            ProcessSignalSendResult::Missing => {
+                kernel_boot_log("fd call: the signal was not sent\n");
+            }
+            ProcessSignalSendResult::Delivered => {}
+        }
+    }
+}
+
+// Integers are the EL0 wire encoding. REMEMBER keeps the open file of `fd`
+// without a reference; RELEASED answers 1 when its record is gone, 0 while it
+// is there. PENDING answers 1 while an armed change has not been made.
+fn kernel_syscall_fd_call_probe(op: usize, fd: usize, other: usize) -> usize !{unsafe} {
+    if (op == FD_CALL_REMEMBER) {
+        let mut position: RegionHeld(Ext2FilePosition) =
+            unified_fd_position_for_test(kernel_syscall_process_key(), fd);
+        if (region_held_address(position) == 0) { return LINUX_EBADF; }
+        let guard = locked_cell_take(&fd_call_position);
+        locked_cell_store(guard, &fd_call_position, position);
+        locked_cell_give(&fd_call_position, guard);
+        return 1;
+    }
+    if (op == FD_CALL_RELEASED) {
+        let guard = locked_cell_take(&fd_call_position);
+        let mut position: RegionHeld(Ext2FilePosition) =
+            locked_cell_load(guard, &fd_call_position);
+        locked_cell_give(&fd_call_position, guard);
+        match ext2_position_offset_read(position) {
+            Ext2PositionOffset::Missing => { return 1; }
+            Ext2PositionOffset::Found(offset) => { return 0; }
+        }
+    }
+    if (op == FD_CALL_PENDING) {
+        if (atomic_word_load(&fd_call_pid) == 0) { return 0; }
+        return 1;
+    }
+    if (op != FD_CALL_REPLACE && op != FD_CALL_CLOSE && op != FD_CALL_CLOSE_KILL) {
+        return LINUX_EINVAL;
+    }
+    atomic_word_store(&fd_call_fd, fd);
+    atomic_word_store(&fd_call_action, op);
+    atomic_word_store(&fd_call_other, other);
+    atomic_word_store(&fd_call_pid, kernel_process_current_pid());
+    return 0;
+}

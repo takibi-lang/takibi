@@ -68,11 +68,12 @@ FIXED = {"KBUILD_BUILD_TIMESTAMP": "2026-12-26", "KBUILD_BUILD_USER": "takibi",
 REGISTER_BYTES = 0x100  # as slides_model.ml writes them
 WAY = b"slides: the screen is mapped through /dev/mem\n"
 MAX_INSTRUCTIONS = 400000000
-# Measured on 2026-12-26: 3870674, 4865758 before #2593 and 7042880 before #2591;
-# Linux takes 838659.
+# Measured on 2026-12-27 with #2612: 3601179, and 4030547 with the lock sampler
+# left on. Before: 3870674 on 2026-12-26, 4865758 before #2593 and 7042880 before
+# #2591; Linux takes 838659.
 # A limit against waste that nobody sees, such as a sampler that is left on: raise
 # it for a reason that the commit names, lower it when a draw gets cheaper.
-TAKIBI_DRAW = 4200000
+TAKIBI_DRAW = 3900000
 SAMPLER = "kernel/kernel/profile_session.tkb"
 SAMPLER_STOP = "fn irqsoff_standing_stop() { atomic_word_store(&irqsoff_standing_stopped, %d); }"
 DRAWN = re.compile(r"\[model\] draw \d+: (\d+) instructions")

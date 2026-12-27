@@ -25,6 +25,7 @@ use "kernel/kernel/el1_preempt_scenario.tkb";
 use "kernel/drivers/serial/uart_rx_ring.tkb";
 use "kernel/kernel/log_storm_evidence.tkb";
 use "kernel/lib/private_syscall.tkb";
+use "kernel/kernel/fd_call_evidence.tkb";
 
 fn kernel_syscall_private(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
@@ -68,6 +69,10 @@ private fn test_control_workload(
     // (kernel/kernel/task_mutex_trace_evidence.tkb).
     if (x0 == 30) {
         return TestControlAnswer::Resume(kernel_syscall_task_mutex_trace_probe(x1, x2));
+    }
+    // #2612: /bin/protocol-trace's descriptor changes during a call.
+    if (x0 == 32) {
+        return TestControlAnswer::Resume(kernel_syscall_fd_call_probe(x1, x2, x3));
     }
     // #1626 (ii): /bin/protocol-trace's deferred inode reclaim
     // (kernel/kernel/ext2_deferred_reclaim_evidence.tkb).

@@ -16,6 +16,7 @@ test	kernel/kernel/asid_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/console_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/fd_refcount_contention_evidence.tkb	boot contention probe: every core retaining and releasing one shared object; moved out of fd_table.tkb (#1627)
 test	kernel/kernel/fan_policy_evidence.tkb	boot table of cases for the fan decision, which needs no fan (#2322)
+test	kernel/kernel/fd_call_evidence.tkb	the descriptor changes that /bin/protocol-trace makes between a call's lookup and its use (#2612)
 test	kernel/kernel/fd_table_evidence.tkb	the fd table boot probes (object pool, reference ceiling, descriptor growth, absent publish); moved out of fd_table.tkb (#1638)
 test	kernel/kernel/process_evidence.tkb	process.tkb boot evidence predicates (scheduler acceptance, UART block, clone) and the schedulable-slot count they read; moved out of process.tkb (#1638)
 test	kernel/kernel/tcp_evidence.tkb	TCP boot probes (connection pool, legacy echo exchange, current-read cost line); moved out of tcp.tkb (#1638)
@@ -60,6 +61,7 @@ hook	kernel/kernel/syscall.tkb	kernel/kernel/syscall_test_lifecycle.tkb	syscall 
 hook	kernel/init/exec.tkb	kernel/kernel/syscall_test_lifecycle.tkb	exec paths call the root-supplied persistent-shell lifecycle (#1629); a production root defines its own
 hook	kernel/kernel/process.tkb	kernel/kernel/workload_evidence.tkb	the scheduler, exit, clone, exec and wake paths call the root-supplied workload notes (workload_busy_note_selected, _starve_skips, workload_settings_wake_note_*) (#1641); a production root defines its own
 hook	kernel/kernel/syscall.tkb	kernel/kernel/workload_evidence.tkb	the socket, mutation and wait paths call the root-supplied workload notes (#1641); a production root defines its own
+hook	kernel/kernel/syscall.tkb	kernel/kernel/fd_call_evidence.tkb	a call that holds a file calls the root-supplied kernel_syscall_descriptor_resolved_note after its one lookup (#2612); kernel/init/production.tkb defines one that does nothing
 hook	kernel/kernel/syscall.tkb	kernel/kernel/test_control_evidence.tkb	the private system calls call the root-supplied kernel_syscall_private (#1726, #1743); kernel/init/production.tkb defines one that refuses every private number
 hook	kernel/kernel/nic_irq_affinity.tkb	kernel/kernel/reverted_control.tkb	the test_only NIC pinned-phase core choice calls the root-supplied reverted_control_830_core0 (#1802); kernel/init/production_workload.tkb defines one that returns false
 hook	kernel/kernel/process.tkb	kernel/kernel/reverted_control.tkb	the test_only scheduler probe frame state calls the root-supplied reverted_control_1194_no_pan (#1802); kernel/init/production_workload.tkb defines one that returns false

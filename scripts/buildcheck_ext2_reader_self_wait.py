@@ -86,9 +86,7 @@ def close_release_edge(rows: dict[str, dict]) -> tuple[str, str] | None:
 # statement order. Keep the reviewed release-to-call edges tied to the bodies
 # and keep inspecting every other edge.
 POSITION_RELEASE_BODIES = {
-    (POSITION, POSITION_WRITE): "7d7e1a6ad7ad64cc73b464029876c4e5",
-    (POSITION, "syscall_write_segment"): "7d7e1a6ad7ad64cc73b464029876c4e5",
-    (POSITION, "syscall_writev_current"): "7d7e1a6ad7ad64cc73b464029876c4e5",
+    (POSITION, POSITION_WRITE): "9b31263617c21913052e66ac3f12d157",
     # #1626: the inactive retirement leaves its reader before one checked try.
     (INACTIVE_RETIREMENT, "kernel_ext2_reclaim_without_task"): "9ca5b6ee330137abe59e0100b2496131",
 }
@@ -115,15 +113,18 @@ MUTATING_ARMS = {
     MKDIR_TAKE: "taken inline by REGISTRAR for ordinary mkdirat (34), unlinkat (35), "
                 "renameat (38), truncate (45), ftruncate (46), and "
                 "openat with O_CREAT or O_TRUNC (56, #967/#1016)",
-    "syscall_write_segment": "write (64) and sendto with no address (206) "
-                             "to an ext2 file, through syscall_ext2_write_locked",
+    "syscall_write_segment": "sendto with no address (206) to an ext2 "
+                             "file, through syscall_ext2_write_locked",
     "syscall_attributes": "fchmod (52), fchmodat (53) and utimensat (88)",
     "syscall_truncate_parked": "truncate (45) to a retained inode",
     "kernel_syscall_private": "the test root's private calls (0x0100_0000.., "
                               "#1726, #1743): tag 31's deferred-reclaim fixture "
                                    "(#1626), whose try never waits",
-    "syscall_writev_current": "writev (66) to an ext2 file, through "
+    "syscall_ext2_rest_call": "write (64) and writev (66) on a held file "
+                              "(#2612) without a frame, through "
                               "syscall_ext2_write_locked",
+    "syscall_unheld_write_call": "write (64) and writev (66) by number where "
+                                 "no file was held (#2612)",
 }
 
 

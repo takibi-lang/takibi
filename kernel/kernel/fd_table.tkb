@@ -656,7 +656,9 @@ private fn fd_blocks_release(ctx: borrow &mut ProcessFdContext) !{unsafe} {
 //
 // What a lookup finds is used after the hold, by the object's address and
 // generation: a descriptor that another thread closes meanwhile is a stale
-// handle, which every use checks. An object is released after the hold that
+// handle, which every use checks. Two lookups of one number can answer from
+// two files, so a call that asks more than one question resolves it once
+// and holds the file (GitHub issue #2612, at the end of this file). An object is released after the hold that
 // took its entry out, because the last release of a pipe end or of a file
 // may wait.
 //
@@ -2078,11 +2080,7 @@ fn unified_device_allows(process: usize, fd: usize, want_write: bool)
         -> bool !{unsafe} {
     match unified_fd_status(process, fd) {
         UnifiedFdStatus::Missing => { return false; }
-        UnifiedFdStatus::Found(flags) => {
-            let access: u32 = flags & 3;
-            if (want_write) { return access != 0; }
-            return access != FD_STATUS_WRONLY;
-        }
+        UnifiedFdStatus::Found(flags) => { return unified_status_allows(flags, want_write); }
     }
 }
 
@@ -4249,6 +4247,8 @@ fn object_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     return sample;
 }
 
+// Only fixtures hold by number: a system call resolves once (below).
+#[test_only]
 fn unified_ext2_position_hold(process: usize, fd: usize)
         -> Ext2PositionOperationResult !{unsafe} {
     let UnifiedFileResult::Found(handle) = unified_file_lookup(process, fd) else {
@@ -4261,4 +4261,177 @@ fn unified_ext2_position_hold(process: usize, fd: usize)
     let held = ext2_position_operation_begin(object.ext2_position);
     object_unpin(pin);
     return held;
+}
+
+// -- What a system call holds ------------------------------------------
+// GitHub issue #2612: a call resolves its descriptor once, at its start,
+// and keeps the open file until it ends. A close, dup2 or dup3 by another
+// thread takes the number out at once; the call finishes on the file that
+// it began with, as on Linux, and the last release of that file is then the
+// call's own give-back (kernel/models/FdCall.tla).
+//
+// One hold of the table reads the entry and takes what keeps the file:
+// - a regular ext2 file: an operation counted on its open file description,
+//   which keeps the offset record and the inode reference, held as a value
+//   that the call must open and end (Ext2OfdHold, ext2_file_position.tkb);
+// - a directory or a procfs file: a pin on the object, which keeps the
+//   record that holds its offset;
+// - every other kind: nothing. The facts are the whole answer. A call that
+//   may sleep on a pipe or a socket looks the number up again, as before.
+//
+// The object's reference count does not change, so close keeps its own
+// behaviour: record locks go, and a listener or a pipe end is released.
+
+struct UnifiedCallFacts {
+    kind: UnifiedFdKind;    // Empty: the number named no open file
+    status_flags: u32;
+    inode: usize;           // OpenFile and Directory
+    readable: bool;
+    writable: bool;
+}
+
+// The pin is counted in the object's region, so it stays good after the hold of
+// the table that it was made under.
+linear struct UnifiedCallObject[pool: addr, object: usize] outlives_guard {
+    private pin: RegionPin(SharedObject)[pool, object];
+}
+
+must_use variant UnifiedCallFile {
+    Unheld;
+    Exhausted;
+    Object(exists pool: addr. exists object: usize. UnifiedCallObject[pool, object]);
+    Ext2(exists records: addr. Ext2OfdHold[records]);
+}
+
+inline fn unified_call_facts_none() -> UnifiedCallFacts {
+    let mut facts: UnifiedCallFacts = { UnifiedFdKind::Empty, 0, 0, false, false };
+    return facts;
+}
+
+// The access mode of a status word, as Linux's FMODE_READ and FMODE_WRITE.
+fn unified_status_allows(status_flags: u32, want_write: bool) -> bool {
+    let access: u32 = status_flags & 3;
+    if (want_write) { return access != 0; }
+    return access != FD_STATUS_WRONLY;
+}
+
+// `facts` is given as unified_call_facts_none() and filled when the number
+// names an open file.
+fn unified_call_file(process: usize, fd: usize, facts: &mut UnifiedCallFacts)
+        -> UnifiedCallFile !{unsafe} {
+    match fd_table_hold(process) {
+        FdTableHeld::Missing => { return UnifiedCallFile::Unheld; }
+        FdTableHeld::Held(table) => {
+            let file: UnifiedCallFile = fd_call_file_in(table, fd, facts);
+            fd_table_hold_end(table);
+            return file;
+        }
+    }
+}
+
+// Under the hold, so no close can take the entry away between the lookup and
+// what keeps the file.
+private fn fd_call_file_in(table: borrow FdTable[p, k], fd: usize,
+        facts: &mut UnifiedCallFacts) -> UnifiedCallFile !{unsafe} {
+    let mut entry: FdEntry = fd_entry_of(region_pin_record(table.pin), fd);
+    if (entry.kind == UnifiedFdKind::Empty) { return UnifiedCallFile::Unheld; }
+    match object_pin_handle(&object_pool,
+            unified_object_handle_new(entry.object, entry.generation)) {
+        RegionPinned(SharedObject)::Stale => { return UnifiedCallFile::Unheld; }
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            if (object.kind != entry.kind) {
+                object_unpin(pin);
+                return UnifiedCallFile::Unheld;
+            }
+            facts.kind = object.kind;
+            facts.status_flags = object.status_flags;
+            facts.inode = object.inode;
+            facts.readable = object.readable;
+            facts.writable = object.writable;
+            if (facts.kind != UnifiedFdKind::OpenFile && facts.kind != UnifiedFdKind::Directory) {
+                object_unpin(pin);
+                return UnifiedCallFile::Unheld;
+            }
+            let mut position: RegionHeld(Ext2FilePosition) = object.ext2_position;
+            if (region_held_address(position) == 0) {
+                return UnifiedCallFile::Object(fd_call_object_new(pin));
+            }
+            object_unpin(pin);
+            match ext2_ofd_hold(position) {
+                // Only the last release detaches a position, and the entry
+                // still holds its reference: not reached.
+                Ext2OfdHoldResult::Missing => {
+                    facts.kind = UnifiedFdKind::Empty;
+                    return UnifiedCallFile::Unheld;
+                }
+                Ext2OfdHoldResult::Exhausted => { return UnifiedCallFile::Exhausted; }
+                Ext2OfdHoldResult::Held(hold) => { return UnifiedCallFile::Ext2(hold); }
+            }
+        }
+    }
+}
+
+private fn fd_call_object_new(pin: sink RegionPin(SharedObject)[p, k])
+        -> UnifiedCallObject[p, k] {
+    let mut held: UnifiedCallObject[p, k] = { pin };
+    return held;
+}
+
+// The offset of a directory or a procfs file, shared by every descriptor of
+// the object. The pin keeps the record after a close.
+fn unified_call_object_offset(held: borrow UnifiedCallObject[p, k]) -> usize !{unsafe} {
+    return region_pin_record(held.pin).offset;
+}
+
+fn unified_call_object_offset_set(held: borrow UnifiedCallObject[p, k], offset: usize)
+        !{unsafe} {
+    region_pin_record(held.pin).offset = offset;
+}
+
+fn unified_call_object_end(held: sink UnifiedCallObject[p, k]) !{unsafe} {
+    let pin = field_take(held.pin);
+    object_unpin(pin);
+}
+
+// Gives back an open file description. Where another thread closed its last
+// number meanwhile, this is the last release: an inode whose last name is
+// gone joins the retry queue, as at close (#1721).
+fn unified_call_position_end(process: usize,
+        held: sink Ext2OfdHold[records]) !{unsafe} {
+    match ext2_ofd_hold_open(held) {
+        Ext2PositionOperationResult::Missing => {}
+        Ext2PositionOperationResult::Exhausted => {}
+        Ext2PositionOperationResult::Held(operation) => {
+            let mut cleanup = ext2_inode_cleanup_begin(process);
+            ext2_position_operation_end_in(cleanup, operation);
+            ext2_inode_cleanup_defer(cleanup);
+        }
+    }
+}
+
+fn unified_call_file_end(process: usize, file: sink UnifiedCallFile) !{unsafe} {
+    match file {
+        UnifiedCallFile::Unheld => {}
+        UnifiedCallFile::Exhausted => {}
+        UnifiedCallFile::Object(held) => { unified_call_object_end(held); }
+        UnifiedCallFile::Ext2(operation) => { unified_call_position_end(process, operation); }
+    }
+}
+
+// The position record of an ext2 file descriptor, or none; no reference is
+// taken, so a probe can ask later whether the record is gone.
+#[test_only]
+fn unified_fd_position_for_test(process: usize, fd: usize)
+        -> RegionHeld(Ext2FilePosition) !{unsafe} {
+    let mut position: RegionHeld(Ext2FilePosition) = region_held_none__Ext2FilePosition();
+    let UnifiedFileResult::Found(handle) = unified_file_lookup(process, fd) else {
+        UnifiedFileResult::Missing => { return position; }
+    };
+    let RegionPinned(SharedObject)::Pinned(pin) = object_pin_handle(&object_pool, handle) else {
+        RegionPinned(SharedObject)::Stale => { return position; }
+    };
+    position = region_pin_record(pin).ext2_position;
+    object_unpin(pin);
+    return position;
 }

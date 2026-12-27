@@ -1289,6 +1289,16 @@ condition below applies, and reports the land afterwards.
   before large ext2 files are written (#1099) so that the write path is rebuilt
   once. The Debian root on QEMU stays ext2 with 1 KiB blocks, but new code does
   not assume that size. [active] #2661 #2662 #1099 #2636
+- 2026-12-26 #2612 descriptors: a system call resolves its file descriptor
+  once, at its start, to a pinned open file, a linear value that it gives back
+  at its end and hands to the handler. A close by another thread removes the
+  number at once and the call finishes on the file it began with, as on Linux;
+  the last release may then run at the end of that call. First for calls that
+  do not sleep: `lseek`, `fstat`, `ioctl`, `read` and `write` of regular
+  files. Pipes, sockets and terminals keep the earlier rule until a close
+  during a sleeping call is designed, which needs a decision of its own.
+  Rejected: leaving it, and pinning the object only once per lookup, which
+  keeps the mixed answer. [active] #2612
 - 2026-12-27 #2662 Linux first (maintainer): follow Linux's behaviour as far
   as possible, and add a static guarantee where Takibi can hold one. Applied by
   an agent to ext2 and ext4: writes are in place, a mapped block is checked as
