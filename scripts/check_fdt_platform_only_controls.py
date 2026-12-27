@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Planted controls for check_fdt_platform_only.py (GitHub issue #2692).
+
+Each case builds a temporary root holding a small Device Tree reader, one
+clean neutral file and one planted file, and runs the check on that root. A
+neutral file that `use`s kernel/boot, or names one of the reader's
+declarations, must be refused; the same text on the platform side, in a
+comment or in a string must pass. A root without the reader must be refused,
+since the check would otherwise refuse nothing.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import tempfile
+from pathlib import Path
+
+from pass_line import CaseCount, report_pass
+import check_fdt_platform_only as checker
+
+CASES = CaseCount()
+
+READER = ("struct PhysicalMemoryRegion { base: usize; size: usize; }\n"
+          "must_use variant FdtMemoryResult { Invalid; }\n"
+          "private fn fdt_read(base: usize) -> usize { return base; }\n"
+          "fn fdt_detect_memory(base: usize) -> usize { return base; }\n")
+
+REFUSED = [
+    # (planted file, body, what the refusal must name)
+    ("kernel/mm/planted.tkb", 'use "kernel/boot/fdt.tkb";\n',
+     'use "kernel/boot/fdt.tkb"'),
+    ("kernel/init/planted.tkb", "fn f() { fdt_detect_memory(0); }\n",
+     "fdt_detect_memory"),
+    ("kernel/kernel/planted.tkb", "fn f(r: PhysicalMemoryRegion) {}\n",
+     "PhysicalMemoryRegion"),
+    ("kernel/net/planted.tkb", "fn f() -> FdtMemoryResult {}\n",
+     "FdtMemoryResult"),
+    ("kernel/lib/planted.tkb", "fn f() { fdt_read(0); }\n", "fdt_read"),
+]
+
+ACCEPTED = [
+    ("kernel/platform/fdt_boot.tkb",
+     'use "kernel/boot/fdt.tkb";\nfn f() { fdt_detect_memory(0); }\n'),
+    ("kernel/arch/riscv/boot/planted.tkb",
+     'use "kernel/boot/fdt.tkb";\nfn f() { fdt_read(0); }\n'),
+    ("kernel/tests/qemu/planted.tkb", "fn f() { fdt_detect_memory(0); }\n"),
+    ("kernel/mm/comment.tkb",
+     '// use "kernel/boot/fdt.tkb"; fdt_detect_memory\nfn f() {}\n'),
+    ("kernel/mm/literal.tkb",
+     'fn f() { kernel_boot_log("fdt_detect_memory\\n"); }\n'),
+    ("kernel/mm/other.tkb", "fn f() { fdt_detect_memory_count(); }\n"),
+]
+
+
+class Result:
+    def __init__(self, returncode: int, stdout: str):
+        self.returncode = returncode
+        self.stdout = stdout
+
+
+def run(relative: str, body: str, reader: str | None = READER) -> Result:
+    CASES.note()
+    with tempfile.TemporaryDirectory(prefix="takibi-fdt-platform-") as directory:
+        root = Path(directory)
+        neutral = root / "kernel/neutral.tkb"
+        neutral.parent.mkdir(parents=True)
+        neutral.write_text("fn clean() {}\n", encoding="ascii")
+        if reader is not None:
+            (root / "kernel/boot").mkdir()
+            (root / checker.READER).write_text(reader, encoding="ascii")
+        planted = root / relative
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_text(body, encoding="ascii")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            try:
+                code = checker.check(root)
+            except SystemExit as stop:
+                print(stop.code)
+                code = 1
+        return Result(code, output.getvalue())
+
+
+def main() -> int:
+    failures = []
+    for relative, body, expected in REFUSED:
+        result = run(relative, body)
+        if (result.returncode == 0 or f"{relative}:" not in result.stdout
+                or expected not in result.stdout):
+            failures.append(f"planted {expected!r} in {relative} was not "
+                            f"refused:\n{result.stdout}")
+    for relative, body in ACCEPTED:
+        result = run(relative, body)
+        if result.returncode != 0:
+            failures.append(f"legal text in {relative} was refused:\n"
+                            f"{result.stdout}")
+    result = run("kernel/mm/clean.tkb", "fn f() {}\n", reader=None)
+    if result.returncode == 0 or checker.READER not in result.stdout:
+        failures.append(f"a root without the reader passed:\n{result.stdout}")
+    if failures:
+        print("FAIL fdt-platform-only controls:")
+        for failure in failures:
+            print(f"  {failure}")
+        return 1
+    report_pass("fdt-platform-only controls",
+                f"{len(REFUSED)} planted Device Tree uses and a missing reader "
+                f"refused, {len(ACCEPTED)} legal placements accepted",
+                cases=CASES.ran)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

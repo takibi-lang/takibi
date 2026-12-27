@@ -63,8 +63,6 @@ ALLOWED = {
         "empty HAL slot -- a platform whose RX needs draining fills it",
     "uart_tx_isr":
         "empty HAL slot -- a platform with a TX interrupt fills it",
-    "platform_memory_detect":
-        "GitHub issue #472 is actively rewriting both copies from the DTB",
 }
 
 FN_RE = function_header(suffix=r"\s*\(")

@@ -21,11 +21,21 @@ use "kernel/arch/@/kernel/vector_table.tkb";
 use "kernel/drivers/block/memory.tkb";
 use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
+use "kernel/lib/boot_facts.tkb";
+use "kernel/platform/fdt_boot.tkb";
 use "kernel/init/secondary_boot.tkb";
 use "kernel/kernel/random.tkb";
 use "kernel/net/tcp_isn.tkb";
 use "kernel/platform/soc_i9/intc.tkb";
 use "kernel/platform/soc_i9/timer.tkb";
+
+// GitHub issue #2692: the platform fills the boot memory map and the kernel
+// applies it. noinline: the map stays off the boot function's frame.
+private noinline fn soc_i9_boot_memory_apply() !{logs, unsafe} {
+    let mut memory: BootMemoryMap;
+    let detected: BootMemoryResult = platform_memory_detect(&memory);
+    kernel_boot_memory_apply(detected, &memory);
+}
 
 fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{logs, unsafe} {
     match fdt_find_timebase_frequency(boot_dtb()) {
@@ -36,7 +46,7 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{logs, unsafe} {
     }
     kernel_mmu_init();
     kernel_boot_prologue(phase);
-    kernel_boot_memory_apply();
+    soc_i9_boot_memory_apply();
     if (platform_irq_init(phase, boot_dtb()) == false) {
         kernel_boot_log("devices: no PLIC or UART source in the boot DTB; halting\n");
         while (true) {}
@@ -45,8 +55,8 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{logs, unsafe} {
 
 // No network device (net_absent.tkb). The two keys are set before any process.
 fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) !{unsafe} {
-    tcp_isn_key_init(phase);
-    random_key_init(phase);
+    tcp_isn_key_init(phase, platform_boot_seed());
+    random_key_init(phase, platform_boot_seed());
 }
 
 // The answer of a PSCI that knows no such CPU, which is what the caller and

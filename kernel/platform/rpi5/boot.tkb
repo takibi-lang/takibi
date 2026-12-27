@@ -5,7 +5,6 @@
 // kernel/platform/rpi5/production.tkb (the production root).
 use "kernel/platform/rpi5/usb_xhci.tkb";
 use "kernel/platform/rpi5/xhci_irq_affinity.tkb";
-use "kernel/platform/rpi5/memory.tkb";
 use "kernel/platform/rpi5/cpu_clock.tkb";
 use "kernel/platform/rpi5/system_timer_dtb.tkb";
 use "kernel/platform/rpi5/rp1_dtb.tkb";
@@ -20,6 +19,8 @@ use "kernel/platform/rpi5/psci_dtb.tkb";
 use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
+use "kernel/lib/boot_facts.tkb";
+use "kernel/platform/fdt_boot.tkb";
 use "kernel/platform/rpi5/usb_provision.tkb";
 use "kernel/init/secondary_boot.tkb";
 use "kernel/kernel/idle.tkb";
@@ -73,9 +74,9 @@ fn kernel_secondary_boot_cpu_on(start: CpuStart[&kernel_world_stop])
 // the store like any other caller and puts it back.
 fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) {
     // GitHub issue #1227: the ISN key, before any connection exists.
-    tcp_isn_key_init(phase);
+    tcp_isn_key_init(phase, platform_boot_seed());
     // GitHub issue #2368: and the random key, before any process.
-    random_key_init(phase);
+    random_key_init(phase, platform_boot_seed());
     match net_init() {
         NetInitResult::Failed => {
             kernel_boot_log("rp1 gem: link failed\n");
@@ -236,6 +237,14 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
     }
 }
 
+// GitHub issue #2692: the platform fills the boot memory map and the kernel
+// applies it. noinline: the map stays off the boot function's frame.
+private noinline fn rpi5_boot_memory_apply() !{logs, unsafe} {
+    let mut memory: BootMemoryMap;
+    let detected: BootMemoryResult = platform_memory_detect(&memory);
+    kernel_boot_memory_apply(detected, &memory);
+}
+
 // Everything main() did before its first test fixture, for both roots.
 fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
     kernel_boot_prologue(phase);
@@ -243,7 +252,7 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
     // The firmware-resolved DTB is part of the arm64 boot contract on this
     // platform. Memory discovery failing means that contract is broken; do
     // not hide a parser or handoff regression behind a second data source.
-    kernel_boot_memory_apply();
+    rpi5_boot_memory_apply();
 
     match rpi5_system_timer_verify_boot_dtb(phase) {
         Rpi5SystemTimerDtbResult::Invalid => {

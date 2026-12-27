@@ -10,6 +10,7 @@ inline fn boot_dtb_address_read() -> usize !{unsafe} {
 inline fn boot_dtb() -> FdtBlob !{unsafe} {
     let address: usize = boot_dtb_address_read();
     // The entry code stored the address that the boot loader passed. The tree
-    // lies in RAM that page.tkb never hands out (fdt_blob_overlaps).
+    // lies in RAM that the platform reserves from the page allocator
+    // (kernel/platform/fdt_boot.tkb).
     return unsafe { fdt_blob_at(address) };
 }

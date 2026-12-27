@@ -6,7 +6,7 @@
 // process, so no two requests, and no two processes, share a stream. Without
 // the key, no output tells anything about another.
 //
-// The key comes from the boot DTB's /chosen seed, as the TCP
+// The key comes from the boot seed (kernel/lib/boot_facts.tkb), as the TCP
 // initial-sequence-number key does (kernel/net/tcp_isn.tkb, #1227): four
 // words of SipHash over that seed, whose message words no ISN uses. Without a
 // seed, security_floor is asked for the degraded path, as for the ISN key
@@ -15,19 +15,18 @@
 //
 // Current limitations (2026-12-24). Keep this list current as call sites
 // change.
-// - 128 BITS. fdt_find_boot_seed folds the seed to two words, so the key is
-//   no stronger than that, whatever ChaCha20 takes.
+// - 128 BITS. The boot seed is two words, so the key is no stronger than
+//   that, whatever ChaCha20 takes.
 // - NO RESEEDING AND NO KEY ERASURE. The key stays for the whole boot, and the
-//   seed stays in the DTB. Whoever reads kernel memory knows every byte given
-//   out; Linux rekeys for each request and wipes the seed.
+//   seed stays where the firmware left it. Whoever reads kernel memory knows
+//   every byte given out; Linux rekeys for each request and wipes the seed.
 // - THE DEGRADED KEY IS PREDICTABLE on an emulator. It exists so that programs
 //   start, not as a secure key.
 use "kernel/kernel/security_floor.tkb";
 use "kernel/lib/chacha20.tkb";
 use "kernel/lib/siphash.tkb";
 use "kernel/lib/boot_once.tkb";
-use "kernel/boot/fdt.tkb";
-use "kernel/arch/@/boot/boot_extern.tkb";
+use "kernel/lib/boot_facts.tkb";
 use "kernel/arch/@/kernel/atomic_u64.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 
@@ -66,13 +65,14 @@ private fn random_key_set(phase: borrow BootPhase[boot], seed0: u64, seed1: u64)
     boot_once_set(&random_key_word3, phase, siphash24_two_words(seed0, seed1, 3, label));
 }
 
-// Boot core only, before the secondaries.
-fn random_key_init(phase: borrow BootPhase[boot]) !{unsafe} {
-    match fdt_find_boot_seed(boot_dtb()) {
-        FdtBootSeedResult::Found(seed) => {
-            random_key_set(phase, seed.word0 as u64, seed.word1 as u64);
+// Boot core only, before the secondaries. The platform passes the seed its
+// firmware left.
+fn random_key_init(phase: borrow BootPhase[boot], seed: BootSeed) !{unsafe} {
+    match seed {
+        BootSeed::Found(words) => {
+            random_key_set(phase, words.word0, words.word1);
         }
-        FdtBootSeedResult::Missing => {
+        BootSeed::Missing => {
             match security_floor_degrade(SecurityProperty::RandomKey, phase) {
                 SecurityFloor::Degraded => {
                     let word0: u64 = random_jitter_word(0x2368);

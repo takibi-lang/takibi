@@ -757,10 +757,10 @@ CORE_SET = [
     # back would be a cycle).
     "kernel/drivers/serial/terminal_io.tkb",
     # #1841 slice 20: calls mmu_process_stack_window_init once the memory
-    # map is applied; it uncovers platform_memory_detect.
+    # map is applied.
     "kernel/init/boot_memory.tkb",
     # #1841 slice 21: the platform half of the boot.
-    "kernel/platform/soc_i9/memory.tkb",
+    "kernel/platform/fdt_boot.tkb",
     "kernel/platform/soc_i9/uart.tkb",
     "kernel/platform/soc_i9/world_stop.tkb",
     # #85: what interrupt_wait and interrupt_notify call on riscv32.

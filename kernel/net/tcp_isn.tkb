@@ -8,9 +8,10 @@
 // connection it is not part of, and a connection reopened on the same
 // 4-tuple starts further along the clock.
 //
-// The key comes from the boot DTB's /chosen rng-seed (else kaslr-seed),
-// which QEMU's virt machine and the Raspberry Pi firmware fill. Without
-// one, security_floor (kernel/kernel/security_floor.tkb) is asked for the
+// The key comes from the boot seed (kernel/lib/boot_facts.tkb): on the
+// Device Tree platforms /chosen's rng-seed, else kaslr-seed, which QEMU's
+// virt machine and the Raspberry Pi firmware fill. Without one,
+// security_floor (kernel/kernel/security_floor.tkb) is asked for the
 // degraded path: the key is folded from counter-timing jitter, a loud
 // boot-log line says so, /proc/takibi/security lists it, and TCP keeps
 // working (maintainer decision A2, 2026-10-30). Trusted: that the seed the
@@ -25,22 +26,24 @@ use "kernel/kernel/security_floor.tkb";
 use "kernel/lib/siphash.tkb";
 use "kernel/kernel/random.tkb";
 use "kernel/lib/boot_once.tkb";
-use "kernel/boot/fdt.tkb";
+use "kernel/lib/boot_facts.tkb";
 
 // Written once on the boot core before the network or any secondary
 // starts (tcp_isn_key_init's caller), read-only afterwards.
 private let mut tcp_isn_key0: BootOnce(u64);
 private let mut tcp_isn_key1: BootOnce(u64);
 
-// Boot core only, before net_init and the secondaries (#1227).
-fn tcp_isn_key_init(phase: borrow BootPhase[boot]) !{unsafe} {
-    match fdt_find_boot_seed(boot_dtb()) {
-        FdtBootSeedResult::Found(seed) => {
-            boot_once_set(&tcp_isn_key0, phase, seed.word0);
-            boot_once_set(&tcp_isn_key1, phase, seed.word1);
+// Boot core only, before net_init and the secondaries (#1227). The platform
+// passes the seed its firmware left.
+fn tcp_isn_key_init(phase: borrow BootPhase[boot], seed: BootSeed)
+        !{unsafe} {
+    match seed {
+        BootSeed::Found(words) => {
+            boot_once_set(&tcp_isn_key0, phase, words.word0);
+            boot_once_set(&tcp_isn_key1, phase, words.word1);
             kernel_boot_log("tcp isn: key from the boot DTB's /chosen seed\n");
         }
-        FdtBootSeedResult::Missing => {
+        BootSeed::Missing => {
             match security_floor_degrade(SecurityProperty::TcpIsnKey, phase) {
                 SecurityFloor::Degraded => {
                     let word0: u64 = random_jitter_word(0x1227);

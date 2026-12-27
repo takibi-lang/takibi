@@ -1,0 +1,75 @@
+// The boot facts of a platform whose firmware passes a Device Tree
+// (kernel/lib/boot_facts.tkb, GitHub issue #2692): QEMU's `virt`, Raspberry
+// Pi 5, and the takibi-hardware SoC with QEMU standing in for it.
+//
+// QEMU's direct-kernel loader supplies its generated FDT in x0; on RPi5 the
+// resident SD-card stub keeps the firmware-resolved DTB in reserved low RAM
+// and the SWD loader passes its address in x0; the SoC's boot ROM passes it
+// in a1. Each entry.S keeps the address. A usable DTB is part of the boot
+// contract on all of them (D58).
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - The only range reserved inside the usable regions is the DTB itself.
+//
+// One file for the three platforms, which held three copies of it: their
+// trees are never compiled together, so a change to one copy was invisible
+// until that platform booted (GitHub issues #470, #517).
+use "kernel/boot/fdt.tkb";
+use "kernel/lib/boot_facts.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+
+// Fill `map` from the DTB: the usable /memory regions with the firmware's
+// reservations taken out, and the live blob reserved.
+fn platform_memory_detect(map: borrow uninit &mut BootMemoryMap)
+        -> BootMemoryResult !{unsafe} {
+    boot_memory_map_clear(map);
+    let mut dtb: FdtBlob = boot_dtb();
+    match fdt_detect_memory(dtb) {
+        FdtMemoryResult::Invalid => { return BootMemoryResult::Invalid; }
+        FdtMemoryResult::NotFound => { return BootMemoryResult::Missing; }
+        FdtMemoryResult::Found(memory) => {
+            if (fdt_memory_map_verify(memory) == false) {
+                return BootMemoryResult::Invalid;
+            }
+            let count: usize = fdt_memory_region_count(memory);
+            let mut index: usize = 0;
+            while (index < count) {
+                match fdt_memory_region_at(memory, index) {
+                    FdtMemoryRegionResult::Invalid => {
+                        return BootMemoryResult::Invalid;
+                    }
+                    FdtMemoryRegionResult::OutOfRange => {
+                        return BootMemoryResult::Invalid;
+                    }
+                    FdtMemoryRegionResult::Found(region) => {
+                        boot_memory_map_add(map, region.base, region.size);
+                    }
+                }
+                index = index + 1;
+            }
+            boot_memory_map_note_firmware_reservations(
+                map, fdt_memory_reservation_count(memory));
+            match boot_memory_map_reserve(map, boot_dtb_address_read(),
+                                          fdt_blob_size(memory)) {
+                BootReserveResult::Reserved => {
+                    return BootMemoryResult::Filled;
+                }
+                BootReserveResult::Full => {
+                    return BootMemoryResult::Invalid;
+                }
+            }
+        }
+    }
+}
+
+// The /chosen rng-seed, else kaslr-seed (GitHub issue #1227).
+fn platform_boot_seed() -> BootSeed !{unsafe} {
+    match fdt_find_boot_seed(boot_dtb()) {
+        FdtBootSeedResult::Missing => { return BootSeed::Missing; }
+        FdtBootSeedResult::Found(seed) => {
+            let mut words: BootSeedWords = { seed.word0, seed.word1 };
+            return BootSeed::Found(words);
+        }
+    }
+}

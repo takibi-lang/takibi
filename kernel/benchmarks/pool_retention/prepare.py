@@ -96,8 +96,6 @@ def main():
     if platform == 'qemu':
         sources += ['kernel/platform/rpi5/usb_xhci.tkb']
     sources += [f'kernel/platform/{platform}/mmu_layout.tkb', 'kernel/boot/fdt.tkb']
-    if platform == 'qemu':
-        sources += ['kernel/platform/qemu/memory.tkb']
     sources += ['kernel/drivers/net/'+('virtio_net' if platform == 'qemu' else 'rp1_gem')+'.tkb', 'kernel/drivers/block/virtio_blk.tkb', f'kernel/platform/{platform}/init.tkb']
     subprocess.run([str(ROOT/'_build/default/bin/main.exe'), *sources, '--target', 'aarch64-none-elf', '--cpu', 'cortex-a53' if platform == 'qemu' else 'cortex-a76', '--regions', '-g', '-o', str(out/'main.o')], cwd=out, check=True)
     objects = [ROOT/f'kernel/build/{platform}/{name}.o' for name in ('entry', 'user_entry', 'fpsimd_probe', 'pmu')]

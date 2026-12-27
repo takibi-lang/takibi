@@ -185,20 +185,15 @@ def main() -> int:
     # front of a reviewer, or the declaration would look ineffective and the
     # next person would widen it rather than read it.
     def plant_in_allowed(root):
-        target = root / PLATFORMS[0] / "memory.tkb"
-        text = target.read_text(encoding="ascii")
-        target.write_text(replace_once(text, "fn platform_memory_detect() -> PlatformMemoryResult !{unsafe} {", "fn platform_memory_detect() -> PlatformMemoryResult !{unsafe} {\n"
-            "    let planted_a: usize = 1;\n    let planted_b: usize = 2;\n"
-            "    let planted_c: usize = 3;\n    let planted_d: usize = 4;\n"
-            "    let planted_e: usize = 5;\n    let planted_f: usize = 6;\n"
-            "    let planted_g: usize = 7;\n    let planted_h: usize = 8;"), encoding="ascii")
-        other = root / PLATFORMS[1] / "memory.tkb"
-        text = other.read_text(encoding="ascii")
-        other.write_text(replace_once(text, "fn platform_memory_detect() -> PlatformMemoryResult !{unsafe} {", "fn platform_memory_detect() -> PlatformMemoryResult !{unsafe} {\n"
-            "    let planted_a: usize = 1;\n    let planted_b: usize = 2;\n"
-            "    let planted_c: usize = 3;\n    let planted_d: usize = 4;\n"
-            "    let planted_e: usize = 5;\n    let planted_f: usize = 6;\n"
-            "    let planted_g: usize = 7;\n    let planted_h: usize = 8;"), encoding="ascii")
+        planted = "fn platform_shutdown() {\n" + "".join(
+            f"    let planted_{name}: usize = {number};\n"
+            for number, name in enumerate("abcdefgh", 1))
+        for platform in PLATFORMS:
+            target = root / platform / "uart.tkb"
+            text = target.read_text(encoding="ascii")
+            target.write_text(
+                replace_once(text, "fn platform_shutdown() {\n", planted),
+                encoding="ascii")
 
     failures += case("declared function is not reported twice",
                      plant_in_allowed, "", should_fail=False)

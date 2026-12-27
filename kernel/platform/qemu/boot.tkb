@@ -8,6 +8,8 @@ use "kernel/drivers/virtio_transport.tkb";
 use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
+use "kernel/lib/boot_facts.tkb";
+use "kernel/platform/fdt_boot.tkb";
 use "kernel/init/secondary_boot.tkb";
 use "kernel/kernel/idle.tkb";
 use "kernel/kernel/tick.tkb";
@@ -75,9 +77,9 @@ fn kernel_secondary_boot_cpu_on(start: CpuStart[&kernel_world_stop])
 // the store like any other caller and puts it back.
 fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) {
     // GitHub issue #1227: the ISN key, before any connection exists.
-    tcp_isn_key_init(phase);
+    tcp_isn_key_init(phase, platform_boot_seed());
     // GitHub issue #2368: and the random key, before any process.
-    random_key_init(phase);
+    random_key_init(phase, platform_boot_seed());
     match net_init() {
         NetInitResult::Failed => {
             kernel_boot_log("virtio net: link failed\n");
@@ -110,11 +112,19 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
     }
 }
 
+// GitHub issue #2692: the platform fills the boot memory map and the kernel
+// applies it. noinline: the map stays off the boot function's frame.
+private noinline fn qemu_boot_memory_apply() !{logs, unsafe} {
+    let mut memory: BootMemoryMap;
+    let detected: BootMemoryResult = platform_memory_detect(&memory);
+    kernel_boot_memory_apply(detected, &memory);
+}
+
 // Everything main() did before its first test fixture, for both roots.
 fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
     kernel_boot_prologue(phase);
 
-    kernel_boot_memory_apply();
+    qemu_boot_memory_apply();
     match page_discontiguous_extent_probe() {
         PageDiscontiguousProbeResult::Invalid => {
             kernel_boot_log(

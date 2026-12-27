@@ -1,0 +1,159 @@
+// What the platform tells neutral code at boot (GitHub issue #2692): the
+// memory the kernel may use, the ranges inside it that must never be handed
+// out, and one seed for the keys made at boot.
+//
+// The platform fills these from whatever its firmware gives it (the arm64
+// and riscv32 platforms read a Device Tree, kernel/platform/fdt_boot.tkb);
+// neutral code reads only these types, and
+// scripts/check_fdt_platform_only.py keeps it so.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - BOOT_MEMORY_REGIONS_MAX usable regions are kept. A platform that finds
+//   more leaves the rest unused and the boot log says so
+//   (kernel/init/boot_memory.tkb).
+// - A reserved range covers only memory inside the usable regions. Memory the
+//   firmware reserves is taken out of the regions themselves by the platform.
+// - Trusted: the platform's regions are RAM, and its reserved ranges cover
+//   everything inside them that the kernel must not write.
+
+const BOOT_MEMORY_REGIONS_MAX: usize = 32;
+const BOOT_MEMORY_RESERVED_MAX: usize = 4;
+
+struct BootMemoryRange {
+    base: usize;
+    size: usize;
+}
+
+// Sorted and disjoint regions, in the order the platform adds them.
+struct BootMemoryMap {
+    private regions: [BootMemoryRange; BOOT_MEMORY_REGIONS_MAX];
+    private reserved: [BootMemoryRange; BOOT_MEMORY_RESERVED_MAX];
+    private kept_count: usize;
+    private reserved_count: usize;
+    // Every usable region the platform found, kept or not.
+    private found_count: usize;
+    private found_bytes: usize;
+    // How many reservations the firmware stated; the regions already
+    // exclude them. Reported in the boot log.
+    private firmware_reservations: usize;
+}
+
+// What platform_memory_detect (the platform's) answers.
+must_use variant BootMemoryResult {
+    Invalid;
+    Missing;
+    Filled;
+}
+
+must_use variant BootMemoryRangeResult {
+    OutOfRange;
+    Found(BootMemoryRange);
+}
+
+must_use variant BootReserveResult {
+    Reserved;
+    Full;
+}
+
+struct BootSeedWords {
+    word0: u64;
+    word1: u64;
+}
+
+// The seed the firmware left for the kernel, or that there is none.
+must_use variant BootSeed {
+    Missing;
+    Found(BootSeedWords);
+}
+
+fn boot_memory_map_clear(map: borrow uninit &mut BootMemoryMap) {
+    zero_fill(map);
+}
+
+fn boot_memory_map_add(map: borrow &mut BootMemoryMap, base: usize,
+                       size: usize) {
+    map.found_count = map.found_count + 1;
+    if (map.found_bytes <= ~(0 as usize) - size) {
+        map.found_bytes = map.found_bytes + size;
+    } else {
+        map.found_bytes = ~(0 as usize);
+    }
+    let index: usize = map.kept_count;
+    if (index < BOOT_MEMORY_REGIONS_MAX) {
+        let mut range: BootMemoryRange = { base, size };
+        map.regions[index] = range;
+        map.kept_count = index + 1;
+    }
+}
+
+// A range inside the regions that must never be handed out. An empty range,
+// or one that passes the end of the address space, reserves nothing.
+fn boot_memory_map_reserve(map: borrow &mut BootMemoryMap, base: usize,
+                           size: usize) -> BootReserveResult {
+    if (size == 0 || base > ~(0 as usize) - size) {
+        return BootReserveResult::Reserved;
+    }
+    let index: usize = map.reserved_count;
+    if (index < BOOT_MEMORY_RESERVED_MAX) {
+        let mut range: BootMemoryRange = { base, size };
+        map.reserved[index] = range;
+        map.reserved_count = index + 1;
+        return BootReserveResult::Reserved;
+    }
+    return BootReserveResult::Full;
+}
+
+fn boot_memory_map_note_firmware_reservations(map: borrow &mut BootMemoryMap,
+                                              count: usize) {
+    map.firmware_reservations = count;
+}
+
+// The regions kept, which boot_memory_map_region_at enumerates.
+fn boot_memory_map_region_count(map: borrow &BootMemoryMap) -> usize {
+    return map.kept_count;
+}
+
+fn boot_memory_map_region_at(map: borrow &BootMemoryMap, index: usize)
+        -> BootMemoryRangeResult {
+    if (index < map.kept_count && index < BOOT_MEMORY_REGIONS_MAX) {
+        let mut range: BootMemoryRange = {
+            map.regions[index].base, map.regions[index].size
+        };
+        return BootMemoryRangeResult::Found(range);
+    }
+    return BootMemoryRangeResult::OutOfRange;
+}
+
+// The base of the first region, 0 if there is none.
+fn boot_memory_map_first_base(map: borrow &BootMemoryMap) -> usize {
+    if (map.kept_count > 0) { return map.regions[0].base; }
+    return 0;
+}
+
+// Whether [base, base + size) meets a reserved range.
+fn boot_memory_map_reserved_overlaps(map: borrow &BootMemoryMap, base: usize,
+                                     size: usize) -> bool {
+    if (size == 0 || base > ~(0 as usize) - size) { return false; }
+    for i: usize in 0..<BOOT_MEMORY_RESERVED_MAX {
+        if (i < map.reserved_count &&
+            base < map.reserved[i].base + map.reserved[i].size &&
+            map.reserved[i].base < base + size) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn boot_memory_map_found_count(map: borrow &BootMemoryMap) -> usize {
+    return map.found_count;
+}
+
+fn boot_memory_map_found_bytes(map: borrow &BootMemoryMap) -> usize {
+    return map.found_bytes;
+}
+
+fn boot_memory_map_firmware_reservations(map: borrow &BootMemoryMap)
+        -> usize {
+    return map.firmware_reservations;
+}

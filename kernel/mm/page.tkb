@@ -9,7 +9,7 @@
 // below what real hardware has. Real pages now live at `usable_ram_start`
 // (kernel/arch/arm64/boot/link.ld's own symbol for the first PAGE_SIZE-
 // aligned physical address past every other statically-laid-out kernel
-// region). After DTB validation, logical indices resolve through runtime
+// region). Once the boot memory map is applied, logical indices resolve through runtime
 // extent descriptors rather than assuming one contiguous window. PageMeta
 // storage is sized from that discovered inventory and reserved from RAM,
 // on the order of tens of bytes per page rather than 4096. See HISTORY.md's
@@ -27,10 +27,11 @@
 // stay effect-free: pure address arithmetic and comparison, no
 // dereference.
 //
-// BOOTSTRAP_PAGE_COUNT exists only before the DTB-backed allocator can be
+// BOOTSTRAP_PAGE_COUNT exists only before the boot-map-backed allocator can be
 // reached. page_allocator_apply_memory preserves those occupied page tables,
 // creates runtime-sized metadata and extent descriptors from the normalized
-// DTB regions, and excludes the live DTB and metadata storage themselves.
+// regions of the boot memory map (kernel/lib/boot_facts.tkb), and excludes the
+// map's reserved ranges and the metadata storage themselves.
 //
 // Slot allocation itself (issue #207, the most acute of that issue's five
 // call sites: a 1024-entry scan on every single page allocation) is O(1)
@@ -53,7 +54,7 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/lib/occupancy.tkb";
 use "kernel/arch/@/mm/stack_slot.tkb";
-use "kernel/boot/fdt.tkb";
+use "kernel/lib/boot_facts.tkb";
 use "kernel/mm/memory_map.tkb";
 use "kernel/printk/number.tkb";
 
@@ -62,7 +63,7 @@ must_use variant CheckedUsize {
     Value(usize);
     Overflow;
 }
-// Only the page tables needed to reach the DTB-backed allocator come from
+// Only the page tables needed to reach the runtime allocator come from
 // this compile-time pool. It is not the runtime allocator's capacity.
 const BOOTSTRAP_PAGE_COUNT: usize = 2048;
 
@@ -216,7 +217,8 @@ enum PageOwnerTag: u8 {
     // reading as Unowned while occupied a detectable invariant break
     // rather than an ordinary state.
     Unowned;
-    // A metadata slot whose physical page is outside the usable DTB map.
+    // A metadata slot whose physical page is outside the usable memory map
+    // or in one of its reserved ranges.
     // It is never linked into the free list and therefore never handed out.
     Unavailable;
     // kernel/mm/address_space.tkb's root, branch and leaf tables.
@@ -617,7 +619,7 @@ private unsafe fn page_frames_reclaim(frames: borrow PageFrameStore[fbc, fbo, fb
     }
 }
 
-private fn page_region_aligned_start(region: PhysicalMemoryRegion) -> usize {
+private fn page_region_aligned_start(region: BootMemoryRange) -> usize {
     let mut start: usize = region.base;
     if (start < usable_ram_start) { start = usable_ram_start; }
     if (start % PAGE_SIZE != 0) {
@@ -630,7 +632,7 @@ private fn page_region_aligned_start(region: PhysicalMemoryRegion) -> usize {
     return start;
 }
 
-private fn page_region_aligned_end(region: PhysicalMemoryRegion) -> usize {
+private fn page_region_aligned_end(region: BootMemoryRange) -> usize {
     return (region.base + region.size) -
            (region.base + region.size) % PAGE_SIZE;
 }
@@ -1541,7 +1543,7 @@ must_use variant PageAllocatorMemoryResult {
 
 // Unsafe: the caller shows that no other CPU has started, and that no page was
 // allocated from the memory that `memory` names.
-unsafe fn page_allocator_apply_memory(memory: FdtMemoryMap)
+unsafe fn page_allocator_apply_memory(memory: borrow &BootMemoryMap)
         -> PageAllocatorMemoryResult !{unsafe} {
     // Runtime memory discovery is still single-core boot construction.
     // The caller's condition: no other CPU has started.
@@ -1716,24 +1718,22 @@ private fn page_metadata_plan_invalid() -> PageMetadataPlan {
 
 // Size the runtime metadata from the discovered regions and put it at the
 // high end of the first extent that can hold it without overwriting the
-// live DTB or the bootstrap pages in use. Reads only; nothing is minted.
+// reserved ranges or the bootstrap pages in use. Reads only; nothing is
+// minted.
 private fn page_allocator_plan_metadata(boot: borrow region(PageMeta)[mb, mn],
-                                        memory: FdtMemoryMap)
+                                        memory: borrow &BootMemoryMap)
         -> PageMetadataPlan {
     // Runtime memory discovery is still single-core boot construction.
     // Keeping the pointer local makes the later guarded boundary explicit.
-    let region_count: usize = fdt_memory_region_count(memory);
+    let region_count: usize = boot_memory_map_region_count(memory);
     let mut total_pages: usize = 0;
     let mut region_index: usize = 0;
     while (region_index < region_count) {
-        match fdt_memory_region_at(memory, region_index) {
-            FdtMemoryRegionResult::Invalid => {
+        match boot_memory_map_region_at(memory, region_index) {
+            BootMemoryRangeResult::OutOfRange => {
                 return page_metadata_plan_invalid();
             }
-            FdtMemoryRegionResult::OutOfRange => {
-                return page_metadata_plan_invalid();
-            }
-            FdtMemoryRegionResult::Found(region) => {
+            BootMemoryRangeResult::Found(region) => {
                 let start: usize = page_region_aligned_start(region);
                 let end: usize = page_region_aligned_end(region);
                 if (start < end) {
@@ -1795,19 +1795,17 @@ private fn page_allocator_plan_metadata(boot: borrow region(PageMeta)[mb, mn],
     let metadata_span: usize = metadata_pages * PAGE_SIZE;
 
     // Put the runtime-sized metadata at the high end of the first extent
-    // that can hold it without overwriting the live DTB or bootstrap tables.
+    // that can hold it without overwriting a reserved range or the bootstrap
+    // tables.
     let mut metadata_base: usize = 0;
     let mut metadata_found: bool = false;
     region_index = 0;
     while (region_index < region_count && metadata_found == false) {
-        match fdt_memory_region_at(memory, region_index) {
-            FdtMemoryRegionResult::Invalid => {
+        match boot_memory_map_region_at(memory, region_index) {
+            BootMemoryRangeResult::OutOfRange => {
                 return page_metadata_plan_invalid();
             }
-            FdtMemoryRegionResult::OutOfRange => {
-                return page_metadata_plan_invalid();
-            }
-            FdtMemoryRegionResult::Found(region) => {
+            BootMemoryRangeResult::Found(region) => {
                 let start: usize = page_region_aligned_start(region);
                 let end: usize = page_region_aligned_end(region);
                 if (start < end && metadata_span <= end - start) {
@@ -1823,8 +1821,8 @@ private fn page_allocator_plan_metadata(boot: borrow region(PageMeta)[mb, mn],
                         }
                     }
                     if (overlaps_bootstrap == false &&
-                        fdt_blob_overlaps(memory, candidate,
-                                          metadata_span) == false) {
+                        boot_memory_map_reserved_overlaps(
+                            memory, candidate, metadata_span) == false) {
                         metadata_base = candidate;
                         metadata_found = true;
                     }
@@ -1850,7 +1848,8 @@ private fn page_allocator_fill_metadata(pool: borrow &mut BootPagePool,
         boot: borrow region(PageMeta)[bb, bn],
         metas: borrow region(PageMeta)[mb, mn],
         extents: borrow region(PageExtent)[eb, en],
-        memory: FdtMemoryMap, metadata_base: usize, metadata_span: usize,
+        memory: borrow &BootMemoryMap, metadata_base: usize,
+        metadata_span: usize,
         total_pages: usize, region_count: usize) -> bool !{unsafe} {
 
     pool.runtime_page_count = total_pages;
@@ -1862,14 +1861,11 @@ private fn page_allocator_fill_metadata(pool: borrow &mut BootPagePool,
     let mut index: usize = 0;
     let mut region_index: usize = 0;
     while (region_index < region_count) {
-        match fdt_memory_region_at(memory, region_index) {
-            FdtMemoryRegionResult::Invalid => {
+        match boot_memory_map_region_at(memory, region_index) {
+            BootMemoryRangeResult::OutOfRange => {
                 return false;
             }
-            FdtMemoryRegionResult::OutOfRange => {
-                return false;
-            }
-            FdtMemoryRegionResult::Found(region) => {
+            BootMemoryRangeResult::Found(region) => {
                 let start: usize = page_region_aligned_start(region);
                 let end: usize = page_region_aligned_end(region);
                 let mut physical: usize = start;
@@ -1893,7 +1889,8 @@ private fn page_allocator_fill_metadata(pool: borrow &mut BootPagePool,
                     meta.next_free = total_pages as u32;
                     meta.prev_free = total_pages as u32;
                     meta.physical = physical;
-                    if (fdt_blob_overlaps(memory, physical, PAGE_SIZE)) {
+                    if (boot_memory_map_reserved_overlaps(memory, physical,
+                                                          PAGE_SIZE)) {
                         meta.owner = PageOwnerTag::Unavailable;
                     } else if (physical >= metadata_base &&
                                physical < metadata_base + metadata_span) {

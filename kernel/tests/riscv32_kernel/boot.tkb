@@ -44,7 +44,8 @@ use "kernel/arch/@/kernel/ipi_reason.tkb";
 use "kernel/arch/@/kernel/irq_ordinary.tkb";
 use "kernel/arch/@/kernel/event_wait.tkb";
 use "kernel/lib/atomic_word.tkb";
-use "kernel/platform/soc_i9/memory.tkb";
+use "kernel/lib/boot_facts.tkb";
+use "kernel/platform/fdt_boot.tkb";
 use "kernel/arch/@/kernel/plic.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
 use "kernel/platform/soc_i9/mmu_layout.tkb";
@@ -888,20 +889,20 @@ fn event_check() {
 fn memory_check(dtb: usize) !{unsafe} {
     let mut found: bool = false;
     if (boot_dtb_address_read() == dtb) {
-        match platform_memory_detect() {
-            PlatformMemoryResult::Detected(memory) => {
-                match fdt_memory_region_at(memory, 0) {
-                    FdtMemoryRegionResult::Found(region) => {
+        let mut memory: BootMemoryMap;
+        match platform_memory_detect(&memory) {
+            BootMemoryResult::Filled => {
+                match boot_memory_map_region_at(&memory, 0) {
+                    BootMemoryRangeResult::Found(region) => {
                         found = region.base == KERNEL_RAM_VA &&
                             region.size == 0x800000 &&
-                            fdt_memory_region_count(memory) == 1;
+                            boot_memory_map_found_count(&memory) == 1;
                     }
-                    FdtMemoryRegionResult::Invalid => {}
-                    FdtMemoryRegionResult::OutOfRange => {}
+                    BootMemoryRangeResult::OutOfRange => {}
                 }
             }
-            PlatformMemoryResult::InvalidDtb => {}
-            PlatformMemoryResult::MissingMemory => {}
+            BootMemoryResult::Invalid => {}
+            BootMemoryResult::Missing => {}
         }
     }
     if (found == false) {

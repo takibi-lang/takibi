@@ -1,5 +1,6 @@
 use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/boot/fdt.tkb";
 use "kernel/kernel/fan_policy.tkb";
 use "kernel/kernel/online_cores.tkb";
 use "kernel/lib/boot_mark.tkb";

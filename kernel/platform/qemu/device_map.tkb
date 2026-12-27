@@ -10,6 +10,7 @@ use "kernel/drivers/serial/pl011.tkb";
 use "kernel/drivers/virtio_transport.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
 use "kernel/arch/@/kernel/irq_line.tkb";
+use "kernel/boot/fdt.tkb";
 use "kernel/platform/qemu/fan_absent.tkb";
 
 // QEMU `virt` puts its PL011 here; the bootstrap console uses it until the
