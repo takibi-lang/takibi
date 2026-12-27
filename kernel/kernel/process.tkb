@@ -4989,9 +4989,7 @@ private fn scheduled_process_probe_publish_ready(handle: ProcessHandle)
     let guard = process_run_lock();
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
     process_schedule_set_affinity(guard, &record.schedule, 1 << KERNEL_MAX_CORES);
-    process_state_probe_set(
-        &scheduled_process_record_live_locked(guard, handle).state,
-        ProcessSlotState::Ready);
+    process_state_probe_set(&record.state, ProcessSlotState::Ready);
     // Its mask names no CPU, so it belongs on no Ready queue (#2154).
     process_run_unlock(guard);
 }
