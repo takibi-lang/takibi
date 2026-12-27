@@ -4043,9 +4043,8 @@ private unsafe fn crash_snapshot_capture(slot: usize, frame_sp: usize, origin: u
     crash_snapshot_per_core[cpu].capture.far_el1 = mrs_far_el1();
     crash_snapshot_per_core[cpu].capture.elr_el1 = mrs_elr_el1();
     crash_snapshot_per_core[cpu].capture.spsr_el1 = mrs_spsr_el1();
-    // Each of the two reads one register.
-    crash_snapshot_per_core[cpu].capture.sp_el0 = unsafe { crash_snapshot_read_sp_el0() };
-    crash_snapshot_per_core[cpu].capture.tpidr_el0 = unsafe { crash_snapshot_read_tpidr_el0() };
+    crash_snapshot_per_core[cpu].capture.sp_el0 = crash_snapshot_read_sp_el0();
+    crash_snapshot_per_core[cpu].capture.tpidr_el0 = crash_snapshot_read_tpidr_el0();
     crash_snapshot_per_core[cpu].capture.ttbr0_el1 = crash_snapshot_read_user_root();
     crash_snapshot_per_core[cpu].capture.root_slot = process_slot_address(kernel_process_stopped_current_slot(cpu));
     crash_snapshot_per_core[cpu].capture.activity = kernel_activity_code_here();

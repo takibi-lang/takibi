@@ -128,12 +128,20 @@ extern fn kernel_current_sync_fail_stop(frame: sink FrameRef[process, level]) !{
 // kernel's existing AArch64 assembly boundary.  They are not general language
 // intrinsics: the only caller is exception_evidence.tkb while interrupts are
 // masked on the terminal path.
-extern fn crash_snapshot_read_sp_el0() -> usize;
+extern fn crash_snapshot_read_sp_el0_asm() -> usize;
+// Safe for every caller: it reads one register.
+inline fn crash_snapshot_read_sp_el0() -> usize !{unsafe} {
+    return unsafe { crash_snapshot_read_sp_el0_asm() };
+}
 // The EL1 stack pointer. Same boundary and the same reason as the reads
 // above -- SP is not a system register, so this cannot be an `mrs` at a
 // call site even if one wanted it to be.
 extern fn kernel_stack_read_sp_el1() -> usize;
-extern fn crash_snapshot_read_tpidr_el0() -> usize;
+extern fn crash_snapshot_read_tpidr_el0_asm() -> usize;
+// Safe for every caller: it reads one register.
+inline fn crash_snapshot_read_tpidr_el0() -> usize !{unsafe} {
+    return unsafe { crash_snapshot_read_tpidr_el0_asm() };
+}
 extern fn crash_snapshot_read_ttbr0_el1() -> usize;
 extern fn crash_snapshot_copy_saved_frame(frame: borrow FrameRef[process, level], output: borrow *usize);
 

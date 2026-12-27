@@ -31,8 +31,16 @@ extern fn rv_context_close(word: &AtomicWord, target: usize) -> usize;
 extern fn rv_context_swap_from_idle(word: &AtomicWord, target: usize) -> usize;
 extern fn ordinary_resume_from_irq_asm(target: usize) !{noreturn};
 extern fn kernel_stack_read_sp_riscv() -> usize;
+// Safe: it reads one register.
+inline fn context_stack_pointer() -> usize !{unsafe} {
+    return unsafe { kernel_stack_read_sp_riscv() };
+}
 extern fn el1_resume_probe_run(frame_address: usize, results: *usize);
 extern fn el1_resume_probe_landing_address_asm() -> usize;
+// Safe: it gives the address of a label.
+inline fn context_landing_address() -> usize !{unsafe} {
+    return unsafe { el1_resume_probe_landing_address_asm() };
+}
 
 const CONTEXT_STEP_SWAP: usize = 1;
 const CONTEXT_STEP_CLOSE: usize = 2;
@@ -62,7 +70,7 @@ fn context_on(sp: usize, top: usize) -> bool {
 
 fn context_after_switch(frame_sp: usize) !{unsafe} {
     atomic_word_store(&context_hook_frame, frame_sp);
-    if (context_masked() && context_on(unsafe { kernel_stack_read_sp_riscv() }, frame_sp)) {
+    if (context_masked() && context_on(context_stack_pointer(), frame_sp)) {
         atomic_word_store(&context_hook_ok, 1);
     }
 }
@@ -71,7 +79,7 @@ fn context_after_switch(frame_sp: usize) !{unsafe} {
 // context itself for the task and is resumed once the task swaps back.
 fn kernel_idle_block_reenter() !{noreturn, unsafe} {
     if (context_masked() == false ||
-            context_on(unsafe { kernel_stack_read_sp_riscv() }, boot_stack_top) == false) {
+            context_on(context_stack_pointer(), boot_stack_top) == false) {
         atomic_word_store(&context_idle_ok, 0);
     }
     if (atomic_word_load(&context_step) == CONTEXT_STEP_SWAP &&
@@ -109,7 +117,7 @@ fn context_frame_ok() -> bool !{unsafe} {
     let frame: usize = top - RISCV_TRAP_FRAME_BYTES;
     // The top of an array that only this check uses as a stack.
     unsafe {
-        frame_handmade_kernel(frame, 1, el1_resume_probe_landing_address_asm(),
+        frame_handmade_kernel(frame, 1, context_landing_address(),
                               CONTEXT_FRAME_STATE, CONTEXT_MARK_A0, CONTEXT_MARK_RA);
     }
     let mut seen: [usize; 6];

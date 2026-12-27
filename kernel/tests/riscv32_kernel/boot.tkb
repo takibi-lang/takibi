@@ -144,9 +144,18 @@ extern fn rv_probe_illegal();
 // The address must be mapped, or the load must be meant to fault.
 extern fn rv_probe_load(address: usize) -> usize;
 // The breakpoint probe's ebreak address (probes.S, #1894).
-extern fn rv_probe_breakpoint_address() -> usize;
+extern fn rv_probe_breakpoint_address_asm() -> usize;
+// Safe: it gives the address of a label.
+inline fn rv_probe_breakpoint_address() -> usize !{unsafe} {
+    return unsafe { rv_probe_breakpoint_address_asm() };
+}
 // The caller's s0 (probes.S, #1863).
-extern fn rv_frame_pointer() -> usize;
+extern fn rv_frame_pointer_asm() -> usize;
+// Safe for every caller: it reads one register. Inline, so s0 is the
+// caller's still.
+inline fn rv_frame_pointer() -> usize !{unsafe} {
+    return unsafe { rv_frame_pointer_asm() };
+}
 
 // The lines scripts/run_riscv32_kernel_qemutest.py expects, byte for byte.
 fn boot_line() -> []const u8 {
@@ -506,7 +515,7 @@ fn traps_check(dtb: FdtBlob) !{unsafe} {
         uart_puts(trap_s0_fail_line());
         stop();
     }
-    if (atomic_word_load(&breakpoint_return_address) != unsafe { rv_probe_breakpoint_address() }) {
+    if (atomic_word_load(&breakpoint_return_address) != rv_probe_breakpoint_address()) {
         uart_puts(trap_return_address_fail_line());
         stop();
     }
@@ -547,7 +556,7 @@ fn traps_check(dtb: FdtBlob) !{unsafe} {
 noinline fn frame_record_inner(outer_fp: usize) -> bool !{unsafe} {
     let fp: usize = caller_frame_address();
     let sp: usize = caller_stack_address();
-    if (fp != unsafe { rv_frame_pointer() } || fp % 16 != 0 || fp >= outer_fp) {
+    if (fp != rv_frame_pointer() || fp % 16 != 0 || fp >= outer_fp) {
         return false;
     }
     if (sp == 0 || sp % 16 != 0 || sp > frame_record_previous_address(fp)) {
@@ -560,7 +569,7 @@ noinline fn frame_record_inner(outer_fp: usize) -> bool !{unsafe} {
 }
 
 noinline fn frame_record_outer() -> bool !{unsafe} {
-    let fp: usize = unsafe { rv_frame_pointer() };
+    let fp: usize = rv_frame_pointer();
     return frame_record_inner(fp);
 }
 

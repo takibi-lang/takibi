@@ -34,8 +34,8 @@ rv_probe_breakpoint_ebreak:
 /* GitHub issue #1894: the breakpoint probe's ebreak address, the sepc its
  * trap frame must hold. */
     .balign 4
-    .globl rv_probe_breakpoint_address
-rv_probe_breakpoint_address:
+    .globl rv_probe_breakpoint_address_asm
+rv_probe_breakpoint_address_asm:
     la    a0, rv_probe_breakpoint_ebreak
     ret
 
@@ -49,8 +49,8 @@ rv_probe_illegal:
  * its own, so s0 is still the calling Takibi function's (its CFA under
  * frame-pointer=all), for boot.tkb's frame-record check. */
     .balign 4
-    .globl rv_frame_pointer
-rv_frame_pointer:
+    .globl rv_frame_pointer_asm
+rv_frame_pointer_asm:
     mv    a0, s0
     ret
 

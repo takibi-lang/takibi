@@ -774,8 +774,8 @@ kernel_current_sync_fail_stop:
     mov     x0, #0
     b       el1_exception_evidence_from_frame
 
-    .global crash_snapshot_read_sp_el0
-crash_snapshot_read_sp_el0:
+    .global crash_snapshot_read_sp_el0_asm
+crash_snapshot_read_sp_el0_asm:
     mrs     x0, sp_el0
     ret
 
@@ -787,8 +787,8 @@ kernel_stack_read_sp_el1:
     mov     x0, sp
     ret
 
-    .global crash_snapshot_read_tpidr_el0
-crash_snapshot_read_tpidr_el0:
+    .global crash_snapshot_read_tpidr_el0_asm
+crash_snapshot_read_tpidr_el0_asm:
     mrs     x0, tpidr_el0
     ret
 

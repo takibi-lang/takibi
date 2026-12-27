@@ -38,6 +38,10 @@ private fn terminal_probe_word(bytes: borrow [u8; 40..], field: {0..<4 as usize}
 // si_pid of the frame the kernel built, through TPIDR_EL0.
 extern fn sigchld_probe_arm(record: usize);
 extern fn sigchld_probe_handler_address_asm() -> usize;
+// Safe: it gives the address of a label.
+inline fn sigchld_probe_handler_address() -> usize !{unsafe} {
+    return unsafe { sigchld_probe_handler_address_asm() };
+}
 extern fn sigchld_probe_restorer_address_asm() -> usize;
 
 private fn terminal_probe_u64(bytes: borrow [u8; 32..], field: {0..<4 as usize},
@@ -268,7 +272,7 @@ fn terminal_probe() !{unsafe} {
         unsafe { sigchld_probe_arm(record as *u8 as usize); }
         let mut action: [u8; 32];
         for index: usize in 0..<32 { action[index] = 0; }
-        terminal_probe_u64(action as [u8; 32..], 0, unsafe { sigchld_probe_handler_address_asm() });
+        terminal_probe_u64(action as [u8; 32..], 0, sigchld_probe_handler_address());
         terminal_probe_u64(action as [u8; 32..], 1, 0x04000004);
         terminal_probe_u64(action as [u8; 32..], 2, unsafe { sigchld_probe_restorer_address_asm() });
         if (unsafe { svc5(134, 2, action as *u8 as usize, 0, 8, 0) } != 0) { terminal_probe_fail(src_loc()); }
