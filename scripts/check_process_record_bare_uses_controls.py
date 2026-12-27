@@ -81,6 +81,14 @@ def main() -> int:
             parts, "private part: ProcessFamilyPart;", "part: ProcessFamilyPart;"),
         "public time part": replace_once(
             parts, "private part: ProcessTimePart;", "part: ProcessTimePart;"),
+        "public wait part": replace_once(
+            parts, "private part: ProcessWaitPart;", "part: ProcessWaitPart;"),
+        "public wait reason": replace_once(
+            parts, "private reason: Atomic(ProcessWaitReason);",
+            "reason: Atomic(ProcessWaitReason);"),
+        "wait field without the guard": replace_in_function(
+            parts, "fn process_wait_status_ptr(",
+            "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
         "public family flag": replace_once(
             parts, "private orphaned: AtomicWord;", "orphaned: AtomicWord;"),
         "family field without the guard": replace_in_function(

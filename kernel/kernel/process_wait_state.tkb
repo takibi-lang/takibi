@@ -1,0 +1,256 @@
+// What a process waits for, and what a syscall keeps for its rerun (GitHub
+// issue #2135; process_signal_state.tkb has the rule and the shape). Private
+// fields are private to a file, so other files reach these only as below.
+//
+// - ProcessWaitPart is what the run lock protects: a waker names the waiter
+//   in it, from any CPU. Every view takes the guard of that lock, so a record
+//   view made without the lock, such as the running process's own, cannot
+//   name a field of it.
+// - ProcessWaitDecision is the wait that a syscall has decided on: its
+//   reason, its deadline and what the deadline answers. The running process
+//   writes it on its way to a block, with no lock. A waker reads and writes
+//   it under the run lock, when the process is Blocked or has just been made
+//   Ready. So each value is an atomic cell. The reads take nothing; a write
+//   takes the run guard, or the proof of being that running process.
+//
+// Order between CPUs for the decision. The running process stores before it
+// publishes Blocked in a hold of the run lock, and a waker looks at a waiter
+// only in a later hold. So the lock orders the stores before the waker's
+// reads, as it did before the values were cells. A waker's stores are made in
+// a hold that comes before the one in which a CPU starts the process. The
+// cells add no order of their own; they make the accesses defined.
+//
+// Current limitations, which nothing here enforces:
+//
+// - Inside this file a function could still name `part` or a cell through a
+//   record it reached with another authority; that is checked by reading.
+// - The guard does not say which record: a function that has it can name any
+//   process. All records are under that one lock, so this is not a race.
+// - A holder of the run lock can write the decision of a process that runs.
+//   That is a wrong wait, not a data race; the wakers ask for the Blocked
+//   state first, which is checked by reading and by the wait models.
+// - The reader for the debugger trusts MachineStopped: a CPU that did not
+//   stop may be writing.
+use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/process_wait.tkb";
+use "kernel/kernel/futex_wait.tkb";
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/atomic_enum.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
+
+struct ProcessWaitPart {
+    // The set a blocked rt_sigtimedwait accepts, which belongs to the
+    // process whose frame is parked, not to the syscall dispatcher globally.
+    sigwait_set: u64;
+    // GitHub issue #302: wait4()'s status pointer, owned per process so that
+    // a multi-level concurrent wait4() chain delivers each blocked parent's
+    // own status pointer. Only the delivery of a ChildExit wait reads it, and
+    // every wait4 that blocks writes it first; it keeps that value until the
+    // next one, which is what the crash report then prints.
+    wait4_status_ptr: usize;
+    // GitHub issue #550: the pid wait4 is waiting for, as the syscall
+    // received it (all ones for "any child"). The Blocked publication
+    // re-checks that child: "is any child a zombie" would spin a wait4(X)
+    // beside an uncollected sibling Y.
+    wait4_pid: usize;
+    // GitHub issue #1042: the pipe (its pool address) this process decided
+    // to wait on, recorded while it held that pipe's lock
+    // (kernel_process_pipe_wait_prepare), and 0 once a wake for that pipe
+    // has found it (kernel_process_pipe_wake). The Blocked publication
+    // re-checks it: 0 there means the wake came first, and the call reruns
+    // instead of sleeping.
+    pipe_wait: usize;
+    // GitHub issue #1957 slice 2b: ppoll's in-place sleep (PollTable).
+    // poll_triggered is set by a wait-queue walk that found this process
+    // registered (kernel_process_poll_wake), Linux's pwq->triggered; the
+    // poller clears it before each pass, and the Blocked publication
+    // re-checks it. poll_walk_woke says the walk, not a tick or a signal,
+    // ended the last sleep (evidence only).
+    poll_triggered: bool;
+    poll_walk_woke: bool;
+    ext2_wait_key: TaskMutexWaitKey;
+    // GitHub issue #2374: the word this thread waits for (futex.tkb).
+    futex: FutexWait;
+    // GitHub issue #392: kernel/kernel/syscall.tkb's own per-process state,
+    // which had nowhere to live but an array keyed by the record's slot. It
+    // is reached through process.tkb's accessors by slot; that file still
+    // owns every decision made with it.
+    uart_block_delivery: UartBlockDelivery;
+    clone_file_state: CloneFileState;
+    // Syscall policy belonging to this process, kept on each record so it
+    // survives core migration.
+    init_signal_wait_logged: bool;
+}
+
+struct ProcessWaitCell {
+    private part: ProcessWaitPart;
+}
+
+// What the process running a syscall has decided to block on, read back by
+// the block that follows. Separate from the state's wait, so a decision that
+// is abandoned leaves nothing behind for a scheduler to trust (#603).
+struct ProcessWaitDecision {
+    private reason: Atomic(ProcessWaitReason);
+    // Absolute generic-counter deadline for nanosleep/clock_nanosleep, a
+    // finite ppoll and a timed futex wait. Meaningful only while the
+    // published wait is one a tick ends.
+    private deadline_ticks: AtomicU64Cell;
+    // What an expired Deadline wait answers, or a PROCESS_DEADLINE_RERUN
+    // mark.
+    private deadline_result: AtomicWord;
+}
+
+// The accessors: the only functions that return a part.
+
+inline fn scheduled_process_wait_live_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        handle: ProcessHandle)
+        -> &mut ProcessWaitPart @ &scheduled_process_run_lock !{unsafe} {
+    return &scheduled_process_record_live_locked(guard, handle).wait.part;
+}
+
+// The same for a record that a walk over the slots found.
+inline fn scheduled_process_wait_found(
+        found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
+        -> &mut ProcessWaitPart @ &scheduled_process_run_lock !{unsafe} {
+    return &scheduled_process_record_found(found, guard).wait.part;
+}
+
+// For a record that the caller has already, one field at a time, as the
+// family links are copied (process_family_state.tkb). However the record was
+// reached, the guard is what these ask for.
+inline fn process_wait_status_ptr(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessWaitCell) -> usize {
+    return cell.part.wait4_status_ptr;
+}
+
+inline fn process_wait_uart_block_delivery(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessWaitCell) -> UartBlockDelivery {
+    return cell.part.uart_block_delivery;
+}
+
+inline fn process_wait_ext2_key_registered(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessWaitCell) -> bool {
+    return cell.part.ext2_wait_key.domain != TaskMutexWaitDomain::None;
+}
+
+inline fn process_wait_clear_sigwait_set(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell) {
+    cell.part.sigwait_set = 0;
+}
+
+inline fn process_wait_set_poll_triggered(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell) {
+    cell.part.poll_triggered = true;
+}
+
+inline fn process_wait_set_poll_walk_woke(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell) {
+    cell.part.poll_walk_woke = true;
+}
+
+// What a syscall keeps of one process, as a new process has it: for a
+// whole-world reset of syscall state.
+fn process_wait_reset_syscall_state(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell) {
+    cell.part.uart_block_delivery = UartBlockDelivery::Scalar;
+    let mut fresh: CloneFileState = { false };
+    cell.part.clone_file_state = fresh;
+    cell.part.init_signal_wait_logged = false;
+}
+
+// The wait and the decision as a zeroed record has them, for a record that is
+// removed in this hold.
+fn process_wait_reset(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell,
+        decision: borrow &ProcessWaitDecision) {
+    process_wait_decision_set_reason_locked(guard, decision, ProcessWaitReason::None);
+    atomic_u64_cell_store(&decision.deadline_ticks, 0);
+    atomic_word_store(&decision.deadline_result, 0);
+    cell.part.sigwait_set = 0;
+    cell.part.poll_triggered = false;
+    cell.part.poll_walk_woke = false;
+    cell.part.wait4_status_ptr = 0;
+    cell.part.wait4_pid = 0;
+    cell.part.pipe_wait = 0;
+    cell.part.ext2_wait_key.domain = TaskMutexWaitDomain::None;
+    process_wait_reset_syscall_state(guard, cell);
+}
+
+// The decision. It is read by whoever can name the record.
+inline fn process_wait_decision_reason(
+        decision: borrow &ProcessWaitDecision) -> ProcessWaitReason {
+    let cell: &Atomic(ProcessWaitReason) = &decision.reason;
+    return atomic_enum_load(cell);
+}
+
+inline fn process_wait_decision_deadline_ticks(
+        decision: borrow &ProcessWaitDecision) -> u64 {
+    return atomic_u64_cell_load(&decision.deadline_ticks);
+}
+
+inline fn process_wait_decision_deadline_result(
+        decision: borrow &ProcessWaitDecision) -> usize {
+    return atomic_word_load(&decision.deadline_result);
+}
+
+// A waker's writes, and those of the running process inside a hold.
+inline fn process_wait_decision_set_reason_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        decision: borrow &ProcessWaitDecision, reason: ProcessWaitReason) {
+    let cell: &Atomic(ProcessWaitReason) = &decision.reason;
+    atomic_enum_store(cell, reason);
+}
+
+inline fn process_wait_decision_set_deadline_ticks_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        decision: borrow &ProcessWaitDecision, ticks: u64) {
+    atomic_u64_cell_store(&decision.deadline_ticks, ticks);
+}
+
+inline fn process_wait_decision_set_deadline_result_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        decision: borrow &ProcessWaitDecision, result: usize) {
+    atomic_word_store(&decision.deadline_result, result);
+}
+
+// The running process's own writes, with no lock. Each finds the record from
+// the proof, so it cannot be given the decision of another process.
+fn process_wait_decision_set_reason(
+        running: borrow ProcessCurrent[process, ProcessState::Running],
+        reason: ProcessWaitReason) {
+    let record: &mut ProcessRecord = scheduled_process_record_current(running);
+    let cell: &Atomic(ProcessWaitReason) = &record.decision.reason;
+    atomic_enum_store(cell, reason);
+}
+
+fn process_wait_decision_set_deadline_result(
+        running: borrow ProcessCurrent[process, ProcessState::Running],
+        result: usize) {
+    atomic_word_store(&scheduled_process_record_current(running).decision.deadline_result,
+                      result);
+}
+
+fn process_wait_decision_set_deadline(
+        running: borrow ProcessCurrent[process, ProcessState::Running],
+        ticks: u64, result: usize) {
+    let record: &mut ProcessRecord = scheduled_process_record_current(running);
+    atomic_u64_cell_store(&record.decision.deadline_ticks, ticks);
+    atomic_word_store(&record.decision.deadline_result, result);
+}
+
+// For the debugger: no CPU runs, so none is in a hold of the run lock.
+fn process_wait_status_ptr_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+                                   cell: borrow &ProcessWaitCell) -> usize {
+    return cell.part.wait4_status_ptr;
+}

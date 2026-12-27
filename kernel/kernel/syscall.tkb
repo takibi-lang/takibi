@@ -3664,7 +3664,7 @@ fn syscall_io_action(current_authority: borrow ProcessCurrent[current_process, P
         SyscallIoResult::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallIoResult::Transferred(count) => { return SyscallAction::Resume(count); }
         SyscallIoResult::NetWait => {
-            kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::NetRx, 0);
+            kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::NetRx);
             return SyscallAction::Block;
         }
         SyscallIoResult::UartWait => {
@@ -3673,13 +3673,13 @@ fn syscall_io_action(current_authority: borrow ProcessCurrent[current_process, P
             scheduled_process_set_uart_block_delivery(
                 delivery_guard, process_slot, UartBlockDelivery::Read);
             process_run_unlock(delivery_guard);
-            kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::UartRx, 0);
+            kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::UartRx);
             return SyscallAction::Block;
         }
         SyscallIoResult::InterruptWait => { return SyscallAction::WaitInterrupt; }
         SyscallIoResult::TerminalWait => { return syscall_terminal_write_wait(current_authority); }
         SyscallIoResult::PipeWait => {
-            kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::Pipe, 0);
+            kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::Pipe);
             return SyscallAction::Block;
         }
         SyscallIoResult::PipeBroken => {
@@ -3924,7 +3924,7 @@ private fn syscall_pipe_poll_wait_owned(current_authority: borrow ProcessCurrent
     } else {
         pipe_put_waiting(owner);
     }
-    kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::Pipe, 0);
+    kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::Pipe);
     return SyscallAction::Block;
 }
 
@@ -4198,7 +4198,7 @@ fn syscall_terminal_write_wait(current_authority: borrow ProcessCurrent[current_
     // lock and the TX wake scan use the same UartTx wait reason.
     uart_user_write_note_wait();
     uart_user_write_note_sleep();
-    kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::UartTx, 0);
+    kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::UartTx);
     return SyscallAction::Block;
 }
 
@@ -6001,7 +6001,7 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
             // expires. Either rerun drives the sockets again (#1951).
             if (ready_count == 0 && socket_wait && timeout_address == 0) {
                 kernel_process_current_set_pending_block(current_authority,
-                    ProcessWaitReason::NetRx, 0);
+                    ProcessWaitReason::NetRx);
                 return SyscallAction::Block;
             }
             if (ready_count == 0 && socket_wait) {
@@ -6052,7 +6052,7 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                             UartBlockDelivery::Read);
                         process_run_unlock(delivery_guard);
                         kernel_process_current_set_pending_block(current_authority,
-                            ProcessWaitReason::UartRx, 0);
+                            ProcessWaitReason::UartRx);
                         // The ash lane's /bin/ppoll-probe types its byte
                         // only after this line, so a kernel that retried
                         // the ppoll in EL1 instead leaves that probe waiting.
@@ -7504,9 +7504,7 @@ private fn syscall_wait_child(frame: MaybeFrame,
         // this CPU, as every other wait already did; the child's
         // exit re-check in kernel_process_block_would_miss is what
         // made that safe for ChildExit.
-        kernel_process_current_set_pending_block(current_authority,
-            ProcessWaitReason::ChildExit, stat_addr);
-        kernel_process_current_set_wait4_pid(current_authority, upid);
+        kernel_process_current_prepare_child_wait(current_authority, stat_addr, upid);
         workload_peer_wait_note(true);
         return syscall_finish_current(frame, SyscallAction::Block, current_authority);
     }
@@ -7531,10 +7529,9 @@ private fn syscall_waitid(frame: MaybeFrame,
 fn kernel_syscall_wait4_deliver(
         parent: borrow ScheduledProcessOwner[process],
         resuming: borrow ProcessCurrent[process, ProcessState::Running],
-        frame: borrow FrameRef[process, ExceptionLevel::El0], reaped_pid: usize) !{unsafe} {
+        frame: borrow FrameRef[process, ExceptionLevel::El0], reaped_pid: usize,
+        wait4_status_ptr: usize) !{unsafe} {
     let mut parent_slot: ProcessSlot = scheduled_process_owner_slot(parent);
-    let wait4_status_ptr: usize =
-        scheduled_process_record_wait4_status_ptr_owned(parent);
     let mut status_word: usize = 0;
     if (syscall_is_waitid(syscall_number_canonical(frame_syscall_number(frame)))) {
         let end: ProcessEnd = kernel_process_child_exit_status_for(parent_slot, reaped_pid);
@@ -7680,7 +7677,7 @@ must_use variant KernelUartDeliveryResult { Consumed; RetryRead; }
 // byte directly into x0. Keeping the IRQ path away from user memory also
 // preserves its no-unsafe effect contract.
 fn kernel_syscall_uart_deliver(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         waiter: borrow ScheduledProcessOwner[process],
         frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize)
         -> KernelUartDeliveryResult !{interrupt} {
@@ -7881,7 +7878,7 @@ unsafe fn kernel_syscall_block_return(frame_sp: usize) !{unsafe} {
                 scheduled_process_uart_block_delivery(retry_guard, retry_slot);
             if (reason == ProcessWaitReason::ChildExit) {
                 kernel_process_current_set_pending_block_locked(
-                    retry_guard, ProcessWaitReason::None, 0);
+                    retry_guard, ProcessWaitReason::None);
             }
             process_run_unlock(retry_guard);
             let uart_read_prepared: bool =
@@ -9115,7 +9112,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                             }
                             TcpConnectionTryTakeResult::Busy => {
                                 kernel_process_current_set_pending_block(current_authority,
-                                    ProcessWaitReason::NetRx, 0);
+                                    ProcessWaitReason::NetRx);
                                 return SyscallAction::Block;
                             }
                             TcpConnectionTryTakeResult::Ready(owner) => {
@@ -9145,7 +9142,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
             ListenerOldestReady::None => {
                 if (serviced) {
                     kernel_process_current_set_pending_block(current_authority,
-                        ProcessWaitReason::NetRx, 0);
+                        ProcessWaitReason::NetRx);
                     return SyscallAction::Block;
                 }
                 serviced = true;
@@ -9157,7 +9154,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                     KernelListenerService::PoolFull => { pool_full = true; }
                     KernelListenerService::NoCapability => {
                         kernel_process_current_set_pending_block(current_authority,
-                            ProcessWaitReason::NetRx, 0);
+                            ProcessWaitReason::NetRx);
                         return SyscallAction::Block;
                     }
                     KernelListenerService::Conflict => {
@@ -9178,7 +9175,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
         }
     }
     kernel_process_current_set_pending_block(current_authority,
-        ProcessWaitReason::NetRx, 0);
+        ProcessWaitReason::NetRx);
     return SyscallAction::Block;
 }
 
@@ -13931,7 +13928,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     }
                     MaybeFrame::Frame(entry) => {
                         kernel_process_current_set_pending_block(
-                            before, ProcessWaitReason::Ext2ReaderAdmission, 0);
+                            before, ProcessWaitReason::Ext2ReaderAdmission);
                         return syscall_finish_current(
                             MaybeFrame::Frame(entry), SyscallAction::Block, before);
                     }
@@ -14017,12 +14014,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
             TestControlAnswer::BlockNetRx => {
                 kernel_process_current_set_pending_block(current_authority,
-                    ProcessWaitReason::NetRx, 0);
+                    ProcessWaitReason::NetRx);
                 return syscall_finish_current(frame, SyscallAction::Block, current_authority);
             }
             TestControlAnswer::BlockUartRx => {
                 kernel_process_current_set_pending_block(current_authority,
-                    ProcessWaitReason::UartRx, 0);
+                    ProcessWaitReason::UartRx);
                 return syscall_finish_current(frame, SyscallAction::Block, current_authority);
             }
         }

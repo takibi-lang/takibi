@@ -228,7 +228,7 @@ WINDOWS = {
                  "fn kernel_process_block_wait4(current_authority: ProcessCurrent[current_process, ProcessState::Running], current: borrow FrameRef[process, level])\n"
                  "        -> BlockSwitch {\n",
                  False),
-        # wait4's decision lives in pending_block_reason now, and the wait
+        # wait4's decision lives in the record's decision cell now, and the wait
         # is the payload of the state that has it, so an abandoned block
         # leaves nothing and no transition can leave a Running process
         # holding ChildExit. The reverted kernel needs a writer inside the
@@ -240,7 +240,7 @@ WINDOWS = {
             ("kernel/syscall.tkb",
              "            if (reason == ProcessWaitReason::ChildExit) {\n"
              "                kernel_process_current_set_pending_block_locked(\n"
-             "                    retry_guard, ProcessWaitReason::None, 0);\n"
+             "                    retry_guard, ProcessWaitReason::None);\n"
              "            }\n",
              ""),
             ("kernel/process_wait.tkb",
@@ -251,14 +251,14 @@ WINDOWS = {
              "\n"
              "// A wake leaves nothing pending.\n"),
             ("kernel/process.tkb",
-             "            .pending_block_reason = reason;\n",
-             "            .pending_block_reason = reason;\n"
-             "        // The reverted kernel marks a wait4 continuation on a\n"
-             "        // process that is still Running.\n"
-             "        if (reason == ProcessWaitReason::ChildExit) {\n"
+             "            process_wait_decision_set_reason(current_authority,\n"
+             "                                             ProcessWaitReason::ChildExit);\n",
+             "            process_wait_decision_set_reason(current_authority,\n"
+             "                                             ProcessWaitReason::ChildExit);\n"
+             "            // The reverted kernel marks a wait4 continuation on a\n"
+             "            // process that is still Running.\n"
              "            process_state_reverted_mark(\n"
-             "                &scheduled_process_record_current(current_authority).state);\n"
-             "        }\n"),
+             "                &scheduled_process_record_current(current_authority).state);\n"),
         ],
     },
     # GitHub issue #635: no window and no spin -- a control only. A terminal

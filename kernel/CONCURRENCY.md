@@ -646,6 +646,16 @@ run lock. Whether the process has a parent, is an orphan and has a child are
 atomic cells: the process reads them of itself with no lock, on a tick and on
 a syscall return, and they are written only with the guard.
 
+What a waker names a waiter by (the pipe, the futex word, the ext2 key, the
+poll mark, the signal set, wait4's pid and status pointer) and what a syscall
+keeps for its rerun are in `ProcessWaitPart` under the run lock
+(`kernel/kernel/process_wait_state.tkb`). The wait a syscall has decided on is
+apart from it: the reason, the deadline and what the deadline answers are
+atomic cells. The running process writes them with no lock on its way to a
+block; a waker reads and writes them under the run lock, when the process is
+Blocked or just made Ready. The lock orders the two: the process publishes
+Blocked in a hold that comes after its stores.
+
 The handle of a process's address-space backing is in its record twice
 (`kernel/kernel/process_backing_state.tkb`). One copy is read under the run
 lock, by whoever has a slot or a pid. The other is read by the process
