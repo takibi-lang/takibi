@@ -3988,3 +3988,13 @@ in process.tkb gain an effect word and no code. Section sizes are the
 same on all four images, both production images are byte-identical, and
 usable_ram_start does not move. riscv32 images not measured. No pool, stack,
 allocation class or lifetime changes. Adopted.
+
+## 2026-12-27 #2735: the user data abort runs with IRQs open (linked images)
+
+Against 96775726c, scripts/space_delta.py. The data-abort entry opens IRQs and
+leaves through kernel_syscall_resume_return, and irq_mask_reset_el0 is no longer
+an assembly entry. Text is 164 bytes smaller on all four images; data and BSS
+keep their sizes, and usable_ram_start does not move. riscv32 images not
+measured. No pool, stack, allocation class or lifetime changes. The path can now
+take one nested IRQ frame on the process's kernel stack, as a syscall does.
+Adopted.
