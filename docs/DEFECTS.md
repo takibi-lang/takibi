@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3056 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3060 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 400 |
+| class `worker-slip` (a slip in a worker's own procedure) | 403 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 168 |
 
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 793 |
 | linux_user | 26 |
 | model | 54 |
-| test | 564 |
+| test | 565 |
 | tooling | 662 |
 | docs | 107 |
 | hardware | 14 |
@@ -99,7 +99,7 @@ every total and trend below leaves them out.
 | compiler-lint | 36 |
 | runtime-check | 11 |
 | test | 873 |
-| qemu | 63 |
+| qemu | 64 |
 | hardware | 63 |
 | review | 1780 |
 | design | 11 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 33 |
 | model check | 70 |
 | build check | 857 |
-| test | 743 |
+| test | 744 |
 | none | 654 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 405 | 244 | 8 | 11 | 163 | 288 | 31 | 6 | 10 | 0 | 0 | 1166 |
+| 2026-12 | 405 | 244 | 8 | 11 | 164 | 288 | 31 | 6 | 10 | 0 | 0 | 1167 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 13 | 20 | 2 | 260 | 18 | 27 | 825 | 1 | 1166 |
+| 2026-12 | 13 | 20 | 2 | 260 | 19 | 27 | 825 | 1 | 1167 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 290 | 22 | 13 | 307 | 364 | 170 | 1166 |
+| 2026-12 | 290 | 22 | 13 | 307 | 365 | 170 | 1167 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1139,3 +1139,7 @@ every total and trend below leaves them out.
 | D5444 | 2026-12-27 | tooling | a GDB helper of the peer-exit lane still read affinity_mask as a member of ProcessRecord after the field had moved into a part, so every QEMU kernel lane stopped at the build checks | build check | #2135 |
 | D5580 | 2026-12-27 | not-a-defect | kernelcheck-qemu failed with No space left on device while the disk of a shared host was nearly full; it passed when run again with space | none | #2135 |
 | D5581 | 2026-12-27 | worker-slip | a removal of a test log directory was appended to a test command and the permission rules refused the whole command; nothing was removed | none | #2135 |
+| D5700 | 2026-12-27 | test | the rollover and STARVED gdb checks attached to a guest that ran from the moment the check connected its UART; on a loaded host it was past core 1's bring-up waits, or the whole boot, before the breakpoints existed, so they did not stop core 0 or held it in the wait for another core | test | #2752 |
+| D5701 | 2026-12-27 | worker-slip | a delayed-attach run set the QEMU port offset to another worktree's port block without reading the block registry | none | #2752 |
+| D5702 | 2026-12-27 | worker-slip | a repro loop started on kernel images while the build that writes them was still running; 51 runs failed in 0 s on a missing ext2.img and were discarded | none | #2752 |
+| D5703 | 2026-12-27 | worker-slip | a new script that a cacheable lane runs was committed without the lane's cache key being regenerated, because the commit was made before make langcheck | build check | #2752 |
