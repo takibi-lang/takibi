@@ -1777,11 +1777,24 @@ let invalidate_place_projections name =
     && not (key_has_index_ref name key)
   ) !place_static_identities
 
-(* A loop's text runs again after an assignment that stands below it (#2284):
-   no identity from before the loop holds for a name that the loop assigns. *)
+(* The argument positions that a function of this name lends as `borrow mut`.
+   The callee writes the fields of the caller's owner there, and the call has
+   no `&` and no assignment that says so. *)
+let mutably_lending : int list StringMap.t ref = ref StringMap.empty
+
+(* A loop's text runs again after an assignment or a `borrow mut` call that
+   stands below it (#2284): no identity from before the loop holds for a name
+   that the loop writes so. *)
 let forget_places_assigned_in (loop : Ast.stmt) =
   Cas_load_rule.iter_stmt (fun e -> match e.Ast.desc with
     | Ast.Assign ({ desc = Var name; _ }, _) -> invalidate_place_projections name
+    | Ast.Call (callee, args) ->
+        let positions = Option.value ~default:[]
+          (StringMap.find_opt callee !mutably_lending) in
+        List.iteri (fun i (arg : Ast.expr) -> match arg.desc with
+          | Ast.Var name when List.mem i positions ->
+              invalidate_place_projections name
+          | _ -> ()) args
     | _ -> ()) loop
 
 (* A singleton parameter introduces a static name for the runtime argument.
@@ -9098,6 +9111,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              | StructLit _ -> infer_expr senv eenv tyenv fenv arg
              | _ -> check_expr senv eenv tyenv fenv arg pt
            ) args param_tys in
+           (* The callee may have written the fields of what it was lent, so
+              no identity that reads them holds after the call. *)
+           List.iter (fun (name, _) -> invalidate_place_projections name)
+             mutable_places;
            if fname = "region_pool_grow" then
              check_pool_grow e.loc param_tys args;
            (match Hashtbl.find_opt function_where target with
@@ -12616,6 +12633,7 @@ let reset_compilation_state () =
   (* Set per function, but read by the globals' initializers too. *)
   value_static_identities := StringMap.empty;
   place_static_identities := StringMap.empty;
+  mutably_lending := StringMap.empty;
   unwritten_params := StringSet.empty;
   global_align_bytes_baseline := StringMap.empty;
   var_align_bytes := StringMap.empty;
@@ -15593,6 +15611,18 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         StringMap.add (overload_key name params) (List.map snd params) modes
     | _ -> modes
   ) StringMap.empty prog;
+  mutably_lending := List.fold_left (fun lending (name, params) ->
+    List.fold_left (fun (i, lending) (_, ty) ->
+      i + 1,
+      match ty with
+      | Some (Ast.TypeBorrowMut _) ->
+          StringMap.update name (fun positions ->
+            Some (i :: Option.value positions ~default:[])) lending
+      | _ -> lending) (0, lending) params |> snd
+  ) StringMap.empty (List.filter_map (function
+    | Ast.FuncDef f -> Some (f.name, f.params)
+    | Ast.ExternFuncDef (name, params, _, _, _) -> Some (name, params)
+    | _ -> None) prog);
   (* Pass 3: infer function bodies.
      GitHub issue #327 Stage 1: each FuncDef's own infer_func call is fully
      self-contained here -- senv/eenv/fenv/genv are all closed-over/fixed

@@ -23794,6 +23794,48 @@ let codegen_tests = [
             let h = ab_lock(&ab_slots[x.i].m); ab_unlock(h, &ab_slots[x.i].m);
           }") ());
 
+  (* A `borrow mut` callee writes the caller's owner, and the call names no
+     `&`: the identity of a lock selected by a field of the owner ends at the
+     call, and at the head of a loop that has such a call. *)
+  Alcotest.test_case
+    "#2136: a lock identity ends when a borrow mut callee can write its index"
+    `Quick
+    (fun () ->
+       let base =
+         "linear view AbG[l: addr];
+          struct AbSlot { m: i32; }
+          linear struct AbPos[p: usize] { i: {0..<4 as usize}; private gen: usize @ p; }
+          fn ab_lock(m: *i32 @ l) -> AbG[l] { return view AbG[l]; }
+          fn ab_use(g: borrow AbG[l], m: *i32 @ l) {}
+          fn ab_drop(g: sink AbG[l]) {}
+          fn ab_pos(g: usize @ p) -> AbPos[p] !{unsafe} { let mut o: AbPos[p] = unsafe { { 0, g } }; return o; }
+          fn ab_move(o: borrow mut AbPos[p]) { o.i = 3; }
+          fn ab_end(o: sink AbPos[p]) {}
+          fn ab_f() {
+            let mut ab_slots: [AbSlot; 4] = {{0}, {0}, {0}, {0}};
+            let mut o = ab_pos(7); " in
+       let bad body = expect_type_error "static value mismatch"
+         (base ^ body ^ " }") () in
+       bad "let g = ab_lock(&ab_slots[o.i].m); ab_move(o);
+            ab_use(g, &ab_slots[o.i].m); ab_drop(g); ab_end(o);";
+       bad "let g = ab_lock(&ab_slots[o.i].m); let mut n: usize = 0;
+            while (n < 2) { ab_use(g, &ab_slots[o.i].m); ab_move(o); n = n + 1; }
+            ab_drop(g); ab_end(o);";
+       bad "let g = ab_lock(&ab_slots[o.i].m);
+            for n: usize in 0..<2 { ab_use(g, &ab_slots[o.i].m); ab_move(o); }
+            ab_drop(g); ab_end(o);";
+       expect_ok (base ^
+         "let g = ab_lock(&ab_slots[o.i].m); ab_use(g, &ab_slots[o.i].m);
+          ab_drop(g); ab_move(o);
+          let h = ab_lock(&ab_slots[o.i].m); ab_use(h, &ab_slots[o.i].m);
+          ab_drop(h);
+          let mut n: usize = 0;
+          while (n < 2) {
+            let k = ab_lock(&ab_slots[o.i].m); ab_use(k, &ab_slots[o.i].m);
+            ab_drop(k); ab_move(o); n = n + 1;
+          }
+          ab_end(o); }") ());
+
   (* #2097: the known-empty fact of a place reached through an accessor. *)
   Alcotest.test_case
     "#1714/#2097: a place known empty through an accessor ends when an \
