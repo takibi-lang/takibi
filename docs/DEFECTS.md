@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3049 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3053 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 398 |
+| class `worker-slip` (a slip in a worker's own procedure) | 399 |
 | class `not-a-defect` (the row records no defect) | 83 |
 | `duplicate_of` set (a later copy of an earlier row) | 168 |
 
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 658 |
-| kernel | 791 |
+| kernel | 793 |
 | linux_user | 26 |
 | model | 54 |
 | test | 564 |
-| tooling | 660 |
+| tooling | 661 |
 | docs | 107 |
 | hardware | 14 |
 | other | 35 |
@@ -98,20 +98,20 @@ every total and trend below leaves them out.
 | type-error | 76 |
 | compiler-lint | 36 |
 | runtime-check | 11 |
-| test | 870 |
+| test | 872 |
 | qemu | 63 |
 | hardware | 63 |
-| review | 1779 |
+| review | 1780 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 555 |
+| type system | 556 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 854 |
+| build check | 856 |
 | test | 743 |
 | none | 654 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 405 | 242 | 8 | 11 | 163 | 286 | 31 | 6 | 10 | 0 | 0 | 1162 |
+| 2026-12 | 405 | 244 | 8 | 11 | 163 | 287 | 31 | 6 | 10 | 0 | 0 | 1165 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 13 | 20 | 2 | 257 | 18 | 27 | 824 | 1 | 1162 |
+| 2026-12 | 13 | 20 | 2 | 259 | 18 | 27 | 825 | 1 | 1165 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 289 | 22 | 13 | 304 | 364 | 170 | 1162 |
+| 2026-12 | 290 | 22 | 13 | 306 | 364 | 170 | 1165 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1132,3 +1132,7 @@ every total and trend below leaves them out.
 | D5344 | 2026-12-27 | tooling | check_slot_pool_entries.py and check_flag_guarded_fields.py walked kernel/ through a loop variable and read kernel/build, where the riscv32 controls leave planted copies; in a worktree with that output they exceeded the 2000 ms member CPU budget of langcheck on a loaded host and the lane was red | build check | #1686 |
 | D5345 | 2026-12-27 | other | one control of riscv32-kernel-qemu-controls ('a stack slot with no leaf table') did not exit within 10 s once; the cause is not known, and the hart dump of that run had no answer | none | #2131 |
 | D5346 | 2026-12-27 | tooling | the self-check added to the sleepers runner wrote two kernel lines as one literal, which check_kernel_log_expectations reads as a line that the kernel must emit; langcheck was red | build check | #2154 |
+| D5440 | 2026-12-27 | kernel | a fork read the parent's affinity mask with no hold of the run lock while sched_setaffinity on another CPU writes it; the word is aligned, so no wrong result is known | type system | #2135 |
+| D5441 | 2026-12-27 | tooling | check_process_record_bare_uses.py accepted a cell accessor with no guard when a parameter had a bounded type, because its signature patterns stop at a brace | build check | #2135 |
+| D5442 | 2026-12-27 | worker-slip | two commits made while a land held the host sized an array with a constant declared later and left two accessors with no caller | type system | #2135 |
+| D5443 | 2026-12-27 | kernel | a second lookup of the same record in a test-only probe made the test-only text 4 bytes larger than its ceiling | build check | #2135 |

@@ -127,3 +127,30 @@ keeps its size and `kernel_process_current_has_relative`, which each tick and
 syscall return calls, goes from 88 to 84 bytes in the QEMU production kernel.
 `kernel_process_clone_context_install` grows by 20 bytes, its parent being
 read in the hold. No program was timed, and nothing ran on the RPi5.
+
+## Waits and scheduling (2026-12-27)
+
+The waits of `ProcessRecord` move into `process_wait_state.tkb`: eleven fields
+under the run lock and the decided wait in three atomic cells. The affinity
+mask, the queue links, the ready stamp and the two parked activity words move
+into `process_schedule_state.tkb`, under the run lock. Base: the change above
+(`6827b6ab3`).
+
+`python3 scripts/space_delta.py 6827b6ab3`:
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| --- | ---: | ---: | ---: | ---: |
+| text, production | 748628 | 749868 | 4217088 | 4218176 |
+| text, test root | 993596 | 994820 | 4462872 | 4463928 |
+| data, production | 3312 | 3312 | 4352 | 4352 |
+| bss, production | 18456576 | 18456576 | 19062784 | 19062784 |
+
+No data, BSS or read-only symbol changes its size, and the start of usable RAM
+does not move. `ProcessRecord` stays 1936 bytes. The deepest measured stack
+path (7056 bytes on QEMU, 6960 on the RPi5) and the largest frame are
+unchanged. The compiler allocates 1,018,659,034 words for the QEMU kernel,
+1,015,984,632 before; the budget is 1,100,000,000.
+
+A fork takes the run lock once more, to copy the parent's affinity mask, and
+the sigwait, sigsuspend and wait4 blocks write what a waker reads in a hold.
+No program was timed, and nothing ran on the RPi5.
