@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3162 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3163 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 669 |
-| kernel | 801 |
+| kernel | 802 |
 | linux_user | 26 |
 | model | 55 |
 | test | 578 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 897 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1812 |
+| review | 1813 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 568 |
+| type system | 569 |
 | compiler lint | 33 |
 | model check | 70 |
 | build check | 872 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 416 | 252 | 8 | 12 | 177 | 309 | 35 | 6 | 11 | 0 | 0 | 1226 |
+| 2026-12 | 416 | 253 | 8 | 12 | 177 | 309 | 35 | 6 | 11 | 0 | 0 | 1227 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 284 | 19 | 27 | 857 | 1 | 1226 |
+| 2026-12 | 14 | 22 | 2 | 284 | 19 | 27 | 858 | 1 | 1227 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 302 | 22 | 13 | 322 | 382 | 185 | 1226 |
+| 2026-12 | 303 | 22 | 13 | 322 | 382 | 185 | 1227 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1085,6 +1085,7 @@ every total and trend below leaves them out.
 | D5155 | 2026-12-27 | kernel | after a join rv32 answered none of main's five new system calls for threads (futex, tkill, tgkill, prctl, membarrier): its number table is the branch's and the calls are main's | build check | #2373,#2374,#2375,#2585 |
 | D5156 | 2026-12-27 | test | the test disk had 126 free blocks after a join, under its floor of 128: each side had added programs and shrunk /pad for its own only | build check | #2593,#658 |
 | D5200 | 2026-12-27 | tooling | the debug kernel's idle loop waited through inline fn idle_wait, which a -g build keeps as a function, so takibi-park-threads found no wfi in kernel_idle_loop; gdb -batch went on after the error and concurrent_fault staged with unparked vCPUs, hanging when a frozen one held the run lock | build check | #795,#2593 |
+| D5201 | 2026-12-27 | kernel | the dispatcher and the handlers asked the shared descriptor table one question at a time, each under its own hold, so a close or dup3 by another thread between two of them made one call answer from two files | type system | #2612 |
 | D5300 | 2026-12-27 | kernel | dup3 answered EINVAL for O_CLOEXEC, a flag that Linux takes, while kernel/SYSCALLS.md called the call Implemented | test | #2706 |
 | D5301 | 2026-12-27 | kernel | rt_sigpending was ENOSYS: CPython signal.sigpending() failed and stress-ng --pthread waited for ever for a pending SIGALRM | test | #2604 |
 | D5302 | 2026-12-27 | tooling | pull request #2715 committed takibi.opam as a newer or older dune wrote it (a lower bound on menhir); the dune of the landing host writes it without, so a build dirties the tree and land.sh would refuse to push | none | #2715 |
