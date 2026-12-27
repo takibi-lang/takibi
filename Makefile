@@ -352,7 +352,7 @@ defects-md:
 # CHECK_TIMEOUT_SECONDS, which is what makes "the fast gate is for checks
 # that read tracked files" a mechanism instead of a sentence: a member that
 # waits is killed and this lane goes red.
-langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control declaration-rules-control cli-flags-control arch-interface-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control compiler-matches-check riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
+langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control declaration-rules-control cli-flags-control arch-interface-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control compiler-matches-check riscv32-compile-check amd64-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
 # Preserve the source scan in this checkout, including its Git metadata.
@@ -4199,6 +4199,13 @@ RISCV32_COMPILE_CHECK = python3 scripts/buildcheck_riscv32_compile.py standalone
 .PHONY: riscv32-compile-check
 riscv32-compile-check: build
 	@$(NICE_HEAVY) bash -c '$(RISCV32_COMPILE_CHECK)'
+
+# GitHub issue #2696: the neutral kernel files keep compiling for AMD64,
+# before the port needs them; the controls plant an arm64 dependence.
+.PHONY: amd64-compile-check
+amd64-compile-check: build
+	@$(NICE_HEAVY) python3 scripts/buildcheck_amd64_compile.py $(TAKIBI)
+	@$(NICE_HEAVY) python3 scripts/buildcheck_amd64_compile.py --controls $(TAKIBI)
 
 # GitHub issue #1575: the compiler test cases rerun with riscv32 as the
 # default target (each emits an RV32 object); the failing cases must equal
