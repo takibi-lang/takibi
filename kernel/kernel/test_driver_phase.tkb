@@ -23,7 +23,7 @@
 // - The premise is checked at the mint only, at run time; that it still holds
 //   until the handoff rests on the boot thread staying on CPU 0 (peers return
 //   Idle before the handoff), not on a type.
-// - The rpi5 gem fixtures' NIC SPI pin is a separate premise, not this token's.
+// - The rpi5 gem fixtures' NIC line pin is a separate premise, not this token's.
 use "kernel/lib/atomic_word.tkb";
 use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 

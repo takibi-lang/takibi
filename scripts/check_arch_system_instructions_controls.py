@@ -46,6 +46,19 @@ REFUSED = [
     ("kernel/tests/qemu/planted.tkb", "fn f() { wfi(); }\n", "AArch64 system instruction wfi"),
     ("kernel/tests/qemu/riscv32_bare/planted.tkb", "fn f() { wfi(); }\n",
      "AArch64 system instruction wfi"),
+    # GitHub issue #2693: the interrupt controller's names.
+    ("kernel/drivers/planted.tkb", "fn f() { gic_intid_enable(48); }\n",
+     "interrupt controller name gic_intid_enable"),
+    ("kernel/drivers/planted.tkb", "fn f(x: IrqLine) -> u32 { return irq_line_intid(x); }\n",
+     "interrupt controller name irq_line_intid"),
+    ("kernel/kernel/planted.tkb", "const FIXTURE_SGI: usize = 3;\n",
+     "interrupt controller name FIXTURE_SGI"),
+    ("kernel/kernel/planted.tkb", "fn f(x: FdtGicInterrupt) {}\n",
+     "interrupt controller name FdtGicInterrupt"),
+    ("kernel/kernel/planted.tkb", "fn f() { log(\" gic=0x\"); }\n",
+     'interrupt controller name " gic=0x"'),
+    ("kernel/tests/planted.tkb", "fn f() { gicd_enable(); }\n",
+     "interrupt controller name gicd_enable"),
 ]
 
 ACCEPTED = [
@@ -58,6 +71,12 @@ ACCEPTED = [
     ("kernel/net/planted.tkb", "// isb(); frame_elr_el1\nfn f() { log(\"spsr_el1 isb\"); }\n"),
     ("kernel/kernel/planted.tkb", "fn frame_ref_from_el0_entry() {}\nfn kernel_process_el1_probe() {}\n"),
     ("kernel/kernel/planted.tkb", "fn f() { counter_read_ordered(); memory_barrier_full(); }\n"),
+    ("kernel/platform/qemu/planted.tkb", "fn f() { gic_intid_enable(48); }\n"),
+    ("kernel/arch/arm64/kernel/planted.tkb", "fn f() { gic_intid_enable(48); }\n"),
+    ("kernel/boot/fdt.tkb", "struct FdtGicInterrupt { intid: usize; }\n"),
+    ("kernel/tests/qemu/dma/planted.tkb", "fn f() { qemu_gic_attach(); }\n"),
+    # A GIC in a comment, and words that only contain the letters.
+    ("kernel/kernel/planted.tkb", "// the GIC INTID\nfn magic_logical(spi_bus: usize) { log(\"magic\"); }\n"),
 ]
 
 

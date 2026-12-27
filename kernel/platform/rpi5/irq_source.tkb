@@ -1,3 +1,4 @@
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/platform/rpi5/fan.tkb";
 // GitHub issue #774: every ordinary IRQ this platform handles is a claim
 // that must be acknowledged at its source before the GIC EOI.
@@ -89,7 +90,7 @@ fn irq_gem_clear(claim: sink IrqClaim[IrqSource::Gem], id: u32)
         -> IrqAcked !{interrupt, unsafe} {
     gem_irq_handler();
     rp1_vector_iack(RP1_GEM_VECTOR);
-    nic_irq_handled(id);
+    nic_irq_handled(irq_line_from_intid(id));
     return view IrqAcked;
 }
 

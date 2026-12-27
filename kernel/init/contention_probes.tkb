@@ -148,7 +148,7 @@ private fn contention_probes_run() !{unsafe} {
         kernel_boot_log("occupancy drain: failed\n");
     }
     // GitHub issue #504: stop and resume the booted secondary through a
-    // real SGI, then suppress that notification in a negative control to
+    // real IPI, then suppress that notification in a negative control to
     // prove that incomplete acknowledgement returns a partial token.
     if (world_stop_probe()) {
         kernel_boot_log("world stop: full token stopped and resumed every online peer, partial token refused non-acknowledging peers ok\n");
@@ -241,7 +241,7 @@ private fn contention_probes_run() !{unsafe} {
         kernel_boot_log("signal contention: failed\n");
     }
     // GitHub issue #632: the same stop begun on the peer, which core 0 must
-    // recognise although the SGI's IAR word names core 1 as its sender.
+    // recognise although the IPI's acknowledge word names core 1 as its sender.
     if (world_stop_peer_probe()) {
         kernel_boot_log("world stop from a peer: every peer in turn began a stop of every online core and the others acknowledged it ok\n");
     } else {

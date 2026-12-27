@@ -106,7 +106,7 @@ private let mut profile_sample_checked: AtomicWord;
 private let mut profile_sample_end_counter: StopCell(usize);
 private let mut profile_sample_end_pending: StopCell(usize);
 private let mut profile_sample_end_state: StopCell(usize);
-private let mut profile_sample_end_gic: StopCell(usize);
+private let mut profile_sample_end_irq: StopCell(usize);
 
 #[test_only]
 private fn profile_sample_core_reset(
@@ -171,7 +171,7 @@ fn profile_sample_finish(stopped: borrow MachineStopped[&kernel_world_stop]) {
     stop_cell_set(&profile_sample_end_counter, stopped, pmu_sample_counter());
     stop_cell_set(&profile_sample_end_pending, stopped, pmu_sample_pending());
     stop_cell_set(&profile_sample_end_state, stopped, pmu_sample_state());
-    stop_cell_set(&profile_sample_end_gic, stopped, platform_pmu_irq_debug());
+    stop_cell_set(&profile_sample_end_irq, stopped, platform_pmu_irq_debug());
     pmu_sample_stop();
 }
 
@@ -288,8 +288,8 @@ fn profile_sample_report(stopped: borrow MachineStopped[&kernel_world_stop]) {
         uart_put_udec(PROFILE_SAMPLE_PERIOD_CYCLES);
         kernel_boot_log(" pmu=0x");
         uart_put_hex_digits(stop_cell_get(&profile_sample_end_state));
-        kernel_boot_log(" gic=0x");
-        uart_put_hex_digits(stop_cell_get(&profile_sample_end_gic));
+        kernel_boot_log(" irq-enables=0x");
+        uart_put_hex_digits(stop_cell_get(&profile_sample_end_irq));
         kernel_boot_log("\n");
     }
 }

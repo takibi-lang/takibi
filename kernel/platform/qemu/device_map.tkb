@@ -9,6 +9,7 @@ use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/drivers/virtio_transport.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/platform/qemu/fan_absent.tkb";
 
 // QEMU `virt` puts its PL011 here; the bootstrap console uses it until the
@@ -124,8 +125,8 @@ fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: FdtBlob)
                             }
                             IoAttach::Attached => {}
                         }
-                        boot_once_set(&virtio_net_gic_intid, phase,
-                                      transport.interrupt.intid as i32);
+                        virtio_net_irq_set(phase, irq_line_from_intid(
+                            transport.interrupt.intid as u32));
                         net_found = true;
                     } else if (unsafe { *device } == 2) {
                         if (block_found) {

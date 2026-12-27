@@ -1,0 +1,40 @@
+// The interrupts that neutral code holds and raises (GitHub issue #2693): the
+// operations on a device's interrupt line (irq_line_id.tkb has the type), and
+// the test IPI. The controller here is a GICv2: a line is an INTID, and the
+// test IPI is a software-generated interrupt.
+//
+// Current limitations (2026-12-27):
+// - A route reaches CPUs 0..7 only (GICD_ITARGETSR is one byte).
+// - A route does not order itself against a delivery in flight.
+
+use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/irq_line_id.tkb";
+use "kernel/lib/execution_model.tkb";
+
+inline fn irq_line_enable(line: IrqLine) { gic_intid_enable(irq_line_intid(line)); }
+
+inline fn irq_line_clear_pending(line: IrqLine) { gic_intid_clear_pending(irq_line_intid(line)); }
+
+// Every interrupt of the line goes to CPU `core`.
+inline fn irq_line_route(line: IrqLine, core: usize) {
+    if (core >= 8) { return; }
+    gic_intid_target(irq_line_intid(line), (1 << core) as u8);
+}
+
+// Each interrupt of the line goes to any one of CPUs 0..<count.
+fn irq_line_route_any(line: IrqLine, count: usize) {
+    let mut mask: usize = 0;
+    for core: usize in 0..<8 {
+        if (core < count) { mask = mask | (1 << core); }
+    }
+    gic_intid_target(irq_line_intid(line), mask as u8);
+}
+
+// The test IPI: one CPU raises it on another, and the other CPU acknowledges
+// and counts it (kernel/kernel/irq_count_fixture.tkb).
+const IRQ_TEST_IPI: usize = 2;
+
+#[test_only]
+inline fn irq_test_ipi_send(core: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+    platform_gic_sgi_send((1 << core) as u32, IRQ_TEST_IPI as u32);
+}

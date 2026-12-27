@@ -18,6 +18,9 @@
 // scripts/check_irq_eoi.py keeps GICC_EOIR writes to irq_eoi and the
 // SGI paths of kernel/arch/arm64/kernel/gicv2.tkb.
 
+use "kernel/arch/@/kernel/irq_line.tkb";
+use "kernel/drivers/virtio_transport.tkb";
+
 enum IrqSource: u32 {
     Pmu = 0;
     Net = 1;
@@ -46,14 +49,15 @@ must_use variant IrqUartServed {
 
 const IRQ_SOURCE_NONE: u32 = 0xFFFFFFFF;
 
-// The source an INTID names. The NIC and UART INTIDs are found at boot;
-// the >= 0 guard keeps the "no device" sentinel -1 from matching (GitHub
-// issue #237 M4).
+// The source an INTID names. The NIC line and the UART INTID are found at boot;
+// a NIC that was not found has no line and matches nothing (GitHub issue #237 M4).
 private fn irq_source_code(id: u32) -> u32 {
     if (id == qemu_pmu_gic_intid) { return IrqSource::Pmu as u32; }
-    let net_intid: i32 = virtio_net_intid();
-    if (net_intid >= 0 && id == (net_intid as u32)) {
-        return IrqSource::Net as u32;
+    match virtio_net_irq_line() {
+        VirtioNetIrq::None => {}
+        VirtioNetIrq::Line(net) => {
+            if (id == irq_line_intid(net)) { return IrqSource::Net as u32; }
+        }
     }
     if (id == boot_once_get(&qemu_uart_gic_intid)) { return IrqSource::Uart as u32; }
     if (id == boot_once_get(&qemu_timer_gic_intid)) { return IrqSource::Timer as u32; }
@@ -83,7 +87,7 @@ fn irq_pmu_clear(claim: sink IrqClaim[IrqSource::Pmu],
 fn irq_net_clear(claim: sink IrqClaim[IrqSource::Net], id: u32)
         -> IrqAcked !{interrupt, unsafe} {
     virtio_net_irq_handler();
-    nic_irq_handled(id);
+    nic_irq_handled(irq_line_from_intid(id));
     return view IrqAcked;
 }
 

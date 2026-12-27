@@ -20,6 +20,7 @@
 //   without it.
 // - The device takes physical addresses (dma_address.tkb).
 
+use "kernel/arch/@/kernel/irq_line_id.tkb";
 use "kernel/lib/boot_once.tkb";
 use "kernel/drivers/dma_address.tkb";
 
@@ -100,6 +101,27 @@ fn virtio_mmio_base(device: VirtioDevice) -> i32 {
         }
     }
     return 0;
+}
+
+// The net device's interrupt line, which the platform writes with the window.
+// The net driver alone takes interrupts.
+private let mut virtio_net_irq: BootOnce(IrqLine);
+
+variant VirtioNetIrq { None; Line(IrqLine); }
+
+fn virtio_net_irq_set(phase: borrow BootPhase[boot], line: IrqLine) {
+    boot_once_set(&virtio_net_irq, phase, line);
+}
+
+inline fn virtio_net_irq_known() -> bool {
+    return boot_once_is_written(&virtio_net_irq);
+}
+
+inline fn virtio_net_irq_line() -> VirtioNetIrq {
+    if (boot_once_is_written(&virtio_net_irq)) {
+        return VirtioNetIrq::Line(boot_once_get(&virtio_net_irq));
+    }
+    return VirtioNetIrq::None;
 }
 
 // Whether the platform found the device. No other operation below may be used

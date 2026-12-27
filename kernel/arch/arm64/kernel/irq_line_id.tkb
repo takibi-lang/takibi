@@ -1,0 +1,37 @@
+// The type of a device's interrupt line (GitHub issue #2693), apart from the
+// operations on it (irq_line.tkb), so that a file that only holds a line does
+// not reach the interrupt controller's driver. Here a line is a GICv2 INTID.
+//
+// Only the platform and kernel/arch make a line, from the number that a boot
+// description or a constant gives (irq_line_from_intid), and only they read
+// the number back (irq_line_intid).
+// scripts/check_arch_system_instructions.py refuses both names, and the other
+// names of this controller, in neutral code.
+//
+// Current limitations (2026-12-27):
+// - A line does not say which CPUs it can be routed to (irq_line.tkb).
+
+use "kernel/lib/atomic_word.tkb";
+
+struct IrqLine { private intid: u32; }
+
+inline fn irq_line_from_intid(intid: u32) -> IrqLine {
+    let mut line: IrqLine = { intid };
+    return line;
+}
+
+inline fn irq_line_intid(line: IrqLine) -> u32 { return line.intid; }
+
+// A line kept by code that routes it again later (the boot fixture's NIC
+// pin). A cell that was never written holds line 0.
+struct IrqLineCell { private word: AtomicWord; }
+
+#[test_only]
+inline fn irq_line_cell_store(cell: &mut IrqLineCell, line: IrqLine) {
+    atomic_word_store(&(*cell).word, line.intid as usize);
+}
+
+#[test_only]
+inline fn irq_line_cell_load(cell: &IrqLineCell) -> IrqLine {
+    return irq_line_from_intid(atomic_word_load(&(*cell).word) as u32);
+}

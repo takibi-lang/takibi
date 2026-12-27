@@ -223,7 +223,7 @@ private fn world_stop_probe_inspect(stopped: borrow WorldStopped[id]) {
     atomic_word_fetch_add(&world_stop_probe_inspections, 1);
 }
 
-// Exercise both runtime outcomes. The full path sends a real SGI to every
+// Exercise both runtime outcomes. The full path sends a real IPI to every
 // online peer; the negative-control entry suppresses that notification so
 // the same online peers deliberately do not acknowledge and must produce
 // Partial. GitHub issue #848: every online core, not core 0 and core 1 only.
@@ -322,7 +322,7 @@ fn world_stop_probe() -> bool !{unsafe} {
         }
     }
 
-    // No SGI uses this private controller. The first request advances its
+    // No IPI uses this private controller. The first request advances its
     // generation; the second injects that now-stale, NONZERO acknowledgement
     // after publication. Only Partial, with no acknowledged CPUs, is valid.
     let mut stale: bool = false;
@@ -373,8 +373,8 @@ fn world_stop_probe() -> bool !{unsafe} {
 }
 
 // GitHub issue #632: a world stop that a PEER begins. world_stop_probe above
-// only ever starts the stop on core 0, and GICC_IAR carries the sending CPU
-// in bits [12:10] of an SGI, so a dispatcher comparing the raw word saw 1
+// only ever starts the stop on core 0, and arm64's acknowledge word carries
+// the sending CPU in bits [12:10] of an IPI, so a dispatcher comparing it saw 1
 // from core 0 and 0x401 from core 1 -- and every stop a peer began went
 // unacknowledged. That hid until a four-core churn run rolled the ASID
 // counter over on a peer. GitHub issue #756: every online peer in turn

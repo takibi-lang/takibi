@@ -1278,7 +1278,7 @@ fn kernel_test_main() !{unsafe} {
     // across a real interrupt whose entry path deliberately scrambles both
     // (kernel/arch/arm64/kernel/fpsimd_probe.S), so the frame is the only
     // thing that can restore them. Runs here, right after the interrupt
-    // path comes up, since the timer PPI it waits on is armed by
+    // path comes up, since the timer interrupt it waits on is armed by
     // platform_irq_init() above and nothing later depends on it.
     // Safe: it fills registers, waits for one interrupt and compares.
     if (unsafe { fpsimd_irq_probe() } == 0) {

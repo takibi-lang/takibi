@@ -4,6 +4,8 @@
 // them); these take what a clear returned, so nothing here can end an
 // interrupt whose source was not served.
 
+use "kernel/arch/@/kernel/irq_line.tkb";
+
 // The EOI after a source's clear, for every source with no work after it.
 fn irq_finish(acked: sink IrqAcked, frame: sink FrameRef[process, level],
         iar: u32) -> IrqResume !{interrupt, unsafe} {
@@ -19,11 +21,11 @@ fn irq_uart_finish(served: sink IrqUartServed, frame: sink FrameRef[process, lev
     match served {
         IrqUartServed::Plain(acked) => {
             irq_eoi(acked, iar);
-            uart_irq_after_eoi(id);
+            uart_irq_after_eoi(irq_line_from_intid(id));
         }
         IrqUartServed::Break(acked) => {
             irq_eoi(acked, iar);
-            uart_irq_after_eoi(id);
+            uart_irq_after_eoi(irq_line_from_intid(id));
             let address: usize = frame_ref_address(frame);
             let source: usize = id as usize;
             // The frame in hand, which this CPU resumes after the debugger.

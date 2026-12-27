@@ -172,9 +172,9 @@ private fn tcp_pin_cost_report(sample: usize, pin_ticks: i64,
     kernel_boot_log("\n");
 }
 
-// GitHub issue #920: the irqsave cost the GIC priority mask adds, measured
+// GitHub issue #920: the irqsave cost the interrupt priority mask adds, measured
 // beside the TCP samples. `pmr` is today's mutex_irq_save/restore pair (a
-// shadow load, an MMIO store to GICC_PMR each way, DAIF.I cleared on
+// shadow load, an MMIO store to the mask each way, DAIF.I cleared on
 // unmask); `daif` is the same pair as it was before #920 (mrs DAIF, msr
 // DAIFSet/DAIFClr), with the same irqsoff hooks. Both from IRQs enabled.
 // Observations, not limits.

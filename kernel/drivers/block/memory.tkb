@@ -133,7 +133,7 @@ fn block_slot_acquire() -> BlockSlot[0] !{may_block} {
 // Per slot (one per operation in flight, see BlockSlot), summed when
 // reported. They were per core before #638; the reason not to share one
 // still holds. This file's execution-model exemption reads
-// "device state; SPIs are routed to CPU0", which is about interrupt delivery
+// "device state; lines are routed to CPU0", which is about interrupt delivery
 // -- but block_read is reached from a syscall, and a syscall runs on core 1
 // too, so one shared counter would lose increments to a race and understate
 // the very diff #208 is to be judged by.

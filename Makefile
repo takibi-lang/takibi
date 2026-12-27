@@ -712,6 +712,8 @@ KERNEL_UNUSED_CHECKED_QEMU := \
 	kernel/platform/qemu/fan_absent.tkb \
 	kernel/drivers/block/virtio_blk.tkb \
 	kernel/drivers/virtio_transport.tkb \
+	kernel/arch/arm64/kernel/irq_line.tkb \
+	kernel/arch/arm64/kernel/irq_line_id.tkb \
 	kernel/drivers/block/virtio_blk_dma.tkb \
 	kernel/drivers/net/virtio_net.tkb \
 	kernel/drivers/net/virtio_net_tx_wait.tkb \

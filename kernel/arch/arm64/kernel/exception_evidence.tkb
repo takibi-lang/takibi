@@ -1894,9 +1894,9 @@ private fn ddb_render_intr(stopped: borrow MachineStopped[&kernel_world_stop]) !
             for intid: usize in 0..<IRQ_COUNT_BANKED {
                 ddb_render_irq_count(raw, intid, irq_count_banked_of(core, intid));
             }
-            for slot: usize in 0..<IRQ_COUNT_SPI_SLOTS {
-                ddb_render_irq_count(raw, irq_count_spi_intid_of(core, slot),
-                                     irq_count_spi_count_of(core, slot));
+            for slot: usize in 0..<IRQ_COUNT_SHARED_SLOTS {
+                ddb_render_irq_count(raw, irq_count_shared_number_of(core, slot),
+                                     irq_count_shared_count_of(core, slot));
             }
             let other: usize = irq_count_other_of(core);
             if (other != 0) {

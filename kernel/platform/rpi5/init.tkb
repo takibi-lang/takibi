@@ -1,5 +1,6 @@
 // The RPi5 test root (GitHub issue #1630): the boot self-test driver runs
 // here, and kernel/platform/rpi5/production.tkb is the same boot without it.
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/platform/rpi5/boot.tkb";
 use "kernel/init/test_driver.tkb";
 use "kernel/init/ext2_fixture.tkb";
@@ -8,7 +9,7 @@ use "kernel/init/contention_probes.tkb";
 fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
     // GitHub issue #830: ARP and ICMP run with the NIC SPI pinned to one
     // non-zero core; the TCP echo after them runs with it rotating.
-    nic_irq_evidence_pin_begin(RPI5_GEM_GIC_INTID);
+    nic_irq_evidence_pin_begin(irq_line_from_intid(RPI5_GEM_GIC_INTID));
     match network_capability_take() {
         NetworkCapabilityTakeResult::Empty => {}
         NetworkCapabilityTakeResult::Ready(link_ready) => {

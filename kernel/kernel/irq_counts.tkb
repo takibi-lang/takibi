@@ -1,4 +1,4 @@
-// Per-CPU, per-INTID interrupt counts, for DDB's `intr` view (GitHub issue
+// Per-CPU, per-interrupt counts, for DDB's `intr` view (GitHub issue
 // #715).
 //
 // A single BREAK snapshot that stops a CPU at `enable_irq` cannot say whether
@@ -6,12 +6,13 @@
 // second apart can, if something counts what each CPU acknowledged: a count
 // that climbs between them names the interrupt that is storming.
 //
-// Each platform's IRQ dispatch calls irq_count_record with the INTID it read
-// from GICC_IAR, on the CPU that took the interrupt, before any branch. SGIs
-// and PPIs (INTIDs 0..31) have a slot each. SPIs take one of a few slots,
-// claimed the first time this CPU sees that INTID; the platforms dispatch
-// only a handful. An INTID with no slot left, or the spurious 1023, counts
-// as `other`, so nothing taken goes uncounted.
+// Each platform's IRQ dispatch calls irq_count_record with the number that the
+// interrupt controller acknowledged, on the CPU that took the interrupt,
+// before any branch. The per-CPU sources, IPIs among them (numbers 0..31),
+// have a slot each. Shared sources take one of a few slots, claimed the first
+// time this CPU sees that number; the platforms dispatch only a handful. A
+// number with no slot left, or one that names no interrupt (1020 and up),
+// counts as `other`, so nothing taken goes uncounted.
 //
 // Current limitations (2026-10-08). Keep this list current; a stale one
 // invites relying on a guarantee that quietly stopped holding.
@@ -28,49 +29,46 @@
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 
-// SGIs 0..15 and PPIs 16..31.
+// The per-CPU sources.
 const IRQ_COUNT_BANKED: usize = 32;
-// Distinct SPIs one CPU can count by INTID. QEMU dispatches the UART and
-// virtio-net; RPi5 the UART, USB, GEM and PMU.
-const IRQ_COUNT_SPI_SLOTS: usize = 8;
+// Distinct shared sources one CPU can count by number. QEMU dispatches the UART
+// and virtio-net; RPi5 the UART, USB, GEM and PMU.
+const IRQ_COUNT_SHARED_SLOTS: usize = 8;
 
-// The SGI the boot fixture raises. 1 is the world stop; 2 has no handler, so
-// a core that takes it only acknowledges it.
-const IRQ_COUNT_FIXTURE_SGI: usize = 2;
 const IRQ_COUNT_FIXTURE_ROUNDS: usize = 8;
 
 struct no_copy IrqCountCore {
     banked: [AtomicWord; IRQ_COUNT_BANKED];
-    spi_intid: [AtomicWord; IRQ_COUNT_SPI_SLOTS];
-    spi_count: [AtomicWord; IRQ_COUNT_SPI_SLOTS];
+    shared_number: [AtomicWord; IRQ_COUNT_SHARED_SLOTS];
+    shared_count: [AtomicWord; IRQ_COUNT_SHARED_SLOTS];
     other: AtomicWord;
 }
 
 private let mut irq_count_cores: [IrqCountCore; KERNEL_MAX_CORES];
 
 // Called by the platform IRQ dispatch, on the interrupted CPU, with the
-// INTID it acknowledged. Before the debug stop is told apart from the rest, so
+// number it acknowledged. Before the debug stop is told apart from the rest, so
 // it may run on top of any lock's holder: `nmi`
 // (scripts/buildcheck_nmi_entry.py, GitHub issue #2560).
 fn irq_count_record(id: u32) !{nmi, unsafe} {
     let raw: usize = cpu_id();
     if (raw >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw;
-    let intid: usize = id as usize;
-    if (intid < IRQ_COUNT_BANKED) {
+    let number: usize = id as usize;
+    if (number < IRQ_COUNT_BANKED) {
         let previous: usize = atomic_word_fetch_add(
-            &irq_count_cores[core].banked[intid], 1);
+            &irq_count_cores[core].banked[number], 1);
         return;
     }
-    if (intid < 1020) {
-        for slot: usize in 0..<IRQ_COUNT_SPI_SLOTS {
-            let held: usize = atomic_word_load(&irq_count_cores[core].spi_intid[slot]);
+    if (number < 1020) {
+        for slot: usize in 0..<IRQ_COUNT_SHARED_SLOTS {
+            let held: usize = atomic_word_load(&irq_count_cores[core].shared_number[slot]);
             if (held == 0) {
-                atomic_word_store(&irq_count_cores[core].spi_intid[slot], intid);
+                atomic_word_store(&irq_count_cores[core].shared_number[slot], number);
             }
-            if (held == 0 || held == intid) {
+            if (held == 0 || held == number) {
                 let previous: usize = atomic_word_fetch_add(
-                    &irq_count_cores[core].spi_count[slot], 1);
+                    &irq_count_cores[core].shared_count[slot], 1);
                 return;
             }
         }
@@ -78,21 +76,21 @@ fn irq_count_record(id: u32) !{nmi, unsafe} {
     let previous: usize = atomic_word_fetch_add(&irq_count_cores[core].other, 1);
 }
 
-// One CPU's count for one SGI or PPI.
+// One CPU's count for one per-CPU source.
 fn irq_count_banked_of(core: {0..<KERNEL_MAX_CORES as usize},
-                       intid: {0..<IRQ_COUNT_BANKED as usize}) -> usize !{unsafe} {
-    return atomic_word_load(&irq_count_cores[core].banked[intid]);
+                       number: {0..<IRQ_COUNT_BANKED as usize}) -> usize !{unsafe} {
+    return atomic_word_load(&irq_count_cores[core].banked[number]);
 }
 
-// One CPU's SPI slot: the INTID it holds (0 when unclaimed) and its count.
-fn irq_count_spi_intid_of(core: {0..<KERNEL_MAX_CORES as usize},
-                          slot: {0..<IRQ_COUNT_SPI_SLOTS as usize}) -> usize !{unsafe} {
-    return atomic_word_load(&irq_count_cores[core].spi_intid[slot]);
+// One CPU's shared slot: the number it holds (0 when unclaimed) and its count.
+fn irq_count_shared_number_of(core: {0..<KERNEL_MAX_CORES as usize},
+                              slot: {0..<IRQ_COUNT_SHARED_SLOTS as usize}) -> usize !{unsafe} {
+    return atomic_word_load(&irq_count_cores[core].shared_number[slot]);
 }
 
-fn irq_count_spi_count_of(core: {0..<KERNEL_MAX_CORES as usize},
-                          slot: {0..<IRQ_COUNT_SPI_SLOTS as usize}) -> usize !{unsafe} {
-    return atomic_word_load(&irq_count_cores[core].spi_count[slot]);
+fn irq_count_shared_count_of(core: {0..<KERNEL_MAX_CORES as usize},
+                             slot: {0..<IRQ_COUNT_SHARED_SLOTS as usize}) -> usize !{unsafe} {
+    return atomic_word_load(&irq_count_cores[core].shared_count[slot]);
 }
 
 fn irq_count_other_of(core: {0..<KERNEL_MAX_CORES as usize}) -> usize !{unsafe} {

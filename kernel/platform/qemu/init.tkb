@@ -1,5 +1,6 @@
 // The QEMU test root (GitHub issue #1630): the boot self-test driver runs
 // here, and kernel/platform/qemu/production.tkb is the same boot without it.
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/platform/qemu/boot.tkb";
 use "kernel/init/test_driver.tkb";
 use "kernel/init/ext2_fixture.tkb";
@@ -8,8 +9,9 @@ use "kernel/init/contention_probes.tkb";
 fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
     // GitHub issue #830: ARP and ICMP run with the NIC SPI pinned to one
     // non-zero core; the TCP echo after them runs with it rotating.
-    if (virtio_net_intid() >= 0) {
-        nic_irq_evidence_pin_begin(virtio_net_intid() as u32);
+    match virtio_net_irq_line() {
+        VirtioNetIrq::None => {}
+        VirtioNetIrq::Line(line) => { nic_irq_evidence_pin_begin(line); }
     }
     match network_capability_take() {
         NetworkCapabilityTakeResult::Empty => {}

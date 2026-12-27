@@ -1,8 +1,8 @@
 // GitHub issue #830 (UART slice): the console UART's interrupt may be taken
 // by any online core, and a serial BREAK enters DDB on whichever core took it.
 //
-// The route is GICv2's 1-of-N model: the SPI's ITARGETSR byte names every
-// online core, and the distributor hands each interrupt to one of them
+// The route is 1-of-N (irq_line_route_any): the line names every online core,
+// and the interrupt controller hands each interrupt to one of them
 // (maintainer decision 2026-10-23, D2). Unlike the NIC's per-interrupt
 // rotation, no single core is the target at any moment, so a core spinning
 // with interrupts masked does not keep a BREAK from reaching DDB. The route
@@ -12,23 +12,23 @@
 // SERIAL SERVICE. Unlike the NIC and xHCI handlers, the UART handler moves
 // data: it drains the RX FIFO into the receive ring and refills the TX FIFO.
 // Two cores draining at once could deliver bytes out of order. On QEMU and
-// RPi5, GICv2's active state already prevents that: the SPI is not signalled
-// to another core until this core's EOI, and the busy word below is cleared
+// RPi5, the controller's active state already prevents that: the line is not
+// signalled to another core until this core's EOI, and the busy word below is cleared
 // before that EOI, so the try-lock is never contended there
 // (kernel/models/UartServe.tla, variant gated). It is a defence for delivery
 // without that gate (variant fixed): one core at a time runs the service,
 // and a core that finds another inside it leaves at once. Nothing is lost by leaving, because every
 // PL011 source this kernel enables is level: RX and RX-timeout stay asserted
 // while the FIFO holds bytes, TX while it is below its level, BREAK until it
-// is cleared. On QEMU the SPI is level-sensitive, so it is delivered again
+// is cleared. On QEMU the line is level-sensitive, so it is delivered again
 // after this core's EOI; on RPi5 RP1's MSI-X wrapper sends again at the IACK
 // while its level source is still asserted. Whatever the busy core did not
 // drain therefore raises the interrupt again once it is gone.
 //
 // Current limitations (2026-10-23). Keep this list current as call sites
 // change; a stale limitation is worse than none.
-// - ONLINE CORES ARE 0..online-1 and at most eight (GICv2 ITARGETSR is a
-//   byte), as kernel_secondary_boot brings them up today.
+// - ONLINE CORES ARE 0..online-1, as kernel_secondary_boot brings them up
+//   today, and at most as many as a line can be routed to (irq_line.tkb).
 // - A BREAK ENDS THE SERVICE. The core that saw it enters DDB after its EOI;
 //   the line, still asserted while bytes wait, brings the service back after
 //   DDB.
@@ -38,7 +38,7 @@
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
-use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/drivers/serial/pl011.tkb";
@@ -48,14 +48,9 @@ private let mut uart_irq_service_busy: AtomicWord;
 // UART interrupts each core handled since boot, for the boot report.
 private let mut uart_irq_taken: [AtomicWord; KERNEL_MAX_CORES];
 
-// Every online core, as an ITARGETSR byte.
-fn uart_irq_route(intid: u32) !{unsafe} {
-    let online: usize = kernel_online_core_count();
-    let mut mask: usize = 0;
-    for core: usize in 0..<8 {
-        if (core < online) { mask = mask | (1 << core); }
-    }
-    gic_intid_target(intid, mask as u8);
+// Any one of the online cores takes each interrupt.
+fn uart_irq_route(line: IrqLine) !{unsafe} {
+    irq_line_route_any(line, kernel_online_core_count());
 }
 
 // The UART interrupt, on whichever core took it. True when a BREAK arrived
@@ -77,8 +72,8 @@ fn uart_irq_serve() -> bool !{interrupt, unsafe} {
 
 // Both dispatches' tail after their own EOI: the route names every core
 // online now. A BREAK then enters DDB on this core, from the dispatch.
-fn uart_irq_after_eoi(intid: u32) !{unsafe} {
-    uart_irq_route(intid);
+fn uart_irq_after_eoi(line: IrqLine) !{unsafe} {
+    uart_irq_route(line);
     workload_profile_irq_exit();
 }
 

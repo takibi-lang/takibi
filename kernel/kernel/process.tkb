@@ -911,7 +911,7 @@ private let mut kernel_process_reap_unlinked_count: AtomicWord;
 
 // GitHub issue #579: which CPUs have ever carried an EL0 process, as a bit
 // per core. `smp bringup:` already says which cores STARTED, and a core that
-// starts, takes SGIs, stops in DDB and runs nothing reads exactly the same
+// starts, takes IPIs, stops in DDB and runs nothing reads exactly the same
 // in that view as one carrying half the machine's work. This is the other
 // half of that sentence, and it is what makes "cores 2 and 3 are idle" a
 // line a lane compares rather than something a reader has to know.
@@ -5841,7 +5841,7 @@ unsafe fn kernel_process_stack_switch_complete(frame_sp: usize) !{unsafe} {
             kernel_signal_return_deliver(frame);
             // Back to EL0: the kernel is doing nothing on this CPU's behalf.
             kernel_activity_set(KernelActivity::None);
-            // GitHub issue #920: and EL0 runs with the GIC priority mask
+            // GitHub issue #920: and EL0 runs with the priority mask
             // unmasked, whatever the kernel path that chose this frame left
             // in it.
             irq_mask_reset_user();
@@ -15981,7 +15981,7 @@ private fn kernel_process_reap_claim(parent: ProcessHandle,
     // it, and the take requires its guard. The teardown itself
     // (scheduled_process_reap_teardown) stays outside: it frees roots and pages, and
     // a world stop reached from there needs every peer free to acknowledge
-    // its SGI, which a peer spinning on this IRQ-masking lock is not.
+    // its IPI, which a peer spinning on this IRQ-masking lock is not.
     let unlink_guard = process_run_lock();
     let taken = scheduled_process_exited_take(unlink_guard, child);
     match taken {

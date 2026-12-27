@@ -161,7 +161,7 @@ fn console_ddb_peer_hold() {
     let budget: u64 = counter_frequency() * 5;
     let mut reason: usize = 0;
     while (reason == 0 && counter_read() - start < budget) {
-        // The request is observable even while this CPU masks its stop SGI.
+        // The request is observable even while this CPU masks its stop IPI.
         // Releasing the guard restores IRQs and lets the normal pen run.
         if (world_stop_reporter_word(2) != 0) { reason = 1; }
         else if (uart_break_flagged()) { reason = 2; }

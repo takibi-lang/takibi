@@ -28,15 +28,14 @@
 // against that stricter constraint already) consume this driver's type
 // too.
 //
-// GIC wiring is NOT self-contained the way examples/common_qemu/
+// Interrupt wiring is NOT self-contained the way examples/common_qemu/
 // virtio_mmio.tkb's own irq_dispatch is: this kernel's interrupt
 // dispatch lives in kernel/platform/qemu/intc.tkb (the same seam
 // kernel/platform/rpi5/intc.tkb calls kernel/drivers/net/rp1_gem.tkb's
-// gem_irq_handler() from), so this file exposes virtio_net_gic_intid
-// (discovered from the boot DTB, unlike RPi5's fixed GIC INTID constants) and
-// virtio_net_irq_handler() for that file to call, plus
-// virtio_net_gic_enable() for platform_irq_init() to call once net_init()
-// has discovered the device's slot.
+// gem_irq_handler() from), so this file exposes virtio_net_irq_handler() for
+// that file to call. The line the platform found (unlike RPi5's fixed ones)
+// is virtio_net_irq_line() (kernel/drivers/virtio_transport.tkb), and
+// net_init() enables it with virtio_net_irq_enable().
 
 use "kernel/kernel/process.tkb";
 use "kernel/mm/user_memory.tkb";
@@ -46,6 +45,7 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_once.tkb";
 use "kernel/drivers/virtio_ring.tkb";
 use "kernel/drivers/virtio_transport.tkb";
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/drivers/virtio_queue.tkb";
 use "kernel/drivers/net/virtio_net_tx_wait.tkb";
 use "kernel/drivers/net/virtio_net_tx_dma.tkb";
@@ -156,20 +156,6 @@ const VIRTIO_NET_F_MAC: u32 = 32; // bit 5: device exposes its MAC in Config spa
 // Discovered from the boot DTB -- see this file's header for why (QEMU does not
 // always attach a lone virtio-net-device to slot 0). The transport keeps
 // where the device is (virtio_transport.tkb).
-// GitHub issue #1159: written by the boot DTB walk under the boot phase, read
-// freely after. A device that was never found leaves it unwritten, which
-// virtio_net_intid reads as -1.
-// The DTB decoder returns the architectural GIC INTID, including the SPI
-// base conversion. -1 means that no active virtio-net transport was found;
-// interrupt dispatch guards that sentinel before comparing it with GICC_IAR.
-let mut virtio_net_gic_intid: BootOnce(i32);
-
-fn virtio_net_intid() -> i32 {
-    if (boot_once_is_written(&virtio_net_gic_intid)) {
-        return boot_once_get(&virtio_net_gic_intid);
-    }
-    return -1;
-}
 private let mut net_init_once: InitOnce;
 // GitHub issue #830: the IRQ handler sets these on whichever core the
 // rotating NIC route delivered to, while the capability holder clears and
@@ -215,30 +201,28 @@ fn net_tx_submission_count() -> usize { return atomic_word_load(&virtio_net_tx_s
 fn net_tx_timeout_count() -> usize { return atomic_word_load(&virtio_net_tx_timeouts); }
 
 fn virtio_net_find() -> bool !{unsafe} {
-    return virtio_transport_present(VirtioDevice::Net) && virtio_net_intid() >= 0;
+    return virtio_transport_present(VirtioDevice::Net) && virtio_net_irq_known();
 }
 
 // Called from net_init() after the boot path has selected the transport.
-// The GIC-level route is enabled here because virtio-net remains optional;
+// The line is enabled here because virtio-net remains optional;
 // platform_irq_init() runs before net_init() decides whether networking is
 // available.
-//
-// Every register below is indexed by the architectural INTID directly:
-// GICD_ISENABLER/ICPENDR are one bit per INTID (32 per 4-byte register),
-// GICD_ITARGETSR is one byte per INTID.
-fn virtio_net_gic_enable() {
-    let found: i32 = virtio_net_intid();
-    if (found < 0) { return; }
-    let intid: u32 = found as u32;
-    gic_intid_clear_pending(intid);
-    gic_intid_enable(intid);
-    // GitHub issue #830: the rotating route (or the boot fixture's pin).
-    nic_irq_route(intid);
+fn virtio_net_irq_enable() {
+    match virtio_net_irq_line() {
+        VirtioNetIrq::None => {}
+        VirtioNetIrq::Line(line) => {
+            irq_line_clear_pending(line);
+            irq_line_enable(line);
+            // GitHub issue #830: the rotating route (or the boot fixture's pin).
+            nic_irq_route(line);
+        }
+    }
 }
 
-// Called from kernel/platform/qemu/intc.tkb's dispatch when the GIC IAR
-// value matches virtio_net_gic_intid -- same relationship
-// kernel/platform/rpi5/intc.tkb has with rp1_gem.tkb's gem_irq_handler().
+// Called from kernel/platform/qemu/intc.tkb's dispatch for an interrupt of
+// virtio_net_irq_line() -- same relationship kernel/platform/rpi5/intc.tkb has
+// with rp1_gem.tkb's gem_irq_handler().
 fn virtio_net_irq_handler() !{interrupt} {
     virtio_transport_take_interrupt(VirtioDevice::Net);
     atomic_word_store(&virtio_rx_irq_flag, 1);
@@ -315,7 +299,7 @@ fn net_init() -> NetInitResult {
 
     let guard = block_device_take_unaccounted();
     atomic_word_store(&virtio_rx_irq_flag, 0);
-    virtio_net_gic_enable();
+    virtio_net_irq_enable();
     virtio_queue_claim_net(guard);
 
     if (virtio_transport_modern(VirtioDevice::Net) == false ||

@@ -50,7 +50,7 @@
 //   Profiling interval boundaries additionally stop every active core before
 //   resetting or reading the per-core arrays. The stop rendezvous happens
 //   outside the run lock; a peer holding that IRQ-masking lock could not
-//   otherwise acknowledge its stop SGI.
+//   otherwise acknowledge its stop IPI.
 // - THE PROGRESS COUNT IS THE CALLER'S CLAIM. A process that reported
 //   without doing the work between reports would be believed. What the
 //   syscall checks is identity (which process is speaking) and ordering,
@@ -993,7 +993,7 @@ private fn workload_busy_record_progress_locked(
     }
     // Reserve the close while serialized, then leave the run lock before
     // asking peers to stop. A peer spinning for this IRQ-masking lock cannot
-    // acknowledge the stop SGI until this guard is released.
+    // acknowledge the stop IPI until this guard is released.
     atomic_word_store(&workload_busy_pair.finish_requested, 1);
     return WorkloadBusyProgressResult::FinishRequested;
 }

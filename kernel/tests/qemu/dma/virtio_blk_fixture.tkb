@@ -183,7 +183,7 @@ fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) !{unsafe} {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "net device window"); }
     }
-    boot_once_set(&virtio_net_gic_intid, phase, 48);
+    virtio_net_irq_set(phase, irq_line_from_intid(48));
     dma_fixture_net_registers.version = 2;
     dma_fixture_net_registers.queue_num_max = 8;
 }

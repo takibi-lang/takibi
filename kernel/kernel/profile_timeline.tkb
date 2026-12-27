@@ -86,7 +86,7 @@ private fn profile_timeline_note(kind: ProfileTimelineKind, pid: usize,
     // interrupt cannot overwrite a half-filled event.
     let irq_was_masked = irq_mask_take_unsampled();
     // Test activation inside the same masked region as publication. A stop
-    // SGI between an earlier test and this mask could close the interval,
+    // IPI between an earlier test and this mask could close the interval,
     // then resume this writer into an already reported buffer.
     if (stop_cell_get(&profile_timeline_active) == false) {
         irq_mask_give(irq_was_masked);

@@ -80,7 +80,7 @@ private fn kernel_tick_switch(frame: borrow FrameRef[process, ExceptionLevel::El
 
 // The one timer-tick entry for every core (GitHub issues #447, #775, #932).
 // Each platform rearms the timer before it (irq_timer_clear, GitHub issue
-// #774), acknowledges its own GIC source after this returns and then
+// #774), acknowledges its own interrupt source after this returns and then
 // leaves for idle if the tick said so (kernel_timer_tick_leave).
 //
 // GitHub issue #453: this branch is why most of kernel/ can share mutable

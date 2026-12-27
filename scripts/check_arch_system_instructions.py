@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """GitHub issue #1551: no AArch64 system instruction and no EL register name
-outside kernel/arch and kernel/platform.
+outside kernel/arch and kernel/platform; GitHub issue #2693: and no name of
+the arm64 interrupt controller.
 
 Arch-neutral kernel code reaches the CPU through the arch API
 (kernel/arch/arm64/boot/cpu.tkb, kernel/arch/arm64/kernel/timer.tkb,
@@ -8,8 +9,9 @@ barrier.tkb, frame_ref.tkb, user_entry_extern.tkb), so a kernel/arch/riscv
 tree can supply the other side without editing it (RISC-V port, #50; the
 imports themselves are #1561).
 
-Two rules, over the code of every kernel .tkb file outside those trees
-(comments and string literals blanked by source_scan's lexer):
+Three rules, over the code of every kernel .tkb file outside those trees
+(comments blanked by source_scan's lexer; string literals too for the first
+two):
 
 - an instruction builtin is any row of lib/instr_spec.ml with an Aarch64
   lowering, read from that table rather than listed here, so a new row is
@@ -21,6 +23,12 @@ Two rules, over the code of every kernel .tkb file outside those trees
   EXTRA_REGISTERS. An exception LEVEL is not a register: a name such as
   `frame_ref_from_el0_entry` says which level, as ExceptionLevel::El0 does,
   and stays legal.
+- a controller name is a word of an identifier or of a string literal (words
+  split at `_` and at a camel-case step) that names a GIC, one of its
+  interrupt kinds or one of its registers. Neutral code holds an IrqLine and
+  raises the test IPI (kernel/arch/arm64/kernel/irq_line.tkb). Two places may
+  name the controller: the device-tree decoder of the GIC binding, and a QEMU
+  platform test, which plays the platform.
 
 Usage: check_arch_system_instructions.py [ROOT]   (default: the checkout)
 """
@@ -32,7 +40,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_skeleton, kernel_tree, per_file
+from source_scan import code_only, code_skeleton, kernel_tree, per_file
 
 CHECKOUT = Path(__file__).resolve().parent.parent
 TABLE = Path("lib/instr_spec.ml")
@@ -43,6 +51,14 @@ ALLOWED_TREES = ("kernel/arch/", "kernel/platform/")
 # so their instructions are the point of the test. Only a directory named
 # <arch>_bare directly under kernel/tests is exempt.
 BARE_TEST_TREE = re.compile(r"^kernel/tests/[a-z0-9]+_bare/")
+# Where the third rule does not look (see above).
+CONTROLLER_NAME_ALLOWED = ("kernel/boot/fdt.tkb", "kernel/tests/qemu/")
+# SPI is left out: it is also a bus.
+CONTROLLER_WORD = re.compile(
+    r"gic[cd]?|gicv[0-9]|intid|sgi|sgis|sgir|ppi|ppis|eoir|"
+    r"itargetsr|isenabler|icenabler|icpendr|ipriorityr", re.IGNORECASE)
+NAME_WORD = re.compile(r"[A-Z]+(?![a-z])[0-9]*|[A-Z]?[a-z]+[0-9]*|[0-9]+")
+STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\\n])*"')
 
 # Rows built by read/write1/bare carry an Aarch64 lowering; rv_bare, csrr and
 # csrw build Riscv32-only rows and are not matched (the lookbehind and the
@@ -110,7 +126,23 @@ def violations(relative: str, text: str, rows: frozenset[str],
             continue
         line = code.count("\n", 0, match.start()) + 1
         found.append(f"{relative}:{line}: {kind} {name}")
+    if not relative.startswith(CONTROLLER_NAME_ALLOWED):
+        found.extend(controller_names(relative, text))
     return tuple(found)
+
+
+def controller_names(relative: str, text: str) -> list[str]:
+    """The third rule: identifiers, then string literals."""
+    found = []
+    code = code_skeleton(text)
+    kept = code_only(text)
+    spans = [(match.start(), match.group()) for match in IDENTIFIER.finditer(code)]
+    spans += [(match.start(), match.group()) for match in STRING_LITERAL.finditer(kept)]
+    for start, span in spans:
+        if any(CONTROLLER_WORD.fullmatch(word) for word in NAME_WORD.findall(span)):
+            line = code.count("\n", 0, start) + 1
+            found.append(f"{relative}:{line}: interrupt controller name {span}")
+    return found
 
 
 def main() -> int:
@@ -136,12 +168,14 @@ def check(root: Path) -> int:
         print("FAIL arch-system-instructions:")
         for failure in failures:
             print(f"  {failure}")
-        print("Reach the CPU through the arch API in kernel/arch (GitHub issue "
-              "#1551): add or use an inline wrapper there with an arch-neutral name.")
+        print("Reach the CPU and the interrupt controller through the arch API in "
+              "kernel/arch (GitHub issues #1551, #2693): add or use an inline "
+              "wrapper there with an arch-neutral name.")
         return 1
     report_pass("arch-system-instructions",
                 f"{checked} arch-neutral kernel files name none of the "
-                f"{len(rows)} AArch64 instruction rows and no EL register",
+                f"{len(rows)} AArch64 instruction rows, no EL register and no "
+                "interrupt controller name",
                 files=checked, rows=len(rows))
     return 0
 

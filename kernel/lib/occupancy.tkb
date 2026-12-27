@@ -199,7 +199,7 @@ must_use variant CpuStartResult[stop: addr] {
 // include an offline slot to exercise the partial result.
 let mut kernel_world_stop: WorldStop;
 
-// Called after the platform interrupt dispatcher has acknowledged the SGI
+// Called after the platform interrupt dispatcher has acknowledged the IPI
 // but before it touches ordinary kernel state. The interrupt remains active
 // until release. The holding pen spins rather than using interrupt_wait:
 // interrupt handlers cannot carry may_block, and this is a bounded diagnostic
@@ -224,7 +224,7 @@ private fn world_stop_hold(stop: &WorldStop @ id) !{interrupt, unsafe} {
     atomic_word_store(&(*stop).ack[cpu], 0);
 }
 
-// Stop every other core in [0, cores). The platform sends one SGI to the
+// Stop every other core in [0, cores). The platform sends one IPI to the
 // computed target set. A bounded wait returns Partial rather than claiming a
 // proof when any target did not acknowledge.
 //
@@ -315,8 +315,8 @@ private fn world_stop_begin_claimed(stop: &WorldStop @ id, mask: usize,
     if (notify) { platform_world_stop_notify(mask, raw_owner, false); }
 
     // GitHub issue #920 (maintainer decision 2): a debug stop escalates the
-    // way Linux's smp_send_stop does. The quiescent SGI first; once half the
-    // budget has gone, the NMI-priority SGI to every target that has not
+    // way Linux's smp_send_stop does. The quiescent IPI first; once half the
+    // budget has gone, the NMI-priority IPI to every target that has not
     // acknowledged -- a core whose IRQs are masked, or hung in a handler.
     let escalate_at: usize = spins / 2;
     let mut remaining: usize = spins;
@@ -382,7 +382,7 @@ fn world_stop_machine_begin_holding_probe(spins: usize)
 }
 
 // GitHub issue #920: the debug and crash stop. The same claim and token as
-// world_stop_machine_begin, escalating to the NMI-priority SGI for targets
+// world_stop_machine_begin, escalating to the NMI-priority IPI for targets
 // that have not acknowledged by half the budget. A core it holds may own any
 // lock, so its caller must be a `debug_stopped` root, which the compiler
 // holds to taking none and to spending the token inside.
@@ -602,7 +602,7 @@ fn world_stop_busy_claim_probe(stopped: borrow WorldStopped[id],
     }
 }
 
-// Test-only negative control: production callers cannot suppress the SGI.
+// Test-only negative control: production callers cannot suppress the IPI.
 // With a real peer online this deterministically yields Partial, proving that
 // absence of an acknowledgement is not silently promoted to a full token.
 #[test_only]
@@ -613,7 +613,7 @@ fn world_stop_begin_nonack_probe(
 }
 
 // A private controller with no live handler is required: this negative control
-// deliberately impersonates a late peer write rather than sending an SGI.
+// deliberately impersonates a late peer write rather than sending an IPI.
 #[test_only]
 fn world_stop_begin_stale_ack_probe(
         stop: &WorldStop @ id, cores: usize, spins: usize)
@@ -712,7 +712,7 @@ fn world_stop_partial_mask(partial: borrow WorldStopPartial[id]) -> usize {
 }
 
 // The complete token does not need to store a second copy of its mask: every
-// non-owner core in the requested mask acknowledged, exactly the set the SGI
+// non-owner core in the requested mask acknowledged, exactly the set the IPI
 // targeted and the set release resumes.
 
 #[test_only]

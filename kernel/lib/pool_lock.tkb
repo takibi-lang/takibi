@@ -5,9 +5,9 @@
 // Current limitations (2026-08-27). Keep this list current as call sites
 // change; a limitation that goes stale here is worse than none, since it
 // invites relying on a guarantee that quietly stopped holding.
-// - The mask is the GIC priority mask (GitHub issue #920; DAIF.I before a
-//   core's GIC interface is up), matching enable_irq/disable_irq's own
-//   scope. The world-stop SGI is deliberately above it, and FIQ, SError and
+// - The mask is the interrupt priority mask (GitHub issue #920; DAIF.I before
+//   a core's interrupt interface is up), matching enable_irq/disable_irq's own
+//   scope. The world-stop IPI is deliberately above it, and FIQ, SError and
 //   debug exceptions are not masked. A handler at one of those levels that
 //   takes a pool lock deadlocks against interrupted code holding it; for the
 //   stop's handler the compiler refuses it (an `nmi` root takes no lock),
@@ -108,7 +108,7 @@ fn irq_mask_give(guard: sink IrqMaskGuard[0]) !{restores_saved_irq} {
 // what makes the pair correct inside an interrupt handler and correct when
 // two nest -- see this file's header.
 fn mutex_irq_save() -> usize {
-    // GitHub issue #920: masked by either DAIF.I or the GIC priority mask
+    // GitHub issue #920: masked by either DAIF.I or the priority mask
     // (kernel/arch/arm64/boot/cpu.tkb), and masks only if neither did.
     return irq_mask_word(irq_mask_opened());
 }

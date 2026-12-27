@@ -27,6 +27,7 @@ use "kernel/kernel/irq_counts.tkb";
 use "kernel/kernel/nic_irq_affinity.tkb";
 use "kernel/kernel/uart_irq_affinity.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/platform/qemu/irq_source.tkb";
 use "kernel/arch/@/kernel/irq_finish.tkb";
 use "kernel/kernel/tick.tkb";
@@ -47,7 +48,7 @@ let mut qemu_gicc_base: BootOnce(usize);
 fn gic_uart_spi_setup() {
     // GitHub issue #830: every core online now (core 0 alone at boot);
     // uart_irq_handled widens it as secondaries come up.
-    uart_irq_route(boot_once_get(&qemu_uart_gic_intid));
+    uart_irq_route(irq_line_from_intid(boot_once_get(&qemu_uart_gic_intid)));
     gic_intid_enable(boot_once_get(&qemu_uart_gic_intid));
     gicd.ctlr = gicd.ctlr | 1;
 }

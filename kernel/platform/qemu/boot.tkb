@@ -3,6 +3,7 @@
 // everything main() does before its first test fixture. Both roots use it:
 // kernel/platform/qemu/init.tkb (the test root) and
 // kernel/platform/qemu/production.tkb (the production root).
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/drivers/virtio_transport.tkb";
 use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/init/boot_memory.tkb";
@@ -152,9 +153,12 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
             kernel_boot_log("virtio: source=dtb net_base_bytes=");
             uart_put_udec(virtio_mmio_base(VirtioDevice::Net) as usize);
             kernel_boot_log(" net_intid=");
-            let net_intid: i32 = virtio_net_intid();
-            if (net_intid < 0) { kernel_boot_log("none"); }
-            else { uart_put_udec(net_intid as usize); }
+            match virtio_net_irq_line() {
+                VirtioNetIrq::None => { kernel_boot_log("none"); }
+                VirtioNetIrq::Line(line) => {
+                    uart_put_udec(irq_line_intid(line) as usize);
+                }
+            }
             kernel_boot_log(" block_base_bytes=");
             uart_put_udec(virtio_mmio_base(VirtioDevice::Block) as usize);
             kernel_boot_log("\n");

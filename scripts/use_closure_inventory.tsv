@@ -315,7 +315,6 @@ ref	kernel/kernel/idle.tkb	platform_fan_report_pass	fn	kernel/platform/qemu/fan_
 ref	kernel/kernel/idle.tkb	platform_fan_report_pass	fn	kernel/platform/rpi5/fan.tkb
 ref	kernel/kernel/init_once_contention_evidence.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/kernel/irq_count_fixture.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
-ref	kernel/kernel/irq_count_fixture.tkb	platform_gic_sgi_send	fn	kernel/arch/arm64/kernel/gicv2.tkb
 ref	kernel/kernel/irq_counts.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/irq_counts.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/log_storm_evidence.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
@@ -721,7 +720,6 @@ ref	kernel/platform/qemu/boot.tkb	qemu_psci_use_hvc	global	kernel/platform/qemu/
 ref	kernel/platform/qemu/boot.tkb	qemu_timer_gic_intid	global	kernel/platform/qemu/timer_irq.tkb
 ref	kernel/platform/qemu/boot.tkb	qemu_uart_gic_intid	global	kernel/platform/qemu/intc.tkb
 ref	kernel/platform/qemu/boot.tkb	uart_base	global	kernel/platform/qemu/uart.tkb
-ref	kernel/platform/qemu/boot.tkb	virtio_net_intid	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/device_map.tkb	QEMU_TIMER_GIC_INTID	const	kernel/platform/qemu/timer_irq.tkb
 ref	kernel/platform/qemu/device_map.tkb	qemu_gicc_base	global	kernel/platform/qemu/intc.tkb
 ref	kernel/platform/qemu/device_map.tkb	qemu_gicd_base	global	kernel/platform/qemu/intc.tkb
@@ -729,15 +727,11 @@ ref	kernel/platform/qemu/device_map.tkb	qemu_timer_gic_intid	global	kernel/platf
 ref	kernel/platform/qemu/device_map.tkb	qemu_uart_gic_intid	global	kernel/platform/qemu/intc.tkb
 ref	kernel/platform/qemu/device_map.tkb	uart_base	global	kernel/platform/qemu/uart.tkb
 ref	kernel/platform/qemu/device_map.tkb	uart_init	fn	kernel/platform/qemu/uart.tkb
-ref	kernel/platform/qemu/device_map.tkb	virtio_net_gic_intid	global	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/init.tkb	net_shutdown	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/init.tkb	nic_irq_evidence_pin_begin	fn	kernel/kernel/nic_irq_affinity.tkb
 ref	kernel/platform/qemu/init.tkb	nic_irq_evidence_pin_end	fn	kernel/kernel/nic_irq_affinity.tkb
 ref	kernel/platform/qemu/init.tkb	nic_irq_evidence_rotation_report	fn	kernel/kernel/nic_irq_affinity.tkb
-ref	kernel/platform/qemu/init.tkb	virtio_net_intid	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/irq_source.tkb	FrameRef	type	kernel/arch/arm64/kernel/frame_ref.tkb
-ref	kernel/platform/qemu/irq_source.tkb	boot_once_get	fn	kernel/lib/boot_once.tkb
-ref	kernel/platform/qemu/irq_source.tkb	gicc	global	kernel/arch/arm64/kernel/gicv2.tkb
 ref	kernel/platform/qemu/irq_source.tkb	nic_irq_handled	fn	kernel/kernel/nic_irq_affinity.tkb
 ref	kernel/platform/qemu/irq_source.tkb	profile_sample_irq	fn	kernel/kernel/profile_samples.tkb
 ref	kernel/platform/qemu/irq_source.tkb	qemu_pmu_gic_intid	global	kernel/platform/qemu/intc.tkb
@@ -745,7 +739,6 @@ ref	kernel/platform/qemu/irq_source.tkb	qemu_timer_gic_intid	global	kernel/platf
 ref	kernel/platform/qemu/irq_source.tkb	qemu_uart_gic_intid	global	kernel/platform/qemu/intc.tkb
 ref	kernel/platform/qemu/irq_source.tkb	timer_irq_handler	fn	kernel/kernel/tick.tkb
 ref	kernel/platform/qemu/irq_source.tkb	uart_irq_serve	fn	kernel/kernel/uart_irq_affinity.tkb
-ref	kernel/platform/qemu/irq_source.tkb	virtio_net_intid	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/irq_source.tkb	virtio_net_irq_handler	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/mmu_layout.tkb	PXN_BIT	const	kernel/arch/arm64/mm/mmu.tkb
 ref	kernel/platform/qemu/mmu_layout.tkb	UXN_BIT	const	kernel/arch/arm64/mm/mmu.tkb

@@ -1,0 +1,8 @@
+// Stands in for kernel/arch/@/kernel/irq_line.tkb and the NIC's route in the
+// native virtio-net fixtures: there is no interrupt controller. The generated
+// copy of the driver imports this file (scripts/build_virtio_net_native_fixture.py).
+use "kernel/arch/@/kernel/irq_line_id.tkb";
+
+fn irq_line_clear_pending(line: IrqLine) {}
+fn irq_line_enable(line: IrqLine) {}
+fn nic_irq_route(line: IrqLine) {}

@@ -93,7 +93,7 @@ fn kernel_secondary_boot_report() -> bool !{logs, unsafe} {
             SecondaryBootResult::Started => {
                 // GitHub issue #447: "and then it parked" is what this
                 // line used to mean. The core runs an idle loop with its
-                // own GIC CPU interface and its own timer now, so the
+                // own interrupt CPU interface and its own timer now, so the
                 // assertion that replaces it is the one that could not be
                 // made before.
                 if (secondary_ticks_independent_for(core)) {

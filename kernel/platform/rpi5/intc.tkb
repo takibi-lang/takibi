@@ -51,6 +51,7 @@ use "kernel/kernel/nic_irq_affinity.tkb";
 use "kernel/kernel/uart_irq_affinity.tkb";
 use "kernel/platform/rpi5/xhci_irq_affinity.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/platform/rpi5/irq_source.tkb";
 use "kernel/arch/@/kernel/irq_finish.tkb";
 use "kernel/kernel/tick.tkb";
@@ -196,14 +197,14 @@ fn platform_irq_init(phase: borrow BootPhase[boot]) {
     rp1_vector_route(RPI5_UART0_GIC_INTID, RP1_UART0_VECTOR, true);
     // GitHub issue #830 (UART slice): every core online now; widened by
     // uart_irq_handled as secondaries come up.
-    uart_irq_route(RPI5_UART0_GIC_INTID);
+    uart_irq_route(irq_line_from_intid(RPI5_UART0_GIC_INTID));
     rp1_vector_route(RPI5_USB0_GIC_INTID, RP1_USB0_VECTOR, false);
     // The GEM handle is attached before its vector can be dispatched.
     rpi5_gem_attach_bootstrap(phase);
     rpi5_xhci_attach_bootstrap(phase);
     rp1_vector_route(RPI5_GEM_GIC_INTID, RP1_GEM_VECTOR, true);
     // GitHub issue #830: from here the GEM SPI follows the rotating route.
-    nic_irq_route(RPI5_GEM_GIC_INTID);
+    nic_irq_route(irq_line_from_intid(RPI5_GEM_GIC_INTID));
     // GitHub issue #830 (xHCI slice): the USB SPI rotates the same way.
     xhci_irq_route(RPI5_USB0_GIC_INTID);
 

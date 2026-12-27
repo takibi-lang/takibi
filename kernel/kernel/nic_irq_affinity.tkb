@@ -2,26 +2,26 @@
 // online cores.
 //
 // The policy (maintainer decision 2026-10-19, option C): after each handled
-// NIC interrupt, the handling core retargets the SPI to the next online core
-// -- one GICD_ITARGETSR byte write and one rotation counter. Both NIC
+// NIC interrupt, the handling core retargets the line to the next online core
+// -- one route write (irq_line_route) and one rotation counter. Both NIC
 // handlers are trivial (acknowledge the device, SEV); the TCP work runs in
 // syscall context on the consumer's core, so which core takes the interrupt
 // does not decide cache locality, and spreading it costs one MMIO write.
-// Linux routes each SPI to one CPU and lets irqbalance move it now and then;
+// Linux routes each device line to one CPU and lets irqbalance move it now and then;
 // this rotates on every interrupt instead. Following the waiter (steering
 // to the core blocked on NetRx) is deferred until there is a multi-queue NIC
 // or protocol work in the interrupt.
 //
 // Both platforms' dispatch call nic_irq_handled from any core, after the
 // driver's own handler, before the EOI. virtio-net (QEMU) and GEM (RPi5)
-// each name their SPI; there is one NIC per build.
+// each name their line; there is one NIC per build.
 //
 // Current limitations (2026-10-19). Keep this list current as call sites
 // change; a stale limitation is worse than none.
 // - ONLINE CORES ARE 0..online-1. The rotation counts kernel_online_core_count
 //   and targets core (turn % online); it assumes cores come online in index
 //   order, which kernel_secondary_boot does today.
-// - ONE NIC. The counter and the pin are global, not per INTID.
+// - ONE NIC. The counter and the pin are global, not per line.
 // - A RETARGET RACES THE NEXT DELIVERY. Two cores can be in the NIC handler
 //   at once (the next interrupt arrives at the new target before the old
 //   core's EOI). Both handlers tolerate it: each acknowledges what it read,
@@ -29,7 +29,7 @@
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
-use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/printk/number.tkb";
@@ -45,8 +45,8 @@ private let mut nic_irq_taken: [AtomicWord; KERNEL_MAX_CORES];
 // The fixture's snapshot of nic_irq_taken at the start of a phase.
 // GitHub issue #1159: AtomicWords; only core 0's fixture writes or reads them.
 private let mut nic_irq_phase_start: [AtomicWord; KERNEL_MAX_CORES];
-// The NIC SPI the fixture pinned, so unpinning can route it again.
-private let mut nic_irq_evidence_intid: AtomicWord;
+// The NIC line the fixture pinned, so unpinning can route it again.
+private let mut nic_irq_evidence_line: IrqLineCell;
 
 // The core a rotating device interrupt goes to on `turn`: the online cores
 // in index order. The xHCI route (kernel/platform/rpi5/xhci_irq_affinity.tkb)
@@ -63,24 +63,22 @@ fn nic_irq_target_core() -> usize !{unsafe} {
     return irq_rotation_core(atomic_word_load(&nic_irq_turn));
 }
 
-// Writes the current target for `intid`. The drivers call this where they
-// used to write a fixed core 0.
-fn nic_irq_route(intid: u32) !{unsafe} {
-    let core: usize = nic_irq_target_core();
-    if (core >= 8) { return; }
-    gic_intid_target(intid, (1 << core) as u8);
+// Routes `line` to the current target. The drivers call this where they used
+// to write a fixed core 0.
+fn nic_irq_route(line: IrqLine) !{unsafe} {
+    irq_line_route(line, nic_irq_target_core());
 }
 
 // Called by the platform dispatch on the core that took the NIC interrupt,
 // after the driver's handler and before the EOI.
-fn nic_irq_handled(intid: u32) !{unsafe} {
+fn nic_irq_handled(line: IrqLine) !{unsafe} {
     let raw: usize = cpu_id();
     if (raw < KERNEL_MAX_CORES) {
         let core: {0..<KERNEL_MAX_CORES as usize} = raw;
         let previous_taken: usize = atomic_word_fetch_add(&nic_irq_taken[core], 1);
     }
     let previous_turn: usize = atomic_word_fetch_add(&nic_irq_turn, 1);
-    nic_irq_route(intid);
+    nic_irq_route(line);
 }
 
 #[test_only]
@@ -96,13 +94,13 @@ private fn nic_irq_phase_taken(core: {0..<KERNEL_MAX_CORES as usize}) -> usize !
 }
 
 // The boot fixture's first phase: every NIC interrupt goes to one non-zero
-// core, so the view can name it. Called before net_init enables the SPI.
+// core, so the view can name it. Called before net_init enables the line.
 #[test_only]
-fn nic_irq_evidence_pin_begin(intid: u32) !{unsafe} {
+fn nic_irq_evidence_pin_begin(line: IrqLine) !{unsafe} {
     if (kernel_online_core_count() <= SECONDARY_CORE_ID) { return; }
-    atomic_word_store(&nic_irq_evidence_intid, intid as usize);
+    irq_line_cell_store(&nic_irq_evidence_line, line);
     atomic_word_store(&nic_irq_pin, nic_irq_evidence_core() + 1);
-    nic_irq_route(intid);
+    nic_irq_route(line);
     nic_irq_phase_mark();
 }
 
@@ -112,7 +110,7 @@ fn nic_irq_evidence_pin_begin(intid: u32) !{unsafe} {
 fn nic_irq_evidence_unpin() !{unsafe} {
     if (atomic_word_load(&nic_irq_pin) == 0) { return; }
     atomic_word_store(&nic_irq_pin, 0);
-    nic_irq_route(atomic_word_load(&nic_irq_evidence_intid) as u32);
+    nic_irq_route(irq_line_cell_load(&nic_irq_evidence_line));
 }
 
 // The core the pinned phase targets. The 830-core0 control (#830, #1802)
@@ -161,7 +159,7 @@ fn nic_irq_evidence_pin_end() !{logs, unsafe} {
         nic_irq_log_counts();
     }
     atomic_word_store(&nic_irq_pin, 0);
-    nic_irq_route(atomic_word_load(&nic_irq_evidence_intid) as u32);
+    nic_irq_route(irq_line_cell_load(&nic_irq_evidence_line));
     nic_irq_phase_mark();
 }
 

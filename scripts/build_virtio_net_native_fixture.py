@@ -6,6 +6,10 @@ AMD64 has no interrupt_notify lowering. The fixture never calls this handler;
 clock and device-written RAM are controlled by the native support file. Every
 submission, completion, timeout and queue-disable statement stays verbatim.
 
+The import of the interrupt line's operations becomes an import of
+linux_user/virtio_net_tx/irq_line_stub.tkb, which declares the ones the driver
+calls; they do nothing.
+
 The occupancy import is dropped too: it reaches AArch64 kernel files, and the
 driver needs only the MachineStopped name for DDB's look (#1164), which the
 fixture never calls. The native support file declares that name.
@@ -94,6 +98,12 @@ def main():
         source = layout_replace_once(source, 'use "kernel/lib/occupancy.tkb";\n', "")
     except AnchorCountError:
         raise SystemExit("virtio-net native fixture: expected exactly one occupancy import") from None
+    try:
+        source = layout_replace_once(
+            source, 'use "kernel/arch/@/kernel/irq_line.tkb";\n',
+            'use "linux_user/virtio_net_tx/irq_line_stub.tkb";\n')
+    except AnchorCountError:
+        raise SystemExit("virtio-net native fixture: expected exactly one interrupt line import") from None
     source = note_avail(source)
     source = without_user_copy(source)
     # GitHub issue #1416: the ring shadows are the capability's private

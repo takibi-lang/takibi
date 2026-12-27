@@ -6,16 +6,17 @@
 // Current limitations:
 // - It reads core 1's row while core 1 runs and relies on the acquire load
 //   of one word only (irq_counts.tkb's limitations say the same).
-// - It raises the SGI on core 1 only, a fixed core, not every online core.
+// - It raises the test IPI on core 1 only, a fixed core, not every online core.
 
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/kernel/irq_counts.tkb";
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/printk/number.tkb";
 
-// The deterministic control: raise IRQ_COUNT_FIXTURE_SGI on core 1 a fixed
-// number of times, each only after core 1 has counted the one before, so a
-// pending SGI is never raised again and merged with it. DDB's `intr` view
-// must then show exactly that count for that INTID on core 1, and nothing
+// The deterministic control: raise IRQ_TEST_IPI on core 1 a fixed number of
+// times, each only after core 1 has counted the one before, so a pending IPI
+// is never raised again and merged with it. DDB's `intr` view must then show
+// exactly that count for that interrupt on core 1, and nothing
 // for it on core 0. Each round waits at most four of core 1's own ticks.
 //
 // GitHub issue #859: a round used to wait a fixed sixteenth of a second of
@@ -26,24 +27,22 @@ use "kernel/printk/number.tkb";
 // does not; the window's ten-second wall backstop still ends a dead core.
 fn irq_count_fixture() !{logs, unsafe} {
     let core: {0..<KERNEL_MAX_CORES as usize} = 1;
-    let raw_intid: usize = IRQ_COUNT_FIXTURE_SGI;
-    if (raw_intid >= IRQ_COUNT_BANKED) { return; }
-    let intid: {0..<IRQ_COUNT_BANKED as usize} = raw_intid;
-    let start_count: usize = irq_count_banked_of(core, intid);
+    let raw_number: usize = IRQ_TEST_IPI;
+    if (raw_number >= IRQ_COUNT_BANKED) { return; }
+    let number: {0..<IRQ_COUNT_BANKED as usize} = raw_number;
+    let start_count: usize = irq_count_banked_of(core, number);
     let mut counted: usize = 0;
     for round: usize in 0..<IRQ_COUNT_FIXTURE_ROUNDS {
         if (counted == round) {
-            platform_gic_sgi_send((1 << core) as u32, IRQ_COUNT_FIXTURE_SGI as u32);
-            let mut window = peer_tick_window_policy(core, PeerTickPolicy::Sgi);
+            irq_test_ipi_send(core);
+            let mut window = peer_tick_window_policy(core, PeerTickPolicy::TestIpi);
             while (peer_tick_window_open(window) &&
-                   irq_count_banked_of(core, intid) - start_count == round) { }
+                   irq_count_banked_of(core, number) - start_count == round) { }
             peer_tick_window_end(window);
-            counted = irq_count_banked_of(core, intid) - start_count;
+            counted = irq_count_banked_of(core, number) - start_count;
         }
     }
-    kernel_boot_log("irq counts: cpu1 sgi");
-    uart_put_udec(intid);
-    kernel_boot_log(" raised=");
+    kernel_boot_log("irq counts: cpu1 test ipi raised=");
     uart_put_udec(IRQ_COUNT_FIXTURE_ROUNDS);
     kernel_boot_log(" counted=");
     uart_put_udec(counted);
