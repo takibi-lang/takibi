@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3048 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3049 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 26 |
 | model | 54 |
 | test | 564 |
-| tooling | 659 |
+| tooling | 660 |
 | docs | 107 |
 | hardware | 14 |
 | other | 35 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 76 |
 | compiler-lint | 36 |
 | runtime-check | 11 |
-| test | 869 |
+| test | 870 |
 | qemu | 63 |
 | hardware | 63 |
 | review | 1779 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 555 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 852 |
+| build check | 853 |
 | test | 743 |
 | none | 655 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 405 | 242 | 8 | 11 | 163 | 285 | 31 | 6 | 10 | 0 | 0 | 1161 |
+| 2026-12 | 405 | 242 | 8 | 11 | 163 | 286 | 31 | 6 | 10 | 0 | 0 | 1162 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 13 | 20 | 2 | 256 | 18 | 27 | 824 | 1 | 1161 |
+| 2026-12 | 13 | 20 | 2 | 257 | 18 | 27 | 824 | 1 | 1162 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 289 | 22 | 13 | 302 | 364 | 171 | 1161 |
+| 2026-12 | 289 | 22 | 13 | 303 | 364 | 171 | 1162 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1131,3 +1131,4 @@ every total and trend below leaves them out.
 | D5343 | 2026-12-27 | tooling | the sleepers lane types its script only when what it has read ends with the shell prompt; on a loaded host one read held the prompt and the kernel's 'interactive shell: uart blocked' line, the runner never typed, and the lane failed after 60 s of silence | test | #2154 |
 | D5344 | 2026-12-27 | tooling | check_flag_guarded_fields.py and check_slot_pool_entries.py use close to the 2000 ms member CPU budget of langcheck; on a loaded host they exceeded it (2195 ms, 2052 ms) and the lane was red | none | - |
 | D5345 | 2026-12-27 | other | one control of riscv32-kernel-qemu-controls ('a stack slot with no leaf table') did not exit within 10 s once; the cause is not known, and the hart dump of that run had no answer | none | #2131 |
+| D5346 | 2026-12-27 | tooling | the self-check added to the sleepers runner wrote two kernel lines as one literal, which check_kernel_log_expectations reads as a line that the kernel must emit; langcheck was red | build check | #2154 |
