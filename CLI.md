@@ -99,6 +99,7 @@
 | `globals.tsv` | each mutable global's protection, then every use (docs/GLOBAL_PROTECTION.md) |
 | `fields.tsv` | each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md) |
 | `heldguards.tsv` | the guards held at each call |
+| `irqmask.tsv` | at each call whether interrupts may be masked, and the entries from outside (#2737) |
 | `percpu.tsv` | each access to a plain per-CPU field, and whether an interrupt or an nmi function can meet it (#2182, #2562) |
 | `mints.tsv` | each type that is an authority to access memory, with the reason, then every literal of a linear or affine type (#2137) |
 | `overflow.tsv` | each checked arithmetic site and its operand facts |

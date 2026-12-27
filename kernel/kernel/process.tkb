@@ -16864,14 +16864,18 @@ private linear struct ProcessOrdinaryTarget[process: usize] outlives_guard {
 // that may silently discard a suspended activation.
 private fn process_ordinary_probe_reject(target: sink ProcessOrdinaryTarget[process]) {}
 
+// masks_irq (GitHub issue #2737): the three departures return when this task
+// is resumed, and the context resume leaves interrupts masked.
 extern fn ordinary_depart_exception(
         saved: sink ProcessOrdinaryDestination[process],
-        target: sink FrameRef[next, level]) -> usize !{may_block};
+        target: sink FrameRef[next, level]) -> usize !{may_block, masks_irq};
 extern fn ordinary_depart_idle(
-        saved: sink ProcessOrdinaryDestination[process]) -> usize !{may_block};
+        saved: sink ProcessOrdinaryDestination[process])
+        -> usize !{may_block, masks_irq};
 extern fn ordinary_depart_ordinary(
         saved: sink ProcessOrdinaryDestination[process],
-        target: sink ProcessOrdinaryTarget[next]) -> usize !{may_block};
+        target: sink ProcessOrdinaryTarget[next])
+        -> usize !{may_block, masks_irq};
 extern fn ordinary_resume_from_process_asm(
         target: sink ProcessOrdinaryTarget[process]) !{noreturn};
 extern fn ordinary_resume_from_irq_asm(
@@ -17162,7 +17166,10 @@ fn kernel_process_selected_close_slot_reserve(
 }
 
 // The architecture borrows the slot until this task resumes. The dispatch
-// record stops naming it before the save call returns.
+// record stops naming it before the save call returns. It returns with
+// interrupts masked as the departures above do, and does not say so: only one
+// arm of trial_process_close_park's answer departed, and a mask walk joins
+// the arms, so the word would mask every caller of it (GitHub issue #2737).
 extern fn close_depart_idle(
         destination: sink ProcessOrdinaryDestination[process],
         words: borrow [usize; 24..]) -> usize !{may_block};

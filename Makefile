@@ -2964,6 +2964,13 @@ $(SLEEP_HELD_GUARDS_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) scripts/
 	python3 scripts/buildcheck_sleep_held_guards.py $(KERNEL_QEMU_MAIN_O).facts $(KERNEL_RPI5_MAIN_O).facts
 	@touch $@
 
+## GitHub issue #2737: the places that wait for another CPU where interrupts
+## may be masked, from both kernels' facts, against the reviewed list.
+IRQ_WAIT_STAMP = $(KERNEL_DIR)/build/irq_wait.ok
+$(IRQ_WAIT_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) scripts/buildcheck_irq_wait.py scripts/irq_wait_sites.tsv
+	python3 scripts/buildcheck_irq_wait.py $(KERNEL_QEMU_MAIN_O).facts $(KERNEL_RPI5_MAIN_O).facts
+	@touch $@
+
 ## The facts of every riscv32 root for the check below (GitHub issue #2418):
 ## the takibi step alone, about a second each and ten for each root of the
 ## core, whenever any kernel source changes. The compiles also hold each root
@@ -3066,7 +3073,7 @@ $(FRAME_API_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_DIR)/RA
 	@touch $@
 
 .PHONY: _kernelbuild
-_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _kernel-memory-map-check $(MODEL_MAP_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP) $(USE_CLOSURE_STAMP) $(IR_COVERAGE_STAMP)
+_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _kernel-memory-map-check $(MODEL_MAP_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(IRQ_WAIT_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP) $(USE_CLOSURE_STAMP) $(IR_COVERAGE_STAMP)
 	python3 scripts/buildcheck_kernel_asm_entries.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv
 	python3 scripts/check_probe_visit_latch.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 	python3 scripts/buildcheck_copyout_caller_inventory.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv

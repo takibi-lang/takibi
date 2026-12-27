@@ -53,6 +53,24 @@ let written_sources : (string, sources) Hashtbl.t = Hashtbl.create 16
 (* The guard types whose acquire masked interrupts (irq_masking_guard). *)
 let irq_guards : (string, unit) Hashtbl.t = Hashtbl.create 16
 
+(* GitHub issue #2737: what the #809 walk (lib/ir_bare_mask.ml) says of the
+   interrupt mask at each call, for --facts irqmask.tsv. By the place of the
+   call: the bits [irq_masked_here] (the function masked them itself) and
+   [irq_masked_from_entry] (they are masked if the function is entered so).
+   [irq_walked]: the definition places of the functions judged so; in any
+   other function no call changes the mask, so every call of it is reached as
+   it was entered. Filled by [Ir_bare_mask.record_states]. *)
+let irq_masked_here = 1
+let irq_masked_from_entry = 2
+let irq_states : (Ast.loc, int) Hashtbl.t = Hashtbl.create 16
+let irq_walked : (Ast.loc, unit) Hashtbl.t = Hashtbl.create 16
+(* By definition place: the function, entered open, may return masked. *)
+let irq_returns_masked : (Ast.loc, unit) Hashtbl.t = Hashtbl.create 16
+
+let note_irq_state loc bit =
+  let known = Option.value (Hashtbl.find_opt irq_states loc) ~default:0 in
+  if known lor bit <> known then Hashtbl.replace irq_states loc (known lor bit)
+
 (* The rest is for the rules about guards (lib/ir_guards.ml). The lock class
    of each guard type; the structs that are in one of the two tables only
    because they store a guard; and the functions that a scoped callback
@@ -90,7 +108,10 @@ let reset () =
   Table.reset proven_subslices;
   Hashtbl.reset result_sources;
   Hashtbl.reset written_sources;
-  Hashtbl.reset irq_guards
+  Hashtbl.reset irq_guards;
+  Hashtbl.reset irq_states;
+  Hashtbl.reset irq_walked;
+  Hashtbl.reset irq_returns_masked
 
 let record table e ty = if !enabled then Table.replace table e ty
 

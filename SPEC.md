@@ -3476,6 +3476,15 @@ path; `maybe-held` means that some incoming path lacks it. A build assertion req
 not just a matching guard name. This is a static ownership report, not evidence
 of physical lock state or arbitrary control-flow reachability.
 
+`--facts` also writes `DIR/irqmask.tsv` (GitHub issue #2737): at every call whether
+interrupts may be masked there, however the function was entered and when it
+was entered masked, with the mask guards held, and the functions entered from
+outside. It reads the same walk as `requires_irq_unmasked`, and one thing
+more: an `extern fn` that says `masks_irq`, a context switch that resumes
+under the mask, returns masked in this table only. The walk joins the arms of
+a `match`, so it cannot refuse a back-off after such a call without refusing
+the arm that never switched.
+
 IRQ restoration under an IRQ-masking guard is checked the same way (GitHub
 issue #528). A function returning the linear token of a guard whose acquire
 saved and masked the interrupt state declares `irq_masking_guard`. A
@@ -3548,10 +3557,11 @@ target that saves the mask without `mrs_daif` gets no error for a missing word.
 The IRQ mask the kernel uses need not be `DAIF.I` (GitHub issue #920). With
 a priority-mask pseudo-NMI, masking is a store to the interrupt controller's
 priority-mask register, which nothing here can recognise from its body. A
-function declaring `masks_irq` is that store: both this rule and the one
+function with a body declaring `masks_irq` is that store: both this rule and the one
 below read every call to it as they read `msr_daifset_irq`, and its body is
 trusted rather than summarised -- in particular a `msr_daifclr_irq` inside
 it, handing the mask from `DAIF.I` to the priority mask, is not a restore.
+`requires_irq_unmasked` does not read the word on an `extern fn`.
 The word is checker-only.
 
 A function that must run with IRQs unmasked declares
@@ -3568,7 +3578,10 @@ row may carry it. Reaching it is a compile error in three places:
 - after a bare mask on the same path: `msr_daifset_irq`, `csrci_sstatus_sie` or a `masks_irq`
   function reached with no guard, or a save (`mrs_daif`, as `mutex_irq_save` does,
   or `csrr_sstatus` outside a `csrw_sstatus` argument) whose
-  `restores_saved_irq` restore has not yet run. Saves nest; an inner restore
+  `restores_saved_irq` restore has not yet run. A function that takes an
+  `irq_masking_guard` guard by `sink`, returns a `usize` and is not
+  `restores_saved_irq` hands the saved state on as a plain value, so a call of
+  it is such a save and a mask (GitHub issue #2737). Saves nest; an inner restore
   leaves IRQs masked. Branches join as "may be masked", and so do the ways
   past the right operand of `&&` and `||`; a loop body's end
   and every `continue` count at the top of its next iteration, where a

@@ -16,6 +16,12 @@
    the acquire failed and returned no guard, which these states cannot tell
    apart.
 
+   A function that takes a mask guard by `sink`, returns a `usize` and is not
+   restores_saved_irq ends the guard and leaves the mask: it hands the saved
+   state on as a plain value. A call of it is a save and a mask, so that the
+   restore of that value finds its save (#2737). Without this a mask taken
+   through `mutex_irq_save` was not seen.
+
    Every other function is summarized for each entry state. An indirect call
    or a callee with no body leaves the state alone; a function that may return
    with interrupts masked is therefore not a value (#2264). *)
@@ -41,6 +47,7 @@ type action =
   | Keep
   | Save
   | Mask
+  | Save_and_mask          (* hands a saved mask on as a plain value (#2737) *)
   | Unmask
   | Restore
   | Summary of string      (* what the function of this key does *)
@@ -60,13 +67,16 @@ type body = {
   returns : bool array;
 }
 
+let save s =
+  if depth s = 0 then state (current s) 1 (current s)
+  else state (current s) (min 3 (depth s + 1)) (saved s)
+
 let apply summaries step s =
   let after = match step.action with
     | Keep -> s
-    | Save ->
-        if depth s = 0 then state (current s) 1 (current s)
-        else state (current s) (min 3 (depth s + 1)) (saved s)
+    | Save -> save s
     | Mask -> state 2 (depth s) (saved s)
+    | Save_and_mask -> let s = save s in state 2 (depth s) (saved s)
     | Unmask -> state 1 (depth s) (saved s)
     | Restore ->
         (match depth s with
@@ -85,12 +95,21 @@ type roles = {
   guards : (string, unit) Hashtbl.t;
   restorers : (string, unit) Hashtbl.t;
   maskers : (string, unit) Hashtbl.t;     (* declared masks_irq *)
+  savers : (string, unit) Hashtbl.t;      (* see the head of this file *)
   bodies : (string, unit) Hashtbl.t;      (* the functions that are summarized *)
 }
 
 let roles (program : Ir.program) =
   let r = { guards = Hashtbl.create 16; restorers = Hashtbl.create 16;
-            maskers = Hashtbl.create 16; bodies = Hashtbl.create 1024 } in
+            maskers = Hashtbl.create 16; savers = Hashtbl.create 4;
+            bodies = Hashtbl.create 1024 } in
+  let rec is_mask_guard (ty : Ast.type_expr) = match ty with
+    | (TypeSink t | TypeExists (_, _, t) | TypeSingleton (t, _))
+      [@catch_all "a witness's sort says nothing of the guard"] ->
+        is_mask_guard t
+    | TypeNamed name | TypeIndexed (name, _) | TypeView (name, _) ->
+        Hashtbl.mem Expr_types.irq_guards name
+    | _ [@catch_all "only a named type can be a mask guard"] -> false in
   List.iter (fun (f : func) ->
     let has word = List.mem word f.effects in
     let guard = has Effect_rules.irq_masking_guard_annotation
@@ -101,7 +120,11 @@ let roles (program : Ir.program) =
     if guard then Hashtbl.replace r.guards f.key ();
     if restorer then Hashtbl.replace r.restorers f.key ();
     if masker then Hashtbl.replace r.maskers f.key ();
-    if not (guard || restorer || masker) && f.blocks <> [] then
+    let saver = not (restorer || guard) && f.ret = Ast.TypeUsize
+      && List.exists (fun (l : local) ->
+           l.kind = Param Sunk && is_mask_guard l.local_ty) f.locals in
+    if saver then Hashtbl.replace r.savers f.key ();
+    if not (guard || restorer || masker || saver) && f.blocks <> [] then
       Hashtbl.replace r.bodies f.key ()) program.functions;
   r
 
@@ -109,6 +132,7 @@ let roles (program : Ir.program) =
 let action_of r name =
   if Instr_spec.is_irq_save name then Save
   else if Instr_spec.is_irq_mask name || Hashtbl.mem r.maskers name then Mask
+  else if Hashtbl.mem r.savers name then Save_and_mask
   else if Instr_spec.is_irq_unmask name then Unmask
   else if Hashtbl.mem r.restorers name then Restore
   else if Hashtbl.mem r.guards name then Keep
@@ -138,7 +162,9 @@ let written_parts (f : func) =
   end;
   parts
 
-let body_of r (f : func) =
+(* [all]: every instruction that can be a call is a step, for the states that
+   are recorded, not only the ones that change a state or ask for one. *)
+let body_of ?(all = false) r (f : func) =
   let parts = written_parts f in
   let blocks = Array.of_list f.blocks in
   let index = Hashtbl.create 16 in
@@ -146,7 +172,7 @@ let body_of r (f : func) =
   let step (i : instr) =
     let make ~call name =
       let action = action_of r name in
-      if action = Keep && not call then None else
+      if action = Keep && not call && not all then None else
       Some { action; inside_write = Hashtbl.mem parts i.id; call;
              name = Ir_ownership.source_name name; loc = i.loc } in
     match i.op with
@@ -334,3 +360,57 @@ let errors (program : Ir.program) =
            masked, which a function type cannot state (#2264)"
           (Ir_ownership.source_name key))) values;
     !found
+
+(* GitHub issue #2737: fills the tables of --facts irqmask.tsv (Expr_types):
+   at every call whether IRQs may be masked when the function is entered open,
+   and when it is entered masked. So one pair of walks serves every caller; who
+   enters a function masked is a closure over the calls, which the reader of
+   the facts takes. A body none of whose calls changes the mask is not walked
+   again: each of its calls is reached as the function was entered. The
+   instances of a generic function share their places, so one that changes the
+   mask makes them all walked.
+
+   An extern that says masks_irq returns with IRQs masked, a context switch
+   that resumes under the mask. The facts read that; [errors] does not, since
+   a walk that joins the arms of a `match` cannot tell the arm that resumed
+   from the one that did not. *)
+let record_states (program : Ir.program) =
+  let r = roles program in
+  List.iter (function
+    | External_function { name; effects; _ } ->
+        if List.mem Effect_rules.masks_irq_annotation effects then
+          Hashtbl.replace r.maskers name ()
+    | External_symbol _ -> ()) program.externals;
+  let bodies = List.filter_map (fun (f : func) ->
+    if f.blocks = [] then None else Some (f, body_of ~all:true r f))
+      program.functions in
+  let w = walk_of (List.map snd bodies) in
+  let summaries = summarize w (List.filter_map (fun (_, body) ->
+    if Hashtbl.mem r.bodies body.key then Some body else None) bodies) in
+  let changes body =
+    not (Hashtbl.mem r.bodies body.key)
+    || Array.exists (Array.exists (fun step -> match step.action with
+         | Keep -> false
+         | Summary key -> let outs = Hashtbl.find summaries key in
+             outs <> never && outs <> unchanged
+         | Save | Mask | Save_and_mask | Unmask | Restore -> true)) body.steps in
+  List.iter (fun ((f : func), body) ->
+    (match Hashtbl.find_opt summaries body.key with
+     | Some outs when outs.(plain) >= 0 && current outs.(plain) = 2 ->
+         Hashtbl.replace Expr_types.irq_returns_masked f.def_loc ()
+     | Some _ | None -> ());
+    if changes body then Hashtbl.replace Expr_types.irq_walked f.def_loc ())
+    bodies;
+  (* A second pass: instantiations of one generic function share a place. *)
+  List.iter (fun ((f : func), body) ->
+    if Hashtbl.mem Expr_types.irq_walked f.def_loc then
+      List.iter (fun (entry, bit) ->
+        ignore (flow summaries w body entry);
+        Array.iteri (fun b steps ->
+          let s = ref w.incoming.(b) in
+          Array.iter (fun step -> if !s >= 0 then begin
+            if current !s = 2 then Expr_types.note_irq_state step.loc bit;
+            s := apply summaries step !s
+          end) steps) body.steps)
+        [ plain, Expr_types.irq_masked_here;
+          state 2 0 2, Expr_types.irq_masked_from_entry ]) bodies

@@ -26559,6 +26559,120 @@ fn hidden_witnessed() -> usize {
             f();
           }") ());
 
+  (* The kernel's `mutex_irq_save` hands the saved state on as a plain
+     `usize`, taken out of a mask guard. The walk saw neither a save nor a
+     mask, so a back-off under it was accepted (GitHub issue #2737). *)
+  Alcotest.test_case
+    "issue #2737: a mask guard handed on as a usize keeps the mask"
+    `Quick
+    (fun () ->
+       let base =
+         "linear view G2737[id: usize];
+          fn backoff2737() !{requires_irq_unmasked} {}
+          fn open2737() -> G2737[1] !{irq_masking_guard} { return view G2737[1]; }
+          fn word2737(g: sink G2737[id]) -> usize { return 0; }
+          fn restore2737(flags: usize) !{restores_saved_irq} {}
+          fn save2737() -> usize { return word2737(open2737()); }
+          " in
+       expect_type_error "(at the call to 'save2737')"
+         (base ^
+         "fn saved2737() {
+            let flags: usize = save2737();
+            backoff2737();
+            restore2737(flags);
+          }") ();
+       expect_type_error "masked them with no guard"
+         (base ^
+         "fn nested2737() {
+            let outer: usize = save2737();
+            let inner: usize = save2737();
+            restore2737(inner);
+            backoff2737();
+            restore2737(outer);
+          }") ();
+       expect_ok (base ^
+         "fn after2737() {
+            let flags: usize = save2737();
+            restore2737(flags);
+            backoff2737();
+          }") ());
+
+  (* The table that scripts/buildcheck_irq_wait.py reads: at each call whether
+     interrupts may be masked, however the function was entered (`masked`) and
+     when it was entered masked (`entry`). *)
+  Alcotest.test_case "issue #2737: irqmask.tsv says where IRQs may be masked" `Quick
+    (fun () ->
+      let source = Filename.temp_file "takibi-irq-mask-" ".tkb" in
+      let object_file = Filename.temp_file "takibi-irq-mask-" ".o" in
+      let facts = source ^ ".facts" in
+      Fun.protect ~finally:(fun () -> List.iter (fun path ->
+        try Unix.unlink path with Unix.Unix_error _ -> ())
+        [source; object_file]) (fun () ->
+        Out_channel.with_open_bin source (fun oc -> output_string oc
+{|extern fn depart2737() !{masks_irq};
+linear view Guard2737[id: usize];
+linear view Lock2737[id: usize];
+fn take2737() -> Guard2737[1] !{irq_masking_guard} { return view Guard2737[1]; }
+fn put2737(g: sink Guard2737[id]) !{restores_saved_irq} {}
+fn lock2737() -> Lock2737[2] !{lock_guard_30_maps, acquires_lock_30_maps, unsafe} { return unsafe { view Lock2737[2] }; }
+fn unlock2737(g: sink Lock2737[id]) {}
+fn leaf2737() {}
+fn seal2737() { msr_daifset_irq(); }
+fn caller2737() !{unsafe} {
+    leaf2737();
+    msr_daifset_irq();
+    leaf2737();
+    msr_daifclr_irq();
+    leaf2737();
+    let g = take2737();
+    leaf2737();
+    put2737(g);
+    unsafe { depart2737(); }
+    leaf2737();
+}
+|});
+        let compiler = takibi_cli_path () in
+        (* The program is AArch64: the suite's riscv32 rerun runs this too. *)
+        let args = [compiler; source; "--target"; "aarch64-none-elf";
+          "--facts"; facts; "--internal-allow-unused";
+          "-o"; object_file] in
+        let stdout, stdin, stderr = Unix.open_process_args_full compiler
+          (Array.of_list args) (Unix.environment ()) in
+        close_out_noerr stdin;
+        let out = read_all stdout and err = read_all stderr in
+        if Unix.close_process_full (stdout, stdin, stderr) <> Unix.WEXITED 0
+        then Alcotest.failf "compile failed: %s%s" out err;
+        let rows =
+          In_channel.with_open_bin (Filename.concat facts "irqmask.tsv")
+            In_channel.input_all
+          |> String.split_on_char '\n' |> List.filter ((<>) "")
+          |> List.map (String.split_on_char '\t') in
+        Alcotest.(check (list string)) "header"
+          ["kind"; "from"; "to"; "state"; "guards"; "file"; "line"; "effects"]
+          (List.hd rows);
+        let calls = List.filter_map (function
+          | ["call"; "caller2737"; "leaf2737"; state; guards; _; line; _] ->
+              Some (int_of_string line, state, guards)
+          | _ -> None) rows in
+        Alcotest.(check (list (triple int string string))) "state at each call"
+          [ 11, "entry", "-";
+            13, "masked,entry", "-";
+            15, "-", "-";
+            17, "masked", "Guard2737";
+            20, "masked,entry", "-" ]
+          (List.sort compare calls);
+        let functions = List.filter_map (function
+          | ["function"; _; name; state; guards; _; _; _]
+            when name = "seal2737" || name = "lock2737" || name = "leaf2737" ->
+              Some (name, state, guards)
+          | _ -> None) rows in
+        Alcotest.(check (list (triple string string string)))
+          "returns masked, and the lock guards of the result"
+          [ "leaf2737", "-", "-";
+            "lock2737", "-", "Lock2737";
+            "seal2737", "masked", "-" ]
+          (List.sort compare functions)));
+
   Alcotest.test_case
     "issue #558: indirect calls cannot bypass IRQ and handle checks"
     `Quick

@@ -118,6 +118,14 @@ let mask_count p t =
   and sum seen = List.fold_left (fun n t -> n + count seen t) 0 in
   if (content p t).masks = [] then 0 else count [] t
 
+(* The lock guard types that a value of a type can hold, for
+   lib/ir_irq_facts.ml. *)
+let locks_in program =
+  let p = { owners = Ir_ownership.tables program; witness_kinds = [];
+            known = Hashtbl.create 64; loose = lazy (Hashtbl.create 1) } in
+  fun t -> List.sort_uniq compare
+    (List.map (fun (name, _, _) -> name) (content p t).locks)
+
 (* ---- What a call may reach ---------------------------------------------- *)
 
 let unknown = "<indirect call>"
@@ -356,7 +364,10 @@ type held = {
   lock : Effect_rules.lock_annotation;
   sure : bool;
 }
-type site = { at : Ast.loc; caller : string; called : string; guards : held list }
+(* [masked_by]: the guards of the interrupt mask that may be held there, for
+   lib/ir_irq_may.ml. *)
+type site = { at : Ast.loc; caller : string; called : string; guards : held list;
+              masked_by : string list }
 
 (* ---- One function ------------------------------------------------------- *)
 
@@ -498,7 +509,9 @@ let analyse p reach (f : func) ~report ~visit =
       guards = List.sort compare (List.concat_map (fun (key, sure) ->
         List.map (fun (guard_type, lock, direct) ->
           { name = name_of key; local = local_of key; guard_type; lock; sure = sure && direct })
-          (kinds key).locks) (Parts.bindings s.held)) });
+          (kinds key).locks) (Parts.bindings s.held));
+      masked_by = List.sort_uniq compare (List.concat_map (fun (key, _) ->
+        List.map fst (kinds key).masks) (Parts.bindings s.held)) });
     let add form guard fmt = Printf.ksprintf (fun message ->
       report { func = f.key; form; loc = i.loc; guard; callee = Lazy.force name; message }) fmt in
     let given = List.filter (fun key -> Parts.mem key s.held) (values arguments) in

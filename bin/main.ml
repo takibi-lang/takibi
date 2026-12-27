@@ -58,6 +58,7 @@ let fact_files = [
   ("globals.tsv", "each mutable global's protection, then every use (docs/GLOBAL_PROTECTION.md)");
   ("fields.tsv", "each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md)");
   ("heldguards.tsv", "the guards held at each call");
+  ("irqmask.tsv", "at each call whether interrupts may be masked, and the entries from outside (#2737)");
   ("percpu.tsv", "each access to a plain per-CPU field, and whether an interrupt or an nmi function can meet it (#2182, #2562)");
   ("mints.tsv", "each type that is an authority to access memory, with the reason, then every literal of a linear or affine type (#2137)");
   ("overflow.tsv", "each checked arithmetic site and its operand facts");
@@ -801,6 +802,10 @@ let () =
       refuse (Ir_check.errors ~guards ~per_cpu program);
       if facts_on then Ir_mint.write (fact "mints.tsv") program;
       if facts_on then Ir_guards.write_sites (fact "heldguards.tsv") guards;
+      if facts_on then begin
+        Ir_bare_mask.record_states program;
+        Ir_irq_facts.write (fact "irqmask.tsv") program guards
+      end;
       if !ir_run <> "" then begin
         let entry = match List.find_opt (function
             | Ast.FuncDef f -> f.name = !ir_run && f.params = []
