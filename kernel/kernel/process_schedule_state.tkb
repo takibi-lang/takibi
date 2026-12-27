@@ -1,0 +1,122 @@
+// A record's places on the scheduler's queues and what its kernel activity
+// was when it left a CPU (GitHub issue #2135; process_signal_state.tkb has the
+// rule and the shape). Private fields are private to a file, so other files
+// reach these only as below. The run lock protects all of it: any CPU queues
+// a record, and takes off what another CPU left.
+//
+// Current limitations, which nothing here enforces:
+//
+// - Inside this file a function could still name `part` through a record it
+//   reached with another authority; that is checked by reading.
+// - The guard does not say which record: a function that has it can name any
+//   process. All records are under that one lock, so this is not a race.
+// - The parked words belong to the CPU that stands on the record's stack; that
+//   the caller is that CPU is checked by the handoff, not by these types.
+// - The readers for the debugger trust MachineStopped: a CPU that did not
+//   stop may be writing.
+use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/process.tkb";
+
+struct ProcessSchedulePart {
+    // GitHub issues #829, #2154: this record's places on the queues of
+    // process_queues (process.tkb). The first is for its state: a Ready queue
+    // while it is Ready, a queue of the core it blocked on while it is Blocked
+    // on a wait a tick ends, else none. The second is for its armed
+    // ITIMER_REAL.
+    queue_links: [ProcessQueueLink; PROCESS_QUEUE_LANES];
+    // Orders the Ready ones by age.
+    ready_stamp: u64;
+    // GitHub issue #1322: this process's kernel_activity word while it is off
+    // a CPU. Saved and restored at the stack handoff.
+    parked_activity: KernelActivity;
+    // GitHub issue #1843: the syscall number beside it.
+    parked_syscall: usize;
+}
+
+struct ProcessScheduleCell {
+    private part: ProcessSchedulePart;
+}
+
+// The accessor: the only function that returns the part.
+inline fn scheduled_process_schedule_found(
+        found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
+        -> &mut ProcessSchedulePart @ &scheduled_process_run_lock !{unsafe} {
+    return &scheduled_process_record_found(found, guard).schedule.part;
+}
+
+// For a record that the caller has already, one value at a time, as the family
+// links are copied (process_family_state.tkb).
+inline fn process_schedule_next(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessScheduleCell,
+        lane: {0..<PROCESS_QUEUE_LANES as usize}) -> usize {
+    return cell.part.queue_links[lane].next;
+}
+
+inline fn process_schedule_prev(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessScheduleCell,
+        lane: {0..<PROCESS_QUEUE_LANES as usize}) -> usize {
+    return cell.part.queue_links[lane].prev;
+}
+
+inline fn process_schedule_ready_stamp(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessScheduleCell) -> u64 {
+    return cell.part.ready_stamp;
+}
+
+inline fn process_schedule_set_ready_stamp(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessScheduleCell, stamp: u64) {
+    cell.part.ready_stamp = stamp;
+}
+
+// The CPU that leaves the record's stack keeps what it was doing for whoever
+// stands on that stack next.
+inline fn process_schedule_park(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessScheduleCell) {
+    cell.part.parked_activity = kernel_activity_here();
+    cell.part.parked_syscall = kernel_activity_syscall_word_here();
+}
+
+inline fn process_schedule_unpark(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessScheduleCell) {
+    kernel_activity_set(cell.part.parked_activity);
+    kernel_activity_set_syscall_word(cell.part.parked_syscall);
+}
+
+// For the probe of the activity half of the two above (#1322).
+#[test_only]
+inline fn process_schedule_park_activity(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessScheduleCell) {
+    cell.part.parked_activity = kernel_activity_here();
+}
+
+#[test_only]
+inline fn process_schedule_unpark_activity(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &ProcessScheduleCell) {
+    kernel_activity_set(cell.part.parked_activity);
+}
+
+// The values as a zeroed record has them, for a record that is removed in this
+// hold. It is off both queues already.
+fn process_schedule_reset(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessScheduleCell) {
+    cell.part.ready_stamp = 0;
+    cell.part.parked_activity = KernelActivity::None;
+    cell.part.parked_syscall = 0;
+}
+
+// For the debugger: no CPU runs, so none is in a hold of the run lock.
+fn process_schedule_queue_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+                                  cell: borrow &ProcessScheduleCell,
+                                  lane: {0..<PROCESS_QUEUE_LANES as usize}) -> usize {
+    return cell.part.queue_links[lane].queue;
+}

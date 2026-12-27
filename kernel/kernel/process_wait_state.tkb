@@ -139,6 +139,34 @@ inline fn process_wait_ext2_key_registered(
     return cell.part.ext2_wait_key.domain != TaskMutexWaitDomain::None;
 }
 
+// futex_queue and futex_unqueue (futex.tkb), which have the record for the
+// deadline beside it.
+inline fn process_wait_futex_enqueue(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell, key: FutexKey, bitset: u32, order: usize) {
+    cell.part.futex.queued = true;
+    cell.part.futex.key = key;
+    cell.part.futex.bitset = bitset;
+    cell.part.futex.order = order;
+}
+
+// Whether no waker had taken the thread off.
+inline fn process_wait_futex_dequeue(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell) -> bool {
+    let queued: bool = cell.part.futex.queued;
+    cell.part.futex.queued = false;
+    return queued;
+}
+
+// What a caught signal that ends a wait takes back of it.
+inline fn process_wait_abandon(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cell: borrow &mut ProcessWaitCell) {
+    cell.part.sigwait_set = 0;
+    cell.part.uart_block_delivery = UartBlockDelivery::Scalar;
+}
+
 inline fn process_wait_clear_sigwait_set(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessWaitCell) {

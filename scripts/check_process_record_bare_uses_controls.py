@@ -89,6 +89,11 @@ def main() -> int:
         "wait field without the guard": replace_in_function(
             parts, "fn process_wait_status_ptr(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
+        "public schedule part": replace_once(
+            parts, "private part: ProcessSchedulePart;", "part: ProcessSchedulePart;"),
+        "schedule value without the guard": replace_in_function(
+            parts, "fn process_schedule_next(",
+            "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
         "public family flag": replace_once(
             parts, "private orphaned: AtomicWord;", "orphaned: AtomicWord;"),
         "family field without the guard": replace_in_function(

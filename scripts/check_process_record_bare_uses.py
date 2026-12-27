@@ -35,6 +35,7 @@ HANDLE_PATH = pathlib.Path("kernel/kernel/process_handle_state.tkb")
 FAMILY_PATH = pathlib.Path("kernel/kernel/process_family_state.tkb")
 TIME_PATH = pathlib.Path("kernel/kernel/process_time_state.tkb")
 WAIT_PATH = pathlib.Path("kernel/kernel/process_wait_state.tkb")
+SCHEDULE_PATH = pathlib.Path("kernel/kernel/process_schedule_state.tkb")
 # struct -> its fields that must be private.
 PART_FIELDS = {
     "ProcessRunCell": ("part",), "ProcessSignals": ("table", "actions"),
@@ -51,6 +52,7 @@ PART_FIELDS = {
     "ProcessFamilyFlags": ("has_parent", "orphaned", "has_first_child"),
     "ProcessTimeCell": ("part",),
     "ProcessWaitCell": ("part",),
+    "ProcessScheduleCell": ("part",),
     # Atomic cells that the running process writes with no lock.
     "ProcessWaitDecision": ("reason", "deadline_ticks", "deadline_result"),
 }
@@ -95,6 +97,12 @@ PART_ACCESSORS = {
         "guard: borrow ProcessRunGuard[lock]",
     "scheduled_process_time_live_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
+    "scheduled_process_schedule_found":
+        "found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool], "
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
+    # The part of the record that a queue link names (process.tkb).
+    "process_queue_schedule":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_wait_live_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_wait_found":
@@ -102,12 +110,12 @@ PART_ACCESSORS = {
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
 }
 # The cells that are also read and written one field at a time.
-CELL_PARAMETERS = re.compile(r":\s*borrow\s+&(?:mut\s+)?Process(?:Family|Time|Wait)Cell\b")
+CELL_PARAMETERS = re.compile(r":\s*borrow\s+&(?:mut\s+)?Process(?:Family|Time|Wait|Schedule)Cell\b")
 CELL_AUTHORITIES = ("guard: borrow ProcessRunGuard[", "stopped: borrow MachineStopped[")
 # Both begin with a literal and no \b, as FN_CANDIDATE_RE does and for its
 # reason (GitHub issue #1573): the controls scan each text many times.
 PART_RETURN_RE = re.compile(
-    r"fn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*(?:Process(?:Run|Exec|Identity|BackingShared|BackingOwn|Fixed|Handle|Family|Time|Wait)(?:Part|Cell)"
+    r"fn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*(?:Process(?:Run|Exec|Identity|BackingShared|BackingOwn|Fixed|Handle|Family|Time|Wait|Schedule)(?:Part|Cell)"
     r"|ProcessSignals|ThreadGroup)\b")
 FIELD_ACCESS_RE = re.compile(r"fn\s+(\w+)\s*\(([^{}]*?)\)\s*(?:->[^{}]*?)?\{")
 BUDGET = 0
@@ -220,7 +228,7 @@ def parts_text() -> str:
     return FILE_BREAK.join(path.read_text() for path in (PARTS_PATH, EXEC_PATH, FIXED_PATH, BACKING_PATH,
                                                    GROUP_PATH,
                                                    HANDLE_PATH, FAMILY_PATH,
-                                                   TIME_PATH, WAIT_PATH, PATH))
+                                                   TIME_PATH, WAIT_PATH, SCHEDULE_PATH, PATH))
 
 
 @per_file

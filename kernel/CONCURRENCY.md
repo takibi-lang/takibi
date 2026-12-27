@@ -656,6 +656,10 @@ block; a waker reads and writes them under the run lock, when the process is
 Blocked or just made Ready. The lock orders the two: the process publishes
 Blocked in a hold that comes after its stores.
 
+A record's places on the scheduler's queues, and the kernel activity that the
+stack handoff parks, are in `ProcessSchedulePart` under the run lock
+(`kernel/kernel/process_schedule_state.tkb`).
+
 The handle of a process's address-space backing is in its record twice
 (`kernel/kernel/process_backing_state.tkb`). One copy is read under the run
 lock, by whoever has a slot or a pid. The other is read by the process

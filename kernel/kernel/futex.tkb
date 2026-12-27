@@ -55,13 +55,9 @@ fn futex_queue(current: borrow ProcessCurrent[process, ProcessState::Running],
     let guard = process_run_lock();
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(
         guard, kernel_process_handle_of_current(current));
+    process_wait_futex_enqueue(guard, &record.wait, key, bitset,
+                               atomic_word_fetch_add(&futex_order, 1));
     process_wait_decision_set_deadline_ticks_locked(guard, &record.decision, deadline);
-    let wait: &mut ProcessWaitPart = scheduled_process_wait_live_locked(
-        guard, kernel_process_handle_of_current(current));
-    wait.futex.queued = true;
-    wait.futex.key = key;
-    wait.futex.bitset = bitset;
-    wait.futex.order = atomic_word_fetch_add(&futex_order, 1);
     process_run_unlock(guard);
 }
 
@@ -82,11 +78,8 @@ fn futex_unqueue(current: borrow ProcessCurrent[process, ProcessState::Running])
     let guard = process_run_lock();
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(
         guard, kernel_process_handle_of_current(current));
+    let queued: bool = process_wait_futex_dequeue(guard, &record.wait);
     process_wait_decision_set_deadline_ticks_locked(guard, &record.decision, 0);
-    let wait: &mut ProcessWaitPart = scheduled_process_wait_live_locked(
-        guard, kernel_process_handle_of_current(current));
-    let queued: bool = wait.futex.queued;
-    wait.futex.queued = false;
     process_run_unlock(guard);
     return queued;
 }

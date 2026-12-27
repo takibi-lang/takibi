@@ -35,6 +35,7 @@ use "kernel/kernel/process_handle_state.tkb";
 use "kernel/kernel/process_family_state.tkb";
 use "kernel/kernel/process_time_state.tkb";
 use "kernel/kernel/process_wait_state.tkb";
+use "kernel/kernel/process_schedule_state.tkb";
 use "kernel/kernel/thread_group.tkb";
 use "kernel/kernel/futex_wait.tkb";
 use "kernel/drivers/serial/terminal_state.tkb";
@@ -382,14 +383,10 @@ struct ProcessRecord {
     // GitHub issue #2135: the wait that a syscall has decided on, as atomic
     // cells (kernel/kernel/process_wait_state.tkb).
     decision: ProcessWaitDecision;
-    // GitHub issues #829, #2154: this record's places on the queues of
-    // process_queues below. The first is for its state: a Ready queue while
-    // it is Ready, a queue of the core it blocked on while it is Blocked on a
-    // wait a tick ends, else none. The second is for its armed ITIMER_REAL.
-    // ready_stamp orders the Ready ones by age. Written only under the
-    // process-run lock.
-    queue_links: [ProcessQueueLink; PROCESS_QUEUE_LANES];
-    ready_stamp: u64;
+    // GitHub issues #829, #2154, #2135: the places on the scheduler's queues
+    // and the kernel activity parked with the stack, under the run lock
+    // (kernel/kernel/process_schedule_state.tkb).
+    schedule: ProcessScheduleCell;
     // GitHub issue #2135: the thread's own signal state, under the run lock.
     // It is not reached from a record view alone:
     // scheduled_process_run_live_locked takes the run guard
@@ -399,11 +396,6 @@ struct ProcessRecord {
     // GitHub issue #2135: CPU time and ITIMER_REAL, under the run lock
     // (kernel/kernel/process_time_state.tkb).
     time: ProcessTimeCell;
-    // GitHub issue #1322: this process's kernel_activity word while it is off
-    // a CPU. Saved and restored at the stack handoff, in padding.
-    parked_activity: KernelActivity;
-    // GitHub issue #1843: the syscall number beside it, also in padding.
-    parked_syscall: usize;
     // GitHub issues #1042, #2135: what a waker names the waiter by, and what
     // a syscall keeps for its rerun, under the run lock
     // (kernel/kernel/process_wait_state.tkb).
@@ -1735,7 +1727,7 @@ private fn scheduled_process_ddb_record(
     result.signal_mask = process_signal_mask_stopped(stopped, &record.run);
     result.affinity_mask = record.affinity_mask;
     let queued_core: usize = process_queue_core_plus_one(
-        record.queue_links[PROCESS_LANE_STATE].queue);
+        process_schedule_queue_stopped(stopped, &record.schedule, PROCESS_LANE_STATE));
     result.tick_wake_core = queued_core;
     result.tick_wake_due = 0;
     if (queued_core >= 1 && queued_core <= KERNEL_MAX_CORES) {
@@ -3453,10 +3445,8 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
     record.ordinary_saved_sp = 0;
     record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
     process_state_free(&record.state);
-    record.ready_stamp = 0;
+    process_schedule_reset(guard, &record.schedule);
     process_time_reset(guard, &record.time);
-    record.parked_activity = KernelActivity::None;
-    record.parked_syscall = 0;
     process_wait_reset(guard, &record.wait, &record.decision);
     process_family_reset(guard, &record.family, &record.family_flags);
     scheduled_process_record_reset_syscall_state(guard, record);
@@ -4618,22 +4608,36 @@ private fn process_queue_record(guard: borrow ProcessRunGuard[&scheduled_process
     }
 }
 
+// The places of the record that a link names.
+private fn process_queue_schedule(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                  link: usize)
+        -> &mut ProcessSchedulePart @ &scheduled_process_run_lock !{unsafe} {
+    match scheduled_process_record_locked(guard, process_slot_from_pool(link ^ 1)) {
+        ProcessRecordLookup::Absent => {
+            scheduled_process_record_gone_stop();
+        }
+        ProcessRecordLookup::Found(found) => {
+            return scheduled_process_schedule_found(found, guard);
+        }
+    }
+}
+
 // Off whatever queue this lane holds the record on; nothing when on none.
 private fn process_queue_remove(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                 lane: {0..<PROCESS_QUEUE_LANES as usize},
                                 slot: ProcessSlot) !{unsafe} {
     let target: usize = slot.word | 1;
-    let record = process_queue_record(guard, target);
-    let word: usize = record.queue_links[lane].queue;
+    let places: &mut ProcessSchedulePart = process_queue_schedule(guard, target);
+    let word: usize = places.queue_links[lane].queue;
     if (word == 0) { return; }
     let raw: usize = word - 1;
     if (raw >= PROCESS_QUEUES) { return; }
     let queue: {0..<PROCESS_QUEUES as usize} = raw;
-    let next: usize = record.queue_links[lane].next;
-    let prev: usize = record.queue_links[lane].prev;
-    record.queue_links[lane].queue = 0;
-    record.queue_links[lane].next = 0;
-    record.queue_links[lane].prev = 0;
+    let next: usize = places.queue_links[lane].next;
+    let prev: usize = places.queue_links[lane].prev;
+    places.queue_links[lane].queue = 0;
+    places.queue_links[lane].next = 0;
+    places.queue_links[lane].prev = 0;
     if (next == target) {
         guarded_ref(guard, process_queues.heads)[queue] = 0;
         if (queue >= PROCESS_WHEEL_BASE && queue < PROCESS_EVERY_TICK_BASE) {
@@ -4647,8 +4651,8 @@ private fn process_queue_remove(guard: borrow ProcessRunGuard[&scheduled_process
         }
         return;
     }
-    process_queue_record(guard, prev).queue_links[lane].next = next;
-    process_queue_record(guard, next).queue_links[lane].prev = prev;
+    process_queue_schedule(guard, prev).queue_links[lane].next = next;
+    process_queue_schedule(guard, next).queue_links[lane].prev = prev;
     if (guarded_ref(guard, process_queues.heads)[queue] == target) {
         guarded_ref(guard, process_queues.heads)[queue] = next;
     }
@@ -4668,14 +4672,14 @@ private fn process_queue_append(guard: borrow ProcessRunGuard[&scheduled_process
         guarded_ref(guard, process_queues.heads)[queue] = target;
     } else {
         next = head;
-        prev = process_queue_record(guard, head).queue_links[lane].prev;
-        process_queue_record(guard, head).queue_links[lane].prev = target;
-        process_queue_record(guard, prev).queue_links[lane].next = target;
+        prev = process_queue_schedule(guard, head).queue_links[lane].prev;
+        process_queue_schedule(guard, head).queue_links[lane].prev = target;
+        process_queue_schedule(guard, prev).queue_links[lane].next = target;
     }
-    let record = process_queue_record(guard, target);
-    record.queue_links[lane].queue = queue + 1;
-    record.queue_links[lane].next = next;
-    record.queue_links[lane].prev = prev;
+    let places: &mut ProcessSchedulePart = process_queue_schedule(guard, target);
+    places.queue_links[lane].queue = queue + 1;
+    places.queue_links[lane].next = next;
+    places.queue_links[lane].prev = prev;
 }
 
 // A record waits on a wheel for the tick at or after `due`.
@@ -4712,7 +4716,7 @@ private fn process_ready_enqueue(guard: borrow ProcessRunGuard[&scheduled_proces
     let record = process_queue_record(guard, slot.word | 1);
     let stamp: u64 = guarded_ref(guard, process_queues.ready_stamp) + 1;
     guarded_ref(guard, process_queues.ready_stamp) = stamp;
-    record.ready_stamp = stamp;
+    process_schedule_set_ready_stamp(guard, &record.schedule, stamp);
     process_ready_place(guard, slot, record.affinity_mask);
 }
 
@@ -5768,8 +5772,7 @@ fn kernel_process_stack_interrupt_depart() {
         if (scheduled_process_handle_matches(physical) &&
             scheduled_process_record_live_locked(guard, physical).stack_owner_cpu == core) {
             let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, physical);
-            parked_record.parked_activity = kernel_activity_here();
-            parked_record.parked_syscall = kernel_activity_syscall_word_here();
+            process_schedule_park(guard, &parked_record.schedule);
             parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
             execution_stack_set_live(guard, execution_cpu, false);
         }
@@ -5870,9 +5873,9 @@ private fn kernel_activity_handoff_probe(root: ProcessHandle) -> bool {
     let guard = process_run_lock();
     let before: KernelActivity = kernel_activity_enter(KernelActivity::Syscall);
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, root);
-    record.parked_activity = kernel_activity_here();
+    process_schedule_park_activity(guard, &record.schedule);
     kernel_activity_set(KernelActivity::IdleLoop);
-    kernel_activity_set(record.parked_activity);
+    process_schedule_unpark_activity(guard, &record.schedule);
     let restored: bool = kernel_activity_code_here() == KernelActivity::Syscall as usize;
     kernel_activity_leave(before);
     process_run_unlock(guard);
@@ -5948,8 +5951,7 @@ private inline fn kernel_process_stack_switch_claim(frame: borrow FrameRef[proce
                 kernel_invariant_stop_with_frame(frame);
             }
             let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
-            parked_record.parked_activity = kernel_activity_here();
-            parked_record.parked_syscall = kernel_activity_syscall_word_here();
+            process_schedule_park(guard, &parked_record.schedule);
             parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
             execution_stack_set_live(guard, execution_cpu, false);
             if (scheduled_process_state_of_locked(guard, outgoing) ==
@@ -5976,8 +5978,7 @@ private inline fn kernel_process_stack_switch_claim(frame: borrow FrameRef[proce
         }
         let incoming_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, incoming);
         incoming_record.stack_owner_cpu = core;
-        kernel_activity_set(incoming_record.parked_activity);
-        kernel_activity_set_syscall_word(incoming_record.parked_syscall);
+        process_schedule_unpark(guard, &incoming_record.schedule);
         execution_stack_set_handle(guard, execution_cpu, incoming);
         execution_stack_set_live(guard, execution_cpu, true);
         reap_live = execution_state[execution_cpu].deferred_reap_live;
@@ -6044,8 +6045,7 @@ fn kernel_process_stack_idle_complete() {
         // the DDB lane's peer that never answered a world stop.
         address_space_activate_boot_root();
         let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
-        parked_record.parked_activity = kernel_activity_here();
-        parked_record.parked_syscall = kernel_activity_syscall_word_here();
+        process_schedule_park(guard, &parked_record.schedule);
         parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
         execution_stack_set_live(guard, execution_cpu, false);
         workload_busy_peer_exit_stack_released(
@@ -6092,8 +6092,7 @@ fn kernel_process_stack_idle_yield() {
         // Leave its root before it can run elsewhere, as an exit does.
         address_space_activate_boot_root();
         let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
-        parked_record.parked_activity = kernel_activity_here();
-        parked_record.parked_syscall = kernel_activity_syscall_word_here();
+        process_schedule_park(guard, &parked_record.schedule);
         parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
         execution_stack_set_live(guard, execution_cpu, false);
         if (kernel_process_yield_handle(guard, outgoing) == false) {
@@ -6132,8 +6131,7 @@ fn kernel_process_stack_idle_blocked() {
         }
         address_space_activate_boot_root();
         let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
-        parked_record.parked_activity = kernel_activity_here();
-        parked_record.parked_syscall = kernel_activity_syscall_word_here();
+        process_schedule_park(guard, &parked_record.schedule);
         parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
         execution_stack_set_live(guard, execution_cpu, false);
         process_run_unlock(guard);
@@ -7824,7 +7822,7 @@ private fn kernel_process_next_ready(
         if (queue == 0 || (queue & (1 << bit)) != 0) {
             let head: usize = guarded_ref(guard, process_queues.heads)[queue];
             cursors[queue] = head;
-            if (head != 0) { stamps[queue] = process_queue_record(guard, head).ready_stamp; }
+            if (head != 0) { stamps[queue] = process_queue_schedule(guard, head).ready_stamp; }
         }
     }
     // Each turn passes one queued record, so it ends after the last one.
@@ -7845,7 +7843,7 @@ private fn kernel_process_next_ready(
             let mut slot: ProcessSlot = process_slot_from_pool(link ^ 1);
             let record = process_queue_record(guard, link);
             let pid: usize = process_fixed_pid(&record.fixed);
-            let next: usize = record.queue_links[PROCESS_LANE_STATE].next;
+            let next: usize = process_schedule_next(guard, &record.schedule, PROCESS_LANE_STATE);
             if (process_slot_same(slot, from) == false &&
                 kernel_process_mask_allows(record.affinity_mask, cpu) &&
                 workload_busy_starve_skips(pid) == false) {
@@ -7864,7 +7862,7 @@ private fn kernel_process_next_ready(
                 cursors[chosen] = 0;
             } else {
                 cursors[chosen] = next;
-                stamps[chosen] = process_queue_record(guard, next).ready_stamp;
+                stamps[chosen] = process_queue_schedule(guard, next).ready_stamp;
             }
         } else {
             looking = false;
@@ -10895,7 +10893,7 @@ private fn kernel_process_itimer_earliest(
         if (earliest == 0 || due < earliest) {
             earliest = due;
         }
-        link = record.queue_links[PROCESS_LANE_ITIMER].next;
+        link = process_schedule_next(guard, &record.schedule, PROCESS_LANE_ITIMER);
         if (link == head) { link = 0; }
     }
     return earliest;
@@ -10909,12 +10907,14 @@ private fn kernel_process_itimer_fire_bucket(
     let mut link: usize = guarded_ref(guard, process_queues.heads)[
         process_wheel_queue(PROCESS_WHEEL_ITIMER, bucket)];
     if (link == 0) { return; }
-    let end: usize = process_queue_record(guard, link).queue_links[PROCESS_LANE_ITIMER].prev;
+    let end: usize = process_queue_schedule(guard, link).queue_links[PROCESS_LANE_ITIMER].prev;
     while (link != 0) {
         let mut slot: ProcessSlot = process_slot_from_pool(link ^ 1);
         let record = process_queue_record(guard, link);
         let mut next: usize = 0;
-        if (link != end) { next = record.queue_links[PROCESS_LANE_ITIMER].next; }
+        if (link != end) {
+            next = process_schedule_next(guard, &record.schedule, PROCESS_LANE_ITIMER);
+        }
         let armed: u64 = process_itimer_real_due(guard, &record.time);
         let state: ProcessSlotState = process_state_kind(&record.state);
         if (state != ProcessSlotState::Ready && state != ProcessSlotState::Running &&
@@ -11218,9 +11218,7 @@ fn kernel_process_current_signal_interrupt(
     process_wait_decision_set_reason_locked(guard, &record.decision, ProcessWaitReason::None);
     process_wait_decision_set_deadline_ticks_locked(guard, &record.decision, 0);
     process_wait_decision_set_deadline_result_locked(guard, &record.decision, 0);
-    let wait: &mut ProcessWaitPart = scheduled_process_wait_live_locked(guard, current_task);
-    wait.sigwait_set = 0;
-    wait.uart_block_delivery = UartBlockDelivery::Scalar;
+    process_wait_abandon(guard, &record.wait);
     process_run_unlock(guard);
     let mut interruption: SignalInterruption = { signum, flags, deadline };
     return ProcessSignalInterrupt::Interrupt(interruption);
@@ -12219,12 +12217,12 @@ private fn kernel_process_tick_wake_queue(
     let mut left: u64 = 0;
     let mut link: usize = guarded_ref(guard, process_queues.heads)[queue];
     if (link == 0) { return 0; }
-    let end: usize = process_queue_record(guard, link).queue_links[PROCESS_LANE_STATE].prev;
+    let end: usize = process_queue_schedule(guard, link).queue_links[PROCESS_LANE_STATE].prev;
     while (link != 0) {
         let mut slot: ProcessSlot = process_slot_from_pool(link ^ 1);
         let mut next: usize = 0;
         if (link != end) {
-            next = process_queue_record(guard, link).queue_links[PROCESS_LANE_STATE].next;
+            next = process_queue_schedule(guard, link).queue_links[PROCESS_LANE_STATE].next;
         }
         let due: u64 = kernel_process_tick_wake_due_of(guard, slot);
         if (due != 0 && now >= due) {
