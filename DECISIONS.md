@@ -1267,3 +1267,10 @@ condition below applies, and reports the land afterwards.
   programs linked at fixed addresses run. [active] #2575 #51
 - 2026-12-27 #2685 takibi-kernel (maintainer): installing the package leaves
   Linux as the default boot entry. [active] #2685
+
+- 2026-12-27 #2136 narrowing (maintainer): inference stays in the type checker
+  and narrowing is no part of #2136; the common IR then verifies the ranges
+  the checker proved (#2713), first of indices and divisors, with the compile
+  cost measured. Rejected: making the two copies of the kill rule one and
+  nothing more, ending facts on named writes only, and refinement checking on
+  the IR. [active] #2136 #2713
