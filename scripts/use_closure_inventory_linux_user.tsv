@@ -278,6 +278,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/uart_rx_ring/uart_rx_ri
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/usb_config/usb_config.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/usb_init_report/usb_init_report.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/user_abi/user_abi.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/user_abi_linux/user_abi_linux.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/variant_abi/variant_abi.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/virtio_net_reply/virtio_net_reply.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/virtio_net_tx/virtio_net_tx.tkb

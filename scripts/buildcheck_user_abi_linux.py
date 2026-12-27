@@ -1,0 +1,580 @@
+#!/usr/bin/env python3
+"""The kernel's hand-copied user ABI numbers are Linux's.
+
+GitHub issue #2739. The expected side is not in the tree: the installed Linux
+uapi headers (/usr/include/linux and asm-generic, Debian's linux-libc-dev,
+which the C library's headers depend on) are read by the host's C compiler,
+one _Static_assert for each number. No header text and no table of Linux's
+values is copied here; the tables below hold names. The uapi values are a
+binary interface, so any header version that has a name gives its value.
+
+Compared:
+
+- every `const` and `let` in kernel/ (kernel/tests aside) whose name is
+  LINUX_<NAME>, with <NAME>; and any other with a literal value whose whole
+  name is a macro of those headers. EXPRESSION below spells a name that the
+  headers spell otherwise; NOT_IN_UAPI names those that no uapi header has.
+- AARCH64_NR_<NAME> with __NR_<name> of asm-generic/unistd.h, arm64's table.
+- a `struct LinuxStat` of kernel/arch: every field needs a static_assert of
+  its offset, and each offset and the size are compared with struct stat. The
+  compiler holds the struct to the assertions.
+- the per-ABI layout functions of kernel/lib/user_abi*.tkb and struct
+  LinuxStatx, as linux_user/user_abi_linux prints them.
+
+The views: "arm64" is asm-generic with a 64-bit long, "riscv32" asm-generic
+with a 32-bit long and 8-byte aligned 64-bit integers (the compiler's -m32
+-malign-double), "x86_64" the host's own asm headers. Code outside kernel/arch
+is compared in all three.
+
+Current limitations (2026-12-27). Keep this list current as call sites
+change; a limitation that goes stale is worse than none.
+- arm64's and riscv's own asm headers are not installed. arm64 gives
+  ARM64_ONLY values of its own; a constant that needs one is not compared and
+  is listed in NOT_COMPARED. That an architecture uses asm-generic for every
+  other name and record is trusted.
+- Not seen at all: a value or an offset written as a number inside an
+  expression or a call (most writers of kernel/kernel/syscall.tkb but stat and
+  statx), the signal frame's offsets (arm64's and riscv's ucontext), a constant
+  whose name is neither LINUX_ nor a macro, and the riscv32 call numbers.
+- That a constant is used where Linux means that name is not checked.
+
+Usage: buildcheck_user_abi_linux.py <user_abi_linux.exe>
+The controls run first: planted wrong numbers, each of which must be refused.
+"""
+
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+from pass_line import report_pass
+from source_scan import code_only, kernel_tree, per_file
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+# The controls scan every file once more each; the code of a file is kept.
+code_of = per_file(code_only)
+
+LINUX_STAT_FILE = "kernel/arch/arm64/kernel/user_stat.tkb"
+
+# view -> (compiler flags, whether asm/ is replaced by asm-generic/)
+VIEWS = {
+    "arm64": (("-m64",), True),
+    "riscv32": (("-m32", "-malign-double"), True),
+    "x86_64": (("-m64",), False),
+}
+VIEW_OF_ARCH = {"arm64": "arm64", "riscv": "riscv32", "x86_64": "x86_64"}
+VIEW_OF_ABI = {"lp64": ("arm64", "x86_64"), "ilp32": ("riscv32",)}
+
+# The asm/ headers that the generic views take from asm-generic/. The others
+# (types, bitsperlong, posix_types) follow the compiler's word size.
+GENERIC_ASM = ("auxvec", "errno", "fcntl", "ioctl", "ioctls", "mman", "param",
+               "poll", "resource", "siginfo", "signal", "socket", "sockios",
+               "stat", "statfs", "termbits", "termios", "unistd")
+# What arm64's asm/signal.h does before it takes the generic one: struct
+# sigaction has sa_restorer. The value is in ARM64_ONLY, so not compared.
+ARM64_SIGNAL_SHIM = "#define SA_RESTORER 0x04000000\n"
+# arm64's asm/fcntl.h and asm/signal.h give these values of their own.
+ARM64_ONLY = ("O_DIRECT", "O_LARGEFILE", "O_DIRECTORY", "O_NOFOLLOW",
+              "O_TMPFILE", "MINSIGSTKSZ", "SIGSTKSZ", "SA_RESTORER")
+
+# What an AArch64 build of asm-generic/unistd.h asks for (arm64's asm/unistd.h).
+ARM64_UNISTD_WANTS = ("__ARCH_WANT_RENAMEAT", "__ARCH_WANT_NEW_STAT",
+                      "__ARCH_WANT_SET_GET_RLIMIT", "__ARCH_WANT_SYS_CLONE3",
+                      "__ARCH_WANT_MEMFD_SECRET")
+
+HEADERS = (
+    "linux/types.h", "linux/auxvec.h", "linux/elf.h", "linux/errno.h",
+    "linux/eventpoll.h", "linux/fb.h", "linux/fcntl.h", "linux/fs.h",
+    "linux/futex.h", "linux/limits.h", "linux/magic.h", "linux/membarrier.h",
+    "linux/mman.h", "linux/poll.h", "linux/prctl.h", "linux/random.h",
+    "linux/reboot.h", "linux/resource.h", "linux/sched.h", "linux/signal.h",
+    "linux/stat.h", "linux/sysinfo.h", "linux/time.h", "linux/time_types.h",
+    "linux/uio.h", "linux/utsname.h", "linux/wait.h", "asm/ioctls.h",
+    "asm/statfs.h", "asm/termbits.h",
+)
+# struct stat is asked of the generic view only: asm/stat.h of the host has
+# another, and linux/stat.h does not take it in.
+GENERIC_HEADERS = ("asm/stat.h", "asm/unistd.h")
+
+# A kernel name that the headers spell otherwise, as a C expression.
+CLONE_THREAD_SHARES = ("CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | "
+                       "CLONE_THREAD")
+EXPRESSION = {
+    "LINUX_CLONE_THREAD_SHARES": CLONE_THREAD_SHARES,
+    "LINUX_CLONE_THREAD_MAY": CLONE_THREAD_SHARES + " | CLONE_SYSVSEM | "
+        "CLONE_DETACHED | CLONE_SETTLS | CLONE_PARENT_SETTID | "
+        "CLONE_CHILD_CLEARTID",
+    "LINUX_ID_KEEP": "(unsigned int)-1",
+    "LINUX_MAP_PRIVATE_ANONYMOUS": "MAP_PRIVATE | MAP_ANONYMOUS",
+    "LINUX_MEMBARRIER_GLOBAL": "MEMBARRIER_CMD_GLOBAL",
+    "LINUX_MEMBARRIER_PRIVATE_EXPEDITED": "MEMBARRIER_CMD_PRIVATE_EXPEDITED",
+    "LINUX_MEMBARRIER_REGISTER_PRIVATE_EXPEDITED":
+        "MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED",
+    "LINUX_NO_FD": "-1",
+    "LINUX_O_CREAT_WRONLY": "O_CREAT | O_WRONLY",
+    "LINUX_O_MUTATING": "O_CREAT | O_TRUNC",
+    "LINUX_PROT_READ_WRITE": "PROT_READ | PROT_WRITE",
+    # An int of siginfo, written as a 32-bit word.
+    "LINUX_SI_TKILL": "(unsigned int)SI_TKILL",
+    "SI_TKILL": "(unsigned int)SI_TKILL",
+    "LINUX_STATX_RESERVED": "STATX__RESERVED",
+    "ELF32_EM_RISCV": "EM_RISCV",
+    "ELF_EM_AARCH64": "EM_AARCH64",
+    "ELF_ET_DYN": "ET_DYN",
+    "ELF_ET_EXEC": "ET_EXEC",
+    "ELF_PT_INTERP": "PT_INTERP",
+    "ELF_PT_LOAD": "PT_LOAD",
+    "FLOCK_BYTES": "__BITS_PER_LONG == 64 ? sizeof(struct flock) : "
+        "sizeof(struct flock64)",
+    "FLOCK_READ": "F_RDLCK",
+    "FLOCK_UNLOCK": "F_UNLCK",
+    "FLOCK_WRITE": "F_WRLCK",
+    "FUTEX_EVERY_WAITER": "FUTEX_BITSET_MATCH_ANY",
+    "IOV_MAX": "UIO_MAXIOV",
+    "PROCESS_SIGALRM": "SIGALRM",
+    "SIGNAL_SS_DISABLE": "SS_DISABLE",
+    "SYSCALL_CLD_EXITED": "CLD_EXITED",
+    "SYSCALL_CLD_KILLED": "CLD_KILLED",
+    "STATX_FILLED": "STATX_TYPE | STATX_MODE | STATX_NLINK | STATX_UID | "
+        "STATX_GID | STATX_INO | STATX_SIZE | STATX_BLOCKS",
+    "SYSCALL_NAME_MAX": "NAME_MAX",
+    "SYSCALL_PATH_MAX": "PATH_MAX",
+    "TERMINAL_CFLAG_BASE": "B115200 | CS8 | CREAD | CLOCAL",
+    "TERMINAL_IFLAG_MASK": "ICRNL | IXON | IXOFF | BRKINT",
+    "TERMINAL_LFLAG_MASK": "ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHONL | "
+        "ECHOCTL | ECHOKE | IEXTEN",
+    "TERMINAL_OFLAG_MASK": "OPOST | ONLCR",
+    "TERMINAL_TERMIOS_BYTES": "sizeof(struct termios)",
+    "UTSNAME_FIELD_SIZE": "__NEW_UTS_LEN + 1",
+}
+NOT_IN_UAPI = {
+    "LINUX_ERRNO_FLOOR": "MAX_ERRNO, include/linux/err.h",
+    "LINUX_MSG_NOSIGNAL": "include/linux/socket.h",
+    "LINUX_R_OK": "unistd.h of the C library",
+    "LINUX_ST_VALID": "include/linux/statfs.h",
+    "LINUX_SYSLOG_ACTION_READ_ALL": "include/linux/syslog.h",
+    "LINUX_SYSLOG_ACTION_SIZE_BUFFER": "include/linux/syslog.h",
+}
+# A name of a Linux macro that the kernel uses for something else.
+NOT_LINUX = {
+    "IP_TTL": "an offset in the IPv4 header, not the socket option",
+    "IP_PROTOCOL": "an offset in the IPv4 header, not the socket option",
+    "IP_CHECKSUM": "an offset in the IPv4 header, not the socket option",
+}
+
+# Names that an architecture does not have; neutral code uses them only for
+# another one.
+ABSENT = {"riscv32": ("SA_RESTORER",)}
+
+# (file, name) that needs an ARM64_ONLY value: trusted, compared with nothing.
+NOT_COMPARED = frozenset({
+    ("kernel/arch/arm64/kernel/pipe_probe.tkb", "O_DIRECTORY"),
+    ("kernel/arch/arm64/kernel/pipe_probe.tkb", "O_LARGEFILE"),
+    ("kernel/arch/arm64/kernel/signal_frame.tkb", "LINUX_MINSIGSTKSZ"),
+    ("kernel/arch/arm64/kernel/user_abi_current.tkb", "LINUX_O_LARGEFILE"),
+    ("kernel/arch/arm64/kernel/user_payload.tkb", "SA_RESTORER"),
+})
+
+# struct LinuxStat's field -> struct stat's
+STAT_FIELDS = {
+    "device": "st_dev", "inode": "st_ino", "mode": "st_mode",
+    "links": "st_nlink", "uid": "st_uid", "gid": "st_gid", "rdev": "st_rdev",
+    "pad1": "__pad1", "size": "st_size", "block_size": "st_blksize",
+    "pad2": "__pad2", "blocks": "st_blocks", "accessed": "st_atime",
+    "accessed_nsec": "st_atime_nsec", "modified": "st_mtime",
+    "modified_nsec": "st_mtime_nsec", "changed": "st_ctime",
+    "changed_nsec": "st_ctime_nsec", "unused4": "__unused4",
+    "unused5": "__unused5",
+}
+
+
+def offset(record, field):
+    return f"__builtin_offsetof({record}, {field})"
+
+
+def either(lp64, ilp32):
+    return f"__BITS_PER_LONG == 64 ? {lp64} : {ilp32}"
+
+
+# A row of linux_user/user_abi_linux -> what the headers say.
+LAYOUT = {
+    "word_bytes": "sizeof(long)",
+    "timespec_bytes": "sizeof(struct __kernel_timespec)",
+    "timespec_seconds_offset": offset("struct __kernel_timespec", "tv_sec"),
+    "timespec_nanoseconds_offset": offset("struct __kernel_timespec", "tv_nsec"),
+    # What the kernel reads of tv_nsec: a long (get_timespec64).
+    "timespec_nanoseconds_bytes": "sizeof(long)",
+    "sigaction_flags_offset": offset("struct sigaction", "sa_flags"),
+    "sigaction_mask_offset": offset("struct sigaction", "sa_mask"),
+    "sigaction_bytes": "sizeof(struct sigaction)",
+    "sigaction_has_restorer": "HAS_RESTORER",
+    "sigaction_restorer_offset": offset("struct sigaction", "sa_restorer"),
+    "timeval_bytes": "sizeof(struct __kernel_old_timeval)",
+    "itimerval_bytes": "sizeof(struct __kernel_old_itimerval)",
+    "stack_flags_offset": offset("stack_t", "ss_flags"),
+    "stack_size_offset": offset("stack_t", "ss_size"),
+    "stack_bytes": "sizeof(stack_t)",
+    "siginfo_pid_offset": offset("siginfo_t", "si_pid"),
+    "rusage_bytes": "sizeof(struct rusage)",
+    "sysinfo_bytes": "sizeof(struct sysinfo)",
+    "statfs_bytes": either("sizeof(struct statfs)", "sizeof(struct statfs64)"),
+    "statfs_counts_offset": either(offset("struct statfs", "f_blocks"),
+                                   offset("struct statfs64", "f_blocks")),
+    "statfs_name_offset": either(offset("struct statfs", "f_namelen"),
+                                 offset("struct statfs64", "f_namelen")),
+    # Whether struct flock's offsets are 64-bit ones.
+    "fcntl_locks": "sizeof(((struct flock *)0)->l_start) == 8",
+    "elf_program_header_bytes": either("sizeof(Elf64_Phdr)", "sizeof(Elf32_Phdr)"),
+    "iovec_bytes": "sizeof(struct iovec)",
+    "iovec_base_offset": offset("struct iovec", "iov_base"),
+    "iovec_length_offset": offset("struct iovec", "iov_len"),
+    "statx_bytes": "sizeof(struct statx)",
+}
+for _field, _linux in (("mask", "stx_mask"), ("block_size", "stx_blksize"),
+                       ("links", "stx_nlink"), ("mode", "stx_mode"),
+                       ("inode", "stx_ino"), ("size", "stx_size"),
+                       ("sectors", "stx_blocks"),
+                       ("rdev_major", "stx_rdev_major"),
+                       ("rdev_minor", "stx_rdev_minor")):
+    LAYOUT[f"statx_{_field}_offset"] = offset("struct statx", _linux)
+# Printed for lp64 only, where the record has sa_restorer.
+LP64_ONLY_ROWS = ("sigaction_restorer_offset",)
+
+LAYOUT_FILES = ("kernel/lib/user_abi.tkb", "kernel/lib/user_abi_layout.tkb",
+                "kernel/lib/user_abi_words.tkb")
+# A user_abi_* function that states no number of a Linux header.
+NOT_A_LINUX_VALUE = {
+    "user_abi_word_max", "user_abi_store_word", "user_abi_load_word",
+    "user_abi_fd_set_bytes", "user_abi_statfs_buffer",
+    "user_abi_waits_by_waitid", "user_abi_stats_by_statx",
+    "user_abi_u64_argument", "user_abi_mmap_offset", "user_abi_seek_arguments",
+    "user_abi_file_position", "user_abi_seek_writes_result",
+}
+
+# [ \t] at the start, not \s: comments are blanked to spaces, and `^\s*` would
+# cross them again from each of their lines.
+CONST_RE = re.compile(r"^[ \t]*(?:private\s+)?(?:const|let)\s+([A-Z][A-Z0-9_]*)\s*:"
+                      r"\s*([^=;]+?)\s*=\s*([^;{]+);", re.M)
+LITERAL_RE = re.compile(r"(0[xX][0-9A-Fa-f]+|\d+)\Z")
+NEGATED_RE = re.compile(r"0\s*-\s*(0[xX][0-9A-Fa-f]+|\d+)\Z")
+STRUCT_RE = re.compile(r"\bstruct\b[^{;]*?\bLinuxStat\b[^{;]*\{([^}]*)\}")
+FIELD_RE = re.compile(r"(\w+)\s*:")
+SIZE_ASSERT_RE = re.compile(r"static_assert\(sizeof\(LinuxStat\)\s*==\s*(\d+)")
+OFFSET_ASSERT_RE = re.compile(
+    r"static_assert\(offsetof\(LinuxStat,\s*(\w+)\)\s*==\s*(\d+)")
+
+
+class Entry:
+    """One number: where the kernel says it, and what Linux's headers say."""
+
+    def __init__(self, view, expression, value, width, what):
+        self.view, self.expression, self.what = view, expression, what
+        self.value = value % (1 << width)
+        self.mask = (1 << width) - 1
+
+    def assertion(self, ident):
+        return (f"_Static_assert(((__UINT64_TYPE__)(__INT64_TYPE__)({self.expression})"
+                f" & {self.mask:#x}ULL) == {self.value:#x}ULL, \"abi-{ident}\");")
+
+
+def width_of(type_name, view):
+    fixed = re.match(r"[ui](8|16|32|64)\b", type_name)
+    if fixed:
+        return int(fixed.group(1))
+    return 32 if view == "riscv32" else 64
+
+
+def views_of(name):
+    parts = name.split("/")
+    if parts[:2] == ["kernel", "arch"]:
+        if parts[2] not in VIEW_OF_ARCH:
+            raise SystemExit(f"FAIL user-abi-linux: {name}: no header view for "
+                             f"architecture {parts[2]} (VIEW_OF_ARCH)")
+        return (VIEW_OF_ARCH[parts[2]],)
+    return tuple(VIEWS)
+
+
+def constant_entries(sources, macros, errnos):
+    """(entries, not compared, names compared)."""
+    entries, skipped, names = [], set(), set()
+    for name, text in sources.items():
+        for match in CONST_RE.finditer(code_of(text)):
+            constant, type_name, written = match.groups()
+            where = f"{name}: {constant}"
+            negated = NEGATED_RE.match(written.strip())
+            literal = LITERAL_RE.match(written.strip())
+            value = (-int(negated.group(1), 0) if negated
+                     else int(literal.group(1), 0) if literal else None)
+            views = views_of(name)
+            if constant.startswith("AARCH64_NR_"):
+                expression, views = f"__NR_{constant[11:].lower()}", ("arm64",)
+            elif constant in EXPRESSION:
+                expression = EXPRESSION[constant]
+            elif constant in NOT_IN_UAPI or constant in NOT_LINUX:
+                continue
+            # LINUX_REBOOT_MAGIC1 is Linux's own name.
+            elif constant.startswith("LINUX_") and constant not in macros:
+                expression = constant[len("LINUX_"):]
+            elif constant in macros:
+                expression = constant
+            else:
+                continue
+            if value is None:
+                raise SystemExit(f"FAIL user-abi-linux: {where} = {written.strip()}: "
+                                 "write a literal or `0 - N`, or name it in "
+                                 "NOT_IN_UAPI or NOT_LINUX")
+            if expression in errnos:
+                expression = f"-({expression})"
+            used = set(re.findall(r"\w+", expression))
+            compared = False
+            for view in views:
+                if used & set(ABSENT.get(view, ())):
+                    continue
+                if view == "arm64" and used & set(ARM64_ONLY):
+                    continue
+                compared = True
+                entries.append(Entry(view, expression, value,
+                                     width_of(type_name, view),
+                                     f"{where} = {written.strip()}"))
+            (names if compared else skipped).add((name, constant))
+    return entries, skipped, names
+
+
+def stat_entries(sources):
+    entries = []
+    for name, text in sources.items():
+        code = code_of(text)
+        record = STRUCT_RE.search(code)
+        if not record:
+            continue
+        view = views_of(name)[0]
+        fields = FIELD_RE.findall(record.group(1))
+        # static_assert's message is a string, which code_only blanks.
+        offsets = dict(OFFSET_ASSERT_RE.findall(code))
+        size = SIZE_ASSERT_RE.search(code)
+        unasserted = [field for field in fields if field not in offsets]
+        if unasserted or not size:
+            raise SystemExit(f"FAIL user-abi-linux: {name}: struct LinuxStat needs a "
+                             "static_assert of its size and of each field's "
+                             f"offset; without one: {', '.join(unasserted) or 'size'}")
+        entries.append(Entry(view, "sizeof(struct stat)", int(size.group(1)), 64,
+                             f"{name}: sizeof(LinuxStat) == {size.group(1)}"))
+        for field in fields:
+            if field not in STAT_FIELDS:
+                raise SystemExit(f"FAIL user-abi-linux: {name}: struct LinuxStat's "
+                                 f"{field} has no field of struct stat (STAT_FIELDS)")
+            entries.append(Entry(view, offset("struct stat", STAT_FIELDS[field]),
+                                 int(offsets[field]), 64,
+                                 f"{name}: offsetof(LinuxStat, {field}) == "
+                                 f"{offsets[field]}"))
+    return entries
+
+
+def layout_entries(rows, sources):
+    entries, seen = [], set()
+    for line in rows:
+        abi, row, value = line.split()
+        if abi not in VIEW_OF_ABI or row not in LAYOUT:
+            raise SystemExit(f"FAIL user-abi-linux: no expression for the row "
+                             f"'{line}' (LAYOUT)")
+        seen.add((abi, row))
+        for view in VIEW_OF_ABI[abi]:
+            entries.append(Entry(view, LAYOUT[row], int(value), 64,
+                                 f"linux_user/user_abi_linux: {abi} {row} = {value}"))
+    missing = [(abi, row) for abi in VIEW_OF_ABI for row in LAYOUT
+               if (abi, row) not in seen
+               and not (abi != "lp64" and row in LP64_ONLY_ROWS)]
+    if missing:
+        raise SystemExit(f"FAIL user-abi-linux: rows not printed: {missing}")
+    program = sources["linux_user"]
+    for name in LAYOUT_FILES:
+        for function in re.findall(r"\bfn\s+(user_abi_\w+)", code_of(sources[name])):
+            if function not in NOT_A_LINUX_VALUE and function + "(" not in program:
+                raise SystemExit(f"FAIL user-abi-linux: {name}: {function} is neither "
+                                 "printed by linux_user/user_abi_linux nor named "
+                                 "in NOT_A_LINUX_VALUE")
+    return entries
+
+
+class Headers:
+    """The host C compiler over the installed uapi headers, one view at a time."""
+
+    def __init__(self, scratch):
+        self.scratch = pathlib.Path(scratch)
+        multiarch = subprocess.run(["gcc", "-print-multiarch"], check=True,
+                                   capture_output=True, text=True).stdout.strip()
+        self.system = ["/usr/include", f"/usr/include/{multiarch}"]
+        for view, (_, generic) in VIEWS.items():
+            directory = self.scratch / view / "asm"
+            directory.mkdir(parents=True)
+            if generic:
+                for header in GENERIC_ASM:
+                    shim = f"#include <asm-generic/{header}.h>\n"
+                    if view == "arm64" and header == "signal":
+                        shim = ARM64_SIGNAL_SHIM + shim
+                    (directory / f"{header}.h").write_text(shim)
+
+    def preamble(self, view):
+        headers = HEADERS + (GENERIC_HEADERS if VIEWS[view][1] else ())
+        lines = []
+        if view == "arm64":
+            lines += [f"#define {name}" for name in ARM64_UNISTD_WANTS]
+        lines += [f"#include <{header}>" for header in headers]
+        lines.append(f"#define HAS_RESTORER {0 if view == 'riscv32' else 1}")
+        return lines
+
+    def compile(self, view, lines, *options):
+        source = self.scratch / f"{view}.c"
+        source.write_text("\n".join(lines) + "\n")
+        command = ["gcc", *VIEWS[view][0], "-nostdinc", "-fdiagnostics-plain-output",
+                   "-isystem", str(self.scratch / view)]
+        for directory in self.system:
+            command += ["-isystem", directory]
+        return source, subprocess.run([*command, *options, str(source)],
+                                      capture_output=True, text=True)
+
+    def names(self):
+        """(every macro of the host view, the errno names among them)."""
+        _, found = self.compile("x86_64", self.preamble("x86_64"), "-dM", "-E")
+        if found.returncode:
+            raise SystemExit("FAIL user-abi-linux: the Linux headers do not "
+                             f"preprocess (linux-libc-dev):\n{found.stderr}")
+        macros = set(re.findall(r"^#define (\w+)[ \n]", found.stdout, re.M))
+        _, found = self.compile("x86_64", ["#include <linux/errno.h>"], "-dM", "-E")
+        errnos = set(re.findall(r"^#define (E[A-Z0-9]+) ", found.stdout, re.M))
+        return macros, errnos
+
+    def refused(self, entries):
+        """{index: gcc's message} of the entries that the headers refuse."""
+        refused = {}
+        for view in VIEWS:
+            mine = [(i, e) for i, e in enumerate(entries) if e.view == view]
+            lines = self.preamble(view)
+            at = {}
+            for ident, entry in mine:
+                lines.append(entry.assertion(ident))
+                at[len(lines)] = ident
+            source, result = self.compile(view, lines, "-fsyntax-only")
+            errors = [line for line in result.stderr.splitlines() if "error:" in line]
+            for line in errors:
+                number = re.match(rf"{re.escape(str(source))}:(\d+):", line)
+                if not number or int(number.group(1)) not in at:
+                    raise SystemExit(f"FAIL user-abi-linux: {view} view: {line}")
+                refused.setdefault(at[int(number.group(1))],
+                                   line.split("error:", 1)[1].strip())
+            if result.returncode and not errors:
+                raise SystemExit(f"FAIL user-abi-linux: gcc: {result.stderr}")
+        return refused
+
+
+def all_entries(sources, rows, macros, errnos):
+    constants, skipped, names = constant_entries(
+        {n: t for n, t in sources.items() if n.startswith("kernel/")}, macros, errnos)
+    records = stat_entries(
+        {n: t for n, t in sources.items() if n.startswith("kernel/arch/")})
+    layouts = layout_entries(rows, sources)
+    return constants, records, layouts, skipped, names
+
+
+# (what is planted, file or None for the printed rows, old text, new text)
+CONTROLS = (
+    ("a wrong flag of neutral code", "kernel/kernel/syscall.tkb",
+     "const LINUX_O_CREAT: usize = 0x40;", "const LINUX_O_CREAT: usize = 0x41;"),
+    ("a wrong flag of riscv32", "kernel/arch/riscv/kernel/user_abi_current.tkb",
+     "const LINUX_O_LARGEFILE: u32 = 0x8000;",
+     "const LINUX_O_LARGEFILE: u32 = 0x20000;"),
+    ("a wrong errno", "kernel/kernel/syscall.tkb",
+     "let LINUX_EBADF: usize = 0 - 9;", "let LINUX_EBADF: usize = 0 - 10;"),
+    ("an errno without its sign", "kernel/kernel/syscall.tkb",
+     "let LINUX_EBADF: usize = 0 - 9;", "let LINUX_EBADF: usize = 9;"),
+    ("a wrong call number", "kernel/kernel/syscall.tkb",
+     "const AARCH64_NR_FUTEX: usize = 98;", "const AARCH64_NR_FUTEX: usize = 99;"),
+    ("a wrong struct stat offset", LINUX_STAT_FILE,
+     "offsetof(LinuxStat, uid) == 24", "offsetof(LinuxStat, uid) == 28"),
+    ("a wrong printed layout", None, "lp64 statfs_name_offset 64",
+     "lp64 statfs_name_offset 56"),
+)
+
+
+def planted(sources, rows, macros, errnos, real):
+    """(control, the entries that differ from the tree's own); no entries when
+    the text to plant in is not in the tree."""
+    known = {(e.view, e.what) for e in real}
+    for what, name, old, new in CONTROLS:
+        changed, printed = dict(sources), list(rows)
+        if old not in (printed if name is None else changed[name]):
+            yield what, []
+            continue
+        if name is None:
+            printed[printed.index(old)] = new
+        else:
+            changed[name] = changed[name].replace(old, new, 1)
+        constants, records, layouts, _, _ = all_entries(changed, printed, macros, errnos)
+        wrong = [e for e in constants + records + layouts
+                 if (e.view, e.what) not in known]
+        yield what, wrong
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print(__doc__)
+        return 2
+    run = subprocess.run([sys.argv[1]], capture_output=True, text=True, timeout=10)
+    if run.returncode:
+        raise SystemExit(f"FAIL user-abi-linux: {sys.argv[1]} exited {run.returncode}")
+    rows = run.stdout.splitlines()
+    sources = {path.relative_to(ROOT).as_posix(): path.read_text()
+               for path in kernel_tree(ROOT)}
+    sources = {n: t for n, t in sources.items() if not n.startswith("kernel/tests/")}
+    sources["linux_user"] = code_only(
+        (ROOT / "linux_user/user_abi_linux/user_abi_linux.tkb").read_text())
+
+    with tempfile.TemporaryDirectory() as scratch:
+        headers = Headers(scratch)
+        macros, errnos = headers.names()
+        constants, records, layouts, skipped, names = all_entries(
+            sources, rows, macros, errnos)
+        real = constants + records + layouts
+        controls = list(planted(sources, rows, macros, errnos, real))
+        entries = real + [e for _, wrong in controls for e in wrong]
+        refused = headers.refused(entries)
+
+    failures = []
+    for i in sorted(i for i in refused if i < len(real)):
+        said = refused[i]
+        if said.startswith("static assertion failed"):
+            said = f"another value for {entries[i].expression}"
+        failures.append(f"{entries[i].what}: the {entries[i].view} headers give {said}")
+    for extra in sorted(skipped - NOT_COMPARED):
+        failures.append(f"{extra[0]}: {extra[1]} needs a value that only arm64's own "
+                        "headers give, so nothing compares it; if it is right, add it "
+                        "to NOT_COMPARED")
+    for gone in sorted(NOT_COMPARED - skipped):
+        failures.append(f"NOT_COMPARED names {gone[0]}: {gone[1]}, which is not "
+                        "skipped; remove the row")
+    # After the tree's own numbers: a wrong one there also leaves a control
+    # without its text, and that must not be the message.
+    at = len(real)
+    for what, wrong in controls:
+        if not wrong:
+            failures.append(f"control '{what}': its text is not in the tree (CONTROLS)")
+        elif not all(at + i in refused for i in range(len(wrong))):
+            failures.append(f"control not refused: {what}")
+        at += len(wrong)
+    if failures:
+        for failure in failures:
+            print(f"FAIL user-abi-linux: {failure}", file=sys.stderr)
+        return 1
+    report_pass("user-abi-linux",
+                f"{len(names)} constants, {len(records)} struct stat numbers and "
+                f"{len(rows)} layout rows are Linux's by the installed headers "
+                f"({len(skipped)} constants need arm64's own headers); "
+                f"{len(controls)} planted errors refused",
+                constants=len(names), records=len(records), layouts=len(layouts),
+                controls=len(controls))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

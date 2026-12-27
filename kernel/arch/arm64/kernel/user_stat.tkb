@@ -5,12 +5,10 @@
 // The record is a user ABI layout: packed, so it has no byte that is not a
 // named field, and each field is stored before the record's bytes are viewed
 // (a field left out does not compile), so no kernel stack byte goes out with
-// it. The assertions hold the offsets to Linux's.
-//
-// Current limitations (2026-12-27). Keep this list current as call sites
-// change; a limitation that goes stale is worse than none.
-// - The offsets below are copied from Linux's header by hand; nothing
-//   compares them with it.
+// it. The assertions hold the struct to the offsets written here, and
+// scripts/buildcheck_user_abi_linux.py holds those to the installed
+// asm-generic/stat.h, in `make linuxbuild`: each field needs an assertion
+// (GitHub issue #2739).
 use "kernel/lib/linux_stat.tkb";
 use "kernel/mm/user_memory.tkb";
 
@@ -48,12 +46,19 @@ inline fn linux_stat_write(current: borrow ProcessCurrent[process, ProcessState:
     static_assert(offsetof(LinuxStat, uid) == 24, "struct stat uid");
     static_assert(offsetof(LinuxStat, gid) == 28, "struct stat gid");
     static_assert(offsetof(LinuxStat, rdev) == 32, "struct stat rdev");
+    static_assert(offsetof(LinuxStat, pad1) == 40, "struct stat pad1");
     static_assert(offsetof(LinuxStat, size) == 48, "struct stat size");
     static_assert(offsetof(LinuxStat, block_size) == 56, "struct stat block_size");
+    static_assert(offsetof(LinuxStat, pad2) == 60, "struct stat pad2");
     static_assert(offsetof(LinuxStat, blocks) == 64, "struct stat blocks");
     static_assert(offsetof(LinuxStat, accessed) == 72, "struct stat accessed");
+    static_assert(offsetof(LinuxStat, accessed_nsec) == 80, "struct stat accessed_nsec");
     static_assert(offsetof(LinuxStat, modified) == 88, "struct stat modified");
+    static_assert(offsetof(LinuxStat, modified_nsec) == 96, "struct stat modified_nsec");
     static_assert(offsetof(LinuxStat, changed) == 104, "struct stat changed");
+    static_assert(offsetof(LinuxStat, changed_nsec) == 112, "struct stat changed_nsec");
+    static_assert(offsetof(LinuxStat, unused4) == 120, "struct stat unused4");
+    static_assert(offsetof(LinuxStat, unused5) == 124, "struct stat unused5");
     match user_range_check_write(current, address, sizeof(LinuxStat)) {
         UserWriteRangeResult::Fault => { return LinuxStatWrite::Fault; }
         UserWriteRangeResult::Ok(range) => {

@@ -1,0 +1,74 @@
+// GitHub issue #2739: print what the kernel's own declarations say about the
+// records and sizes of each user ABI, one "<abi> <name> <number>" line each.
+// scripts/buildcheck_user_abi_linux.py runs this and compares every line with
+// the installed Linux headers, at the end of `make linuxbuild`. A driver, not
+// a test with an .expected file: the numbers to compare with are Linux's.
+//
+// A new function of kernel/lib/user_abi*.tkb is added here, or to the check's
+// NOT_A_LINUX_VALUE; the check refuses one that is in neither.
+use "kernel/lib/linux_stat.tkb";
+use "kernel/lib/user_abi_layout.tkb";
+use "kernel/lib/user_abi_words.tkb";
+use "linux_user/common_linux/print.tkb";
+use "linux_user/common_linux/uart.tkb";
+
+fn row(abi: UserAbi, name: *u8, value: usize) {
+    match abi {
+        UserAbi::Lp64 => { uart_puts("lp64 "); }
+        UserAbi::Ilp32 => { uart_puts("ilp32 "); }
+    }
+    uart_puts(name);
+    uart_puts(" ");
+    uart_println(value as u64);
+}
+
+fn flag(value: bool) -> usize {
+    if (value) { return 1; }
+    return 0;
+}
+
+fn layouts(abi: UserAbi) {
+    row(abi, "word_bytes", user_abi_word_bytes(abi));
+    row(abi, "timespec_bytes", user_abi_timespec_bytes(abi));
+    row(abi, "timespec_seconds_offset", user_abi_timespec_seconds_offset(abi));
+    row(abi, "timespec_nanoseconds_offset", user_abi_timespec_nanoseconds_offset(abi));
+    row(abi, "timespec_nanoseconds_bytes", user_abi_timespec_nanoseconds_bytes(abi));
+    row(abi, "sigaction_flags_offset", user_abi_sigaction_flags_offset(abi));
+    row(abi, "sigaction_mask_offset", user_abi_sigaction_mask_offset(abi));
+    row(abi, "sigaction_bytes", user_abi_sigaction_bytes(abi));
+    row(abi, "sigaction_has_restorer", flag(user_abi_sigaction_has_restorer(abi)));
+    if (user_abi_sigaction_has_restorer(abi)) {
+        row(abi, "sigaction_restorer_offset", user_abi_sigaction_restorer_offset(abi));
+    }
+    row(abi, "timeval_bytes", user_abi_timeval_bytes(abi));
+    row(abi, "itimerval_bytes", user_abi_itimerval_bytes(abi));
+    row(abi, "stack_flags_offset", user_abi_stack_flags_offset(abi));
+    row(abi, "stack_size_offset", user_abi_stack_size_offset(abi));
+    row(abi, "stack_bytes", user_abi_stack_bytes(abi));
+    row(abi, "siginfo_pid_offset", user_abi_siginfo_pid_offset(abi));
+    row(abi, "rusage_bytes", user_abi_rusage_bytes(abi));
+    row(abi, "sysinfo_bytes", user_abi_sysinfo_bytes(abi));
+    row(abi, "statfs_bytes", user_abi_statfs_bytes(abi));
+    row(abi, "statfs_counts_offset", user_abi_statfs_counts_offset(abi));
+    row(abi, "statfs_name_offset", user_abi_statfs_name_offset(abi));
+    row(abi, "fcntl_locks", flag(user_abi_fcntl_locks(abi)));
+    row(abi, "elf_program_header_bytes", user_abi_elf_program_header_bytes(abi));
+    row(abi, "iovec_bytes", user_abi_iovec_bytes(abi));
+    row(abi, "iovec_base_offset", user_abi_iovec_base_offset(abi));
+    row(abi, "iovec_length_offset", user_abi_iovec_length_offset(abi));
+    row(abi, "statx_bytes", sizeof(LinuxStatx));
+    row(abi, "statx_mask_offset", offsetof(LinuxStatx, mask));
+    row(abi, "statx_block_size_offset", offsetof(LinuxStatx, block_size));
+    row(abi, "statx_links_offset", offsetof(LinuxStatx, links));
+    row(abi, "statx_mode_offset", offsetof(LinuxStatx, mode));
+    row(abi, "statx_inode_offset", offsetof(LinuxStatx, inode));
+    row(abi, "statx_size_offset", offsetof(LinuxStatx, size));
+    row(abi, "statx_sectors_offset", offsetof(LinuxStatx, sectors));
+    row(abi, "statx_rdev_major_offset", offsetof(LinuxStatx, rdev_major));
+    row(abi, "statx_rdev_minor_offset", offsetof(LinuxStatx, rdev_minor));
+}
+
+fn app_main() {
+    layouts(UserAbi::Lp64);
+    layouts(UserAbi::Ilp32);
+}

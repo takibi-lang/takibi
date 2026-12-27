@@ -841,7 +841,9 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
 # operations on stdin). It is built with the others, outside the loop below.
-LINUX_USER_DRIVERS       := ext2_host
+# GitHub issue #2739: user_abi_linux prints the kernel's user ABI layouts, and
+# scripts/buildcheck_user_abi_linux.py compares them with Linux's headers.
+LINUX_USER_DRIVERS       := ext2_host user_abi_linux
 LINUX_USER_BINS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIVERS),$(LINUX_USER_DIR)/$(e)/$(e).exe)
 LINUX_USER_OBJS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIVERS),$(LINUX_USER_DIR)/$(e)/$(e)_exe.o)
 
@@ -1219,6 +1221,8 @@ _linuxbuild: $(LINUX_USER_BINS)
 	python3 scripts/buildcheck_use_closure.py --inventory scripts/use_closure_inventory_linux_user.tsv $(addsuffix .facts/useclosure.tsv,$(filter-out $(LINUX_USER_DIR)/ext2_host/ext2_host_exe.o,$(LINUX_USER_BINS:.exe=_exe.o)))
 	@# GitHub issue #2508: a change of a used file compiles its programs again.
 	@python3 scripts/buildcheck_linux_user_deps.py $(LINUX_USER_OBJS)
+	@# GitHub issue #2739: the kernel's user ABI numbers against the installed headers.
+	@python3 scripts/buildcheck_user_abi_linux.py $(LINUX_USER_DIR)/user_abi_linux/user_abi_linux.exe
 	@# GitHub issue #2133: every function of each program lowers to the common IR.
 	python3 scripts/buildcheck_ir_coverage.py $(EXT2_HOST_OBJECT).facts:$(EXT2_HOST_CALLGRAPH) $(addsuffix .facts,$(filter-out $(EXT2_HOST_OBJECT),$(LINUX_USER_BINS:.exe=_exe.o)))
 linuxbuild: build

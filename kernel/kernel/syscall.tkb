@@ -12099,7 +12099,6 @@ const LINUX_STATX_RESERVED: usize = 0x80000000;
 // below fills. The device and the three times, which struct stat has (#2165), are
 // not in it: the record's mask says so for the times.
 const STATX_FILLED: u32 = 0x71F;
-const STATX_BYTES: usize = 256;
 
 // statx(dirfd, path, flags, mask, buffer): the answers of fstat and newfstatat
 // in another record. The mask asks for nothing that would cost more here, so
@@ -12138,20 +12137,21 @@ private fn syscall_statx(reader: borrow &SyscallExt2Reader, current_authority: b
 private fn syscall_statx_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
         size: usize, block_size: usize, sectors: usize) -> SyscallAction !{unsafe} {
-    match user_range_check_write(current_authority, address, STATX_BYTES) {
+    match user_range_check_write(current_authority, address, sizeof(LinuxStatx)) {
         UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         UserWriteRangeResult::Ok(range) => {
             let mut written = user_zero_fill(current_authority, range);
-            written = user_write_join(written, user_write_u32(current_authority, range, 0, STATX_FILLED));
-            written = user_write_join(written, user_write_u32(current_authority, range, 4, block_size as u32));
-            written = user_write_join(written, user_write_u32(current_authority, range, 16, links as u32));
-            written = user_write_join(written, user_write_u32(current_authority, range, 28, mode as u32));
-            written = user_write_join(written, user_write_u64(current_authority, range, 32, inode as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, 40, size as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, 48, sectors as u64));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, mask), STATX_FILLED));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, block_size), block_size as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, links), links as u32));
+            // stx_mode is two bytes; the word also zeroes the spare after it.
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, mode), mode as u32));
+            written = user_write_join(written, user_write_u64(current_authority, range, offsetof(LinuxStatx, inode), inode as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, offsetof(LinuxStatx, size), size as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, offsetof(LinuxStatx, sectors), sectors as u64));
             // The caller's device number is major << 8 | minor.
-            written = user_write_join(written, user_write_u32(current_authority, range, 128, (rdev >> 8) as u32));
-            written = user_write_join(written, user_write_u32(current_authority, range, 132, (rdev & 0xFF) as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, rdev_major), (rdev >> 8) as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, offsetof(LinuxStatx, rdev_minor), (rdev & 0xFF) as u32));
             match written {
                 UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                 UserWriteResult::Written => { return SyscallAction::Resume(0); }

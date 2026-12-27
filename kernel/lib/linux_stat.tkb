@@ -23,6 +23,27 @@ struct SyscallStat {
     changed: u32;
 }
 
+// struct statx as far as the kernel fills it; the other bytes of the record are
+// zero. Only for sizeof and offsetof: the writer stores field by field into the
+// user's range. scripts/buildcheck_user_abi_linux.py compares the named fields
+// with Linux's struct statx (GitHub issue #2739).
+struct packed LinuxStatx {
+    mask: u32;
+    block_size: u32;
+    unfilled_attributes: [u8; 8];
+    links: u32;
+    unfilled_owner: [u8; 8];
+    mode: u16;
+    unfilled_spare: u16;
+    inode: u64;
+    size: u64;
+    sectors: u64;
+    unfilled_times: [u8; 72];
+    rdev_major: u32;
+    rdev_minor: u32;
+    unfilled_rest: [u8; 120];
+}
+
 // What linux_stat_write did. AsStatx: this architecture has no struct stat
 // and its stat calls answer a struct statx, which is the same on every one
 // and is written by the caller.

@@ -14,7 +14,8 @@ inline fn user_elf_machine() -> u16 {
 
 // GitHub issue #2708: O_LARGEFILE as F_GETFL reports it. AArch64 has numbers
 // of its own for the four open flags from O_DIRECTORY on, so this is not a
-// matter of the word size.
+// matter of the word size. Trusted: AArch64's asm/fcntl.h is not installed, so
+// scripts/buildcheck_user_abi_linux.py cannot compare this value (#2739).
 const LINUX_O_LARGEFILE: u32 = 0x20000;
 // O_NOFOLLOW, from Linux's arch/arm64/include/uapi/asm/fcntl.h.
 const LINUX_O_NOFOLLOW: usize = 0x8000;

@@ -5,7 +5,8 @@
 // process stack builder and the syscall layer take word sizes and struct
 // layouts from here instead of spelling 8.
 //
-// Layouts follow the Linux uapi headers:
+// Layouts follow the Linux uapi headers, which
+// scripts/buildcheck_user_abi_linux.py compares them with (#2739):
 // - long, pointer and size_t: 8 bytes (lp64), 4 bytes (ilp32).
 // - struct iovec { void *iov_base; size_t iov_len; }: 16 / 8 bytes.
 // - struct __kernel_timespec (time64; rv32 has no 32-bit time_t syscalls):
