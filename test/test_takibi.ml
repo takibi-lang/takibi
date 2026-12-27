@@ -20218,6 +20218,175 @@ fn release_byte(guard: sink NestedGuard[0]) -> u8 {
 }
 |}
 
+(* GitHub issue #2669: what kernel code on AMD64 must not do, read from an
+   object. The fixture makes the hosted target do each of them: [leaf] has
+   an array that a leaf function can keep below rsp, [keep] copies a
+   32-byte aligned variant, which SSE moves, and [pick] and [hand] use the
+   address of a global. *)
+let amd64_fixture = {|
+struct B align(32) { x: u64; y: u64; z: u64; w: u64; }
+variant V { None; Two(B); }
+let table: [u64; 4] = { 1, 2, 3, 4 };
+extern fn ext_sink(p: []const u64);
+noinline fn make_v() -> V { let mut b: B = { 1, 2, 3, 4 }; return V::Two(b); }
+noinline fn look(v: borrow &V) -> u64 {
+    match *v { V::Two(b) => { return b.x; } V::None => { return 0; } }
+}
+fn keep() -> u64 { let mut v: V = make_v(); return look(&v); }
+fn large(i: usize) -> u64 {
+    let mut a: [u64; 64];
+    for k in 0..<64 { a[k] = 0; }
+    a[i % 64] = i as u64;
+    return a[(i / 3) % 64];
+}
+fn leaf(i: usize) -> u64 {
+    let mut a: [u64; 8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    a[i % 8] = i as u64;
+    return a[(i / 3) % 8];
+}
+fn pick(i: usize) -> u64 { return table[i % 4]; }
+fn hand() !{unsafe} { unsafe { ext_sink(table as []const u64); } }
+fn main() {}
+|}
+
+(* The barriers, which the compiler lowers for the spelling x86_64 only. *)
+let amd64_barrier_fixture =
+  amd64_fixture ^ "fn order() { dsb_ish(); dma_publish(); dma_consume(); }\n"
+
+(* The object as the CLI writes it, with its optimizations. *)
+let amd64_object ?(cpu = "") ?(source = amd64_barrier_fixture) ~triple
+    ~frame_pointers f =
+  let obj = Filename.temp_file "takibi-amd64-" ".o" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove obj; Llvm_gen.reset_target ())
+    (fun () ->
+       let machine = Llvm_gen.setup_target ~triple ~cpu () in
+       Llvm_gen.set_frame_pointers frame_pointers;
+       ignore (gen_codegen source);
+       Llvm_gen.emit_object machine obj;
+       f obj)
+
+let amd64_run argv =
+  let out = Unix.open_process_args_full argv.(0) argv (Unix.environment ()) in
+  let stdout, stdin, stderr = out in
+  let text = In_channel.input_all stdout in
+  let errors = In_channel.input_all stderr in
+  match Unix.close_process_full (stdout, stdin, stderr) with
+  | Unix.WEXITED status -> status, text ^ errors
+  | _ -> Alcotest.failf "%s did not exit" argv.(0)
+
+let amd64_dump obj =
+  match amd64_run [| "llvm-objdump-20"; "-dr"; "--no-show-raw-insn"; obj |] with
+  | 0, text -> text
+  | _, output -> Alcotest.failf "llvm-objdump-20: %s" output
+
+let amd64_assemble source f =
+  let asm = Filename.temp_file "takibi-amd64-" ".s" in
+  let obj = Filename.temp_file "takibi-amd64-" ".o" in
+  Fun.protect ~finally:(fun () -> Sys.remove asm; Sys.remove obj) (fun () ->
+    Out_channel.with_open_bin asm (fun oc -> output_string oc source);
+    match amd64_run [| "llvm-mc-20"; "-triple=x86_64-unknown-none-elf";
+                       "-filetype=obj"; "-o"; obj; asm |] with
+    | 0, _ -> f obj
+    | _, output -> Alcotest.failf "llvm-mc-20: %s" output)
+
+(* A static link at the address of a high-half kernel. *)
+let amd64_link_high obj =
+  let elf = Filename.temp_file "takibi-amd64-" ".elf" in
+  Fun.protect ~finally:(fun () -> if Sys.file_exists elf then Sys.remove elf) (fun () ->
+    amd64_run [| "ld.lld-20"; "--image-base=0xffffffff80000000"; "-e"; "main";
+                 "--defsym=ext_sink=0xffffffff80000000"; "-o"; elf; obj |])
+
+(* Each instruction of a dump with its function, and None for the start of a
+   function. *)
+let amd64_lines text =
+  let function_name = ref "" in
+  List.filter_map (fun line ->
+    let n = String.length line in
+    if n > 2 && String.sub line (n - 2) 2 = ">:" then begin
+      let at = String.index line '<' in
+      function_name := String.sub line (at + 1) (n - at - 3);
+      Some (!function_name, None)
+    end else
+      match String.index_opt line ':' with
+      | Some i when !function_name <> "" ->
+          let rest = String.sub line (i + 1) (n - i - 1) in
+          (* llvm-objdump writes a large immediate again after "#". *)
+          let rest = List.hd (String.split_on_char '#' rest) in
+          let words =
+            String.split_on_char ' '
+              (String.map (function '\t' -> ' ' | c -> c) rest)
+            |> List.filter (( <> ) "") in
+          if words = [] then None
+          else Some (!function_name, Some (words, String.concat " " words))
+      | _ -> None) (String.split_on_char '\n' text)
+
+(* A store or load below rsp: a negative displacement from rsp, or one from
+   rbp deeper than the prologue reserved. *)
+let amd64_red_zone_accesses text =
+  let displacement base word =
+    (* "-0x40(%rbp,%rcx,8)" -> Some 64 *)
+    match String.index_opt word '(' with
+    | Some i when i > 1 && word.[0] = '-'
+                  && String.starts_with ~prefix:("(" ^ base)
+                       (String.sub word i (String.length word - i)) ->
+        int_of_string_opt (String.sub word 1 (i - 1))
+    | _ -> None
+  in
+  let immediate word =
+    int_of_string (String.sub word 1 (String.length word - 2)) in
+  let reserved = ref 0 and prologue = ref false in
+  List.filter_map (fun (fn, instruction) ->
+    match instruction with
+    | None -> reserved := 0; prologue := false; None
+    | Some (words, shown) ->
+        (match words with
+         | ["movq"; "%rsp,"; "%rbp"] -> prologue := true
+         | "pushq" :: _ when !prologue -> reserved := !reserved + 8
+         | ["subq"; n; "%rsp"] when !prologue ->
+             reserved := !reserved + immediate n
+         | ["andq"; _; "%rsp"] -> ()
+         | _ -> prologue := false);
+        if List.exists (fun word ->
+             displacement "%rsp" word <> None
+             || (match displacement "%rbp" word with
+                 | Some depth -> depth > !reserved
+                 | None -> false)) words
+        then Some (fn ^ ": " ^ shown) else None) (amd64_lines text)
+
+let amd64_vector_or_x87 text =
+  List.filter_map (fun (fn, instruction) ->
+    match instruction with
+    | Some (mnemonic :: _, shown)
+      when (String.starts_with ~prefix:"f" mnemonic
+            || List.exists (Takibi.Text_search.contains shown) ["%xmm"; "%ymm"; "%zmm"; "%mm"; "%st"]) ->
+        Some (fn ^ ": " ^ shown)
+    | _ -> None) (amd64_lines text)
+
+(* A static kernel in the top 2 GiB reaches a symbol relative to rip or by a
+   sign-extended 32-bit address: no GOT, no zero-extended address. *)
+let amd64_foreign_relocations text =
+  List.filter_map (fun (fn, instruction) ->
+    match instruction with
+    | Some (kind :: _, shown)
+      when String.starts_with ~prefix:"R_X86_64_" kind
+           && not (List.mem kind ["R_X86_64_PC32"; "R_X86_64_PLT32";
+                                  "R_X86_64_32S"; "R_X86_64_64"]) ->
+        Some (fn ^ ": " ^ shown)
+    | _ -> None) (amd64_lines text)
+
+(* The kernel object has none of [find]'s, with and without frame pointers,
+   and the hosted object of the same source has some: a check that finds
+   nothing there proves nothing here. *)
+let amd64_kernel_check what find =
+  List.iter (fun frame_pointers ->
+    let found triple =
+      amd64_object ~triple ~frame_pointers (fun obj -> find (amd64_dump obj)) in
+    Alcotest.(check (list string)) (what ^ " in kernel code") []
+      (found "x86_64-unknown-none-elf");
+    Alcotest.(check bool) (what ^ " seen in the hosted object") true
+      (found "x86_64-pc-linux-gnu" <> [])) [true; false]
+
 let codegen_tests = [
   Alcotest.test_case "fixed diagnostic event IDs use evaluated constants" `Quick
     (fun () ->
@@ -32305,20 +32474,96 @@ fn check() {
   Alcotest.test_case
     "DMA/device barriers lower to MFENCE on AMD64" `Quick
     (fun () ->
-       let (_ : Llvm_target.TargetMachine.t) =
-         Llvm_gen.setup_target ~triple:"x86_64-none-elf" ()
-       in
-       let _ = gen_codegen
-         "fn codegen_barriers_x86() {
-            dma_publish(); dma_consume();
-          }"
-       in
-       let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_barriers_x86" with
-         | Some (_, fn) -> fn
-         | None -> Alcotest.fail "codegen_barriers_x86 was not emitted"
-       in
-       Alcotest.(check int) "two mfence calls" 2
-         (count_substring (Llvm.string_of_llvalue fn) "llvm.x86.sse2.mfence"));
+       (* GitHub issue #2669: a kernel target has no sse2 for the intrinsic,
+          and takes the instruction. *)
+       List.iter (fun (triple, mfence) ->
+         with_codegen_target triple (fun () ->
+           let _ = gen_codegen
+             "fn codegen_barriers_x86() {
+                dma_publish(); dma_consume();
+              }"
+           in
+           let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_barriers_x86" with
+             | Some (_, fn) -> fn
+             | None -> Alcotest.fail "codegen_barriers_x86 was not emitted"
+           in
+           Alcotest.(check int) (triple ^ ": two mfence calls") 2
+             (count_substring (Llvm.string_of_llvalue fn) mfence)))
+         ["x86_64-pc-linux-gnu", "llvm.x86.sse2.mfence";
+          "x86_64-none-elf", "asm sideeffect \"mfence\""]);
+
+  (* GitHub issue #2669: kernel code on AMD64, judged on the object. *)
+  Alcotest.test_case "issue #2669: an AMD64 kernel object keeps nothing below rsp" `Quick
+    (fun () ->
+       amd64_kernel_check "red zone" amd64_red_zone_accesses);
+
+  Alcotest.test_case "issue #2669: an AMD64 kernel object uses no SSE or x87 register" `Quick
+    (fun () ->
+       amd64_kernel_check "vector or x87" amd64_vector_or_x87;
+       (* No Takibi program has x87 code, so that half is planted in
+          assembly. *)
+       amd64_assemble "fldz\nfstp %st(0)\n" (fun obj ->
+         Alcotest.(check int) "planted x87 is seen" 2
+           (List.length (amd64_vector_or_x87 (amd64_dump obj)))));
+
+  Alcotest.test_case "issue #2669: an AMD64 kernel object addresses its symbols as the kernel code model does" `Quick
+    (fun () ->
+       amd64_kernel_check "relocation" amd64_foreign_relocations);
+
+  Alcotest.test_case "issue #2669: an AMD64 kernel object links in the top 2 GiB" `Quick
+    (fun () ->
+       List.iter (fun frame_pointers ->
+         amd64_object ~triple:"x86_64-unknown-none-elf" ~frame_pointers
+           (fun obj ->
+              let status, output = amd64_link_high obj in
+              Alcotest.(check int) ("links: " ^ output) 0 status))
+         [true; false];
+       (* A zero-extended 32-bit address cannot name a byte up there. *)
+       amd64_assemble "main: movl $word, %eax\n.data\nword: .quad 0\n"
+         (fun obj ->
+            let status, output = amd64_link_high obj in
+            Alcotest.(check bool) "planted R_X86_64_32 is refused" true
+              (status <> 0 && Takibi.Text_search.contains output "R_X86_64_32 out of range")));
+
+  Alcotest.test_case "issue #2669: the triple alone selects AMD64 kernel code" `Quick
+    (fun () ->
+       List.iter (fun (triple, kernel) ->
+         Alcotest.(check bool) triple kernel
+           (Takibi.Target_info.amd64_kernel_codegen triple))
+         ["x86_64-unknown-none-elf", true; "x86_64-none-elf", true;
+          "x86_64-elf", true; "amd64-unknown-none-elf", true;
+          "x86_64-pc-linux-gnu", false; "x86_64-unknown-linux-gnu", false;
+          "aarch64-none-elf", false; "riscv32-unknown-none-elf", false;
+          "i686-none-elf", false];
+       (* A CPU that has AVX does not bring it back. *)
+       List.iter (fun (triple, cpu, source) ->
+         amd64_object ~cpu ~source ~triple ~frame_pointers:true (fun obj ->
+           let text = amd64_dump obj in
+           List.iter (fun (what, found) ->
+             Alcotest.(check (list string)) (triple ^ " " ^ cpu ^ " " ^ what)
+               [] found)
+             ["red zone", amd64_red_zone_accesses text;
+              "vector or x87", amd64_vector_or_x87 text;
+              "relocation", amd64_foreign_relocations text]))
+         ["x86_64-elf", "", amd64_barrier_fixture;
+          "amd64-unknown-none-elf", "", amd64_fixture;
+          "x86_64-unknown-none-elf", "x86-64-v3", amd64_barrier_fixture]);
+
+  Alcotest.test_case "issue #2669: a feature that kernel code cannot have is refused" `Quick
+    (fun () ->
+       Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
+         List.iter (fun features ->
+           match Llvm_gen.setup_target ~triple:"x86_64-unknown-none-elf"
+                   ~features () with
+           | _ -> Alcotest.failf "--features %s was accepted" features
+           | exception Llvm_gen.Error message ->
+               Alcotest.(check bool) features true
+                 (Takibi.Text_search.contains message "no MMX, SSE, AVX or x87 code"))
+           ["+sse2"; "+popcnt,+avx2"; "+x87"; "+mmx"; "-soft-float"];
+         ignore (Llvm_gen.setup_target ~triple:"x86_64-unknown-none-elf"
+                   ~features:"+popcnt" ());
+         ignore (Llvm_gen.setup_target ~triple:"x86_64-pc-linux-gnu"
+                   ~features:"+avx2" ())));
 
   (* GitHub issue #1005: the instruction table. Every instruction builtin
      comes from one Instr_spec row: its arity from the row's shape, its
@@ -33618,25 +33863,26 @@ fn check() {
      (issue #146: PC-class DMA is chipset/IOMMU-coherent by hardware, \
      unlike the AArch64 case above)" `Quick
     (fun () ->
-       let (_ : Llvm_target.TargetMachine.t) =
-         Llvm_gen.setup_target ~triple:"x86_64-none-elf" ()
-       in
-       let _ = gen_codegen
-         "fn codegen_dma_cache_x86(p: *align(32) u8, n: usize) !{unsafe} {
-           unsafe { dma_prepare_tx(p, n); }
-           unsafe { dma_prepare_rx(p, n); }
-            unsafe { dma_finish_rx(p, n); }
-          }"
-       in
-       let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_dma_cache_x86" with
-         | Some (_, fn) -> fn
-         | None -> Alcotest.fail "codegen_dma_cache_x86 was not emitted"
-       in
-       let ir = Llvm.string_of_llvalue fn in
-       Alcotest.(check bool) "no dc cvac" false (contains_substring ir "dc cvac");
-       Alcotest.(check bool) "no dc ivac" false (contains_substring ir "dc ivac");
-       Alcotest.(check int) "three mfence calls" 3
-         (count_substring ir "llvm.x86.sse2.mfence"));
+       List.iter (fun (triple, mfence) ->
+         with_codegen_target triple (fun () ->
+           let _ = gen_codegen
+             "fn codegen_dma_cache_x86(p: *align(32) u8, n: usize) !{unsafe} {
+                 unsafe { dma_prepare_tx(p, n); }
+                 unsafe { dma_prepare_rx(p, n); }
+                 unsafe { dma_finish_rx(p, n); }
+               }"
+           in
+           let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_dma_cache_x86" with
+             | Some (_, fn) -> fn
+             | None -> Alcotest.fail "codegen_dma_cache_x86 was not emitted"
+           in
+           let ir = Llvm.string_of_llvalue fn in
+           Alcotest.(check bool) "no dc cvac" false (contains_substring ir "dc cvac");
+           Alcotest.(check bool) "no dc ivac" false (contains_substring ir "dc ivac");
+           Alcotest.(check int) (triple ^ ": three mfence calls") 3
+             (count_substring ir mfence)))
+         ["x86_64-pc-linux-gnu", "llvm.x86.sse2.mfence";
+          "x86_64-none-elf", "asm sideeffect \"mfence\""]);
 
   Alcotest.test_case
     "DMA cache builtins reject RISC-V rather than silently falling back to \

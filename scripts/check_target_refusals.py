@@ -51,6 +51,9 @@ EXCEPTIONS = {
     "needs the Zicbom extension": (
         "#1867: RV32 DMA cache maintenance needs +zicbom in --features; "
         "like +a, a codegen option the type checker does not see"),
+    "no MMX, SSE, AVX or x87 code": (
+        "#2669: a --features request that an AMD64 kernel target turns off; "
+        "like +a, it judges the command line, not the program"),
 }
 
 

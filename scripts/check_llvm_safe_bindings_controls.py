@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controls for check_llvm_safe_bindings.py (GitHub issue #1887)."""
+"""Controls for check_llvm_safe_bindings.py (GitHub issues #1887, #2669)."""
 
 import contextlib
 import importlib.util
@@ -37,6 +37,8 @@ CASES_SRC = [
     ("a qualified call in a comment", "(* Llvm.params f *)\nlet x = 1\n", 0),
     ("open Llvm alone", "open Llvm\nlet f t = struct_element_types t\n", 1),
     ("Llvm_ext.Safe qualified", "let f t = Llvm_ext.Safe.params t\n", 0),
+    ("a code_model argument",
+     "let m t = Llvm_target.TargetMachine.create ~code_model:Kernel t\n", 1),
 ]
 
 
@@ -56,7 +58,8 @@ def main():
                 return 1
     report_pass("llvm-safe-bindings-controls",
                 "accepts the Safe module and refuses an upstream array binding, "
-                "qualified or through a bare open", cases=CASES.ran)
+                "qualified or through a bare open, and a code_model argument",
+                cases=CASES.ran)
     return 0
 
 

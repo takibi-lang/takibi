@@ -7967,6 +7967,28 @@ strict defaults have opt-outs of the same kind (GitHub issue #1027):
 `--no-frame-pointers`, `--no-function-sections` and
 `--internal-allow-unused`. None appears in a kernel recipe
 (`scripts/check_kernel_compile_flags.py`).
+## AMD64 kernel targets
+
+`--target` alone selects the code generation, as for the other targets. An
+AMD64 triple (`x86_64-*` or `amd64-*`) whose text does not name `linux` is a
+kernel target, for example `x86_64-unknown-none-elf` (GitHub issue #2669).
+Its object differs from a hosted Linux one in three ways:
+
+- No red zone: a function keeps nothing below `rsp`, so that an interrupt on
+  the same stack overwrites nothing.
+- No MMX, SSE, AVX or x87 register is used, whatever `--cpu` has. A
+  `--features` request for one of them, or `-soft-float`, is an error. The
+  interrupted code's vector state needs no save on kernel entry.
+- The kernel code model, without position-independent code: the image is
+  linked in the top 2 GiB of the address space, and a symbol is reached
+  relative to `rip` or by a sign-extended 32-bit address, not through a GOT.
+
+These are properties of the code that `takibi` generates. An assembly file
+and an object of another compiler that are linked with it must be built the
+same way. Interrupt and exception entry, most privileged instructions, and
+interrupt event wait have no AMD64 lowering yet, and the instruction, barrier
+and atomic builtins recognize only the spelling `x86_64`.
+
 ## Known Limitations (Language-Level)
 
 This is the canonical, current-behavior list of language-level known

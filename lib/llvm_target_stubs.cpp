@@ -3,6 +3,7 @@
 #include <llvm-c/TargetMachine.h>
 #include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/Config/llvm-config.h>
+#include <llvm/IR/GlobalValue.h>
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
@@ -12,6 +13,23 @@
 #include <caml/mlvalues.h>
 
 static_assert(LLVM_VERSION_MAJOR == 20, "review the LLVM TargetMachine ABI");
+
+// #2669: the OCaml binding's CodeModel.Kernel arrives as LLVMCodeModelSmall.
+extern "C" CAMLprim value takibi_llvm_set_kernel_code_model(value machine) {
+  auto ref = *static_cast<LLVMTargetMachineRef *>(Data_custom_val(machine));
+  reinterpret_cast<llvm::TargetMachine *>(ref)->setCodeModel(
+      llvm::CodeModel::Kernel);
+  return Val_unit;
+}
+
+extern "C" void *from_val(value v);
+
+// #2669: LLVM's C API has no setter for dso_local.
+extern "C" CAMLprim value takibi_llvm_set_dso_local(value global) {
+  auto ref = reinterpret_cast<LLVMValueRef>(from_val(global));
+  llvm::unwrap<llvm::GlobalValue>(ref)->setDSOLocal(true);
+  return Val_unit;
+}
 
 // LLVM 20's OCaml target binding stores LLVMTargetMachineRef in a custom
 // block. The C target binding wraps llvm::TargetMachine* as that opaque ref.

@@ -29,6 +29,18 @@ external dibuild_create_enumerator :
   is_unsigned:bool -> Llvm.llmetadata
   = "takibi_llvm_dibuild_create_enumerator"
 
+(* GitHub issue #2669: not TargetMachine.create's ~code_model. The type of
+   the OCaml binding lacks LLVM's [Tiny], so its CodeModel.Kernel is the C
+   API's Small: the object then takes addresses as 32 zero-extended bits,
+   which no link in the top 2 GiB can hold (llvm.20-static). *)
+external set_kernel_code_model : Llvm_target.TargetMachine.t -> unit
+  = "takibi_llvm_set_kernel_code_model" [@@noalloc]
+
+(* GitHub issue #2669: the C API cannot say that a symbol is defined in the
+   same link. *)
+external set_dso_local : Llvm.llvalue -> unit
+  = "takibi_llvm_set_dso_local" [@@noalloc]
+
 external enable_stack_size_section : Llvm_target.TargetMachine.t -> unit
   = "takibi_llvm_enable_stack_size_section" [@@noalloc]
 

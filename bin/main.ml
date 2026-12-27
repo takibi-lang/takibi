@@ -377,8 +377,12 @@ let () =
   );
 
   let machine =
-    Llvm_gen.setup_target ~triple:!target_triple ~cpu:!target_cpu
-      ~features:!target_features ()
+    try
+      Llvm_gen.setup_target ~triple:!target_triple ~cpu:!target_cpu
+        ~features:!target_features ()
+    with Llvm_gen.Error msg ->
+      Printf.eprintf "Error: %s\n" msg;
+      exit 1
   in
   if !kernel_pan_frame && !target_triple <> "aarch64-none-elf" then begin
     Printf.eprintf "Error: --internal-kernel-pan-frame requires aarch64-none-elf\n";

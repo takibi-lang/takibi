@@ -1198,6 +1198,11 @@ let emit_device_barrier kind =
     let fty = function_type (void_type context) [| i32_type context |] in
     let fn = get_or_declare_intrinsic "llvm.arm.dsb" fty in
     ignore (build_call fty fn [| const_int (i32_type context) 15 |] "" builder)
+  end else if Target_info.amd64_kernel_codegen triple then begin
+    (* GitHub issue #2669: the intrinsic needs the sse2 feature, which a
+       kernel target turns off; the instruction uses no vector register. *)
+    let inline = const_inline_asm void_fn "mfence" "~{memory}" true false in
+    ignore (build_call void_fn inline [||] "" builder)
   end else if starts_with triple "x86_64" || starts_with triple "i386"
        || starts_with triple "i486" || starts_with triple "i586"
        || starts_with triple "i686" then begin
@@ -1286,14 +1291,41 @@ let apply_mmu_off_strict_align () =
           AttrIndex.Function
     | None -> ()) (mmu_off_reachable ())
 
+(* GitHub issue #2669, the parts of kernel code generation that are not in
+   the target machine. LLVM takes the red zone per function. It reaches a
+   symbol through the GOT unless the symbol is marked as part of this link,
+   which all of a static kernel is. *)
+let apply_amd64_kernel_codegen () =
+  let noredzone = create_enum_attr context "noredzone" 0L in
+  iter_functions (fun fn ->
+    if not (is_declaration fn) then
+      add_function_attr fn noredzone AttrIndex.Function;
+    Llvm_ext.set_dso_local fn) !the_module;
+  iter_globals Llvm_ext.set_dso_local !the_module
+
 let setup_target ?(triple = "") ?(cpu = "") ?(features = "") () =
   let _ = Llvm_all_backends.initialize () in
-  configured_features := features;
   configured_cpu := cpu;
   let triple = if triple = "" then Llvm_target.Target.default_triple () else triple in
   set_target_triple triple !the_module;
   let target  = Llvm_target.Target.by_triple triple in
+  (* GitHub issue #2669. LLVM's relocation model for a freestanding ELF is
+     static already. *)
+  let kernel = Target_info.amd64_kernel_codegen triple in
+  let features =
+    if not kernel then features
+    else match Target_info.amd64_kernel_refused_features features with
+      | [] when features = "" -> Target_info.amd64_kernel_disabled_features
+      | [] -> features ^ "," ^ Target_info.amd64_kernel_disabled_features
+      | refused ->
+          raise (Error (Printf.sprintf
+            "--features %s: '%s' is an AMD64 kernel target, which generates \
+             no MMX, SSE, AVX or x87 code"
+            (String.concat "," refused) triple))
+  in
+  configured_features := features;
   let machine = Llvm_target.TargetMachine.create ~triple ~cpu ~features target in
+  if kernel then Llvm_ext.set_kernel_code_model machine;
   (* The maintained AArch64 kernel build checks the final static frame sizes. *)
   if triple = "aarch64-none-elf" then Llvm_ext.enable_stack_size_section machine;
   (* #2155: LLVM 20's RISC-V back end turns a 32-bit multiplication by
@@ -10279,6 +10311,8 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
     | _ -> None) prog;
   if starts_with (target_triple !the_module) "aarch64" then
     apply_mmu_off_strict_align ();
+  if Target_info.amd64_kernel_codegen (target_triple !the_module) then
+    apply_amd64_kernel_codegen ();
   mark_no_c_library ();
   if !frame_pointers_enabled then
     iter_functions (fun fn ->

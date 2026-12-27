@@ -82,6 +82,29 @@ let configure ~pointer_bits:bits triple =
 
 let dma_cache_contract () = !dma_cache
 
+(* GitHub issue #2669: an AMD64 triple that does not name Linux is a
+   kernel's. There an interrupt uses the interrupted stack, so no data may
+   lie below rsp (no red zone); the vector and x87 registers belong to user
+   code and no entry saves them; and the kernel runs in the top 2 GiB. The
+   test is "not Linux", not "names none": x86_64-elf is freestanding too,
+   and code that keeps a red zone there fails without any message. *)
+let amd64_kernel_codegen triple =
+  (starts_with triple "x86_64" || starts_with triple "amd64")
+  && not (Text_search.contains triple "linux")
+
+(* Appended after the request's own features, so that they hold against a
+   --cpu that has more. Disabling sse also disables all that needs it. *)
+let amd64_kernel_disabled_features = "-mmx,-sse,-x87,+soft-float"
+
+(* The request for what kernel code generation turns off: it is refused,
+   not dropped. *)
+let amd64_kernel_refused_features features =
+  List.filter (fun feature ->
+    feature = "-soft-float"
+    || List.exists (fun name -> starts_with feature ("+" ^ name))
+         ["mmx"; "sse"; "ssse"; "avx"; "x87"; "fma"; "3dnow"])
+    (String.split_on_char ',' features)
+
 (* GitHub issue #1557: interrupt_wait/interrupt_notify lower to a retained
    event (wfe/sev) only on ARM.  One function decides it for both the type
    checker (which rejects the builtin on a configured target without one)
