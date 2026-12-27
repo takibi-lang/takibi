@@ -3998,3 +3998,18 @@ keep their sizes, and usable_ram_start does not move. riscv32 images not
 measured. No pool, stack, allocation class or lifetime changes. The path can now
 take one nested IRQ frame on the process's kernel stack, as a syscall does.
 Adopted.
+
+## 2026-12-27 #51: stage A of the join of the AMD64 branches onto the M2 line (linked images)
+
+Against m2-next 689190cf4, scripts/space_delta.py. The joined branches are
+amd64-land, masked-wait-fix, amd64-numbers and amd64-lane. Text grows by 1440
+bytes (QEMU) and 1452 bytes (RPi5) in the test images, and by 940 and 1064
+bytes in the production images. RPi5 data grows by 8 bytes and its BSS shrinks
+by 4096 (8192 in the production image); QEMU data and BSS keep their sizes.
+usable_ram_start does not move. The data and BSS symbols that changed are the
+virtio and interrupt line names of #2702 and #2693, each at its old size. The
+deepest paths are 7104 bytes (QEMU main.o), 7008 (RPi5), 8752 and 8768 (debug
+kernels), within their budgets. The QEMU compile allocates 1033 million words
+of a 1100 million budget. riscv32 images not measured. No pool, allocation
+class or lifetime changes. The canonical system call record (#2707) is a stack
+object of the dispatcher. Adopted.
