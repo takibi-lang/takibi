@@ -118,6 +118,9 @@ PART_RETURN_RE = re.compile(
     r"fn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*(?:Process(?:Run|Exec|Identity|BackingShared|BackingOwn|Fixed|Handle|Family|Time|Wait|Schedule)(?:Part|Cell)"
     r"|ProcessSignals|ThreadGroup)\b")
 FIELD_ACCESS_RE = re.compile(r"fn\s+(\w+)\s*\(([^{}]*?)\)\s*(?:->[^{}]*?)?\{")
+# A bounded type, `{0..<N as usize}`, puts braces in a signature, which the two
+# patterns above do not cross. A block of statements has a `;` and stays.
+BOUNDED_TYPE_RE = re.compile(r"\{[^{};]*\.\.[^{};]*\}")
 BUDGET = 0
 RAW_CALLS = Counter()
 OWNER_MINTS = Counter({name: 1 for name in (
@@ -235,6 +238,8 @@ def parts_text() -> str:
 def signatures_of(code: str) -> tuple:
     """(the functions of one file that return a part, with their parameters;
     those that are given a cell and ask for no authority)."""
+    code = BOUNDED_TYPE_RE.sub("Bounded", code)
+
     def whole_words(pattern):
         return (match for match in pattern.finditer(code)
                 if match.start() == 0 or not WORD_RE.match(code, match.start() - 1))

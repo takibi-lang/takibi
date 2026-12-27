@@ -108,6 +108,9 @@ def main() -> int:
         "unreviewed group accessor": parts +
             "\nfn unreviewed(group: borrow &mut ThreadGroup)\n"
             "        -> &mut ProcessSignals @ group { return &group.signals; }\n",
+        "unreviewed accessor with a bounded parameter": parts +
+            "\nfn unreviewed(record: borrow &mut ProcessRecord, i: {0..<2 as usize})\n"
+            "        -> &mut ProcessSchedulePart @ record { return &record.schedule.part; }\n",
         "unreviewed accessor": parts +
             "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
             "        -> &mut ProcessRunPart @ record { return &record.run.part; }\n",
