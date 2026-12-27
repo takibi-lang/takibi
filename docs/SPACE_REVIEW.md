@@ -4024,3 +4024,15 @@ byte-identical. riscv32 images were not measured; no riscv32 target names
 either file. On the future x86 image the facts are one record of about 1 KiB
 (64 CPU ids, 8 line controllers, 16 legacy routes, 8 PCI windows), which is
 not measured until a kernel holds one.
+
+## PCI, MSI and I/O APIC review (#2701)
+
+Measured 2026-12-27 with `scripts/space_delta.py 5ed13b18b`, the base of the
+change. No kernel target compiles `kernel/drivers/pci/`,
+`kernel/lib/device_mmio.tkb` or `kernel/arch/amd64/`: text, data, BSS and
+`usable_ram_start` of both linked arm64 test kernels are unchanged, and both
+production images are byte-identical. riscv32 images were not measured; no
+riscv32 target names these files. On the future x86 image the new storage is
+the caller's: the scan's list of at most 64 functions, one record for each
+function that a driver reads, and one record of at most 8 I/O APICs. None is
+a global, and none is measured until a kernel holds one.
