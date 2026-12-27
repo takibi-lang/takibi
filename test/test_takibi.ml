@@ -50982,6 +50982,10 @@ let ir_borrow_tests =
       "let r: &V = &v; v.len = 4; let n: usize = r.other; u.len = n;";
     body "B2 control: a write after the last read" []
       "let r: &V = &v; let n: usize = r.other; v.len = n;";
+    case "B2: an inline array sliced through a shared reference is frozen"
+      ["B2 place used by name, certain"]
+      "struct S { arr: [u8; 8]; }
+       fn f(x: &mut S) -> u8 { let r: &S = x; let v = r.arr[0..<4]; x.arr[0] = 1; return v[0]; }";
     case "B2 control: atomic operations through a shared borrow" []
       "struct no_copy AtomicWord { private value: usize; }
        struct C { word: AtomicWord; n: usize; }

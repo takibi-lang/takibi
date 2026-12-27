@@ -102,6 +102,16 @@ These are only listed:
 `x` on only one of two paths, a use of `x` after the paths join is an error if
 the variable is used again.
 
+## Sites moved into `unsafe`
+
+Two maintained programs do on purpose what the rules refuse, through a raw
+pointer in `unsafe`, which the compiler does not check (GitHub issue #2135):
+
+- `kernel/tests/riscv32_bare/range_words_test.tkb`, `range_slide`: copies
+  between two parts of one buffer that may overlap, which is what it tests
+- `linux_user/wire_endian/wire_endian.tkb`, `test_wire_endian`: writes a
+  field through a pointer into a byte array that is then read by name
+
 ## What it follows
 
 - A borrow is live until its last use (B3). A borrow made from it counts.

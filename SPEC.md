@@ -5075,9 +5075,9 @@ fn f() {
   pointer outside `unsafe`, a cast back to `[]T`, and passing it where `[]T`
   is required (including `slice_copy`'s destination) are compile errors.
   Such a field cannot decay to a bare `*T` either. This is a permission
-  guarantee for the slice derived from `&T`. That nobody else writes the
-  storage meanwhile is a rule of the memory model, not yet checked (see
-  "Exclusivity" below).
+  guarantee for the slice derived from `&T`. A write of the storage while
+  such a slice is in use is a conflict like any other (see "Exclusivity"
+  below).
 - **No arithmetic, no indexing, no other casts -- bit-opaque, no `unsafe`
   escape.** `r + 1`, `r[i]`, and any cast into `&T`/`&mut T` other than
   the two forms below are compile errors, unconditionally (forgery
@@ -5193,8 +5193,20 @@ fn f() {
   fill(head, s[m..<s.len]);  // error: nothing shows that the two are apart
   ```
 
-  Not checked: raw pointers made from a place, which only code in `unsafe`
-  writes through. Code must follow the rules there as well.
+  A slice taken from a mutable global that holds a slice may be of any
+  memory, so it is not used beside another borrow unless both are read-only.
+  Two calls of `region_at` with different constant keys give two places; other
+  keys may be one.
+
+  Not checked, and code must follow the rules there as well (#2135):
+
+  - raw pointers made from a place, which only code in `unsafe` writes through
+  - a guard passed to a call beside a `&mut` view of what it protects, when
+    the call does not borrow the protected place too: a parameter cannot say
+    which lock its view came from
+  - two pins, or two held views, of one pooled record: each gives `&mut`
+  - a value beside its own word in `SetOnce`, `StopCell`, `BootOnce` and
+    `InitOnce`, whose writers take `&mut` to the whole
 - **Codegen: identical to `*T`.** Same bare pointer representation, same
   calling convention, zero runtime cost -- the distinction is entirely in
   the OCaml-side type checker.
