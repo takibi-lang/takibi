@@ -40,6 +40,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from buildcheck_kernel_asm_invariants import OPEN_AFTER_DAIFCLR  # noqa: E402
 from pass_line import report_pass  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,17 +58,18 @@ NO_WAIT = {"task_mutex_trylock"}
 # Entries from outside are taken as masked: the hardware masks on every
 # exception, and boot starts masked. These are not; each is a claim about
 # assembly, which the compiler does not see.
+
+# el0_sync_body clears DAIF.I before it calls the ones of OPEN_AFTER_DAIFCLR,
+# which buildcheck_kernel_asm_invariants.py holds the linked image to.
 OPEN_ENTRIES = {
-    # el0_sync_body clears DAIF.I before it calls them (user_entry.S).
-    "kernel_syscall_dispatch": "DAIFClr before the call",
-    "kernel_el0_fault_dispatch": "DAIFClr before the call",
+    **{name: "DAIFClr before the call" for name in OPEN_AFTER_DAIFCLR},
     # Only a debugger calls these.
     "kernel_process_trace_report": "debugger entry",
     "page_owner_description": "debugger entry",
 }
-# el0_sync_body goes on to these after the dispatches return, with whatever
-# they left; the compiler says whether either may return masked.
-AFTER = ("kernel_syscall_dispatch", "kernel_el0_fault_dispatch")
+# el0_sync_body goes on to these after the calls above return, with whatever
+# they left; the compiler says whether one of them may return masked.
+AFTER = OPEN_AFTER_DAIFCLR
 AFTER_ENTRIES = {
     "kernel_syscall_resume_return", "kernel_syscall_block_return",
     "kernel_syscall_clone_child_return", "kernel_syscall_clone_parent_return",

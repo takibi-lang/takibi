@@ -54,13 +54,11 @@ el0_sync_body:
      * user-controlled pointer into stale kernel-stack contents. */
     mov     x29, xzr
 
-    /* Lower-EL synchronous exceptions are either SVC64 syscalls or, for the
-     * bounded process-image stack reservation, a translation fault. Handle
-     * the latter with IRQs still masked: page allocation and one PTE update
-     * are non-blocking, and a scheduler switch cannot interpose between the
-     * fault and retry. Every other non-SVC exception, and a data abort the
-     * kernel does not resolve, ends the process with the fault's signal
-     * (.Lel0_fault, GitHub issue #1373); it used to fail-stop the kernel. */
+    /* Lower-EL synchronous exceptions are SVC64 syscalls, data aborts that
+     * the process's address space may resolve (.Ldata_abort), or faults. A
+     * fault, and a data abort the kernel does not resolve, ends the process
+     * with the fault's signal (.Lel0_fault, GitHub issue #1373); it used to
+     * fail-stop the kernel. */
 .Lsyscall_dispatch:
     mrs     x0, esr_el1
     lsr     x1, x0, #26
@@ -118,30 +116,41 @@ el0_sync_body:
     b       el1_exception_evidence_from_frame
 
 .Ldata_abort:
+    /* GitHub issues #2735 and #2738: the handler takes the address space's
+     * maps lock. Another CPU holds it while it walks a range of pages, and on
+     * x86 that holder waits for every CPU to take its TLB flush, so no CPU
+     * waits for the lock with IRQs masked. ESR and FAR are per CPU and are
+     * read before IRQs open (GitHub issue #1769); x19 and x20 are
+     * callee-saved and keep them for .Lel0_fault. */
     mrs     x1, far_el1
+    mov     x19, x0
+    mov     x20, x1
+    msr     DAIFClr, #0x2
     bl      kernel_process_handle_el0_data_abort
-    cbz     x0, .Lel0_fault
-    /* GitHub issue #920: every eret to EL0 resets the GIC priority mask to
-     * unmasked; DAIF.I has been set since the exception entry. */
-    bl      irq_mask_reset_el0
-    EXC_CONTEXT_RESTORE
-    add     sp, sp, #EXC_CONTEXT_SIZE
-    eret
+    cbz     x0, .Lel0_fault_saved
+    /* A tick taken at EL1 while the handler ran only asks for a reschedule
+     * (KERNEL_PREEMPTIBLE is 0). So the resolved fault leaves as a syscall
+     * does, which switches if one is asked for, delivers a pending signal
+     * and masks IRQs for its eret. The value it stores is the user's x0. */
+    mov     x0, sp
+    ldr     x1, [sp, #EXC_CONTEXT_X0]
+    b       kernel_syscall_resume_return
 
 .Lel0_fault:
     /* GitHub issue #1373: the process ends with the fault's signal through
      * the exit syscall's own tail, so it gets the same action table and,
      * like that syscall, runs with IRQs unmasked (see #187 above). ESR and
-     * FAR are read first: nothing between the exception and here wrote
-     * them. The saved frame is passed as the third argument.
+     * FAR are read first, with IRQs masked, or are still in x19 and x20 from
+     * .Ldata_abort. The saved frame is passed as the third argument.
      * kernel_el0_fault_dispatch answers (0, 0) with no process
      * running here or for PID 1, which the table's default fail-stops with
      * this frame's evidence, as before #1373. */
-    mrs     x0, esr_el1
-    mrs     x1, far_el1
     /* Kept across the call (callee-saved) for the fail-stop below. */
-    mov     x19, x0
-    mov     x20, x1
+    mrs     x19, esr_el1
+    mrs     x20, far_el1
+.Lel0_fault_saved:
+    mov     x0, x19
+    mov     x1, x20
     msr     DAIFClr, #0x2
     mov     x2, sp
     bl      kernel_el0_fault_dispatch

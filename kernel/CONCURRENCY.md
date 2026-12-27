@@ -1075,7 +1075,14 @@ it. A user copy takes no lock and takes this one when it faults, whatever
 rank-20 or rank-30 lock its caller has; under a masking lock (the run lock, a
 pool) a user copy does not compile. fork holds the parent's for the walk of
 its page table, and munmap for its whole range, so another thread's fault
-waits that long. `kernel/models/SharedAddressSpace.tla` is the model.
+waits that long; stack growth maps the whole gap to the fault in one hold
+too. No constant bounds a hold, only the pages of a range. So a waiter is not
+to have interrupts masked: an AMD64 holder also waits for every CPU to take
+its TLB flush, and a masked waiter never does
+(`kernel/models/TlbShootdown.tla`). The arm64 user fault runs with IRQs open
+for this (`.Ldata_abort`) and leaves as a syscall does. The places that still
+wait masked are the rows of `scripts/irq_wait_sites.tsv`.
+`kernel/models/SharedAddressSpace.tla` is the model.
 Not enforced: exec, exit and the boot probes change descriptors without the
 hold, because nobody else has the address space then, and the functions that
 write a descriptor take no proof of it.

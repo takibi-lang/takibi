@@ -2992,6 +2992,63 @@ def esr_read_masked_controls():
     return []
 
 
+# GitHub issues #2737 and #2738: the irq-wait build check takes these
+# entries from el0_sync_body as open, which it cannot see for itself.
+OPEN_AFTER_DAIFCLR = (
+    "kernel_syscall_dispatch", "kernel_el0_fault_dispatch",
+    "kernel_process_handle_el0_data_abort",
+)
+
+
+# Each call of one must follow `msr DAIFClr` with no branch or DAIFSet between,
+# in the order of the linked text. A branch from a masked path into that run is
+# not followed.
+def check_open_calls(insns):
+    called = {name: 0 for name in OPEN_AFTER_DAIFCLR}
+    failures = []
+    open_run = False
+    call = re.compile(r"^bl\s+0x[0-9a-f]+\s+<([\w.$]+)>$")
+    for address, text, fn in insns:
+        if fn != "el0_sync_body":
+            open_run = False
+            continue
+        if re.match(r"^msr\s+DAIFClr,", text):
+            open_run = True
+            continue
+        match = call.match(text)
+        if match and match.group(1) in called:
+            called[match.group(1)] += 1
+            if not open_run:
+                failures.append(
+                    "el0_sync_body at 0x%x: %s is called with no `msr "
+                    "DAIFClr` before it; the irq-wait check takes "
+                    "it as entered with IRQs open (GitHub issue #2738)"
+                    % (address, match.group(1)))
+        if re.match(r"^msr\s+DAIFSet,", text) or BRANCH_RE.match(text):
+            open_run = False
+    failures += ["el0_sync_body calls no %s, which the irq-wait check takes "
+                 "as an open entry from it" % name
+                 for name, count in called.items() if count == 0]
+    return failures
+
+
+def open_calls_controls():
+    fn = "el0_sync_body"
+    nominal = []
+    for name in OPEN_AFTER_DAIFCLR:
+        nominal += [(0x100 + len(nominal), "msr DAIFClr, #0x2", fn),
+                    (0x101 + len(nominal), "mov x2, sp", fn),
+                    (0x102 + len(nominal), "bl 0x900 <%s>" % name, fn)]
+    if check_open_calls(nominal):
+        return ["open-call control: the fixed entry was refused"]
+    masked = nominal[1:]
+    remasked = [nominal[0], (0x101, "msr DAIFSet, #0x2", fn), *nominal[2:]]
+    for control in (masked, remasked, nominal[:-1]):
+        if not check_open_calls(control):
+            return ["open-call control: a masked or missing call was accepted"]
+    return []
+
+
 def main():
     args = sys.argv[1:]
     if len(args) == 2 and args[0] == "--pan-leaves-only":
@@ -3081,6 +3138,8 @@ def main():
         + close_slot_order_controls()
         + check_close_slot_order(insns)
         + check_el0_return_resets_pmr(expand_arch_wrappers(insns))
+        + open_calls_controls()
+        + check_open_calls(insns)
         + (check_mmu_off_from_graph(insns, takibi_object)
            if takibi_object is not None
            else check_mmu_off_vector_stores(insns))
@@ -3096,7 +3155,8 @@ def main():
           "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), a barrier between a virtqueue's entries and its avail.idx (#2047), the declared first field of a device snapshot read before a barrier, an invalidate and the rest (#2493), a tick's count between two full barriers (#2375), mapped stack retirement "
           "ordering before backing or table return, bulk L3 return behind its ASID guard, "
           "the exact crash snapshot output extent, and every exception entry "
-          "switching to a stack of its own core, with every EL0 process "
+          "switching to a stack of its own core, the syscall, fault and data-abort "
+          "handlers called with IRQs open (#2738), with every EL0 process "
           "return crossing the physical stack-handoff hook and resetting the GIC priority mask (only the interrupt return reaching the TCP retransmit pass), and no misaligned "
           "q-register store in the MMU-off page allocator, all verified "
           "statically" + (", and assembly entering Takibi only at its %d "
