@@ -4049,3 +4049,13 @@ no riscv32 target names these files. On the future x86 image the transport
 adds two write-once device records of four windows each and ten words of
 state, and maps at most 64 KiB of a notify structure for each device. None is
 measured until a kernel holds it.
+
+## 2026-12-27 #51: stage B of the join of the AMD64 branches (linked images)
+
+Against stage A (87beff0a1), scripts/space_delta.py. The joined branches are
+amd64-entry, amd64-acpi, amd64-pci and amd64-virtio-pci. Both production images
+are byte-identical, and the section sizes of the test images, the data and BSS
+symbols and usable_ram_start do not change. Stack depths are those of stage A.
+The QEMU compile allocates 1033 million words of a 1100 million budget. The new
+kernel files have no kernel target yet. riscv32 images not measured. No pool,
+stack, allocation class or lifetime changes. Adopted.
