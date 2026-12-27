@@ -179,7 +179,8 @@ private fn pool_test_addresses(bytes: sink region(u8)[c, n]) -> bool
         RegionGrow(PoolTriple)::TooSmall(back) => { region_release(back); }
         RegionGrow(PoolTriple)::Misaligned(back) => { region_release(back); }
     }
-    let mut slot: usize = region_pool_first_unproven(&pool_triples);
+    // The guard is held to the end of the walk, so no chunk comes or goes.
+    let mut slot: usize = unsafe { region_pool_first_unproven(&pool_triples) };
     let mut slots: usize = 0;
     let mut wrong: usize = 0;
     for at: usize in 0..<340 {
@@ -187,7 +188,8 @@ private fn pool_test_addresses(bytes: sink region(u8)[c, n]) -> bool
         if (region_pool_holds_slot(guard, low + at) != is_slot) { wrong = wrong + 1; }
         if (is_slot) {
             slots = slots + 1;
-            slot = region_pool_next_unproven(&pool_triples, slot);
+            // As above, and slot is one that the walk itself gave.
+            slot = unsafe { region_pool_next_unproven(&pool_triples, slot) };
         }
     }
     match region_alloc(guard) {
