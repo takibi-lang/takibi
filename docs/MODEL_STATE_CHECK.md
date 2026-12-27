@@ -96,3 +96,14 @@ counts as a write.
 - The check does not show that a function performs the action of its row,
   only that the action changes what the function writes. That stays with the
   review and the trace checks.
+
+## Cost
+
+Measured on 2026-12-27 against 373140220, the commit before the check, with
+`scripts/space_delta.py`: text, data, BSS and usable RAM of both linked
+kernels are unchanged, and both production images are byte-identical. The
+check reads compiler output only and adds nothing to a kernel.
+
+Writing `skeleton.tsv` raises the compile's allocation for the QEMU
+`main.o` from 1,014,155,556 to 1,027,245,032 words (1.3%, 93% of its
+budget). The check itself runs about 4 s on both skeletons.
