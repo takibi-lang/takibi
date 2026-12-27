@@ -20,7 +20,7 @@ use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/virtio_used.tkb";
 use "kernel/drivers/virtio_queue.tkb";
-use "kernel/drivers/virtio_transport.tkb";
+use "kernel/arch/@/kernel/virtio_bus.tkb";
 use "kernel/lib/set_once.tkb";
 use "kernel/drivers/dma_fixed.tkb";
 module dma;  // #1008: the fixed-DMA claim files, listed by kernel/drivers/dma_fixed.tkb

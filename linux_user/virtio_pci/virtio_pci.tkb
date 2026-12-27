@@ -1,0 +1,1188 @@
+// GitHub issue #2673: kernel/drivers/virtio_pci_transport.tkb against a fake
+// virtio-pci machine, with the maintained block driver on top of it. The
+// verdict does not depend on a PC: the transport only reads and writes
+// configuration words and device registers, and the ring code only memory.
+//
+// The fake has two functions, a block device and a network device. Each keeps
+// its configuration words with the bits that take a write, and behind its BARs
+// the four virtio structures and an MSI-X table. The device model answers each
+// register access, so it can select, refuse, reset and complete requests, and
+// it counts what a device would not forgive: an access outside its structures
+// and an access of the wrong width. The test is built with
+// --arch-dir kernel/arch/amd64, so the drivers get the PCI transport from
+// kernel/arch/amd64/kernel/virtio_bus.tkb.
+//
+// Addresses of queues and buffers are those of this process: a PC without an
+// IOMMU gives a device physical addresses, and here they are the same number.
+//
+// Expected output (linux_user/virtio_pci/virtio_pci.expected), in order:
+//   functions that attach refuses, one line each
+//   the attach, the driver's requests and what the device saw
+//   a device that misbehaves after the attach
+//   the network function attached with an interrupt message, its queues
+//   and its MAC
+//   a sweep that damages every configuration word of the block function
+//   a device that is gone
+
+use "kernel/drivers/block/virtio_blk.tkb";
+use "kernel/drivers/pci/pci.tkb";
+use "kernel/drivers/pci/pci_message.tkb";
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/boot_hardware.tkb";
+use "linux_user/common/print.tkb";
+use "linux_user/common_linux/print.tkb";
+use "linux_user/common_linux/uart.tkb";
+
+// ---- the kernel names the block driver's files call ----
+
+// One host thread: nothing to mask, to preempt or to wake.
+linear struct PreemptOff[unit: usize] { private held: usize; }
+fn preempt_span_begin() -> PreemptOff[0] {
+    let mut span: PreemptOff[0] = { 1 };
+    return span;
+}
+fn preempt_span_end(span: sink PreemptOff[0]) {}
+fn mutex_irq_save() -> usize { return 0; }
+fn mutex_irq_restore(flags: usize) {}
+fn task_mutex_wake(address: usize) {}
+fn task_mutex_acquire(m: &TaskMutex @ id)
+        !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
+    task_mutex_spin(m, 0);
+}
+// A clock that advances once per read, so every timed wait ends.
+private let mut fake_now: AtomicWord;
+fn counter_read() -> u64 {
+    atomic_word_fetch_add(&fake_now, 1);
+    return atomic_word_load(&fake_now) as u64;
+}
+fn counter_frequency() -> u64 { return 50; }
+fn kernel_invariant_stop() !{noreturn, unsafe} {
+    uart_puts("FAIL: the driver stopped on an invariant\n");
+    linux_exit(1);
+    while (true) {}
+}
+fn boot_once_unwritten_stop() !{unsafe} {
+    uart_puts("FAIL: a boot word read before its write\n");
+    linux_exit(1);
+}
+fn set_once_unset_stop() !{unsafe} {
+    uart_puts("FAIL: a set-once word read before its write\n");
+    linux_exit(1);
+}
+// kernel/drivers/dma_address.tkb names RP1's offset, which only the RPi5
+// kernel writes.
+let mut rp1_dma_pci_offset: BootOnce(usize);
+
+// ---- the fake machine ----
+
+const BLK: usize = 0;
+const NET: usize = 1;
+const SLOTS: usize = 2;
+const WORDS: usize = 64;
+const CONFIG: usize = 128;
+const FAKE_WINDOW: u64 = 0xB0000000;
+
+// BAR 4, 64-bit, 16 KiB: common at 0, ISR at 0x1000, the device's own
+// configuration at 0x2000, notify at 0x3000. BAR 1: the MSI-X table.
+const FAKE_BAR: u64 = 0x3800000000;
+const FAKE_BAR_STEP: u64 = 0x10000;
+const FAKE_BAR_BYTES: u64 = 0x4000;
+const FAKE_TABLE: u64 = 0xFEA00000;
+const FAKE_TABLE_BYTES: u64 = 0x1000;
+const FAKE_ISR: usize = 0x1000;
+const FAKE_DEVICE: usize = 0x2000;
+const FAKE_NOTIFY: usize = 0x3000;
+// Where platform_device_map puts them.
+const FAKE_MAPPED: usize = 0x100000000;
+const FAKE_MAPPED_TABLES: usize = 0x100100000;
+// Two entries of four words for each function.
+const TABLE_WORDS: usize = 16;
+const TABLE_SLOT_WORDS: usize = 8;
+
+const DISK_BYTES: usize = 4096;
+const FAKE_NO_VECTOR: usize = 0xFFFF;
+
+private let mut fake_value: [AtomicWord; CONFIG];
+private let mut fake_writable: [AtomicWord; CONFIG];
+private let mut fake_table: [AtomicWord; TABLE_WORDS];
+
+// The device model, one of each per function, and per queue.
+private let mut dev_status: [AtomicWord; SLOTS];
+private let mut dev_feature_select: [AtomicWord; SLOTS];
+private let mut drv_feature_select: [AtomicWord; SLOTS];
+private let mut drv_features: [AtomicWord; 4];
+private let mut dev_queue_select: [AtomicWord; SLOTS];
+private let mut dev_queue_size: [AtomicWord; 4];
+private let mut dev_queue_vector: [AtomicWord; 4];
+private let mut dev_queue_enabled: [AtomicWord; 4];
+private let mut dev_queue_desc: [AtomicWord; 4];
+private let mut dev_queue_avail: [AtomicWord; 4];
+private let mut dev_queue_used: [AtomicWord; 4];
+private let mut dev_last_avail: [AtomicWord; 4];
+private let mut dev_isr: [AtomicWord; SLOTS];
+private let mut disk: [AtomicWord; DISK_BYTES];
+
+// How the device misbehaves.
+private let mut knob_queues: AtomicWord;
+private let mut knob_queue_max: AtomicWord;
+private let mut knob_notify_off: [AtomicWord; 2];
+private let mut knob_refuse_vector: AtomicWord;
+private let mut knob_refuse_features: AtomicWord;
+// The status reads after a reset that do not yet show 0.
+private let mut knob_reset_reads: AtomicWord;
+private let mut knob_drop_requests: AtomicWord;
+private let mut knob_gone: AtomicWord;
+
+// What the device saw.
+private let mut seen_stray: AtomicWord;
+private let mut seen_width: AtomicWord;
+private let mut seen_status_reads: AtomicWord;
+private let mut seen_isr_reads: AtomicWord;
+private let mut seen_notifies: AtomicWord;
+private let mut seen_notify_at: AtomicWord;
+private let mut seen_notify_value: AtomicWord;
+private let mut seen_requests: AtomicWord;
+private let mut seen_bad_queue: AtomicWord;
+
+fn count(word: &AtomicWord) {
+    atomic_word_store(word, atomic_word_load(word) + 1);
+}
+
+// ---- guest memory, which the device reads and writes ----
+
+fn peek8(address: usize) -> u8 !{unsafe} {
+    return unsafe { *(address as *u8) };
+}
+fn peek16(address: usize) -> u16 !{unsafe} {
+    return unsafe { *(address as *u16) };
+}
+fn peek32(address: usize) -> u32 !{unsafe} {
+    return unsafe { *(address as *u32) };
+}
+fn peek64(address: usize) -> u64 !{unsafe} {
+    return unsafe { *(address as *u64) };
+}
+fn poke8(address: usize, value: u8) !{unsafe} {
+    unsafe { *(address as *u8) = value; }
+}
+fn poke16(address: usize, value: u16) !{unsafe} {
+    unsafe { *(address as *u16) = value; }
+}
+fn poke32(address: usize, value: u32) !{unsafe} {
+    unsafe { *(address as *u32) = value; }
+}
+
+// ---- the block device's work ----
+
+// One request: header, data, status (virtio 1.x, 5.2.6).
+fn device_request(queue: {0..<4 as usize}, head: usize) !{unsafe} {
+    let table: usize = atomic_word_load(&dev_queue_desc[queue]);
+    let size: usize = atomic_word_load(&dev_queue_size[queue]);
+    let mut addresses: [usize; 3];
+    let mut lengths: [usize; 3];
+    let mut at: usize = head;
+    for part: usize in 0..<3 {
+        if (at >= size) { count(&seen_bad_queue); return; }
+        let desc: usize = table + at * 16;
+        addresses[part] = peek64(desc) as usize;
+        lengths[part] = peek32(desc + 8) as usize;
+        at = peek16(desc + 14) as usize;
+    }
+    if (lengths[0] != 16 || lengths[1] != 1024 || lengths[2] != 1) {
+        count(&seen_bad_queue);
+        return;
+    }
+    let kind: u32 = peek32(addresses[0]);
+    let sector: usize = peek64(addresses[0] + 8) as usize;
+    let mut status: u8 = 0;
+    if (sector >= DISK_BYTES / 512 - 1) {
+        status = 1;
+    } else {
+        for i: usize in 0..<1024 {
+            let place: usize = sector * 512 + i;
+            if (place < DISK_BYTES) {
+                if (kind == 0) {
+                    poke8(addresses[1] + i,
+                          atomic_word_load(&disk[place]) as u8);
+                } else {
+                    atomic_word_store(&disk[place],
+                                      peek8(addresses[1] + i) as usize);
+                }
+            }
+        }
+    }
+    poke8(addresses[2], status);
+    count(&seen_requests);
+}
+
+fn device_complete(queue: {0..<4 as usize}, head: usize) !{unsafe} {
+    let used: usize = atomic_word_load(&dev_queue_used[queue]);
+    let index: u16 = peek16(used + 2);
+    let element: usize = used + 4 + ((index as usize) % 8) * 8;
+    let desc: usize = atomic_word_load(&dev_queue_desc[queue]);
+    // What a read returns is the data and the status byte.
+    let mut written: u32 = 1;
+    let data: usize = desc + (peek16(desc + head * 16 + 14) as usize) * 16;
+    if ((peek16(data + 12) & 2) != 0) { written = 1025; }
+    poke32(element, head as u32);
+    poke32(element + 4, written);
+    poke16(used + 2, (((index as u32) + 1) & 0xFFFF) as u16);
+}
+
+fn device_kick(slot: {0..<SLOTS as usize}, queue: {0..<2 as usize})
+        !{unsafe} {
+    let q: {0..<4 as usize} = slot * 2 + queue;
+    if (slot != BLK) { return; }
+    if ((atomic_word_load(&dev_status[slot]) & 4) == 0 ||
+        atomic_word_load(&dev_queue_enabled[q]) == 0) {
+        count(&seen_bad_queue);
+        return;
+    }
+    if (atomic_word_load(&knob_drop_requests) != 0) { return; }
+    let avail: usize = atomic_word_load(&dev_queue_avail[q]);
+    for step: usize in 0..<8 {
+        let last: u16 = atomic_word_load(&dev_last_avail[q]) as u16;
+        if (last == peek16(avail + 2)) { return; }
+        let head: usize =
+            peek16(avail + 4 + ((last as usize) % 8) * 2) as usize;
+        if (head >= 8) { count(&seen_bad_queue); return; }
+        device_request(q, head);
+        device_complete(q, head);
+        atomic_word_store(&dev_last_avail[q], ((last as usize) + 1) & 0xFFFF);
+        atomic_word_store(&dev_isr[slot], 1);
+    }
+}
+
+fn device_reset(slot: {0..<SLOTS as usize}) {
+    atomic_word_store(&dev_status[slot], 0);
+    for queue: usize in 0..<2 {
+        let q: {0..<4 as usize} = slot * 2 + (queue % 2);
+        atomic_word_store(&dev_queue_size[q], 0);
+        atomic_word_store(&dev_queue_vector[q], FAKE_NO_VECTOR);
+        atomic_word_store(&dev_queue_enabled[q], 0);
+        atomic_word_store(&dev_queue_desc[q], 0);
+        atomic_word_store(&dev_queue_avail[q], 0);
+        atomic_word_store(&dev_queue_used[q], 0);
+        atomic_word_store(&dev_last_avail[q], 0);
+    }
+}
+
+// ---- the registers ----
+
+fn selected(slot: {0..<SLOTS as usize}) -> {0..<4 as usize} {
+    return slot * 2 + (atomic_word_load(&dev_queue_select[slot]) & 1);
+}
+
+// The width in bytes of the common configuration's register at `offset`;
+// 0 where there is none.
+fn common_width(offset: usize) -> usize {
+    if (offset == 0x14 || offset == 0x15) { return 1; }
+    if (offset == 0x10 || offset == 0x12 || offset == 0x16 ||
+        offset == 0x18 || offset == 0x1a || offset == 0x1c ||
+        offset == 0x1e) {
+        return 2;
+    }
+    if (offset < 0x10 && (offset & 3) == 0) { return 4; }
+    if (offset >= 0x20 && offset < 0x38 && (offset & 3) == 0) { return 4; }
+    return 0;
+}
+
+fn address_half(word: &AtomicWord, high: bool, value: u32) {
+    let old: u64 = atomic_word_load(word) as u64;
+    if (high) {
+        atomic_word_store(word, ((old & 0xFFFFFFFF) |
+                                 ((value as u64) << 32)) as usize);
+    } else {
+        atomic_word_store(word, ((old & 0xFFFFFFFF00000000) |
+                                 (value as u64)) as usize);
+    }
+}
+
+fn common_read(slot: {0..<SLOTS as usize}, offset: usize) -> u32 {
+    let q: {0..<4 as usize} = selected(slot);
+    if (offset == 0x04) {
+        // VIRTIO_F_VERSION_1 in the high word, VIRTIO_NET_F_MAC in the low.
+        if (atomic_word_load(&dev_feature_select[slot]) == 1) { return 1; }
+        if (slot == NET) { return 0x20; }
+        return 0;
+    }
+    if (offset == 0x12) { return atomic_word_load(&knob_queues) as u32; }
+    if (offset == 0x14) {
+        count(&seen_status_reads);
+        let left: usize = atomic_word_load(&knob_reset_reads);
+        if (atomic_word_load(&dev_status[slot]) == 0x100) {
+            if (left != 0) {
+                atomic_word_store(&knob_reset_reads, left - 1);
+                return 0x40;
+            }
+            atomic_word_store(&dev_status[slot], 0);
+        }
+        return atomic_word_load(&dev_status[slot]) as u32;
+    }
+    if (offset == 0x18) {
+        return atomic_word_load(&knob_queue_max) as u32;
+    }
+    if (offset == 0x1a) {
+        return atomic_word_load(&dev_queue_vector[q]) as u32;
+    }
+    if (offset == 0x1e) {
+        return atomic_word_load(&knob_notify_off[q & 1]) as u32;
+    }
+    return 0;
+}
+
+fn common_write(slot: {0..<SLOTS as usize}, offset: usize, value: u32) {
+    let q: {0..<4 as usize} = selected(slot);
+    if (offset == 0x00) {
+        atomic_word_store(&dev_feature_select[slot], value as usize);
+    } else if (offset == 0x08) {
+        atomic_word_store(&drv_feature_select[slot], value as usize);
+    } else if (offset == 0x0c) {
+        let word: {0..<4 as usize} = slot * 2 +
+            (atomic_word_load(&drv_feature_select[slot]) & 1);
+        atomic_word_store(&drv_features[word], value as usize);
+    } else if (offset == 0x14) {
+        if (value == 0) {
+            device_reset(slot);
+            // 0x100: resetting, until the reads run out.
+            atomic_word_store(&dev_status[slot], 0x100);
+        } else {
+            let mut next: u32 = value;
+            if (atomic_word_load(&knob_refuse_features) != 0) {
+                next = next & ~(8 as u32);
+            }
+            atomic_word_store(&dev_status[slot], next as usize);
+        }
+    } else if (offset == 0x16) {
+        atomic_word_store(&dev_queue_select[slot], value as usize);
+    } else if (offset == 0x18) {
+        atomic_word_store(&dev_queue_size[q], value as usize);
+    } else if (offset == 0x1a) {
+        if (atomic_word_load(&knob_refuse_vector) == 0) {
+            atomic_word_store(&dev_queue_vector[q], value as usize);
+        }
+    } else if (offset == 0x1c) {
+        atomic_word_store(&dev_queue_enabled[q], value as usize);
+    } else if (offset == 0x20 || offset == 0x24) {
+        address_half(&dev_queue_desc[q], offset == 0x24, value);
+    } else if (offset == 0x28 || offset == 0x2c) {
+        address_half(&dev_queue_avail[q], offset == 0x2c, value);
+    } else if (offset == 0x30 || offset == 0x34) {
+        address_half(&dev_queue_used[q], offset == 0x34, value);
+    }
+}
+
+// The device's own configuration: the block capacity (8 sectors), or the MAC
+// 52:54:00:12:34:56.
+fn config_byte(slot: {0..<SLOTS as usize}, offset: usize) -> u8 {
+    if (slot == BLK) {
+        if (offset == 0) { return (DISK_BYTES / 512) as u8; }
+        return 0;
+    }
+    if (offset == 0) { return 0x52; }
+    if (offset == 1) { return 0x54; }
+    if (offset == 3) { return 0x12; }
+    if (offset == 4) { return 0x34; }
+    if (offset == 5) { return 0x56; }
+    return 0;
+}
+
+fn register_read(slot: {0..<SLOTS as usize}, offset: usize, width: usize)
+        -> u32 {
+    if (offset < 0x38) {
+        if (common_width(offset) != width) { count(&seen_width); }
+        return common_read(slot, offset);
+    }
+    if (offset == FAKE_ISR) {
+        if (width != 1) { count(&seen_width); }
+        count(&seen_isr_reads);
+        let pending: u32 = atomic_word_load(&dev_isr[slot]) as u32;
+        atomic_word_store(&dev_isr[slot], 0);
+        return pending;
+    }
+    if (offset >= FAKE_DEVICE && offset < FAKE_DEVICE + 8) {
+        let at: usize = offset - FAKE_DEVICE;
+        if (slot == NET) {
+            if (width != 1) { count(&seen_width); }
+            return config_byte(slot, at) as u32;
+        }
+        if (width != 4) { count(&seen_width); }
+        return (config_byte(slot, at) as u32) |
+            ((config_byte(slot, at + 1) as u32) << 8);
+    }
+    // Nothing reads the notify structure.
+    count(&seen_stray);
+    return 0xFFFFFFFF;
+}
+
+fn register_write(slot: {0..<SLOTS as usize}, offset: usize, width: usize,
+                  value: u32) !{unsafe} {
+    if (offset < 0x38) {
+        if (common_width(offset) != width) { count(&seen_width); }
+        common_write(slot, offset, value);
+        return;
+    }
+    if (offset >= FAKE_NOTIFY && offset < FAKE_NOTIFY + 0x1000) {
+        if (width != 2) { count(&seen_width); }
+        count(&seen_notifies);
+        atomic_word_store(&seen_notify_at, offset - FAKE_NOTIFY);
+        atomic_word_store(&seen_notify_value, value as usize);
+        let queue: {0..<2 as usize} = ((value as usize) & 1);
+        device_kick(slot, queue);
+        return;
+    }
+    count(&seen_stray);
+}
+
+// ---- the platform ----
+
+fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
+    for slot: usize in 0..<SLOTS {
+        let start: u64 = FAKE_BAR + (slot as u64) * FAKE_BAR_STEP;
+        if (base >= start && bytes <= FAKE_BAR_BYTES &&
+            base - start <= FAKE_BAR_BYTES - bytes) {
+            let in_bars: u64 = (slot as u64) * FAKE_BAR_STEP + (base - start);
+            return DeviceMapResult::Mapped(FAKE_MAPPED + (in_bars as usize));
+        }
+        let table: u64 = FAKE_TABLE + (slot as u64) * FAKE_TABLE_BYTES;
+        if (base >= table && bytes <= FAKE_TABLE_BYTES &&
+            base - table <= FAKE_TABLE_BYTES - bytes) {
+            let in_tables: u64 =
+                (slot as u64) * FAKE_TABLE_BYTES + (base - table);
+            return DeviceMapResult::Mapped(FAKE_MAPPED_TABLES +
+                                           (in_tables as usize));
+        }
+    }
+    return DeviceMapResult::Refused;
+}
+
+must_use variant FakeAddress {
+    Stray;
+    Register(usize);
+    Table(usize);
+}
+
+fn fake_address(address: usize) -> FakeAddress {
+    if (address >= FAKE_MAPPED_TABLES) {
+        let offset: usize = address - FAKE_MAPPED_TABLES;
+        let word: usize = (offset % 0x1000) / 4;
+        let slot: usize = offset / 0x1000;
+        if (slot < SLOTS && word < TABLE_SLOT_WORDS) {
+            return FakeAddress::Table(slot * TABLE_SLOT_WORDS + word);
+        }
+        return FakeAddress::Stray;
+    }
+    if (address >= FAKE_MAPPED) {
+        let offset: usize = address - FAKE_MAPPED;
+        if (offset < SLOTS * 0x10000) {
+            return FakeAddress::Register(offset);
+        }
+    }
+    return FakeAddress::Stray;
+}
+
+fn fake_read(address: usize, width: usize) -> u32 {
+    match fake_address(address) {
+        FakeAddress::Stray => { count(&seen_stray); }
+        FakeAddress::Table(word) => {
+            if (word < TABLE_WORDS) {
+                return atomic_word_load(&fake_table[word]) as u32;
+            }
+        }
+        FakeAddress::Register(offset) => {
+            if (atomic_word_load(&knob_gone) != 0) { return 0xFFFFFFFF; }
+            let slot: {0..<SLOTS as usize} = (offset / 0x10000) % SLOTS;
+            return register_read(slot, offset % 0x10000, width);
+        }
+    }
+    return 0xFFFFFFFF;
+}
+
+fn fake_write(address: usize, width: usize, value: u32) !{unsafe} {
+    match fake_address(address) {
+        FakeAddress::Stray => { count(&seen_stray); }
+        FakeAddress::Table(word) => {
+            if (word < TABLE_WORDS) {
+                atomic_word_store(&fake_table[word], value as usize);
+            }
+        }
+        FakeAddress::Register(offset) => {
+            if (atomic_word_load(&knob_gone) != 0) { return; }
+            let slot: {0..<SLOTS as usize} = (offset / 0x10000) % SLOTS;
+            register_write(slot, offset % 0x10000, width, value);
+        }
+    }
+}
+
+fn platform_device_read8(address: usize) -> u8 {
+    return (fake_read(address, 1) & 0xFF) as u8;
+}
+fn platform_device_read16(address: usize) -> u16 {
+    return (fake_read(address, 2) & 0xFFFF) as u16;
+}
+fn platform_device_read32(address: usize) -> u32 {
+    return fake_read(address, 4);
+}
+fn platform_device_write8(address: usize, value: u8) {
+    fake_write(address, 1, value as u32);
+}
+fn platform_device_write16(address: usize, value: u16) {
+    fake_write(address, 2, value as u32);
+}
+fn platform_device_write32(address: usize, value: u32) {
+    fake_write(address, 4, value);
+}
+
+// ---- configuration space ----
+
+fn fake_set(slot: {0..<SLOTS as usize}, register: {0..<WORDS as usize},
+            value: u32, writable: u32) {
+    atomic_word_store(&fake_value[slot * WORDS + register], value as usize);
+    atomic_word_store(&fake_writable[slot * WORDS + register],
+                      writable as usize);
+}
+
+fn fake_get(slot: {0..<SLOTS as usize}, register: {0..<WORDS as usize})
+        -> u32 {
+    return atomic_word_load(&fake_value[slot * WORDS + register]) as u32;
+}
+
+must_use variant FakeSlot {
+    None;
+    At(usize);
+}
+
+// The network function is 00:03.0, the block function 00:04.0.
+fn fake_find(function: &PciFunction) -> FakeSlot {
+    if (pci_function_base(function) != FAKE_WINDOW ||
+        pci_function_bus(function) != 0 ||
+        pci_function_number(function) != 0) {
+        return FakeSlot::None;
+    }
+    if (pci_function_device(function) == 4) { return FakeSlot::At(BLK); }
+    if (pci_function_device(function) == 3) { return FakeSlot::At(NET); }
+    return FakeSlot::None;
+}
+
+fn pci_config_read(function: &PciFunction, register: {0..<1024 as usize})
+        -> u32 {
+    match fake_find(function) {
+        FakeSlot::None => { return 0xFFFFFFFF; }
+        FakeSlot::At(slot) => {
+            if (slot < SLOTS && register < WORDS) {
+                return fake_get(slot, register);
+            }
+            return 0;
+        }
+    }
+}
+
+fn pci_config_write(function: &PciFunction, register: {0..<1024 as usize},
+                    value: u32) {
+    match fake_find(function) {
+        FakeSlot::None => {}
+        FakeSlot::At(slot) => {
+            if (slot < SLOTS && register < WORDS) {
+                let old: u32 = fake_get(slot, register);
+                let mask: u32 = atomic_word_load(
+                    &fake_writable[slot * WORDS + register]) as u32;
+                atomic_word_store(&fake_value[slot * WORDS + register],
+                    ((old & ~mask) | (value & mask)) as usize);
+            }
+        }
+    }
+}
+
+// A vendor capability at `at`: structure `kind` in BAR `bar`.
+fn fake_capability(slot: {0..<SLOTS as usize}, at: {0..<60 as usize},
+                   next: u32, bytes: u32, kind: u32, bar: u32, offset: u32,
+                   length: u32) {
+    fake_set(slot, at, 0x09 | (next << 8) | (bytes << 16) | (kind << 24), 0);
+    fake_set(slot, at + 1, bar, 0);
+    fake_set(slot, at + 2, offset, 0);
+    fake_set(slot, at + 3, length, 0);
+}
+
+// The capabilities lie at registers 16 (common), 20 (notify), 28 (ISR),
+// 32 (device) and 36 (MSI-X).
+fn fake_function(slot: {0..<SLOTS as usize}, id: u32, multiplier: u32,
+                 config_length: u32) {
+    for register: usize in 0..<WORDS { fake_set(slot, register, 0, 0); }
+    fake_set(slot, 0, id, 0);
+    // Memory decoding as firmware left it, and a capability list.
+    fake_set(slot, 1, 0x00100002, 0x407);
+    fake_set(slot, 2, 0x01000001, 0);
+    let table: u32 = (FAKE_TABLE as u32) + (slot as u32) * 0x1000;
+    fake_set(slot, 5, table, 0xFFFFF000);
+    let base: u64 = FAKE_BAR + (slot as u64) * FAKE_BAR_STEP;
+    fake_set(slot, 8, ((base & 0xFFFFFFFF) as u32) | 0x4, 0xFFFFC000);
+    fake_set(slot, 9, (base >> 32) as u32, 0xFFFFFFFF);
+    fake_set(slot, 13, 0x40, 0);
+    fake_capability(slot, 16, 0x50, 16, 1, 4, 0, 0x38);
+    fake_capability(slot, 20, 0x70, 20, 2, 4, FAKE_NOTIFY as u32, 0x1000);
+    fake_set(slot, 24, multiplier, 0);
+    fake_capability(slot, 28, 0x80, 16, 3, 4, FAKE_ISR as u32, 4);
+    fake_capability(slot, 32, 0x90, 16, 4, 4, FAKE_DEVICE as u32,
+                    config_length);
+    fake_set(slot, 36, 0x11 | (1 << 16), 0xC0000000);
+    fake_set(slot, 37, 1, 0);
+    fake_set(slot, 38, 0x801, 0);
+}
+
+fn fake_blk() {
+    fake_function(BLK, 0x10011AF4, 4, 8);
+}
+
+fn fake_net() {
+    fake_function(NET, 0x10411AF4, 1, 6);
+}
+
+// ---- printing and the scan ----
+
+fn print_dec(value: usize) { uart_print(value as u64); }
+
+fn print_hex(value: u32) { uart_print_hex(value as i32); }
+
+fn line(label: *u8, value: usize) {
+    uart_puts(label);
+    print_dec(value);
+    uart_puts("\n");
+}
+
+fn yes(label: *u8, value: bool) {
+    uart_puts(label);
+    if (value) { uart_puts("yes\n"); } else { uart_puts("no\n"); }
+}
+
+fn print_faults() {
+    uart_puts("stray ");
+    print_dec(atomic_word_load(&seen_stray));
+    uart_puts(" wrong width ");
+    print_dec(atomic_word_load(&seen_width));
+    uart_puts(" bad queue ");
+    print_dec(atomic_word_load(&seen_bad_queue));
+    uart_puts("\n");
+}
+
+must_use variant FakeRead {
+    Gone;
+    Read;
+}
+
+// Scan the machine and read the function at device `number`.
+fn read_function(hardware: &BootHardware, functions: &mut PciFunctions,
+                 number: usize, device: &mut PciDevice) -> FakeRead {
+    match pci_scan(hardware, functions) {
+        PciScanResult::Complete => {}
+        PciScanResult::Partial => {}
+    }
+    for i: usize in 0..<PCI_FUNCTIONS_MAX {
+        match pci_functions_at(functions, i) {
+            PciFunctionResult::OutOfRange => {}
+            PciFunctionResult::Found(mut function) => {
+                if (pci_function_device(&function) == number) {
+                    match pci_device_read(&function, device) {
+                        PciCapabilitiesResult::Read => {}
+                        PciCapabilitiesResult::Broken => {}
+                    }
+                    return FakeRead::Read;
+                }
+            }
+        }
+    }
+    return FakeRead::Gone;
+}
+
+fn print_attach(result: VirtioPciAttach) {
+    match result {
+        VirtioPciAttach::Attached => { uart_puts("attached\n"); }
+        VirtioPciAttach::Other => { uart_puts("other\n"); }
+        VirtioPciAttach::Taken => { uart_puts("taken\n"); }
+        VirtioPciAttach::Unusable => { uart_puts("unusable\n"); }
+        VirtioPciAttach::Refused => { uart_puts("refused\n"); }
+        VirtioPciAttach::NoMessage => { uart_puts("no message\n"); }
+    }
+}
+
+// Attach the function at `number` as a `kind`, and say what happened.
+fn attach_case(name: *u8, phase: borrow BootPhase[boot],
+               hardware: &BootHardware, functions: &mut PciFunctions,
+               device: &mut PciDevice, number: usize, kind: VirtioDevice) {
+    uart_puts(name);
+    uart_puts(": ");
+    let slot: {0..<SLOTS as usize} = (number & 1);
+    let command: u32 = fake_get(slot, 1);
+    match read_function(hardware, functions, number, device) {
+        FakeRead::Gone => { uart_puts("absent\n"); }
+        FakeRead::Read => {
+            print_attach(virtio_pci_attach(phase, kind, device,
+                                           VirtioPciSignal::Polled));
+        }
+    }
+    if (fake_get(slot, 1) != command &&
+        virtio_transport_present(kind) == false) {
+        uart_puts("FAIL: a refused function was changed\n");
+    }
+}
+
+// ---- functions that are refused ----
+
+fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
+            functions: &mut PciFunctions, device: &mut PciDevice) {
+    fake_blk();
+    fake_set(BLK, 13, 0x90, 0);
+    attach_case("no virtio capability", phase, hardware, functions, device,
+                4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 18, 0x4000, 0);
+    attach_case("common structure at the BAR's end", phase, hardware,
+                functions, device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 18, 0xFFFFFFFC, 0);
+    attach_case("common structure far past the BAR", phase, hardware,
+                functions, device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 19, 0x34, 0);
+    attach_case("common structure too short", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 18, 2, 0);
+    attach_case("common structure misaligned", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 17, 6, 0);
+    attach_case("reserved BAR 6", phase, hardware, functions, device, 4,
+                VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 17, 0xFF, 0);
+    attach_case("reserved BAR 255", phase, hardware, functions, device, 4,
+                VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 17, 0, 0);
+    attach_case("a BAR the function lacks", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 17, 5, 0);
+    attach_case("the upper half of a BAR", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 16, 0x09 | (0x50 << 8) | (12 << 16) | (1 << 24), 0);
+    attach_case("capability too short", phase, hardware, functions, device,
+                4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 13, 0xF4, 0);
+    fake_set(BLK, 61, 0x09 | (0x50 << 8) | (16 << 16) | (1 << 24), 0);
+    fake_set(BLK, 62, 4, 0);
+    attach_case("capability past the last place", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 20, 0x09 | (0x70 << 8) | (16 << 16) | (2 << 24), 0);
+    attach_case("notify without a multiplier", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 22, (FAKE_NOTIFY as u32) + 1, 0);
+    attach_case("notify at an odd address", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 23, 1, 0);
+    attach_case("notify of one byte", phase, hardware, functions, device, 4,
+                VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 31, 0, 0);
+    attach_case("no ISR byte", phase, hardware, functions, device, 4,
+                VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 35, 7, 0);
+    attach_case("block configuration of 7 bytes", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 9, 0x50, 0xFFFFFFFF);
+    attach_case("BAR the platform does not map", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 0, 0x10431AF4, 0);
+    attach_case("another virtio device", phase, hardware, functions, device,
+                4, VirtioDevice::Block);
+    fake_blk();
+    fake_set(BLK, 0, 0x10011234, 0);
+    attach_case("another vendor", phase, hardware, functions, device, 4,
+                VirtioDevice::Block);
+    fake_blk();
+    attach_case("a block device as the network", phase, hardware, functions,
+                device, 4, VirtioDevice::Net);
+}
+
+// ---- every configuration word damaged ----
+
+// Whether a structure that was found lies in a memory BAR of the function,
+// aligned and long enough.
+fn range_inside(device: &PciDevice, range: &VirtioPciRange, step: u64,
+                bytes: u64) -> bool {
+    if ((range.base & (step - 1)) != 0 || range.bytes < bytes) {
+        return false;
+    }
+    for index: usize in 0..<6 {
+        match pci_device_bar(device, index) {
+            PciBar::Memory(mut bar) => {
+                if (range.base >= bar.base && range.bytes <= bar.bytes &&
+                    range.base - bar.base <= bar.bytes - range.bytes) {
+                    return true;
+                }
+            }
+            PciBar::Absent => {}
+            PciBar::UpperHalf => {}
+            PciBar::Io(_) => {}
+            PciBar::Unassigned(_) => {}
+            PciBar::Broken => {}
+        }
+    }
+    return false;
+}
+
+fn damaged_word(case_number: usize, old: u32) -> u32 {
+    if (case_number == 0) { return 0; }
+    if (case_number == 1) { return 0xFFFFFFFF; }
+    if (case_number == 2) { return 0x38; }
+    if (case_number == 3) { return 0x3FFC; }
+    if (case_number == 4) { return 0xFFFFFFF0; }
+    if (case_number == 5) { return 0x80000001; }
+    if (case_number == 6) { return old ^ 0x01000000; }
+    if (case_number == 7) { return old ^ 0x00000F00; }
+    return old ^ 1;
+}
+
+fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
+         device: &mut PciDevice) {
+    let mut cases: usize = 0;
+    let mut complete: usize = 0;
+    let mut outside: usize = 0;
+    for register: usize in 0..<WORDS {
+        for case_number: usize in 0..<9 {
+            fake_blk();
+            let old: u32 = fake_get(BLK, register);
+            fake_set(BLK, register, damaged_word(case_number, old), 0);
+            cases = cases + 1;
+            match read_function(hardware, functions, 4, device) {
+                FakeRead::Gone => {}
+                FakeRead::Read => {
+                    let mut function: PciFunction =
+                        pci_device_function(device);
+                    let mut layout: VirtioPciLayout;
+                    virtio_pci_layout(&function, device, 8, &layout);
+                    if (layout.found == 0xF) { complete = complete + 1; }
+                    if (((layout.found & 1) != 0 &&
+                         range_inside(device, &layout.common, 4, 0x38) ==
+                             false) ||
+                        ((layout.found & 2) != 0 &&
+                         range_inside(device, &layout.notify, 2, 2) == false) ||
+                        ((layout.found & 4) != 0 &&
+                         range_inside(device, &layout.isr, 1, 1) == false) ||
+                        ((layout.found & 8) != 0 &&
+                         range_inside(device, &layout.device, 4, 8) ==
+                             false)) {
+                        outside = outside + 1;
+                    }
+                }
+            }
+        }
+    }
+    uart_puts("sweep: cases ");
+    print_dec(cases);
+    uart_puts(" usable ");
+    print_dec(complete);
+    uart_puts(" outside a BAR ");
+    print_dec(outside);
+    uart_puts("\n");
+}
+
+// ---- the block driver ----
+
+// One block's bytes, and the bytes read back.
+struct Blocks {
+    wrote: [u8; 1024];
+    read: [u8; 1024];
+}
+
+fn fill(blocks: borrow &mut Blocks, seed: usize) {
+    for i: usize in 0..<1024 {
+        blocks.wrote[i] = ((seed + i * 7) % 251) as u8;
+        blocks.read[i] = 0;
+    }
+}
+
+fn same(blocks: borrow &Blocks) -> bool {
+    for i: usize in 0..<1024 {
+        if (blocks.read[i] != blocks.wrote[i]) { return false; }
+    }
+    return true;
+}
+
+// Sector 4 of the fake's disk.
+fn on_disk(blocks: borrow &Blocks) -> bool {
+    for i: usize in 0..<1024 {
+        if (atomic_word_load(&disk[2048 + i]) as u8 != blocks.wrote[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn requests(guard: borrow BlockDeviceGuard[&block_device_lock],
+            blocks: borrow &mut Blocks) !{unsafe} {
+    fill(blocks, 3);
+    yes("write: ",
+        virtio_blk_write_block(guard, 4, blocks.wrote[0..<1024]));
+    yes("on the disk: ", on_disk(blocks));
+    yes("read: ", virtio_blk_read_block(guard, 4, blocks.read[0..<1024]));
+    yes("same bytes: ", same(blocks));
+}
+
+fn driver(phase: borrow BootPhase[boot], hardware: &BootHardware,
+          functions: &mut PciFunctions, device: &mut PciDevice) !{unsafe} {
+    let mut blocks: Blocks;
+    zero_fill(&blocks);
+    fake_blk();
+    // A first common structure that cannot be used, before the good one, and
+    // a third that could be: the second is the one to use.
+    fake_set(BLK, 13, 0xA8, 0);
+    fake_capability(BLK, 42, 0x40, 16, 1, 4, 0x4000, 0x38);
+    fake_capability(BLK, 32, 0xC0, 16, 4, 4, FAKE_DEVICE as u32, 8);
+    fake_capability(BLK, 48, 0x90, 16, 1, 4, 0x800, 0x38);
+    attach_case("block, a bad structure first", phase, hardware, functions,
+                device, 4, VirtioDevice::Block);
+    attach_case("block again", phase, hardware, functions, device, 4,
+                VirtioDevice::Block);
+    yes("present: ", virtio_transport_present(VirtioDevice::Block));
+    let guard = block_device_take_unaccounted();
+    line("capacity in sectors: ", virtio_blk_capacity_sectors(guard));
+    uart_puts("command: ");
+    print_hex(fake_get(BLK, 1));
+    uart_puts(" features: ");
+    print_hex(atomic_word_load(&drv_features[0]) as u32);
+    uart_puts(" ");
+    print_hex(atomic_word_load(&drv_features[1]) as u32);
+    uart_puts(" status: ");
+    print_dec(atomic_word_load(&dev_status[BLK]));
+    uart_puts("\n");
+    line("queue size: ", atomic_word_load(&dev_queue_size[0]));
+    line("queue vector: ", atomic_word_load(&dev_queue_vector[0]));
+    requests(guard, &blocks);
+    line("requests the device served: ", atomic_word_load(&seen_requests));
+    line("notify offset: ", atomic_word_load(&seen_notify_at));
+    line("interrupt status: ",
+         virtio_transport_interrupt_status(VirtioDevice::Block) as usize);
+    line("interrupt status again: ",
+         virtio_transport_interrupt_status(VirtioDevice::Block) as usize);
+    print_faults();
+
+    // A device that drops the request: the driver's deadline, its reset and a
+    // queue set up again.
+    atomic_word_store(&knob_drop_requests, 1);
+    yes("request dropped, read: ",
+        virtio_blk_read_block(guard, 0, blocks.read[0..<1024]));
+    atomic_word_store(&knob_drop_requests, 0);
+    line("timeouts: ", virtio_blk_timeout_count());
+    requests(guard, &blocks);
+
+    atomic_word_store(&knob_refuse_features, 1);
+    yes("reset: ", virtio_blk_reset(guard));
+    yes("FEATURES_OK cleared, init: ", virtio_blk_init(guard));
+    atomic_word_store(&knob_refuse_features, 0);
+
+    atomic_word_store(&knob_queues, 0);
+    yes("no queue, init: ", virtio_blk_init(guard));
+    atomic_word_store(&knob_queues, 2);
+    atomic_word_store(&knob_queue_max, 0);
+    yes("queue of 0 entries, init: ", virtio_blk_init(guard));
+    atomic_word_store(&knob_queue_max, 4);
+    yes("queue of 4 entries, init: ", virtio_blk_init(guard));
+    atomic_word_store(&knob_queue_max, 12);
+    yes("queue of 12 entries, init: ", virtio_blk_init(guard));
+    atomic_word_store(&knob_queue_max, 256);
+    atomic_word_store(&knob_notify_off[0], 0xFFFF);
+    yes("notify past its structure, init: ", virtio_blk_init(guard));
+    atomic_word_store(&knob_notify_off[0], 1024);
+    yes("notify at the structure's end, init: ", virtio_blk_init(guard));
+    atomic_word_store(&knob_notify_off[0], 1);
+
+    atomic_word_store(&knob_reset_reads, 5);
+    yes("reset after 5 reads: ", virtio_blk_reset(guard));
+    requests(guard, &blocks);
+    line("notify offset: ", atomic_word_load(&seen_notify_at));
+
+    // A reset that does not complete, at the transport: bounded, and no queue
+    // until one that does.
+    atomic_word_store(&knob_reset_reads, 1000000);
+    let before: usize = atomic_word_load(&seen_status_reads);
+    virtio_transport_set_status(VirtioDevice::Block, 0);
+    line("status reads of a reset that stays: ",
+         atomic_word_load(&seen_status_reads) - before);
+    line("queue entries then: ",
+         virtio_transport_select_queue(VirtioDevice::Block, 0) as usize);
+    atomic_word_store(&knob_reset_reads, 0);
+    virtio_transport_set_status(VirtioDevice::Block, 0);
+    line("queue entries after a reset that completes: ",
+         virtio_transport_select_queue(VirtioDevice::Block, 0) as usize);
+    line("queue 1: ",
+         virtio_transport_select_queue(VirtioDevice::Block, 1) as usize);
+    line("queue 2: ",
+         virtio_transport_select_queue(VirtioDevice::Block, 2) as usize);
+    line("queue -1: ",
+         virtio_transport_select_queue(VirtioDevice::Block, -1) as usize);
+    block_device_give(guard);
+    print_faults();
+}
+
+// ---- the network function ----
+
+// Attach the network function with the message.
+fn message_case(name: *u8, phase: borrow BootPhase[boot],
+                hardware: &BootHardware, functions: &mut PciFunctions,
+                device: &mut PciDevice) {
+    let mut message: PciMessage = { 0xFEE00000, 0x41 };
+    uart_puts(name);
+    uart_puts(": ");
+    let command: u32 = fake_get(NET, 1);
+    match read_function(hardware, functions, 3, device) {
+        FakeRead::Gone => { uart_puts("absent\n"); }
+        FakeRead::Read => {
+            print_attach(virtio_pci_attach(phase, VirtioDevice::Net, device,
+                VirtioPciSignal::Message(message)));
+        }
+    }
+    if (virtio_transport_present(VirtioDevice::Net) == false &&
+        fake_get(NET, 1) != command) {
+        uart_puts("FAIL: a refused function was changed\n");
+    }
+}
+
+fn network(phase: borrow BootPhase[boot], hardware: &BootHardware,
+           functions: &mut PciFunctions, device: &mut PciDevice) !{unsafe} {
+    // No MSI-X capability, then a table outside its BAR.
+    fake_net();
+    fake_set(NET, 32, 0x09 | (16 << 16) | (4 << 24), 0);
+    message_case("network without MSI-X", phase, hardware, functions, device);
+    fake_net();
+    fake_set(NET, 37, 0x1000 | 1, 0);
+    message_case("network, table past its BAR", phase, hardware, functions,
+                 device);
+    yes("present: ", virtio_transport_present(VirtioDevice::Net));
+    fake_net();
+    for word: usize in 0..<TABLE_WORDS {
+        atomic_word_store(&fake_table[word], 0xFFFFFFFF);
+    }
+    message_case("network with a message", phase, hardware, functions,
+                 device);
+    uart_puts("table entry:");
+    for word: usize in 0..<4 {
+        uart_puts(" ");
+        print_hex(atomic_word_load(
+            &fake_table[NET * TABLE_SLOT_WORDS + word]) as u32);
+    }
+    uart_puts("\n");
+    uart_puts("command: ");
+    print_hex(fake_get(NET, 1));
+    uart_puts(" message control: ");
+    print_hex(fake_get(NET, 36) >> 16);
+    uart_puts("\n");
+
+    virtio_transport_set_status(VirtioDevice::Net, 0);
+    atomic_word_store(&knob_queue_max, 256);
+    atomic_word_store(&knob_notify_off[0], 0);
+    atomic_word_store(&knob_notify_off[1], 2);
+    line("features: ",
+         virtio_transport_device_features(VirtioDevice::Net, 0) as usize);
+    line("features, high word: ",
+         virtio_transport_device_features(VirtioDevice::Net, 1) as usize);
+    line("receive queue: ",
+         virtio_transport_select_queue(VirtioDevice::Net, 0) as usize);
+    line("transmit queue: ",
+         virtio_transport_select_queue(VirtioDevice::Net, 1) as usize);
+    line("transmit vector: ", atomic_word_load(&dev_queue_vector[NET * 2 + 1]));
+    virtio_transport_enable_queue(VirtioDevice::Net);
+    line("enabled: ", atomic_word_load(&dev_queue_enabled[NET * 2 + 1]));
+    let notifies: usize = atomic_word_load(&seen_notifies);
+    virtio_transport_notify(VirtioDevice::Net, 1);
+    uart_puts("notify: offset ");
+    print_dec(atomic_word_load(&seen_notify_at));
+    uart_puts(" value ");
+    print_dec(atomic_word_load(&seen_notify_value));
+    uart_puts("\n");
+    virtio_transport_notify(VirtioDevice::Net, 2);
+    virtio_transport_notify(VirtioDevice::Net, -1);
+    atomic_word_store(&knob_notify_off[0], 1);
+    line("odd notify address, entries: ",
+         virtio_transport_select_queue(VirtioDevice::Net, 0) as usize);
+    virtio_transport_notify(VirtioDevice::Net, 0);
+    atomic_word_store(&knob_notify_off[0], 0);
+    atomic_word_store(&knob_refuse_vector, 1);
+    virtio_transport_set_status(VirtioDevice::Net, 0);
+    line("vector refused, entries: ",
+         virtio_transport_select_queue(VirtioDevice::Net, 0) as usize);
+    virtio_transport_enable_queue(VirtioDevice::Net);
+    line("enabled: ", atomic_word_load(&dev_queue_enabled[NET * 2]));
+    virtio_transport_notify(VirtioDevice::Net, 0);
+    line("notifications sent: ",
+         atomic_word_load(&seen_notifies) - notifies);
+    atomic_word_store(&knob_refuse_vector, 0);
+
+    atomic_word_store(&dev_isr[NET], 1);
+    let reads: usize = atomic_word_load(&seen_isr_reads);
+    virtio_transport_take_interrupt(VirtioDevice::Net);
+    line("ISR reads for a message: ",
+         atomic_word_load(&seen_isr_reads) - reads);
+    virtio_transport_take_interrupt(VirtioDevice::Block);
+    line("ISR reads without one: ",
+         atomic_word_load(&seen_isr_reads) - reads);
+
+    uart_puts("MAC words: ");
+    print_hex(virtio_transport_config_word(VirtioDevice::Net, 0));
+    uart_puts(" ");
+    print_hex(virtio_transport_config_word(VirtioDevice::Net, 1));
+    uart_puts("\n");
+    print_faults();
+}
+
+// Every register answers all ones and takes no write.
+fn gone() !{unsafe} {
+    let mut blocks: Blocks;
+    zero_fill(&blocks);
+    let guard = block_device_take_unaccounted();
+    atomic_word_store(&knob_gone, 1);
+    line("status of a gone device: ",
+         virtio_transport_status(VirtioDevice::Block) as usize);
+    line("its queue entries: ",
+         virtio_transport_select_queue(VirtioDevice::Block, 0) as usize);
+    yes("reset: ", virtio_blk_reset(guard));
+    yes("init: ", virtio_blk_init(guard));
+    yes("read: ",
+        virtio_blk_read_block(guard, 0, blocks.read[0..<1024]));
+    block_device_give(guard);
+    print_faults();
+}
+
+fn app_main() !{unsafe} {
+    let mut hardware: BootHardware;
+    zero_fill(&hardware);
+    boot_hardware_clear_pci_windows(&hardware);
+    match boot_hardware_add_pci_window(&hardware, FAKE_WINDOW, 0, 0, 0) {
+        BootPciWindowAddResult::Added => {}
+        BootPciWindowAddResult::Overlaps => { return; }
+    }
+    atomic_word_store(&knob_queues, 2);
+    atomic_word_store(&knob_queue_max, 256);
+    atomic_word_store(&knob_notify_off[0], 1);
+    let phase = boot_phase_mint();
+    boot_once_set(&rp1_dma_pci_offset, phase, 0);
+    fake_net();
+    let mut functions: PciFunctions;
+    let mut device: PciDevice;
+    zero_fill(&functions);
+    zero_fill(&device);
+    refusals(phase, &hardware, &functions, &device);
+    driver(phase, &hardware, &functions, &device);
+    network(phase, &hardware, &functions, &device);
+    sweep(&hardware, &functions, &device);
+    gone();
+    boot_phase_end(phase);
+}

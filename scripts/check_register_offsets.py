@@ -65,6 +65,8 @@ SOURCES = {
                            "(contract version 1), pinned by hardware.lock"),
     "virtio": ("spec", "Virtual I/O Device (VIRTIO) 1.x, 4.2.2 MMIO Device "
                "Register Layout"),
+    "virtio-pci": ("spec", "Virtual I/O Device (VIRTIO) 1.x, 4.1.4.3 Common "
+                   "configuration structure layout"),
     "bcm2835-timer": ("spec", "BCM2835 ARM Peripherals, 12 System Timer "
                       "(CLO at +0x04); BCM2712 keeps the block"),
     "pci-type1": ("spec", "PCI Local Bus Specification 3.0, 6.1 Type 1 "
@@ -174,6 +176,19 @@ TABLES = {
         "queue_driver_high": 0x94, "queue_device_low": 0xA0,
         "queue_device_high": 0xA4,
     }.items()}, "config_word": (0x100, 2, "virtio")},
+    "VirtioPciCommonRegs": {name: (offset, None, "virtio-pci")
+                            for name, offset in {
+        "device_feature_select": 0x00, "device_feature": 0x04,
+        "driver_feature_select": 0x08, "driver_feature": 0x0C,
+        "config_msix_vector": 0x10, "num_queues": 0x12,
+        "device_status": 0x14, "config_generation": 0x15,
+        "queue_select": 0x16, "queue_size": 0x18,
+        "queue_msix_vector": 0x1A, "queue_enable": 0x1C,
+        "queue_notify_off": 0x1E, "queue_desc_low": 0x20,
+        "queue_desc_high": 0x24, "queue_driver_low": 0x28,
+        "queue_driver_high": 0x2C, "queue_device_low": 0x30,
+        "queue_device_high": 0x34,
+    }.items()},
     # The device side of the block-driver fixture (kernel/tests/qemu/dma).
     "DmaFixtureRegs": {name: (offset, None, "virtio") for name, offset in {
         "version": 0x04, "queue_num_max": 0x34, "queue_desc_low": 0x80,

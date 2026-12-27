@@ -18,8 +18,8 @@
 // Current limitations (2026-12-27). Keep this list current as call sites
 // change.
 // - No kernel target compiles this file yet, and no platform implements the
-//   two accesses (the x86 boot path is GitHub issue #2671). linux_user/pci is
-//   the caller, with a fake device.
+//   two accesses (the x86 boot path is GitHub issue #2671). linux_user/pci
+//   and linux_user/virtio_pci are the callers, with fake devices.
 // - Nothing here takes a lock. BAR sizing turns a function's decoding off, so
 //   no other core or handler may use that function meanwhile.
 // - Addresses are taken as firmware assigned them. Nothing assigns a BAR,

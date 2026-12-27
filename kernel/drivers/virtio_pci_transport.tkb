@@ -1,0 +1,658 @@
+// The virtio transport over PCI (GitHub issue #2673): modern virtio-pci
+// (virtio 1.x, 4.1) behind the virtio_transport_* operations of
+// virtio_transport.tkb, so the block and network drivers and the ring code are
+// those of virtio-mmio. The platform scans PCI (pci.tkb), reads a function and
+// hands it to virtio_pci_attach.
+//
+// Every value the function states is untrusted:
+// - A structure that a capability names is taken only when it lies inside a
+//   memory BAR of the function, is aligned and is long enough. Every access
+//   then goes through a device window of that length (device_mmio.tkb).
+// - A queue whose notify address does not lie in the notify structure, or that
+//   does not take the interrupt vector, is offered with no entries, which the
+//   drivers refuse.
+// - No wait is unbounded: a reset is read back at most
+//   VIRTIO_PCI_RESET_READS times, and after one that never completed no queue
+//   is offered until a later reset does.
+//
+// DMA: a PC is cache coherent, and without an IOMMU a device takes physical
+// addresses (dma_address.tkb). VIRTIO_F_ACCESS_PLATFORM is not negotiated, so
+// a device behind an IOMMU refuses FEATURES_OK.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - No kernel target compiles this file yet (the x86 boot path is GitHub
+//   issue #2671). linux_user/virtio_pci is the caller, with a fake device.
+// - One block device and one network device, each attached once.
+// - No legacy (I/O port) interface; a transitional device is used through its
+//   modern capabilities.
+// - No INTx: a PC states the route of a pin in the DSDT, which nothing reads.
+//   A device has one MSI-X message or is polled.
+// - The message's entry is unmasked at attach. Nothing masks or routes it
+//   afterwards: a message-signalled interrupt is no IrqLine
+//   (virtio_net_line.tkb).
+// - No configuration change interrupt, and config_generation is not read, so
+//   the two words of a block device's capacity are not one snapshot (as over
+//   MMIO).
+// - No lock of its own, as over MMIO.
+// - Trusted: the platform's device map and accesses, and that the function's
+//   structures behave as virtio's (a function that lies can still write any
+//   memory: there is no IOMMU).
+
+use "kernel/drivers/virtio_device.tkb";
+use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/pci/pci.tkb";
+use "kernel/drivers/pci/pci_msi.tkb";
+use "kernel/lib/boot_once.tkb";
+use "kernel/lib/atomic_word.tkb";
+
+// ---- the registers (virtio 1.x, 4.1.4) ----
+
+// The common configuration structure (4.1.4.3). Declared for its offsets:
+// the accesses go through a device window, since the structure lies where the
+// function says.
+io struct VirtioPciCommonRegs {
+    device_feature_select: u32 at 0x00;
+    device_feature: u32 at 0x04;
+    driver_feature_select: u32 at 0x08;
+    driver_feature: u32 at 0x0c;
+    config_msix_vector: u16 at 0x10;
+    num_queues: u16 at 0x12;
+    device_status: u8 at 0x14;
+    config_generation: u8 at 0x15;
+    queue_select: u16 at 0x16;
+    queue_size: u16 at 0x18;
+    queue_msix_vector: u16 at 0x1a;
+    queue_enable: u16 at 0x1c;
+    queue_notify_off: u16 at 0x1e;
+    queue_desc_low: u32 at 0x20;
+    queue_desc_high: u32 at 0x24;
+    queue_driver_low: u32 at 0x28;
+    queue_driver_high: u32 at 0x2c;
+    queue_device_low: u32 at 0x30;
+    queue_device_high: u32 at 0x34;
+}
+
+// A vendor capability of virtio (4.1.4), in bytes: cap_len and cfg_type are
+// the upper bytes of its first register, bar is the low byte of the second,
+// then offset, length and, for notify, the multiplier.
+const PCI_CAPABILITY_VENDOR: u8 = 0x09;
+const VIRTIO_PCI_CAP_BYTES: u32 = 16;
+const VIRTIO_PCI_NOTIFY_CAP_BYTES: u32 = 20;
+const VIRTIO_PCI_CAP_COMMON: u32 = 1;
+const VIRTIO_PCI_CAP_NOTIFY: u32 = 2;
+const VIRTIO_PCI_CAP_ISR: u32 = 3;
+const VIRTIO_PCI_CAP_DEVICE: u32 = 4;
+
+const VIRTIO_PCI_VENDOR: u16 = 0x1AF4;
+// Modern device ids are 0x1040 plus the virtio device type; a transitional
+// device has the older id and the modern capabilities too (4.1.2).
+const VIRTIO_PCI_DEVICE_NET: u16 = 0x1041;
+const VIRTIO_PCI_DEVICE_NET_TRANSITIONAL: u16 = 0x1000;
+const VIRTIO_PCI_DEVICE_BLOCK: u16 = 0x1042;
+const VIRTIO_PCI_DEVICE_BLOCK_TRANSITIONAL: u16 = 0x1001;
+
+// What the drivers use of the device's own configuration: the block capacity,
+// or the net MAC.
+const VIRTIO_PCI_BLOCK_CONFIG_BYTES: u64 = 8;
+const VIRTIO_PCI_NET_CONFIG_BYTES: u64 = 6;
+// The most of the notify structure that is mapped. A device may state a larger
+// one; a queue whose notify address lies past this is not offered.
+const VIRTIO_PCI_NOTIFY_MAPPED: u64 = 0x10000;
+const VIRTIO_PCI_QUEUES: i32 = 2;
+const VIRTIO_PCI_NO_VECTOR: u16 = 0xFFFF;
+// The MSI-X entry of a device's one message.
+const VIRTIO_PCI_MESSAGE_ENTRY: u16 = 0;
+// The status reads that a reset may take. One read of a device register is
+// about a microsecond on hardware.
+const VIRTIO_PCI_RESET_READS: usize = 100000;
+
+// ---- finding the structures ----
+
+// One structure: a range of physical addresses inside a BAR.
+struct VirtioPciRange {
+    base: u64;
+    bytes: u64;
+}
+
+// Which structures the function offers, and where.
+struct VirtioPciLayout {
+    // Bit cfg_type - 1 for each one found.
+    found: u32;
+    common: VirtioPciRange;
+    notify: VirtioPciRange;
+    isr: VirtioPciRange;
+    device: VirtioPciRange;
+    notify_multiplier: u32;
+}
+
+const VIRTIO_PCI_FOUND_ALL: u32 = 0xF;
+
+// Whether a structure of this type, at `offset` for `length` bytes in a BAR
+// that decodes `range`, can be used.
+private fn virtio_pci_structure_fits(kind: u32, range: &PciRange, offset: u64,
+                                     length: u64, config_bytes: u64) -> bool {
+    if (offset > range.bytes || length > range.bytes - offset) {
+        return false;
+    }
+    if (range.base > ~(0 as u64) - range.bytes) { return false; }
+    let at: u64 = range.base + offset;
+    if (kind == VIRTIO_PCI_CAP_COMMON) {
+        return (at & 3) == 0 &&
+            length >= (sizeof(VirtioPciCommonRegs) as u64);
+    }
+    if (kind == VIRTIO_PCI_CAP_NOTIFY) {
+        return (at & 1) == 0 && length >= 2;
+    }
+    if (kind == VIRTIO_PCI_CAP_ISR) { return length >= 1; }
+    return (at & 3) == 0 && length >= config_bytes;
+}
+
+// Takes the capability at `register` when it is the first usable one of its
+// type (4.1.4: a driver skips what it cannot use).
+private fn virtio_pci_capability(function: &PciFunction, device: &PciDevice,
+                                 register: {0..<64 as usize},
+                                 config_bytes: u64,
+                                 layout: &mut VirtioPciLayout) {
+    // Sixteen bytes must lie in the 256 where capabilities are.
+    if (register > 60) { return; }
+    let head: u32 = pci_config_read(function, register);
+    let bytes: u32 = (head >> 16) & 0xFF;
+    let kind: u32 = head >> 24;
+    if (bytes < VIRTIO_PCI_CAP_BYTES || kind < VIRTIO_PCI_CAP_COMMON ||
+        kind > VIRTIO_PCI_CAP_DEVICE) {
+        return;
+    }
+    let bit: u32 = (1 as u32) << (kind - 1);
+    if ((layout.found & bit) != 0) { return; }
+    let bar: u32 = pci_config_read(function, register + 1) & 0xFF;
+    if (bar >= 6) { return; }
+    let offset: u64 = pci_config_read(function, register + 2) as u64;
+    let length: u64 = pci_config_read(function, register + 3) as u64;
+    let mut multiplier: u32 = 0;
+    if (kind == VIRTIO_PCI_CAP_NOTIFY) {
+        if (bytes < VIRTIO_PCI_NOTIFY_CAP_BYTES || register > 59) { return; }
+        multiplier = pci_config_read(function, register + 4);
+    }
+    let bar_at: {0..<6 as usize} = bar as {0..<6 as usize};
+    match pci_device_bar(device, bar_at) {
+        PciBar::Memory(mut range) => {
+            if (virtio_pci_structure_fits(kind, &range, offset, length,
+                                          config_bytes)) {
+                let base: u64 = range.base + offset;
+                layout.found = layout.found | bit;
+                if (kind == VIRTIO_PCI_CAP_COMMON) {
+                    layout.common.base = base;
+                    layout.common.bytes = length;
+                } else if (kind == VIRTIO_PCI_CAP_NOTIFY) {
+                    layout.notify.base = base;
+                    layout.notify.bytes = length;
+                    layout.notify_multiplier = multiplier;
+                } else if (kind == VIRTIO_PCI_CAP_ISR) {
+                    layout.isr.base = base;
+                    layout.isr.bytes = length;
+                } else {
+                    layout.device.base = base;
+                    layout.device.bytes = length;
+                }
+            }
+        }
+        PciBar::Absent => {}
+        PciBar::UpperHalf => {}
+        PciBar::Io(_) => {}
+        PciBar::Unassigned(_) => {}
+        PciBar::Broken => {}
+    }
+}
+
+// The function's structures. The capability list is bounded (pci.tkb).
+// Not private: linux_user/virtio_pci damages every word of a function and
+// checks what is found.
+fn virtio_pci_layout(function: &PciFunction, device: &PciDevice,
+                             config_bytes: u64,
+                             layout: borrow uninit &mut VirtioPciLayout)
+        ensures init_fields(layout) {
+    zero_fill(layout);
+    for i: usize in 0..<PCI_CAPABILITIES_MAX {
+        match pci_device_capability_at(device, i) {
+            PciCapabilityResult::Missing => {}
+            PciCapabilityResult::Found(capability) => {
+                if (capability.id == PCI_CAPABILITY_VENDOR) {
+                    virtio_pci_capability(function, device,
+                                          capability.register, config_bytes,
+                                          layout);
+                }
+            }
+        }
+    }
+}
+
+// ---- attach ----
+
+struct VirtioPciDevice {
+    private common: DeviceWindow;
+    private notify: DeviceWindow;
+    private isr: DeviceWindow;
+    private config: DeviceWindow;
+    // The bytes of the notify window.
+    private notify_bytes: u64;
+    private notify_multiplier: u32;
+}
+
+private let mut virtio_pci_net: BootOnce(VirtioPciDevice);
+private let mut virtio_pci_blk: BootOnce(VirtioPciDevice);
+// Whether the device has its MSI-X message.
+private let mut virtio_pci_message: [AtomicWord; 2];
+// Whether the last reset never read back zero.
+private let mut virtio_pci_reset_pending: [AtomicWord; 2];
+// The queue that the three setup operations act on.
+private let mut virtio_pci_selected: [AtomicWord; 2];
+// For each queue of each device, its notify offset plus one; 0 until the
+// queue was selected and its offset lies in the notify structure.
+private let mut virtio_pci_notify_at: [AtomicWord; 4];
+
+// How the device says that a queue has finished entries.
+variant VirtioPciSignal {
+    // It says nothing: the driver polls.
+    Polled;
+    // It writes this MSI-X message, which the interrupt controller composed
+    // and has to be ready for.
+    Message(PciMessage);
+}
+
+must_use variant VirtioPciAttach {
+    Attached;
+    // Not the virtio device that was asked for.
+    Other;
+    // A device of this kind is attached already.
+    Taken;
+    // No usable modern interface.
+    Unusable;
+    // The platform does not map a structure.
+    Refused;
+    // A message was asked for, and the MSI-X capability is missing, broken or
+    // not mapped. Nothing is attached.
+    NoMessage;
+}
+
+private inline fn virtio_pci_index(device: VirtioDevice) -> {0..<2 as usize} {
+    match device {
+        VirtioDevice::Net => { return 0; }
+        VirtioDevice::Block => { return 1; }
+    }
+}
+
+private fn virtio_pci_is(function: &PciFunction, device: VirtioDevice) -> bool {
+    if (pci_function_vendor(function) != VIRTIO_PCI_VENDOR) { return false; }
+    let id: u16 = pci_function_device_id(function);
+    match device {
+        VirtioDevice::Net => {
+            return id == VIRTIO_PCI_DEVICE_NET ||
+                id == VIRTIO_PCI_DEVICE_NET_TRANSITIONAL;
+        }
+        VirtioDevice::Block => {
+            return id == VIRTIO_PCI_DEVICE_BLOCK ||
+                id == VIRTIO_PCI_DEVICE_BLOCK_TRANSITIONAL;
+        }
+    }
+}
+
+inline fn virtio_transport_present(device: VirtioDevice) -> bool {
+    match device {
+        VirtioDevice::Net => {
+            return boot_once_is_written(&virtio_pci_net);
+        }
+        VirtioDevice::Block => {
+            return boot_once_is_written(&virtio_pci_blk);
+        }
+    }
+}
+
+// Attach takes only a modern interface.
+inline fn virtio_transport_modern(device: VirtioDevice) -> bool {
+    return virtio_transport_present(device);
+}
+
+// Put `message` into the function's MSI-X table, unmasked. A refusal of the
+// table leaves the function as it was.
+private fn virtio_pci_message_set(pci: &PciDevice, message: &PciMessage)
+        -> bool {
+    match pci_msix_open(pci) {
+        PciMsixOpen::Missing => {}
+        PciMsixOpen::Broken => {}
+        PciMsixOpen::Refused => {}
+        PciMsixOpen::Opened(mut table) => {
+            match pci_msix_set(&table, VIRTIO_PCI_MESSAGE_ENTRY as usize,
+                               message) {
+                PciMsixEntry::OutOfRange => {}
+                PciMsixEntry::Done => {
+                    match pci_msix_unmask(
+                            &table, VIRTIO_PCI_MESSAGE_ENTRY as usize) {
+                        PciMsixEntry::OutOfRange => {}
+                        PciMsixEntry::Done => { return true; }
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+private fn virtio_pci_open(phase: borrow BootPhase[boot], device: VirtioDevice,
+                           pci: &PciDevice, layout: &VirtioPciLayout,
+                           signal: VirtioPciSignal) -> VirtioPciAttach {
+    let common = match device_window_open(layout.common.base,
+            sizeof(VirtioPciCommonRegs) as u64) {
+        DeviceWindowResult::Refused => { return VirtioPciAttach::Refused; }
+        DeviceWindowResult::Opened(window) => { window }
+    };
+    let mut notify_bytes: u64 = layout.notify.bytes;
+    if (notify_bytes > VIRTIO_PCI_NOTIFY_MAPPED) {
+        notify_bytes = VIRTIO_PCI_NOTIFY_MAPPED;
+    }
+    let notify = match device_window_open(layout.notify.base, notify_bytes) {
+        DeviceWindowResult::Refused => { return VirtioPciAttach::Refused; }
+        DeviceWindowResult::Opened(window) => { window }
+    };
+    let isr = match device_window_open(layout.isr.base, 1) {
+        DeviceWindowResult::Refused => { return VirtioPciAttach::Refused; }
+        DeviceWindowResult::Opened(window) => { window }
+    };
+    let mut config_bytes: u64 = layout.device.bytes;
+    if (config_bytes > VIRTIO_PCI_BLOCK_CONFIG_BYTES) {
+        config_bytes = VIRTIO_PCI_BLOCK_CONFIG_BYTES;
+    }
+    let config = match device_window_open(layout.device.base, config_bytes) {
+        DeviceWindowResult::Refused => { return VirtioPciAttach::Refused; }
+        DeviceWindowResult::Opened(window) => { window }
+    };
+    // The message comes from the same function as the structures.
+    let mut with_message: usize = 0;
+    match signal {
+        VirtioPciSignal::Polled => {}
+        VirtioPciSignal::Message(mut message) => {
+            if (virtio_pci_message_set(pci, &message) == false) {
+                return VirtioPciAttach::NoMessage;
+            }
+            with_message = 1;
+        }
+    }
+    // Its registers answer, it may read and write memory (the queues), and it
+    // does not raise the pin that nothing routes.
+    let mut function: PciFunction = pci_device_function(pci);
+    pci_command_change(&function, 0,
+                       PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER |
+                       PCI_COMMAND_INTX_DISABLE);
+    atomic_word_store(&virtio_pci_message[virtio_pci_index(device)],
+                      with_message);
+    let mut state: VirtioPciDevice = {
+        common, notify, isr, config, notify_bytes, layout.notify_multiplier };
+    match device {
+        VirtioDevice::Net => {
+            boot_once_set(&virtio_pci_net, phase, state);
+        }
+        VirtioDevice::Block => {
+            boot_once_set(&virtio_pci_blk, phase, state);
+        }
+    }
+    return VirtioPciAttach::Attached;
+}
+
+// Make `pci` the device of kind `device`.
+fn virtio_pci_attach(phase: borrow BootPhase[boot], device: VirtioDevice,
+                     pci: &PciDevice, signal: VirtioPciSignal)
+        -> VirtioPciAttach {
+    let mut function: PciFunction = pci_device_function(pci);
+    if (virtio_pci_is(&function, device) == false) {
+        return VirtioPciAttach::Other;
+    }
+    if (virtio_transport_present(device)) { return VirtioPciAttach::Taken; }
+    let mut config_bytes: u64 = VIRTIO_PCI_BLOCK_CONFIG_BYTES;
+    match device {
+        VirtioDevice::Net => { config_bytes = VIRTIO_PCI_NET_CONFIG_BYTES; }
+        VirtioDevice::Block => {}
+    }
+    let mut layout: VirtioPciLayout;
+    virtio_pci_layout(&function, pci, config_bytes, &layout);
+    if (layout.found != VIRTIO_PCI_FOUND_ALL) {
+        return VirtioPciAttach::Unusable;
+    }
+    return virtio_pci_open(phase, device, pci, &layout, signal);
+}
+
+// ---- the operations ----
+
+private inline fn virtio_pci_state(device: VirtioDevice) -> VirtioPciDevice {
+    match device {
+        VirtioDevice::Net => { return boot_once_get(&virtio_pci_net); }
+        VirtioDevice::Block => { return boot_once_get(&virtio_pci_blk); }
+    }
+}
+
+// Accesses of the common structure. Its window holds the whole structure, so
+// none of these offsets is outside; an answer for that case is still the one
+// of a device that is gone.
+private inline fn virtio_pci_read8(window: &DeviceWindow, offset: usize) -> u8 {
+    match device_window_read8(window, offset) {
+        DeviceByte::Outside => { return 0xFF; }
+        DeviceByte::Byte(value) => { return value; }
+    }
+}
+
+private inline fn virtio_pci_read16(window: &DeviceWindow, offset: usize)
+        -> u16 {
+    match device_window_read16(window, offset) {
+        DeviceHalf::Outside => { return 0xFFFF; }
+        DeviceHalf::Half(value) => { return value; }
+    }
+}
+
+private inline fn virtio_pci_read32(window: &DeviceWindow, offset: usize)
+        -> u32 {
+    match device_window_read(window, offset) {
+        DeviceWord::Outside => { return 0xFFFFFFFF; }
+        DeviceWord::Word(value) => { return value; }
+    }
+}
+
+private inline fn virtio_pci_write8(window: &DeviceWindow, offset: usize,
+                                    value: u8) {
+    match device_window_write8(window, offset, value) {
+        DeviceStore::Outside => {}
+        DeviceStore::Stored => {}
+    }
+}
+
+private inline fn virtio_pci_write16(window: &DeviceWindow, offset: usize,
+                                     value: u16) {
+    match device_window_write16(window, offset, value) {
+        DeviceStore::Outside => {}
+        DeviceStore::Stored => {}
+    }
+}
+
+private inline fn virtio_pci_write32(window: &DeviceWindow, offset: usize,
+                                     value: u32) {
+    match device_window_write(window, offset, value) {
+        DeviceStore::Outside => {}
+        DeviceStore::Stored => {}
+    }
+}
+
+inline fn virtio_transport_status(device: VirtioDevice) -> i32 {
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    return virtio_pci_read8(&state.common,
+        offsetof(VirtioPciCommonRegs, device_status)) as i32;
+}
+
+// Writing 0 resets the device, which over PCI is over only when the status
+// reads 0 again (4.1.4.3.2).
+fn virtio_transport_set_status(device: VirtioDevice, status: i32) {
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    let at: usize = offsetof(VirtioPciCommonRegs, device_status);
+    virtio_pci_write8(&state.common, at, (status & 0xFF) as u8);
+    if (status != 0) { return; }
+    let index: {0..<2 as usize} = virtio_pci_index(device);
+    atomic_word_store(&virtio_pci_reset_pending[index], 1);
+    for read: usize in 0..<VIRTIO_PCI_RESET_READS {
+        if (virtio_pci_read8(&state.common, at) == 0) {
+            atomic_word_store(&virtio_pci_reset_pending[index], 0);
+            return;
+        }
+    }
+}
+
+inline fn virtio_transport_device_features(device: VirtioDevice, word: u32)
+        -> u32 {
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    virtio_pci_write32(&state.common,
+        offsetof(VirtioPciCommonRegs, device_feature_select), word);
+    return virtio_pci_read32(&state.common,
+        offsetof(VirtioPciCommonRegs, device_feature));
+}
+
+inline fn virtio_transport_set_driver_features(device: VirtioDevice, word: u32,
+                                               bits: u32) {
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    virtio_pci_write32(&state.common,
+        offsetof(VirtioPciCommonRegs, driver_feature_select), word);
+    virtio_pci_write32(&state.common,
+        offsetof(VirtioPciCommonRegs, driver_feature), bits);
+}
+
+// The entries the device offers for `queue`: 0 when it has no such queue, its
+// size is no power of two (all ones, as a device that is gone answers), its
+// notify address cannot be used, or it does not take the interrupt vector.
+// The vector is set here because a reset forgets it.
+fn virtio_transport_select_queue(device: VirtioDevice, queue: i32) -> u32 {
+    let index: {0..<2 as usize} = virtio_pci_index(device);
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    if (queue < 0 || queue >= VIRTIO_PCI_QUEUES ||
+        atomic_word_load(&virtio_pci_reset_pending[index]) != 0) {
+        return 0;
+    }
+    let slot: {0..<4 as usize} = index * 2 + ((queue & 1) as usize);
+    atomic_word_store(&virtio_pci_notify_at[slot], 0);
+    if ((queue as u32) >= (virtio_pci_read16(&state.common,
+            offsetof(VirtioPciCommonRegs, num_queues)) as u32)) {
+        return 0;
+    }
+    virtio_pci_write16(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_select), queue as u16);
+    atomic_word_store(&virtio_pci_selected[index], queue as usize);
+    let size: u16 = virtio_pci_read16(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_size));
+    if (size == 0 || (size & (size - 1)) != 0) { return 0; }
+    let notify_off: u64 = (virtio_pci_read16(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_notify_off)) as u64) *
+        (state.notify_multiplier as u64);
+    // The notify window holds the two bytes of the queue number there.
+    if ((notify_off & 1) != 0 || notify_off >= state.notify_bytes ||
+        state.notify_bytes - notify_off < 2) {
+        return 0;
+    }
+    let mut vector: u16 = VIRTIO_PCI_NO_VECTOR;
+    if (atomic_word_load(&virtio_pci_message[index]) != 0) {
+        vector = VIRTIO_PCI_MESSAGE_ENTRY;
+    }
+    let at: usize = offsetof(VirtioPciCommonRegs, queue_msix_vector);
+    virtio_pci_write16(&state.common, at, vector);
+    if (virtio_pci_read16(&state.common, at) != vector) { return 0; }
+    atomic_word_store(&virtio_pci_notify_at[slot], (notify_off as usize) + 1);
+    return size as u32;
+}
+
+inline fn virtio_transport_set_queue_size(device: VirtioDevice, entries: i32) {
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    virtio_pci_write16(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_size), (entries & 0xFFFF) as u16);
+}
+
+// The descriptor table, the avail ring (the driver's area) and the used ring
+// (the device's area) of the selected queue.
+inline fn virtio_transport_set_queue_rings(device: VirtioDevice,
+                                           desc: VirtioDmaAddress,
+                                           avail: VirtioDmaAddress,
+                                           used: VirtioDmaAddress) {
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    virtio_pci_write32(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_desc_low),
+        virtio_dma_low_bits(virtio_dma_low(desc)));
+    virtio_pci_write32(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_desc_high),
+        virtio_dma_high_bits(virtio_dma_high(desc)));
+    virtio_pci_write32(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_driver_low),
+        virtio_dma_low_bits(virtio_dma_low(avail)));
+    virtio_pci_write32(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_driver_high),
+        virtio_dma_high_bits(virtio_dma_high(avail)));
+    virtio_pci_write32(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_device_low),
+        virtio_dma_low_bits(virtio_dma_low(used)));
+    virtio_pci_write32(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_device_high),
+        virtio_dma_high_bits(virtio_dma_high(used)));
+}
+
+// The selected queue is used only when select_queue offered it.
+inline fn virtio_transport_enable_queue(device: VirtioDevice) {
+    let index: {0..<2 as usize} = virtio_pci_index(device);
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    let queue: usize = atomic_word_load(&virtio_pci_selected[index]);
+    let slot: {0..<4 as usize} = index * 2 + (queue & 1);
+    if (atomic_word_load(&virtio_pci_notify_at[slot]) == 0) { return; }
+    virtio_pci_write16(&state.common,
+        offsetof(VirtioPciCommonRegs, queue_enable), 1);
+}
+
+// Tells the device that queue `queue` has new entries.
+inline fn virtio_transport_notify(device: VirtioDevice, queue: i32) {
+    let index: {0..<2 as usize} = virtio_pci_index(device);
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    let slot: {0..<4 as usize} = index * 2 + ((queue & 1) as usize);
+    let at: usize = atomic_word_load(&virtio_pci_notify_at[slot]);
+    if (at == 0 || queue < 0 || queue >= VIRTIO_PCI_QUEUES) { return; }
+    virtio_pci_write16(&state.notify, at - 1, queue as u16);
+}
+
+// With MSI-X the message says why, and there is nothing to acknowledge. A
+// device without one raises nothing (its pin is off); reading the ISR byte
+// acknowledges it anyway.
+inline fn virtio_transport_take_interrupt(device: VirtioDevice) {
+    let index: {0..<2 as usize} = virtio_pci_index(device);
+    if (atomic_word_load(&virtio_pci_message[index]) != 0) { return; }
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    let pending: u8 = virtio_pci_read8(&state.isr, 0);
+}
+
+// The ISR byte, for a diagnostic record. Reading it clears it.
+inline fn virtio_transport_interrupt_status(device: VirtioDevice) -> i32 {
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    return virtio_pci_read8(&state.isr, 0) as i32;
+}
+
+// Word `index` of the device-specific configuration, read in the widths of its
+// fields (4.1.3.1): the block capacity as two words, the net MAC as bytes.
+inline fn virtio_transport_config_word(device: VirtioDevice,
+                                       index: {0..<2 as usize}) -> u32 {
+    let mut state: VirtioPciDevice = virtio_pci_state(device);
+    match device {
+        VirtioDevice::Block => {
+            return virtio_pci_read32(&state.config, index * 4);
+        }
+        VirtioDevice::Net => {
+            let mut word: u32 = 0;
+            for i: usize in 0..<4 {
+                match device_window_read8(&state.config, index * 4 + i) {
+                    // Past a configuration that ends at the MAC.
+                    DeviceByte::Outside => {}
+                    DeviceByte::Byte(value) => {
+                        word = word | ((value as u32) << ((i * 8) as u32));
+                    }
+                }
+            }
+            return word;
+        }
+    }
+}

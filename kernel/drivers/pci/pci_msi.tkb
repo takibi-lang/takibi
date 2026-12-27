@@ -13,7 +13,8 @@
 // Current limitations (2026-12-27). Keep this list current as call sites
 // change.
 // - No kernel target compiles this file yet (the x86 boot path is GitHub
-//   issue #2671). linux_user/pci is the caller, with a fake device.
+//   issue #2671). linux_user/pci and linux_user/virtio_pci are the callers,
+//   with fake devices.
 // - Nothing takes a lock: one caller at a time for a function and its table.
 // - A message set while its entry is delivering is not ordered against that
 //   delivery.

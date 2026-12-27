@@ -34,6 +34,7 @@ REFUSED = {
     "range_words": "external function 'linux_alignment_check'",
     "virtio_net_reply": "device memory",
     "virtio_net_tx": "device memory",
+    "virtio_pci": "device memory",  # the block driver's rings
     "wait_status": "external function 'linux_syscall'",
     "xhci_regs": "device memory",  # its last two lines; the ones before are compared
 }

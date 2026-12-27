@@ -5,6 +5,7 @@
 // kernel/platform/qemu/production.tkb (the production root).
 use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/drivers/virtio_transport.tkb";
+use "kernel/drivers/virtio_net_line.tkb";
 use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";

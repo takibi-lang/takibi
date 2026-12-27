@@ -1,0 +1,5 @@
+// The bus of this architecture's virtio devices: PCI, as a PC offers it. The drivers use this
+// file, so they name no transport (GitHub issue #2673).
+
+use "kernel/drivers/virtio_pci_transport.tkb";
+use "kernel/drivers/virtio_net_line.tkb";

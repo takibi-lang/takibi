@@ -449,6 +449,9 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # - drivers/pci/, lib/device_mmio.tkb and arch/amd64/: the #2701 PCI, MSI and
 #   I/O APIC code, with no kernel caller until the x86 boot (#2671);
 #   linux_user/pci and linux_user/ioapic drive them;
+# - drivers/virtio_pci_transport.tkb: the #2673 virtio-pci transport, with no
+#   kernel caller until the x86 boot (#2671); linux_user/virtio_pci drives it
+#   with the block driver;
 # - lib/freelist.tkb: generic API the slotmap generics call, driven whole by
 #   linux_user;
 # - lib/task_mutex.tkb: linux_user/spinlock drives init and is_held, which
@@ -509,6 +512,8 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/drivers/pci/pci.tkb \
 	kernel/drivers/pci/pci_message.tkb \
 	kernel/drivers/pci/pci_msi.tkb \
+	kernel/drivers/virtio_pci_transport.tkb \
+	kernel/arch/amd64/kernel/virtio_bus.tkb \
 	kernel/arch/amd64/kernel/ioapic.tkb \
 	kernel/arch/amd64/kernel/irq_line_id.tkb \
 	kernel/arch/amd64/kernel/msi_message.tkb \
@@ -526,6 +531,8 @@ KERNEL_UNUSED_EXEMPT := \
 KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/lib/linux_stat.tkb \
 	kernel/arch/arm64/kernel/block_store_size.tkb \
+	kernel/arch/arm64/kernel/virtio_bus.tkb \
+	kernel/drivers/virtio_device.tkb \
 	kernel/drivers/dma_fixed.tkb \
 	kernel/kernel/profile.tkb \
 	kernel/kernel/stack_symbols.tkb \
@@ -733,6 +740,7 @@ KERNEL_UNUSED_CHECKED_QEMU := \
 	kernel/platform/qemu/fan_absent.tkb \
 	kernel/drivers/block/virtio_blk.tkb \
 	kernel/drivers/virtio_transport.tkb \
+	kernel/drivers/virtio_net_line.tkb \
 	kernel/arch/arm64/kernel/irq_line.tkb \
 	kernel/arch/arm64/kernel/irq_line_id.tkb \
 	kernel/drivers/block/virtio_blk_dma.tkb \
@@ -790,12 +798,17 @@ KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/platform/rpi5/usb_xhci_rings.tkb \
 	kernel/platform/rpi5/usb_xhci_bus.tkb \
 	kernel/drivers/dma_address.tkb
+# GitHub issue #2673: what dma_address.tkb, checked on RPi5, gives only to the
+# virtio-pci transport, which no kernel target compiles before the x86 boot
+# (#2671). Delete these entries with that caller.
+KERNEL_PCI_DMA_ENTRIES := --external-entry virtio_dma_low_bits \
+	--external-entry virtio_dma_high_bits
 KERNEL_UNUSED_CHECK      := \
 	$(foreach entry,$(KERNEL_ASM_ENTRIES) $(KERNEL_DEBUGGER_ENTRIES),--external-entry $(entry)) \
 	$(foreach file,$(KERNEL_UNUSED_CHECKED),--check-unused-file $(file))
 KERNEL_UNUSED_CHECK_QEMU := $(KERNEL_UNUSED_CHECK) \
 	$(foreach file,$(KERNEL_UNUSED_CHECKED_QEMU),--check-unused-file $(file))
-KERNEL_UNUSED_CHECK_RPI5 := $(KERNEL_UNUSED_CHECK) \
+KERNEL_UNUSED_CHECK_RPI5 := $(KERNEL_UNUSED_CHECK) $(KERNEL_PCI_DMA_ENTRIES) \
 	$(foreach file,$(KERNEL_UNUSED_CHECKED_RPI5),--check-unused-file $(file))
 LINUX_USER_BUILD_DIR     := $(LINUX_USER_DIR)/build
 COMMON_LINUX_DIR         := $(LINUX_USER_DIR)/common_linux
@@ -823,7 +836,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
                              callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice range_words slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
-                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once claim_cell guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot protocol_live region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg aggregate_align struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck amd64_exception_frame acpi pci ioapic
+                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once claim_cell guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot protocol_live region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg aggregate_align struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck amd64_exception_frame acpi pci ioapic virtio_pci
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
 # operations on stdin). It is built with the others, outside the loop below.
@@ -951,6 +964,12 @@ $(LINUX_USER_DIR)/acpi/acpi_exe.o: $(LINUX_USER_BUILD_DIR)/acpi_fixture.bin
 # GitHub issue #2701: the AMD64 I/O APIC driver, run against fake
 # controllers; a host test of an arch file, built with that arch dir.
 $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
+# GitHub issue #2673: device_mmio.tkb asks for narrow accesses too, which
+# these two programs never make.
+$(LINUX_USER_DIR)/pci/pci_exe.o $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: LINUX_USER_EXTRA_FLAGS := $(foreach f,read8 read16 write8 write16,--external-entry platform_device_$(f))
+# GitHub issue #2673: the block driver over the virtio-pci transport.
+$(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
+$(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --device-semantics-file kernel/drivers/virtio_used.tkb --device-semantics-file kernel/drivers/virtio_queue.tkb --external-entry mutex_irq_save --external-entry mutex_irq_restore
 
 # GitHub issues #1671, #1959: the riscv DTB readers (timebase, harts, PLIC S
 # context). A host test of an arch file builds with that arch dir and `use`s
@@ -4461,7 +4480,7 @@ KERNEL_PRODUCTION_ENTRIES := $(foreach entry,$(KERNEL_ASM_ENTRIES) $(KERNEL_DEBU
 KERNEL_TEST_CLASS_TKB := $(shell awk -F'\t' '$$1 == "test" { print $$2 }' scripts/trust_class.tsv)
 KERNEL_PRODUCTION_UNUSED_CHECK_QEMU := $(KERNEL_PRODUCTION_ENTRIES) \
 	$(foreach file,$(filter-out $(KERNEL_TEST_CLASS_TKB),$(KERNEL_UNUSED_CHECKED) $(KERNEL_UNUSED_CHECKED_QEMU)),--check-unused-file $(file))
-KERNEL_PRODUCTION_UNUSED_CHECK_RPI5 := $(KERNEL_PRODUCTION_ENTRIES) \
+KERNEL_PRODUCTION_UNUSED_CHECK_RPI5 := $(KERNEL_PRODUCTION_ENTRIES) $(KERNEL_PCI_DMA_ENTRIES) \
 	$(foreach file,$(filter-out $(KERNEL_TEST_CLASS_TKB),$(KERNEL_UNUSED_CHECKED) $(KERNEL_UNUSED_CHECKED_RPI5)),--check-unused-file $(file))
 $(KERNEL_QEMU_PRODUCTION_O): $(KERNEL_QEMU_PRODUCTION_TKB) $(KERNEL_EXT2_IMAGE) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv scripts/measure_trusted_base.py | $(KERNEL_QEMU_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_FDT_BOOT_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $< $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_PRODUCTION_UNUSED_CHECK_QEMU) --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts --require-ir -o $@

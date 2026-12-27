@@ -8,6 +8,7 @@
 use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/drivers/virtio_transport.tkb";
+use "kernel/drivers/virtio_net_line.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
 use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/boot/fdt.tkb";

@@ -5,7 +5,7 @@
 // only through snapshots (kernel/drivers/virtio_used.tkb, #740).
 
 use "kernel/drivers/virtio_ring.tkb";
-use "kernel/drivers/virtio_transport.tkb";
+use "kernel/arch/@/kernel/virtio_bus.tkb";
 use "kernel/drivers/virtio_queue.tkb";
 use "kernel/drivers/dma_address.tkb";
 use "kernel/lib/mutex.tkb";

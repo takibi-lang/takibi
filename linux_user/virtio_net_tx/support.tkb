@@ -7,6 +7,7 @@
 use "kernel/lib/atomic_word.tkb";
 use "kernel/drivers/virtio_queue.tkb";
 use "kernel/drivers/virtio_transport.tkb";
+use "kernel/drivers/virtio_net_line.tkb";
 
 // The driver reaches these words through its IoHandle. The fixture plays the
 // device on the same words, through the address of the claimed region.

@@ -1,24 +1,28 @@
 // Registers that a device put at a physical address: a PCI BAR, the I/O APIC
-// (GitHub issue #2701). A driver opens a window on such a range and reaches
-// only inside it. The platform decides whether the range may be mapped, and
-// implements the three platform_device_* functions below.
+// (GitHub issues #2701, #2673). A driver opens a window on such a range and
+// reaches only inside it. The platform decides whether the range may be mapped, and
+// implements the platform_device_* functions below.
 //
 // The range comes from the device or from firmware, so it is untrusted. The
 // window holds the size the driver asked for, and no access goes outside it.
+// An access has the width of the register: some devices (virtio-pci) refuse
+// another.
 //
 // Current limitations (2026-12-27). Keep this list current as call sites
 // change.
 // - No kernel target compiles this file yet, and no platform implements the
-//   three functions (the x86 boot path is GitHub issue #2671). linux_user/pci
-//   and linux_user/ioapic are the callers, with fake devices.
-// - Nothing stops another file from calling platform_device_read32 or
-//   platform_device_write32 itself. A kernel link that compiles this file
-//   should list them in scripts/allowed_callers.tsv.
+//   functions (the x86 boot path is GitHub issue #2671). linux_user/pci,
+//   linux_user/ioapic and linux_user/virtio_pci are the callers, with fake
+//   devices.
+// - Nothing stops another file from calling a platform_device_read* or
+//   platform_device_write* function itself. A kernel link that compiles this
+//   file should list them in scripts/allowed_callers.tsv.
 // - A window is never closed, and two windows may overlap.
 // - Trusted: the platform refuses a range that is not device registers (RAM
 //   above all), and maps what it accepts uncached.
 
-// Map [base, base + bytes) of physical addresses for 32-bit accesses.
+// Map [base, base + bytes) of physical addresses for accesses of 1, 2 and 4
+// bytes.
 must_use variant DeviceMapResult {
     Refused;
     Mapped(usize);
@@ -29,6 +33,10 @@ fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult;
 // it.
 fn platform_device_read32(address: usize) -> u32;
 fn platform_device_write32(address: usize, value: u32);
+fn platform_device_read8(address: usize) -> u8;
+fn platform_device_write8(address: usize, value: u8);
+fn platform_device_read16(address: usize) -> u16;
+fn platform_device_write16(address: usize, value: u16);
 
 struct DeviceWindow {
     private address: usize;
@@ -49,6 +57,16 @@ must_use variant DeviceWord {
 variant DeviceStore {
     Outside;
     Stored;
+}
+
+must_use variant DeviceByte {
+    Outside;
+    Byte(u8);
+}
+
+must_use variant DeviceHalf {
+    Outside;
+    Half(u16);
 }
 
 fn device_window_open(base: u64, bytes: u64) -> DeviceWindowResult {
@@ -83,5 +101,49 @@ fn device_window_write(window: &DeviceWindow, offset: usize, value: u32)
         return DeviceStore::Outside;
     }
     platform_device_write32(window.address + offset, value);
+    return DeviceStore::Stored;
+}
+
+// The narrow accesses, for virtio-pci's 8- and 16-bit registers.
+
+// Whether the `width` bytes at `offset` lie in the window, aligned.
+private inline fn device_window_holds_narrow(window: &DeviceWindow,
+                                             offset: usize, width: usize)
+        -> bool {
+    return (offset & (width - 1)) == 0 && window.bytes >= width &&
+        offset <= window.bytes - width;
+}
+
+inline fn device_window_read8(window: &DeviceWindow, offset: usize)
+        -> DeviceByte {
+    if (device_window_holds_narrow(window, offset, 1) == false) {
+        return DeviceByte::Outside;
+    }
+    return DeviceByte::Byte(platform_device_read8(window.address + offset));
+}
+
+inline fn device_window_write8(window: &DeviceWindow, offset: usize,
+                               value: u8) -> DeviceStore {
+    if (device_window_holds_narrow(window, offset, 1) == false) {
+        return DeviceStore::Outside;
+    }
+    platform_device_write8(window.address + offset, value);
+    return DeviceStore::Stored;
+}
+
+inline fn device_window_read16(window: &DeviceWindow, offset: usize)
+        -> DeviceHalf {
+    if (device_window_holds_narrow(window, offset, 2) == false) {
+        return DeviceHalf::Outside;
+    }
+    return DeviceHalf::Half(platform_device_read16(window.address + offset));
+}
+
+inline fn device_window_write16(window: &DeviceWindow, offset: usize,
+                                value: u16) -> DeviceStore {
+    if (device_window_holds_narrow(window, offset, 2) == false) {
+        return DeviceStore::Outside;
+    }
+    platform_device_write16(window.address + offset, value);
     return DeviceStore::Stored;
 }

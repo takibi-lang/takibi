@@ -60,6 +60,13 @@ inline fn virtio_dma_high(from: VirtioDmaAddress) -> VirtioDmaHigh {
     return made;
 }
 
+// The words as numbers, for virtio-pci, whose registers are written through a
+// device window (virtio_pci_transport.tkb, GitHub issue #2673). A number does
+// not come back. A PC without an IOMMU gives a device physical addresses, as
+// QEMU virt does.
+inline fn virtio_dma_low_bits(from: VirtioDmaLow) -> u32 { return from.word; }
+inline fn virtio_dma_high_bits(from: VirtioDmaHigh) -> u32 { return from.word; }
+
 // -- RP1's devices, GEM and xHCI, behind the RPi5 PCIe root complex. --
 
 struct Rp1DmaAddress { private address: usize; }

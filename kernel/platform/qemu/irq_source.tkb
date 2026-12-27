@@ -20,6 +20,7 @@
 
 use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/drivers/virtio_transport.tkb";
+use "kernel/drivers/virtio_net_line.tkb";
 
 enum IrqSource: u32 {
     Pmu = 0;

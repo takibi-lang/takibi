@@ -1,0 +1,91 @@
+no virtio capability: unusable
+common structure at the BAR's end: unusable
+common structure far past the BAR: unusable
+common structure too short: unusable
+common structure misaligned: unusable
+reserved BAR 6: unusable
+reserved BAR 255: unusable
+a BAR the function lacks: unusable
+the upper half of a BAR: unusable
+capability too short: unusable
+capability past the last place: unusable
+notify without a multiplier: unusable
+notify at an odd address: unusable
+notify of one byte: unusable
+no ISR byte: unusable
+block configuration of 7 bytes: unusable
+BAR the platform does not map: refused
+another virtio device: other
+another vendor: other
+a block device as the network: other
+block, a bad structure first: attached
+block again: taken
+present: yes
+capacity in sectors: 8
+command: 0x00100406 features: 0x00000000 0x00000001 status: 15
+queue size: 8
+queue vector: 65535
+write: yes
+on the disk: yes
+read: yes
+same bytes: yes
+requests the device served: 2
+notify offset: 4
+interrupt status: 1
+interrupt status again: 0
+stray 0 wrong width 0 bad queue 0
+request dropped, read: no
+timeouts: 1
+write: yes
+on the disk: yes
+read: yes
+same bytes: yes
+reset: yes
+FEATURES_OK cleared, init: no
+no queue, init: no
+queue of 0 entries, init: no
+queue of 4 entries, init: no
+queue of 12 entries, init: no
+notify past its structure, init: no
+notify at the structure's end, init: no
+reset after 5 reads: yes
+write: yes
+on the disk: yes
+read: yes
+same bytes: yes
+notify offset: 4
+status reads of a reset that stays: 100000
+queue entries then: 0
+queue entries after a reset that completes: 256
+queue 1: 256
+queue 2: 0
+queue -1: 0
+stray 0 wrong width 0 bad queue 0
+network without MSI-X: no message
+network, table past its BAR: no message
+present: no
+network with a message: attached
+table entry: 0xfee00000 0x00000000 0x00000041 0xfffffffe
+command: 0x00100406 message control: 0x00008001
+features: 32
+features, high word: 1
+receive queue: 256
+transmit queue: 256
+transmit vector: 0
+enabled: 1
+notify: offset 2 value 1
+odd notify address, entries: 0
+vector refused, entries: 0
+enabled: 0
+notifications sent: 1
+ISR reads for a message: 0
+ISR reads without one: 1
+MAC words: 0x12005452 0x00005634
+stray 0 wrong width 0 bad queue 0
+sweep: cases 576 usable 439 outside a BAR 0
+status of a gone device: 255
+its queue entries: 0
+reset: no
+init: no
+read: no
+stray 0 wrong width 0 bad queue 0

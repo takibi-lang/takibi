@@ -2,8 +2,9 @@
 // drivers reach their device. A driver names the device and an operation of
 // the virtio specification; only this file knows the registers, and their
 // handles are private to it, so a driver cannot name one. This one is the
-// modern (Version 2) virtio-mmio transport (virtio 1.x, 4.2.2). A transport
-// over another bus gives the same virtio_transport_* functions.
+// modern (Version 2) virtio-mmio transport (virtio 1.x, 4.2.2). The transport
+// over PCI (virtio_pci_transport.tkb) gives the same virtio_transport_*
+// functions; kernel/arch/@/kernel/virtio_bus.tkb selects the one a build has.
 //
 // Every operation is `inline`: in an optimized build the device is a constant
 // at each call, so the driver keeps the register access and no branch.
@@ -15,16 +16,15 @@
 //
 // Current limitations (2026-12-27):
 // - One block device and one network device.
+// - A build has one transport: MMIO or PCI, not both.
 // - No lock of its own. Queue setup and notify run under block_device_lock;
 //   the network interrupt handler reads and acknowledges the interrupt status
 //   without it.
 // - The device takes physical addresses (dma_address.tkb).
 
-use "kernel/arch/@/kernel/irq_line_id.tkb";
+use "kernel/drivers/virtio_device.tkb";
 use "kernel/lib/boot_once.tkb";
 use "kernel/drivers/dma_address.tkb";
-
-enum VirtioDevice: u32 { Net = 0; Block = 1; }
 
 // config_word is the start of the device-specific configuration: the MAC for
 // net, the capacity for block.
@@ -101,27 +101,6 @@ fn virtio_mmio_base(device: VirtioDevice) -> i32 {
         }
     }
     return 0;
-}
-
-// The net device's interrupt line, which the platform writes with the window.
-// The net driver alone takes interrupts.
-private let mut virtio_net_irq: BootOnce(IrqLine);
-
-variant VirtioNetIrq { None; Line(IrqLine); }
-
-fn virtio_net_irq_set(phase: borrow BootPhase[boot], line: IrqLine) {
-    boot_once_set(&virtio_net_irq, phase, line);
-}
-
-inline fn virtio_net_irq_known() -> bool {
-    return boot_once_is_written(&virtio_net_irq);
-}
-
-inline fn virtio_net_irq_line() -> VirtioNetIrq {
-    if (boot_once_is_written(&virtio_net_irq)) {
-        return VirtioNetIrq::Line(boot_once_get(&virtio_net_irq));
-    }
-    return VirtioNetIrq::None;
 }
 
 // Whether the platform found the device. No other operation below may be used

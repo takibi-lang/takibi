@@ -132,6 +132,22 @@ fn platform_device_write32(address: usize, value: u32) {
     }
 }
 
+// Neither file under test makes a narrow access (device_mmio.tkb).
+fn platform_device_read8(address: usize) -> u8 {
+    count(&fake_stray_access);
+    return 0xFF;
+}
+fn platform_device_read16(address: usize) -> u16 {
+    count(&fake_stray_access);
+    return 0xFFFF;
+}
+fn platform_device_write8(address: usize, value: u8) {
+    count(&fake_stray_access);
+}
+fn platform_device_write16(address: usize, value: u16) {
+    count(&fake_stray_access);
+}
+
 // Every entry as firmware might leave it: unmasked, vector 0x20 + its number.
 fn fake_controller(controller: {0..<FAKE_CONTROLLERS as usize},
                    version: u32) {

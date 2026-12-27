@@ -86,14 +86,22 @@ STUBS = {
         (), "fn platform_device_read32(address: usize) -> u32 { return 0; }"),
     "platform_device_write32": (
         (), "fn platform_device_write32(address: usize, value: u32) {}"),
+    "platform_device_read8": (
+        (), "fn platform_device_read8(address: usize) -> u8 { return 0; }"),
+    "platform_device_write8": (
+        (), "fn platform_device_write8(address: usize, value: u8) {}"),
+    "platform_device_read16": (
+        (), "fn platform_device_read16(address: usize) -> u16 { return 0; }"),
+    "platform_device_write16": (
+        (), "fn platform_device_write16(address: usize, value: u16) {}"),
 }
 
 _LOCKS = ("mutex_irq_save", "mutex_irq_restore")
 _POOL_WAIT = ("slot_pool_wait_arm", "slot_pool_wait_finish",
               "slot_pool_wait_release")
 _PCI_CONFIG = ("pci_config_read", "pci_config_write")
-_DEVICE_MMIO = ("platform_device_map", "platform_device_read32",
-                "platform_device_write32")
+_DEVICE_MMIO = tuple("platform_device_" + name for name in (
+    "map", "read8", "write8", "read16", "write16", "read32", "write32"))
 
 # File -> the stubs compiled beside it.
 COVERED = dict.fromkeys("""
@@ -111,6 +119,7 @@ kernel/drivers/usb/init_report.tkb
 kernel/drivers/usb/xhci_event_match.tkb
 kernel/drivers/video/fb_contract.tkb
 kernel/drivers/video/framebuffer_answer.tkb
+kernel/drivers/virtio_device.tkb
 kernel/drivers/virtio_ring.tkb
 kernel/fs/elf32.tkb
 kernel/fs/elf64.tkb
@@ -206,6 +215,11 @@ PENDING = {
         "Unbound variable: uart_rx_discard",
     "kernel/drivers/usb/xhci_regs.tkb": _DMA_SPAN,
     "kernel/drivers/usb/xhci_trb.tkb": _DMA_SPAN,
+    # virtio-pci and virtio-mmio take their address words from
+    # dma_address.tkb, which is a part of a larger unit.
+    "kernel/drivers/virtio_pci_transport.tkb":
+        "function 'pci_config_read' is declared here",
+    "kernel/drivers/virtio_transport.tkb": _BOOT_ONCE,
     "kernel/init/production_workload.tkb":
         "'ProcessRunGuard' is not an indexed runtime struct",
     "kernel/kernel/security_floor.tkb": "Undefined function: kernel_boot_log",
