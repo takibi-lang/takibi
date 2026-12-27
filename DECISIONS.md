@@ -1269,7 +1269,6 @@ condition below applies, and reports the land afterwards.
   programs linked at fixed addresses run. [active] #2575 #51
 - 2026-12-27 #2685 takibi-kernel (maintainer): installing the package leaves
   Linux as the default boot entry. [active] #2685
-
 - 2026-12-27 #2136 narrowing (maintainer): inference stays in the type checker
   and narrowing is no part of #2136; the common IR then verifies the ranges
   the checker proved (#2713), first of indices and divisors, with the compile
@@ -1279,3 +1278,22 @@ condition below applies, and reports the land afterwards.
 - 2026-12-27 #2136 form rules (maintainer): the four form rules of
   `check_affine_func` leave #2136 too; #2714 moves them or records that they
   stay. #2136 then has no open part beyond landing. [active] #2136 #2714
+- 2026-12-27 #51 RISC-V behind AMD64 (maintainer): the RISC-V slides goal is
+  reached on the board, so the worker on that port moves to AMD64 to bring the
+  ultimate goal nearer. BusyBox on riscv32 is postponed. The CPython L3
+  condition on AMD64 kernel work stays. [active] #51 #1628 #2584
+- 2026-12-27 #2670 the boot image (maintainer): a Linux-style image, PE with the
+  Linux header, started by GRUB's `linux` command and calling
+  `ExitBootServices` itself; x86 first, arm64 in the same format after the
+  high-half move. Rejected: multiboot2. [active] #2670 #2685
+- 2026-12-27 #2703 masking on AMD64 (maintainer): `cli` from the start, so no
+  CPU waits for another with interrupts masked. A check of that rule on the
+  arm64 build comes first, then the compiler effect. Rejected: masking by CR8,
+  which keeps arm64's contract but is cheap to leave only in one direction.
+  [active] #2703 #2737 #2738 #2674
+- 2026-12-27 #2689 power off on a PC (maintainer): for now, read `\_S5` from the
+  ACPI tables without an AML interpreter, reset by the FADT register with two
+  fallbacks, and call no UEFI runtime service. Suspend and a battery monitor
+  may come later. [active] #2689 #2672
+- 2026-12-27 #2677 firmware (maintainer): coreboot on the Chromebook; network
+  boot from it is wanted if it needs no patching. [active] #2677 #2678
