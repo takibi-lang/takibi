@@ -3979,3 +3979,12 @@ before they write in the same way. The test disk gives 8 blocks back: 138 free,
 floor 128. The deepest paths are 7056 bytes (QEMU), 6960 (RPi5), 8592 and 8608
 (debug kernels), within their budgets. No pool, allocation class or lifetime
 changes. Adopted.
+
+## 2026-12-27 #2737: the list of waits with interrupts masked (linked images)
+
+Against 9e96367f1, scripts/space_delta.py. The compiler writes one more facts
+table and reads a guard handed on as a usize as a save; three extern declarations
+in process.tkb gain an effect word and no code. Section sizes are the
+same on all four images, both production images are byte-identical, and
+usable_ram_start does not move. riscv32 images not measured. No pool, stack,
+allocation class or lifetime changes. Adopted.
