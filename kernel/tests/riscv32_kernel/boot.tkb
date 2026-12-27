@@ -1317,7 +1317,7 @@ fn context_check() !{unsafe} {
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     // The boot ROM passed the address of its device tree, which nothing here
     // writes. The argument itself, not the word that entry.S stored: only
-    // memory_check may depend on that word (D5224).
+    // memory_check may depend on that word (D5326).
     let mut tree: FdtBlob = unsafe { fdt_blob_at(dtb) };
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase) && finisher_attach(phase);

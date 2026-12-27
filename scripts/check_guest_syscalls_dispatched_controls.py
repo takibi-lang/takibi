@@ -50,7 +50,7 @@ def main() -> int:
         'wrapper that issues a second number the check cannot read': {
             PROBE: probe + '\nfn svc5_control(number: usize, a: usize) {\n'
                            '    svc5(number, a, 0, 0, 0, 0);\n    svc5(a, 0, 0, 0, 0, 0);\n}\n'},
-        # D5223: the call rewritten to the wrapper itself, which compiled.
+        # D5325: the call rewritten to the wrapper itself, which compiled.
         'el0 wrapper that calls itself': {
             OPENAT: replace_once(sources[OPENAT], 'svc5(56, ', 'el0_openat(')},
         'forwarding function without the svc name': {

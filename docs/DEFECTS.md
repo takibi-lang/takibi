@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3005 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3048 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 391 |
+| class `worker-slip` (a slip in a worker's own procedure) | 398 |
 | class `not-a-defect` (the row records no defect) | 83 |
 | `duplicate_of` set (a later copy of an earlier row) | 168 |
 
@@ -79,15 +79,15 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 645 |
-| kernel | 786 |
-| linux_user | 25 |
+| compiler | 658 |
+| kernel | 791 |
+| linux_user | 26 |
 | model | 54 |
-| test | 556 |
-| tooling | 652 |
-| docs | 106 |
+| test | 564 |
+| tooling | 659 |
+| docs | 107 |
 | hardware | 14 |
-| other | 34 |
+| other | 35 |
 | worker-slip | 0 |
 | not-a-defect | 0 |
 
@@ -95,25 +95,25 @@ every total and trend below leaves them out.
 
 | found_by | counted rows |
 | --- | --- |
-| type-error | 74 |
-| compiler-lint | 35 |
+| type-error | 76 |
+| compiler-lint | 36 |
 | runtime-check | 11 |
-| test | 854 |
-| qemu | 62 |
+| test | 869 |
+| qemu | 63 |
 | hardware | 63 |
-| review | 1762 |
+| review | 1779 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 545 |
+| type system | 555 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 846 |
-| test | 728 |
-| none | 650 |
+| build check | 852 |
+| test | 743 |
+| none | 655 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 392 | 237 | 7 | 11 | 155 | 278 | 30 | 6 | 9 | 0 | 0 | 1125 |
+| 2026-12 | 405 | 242 | 8 | 11 | 163 | 285 | 31 | 6 | 10 | 0 | 0 | 1161 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 11 | 19 | 2 | 241 | 17 | 27 | 807 | 1 | 1125 |
+| 2026-12 | 13 | 20 | 2 | 256 | 18 | 27 | 824 | 1 | 1161 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 279 | 22 | 13 | 296 | 349 | 166 | 1125 |
+| 2026-12 | 289 | 22 | 13 | 302 | 364 | 171 | 1161 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1088,3 +1088,46 @@ every total and trend below leaves them out.
 | D5300 | 2026-12-27 | kernel | dup3 answered EINVAL for O_CLOEXEC, a flag that Linux takes, while kernel/SYSCALLS.md called the call Implemented | test | #2706 |
 | D5301 | 2026-12-27 | kernel | rt_sigpending was ENOSYS: CPython signal.sigpending() failed and stress-ng --pthread waited for ever for a pending SIGALRM | test | #2604 |
 | D5302 | 2026-12-27 | tooling | pull request #2715 committed takibi.opam as a newer or older dune wrote it (a lower bound on menhir); the dune of the landing host writes it without, so a build dirties the tree and land.sh would refuse to push | none | #2715 |
+| D5303 | 2026-12-27 | tooling | the cold time of an init obligation was cached as measured on a busy host and added up with others like it, so the sum passed the budget and stopped builds and a land that needed 2.6 s | test | #1182,#1319,#1186,#1999 |
+| D5304 | 2026-12-27 | tooling | an entry of the shared solver cache was written in place, and an empty or unreadable time counted as 0 s, so a reader in another worktree could see too short a time | test | #1182 |
+| D5305 | 2026-12-27 | compiler | a shared reference became a writable raw pointer without a cast, so a function that takes &T could have it written through, an element of an immutable global in .rodata among it | type system | #2158 |
+| D5306 | 2026-12-27 | compiler | publish_begin and publish_copy took a named shared reference to a record as the one to write, so safe code stored through a &T | type system | #2158 |
+| D5307 | 2026-12-27 | docs | the row of statx stood in the table of the system calls that are not implemented, although riscv32 serves it | none | #1563 |
+| D5308 | 2026-12-27 | worker-slip | a new control with a pause in it was not recorded as run beside a CPU hog | build check | #1182 |
+| D5309 | 2026-12-27 | compiler | an owner or witness that a program's own function makes under a lent guard stayed usable after the lock was released and taken again; no kernel site did | type system | #2140 |
+| D5310 | 2026-12-27 | kernel | one token type stood for process states that the run lock protects (Ready, Startable, Blocked, Exited) and for states that hold without it (Running, Reapable), so a Startable token could be kept over a release and the process started twice; no site did | type system | #2140 |
+| D5311 | 2026-12-27 | compiler | a cast r as *T of a &mut T @ id was refused as a cast of an integer, although the step without a cast is accepted | test | #2140 |
+| D5312 | 2026-12-27 | worker-slip | a commit message that only told of a decision had the word closes before the number of the umbrella issue, so a land would have closed that issue | build check | #2140 |
+| D5313 | 2026-12-27 | compiler | the borrow analysis took a part cut at k in one turn of a loop and a part cut at another k in a later turn for the two sides of one split, so two slices that overlap were accepted | type system | #2135 |
+| D5314 | 2026-12-27 | compiler | a correct split was refused or unproven: the head and the rest of a rest that is cut again in a loop, and the two sides of a split of a part whose own bounds are not constants | test | #2135 |
+| D5315 | 2026-12-27 | kernel | exec held a slice for the program path while the directory lookup wrote the same bytes through the call slot, and the attribute calls read byte 0 of the path buffer while a slice that can start there was in use; no wrong value resulted | type system | #2135 |
+| D5316 | 2026-12-27 | kernel | four functions held a writable reference to a process record while a call under the same run lock reached the same record again (queue removal in reset and removal, wait state in the poll wake and the signal probe); no wrong value resulted | type system | #2135 |
+| D5317 | 2026-12-27 | compiler | `unsafe { *p }` for a pointer with an identity (`*T @ i`) was refused as an unnecessary `unsafe`, and the list of raw accesses left such an access out | test | #2137 |
+| D5318 | 2026-12-27 | linux_user | the pool prototype's walk held a shared reference to a chunk header while a call borrowed the pages of the same chunk again; found on the branch, no wrong value resulted | test | #2137 |
+| D5319 | 2026-12-27 | compiler | the operations on an atomic word took a raw pointer, so a safe program could make one from a number and read or write any address with no mark; no kernel code did | type system | #2137 |
+| D5320 | 2026-12-27 | compiler | the locks and the inspection of a region pool took a raw pointer, so a safe program could take the lock of a pool at any address; no kernel code did | type system | #2137 |
+| D5321 | 2026-12-27 | compiler | on the branch, region_alloc and region_pool_shrink wrote the pool's generation and first chunk with a plain store although the pool is now lent shared; no wrong value resulted | test | #2137 |
+| D5322 | 2026-12-27 | compiler | the call graph table and the signature table took the parenthesis of `private(module) fn` for the parameter list, so such a function had the module's name as its parameters and no return type | test | #2137 |
+| D5323 | 2026-12-27 | test | marking kernel functions `unsafe fn` left texts of the riscv32 kernel lane's controls behind: two anchors matched nothing and two planted texts did not compile, so the controls would have stopped before their first boot | test | #2137 |
+| D5324 | 2026-12-27 | tooling | the rule of the payload object was the one of 21 EL0 rules that did not include the compiler's deps.d, so after a change of a file that the payload only uses, make kept the old object and put the old program into the fixture image | build check | #2137 |
+| D5325 | 2026-12-27 | worker-slip | the script that turned the calls of svc5 into calls of el0_openat also rewrote the one inside the wrapper, so the wrapper called itself without end; fixed before the commit | build check | #2137 |
+| D5326 | 2026-12-27 | test | when the device tree readers took a blob, the riscv32 test kernel read its tree through the word that entry.S stored instead of the boot ROM's argument, so the control that drops the store ended in an access fault in the first check and never reached the memory check that it is for | test | #2137 |
+| D5327 | 2026-12-27 | test | the riscv32 test program calls.tkb made its 173 system calls through two ordinary functions that took any number, although user.tkb says that every call that may write memory of the program says `unsafe` where it stands, so none of them said so | none | #2137 |
+| D5328 | 2026-12-27 | kernel | thread_group_inherit had a frame of 2080 bytes, over the ceiling of 2048: the copy of the signal actions that the borrow rule asks for was a struct that a function returned, so the caller had the 1 KiB twice | build check | #2137,#2135 |
+| D5329 | 2026-12-27 | test | the reviewed list of calls.tkb (940cb9ab1) refused two fcntl lock commands that the test makes through a helper with a variable command, so its descriptor part failed | test | #2137 |
+| D5330 | 2026-12-27 | compiler | a lock identity read from a field of an owner survived a `borrow mut` call that writes that field, so a guard of one lock was accepted for another | type system | #2136 |
+| D5331 | 2026-12-27 | test | the first form of the regression test of D5330 declared an immutable global with no initializer and then wrote through it, so it failed for a reason it did not test | test | #2136 |
+| D5332 | 2026-12-27 | worker-slip | a comment in a new module held the characters that end a comment, so a work-in-progress commit did not build | none | #2136 |
+| D5333 | 2026-12-27 | compiler | the first form of the bare-mask check on the common IR made the QEMU kernel compile allocate 60 M words more: it built the message of every call that needs interrupts unmasked, and each walk of a function allocated its arrays | none | #2136 |
+| D5334 | 2026-12-27 | worker-slip | the first commit of the slice added a match arm that drops the types inside a parameter mode without saying why, which the record of such arms refuses | build check | #2136 |
+| D5335 | 2026-12-27 | test | a new test that uses AArch64 instructions did not say its target, so it failed in the lane that runs the compiler tests with riscv32 as the default | test | #2136 |
+| D5336 | 2026-12-27 | test | check_flag_guarded_fields.py asked for a has_ flag before a read only in the file that declares the pair, so the reads of thread_next in thread_group.tkb were never checked | build check | #2135 |
+| D5337 | 2026-12-27 | kernel | reading a child link inside the hold of the run lock looked the current record up twice, which made a test-only function 4 bytes larger, over the ceiling of test-only text | build check | #2135 |
+| D5338 | 2026-12-27 | test | the race-window overlays 633 and 2181 named fields of ProcessRecord that had moved behind accessors, so their kernels did not compile | build check | #2135 |
+| D5339 | 2026-12-27 | tooling | the controls of check_process_record_bare_uses.py took 3.7 s of CPU after two new part files and a second signature scan, over the budget of a member of langcheck | build check | #2135 |
+| D5340 | 2026-12-27 | worker-slip | the fix of D5339 left check_process_record_bare_uses in the table of check_source_scan_cache.py that lists the scripts without a per-file cache | build check | #2135 |
+| D5341 | 2026-12-27 | tooling | the riscv32 lanes' hart dump reads stimecmp by stepping each hart; a hart asleep in wfi never finishes the step, so gdb ran into its 30 s limit and subprocess.run's TimeoutExpired was reported without the registers and globals gdb had printed | test | #2131 |
+| D5342 | 2026-12-27 | worker-slip | a worker booted QEMU for an experiment while its own gate script ran a lane in the same worktree; riscv32-core-qemu refused the second lane chain | build check | #2131 |
+| D5343 | 2026-12-27 | tooling | the sleepers lane types its script only when what it has read ends with the shell prompt; on a loaded host one read held the prompt and the kernel's 'interactive shell: uart blocked' line, the runner never typed, and the lane failed after 60 s of silence | test | #2154 |
+| D5344 | 2026-12-27 | tooling | check_flag_guarded_fields.py and check_slot_pool_entries.py use close to the 2000 ms member CPU budget of langcheck; on a loaded host they exceeded it (2195 ms, 2052 ms) and the lane was red | none | - |
+| D5345 | 2026-12-27 | other | one control of riscv32-kernel-qemu-controls ('a stack slot with no leaf table') did not exit within 10 s once; the cause is not known, and the hart dump of that run had no answer | none | #2131 |
