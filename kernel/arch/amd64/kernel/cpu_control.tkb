@@ -1,0 +1,78 @@
+// The bits of CR0, CR4 and EFER that the AMD64 kernel runs with, and the CPU
+// features they need (GitHub issue #2671).
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual: volume 3A, "Control Registers" and "IA32_EFER"; volume 2A, "CPUID".
+// These functions compute values only: the boot path writes the registers.
+//
+// Write protection makes ring 0 obey a read-only page. NX makes the execute
+// disable bit of a page table entry work. SMEP keeps ring 0 from executing a
+// user page, and SMAP from reading or writing one outside a stac window.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - No running CPU has had these values written. linux_user/amd64_tables and
+//   the boot path of GitHub issue #2671, which was never run, are the
+//   callers.
+// - Bits that are not named here keep what the firmware left.
+
+private const AMD64_CR0_NE: usize = 0x20;
+private const AMD64_CR0_WP: usize = 0x10000;
+private const AMD64_CR0_NW: usize = 0x20000000;
+private const AMD64_CR0_CD: usize = 0x40000000;
+private const AMD64_CR4_PAE: usize = 0x20;
+private const AMD64_CR4_PGE: usize = 0x80;
+private const AMD64_CR4_LA57: usize = 0x1000;
+private const AMD64_CR4_SMEP: usize = 0x100000;
+private const AMD64_CR4_SMAP: usize = 0x200000;
+private const AMD64_EFER_NXE: usize = 0x800;
+
+struct Amd64CpuFeatures {
+    no_execute: bool;
+    smep: bool;
+    smap: bool;
+}
+
+// From four answers of CPUID: EAX of leaf 0, EBX of leaf 7 subleaf 0, EAX of
+// leaf 0x80000000 and EDX of leaf 0x80000001. A leaf past the highest one
+// states no feature.
+fn amd64_cpu_features(basic_highest: usize, leaf7_ebx: usize,
+                      extended_highest: usize,
+                      extended1_edx: usize) -> Amd64CpuFeatures {
+    let has7: bool = basic_highest >= 7;
+    let mut features: Amd64CpuFeatures = {
+        extended_highest >= 0x80000001 && (extended1_edx & 0x100000) != 0,
+        has7 && (leaf7_ebx & 0x80) != 0,
+        has7 && (leaf7_ebx & 0x100000) != 0
+    };
+    return features;
+}
+
+// The kernel's tables have four levels. The bit cannot be changed with paging
+// on, so a firmware that set it cannot be taken over.
+fn amd64_cr4_has_five_levels(cr4: usize) -> bool {
+    return (cr4 & AMD64_CR4_LA57) != 0;
+}
+
+fn amd64_cr0_for_kernel(cr0: usize) -> usize {
+    return (cr0 | AMD64_CR0_NE | AMD64_CR0_WP) &
+        ~(AMD64_CR0_NW | AMD64_CR0_CD);
+}
+
+// Written before CR3 changes to the kernel's tables: clearing PGE drops the
+// global translations of the old ones.
+fn amd64_cr4_before_tables(cr4: usize) -> usize {
+    return (cr4 | AMD64_CR4_PAE) & ~(AMD64_CR4_PGE);
+}
+
+// Written after, when no page that ring 3 may reach is mapped any more.
+fn amd64_cr4_for_kernel(cr4: usize, features: &Amd64CpuFeatures) -> usize {
+    let mut value: usize = cr4 | AMD64_CR4_PAE | AMD64_CR4_PGE;
+    if (features.smep) { value = value | AMD64_CR4_SMEP; }
+    if (features.smap) { value = value | AMD64_CR4_SMAP; }
+    return value;
+}
+
+fn amd64_efer_for_kernel(efer: usize) -> usize {
+    return efer | AMD64_EFER_NXE;
+}

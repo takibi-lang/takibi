@@ -1,0 +1,140 @@
+// The descriptor tables of an AMD64 CPU: GDT, TSS and IDT (GitHub issue
+// #2671).
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual, volume 3A: "Segment Descriptors", "Code-Segment Descriptor in
+// IA-32e Mode", "TSS Descriptor in 64-bit mode", "64-Bit Task State Segment
+// (TSS)", "64-Bit IDT Gate Descriptors" and "Interrupt Stack Table".
+//
+// The selector order is what `syscall` and `sysret` ask for: kernel code and
+// data, then user data and user code. An NMI and a double fault are taken on
+// stacks of their own, so that a kernel stack that ran off its end is still
+// reported.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - No running CPU has loaded these tables. linux_user/amd64_tables and the
+//   boot path of GitHub issue #2671, which was never run, are the callers.
+// - One CPU: one TSS. A second CPU takes a GDT, a TSS and stacks of its own.
+// - No gate that ring 3 may use by `int`, and no I/O permission map.
+// - A machine check is taken on the current stack.
+
+const AMD64_KERNEL_CS: u16 = 0x08;
+const AMD64_KERNEL_SS: u16 = 0x10;
+const AMD64_USER_SS: u16 = 0x1B;
+const AMD64_USER_CS: u16 = 0x23;
+const AMD64_TSS_SELECTOR: u16 = 0x28;
+// Null, two kernel segments, two user segments, and the TSS in two.
+const AMD64_GDT_WORDS: usize = 7;
+const AMD64_IDT_GATES: usize = 256;
+const AMD64_VECTOR_NMI: usize = 2;
+const AMD64_VECTOR_BREAKPOINT: usize = 3;
+const AMD64_VECTOR_DOUBLE_FAULT: usize = 8;
+const AMD64_VECTOR_PAGE_FAULT: usize = 14;
+const AMD64_IST_NMI: u8 = 1;
+const AMD64_IST_DOUBLE_FAULT: u8 = 2;
+// exception_entry's stubs are this far apart (SPEC.md, "exception_entry").
+const AMD64_STUB_BYTES: u64 = 16;
+
+struct Amd64Gdt align(16) {
+    words: [u64; AMD64_GDT_WORDS];
+}
+
+struct packed Amd64Tss {
+    reserved0: u32;
+    // The stack of a trap from ring 3.
+    rsp0: u64;
+    rsp1: u64;
+    rsp2: u64;
+    reserved1: u64;
+    ist1: u64;
+    ist2: u64;
+    ist3: u64;
+    ist4: u64;
+    ist5: u64;
+    ist6: u64;
+    ist7: u64;
+    reserved2: u64;
+    reserved3: u16;
+    // From the TSS's start; at or past the limit there is no map.
+    io_map_base: u16;
+}
+
+struct packed Amd64Gate {
+    offset_low: u16;
+    selector: u16;
+    ist: u8;
+    attributes: u8;
+    offset_middle: u16;
+    offset_high: u32;
+    reserved: u32;
+}
+
+struct Amd64Idt align(16) {
+    gates: [Amd64Gate; AMD64_IDT_GATES];
+}
+
+// What lgdt and lidt read.
+struct packed Amd64TablePointer {
+    limit: u16;
+    base: u64;
+}
+
+// Each stack is the address just past its memory, 16-byte aligned.
+fn amd64_tss_fill(tss: borrow uninit &mut Amd64Tss, kernel_stack: u64,
+                  nmi_stack: u64, double_fault_stack: u64) {
+    static_assert(sizeof(Amd64Tss) == 104 && offsetof(Amd64Tss, ist1) == 36 &&
+                  offsetof(Amd64Tss, io_map_base) == 102,
+                  "the 64-bit TSS is 104 bytes with IST1 at 36");
+    zero_fill(tss);
+    tss.rsp0 = kernel_stack;
+    tss.ist1 = nmi_stack;
+    tss.ist2 = double_fault_stack;
+    tss.io_map_base = sizeof(Amd64Tss) as u16;
+}
+
+// `tss_address` is the address of the TSS in the space the CPU runs in.
+fn amd64_gdt_fill(gdt: borrow uninit &mut Amd64Gdt, tss_address: u64) {
+    zero_fill(gdt);
+    // Present, the privilege level, code or data, and accessed already set,
+    // so that loading a selector writes nothing. 64-bit code has L set.
+    gdt.words[1] = 0x00AF9B000000FFFF;
+    gdt.words[2] = 0x00CF93000000FFFF;
+    gdt.words[3] = 0x00CFF3000000FFFF;
+    gdt.words[4] = 0x00AFFB000000FFFF;
+    // An available 64-bit TSS: limit 103, type 9.
+    let limit: u64 = (sizeof(Amd64Tss) - 1) as u64;
+    gdt.words[5] = limit | ((tss_address & 0xFFFFFF) << 16) |
+        ((0x89 as u64) << 40) | (((tss_address >> 24) & 0xFF) << 56);
+    gdt.words[6] = tss_address >> 32;
+}
+
+// Gate n is an interrupt gate at `stubs + 16 * n`, the stubs of an
+// exception_entry, so IF is clear in every handler.
+fn amd64_idt_fill(idt: borrow uninit &mut Amd64Idt, stubs: u64) {
+    static_assert(sizeof(Amd64Gate) == 16 && sizeof(Amd64TablePointer) == 10,
+                  "a 64-bit gate is 16 bytes and a table pointer 10");
+    zero_fill(idt);
+    for vector: usize in 0..<AMD64_IDT_GATES {
+        let target: u64 = stubs + (vector as u64) * AMD64_STUB_BYTES;
+        let mut ist: u8 = 0;
+        if (vector == AMD64_VECTOR_NMI) { ist = AMD64_IST_NMI; }
+        if (vector == AMD64_VECTOR_DOUBLE_FAULT) {
+            ist = AMD64_IST_DOUBLE_FAULT;
+        }
+        idt.gates[vector].offset_low = (target & 0xFFFF) as u16;
+        idt.gates[vector].selector = AMD64_KERNEL_CS;
+        idt.gates[vector].ist = ist;
+        // Present, privilege level 0, 64-bit interrupt gate.
+        idt.gates[vector].attributes = 0x8E;
+        idt.gates[vector].offset_middle = ((target >> 16) & 0xFFFF) as u16;
+        idt.gates[vector].offset_high = (target >> 32) as u32;
+    }
+}
+
+// `limit` is the table's length in bytes less one.
+fn amd64_table_pointer_fill(pointer: borrow uninit &mut Amd64TablePointer,
+                            base: u64, limit: u16) {
+    pointer.limit = limit;
+    pointer.base = base;
+}

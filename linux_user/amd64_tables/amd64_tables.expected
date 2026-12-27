@@ -1,0 +1,64 @@
+text: mapped
+rodata: mapped
+data: mapped
+stack: mapped
+high data: mapped
+device: mapped
+ffffffff80000000 -> unmapped
+ffffffff80001000 -> 0000000001234000 r-x global A
+ffffffff80002fff -> 0000000001235fff r-x global A
+ffffffff80003000 -> 0000000001236000 r-- global A
+ffffffff80004000 -> 0000000001237000 rw- global A D
+ffffffff80005000 -> unmapped
+ffffffff80006008 -> 0000000001239008 rw- global A D
+ffffffff80007000 -> 000000000123a000 rw- global A D
+ffffffff801ff000 -> 0000000001244000 rw- global A D
+ffffffff80200000 -> 0000000001245000 rw- global A D
+ffffff0000000020 -> 00000000fee00020 rw- global uncached A D
+ffff800000000000 -> unmapped
+leaves 9, written and executed 0, reachable by ring 3 0, table pages 8
+again: already mapped
+odd address: unaligned
+odd frame: unaligned
+odd length: unaligned
+no length: unaligned
+lower half: outside the kernel half
+non-canonical: outside the kernel half
+past the top: outside the kernel half
+frame past 52 bits: bad physical address
+frames past 52 bits: bad physical address
+last page: mapped
+ffffffffffffffff -> 0000000001234fff rw- global A D
+foreign entry: foreign table
+entry naming the top table: foreign table
+out of tables at mapping 21
+mapped 21, table pages 64
+tables not on a page: unaligned
+tables past 52 bits: bad physical address
+gdt 0 0000000000000000
+gdt 1 00af9b000000ffff
+gdt 2 00cf93000000ffff
+gdt 3 00cff3000000ffff
+gdt 4 00affb000000ffff
+gdt 5 800089abcde80067
+gdt 6 00000000ffffffff
+kernel code selector 08 access 9b privilege 0 code long
+kernel data selector 10 access 93 privilege 0 data
+user data selector 1b access f3 privilege 3 data
+user code selector 23 access fb privilege 3 code long
+tss descriptor base ffffffff80abcde8 limit 103 type 9 present 1
+tss rsp0 ffffffff80100000 ist1 ffffffff80104000 ist2 ffffffff80108000 ist3 0000000000000000 io map at 104 of 104
+gate 0 offset ffffffff80007ff0 selector 08 ist 0 attributes 8e
+gate 2 offset ffffffff80008010 selector 08 ist 1 attributes 8e
+gate 3 offset ffffffff80008020 selector 08 ist 0 attributes 8e
+gate 8 offset ffffffff80008070 selector 08 ist 2 attributes 8e
+gate 14 offset ffffffff800080d0 selector 08 ist 0 attributes 8e
+gate 255 offset ffffffff80008fe0 selector 08 ist 0 attributes 8e
+gates to their stub 256, on a stack of their own 2
+idt pointer limit 4095 base ffffffff80200000
+all: nx true smep true smap true cr4 00000000003000a0
+none: nx false smep false smap false cr4 00000000000000a0
+old leaves: nx false smep false smap false cr4 00000000000000a0
+cr4 before the tables 0000000000000020, five levels true false
+cr0 0000000080010031 efer 0000000000000d00
+done
