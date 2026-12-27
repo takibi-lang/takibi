@@ -48,8 +48,13 @@ SLEEP_LEAST, SLEEP_MOST = 1000, 1200
 # Percent of the time alone that the loop may take beside one other loop.
 ORPHAN_MOST_PERCENT = 250
 END = "sleepers: end"
-# The shell may ask the terminal for its cursor right after the prompt.
-PROMPT = re.compile(rb"# (\x1b\[6n)?$")
+# The shell may ask the terminal for its cursor right after the prompt, and
+# the kernel then says that the shell's read waits. A runner that the host
+# runs late gets all of it in one read.
+PROMPT = re.compile(rb"# (\x1b\[6n)?(\r*\ninteractive shell: uart blocked\r*\n)?$")
+for ready in (b"~ # ", b"~ # \x1b[6n",
+              b"~ # \x1b[6n\r\ninteractive shell: uart blocked\r\n"):
+    assert PROMPT.search(ready), "the runner would not type after %r" % ready
 
 # The marker is split in the command, so its echo is not taken for the result.
 SCRIPT = (
