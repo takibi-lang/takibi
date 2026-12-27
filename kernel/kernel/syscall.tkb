@@ -174,9 +174,6 @@ const AARCH64_NR_PRLIMIT64: usize = 261;
 const AARCH64_NR_EXIT: usize = 93;
 const AARCH64_NR_EXIT_GROUP: usize = 94;
 const AARCH64_NR_CLONE: usize = 220;
-const AARCH64_NR_VFORK: usize = 58;
-const AARCH64_NR_FORK: usize = 107;
-const AARCH64_NR_CLONE3: usize = 435;
 const AARCH64_NR_EXECVE: usize = 221;
 const AARCH64_NR_EXECVEAT: usize = 281;
 const AARCH64_NR_WAIT4: usize = 260;
@@ -14386,9 +14383,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_execve(ext2_reader, frame, current_authority, number, x0, x1, x2, x3, x4);
     }
 
-    if (number == AARCH64_NR_CLONE || number == AARCH64_NR_VFORK ||
-        number == AARCH64_NR_FORK || number == AARCH64_NR_CLONE3) {
-        // musl's vfork() is not the vfork syscall: it is
+    if (number == AARCH64_NR_CLONE) {
+        let clone_flags: usize = x0;
+        let newsp: usize = x1;
+        let parent_tidptr: usize = x2;
+        // AArch64 has no fork or vfork call. musl's vfork() is
         // clone(CLONE_VM|CLONE_VFORK|SIGCHLD, 0), measured at 0x4111 coming
         // out of the pinned BusyBox init. Both shapes become the same
         // copy-on-write fork here, which differs from Linux in two ways
@@ -14401,12 +14400,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // would see the pre-fork value here and the child's value on Linux.
         // musl's posix_spawn makes the same call with a stack (#2258), which
         // kernel_syscall_clone_child_return gives the child.
-        if (number == AARCH64_NR_CLONE && x0 != 0x11 && x0 != 0x4111) {
-            if ((x0 & LINUX_CLONE_THREAD_SHARES) != LINUX_CLONE_THREAD_SHARES ||
-                (x0 & ~LINUX_CLONE_THREAD_MAY) != 0 || x1 == 0) {
+        if (clone_flags != 0x11 && clone_flags != 0x4111) {
+            if ((clone_flags & LINUX_CLONE_THREAD_SHARES) != LINUX_CLONE_THREAD_SHARES ||
+                (clone_flags & ~LINUX_CLONE_THREAD_MAY) != 0 || newsp == 0) {
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
             }
-            return syscall_clone_thread(current_authority, frame, x0, x2);
+            return syscall_clone_thread(current_authority, frame, clone_flags, parent_tidptr);
         }
         return syscall_clone_current(current_authority, frame);
     }
