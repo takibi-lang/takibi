@@ -737,9 +737,35 @@ end
 """
 
 
+def qemu_threads(pid, wall):
+    """One line: what each QEMU thread did by a timeout, read before the
+    hart dump touches the guest. A hart that spins shows CPU seconds near
+    `wall`; a guest asleep in wfi, or a host that did not run QEMU, shows
+    few (GitHub issue #2131: the dump alone does not tell them apart)."""
+    hz = os.sysconf("SC_CLK_TCK")
+    threads = []
+    try:
+        for tid in sorted(os.listdir("/proc/%d/task" % pid), key=int):
+            task = "/proc/%d/task/%s/" % (pid, tid)
+            with open(task + "stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            with open(task + "wchan") as f:
+                wait = f.read()
+            threads.append("%s %.2fs %s" % (
+                fields[0], (int(fields[11]) + int(fields[12])) / hz, wait))
+        with open("/proc/loadavg") as f:
+            load = f.read().split()[0]
+    except OSError as e:
+        return "qemu threads: not read: %s" % e
+    return ("qemu threads after %.1fs (state, CPU, wait): %s; host load %s"
+            % (wall, ", ".join(threads), load))
+
+
 def hart_dump(kernel, sock, smp):
     """The gdbstub's view of every hart (DUMP_REGS and stimecmp) and the
-    ring and tick globals, or a line naming why it could not be read."""
+    ring and tick globals, or a line naming why it could not be read. The
+    step that reads stimecmp never ends on a hart asleep in wfi, so what
+    gdb printed before it is kept when gdb is stopped."""
     cmds = ["set architecture riscv:rv32", "set pagination off",
             "set confirm off", "file " + kernel, "target remote " + sock]
     for hart in range(smp):
@@ -756,21 +782,27 @@ def hart_dump(kernel, sock, smp):
     # scheduler-locking-waiver: each hart steps only the two csrr written
     # at its own pc, which take no lock, and the guest is killed after.
     cmds.append("set scheduler-locking on")
+    cmds.append("python gdb.flush()")
     script = "\n".join(cmds) + "\n" + "".join(
         DUMP_STEP.format(thread=hart + 1, hart=hart, lo=CSRR_STIMECMP[0],
                          hi=CSRR_STIMECMP[1]) for hart in range(smp)) + "kill\n"
     path = sock + ".gdb"
     with open(path, "w") as f:
         f.write(script)
+    cut = None
     try:
         proc = subprocess.run(["gdb-multiarch", "-batch", "-nx", "-x", path],
                               capture_output=True, text=True,
                               timeout=DUMP_TIMEOUT, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as e:
+        printed = proc.stdout
+    except OSError as e:
         return "hart dump failed: %s" % e
+    except subprocess.TimeoutExpired as e:
+        cut = "gdb was stopped after %.0fs" % DUMP_TIMEOUT
+        printed = (e.stdout or b"").decode(errors="replace")
     harts = {}
     rest = []
-    for line in proc.stdout.splitlines():
+    for line in printed.splitlines():
         words = line.split()
         if len(words) == 3 and words[0] == "hart":
             harts.setdefault(words[1], []).append(words[2])
@@ -779,8 +811,11 @@ def hart_dump(kernel, sock, smp):
             rest.append(line)
     lines = ["hart %s %s" % (h, " ".join(v)) for h, v in sorted(harts.items())]
     if not lines:
-        return "hart dump failed: gdb %d: %s" % (
-            proc.returncode, proc.stderr.strip()[-500:])
+        return "hart dump failed: %s" % (
+            cut or "gdb %d: %s" % (proc.returncode,
+                                   proc.stderr.strip()[-500:]))
+    if cut:
+        rest.append("hart dump cut short: %s" % cut)
     return "\n".join(["hart state at the timeout (gdbstub):"] + lines + rest)
 
 
@@ -852,13 +887,14 @@ def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
         except subprocess.TimeoutExpired:
             secs = time.monotonic() - t0
             # The guest still runs: dump, then kill and read the pipe.
+            threads = qemu_threads(proc.pid, secs)
             dump = hart_dump(kernel, sock, smp)
             proc.kill()
             out, _ = proc.communicate()
             if parks and out == expected:
                 return (None, out, secs)
-            return ("no finisher exit within %.0fs (transcript %r)\n%s"
-                    % (timeout, out, dump), out, secs)
+            return ("no finisher exit within %.0fs (transcript %r)\n%s\n%s"
+                    % (timeout, out, threads, dump), out, secs)
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -1237,7 +1273,8 @@ def main(argv):
              ("hung kernel start", rom, hang, EXPECTED, HANG_TIMEOUT),
              ("double breakpoint", rom, twice, EXPECTED, TIMEOUT),
              ("user load fault at a wrong stval", rom, load_four,
-              LOAD_FAULT, TIMEOUT)]
+              LOAD_FAULT, TIMEOUT),
+             ("kernel asleep in wfi", stay_m, kernel, EXPECTED, HANG_TIMEOUT)]
     for name, r, k, expected, bound in cases:
         bad, _, secs = boot(r, k, expected, bound)
         if bad is None:
@@ -1256,6 +1293,15 @@ def main(argv):
                       % (lane, why), file=sys.stderr)
                 return 1
             print("hung kernel start's hart dump names hart 0 at _start")
+        if r is stay_m:
+            missing = [w for w in ["qemu threads after "]
+                       + ["\nhart %d pc=0x" % h for h in range(SMP)]
+                       if w not in bad]
+            if missing:
+                print("FAIL %s-controls: the sleeping kernel's refusal lacks "
+                      "%r:\n%s" % (lane, missing, bad), file=sys.stderr)
+                return 1
+            print("the sleeping kernel's refusal names every hart's pc")
     report_pass(lane + "-controls", "the passing run is accepted; a double "
                 "breakpoint prints its FAIL line, an unhandled S-mode "
                 "access fault prints the exception evidence (scause, sepc, "
@@ -1286,7 +1332,8 @@ def main(argv):
                 "expected line, a hung kernel "
                 "start and the double breakpoint "
                 "are refused within their bounds, the hung start's refusal "
-                "dumps every hart's registers with hart 0 at _start; the "
+                "dumps every hart's registers with hart 0 at _start, and that "
+                "of a kernel asleep in wfi keeps the registers; the "
                 "image check refuses "
                 "SIE set around a flag loop and riscv_wait_for_interrupt "
                 "brought back",
