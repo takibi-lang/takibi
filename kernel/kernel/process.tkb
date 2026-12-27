@@ -14748,20 +14748,18 @@ must_use variant ProcessParentLink {
 // PID 1 is the Root: every other process has a parent, or had one that was
 // reaped.
 //
-// GitHub issue #2181: one hold of the run lock covers both fields. Another
+// GitHub issue #2181: one hold of the run lock covers both flags. Another
 // CPU reaping the parent clears has_parent and then sets orphaned
 // (kernel_process_orphan_children), and a reader between the two stores took
 // an exiting child for PID 1: its exit never finished and its CPU was lost
 // (kernel_syscall_init_exit). The answer stays true after the hold: a process
 // with a parent can only become an orphan, and PID 1 never gets a parent.
 //
-// The other reads of this pair that take no lock do not need it:
-// - parent is written once, before the process first runs, so a reader that
-//   saw has_parent has the right handle; it must still match the handle under
-//   the lock before it reads the parent's record.
+// The other reads of these flags that take no lock do not need it (the parent
+// handle itself cannot be read without the guard):
 // - has_parent alone, where false is the answer for an orphan and for PID 1
 //   alike (kernel_process_parent_is_root).
-// - a Constructing child's links: its parent is the process on this CPU.
+// - a Constructing child's flag: its parent is the process on this CPU.
 // - kernel_process_current_has_relative, which says why at its definition.
 private fn kernel_process_parent_link(
         current_authority: borrow ProcessCurrent[current_process, current_phase])
