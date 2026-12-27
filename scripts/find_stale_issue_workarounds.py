@@ -241,6 +241,10 @@ PLAIN_OUTPUT = {
 # `gh` otherwise asks the clone's own remote, and in CI on a fork that is the
 # fork, which has no issues or other ones (GitHub issue #2535).
 ISSUE_REPOSITORY = "takibi-lang/takibi"
+# gh reads pages up to the limit and says nothing when more remain. At 2000 the
+# oldest issues fell off the answer (GitHub issue #2712), so an answer as long
+# as the limit is refused.
+ISSUE_LIMIT = 100000
 
 
 def issue_states():
@@ -248,7 +252,7 @@ def issue_states():
     try:
         result = subprocess.run(
             ["gh", "issue", "list", "--repo", ISSUE_REPOSITORY,
-             "--state", "all", "--limit", "2000", "--json", "number,state"],
+             "--state", "all", "--limit", str(ISSUE_LIMIT), "--json", "number,state"],
             capture_output=True, text=True, check=True, timeout=120,
             env={**os.environ, **PLAIN_OUTPUT})
     except (OSError, subprocess.CalledProcessError,
@@ -278,6 +282,10 @@ def issue_states():
         raise IssueStatesUnavailable(
             f"`gh issue list` answered with {type(answer).__name__}, not a "
             f"list of issues")
+    if len(answer) >= ISSUE_LIMIT:
+        raise IssueStatesUnavailable(
+            f"`gh issue list` answered {len(answer)} issues, as many as were "
+            f"asked for, so the list may be cut: raise ISSUE_LIMIT")
     return {item["number"]: item["state"] for item in answer}
 
 

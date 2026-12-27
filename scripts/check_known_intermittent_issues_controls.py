@@ -146,6 +146,24 @@ def unreadable_answers(finder):
         finally:
             finder.subprocess.run = saved
 
+    # An answer as long as the limit may be cut, and a cut answer read as if
+    # it were whole called open issues missing (GitHub issue #2712).
+    CASES.note()
+    limit = finder.ISSUE_LIMIT
+    finder.ISSUE_LIMIT = 2
+    finder.subprocess.run = lambda *a, **k: Finished(
+        '[{"number": 1, "state": "OPEN"}, {"number": 2, "state": "OPEN"}]')
+    try:
+        finder.issue_states()
+    except finder.IssueStatesUnavailable:
+        pass
+    else:
+        failures.append("an answer as long as the limit was accepted as the "
+                        "whole list")
+    finally:
+        finder.ISSUE_LIMIT = limit
+        finder.subprocess.run = saved
+
     # And the other half of that measurement: the call must ASK for plain
     # output, because a runner with CLICOLOR_FORCE set gets JSON wrapped in
     # escape codes and `gh` reports no error about it.
@@ -168,6 +186,10 @@ def unreadable_answers(finder):
     if ("--repo", "takibi-lang/takibi") not in zip(command, command[1:]):
         failures.append("the gh call does not name the repository that the "
                         "issue numbers belong to")
+    CASES.note()
+    if ("--limit", str(finder.ISSUE_LIMIT)) not in zip(command, command[1:]):
+        failures.append("the gh call does not ask for as many issues as the "
+                        "refusal of a cut answer assumes")
     if not seen:
         failures.append("the gh call passes no environment, so a runner that "
                         "forces colour would colour the JSON")
