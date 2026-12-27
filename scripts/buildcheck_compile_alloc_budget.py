@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The kernel main.o compile stays inside a budget of allocated words.
+"""Each kernel's main.o compile stays inside a budget of allocated words.
 
 GitHub issue #923. #917 removed quadratic scans from the compiler front end:
 the QEMU main.o compile went from 53 GB allocated (about 6.6e9 words) to
@@ -18,7 +18,7 @@ growth reaches it, raise it to the new measurement plus about 25% and say so
 in the commit; when a single change crosses it, look for a new quadratic pass
 in the compiler first.
 
-Usage: buildcheck_compile_alloc_budget.py qemu WORDS_FILE
+Usage: buildcheck_compile_alloc_budget.py qemu|rpi5 WORDS_FILE
 """
 
 import sys
@@ -69,8 +69,13 @@ from pass_line import report_pass
 # the count follow the length of the checkout's path (1,065,930,071 with a path
 # of 118 characters, 1,036,785,920 with 59), and 59 M into the names of the
 # interrupt instructions, collected at each call. The budget is unchanged.
+# GitHub issue #2741: the RPi5 compile has its own budget (maintainer,
+# 2026-12-27: 1,250 million words). It measured 1,114,972,920 words at
+# fa7fb6c76, against 1,011,978,130 for QEMU; main 26a6e3a25 measured
+# 1,135,297,001. The headroom is about 12%, not the 25% above.
 BUDGET_WORDS = {
     "qemu": 1_100_000_000,
+    "rpi5": 1_250_000_000,
 }
 
 

@@ -2562,6 +2562,7 @@ $(KERNEL_RPI5_MAIN_O): $(KERNEL_RPI5_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(
 	python3 scripts/buildcheck_frame_size.py $@
 	python3 scripts/buildcheck_stack_depth.py $@
 	$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py $@.facts/rangeobl
+	python3 scripts/buildcheck_compile_alloc_budget.py rpi5 $@.facts/allocwords
 	python3 scripts/measure_trusted_base.py --check-raw-deref rpi5 $@.facts/rawderef.tsv $@.facts/deps.d
 
 # GitHub issue #306: same depfile fix as $(KERNEL_QEMU_MAIN_O)'s own, for

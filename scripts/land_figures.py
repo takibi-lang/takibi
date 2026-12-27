@@ -135,7 +135,7 @@ def collect(commit, log_text, uart_text, timing_dir, build_root, reused_lanes=No
         row[f"text_{target}"] = text
         row[f"bss_{target}"] = bss
         if row.get(f"alloc_words_{target}") is None:
-            # Only the QEMU build prints its count; both leave the fact.
+            # A build that the run reused prints no count; the fact stays.
             count = read_text(pathlib.Path(build_root) / target /
                               "main.o.facts/allocwords").split()
             if count and count[0].isdigit():
