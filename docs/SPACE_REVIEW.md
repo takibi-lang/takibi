@@ -4216,3 +4216,13 @@ Adopted: a call on an open file takes fewer instructions for this text. The
 deepest static stack path of the test kernel is 7,200 bytes on QEMU and 7,104
 on RPi5, 64 bytes within its budget on each. riscv32's image size was not
 measured.
+
+## #2739 user ABI record declarations (measured)
+
+struct statx is declared as `LinuxStatx` for its offsets and size, and arm64's
+`struct LinuxStat` asserts every field's offset. Both are compile-time only.
+`scripts/space_delta.py 489de775a`: text, data, BSS and `usable_ram_start` of
+`kernel.elf` are the same on QEMU and RPi5, no data, BSS or read-only symbol
+changed size, and both `kernel-production.elf` images are byte-identical to the
+base. The riscv32 images, which have the statx writer, were not measured; the
+writer's offsets and size are the same numbers as before.
