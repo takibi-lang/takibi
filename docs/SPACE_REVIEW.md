@@ -134,6 +134,24 @@ QEMU and +2544 bytes on RPi5. The settings wake record still grows by
 8 bytes and the ext2 fixture changes match the preceding exec argv
 review. There is no measured runtime or hardware cost in these numbers.
 
+## AMD64 port neutral steps review (2026-12-27)
+
+#2692, #2693, #2694, #2695 and #2702 reword how neutral code learns the boot
+memory map, the boot seed, the answer to starting a CPU, the ELF machine and
+the loader's name, and how drivers reach a virtio transport and name an
+interrupt. `scripts/space_delta.py` of the joined tree against 26a6e3a25:
+test-root text grows by 1180 bytes on QEMU (996604 to 997784) and 1200 on
+RPi5 (4470312 to 4471512); production text grows by 1116 (749956 to 751072)
+and 1200 (4222768 to 4223968). RPi5's initialized data grows by 8 bytes;
+QEMU's data, both BSS sizes and both usable RAM starts are unchanged, and no
+read-only data symbol changes size. The largest reported stack depths are
+7120 (QEMU), 7024 (RPi5) and 8688 bytes (RPi5 debug link), the same as
+without the boot changes. The boot memory map is a 0x270-byte record in the
+frame of `<platform>_boot_memory_apply`, which returns before the scheduler
+starts. No pool, slot, header or allocation class changes. The riscv32 images
+were not measured, no stack watermark or timing was measured, and no board
+was run.
+
 ## Current baseline
 
 Address-space backing publication now takes the retained process owner in
