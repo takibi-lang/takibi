@@ -1274,3 +1274,6 @@ condition below applies, and reports the land afterwards.
   cost measured. Rejected: making the two copies of the kill rule one and
   nothing more, ending facts on named writes only, and refinement checking on
   the IR. [active] #2136 #2713
+- 2026-12-27 #2136 form rules (maintainer): the four form rules of
+  `check_affine_func` leave #2136 too; #2714 moves them or records that they
+  stay. #2136 then has no open part beyond landing. [active] #2136 #2714
