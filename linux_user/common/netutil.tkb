@@ -1,18 +1,11 @@
-// Small byte-buffer helpers shared by the protocol examples (arp_reply,
-// icmp_echo, tcp_parse, tcp_echo, http_server). MAC/IP addresses and
+// Small byte-buffer helpers shared by the protocol examples (ip_parse,
+// tcp_parse). MAC/IP addresses and
 // multi-byte header fields are always handled as raw byte arrays rather
 // than native multi-byte integers -- see the read_u16be/write_u16be
 // comment below for why.
 //
-// SLICE MIGRATION (P4b): read/write_u16be/u32be now take slices (see
-// their own comment below) -- every caller has migrated, so no
-// transitional pointer wrapper remains here. bytes_eq/bytes_copy/
-// copy_str/write_udec stay pointer-based: bytes_eq/bytes_copy are general
-// -purpose (still used by fat12.tkb / common_stm32/eth.tkb / the HTTP
-// response-body construction), and copy_str/write_udec's
-// unbounded-append pattern is the one deliberately-deferred item (see
-// CLAUDE.md's P4b section) -- use slice_copy/slice_eq (compiler builtins)
-// directly wherever a slice view is already in hand instead of these.
+// The big-endian readers and writers take slices (see their own comment
+// below).
 
 // Shared protocol layouts. These packed structs exist so the examples can
 // spell header lengths and field offsets with `sizeof(...)` / `offsetof(...)`
@@ -137,109 +130,6 @@ fn tcp_initial_seq(idx: {0..<24 as usize}) -> u32 {
     return TCP_INITIAL_SEQ + (idx as u32) * TCP_ISN_SLOT_STRIDE;
 }
 
-fn bytes_eq(a: borrow *u8, b: borrow *u8, n: isize) -> bool !{unsafe} {
-    for i in 0..<n {
-        // The callers pass `n` bytes on both sides.
-        if (unsafe { a[i] } != unsafe { b[i] }) {
-            return false;
-        }
-    }
-    return true;
-}
-
-fn bytes_copy(dst: borrow *u8, src: borrow *u8, n: isize) !{unsafe} {
-    for i in 0..<n {
-        // Raw writes (#2158): the callers of these helpers pass buffers of the
-        // length they name.
-        unsafe { dst[i] = src[i]; }
-    }
-}
-
-fn http_name83_index(name83: borrow *u8) {
-    bytes_copy(name83, "INDEX   HTM", 11);
-}
-
-fn http_path_char_to_fat(c: u8) -> u8 {
-    if (c >= 'a' as u8 && c <= 'z' as u8) {
-        return c - 32;
-    }
-    return c;
-}
-
-fn http_path_char_ok(c: u8) -> bool {
-    let u: u8 = http_path_char_to_fat(c);
-    return ((u >= 'A' as u8 && u <= 'Z' as u8) ||
-            (u >= '0' as u8 && u <= '9' as u8) ||
-            u == '_' as u8 || u == '-' as u8);
-}
-
-// Maps a deliberately small HTTP path subset to a FAT12 8.3 name:
-//   GET /           -> INDEX   HTM
-//   GET /ABOUT.HTM  -> ABOUT   HTM
-// Only one path component is accepted. Long names, subdirectories, query
-// strings, and other characters are rejected by returning false.
-fn http_request_path_to_name83(req: borrow *u8, len: isize,
-        name83: borrow *u8) -> bool !{unsafe} {
-    if (len < 6) {
-        return false;
-    }
-    // The request has `len` bytes, six at least from here on.
-    if (unsafe { req[0] } != 'G' as u8 || unsafe { req[1] } != 'E' as u8 ||
-        unsafe { req[2] } != 'T' as u8 || unsafe { req[3] } != ' ' as u8 ||
-        unsafe { req[4] } != '/' as u8) {
-        return false;
-    }
-
-    if (unsafe { req[5] } == ' ' as u8) {
-        http_name83_index(name83);
-        return true;
-    }
-
-    for i: isize in 0..<11 {
-        unsafe { name83[i] = ' ' as u8; }
-    }
-
-    let mut base_len: isize = 0;
-    let mut ext_len: isize = 0;
-    let mut in_ext: bool = false;
-    let mut saw_space: bool = false;
-    for i: isize in 5..<len {
-        let c: u8 = unsafe { req[i] };
-        if (c == ' ' as u8) {
-            saw_space = true;
-            break;
-        }
-        if (c == '/' as u8 || c == '?' as u8 || c == '#' as u8) {
-            return false;
-        }
-        if (c == '.' as u8) {
-            if (in_ext || base_len == 0) {
-                return false;
-            }
-            in_ext = true;
-        } else if (http_path_char_ok(c)) {
-            let u: u8 = http_path_char_to_fat(c);
-            if (in_ext) {
-                if (ext_len >= 3) {
-                    return false;
-                }
-                unsafe { name83[8 + ext_len] = u; }
-                ext_len = ext_len + 1;
-            } else {
-                if (base_len >= 8) {
-                    return false;
-                }
-                unsafe { name83[base_len] = u; }
-                base_len = base_len + 1;
-            }
-        } else {
-            return false;
-        }
-    }
-
-    return saw_space && base_len > 0 && (in_ext == false || ext_len > 0);
-}
-
 // Manually composes/decomposes a big-endian 16-bit integer from individual
 // byte reads/writes, rather than loading/storing 2 bytes at once through a
 // cast pointer. Network fields are big-endian on the wire; this target is
@@ -282,33 +172,4 @@ fn print_ip(p: borrow [u8; 4..]) {
     uart_print(p[2]);
     uart_putc('.');
     uart_print(p[3]);
-}
-
-// Copies a NUL-terminated string (as produced by a string literal) into
-// dst and returns the number of bytes copied (the NUL itself is not
-// copied) -- used to build a response body/headers into a buffer instead
-// of streaming to UART like uart_puts does.
-fn copy_str(dst: borrow *u8, src: borrow *u8) -> isize !{unsafe} {
-    let mut n: isize = 0;
-    // The source ends in a NUL.
-    while (unsafe { src[n] } != 0) {
-        unsafe { dst[n] = src[n]; }
-        n = n + 1;
-    }
-    return n;
-}
-
-// Writes the decimal digits of n (n must be >= 0) into buf, with no
-// leading zeros, and returns the digit count. Same recursive-digit
-// approach as print.tkb's unsigned decimal core, just targeting a memory
-// buffer instead of streaming to UART one byte at a time.
-fn write_udec(buf: borrow *u8, n: i32) -> isize !{unsafe} {
-    if (n >= 10) {
-        let hi_len: isize = write_udec(buf, n / 10);
-        unsafe { buf[hi_len] = (n - (n / 10) * 10 + '0') as u8; }
-        return hi_len + 1;
-    } else {
-        unsafe { buf[0] = (n + '0') as u8; }
-        return 1;
-    }
 }

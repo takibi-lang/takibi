@@ -967,7 +967,9 @@ fn intrusive_pool_init(T: type, pool: borrow uninit &mut IntrusivePool(T) @ pool
     intrusive_pool_init_retaining(pool, 1);
 }
 
-private fn intrusive_pool_zero_word(word: *u8) !{unsafe} {
+// Unsafe: the caller shows that `word` is the address of an AtomicWord that
+// nothing else reaches.
+private unsafe fn intrusive_pool_zero_word(word: *u8) !{unsafe} {
     unsafe { zero_fill(word[0..<(sizeof(AtomicWord) as isize)]); }
 }
 

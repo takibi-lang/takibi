@@ -205,7 +205,8 @@ fn free_retx_chain(head: Place(exists p: addr. exists a: usize. IntrusiveOwner[p
 // PENDING_TCP_MAX is 4 today, so a chain of one would leave the iteration
 // that replaces it -- free_retx_chain()'s walk, and the entry-to-entry
 // `next` link it follows -- never actually exercised.
-fn push_retx(conn: borrow *TcpConnection) -> bool !{unsafe} {
+// Unsafe: the caller shows that `conn` is a live connection of the pool.
+unsafe fn push_retx(conn: borrow *TcpConnection) -> bool !{unsafe} {
     let fg = intrusive_pool_lock(&frames);
     let fr = intrusive_pool_insert_zeroed(&frames, fg);
     intrusive_pool_unlock(&frames, fg);
@@ -430,10 +431,12 @@ fn app_main() !{unsafe} {
                                         // the loop below runs the page
                                         // provider dry on purpose.
                                         if (built == 1) {
-                                            if (push_retx(conn)) {
+                                            // conn_owner holds the slot.
+                                            if (unsafe { push_retx(conn) }) {
                                                 chain_extended = chain_extended + 1;
                                             }
-                                            if (push_retx(conn)) {
+                                            // conn_owner holds the slot.
+                                            if (unsafe { push_retx(conn) }) {
                                                 chain_extended = chain_extended + 1;
                                             }
                                         }

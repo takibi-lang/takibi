@@ -39,12 +39,14 @@ struct Conn {
 // one `unsafe` (GitHub issue #2137): the caller passes a live frame that
 // nothing else lends. Every caller here passes &frame_a or &frame_b, which are
 // globals, and uses the slice before it asks for the next one.
-fn frame_bytes(frame: *NetFrame) -> [u8; FRAME_MAX..] !{unsafe} {
+// The four functions that take a `*NetFrame` are unsafe: the caller shows that
+// it points to a live frame that nobody else writes meanwhile.
+unsafe fn frame_bytes(frame: *NetFrame) -> [u8; FRAME_MAX..] !{unsafe} {
     return unsafe { frame.bytes as [u8; FRAME_MAX..] };
 }
 
-fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) !{unsafe} {
-    let bytes = frame_bytes(frame);
+unsafe fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) !{unsafe} {
+    let bytes = unsafe { frame_bytes(frame) };
     for i: usize in 0..<count {
         if (i < FRAME_MAX) {
             let bi: {0..<FRAME_MAX as usize} = i;
@@ -57,13 +59,13 @@ fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) 
 
 // A subslice of a field slice, at an offset -- what a wire builder does to
 // a frame it is writing a header into.
-fn frame_write_header(frame: *NetFrame, at: {0..<8 as usize}, header: borrow []const u8) -> usize {
-    let bytes = frame_bytes(frame);
+unsafe fn frame_write_header(frame: *NetFrame, at: {0..<8 as usize}, header: borrow []const u8) -> usize {
+    let bytes = unsafe { frame_bytes(frame) };
     return slice_copy(bytes[at..<at + 4], header);
 }
 
-fn frame_byte(frame: *NetFrame, at: {0..<FRAME_MAX as usize}) -> usize {
-    let bytes = frame_bytes(frame);
+unsafe fn frame_byte(frame: *NetFrame, at: {0..<FRAME_MAX as usize}) -> usize {
+    let bytes = unsafe { frame_bytes(frame) };
     return bytes[at] as usize;
 }
 
@@ -84,14 +86,14 @@ fn app_main() !{unsafe} {
     // -- Through a pointer, the pooled-payload shape.
     let p0: *NetFrame = &frame_a;
     let p1: *NetFrame = &frame_b;
-    frame_fill(p0, 100, 8);
-    frame_fill(p1, 200, 8);
+    unsafe { frame_fill(p0, 100, 8); }
+    unsafe { frame_fill(p1, 200, 8); }
 
     uart_puts("a frame written through *NetFrame reads back its own bytes ");
     uart_puts("(first, last, len): ");
-    uart_print(frame_byte(p0, 0));
+    uart_print(unsafe { frame_byte(p0, 0) });
     uart_puts(" ");
-    uart_print(frame_byte(p0, 7));
+    uart_print(unsafe { frame_byte(p0, 7) });
     uart_puts(" ");
     // A local of this function.
     uart_print(unsafe { p0.len });
@@ -100,21 +102,21 @@ fn app_main() !{unsafe} {
     // The second frame must be untouched by the first. A field slice that
     // addressed the containing array's element 0 would make these equal.
     uart_puts("two pooled frames are distinct storage: ");
-    uart_print(frame_byte(p0, 0) == 100 && frame_byte(p1, 0) == 200);
+    uart_print(unsafe { frame_byte(p0, 0) } == 100 && unsafe { frame_byte(p1, 0) } == 200);
     uart_puts("\n");
 
-    let copied: usize = frame_write_header(p0, 2, header as []const u8);
+    let copied: usize = unsafe { frame_write_header(p0, 2, header as []const u8) };
     uart_puts("a subslice of a field slice writes at its offset, not at 0 ");
     uart_puts("(copied, [1], [2], [5], [6]): ");
     uart_print(copied);
     uart_puts(" ");
-    uart_print(frame_byte(p0, 1));
+    uart_print(unsafe { frame_byte(p0, 1) });
     uart_puts(" ");
-    uart_print(frame_byte(p0, 2));
+    uart_print(unsafe { frame_byte(p0, 2) });
     uart_puts(" ");
-    uart_print(frame_byte(p0, 5));
+    uart_print(unsafe { frame_byte(p0, 5) });
     uart_puts(" ");
-    uart_print(frame_byte(p0, 6));
+    uart_print(unsafe { frame_byte(p0, 6) });
     uart_puts("\n");
 
     // -- An array element's field, and a NESTED struct's field one level
@@ -158,7 +160,7 @@ fn app_main() !{unsafe} {
     let ip_solo = solo.remote_ip as []u8;
     ip_solo[0] = 0; ip_solo[1] = 1; ip_solo[2] = 2; ip_solo[3] = 3;
     solo.port = 7;
-    frame_fill(&solo.frame, 1, 4);
+    unsafe { frame_fill(&solo.frame, 1, 4); }
     let nested = solo.frame.bytes as []u8;
     uart_puts("a field of a field is a place too (len, [0], [3]): ");
     uart_print(nested.len);

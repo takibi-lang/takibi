@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A raw pointer parameter of a function that is not `unsafe fn` stands on the
-reviewed list scripts/raw_parameters.tsv (GitHub issue #2137).
+reviewed list scripts/raw_parameters.tsv (GitHub issue #2137). Scanned: the
+.tkb files of kernel/ and of linux_user/, and the templates of the latter.
 
 A raw pointer says nothing about its object, so such a function answers for
 whatever address it is given. A new one should take `&T`, `&mut T`, a slice or
@@ -23,6 +24,14 @@ TABLE = "scripts/raw_parameters.tsv"
 # The formatter writes a product `2 * SIZE` and a pointer `*T`.
 RAW = re.compile(r"(?:^|[\s(\[,])\*(?=[\w(\[])(?!io\b)")
 MARKED = re.compile(r"\bunsafe\s+(?:inline\s+)?$")
+
+
+def source_files(root: str = ".") -> list:
+    """The files whose functions the list covers."""
+    top = Path(root) / "linux_user"
+    hosted = [path for pattern in ("*.tkb", "*.tkb.in") for path in top.rglob(pattern)
+              if top / "build" not in path.parents]
+    return kernel_tree(root) + sorted(hosted)
 
 
 def split_parameters(code: str, start: int) -> list[str]:
@@ -95,7 +104,7 @@ def problems(sources: dict, table: str) -> list[str]:
 
 
 def main() -> int:
-    sources = {str(path): Path(path).read_text(encoding="utf-8") for path in kernel_tree()}
+    sources = {str(path): Path(path).read_text(encoding="utf-8") for path in source_files()}
     table = Path(TABLE).read_text(encoding="utf-8")
     found = problems(sources, table)
     for problem in found:

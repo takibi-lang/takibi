@@ -26,72 +26,52 @@ struct DiagnosticReservation {
     base: usize;
 }
 
-// Atomic intrinsics take integer addresses. Array-element address syntax is
-// intentionally unavailable, so these two helpers are the narrow raw-pointer
-// boundary required regardless of bounds checking; callers validate the
-// refined CPU or record base before entering it.
-private fn diagnostic_next_address(ring: *DiagnosticRing,
-                                   cpu: {0..<2 as usize}) -> usize {
-    let next: *usize = ring.next;
-    return (next + (cpu as isize)) as usize;
-}
-
-private fn diagnostic_record_address(ring: *DiagnosticRing,
-                                     word: usize) -> usize {
-    let records: *usize = ring.records;
-    return (records + (word as isize)) as usize;
-}
-
-fn diagnostic_begin(ring: *DiagnosticRing, cpu: {0..<2 as usize})
+fn diagnostic_begin(ring: borrow &mut DiagnosticRing, cpu: {0..<2 as usize})
         -> DiagnosticReservation !{unsafe} {
     let sequence: usize = unsafe {
-        atomic_fetch_add_relaxed(diagnostic_next_address(ring, cpu), 1)
+        atomic_fetch_add_relaxed(&ring.next[cpu] as usize, 1)
     } + 1;
     let slot: usize = (sequence - 1) % DIAGNOSTIC_EVENTS;
     let base: usize =
         (cpu * DIAGNOSTIC_EVENTS + slot) * DIAGNOSTIC_WORDS;
     if (base < DIAGNOSTIC_STORAGE_WORDS) {
         unsafe {
-            atomic_store_release(diagnostic_record_address(ring, base), 0);
+            atomic_store_release(&ring.records[base] as usize, 0);
         }
     }
     let mut reservation: DiagnosticReservation = {cpu, sequence, base};
     return reservation;
 }
 
-fn diagnostic_commit(ring: *DiagnosticRing, reservation: DiagnosticReservation,
+fn diagnostic_commit(ring: borrow &mut DiagnosticRing, reservation: DiagnosticReservation,
                      event: usize, a: usize, b: usize, c: usize, d: usize)
         !{unsafe} {
     let base: usize = reservation.base;
     if (base <= DIAGNOSTIC_STORAGE_WORDS - DIAGNOSTIC_WORDS) {
-        // Raw writes (#2158): the rings are globals of this single-threaded
-        // test.
+        ring.records[base + 1] = reservation.cpu;
+        ring.records[base + 2] = event;
+        ring.records[base + 3] = a;
+        ring.records[base + 4] = b;
+        ring.records[base + 5] = c;
+        ring.records[base + 6] = d;
+        ring.records[base + 7] = 0;
         unsafe {
-            ring.records[base + 1] = reservation.cpu;
-            ring.records[base + 2] = event;
-            ring.records[base + 3] = a;
-            ring.records[base + 4] = b;
-            ring.records[base + 5] = c;
-            ring.records[base + 6] = d;
-            ring.records[base + 7] = 0;
-        }
-        unsafe {
-            atomic_store_release(diagnostic_record_address(ring, base),
+            atomic_store_release(&ring.records[base] as usize,
                                  reservation.sequence);
         }
     }
 }
 
-fn diagnostic_record(ring: *DiagnosticRing, cpu: {0..<2 as usize},
+fn diagnostic_record(ring: borrow &mut DiagnosticRing, cpu: {0..<2 as usize},
                      event: usize, value: usize) !{unsafe} {
     let mut reservation: DiagnosticReservation = diagnostic_begin(ring, cpu);
     diagnostic_commit(ring, reservation, event, value, 0, 0, 0);
 }
 
-fn diagnostic_valid_count(ring: *DiagnosticRing,
+fn diagnostic_valid_count(ring: borrow &mut DiagnosticRing,
                           cpu: {0..<2 as usize}) -> usize !{unsafe} {
     let latest: usize = unsafe {
-        atomic_load_acquire(diagnostic_next_address(ring, cpu))
+        atomic_load_acquire(&ring.next[cpu] as usize)
     };
     let mut first: usize = 1;
     if (latest > DIAGNOSTIC_EVENTS) {
@@ -106,12 +86,12 @@ fn diagnostic_valid_count(ring: *DiagnosticRing,
                 (cpu * DIAGNOSTIC_EVENTS + slot) * DIAGNOSTIC_WORDS;
             if (base < DIAGNOSTIC_STORAGE_WORDS) {
                 let before: usize = unsafe {
-                    atomic_load_acquire(diagnostic_record_address(ring, base))
+                    atomic_load_acquire(&ring.records[base] as usize)
                 };
                 // A real reader copies the payload here, then validates the
                 // commit again so wraparound during the copy is detectable.
                 let after: usize = unsafe {
-                    atomic_load_acquire(diagnostic_record_address(ring, base))
+                    atomic_load_acquire(&ring.records[base] as usize)
                 };
                 if (before == sequence && after == sequence) {
                     valid = valid + 1;
@@ -147,7 +127,7 @@ fn app_main() !{unsafe} {
     uart_println(diagnostic_valid_count(&diagnostic_test_ring, 0));
     uart_puts("overwritten: ");
     uart_println(unsafe {
-        atomic_load_acquire(diagnostic_next_address(&diagnostic_test_ring, 0))
+        atomic_load_acquire(&diagnostic_test_ring.next[0] as usize)
     } - DIAGNOSTIC_EVENTS);
 
     // An uncommitted newest reservation is visible as damaged/missing, never

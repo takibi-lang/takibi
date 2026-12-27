@@ -22,48 +22,50 @@
 const ALIGN_SLOT_SIZE:  isize = 32;
 const ALIGN_SLOT_COUNT: isize = 4;
 
-fn touch_slot(p: *align(32) u8, v: u8) !{unsafe} {
-    // Raw writes (#2158): the raw writes here go to this file's own aligned
-    // globals.
+// Each function of this file that takes a pointer is unsafe: the caller shows
+// that the pointer is to a live element of the type. The alignment is in the
+// type; that the object is there is not.
+unsafe fn touch_slot(p: *align(32) u8, v: u8) !{unsafe} {
     unsafe { p[0] = v; }
 }
 
-fn read_slot(p: *align(32) u8) -> u8 !{unsafe} {
-    // The callers pass storage of their own.
+unsafe fn read_slot(p: *align(32) u8) -> u8 !{unsafe} {
     return unsafe { p[0] };
 }
 
 // GitHub issue #2281: `*p = v` stores one element and leaves the next ones.
-noinline fn put_u8(p: *align(32) u8, v: u8) !{unsafe} {
+noinline unsafe fn put_u8(p: *align(32) u8, v: u8) !{unsafe} {
     unsafe { *p = v; }
 }
 
-noinline fn put_i16(p: *align(32) i16, v: i16) !{unsafe} {
+noinline unsafe fn put_i16(p: *align(32) i16, v: i16) !{unsafe} {
     unsafe { *p = v; }
 }
 
-noinline fn put_small(p: *align(32) {1..<9 as u8}) !{unsafe} {
+noinline unsafe fn put_small(p: *align(32) {1..<9 as u8}) !{unsafe} {
     unsafe { *p = 3; }
 }
 
-noinline fn put_at(p: *u8 @ place, v: u8) !{unsafe} {
+noinline unsafe fn put_at(p: *u8 @ place, v: u8) !{unsafe} {
     unsafe { *p = v; }
 }
 
-noinline fn get_i16(p: *align(32) i16) -> i16 !{unsafe} {
-    // The callers pass storage of their own.
+noinline unsafe fn get_i16(p: *align(32) i16) -> i16 !{unsafe} {
     return unsafe { *p };
 }
 
-fn test_narrow_store() {
+fn test_narrow_store() !{unsafe} {
     let mut bytes: [u8; 4] align(32) = {1, 2, 3, 4};
     let mut halves: [i16; 2] align(32) = {1, 7};
     let mut small: [{1..<9 as u8}; 4] align(32) = {2, 2, 2, 2};
     let mut plain: [u8; 4] = {1, 2, 3, 4};
-    put_u8(bytes, 9);
-    put_i16(halves, -5);
-    put_small(small);
-    put_at(&plain[0], 8);
+    // Each argument is a local array of this function.
+    unsafe {
+        put_u8(bytes, 9);
+        put_i16(halves, -5);
+        put_small(small);
+        put_at(&plain[0], 8);
+    }
     for i: usize in 0..<4 {
         uart_print(bytes[i]);
         uart_puts(" ");
@@ -73,7 +75,7 @@ fn test_narrow_store() {
         uart_puts(" ");
     }
     uart_puts("\r\n");
-    uart_print(get_i16(halves) as i32);
+    uart_print(unsafe { get_i16(halves) } as i32);
     uart_puts(" ");
     uart_print(halves[1] as i32);
     uart_puts(" ");
@@ -82,15 +84,16 @@ fn test_narrow_store() {
     uart_puts("\r\n");
 }
 
-fn test_align_ptr_proof() {
+fn test_align_ptr_proof() !{unsafe} {
     let mut bufs: [u8; 128] align(32);  // SLOT_COUNT * SLOT_SIZE bytes
     zero_fill(bufs as []u8);
     for i: isize in 0..<ALIGN_SLOT_COUNT {
-        touch_slot(bufs + i * ALIGN_SLOT_SIZE, (i as u8) + 10);
+        // Slot i of the array above, with i below the slot count.
+        unsafe { touch_slot(bufs + i * ALIGN_SLOT_SIZE, (i as u8) + 10); }
     }
 
     for i: isize in 0..<ALIGN_SLOT_COUNT {
-        uart_print(read_slot(bufs + i * ALIGN_SLOT_SIZE));
+        uart_print(unsafe { read_slot(bufs + i * ALIGN_SLOT_SIZE) });
         uart_puts(" ");
     }
     uart_puts("\r\n");

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Controls for scripts/check_raw_parameters.py (GitHub issue #2137)."""
 
-from check_raw_parameters import problems
+from check_raw_parameters import problems, source_files
 from pass_line import CaseCount, report_pass
 
 CASES = CaseCount()
@@ -36,6 +36,14 @@ expect("unsafe fn put(text: *u8) {}\n", ROW, "remove the row")
 expect("", ROW, "remove the row")
 expect("fn put(text: *u8) {}\n", ROW + ROW, "two rows")
 expect("fn put(text: *u8) {}\n", f"{PATH}\tput\ttext\t\n", "a row is")
+
+# Both trees are scanned, the template too.
+CASES.note()
+paths = {str(path) for path in source_files()}
+for wanted in ("kernel/mm/page.tkb", "linux_user/mem/mem.tkb",
+               "linux_user/pool_space_replay/region_replay.tkb.in"):
+    if wanted not in paths:
+        raise SystemExit(f"not scanned: {wanted}")
 
 report_pass("raw-parameters controls",
             "a new, changed or marked raw pointer parameter and a stale, double or "

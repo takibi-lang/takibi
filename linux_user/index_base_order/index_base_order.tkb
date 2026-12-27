@@ -100,9 +100,9 @@ fn field_index(h: &mut Holder) -> {0..<4 as usize} {
     h.s = second(); return 1;
 }
 fn field_value(h: &mut Holder) -> u8 { field_index(h); return 9; }
-// Raw writes (#2158): the callers pass the address of a local slice.
-fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} !{unsafe} { unsafe { *s = second(); } return 1; }
-fn local_value(s: *[u8; 4..]) -> u8 { local_index(s); return 9; }
+// Unsafe, with the next: the caller shows that `s` points to a live slice.
+unsafe fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} !{unsafe} { unsafe { *s = second(); } return 1; }
+unsafe fn local_value(s: *[u8; 4..]) -> u8 { unsafe { local_index(s); } return 9; }
 
 fn holder_reset(h: &mut Holder) { reset(); h.s = first(); }
 
@@ -116,11 +116,11 @@ fn slices() {
     holder_reset(&holder); holder.s[field_index(&holder)] += 5; show_store("slice field compound");
 
     let mut s: [u8; 4..] = first();
-    reset(); show_read("local slice load", s[local_index(&s)]);
+    reset(); show_read("local slice load", s[unsafe { local_index(&s) }]);
     s = first();
-    reset(); s[local_index(&s)] = 9; show_store("local slice store, index");
+    reset(); s[unsafe { local_index(&s) }] = 9; show_store("local slice store, index");
     s = first();
-    reset(); s[1] = local_value(&s); show_store("local slice store, value");
+    reset(); s[1] = unsafe { local_value(&s) }; show_store("local slice store, value");
 
     holder_reset(&holder);
     let part = holder.s[field_index(&holder)..<4];
@@ -150,22 +150,23 @@ fn elements() {
 
 // -- The proof and the access use one slice, a copy of `s` that `q` cannot
 // reach. `q` is made before the test.
-fn shrink(s: *[]Row) -> {0..<8 as usize} !{unsafe} { unsafe { *s = rows_short(); } return 6; }
+// Unsafe: the caller shows that `s` points to a live slice.
+unsafe fn shrink(s: *[]Row) -> {0..<8 as usize} !{unsafe} { unsafe { *s = rows_short(); } return 6; }
 fn min_length() {
     let long = rows_long();
     for i: usize in 0..<8 { long[i].n = 7; }
     let mut s: []Row = rows_long();
     let q: *[]Row = &s;
     let load: []Row = s;
-    if (load.len >= 8) { show_read("min-length load", load[shrink(q)].n); }
+    if (load.len >= 8) { show_read("min-length load", load[unsafe { shrink(q) }].n); }
     s = rows_long();
     let store: []Row = s;
-    if (store.len >= 8) { store[shrink(q)].n = 9; }
+    if (store.len >= 8) { store[unsafe { shrink(q) }].n = 9; }
     show_read("min-length store", long[6].n);
     s = rows_long();
     long[6].n = 7;
     let address: []Row = s;
-    if (address.len >= 8) { row_set(&address[shrink(q)]); }
+    if (address.len >= 8) { row_set(&address[unsafe { shrink(q) }]); }
     show_read("min-length address", long[6].n);
 }
 

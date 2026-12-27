@@ -18,10 +18,9 @@ fn my_memcpy(dst: borrow uninit [u8; 5..], src: borrow [const u8; 5..],
     }
 }
 
-fn print_buf(p: *u8, n: isize) !{unsafe} {
-    for i in 0..<n {
-        // The callers pass `n` bytes.
-        uart_putc(unsafe { p[i] });
+fn print_buf(p: borrow [const u8; 5..], n: {0..<6 as usize}) {
+    for i: usize in 0..<n {
+        uart_putc(p[i]);
     }
 }
 
@@ -29,10 +28,11 @@ fn print_buf(p: *u8, n: isize) !{unsafe} {
 // also with a constant length.
 let mut compares: AtomicWord;
 
-noinline fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} !{unsafe} {
+// Unsafe: the caller shows that `a` and `b` are each the first of `n` readable
+// bytes.
+noinline unsafe fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} !{unsafe} {
     atomic_word_fetch_add(&compares, 1);
     for i: usize in 0..<n {
-        // The callers pass `n` bytes on both sides.
         if (unsafe { a[i as isize] } != unsafe { b[i as isize] }) {
             return 1;
         }
@@ -40,11 +40,11 @@ noinline fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} !{unsafe} {
     return 0;
 }
 
-fn test_memcmp(a: *u8, b: *u8) !{unsafe} {
-    let same: i32 = memcmp(a, b, 1);
-    // Raw writes (#2158): the caller passes its own array.
+// Unsafe: the caller shows that `a` and `b` each point to a writable byte.
+unsafe fn test_memcmp(a: *u8, b: *u8) !{unsafe} {
+    let same: i32 = unsafe { memcmp(a, b, 1) };
     unsafe { b[0] = 'z'; }
-    let differ: i32 = memcmp(a, b, 1);
+    let differ: i32 = unsafe { memcmp(a, b, 1) };
     uart_puts("memcmp: ");
     uart_print(same);
     uart_puts(" ");
@@ -54,7 +54,7 @@ fn test_memcmp(a: *u8, b: *u8) !{unsafe} {
     uart_puts("\r\n");
 }
 
-fn test_mem() {
+fn test_mem() !{unsafe} {
     uart_puts("=== memset/memcpy test ===\r\n");
 
     let mut buf_a: [u8; 5];
@@ -62,15 +62,16 @@ fn test_mem() {
 
     my_memset(buf_a as []u8, 'A', 5);
     uart_puts("memset: ");
-    print_buf(buf_a, 5);
+    print_buf(buf_a as []const u8, 5);
     uart_puts("\r\n");
 
     my_memcpy(buf_b as []u8, buf_a as []const u8, 5);
     uart_puts("memcpy: ");
-    print_buf(buf_b, 5);
+    print_buf(buf_b as []const u8, 5);
     uart_puts("\r\n");
 
-    test_memcmp(buf_a, buf_b);
+    // Each is a local array of 5 bytes.
+    unsafe { test_memcmp(buf_a, buf_b); }
 
     uart_puts("done\r\n");
 }
