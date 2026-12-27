@@ -1,0 +1,15 @@
+// PSCI CPU_ON's return value as the answer neutral code takes
+// (kernel/lib/boot_facts.tkb, GitHub issue #2694). QEMU's `virt` and
+// Raspberry Pi 5 call PSCI through different conduits and read its answer the
+// same way.
+use "kernel/lib/boot_facts.tkb";
+
+// `status` is the register CPU_ON returns: 0 is SUCCESS. INVALID_PARAMETERS,
+// -2, means the target names no CPU this machine has -- QEMU given `-smp 2`
+// answers it for cores 2 and 3. Every other value is a failed start whose
+// target may still come up.
+fn psci_cpu_on_answer(status: usize) -> CpuStartAnswer {
+    if (status == 0) { return CpuStartAnswer::Started; }
+    if (status == ~(1 as usize)) { return CpuStartAnswer::Absent; }
+    return CpuStartAnswer::Failed;
+}

@@ -1,11 +1,13 @@
-// What the platform tells neutral code at boot (GitHub issue #2692): the
-// memory the kernel may use, the ranges inside it that must never be handed
-// out, and one seed for the keys made at boot.
+// What the platform tells neutral code at boot: the memory the kernel may
+// use, the ranges inside it that must never be handed out, one seed for the
+// keys made at boot (GitHub issue #2692), and what starting a CPU answered
+// (#2694).
 //
 // The platform fills these from whatever its firmware gives it (the arm64
 // and riscv32 platforms read a Device Tree, kernel/platform/fdt_boot.tkb);
 // neutral code reads only these types, and
-// scripts/check_fdt_platform_only.py keeps it so.
+// scripts/check_fdt_platform_only.py keeps it so. PSCI's own values stay in
+// kernel/platform/psci.tkb.
 //
 // Current limitations (2026-12-27). Keep this list current as call sites
 // change.
@@ -54,6 +56,15 @@ must_use variant BootMemoryRangeResult {
 must_use variant BootReserveResult {
     Reserved;
     Full;
+}
+
+// What asking the platform to start a CPU answered. Absent: this machine has
+// no such CPU, so it can never run. Failed: the request failed, and whether
+// the CPU runs is not known.
+variant CpuStartAnswer {
+    Started;
+    Absent;
+    Failed;
 }
 
 struct BootSeedWords {

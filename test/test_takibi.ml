@@ -41546,6 +41546,22 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
     | _ -> false) (parse_here source) in
   Alcotest.(check int) "all production machine declarations extracted" 39
     (List.length boundary);
+  (* #2694: what a CPU start answers, and the reading of PSCI's status that
+     both platforms' issuers call. *)
+  let declared file wanted =
+    let path = List.find Sys.file_exists ["../" ^ file; file] in
+    let channel = open_in_bin path in
+    let text = Fun.protect ~finally:(fun () -> close_in channel)
+        (fun () -> really_input_string channel (in_channel_length channel)) in
+    List.filter (function
+      | Ast.FuncDef f -> f.name = wanted
+      | Ast.VariantDef (name, _, _, _, _) -> name = wanted
+      | _ -> false) (parse_here text) in
+  let answers =
+    declared "kernel/lib/boot_facts.tkb" "CpuStartAnswer"
+    @ declared "kernel/platform/psci.tkb" "psci_cpu_on_answer" in
+  Alcotest.(check int) "the CPU start answer and its PSCI reading extracted" 2
+    (List.length answers);
   let platform_path = "kernel/platform/" ^ platform ^ "/boot.tkb" in
   let path = List.find Sys.file_exists ["../" ^ platform_path; platform_path] in
   let channel = open_in_bin path in
@@ -41594,7 +41610,7 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
   |} ^ code) in
   Ir_check.infer_program (Declared_type_resolver.run
     (Monomorphize.run (Dma_fixed_record.run
-      (Publish_record.run (primitives @ boundary @ issuers @ mutations @ harness)))))
+      (Publish_record.run (primitives @ answers @ boundary @ issuers @ mutations @ harness)))))
 
 (* #1164: DDB's lock-free NIC RX-pending look takes the whole-machine stop in
    both drivers. Each case compiles the driver's real signature, so dropping
@@ -41693,7 +41709,9 @@ let production_machine_boundary_tests =
     bad "production start rejects retained full stop" "live CpuParticipants witness" (full {|
       match cpu_start_reserve(1) {
         CpuStartResult::Busy => {}
-        CpuStartResult::Reserved(start) => { cpu_start_finish(start, 0); }
+        CpuStartResult::Reserved(start) => {
+          cpu_start_finish(start, CpuStartAnswer::Started);
+        }
       }
     |});
     bad "production full release rejects a loan that is used later" "live CpuParticipants witness" {|
@@ -41718,13 +41736,13 @@ let production_machine_boundary_tests =
       }
     |});
     good "production start requires reservation and finishes" {|
-      fn firmware(start: borrow CpuStart[&kernel_world_stop]) -> usize {
-        let core = cpu_start_core(start); return 0;
+      fn firmware(start: borrow CpuStart[&kernel_world_stop]) -> CpuStartAnswer {
+        let core = cpu_start_core(start); return CpuStartAnswer::Started;
       }
       fn probe() { match cpu_start_reserve(1) {
         CpuStartResult::Busy => {}
         CpuStartResult::Reserved(start) => {
-          let status = firmware(start); cpu_start_finish(start, status);
+          let answer = firmware(start); cpu_start_finish(start, answer);
         }
       } }
     |};
@@ -41802,7 +41820,7 @@ let production_machine_boundary_tests =
       fn probe() { match cpu_start_reserve(1) {
         CpuStartResult::Busy => {}
         CpuStartResult::Reserved(start) => {
-          msr_daifclr_irq(); cpu_start_finish(start, 0);
+          msr_daifclr_irq(); cpu_start_finish(start, CpuStartAnswer::Started);
         }
       } }
     |};
@@ -41862,7 +41880,8 @@ let production_machine_boundary_tests =
       fn probe() { match cpu_start_reserve(1) {
         CpuStartResult::Busy => {}
         CpuStartResult::Reserved(start) => {
-          world_stop_resume(&kernel_world_stop); cpu_start_finish(start, 0);
+          world_stop_resume(&kernel_world_stop);
+          cpu_start_finish(start, CpuStartAnswer::Started);
         }
       } }
     |};

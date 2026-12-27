@@ -4,6 +4,7 @@
  (alias test_takibi_inputs)
  (deps %{exe:../bin/main.exe} plain_global_tests.tsv declaration_examples.txt ../kernel/lib/occupancy.tkb ../kernel/platform/qemu/boot.tkb
        ../kernel/platform/rpi5/boot.tkb ../kernel/kernel/process.tkb
+       ../kernel/lib/boot_facts.tkb ../kernel/platform/psci.tkb
        ../kernel/fs/elf64.tkb ../kernel/lib/peer_tick_window.tkb
        ../kernel/lib/boot_once.tkb ../kernel/lib/task_mutex.tkb ../kernel/printk/log.tkb
        ../kernel/drivers/serial/terminal.tkb

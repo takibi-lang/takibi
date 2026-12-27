@@ -59,11 +59,12 @@ fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) !{unsafe} {
     random_key_init(phase, platform_boot_seed());
 }
 
-// The answer of a PSCI that knows no such CPU, which is what the caller and
-// cpu_start_finish take it for.
-fn kernel_secondary_boot_cpu_on(start: CpuStart[&kernel_world_stop]) -> usize {
-    cpu_start_finish(start, PSCI_RET_INVALID_PARAMETERS);
-    return PSCI_RET_INVALID_PARAMETERS;
+// No hart is started yet (kernel/arch/riscv/kernel/secondary.tkb), so each is
+// Absent to the caller and to cpu_start_finish.
+fn kernel_secondary_boot_cpu_on(start: CpuStart[&kernel_world_stop])
+        -> CpuStartAnswer {
+    cpu_start_finish(start, CpuStartAnswer::Absent);
+    return CpuStartAnswer::Absent;
 }
 
 fn kernel_platform_root_device() -> KernelBlockDeviceResult {

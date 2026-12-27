@@ -10,6 +10,7 @@ use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
 use "kernel/lib/boot_facts.tkb";
 use "kernel/platform/fdt_boot.tkb";
+use "kernel/platform/psci.tkb";
 use "kernel/init/secondary_boot.tkb";
 use "kernel/kernel/idle.tkb";
 use "kernel/kernel/tick.tkb";
@@ -63,10 +64,10 @@ inline fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} {
 // path. This one call is what differs; kernel/init/secondary_boot.tkb waits
 // for the core and reports it.
 fn kernel_secondary_boot_cpu_on(start: CpuStart[&kernel_world_stop])
-        -> usize {
-    let status: usize = qemu_psci_cpu_on(start);
-    cpu_start_finish(start, status);
-    return status;
+        -> CpuStartAnswer {
+    let answer: CpuStartAnswer = psci_cpu_on_answer(qemu_psci_cpu_on(start));
+    cpu_start_finish(start, answer);
+    return answer;
 }
 
 // GitHub issue #837: the link comes up, and its one capability is stored,

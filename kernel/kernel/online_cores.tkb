@@ -16,13 +16,15 @@
 
 use "kernel/arch/@/kernel/barrier.tkb";
 use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/boot_facts.tkb";
 use "kernel/lib/execution_model.tkb";
 
-// Core 0's PSCI authority for the contiguous online prefix. A successful
-// CPU_ON joins the prefix before the target publishes its Takibi handshake.
+// Core 0's start authority for the contiguous online prefix. A CPU whose
+// start answered Started joins the prefix before it publishes its Takibi
+// handshake.
 // This is deliberately conservative: if that CPU faults during entry, a
 // later scheduler admission is conservative. World-stop membership is
-// independently reserved before CPU_ON, including uncertain status values.
+// independently reserved before CPU_ON, including uncertain answers.
 // CPU 0 is the sole boot writer, through the closed report/attempt caller
 // chain in allowed_callers.tsv. The load is acquire and the store release;
 // an observing acquire orders prior boot-core writes when it reads that
@@ -49,9 +51,14 @@ fn kernel_online_cores_reset() {
 // the later CPU reserved but not schedulable until the representation grows
 // into a mask.
 fn kernel_online_core_note_cpu_on(
-        core: {0..<KERNEL_MAX_CORES as usize}, status: usize) {
+        core: {0..<KERNEL_MAX_CORES as usize}, answer: CpuStartAnswer) {
+    let started: bool = match answer {
+        CpuStartAnswer::Started => { true }
+        CpuStartAnswer::Absent => { false }
+        CpuStartAnswer::Failed => { false }
+    };
     let online: usize = atomic_word_load(&kernel_online_cores);
-    if (status == 0 && core == online && online < KERNEL_MAX_CORES) {
+    if (started && core == online && online < KERNEL_MAX_CORES) {
         atomic_word_store(&kernel_online_cores, online + 1);
     }
 }

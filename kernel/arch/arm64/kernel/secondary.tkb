@@ -37,6 +37,11 @@ use "kernel/arch/arm64/kernel/timer.tkb";
 // every non-boot core reserved by KERNEL_MAX_CORES.
 const SECONDARY_CORE_ID: usize = 1;
 
+// What the boot report calls the way a CPU was entered: PSCI CPU_ON, into EL1.
+fn kernel_secondary_boot_entry_name() -> []const u8 {
+    return bs"psci+el1";
+}
+
 // One handshake word per possible secondary. Core 0 polls the target core's
 // slot to know it reached compiled Takibi.
 //

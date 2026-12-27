@@ -21,6 +21,7 @@ use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
 use "kernel/lib/boot_facts.tkb";
 use "kernel/platform/fdt_boot.tkb";
+use "kernel/platform/psci.tkb";
 use "kernel/platform/rpi5/usb_provision.tkb";
 use "kernel/init/secondary_boot.tkb";
 use "kernel/kernel/idle.tkb";
@@ -60,10 +61,10 @@ private fn rpi5_psci_cpu_on(start: borrow CpuStart[&kernel_world_stop])
 // context value, 0x190 + N, is what the core checks before it publishes, so
 // a coincidental stale write cannot pass for a start.
 fn kernel_secondary_boot_cpu_on(start: CpuStart[&kernel_world_stop])
-        -> usize {
-    let status: usize = rpi5_psci_cpu_on(start);
-    cpu_start_finish(start, status);
-    return status;
+        -> CpuStartAnswer {
+    let answer: CpuStartAnswer = psci_cpu_on_answer(rpi5_psci_cpu_on(start));
+    cpu_start_finish(start, answer);
+    return answer;
 }
 
 // GitHub issue #837: the link comes up, and its one capability is stored,

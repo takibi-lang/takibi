@@ -10,9 +10,10 @@
 // function.
 //
 // What genuinely differs is one call. QEMU uses Aff0 target numbering and HVC
-// for PSCI; RPi5 uses Aff1 and SMC. So each platform keeps its own
-// kernel_secondary_boot_cpu_on(core), which makes that call and returns the
-// status; the wait, the four outcomes and the reporting are shared.
+// for PSCI; RPi5 uses Aff1 and SMC; riscv32 starts no hart. So each platform
+// keeps its own kernel_secondary_boot_cpu_on(start), which makes that call and
+// returns a CpuStartAnswer (GitHub issue #2694); the wait, the outcomes and
+// the reporting are shared, and the architecture names how it enters a CPU.
 //
 // The deadline is one second of the architected counter, and it is what
 // separates NotStarted from a core that simply has not answered yet. The
@@ -20,33 +21,31 @@
 // second between its read of the state and its read of the clock (under QEMU
 // a vCPU is a host thread, GitHub issue #1946), and a core that answered
 // meanwhile did start.
+use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/printk/log.tkb";
 use "kernel/kernel/irq_counts.tkb";
+use "kernel/lib/boot_facts.tkb";
 use "kernel/lib/occupancy.tkb";
 
 must_use variant SecondaryBootResult {
     Started;
     Busy;
     NotPresent;
-    UnexpectedStatus(usize);
-    NotStarted(usize);
+    StartedAfterFailure;
+    NotStarted;
 }
 
-// PSCI's INVALID_PARAMETERS, -2, as the register CPU_ON returns it. For
-// CPU_ON it means the target names no CPU this machine has -- QEMU given
-// `-smp 2` answers it for cores 2 and 3 -- so there is nothing to wait for.
-let PSCI_RET_INVALID_PARAMETERS: usize = 0 - 2;
-
 // Wait for one secondary to publish its boot state, then say what happened.
-// `status` is what the platform's own PSCI CPU_ON returned: a core that comes
-// up anyway after a nonzero status is a different finding from one that never
-// comes up, and both are different from success. A core PSCI says does not
-// exist is the fourth answer, and the only one that does not wait out the
-// deadline.
+// `answer` is what the platform's own start call returned: a core that comes
+// up anyway after a Failed answer is a different finding from one that never
+// comes up, and both are different from success. An Absent core is the only
+// one that does not wait out the deadline.
 fn kernel_secondary_boot_await(core: {0..<KERNEL_MAX_CORES as usize},
-                               status: usize) -> SecondaryBootResult {
-    if (status == PSCI_RET_INVALID_PARAMETERS) {
-        return SecondaryBootResult::NotPresent;
+                               answer: CpuStartAnswer) -> SecondaryBootResult {
+    match answer {
+        CpuStartAnswer::Absent => { return SecondaryBootResult::NotPresent; }
+        CpuStartAnswer::Started => {}
+        CpuStartAnswer::Failed => {}
     }
     let start: u64 = counter_read();
     let deadline_ticks: u64 = counter_frequency();
@@ -55,12 +54,15 @@ fn kernel_secondary_boot_await(core: {0..<KERNEL_MAX_CORES as usize},
         if (kernel_secondary_boot_state_value_for(core) == 0x100 + core) { break; }
     }
     if (kernel_secondary_boot_state_value_for(core) != 0x100 + core) {
-        return SecondaryBootResult::NotStarted(status);
+        return SecondaryBootResult::NotStarted;
     }
-    if (status == 0) {
-        return SecondaryBootResult::Started;
+    match answer {
+        CpuStartAnswer::Started => { return SecondaryBootResult::Started; }
+        CpuStartAnswer::Failed => {
+            return SecondaryBootResult::StartedAfterFailure;
+        }
+        CpuStartAnswer::Absent => { return SecondaryBootResult::NotPresent; }
     }
-    return SecondaryBootResult::UnexpectedStatus(status);
 }
 
 // Every core the build reserves storage for, one at a time, each verified
@@ -72,9 +74,9 @@ private fn kernel_secondary_boot_attempt(core: {0..<KERNEL_MAX_CORES as usize})
     match cpu_start_reserve(core) {
         CpuStartResult::Busy => { return SecondaryBootResult::Busy; }
         CpuStartResult::Reserved(start) => {
-            let status: usize = kernel_secondary_boot_cpu_on(start);
-            kernel_online_core_note_cpu_on(core, status);
-            return kernel_secondary_boot_await(core, status);
+            let answer: CpuStartAnswer = kernel_secondary_boot_cpu_on(start);
+            kernel_online_core_note_cpu_on(core, answer);
+            return kernel_secondary_boot_await(core, answer);
         }
     }
 }
@@ -97,7 +99,9 @@ fn kernel_secondary_boot_report() -> bool !{logs, unsafe} {
                 // assertion that replaces it is the one that could not be
                 // made before.
                 if (secondary_ticks_independent_for(core)) {
-                    kernel_boot_log(" psci+el1+takibi+own-timer ok\n");
+                    kernel_boot_log(" ");
+                    kernel_boot_log_text(kernel_secondary_boot_entry_name());
+                    kernel_boot_log("+takibi+own-timer ok\n");
                 } else {
                     kernel_boot_log(" idle but no ticks\n");
                 }
@@ -106,10 +110,10 @@ fn kernel_secondary_boot_report() -> bool !{logs, unsafe} {
             SecondaryBootResult::NotPresent => {
                 kernel_boot_log(" not present\n");
             }
-            SecondaryBootResult::UnexpectedStatus(unexpected) => {
-                kernel_boot_log(" unexpected psci status\n");
+            SecondaryBootResult::StartedAfterFailure => {
+                kernel_boot_log(" unexpected start status\n");
             }
-            SecondaryBootResult::NotStarted(not_started) => {
+            SecondaryBootResult::NotStarted => {
                 kernel_boot_log(" failed\n");
             }
         }

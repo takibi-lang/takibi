@@ -55,9 +55,14 @@ ONLINE_CLEAR = """fn kernel_online_cores_reset() {
     atomic_word_store(&kernel_online_cores, 1);
 }"""
 ONLINE_NOTE = """fn kernel_online_core_note_cpu_on(
-        core: {0..<KERNEL_MAX_CORES as usize}, status: usize) {
+        core: {0..<KERNEL_MAX_CORES as usize}, answer: CpuStartAnswer) {
+    let started: bool = match answer {
+        CpuStartAnswer::Started => { true }
+        CpuStartAnswer::Absent => { false }
+        CpuStartAnswer::Failed => { false }
+    };
     let online: usize = atomic_word_load(&kernel_online_cores);
-    if (status == 0 && core == online && online < KERNEL_MAX_CORES) {
+    if (started && core == online && online < KERNEL_MAX_CORES) {
         atomic_word_store(&kernel_online_cores, online + 1);
     }
 }"""

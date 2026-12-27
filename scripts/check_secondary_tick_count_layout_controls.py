@@ -68,7 +68,8 @@ def main():
     callers = (REPO / "scripts/allowed_callers.tsv").read_text()
     for old, new in (
             ("kernel_online_cores: AtomicWord", "kernel_online_cores: io usize"),
-            ("status == 0 &&", "status != 0 &&"),
+            ("started && core", "started == false && core"),
+            ("Failed => { false }", "Failed => { true }"),
             ("atomic_word_store(&kernel_online_cores, online + 1);", "kernel_online_cores = online + 1;"),
             ("core == online &&", "core >= online &&"),
             ("online < KERNEL_MAX_CORES", "online <= KERNEL_MAX_CORES"),

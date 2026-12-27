@@ -238,12 +238,8 @@ ref	kernel/init/ext2_fixture.tkb	kernel_syscall_ext2_configure	fn	kernel/kernel/
 ref	kernel/init/ext2_fixture.tkb	kernel_syscall_filesystem_configured_probe	fn	kernel/kernel/syscall.tkb
 ref	kernel/init/ext2_fixture.tkb	virtio_blk_timeout_count	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/init/ext2_fixture.tkb	virtio_blk_timeout_last_snapshot	fn	kernel/drivers/block/virtio_blk.tkb
-ref	kernel/init/secondary_boot.tkb	SECONDARY_CORE_ID	const	kernel/arch/arm64/kernel/secondary.tkb
 ref	kernel/init/secondary_boot.tkb	kernel_secondary_boot_cpu_on	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/init/secondary_boot.tkb	kernel_secondary_boot_cpu_on	fn	kernel/platform/rpi5/boot.tkb
-ref	kernel/init/secondary_boot.tkb	kernel_secondary_boot_state_clear	fn	kernel/arch/arm64/kernel/secondary.tkb
-ref	kernel/init/secondary_boot.tkb	kernel_secondary_boot_state_value_for	fn	kernel/arch/arm64/kernel/secondary.tkb
-ref	kernel/init/secondary_boot.tkb	secondary_ticks_independent_for	fn	kernel/arch/arm64/kernel/secondary.tkb
 ref	kernel/init/test_driver.tkb	contention_probes	fn	kernel/init/contention_probes.tkb
 ref	kernel/init/test_driver.tkb	disk_command_count	fn	kernel/platform/qemu/usb_disk_absent.tkb
 ref	kernel/init/test_driver.tkb	disk_command_count	fn	kernel/platform/rpi5/usb_xhci.tkb

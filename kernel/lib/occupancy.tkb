@@ -552,16 +552,21 @@ fn cpu_start_core(start: borrow CpuStart[id]) -> {0..<KERNEL_MAX_CORES as usize}
     return start.core;
 }
 
-// Only PSCI INVALID_PARAMETERS establishes that this newly reserved target
-// does not exist. Success, timeout, and every uncertain status keep it in the
-// possible set, even before its Takibi handshake. Never remove an old member.
-fn cpu_start_finish(start: sink CpuStart[&kernel_world_stop], status: usize)
-        !{unsafe} {
+// Only an Absent answer establishes that this newly reserved target does not
+// exist. Started, Failed and a missing handshake keep it in the possible set.
+// Never remove an old member.
+fn cpu_start_finish(start: sink CpuStart[&kernel_world_stop],
+                    answer: CpuStartAnswer) !{unsafe} {
     let core: usize = start.core;
     let was_present: bool = start.was_present;
     let irq_flags: usize = start.irq_flags;
     cpu_start_end(start);
-    if (status == ~(1 as usize) && was_present == false) {
+    let absent: bool = match answer {
+        CpuStartAnswer::Absent => { true }
+        CpuStartAnswer::Started => { false }
+        CpuStartAnswer::Failed => { false }
+    };
+    if (absent && was_present == false) {
         let mask: usize = atomic_word_load(&kernel_world_stop.participants);
         atomic_word_store(&kernel_world_stop.participants, mask & ~(1 << core));
     }

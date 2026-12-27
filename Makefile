@@ -534,6 +534,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/boot/cpu.tkb \
 	kernel/lib/boot_facts.tkb \
 	kernel/platform/fdt_boot.tkb \
+	kernel/platform/psci.tkb \
 	kernel/arch/arm64/kernel/user_abi_current.tkb \
 	kernel/arch/arm64/kernel/syscall_number.tkb \
 	kernel/arch/arm64/kernel/syscall_entry.tkb \

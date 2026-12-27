@@ -15,6 +15,12 @@ use "kernel/mm/process_image.tkb";
 
 const SECONDARY_CORE_ID: usize = 1;
 
+// What the boot report calls the way a CPU was entered. No hart is started,
+// so this is never printed.
+fn kernel_secondary_boot_entry_name() -> []const u8 {
+    return bs"sbi";
+}
+
 fn secondary_main(hartid: usize) {}
 
 fn kernel_secondary_boot_state_clear() !{unsafe} {
