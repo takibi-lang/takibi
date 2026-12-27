@@ -3842,3 +3842,10 @@ bytes of BSS. The production image of riscv32 is new: 1310761 bytes of text and
 1308968 of BSS with its file system inside. The deepest paths are 7072 bytes
 (QEMU), 6976 (RPi5) and 8592 (both debug kernels), within their budgets. The join
 adds no pool, allocation class or lifetime. Adopted.
+
+## 2026-12-27 D5200: the park target check in kernelbuild (reuse)
+
+The Makefile adds one line to the QEMU gdb-helper-names rule, which runs
+scripts/buildcheck_gdb_park_target.py on the linked debug kernel. No compile or
+link command changes, so every image is as the record of 772fdd51 measured it.
+
