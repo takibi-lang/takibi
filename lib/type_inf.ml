@@ -15610,7 +15610,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     List.fold_left (fun (i, lending) (_, ty) ->
       i + 1,
       match ty with
-      | Some (Ast.TypeBorrowMut _) ->
+      | Some ((Ast.TypeBorrowMut _)
+          [@catch_all "the mode is asked, not what is lent"]) ->
           StringMap.update name (fun positions ->
             Some (i :: Option.value positions ~default:[])) lending
       | _ -> lending) (0, lending) params |> snd
