@@ -82,10 +82,17 @@ must_use variant Amd64TableStep {
     ForeignTable;
 }
 
-fn amd64_pt_init(tables: borrow uninit &mut Amd64PageTables, physical: u64) {
-    zero_fill(tables);
+private fn amd64_pt_clear_page(tables: &mut Amd64PageTables,
+                               page: {0..<64 as usize}) {
+    for slot: usize in 0..<512 { tables.words[page * 512 + slot] = 0; }
+}
+
+// An empty set of tables. A page is cleared when it is handed out: a
+// zero_fill of the whole pool is one store for each of its words.
+fn amd64_pt_init(tables: &mut Amd64PageTables, physical: u64) {
     tables.physical = physical;
     tables.used = 1;
+    amd64_pt_clear_page(tables, 0);
 }
 
 // What CR3 takes.
@@ -119,6 +126,7 @@ private fn amd64_pt_child(tables: &mut Amd64PageTables,
     if ((entry & AMD64_PTE_PRESENT) == 0) {
         let free: usize = tables.used;
         if (free >= AMD64_PT_POOL_PAGES) { return Amd64TableStep::OutOfTables; }
+        amd64_pt_clear_page(tables, free);
         tables.used = free + 1;
         tables.words[word] =
             (tables.physical + (free as u64) * AMD64_PT_PAGE_BYTES) |

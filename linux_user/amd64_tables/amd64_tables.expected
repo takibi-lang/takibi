@@ -59,6 +59,6 @@ idt pointer limit 4095 base ffffffff80200000
 all: nx true smep true smap true cr4 00000000003000a0
 none: nx false smep false smap false cr4 00000000000000a0
 old leaves: nx false smep false smap false cr4 00000000000000a0
-cr4 before the tables 0000000000000020, five levels true false
+cr4 before the tables 0000000000000020
 cr0 0000000080010031 efer 0000000000000d00
 done

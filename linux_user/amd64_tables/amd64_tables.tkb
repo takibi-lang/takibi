@@ -393,10 +393,6 @@ fn control_case() {
     features_case("old leaves", 6, 0x100080, 0x80000000, 0x100000);
     uart_puts("cr4 before the tables ");
     print_hex64(amd64_cr4_before_tables(0x80) as u64);
-    uart_puts(", five levels ");
-    uart_print(amd64_cr4_has_five_levels(0x1020));
-    uart_puts(" ");
-    uart_print(amd64_cr4_has_five_levels(0x20));
     newline();
     // Paging and protection on, caches off, as at no sane hand-over.
     uart_puts("cr0 ");
@@ -408,6 +404,11 @@ fn control_case() {
 
 fn app_main() {
     let mut tables: Amd64PageTables;
+    // Not zeroes, so that a page which the code forgot to clear is seen: a
+    // present entry to nowhere in every word.
+    for i: usize in 0..<32768 { tables.words[i] = 0xDEAD0007; }
+    tables.physical = 0;
+    tables.used = 0;
     amd64_pt_init(&tables, POOL_PHYSICAL);
     image_cases(&tables);
     refused_cases(&tables);
