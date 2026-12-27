@@ -342,18 +342,6 @@ struct ProcessCredentials {
 // the linear ScheduledProcessOwner/state protocol, stable store, SlotMap,
 // and growable kernel-stack pool remain separate and unchanged in this
 // behavior-preserving consolidation stage.
-// GitHub issue #2154: one record's place on one queue. `queue` is the queue's
-// number plus one, 0 for none; next and prev are records as links (slot | 1),
-// in a ring.
-struct ProcessQueueLink {
-    queue: usize;
-    next: usize;
-    prev: usize;
-}
-const PROCESS_QUEUE_LANES: usize = 2;
-const PROCESS_LANE_STATE: usize = 0;
-const PROCESS_LANE_ITIMER: usize = 1;
-
 struct ProcessRecord {
     // GitHub issue #2135: what the creator writes once: the pid, the start
     // time, whether this is a kernel thread, and the stack's base

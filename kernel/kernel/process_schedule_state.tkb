@@ -18,6 +18,18 @@
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
 
+// GitHub issue #2154: one record's place on one queue. `queue` is the queue's
+// number plus one, 0 for none; next and prev are records as links (slot | 1),
+// in a ring.
+struct ProcessQueueLink {
+    queue: usize;
+    next: usize;
+    prev: usize;
+}
+const PROCESS_QUEUE_LANES: usize = 2;
+const PROCESS_LANE_STATE: usize = 0;
+const PROCESS_LANE_ITIMER: usize = 1;
+
 struct ProcessSchedulePart {
     // GitHub issue #9: sched_setaffinity's mask, one bit per CPU. 0 means
     // the process never set one, which is every online CPU.
@@ -71,19 +83,6 @@ inline fn process_schedule_next(
         cell: borrow &ProcessScheduleCell,
         lane: {0..<PROCESS_QUEUE_LANES as usize}) -> usize {
     return cell.part.queue_links[lane].next;
-}
-
-inline fn process_schedule_prev(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &ProcessScheduleCell,
-        lane: {0..<PROCESS_QUEUE_LANES as usize}) -> usize {
-    return cell.part.queue_links[lane].prev;
-}
-
-inline fn process_schedule_ready_stamp(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &ProcessScheduleCell) -> u64 {
-    return cell.part.ready_stamp;
 }
 
 inline fn process_schedule_set_ready_stamp(
