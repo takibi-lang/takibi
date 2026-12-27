@@ -48,6 +48,7 @@ whether a row has gone quiet or has merely stopped being looked for.
 | `idle but no ticks` | core 2, 1 kernelcheck-qemu-main and 1 of about 7000 bring-up boots, silent for about 5 s, both before guests ran without transparent huge pages; no host-side capture of either, so not explained. A new hit archives `vcpu-schedstat.log`, whose `sys` and `flt` say whether the vCPU was stopped in the host kernel | #1946 | 2026-12-20 |
 | `ash command response` | 1 land.sh allcheck on 34044bd5c (host load 42 to 53); a silence of 45 s at an unrecorded step, no capture kept, so not explained. Since then the limit counts the guest's own ticks, the failure names the step, and the archive has `vcpu-schedstat.log` | #2004 | 2026-12-21 |
 | `race had two winners, so` | 1 land.sh allcheck on 1a5242ac (profile #1339 control); 0 of 2 standalone | #1833 | 2026-12-17 |
+| `the guest never announced its HTTP listener` | 1 land allcheck on 7f93e7892 (race-window 1481-selected-busy, silent for 80 s in peer-mutate's truncate race); 0 of the standalone runs of that window that day | #2733 | 2026-12-27 |
 
 ## Reading a row
 
