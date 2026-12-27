@@ -2881,6 +2881,8 @@ fn address_space_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 
 // Roots, address-space numbers and the TLB.
 fn mmu_init_kernel_identity_tables() !{unsafe};
+// Unsafe, with the next: the caller shows that the root at `root_physical` maps
+// the running kernel and that `asid` is its number.
 unsafe fn kernel_mmu_activate(root_physical: usize, asid: usize) !{unsafe};
 unsafe fn mmu_activate_root(root_physical: usize, asid: usize) !{unsafe};
 fn mmu_init_root(run: borrow PageRunOwner[root_run]) !{unsafe};
@@ -2891,7 +2893,12 @@ fn mmu_tlb_invalidate_all();
 fn mmu_tlb_invalidate_asid(asid: usize);
 
 // The user window's leaf tables and entries. Each takes the physical address of
-// a table; the implementation says what a caller shows about it.
+// a table.
+//
+// Unsafe, each of the eight: the caller shows that the address is that of a live
+// table of that level and, where the operation writes, that nobody else writes
+// it now. Each implementation states the rest (an entry, its root, an empty
+// branch).
 unsafe fn mmu_user_leaf_physical(branch_physical: usize,
         branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize !{unsafe};
 unsafe fn mmu_user_leaf_install(branch_physical: usize,

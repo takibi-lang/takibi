@@ -167,6 +167,8 @@ fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn, u
 // trap.tkb's breakpoint hook (#1892): the frame_interrupted_frame_pointer
 // check runs on QEMU (kernel/tests/riscv32_kernel/boot.tkb); the SoC
 // harness takes the breakpoint only for the trap count.
+// Unsafe, as trap.tkb declares it: only the trap entry's path calls it, with
+// the frame that it saved. This body reads nothing of it.
 unsafe fn riscv_trap_breakpoint_frame(frame_sp: usize) {}
 
 // trap.tkb's stop hook (#1841 slice 21): one hart, and nobody sends a stop.
