@@ -3976,7 +3976,7 @@ fn f(address: usize, bytes: usize) !{unsafe} {
 |} grow
 
 (* The unlocked claim is an `unsafe fn`; without the effect it stands bare. *)
-let claim_2419 effects claim = Printf.sprintf {|
+let claim_2419 ?(wrap = false) effects claim = Printf.sprintf {|
 private region let mut bytes: [u8; 64];
 fn probe() %s {
     let RegionOf(u8)::Taken(memory) = %s else {
@@ -3984,8 +3984,8 @@ fn probe() %s {
     };
     region_release(memory);
 }
-|} effects (if contains_substring effects "unsafe"
-              then "unsafe { " ^ claim ^ "(bytes) }" else claim ^ "(bytes)")
+|} effects (if wrap then "unsafe { " ^ claim ^ "(bytes) }"
+              else claim ^ "(bytes)")
 
 let backing_probe use = Printf.sprintf {|
 private region let mut bytes: [u8; 64];
@@ -7921,7 +7921,7 @@ fn probe() {
   Alcotest.test_case "built-in region: the unlocked claim runs before the MMU"
     `Quick
     (fun () -> ignore (infer_regions
-      (claim_2419 "!{unsafe, mmu_off}" "region_of_unlocked")));
+      (claim_2419 ~wrap:true "!{mmu_off}" "region_of_unlocked")));
 
   Alcotest.test_case "built-in region: the unlocked claim needs unsafe" `Quick
     (expect_region_error "region_of_unlocked claims with a plain load and store"
@@ -36750,7 +36750,7 @@ let function_global_tests =
   let decls = {|fn one() -> u32 { return 1; }
 fn reads(p: *u32) -> u32 !{unsafe} { return unsafe { *p }; }
 fn blocks() !{may_block} {}
-fn hidden() !{unsafe} { blocks(); }
+fn hidden() !{may_block} { blocks(); }
 fn quiet() !{} {}
 fn bounded(n: usize) where n < 4 {}
 struct Row { a: u32; f: fn !{unsafe}() -> void; }
@@ -42874,10 +42874,11 @@ let production_nic_rx_look_tests =
     let start = Option.get (substring_position source
         "\nfn kernel_net_rx_frame_pending(") in
     let tail = String.sub source start (String.length source - start) in
-    let finish = String.index_from tail
-        (Option.get (substring_position tail "!{")) '}' in
+    (* up to the brace that opens the body: an effect list has none before a
+       line end *)
+    let finish = Option.get (substring_position tail "{\n") in
     "variant NetPendingState { Unknown; No; Yes; }\n"
-    ^ String.sub tail 0 (finish + 1) ^ " { return NetPendingState::No; }\n" in
+    ^ String.sub tail 0 finish ^ " { return NetPendingState::No; }\n" in
   let expect_rejected file name message code =
     Alcotest.test_case (file ^ ": " ^ name) `Quick (fun () ->
       let matches message' = contains_substring message' message in
@@ -46570,7 +46571,7 @@ let function_value_effect_tests =
       (fun () ->
         expect_type_error "destination contract does not allow"
           (prefix ^ "fn probe1493() { let callback: fn !{unsafe}(u8) -> void = hidden1493; }") ();
-        expect_ok "fn hidden1493(c: u8) !{unsafe} {}
+        expect_ok "fn hidden1493(c: u8) !{} {}
           fn probe1493() { let callback: fn !{unsafe}(u8) -> void = hidden1493; }" ());
     Alcotest.test_case "inferred writable pointer rows use actual invariance" `Quick
       (expect_type_error "invariant behind writable pointers"
@@ -46601,7 +46602,7 @@ let function_value_effect_tests =
         (prefix ^ "fn probe1493() {
            let mut array: [fn !{unsafe}(u8) -> void; 1] = { hidden1493 }; }"));
     accept "equal actual inferred rows admit writable pointer aliases"
-      (prefix ^ "fn other1493(c: u8) !{unsafe} { wait1493(); }
+      (prefix ^ "fn other1493(c: u8) !{may_block} { wait1493(); }
        fn probe1493() !{unsafe} { let mut first = hidden1493; let mut second = other1493;
          let mut alias = &first; alias = &second; unsafe { *alias = hidden1493; } }");
     accept "actual inferred row matches a written writable pointer row"
@@ -46657,8 +46658,8 @@ let function_value_effect_tests =
        fn probe1493() { let value: bool = true; install1493(hidden1493, value); }";
     reject "generic target monomorphization"
       "fn generic1493(T: type, value: T) !{unsafe} { wait1493(); }
-       fn wrapper1493(value: u8) !{unsafe} { generic1493(value); }
-       fn probe1493() { let callback: fn !{unsafe}(u8) -> void = wrapper1493; }";
+       fn wrapper1493(value: u8) !{locks} { generic1493(value); }
+       fn probe1493() { let callback: fn !{locks}(u8) -> void = wrapper1493; }";
     reject "forward recursive helper closure"
       "fn recursive1493(c: u8) !{unsafe} { other1493(c); }
        fn other1493(c: u8) { recursive1493(c); wait1493(); }
@@ -46666,8 +46667,8 @@ let function_value_effect_tests =
     Alcotest.test_case "unknown indirect hidden by annotated helper" `Quick
       (expect_type_error "cannot verify the explicit destination contract"
         "fn first1493() {} let mut unknown1493: fn() -> void = first1493;
-         fn hidden1493() !{unsafe} { unknown1493(); }
-         fn probe1493() { let callback: fn !{unsafe}() -> void = hidden1493; }");
+         fn hidden1493() !{locks} { unknown1493(); }
+         fn probe1493() { let callback: fn !{locks}() -> void = hidden1493; }");
     accept "reaching unsafe code is no part of a function type"
       "fn raw1493() !{} { let x: u32 = unsafe { 1 }; }
        fn wrapper1493() !{locks} { raw1493(); }
@@ -46675,8 +46676,8 @@ let function_value_effect_tests =
     Alcotest.test_case "hidden no_handler_lock cannot enter unsafe slot" `Quick
       (expect_type_error "destination contract does not allow"
         "extern fn lock1493() !{no_handler_lock};
-         fn wrapper1493() !{unsafe} { unsafe { lock1493(); } }
-         fn probe1493() { let callback: fn !{unsafe}() -> void = wrapper1493; }");
+         fn wrapper1493() !{locks} { unsafe { lock1493(); } }
+         fn probe1493() { let callback: fn !{locks}() -> void = wrapper1493; }");
     accept "transitive effects fit destination"
       (prefix ^ "fn probe1493() {
          let callback: fn !{may_block, unsafe}(u8) -> void = hidden1493; }");
@@ -46688,8 +46689,8 @@ let function_value_effect_tests =
       (prefix ^ "fn probe1493() { let callback: fn(u8) -> void = hidden1493; }");
     accept "hidden no_handler_lock is a subeffect of may_block"
       "extern fn lock1493() !{no_handler_lock};
-       fn wrapper1493() !{unsafe} { unsafe { lock1493(); } }
-       fn probe1493() { let callback: fn !{may_block, unsafe}() -> void = wrapper1493; }";
+       fn wrapper1493() !{locks} { unsafe { lock1493(); } }
+       fn probe1493() { let callback: fn !{may_block, locks}() -> void = wrapper1493; }";
     Alcotest.test_case "an extern has no function value: its call needs unsafe (#2137)" `Quick
       (expect_type_error "extern function 'external1493' cannot be used as a value"
         "extern fn external1493();
@@ -46697,8 +46698,8 @@ let function_value_effect_tests =
     Alcotest.test_case "valid contracted callback erases through LLVM" `Quick
       (expect_codegen_ok
         "fn leaf1493() !{locks} {}
-         fn wrapper1493() !{unsafe} { leaf1493(); }
-         fn use1493(cb: fn !{locks, unsafe}() -> void) { cb(); }
+         fn wrapper1493() !{locks} { leaf1493(); }
+         fn use1493(cb: fn !{locks}() -> void) { cb(); }
          fn probe1493() { let alias = wrapper1493; use1493(alias); }");
   ]
 
@@ -47475,7 +47476,7 @@ let production_uart_registration_tests =
   [
     good "postboot exchange, old snapshot, and reentrant registration" {|
       fn successor(c: u8) !{unsafe} {}
-      fn reentrant(c: u8) !{unsafe} { uart_set_rx_handler(successor); }
+      fn reentrant(c: u8) !{locks} { uart_set_rx_handler(successor); }
       fn irq_probe() !{interrupt, unsafe} { uart_rx_deliver(0); }
       fn probe() !{unsafe} {
         uart_rx_deliver(0);
@@ -53381,7 +53382,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
           let mut pairs: [Pair; 2] align(16) = { { 1, Color::Green }, { 2, Color::Red } };
           let low: i32 = -5;
           let many: usize = N;
-          extern fn outside(p: *u8) -> usize !{unsafe};
+          extern fn outside(p: *u8) -> usize !{logs};
           extern symbol image_end;
           fn main() -> i32 { return 0; }"
           (fun types prog ->
@@ -53399,7 +53400,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
                 "global mut @pairs: [Pair; 2] align 16 = \
                  {{1 u32, Color::Green}, {2 u32, Color::Red}}";
                 "global @low: i32 = -(5 i32)"; "global @many: usize = 3 usize";
-                "extern fn outside(*u8) -> usize !{unsafe}";
+                "extern fn outside(*u8) -> usize !{logs}";
                 "extern symbol image_end"; "entry main" ])));
     Alcotest.test_case "a global that names a mutable or a later one is the program's error" `Quick (fun () ->
       List.iter (fun src -> with_ir src (fun types prog ->

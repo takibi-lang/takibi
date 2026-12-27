@@ -33,7 +33,7 @@ def function_body(code: str, name: str) -> str | None:
     match = re.search(r"\bfn\s+" + name + r"\s*\(", code)
     if match is None:
         return None
-    # Skip an effect annotation such as `!{unsafe}`: its brace is not the body.
+    # Skip an effect annotation such as `!{locks}`: its brace is not the body.
     start = match.end()
     while True:
         start = code.find("{", start)

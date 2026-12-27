@@ -1,5 +1,5 @@
-// --forbid-unsafe must reject a function whose unsafe effect is reachable,
-// even when the boundary is declared with !{unsafe}. The same file builds
+// --forbid-unsafe must reject a function that reaches unsafe code, which the
+// compiler derives from the bodies. The same file builds
 // without the flag, so the flag is what rejects it. Moved from the
 // historical examples/forbid_unsafe_wrong.
 

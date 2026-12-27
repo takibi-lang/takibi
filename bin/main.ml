@@ -168,7 +168,7 @@ let () =
     flag "--allow-trap" Policy (off forbid_trap)
       "accept compiler-inserted trap sites (rejected by default; bring-up only)";
     flag "--forbid-unsafe" Policy (on forbid_unsafe)
-      "reject a reachable unsafe effect";
+      "reject a program in which a function reaches unsafe code";
     flag "--confine-raw-authority" Policy (on confine_raw_authority)
       "only the --raw-mint-file files may mint raw authority";
     flag "--raw-mint-file" Policy ~arg:path (add raw_mint_files)
@@ -948,7 +948,7 @@ let () =
       if unsafe_functions <> [] then begin
         List.iter (fun name ->
           let message = Printf.sprintf
-            "--forbid-unsafe: function '%s' has a reachable unsafe effect" name in
+            "--forbid-unsafe: function '%s' reaches unsafe code" name in
           match Type_inf.inferred_effect_location name with
           | Some loc -> report_error loc message
           | None -> Printf.eprintf "Error: %s\n" message) unsafe_functions;

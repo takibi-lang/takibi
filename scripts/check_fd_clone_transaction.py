@@ -36,7 +36,7 @@ def function(text: str, name: str) -> str:
             break
     else:
         return ""
-    # Effect rows contain braces in the signature (`!{unsafe}`), so the body
+    # Effect rows contain braces in the signature (`!{locks}`), so the body
     # opener is specifically the brace followed by the source newline.
     brace = text.find("{\n", start)
     if brace < 0:

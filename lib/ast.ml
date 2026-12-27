@@ -492,11 +492,8 @@ and stmt_desc =
          a statement list instead of a single expr, so a tight,
          already-justified stretch of code (e.g. a loop body doing
          several unproven index ops under one trust rationale) needs one
-         wrap instead of one per operation. Does NOT change `!{unsafe}`'s
-         own meaning or requirement -- that stays a per-function audit
-         declaration only (see Ast.Unsafe's comment and SPEC.md), never a
-         grant by itself; wrapping an entire function body in `unsafe {
-         ... }` is how you grant a whole function, not `!{unsafe}` alone. *)
+         wrap instead of one per operation. It grants inside its braces
+         only (see Ast.Unsafe's comment and SPEC.md). *)
   | Let of bool * ident * type_expr option * expr option * int option  (* is_mutable, name, type, init, align *)
   | If of expr * stmt list * stmt list
   | While of expr * stmt list

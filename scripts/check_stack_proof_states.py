@@ -141,7 +141,7 @@ def body_start(text: str, opener: int) -> int:
 
     `opener` is the signature's `(`. The parameters are skipped by matching
     parentheses, since a refined parameter puts braces in them, and an effect
-    row (`!{unsafe}`) is skipped after them, so an empty body `{}` is found
+    row (`!{locks}`) is skipped after them, so an empty body `{}` is found
     like any other.
     """
     depth = 0

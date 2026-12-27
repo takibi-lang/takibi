@@ -1516,7 +1516,7 @@ otherwise the driver reports that this diagnostic transport is unavailable.
 
 A serial BREAK enters a separate, resumable DDB path from UART IRQ context.
 The interrupt controller and UART source are acknowledged first, but DDB
-deliberately remains typed `!{interrupt, unsafe}`: it does not pretend that
+deliberately remains typed `!{interrupt}`: it does not pretend that
 acknowledgement turns an interrupt frame into ordinary kernel context. Every
 reachable operation is fixed-size and polling-only, with no allocator, lock,
 scheduler, sleep, filesystem, network, or ordinary logging dependency. Its

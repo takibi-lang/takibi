@@ -59,9 +59,8 @@
 //   spaces each; between #479 and #452 they were locked but the binding
 //   was a comment.
 // - THE ONE WAY AROUND IT is asid_init/asid_assign_boot, which reach the
-//   state through locked_cell_load_boot and are `!{unsafe}` so that the
-//   exception is visible in their signatures and in the trusted-base
-//   inventory. Both run in the MMU-off window, where a lock is impossible
+//   state through locked_cell_load_boot, an `unsafe fn`, so the exception
+//   is visible at each of those calls. Both run in the MMU-off window, where a lock is impossible
 //   (AArch64 has no exclusives on Device-typed memory, which is what
 //   everything is until the MMU is on) and unnecessary (PSCI has not been
 //   asked for a second core yet).

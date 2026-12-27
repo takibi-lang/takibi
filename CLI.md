@@ -28,7 +28,7 @@
 | Flag | Argument | Meaning |
 | --- | --- | --- |
 | `--allow-trap` | - | accept compiler-inserted trap sites (rejected by default; bring-up only) |
-| `--forbid-unsafe` | - | reject a reachable unsafe effect |
+| `--forbid-unsafe` | - | reject a program in which a function reaches unsafe code |
 | `--confine-raw-authority` | - | only the --raw-mint-file files may mint raw authority |
 | `--raw-mint-file` | `<path>` | a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable) |
 | `--extern-call-file` | `<path>` | a file whose `unsafe` may only call extern functions under --confine-raw-authority (repeatable) |

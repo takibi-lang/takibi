@@ -17,13 +17,13 @@
 // for the real-kernel comparison this was modeled on, and its 2026-08-09
 // issue #253 entry for PageMeta's own design.
 //
-// `page_bytes()` (and everything reached through it) now needs `!{unsafe}`
+// `page_bytes()` holds an `unsafe` block
 // as an honest consequence: proving a slice is in-bounds without a runtime
 // check requires the compiler to see a real, compile-time-sized backing
 // array, which real physical RAM accessed via a linker symbol is not --
 // same tradeoff HISTORY.md's 2026-07-28 "Unsafe memory reasoning becomes
 // an auditable effect" entry already established elsewhere in this
-// kernel. `page_physical_address`/`page_transferred_release_physical`
+// kernel (the effect is gone since #2137; the compiler derives it). `page_physical_address`/`page_transferred_release_physical`
 // stay effect-free: pure address arithmetic and comparison, no
 // dereference.
 //

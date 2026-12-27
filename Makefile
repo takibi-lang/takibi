@@ -222,7 +222,7 @@ forbid-unsafe-control: build
 		--forbid-unsafe --internal-allow-unused \
 		-o /tmp/takibi-forbid-unsafe-negative.o 2>&1` || status=$$?; \
 	if [ $$status -eq 0 ]; then echo "FAIL forbid-unsafe-control: negative build succeeded" >&2; exit 1; fi; \
-	case "$$output" in *"--forbid-unsafe: function 'raw_byte' has a reachable unsafe effect"*) ;; \
+	case "$$output" in *"--forbid-unsafe: function 'raw_byte' reaches unsafe code"*) ;; \
 	*) echo "FAIL forbid-unsafe-control: expected diagnostic not found" >&2; echo "$$output" >&2; exit 1;; esac; \
 	echo "PASS forbid-unsafe-control: the build without the flag succeeded and --forbid-unsafe refused raw_byte"
 

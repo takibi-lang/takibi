@@ -135,7 +135,8 @@ not reveal. Before the first kernel build:
 - If a function's safety depends on something its types do not say, declare it
   `unsafe fn` and state the condition in its comment. Each call, and each call of
   a built-in that WORDS.md gives a condition for, needs `unsafe` with its reason.
-  A file whose `unsafe` only does this gets a `call <file>` entry there.
+  A file whose `unsafe` only does this gets a `call <file>` entry there. No
+  effect says that a function contains `unsafe`: the compiler derives it.
 - If it makes a guard or another authority (a literal of a linear or affine type
   that gives access to memory), the literal needs `unsafe` with the reason why no
   other exists. Such a file gets an `authority <file>` entry there.

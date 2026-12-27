@@ -29,7 +29,7 @@
 //   word is release-stored and acquire-loaded, which orders a reader on
 //   the boot core's own interrupt path; nothing here orders a core that
 //   was already running, and none is during the phase.
-// - THE MINT IS TRUSTED. boot_phase_mint is `!{unsafe}` and is called once
+// - THE MINT IS TRUSTED. boot_phase_mint is called once
 //   from each platform's main (TRUSTED_BASE.md); nothing stops a second
 //   call except that review. A second phase would let a write reappear
 //   after the first one ended.

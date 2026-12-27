@@ -78,8 +78,8 @@
 //   kernel/mm/asid.tkb uses.
 // - NO READER/WRITER DISTINCTION. Guarded load/store take the same exclusion,
 //   and locked_cell_record hands out a `&mut T`; a read-only holder gets the same exclusion a writer does.
-// - THE _boot COPIES ARE AN ESCAPE HATCH and are `!{unsafe}` so that
-//   every use is visible in the trusted-base inventory. Each makes an
+// - THE _boot COPIES ARE AN ESCAPE HATCH and are `unsafe fn`, so that
+//   every use stands in `unsafe { }`. Each makes an
 //   unlocked guard of its own. It exists for the
 //   MMU-off window, where a lock cannot be taken at all (spin_lock is
 //   `!{requires_mmu}`: AArch64 has no exclusives on Device-typed memory)
