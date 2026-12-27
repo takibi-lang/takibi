@@ -56,7 +56,6 @@ ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_deliver	fn	kernel/drivers/serial/
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_ready	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_word	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/virtio_used.tkb	kernel_invariant_stop	fn	linux_user/virtio_net_tx/support.tkb
-ref	kernel/drivers/virtio_used.tkb	virtio_blk_regs	global	linux_user/virtio_net_tx/support.tkb
 ref	kernel/kernel/spin_lock_class.tkb	PreemptOff	type	linux_user/virtio_net_tx/support.tkb
 ref	kernel/kernel/spin_lock_class.tkb	preempt_span_begin	fn	linux_user/virtio_net_tx/support.tkb
 ref	kernel/kernel/spin_lock_class.tkb	preempt_span_end	fn	linux_user/virtio_net_tx/support.tkb
@@ -592,10 +591,8 @@ ref	linux_user/virtio_net_tx/support.tkb	net_transmit_keep	fn	_build/virtio-net-
 ref	linux_user/virtio_net_tx/support.tkb	net_transmit_ready	fn	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	net_tx_keep_slot	fn	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
-ref	linux_user/virtio_net_tx/support.tkb	virtio_base	global	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_net_gic_intid	global	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_net_packet_shadows	fn	_build/virtio-net-native/driver.tkb
-ref	linux_user/virtio_net_tx/support.tkb	virtio_net_regs	global	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_net_rx_slot	fn	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_net_shadows	fn	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_net_tx_wait	fn	kernel/drivers/net/virtio_net_tx_wait.tkb

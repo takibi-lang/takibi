@@ -1,13 +1,13 @@
 // Execute the actual virtio-net driver with deterministic clock and used-ring
 // responses. RAM stands in for MMIO and device-written queue memory; these
 // tests do not claim interrupt delivery, DMA ordering or cache evidence.
-// The shared used-ring protocol names the block device's erased identity.
-// This net-only fixture never attaches or invokes the block reset entry.
+// This net-only fixture never attaches the block device or invokes its reset
+// entry.
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/drivers/virtio_queue.tkb";
+use "kernel/drivers/virtio_transport.tkb";
 
-let mut virtio_blk_regs: IoHandle(VirtioMmioRegs);
 // The driver reaches these words through its IoHandle. The fixture plays the
 // device on the same words, through the address of the claimed region.
 struct FakeRegisters { words: [i32; 128]; }
@@ -412,8 +412,8 @@ fn send_timeout_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool,
 }
 
 fn virtio_fixture_attach_registers(phase: borrow BootPhase[boot], address: usize) !{unsafe} {
-    let RegionBytes::Assumed(registers) = unsafe { region_bytes_assume(address, 128 * 4) } else {};
-    match io_handle_attach(&virtio_net_regs, registers) {
+    match virtio_mmio_attach(phase, VirtioDevice::Net,
+            unsafe { region_bytes_assume(address, 128 * 4) }, address as i32) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { check(false, "native fake MMIO window refused"); }
     }
@@ -424,8 +424,7 @@ fn run_driver_case(reply_timeout: bool) !{unsafe, may_block} {
     check(address > 0 && address < 0x80000000, "native fake MMIO must fit the legacy i32 base");
     let phase = boot_phase_mint();
     virtio_fixture_attach_registers(phase, address);
-    // The kernel's boot DTB walk sets these under the boot phase.
-    boot_once_set(&virtio_base, phase, address as i32);
+    // The kernel's boot DTB walk sets this under the boot phase.
     boot_once_set(&virtio_net_gic_intid, phase, 48);
     boot_once_set(&rp1_dma_pci_offset, phase, 0);
     boot_phase_end(phase);

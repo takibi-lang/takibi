@@ -20,6 +20,7 @@ use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/virtio_used.tkb";
 use "kernel/drivers/virtio_queue.tkb";
+use "kernel/drivers/virtio_transport.tkb";
 use "kernel/lib/set_once.tkb";
 use "kernel/drivers/dma_fixed.tkb";
 module dma;  // #1008: the fixed-DMA claim files, listed by kernel/drivers/dma_fixed.tkb
@@ -269,14 +270,14 @@ fn virtio_blk_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
     let mut status: VirtioBlkStatus = virtio_blk_status(guard);
     status.ready = false;
     virtio_blk_status_store(guard, status);
-    virtio_blk_regs.status = 0;
+    virtio_transport_set_status(VirtioDevice::Block, 0);
     // A zero readback is the virtio reset completion point: the device must
     // stop interacting with the queue before it reports that status.
     let reset_start: u64 = counter_read();
     let reset_ticks: u64 = counter_frequency() * VIRTIO_BLK_COMPLETION_SECONDS;
     #[expect(wall_clock_hold, reason = "device timeout: the reset readback must reach zero within VIRTIO_BLK_COMPLETION_SECONDS")]
     while (counter_read() - reset_start < reset_ticks &&
-           virtio_blk_regs.status != 0) {
+           virtio_transport_status(VirtioDevice::Block) != 0) {
     }
     // The used ring, then the descriptor table and avail ring, come back only
     // on that readback; without it the queue stays with the device.

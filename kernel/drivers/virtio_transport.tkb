@@ -1,0 +1,256 @@
+// The virtio transport (GitHub issue #2702): how the block and network
+// drivers reach their device. A driver names the device and an operation of
+// the virtio specification; only this file knows the registers, and their
+// handles are private to it, so a driver cannot name one. This one is the
+// modern (Version 2) virtio-mmio transport (virtio 1.x, 4.2.2). A transport
+// over another bus gives the same virtio_transport_* functions.
+//
+// Every operation is `inline`: in an optimized build the device is a constant
+// at each call, so the driver keeps the register access and no branch.
+//
+// Trusted: the offsets of VirtioMmioRegs (scripts/check_register_offsets.py),
+// that the platform attaches each device's window to its own registers, and
+// that the number written to notify is that of the driver's doorbell
+// (virtio_queue_bell_number).
+//
+// Current limitations (2026-12-27):
+// - One block device and one network device.
+// - No lock of its own. Queue setup and notify run under block_device_lock;
+//   the network interrupt handler reads and acknowledges the interrupt status
+//   without it.
+// - The device takes physical addresses (dma_address.tkb).
+
+use "kernel/lib/boot_once.tkb";
+use "kernel/drivers/dma_address.tkb";
+
+enum VirtioDevice: u32 { Net = 0; Block = 1; }
+
+// config_word is the start of the device-specific configuration: the MAC for
+// net, the capacity for block.
+io struct VirtioMmioRegs {
+    magic: u32 at 0x00;
+    version: u32 at 0x04;
+    device_id: u32 at 0x08;
+    device_features: u32 at 0x10;
+    device_features_sel: u32 at 0x14;
+    driver_features: u32 at 0x20;
+    driver_features_sel: u32 at 0x24;
+    queue_sel: i32 at 0x30;
+    queue_num_max: u32 at 0x34;
+    queue_num: i32 at 0x38;
+    queue_ready: u32 at 0x44;
+    queue_notify: i32 at 0x50;
+    interrupt_status: i32 at 0x60;
+    interrupt_ack: i32 at 0x64;
+    status: i32 at 0x70;
+    queue_desc_low: VirtioDmaLow at 0x80;
+    queue_desc_high: VirtioDmaHigh at 0x84;
+    queue_driver_low: VirtioDmaLow at 0x90;
+    queue_driver_high: VirtioDmaHigh at 0x94;
+    queue_device_low: VirtioDmaLow at 0xa0;
+    queue_device_high: VirtioDmaHigh at 0xa4;
+    config_word: [u32; 2] at 0x100;
+}
+
+const VIRTIO_MMIO_VERSION_MODERN: u32 = 2;
+
+private let mut virtio_net_regs: IoHandle(VirtioMmioRegs);
+private let mut virtio_blk_regs: IoHandle(VirtioMmioRegs);
+// GitHub issue #1159: where the platform found each device, written under the
+// boot phase with the attach above; unwritten, read as 0, while none was found.
+private let mut virtio_net_mmio_base: BootOnce(i32);
+private let mut virtio_blk_mmio_base: BootOnce(i32);
+
+// The one way to a device's registers: the platform's device map, under the
+// boot phase, with the bytes it assumed at `base`.
+fn virtio_mmio_attach(phase: borrow BootPhase[boot], device: VirtioDevice,
+                      bytes: sink RegionBytes, base: i32) -> IoAttach {
+    let RegionBytes::Assumed(window) = bytes else {};
+    match device {
+        VirtioDevice::Net => {
+            match io_handle_attach(&virtio_net_regs, window) {
+                IoAttach::TooSmall => { return IoAttach::TooSmall; }
+                IoAttach::Attached => {}
+            }
+            boot_once_set(&virtio_net_mmio_base, phase, base);
+        }
+        VirtioDevice::Block => {
+            match io_handle_attach(&virtio_blk_regs, window) {
+                IoAttach::TooSmall => { return IoAttach::TooSmall; }
+                IoAttach::Attached => {}
+            }
+            boot_once_set(&virtio_blk_mmio_base, phase, base);
+        }
+    }
+    return IoAttach::Attached;
+}
+
+// The address of a device's window, for the platform's boot log; 0 if none.
+fn virtio_mmio_base(device: VirtioDevice) -> i32 {
+    match device {
+        VirtioDevice::Net => {
+            if (boot_once_is_written(&virtio_net_mmio_base)) {
+                return boot_once_get(&virtio_net_mmio_base);
+            }
+        }
+        VirtioDevice::Block => {
+            if (boot_once_is_written(&virtio_blk_mmio_base)) {
+                return boot_once_get(&virtio_blk_mmio_base);
+            }
+        }
+    }
+    return 0;
+}
+
+// Whether the platform found the device. No other operation below may be used
+// on a device it did not find.
+inline fn virtio_transport_present(device: VirtioDevice) -> bool {
+    return virtio_mmio_base(device) != 0;
+}
+
+// Whether the transport is the one these operations are written for.
+inline fn virtio_transport_modern(device: VirtioDevice) -> bool {
+    match device {
+        VirtioDevice::Net => {
+            return virtio_net_regs.version == VIRTIO_MMIO_VERSION_MODERN;
+        }
+        VirtioDevice::Block => {
+            return virtio_blk_regs.version == VIRTIO_MMIO_VERSION_MODERN;
+        }
+    }
+}
+
+// The device status field (virtio 1.x, 2.1); writing 0 resets the device.
+inline fn virtio_transport_status(device: VirtioDevice) -> i32 {
+    match device {
+        VirtioDevice::Net => { return virtio_net_regs.status; }
+        VirtioDevice::Block => { return virtio_blk_regs.status; }
+    }
+}
+
+inline fn virtio_transport_set_status(device: VirtioDevice, status: i32) {
+    match device {
+        VirtioDevice::Net => { virtio_net_regs.status = status; }
+        VirtioDevice::Block => { virtio_blk_regs.status = status; }
+    }
+}
+
+// The 32 feature bits of word `word`: bits 0..31, then 32..63.
+inline fn virtio_transport_device_features(device: VirtioDevice, word: u32) -> u32 {
+    match device {
+        VirtioDevice::Net => {
+            virtio_net_regs.device_features_sel = word;
+            return virtio_net_regs.device_features;
+        }
+        VirtioDevice::Block => {
+            virtio_blk_regs.device_features_sel = word;
+            return virtio_blk_regs.device_features;
+        }
+    }
+}
+
+inline fn virtio_transport_set_driver_features(device: VirtioDevice, word: u32, bits: u32) {
+    match device {
+        VirtioDevice::Net => {
+            virtio_net_regs.driver_features_sel = word;
+            virtio_net_regs.driver_features = bits;
+        }
+        VirtioDevice::Block => {
+            virtio_blk_regs.driver_features_sel = word;
+            virtio_blk_regs.driver_features = bits;
+        }
+    }
+}
+
+// The queue the three operations below act on; the result is the number of
+// entries the device offers for it.
+inline fn virtio_transport_select_queue(device: VirtioDevice, queue: i32) -> u32 {
+    match device {
+        VirtioDevice::Net => {
+            virtio_net_regs.queue_sel = queue;
+            return virtio_net_regs.queue_num_max;
+        }
+        VirtioDevice::Block => {
+            virtio_blk_regs.queue_sel = queue;
+            return virtio_blk_regs.queue_num_max;
+        }
+    }
+}
+
+inline fn virtio_transport_set_queue_size(device: VirtioDevice, entries: i32) {
+    match device {
+        VirtioDevice::Net => { virtio_net_regs.queue_num = entries; }
+        VirtioDevice::Block => { virtio_blk_regs.queue_num = entries; }
+    }
+}
+
+// The descriptor table, the avail ring (the driver's area) and the used ring
+// (the device's area) of the selected queue.
+inline fn virtio_transport_set_queue_rings(device: VirtioDevice, desc: VirtioDmaAddress,
+                                           avail: VirtioDmaAddress, used: VirtioDmaAddress) {
+    match device {
+        VirtioDevice::Net => {
+            virtio_net_regs.queue_desc_low = virtio_dma_low(desc);
+            virtio_net_regs.queue_desc_high = virtio_dma_high(desc);
+            virtio_net_regs.queue_driver_low = virtio_dma_low(avail);
+            virtio_net_regs.queue_driver_high = virtio_dma_high(avail);
+            virtio_net_regs.queue_device_low = virtio_dma_low(used);
+            virtio_net_regs.queue_device_high = virtio_dma_high(used);
+        }
+        VirtioDevice::Block => {
+            virtio_blk_regs.queue_desc_low = virtio_dma_low(desc);
+            virtio_blk_regs.queue_desc_high = virtio_dma_high(desc);
+            virtio_blk_regs.queue_driver_low = virtio_dma_low(avail);
+            virtio_blk_regs.queue_driver_high = virtio_dma_high(avail);
+            virtio_blk_regs.queue_device_low = virtio_dma_low(used);
+            virtio_blk_regs.queue_device_high = virtio_dma_high(used);
+        }
+    }
+}
+
+inline fn virtio_transport_enable_queue(device: VirtioDevice) {
+    match device {
+        VirtioDevice::Net => { virtio_net_regs.queue_ready = 1; }
+        VirtioDevice::Block => { virtio_blk_regs.queue_ready = 1; }
+    }
+}
+
+// Tells the device that queue `queue` has new entries.
+inline fn virtio_transport_notify(device: VirtioDevice, queue: i32) {
+    match device {
+        VirtioDevice::Net => { virtio_net_regs.queue_notify = queue; }
+        VirtioDevice::Block => { virtio_blk_regs.queue_notify = queue; }
+    }
+}
+
+// Takes the device's pending interrupt: reads why it raised it and
+// acknowledges those reasons, so the line can be raised again.
+inline fn virtio_transport_take_interrupt(device: VirtioDevice) {
+    match device {
+        VirtioDevice::Net => {
+            let status: i32 = virtio_net_regs.interrupt_status;
+            virtio_net_regs.interrupt_ack = status;
+        }
+        VirtioDevice::Block => {
+            let status: i32 = virtio_blk_regs.interrupt_status;
+            virtio_blk_regs.interrupt_ack = status;
+        }
+    }
+}
+
+// The pending interrupt reasons for a diagnostic record. A transport whose
+// read acknowledges them does so here too.
+inline fn virtio_transport_interrupt_status(device: VirtioDevice) -> i32 {
+    match device {
+        VirtioDevice::Net => { return virtio_net_regs.interrupt_status; }
+        VirtioDevice::Block => { return virtio_blk_regs.interrupt_status; }
+    }
+}
+
+// Word `index` of the device-specific configuration.
+inline fn virtio_transport_config_word(device: VirtioDevice, index: {0..<2 as usize}) -> u32 {
+    match device {
+        VirtioDevice::Net => { return virtio_net_regs.config_word[index]; }
+        VirtioDevice::Block => { return virtio_blk_regs.config_word[index]; }
+    }
+}

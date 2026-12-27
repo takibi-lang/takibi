@@ -1,11 +1,11 @@
-// QEMU virtio-blk on the modern (Version 2) virtio-mmio transport. The
-// transport base is selected from the boot DTB before this driver runs. The
-// descriptor table and avail ring are live tables of virtio_queue.tkb, written
-// only through its publishing operations (GitHub issue #2550); the used ring is
-// a region read only through snapshots (kernel/drivers/virtio_used.tkb, #740).
+// QEMU virtio-blk, over the virtio transport (virtio_transport.tkb). The
+// platform finds the device before this driver runs. The descriptor table and
+// avail ring are live tables of virtio_queue.tkb, written only through its
+// publishing operations (GitHub issue #2550); the used ring is a region read
+// only through snapshots (kernel/drivers/virtio_used.tkb, #740).
 
-use "kernel/lib/set_once.tkb";
 use "kernel/drivers/virtio_ring.tkb";
+use "kernel/drivers/virtio_transport.tkb";
 use "kernel/drivers/virtio_queue.tkb";
 use "kernel/drivers/dma_address.tkb";
 use "kernel/lib/mutex.tkb";
@@ -41,24 +41,6 @@ struct packed VirtioBlkRequest {
     sector: u64;
 }
 
-// GitHub issue #1159: the device map's discovery record, set once (SetOnce);
-// 0 until then.
-private let mut virtio_blk_base: SetOnce(i32);
-
-fn virtio_blk_base_set(base: i32) {
-    match set_once_claim(&virtio_blk_base) {
-        SetOnceBegin::Taken => {}
-        SetOnceBegin::Claimed(claim) => { set_once_publish(&virtio_blk_base, claim, base); }
-    }
-}
-
-fn virtio_blk_base_get() -> i32 {
-    if (set_once_is_set(&virtio_blk_base) == false) { return 0; }
-    return set_once_get(&virtio_blk_base);
-}
-// The transport's registers, attached by the platform device map when it
-// finds the block device; virtio_blk_base stays its discovery record.
-let mut virtio_blk_regs: IoHandle(VirtioMmioRegs);
 // The request header, TX data, and RX data with its one-byte status are
 // protected allocations in virtio_blk_dma.tkb (#716, #717). The block-device TaskMutex
 // serializes whole commands; the slot's Mutex protects only token exchange.
@@ -220,22 +202,19 @@ fn virtio_blk_used_length_probe() -> bool {
 // Queue 0 at its three addresses; false when the device offers fewer than
 // VIRTIO_QNUM entries or a ring is not free.
 private fn virtio_blk_setup_queue(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bool !{unsafe} {
-    virtio_blk_regs.queue_sel = 0;
-    if (virtio_blk_regs.queue_num_max < VIRTIO_QNUM as u32) { return false; }
-    virtio_blk_regs.queue_num = VIRTIO_QNUM as i32;
+    if (virtio_transport_select_queue(VirtioDevice::Block, 0) < VIRTIO_QNUM as u32) {
+        return false;
+    }
+    virtio_transport_set_queue_size(VirtioDevice::Block, VIRTIO_QNUM as i32);
     let VirtioUsedStart::Live(used) = virtio_used_go(VIRTIO_USED_BLK) else {
         VirtioUsedStart::NotReady => { return false; }
     };
     let VirtioQueueStart::Live(queue) = virtio_queue_go(guard, VIRTIO_USED_BLK) else {
         VirtioQueueStart::NotIdle => { return false; }
     };
-    virtio_blk_regs.queue_desc_low = virtio_dma_low(queue.desc);
-    virtio_blk_regs.queue_desc_high = virtio_dma_high(queue.desc);
-    virtio_blk_regs.queue_driver_low = virtio_dma_low(queue.avail);
-    virtio_blk_regs.queue_driver_high = virtio_dma_high(queue.avail);
-    virtio_blk_regs.queue_device_low = virtio_dma_low(used.device);
-    virtio_blk_regs.queue_device_high = virtio_dma_high(used.device);
-    virtio_blk_regs.queue_ready = 1;
+    virtio_transport_set_queue_rings(VirtioDevice::Block, queue.desc, queue.avail,
+                                     used.device);
+    virtio_transport_enable_queue(VirtioDevice::Block);
     return true;
 }
 
@@ -244,27 +223,26 @@ fn virtio_blk_init(guard: borrow BlockDeviceGuard[&block_device_lock])
     let mut status: VirtioBlkStatus = virtio_blk_status(guard);
     if (status.disabled) { return false; }
     if (status.ready) { return true; }
-    if (virtio_blk_base_get() == 0) { return false; }
-    if (virtio_blk_regs.version != VIRTIO_MMIO_VERSION_MODERN) { return false; }
+    if (virtio_transport_present(VirtioDevice::Block) == false) { return false; }
+    if (virtio_transport_modern(VirtioDevice::Block) == false) { return false; }
     if (virtio_blk_reset(guard) == false) { return false; }
     if (virtio_blk_used_claim() == false) { return false; }
     // A queue taken back by that reset is emptied when it starts again.
     virtio_queue_claim_block(guard);
     let base_status: i32 = VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER;
-    virtio_blk_regs.status = VIRTIO_STATUS_ACKNOWLEDGE;
-    virtio_blk_regs.status = base_status;
-    virtio_blk_regs.driver_features_sel = 0;
-    virtio_blk_regs.driver_features = 0;
-    virtio_blk_regs.driver_features_sel = 1;
-    virtio_blk_regs.driver_features = VIRTIO_F_VERSION_1_HIGH;
-    virtio_blk_regs.status = base_status | VIRTIO_STATUS_FEATURES_OK;
-    if ((virtio_blk_regs.status & VIRTIO_STATUS_FEATURES_OK) == 0 ||
+    virtio_transport_set_status(VirtioDevice::Block, VIRTIO_STATUS_ACKNOWLEDGE);
+    virtio_transport_set_status(VirtioDevice::Block, base_status);
+    virtio_transport_set_driver_features(VirtioDevice::Block, 0, 0);
+    virtio_transport_set_driver_features(VirtioDevice::Block, 1, VIRTIO_F_VERSION_1_HIGH);
+    virtio_transport_set_status(VirtioDevice::Block,
+                                base_status | VIRTIO_STATUS_FEATURES_OK);
+    if ((virtio_transport_status(VirtioDevice::Block) & VIRTIO_STATUS_FEATURES_OK) == 0 ||
         virtio_blk_setup_queue(guard) == false) {
-        virtio_blk_regs.status = VIRTIO_STATUS_FAILED;
+        virtio_transport_set_status(VirtioDevice::Block, VIRTIO_STATUS_FAILED);
         return false;
     }
-    virtio_blk_regs.status = base_status | VIRTIO_STATUS_FEATURES_OK |
-                             VIRTIO_STATUS_DRIVER_OK;
+    virtio_transport_set_status(VirtioDevice::Block,
+        base_status | VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK);
     status = virtio_blk_status(guard);
     status.used_seen = virtio_ring_index_zero();
     status.ready = true;
@@ -378,8 +356,8 @@ private inline fn virtio_blk_submit_status(queue: borrow VirtioQueueLive[db, dof
 private inline fn virtio_blk_submit_notify(guard: borrow BlockDeviceGuard[&block_device_lock],
                                     queue: VirtioQueueLive[db, dof, dr, ab, aof, ar],
                                     ready: sink VirtioBlkChainReady[0]) {
-    virtio_blk_regs.queue_notify = virtio_queue_bell_number(
-        virtio_queue_submit(guard, virtio_queue_offer(queue, ready.head)));
+    virtio_transport_notify(VirtioDevice::Block, virtio_queue_bell_number(
+        virtio_queue_submit(guard, virtio_queue_offer(queue, ready.head))));
 }
 
 // What a timed-out request left. Not inlined: every read of the root file
@@ -389,8 +367,8 @@ private noinline fn virtio_blk_timeout_record(guard: borrow BlockDeviceGuard[&bl
         virtio_queue_offered(guard, VIRTIO_USED_BLK),
         virtio_blk_used_index(),
         (virtio_blk_status(guard).used_seen as u16) as usize,
-        virtio_blk_regs.status as usize,
-        virtio_blk_regs.interrupt_status as usize,
+        virtio_transport_status(VirtioDevice::Block) as usize,
+        virtio_transport_interrupt_status(VirtioDevice::Block) as usize,
         0 };
     snapshot.used_at_reset = virtio_blk_used_index();
     if (atomic_word_load(&virtio_blk_timeouts) == 0) {
@@ -529,8 +507,8 @@ fn virtio_blk_write_block(guard: borrow BlockDeviceGuard[&block_device_lock],
 fn virtio_blk_capacity_sectors(guard: borrow BlockDeviceGuard[&block_device_lock])
         -> usize !{unsafe} {
     if (virtio_blk_init(guard) == false) { return 0; }
-    let low: u32 = virtio_blk_regs.config_word[0];
-    let high: u32 = virtio_blk_regs.config_word[1];
+    let low: u32 = virtio_transport_config_word(VirtioDevice::Block, 0);
+    let high: u32 = virtio_transport_config_word(VirtioDevice::Block, 1);
     let sectors: u64 = (low as u64) | ((high as u64) << 32);
     if (sectors > ~(0 as usize) as u64) { return ~(0 as usize); }
     return sectors as usize;

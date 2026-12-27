@@ -147,9 +147,10 @@ fn dma_fixture_authority(cpu_expected: bool) {
 
 fn dma_fixture_attach_registers(phase: borrow BootPhase[boot]) !{unsafe} {
     let address: usize = (&dma_fixture_register_file[0]) as usize;
-    let RegionBytes::Assumed(registers) = unsafe { region_bytes_assume(
-        address, DMA_FIXTURE_REGISTER_BYTES) } else {};
-    match io_handle_attach(&virtio_blk_regs, registers) {
+    dma_fixture_require(address < 0x80000000, "register base domain");
+    match virtio_mmio_attach(phase, VirtioDevice::Block,
+            unsafe { region_bytes_assume(address, DMA_FIXTURE_REGISTER_BYTES) },
+            address as i32) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "register window"); }
     }
@@ -169,8 +170,10 @@ fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) !{unsafe} {
         QemuAttach::Refused => { dma_fixture_require(false, "GIC window"); }
     }
     let address: usize = (&dma_fixture_net_register_file[0]) as usize;
-    let RegionBytes::Assumed(registers) = unsafe { region_bytes_assume(address, DMA_FIXTURE_REGISTER_BYTES) } else {};
-    match io_handle_attach(&virtio_net_regs, registers) {
+    dma_fixture_require(address < 0x80000000, "net register base domain");
+    match virtio_mmio_attach(phase, VirtioDevice::Net,
+            unsafe { region_bytes_assume(address, DMA_FIXTURE_REGISTER_BYTES) },
+            address as i32) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "net register window"); }
     }
@@ -180,8 +183,6 @@ fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) !{unsafe} {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "net device window"); }
     }
-    dma_fixture_require(address < 0x80000000, "net register base domain");
-    boot_once_set(&virtio_base, phase, address as i32);
     boot_once_set(&virtio_net_gic_intid, phase, 48);
     dma_fixture_net_registers.version = 2;
     dma_fixture_net_registers.queue_num_max = 8;
@@ -252,7 +253,6 @@ fn dma_fixture_run() !{unsafe} {
     dma_fixture_attach_registers(phase);
     dma_fixture_attach_network(phase);
     boot_phase_end(phase);
-    virtio_blk_base_set(1);
     // The driver's entries take the device guard, as memory.tkb's callers do.
     let mut buffer: [u8; 1024];
     zero_fill(buffer as []u8);

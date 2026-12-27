@@ -157,7 +157,6 @@ ref	kernel/drivers/block/virtio_blk_dma.tkb	VirtioBlkStatus	type	kernel/drivers/
 ref	kernel/drivers/block/virtio_blk_dma.tkb	counter_frequency	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/drivers/block/virtio_blk_dma.tkb	counter_read	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/drivers/block/virtio_blk_dma.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb
-ref	kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_regs	global	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_status	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_status_store	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/drivers/dma_address.tkb	boot_once_get	fn	kernel/lib/boot_once.tkb
@@ -193,7 +192,6 @@ ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_ready	fn	kernel/drive
 ref	kernel/drivers/serial/terminal_state.tkb	TerminalIoAfter	type	kernel/drivers/serial/terminal_io.tkb
 ref	kernel/drivers/serial/terminal_state.tkb	terminal_io_edit	fn	kernel/drivers/serial/terminal_io.tkb
 ref	kernel/drivers/virtio_used.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb
-ref	kernel/drivers/virtio_used.tkb	virtio_blk_regs	global	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/fs/ext2/ext2.tkb	slot_pool_wait_arm	fn	kernel/kernel/task_mutex_wait.tkb
 ref	kernel/fs/ext2/ext2.tkb	slot_pool_wait_finish	fn	kernel/kernel/task_mutex_wait.tkb
 ref	kernel/fs/ext2/ext2.tkb	slot_pool_wait_release	fn	kernel/kernel/task_mutex_wait.tkb
@@ -723,8 +721,6 @@ ref	kernel/platform/qemu/boot.tkb	qemu_psci_use_hvc	global	kernel/platform/qemu/
 ref	kernel/platform/qemu/boot.tkb	qemu_timer_gic_intid	global	kernel/platform/qemu/timer_irq.tkb
 ref	kernel/platform/qemu/boot.tkb	qemu_uart_gic_intid	global	kernel/platform/qemu/intc.tkb
 ref	kernel/platform/qemu/boot.tkb	uart_base	global	kernel/platform/qemu/uart.tkb
-ref	kernel/platform/qemu/boot.tkb	virtio_blk_base_get	fn	kernel/drivers/block/virtio_blk.tkb
-ref	kernel/platform/qemu/boot.tkb	virtio_net_base	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/boot.tkb	virtio_net_intid	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/device_map.tkb	QEMU_TIMER_GIC_INTID	const	kernel/platform/qemu/timer_irq.tkb
 ref	kernel/platform/qemu/device_map.tkb	qemu_gicc_base	global	kernel/platform/qemu/intc.tkb
@@ -733,11 +729,7 @@ ref	kernel/platform/qemu/device_map.tkb	qemu_timer_gic_intid	global	kernel/platf
 ref	kernel/platform/qemu/device_map.tkb	qemu_uart_gic_intid	global	kernel/platform/qemu/intc.tkb
 ref	kernel/platform/qemu/device_map.tkb	uart_base	global	kernel/platform/qemu/uart.tkb
 ref	kernel/platform/qemu/device_map.tkb	uart_init	fn	kernel/platform/qemu/uart.tkb
-ref	kernel/platform/qemu/device_map.tkb	virtio_base	global	kernel/drivers/net/virtio_net.tkb
-ref	kernel/platform/qemu/device_map.tkb	virtio_blk_base_set	fn	kernel/drivers/block/virtio_blk.tkb
-ref	kernel/platform/qemu/device_map.tkb	virtio_blk_regs	global	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/platform/qemu/device_map.tkb	virtio_net_gic_intid	global	kernel/drivers/net/virtio_net.tkb
-ref	kernel/platform/qemu/device_map.tkb	virtio_net_regs	global	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/init.tkb	net_shutdown	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/init.tkb	nic_irq_evidence_pin_begin	fn	kernel/kernel/nic_irq_affinity.tkb
 ref	kernel/platform/qemu/init.tkb	nic_irq_evidence_pin_end	fn	kernel/kernel/nic_irq_affinity.tkb

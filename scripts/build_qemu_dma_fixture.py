@@ -48,8 +48,8 @@ def main():
                     '\n#[test_only]\nfn main() !{unsafe} { dma_fixture_run(); }\n',
                     encoding="ascii")
     driver = kernel / "drivers/block/virtio_blk.tkb"
-    submit = ("    virtio_blk_regs.queue_notify = virtio_queue_bell_number(\n"
-              "        virtio_queue_submit(guard, virtio_queue_offer(queue, ready.head)));")
+    submit = ("    virtio_transport_notify(VirtioDevice::Block, virtio_queue_bell_number(\n"
+              "        virtio_queue_submit(guard, virtio_queue_offer(queue, ready.head))));")
     replace_once(driver, submit, submit + "\n"
                  "    dma_fixture_notify();")
     # The mock device never completes in the timeout modes; keep the
@@ -60,9 +60,9 @@ def main():
     net.write_text(note_avail(net.read_text(encoding="ascii")) + SHADOW_READERS,
                    encoding="ascii")
     mint = kernel / "drivers/block/virtio_blk_dma.tkb"
-    replace_once(mint, "    virtio_blk_regs.status = 0;",
+    replace_once(mint, "    virtio_transport_set_status(VirtioDevice::Block, 0);",
                  "    if (atomic_word_load(&dma_fixture_mode) != 2) {\n"
-                 "        virtio_blk_regs.status = 0;\n"
+                 "        virtio_transport_set_status(VirtioDevice::Block, 0);\n"
                  "    }")
 
     # Each control changes an actual maintained branch, independently of the

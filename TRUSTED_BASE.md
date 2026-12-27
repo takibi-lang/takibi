@@ -644,8 +644,8 @@ rules globally.
   the modern transport) are rx owners on backing globals of their own and
   are read only through snapshots: trusted, that a confirmed reset (status
   read back zero) ends the device's writes to a used ring. The block reset
-  path's final MMIO read now constructs a private linear
-  VirtioUsedResetConfirmation[&virtio_blk_regs], consumed by the quiescence
+  path's final status read now constructs a private linear
+  VirtioUsedResetConfirmation[&block_device_lock], consumed by the quiescence
   action, and a linear VirtioBlockReset, consumed by the same action of the
   queue's other memory. The compiler excludes fabrication outside its file and reuse;
   hardware reset semantics remain trusted. The mint selects only
@@ -658,7 +658,7 @@ rules globally.
   descriptor and offers a head only while the device does not hold them (block
   has one request in flight; net posts a descriptor again only after its used
   entry), which also bounds the pushes by the ring's length; and that the
-  driver writes the notify register with the number of the bell that
+  driver notifies the device with the number of the bell that
   `virtio_queue_submit` returns, which is linear, so it cannot be dropped, and
   exists only after the index is visible. A transmit the bounded wait cannot confirm parks its buffer
   in a terminal device state, so no later write to it type-checks.

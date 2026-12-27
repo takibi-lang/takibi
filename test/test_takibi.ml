@@ -45852,7 +45852,7 @@ let init_link_tests = [
    a field that goes back to u32 fails the first case. A driver's functions
    are left out; the native test linux_user/xhci_regs runs the makers. *)
 let dma_address_files = [
-  "kernel/drivers/dma_address.tkb"; "kernel/drivers/virtio_ring.tkb";
+  "kernel/drivers/dma_address.tkb"; "kernel/drivers/virtio_transport.tkb";
   "kernel/drivers/virtio_queue.tkb";
   "kernel/drivers/net/rp1_gem_desc.tkb"; "kernel/drivers/net/rp1_gem.tkb";
   "kernel/drivers/usb/xhci_regs.tkb"; "kernel/drivers/usb/xhci_trb.tkb";

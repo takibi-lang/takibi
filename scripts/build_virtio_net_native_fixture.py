@@ -48,7 +48,7 @@ fn virtio_net_packet_shadows(p: borrow NetPacket[pb, po, net]) -> VirtioNetShado
 """
 
 
-QUEUE_READY = "    virtio_net_regs.queue_ready = 1;\n"
+QUEUE_READY = "    virtio_transport_enable_queue(VirtioDevice::Net);\n"
 AVAIL_NOTE = "    virtio_fixture_note_avail(queue);\n"
 
 

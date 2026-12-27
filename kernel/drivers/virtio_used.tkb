@@ -35,6 +35,7 @@ use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/block/device_lock.tkb";
 use "kernel/drivers/virtio_ring.tkb";
+use "kernel/drivers/virtio_transport.tkb";
 use "kernel/drivers/dma_address.tkb";
 
 const VIRTIO_USED_ONE: usize = 1;
@@ -67,7 +68,7 @@ protocol VirtioUsed[inst: usize] retains region(VirtqUsedRing)[b, VIRTIO_USED_ON
     init Ready;
     transition virtio_used_publish(Ready) -> Live[fresh req];
     observe virtio_used_peek(Live[req]) -> UsedCopy snapshot first idx | UsedUnread;
-    observe virtio_used_quiet(Live[req], confirmation: sink VirtioUsedResetConfirmation[&virtio_blk_regs]) -> UsedQuiet[req] quiesces | UsedBusy;
+    observe virtio_used_quiet(Live[req], confirmation: sink VirtioUsedResetConfirmation[&block_device_lock]) -> UsedQuiet[req] quiesces | UsedBusy;
     transition virtio_used_reclaim(Live[req], UsedQuiet[req]) -> Ready;
     property disjoint;
     model cells 2;
@@ -86,7 +87,7 @@ fn virtio_used_peek(s: borrow VirtioUsed_Live[b, o, 1, r], idx: VirtioRingIndex)
 }
 fn virtio_used_peek_release(s: borrow VirtioUsed_Live[b, o, 1, r]) {}
 fn virtio_used_quiet(s: borrow VirtioUsed_Live[b, o, 1, r],
-        confirmation: sink VirtioUsedResetConfirmation[&virtio_blk_regs])
+        confirmation: sink VirtioUsedResetConfirmation[&block_device_lock])
         -> VirtioUsed_virtio_used_quiet_Raw {
     let observed: usize = confirmation.observed;
     return VirtioUsed_virtio_used_quiet_Raw::UsedQuiet;
@@ -237,7 +238,7 @@ fn virtio_used_snapshot(i: usize, seen: VirtioRingIndex) -> VirtioUsedSeen {
     }
 }
 
-// Called after requesting and polling a block-device reset. This final MMIO
+// Called after requesting and polling a block-device reset. This final status
 // read is the observation, never a boolean supplied by a caller. The outer
 // guard prevents reset/rearm interleaving through the slot take and action.
 // The block slot ties this device observation to its actual used ring; no net
@@ -258,7 +259,9 @@ private fn virtio_block_reset() -> VirtioUsedResetOutcome {
 
 fn virtio_used_reclaim_block_after_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
         -> VirtioUsedResetOutcome !{unsafe} {
-    if (virtio_blk_regs.status != 0) { return VirtioUsedResetOutcome::Unconfirmed; }
+    if (virtio_transport_status(VirtioDevice::Block) != 0) {
+        return VirtioUsedResetOutcome::Unconfirmed;
+    }
     let Place::Full(held) = virtio_used_take(VIRTIO_USED_BLK) else {
         Place::Empty => { return virtio_block_reset(); }
     };
@@ -269,7 +272,7 @@ fn virtio_used_reclaim_block_after_reset(guard: borrow BlockDeviceGuard[&block_d
         }
     };
     // The status register read zero above, so the device uses no queue.
-    let mut confirmation: VirtioUsedResetConfirmation[&virtio_blk_regs] = unsafe { { 1 } };
+    let mut confirmation: VirtioUsedResetConfirmation[&block_device_lock] = unsafe { { 1 } };
     match VirtioUsed_virtio_used_quiet(live, confirmation) {
         VirtioUsed_virtio_used_quiet_Outcome::UsedQuiet(quiet) => {
             virtio_used_park(VIRTIO_USED_BLK,

@@ -45,6 +45,7 @@ use "kernel/lib/init_once.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_once.tkb";
 use "kernel/drivers/virtio_ring.tkb";
+use "kernel/drivers/virtio_transport.tkb";
 use "kernel/drivers/virtio_queue.tkb";
 use "kernel/drivers/net/virtio_net_tx_wait.tkb";
 use "kernel/drivers/net/virtio_net_tx_dma.tkb";
@@ -153,24 +154,15 @@ const VIRTQ_DESC_F_WRITE: i32 = 2; // device writes into this buffer (RX only)
 const VIRTIO_NET_F_MAC: u32 = 32; // bit 5: device exposes its MAC in Config space
 
 // Discovered from the boot DTB -- see this file's header for why (QEMU does not
-// always attach a lone virtio-net-device to slot 0).
-// GitHub issue #1159: both discovery words are BootOnce: written by the boot
-// DTB walk under the boot phase, read freely after. A transport that was
-// never found leaves them unwritten, which virtio_net_base and
-// virtio_net_intid read as 0 and -1.
-let mut virtio_base: BootOnce(i32);
-// The transport's registers, attached by the platform device map when it
-// finds the net device; virtio_base stays its discovery record.
-let mut virtio_net_regs: IoHandle(VirtioMmioRegs);
+// always attach a lone virtio-net-device to slot 0). The transport keeps
+// where the device is (virtio_transport.tkb).
+// GitHub issue #1159: written by the boot DTB walk under the boot phase, read
+// freely after. A device that was never found leaves it unwritten, which
+// virtio_net_intid reads as -1.
 // The DTB decoder returns the architectural GIC INTID, including the SPI
 // base conversion. -1 means that no active virtio-net transport was found;
 // interrupt dispatch guards that sentinel before comparing it with GICC_IAR.
 let mut virtio_net_gic_intid: BootOnce(i32);
-
-fn virtio_net_base() -> i32 {
-    if (boot_once_is_written(&virtio_base)) { return boot_once_get(&virtio_base); }
-    return 0;
-}
 
 fn virtio_net_intid() -> i32 {
     if (boot_once_is_written(&virtio_net_gic_intid)) {
@@ -223,7 +215,7 @@ fn net_tx_submission_count() -> usize { return atomic_word_load(&virtio_net_tx_s
 fn net_tx_timeout_count() -> usize { return atomic_word_load(&virtio_net_tx_timeouts); }
 
 fn virtio_net_find() -> bool !{unsafe} {
-    return virtio_net_base() != 0 && virtio_net_intid() >= 0;
+    return virtio_transport_present(VirtioDevice::Net) && virtio_net_intid() >= 0;
 }
 
 // Called from net_init() after the boot path has selected the transport.
@@ -248,8 +240,7 @@ fn virtio_net_gic_enable() {
 // value matches virtio_net_gic_intid -- same relationship
 // kernel/platform/rpi5/intc.tkb has with rp1_gem.tkb's gem_irq_handler().
 fn virtio_net_irq_handler() !{interrupt} {
-    let status: i32 = virtio_net_regs.interrupt_status;
-    virtio_net_regs.interrupt_ack = status;
+    virtio_transport_take_interrupt(VirtioDevice::Net);
     atomic_word_store(&virtio_rx_irq_flag, 1);
     interrupt_notify();
 }
@@ -257,50 +248,46 @@ fn virtio_net_irq_handler() !{interrupt} {
 // Reset, acknowledge, and accept `features_low` (as far as offered) plus
 // VIRTIO_F_VERSION_1; false when the device does not keep FEATURES_OK.
 fn virtio_negotiate(features_low: u32) -> bool {
-    virtio_net_regs.status = 0;
-    virtio_net_regs.status = VIRTIO_STATUS_ACKNOWLEDGE;
-    virtio_net_regs.status = VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER;
-    virtio_net_regs.device_features_sel = 0;
-    let offered: u32 = virtio_net_regs.device_features;
-    virtio_net_regs.driver_features_sel = 0;
-    virtio_net_regs.driver_features = features_low & offered;
-    virtio_net_regs.driver_features_sel = 1;
-    virtio_net_regs.driver_features = VIRTIO_F_VERSION_1_HIGH;
-    virtio_net_regs.status = VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER |
-                             VIRTIO_STATUS_FEATURES_OK;
-    return (virtio_net_regs.status & VIRTIO_STATUS_FEATURES_OK) != 0;
+    virtio_transport_set_status(VirtioDevice::Net, 0);
+    virtio_transport_set_status(VirtioDevice::Net, VIRTIO_STATUS_ACKNOWLEDGE);
+    virtio_transport_set_status(VirtioDevice::Net,
+                                VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER);
+    let offered: u32 = virtio_transport_device_features(VirtioDevice::Net, 0);
+    virtio_transport_set_driver_features(VirtioDevice::Net, 0, features_low & offered);
+    virtio_transport_set_driver_features(VirtioDevice::Net, 1, VIRTIO_F_VERSION_1_HIGH);
+    virtio_transport_set_status(VirtioDevice::Net,
+        VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER | VIRTIO_STATUS_FEATURES_OK);
+    return (virtio_transport_status(VirtioDevice::Net) & VIRTIO_STATUS_FEATURES_OK) != 0;
 }
 
 // Queue `queue` at its descriptor table, avail ring and used ring; false when
 // the device offers fewer than QNUM entries or one of them is not free.
 private fn virtio_queue_setup(guard: borrow BlockDeviceGuard[&block_device_lock], queue: {0..<2 as usize}, used_queue: {0..<3 as usize}) -> bool !{unsafe} {
-    virtio_net_regs.queue_sel = queue as i32;
-    if (virtio_net_regs.queue_num_max < QNUM as u32) { return false; }
-    virtio_net_regs.queue_num = QNUM as i32;
+    if (virtio_transport_select_queue(VirtioDevice::Net, queue as i32) < QNUM as u32) {
+        return false;
+    }
+    virtio_transport_set_queue_size(VirtioDevice::Net, QNUM as i32);
     let VirtioUsedStart::Live(used) = virtio_used_go(used_queue) else {
         VirtioUsedStart::NotReady => { return false; }
     };
     let VirtioQueueStart::Live(address) = virtio_queue_go(guard, used_queue) else {
         VirtioQueueStart::NotIdle => { return false; }
     };
-    virtio_net_regs.queue_desc_low = virtio_dma_low(address.desc);
-    virtio_net_regs.queue_desc_high = virtio_dma_high(address.desc);
-    virtio_net_regs.queue_driver_low = virtio_dma_low(address.avail);
-    virtio_net_regs.queue_driver_high = virtio_dma_high(address.avail);
-    virtio_net_regs.queue_device_low = virtio_dma_low(used.device);
-    virtio_net_regs.queue_device_high = virtio_dma_high(used.device);
-    virtio_net_regs.queue_ready = 1;
+    virtio_transport_set_queue_rings(VirtioDevice::Net, address.desc, address.avail,
+                                     used.device);
+    virtio_transport_enable_queue(VirtioDevice::Net);
     atomic_word_store(&virtio_net_used_addr[queue], used.cpu);
     return true;
 }
 
 fn virtio_driver_ok() {
-    virtio_net_regs.status = VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER |
-                             VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK;
+    virtio_transport_set_status(VirtioDevice::Net,
+        VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER |
+        VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK);
 }
 
 fn virtio_notify(bell: sink VirtioQueueBell[0]) {
-    virtio_net_regs.queue_notify = virtio_queue_bell_number(bell);
+    virtio_transport_notify(VirtioDevice::Net, virtio_queue_bell_number(bell));
 }
 
 // The used ring of queue `used_queue` (VIRTIO_USED_NET_RX or _TX) from
@@ -331,12 +318,12 @@ fn net_init() -> NetInitResult {
     virtio_net_gic_enable();
     virtio_queue_claim_net(guard);
 
-    if (virtio_net_regs.version != VIRTIO_MMIO_VERSION_MODERN ||
+    if (virtio_transport_modern(VirtioDevice::Net) == false ||
         virtio_pkts_claim() == false ||
         virtio_negotiate(VIRTIO_NET_F_MAC) == false ||
         virtio_queue_setup(guard, 0, VIRTIO_USED_NET_RX) == false ||
         virtio_queue_setup(guard, 1, VIRTIO_USED_NET_TX) == false) {
-        virtio_net_regs.status = VIRTIO_STATUS_FAILED;
+        virtio_transport_set_status(VirtioDevice::Net, VIRTIO_STATUS_FAILED);
         block_device_give(guard);
         init_once_cancel(&net_init_once, init_guard);
         return NetInitResult::Failed;
@@ -959,8 +946,8 @@ fn virtio_net_tx_ring(address: VirtioDmaAddress, length: usize) {
 // The MAC is the first six configuration bytes, read as two little-endian
 // words.
 fn net_read_mac(mac_out: borrow [u8; 6..]) {
-    let low: u32 = virtio_net_regs.config_word[0];
-    let high: u32 = virtio_net_regs.config_word[1];
+    let low: u32 = virtio_transport_config_word(VirtioDevice::Net, 0);
+    let high: u32 = virtio_transport_config_word(VirtioDevice::Net, 1);
     mac_out[0] = (low & 0xFF) as u8;
     mac_out[1] = ((low >> 8) & 0xFF) as u8;
     mac_out[2] = ((low >> 16) & 0xFF) as u8;
