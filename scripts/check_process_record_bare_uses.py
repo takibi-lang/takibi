@@ -23,7 +23,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only, function_header, header_is_private
+from source_scan import code_only, function_header, header_is_private, per_file
 
 PATH = pathlib.Path("kernel/kernel/process.tkb")
 PARTS_PATH = pathlib.Path("kernel/kernel/process_signal_state.tkb")
@@ -95,10 +95,12 @@ PART_ACCESSORS = {
 # The cells that are also read and written one field at a time.
 CELL_PARAMETERS = re.compile(r":\s*borrow\s+&(?:mut\s+)?Process(?:Family|Time)Cell\b")
 CELL_AUTHORITIES = ("guard: borrow ProcessRunGuard[", "stopped: borrow MachineStopped[")
+# Both begin with a literal and no \b, as FN_CANDIDATE_RE does and for its
+# reason (GitHub issue #1573): the controls scan each text many times.
 PART_RETURN_RE = re.compile(
-    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*(?:Process(?:Run|Exec|Identity|BackingShared|BackingOwn|Fixed|Handle|Family|Time)(?:Part|Cell)"
+    r"fn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*(?:Process(?:Run|Exec|Identity|BackingShared|BackingOwn|Fixed|Handle|Family|Time)(?:Part|Cell)"
     r"|ProcessSignals|ThreadGroup)\b")
-FIELD_ACCESS_RE = re.compile(r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*(?:->[^{}]*?)?\{")
+FIELD_ACCESS_RE = re.compile(r"fn\s+(\w+)\s*\(([^{}]*?)\)\s*(?:->[^{}]*?)?\{")
 BUDGET = 0
 RAW_CALLS = Counter()
 OWNER_MINTS = Counter({name: 1 for name in (
@@ -198,33 +200,57 @@ def problems(text: str) -> list[str]:
     return result
 
 
+# Between the files of parts_text: each is blanked of comments once, so a
+# control that edits one file does not scan the others again.
+FILE_BREAK = "\f"
+code_only_of_file = per_file(code_only)
+
+
 def parts_text() -> str:
     """Every file that could name a part: the state files and process.tkb."""
-    return "\n".join(path.read_text() for path in (PARTS_PATH, EXEC_PATH, FIXED_PATH, BACKING_PATH,
+    return FILE_BREAK.join(path.read_text() for path in (PARTS_PATH, EXEC_PATH, FIXED_PATH, BACKING_PATH,
                                                    GROUP_PATH,
                                                    HANDLE_PATH, FAMILY_PATH,
                                                    TIME_PATH, PATH))
 
 
+@per_file
+def signatures_of(code: str) -> tuple:
+    """(the functions of one file that return a part, with their parameters;
+    those that are given a cell and ask for no authority)."""
+    def whole_words(pattern):
+        return (match for match in pattern.finditer(code)
+                if match.start() == 0 or not WORD_RE.match(code, match.start() - 1))
+
+    returns = tuple((match[1], " ".join(match[2].split()))
+                    for match in whole_words(PART_RETURN_RE))
+    bare = []
+    for match in whole_words(FIELD_ACCESS_RE):
+        parameters = " ".join(match[2].split())
+        if CELL_PARAMETERS.search(parameters) and not parameters.startswith(CELL_AUTHORITIES):
+            bare.append(match[1])
+    return returns, tuple(bare)
+
+
 def part_problems(text: str) -> list[str]:
-    text = code_only(text)
+    files = tuple(map(code_only_of_file, text.split(FILE_BREAK)))
+    text = FILE_BREAK.join(files)
     result = []
     for name, fields in PART_FIELDS.items():
-        match = re.search(r"\bstruct\s+" + name + r"\s*\{([^}]*)\}", text)
+        match = re.search(r"struct\s+" + name + r"\s*\{([^}]*)\}", text)
         for field in fields:
             if match is None or not re.search(
                     r"\bprivate\s+" + field + r"\s*:", match[1]):
                 result.append(f"{name}.{field} must stay private to its file")
-    found = {match[1]: " ".join(match[2].split())
-             for match in PART_RETURN_RE.finditer(text)}
+    found = {name: parameters for code in files
+             for name, parameters in signatures_of(code)[0]}
     for name in sorted(set(found) | set(PART_ACCESSORS)):
         if name not in PART_ACCESSORS:
             result.append(f"{name} returns a part of ProcessRecord and is not reviewed")
         elif not found.get(name, "").startswith(PART_ACCESSORS[name]):
             result.append(f"{name} must take `{PART_ACCESSORS[name]}`")
-    for match in FIELD_ACCESS_RE.finditer(text):
-        name, parameters = match[1], " ".join(match[2].split())
-        if CELL_PARAMETERS.search(parameters) and not parameters.startswith(CELL_AUTHORITIES):
+    for code in files:
+        for name in signatures_of(code)[1]:
             result.append(f"{name} must take the guard of the run lock or MachineStopped")
     for name in PRIVATE_ACCESSORS:
         header = function_header(name, suffix=r"\b").search(text)

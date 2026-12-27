@@ -296,7 +296,7 @@ WINDOWS = {
              "    execution_state[execution_cpu].last_exited_child_pid =\n"
              "        scheduled_process_pid_of_handle(child);\n"
              "    let reverted_guard = unsafe { process_run_guard_forge_unlocked() };\n"
-             "    scheduled_process_record_live_locked(reverted_guard, parent).last_reaped_pid =\n"
+             "    scheduled_process_family_live_locked(reverted_guard, parent).last_reaped_pid =\n"
              "        scheduled_process_pid_of_handle(child);\n"
              "    process_run_guard_discard_unlocked(reverted_guard);\n"),
             ("kernel/process.tkb",
@@ -1062,17 +1062,34 @@ RACE_2181_EXIT = (
     "        frame: borrow FrameRef[process, ExceptionLevel::El0],\n"
     "        current: sink ProcessCurrent[current_process, ProcessState::Running],\n"
     "        status: ProcessEnd) -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {\n")
-RACE_2181_MARK = "        orphan.orphaned = true;\n"
+RACE_2181_MARK = (
+    "        process_family_set_orphaned(guard, &orphan.family_flags, true);\n")
+# The child reads and marks itself with no lock, as the control did before the
+# fields moved behind the run lock's guard (GitHub issue #2135), so it forges
+# one. The edits are statements, which the shared build can gate.
+RACE_2181_FORGE = (
+    "let race_2181_guard = unsafe { process_run_guard_forge_unlocked() };\n")
+RACE_2181_DISCARD = "process_run_guard_discard_unlocked(race_2181_guard);\n"
+RACE_2181_OWN = "scheduled_process_record_current({})"
+RACE_2181_HAS_PARENT = (
+    "process_family_has_parent(\n"
+    "                    &" + RACE_2181_OWN + ".family_flags)")
+RACE_2181_ORPHANED = (
+    "process_family_orphaned(\n"
+    "                    &" + RACE_2181_OWN + ".family_flags)")
 WINDOWS["2181"] = {
     "spin": None,
     "words": ("let mut race_2181_phase: AtomicWord;\n"
-              "let mut race_2181_child: AtomicWord;\n"),
+              "let mut race_2181_child: AtomicWord;\n"
+              "let mut race_2181_pid: AtomicWord;\n"),
     "check": [],
     "prepare": [
         ("kernel/process.tkb", RACE_2181_MARK,
          "        // race window 2181 (scripts/build_qemu_race_window.py)\n"
          "        if (process_state_kind(&orphan.state) == ProcessSlotState::Running &&\n"
-         f"            syscall_status_shell_code(orphan.exit_status) == {RACE_2181_STATUS}) {{\n"
+         "            syscall_status_shell_code(\n"
+         "                process_family_exit_status(guard, &orphan.family)) ==\n"
+         f"                {RACE_2181_STATUS}) {{\n"
          f"            let mut race_2181_until: usize = {RACE_2181_SAW_CLEAR};\n"
          f"            if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
          f"                race_2181_until = {RACE_2181_READ};\n"
@@ -1101,11 +1118,11 @@ WINDOWS["2181"] = {
          RACE_2181_IS_CHILD +
          f"    if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
          f"        if (atomic_word_load(&race_2181_phase) == {RACE_2181_READ} &&\n"
-         f"            syscall_status_shell_code(scheduled_process_record_current(current_authority).exit_status) == {RACE_2181_STATUS}) {{\n"
+         "            kernel_process_current_pid() == atomic_word_load(&race_2181_pid)) {\n"
          "            return atomic_word_load(&race_2181_child) != 0;\n"
          "        }\n"
-         "        return scheduled_process_record_current(current_authority).has_parent ||\n"
-         "            scheduled_process_record_current(current_authority).orphaned;\n"
+         "        return " + RACE_2181_HAS_PARENT.format("current_authority") + " ||\n"
+         "            " + RACE_2181_ORPHANED.format("current_authority") + ";\n"
          "    }\n"),
         # mark_holds counts only a loop that ends in `{}`: the 62 ms above,
         # which run only after the child has done its part. Each pass of the
@@ -1113,7 +1130,11 @@ WINDOWS["2181"] = {
         ("kernel/syscall.tkb", RACE_2181_EXIT,
          RACE_2181_EXIT +
          f"    if (syscall_status_shell_code(status) == {RACE_2181_STATUS}) {{\n"
-         "        scheduled_process_record_current(current).exit_status = status;\n"
+         "        " + RACE_2181_FORGE +
+         "        process_family_set_exit_status(race_2181_guard,\n"
+         "            &" + RACE_2181_OWN.format("current") + ".family, status);\n"
+         "        " + RACE_2181_DISCARD +
+         "        atomic_word_store(&race_2181_pid, kernel_process_current_pid());\n"
          f"        atomic_word_store(&race_2181_phase, {RACE_2181_ARRIVED});\n"
          "        let race_2181_held: u64 = counter_read();\n"
          "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer asks\")]\n"
@@ -1126,14 +1147,14 @@ WINDOWS["2181"] = {
          "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has stored\")]\n"
          "        while (race_2181_linked &&\n"
          f"               counter_read() - race_2181_masked < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{\n"
-         "            race_2181_linked = scheduled_process_record_current(current).has_parent;\n"
+         "            race_2181_linked = " + RACE_2181_HAS_PARENT.format("current") + ";\n"
          "        }\n"
          "        if (race_2181_linked == false) {\n"
          f"            atomic_word_store(&race_2181_phase, {RACE_2181_SAW_CLEAR});\n"
          f"            if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
          "                let mut race_2181_answer: usize = 0;\n"
-         "                if (scheduled_process_record_current(current).has_parent ||\n"
-         "                    scheduled_process_record_current(current).orphaned) { race_2181_answer = 1; }\n"
+         "                if (" + RACE_2181_HAS_PARENT.format("current") + " ||\n"
+         "                    " + RACE_2181_ORPHANED.format("current") + ") { race_2181_answer = 1; }\n"
          "                atomic_word_store(&race_2181_child, race_2181_answer);\n"
          f"                atomic_word_store(&race_2181_phase, {RACE_2181_READ});\n"
          "            }\n"
