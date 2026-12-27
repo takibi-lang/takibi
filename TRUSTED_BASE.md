@@ -1297,8 +1297,7 @@ by a refined index, and the generic word access is private to that file.
 `frame_ref_from_el0_entry` trusts the lower-EL entry or its probe stand-in.
 `frame_ref_from_saved` trusts the owning process record's `saved_sp`.
 `frame_ref_fresh` trusts the construction path to write the frame whole before
-resume. `maybe_frame_from_entry` handles the syscall dispatcher's optional
-frame and forwards a nonzero address to the EL0 entry mint.
+resume. Each of the four is an `unsafe fn`: its caller states why the address is one.
 `frame_interrupted_stack_word` (GitHub issue #497, the sampling profiler's
 frame-pointer walk) reads a word above an EL1 frame, on the kernel stack the
 frame interrupted, only inside [frame + EXC_CONTEXT_SIZE, top of the frame's

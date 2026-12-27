@@ -23,9 +23,9 @@ The same file also pins the frame handle (GitHub issue #661, #637 stage 1 group
 C). A saved exception frame is a `FrameRef`, made only by `frame_ref_from_entry`
 (an entry hands over the address; the level is read from the frame),
 `frame_ref_from_el0_entry` (the syscall entry's frame, or a probe's stand-in),
-`frame_ref_fresh` (a frame written whole first), `frame_ref_from_saved`
+`frame_ref_fresh` (a frame written whole first) and `frame_ref_from_saved`
 (rebuilt from a process record's saved_sp, for the process whose owner the one
-caller `scheduled_process_saved_frame` holds) and `maybe_frame_from_entry`; the
+caller `scheduled_process_saved_frame` holds); the
 callers of each are rows of scripts/allowed_callers.tsv (#567), and a
 parameter named for a frame address (`frame_sp`, `current_sp`, ...) is a bare
 `usize` only in the declared seams, where an assembly ABI or a stack-bound
@@ -105,7 +105,7 @@ FRAME_USIZE_SEAMS = {
     # (#638 stage 8): an address masked to its run, never a frame.
     "preempt_count_zero_at",
     "kernel_stack_guard_check", "kernel_stack_guard_check_interrupt",
-    "kernel_stack_guard_inspect", "maybe_frame_from_entry",
+    "kernel_stack_guard_inspect",
     "frame_ref_from_entry", "frame_ref_from_saved",
     "frame_ref_from_el0_entry", "frame_ref_fresh",
     # The debugger and crash reporter read frames as integers by design.
