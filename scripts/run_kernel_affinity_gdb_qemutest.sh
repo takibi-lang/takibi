@@ -111,7 +111,13 @@ trap 'cleanup; exit 130' INT TERM HUP
 
 . "$REPO_ROOT/scripts/vcpu_lease.sh"
 resource_lease_vcpu_acquire "$TAKIBI_QEMU_SMP"
+# GitHub issue #2752: the rollover and starve checks stop the boot, so the
+# guest stands at its reset until gdb resumes it. The other modes attach after
+# the shell's prompt and need it running.
+QEMU_HELD=()
+case "$MODE" in rollover|starve) QEMU_HELD=(-S) ;; esac
 "$REPO_ROOT/scripts/qemu.sh" \
+    "${QEMU_HELD[@]}" \
     -machine virt -cpu cortex-a76 -smp "$TAKIBI_QEMU_SMP" -m 1024 -display none -monitor none \
     -serial "tcp:127.0.0.1:$SERIAL_PORT,server=on,wait=on" \
     -gdb "tcp:127.0.0.1:$GDB_PORT" \

@@ -32,6 +32,7 @@ from pathlib import Path
 import gdb
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gdb_from_reset import attach_from_reset, run_to_main  # noqa: E402
 from progress_timeout import ProgressTimeout  # noqa: E402
 from await_timing import AwaitTiming  # noqa: E402
 
@@ -137,11 +138,14 @@ def main() -> None:
 
 
 def run(timing) -> None:
-    # The UART is `wait=on`: QEMU starts when it is connected. Attaching
-    # stops the machine long before init starts the busy pair.
+    # The UART is `wait=on` and the runner passes `-S`: the guest stands at
+    # its reset until gdb resumes it (#2752). The variable is written at
+    # `main`, after the boot has cleared .bss and long before init starts the
+    # busy pair.
     connection = connect(capture_timeout.deadline)
     threading.Thread(target=reader, args=(connection,), daemon=True).start()
-    gdb.execute(f"target remote :{os.environ['AFFINITY_GDB_GDB_PORT']}")
+    attach_from_reset(os.environ["AFFINITY_GDB_GDB_PORT"])
+    run_to_main()
     gdb.execute("set *(unsigned long *)&workload_busy_starve_injection_ticks"
                 f" = {STARVE_TICKS}")
     gdb.execute("detach")

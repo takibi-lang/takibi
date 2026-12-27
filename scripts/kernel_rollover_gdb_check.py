@@ -25,8 +25,8 @@ started from the shell:
   its rollover happens while the world stop is held, as by another core: the
   kernel that needed the stop for a rollover stopped for good there.
 
-GitHub issue #1946, staged first in the same boot because gdb is attached
-before the secondaries start: core 0 waits up to one second of wall time for
+GitHub issue #1946, staged first in the same boot because gdb is attached at
+reset, before the secondaries start: core 0 waits up to one second of wall time for
 core 1 to report, for its first tick, and for a tick while core 0's IRQs are
 masked. Under QEMU core 0 itself can lose that second. In each of the three
 waits gdb holds core 0 between its read of the awaited word and its read of
@@ -47,6 +47,7 @@ import gdb
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from progress_timeout import ProgressTimeout  # noqa: E402
 from await_timing import AwaitTiming  # noqa: E402
+from gdb_from_reset import attach_from_reset  # noqa: E402
 from gdb_progress import DONE, QUIET, continue_by_ticks  # noqa: E402
 from struct_layout_gdb import read_structs  # noqa: E402
 
@@ -482,13 +483,11 @@ def main() -> None:
 
 
 def run(timing) -> None:
-    # The UART is `wait=on`: QEMU starts when it is connected, and its gdb
-    # stub answers from then on. Attaching stops the machine within
-    # milliseconds, long before the boot's first stable activation, which
-    # comes after its early fixtures.
+    # The UART is `wait=on` and the runner passes `-S`: the guest stands at
+    # its reset until the first continue, so no wait can pass unheld (#2752).
     connection = connect(capture_timeout.deadline)
     threading.Thread(target=reader, args=(connection,), daemon=True).start()
-    gdb.execute(f"target remote :{os.environ['AFFINITY_GDB_GDB_PORT']}")
+    attach_from_reset(os.environ["AFFINITY_GDB_GDB_PORT"])
     hold_core0_in_waits()
     timing.record("bring-up holds", True, time.monotonic())
     roll_over_in_commits(connection)

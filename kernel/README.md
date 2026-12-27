@@ -1787,6 +1787,10 @@ The affinity dispatch, reap and rollover GDB drivers use the same boot-progress
 rule under their existing 600-second batch ceiling. Rollover first holds core 0
 inside each of its three one-second waits for core 1's bring-up while core 1
 takes 120 ticks, and requires core 1 to be reported started and ticking.
+The rollover and STARVED drivers start QEMU with `-S` and attach gdb while
+the guest stands at its reset, so no part of the boot can pass before their
+breakpoints and injected values are in place; they refuse a guest that has
+already run (`scripts/gdb_from_reset.py`, #2752).
 Dispatch and reap record
 shell readiness against the remaining batch time; dispatch records its final
 answer against the separate fixed response budget. Rollover and STARVED
