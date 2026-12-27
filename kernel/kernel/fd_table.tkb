@@ -955,7 +955,7 @@ private fn unified_fd_context_release_words(words: ProcessPoolHandleWords) !{uns
 // and socket creation do not set it. FD_CLOEXEC lives on FdEntry, outside these
 // flags.
 private inline fn fd_status_largefile() -> u32 {
-    return user_abi_open_largefile(user_abi_current());
+    return LINUX_O_LARGEFILE;
 }
 const FD_STATUS_WRONLY: u32 = 1;
 const FD_STATUS_RDWR: u32 = 2;

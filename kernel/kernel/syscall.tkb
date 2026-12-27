@@ -14,6 +14,8 @@ use "kernel/arch/@/kernel/syscall_number.tkb";
 use "kernel/lib/syscall_call.tkb";
 use "kernel/arch/@/kernel/syscall_entry.tkb";
 use "kernel/arch/@/kernel/signal_frame.tkb";
+use "kernel/arch/@/kernel/user_stat.tkb";
+use "kernel/lib/linux_stat.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/arch/@/kernel/arch_frame.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
@@ -11893,8 +11895,9 @@ private fn syscall_statx_write(current_authority: borrow ProcessCurrent[process,
 // fields stay 0 as on a Linux ext2 with 128-byte inodes.
 struct SyscallStatOrigin { device: usize; accessed: u32; modified: u32; changed: u32; }
 
-// The record of stat, by the user ABI: struct statx on rv32, else the
-// asm-generic AArch64 struct stat. Every field this kernel fills, the rest zero.
+// The record of stat: the architecture's (kernel/arch/@/kernel/user_stat.tkb),
+// or struct statx where it has none. Every field this kernel fills, the rest
+// zero.
 private fn syscall_stat_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
         size: usize, block_size: usize, sectors: usize) -> SyscallAction !{unsafe} {
@@ -11907,31 +11910,24 @@ private fn syscall_stat_write_from(current_authority: borrow ProcessCurrent[proc
         address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
         size: usize, block_size: usize, sectors: usize,
         origin: SyscallStatOrigin) -> SyscallAction !{unsafe} {
-    if (user_abi_stats_by_statx(user_abi_current())) {
-        return syscall_statx_write(current_authority, address, inode, mode, links, rdev,
-            size, block_size, sectors);
-    }
-    match user_range_check_write(current_authority, address, 128) {
-        UserWriteRangeResult::Fault => {
-            return SyscallAction::Resume(LINUX_EFAULT);
-        }
-        UserWriteRangeResult::Ok(range) => {
-            let mut written = user_zero_fill(current_authority, range);
-            written = user_write_join(written, user_write_u64(current_authority, range, 0, origin.device as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, 8, inode as u64));
-            written = user_write_join(written, user_write_u32(current_authority, range, 16, mode as u32));
-            written = user_write_join(written, user_write_u32(current_authority, range, 20, links as u32));
-            written = user_write_join(written, user_write_u64(current_authority, range, 32, rdev as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, 48, size as u64));
-            written = user_write_join(written, user_write_u32(current_authority, range, 56, block_size as u32));
-            written = user_write_join(written, user_write_u64(current_authority, range, 64, sectors as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, 72, origin.accessed as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, 88, origin.modified as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, 104, origin.changed as u64));
-            match written {
-                UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-                UserWriteResult::Written => { return SyscallAction::Resume(0); }
-            }
+    let mut stat: SyscallStat;
+    stat.device = origin.device;
+    stat.inode = inode;
+    stat.mode = mode;
+    stat.links = links;
+    stat.rdev = rdev;
+    stat.size = size;
+    stat.block_size = block_size;
+    stat.sectors = sectors;
+    stat.accessed = origin.accessed;
+    stat.modified = origin.modified;
+    stat.changed = origin.changed;
+    match linux_stat_write(current_authority, address, &stat) {
+        LinuxStatWrite::Written => { return SyscallAction::Resume(0); }
+        LinuxStatWrite::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+        LinuxStatWrite::AsStatx => {
+            return syscall_statx_write(current_authority, address, inode, mode, links, rdev,
+                size, block_size, sectors);
         }
     }
 }

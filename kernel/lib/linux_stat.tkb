@@ -1,0 +1,29 @@
+// GitHub issue #2708: what fstat, newfstatat and statx know about a file,
+// before an architecture lays it out. kernel/kernel/syscall.tkb fills
+// SyscallStat; the record that a stat call answers is the architecture's
+// (kernel/arch/@/kernel/user_stat.tkb): struct stat differs in size and in
+// its offsets from one architecture to the next.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Whole seconds only; the nanosecond fields of a record stay 0.
+// - No owner: every file answers uid 0 and gid 0.
+
+struct SyscallStat {
+    device: usize;
+    inode: usize;
+    mode: usize;
+    links: usize;
+    rdev: usize;
+    size: usize;
+    block_size: usize;
+    sectors: usize;
+    accessed: u32;
+    modified: u32;
+    changed: u32;
+}
+
+// What linux_stat_write did. AsStatx: this architecture has no struct stat
+// and its stat calls answer a struct statx, which is the same on every one
+// and is written by the caller.
+variant LinuxStatWrite { AsStatx; Written; Fault; }

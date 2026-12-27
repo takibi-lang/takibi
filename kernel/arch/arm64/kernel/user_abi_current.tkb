@@ -11,3 +11,8 @@ inline fn user_abi_current() -> UserAbi {
 inline fn user_elf_machine() -> u16 {
     return 183;
 }
+
+// GitHub issue #2708: O_LARGEFILE as F_GETFL reports it. AArch64 has numbers
+// of its own for the four open flags from O_DIRECTORY on, so this is not a
+// matter of the word size.
+const LINUX_O_LARGEFILE: u32 = 0x20000;

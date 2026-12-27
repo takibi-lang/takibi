@@ -138,15 +138,6 @@ inline fn user_abi_statfs_buffer(abi: UserAbi, x1: usize, x2: usize) -> UserAbiS
     }
 }
 
-// O_LARGEFILE as F_GETFL reports it. arm64 has numbers of its own for the four
-// flags from O_DIRECTORY on; riscv has asm-generic/fcntl.h's.
-inline fn user_abi_open_largefile(abi: UserAbi) -> u32 {
-    match abi {
-        UserAbi::Lp64 => { return 0x20000; }
-        UserAbi::Ilp32 => { return 0x8000; }
-    }
-}
-
 // Whether F_GETLK, F_SETLK and F_SETLKW (5 to 7) name the struct flock with
 // 64-bit offsets, the only one that this kernel reads. On rv32 it belongs to
 // F_GETLK64 to F_SETLKW64 (12 to 14), which are not served, and 5 to 7 name one

@@ -163,8 +163,8 @@ was still open. The later RX contracts are described below.
 The linked QEMU and RPi5 compiler call graphs agree on the callers of
 the two bulk copy-out entries. `copy_to_user` is reached from
 `copy_to_user_span`, `syscall_prlimit64_with`, `syscall_syslog_copy`,
-`syscall_terminal_ioctl`, `syscall_uname_with`, `syscall_getrandom` and the
-`getcwd` arm of `kernel_syscall_dispatch_action`.
+`syscall_terminal_ioctl`, `syscall_uname_with`, `syscall_getrandom`,
+`linux_stat_write` and the `getcwd` arm of `kernel_syscall_dispatch_action`.
 `copy_to_user_span` is reached from `syscall_pipe_copy_out`,
 `syscall_read_segment_with`, `syscall_ext2_read_chunk`,
 `syscall_readlinkat_executable_with`, `syscall_write_sockaddr_in`,
@@ -234,6 +234,7 @@ extent and the completion and cache transition remain trusted premises.
 | procfs executable link | The path snapshot initializes the input workspace. The executable-path producer accepts an uninitialized destination and proves that it initializes the prefix counted by its result, independently of what bytes the workspace contained. The syscall clips that count to capacity and exports it with `copy_to_user_span` | The zeroed record starts with length zero. Successful exec and fork fill the stored prefix before setting the private length. The nested exec fixture checks short-copy canaries, failed exec and fork. Prefix/length agreement follows from these record writers; destination mapping remains a separate premise |
 | uname | Each of the six field producers clears its own 65-byte scratch slice, writes its value and establishes initialization of the full field. The syscall exports the same 390-byte view containing those six fields with `copy_to_user`. The successful peer TTY fixture checks all six field tails and adjacent sentinels | Physical slot exclusion, other field values and faulting destinations |
 | getrandom | Each step fills a whole 64-byte ChaCha20 block on the kernel stack and copies a prefix of it, inside one user page, with `copy_to_user`. The getrandom probe checks lengths up to 2496 bytes, sentinels and a bad address | The key and the uniqueness of each request's nonce are premises of `kernel/kernel/random.tkb`, not of this path; other faulting destinations |
+| fstat and newfstatat | `linux_stat_write`, the architecture's (`kernel/arch/@/kernel/user_stat.tkb`), stores every field of its packed `struct LinuxStat` in a local and passes the record's bytes to `copy_to_user` after a checked range of its size. The compiler refuses the byte view while a field is uninitialized, and a packed record has no byte outside its fields (#2708) | The offsets are Linux's (held by `static_assert` to values copied by hand); destination mapping and faults |
 | `/dev/zero` reads | The shared segment path checks the entire user destination and writes constant zero through `user_zero_fill` after COW resolution. Zero-length reads write nothing. The nested exec fixture checks eight zero bytes and eight untouched tail bytes through duplicated and inherited descriptors on both targets | Destination mapping, COW, and the PAN window remain the same premises as for other zero-fill paths; this fixture covers a short successful read |
 | UART reads | A run-guarded pop returns a scalar byte and a delimiter flag. The syscall checks pending input under the same guard before exporting the scalar. The byte and mark arrays are part of the zeroed terminal BSS frames in both links | Queue cursor and canonical-mode publication must ensure the selected byte represents current input. The scalar type and BSS zeroing establish no ring freshness claim |
 | user_write_byte/u16/u32/u64 and user_zero_fill | Typed scalar inputs or constant zero; range/COW checks and access windows | Individual store offsets, ABI padding and untouched caller bytes |
@@ -242,7 +243,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 59 direct edges into
+The normal QEMU and RPi5 call graphs agree on 56 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes

@@ -509,6 +509,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/lib/task_mutex.tkb \
 	kernel/platform/rpi5/usb_xhci.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
+	kernel/lib/linux_stat.tkb \
 	kernel/arch/arm64/kernel/block_store_size.tkb \
 	kernel/drivers/dma_fixed.tkb \
 	kernel/kernel/profile.tkb \
@@ -542,6 +543,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/lib/user_abi.tkb \
 	kernel/lib/user_abi_layout.tkb \
 	kernel/lib/syscall_call.tkb \
+	kernel/arch/arm64/kernel/user_stat.tkb \
 	kernel/arch/arm64/kernel/atomic_u64.tkb \
 	kernel/arch/arm64/kernel/arch_frame.tkb \
 	kernel/arch/arm64/kernel/frame_record.tkb \

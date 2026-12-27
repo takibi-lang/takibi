@@ -1,0 +1,10 @@
+// GitHub issue #2708: riscv32 has no struct stat, so its stat calls answer a
+// struct statx (GitHub issue #1563); the counterpart of
+// kernel/arch/arm64/kernel/user_stat.tkb.
+use "kernel/lib/linux_stat.tkb";
+use "kernel/mm/user_memory.tkb";
+
+inline fn linux_stat_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, stat: borrow &SyscallStat) -> LinuxStatWrite {
+    return LinuxStatWrite::AsStatx;
+}

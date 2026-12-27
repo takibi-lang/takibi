@@ -6,7 +6,7 @@ sigaction layout: PASS
 itimerval layout: PASS
 stack_t layout: PASS
 siginfo and rusage layouts: PASS
-sysinfo and O_LARGEFILE: PASS
+sysinfo and flock: PASS
 statfs layouts: PASS
 statfs arguments: PASS
 waitid where there is no wait4: PASS

@@ -1,0 +1,87 @@
+// GitHub issue #2708: struct stat as AArch64's Linux has it
+// (include/uapi/asm-generic/stat.h), the record of fstat and newfstatat. A
+// tree for another architecture supplies linux_stat_write over its own.
+//
+// The record is a user ABI layout: packed, so it has no byte that is not a
+// named field, and each field is stored before the record's bytes are viewed
+// (a field left out does not compile), so no kernel stack byte goes out with
+// it. The assertions hold the offsets to Linux's.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - The offsets below are copied from Linux's header by hand; nothing
+//   compares them with it.
+use "kernel/lib/linux_stat.tkb";
+use "kernel/mm/user_memory.tkb";
+
+struct packed LinuxStat align(8) {
+    device: u64;
+    inode: u64;
+    mode: u32;
+    links: u32;
+    uid: u32;
+    gid: u32;
+    rdev: u64;
+    pad1: u64;
+    size: u64;
+    block_size: u32;
+    pad2: u32;
+    blocks: u64;
+    accessed: u64;
+    accessed_nsec: u64;
+    modified: u64;
+    modified_nsec: u64;
+    changed: u64;
+    changed_nsec: u64;
+    unused4: u32;
+    unused5: u32;
+}
+
+// Write the record for `stat` at the user address `address`.
+inline fn linux_stat_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, stat: borrow &SyscallStat) -> LinuxStatWrite !{unsafe} {
+    static_assert(sizeof(LinuxStat) == 128, "struct stat");
+    static_assert(offsetof(LinuxStat, device) == 0, "struct stat device");
+    static_assert(offsetof(LinuxStat, inode) == 8, "struct stat inode");
+    static_assert(offsetof(LinuxStat, mode) == 16, "struct stat mode");
+    static_assert(offsetof(LinuxStat, links) == 20, "struct stat links");
+    static_assert(offsetof(LinuxStat, uid) == 24, "struct stat uid");
+    static_assert(offsetof(LinuxStat, gid) == 28, "struct stat gid");
+    static_assert(offsetof(LinuxStat, rdev) == 32, "struct stat rdev");
+    static_assert(offsetof(LinuxStat, size) == 48, "struct stat size");
+    static_assert(offsetof(LinuxStat, block_size) == 56, "struct stat block_size");
+    static_assert(offsetof(LinuxStat, blocks) == 64, "struct stat blocks");
+    static_assert(offsetof(LinuxStat, accessed) == 72, "struct stat accessed");
+    static_assert(offsetof(LinuxStat, modified) == 88, "struct stat modified");
+    static_assert(offsetof(LinuxStat, changed) == 104, "struct stat changed");
+    match user_range_check_write(current, address, sizeof(LinuxStat)) {
+        UserWriteRangeResult::Fault => { return LinuxStatWrite::Fault; }
+        UserWriteRangeResult::Ok(range) => {
+            let mut record: LinuxStat;
+            record.device = stat.device as u64;
+            record.inode = stat.inode as u64;
+            record.mode = stat.mode as u32;
+            record.links = stat.links as u32;
+            record.uid = 0;
+            record.gid = 0;
+            record.rdev = stat.rdev as u64;
+            record.pad1 = 0;
+            record.size = stat.size as u64;
+            record.block_size = stat.block_size as u32;
+            record.pad2 = 0;
+            record.blocks = stat.sectors as u64;
+            record.accessed = stat.accessed as u64;
+            record.accessed_nsec = 0;
+            record.modified = stat.modified as u64;
+            record.modified_nsec = 0;
+            record.changed = stat.changed as u64;
+            record.changed_nsec = 0;
+            record.unused4 = 0;
+            record.unused5 = 0;
+            match copy_to_user(current, range, &record as []const u8) {
+                UserWriteResult::Fault => { return LinuxStatWrite::Fault; }
+                UserWriteResult::Written => { return LinuxStatWrite::Written; }
+            }
+        }
+    }
+}
