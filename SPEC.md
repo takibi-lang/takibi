@@ -3574,7 +3574,10 @@ row may carry it. Reaching it is a compile error in three places:
   and every `continue` count at the top of its next iteration, where a
   `while` condition is evaluated again, every `break` counts after the
   loop, and a path that ends in a `noreturn`
-  call or a `while (true)` with no break masks nothing after it. A guard
+  call or a `while (true)` with no break masks nothing after it. The
+  states follow the paths of the common IR (`lib/ir_bare_mask.ml`): behind a
+  `while (true)` only the states at its `break`s count, and a condition that
+  is a literal goes one way. A guard
   acquire and a restore with no visible save leave the state alone; the
   guard rule above covers that span. A callee's effect on the mask is
   summarized from its body; an indirect call or a callee with no body
