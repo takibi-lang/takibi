@@ -20,7 +20,7 @@ inline fn user_code_sync_page(page: borrow PageOwner[id]) !{unsafe}
 extern fn el0_context_set_x0_asm(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
 // Safe for every value: it is a register of the user program, and the borrowed
 // frame is a saved El0 context.
-inline fn el0_context_set_x0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+inline fn el0_context_set_result(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
     unsafe { el0_context_set_x0_asm(frame, value); }
 }
 extern fn el0_context_set_elr_el1(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);

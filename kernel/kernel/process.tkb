@@ -7295,6 +7295,7 @@ private fn kernel_process_mask_allows(mask: usize, cpu: usize) -> bool {
 // `sched_setaffinity` does to a process that re-pins itself. The mask is
 // shared process state and is written under this same guard, so require it
 // for the snapshot used at the syscall boundary.
+#[test_only]
 fn kernel_process_current_cpu_allows(
         guard: borrow ProcessRunGuard[process_run]) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -7359,10 +7360,12 @@ fn kernel_process_core0_leave_excluded(frame: borrow FrameRef[process, level])
     }
 }
 
-// Core 0's half of the affinity gate (GitHub issue #581): ask for a
-// reschedule at this syscall's return when the running process's mask no
-// longer names this CPU. The run lock covers the snapshot, since another CPU
-// may be changing the mask.
+// The affinity gate of a call with no saved frame, a boot probe's (GitHub
+// issues #581, #2707): ask for a reschedule at this syscall's return when the
+// running process's mask no longer names this CPU. The run lock covers the
+// snapshot, since another CPU may be changing the mask. A call from EL0 is
+// admitted by kernel_process_syscall_migration_prepare instead.
+#[test_only]
 fn kernel_process_reschedule_if_excluded_here() {
     let guard = process_run_lock();
     let allowed: bool = kernel_process_current_cpu_allows(guard);
@@ -11460,7 +11463,7 @@ private fn kernel_process_signal_wake(
                     waited.sigwait_suspend = false;
                 } else {
                     let parked = scheduled_process_parked_frame(owner);
-                    el0_context_set_x0(parked, signum);
+                    el0_context_set_result(parked, signum);
                     if ((waited.own_pending & bit) != 0) {
                         waited.own_pending = waited.own_pending & ~bit;
                     } else {
@@ -12189,7 +12192,7 @@ private fn kernel_process_tick_wake_one(
                 el0_context_retry_syscall(parked);
             } else if (resumes == false) {
                 let parked = scheduled_process_parked_frame(owner);
-                el0_context_set_x0(
+                el0_context_set_result(
                     parked,
                     process_wait_decision_deadline_result(
                         &scheduled_process_record_owned(owner).decision));

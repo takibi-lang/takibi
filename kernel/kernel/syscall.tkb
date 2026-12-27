@@ -11,6 +11,7 @@ use "kernel/mm/process_image.tkb";
 use "kernel/mm/exec_args.tkb";
 use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/syscall_number.tkb";
+use "kernel/lib/syscall_call.tkb";
 use "kernel/arch/@/kernel/syscall_entry.tkb";
 use "kernel/arch/@/kernel/signal_frame.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
@@ -6372,18 +6373,22 @@ private fn syscall_poll_expired(
 // as Linux clips it to the size of the caller's descriptor table.
 private noinline fn syscall_pselect(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
         current_authority: sink ProcessCurrent[process, ProcessState::Running],
-        n: usize, inp: usize, outp: usize, exp: usize, tsp: usize)
+        call: borrow &SyscallCall)
         -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
-    // The sixth argument is read from the frame, which every EL0 call has, and
-    // here, not in the dispatcher: an argument past the registers would make
-    // its frame larger, and that lies under every nested exec.
     let MaybeFrame::Frame(entry) = frame else {
         MaybeFrame::NoFrame => {
             return syscall_finish_current(MaybeFrame::NoFrame,
                 SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
     };
-    let sig: usize = frame_syscall_argument(entry, 5);
+    // The six arguments under Linux's names, which
+    // scripts/check_syscall_argument_order.py compares with their slots.
+    let n: usize = call.arg0;
+    let inp: usize = call.arg1;
+    let outp: usize = call.arg2;
+    let exp: usize = call.arg3;
+    let tsp: usize = call.arg4;
+    let sig: usize = call.arg5;
     let mut nfds: usize = n & 0xFFFFFFFF;
     if (nfds >= 0x80000000) {
         return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EINVAL), current_authority);
@@ -7203,11 +7208,11 @@ private fn kernel_syscall_exit_current_process_maybe_frame(
 // woken (called from kernel_process_child_exit()'s own wake-a-blocked-
 // parent step, kernel/kernel/process.tkb) -- the mirror of what
 // kernel_process_uart_wake() does for the UART blocker with a single
-// el0_context_set_x0, except wait4() also needs its x1 status pointer
+// el0_context_set_result, except wait4() also needs its x1 status pointer
 // (stashed in the blocking parent's own ProcessRecord, see issue #302)
 // honored, which a bare scalar injection cannot express. frame_sp is the
 // blocked parent's own saved SP -- writing x0 there, not the current
-// frame, is exactly what el0_context_set_x0 is for (it takes an arbitrary
+// frame, is exactly what el0_context_set_result is for (it takes an arbitrary
 // saved context, not "the currently running one").
 //
 // GitHub issue #248: takes parent_slot explicitly (the blocked parent's
@@ -7480,7 +7485,7 @@ private fn syscall_wait_child(frame: MaybeFrame,
     if (has_live_child) {
         // GitHub issue #244 bug fix: the block/wake trampoline
         // (kernel_syscall_block_return) only injects a return
-        // value via el0_context_set_x0 -- there is no way back
+        // value via el0_context_set_result -- there is no way back
         // into this handler's own code once the syscall took the
         // Block path (a one-way tail branch, same as the UART-wait
         // syscall this trampoline was built for). stat_addr (the status
@@ -7533,7 +7538,9 @@ fn kernel_syscall_wait4_deliver(
         wait4_status_ptr: usize) !{unsafe} {
     let mut parent_slot: ProcessSlot = scheduled_process_owner_slot(parent);
     let mut status_word: usize = 0;
-    if (syscall_is_waitid(syscall_number_canonical(frame_syscall_number(frame)))) {
+    let mut call: SyscallCall;
+    syscall_call_from_frame(frame, &call);
+    if (syscall_is_waitid(call.number)) {
         let end: ProcessEnd = kernel_process_child_exit_status_for(parent_slot, reaped_pid);
         let mut answer: usize = 0;
         match syscall_waitid_info_write(resuming, wait4_status_ptr, reaped_pid, end) {
@@ -7542,7 +7549,7 @@ fn kernel_syscall_wait4_deliver(
         }
         kernel_process_trace_wait4_deliver(parent, reaped_pid,
                                            syscall_wait_status_word(end) as usize);
-        el0_context_set_x0(frame, answer);
+        el0_context_set_result(frame, answer);
         return;
     }
     if (wait4_status_ptr != 0) {
@@ -7554,7 +7561,7 @@ fn kernel_syscall_wait4_deliver(
         match user_range_check_write(resuming, wait4_status_ptr, 4) {
             UserWriteRangeResult::Fault => {
                 kernel_process_trace_wait4_deliver(parent, LINUX_EFAULT, 0);
-                el0_context_set_x0(frame, LINUX_EFAULT);
+                el0_context_set_result(frame, LINUX_EFAULT);
                 return;
             }
             UserWriteRangeResult::Ok(range) => {
@@ -7566,7 +7573,7 @@ fn kernel_syscall_wait4_deliver(
                         syscall_wait_status_word(status)) {
                     UserWriteResult::Fault => {
                         kernel_process_trace_wait4_deliver(parent, LINUX_EFAULT, 0);
-                        el0_context_set_x0(frame, LINUX_EFAULT);
+                        el0_context_set_result(frame, LINUX_EFAULT);
                         return;
                     }
                     UserWriteResult::Written => {}
@@ -7578,7 +7585,7 @@ fn kernel_syscall_wait4_deliver(
     // logical current already names this parent. The generated return hook
     // consumes the deferred reap after `mov sp` has reached the parent frame.
     kernel_process_trace_wait4_deliver(parent, reaped_pid, status_word);
-    el0_context_set_x0(frame, reaped_pid);
+    el0_context_set_result(frame, reaped_pid);
 }
 
 // Linux syslog(2), consumed by BusyBox dmesg through musl's klogctl(). The
@@ -7685,7 +7692,7 @@ fn kernel_syscall_uart_deliver(
     if (scheduled_process_slot_valid(process_slot)) {
         match scheduled_process_uart_block_delivery(guard, process_slot) {
             UartBlockDelivery::Scalar => {
-                el0_context_set_x0(frame, value);
+                el0_context_set_result(frame, value);
                 return KernelUartDeliveryResult::Consumed;
             }
             UartBlockDelivery::Read => {
@@ -7695,7 +7702,7 @@ fn kernel_syscall_uart_deliver(
             }
         }
     }
-    el0_context_set_x0(frame, LINUX_EFAULT);
+    el0_context_set_result(frame, LINUX_EFAULT);
     return KernelUartDeliveryResult::Consumed;
 }
 
@@ -7937,7 +7944,7 @@ unsafe fn kernel_syscall_resume_return(frame_sp: usize, value: usize) !{unsafe} 
 // return's own; a Switch brings the schedule's, so the return's ends there.
 private fn kernel_syscall_resume_tail(frame: sink FrameRef[process, ExceptionLevel::El0],
         value: usize, span: sink PreemptOff[0]) !{unsafe} {
-    el0_context_set_x0(frame, value);
+    el0_context_set_result(frame, value);
     kernel_stack_guard_check(frame);  // issue #375
     match kernel_process_syscall_return_target(frame) {
         SyscallReturnTarget::Stay => {
@@ -8017,10 +8024,15 @@ unsafe fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: u
     let child_generation: usize = inputs.child_generation;
     // The caller's frame, which the inputs above were read for.
     let parent_frame = unsafe { frame_ref_from_el0_entry(parent_frame_sp, parent_generation) };
-    let flags: usize = frame_syscall_argument(parent_frame, 0);
+    // GitHub issue #2707: the parent's call. tls and ctid are the canonical
+    // fourth and fifth arguments, whatever registers the architecture's clone
+    // passes them in.
+    let mut call: SyscallCall;
+    syscall_call_from_frame(parent_frame, &call);
+    let flags: usize = call.arg0;
     // The suspended parent observes clone() == child PID when selected.
     // The copied child's X0 is overwritten to 0 by the resume tail.
-    el0_context_set_x0(parent_frame, child_pid);
+    el0_context_set_result(parent_frame, child_pid);
     let child_sp: usize = inputs.child_top - EXC_CONTEXT_SIZE;
     // The top of the child's own stack, which has never run; the copy below
     // writes the frame whole.
@@ -8030,8 +8042,8 @@ unsafe fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: u
     // GitHub issue #2258: clone's second argument, not 0, is the child's
     // stack pointer. musl's posix_spawn, and so system and popen, gives one.
     // The child has its own copy of the memory it points into.
-    let child_stack: usize = frame_syscall_argument(parent_frame, 1);
-    if (frame_syscall_number(parent_frame) == AARCH64_NR_CLONE && child_stack != 0) {
+    let child_stack: usize = call.arg1;
+    if (call.number == AARCH64_NR_CLONE && child_stack != 0) {
         el0_context_set_user_stack(child_frame, child_stack);
     }
     let ProcessConstructingHere::Constructing(child_authority) = process_constructing_here() else {};
@@ -8040,11 +8052,11 @@ unsafe fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: u
         CloneInstall::Installed(current_authority) => {
             if (kernel_process_current_is_thread(current_authority)) {
                 if ((flags & LINUX_CLONE_SETTLS) != 0) {
-                    el0_context_set_thread_pointer(child_frame, frame_syscall_argument(parent_frame, 3));
+                    el0_context_set_thread_pointer(child_frame, call.arg3);
                 }
                 if ((flags & LINUX_CLONE_CHILD_CLEARTID) != 0) {
                     kernel_process_current_set_clear_tid(current_authority,
-                        frame_syscall_argument(parent_frame, 4));
+                        call.arg4);
                 }
             }
             match kernel_process_activate_current_root(current_authority) {
@@ -8192,7 +8204,7 @@ private fn kernel_syscall_child_exec_enter(frame: sink FrameRef[process, Excepti
     // exec starts a new runtime image. Do not expose the previous image's
     // TLS base until that runtime installs its own TPIDR_EL0.
     el0_context_set_thread_pointer(frame, 0);
-    el0_context_set_x0(frame, 0);
+    el0_context_set_result(frame, 0);
     workload_profile_el0_enter();
     process_current_end(current_authority);
     // The process that called execve is still current; this is its frame.
@@ -8208,7 +8220,7 @@ private fn kernel_syscall_child_exec_refused(frame: sink FrameRef[process, Excep
         errno: usize) !{unsafe} {
     kernel_syscall_exec_clear();
     atomic_word_fetch_add(&kernel_syscall_exec_refused_count, 1);
-    el0_context_set_x0(frame, errno);
+    el0_context_set_result(frame, errno);
     workload_profile_el0_enter();
     process_current_end(current_authority);
     // The process that called execve is still current; this is its frame.
@@ -8890,13 +8902,6 @@ enum ListenerReadyLabel: u8 { ConnectedFixture; Persistent; }
 // The answer of the root-supplied workload_peer_net_wake_progress (GitHub
 // issue #1641): /bin/peer-net-wake's step, mapped to the syscall result
 // at its one call site below.
-// GitHub issue #1726: Takibi's private range, tested on the caller's raw
-// number before syscall_number_canonical.
-inline fn takibi_private_syscall(raw: usize) -> bool {
-    return raw >= TAKIBI_NR_PRIVATE_BASE
-        && raw < TAKIBI_NR_PRIVATE_BASE + TAKIBI_NR_PRIVATE_COUNT;
-}
-
 // The answer of the root-supplied kernel_syscall_private (GitHub issues
 // #1726, #1743): a value for the caller, /bin/peer-net-wake's block until a
 // frame arrives, or the raw reader's block until a console byte arrives.
@@ -9913,9 +9918,9 @@ fn syscall_sigaltstack(
 }
 
 // Write the frame for `signum` below `top`: the interrupted user stack, or
-// the top of the alternate stack (GitHub issue #1138). The frame records x0
-// as `value`, the result the interrupted syscall returns once the handler
-// is done, and uc_stack as `altstack`. False when the stack cannot take it.
+// the top of the alternate stack (GitHub issue #1138). The frame records the
+// result register as `value`, what the interrupted syscall returns once the
+// handler is done, and uc_stack as `altstack`. False when the stack cannot take it.
 fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize,
                               signum: usize,
                               restore_mask: u64, child_pid: usize,
@@ -10041,8 +10046,8 @@ fn syscall_never_restarts(number: usize) -> bool {
 // GitHub issue #726: every Block passes here before the process sleeps. A
 // caught, unmasked signal already pending -- raised before the call, or
 // the one whose wake made this a rerun -- interrupts the call instead:
-// it returns EINTR, or under SA_RESTART is rewound with its first argument
-// back in x0, and either way the handler runs first, from the frame
+// it returns EINTR, or under SA_RESTART is rewound with the registers the
+// call is made with, and either way the handler runs first, from the frame
 // syscall_signal_deliver_into builds. The block path's re-check under the
 // run lock (kernel_process_block_would_miss) covers a signal raised after
 // this, and kernel_process_signal_deliver_to one raised after the sleep.
@@ -10104,8 +10109,8 @@ private fn syscall_signal_deliver_into(current_authority: ProcessCurrent[current
                                  SignalEntry::SyscallReturn(value));
 }
 
-// A syscall's return through signal_deliver: the value x0 gets, or the
-// process ends.
+// A syscall's return through signal_deliver: the value the result register
+// gets, or the process ends.
 private fn syscall_signal_resume(current_authority: ProcessCurrent[current_process, ProcessState::Running], here: borrow FrameRef[process, ExceptionLevel::El0],
                                  entry: SignalEntry)
         -> SyscallAction !{unsafe} {
@@ -10130,9 +10135,10 @@ must_use variant SignalEntry {
 }
 
 // What signal_deliver decided for the frame. Resume: the frame resumes
-// with x0 the value -- the result when no handler runs, the signal number
-// when the frame now enters a handler, and the frame's own x0 when a caught
-// signal stays pending for the syscall the frame resumes at. Terminate: the
+// with the value in the result register -- the result when no handler runs,
+// what the handler's entry wants there when the frame now enters one, and
+// the frame's own when a caught signal stays pending for the syscall the
+// frame resumes at. Terminate: the
 // process ends so, which the caller carries out on its own exit path.
 // GitHub issue #1379: one Resume arm instead of three (Continue, Handler,
 // LeftPending) that every caller treated alike, to win back #1000's text.
@@ -10158,30 +10164,30 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
         SignalEntry::Interrupted(interruption) => {
             // GitHub issue #726: a caught, unmasked signal interrupted a
             // Block. Under SA_RESTART, unless the call never restarts, the
-            // frame is rewound to its SVC with its first argument back in
-            // x0; otherwise the call answers EINTR, with nanosleep's
+            // frame is rewound to its SVC with the registers the call is made
+            // with; otherwise the call answers EINTR, with nanosleep's
             // remaining time written first.
-            let number: usize =
-                syscall_number_canonical(frame_syscall_number(here));
+            let mut call: SyscallCall;
+            syscall_call_from_frame(here, &call);
+            let number: usize = call.number;
             if ((interruption.flags & LINUX_SA_RESTART) != 0 &&
                 syscall_never_restarts(number) == false &&
                 (number != AARCH64_NR_FUTEX || interruption.deadline == 0)) {
                 el0_context_retry_syscall(here);
-                value = frame_syscall_argument(here, 0);
+                value = frame_syscall_restart_result(here);
             } else {
                 value = LINUX_EINTR;
                 let mut remaining: usize = 0;
                 if (number == AARCH64_NR_NANOSLEEP) {
-                    remaining = frame_syscall_argument(here, 1);
-                } else if (number == AARCH64_NR_CLOCK_NANOSLEEP &&
-                           frame_syscall_argument(here, 1) == 0) {
-                    remaining = frame_syscall_argument(here, 3);
+                    remaining = call.arg1;
+                } else if (number == AARCH64_NR_CLOCK_NANOSLEEP && call.arg1 == 0) {
+                    remaining = call.arg3;
                 } else if (number == AARCH64_NR_PPOLL &&
                            interruption.deadline != 0) {
                     // GitHub issue #1957: an interrupted timed ppoll
                     // writes the time left back before EINTR
                     // (fs/select.c poll_select_finish, PT_TIMESPEC).
-                    remaining = frame_syscall_argument(here, 2);
+                    remaining = call.arg2;
                 }
                 // An unwritable ppoll timeout keeps EINTR (Linux's
                 // `sticky:` path); nanosleep's rem answers EFAULT.
@@ -10195,7 +10201,7 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
         }
         SignalEntry::ReturnToUser => {
             at_return = true;
-            value = frame_syscall_argument(here, 0);
+            value = frame_syscall_result(here);
             // GitHub issue #949: a pending, unmasked signal whose default
             // action terminates is taken first, at an SVC or not.
             match kernel_process_current_termination_signal_take() {
@@ -10221,26 +10227,28 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
                 taken_signal_restore(taken);
                 return SignalDelivery::Resume(value);
             }
-            if (signal_handler_enter(current_authority, here, value, taken) == false) {
+            let (entered, result) = signal_handler_enter(current_authority, here, value, taken);
+            if (entered == false) {
                 // Linux forces SIGSEGV when the frame cannot be written.
                 let lost: usize = taken_signal_delivered(taken);
                 return SignalDelivery::Terminate(process_end_signaled(LINUX_SIGSEGV));
             }
-            return SignalDelivery::Resume(taken_signal_delivered(taken));
+            let delivered: usize = taken_signal_delivered(taken);
+            return SignalDelivery::Resume(result);
         }
     }
 }
 
 // Point `here` at the handler for `taken`: write the frame that records
-// the interrupted context, with x0 as `value`, below its user stack, then
-// apply the handler's mask and SA_RESETHAND and set x1, x2, x30, SP and PC
-// for the handler. x0 (the signal number) is the caller's to set, since a
-// syscall return sets it from its result. False, with `here` and the
-// handler table unchanged, when the frame cannot be written.
+// the interrupted context, with the result register as `value`, below its
+// user stack, then apply the handler's mask and SA_RESETHAND and set the
+// handler's arguments, SP and PC. (true, what the caller puts in the result
+// register for the handler's entry); (false, 0), with `here` and the handler
+// table unchanged, when the frame cannot be written.
 private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                                 here: borrow FrameRef[process, ExceptionLevel::El0], value: usize,
                                 taken: borrow TakenSignal[signal])
-        -> bool !{unsafe} {
+        -> (bool, usize) !{unsafe} {
     let signum: usize = taken_signal_number(taken);
     let mut handler: SignalAction =
         kernel_process_current_signal_action(current_authority, signum);
@@ -10262,7 +10270,7 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
         taken_signal_sender_pid(taken), taken_signal_by_tkill(taken), top, altstack);
     if (written == false) {
         kernel_process_trace_signal_take(signum, ProcessTraceSignalFrameFault);
-        return false;
+        return (false, 0);
     }
     if ((altstack.flags & LINUX_SS_AUTODISARM) != 0) {
         let mut disarmed: SignalAltStack = { 0, 0, LINUX_SS_DISABLE };
@@ -10280,10 +10288,10 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
         let mut reset: SignalAction = { 0, handler.flags, handler.restorer, handler.mask };
         kernel_process_current_set_signal_action(current_authority, signum, reset);
     }
-    signal_handler_arguments_set(here, base, handler.restorer);
+    let result: usize = signal_handler_arguments_set(here, base, signum, handler.restorer);
     frame_user_stack_set(here, base);
     frame_return_address_set(here, handler.handler);
-    return true;
+    return (true, result);
 }
 
 // GitHub issue #628: every return to EL0 runs a pending caught signal's
@@ -10328,8 +10336,9 @@ fn kernel_signal_return_deliver(frame: borrow FrameRef[process, ExceptionLevel::
     };
     match signal_deliver(current_authority, frame, SignalEntry::ReturnToUser) {
         SignalDelivery::Resume(value) => {
-            // At a return to user, value is the frame's own x0 unless a
-            // handler was entered, so the store changes x0 only for one.
+            // At a return to user, value is the result register's own word
+            // unless a handler was entered, so the store changes it only for
+            // one.
             frame_syscall_result_set(frame, value);
             process_current_end(current_authority);
         }
@@ -10674,7 +10683,7 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
                 return kernel_syscall_exit_current_process_frame(here, current_authority,
                     process_end_signaled(LINUX_SIGSEGV));
             }
-            let x0: usize = signal_context_restore(range, here, context);
+            let result: usize = signal_context_restore(range, here, context);
             kernel_process_current_set_signal_mask(mask);
             // GitHub issue #1138, Linux's restore_altstack: uc_stack goes
             // back in as a sigaltstack call from the restored SP would put
@@ -10683,7 +10692,7 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
             let restored: usize = signal_altstack_change(current_authority,
                 signal_context_stack(context), stack_sp, stack_flags as usize,
                 stack_size);
-            return syscall_signal_deliver_into(current_authority, here, x0);
+            return syscall_signal_deliver_into(current_authority, here, result);
         }
     }
 }
@@ -10752,82 +10761,17 @@ private inline fn syscall_argument_one(number: usize, x1: usize, x2: usize)
     return length as usize;
 }
 
-// `frame_sp` is the EL0 frame this syscall entered on, for a signal frame
-// (GitHub issue #627); 0 from an in-kernel probe, which has none.
-//
-// Unsafe: `frame_sp` is 0, or the caller is the syscall entry and it is the frame
-// that the entry saved.
-unsafe fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
-                           x2: usize, x3: usize, x4: usize, frame_sp: usize)
-        -> (usize, usize) !{unsafe} {
-    // GitHub issues #1563 and #1663: the arch's number, mapped to the
-    // canonical one this file matches (the identity on AArch64). GitHub
-    // issue #1726: Takibi's private range (kernel/lib/private_syscall.tkb)
-    // is the same on every arch and is matched before the map, which sees
-    // Linux numbers only.
-    let mut number: usize = raw_number;
-    if (takibi_private_syscall(raw_number) == false) {
-        number = syscall_number_canonical(raw_number);
-    }
-    kernel_activity_set(KernelActivity::Syscall);
-    kernel_activity_note_syscall(raw_number);
-    workload_ordinary_placement_note_syscall(number);
-    let mut ext2_reader: SyscallExt2Reader = { false };
-    let is_syscall: bool = syndrome_class(esr) == SYSCALL_SYNDROME_CLASS;
-    let frame: MaybeFrame = match frame_sp {
-        0 => {
-            if (is_syscall) {
-                // An excluded core reschedules, whichever core it is: the core-0
-                // special case outlived the peers' Migrate action (#1682).
-                kernel_process_reschedule_if_excluded_here();
-            }
-            MaybeFrame::NoFrame
-        }
-        _ => {
-            let generation: usize = kernel_process_entry_generation();
-            // The caller's frame.
-            let original = unsafe { frame_ref_from_el0_entry(frame_sp, generation) };
-            let admitted: MaybeFrame = match is_syscall as usize {
-                1 => {
-                    let checked: MaybeFrame = match kernel_process_syscall_migration_prepare(generation) {
-                        SyscallMigrationAdmission::Admitted => { MaybeFrame::Frame(original) }
-                        SyscallMigrationAdmission::Requested(pending) => {
-                            // No ext2 reader has been admitted at this boundary.
-                            let after: MaybeFrame = match kernel_process_migrate_current(pending, original) {
-                                SyscallMigrationCommit::Readmitted(same) => { MaybeFrame::Frame(same) }
-                                SyscallMigrationCommit::Refused(refused) => {
-                                    kernel_boot_log_syscall_unreachable(number);
-                                    return (0, 0);
-                                }
-                                SyscallMigrationCommit::Departed(span) => {
-                                    workload_profile_syscall_depart();
-                                    preempt_span_resume(span);
-                                    // The commit gave the process to the other CPU.
-                                    unsafe { kernel_idle_yield_enter(); }
-                                    return (0, 0);
-                                }
-                            };
-                            after
-                        }
-                    };
-                    checked
-                }
-                _ => { MaybeFrame::Frame(original) }
-            };
-            admitted
-        }
-    };
-    workload_profile_note_syscall(number);
-    let action: SyscallAction =
-        kernel_syscall_dispatch_action(esr, number, x0,
-            syscall_argument_one(number, x1, x2), x2, x3, x4,
-            frame, &ext2_reader);
+// What the entry and a boot probe do after the handler of call `number` has
+// chosen `action`: the outcome that the entry acts on.
+private inline fn syscall_dispatch_finish(number: usize,
+        ext2_reader: borrow &mut SyscallExt2Reader,
+        action: SyscallAction) -> (usize, usize) !{unsafe} {
     // GitHub issue #559: the ext2 reader registered at entry is done with
     // ext2 by the time the handler has chosen what happens next, whatever
     // that is, including Block. A successful execve never returns here
     // (#597): its prepare reads the image,
     // and kernel_syscall_child_exec_return releases the registration then.
-    if (syscall_ext2_reader_take(&ext2_reader)) { kernel_ext2_read_leave(); }
+    if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
     let (action_code, action_value) = syscall_action_encode(action, SyscallCompletion::Dispatch(number));
     if (action_code == 6) {
         workload_profile_syscall_wait(number);
@@ -10846,13 +10790,81 @@ unsafe fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: 
     return (action_code, action_value);
 }
 
-// A syscall of a boot probe, which has no saved frame.
+// The syscall entry. `frame_sp` is the EL0 frame this syscall entered on, and
+// the number and the first five arguments are that frame's words. They are
+// translated into the canonical call here (GitHub issue #2707), once; nothing
+// behind this reads an argument from the frame.
+//
+// Unsafe: the caller is the syscall entry and `frame_sp` is the frame that the
+// entry saved.
+unsafe fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
+                           x2: usize, x3: usize, x4: usize, frame_sp: usize)
+        -> (usize, usize) !{unsafe} {
+    kernel_activity_set(KernelActivity::Syscall);
+    kernel_activity_note_syscall(raw_number);
+    let generation: usize = kernel_process_entry_generation();
+    // The caller's frame.
+    let original = unsafe { frame_ref_from_el0_entry(frame_sp, generation) };
+    let mut call: SyscallCall;
+    syscall_call_from_entry(raw_number, x0, x1, x2, x3, x4, original, &call);
+    let number: usize = call.number;
+    workload_ordinary_placement_note_syscall(number);
+    let is_syscall: bool = syndrome_class(esr) == SYSCALL_SYNDROME_CLASS;
+    let frame: MaybeFrame = match is_syscall as usize {
+        1 => {
+            let checked: MaybeFrame = match kernel_process_syscall_migration_prepare(generation) {
+                SyscallMigrationAdmission::Admitted => { MaybeFrame::Frame(original) }
+                SyscallMigrationAdmission::Requested(pending) => {
+                    // No ext2 reader has been admitted at this boundary.
+                    let after: MaybeFrame = match kernel_process_migrate_current(pending, original) {
+                        SyscallMigrationCommit::Readmitted(same) => { MaybeFrame::Frame(same) }
+                        SyscallMigrationCommit::Refused(refused) => {
+                            kernel_boot_log_syscall_unreachable(number);
+                            return (0, 0);
+                        }
+                        SyscallMigrationCommit::Departed(span) => {
+                            workload_profile_syscall_depart();
+                            preempt_span_resume(span);
+                            // The commit gave the process to the other CPU.
+                            unsafe { kernel_idle_yield_enter(); }
+                            return (0, 0);
+                        }
+                    };
+                    after
+                }
+            };
+            checked
+        }
+        _ => { MaybeFrame::Frame(original) }
+    };
+    let mut ext2_reader: SyscallExt2Reader = { false };
+    workload_profile_note_syscall(number);
+    let action: SyscallAction =
+        kernel_syscall_dispatch_action(is_syscall, &call, frame, &ext2_reader);
+    return syscall_dispatch_finish(number, &ext2_reader, action);
+}
+
+// A syscall of a boot probe, which has no saved frame. It names the canonical
+// call, so no number is translated. Not inline: the record and the reader would
+// lie in the frame of every probe that makes a call, under the deepest paths
+// of the stack budget.
 #[test_only]
-inline fn kernel_syscall_dispatch_probe(number: usize, x0: usize, x1: usize,
+noinline fn kernel_syscall_dispatch_probe(number: usize, x0: usize, x1: usize,
                                         x2: usize, x3: usize, x4: usize)
         -> (usize, usize) !{unsafe} {
-    // No frame.
-    return unsafe { kernel_syscall_dispatch(SYSCALL_TRAP_ESR, number, x0, x1, x2, x3, x4, 0) };
+    kernel_activity_set(KernelActivity::Syscall);
+    kernel_activity_note_syscall(number);
+    workload_ordinary_placement_note_syscall(number);
+    // An excluded core reschedules, whichever core it is: the core-0 special
+    // case outlived the peers' Migrate action (#1682).
+    kernel_process_reschedule_if_excluded_here();
+    let mut call: SyscallCall;
+    syscall_call_set(&call, number, x0, x1, x2, x3, x4, 0);
+    let mut ext2_reader: SyscallExt2Reader = { false };
+    workload_profile_note_syscall(number);
+    let action: SyscallAction =
+        kernel_syscall_dispatch_action(true, &call, MaybeFrame::NoFrame, &ext2_reader);
+    return syscall_dispatch_finish(number, &ext2_reader, action);
 }
 
 // GitHub issue #1373: user_entry.S's answer to a lower-EL synchronous
@@ -13876,14 +13888,21 @@ fn syscall_mmap_anonymous_request(current_authority: borrow ProcessCurrent[curre
         shared, (flags & LINUX_MAP_FIXED) != 0);
 }
 
-fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usize,
-                           x2: usize, x3: usize, x4: usize, frame: MaybeFrame,
+fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, frame: MaybeFrame,
                            ext2_reader: borrow &mut SyscallExt2Reader)
         -> SyscallAction !{unsafe} {
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
     };
-    if (syndrome_class(esr) != SYSCALL_SYNDROME_CLASS) { return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority); }
+    if (is_syscall == false) { return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority); }
+    // The canonical call (GitHub issue #2707): the number, and the arguments by
+    // position. A truncate's length is one argument on every ABI.
+    let number: usize = call.number;
+    let x0: usize = call.arg0;
+    let x1: usize = syscall_argument_one(number, call.arg1, call.arg2);
+    let x2: usize = call.arg2;
+    let x3: usize = call.arg3;
+    let x4: usize = call.arg4;
     // GitHub issue #1953: a listener whose last reference went with
     // connections queued (an exit's reap, exec's close-on-exec, dup3 over
     // it) is reset and freed by the next syscall; one load when none is.
@@ -14267,7 +14286,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         };
         let position: usize = match syscall_positioned_target(fd, pos,
-                frame_syscall_argument(entry, 4), number == AARCH64_NR_PREAD64) {
+                call.arg4, number == AARCH64_NR_PREAD64) {
             SyscallPositioned::Refused(errno) => {
                 return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry),
                     SyscallAction::Resume(errno), current_authority);
@@ -14852,7 +14871,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             MaybeFrame::NoFrame => {
                 return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_ENOSYS), current_authority);
             }
-            MaybeFrame::Frame(entry) => { return syscall_futex(current_authority, entry); }
+            MaybeFrame::Frame(entry) => { return syscall_futex(current_authority, entry, call); }
         }
     }
     if (number == AARCH64_NR_SET_TID_ADDRESS) {
@@ -15000,33 +15019,26 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let prot: usize = x2;
         let flags: usize = x3;
         let fd: usize = x4;
-        // GitHub issue #2371: the sixth argument is in the entry frame; an
-        // in-kernel probe has none and maps from 0.
-        let mut raw_offset: usize = 0;
-        let entered: MaybeFrame = match frame {
-            MaybeFrame::NoFrame => { MaybeFrame::NoFrame }
-            MaybeFrame::Frame(entry) => {
-                raw_offset = frame_syscall_argument_five(entry);
-                MaybeFrame::Frame(entry)
-            }
-        };
+        // GitHub issue #2371: the sixth argument; an in-kernel probe maps
+        // from 0.
+        let raw_offset: usize = call.arg5;
         if ((flags & LINUX_MAP_ANONYMOUS) == 0) {
             if (framebuffer_present() &&
                 unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Framebuffer) {
-                return syscall_finish_current(entered,
+                return syscall_finish_current(frame,
                     syscall_mmap_framebuffer(current_authority, fd, len, prot, flags, raw_offset),
                     current_authority);
             }
             let off: usize = match user_abi_mmap_offset(user_abi_current(), raw_offset) {
                 UserAbiMmapOffset::Misaligned => {
-                    return syscall_finish_ext2_reader(ext2_reader, entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+                    return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                 }
                 UserAbiMmapOffset::Pages(count) => { syscall_mmap_file_offset(count) }
             };
-            return syscall_finish_ext2_reader(ext2_reader, entered, syscall_mmap_descriptor(
+            return syscall_finish_ext2_reader(ext2_reader, frame, syscall_mmap_descriptor(
                 ext2_reader, current_authority, addr, len, prot, flags, fd, off), current_authority);
         }
-        return syscall_finish_current(entered,
+        return syscall_finish_current(frame,
             syscall_mmap_anonymous_request(current_authority, addr, len, prot, flags, fd),
             current_authority);
     }
@@ -15085,12 +15097,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_write(frame, syscall_writev_current(current_authority, x0, x1, x2), current_authority);
     }
     if (number == AARCH64_NR_PSELECT6) {
-        let n: usize = x0;
-        let inp: usize = x1;
-        let outp: usize = x2;
-        let exp: usize = x3;
-        let tsp: usize = x4;
-        return syscall_pselect(ext2_reader, frame, current_authority, n, inp, outp, exp, tsp);
+        return syscall_pselect(ext2_reader, frame, current_authority, call);
     }
     if (number == AARCH64_NR_PPOLL) {
         // Linux's set_user_sigmask (kernel/signal.c): a given mask must be
@@ -15160,8 +15167,6 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         number, kernel_process_current_pid());
     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOSYS), current_authority);
 }
-
-const SYSCALL_TRAP_ESR: usize = 0x54000000;
 
 fn kernel_syscall_clone_failure_action(
         failure: ProcessCloneFailure) -> SyscallAction {
@@ -15516,7 +15521,7 @@ private fn syscall_clone_current(
     }
 }
 
-// Back to the SVC with x0 as it was: the call is made again.
+// Back to the SVC with the registers as they were: the call is made again.
 private fn syscall_make_again(current: ProcessCurrent[process, ProcessState::Running],
                                frame: MaybeFrame) -> SyscallAction !{unsafe} {
     match frame {
@@ -15525,9 +15530,9 @@ private fn syscall_make_again(current: ProcessCurrent[process, ProcessState::Run
         }
         MaybeFrame::Frame(present) => {
             el0_context_retry_syscall(present);
-            let first: usize = frame_syscall_argument(present, 0);
+            let result: usize = frame_syscall_restart_result(present);
             return syscall_finish_current(MaybeFrame::Frame(present),
-                SyscallAction::Resume(first), current);
+                SyscallAction::Resume(result), current);
         }
     }
 }
@@ -15622,30 +15627,31 @@ private fn syscall_futex_deadline_at(current: borrow ProcessCurrent[process, Pro
 
 // futex(2), GitHub issue #2374; kernel/kernel/futex.tkb has the waiters.
 private noinline fn syscall_futex(current: sink ProcessCurrent[process, ProcessState::Running],
-        entry: sink FrameRef[frame_process, ExceptionLevel::El0]) -> SyscallAction
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        call: borrow &SyscallCall) -> SyscallAction
         !{unsafe, may_block, changes_witness_ProcessCurrent} {
-    let address: usize = frame_syscall_argument(entry, 0);
-    let operation: usize = frame_syscall_argument(entry, 1) & 0xFFFFFFFF;
-    let value: usize = frame_syscall_argument(entry, 2) & 0xFFFFFFFF;
+    let address: usize = call.arg0;
+    let operation: usize = call.arg1 & 0xFFFFFFFF;
+    let value: usize = call.arg2 & 0xFFFFFFFF;
     let command: usize = operation & ~(LINUX_FUTEX_PRIVATE_FLAG | LINUX_FUTEX_CLOCK_REALTIME);
     let private_word: bool = (operation & LINUX_FUTEX_PRIVATE_FLAG) != 0;
     let mut answer: usize = LINUX_ENOSYS;
     if ((operation & LINUX_FUTEX_CLOCK_REALTIME) != 0 && command != LINUX_FUTEX_WAIT_BITSET) {
         return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), current);
     }
-    let last: u32 = frame_syscall_argument_five(entry) as u32;
+    let last: u32 = call.arg5 as u32;
     if (command == LINUX_FUTEX_WAIT) {
-        return syscall_futex_wait(current, entry, address, value as u32, FUTEX_EVERY_WAITER, private_word);
+        return syscall_futex_wait(current, entry, call, address, value as u32, FUTEX_EVERY_WAITER, private_word);
     }
     if (command == LINUX_FUTEX_WAIT_BITSET) {
-        return syscall_futex_wait(current, entry, address, value as u32, last, private_word);
+        return syscall_futex_wait(current, entry, call, address, value as u32, last, private_word);
     }
     if (command == LINUX_FUTEX_WAKE) {
         answer = syscall_futex_wake(current, address, value, FUTEX_EVERY_WAITER, private_word);
     } else if (command == LINUX_FUTEX_WAKE_BITSET) {
         answer = syscall_futex_wake(current, address, value, last, private_word);
     } else if (command == LINUX_FUTEX_REQUEUE || command == LINUX_FUTEX_CMP_REQUEUE) {
-        answer = syscall_futex_requeue(current, entry, address, value, private_word,
+        answer = syscall_futex_requeue(current, call, address, value, private_word,
                                        command == LINUX_FUTEX_CMP_REQUEUE);
     }
     return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), current);
@@ -15677,12 +15683,12 @@ private fn syscall_futex_wake(current: borrow ProcessCurrent[process, ProcessSta
 }
 
 private fn syscall_futex_requeue(current: borrow ProcessCurrent[process, ProcessState::Running],
-                                 entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+                                 call: borrow &SyscallCall,
                                  address: usize, wake: usize, private_word: bool, compare: bool)
         -> usize !{unsafe} {
-    let move: usize = frame_syscall_argument(entry, 3) & 0xFFFFFFFF;
-    let target: usize = frame_syscall_argument(entry, 4);
-    let expected: u32 = frame_syscall_argument_five(entry) as u32;
+    let move: usize = call.arg3 & 0xFFFFFFFF;
+    let target: usize = call.arg4;
+    let expected: u32 = call.arg5 as u32;
     if (address % 4 != 0 || target % 4 != 0 || wake > 0x7FFFFFFF || move > 0x7FFFFFFF) {
         return LINUX_EINVAL;
     }
@@ -15707,11 +15713,11 @@ private fn syscall_futex_requeue(current: borrow ProcessCurrent[process, Process
 }
 
 private fn syscall_futex_wait(current: sink ProcessCurrent[process, ProcessState::Running],
-        entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0], call: borrow &SyscallCall,
         address: usize, expected: u32, bitset: u32, private_word: bool) -> SyscallAction
         !{unsafe, may_block, changes_witness_ProcessCurrent} {
-    let operation: usize = frame_syscall_argument(entry, 1);
-    let timeout: usize = frame_syscall_argument(entry, 3);
+    let operation: usize = call.arg1;
+    let timeout: usize = call.arg3;
     if (address % 4 != 0 || bitset == 0) {
         return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EINVAL), current);
     }

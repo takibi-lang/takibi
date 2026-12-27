@@ -118,10 +118,14 @@ inline fn signal_context_restore(range: borrow UserReadRange[current_process],
 
 // The handler's arguments after the signal number, and its return address:
 // siginfo in a1, ucontext in a2, the page of user_sigreturn.S in ra. The ABI has
-// no restorer, so `restorer` is 0.
+// no restorer, so `restorer` is 0. The signal number is the first argument,
+// whose register a0 is the result register: it is answered for the caller to
+// put there.
 inline fn signal_handler_arguments_set(here: borrow FrameRef[process, ExceptionLevel::El0],
-                                       base: usize, restorer: usize) !{unsafe} {
+                                       base: usize, signum: usize, restorer: usize)
+        -> usize !{unsafe} {
     frame_general_set(here, 1, USER_RANGE_END - PAGE_SIZE);
     frame_general_set(here, 11, base);
     frame_general_set(here, 12, base + SIGFRAME_UCONTEXT);
+    return signum;
 }

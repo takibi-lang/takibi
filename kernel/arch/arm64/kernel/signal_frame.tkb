@@ -163,10 +163,14 @@ inline fn signal_context_restore(range: borrow UserReadRange[current_process],
 }
 
 // The handler's arguments after the signal number, and its return address:
-// siginfo in x1, ucontext in x2, the restorer in x30.
+// siginfo in x1, ucontext in x2, the restorer in x30. The signal number is
+// the first argument, whose register is the result register: it is answered
+// for the caller to put there.
 inline fn signal_handler_arguments_set(here: borrow FrameRef[process, ExceptionLevel::El0],
-                                       base: usize, restorer: usize) !{unsafe} {
+                                       base: usize, signum: usize, restorer: usize)
+        -> usize !{unsafe} {
     frame_general_set(here, 1, base);
     frame_general_set(here, 2, base + 128);
     frame_general_set(here, 30, restorer);
+    return signum;
 }

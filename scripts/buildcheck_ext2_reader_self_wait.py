@@ -52,7 +52,7 @@ POSITION_WRITE = "syscall_write_position"
 INACTIVE_RETIREMENT = "syscall_finish_inode_retirement_without_current"
 REGISTRARS = (REGISTRAR, POSITION, POSITION_SEEK)
 RELEASERS = (
-    "kernel_syscall_dispatch", "kernel_syscall_child_exec_return",
+    "syscall_dispatch_finish", "kernel_syscall_child_exec_return",
     "kernel_syscall_dispatch_action", "syscall_finish_ext2_reader",
     "syscall_execve",
 )

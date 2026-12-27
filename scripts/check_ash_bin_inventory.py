@@ -23,7 +23,7 @@ def peer_affinity_gate_is_guarded(syscall: str, process: str) -> bool:
                            dispatch)
     commit = syscall.find("kernel_process_migrate_current(pending, original)",
                           prepare)
-    body = syscall.find("kernel_syscall_dispatch_action(", commit)
+    body = syscall.find("kernel_syscall_dispatch_action(is_syscall, &call, frame,", commit)
     start = process.find("fn kernel_process_syscall_migration_prepare(")
     middle = process.find("fn kernel_process_migrate_current(", start)
     end = process.find("must_use variant ProcessAffinityResult", middle)

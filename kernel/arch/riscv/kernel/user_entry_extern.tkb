@@ -34,10 +34,10 @@ inline fn user_code_sync_page(page: borrow PageOwner[id]) !{unsafe}
     unsafe { user_code_sync(address, PAGE_SIZE); }
 }
 
-// The resumed user context's registers, under arm64's names: a0 is what
-// neutral code calls x0. The writers are frame_ref.tkb's, since assembly here
+// The resumed user context's registers, under the names arm64's tree gives:
+// the result register is a0. The writers are frame_ref.tkb's, since assembly here
 // names no frame offset (kernel/arch/riscv/AGENTS.md).
-fn el0_context_set_x0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) {
+fn el0_context_set_result(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) {
     frame_general_set(frame, 10, value);
 }
 

@@ -20,6 +20,8 @@ def main() -> int:
         'a binding with a non-Linux name': {SYSCALL_TKB: replace_once(
             kernel, "let how: usize = x1;", "let mode: usize = x1;").replace(
             "how > 2", "mode > 2")},
+        'a handler reads a slot under another name': {SYSCALL_TKB: replace_once(
+            kernel, "let outp: usize = call.arg2;", "let outp: usize = call.arg3;")},
         'Linux table shifted for setsockopt': {TABLE: replace_once(
             sources[TABLE], "sys_setsockopt\tfd,level,optname,optval,optlen",
             "sys_setsockopt\tfd,level,optval,optlen,optname")},
@@ -35,7 +37,8 @@ def main() -> int:
     assert problems(sources, {**UNBOUND_ARMS, "setsockopt": "stale"}), 'stale row'
     report_pass("syscall-argument-order-controls",
                 "#1893's setsockopt shape, a raw read in a bound arm, a non-Linux "
-                "binding name, a shifted table row and the ratchet are refused",
+                "binding name, a handler's wrong slot, a shifted table row and the "
+                "ratchet are refused",
                 controls=len(controls) + 2)
     return 0
 

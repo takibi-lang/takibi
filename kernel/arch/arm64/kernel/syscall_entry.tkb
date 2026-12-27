@@ -10,9 +10,11 @@
 // change; a limitation that goes stale is worse than none.
 // - The word user_entry.S passes as `esr` is taken as it is: nothing here
 //   checks that it came from this exception.
-// - frame_syscall_result_set stores x0 directly. el0_context_set_x0 is the
+// - frame_syscall_result_set stores x0 directly. el0_context_set_result is the
 //   assembly helper for a frame about to be resumed.
 use "kernel/arch/arm64/kernel/frame_ref.tkb";
+use "kernel/arch/arm64/kernel/syscall_number.tkb";
+use "kernel/lib/syscall_call.tkb";
 
 private const SYNDROME_CLASS_SHIFT: usize = 26;
 private const SYNDROME_CLASS_MASK: usize = 0x3F;
@@ -58,15 +60,47 @@ inline fn frame_syscall_number(frame: borrow FrameRef[process, level]) -> usize 
     return frame_general(frame, 8);
 }
 
-inline fn frame_syscall_argument(frame: borrow FrameRef[process, level],
-                                 index: {0..<6 as usize}) -> usize {
-    return frame_general(frame, index);
+// GitHub issue #2707: a call's registers as the canonical call. AArch64's
+// numbers and argument order are the canonical ones.
+private inline fn syscall_call_translate(number: usize, arg0: usize, arg1: usize,
+        arg2: usize, arg3: usize, arg4: usize, arg5: usize,
+        call: borrow uninit &mut SyscallCall) {
+    syscall_call_set(call, syscall_number_canonical(number), arg0, arg1, arg2,
+                     arg3, arg4, arg5);
 }
 
-// The result register, x0.
+// The call of the entry that saved `frame`, which hands the number and the
+// first five arguments over in registers. The sixth is x5 in the frame.
+inline fn syscall_call_from_entry(number: usize, arg0: usize, arg1: usize,
+        arg2: usize, arg3: usize, arg4: usize,
+        frame: borrow FrameRef[process, level], call: borrow uninit &mut SyscallCall) {
+    syscall_call_translate(number, arg0, arg1, arg2, arg3, arg4,
+                           frame_general(frame, 5), call);
+}
+
+// The call of a saved frame, for a reader that comes after the entry.
+inline fn syscall_call_from_frame(frame: borrow FrameRef[process, level],
+                                  call: borrow uninit &mut SyscallCall) {
+    syscall_call_translate(frame_syscall_number(frame), frame_general(frame, 0),
+        frame_general(frame, 1), frame_general(frame, 2), frame_general(frame, 3),
+        frame_general(frame, 4), frame_general(frame, 5), call);
+}
+
+// The result register, x0. It is also the first argument's register, so it
+// holds that argument until a result is written.
+inline fn frame_syscall_result(frame: borrow FrameRef[process, level]) -> usize {
+    return frame_general(frame, 0);
+}
+
 inline fn frame_syscall_result_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
                                    value: usize) {
     frame_general_set(frame, 0, value);
+}
+
+// What the result register holds for a rewound call to be made again with no
+// result written: here the first argument, in the same register.
+inline fn frame_syscall_restart_result(frame: borrow FrameRef[process, level]) -> usize {
+    return frame_general(frame, 0);
 }
 
 // The musl loader's PT_INTERP string, NUL included.

@@ -24,7 +24,13 @@ dispatch function (kernel/kernel/syscall.tkb):
    reads is stale and refused, and an unlisted arm with raw reads is
    refused, so the list only shrinks.
 
-Strength: the check is lexical over the dispatch function. It does not see a
+4. Handlers that take the call whole (GitHub issue #2707). A function of
+   HANDLERS reads its arguments from the record in binding lines
+   `let <name>: <type> = call.arg<k>;`, every argument of its syscall once,
+   under Linux's name for the slot.
+
+Strength: the check is lexical over the dispatch function and the handlers of
+HANDLERS. It does not see a
 register passed through a helper's parameter (the helper's own name for it is
 not compared), nor the prologue before the first arm; see the #1904 audit.
 
@@ -50,6 +56,10 @@ RAW_RE = re.compile(r"\bx[0-5]\b")
 # A Linux argument name that is a Takibi hard keyword is bound with a
 # trailing underscore (socket's `type` as `type_`).
 KEYWORDS = {"type"}
+
+CALL_BIND_RE = re.compile(r"\blet\s+(\w+)\s*:\s*\w+\s*=\s*call\.arg([0-5])\s*;")
+# Handler -> the syscall whose arguments it binds from the call record.
+HANDLERS = {"syscall_pselect": "pselect6"}
 
 # Arm (syscall names joined by "/") -> reviewed reason it still reads raw
 # registers. Shrink only: convert an arm to bindings and delete its row.
@@ -151,6 +161,28 @@ def arms(body: str, table: dict):
     return out
 
 
+def function_body(text: str, name: str) -> str:
+    start = re.search(rf"\bfn\s+{name}\(", text)
+    if start is None:
+        return ""
+    end = re.search(r"\n}\n", text[start.end():])
+    return text[start.end():start.end() + end.end()] if end else ""
+
+
+def handler_problems(text: str, linux: dict) -> list:
+    found = []
+    for handler, syscall in HANDLERS.items():
+        args = next((a for name, a in linux.values() if name == syscall), [])
+        bound = [(name, int(slot)) for name, slot
+                 in CALL_BIND_RE.findall(function_body(text, handler))]
+        want = [(name + "_" if name in KEYWORDS else name, slot)
+                for slot, name in enumerate(args)]
+        if not want or sorted(bound, key=lambda b: b[1]) != want:
+            found.append(f"{SYSCALL_TKB}: {handler} binds {bound} from the call, "
+                         f"but {syscall}'s arguments are {want} ({TABLE})")
+    return found
+
+
 def problems(sources: dict, unbound: dict = None) -> list:
     unbound = UNBOUND_ARMS if unbound is None else unbound
     text = code_only(sources[SYSCALL_TKB])
@@ -158,7 +190,7 @@ def problems(sources: dict, unbound: dict = None) -> list:
     if not body:
         return [f"{SYSCALL_TKB}: no dispatch function body found"]
     linux = linux_table(sources[TABLE])
-    found = []
+    found = handler_problems(text, linux)
     seen = set()
     for _start, cond, numbers, arm in arms(body, consts(text)):
         if not numbers:

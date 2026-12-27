@@ -541,6 +541,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/kernel/signal_frame.tkb \
 	kernel/lib/user_abi.tkb \
 	kernel/lib/user_abi_layout.tkb \
+	kernel/lib/syscall_call.tkb \
 	kernel/arch/arm64/kernel/atomic_u64.tkb \
 	kernel/arch/arm64/kernel/arch_frame.tkb \
 	kernel/arch/arm64/kernel/frame_record.tkb \

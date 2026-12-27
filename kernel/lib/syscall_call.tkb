@@ -1,0 +1,51 @@
+// GitHub issue #2707: one system call as kernel/kernel/syscall.tkb serves it:
+// the canonical number and the six arguments in the canonical order. The
+// architecture makes it from the saved registers
+// (kernel/arch/@/kernel/syscall_entry.tkb), and it is what the dispatcher and
+// every later reader of a saved call use. The saved frame is not changed: a
+// call that is made again is translated again.
+//
+// The canonical number and argument order are Linux arm64's. An architecture
+// whose call differs (another number, moved arguments, clone's tls and ctid
+// the other way round) answers that in its translation, and nowhere else.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - The record is a copy. A register written into the frame after it was made
+//   is not seen; the kernel writes only the result register there.
+// - Nothing in the types says which call an argument belongs to; each handler
+//   reads the positions that Linux's prototype names
+//   (scripts/check_syscall_argument_order.py, the dispatcher's arms and
+//   syscall_pselect only).
+use "kernel/lib/private_syscall.tkb";
+
+// Whether a caller's number is in Takibi's private range, which is the same on
+// every architecture (GitHub issue #1726).
+inline fn takibi_private_syscall(number: usize) -> bool {
+    return number >= TAKIBI_NR_PRIVATE_BASE
+        && number < TAKIBI_NR_PRIVATE_BASE + TAKIBI_NR_PRIVATE_COUNT;
+}
+
+struct SyscallCall {
+    number: usize;
+    arg0: usize;
+    arg1: usize;
+    arg2: usize;
+    arg3: usize;
+    arg4: usize;
+    arg5: usize;
+}
+
+// A call whose number and arguments are already canonical: the boot probes,
+// which have no saved frame, and an architecture whose own are canonical.
+inline fn syscall_call_set(call: borrow uninit &mut SyscallCall, number: usize, arg0: usize,
+                           arg1: usize, arg2: usize, arg3: usize, arg4: usize,
+                           arg5: usize) {
+    call.number = number;
+    call.arg0 = arg0;
+    call.arg1 = arg1;
+    call.arg2 = arg2;
+    call.arg3 = arg3;
+    call.arg4 = arg4;
+    call.arg5 = arg5;
+}

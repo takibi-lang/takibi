@@ -5,8 +5,8 @@
 // as negative). The kernel and the EL0 fixtures that issue them both use
 // this file, so a number is written once.
 //
-// The dispatcher matches the range on the caller's raw number, before
-// syscall_number_canonical, which then maps Linux numbers only. Every
+// An architecture's translation (kernel/arch/@/kernel/syscall_entry.tkb) keeps
+// a number of the range as it is and maps Linux numbers only. Every
 // private call is a test-image hook: a test root serves them and a
 // production root answers EINVAL (the implementation note on #1726), so a
 // production kernel has no private system call surface.
@@ -15,7 +15,8 @@
 // - Three numbers; a new private call takes the next one and widens
 //   TAKIBI_NR_PRIVATE_COUNT.
 // - Constants only: the EL0 fixtures use this file too, and the range
-//   test is the dispatcher's (takibi_private_syscall in syscall.tkb).
+//   test is the kernel's (takibi_private_syscall in
+//   kernel/lib/syscall_call.tkb).
 
 // One console byte, or block until one arrives (the test payload's raw
 // reader).

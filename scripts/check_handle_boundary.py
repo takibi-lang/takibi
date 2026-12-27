@@ -8,7 +8,7 @@ but by inspection only. This check keeps it that way, lexically.
 A SINK is a call that hands a value to user space:
   user_write_byte/_u16/_u32/_u64, copy_to_user, copy_to_user_span
   (kernel/mm/user_memory.tkb), SyscallAction::Resume(...) and
-  el0_context_set_x0(...).
+  el0_context_set_result(...).
 Each sink's argument text (to its matching parenthesis, comments and
 strings stripped by source_scan) must not name a HANDLE-SHAPED word: an
 identifier containing `generation`, or a slot or handle identifier
@@ -34,7 +34,7 @@ KERNEL = ROOT / "kernel"
 
 SINKS = re.compile(
     r"\b(user_write_(?:byte|u16|u32|u64)|copy_to_user(?:_span)?|"
-    r"SyscallAction::Resume|el0_context_set_x0)\s*\(")
+    r"SyscallAction::Resume|el0_context_set_result)\s*\(")
 HANDLE_WORD = re.compile(
     r"\b[A-Za-z_][A-Za-z0-9_]*\b")
 
@@ -136,7 +136,7 @@ def main() -> int:
                "return SyscallAction::Resume(proc_slot as u64);\n"
                "return SyscallAction::Resume(count as u64);\n"
                "copy_to_user_span(r, scratch[slot.index].buf as []u8);\n"
-               "el0_context_set_x0(f, rec(g, proc_slot_of(i)).result);\n"}
+               "el0_context_set_result(f, rec(g, proc_slot_of(i)).result);\n"}
     if len(violations(control)) != 2:
         print("FAIL handle-boundary: control was not refused exactly twice",
               file=sys.stderr)

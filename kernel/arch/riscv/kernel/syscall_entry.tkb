@@ -9,6 +9,8 @@
 // - The word passed as the syndrome is taken as it is: nothing here checks
 //   that it is this trap's scause.
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
+use "kernel/arch/riscv/kernel/syscall_number.tkb";
+use "kernel/lib/syscall_call.tkb";
 
 // The cause of an exception is scause itself; 8 is an ecall from U. An
 // interrupt's scause has bit 31 set and equals none of the causes here.
@@ -53,10 +55,53 @@ inline fn frame_syscall_argument(frame: borrow FrameRef[process, level],
     return frame_general(frame, 10 + index);
 }
 
-// The result register, a0.
+// GitHub issue #2707: a call's registers as the canonical call. rv32 numbers
+// are mapped (GitHub issue #1663); Takibi's private range
+// (kernel/lib/private_syscall.tkb, #1726) is the same on every architecture
+// and is kept as it is. The argument order is the canonical one.
+private inline fn syscall_call_translate(number: usize, arg0: usize, arg1: usize,
+        arg2: usize, arg3: usize, arg4: usize, arg5: usize,
+        call: borrow uninit &mut SyscallCall) {
+    let mut canonical: usize = number;
+    if (takibi_private_syscall(number) == false) {
+        canonical = syscall_number_canonical(number);
+    }
+    syscall_call_set(call, canonical, arg0, arg1, arg2, arg3, arg4, arg5);
+}
+
+// The call of the entry that saved `frame`, which hands the number and the
+// first five arguments over. The sixth is a5 in the frame.
+inline fn syscall_call_from_entry(number: usize, arg0: usize, arg1: usize,
+        arg2: usize, arg3: usize, arg4: usize,
+        frame: borrow FrameRef[process, level], call: borrow uninit &mut SyscallCall) {
+    syscall_call_translate(number, arg0, arg1, arg2, arg3, arg4,
+                           frame_syscall_argument(frame, 5), call);
+}
+
+// The call of a saved frame, for a reader that comes after the entry.
+inline fn syscall_call_from_frame(frame: borrow FrameRef[process, level],
+                                  call: borrow uninit &mut SyscallCall) {
+    syscall_call_translate(frame_syscall_number(frame),
+        frame_syscall_argument(frame, 0), frame_syscall_argument(frame, 1),
+        frame_syscall_argument(frame, 2), frame_syscall_argument(frame, 3),
+        frame_syscall_argument(frame, 4), frame_syscall_argument(frame, 5), call);
+}
+
+// The result register, a0. It is also the first argument's register, so it
+// holds that argument until a result is written.
+inline fn frame_syscall_result(frame: borrow FrameRef[process, level]) -> usize {
+    return frame_general(frame, 10);
+}
+
 inline fn frame_syscall_result_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
                                    value: usize) {
     frame_general_set(frame, 10, value);
+}
+
+// What the result register holds for a rewound call to be made again with no
+// result written: here the first argument, in the same register.
+inline fn frame_syscall_restart_result(frame: borrow FrameRef[process, level]) -> usize {
+    return frame_general(frame, 10);
 }
 
 // The musl loader's PT_INTERP string, NUL included: soft float, as the
