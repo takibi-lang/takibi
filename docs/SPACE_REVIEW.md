@@ -4197,3 +4197,22 @@ their sizes, no data, BSS or read-only data symbol changes size, and
 usable_ram_start does not move. The QEMU compile allocates 1033 million words
 of a 1100 million budget. riscv32 images not measured. No pool, stack,
 allocation class or lifetime changes. Adopted.
+
+## #2612, a call on an open file resolves its descriptor once (linked images)
+
+Linked kernels of the change against main 26a6e3a25, `scripts/space_delta.py`.
+Production text: QEMU 749,956 to 756,872 bytes (+6,916) and RPi5 4,222,768 to
+4,230,828 (+8,060). Test text: QEMU 996,604 to 1,005,112 and RPi5 4,470,312 to
+4,479,988. The growth is the handlers of a held file beside the ones that go by
+number, which the frameless dispatch keeps. Production data and QEMU's
+production BSS are the same, and RPi5's production BSS span is 8,192 bytes
+shorter from an alignment gap. The test image adds 40 bytes of data and five
+words of BSS for the fixture, and RPi5's embedded disk grows by 1,124 bytes for
+`/bin/protocol-trace`'s cases; usable_ram_start does not move. No pool, slot,
+header or allocation class changes: what a call holds is a value on its own
+stack.
+
+Adopted: a call on an open file takes fewer instructions for this text. The
+deepest static stack path of the test kernel is 7,200 bytes on QEMU and 7,104
+on RPi5, 64 bytes within its budget on each. riscv32's image size was not
+measured.
