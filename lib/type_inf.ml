@@ -3353,11 +3353,6 @@ let defer_affine_call_where call params args cmp a b diagnostic =
       Local_bindings.Expr_table.replace table call (Init_flow.{constant; operands; diagnostic} :: old);
       true
   | _ -> false
-(* What a call asks of the IRQ mask (GitHub issues #809, #2264). *)
-type mask_demand =
-  | Mask_free
-  | Mask_requires of string         (* the callee that reaches the back-off *)
-  | Mask_unknown of string option   (* the callee that reaches an unknown call *)
 let resolved_function_values = ref StringMap.empty
 (* The same uses with their locations, for diagnostics (GitHub issue #2236). *)
 let function_value_sites : (Ast.loc * string) list ref = ref []
@@ -19233,333 +19228,58 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.ExceptionRestoreDef (_, fields, loc) ->
         List.iter (fun (_, target) -> check_entry_hook loc "exception_restore" target) fields
     | _ -> ()) prog;
-  (* GitHub issue #809: a bare mask. `msr_daifset_irq` reached with no
-     IRQ-masking guard live (a plain disable_irq, or a mutex_irq_save whose
-     flags are not yet restored) leaves IRQs masked for the rest of the
-     flow, and a call reaching `requires_irq_unmasked` there is rejected.
-
-     The state is (current, depth, saved). current is 0 where the point is
-     not reached (after a `noreturn` call or a `while (true)` with no
-     break), 1 unmasked, 2 possibly masked. A save -- mrs_daif, the read
-     every save/restore pair in the kernel starts with -- opens a nesting
-     level and, at the outermost one, records current in saved. A restore
-     -- a function marked `restores_saved_irq`, which is the claim that
-     marker already makes -- closes one: an inner restore leaves IRQs
-     masked, since the outer save masked them, and the outermost puts back
-     saved. Depth is capped at 3; deeper saves are judged masked until they
-     unwind, an over-approximation, never a miss. msr_daifset_irq masks;
-     msr_daifclr_irq unmasks. A function returning an `irq_masking_guard`
-     or `lock_guard_<rank>_<name>` guard leaves the state alone, and so does
-     a restore with no visible save, which pairs with such a guard: the
-     guard rule in lib/ir_guards.ml covers the span the guard is live,
-     including a path where the acquire failed and returned no guard, which
-     a flow summary could not tell apart. Branches join by maximum, and a
-     loop body runs until stable.
-     Every other function is summarized from its body for each entry state.
-     An indirect call or a callee with no body leaves the state alone; a
-     function that may return with IRQs masked is therefore not a value. *)
-  let requires_unmasked = closed_effect "requires_irq_unmasked" in
-  let mask_guards, mask_restorers, mask_noreturn, mask_primitives =
-    List.fold_left (fun (guards, restorers, noreturn, primitives) -> function
-      | Ast.FuncDef f ->
-          let key = overload_key f.name f.params in
-          ((if has_annotation f.effects Effect_rules.irq_masking_guard_annotation
-               || lock_annotation f.effects Effect_rules.lock_guard_annotation <> None
-            then StringSet.add key guards else guards),
-           (if has_annotation f.effects Effect_rules.restores_saved_irq_annotation
-            then StringSet.add key restorers else restorers),
-           (if has_annotation f.effects "noreturn"
-            then StringSet.add key noreturn else noreturn),
-           (* GitHub issue #920: a `masks_irq` function masks, whatever its
-              body does to DAIF; it is read as msr_daifset_irq is. *)
-           (if has_annotation f.effects Effect_rules.masks_irq_annotation
-            then StringSet.add key primitives else primitives))
-      | Ast.ExternFuncDef (name, params, _, effects, _)
-        when has_annotation effects "noreturn" ->
-          (guards, restorers, StringSet.add (overload_key name params) noreturn,
-           primitives)
-      | _ -> (guards, restorers, noreturn, primitives))
-      (StringSet.empty, StringSet.empty, StringSet.empty, StringSet.empty) prog in
-  let mask_bodies = List.fold_left (fun acc -> function
-    | Ast.FuncDef f ->
-        let key = overload_key f.name f.params in
-        if StringSet.mem key mask_guards || StringSet.mem key mask_restorers
-           || StringSet.mem key mask_primitives
-        then acc else StringMap.add key f.body acc
-    | _ -> acc) StringMap.empty prog in
-  let mask_entries = List.concat_map (fun current ->
-      List.concat_map (fun depth ->
-        List.map (fun saved -> (current, depth, saved)) [1; 2]) [0; 1; 2; 3])
-      [1; 2] in
-  let mask_summaries = ref StringMap.empty in
-  let mask_dead = (0, 0, 1) in
-  let mask_join ((c1, d1, s1) as a) ((c2, d2, s2) as b) =
-    if c1 = 0 then b else if c2 = 0 then a
-    else (max c1 c2, max d1 d2, max s1 s2) in
-  let mask_save (current, depth, saved) =
-    if depth = 0 then (current, 1, current)
-    else (current, min 3 (depth + 1), saved) in
-  let mask_restore ((_, depth, saved) as state) =
-    if depth = 0 then state
-    else if depth = 1 then (saved, 0, saved) else (2, depth - 1, saved) in
-  let mask_transfer target ((current, depth, saved) as state) =
-    if current = 0 then state
-    else if StringSet.mem target mask_noreturn then mask_dead
-    else if Instr_spec.is_irq_save target then mask_save state
-    else if Instr_spec.is_irq_mask target
-            || StringSet.mem target mask_primitives then (2, depth, saved)
-    else if Instr_spec.is_irq_unmask target then (1, depth, saved)
-    else if StringSet.mem target mask_restorers then mask_restore state
-    else if StringSet.mem target mask_guards then state
-    else match StringMap.find_opt target !mask_summaries with
-      | Some outs -> List.assoc state outs
-      | None -> if StringMap.mem target mask_bodies then mask_dead else state
-  in
-  let current_of (current, _, _) = current in
-  (* Nearly every body gives each entry state back, or no state at all. These
-     two results are shared, so that [mask_uniform] knows them by identity. *)
-  let outs_same = List.map (fun entry -> (entry, entry)) mask_entries in
-  let outs_dead = List.map (fun entry -> (entry, mask_dead)) mask_entries in
-  (* Whether [mask_transfer target] keeps every state or drops every state. *)
-  let mask_uniform target =
-    StringSet.mem target mask_noreturn
-    || not (Instr_spec.is_irq_save target || Instr_spec.is_irq_mask target
-            || Instr_spec.is_irq_unmask target
-            || StringSet.mem target mask_primitives
-            || StringSet.mem target mask_restorers)
-       && (StringSet.mem target mask_guards
-           || match StringMap.find_opt target !mask_summaries with
-              | Some outs -> outs == outs_same || outs == outs_dead
-              | None -> true) in
-  let rec has_break stmts = List.exists (fun (s : Ast.stmt) -> match s.desc with
-    | Ast.Break -> true
-    | Ast.Block xs | Ast.UnsafeBlock xs -> has_break xs
-    | Ast.If (_, yes, no) -> has_break yes || has_break no
-    | Ast.Match (_, arms) | Ast.LetMatch (_, _, _, _, arms) ->
-        List.exists (function
-          | Ast.ArmVariant (_, _, _, xs) | Ast.ArmWild xs | Ast.ArmMiss xs
-          | Ast.ArmIntLit (_, xs) | Ast.ArmByteSliceLit (_, xs) -> has_break xs) arms
-    | _ -> false) stmts in
-  (* on_masked_call receives the call and the callee whose transfer last
-     raised the state to "possibly masked", for the diagnostic. *)
-  let mask_deps = ref StringSet.empty in
-  (* A call's resolved target and whether an indirect callee requires IRQs
-     unmasked, read once per call site: the walks repeat for every entry
-     state and round, and printing the location key dominated them (#917). *)
-  let mask_call_cache = Local_bindings.Expr_table.create 1024 in
-  let mask_call_info (e : Ast.expr) name =
-    match Local_bindings.Expr_table.find mask_call_cache e with
-    | info -> info
-    | exception Not_found ->
-        let key = loc_key e.loc in
-        let target = Option.value
-          (StringMap.find_opt key !resolved_call_targets) ~default:name in
-        (* GitHub issue #2264: a call that reaches an unknown function value
-           may reach the back-off. An inferred alias of a named function is
-           judged by that function. *)
-        let judge callee =
-          if StringSet.mem callee requires_unmasked then Mask_requires callee
-          else if StringSet.mem callee may_reach_unknown then Mask_unknown (Some callee)
-          else Mask_free in
-        let demand = match StringMap.find_opt key !resolved_indirect_effect_targets,
-                           StringMap.find_opt key !resolved_indirect_call_effects with
-          | Some source, _ -> judge source
-          | None, Some (Some effects) ->
-              if List.mem "requires_irq_unmasked" effects then Mask_requires target
-              else Mask_free
-          | None, Some None -> Mask_unknown None
-          | None, None -> judge target in
-        Local_bindings.Expr_table.add mask_call_cache e (target, demand);
-        (target, demand) in
-  let mask_walk body entry on_masked_call =
-    let returned = ref mask_dead in
-    let jumps = ref (mask_dead, mask_dead) in
-    let masker = ref (List.hd Instr_spec.(names_with_role Irq_mask)) in
-    let rec expr state (e : Ast.expr) = match e.desc with
-      | Ast.Call (name, args) ->
-          let before = state in
-          let state = List.fold_left expr state args in
-          let target, demand = mask_call_info e name in
-          mask_deps := StringSet.add target !mask_deps;
-          if current_of state = 2 && demand <> Mask_free then
-            on_masked_call e name demand !masker;
-          (* GitHub issue #2228: the read in csrw_sstatus(csrr_sstatus() | x)
-             is no save. Whether the write masks is not judged here: a
-             function that masks says masks_irq. *)
-          let state = match before, state with
-            | (_, depth, saved), (current, _, _)
-              when Instr_spec.is_irq_write target && current <> 0 ->
-                (current, depth, saved)
-            | _ -> state in
-          let after = mask_transfer target state in
-          if current_of after = 2 && current_of state <> 2 then masker := name;
-          after
-      | Ast.VariantCtor (_, _, x) | Ast.Bnot x | Ast.Deref x | Ast.AddrOf x
-      | Ast.Cast (_, x) | Ast.FieldGet (x, _) | Ast.Unsafe x -> expr state x
-      (* GitHub issue #2041: the right operand may not run. *)
-      | Ast.BinOp ((Ast.And | Ast.Or), a, b) ->
-          let after = expr state a in
-          mask_join after (expr after b)
-      | Ast.BinOp (_, a, b) | Ast.Assign (a, b) | Ast.Index (a, b) ->
-          expr (expr state a) b
-      | Ast.StructLit xs | Ast.TupleLit xs -> List.fold_left expr state xs
-      | Ast.SliceOf (a, b, c) -> expr (expr (expr state a) b) c
-      | _ -> state
-    and stmts state xs = List.fold_left stmt state xs
-    and arms state xs = List.fold_left (fun acc arm -> match arm with
-      | Ast.ArmVariant (_, _, _, body) | Ast.ArmWild body | Ast.ArmMiss body
-      | Ast.ArmIntLit (_, body) | Ast.ArmByteSliceLit (_, body) ->
-          mask_join acc (stmts state body)) mask_dead xs
-    (* GitHub issue #1780: a loop's head joins the entry, the end of the
-       body and every `continue`; the condition (if any) is walked again at
-       each head; the exit joins the head after the condition and every
-       `break`. Each loop keeps its own break/continue joins. *)
-    and loop ?cond state body =
-      let saved = !jumps in
-      let rec go head =
-        let head_c = match cond with Some c -> expr head c | None -> head in
-        jumps := (mask_dead, mask_dead);
-        let at_end = stmts head_c body in
-        let (brk, cont) = !jumps in
-        let next = mask_join head (mask_join at_end cont) in
-        if next <> head then go next else mask_join head_c brk
-      in
-      let out = go state in
-      jumps := saved; out
-    and stmt state (s : Ast.stmt) = match s.desc with
-      | Ast.Return (Some e) ->
-          returned := mask_join !returned (expr state e); mask_dead
-      | Ast.Return None -> returned := mask_join !returned state; mask_dead
-      | Ast.Break ->
-          let (b, c) = !jumps in jumps := (mask_join b state, c); mask_dead
-      | Ast.Continue ->
-          let (b, c) = !jumps in jumps := (b, mask_join c state); mask_dead
-      | Ast.Expr e | Ast.LetTuple (_, e) | Ast.Yield e -> expr state e
-      | Ast.Block xs | Ast.UnsafeBlock xs -> stmts state xs
-      | Ast.Let (_, _, _, init, _) -> Option.fold ~none:state ~some:(expr state) init
-      | Ast.If (c, yes, no) ->
-          let state = expr state c in
-          mask_join (stmts state yes) (stmts state no)
-      | Ast.While ({ desc = Ast.BoolLit true; _ }, body) when not (has_break body) ->
-          ignore (loop state body); mask_dead
-      | Ast.While (c, body) -> loop ~cond:c state body
-      | Ast.For (_, _, lo, hi, body) -> loop (expr (expr state lo) hi) body
-      | Ast.ForEach (_, collection, body) -> loop (expr state collection) body
-      | Ast.Match (subject, xs) | Ast.LetMatch (_, _, _, subject, xs) ->
-          arms (expr state subject) xs
-      | _ -> state
-    in
-    let at_end = stmts entry body in
-    mask_join at_end !returned
-  in
-  let ignore_call _ _ _ _ = () in
-  (* A walk reads other summaries only at its body's call targets (which
-     mask_walk records in mask_deps), so a
-     body none of whose targets changed since its last walk would give the
-     same summary again and is skipped. The rounds, their order and the
-     result are those of walking every body every round (#917: that was
-     a tenth of a kernel compile). *)
-  let clock = ref 0 in
-  let changed_at = Hashtbl.create 256 in
-  let walked_at = Hashtbl.create 256 in
-  let walk_deps = Hashtbl.create 256 in
-  let rec settle round =
-    let changed = ref false in
-    StringMap.iter (fun key body ->
-      let stale = match Hashtbl.find_opt walked_at key with
-        | None -> true
-        | Some at -> StringSet.exists (fun target ->
-            match Hashtbl.find_opt changed_at target with
-            | Some c -> c > at | None -> false) (Hashtbl.find walk_deps key) in
-      if stale then begin
-      incr clock;
-      Hashtbl.replace walked_at key !clock;
-      mask_deps := StringSet.empty;
-      let walked entry = mask_walk body entry ignore_call in
-      let first = List.hd mask_entries in
-      let out = walked first in
-      (* Which paths run does not depend on the entry state. When no call on
-         them changes a state, one walk answers for all entries. *)
-      let next =
-        if StringSet.for_all mask_uniform !mask_deps then
-          if out = mask_dead then outs_dead else outs_same
-        else
-          let outs = (first, out) :: List.map (fun entry -> (entry, walked entry))
-              (List.tl mask_entries) in
-          if outs = outs_same then outs_same
-          else if outs = outs_dead then outs_dead else outs in
-      Hashtbl.replace walk_deps key !mask_deps;
-      if StringMap.find_opt key !mask_summaries <> Some next then begin
-        mask_summaries := StringMap.add key next !mask_summaries;
-        incr clock;
-        Hashtbl.replace changed_at key !clock;
-        changed := true
-      end
-      end) mask_bodies;
-    if !changed then begin
-      if round >= 1000 then
-        raise (TypeError (Lexing.dummy_pos,
-          "internal: the IRQ-mask summaries of #809 did not settle"));
-      settle (round + 1)
-    end
-  in
-  settle 0;
-  (* GitHub issue #2227: a linear value that comes back with a save not yet
-     restored is what gives the mask back, so its type is an interrupt guard.
-     Without the word the order rule would not see it. *)
-  let undeclared = List.filter_map (function
-    | Ast.FuncDef ({ ret_type = Some ret; _ } as f)
-      when is_linear_type ret
-           && not (has_annotation f.effects Effect_rules.irq_masking_guard_annotation)
-           && not (StringSet.mem (overload_key f.name f.params) mask_restorers) ->
-        let current, depth, _ =
-          mask_walk f.body (1, 0, 1) (fun _ _ _ _ -> ()) in
-        if current > 0 && depth > 0 then
-          Some (f.def_loc, Printf.sprintf
-            "function '%s' may return a linear value with the interrupt mask \
-             saved and not restored, so that value is an interrupt guard; \
-             declare !{irq_masking_guard} on it (#2227)" f.name)
-        else None
-    | _ -> None) prog in
-  (match undeclared with
-   | [] -> ()
-   | [(loc, msg)] -> raise (TypeError (loc, msg))
-   | errors -> raise (Types.MultiTypeError errors));
-  if not (StringSet.is_empty requires_unmasked) then
+  (* GitHub issues #809, #2136: a bare mask is judged on the common IR
+     (lib/ir_bare_mask.ml). What it asks of the effect closure is written
+     here: which calls need IRQs unmasked, by their position. *)
+  if !Expr_types.enabled then begin
+    let requires_unmasked = closed_effect "requires_irq_unmasked" in
+    let demand (e : Ast.expr) name =
+      let key = loc_key e.loc in
+      let target = Option.value
+        (StringMap.find_opt key !resolved_call_targets) ~default:name in
+      let requires target () =
+        let path = Option.value
+          (find_effect_path "requires_irq_unmasked" StringSet.empty target)
+          ~default:[display_effect_key target] in
+        Printf.sprintf "requires IRQs unmasked (via %s)"
+          (String.concat " -> " path) in
+      let unknown callee () =
+        let path = Option.bind callee (find_unknown_path StringSet.empty)
+          |> Option.value ~default:["<indirect call>"] in
+        Printf.sprintf "may require IRQs unmasked (via %s, whose \
+          function type has no effect row)" (String.concat " -> " path) in
+      (* GitHub issue #2264: a call that reaches an unknown function value
+         may reach the back-off. An inferred alias of a named function is
+         judged by that function. *)
+      let judge callee =
+        if StringSet.mem callee requires_unmasked then Some (requires callee)
+        else if StringSet.mem callee may_reach_unknown then
+          Some (unknown (Some callee))
+        else None in
+      match StringMap.find_opt key !resolved_indirect_effect_targets,
+            StringMap.find_opt key !resolved_indirect_call_effects with
+      | Some source, _ -> judge source
+      | None, Some (Some effects) ->
+          if List.mem "requires_irq_unmasked" effects then Some (requires target)
+          else None
+      | None, Some None -> Some (unknown None)
+      | None, None -> judge target in
     List.iter (function
       | Ast.FuncDef f ->
-          ignore (mask_walk f.body (1, 0, 1) (fun (e : Ast.expr) name demand masker ->
-            let what = match demand with
-              | Mask_requires target ->
-                  let path = Option.value
-                    (find_effect_path "requires_irq_unmasked" StringSet.empty target)
-                    ~default:[display_effect_key target] in
-                  Printf.sprintf "requires IRQs unmasked (via %s)"
-                    (String.concat " -> " path)
-              | Mask_unknown callee ->
-                  let path = Option.bind callee (find_unknown_path StringSet.empty)
-                    |> Option.value ~default:["<indirect call>"] in
-                  Printf.sprintf "may require IRQs unmasked (via %s, whose \
-                    function type has no effect row)" (String.concat " -> " path)
-              | Mask_free -> "requires nothing" in
-            raise (TypeError (e.loc, Printf.sprintf
-              "'%s' %s, but function '%s' may \
-               have masked them with no guard earlier on this path (at the \
-               call to '%s'); two cores retrying a world stop with IRQs \
-               masked time each other out forever (#809). Unmask first, or \
-               mask through an irq_masking_guard and release it before the \
-               call"
-              name what f.name masker))))
+          let key = overload_key f.name f.params in
+          if Option.fold ~none:false ~some:is_linear_type f.ret_type then
+            Hashtbl.replace Expr_types.linear_results key ();
+          if not (StringSet.is_empty requires_unmasked) then
+            List.iter (Cas_load_rule.iter_stmt (fun (e : Ast.expr) -> match e.desc with
+              | Ast.Call (name, _) ->
+                  Option.iter (fun what ->
+                    Hashtbl.replace Expr_types.unmasked_demands (loc_key e.loc)
+                      (lazy (Printf.sprintf "'%s' %s" name (what ())))) (demand e name)
+              | _ -> ())) f.body
       | _ -> ()) prog;
-  (* A function that returns with IRQs masked is read as a mask at a direct
-     call; a function type cannot say so (GitHub issue #2264). *)
-  if not (StringSet.is_empty requires_unmasked) then
-    List.iter (fun (loc, target) ->
-      if current_of (mask_transfer target (1, 0, 1)) = 2 then
-        raise (TypeError (loc, Printf.sprintf
-          "function '%s' cannot be used as a value: it may return with IRQs \
-           masked, which a function type cannot state (#2264)"
-          (display_effect_key target)))) (List.rev !function_value_sites);
+    if not (StringSet.is_empty requires_unmasked) then
+      Expr_types.function_values := List.rev !function_value_sites
+  end;
   StringMap.iter (fun key effects_opt ->
     let effects = Option.value effects_opt ~default:[] in
     (match StringMap.find_opt key effect_summaries with

@@ -65,11 +65,23 @@ let scoped_targets : (string, string list) Hashtbl.t = Hashtbl.create 4
    answers it, or None. The name is the callee's as the source has it. *)
 let blocking_path : (Ast.loc -> string -> string option) ref = ref (fun _ _ -> None)
 
+(* For the calls that need IRQs unmasked (lib/ir_bare_mask.ml): by the
+   position of a call, what it needs, as a message says it, written when a
+   message is made; where a function
+   is used as a value, with its definition key; and the definition keys of
+   the functions whose result is linear. *)
+let unmasked_demands : (string, string Lazy.t) Hashtbl.t = Hashtbl.create 16
+let function_values : (Ast.loc * string) list ref = ref []
+let linear_results : (string, unit) Hashtbl.t = Hashtbl.create 16
+
 let reset () =
   Hashtbl.reset lock_guards;
   Hashtbl.reset guard_holders;
   Hashtbl.reset scoped_targets;
   blocking_path := (fun _ _ -> None);
+  Hashtbl.reset unmasked_demands;
+  function_values := [];
+  Hashtbl.reset linear_results;
   Table.reset actual;
   Table.reset expected;
   Table.reset place;

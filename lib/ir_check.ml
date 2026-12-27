@@ -12,7 +12,7 @@ let errors ~guards ~per_cpu program =
   List.sort_uniq compare (Ir_ownership.errors program @ Ir_borrow.errors ~changes:guards.Ir_guards.changes program
     @ Ir_guards.errors guards @ Ir_init.errors program @ Ir_per_cpu.borrow_errors program
     @ Ir_per_cpu.conflict_errors per_cpu @ Ir_raw_read.errors program
-    @ Ir_mint.errors program)
+    @ Ir_mint.errors program @ Ir_bare_mask.errors program)
 
 let reject = function
   | [] -> ()

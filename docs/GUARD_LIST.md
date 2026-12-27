@@ -72,9 +72,11 @@ carries the index only as part of the type.
 - Where a value that is derived from an owner may go (`check_affine_func`). A
   change of a witness while such a value is used again is in
   [BORROW_LIST.md](BORROW_LIST.md).
-- The rule for interrupts that are masked without a guard, and for a function
-  that returns a guard without saying so (#809, #2227). They are a walk of their
-  own over the source, with a fixed point.
+
+The rule for interrupts that are masked without a guard, and for a function
+that returns a guard without saying so (#809, #2227), is on the common IR in
+lib/ir_bare_mask.ml. The checker says which calls need interrupts unmasked,
+from its effect closure.
 
 ## What the move changed
 

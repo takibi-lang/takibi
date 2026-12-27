@@ -26425,6 +26425,25 @@ fn hidden_witnessed() -> usize {
           fn g2(n: usize) { let mut i: usize = 0;
             while (i < n) { msr_daifset_irq(); msr_daifclr_irq(); if (i == 3) { break; } i = i + 1; }
             need1780(); }")));
+  (* GitHub issue #2136: the states are computed on the common IR, so a path
+     that does not exist adds nothing. A `while (true)` is left only by
+     `break`, and a literal condition goes one way. *)
+  Alcotest.test_case
+    "#2136: the bare-mask states follow the paths that exist" `Quick
+    (fun () ->
+       let base = "fn need2136() !{requires_irq_unmasked} {}\n" in
+       expect_ok (base ^
+         "fn f() { msr_daifset_irq();
+            while (true) { msr_daifclr_irq(); break; }
+            need2136(); }
+          fn g() { msr_daifset_irq();
+            if (true) { msr_daifclr_irq(); }
+            need2136(); }") ();
+       expect_type_error "masked them with no guard" (base ^
+         "fn f(c: bool) { msr_daifset_irq();
+            while (true) { if (c) { break; } msr_daifclr_irq(); }
+            need2136(); }") ());
+
   Alcotest.test_case
     "issue #809: a world-stop back-off is not reached with IRQs masked"
     `Quick
