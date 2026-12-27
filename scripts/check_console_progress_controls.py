@@ -82,11 +82,37 @@ def driver_poll_bound():
     return httpd_listener_poll.PS_POLLS
 
 
+def synced_file_cases():
+    """#2376: what the shell lane says of a disk image, from planted debugfs
+    answers: the whole file passes; a short, a wrong and a missing one do not."""
+    path = ROOT / "scripts/run_kernel_shell_qemu_smoketest.py"
+    spec = importlib.util.spec_from_file_location("pty_synced_control", path)
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    source = bytes(range(256)) * (driver.SYNCED_BYTES // 256 + 1)
+    whole = source[:driver.SYNCED_BYTES]
+    for copy, status, wanted in ((whole, 0, None), (whole[:1024], 0, "has 1024 bytes"),
+                                 (b"", 0, "has 0 bytes"),
+                                 (whole[:-1] + b"?", 0, "on the disk image after fsync"),
+                                 (whole, 1, "debugfs could not read")):
+        CASES.note()
+
+        def run(command, **_options):
+            wants_copy = driver.SYNCED_PATH in command[2]
+            return SimpleNamespace(returncode=status if wants_copy else 0, stderr=b"",
+                                   stdout=copy if wants_copy else source)
+
+        with patch.object(driver, "subprocess", SimpleNamespace(run=run)):
+            problem = driver.synced_file_problem("image")
+        assert (problem is None) if wanted is None else (wanted in problem), problem
+
+
 def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0, reap_counts=(1,), expected=None,
-             reap_sent=None, ticks=None, answer_after=0.1, answer_with=None):
+             reap_sent=None, ticks=None, answer_after=0.1, answer_with=None, synced=None):
     """ticks: host time -> each core's tick
     count (#2004), None when the monitor cannot be read. answer_after and
-    answer_with are the command's delay and output."""
+    answer_with are the command's delay and output, synced what the disk image
+    has wrong (#2376)."""
     CASES.note()
     path = ROOT / "scripts/run_kernel_shell_qemu_smoketest.py"
     spec = importlib.util.spec_from_file_location("pty_progress_control", path)
@@ -150,6 +176,7 @@ def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0, reap_counts=(1,), 
     driver.START_TIMEOUT_SECONDS = 8.0
     driver.START_CEILING_SECONDS = ceiling
     driver.verify_http = lambda *_: None
+    driver.synced_file_problem = lambda _image: synced
     driver.verify_uart_transcript = lambda *_: None
     driver.drain_terminal = lambda *_: None
     driver.shutil = SimpleNamespace(copyfile=lambda *_: None)
@@ -556,10 +583,12 @@ def main():
              + b"interactive shell: uart blocked\n" + b" # ")
     assert pty_case([(4.0, b"boot\n"), (10.0, b"boot\n"), (16.0, ready)], True) < 28.0
     reap_parse_cases()
+    synced_file_cases()
     stalled_stage_cases()
     progress = [(4.0, b"boot\n"), (10.0, b"boot\n"), (16.0, ready)]
     assert pty_case(progress, True, exit_delay=5.0) > 20
     assert pty_case(progress, False, exit_delay=20.0) > 30
+    pty_case(progress, False, synced="no such file", expected="no such file")
     # GitHub issue #1926: the httpd reap check takes fresh ps snapshots, one
     # PS_POLL_SECONDS apart, until only the listener remains (as #1920 did on
     # the RPi5); a worker that never exits or a missing listener still fails.
