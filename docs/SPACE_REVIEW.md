@@ -3937,3 +3937,27 @@ which nothing calls: the calls themselves are inlined. The payload grows by 720
 bytes of text. Free blocks of the image: 147 before, 143 now; the floor is 128.
 Two calls keep their mark because the wrapper would take a block in each of two
 programs. Adopted.
+
+## #2137: the whole branch on the riscv32 line, cc372a919 (linked images)
+
+The sections above from #1182 on were measured on d9044accb. This one is
+`scripts/space_delta.py` on the joined tree.
+
+| Image | text | data | bss |
+| --- | ---: | ---: | ---: |
+| QEMU test | -312 | 0 | 0 |
+| QEMU production | +1352 | 0 | 0 |
+| RPi5 test | -4400 | 0 | +8192 |
+| RPi5 production | -2704 | 0 | +4096 |
+
+No data or BSS symbol changes size; the BSS of RPi5 grows by an alignment gap.
+The first allocator page is the same on both boards. Production text grows on
+QEMU where threads (#2373) and the borrow rule (#2135) meet: a thread's record
+and its group's signals are two objects that nothing shows to be apart, so the
+signal functions read the thread's state by value first. The paths without a
+signal make the same calls as before; one that takes a signal makes one or two
+lookups more. Thread links and the copy of the signal actions at a fork read
+before they write in the same way. The test disk gives 8 blocks back: 138 free,
+floor 128. The deepest paths are 7056 bytes (QEMU), 6960 (RPi5), 8592 and 8608
+(debug kernels), within their budgets. No pool, allocation class or lifetime
+changes. Adopted.
