@@ -94,3 +94,36 @@ the start of usable RAM does not move: on the RPi5 the longer text takes one
 page of the alignment before BSS. The other branches do not touch
 `ProcessRecord`, so its size and the five records of a chunk stay as measured
 above. No program was timed on this tree.
+
+## Family links and times (2026-12-27)
+
+The family and thread links of `ProcessRecord` move into
+`process_family_state.tkb` and the CPU times and ITIMER_REAL into
+`process_time_state.tkb`, both under the run lock. Three answers that a
+running process reads of itself with no lock become atomic cells. Base:
+`04854aba0`.
+
+`python3 scripts/space_delta.py 04854aba0`:
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| --- | ---: | ---: | ---: | ---: |
+| text, production | 748156 | 748628 | 4216608 | 4217088 |
+| text, test root | 993124 | 993596 | 4462392 | 4462872 |
+| data, production | 3312 | 3312 | 4352 | 4352 |
+| bss, production | 18456576 | 18456576 | 19066880 | 19062784 |
+
+No data, BSS or read-only symbol changes its size, and the start of usable RAM
+does not move; on the RPi5 the longer text takes up part of the alignment gap
+before BSS. `ProcessRecord` grows from 1928 to 1936 bytes, the three flags
+being a word each. A pool chunk of
+four pages holds eight records before and after, by the count that
+`region_pool_grow` computes.
+
+The largest frame and the deepest measured stack path are unchanged on the
+three kernels (`rpi5/main.debug.o` included). Three functions of the debugger's
+and reaper's paths have larger frames, `scheduled_process_diagnostic_copy_stopped`
+the most, from 16 to 96 bytes in the QEMU kernel. `kernel_process_tick_charge`
+keeps its size and `kernel_process_current_has_relative`, which each tick and
+syscall return calls, goes from 88 to 84 bytes in the QEMU production kernel.
+`kernel_process_clone_context_install` grows by 20 bytes, its parent being
+read in the hold. No program was timed, and nothing ran on the RPi5.
