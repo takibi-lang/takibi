@@ -17,7 +17,7 @@ ddb: intr cpu=0 entry=brk source=21579 live_daif=0x00000000000003c0 saved_daif=0
 ddb: intr esr=0x00000000f200544b far=0x0000000000000000
 ddb: intr count cpu=0 intid=30 count=412
 ddb: intr count cpu=1 intid=1 count=1
-ddb: intr count cpu=1 intid=2 count=8
+ddb: intr count cpu=1 intid=3 count=8
 ddb: intr count cpu=1 intid=30 count=397
 ddb: sched enabled=0 pending=0 current=0 ready=0 running=1 blocked=0 exited=0 constructing=1 truncated=0
 ddb: wait current=0 state=running reason=none awaited=0

@@ -104,7 +104,7 @@ def main():
                                  ([], "validation inputs")):
             run(text, wrong, hold, diagnosis)
         if source == "uart":
-            missing_sgi = text.replace("ddb: intr count cpu=1 intid=2 count=8\n", "")
+            missing_sgi = text.replace("ddb: intr count cpu=1 intid=3 count=8\n", "")
             failed_boot = "smp bringup: core1 failed\n"
             started = "smp bringup: core1 psci+el1+takibi+own-timer ok\n"
             predicates = ("fixture SGI counted on CPU 1: expected 1 matching line(s), found 0",
@@ -139,7 +139,7 @@ def main():
             run(text, {**metadata, "generated_start": 1, "generated_end": 2}, hold, "compiler frame outside")
             run(text.replace("boundary=assembly-bridge", "boundary=user"), metadata, hold, "backtrace root")
             run(text.replace("ddb: stack cpu=1 status=idle", "missing idle"), metadata, hold, "boot idle root")
-        run(text + "ddb: intr count cpu=0 intid=2 count=1\n", metadata, hold, "fixture SGI on CPU 0")
+        run(text + "ddb: intr count cpu=0 intid=3 count=1\n", metadata, hold, "fixture SGI on CPU 0")
         if source == "uart":
             # GitHub issue #830/#920: the fixture's hung-core BREAK stops the
             # masked core (the debug stop's pseudo-NMI). A partial stop, one

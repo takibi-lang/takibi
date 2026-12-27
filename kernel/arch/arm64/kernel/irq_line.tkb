@@ -30,11 +30,15 @@ fn irq_line_route_any(line: IrqLine, count: usize) {
     gic_intid_target(irq_line_intid(line), mask as u8);
 }
 
-// The test IPI: one CPU raises it on another, and the other CPU acknowledges
-// and counts it (kernel/kernel/irq_count_fixture.tkb).
-const IRQ_TEST_IPI: usize = 2;
+// The test IPI: one CPU raises it on another, nothing serves it, and the other
+// CPU acknowledges and counts it (kernel/kernel/irq_count_fixture.tkb). SGIs 1
+// and 2 are the two world stops.
+const IRQ_TEST_IPI: usize = 3;
 
 #[test_only]
 inline fn irq_test_ipi_send(core: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+    static_assert(IRQ_TEST_IPI != GIC_WORLD_STOP_SGI as usize &&
+                  IRQ_TEST_IPI != GIC_DEBUG_STOP_SGI as usize,
+                  "the test IPI must be one that nothing serves");
     platform_gic_sgi_send((1 << core) as u32, IRQ_TEST_IPI as u32);
 }
