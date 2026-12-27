@@ -3857,7 +3857,9 @@ let check_initializer_function (senv : senv) eenv fenv genv (f : Ast.func) =
      unsafe code would be there to see. *)
   let unsafe_code = ref false in
   Option.iter (Cas_load_rule.iter_expr (fun (e : Ast.expr) ->
-      match e.desc with Ast.Unsafe _ -> unsafe_code := true | _ -> ()))
+      match e.desc with
+      | Ast.Unsafe _ -> unsafe_code := true
+      | _ [@catch_all "one form is sought, and iter_expr visits the rest"] -> ()))
     (Initializer_function.literal f);
   if !unsafe_code then fail f.def_loc "it cannot contain unsafe code";
   Option.iter (fun demand -> fail f.def_loc (Printf.sprintf

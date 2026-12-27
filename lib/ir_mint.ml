@@ -209,7 +209,8 @@ let is_trusting_builtin key =
   List.exists (fun name -> String.starts_with ~prefix:name key) trusting_builtins
 
 let rec type_name t = match Ir_lower.shape t with
-  | TypeNamed n | TypeIndexed (n, _) | TypeView (n, _) | TypeVariant (n, _, _) -> n
+  | (TypeNamed n | TypeIndexed (n, _) | TypeView (n, _) | TypeVariant (n, _, _))
+    [@catch_all "the list names a type by its name"] -> n
   | TypePtr t -> "*" ^ type_name t
   | TypeTuple ts -> String.concat "," (List.map type_name ts)
   | _ [@catch_all "no name"] -> "?"
