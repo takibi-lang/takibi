@@ -69,10 +69,6 @@ fn set_once_unset_stop() !{unsafe} {
     uart_puts("FAIL: a set-once word read before its write\n");
     linux_exit(1);
 }
-// kernel/drivers/dma_address.tkb names RP1's offset, which only the RPi5
-// kernel writes.
-let mut rp1_dma_pci_offset: BootOnce(usize);
-
 // ---- the fake machine ----
 
 const BLK: usize = 0;
@@ -1173,7 +1169,6 @@ fn app_main() !{unsafe} {
     atomic_word_store(&knob_queue_max, 256);
     atomic_word_store(&knob_notify_off[0], 1);
     let phase = boot_phase_mint();
-    boot_once_set(&rp1_dma_pci_offset, phase, 0);
     fake_net();
     let mut functions: PciFunctions;
     let mut device: PciDevice;

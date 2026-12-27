@@ -46,7 +46,7 @@
 // block (kernel/drivers/usb/xhci_regs.tkb, GitHub issues #804 and #806).
 use "kernel/lib/atomic_word.tkb";
 use "kernel/platform/rpi5/usb_xhci_dma.tkb";
-use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/rp1_dma_address.tkb";
 use "kernel/drivers/usb/xhci_trb.tkb";
 use "kernel/platform/rpi5/usb_xhci_rings.tkb";
 use "kernel/platform/rpi5/usb_xhci_bus.tkb";

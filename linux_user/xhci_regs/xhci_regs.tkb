@@ -19,6 +19,7 @@ use "linux_user/common_linux/uart.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_once.tkb";
 use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/rp1_dma_address.tkb";
 use "kernel/drivers/usb/xhci_regs.tkb";
 use "kernel/drivers/usb/xhci_trb.tkb";
 

@@ -19,6 +19,7 @@ use "kernel/lib/init_once.tkb";
 use "kernel/drivers/net/gem_tx_wait.tkb";
 use "kernel/drivers/net/rp1_gem_desc.tkb";
 use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/rp1_dma_address.tkb";
 use "kernel/lib/occupancy.tkb";
 
 const RP1_GEM_BASE: usize = 0x1F00100000;

@@ -13,7 +13,7 @@
 //   - xhci_trb_plain has zero in both.
 // Trusted: that a caller of xhci_trb_plain names a type that has no address.
 
-use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/rp1_dma_address.tkb";
 
 struct Trb {
     private dw0: u32;

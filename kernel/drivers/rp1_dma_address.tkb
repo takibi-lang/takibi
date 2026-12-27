@@ -1,0 +1,56 @@
+// A device-visible address of RP1's devices, GEM and xHCI, behind the RPi5
+// PCIe root complex (GitHub issues #1162, #2764). The rule, the types and
+// what is trusted are those of dma_address.tkb: a device sees a span's CPU
+// physical address plus its bus's inbound offset. That offset,
+// rp1_dma_pci_offset, is the RPi5 platform's (kernel/platform/rpi5/pcie.tkb),
+// so this is a file of its own: dma_address.tkb is linked by a kernel that
+// has no RP1. The types' one field is private, so only this file makes a
+// value. kernel/RAW_MINT_FILES lists it as a `call` file, whose one unsafe
+// step is the call that reads a span's address; the callers of what it makes
+// are fixed by scripts/allowed_callers.tsv.
+
+use "kernel/drivers/dma_fixed.tkb";
+use "kernel/lib/boot_once.tkb";
+
+struct Rp1DmaAddress { private address: usize; }
+struct Rp1DmaLow { private word: u32; }
+struct Rp1DmaHigh { private word: u32; }
+
+// A device span's RP1 bus address.
+fn rp1_span_bus_address(span: borrow DmaDeviceSpan) -> Rp1DmaAddress !{unsafe} {
+    let mut made: Rp1DmaAddress = {
+        unsafe { dma_span_address(span) } + boot_once_get(&rp1_dma_pci_offset) };
+    return made;
+}
+
+// What a descriptor without a buffer holds.
+inline fn rp1_dma_none() -> Rp1DmaAddress {
+    let mut made: Rp1DmaAddress = { 0 };
+    return made;
+}
+
+inline fn rp1_dma_low(from: Rp1DmaAddress) -> Rp1DmaLow {
+    let mut made: Rp1DmaLow = { (from.address & 0xFFFFFFFF) as u32 };
+    return made;
+}
+
+// The low word with the flags that a device keeps in the bits that alignment
+// leaves free (GEM's WRAP and ownership, xHCI's cycle bits and EHB). Four
+// bits, so a flag cannot name other memory.
+inline fn rp1_dma_low_flags(from: Rp1DmaAddress, flags: {0..<16 as u32}) -> Rp1DmaLow {
+    let mut made: Rp1DmaLow = { ((from.address & 0xFFFFFFFF) as u32) | flags };
+    return made;
+}
+
+inline fn rp1_dma_high(from: Rp1DmaAddress) -> Rp1DmaHigh {
+    let mut made: Rp1DmaHigh = { ((from.address as u64) >> 32) as u32 };
+    return made;
+}
+
+// The words as numbers, for a descriptor whose word also carries data that
+// the device writes (GEM's word 0, a TRB). A number does not come back.
+inline fn rp1_dma_low_bits(from: Rp1DmaLow) -> u32 { return from.word; }
+inline fn rp1_dma_high_bits(from: Rp1DmaHigh) -> u32 { return from.word; }
+
+// The address as a number, to compare with what a device reports.
+inline fn rp1_dma_number(from: Rp1DmaAddress) -> usize { return from.address; }

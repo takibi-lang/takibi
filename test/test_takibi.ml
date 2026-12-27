@@ -47148,12 +47148,16 @@ let init_link_tests = [
 ]
 
 (* GitHub issues #2494, #1171: an address that a device is given has a type
-   of its bus, which only kernel/drivers/dma_address.tkb makes. These cases
-   use the kernel's real maker file and its real registers and descriptors:
+   of its bus, which only the maker file of that bus makes:
+   kernel/drivers/dma_address.tkb, and rp1_dma_address.tkb for RP1 (#2764).
+   These cases use the kernel's real maker files and its real registers and
+   descriptors:
    a field that goes back to u32 fails the first case. A driver's functions
    are left out; the native test linux_user/xhci_regs runs the makers. *)
-let dma_address_files = [
-  "kernel/drivers/dma_address.tkb"; "kernel/drivers/virtio_transport.tkb";
+let dma_address_maker_files =
+  [ "kernel/drivers/dma_address.tkb"; "kernel/drivers/rp1_dma_address.tkb" ]
+let dma_address_files = dma_address_maker_files @ [
+  "kernel/drivers/virtio_transport.tkb";
   "kernel/drivers/virtio_queue.tkb";
   "kernel/drivers/net/rp1_gem_desc.tkb"; "kernel/drivers/net/rp1_gem.tkb";
   "kernel/drivers/usb/xhci_regs.tkb"; "kernel/drivers/usb/xhci_trb.tkb";
@@ -47221,7 +47225,7 @@ let parse_dma_address_files () =
      fn boot_once_get(cell: borrow *usize) -> usize !{unsafe} { return unsafe { *cell }; }" in
   stubs @ List.concat_map (fun file ->
     let path = List.find Sys.file_exists ["../" ^ file; file] in
-    let words = file = "kernel/drivers/dma_address.tkb" in
+    let words = List.mem file dma_address_maker_files in
     List.filter (function
       | Ast.StructDef (name, _, _, _, _, _) ->
           List.mem name wanted || words && List.mem_assoc name dma_word_makers

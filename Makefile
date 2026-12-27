@@ -427,10 +427,11 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # files named below, and scripts/buildcheck_kernel_unused_coverage.py fails
 # the build when a compiled file is in neither kind of list. The files QEMU
 # links only so the program resolves -- rpi5/pcie.tkb, the USB drivers and
-# the block cache, and the address mint drivers/dma_address.tkb, whose RP1
-# functions only RPi5 calls -- are checked on RPi5, and the page allocator's QEMU-only
-# discontiguous probe and virtio block capacity keep page.tkb and
-# virtio_blk.tkb on QEMU's list.
+# the block cache -- and the address mint drivers/dma_address.tkb, whose
+# firmware functions only RPi5 calls, are checked on RPi5, as is
+# drivers/rp1_dma_address.tkb, which QEMU does not compile. The page
+# allocator's QEMU-only discontiguous probe and virtio block capacity keep
+# page.tkb and virtio_blk.tkb on QEMU's list.
 #
 # KERNEL_UNUSED_EXEMPT, with the reason each is not checked:
 # - arch/arm64/kernel/el0_{getcpu,read,clock,affinity,termios}.tkb: syscall contracts compiled and
@@ -798,7 +799,8 @@ KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/platform/rpi5/xhci_irq_affinity.tkb \
 	kernel/platform/rpi5/usb_xhci_rings.tkb \
 	kernel/platform/rpi5/usb_xhci_bus.tkb \
-	kernel/drivers/dma_address.tkb
+	kernel/drivers/dma_address.tkb \
+	kernel/drivers/rp1_dma_address.tkb
 # GitHub issue #2673: what dma_address.tkb, checked on RPi5, gives only to the
 # virtio-pci transport, which no kernel target compiles before the x86 boot
 # (#2671). Delete these entries with that caller.

@@ -39,10 +39,6 @@ ref	kernel/drivers/block/virtio_blk_dma.tkb	counter_read	fn	linux_user/virtio_pc
 ref	kernel/drivers/block/virtio_blk_dma.tkb	kernel_invariant_stop	fn	linux_user/virtio_pci/virtio_pci.tkb
 ref	kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_status	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_status_store	fn	kernel/drivers/block/virtio_blk.tkb
-ref	kernel/drivers/dma_address.tkb	boot_once_get	fn	kernel/lib/boot_once.tkb
-ref	kernel/drivers/dma_address.tkb	rp1_dma_pci_offset	global	linux_user/virtio_net_tx/support.tkb
-ref	kernel/drivers/dma_address.tkb	rp1_dma_pci_offset	global	linux_user/virtio_pci/virtio_pci.tkb
-ref	kernel/drivers/dma_address.tkb	rp1_dma_pci_offset	global	linux_user/xhci_regs/xhci_regs.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	counter_frequency	fn	linux_user/gem_tx_wait/gem_tx_wait.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	counter_read	fn	linux_user/gem_tx_wait/gem_tx_wait.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	gem_tx_slot_done	fn	linux_user/gem_tx_wait/gem_tx_wait.tkb
@@ -54,6 +50,7 @@ ref	kernel/drivers/net/virtio_net_tx_wait.tkb	counter_frequency	fn	linux_user/vi
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	counter_read	fn	linux_user/virtio_net_tx/support.tkb
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	virtio_net_tx_used_pending	fn	_build/virtio-net-native/driver.tkb
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	workload_profile_interrupt_wait	fn	linux_user/virtio_net_tx/support.tkb
+ref	kernel/drivers/rp1_dma_address.tkb	rp1_dma_pci_offset	global	linux_user/xhci_regs/xhci_regs.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	diagnostic_trace_record_uart_break	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_break_clear	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_break_flagged	fn	linux_user/pl011_rx/pl011_rx.tkb

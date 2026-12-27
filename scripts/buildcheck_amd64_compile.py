@@ -16,10 +16,12 @@ in one of three kinds:
 - anything else: it must be in PENDING with its diagnostic, and the list
   only shrinks. These are parts of a larger unit, or need more stubs.
 
-A covered file may take from STUBS the functions that another
-file or a platform gives it in an image. A stub is a definition of the same
-signature with an empty body, compiled beside the file; the arm64 build is
-what checks the real callee.
+A covered file may take from STUBS what another file or a platform gives it
+in an image. A function's stub is a definition of the same signature with an
+empty body; the arm64 build is what checks the real callee. Two stubs are
+declarations: a platform's boot word, and one fixed DMA record, without which
+a unit has no DmaDeviceSpan type (a whole image declares one with its queues).
+Each is compiled beside the file.
 
 --controls plants an arm64 instruction and an arm64 `use` in a covered file
 and in a new file, in a tree of symlinks to this checkout, and requires each
@@ -65,6 +67,15 @@ STUBS = {
     "kernel_boot_log": ((), "fn kernel_boot_log(message: *u8) {}"),
     "boot_once_unwritten_stop": (
         (), "fn boot_once_unwritten_stop() !{unsafe} {}"),
+    # SpinLock is the type of the record's slot lock; its own file is pending.
+    "dma_span_record": (
+        ("kernel/drivers/dma_fixed.tkb",),
+        "struct SpinLock {}\n"
+        "struct dma_fixed Amd64SpanRecord { private bytes: [u8; 64]; }\n"
+        "private let mut amd64_span_record: Amd64SpanRecord align(64);"),
+    "rp1_dma_pci_offset": (
+        ("kernel/lib/boot_once.tkb",),
+        "let mut rp1_dma_pci_offset: BootOnce(usize);"),
     "counter_read": ((), "fn counter_read() -> u64 { return 0; }"),
     "cpu_id": (
         ("kernel/lib/execution_model.tkb",),
@@ -102,6 +113,8 @@ _POOL_WAIT = ("slot_pool_wait_arm", "slot_pool_wait_finish",
 _PCI_CONFIG = ("pci_config_read", "pci_config_write")
 _DEVICE_MMIO = tuple("platform_device_" + name for name in (
     "map", "read8", "write8", "read16", "write16", "read32", "write32"))
+_SPAN = ("dma_span_record",)
+_VIRTIO = _SPAN + ("boot_once_unwritten_stop",)
 
 # File -> the stubs compiled beside it.
 COVERED = dict.fromkeys("""
@@ -197,15 +210,19 @@ COVERED.update({
         ("task_mutex_wake", "task_mutex_acquire"),
     "kernel/printk/console_lock.tkb": _LOCKS + ("counter_read", "cpu_id"),
     "kernel/printk/number.tkb": ("uart_putc",),
+    "kernel/drivers/dma_address.tkb": _SPAN,
+    "kernel/drivers/rp1_dma_address.tkb":
+        _VIRTIO + ("rp1_dma_pci_offset",),
+    "kernel/drivers/virtio_transport.tkb": _VIRTIO,
+    "kernel/drivers/virtio_pci_transport.tkb":
+        _VIRTIO + _PCI_CONFIG + _DEVICE_MMIO,
 })
 
 _BOOT_ONCE = "cannot infer type parameter 'T' for call to 'boot_once_get'"
-_DMA_SPAN = "unknown type 'DmaDeviceSpan'"
 _NET_RX = "'NetRxCanAcquire' is not an indexed runtime struct"
 
 # File -> part of its first diagnostic.
 PENDING = {
-    "kernel/drivers/dma_address.tkb": _DMA_SPAN,
     "kernel/drivers/net/gem_tx_wait.tkb": "Undefined function: counter_read",
     "kernel/drivers/net/rp1_gem_desc.tkb": _BOOT_ONCE,
     "kernel/drivers/net/virtio_net_tx_wait.tkb":
@@ -213,13 +230,8 @@ PENDING = {
     "kernel/drivers/serial/pl011_rx.tkb": "Undefined function: uart_rx_ready",
     "kernel/drivers/serial/platform_uart_common.tkb":
         "Unbound variable: uart_rx_discard",
-    "kernel/drivers/usb/xhci_regs.tkb": _DMA_SPAN,
-    "kernel/drivers/usb/xhci_trb.tkb": _DMA_SPAN,
-    # virtio-pci and virtio-mmio take their address words from
-    # dma_address.tkb, which is a part of a larger unit.
-    "kernel/drivers/virtio_pci_transport.tkb":
-        "function 'pci_config_read' is declared here",
-    "kernel/drivers/virtio_transport.tkb": _BOOT_ONCE,
+    "kernel/drivers/usb/xhci_regs.tkb": _BOOT_ONCE,
+    "kernel/drivers/usb/xhci_trb.tkb": _BOOT_ONCE,
     "kernel/init/production_workload.tkb":
         "'ProcessRunGuard' is not an indexed runtime struct",
     "kernel/kernel/security_floor.tkb": "Undefined function: kernel_boot_log",

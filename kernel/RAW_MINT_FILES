@@ -15,9 +15,9 @@ kernel/arch/arm64/kernel/frame_ref.tkb
 kernel/arch/arm64/mm/mmu.tkb
 kernel/boot/fdt.tkb
 kernel/drivers/dma_address.tkb
-# dma_address: the one mint for device-visible addresses (#1162): a span's
+# dma_address: the mint for device-visible addresses (#1162): a span's
 # CPU physical address is dma_span_address, a device sees it plus its bus's
-# inbound offset (0 on QEMU virt, rp1_dma_pci_offset behind RP1). Callers
+# inbound offset (0 on QEMU virt and the RPi5 mailbox). Callers
 # are fixed in scripts/allowed_callers.tsv; the IOMMU (#1032) enforces it.
 kernel/drivers/net/rp1_gem.tkb
 # rp1_gem: 1 site left, DDB RX descriptor read, #1164 (its rings are
@@ -107,6 +107,10 @@ extern kernel/kernel/syscall.tkb
 # atomic, and cache or translation work stay in the mint files. The reason
 # stands at each call.
 call kernel/arch/arm64/boot/boot_extern.tkb
+# rp1_dma_address: rp1_span_bus_address reads a span's address and adds
+# rp1_dma_pci_offset; split off dma_address.tkb so that a kernel without RP1
+# links that file (#2764). Its callers are fixed in scripts/allowed_callers.tsv.
+call kernel/drivers/rp1_dma_address.tkb
 call kernel/arch/arm64/kernel/el1_resume_probe.tkb
 call kernel/arch/arm64/kernel/gicv2.tkb
 call kernel/arch/arm64/kernel/irq_finish.tkb

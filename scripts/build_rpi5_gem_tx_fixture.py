@@ -231,7 +231,7 @@ fn gem_fixture_xhci_data_bus() -> Rp1DmaAddress {
 }
 """
 
-# Appended to the fixture's copy of dma_address.tkb: the kernel makes a bus
+# Appended to the fixture's copy of rp1_dma_address.tkb: the kernel makes a bus
 # address only from a device span (GitHub issue #2550).
 WINDOW_CLOSED_ADDRESS = """
 fn gem_fixture_bus_address(address: usize) -> Rp1DmaAddress {
@@ -338,7 +338,7 @@ def main():
         changed.add("tests/rpi5/gem_tx/fixture.tkb")
     if args.mode == "window-closed":
         changed.update(("platform/rpi5/pcie.tkb", "platform/rpi5/usb_xhci.tkb",
-                        "platform/rpi5/usb_xhci_dma.tkb", "drivers/dma_address.tkb"))
+                        "platform/rpi5/usb_xhci_dma.tkb", "drivers/rp1_dma_address.tkb"))
     for current, directories, files in os.walk(root / "kernel"):
         directories[:] = [name for name in directories if name != "build"]
         relative = Path(current).relative_to(root / "kernel")
@@ -481,7 +481,7 @@ def main():
                      "    gem_fixture_xhci_control();\n")
         for name, addition in (("platform/rpi5/usb_xhci.tkb", WINDOW_CLOSED_XHCI),
                                ("platform/rpi5/usb_xhci_dma.tkb", WINDOW_CLOSED_XHCI_DMA),
-                               ("drivers/dma_address.tkb", WINDOW_CLOSED_ADDRESS)):
+                               ("drivers/rp1_dma_address.tkb", WINDOW_CLOSED_ADDRESS)):
             path = kernel / name
             path.write_text(path.read_text(encoding="ascii") + addition, encoding="ascii")
         fixture.write_text(fixture.read_text(encoding="ascii") + WINDOW_CLOSED_FIXTURE,

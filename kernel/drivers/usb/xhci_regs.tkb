@@ -20,7 +20,7 @@
 // linux_user/xhci_regs runs it; the device-map file that turns the answer
 // into handles is the only place an address is made.
 
-use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/rp1_dma_address.tkb";
 
 io struct XhciCapabilityRegs {
     caplength_hciversion: u32 at 0x00;

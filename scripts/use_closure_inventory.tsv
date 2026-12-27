@@ -159,8 +159,6 @@ ref	kernel/drivers/block/virtio_blk_dma.tkb	counter_read	fn	kernel/arch/arm64/ke
 ref	kernel/drivers/block/virtio_blk_dma.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb
 ref	kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_status	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/drivers/block/virtio_blk_dma.tkb	virtio_blk_status_store	fn	kernel/drivers/block/virtio_blk.tkb
-ref	kernel/drivers/dma_address.tkb	boot_once_get	fn	kernel/lib/boot_once.tkb
-ref	kernel/drivers/dma_address.tkb	rp1_dma_pci_offset	global	kernel/platform/rpi5/pcie.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	counter_frequency	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	counter_read	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	gem_tx_slot_done	fn	kernel/drivers/net/rp1_gem.tkb
@@ -177,6 +175,7 @@ ref	kernel/drivers/net/virtio_net_tx_wait.tkb	counter_frequency	fn	kernel/arch/a
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	counter_read	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	virtio_net_tx_used_pending	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	workload_profile_interrupt_wait	fn	kernel/kernel/workload_profile.tkb
+ref	kernel/drivers/rp1_dma_address.tkb	rp1_dma_pci_offset	global	kernel/platform/rpi5/pcie.tkb
 ref	kernel/drivers/serial/pl011.tkb	kernel_process_uart_tx_wake_all	fn	kernel/kernel/process.tkb
 ref	kernel/drivers/serial/pl011.tkb	process_run_lock	fn	kernel/kernel/process.tkb
 ref	kernel/drivers/serial/pl011.tkb	process_run_unlock	fn	kernel/kernel/process.tkb

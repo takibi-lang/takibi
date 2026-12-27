@@ -423,7 +423,6 @@ fn run_driver_case(reply_timeout: bool) !{unsafe, may_block} {
     virtio_fixture_attach_registers(phase, address);
     // The kernel's boot DTB walk sets this under the boot phase.
     virtio_net_irq_set(phase, irq_line_from_intid(48));
-    boot_once_set(&rp1_dma_pci_offset, phase, 0);
     boot_phase_end(phase);
     // A modern transport offering queues of eight.
     unsafe {
@@ -531,11 +530,6 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     check(atomic_word_load(&fixture_preempt_depth) == 0, "driver teardown retained preemption span");
 }
 
-// The kernel's address mint (kernel/drivers/dma_address.tkb, which
-// virtio_used.tkb uses) names RP1's inbound offset; the kernel defines it in
-// rpi5/pcie.tkb, which this fixture does not compile.
-// The kernel's BootOnce(usize), set to 0 with the discovery words.
-let mut rp1_dma_pci_offset: BootOnce(usize);
 // The kernel's stop for a BootOnce read before its write (boot_prologue.tkb).
 fn boot_once_unwritten_stop() {
     check(false, "a BootOnce cell read before its boot write");

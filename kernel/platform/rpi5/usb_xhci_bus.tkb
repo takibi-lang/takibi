@@ -20,7 +20,7 @@
 
 use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 use "kernel/drivers/block/device_lock.tkb";
-use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/rp1_dma_address.tkb";
 use "kernel/drivers/usb/xhci_trb.tkb";
 use "kernel/platform/rpi5/usb_xhci_rings.tkb";
 

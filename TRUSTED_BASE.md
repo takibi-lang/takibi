@@ -527,7 +527,8 @@ rules globally.
   compile, no operation moves the index before its entries are clean, and
   the linked images are checked for it (`check_live_write_order`);
   `unsafe dma_span_address` and the bus
-  translation applied at its one site, `kernel/drivers/dma_address.tkb`. Also trusted: that a stored
+  translation applied at its bus's one site, `kernel/drivers/dma_address.tkb`
+  or, for RP1, `kernel/drivers/rp1_dma_address.tkb`. Also trusted: that a stored
   owner is the one the device was programmed with. An owner kept in a
   `Place(exists b: addr. ...)` slot has an existential region identity,
   because the slot's type closes it, so a driver that stores ring
@@ -586,16 +587,19 @@ rules globally.
   live through confirmed controller reset, including if Address Device
   is abandoned or fails. Concurrent commands
   and sub-region authority remain separate from these transient views.
-  Every device-visible address of a span is minted in one file,
-  `kernel/drivers/dma_address.tkb` (2026-10-29, #1162), under one rule: a
+  Every device-visible address of a span is minted in two files,
+  `kernel/drivers/dma_address.tkb` (2026-10-29, #1162) and, for the devices
+  behind RP1, `kernel/drivers/rp1_dma_address.tkb` (#2764: a kernel without
+  RP1 links the first alone), under one rule: a
   span's CPU physical address is `dma_span_address`, and a device sees it
   plus the inbound offset of its bus -- 0 for QEMU virt's virtio-mmio
   (`virtio_span_address`), the boot-DTB-validated `rp1_dma_pci_offset` for
-  RP1's GEM and xHCI (`rp1_span_bus_address`); the CPU-side DDB look takes
+  RP1's GEM and xHCI (`rp1_span_bus_address`, the one unsafe call of a
+  `call` file of `kernel/RAW_MINT_FILES`); the CPU-side DDB look takes
   the physical address (`dma_span_cpu_address`). Each function's callers
   are fixed in `scripts/allowed_callers.tsv`. That a driver uses its own
   bus's function is the compiler's since #2494 and #1171: the functions
-  answer a type of the bus, whose field is private to the file, and the
+  answer a type of the bus, whose field is private to its file, and the
   registers, descriptors, TRBs and pointer tables take that type, so a
   number, another bus's address, or the low half where the high one belongs
   does not compile (`dma-address` in `test/test_takibi.ml` holds the list of

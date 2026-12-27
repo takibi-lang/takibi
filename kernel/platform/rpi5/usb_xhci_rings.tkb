@@ -27,7 +27,7 @@
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
-use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/rp1_dma_address.tkb";
 use "kernel/drivers/usb/xhci_trb.tkb";
 use "kernel/lib/set_once.tkb";
 
