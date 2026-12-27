@@ -51,6 +51,12 @@ let arch_description = function
   | Amd64_kernel -> "an AMD64 kernel"
   | Riscv32 -> "a RISC-V"
 
+(* The directory of kernel/arch that a kernel of the architecture compiles. *)
+let arch_directory = function
+  | Aarch64 -> "arm64"
+  | X86_64 | Amd64_kernel -> "amd64"
+  | Riscv32 -> "riscv"
+
 let arch_of_triple triple =
   let starts prefix =
     String.length triple >= String.length prefix
@@ -350,6 +356,10 @@ let by_name = List.fold_left (fun specs spec ->
 ) StringMap.empty all
 
 let find name = StringMap.find_opt name by_name
+(* GitHub issue #2756: the kernel/arch directory of a row's home ISA, for a
+   diagnostic that names a file there. [name] is a row's. *)
+let home_directory name =
+  arch_directory (fst (List.hd (Option.get (find name)).lowerings))
 (* Shared syscall lowering uses the same register contract as this row. *)
 let syscall_trap = Option.get (find "svc5")
 

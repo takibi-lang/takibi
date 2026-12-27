@@ -39631,6 +39631,16 @@ let raw_authority_policy_tests = [
          | [(loc, message)] ->
              Alcotest.(check bool) (callee ^ ": names the builtin") true
                (contains_substring message ("'" ^ callee ^ "'"));
+             (* GitHub issue #2756: the file of the intrinsic's own
+                architecture. *)
+             let starts prefix = String.starts_with ~prefix callee in
+             let directory =
+               if starts "msr_" || starts "tlbi_" then "arm64"
+               else if starts "sfence_" || starts "csrw_" then "riscv"
+               else "amd64" in
+             Alcotest.(check bool) (callee ^ ": names its MMU file") true
+               (contains_substring message
+                  ("in kernel/arch/" ^ directory ^ "/mm/mmu.tkb,"));
              let file = Ast.source_file_of_loc loc in
              Alcotest.(check int) (callee ^ ": wrong file cannot authorize") 1
                (List.length (tr_errors source_program ["elsewhere.tkb"]));

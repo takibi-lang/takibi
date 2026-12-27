@@ -249,8 +249,9 @@ let check ?(source_program = []) ?(narrow = []) ~mint_files () =
   let translations = translation_sites source_program |> List.filter_map (fun (loc, name, callee) ->
     if declared (Ast.source_file_of_loc loc) then None else
       Some (Ast.source_loc loc, Printf.sprintf
-        "raw-authority confinement: raw translation intrinsic '%s' called in '%s' (%s) is outside a declared mint file; keep translation changes in kernel/arch/arm64/mm/mmu.tkb, or add the file to the mint list by a reviewed decision"
-        callee name (Ast.source_file_of_loc loc))) in
+        "raw-authority confinement: raw translation intrinsic '%s' called in '%s' (%s) is outside a declared mint file; keep translation changes in kernel/arch/%s/mm/mmu.tkb, or add the file to the mint list by a reviewed decision"
+        callee name (Ast.source_file_of_loc loc)
+        (Instr_spec.home_directory callee))) in
   List.sort_uniq (fun (left, a) (right, b) ->
     compare (Ast.source_file_of_loc left, left.pos_lnum, left.pos_cnum, a)
       (Ast.source_file_of_loc right, right.pos_lnum, right.pos_cnum, b))
