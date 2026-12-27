@@ -54,7 +54,7 @@ import sys
 import pathlib
 
 from pass_line import report_pass
-from source_scan import code_skeleton, per_file
+from source_scan import code_skeleton, kernel_tree, per_file
 from source_scan import function_header
 
 READ_THEN_CHECK_ENDS = 3  # the read's own statement and the next two
@@ -188,8 +188,11 @@ def findings_in(texts):
 
 def main(argv):
     roots = [pathlib.Path(a) for a in argv[1:]] or [pathlib.Path("kernel")]
+    # A kernel tree is walked without its build outputs (#1686).
     texts = {path: path.read_text()
-             for root in roots for path in root.rglob("*.tkb")}
+             for root in roots
+             for path in (kernel_tree(root.parent) if root.name == "kernel"
+                          else root.rglob("*.tkb"))}
     findings = findings_in(texts)
     files = len(texts)
     for path, line, function, field in findings:

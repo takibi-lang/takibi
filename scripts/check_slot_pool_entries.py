@@ -67,7 +67,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_skeleton, function_header, per_file
+from source_scan import code_skeleton, function_header, kernel_tree, per_file
 
 ROOT = Path(__file__).resolve().parent.parent
 # (file, acquire, token, rule): "leaf" -- no function in the file names an
@@ -668,9 +668,10 @@ exception_restore {SELECTED_RESTORE} {{
 def main():
     controls()
     files = {}
-    for tree in ("kernel", "linux_user"):
-        for source in (ROOT / tree).rglob("*.tkb"):
-            files[str(source.relative_to(ROOT))] = source.read_text()
+    # Not kernel/build: the copies that the controls planted there are no part
+    # of the kernel (#1686).
+    for source in kernel_tree(ROOT) + sorted((ROOT / "linux_user").rglob("*.tkb")):
+        files[str(source.relative_to(ROOT))] = source.read_text()
     missing = {name for name, path in MUTATION_TAKES.items()
                if name not in functions(files.get(path, ""))}
     if missing:
