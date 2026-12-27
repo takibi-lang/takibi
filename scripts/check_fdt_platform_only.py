@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""GitHub issue #2692: neutral kernel code does not read the Device Tree.
+"""GitHub issue #2692: neutral kernel code does not read the Device Tree,
+and does not name it in what it prints (#2732).
 
 The platform gives neutral code what it needs from its firmware as the types
 of kernel/lib/boot_facts.tkb. A neutral file that used the Device Tree reader
@@ -11,7 +12,9 @@ kernel/arch and kernel/tests. A scanned file may neither `use` a file of
 kernel/boot nor name a top-level declaration of kernel/boot/fdt.tkb. The
 names are read from that file, so a new one is covered. The `use` rule is
 needed beside the name rule because a name reaches a file through any `use`
-in its compile; comments and string literals may say what they like.
+in its compile. A comment may say what it likes. A string literal may not
+name the Device Tree (`DTB`, `Device Tree`, `/chosen`): a machine without one
+prints the same lines, so the platform passes the name of its source.
 
 Usage: check_fdt_platform_only.py [ROOT]   (default: the checkout)
 """
@@ -35,6 +38,13 @@ DECLARATION = re.compile(
     r"(?:fn|struct|variant|const|enum)\s+([A-Za-z_][A-Za-z_0-9]*)",
     re.MULTILINE)
 WORD = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+# The character literal is matched so that '"' does not start a string.
+LITERAL = re.compile(r'''
+    "(?:\\.|[^"\\\n])*"
+    | '(?:\\.|[^'\\\n])'
+''', re.VERBOSE)
+TREE_WORDING = re.compile(r"(?<![A-Za-z])dtb(?![A-Za-z])|device[ -]?tree|/chosen",
+                          re.IGNORECASE)
 
 
 @per_file
@@ -61,6 +71,17 @@ def boot_uses(text: str) -> tuple[tuple[str, int], ...]:
                  for match in USE_BOOT.finditer(code))
 
 
+@per_file
+def tree_wording(text: str) -> tuple[tuple[str, int], ...]:
+    """Each string literal that names the Device Tree, with its line."""
+    code = code_only(text)
+    return tuple((match.group(0), code.count("\n", 0, match.start()) + 1)
+                 for match in LITERAL.finditer(code)
+                 if match.group(0).startswith('"')
+                 and not match.group(0).startswith('"kernel/')
+                 and TREE_WORDING.search(match.group(0)))
+
+
 def check(root: Path) -> int:
     reader = root / READER
     if not reader.is_file():
@@ -80,17 +101,22 @@ def check(root: Path) -> int:
                         for used, line in boot_uses(text))
         failures.extend(f"{relative}:{line}: {name}"
                         for name, line in named(text, names))
+        failures.extend(f"{relative}:{line}: {literal}"
+                        for literal, line in tree_wording(text))
     if failures:
         print("FAIL fdt-platform-only:")
         for failure in failures:
             print(f"  {failure}")
         print("Neutral code takes the boot facts of kernel/lib/boot_facts.tkb; "
               "the platform reads the Device Tree and fills them "
-              "(kernel/platform/fdt_boot.tkb, GitHub issue #2692).")
+              "(kernel/platform/fdt_boot.tkb, GitHub issue #2692). What it "
+              "prints names no firmware; the platform passes its source's "
+              "name (platform_boot_source, #2732).")
         return 1
     report_pass("fdt-platform-only",
-                f"{checked} neutral kernel files use no file of kernel/boot and "
-                f"name none of the {len(names)} declarations of {READER}",
+                f"{checked} neutral kernel files use no file of kernel/boot, "
+                f"name none of the {len(names)} declarations of {READER} and "
+                "print no Device Tree wording",
                 files=checked, names=len(names))
     return 0
 

@@ -338,7 +338,8 @@ by a Takibi name, and a Takibi interface is never mistaken for a Linux one.
 - `/proc/takibi/security`: every security property this boot took degraded
   through `security_floor` (`kernel/kernel/security_floor.tkb`), one
   `NAME degraded` line each, or `none`. Its members are `tcp-isn-key`
-  and `random-key`: no `/chosen` `rng-seed` or `kaslr-seed` in the boot DTB,
+  and `random-key`: the platform found no boot seed (on the Device Tree
+  platforms, no `/chosen` `rng-seed` or `kaslr-seed`),
   so the RFC 6528 ISN key (`kernel/net/tcp_isn.tkb`) and the key behind
   `getrandom` (`kernel/kernel/random.tkb`) come from counter-timing jitter.
 - `/proc/takibi/profile`: the sampling profiler's control file

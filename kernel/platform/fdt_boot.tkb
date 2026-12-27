@@ -19,6 +19,11 @@ use "kernel/boot/fdt.tkb";
 use "kernel/lib/boot_facts.tkb";
 use "kernel/arch/@/boot/boot_extern.tkb";
 
+// What the boot log calls the source of these facts (GitHub issue #2732).
+fn platform_boot_source() -> []const u8 {
+    return bs"dtb";
+}
+
 // Fill `map` from the DTB: the usable /memory regions with the firmware's
 // reservations taken out, and the live blob reserved.
 fn platform_memory_detect(map: borrow uninit &mut BootMemoryMap)

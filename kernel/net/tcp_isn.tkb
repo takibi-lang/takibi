@@ -41,7 +41,7 @@ fn tcp_isn_key_init(phase: borrow BootPhase[boot], seed: BootSeed)
         BootSeed::Found(words) => {
             boot_once_set(&tcp_isn_key0, phase, words.word0);
             boot_once_set(&tcp_isn_key1, phase, words.word1);
-            kernel_boot_log("tcp isn: key from the boot DTB's /chosen seed\n");
+            kernel_boot_log("tcp isn: key from the boot seed\n");
         }
         BootSeed::Missing => {
             match security_floor_degrade(SecurityProperty::TcpIsnKey, phase) {

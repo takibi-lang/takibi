@@ -57,12 +57,12 @@ MEMORY_LINES = {
         b"memory: source=dtb base_bytes=1073741824 detected_mib=768 "
         b"regions=2 reservations=0",
 }
-MISSING_EXPECTED = b"memory: boot DTB has no usable /memory; halting"
+MISSING_EXPECTED = b"memory: source=dtb has no usable memory; halting"
 DISCONTIGUOUS_PROBE_EXPECTED = (
     b"memory: physical hole excluded and both extent boundaries round-trip")
 # GitHub issue #1227/#1245: with a /chosen seed the ISN key comes from it and
 # security_floor stays empty; without one, both say the key is degraded.
-SEED_KEY_LINE = b"tcp isn: key from the boot DTB's /chosen seed"
+SEED_KEY_LINE = b"tcp isn: key from the boot seed"
 SEED_LIST_LINE = b"security floor: /proc lists none"
 NO_SEED_WARNINGS = (b"WARNING security floor: degraded tcp-isn-key",
                     b"WARNING security floor: degraded random-key")

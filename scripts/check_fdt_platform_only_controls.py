@@ -4,9 +4,10 @@
 Each case builds a temporary root holding a small Device Tree reader, one
 clean neutral file and one planted file, and runs the check on that root. A
 neutral file that `use`s kernel/boot, or names one of the reader's
-declarations, must be refused; the same text on the platform side, in a
-comment or in a string must pass. A root without the reader must be refused,
-since the check would otherwise refuse nothing.
+declarations, must be refused, and so must a string literal that names the
+Device Tree; the same text on the platform side or in a comment must pass, as
+must a declaration's name in a string. A root without the reader must be
+refused, since the check would otherwise refuse nothing.
 """
 
 from __future__ import annotations
@@ -37,6 +38,12 @@ REFUSED = [
     ("kernel/net/planted.tkb", "fn f() -> FdtMemoryResult {}\n",
      "FdtMemoryResult"),
     ("kernel/lib/planted.tkb", "fn f() { fdt_read(0); }\n", "fdt_read"),
+    ("kernel/init/literal.tkb",
+     'fn f() { kernel_boot_log("memory: source=dtb\\n"); }\n', "source=dtb"),
+    ("kernel/kernel/literal.tkb",
+     'fn f() { let c: u8 = \'"\'; g(bs"no /chosen seed"); }\n', "/chosen"),
+    ("kernel/net/literal.tkb",
+     'fn f() { kernel_boot_log("the Device Tree\\n"); }\n', "Device Tree"),
 ]
 
 ACCEPTED = [
@@ -50,6 +57,10 @@ ACCEPTED = [
     ("kernel/mm/literal.tkb",
      'fn f() { kernel_boot_log("fdt_detect_memory\\n"); }\n'),
     ("kernel/mm/other.tkb", "fn f() { fdt_detect_memory_count(); }\n"),
+    ("kernel/platform/wording.tkb",
+     'fn f() { kernel_boot_log("psci: missing from boot DTB\\n"); }\n'),
+    ("kernel/mm/remark.tkb",
+     '// "the boot DTB" and /chosen\nfn f() { g("adtbx"); }\n'),
 ]
 
 
@@ -104,7 +115,8 @@ def main() -> int:
             print(f"  {failure}")
         return 1
     report_pass("fdt-platform-only controls",
-                f"{len(REFUSED)} planted Device Tree uses and a missing reader "
+                f"{len(REFUSED)} planted Device Tree uses and wordings and a "
+                "missing reader "
                 f"refused, {len(ACCEPTED)} legal placements accepted",
                 cases=CASES.ran)
     return 0

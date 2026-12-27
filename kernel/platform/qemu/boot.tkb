@@ -121,7 +121,7 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
 private noinline fn qemu_boot_memory_apply() !{logs, unsafe} {
     let mut memory: BootMemoryMap;
     let detected: BootMemoryResult = platform_memory_detect(&memory);
-    kernel_boot_memory_apply(detected, &memory);
+    kernel_boot_memory_apply(detected, &memory, platform_boot_source());
 }
 
 // Everything main() did before its first test fixture, for both roots.

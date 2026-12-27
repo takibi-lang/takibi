@@ -3422,7 +3422,7 @@ private fn page_owner_description_locked(pool: borrow &mut BootPagePool, metas: 
     }
     let meta: &mut PageMeta = page_meta_at(metas, index);
     if (meta.owner == PageOwnerTag::Unavailable) {
-        return "outside the usable DTB memory map";
+        return "outside the usable memory map";
     }
     if (meta.occupied == false) { return "a free page"; }
     let owner: PageOwnerTag = meta.owner;

@@ -12,23 +12,25 @@
 // What stays per-platform is what genuinely differs: QEMU probes the
 // discontiguous extent afterwards and RPi5 does not, so this returns and each
 // caller continues on its own. What is shared is everything up to and
-// including the `memory:` summary line, plus the two halts that answer a DTB
-// this kernel cannot boot from.
+// including the `memory:` summary line, plus the two halts that answer a
+// memory description this kernel cannot boot from.
 //
 // The halts are the reason this returns nothing. A caller cannot act on a boot
 // with no usable memory, and the boot contract on every platform is that the
 // firmware describes it; there is no outcome to hand back.
 //
 // The platform detects and this applies (GitHub issue #2692): the caller
-// passes what its platform_memory_detect answered and the map it filled. The
-// boot log still names the DTB, the only source there is.
+// passes what its platform_memory_detect answered, the map it filled, and the
+// name of what it read them from, which the `memory:` lines print as
+// `source=` (#2732).
 use "kernel/printk/log.tkb";
 use "kernel/printk/number.tkb";
 use "kernel/lib/boot_facts.tkb";
 use "kernel/mm/page.tkb";
 
 fn kernel_boot_memory_apply(detected: BootMemoryResult,
-                            memory: borrow &BootMemoryMap)
+                            memory: borrow &BootMemoryMap,
+                            source: []const u8)
         !{logs, unsafe} {
     match detected {
         BootMemoryResult::Filled => {
@@ -44,7 +46,9 @@ fn kernel_boot_memory_apply(detected: BootMemoryResult,
             }
             let mem_base: usize = boot_memory_map_first_base(memory);
             let mem_size: usize = boot_memory_map_found_bytes(memory);
-            kernel_boot_log("memory: source=dtb base_bytes=");
+            kernel_boot_log("memory: source=");
+            kernel_boot_log_text(source);
+            kernel_boot_log(" base_bytes=");
             uart_put_udec(mem_base as usize);
             kernel_boot_log(" detected_mib=");
             uart_put_udec((mem_size as usize) / (1024 * 1024));
@@ -63,11 +67,15 @@ fn kernel_boot_memory_apply(detected: BootMemoryResult,
             }
         }
         BootMemoryResult::Invalid => {
-            kernel_boot_log("memory: invalid boot DTB; halting\n");
+            kernel_boot_log("memory: source=");
+            kernel_boot_log_text(source);
+            kernel_boot_log(" is invalid; halting\n");
             while (true) { }
         }
         BootMemoryResult::Missing => {
-            kernel_boot_log("memory: boot DTB has no usable /memory; halting\n");
+            kernel_boot_log("memory: source=");
+            kernel_boot_log_text(source);
+            kernel_boot_log(" has no usable memory; halting\n");
             while (true) { }
         }
     }
