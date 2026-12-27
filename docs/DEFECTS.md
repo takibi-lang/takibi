@@ -22,7 +22,7 @@ Each row records where it came from. The periods are not equally complete:
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
 | `audit` | 3005 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
-| `issue+commit` | 484 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
+| `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
 
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 25 |
 | model | 54 |
 | test | 556 |
-| tooling | 651 |
+| tooling | 652 |
 | docs | 106 |
 | hardware | 14 |
 | other | 34 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 74 |
 | compiler-lint | 35 |
 | runtime-check | 11 |
-| test | 853 |
+| test | 854 |
 | qemu | 62 |
 | hardware | 63 |
 | review | 1762 |
@@ -113,7 +113,7 @@ every total and trend below leaves them out.
 | model check | 70 |
 | build check | 846 |
 | test | 728 |
-| none | 649 |
+| none | 650 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 392 | 237 | 7 | 11 | 155 | 277 | 30 | 6 | 9 | 0 | 0 | 1124 |
+| 2026-12 | 392 | 237 | 7 | 11 | 155 | 278 | 30 | 6 | 9 | 0 | 0 | 1125 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 11 | 19 | 2 | 240 | 17 | 27 | 807 | 1 | 1124 |
+| 2026-12 | 11 | 19 | 2 | 241 | 17 | 27 | 807 | 1 | 1125 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 279 | 22 | 13 | 296 | 349 | 165 | 1124 |
+| 2026-12 | 279 | 22 | 13 | 296 | 349 | 166 | 1125 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1087,3 +1087,4 @@ every total and trend below leaves them out.
 | D5200 | 2026-12-27 | tooling | the debug kernel's idle loop waited through inline fn idle_wait, which a -g build keeps as a function, so takibi-park-threads found no wfi in kernel_idle_loop; gdb -batch went on after the error and concurrent_fault staged with unparked vCPUs, hanging when a frozen one held the run lock | build check | #795,#2593 |
 | D5300 | 2026-12-27 | kernel | dup3 answered EINVAL for O_CLOEXEC, a flag that Linux takes, while kernel/SYSCALLS.md called the call Implemented | test | #2706 |
 | D5301 | 2026-12-27 | kernel | rt_sigpending was ENOSYS: CPython signal.sigpending() failed and stress-ng --pthread waited for ever for a pending SIGALRM | test | #2604 |
+| D5302 | 2026-12-27 | tooling | pull request #2715 committed takibi.opam as a newer or older dune wrote it (a lower bound on menhir); the dune of the landing host writes it without, so a build dirties the tree and land.sh would refuse to push | none | #2715 |
