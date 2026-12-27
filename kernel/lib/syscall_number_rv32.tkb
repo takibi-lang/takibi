@@ -38,10 +38,10 @@
 //   an arm for every canonical number here.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 55;
+const SYSCALL_RV32_ENTRIES: usize = 56;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 110] = {
+let SYSCALL_RV32_TABLE: [u16; 112] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -74,6 +74,7 @@ let SYSCALL_RV32_TABLE: [u16; 110] = {
     133, 133,    // rt_sigsuspend (8-byte sigset on both)
     134, 134,    // rt_sigaction (struct sigaction per user ABI)
     135, 135,    // rt_sigprocmask (8-byte sigset on both)
+    136, 136,    // rt_sigpending (8-byte sigset on both)
     139, 139,    // rt_sigreturn (the frame per architecture, signal_frame.tkb)
     160, 160,    // uname
     166, 166,    // umask

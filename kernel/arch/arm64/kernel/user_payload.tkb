@@ -4344,6 +4344,29 @@ fn signal_conformance_probe() !{unsafe} {
     let me: usize = svc5(172, 0, 0, 0, 0, 0);
     fail_if(src_loc(), svc5(129, me, SIGALRM, 0, 0, 0) != 0);
     fail_if(src_loc(), payload_read_u64(record_base, 0) != 3);
+    // #2604: rt_sigpending has it, and one sent to this thread alone, but no
+    // blocked signal that nobody sent.
+    let user_bit: u64 = (1 << (SIGUSR1 - 1)) as u64;
+    mask[0] = user_bit | (1 << (SIGTERM - 1)) as u64;
+    fail_if(src_loc(), svc5(135, 0, mask as *u64 as usize, 0, 8, 0) != 0);
+    fail_if(src_loc(), svc5(136, mask as *u64 as usize, 8, 0, 0, 0) != 0 ||
+                       mask[0] != alarm_bit);
+    fail_if(src_loc(), svc5(130, svc5(178, 0, 0, 0, 0, 0), SIGUSR1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(136, mask as *u64 as usize, 8, 0, 0, 0) != 0 ||
+                       mask[0] != (alarm_bit | user_bit));
+    fail_if(src_loc(), svc5(136, mask as *u64 as usize, 9, 0, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(136, 0, 8, 0, 0, 0) != EFAULT_RC);
+    // To ignore a signal discards it.
+    let mut ignore: [u8; 32];
+    for index: usize in 0..<32 { ignore[index] = 0; }
+    ignore[0] = 1;
+    fail_if(src_loc(), svc5(134, SIGUSR1, ptr_of(ignore as *u8, 0), 0, 8, 0) != 0);
+    fail_if(src_loc(), svc5(136, mask as *u64 as usize, 8, 0, 0, 0) != 0 ||
+                       mask[0] != alarm_bit);
+    ignore[0] = 0;
+    fail_if(src_loc(), svc5(134, SIGUSR1, ptr_of(ignore as *u8, 0), 0, 8, 0) != 0);
+    mask[0] = saved[0] | alarm_bit;
+    fail_if(src_loc(), svc5(135, 2, mask as *u64 as usize, 0, 8, 0) != 0);
     mask[0] = saved[0] & ~alarm_bit;
     fail_if(src_loc(), svc5(133, mask as *u64 as usize, 8, 0, 0, 0) != EINTR_RC);
     fail_if(src_loc(), payload_read_u64(record_base, 0) != 4 ||
@@ -4368,7 +4391,7 @@ fn signal_conformance_probe() !{unsafe} {
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(3)) & 0x7F) != SIGBUS);
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(4)) & 0x7F) != SIGTRAP);
     let message: []const u8 =
-        bs"userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok\n";
+        bs"userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, rt_sigpending of the process and the thread, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

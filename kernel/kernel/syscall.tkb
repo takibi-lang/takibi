@@ -13429,6 +13429,31 @@ fn syscall_sigprocmask(current_authority: borrow ProcessCurrent[current_process,
     return 0;
 }
 
+// The signals that wait for this thread or for its process and that the
+// thread blocks. Linux copies as many bytes of its set as are asked for.
+private noinline fn syscall_sigpending(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        uset: usize, sigsetsize: usize) -> usize !{unsafe} {
+    if (sigsetsize > 8) { return LINUX_EINVAL; }
+    if (sigsetsize == 0) { return 0; }
+    let blocked: u64 = kernel_process_current_signals_blocked();
+    match user_range_check_write(current_authority, uset, sigsetsize) {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        UserWriteRangeResult::Ok(range) => {
+            for index: usize in 0..<8 {
+                if (index < sigsetsize) {
+                    let byte: u8 = ((blocked >> ((index * 8) as u64)) & 0xFF) as u8;
+                    match user_write_byte(current_authority, range, index, byte) {
+                        UserWriteResult::Fault => { return LINUX_EFAULT; }
+                        UserWriteResult::Written => {}
+                    }
+                }
+            }
+            return 0;
+        }
+    }
+}
+
 private noinline fn syscall_sched_setaffinity(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         pid: usize, len: usize, user_mask_ptr: usize) -> usize !{unsafe} {
     if (len < 8) { return LINUX_EINVAL; }
@@ -14142,6 +14167,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if ((flags | LINUX_O_CLOEXEC) != LINUX_O_CLOEXEC || oldfd == newfd) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
+        let close_on_exec: bool = flags != 0;
         // Linux's ksys_dup3 (fs/file.c) looks at both numbers before it
         // closes anything.
         if (unified_fd_kind(kernel_syscall_process_key(), oldfd) == UnifiedFdKind::Empty ||
@@ -14168,7 +14194,6 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
         let replaced: usize = kernel_fd_replace(oldfd, newfd, close_on_exec);
         // As close(2): a listener's last reference resets its queue at once.
-        let close_on_exec: bool = flags != 0;
         listener_orphans_reap();
         return syscall_finish_current(frame, SyscallAction::Resume(replaced), current_authority);
     }
@@ -14536,6 +14561,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     if (number == 135) {
         return syscall_finish_answer(frame, syscall_sigprocmask(current_authority, x0, x1, x2, x3),
                                      current_authority);
+    }
+    if (number == 136) {
+        let uset: usize = x0;
+        let sigsetsize: usize = x1;
+        return syscall_finish_current(frame, SyscallAction::Resume(
+            syscall_sigpending(current_authority, uset, sigsetsize)), current_authority);
     }
     if (number == AARCH64_NR_RT_SIGSUSPEND) {
         return syscall_finish_current(frame, syscall_signal_suspend(current_authority, x0, x1), current_authority);
