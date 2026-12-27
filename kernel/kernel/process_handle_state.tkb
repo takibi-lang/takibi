@@ -33,7 +33,7 @@ must_use variant ProcessHandleStore {
 // {0, 0} for a slot without a record, as for a process without the handle.
 fn process_handle_read(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                        slot: ProcessSlot, which: {0..<PROCESS_HANDLES as usize})
-        -> ProcessPoolHandleWords !{unsafe} {
+        -> ProcessPoolHandleWords {
     let mut words: ProcessPoolHandleWords = { 0, 0 };
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => {}
@@ -47,7 +47,7 @@ fn process_handle_read(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
 // The same for a record that is live in this hold.
 fn process_handle_read_live(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                             handle: ProcessHandle, which: {0..<PROCESS_HANDLES as usize})
-        -> ProcessPoolHandleWords !{unsafe} {
+        -> ProcessPoolHandleWords {
     let mut words: ProcessPoolHandleWords =
         scheduled_process_record_live_locked(guard, handle).handles.words[which];
     return words;
@@ -55,7 +55,7 @@ fn process_handle_read_live(guard: borrow ProcessRunGuard[&scheduled_process_run
 
 fn process_handle_store(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                         slot: ProcessSlot, which: {0..<PROCESS_HANDLES as usize},
-                        words: ProcessPoolHandleWords) -> ProcessHandleStore !{unsafe} {
+                        words: ProcessPoolHandleWords) -> ProcessHandleStore {
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => { return ProcessHandleStore::Absent; }
         ProcessRecordLookup::Found(found) => {
@@ -69,7 +69,7 @@ fn process_handle_store(guard: borrow ProcessRunGuard[&scheduled_process_run_loc
 // so no other CPU can reach the handle after its releaser has it.
 fn process_handle_take(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                        slot: ProcessSlot, which: {0..<PROCESS_HANDLES as usize})
-        -> ProcessPoolHandleWords !{unsafe} {
+        -> ProcessPoolHandleWords {
     let mut words: ProcessPoolHandleWords = { 0, 0 };
     let mut none: ProcessPoolHandleWords = { 0, 0 };
     match scheduled_process_record_locked(guard, slot) {

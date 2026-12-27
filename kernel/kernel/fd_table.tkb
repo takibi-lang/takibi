@@ -196,14 +196,14 @@ private let mut fd_block_pool: RegionPool(FdBlock);
 const FD_BLOCK_CHUNK_PAGES: usize = 1;
 
 private fn fd_block_pool_lock(pool: &RegionPool(FdBlock) @ blocks)
-        -> RegionPoolGuard(FdBlock)[blocks] !{unsafe, acquires_lock_39_fd_block_pool, single_instance_lock, no_handler_lock,
+        -> RegionPoolGuard(FdBlock)[blocks] !{acquires_lock_39_fd_block_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_fd_block_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::FdBlock); }
     preempt_lock_raise();
     return region_pool_lock(pool);
 }
 
-private fn fd_block_pool_unlock(guard: sink RegionPoolGuard(FdBlock)[blocks]) !{unsafe} {
+private fn fd_block_pool_unlock(guard: sink RegionPoolGuard(FdBlock)[blocks]) {
     region_pool_unlock(guard);
     // The raise of the take that made this guard; the lock is released.
     unsafe { preempt_lock_lower(); }
@@ -213,8 +213,7 @@ private fn fd_block_pool_unlock(guard: sink RegionPoolGuard(FdBlock)[blocks]) !{
 // anti-thrash reserve): a process opening and closing its first descriptor
 // would otherwise take and give back a page each time, and the end-of-run
 // page baseline was measured with that chunk held.
-private fn fd_block_return_empty(guard: borrow RegionPoolGuard(FdBlock)[blocks])
-        !{unsafe} {
+private fn fd_block_return_empty(guard: borrow RegionPoolGuard(FdBlock)[blocks]) {
     let mut more: bool = region_pool_empty_chunks(guard) > 1;
     while (more) {
         match region_pool_shrink(guard) {
@@ -227,7 +226,7 @@ private fn fd_block_return_empty(guard: borrow RegionPoolGuard(FdBlock)[blocks])
     }
 }
 
-private fn fd_block_slot_free(slot: sink RegionReleaseSlot(FdBlock)[p, k]) !{unsafe} {
+private fn fd_block_slot_free(slot: sink RegionReleaseSlot(FdBlock)[p, k]) {
     let guard = fd_block_pool_lock(&fd_block_pool);
     match region_slot_adopt(guard, slot) {
         RegionReleaseAdopt(FdBlock)::Foreign(stray) => {
@@ -242,7 +241,7 @@ private fn fd_block_slot_free(slot: sink RegionReleaseSlot(FdBlock)[p, k]) !{uns
     fd_block_pool_unlock(guard);
 }
 
-private fn fd_block_unpin(pin: sink RegionPin(FdBlock)[p, k]) !{unsafe} {
+private fn fd_block_unpin(pin: sink RegionPin(FdBlock)[p, k]) {
     match region_unpin(pin) {
         RegionUnpin(FdBlock)::Unpinned => {}
         RegionUnpin(FdBlock)::Last(slot) => { fd_block_slot_free(slot); }
@@ -252,7 +251,7 @@ private fn fd_block_unpin(pin: sink RegionPin(FdBlock)[p, k]) !{unsafe} {
 // A pin on the block an (address, generation) pair names, or Stale.
 private fn fd_block_pin(pool: &RegionPool(FdBlock) @ blocks, address: usize,
                         generation: usize)
-        -> RegionPinned(FdBlock)[blocks] !{unsafe} {
+        -> RegionPinned(FdBlock)[blocks] {
     let guard = fd_block_pool_lock(pool);
     let mut handle: RegionHandle(FdBlock) =
         region_handle_from(guard, address, generation);
@@ -327,7 +326,7 @@ private let mut fd_context_pool: RegionPool(ProcessFdContext);
 const FD_CONTEXT_CHUNK_PAGES: usize = 1;
 
 private fn fd_context_pool_lock(pool: &RegionPool(ProcessFdContext) @ contexts)
-        -> RegionPoolGuard(ProcessFdContext)[contexts] !{unsafe, acquires_lock_39_fd_context_pool, single_instance_lock, no_handler_lock,
+        -> RegionPoolGuard(ProcessFdContext)[contexts] !{acquires_lock_39_fd_context_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_fd_context_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::FdContext); }
     preempt_lock_raise();
@@ -335,14 +334,14 @@ private fn fd_context_pool_lock(pool: &RegionPool(ProcessFdContext) @ contexts)
 }
 
 private fn fd_context_pool_unlock(
-        guard: sink RegionPoolGuard(ProcessFdContext)[contexts]) !{unsafe} {
+        guard: sink RegionPoolGuard(ProcessFdContext)[contexts]) {
     region_pool_unlock(guard);
     // The raise of the take that made this guard; the lock is released.
     unsafe { preempt_lock_lower(); }
 }
 
 private fn fd_context_return_empty(
-        guard: borrow RegionPoolGuard(ProcessFdContext)[contexts]) !{unsafe} {
+        guard: borrow RegionPoolGuard(ProcessFdContext)[contexts]) {
     let mut more: bool = true;
     while (more) {
         match region_pool_shrink(guard) {
@@ -354,8 +353,7 @@ private fn fd_context_return_empty(
     }
 }
 
-private fn fd_context_slot_free(slot: sink RegionReleaseSlot(ProcessFdContext)[p, k])
-        !{unsafe} {
+private fn fd_context_slot_free(slot: sink RegionReleaseSlot(ProcessFdContext)[p, k]) {
     let guard = fd_context_pool_lock(&fd_context_pool);
     match region_slot_adopt(guard, slot) {
         RegionReleaseAdopt(ProcessFdContext)::Foreign(stray) => {
@@ -370,7 +368,7 @@ private fn fd_context_slot_free(slot: sink RegionReleaseSlot(ProcessFdContext)[p
     fd_context_pool_unlock(guard);
 }
 
-private fn fd_context_unpin(pin: sink RegionPin(ProcessFdContext)[p, k]) !{unsafe} {
+private fn fd_context_unpin(pin: sink RegionPin(ProcessFdContext)[p, k]) {
     match region_unpin(pin) {
         RegionUnpin(ProcessFdContext)::Unpinned => {}
         RegionUnpin(ProcessFdContext)::Last(slot) => { fd_context_slot_free(slot); }
@@ -382,14 +380,14 @@ private fn fd_context_unpin(pin: sink RegionPin(ProcessFdContext)[p, k]) !{unsaf
 // authority over the record reads it there and pins by the words.
 private fn fd_context_pin(pool: &RegionPool(ProcessFdContext) @ contexts,
                           process: usize)
-        -> RegionPinned(ProcessFdContext)[contexts] !{unsafe} {
+        -> RegionPinned(ProcessFdContext)[contexts] {
     return fd_context_pin_words(pool,
         scheduled_process_fd_context_handle(process));
 }
 
 private fn fd_context_pin_words(pool: &RegionPool(ProcessFdContext) @ contexts,
                                 words: ProcessPoolHandleWords)
-        -> RegionPinned(ProcessFdContext)[contexts] !{unsafe} {
+        -> RegionPinned(ProcessFdContext)[contexts] {
     let guard = fd_context_pool_lock(pool);
     let mut handle: RegionHandle(ProcessFdContext) =
         region_handle_from(guard, words.address, words.generation);
@@ -400,7 +398,7 @@ private fn fd_context_pin_words(pool: &RegionPool(ProcessFdContext) @ contexts,
 
 // Which descriptor table a process or a thread uses, the owner of its record
 // locks (file_lock.tkb). Linux compares files_struct in the same way.
-fn unified_fd_table_identity(process: usize) -> usize !{unsafe} {
+fn unified_fd_table_identity(process: usize) -> usize {
     return fd_context_address(process);
 }
 
@@ -411,7 +409,7 @@ fn unified_fd_table_identity(process: usize) -> usize !{unsafe} {
 // KERNEL_PROCESS_MAX` bound it used to test -- the question was never
 // really "is this index in range", it was "does this process have an fd
 // table", and only one of those survives the array going away.
-private fn fd_context_address(process: usize) -> usize !{unsafe} {
+private fn fd_context_address(process: usize) -> usize {
     match fd_context_pin(&fd_context_pool, process) {
         RegionPinned(ProcessFdContext)::Stale => { return 0; }
         RegionPinned(ProcessFdContext)::Pinned(pin) => {
@@ -427,7 +425,7 @@ private fn fd_context_address(process: usize) -> usize !{unsafe} {
 // needs: find the block holding fd, find it or make it, and give them all
 // back. Nothing here knows what a descriptor means.
 
-private fn fd_block_matches(address: usize, generation: usize) -> bool !{unsafe} {
+private fn fd_block_matches(address: usize, generation: usize) -> bool {
     if (address == 0) { return false; }
     match fd_block_pin(&fd_block_pool, address, generation) {
         RegionPinned(FdBlock)::Stale => { return false; }
@@ -452,7 +450,7 @@ must_use variant FdBlockAllocResult {
     Allocated((usize, usize));
 }
 
-private fn fd_block_alloc() -> FdBlockAllocResult !{unsafe} {
+private fn fd_block_alloc() -> FdBlockAllocResult {
     let guard = fd_block_pool_lock(&fd_block_pool);
     match region_alloc(guard) {
         RegionPoolAlloc(FdBlock)::Allocated(fresh) => {
@@ -481,7 +479,7 @@ private fn fd_block_alloc() -> FdBlockAllocResult !{unsafe} {
 // of an unused FdEntry is 0/false.
 private fn fd_block_publish(pool: &RegionPool(FdBlock) @ blocks,
                             fresh: sink RegionSlot(FdBlock)[blocks, k])
-        -> FdBlockAllocResult !{unsafe} {
+        -> FdBlockAllocResult {
     region_slot_zero(fresh);
     let guard = fd_block_pool_lock(pool);
     let mut handle: RegionHandle(FdBlock) = region_give(guard, fresh);
@@ -495,7 +493,7 @@ private fn fd_block_publish(pool: &RegionPool(FdBlock) @ blocks,
 }
 
 private fn fd_block_pool_grow(guard: borrow RegionPoolGuard(FdBlock)[blocks])
-        -> bool !{unsafe} {
+        -> bool {
     static_assert(sizeof(FdEntry) == 3 * sizeof(usize), "FD entry payload must remain three words");
     static_assert(sizeof(FdBlock) == 50 * sizeof(usize), "FD block payload must remain fifty words");
     match page_alloc_contiguous(FD_BLOCK_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
@@ -521,7 +519,7 @@ private fn fd_block_pool_grow(guard: borrow RegionPoolGuard(FdBlock)[blocks])
 // Retires the block an (address, generation) pair names; whoever gives up
 // its last pin frees it. The descriptor slot count drops now: nothing will
 // install into a retired block.
-private fn fd_block_free(address: usize, generation: usize) !{unsafe} {
+private fn fd_block_free(address: usize, generation: usize) {
     let RegionPinned(FdBlock)::Pinned(pin) =
             fd_block_pin(&fd_block_pool, address, generation) else {
         RegionPinned(FdBlock)::Stale => {
@@ -556,7 +554,7 @@ private fn fd_context_head_copy(ctx: borrow &mut ProcessFdContext) -> (usize, us
 }
 
 private fn fd_block_lookup(ctx: borrow &mut ProcessFdContext, fd: usize)
-        -> (usize, usize) !{unsafe} {
+        -> (usize, usize) {
     let target: usize = fd / FD_BLOCK_SLOTS;
     let (head, stamp) = fd_context_head_copy(ctx);
     let mut address: usize = head;
@@ -586,7 +584,7 @@ private fn fd_block_lookup(ctx: borrow &mut ProcessFdContext, fd: usize)
 // the block below is pinned across the allocation, so its pointer stays
 // valid.
 private fn fd_block_ensure(ctx: borrow &mut ProcessFdContext, fd: usize)
-        -> (usize, usize) !{unsafe} {
+        -> (usize, usize) {
     let target: usize = fd / FD_BLOCK_SLOTS;
     if (fd_block_matches(ctx.block_head, ctx.block_head_generation) == false) {
         match fd_block_alloc() {
@@ -628,7 +626,7 @@ private fn fd_block_ensure(ctx: borrow &mut ProcessFdContext, fd: usize)
 
 // Gives the whole chain back. The descriptors themselves are expected to
 // have been closed already (unified_fd_destroy); this is the storage.
-private fn fd_blocks_release(ctx: borrow &mut ProcessFdContext) !{unsafe} {
+private fn fd_blocks_release(ctx: borrow &mut ProcessFdContext) {
     let mut address: usize = ctx.block_head;
     let mut generation: usize = ctx.block_head_generation;
     ctx.block_head = 0;
@@ -678,14 +676,14 @@ must_use variant FdTableHeld {
 // gives that hold away with the pin.
 private unsafe fn fd_table_new(pin: sink RegionPin(ProcessFdContext)[p, k],
                         span: sink PreemptOff[0]) -> FdTable[p, k]
-        !{unsafe, lock_guard_30_fd_table} {
+        !{lock_guard_30_fd_table} {
     // The caller's condition.
     let mut table: FdTable[p, k] = unsafe { { pin, span } };
     return table;
 }
 
 private fn fd_table_hold(process: usize) -> FdTableHeld
-        !{unsafe, no_handler_lock, acquires_lock_30_fd_table} {
+        !{no_handler_lock, acquires_lock_30_fd_table} {
     match fd_context_pin(&fd_context_pool, process) {
         RegionPinned(ProcessFdContext)::Stale => { return FdTableHeld::Missing; }
         RegionPinned(ProcessFdContext)::Pinned(pin) => {
@@ -697,7 +695,7 @@ private fn fd_table_hold(process: usize) -> FdTableHeld
     }
 }
 
-private fn fd_table_hold_end(table: sink FdTable[p, k]) !{unsafe} {
+private fn fd_table_hold_end(table: sink FdTable[p, k]) {
     let pin = field_take(table.pin);
     let span = field_take(table.span);
     task_mutex_release(&region_pin_record(pin).table);
@@ -708,7 +706,7 @@ private fn fd_table_hold_end(table: sink FdTable[p, k]) !{unsafe} {
 // The entry of `fd`: an empty one where the chain does not reach that far.
 // GitHub issue #393: "is this fd in range" is "does this process's chain
 // reach that far", so no constant answers it.
-private fn fd_entry_of(ctx: borrow &mut ProcessFdContext, fd: usize) -> FdEntry !{unsafe} {
+private fn fd_entry_of(ctx: borrow &mut ProcessFdContext, fd: usize) -> FdEntry {
     let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
     let (block, block_generation) = fd_block_lookup(ctx, fd);
     match fd_block_pin(&fd_block_pool, block, block_generation) {
@@ -723,7 +721,7 @@ private fn fd_entry_of(ctx: borrow &mut ProcessFdContext, fd: usize) -> FdEntry 
 
 // Writes it, where the chain reaches it: false where it does not.
 private fn fd_entry_put(ctx: borrow &mut ProcessFdContext, fd: usize, entry: FdEntry)
-        -> bool !{unsafe} {
+        -> bool {
     let (block, block_generation) = fd_block_lookup(ctx, fd);
     match fd_block_pin(&fd_block_pool, block, block_generation) {
         RegionPinned(FdBlock)::Stale => { return false; }
@@ -735,12 +733,12 @@ private fn fd_entry_put(ctx: borrow &mut ProcessFdContext, fd: usize, entry: FdE
     }
 }
 
-private fn fd_entry_clear(ctx: borrow &mut ProcessFdContext, fd: usize) !{unsafe} {
+private fn fd_entry_clear(ctx: borrow &mut ProcessFdContext, fd: usize) {
     let mut empty: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
     let was: bool = fd_entry_put(ctx, fd, empty);
 }
 
-private fn fd_entry_read(process: usize, fd: usize) -> FdEntry !{unsafe} {
+private fn fd_entry_read(process: usize, fd: usize) -> FdEntry {
     let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
     match fd_table_hold(process) {
         FdTableHeld::Missing => {}
@@ -756,7 +754,7 @@ private fn fd_entry_read(process: usize, fd: usize) -> FdEntry !{unsafe} {
 // entry says. GitHub issue #391: the (address, generation) pair is checked
 // by the pool before the record behind it is read; reading an address that
 // the pool does not recognise is a wild pointer, not a stale answer.
-private fn fd_entry_object_kind(entry: FdEntry) -> UnifiedFdKind !{unsafe} {
+private fn fd_entry_object_kind(entry: FdEntry) -> UnifiedFdKind {
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
     if (entry.kind != UnifiedFdKind::Empty && unified_object_matches(handle)) {
         if (unified_object_kind(handle) == entry.kind) { return entry.kind; }
@@ -776,7 +774,7 @@ must_use variant ProcessFdContextReady[process: usize] {
 }
 
 fn unified_fd_context_lookup(process: usize @ identity)
-        -> ProcessFdContextReady[identity] !{unsafe} {
+        -> ProcessFdContextReady[identity] {
     if (scheduled_process_slot_key_valid(process) == false) {
         return ProcessFdContextReady::Missing;
     }
@@ -792,7 +790,7 @@ fn unified_fd_context_lookup(process: usize @ identity)
 }
 
 fn unified_fd_context_ensure(process: usize @ identity)
-        -> ProcessFdContextReady[identity] !{unsafe} {
+        -> ProcessFdContextReady[identity] {
     if (scheduled_process_slot_key_valid(process) == false) {
         return ProcessFdContextReady::Missing;
     }
@@ -808,7 +806,7 @@ fn unified_fd_context_ensure(process: usize @ identity)
 // What ensure does once the slot was valid and had no context. Its process
 // can be gone by the time the context is published (#1312).
 fn fd_context_allocate(process: usize @ identity)
-        -> ProcessFdContextReady[identity] !{unsafe} {
+        -> ProcessFdContextReady[identity] {
     let guard = fd_context_pool_lock(&fd_context_pool);
     match region_alloc(guard) {
         RegionPoolAlloc(ProcessFdContext)::Allocated(fresh) => {
@@ -838,7 +836,7 @@ fn fd_context_allocate(process: usize @ identity)
 private fn fd_context_publish(pool: &RegionPool(ProcessFdContext) @ contexts,
                               process: usize @ identity,
                               fresh: sink RegionSlot(ProcessFdContext)[contexts, k])
-        -> ProcessFdContextReady[identity] !{unsafe} {
+        -> ProcessFdContextReady[identity] {
     region_slot_zero(fresh);
     let ctx: &mut ProcessFdContext = region_slot_record(fresh);
     // GitHub issue #393: a process starts with Linux's own RLIMIT_NOFILE
@@ -865,7 +863,7 @@ private fn fd_context_publish(pool: &RegionPool(ProcessFdContext) @ contexts,
 }
 
 private fn fd_context_discard(pool: &RegionPool(ProcessFdContext) @ contexts,
-                              words: ProcessPoolHandleWords) !{unsafe} {
+                              words: ProcessPoolHandleWords) {
     match fd_context_pin_words(pool, words) {
         RegionPinned(ProcessFdContext)::Stale => {
             atomic_word_fetch_add(&unified_fd_record_missing_count, 1);
@@ -880,7 +878,7 @@ private fn fd_context_discard(pool: &RegionPool(ProcessFdContext) @ contexts,
 }
 
 private fn fd_context_pool_grow(
-        guard: borrow RegionPoolGuard(ProcessFdContext)[contexts]) -> bool !{unsafe} {
+        guard: borrow RegionPoolGuard(ProcessFdContext)[contexts]) -> bool {
     match page_alloc_contiguous(FD_CONTEXT_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {
@@ -904,19 +902,18 @@ private fn fd_context_pool_grow(
 // Called from the process lifecycle when a slot is given up. Giving the
 // context back is what makes this a pool rather than a differently-spelled
 // array.
-fn unified_fd_context_release(process: usize) !{unsafe} {
+fn unified_fd_context_release(process: usize) {
     unified_fd_context_release_words(scheduled_process_take_fd_context(process));
 }
 
 // The reaper names the record by its exclusive process owner.
-inline fn unified_fd_context_release_owned(owner: borrow ScheduledProcessOwner[process])
-        !{unsafe} {
+inline fn unified_fd_context_release_owned(owner: borrow ScheduledProcessOwner[process]) {
     unified_fd_context_release_words(scheduled_process_take_fd_context_owned(owner));
 }
 
 // The words are the caller's alone: it took them out of the process's
 // record, so nothing pins the context again by its slot.
-private fn unified_fd_context_release_words(words: ProcessPoolHandleWords) !{unsafe} {
+private fn unified_fd_context_release_words(words: ProcessPoolHandleWords) {
     let RegionPinned(ProcessFdContext)::Pinned(pin) =
             fd_context_pin_words(&fd_context_pool, words) else {
         RegionPinned(ProcessFdContext)::Stale => { return; }
@@ -1056,22 +1053,21 @@ private let mut object_pool: RegionPool(SharedObject);
 const OBJECT_CHUNK_PAGES: usize = 1;
 
 private fn object_pool_lock(pool: &RegionPool(SharedObject) @ objects)
-        -> RegionPoolGuard(SharedObject)[objects] !{unsafe, acquires_lock_39_object_pool, single_instance_lock, no_handler_lock,
+        -> RegionPoolGuard(SharedObject)[objects] !{acquires_lock_39_object_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_object_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::Object); }
     preempt_lock_raise();
     return region_pool_lock(pool);
 }
 
-private fn object_pool_unlock(guard: sink RegionPoolGuard(SharedObject)[objects]) !{unsafe} {
+private fn object_pool_unlock(guard: sink RegionPoolGuard(SharedObject)[objects]) {
     region_pool_unlock(guard);
     // The raise of the take that made this guard; the lock is released.
     unsafe { preempt_lock_lower(); }
 }
 
 // Keeps one empty chunk, as intrusive_pool's default did (#346).
-private fn object_return_empty(guard: borrow RegionPoolGuard(SharedObject)[objects])
-        !{unsafe} {
+private fn object_return_empty(guard: borrow RegionPoolGuard(SharedObject)[objects]) {
     let mut more: bool = region_pool_empty_chunks(guard) > 1;
     while (more) {
         match region_pool_shrink(guard) {
@@ -1084,7 +1080,7 @@ private fn object_return_empty(guard: borrow RegionPoolGuard(SharedObject)[objec
     }
 }
 
-private fn object_slot_free(slot: sink RegionReleaseSlot(SharedObject)[p, k]) !{unsafe} {
+private fn object_slot_free(slot: sink RegionReleaseSlot(SharedObject)[p, k]) {
     let guard = object_pool_lock(&object_pool);
     match region_slot_adopt(guard, slot) {
         RegionReleaseAdopt(SharedObject)::Foreign(stray) => {
@@ -1099,7 +1095,7 @@ private fn object_slot_free(slot: sink RegionReleaseSlot(SharedObject)[p, k]) !{
     object_pool_unlock(guard);
 }
 
-private fn object_unpin(pin: sink RegionPin(SharedObject)[p, k]) !{unsafe} {
+private fn object_unpin(pin: sink RegionPin(SharedObject)[p, k]) {
     match region_unpin(pin) {
         RegionUnpin(SharedObject)::Unpinned => {}
         RegionUnpin(SharedObject)::Last(slot) => { object_slot_free(slot); }
@@ -1109,7 +1105,7 @@ private fn object_unpin(pin: sink RegionPin(SharedObject)[p, k]) !{unsafe} {
 // A pin on the object a handle names, or Stale.
 private fn object_pin_handle(pool: &RegionPool(SharedObject) @ objects,
                              handle: UnifiedObjectHandle)
-        -> RegionPinned(SharedObject)[objects] !{unsafe} {
+        -> RegionPinned(SharedObject)[objects] {
     let guard = object_pool_lock(pool);
     let mut region_handle: RegionHandle(SharedObject) =
         region_handle_from(guard, handle.slot, handle.generation);
@@ -1118,7 +1114,7 @@ private fn object_pin_handle(pool: &RegionPool(SharedObject) @ objects,
     return pinned;
 }
 
-fn unified_object_live_count() -> usize !{unsafe} {
+fn unified_object_live_count() -> usize {
     let guard = object_pool_lock(&object_pool);
     let live: usize = region_pool_live_count(guard);
     object_pool_unlock(guard);
@@ -1151,7 +1147,7 @@ fn unified_object_max_files() -> usize {
            (page_allocator_page_bytes() / 1024) / 10;
 }
 
-fn unified_object_matches(handle: UnifiedObjectHandle) -> bool !{unsafe} {
+fn unified_object_matches(handle: UnifiedObjectHandle) -> bool {
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => { return false; }
         RegionPinned(SharedObject)::Pinned(pin) => {
@@ -1162,7 +1158,7 @@ fn unified_object_matches(handle: UnifiedObjectHandle) -> bool !{unsafe} {
 }
 
 // An object's kind, read under a pin; Empty when the handle is stale.
-private fn unified_object_kind(handle: UnifiedObjectHandle) -> UnifiedFdKind !{unsafe} {
+private fn unified_object_kind(handle: UnifiedObjectHandle) -> UnifiedFdKind {
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => { return UnifiedFdKind::Empty; }
         RegionPinned(SharedObject)::Pinned(pin) => {
@@ -1175,7 +1171,7 @@ private fn unified_object_kind(handle: UnifiedObjectHandle) -> UnifiedFdKind !{u
 
 // Retires an object; whoever gives up its last pin frees it. Called when
 // its last descriptor reference goes (refs reached 0), or by the drain.
-fn unified_object_free(slot: usize, generation: usize) !{unsafe} {
+fn unified_object_free(slot: usize, generation: usize) {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     unified_object_free_in(cleanup, slot, generation);
     // GitHub issue #1842: openat without O_CREAT holds no ext2 mutation
@@ -1186,7 +1182,7 @@ fn unified_object_free(slot: usize, generation: usize) !{unsafe} {
 }
 
 private fn unified_object_free_in(cleanup: borrow mut Ext2InodeCleanup[scope],
-        slot: usize, generation: usize) !{unsafe} {
+        slot: usize, generation: usize) {
     let mut handle: UnifiedObjectHandle = unified_object_handle_new(slot, generation);
     let RegionPinned(SharedObject)::Pinned(pin) = object_pin_handle(&object_pool, handle) else {
         RegionPinned(SharedObject)::Stale => {
@@ -1217,7 +1213,7 @@ must_use variant UnifiedObjectReleaseResult { Invalid; StillHeld; Freed; }
 // while both cores still held it -- and 978 later operations were refused
 // because the handle no longer named anything.
 fn unified_object_retain(handle: UnifiedObjectHandle)
-        -> UnifiedObjectRetainResult !{unsafe} {
+        -> UnifiedObjectRetainResult {
     let guard = object_refcount_take();
     let bound = guarded_ref(guard, fd_slot_total.total);
     let result: UnifiedObjectRetainResult =
@@ -1231,7 +1227,7 @@ fn unified_object_retain(handle: UnifiedObjectHandle)
 #[test_only]
 fn unified_object_retain_at_limit(
         handle: UnifiedObjectHandle, limit: usize)
-        -> UnifiedObjectRetainResult !{unsafe} {
+        -> UnifiedObjectRetainResult {
     let guard = object_refcount_take();
     let result: UnifiedObjectRetainResult =
         unified_object_retain_locked(guard, handle, limit);
@@ -1244,7 +1240,7 @@ fn unified_object_retain_at_limit(
 private fn unified_object_retain_locked(
         guard: borrow GuardedFieldGuard[&object_refcount_lock],
         handle: UnifiedObjectHandle, limit: usize)
-        -> UnifiedObjectRetainResult !{unsafe} {
+        -> UnifiedObjectRetainResult {
     if (unified_object_matches(handle) == false) {
         return UnifiedObjectRetainResult::Invalid;
     }
@@ -1291,7 +1287,7 @@ private fn object_refcount_take() -> GuardedFieldGuard[&object_refcount_lock]
     return guarded_field_take(&object_refcount_lock);
 }
 
-private fn object_refcount_give(guard: sink GuardedFieldGuard[&object_refcount_lock]) !{unsafe} {
+private fn object_refcount_give(guard: sink GuardedFieldGuard[&object_refcount_lock]) {
     guarded_field_give(guard, &object_refcount_lock);
     // The raise of the take that made this guard; the lock is released.
     unsafe { preempt_lock_lower(); }
@@ -1309,7 +1305,7 @@ private fn object_refcount_give(guard: sink GuardedFieldGuard[&object_refcount_l
 // intrusive_pool_live_count where they are needed, and neither is part of
 // the acquisition chain that baseline is about.
 #[test_only]
-fn unified_fd_context_live_count() -> usize !{unsafe} {
+fn unified_fd_context_live_count() -> usize {
     let guard = fd_context_pool_lock(&fd_context_pool);
     let live: usize = region_pool_live_count(guard);
     fd_context_pool_unlock(guard);
@@ -1321,8 +1317,7 @@ fn unified_fd_context_live_count() -> usize !{unsafe} {
 // before the caller acts on it -- which is why this is only used by the
 // probe, after both cores have stopped.
 #[test_only]
-fn unified_object_refs_of(handle: UnifiedObjectHandle) -> usize
-        !{unsafe} {
+fn unified_object_refs_of(handle: UnifiedObjectHandle) -> usize {
     if (unified_object_matches(handle) == false) { return 0; }
     let guard = object_refcount_take();
     let RegionPinned(SharedObject)::Pinned(held_object_pin) =
@@ -1343,7 +1338,7 @@ fn unified_object_double_release_count() -> usize {
 
 #[test_only]
 fn unified_object_release(handle: UnifiedObjectHandle)
-        -> UnifiedObjectReleaseResult !{unsafe, invalidates_UnifiedObjectHandle} {
+        -> UnifiedObjectReleaseResult !{invalidates_UnifiedObjectHandle} {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     let result = unified_object_release_in(cleanup, handle);
     ext2_inode_cleanup_expect_empty(cleanup);
@@ -1353,7 +1348,7 @@ fn unified_object_release(handle: UnifiedObjectHandle)
 private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope],
         handle: UnifiedObjectHandle)
         -> UnifiedObjectReleaseResult
-        !{unsafe, invalidates_UnifiedObjectHandle} {
+        !{invalidates_UnifiedObjectHandle} {
     // GitHub issue #1042: what a pipe end's release must close once the
     // object is gone. Read before the release, since the release frees the
     // record; written once at creation, so it cannot change in between.
@@ -1383,7 +1378,7 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
 // the object (StillHeld); the last reference is refused (Invalid, count
 // unchanged). Read and decremented under one hold of the refcount lock.
 private fn unified_object_release_copy(handle: UnifiedObjectHandle)
-        -> UnifiedObjectReleaseResult !{unsafe} {
+        -> UnifiedObjectReleaseResult {
     let guard = object_refcount_take();
     if (unified_object_matches(handle) == false) {
         object_refcount_give(guard);
@@ -1412,7 +1407,7 @@ private fn unified_object_release_copy(handle: UnifiedObjectHandle)
 
 // An object's kind and, for a pipe end, its pipe; (Empty, 0, 0) when stale.
 private fn unified_object_pipe_of(handle: UnifiedObjectHandle)
-        -> (UnifiedFdKind, usize, usize) !{unsafe} {
+        -> (UnifiedFdKind, usize, usize) {
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => { return (UnifiedFdKind::Empty, 0, 0); }
         RegionPinned(SharedObject)::Pinned(pin) => {
@@ -1430,7 +1425,7 @@ private fn unified_object_release_locked(
         guard: borrow GuardedFieldGuard[&object_refcount_lock],
         cleanup: borrow mut Ext2InodeCleanup[scope],
         handle: UnifiedObjectHandle)
-        -> UnifiedObjectReleaseResult !{unsafe} {
+        -> UnifiedObjectReleaseResult {
     if (unified_object_matches(handle) == false) {
         return UnifiedObjectReleaseResult::Invalid;
     }
@@ -1473,7 +1468,7 @@ private fn unified_object_release_locked(
 // to the page allocator, which invalidates a cursor into that chunk, so
 // this restarts the walk after each removal instead of carrying `next`
 // across it. Both loops are bounded by the live count, which is small.
-private fn unified_object_drain_one() -> bool !{unsafe} {
+private fn unified_object_drain_one() -> bool {
     let guard = object_pool_lock(&object_pool);
     let first = region_pool_next(guard, region_handle_from(guard, 0, 0));
     object_pool_unlock(guard);
@@ -1487,7 +1482,7 @@ private fn unified_object_drain_one() -> bool !{unsafe} {
     }
 }
 
-private fn unified_object_pool_drain() !{unsafe} {
+private fn unified_object_pool_drain() {
     while (unified_object_drain_one()) {}
 }
 
@@ -1644,7 +1639,7 @@ must_use variant UnifiedFdAllocResult {
 must_use variant UnifiedFdScanResult { Done; Found(usize); }
 
 fn unified_fd_next_open(process: usize, from: usize)
-        -> UnifiedFdScanResult !{unsafe} {
+        -> UnifiedFdScanResult {
     match fd_table_hold(process) {
         FdTableHeld::Missing => { return UnifiedFdScanResult::Done; }
         FdTableHeld::Held(table) => {
@@ -1657,7 +1652,7 @@ fn unified_fd_next_open(process: usize, from: usize)
 }
 
 private fn fd_next_open_in(ctx: borrow &mut ProcessFdContext, from: usize)
-        -> UnifiedFdScanResult !{unsafe} {
+        -> UnifiedFdScanResult {
     let mut address: usize = ctx.block_head;
     let mut generation: usize = ctx.block_head_generation;
     let mut base: usize = 0;
@@ -1683,7 +1678,7 @@ private fn fd_next_open_in(ctx: borrow &mut ProcessFdContext, from: usize)
     return UnifiedFdScanResult::Done;
 }
 
-fn unified_fd_table_init() !{unsafe} {
+fn unified_fd_table_init() {
     // No mutex_init for object_refcount_lock. This function is called
     // repeatedly -- from syscall.tkb and twice from this file -- and
     // mutex_init FORCE-FREES, so on two cores it would release the
@@ -1857,7 +1852,7 @@ private fn unified_file_open_with_position(place: sink FdPlace[number], inode: u
 // as a failed install does.
 #[test_only]
 fn unified_ext2_open_rollback_prepare(process: usize, fd: usize)
-        -> UnifiedObjectResult !{unsafe} {
+        -> UnifiedObjectResult {
     let UnifiedFileResult::Found(source) = unified_file_lookup(process, fd) else {
         UnifiedFileResult::Missing => { return UnifiedObjectResult::Invalid; }
     };
@@ -2039,7 +2034,7 @@ fn unified_terminal_stdio_open(process: usize) -> UnifiedOpenResult {
     }
 }
 
-fn unified_terminal_is_open(process: usize, fd: usize) -> bool !{unsafe} {
+fn unified_terminal_is_open(process: usize, fd: usize) -> bool {
     return unified_stateless_is_open(process, fd, UnifiedFdKind::Terminal);
 }
 
@@ -2048,7 +2043,7 @@ fn unified_terminal_is_open(process: usize, fd: usize) -> bool !{unsafe} {
 // issue #1846), /dev/zero (#1978) and /dev/fb0 (#1563). read, write and mmap
 // check it as for an ext2 file.
 fn unified_device_open(place: sink FdPlace[number], kind: UnifiedFdKind, access: u32)
-        -> UnifiedOpenResult !{unsafe} {
+        -> UnifiedOpenResult {
     match unified_object_alloc_with_status(kind,
             fd_status_largefile() | access) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
@@ -2077,14 +2072,14 @@ fn unified_device_open(place: sink FdPlace[number], kind: UnifiedFdKind, access:
 // reading (want_write false) or for writing (want_write true), as Linux's
 // vfs_read and vfs_write check FMODE_READ and FMODE_WRITE.
 fn unified_device_allows(process: usize, fd: usize, want_write: bool)
-        -> bool !{unsafe} {
+        -> bool {
     match unified_fd_status(process, fd) {
         UnifiedFdStatus::Missing => { return false; }
         UnifiedFdStatus::Found(flags) => { return unified_status_allows(flags, want_write); }
     }
 }
 
-private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdKind) -> bool !{unsafe} {
+private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdKind) -> bool {
     return unified_fd_kind(process, fd) == kind;
 }
 
@@ -2092,7 +2087,7 @@ private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdK
 // against the object as unified_stateless_is_open checks one kind; Empty
 // when the number names no live descriptor. A caller that matches on the
 // result names every kind, so a new kind cannot fall through unanswered.
-fn unified_fd_kind(process: usize, fd: usize) -> UnifiedFdKind !{unsafe} {
+fn unified_fd_kind(process: usize, fd: usize) -> UnifiedFdKind {
     return fd_entry_object_kind(fd_entry_read(process, fd));
 }
 
@@ -2107,7 +2102,7 @@ fn unified_fd_kind(process: usize, fd: usize) -> UnifiedFdKind !{unsafe} {
 // UnifiedListenerState::Closed are both declaration-order tag zero, and
 // every other field starts at 0/false. Only the two that differ from
 // zero for a fresh object are written below.
-fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult !{unsafe} {
+fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult {
     let flags: u32 = match kind {
         UnifiedFdKind::Terminal => { FD_STATUS_RDWR }
         UnifiedFdKind::Listener => { FD_STATUS_RDWR }
@@ -2125,7 +2120,7 @@ fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult !{unsa
 }
 
 private fn unified_object_alloc_with_status(kind: UnifiedFdKind, flags: u32)
-        -> UnifiedObjectResult !{unsafe} {
+        -> UnifiedObjectResult {
     if (kind == UnifiedFdKind::Empty) {
         return UnifiedObjectResult::Invalid;
     }
@@ -2160,7 +2155,7 @@ private fn unified_object_alloc_with_status(kind: UnifiedFdKind, flags: u32)
 private fn unified_object_publish(pool: &RegionPool(SharedObject) @ objects,
                                   kind: UnifiedFdKind, flags: u32,
                                   fresh: sink RegionSlot(SharedObject)[objects, k])
-        -> UnifiedObjectResult !{unsafe} {
+        -> UnifiedObjectResult {
     region_slot_zero(fresh);
     let object: &mut SharedObject = region_slot_record(fresh);
     object.kind = kind;
@@ -2182,7 +2177,7 @@ private fn unified_object_publish(pool: &RegionPool(SharedObject) @ objects,
 }
 
 private fn object_pool_grow(guard: borrow RegionPoolGuard(SharedObject)[objects])
-        -> bool !{unsafe} {
+        -> bool {
     match page_alloc_contiguous(OBJECT_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {
@@ -2213,7 +2208,7 @@ private fn object_pool_grow(guard: borrow RegionPoolGuard(SharedObject)[objects]
 // The number is taken from now on: another thread's open gets the next one.
 // The FdPlace owes it back, by unified_fd_install or unified_fd_place_cancel.
 fn unified_fd_alloc(process: usize, first: usize, close_on_exec: bool)
-        -> UnifiedFdAllocResult !{unsafe} {
+        -> UnifiedFdAllocResult {
     match fd_table_hold(process) {
         FdTableHeld::Missing => { return UnifiedFdAllocResult::Refused(UnifiedFdRefusal::Limit); }
         FdTableHeld::Held(table) => {
@@ -2236,7 +2231,7 @@ fn unified_fd_alloc(process: usize, first: usize, close_on_exec: bool)
 }
 
 private fn fd_lowest_free_in(ctx: borrow &mut ProcessFdContext, first: usize)
-        -> usize !{unsafe} {
+        -> usize {
     let mut address: usize = ctx.block_head;
     let mut generation: usize = ctx.block_head_generation;
     let mut base: usize = 0;
@@ -2281,7 +2276,7 @@ inline fn unified_fd_place_number(place: borrow FdPlace[number]) -> usize {
 }
 
 // No object for it after all: the number is free again.
-fn unified_fd_place_cancel(place: sink FdPlace[number]) !{unsafe} {
+fn unified_fd_place_cancel(place: sink FdPlace[number]) {
     let process: usize = place.process;
     let fd: usize = place.fd;
     let reserved: bool = place.reserved;
@@ -2303,7 +2298,7 @@ fn unified_fd_place_cancel(place: sink FdPlace[number]) !{unsafe} {
 
 must_use variant UnifiedFdLimitResult { Missing; Found((usize, usize)); }
 
-fn unified_process_fd_limit(process: usize) -> UnifiedFdLimitResult !{unsafe} {
+fn unified_process_fd_limit(process: usize) -> UnifiedFdLimitResult {
     match fd_table_hold(process) {
         FdTableHeld::Missing => { return UnifiedFdLimitResult::Missing; }
         FdTableHeld::Held(table) => {
@@ -2344,7 +2339,7 @@ fn unified_process_fd_limit_refused(old_hard: usize, hard: usize,
 }
 
 fn unified_process_fd_limit_configure(process: usize, soft: usize, hard: usize)
-        -> UnifiedFdResult !{unsafe} {
+        -> UnifiedFdResult {
     if (soft > hard) { return UnifiedFdResult::Invalid; }
     if (hard > unified_process_fd_limit_max()) { return UnifiedFdResult::Invalid; }
     match fd_table_hold(process) {
@@ -2360,7 +2355,7 @@ fn unified_process_fd_limit_configure(process: usize, soft: usize, hard: usize)
 }
 
 fn unified_socket_lookup(process: usize, fd: usize,
-                         kind: UnifiedFdKind) -> UnifiedSocketResult !{unsafe} {
+                         kind: UnifiedFdKind) -> UnifiedSocketResult {
     let mut entry: FdEntry = fd_entry_read(process, fd);
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
     if (kind != UnifiedFdKind::Empty && fd_entry_object_kind(entry) == kind) {
@@ -2500,7 +2495,7 @@ fn unified_pipe_end_create(place: sink FdPlace[number], pipe_address: usize,
 // the read end.
 must_use variant UnifiedPipeResult { Missing; Found((usize, usize, bool)); }
 
-fn unified_pipe_lookup(process: usize, fd: usize) -> UnifiedPipeResult !{unsafe} {
+fn unified_pipe_lookup(process: usize, fd: usize) -> UnifiedPipeResult {
     let mut entry: FdEntry = fd_entry_read(process, fd);
     let entry_read: bool = entry.kind == UnifiedFdKind::PipeRead;
     let entry_write: bool = entry.kind == UnifiedFdKind::PipeWrite;
@@ -2521,7 +2516,7 @@ fn unified_pipe_lookup(process: usize, fd: usize) -> UnifiedPipeResult !{unsafe}
 }
 
 fn unified_fd_duplicate(place: sink FdPlace[number], old_fd: usize)
-        -> UnifiedFdInstallResult !{unsafe} {
+        -> UnifiedFdInstallResult {
     // The old descriptor is read, and the new reference made, in one hold.
     return fd_install(place, FdSource::Descriptor(old_fd));
 }
@@ -2536,7 +2531,7 @@ enum UnifiedFdReplaced { BadDescriptor; Busy; NoMemory; RefOverflow; Ok; }
 // close. On anything but Ok nothing has changed. `close_on_exec` is set in the
 // same hold, so no fork copies the number without it.
 fn unified_fd_replace(process: usize, old_fd: usize, new_fd: usize, close_on_exec: bool)
-        -> UnifiedFdReplaced !{unsafe} {
+        -> UnifiedFdReplaced {
     let mut was: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
     let mut owner: usize = 0;
     let mut done: UnifiedFdReplaced = UnifiedFdReplaced::BadDescriptor;
@@ -2565,7 +2560,7 @@ fn unified_fd_replace(process: usize, old_fd: usize, new_fd: usize, close_on_exe
 }
 
 private fn fd_replace_in(ctx: borrow &mut ProcessFdContext, old_fd: usize, new_fd: usize,
-                         was: FdEntry, close_on_exec: bool) -> UnifiedFdReplaced !{unsafe} {
+                         was: FdEntry, close_on_exec: bool) -> UnifiedFdReplaced {
     let mut entry: FdEntry = fd_entry_of(ctx, old_fd);
     if (entry.kind == UnifiedFdKind::Empty || new_fd >= ctx.fd_limit_soft) {
         return UnifiedFdReplaced::BadDescriptor;
@@ -2609,7 +2604,7 @@ private fn fd_replace_in(ctx: borrow &mut ProcessFdContext, old_fd: usize, new_f
 // Snapshot the open file description after validating the descriptor's
 // generation. Close-on-exec is copied with the descriptor entry; kind,
 // inode and status flags come from the corresponding pinned object.
-fn unified_fd_snapshot(process: usize, fd: usize) -> UnifiedFdSnapshot !{unsafe} {
+fn unified_fd_snapshot(process: usize, fd: usize) -> UnifiedFdSnapshot {
     let mut entry: FdEntry = fd_entry_read(process, fd);
     match object_pin_handle(&object_pool,
             unified_object_handle_new(entry.object, entry.generation)) {
@@ -2627,7 +2622,7 @@ fn unified_fd_snapshot(process: usize, fd: usize) -> UnifiedFdSnapshot !{unsafe}
     }
 }
 
-fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus !{unsafe} {
+fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus {
     match unified_fd_snapshot(process, fd) {
         UnifiedFdSnapshot::Missing => { return UnifiedFdStatus::Missing; }
         UnifiedFdSnapshot::Found(fields) => {
@@ -2637,7 +2632,7 @@ fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus !{unsafe} {
 }
 
 fn unified_fd_set_close_on_exec(process: usize, fd: usize, value: bool)
-        -> UnifiedFdResult !{unsafe} {
+        -> UnifiedFdResult {
     match fd_table_hold(process) {
         FdTableHeld::Missing => { return UnifiedFdResult::Invalid; }
         FdTableHeld::Held(table) => {
@@ -2650,7 +2645,7 @@ fn unified_fd_set_close_on_exec(process: usize, fd: usize, value: bool)
 }
 
 private fn fd_set_close_on_exec_in(ctx: borrow &mut ProcessFdContext, fd: usize,
-                                   value: bool) -> UnifiedFdResult !{unsafe} {
+                                   value: bool) -> UnifiedFdResult {
     let mut entry: FdEntry = fd_entry_of(ctx, fd);
     if (entry.kind == UnifiedFdKind::Empty) { return UnifiedFdResult::Invalid; }
     entry.close_on_exec = value;
@@ -2658,7 +2653,7 @@ private fn fd_set_close_on_exec_in(ctx: borrow &mut ProcessFdContext, fd: usize,
     return UnifiedFdResult::Ok;
 }
 
-fn unified_fd_close_on_exec(process: usize, fd: usize) -> bool !{unsafe} {
+fn unified_fd_close_on_exec(process: usize, fd: usize) -> bool {
     return fd_entry_read(process, fd).close_on_exec;
 }
 
@@ -2666,7 +2661,7 @@ fn unified_fd_close_on_exec(process: usize, fd: usize) -> bool !{unsafe} {
 // rather than over every number below a constant. Closing one cannot
 // create another, so restarting the scan from the fd after the one just
 // closed terminates.
-fn unified_fd_close_exec_descriptors(process: usize) !{unsafe} {
+fn unified_fd_close_exec_descriptors(process: usize) {
     let mut cleanup = ext2_inode_cleanup_begin(process);
     unified_fd_close_exec_descriptors_in(cleanup, process);
     // GitHub issues #1721, #1722: the dropped reference may be the last of
@@ -2675,7 +2670,7 @@ fn unified_fd_close_exec_descriptors(process: usize) !{unsafe} {
     ext2_inode_cleanup_defer(cleanup);
 }
 
-fn unified_fd_close_exec_descriptors_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: usize) !{unsafe} {
+fn unified_fd_close_exec_descriptors_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: usize) {
     if (scheduled_process_slot_key_valid(process) == false) { return; }
     let mut from: usize = 0;
     let mut scanning: bool = true;
@@ -2701,7 +2696,7 @@ fn unified_fd_close_exec_descriptors_in(cleanup: borrow mut Ext2InodeCleanup[sco
 // caveat unified_object_refs_of carries applies here too: the answer can
 // be stale before the caller acts on it, so this reports a count rather
 // than deciding anything.
-fn unified_object_references(handle: UnifiedObjectHandle) -> usize !{unsafe} {
+fn unified_object_references(handle: UnifiedObjectHandle) -> usize {
     if (unified_object_matches(handle) == false) { return 0; }
     let guard = object_refcount_take();
     let RegionPinned(SharedObject)::Pinned(held_object_pin) =
@@ -2735,8 +2730,7 @@ private fn listener_claim_new(address: usize, generation: usize @ object)
     return claim;
 }
 
-fn unified_listener_claim(handle: UnifiedObjectHandle) -> ListenerClaimResult
-        !{unsafe} {
+fn unified_listener_claim(handle: UnifiedObjectHandle) -> ListenerClaimResult {
     if (unified_object_matches(handle) == false) {
         return ListenerClaimResult::Missing;
     }
@@ -2760,7 +2754,7 @@ fn unified_listener_claim(handle: UnifiedObjectHandle) -> ListenerClaimResult
         listener_claim_new(handle.slot, handle.generation)); object_unpin(held_object_pin); return __held_object_result; }
 }
 
-fn unified_listener_release(claim: sink ListenerClaim[object]) !{unsafe} {
+fn unified_listener_release(claim: sink ListenerClaim[object]) {
     let mut handle: UnifiedObjectHandle =
         unified_object_handle_new(claim.address, claim.generation);
     if (unified_object_matches(handle) == false) { return; }
@@ -2885,7 +2879,7 @@ fn unified_listener_orphans_pending() -> bool {
 // freed; Empty when none is left. The walk finds a candidate under the pool
 // lock; the take re-checks it under the refcount lock, so two takers never
 // take one queue.
-fn unified_listener_orphan_take() -> ListenerQueueStop !{unsafe} {
+fn unified_listener_orphan_take() -> ListenerQueueStop {
     if (unified_listener_orphans_pending() == false) { return ListenerQueueStop::Empty; }
     let mut found_slot: usize = 0;
     let mut found_generation: usize = 0;
@@ -3314,13 +3308,13 @@ variant FdSource {
 // The object gets a descriptor and the descriptor's reference, both or
 // neither. On anything but Ok the number is free again.
 fn unified_fd_install(place: sink FdPlace[number], object_value: usize,
-                      generation: usize) -> UnifiedFdInstallResult !{unsafe} {
+                      generation: usize) -> UnifiedFdInstallResult {
     let mut handle: UnifiedObjectHandle = { object_value, generation };
     return fd_install(place, FdSource::Object(handle));
 }
 
 private fn fd_install(place: sink FdPlace[number], source: FdSource)
-        -> UnifiedFdInstallResult !{unsafe} {
+        -> UnifiedFdInstallResult {
     let process: usize = place.process;
     let fd: usize = place.fd;
     let reserved: bool = place.reserved;
@@ -3350,7 +3344,7 @@ private fn fd_install(place: sink FdPlace[number], source: FdSource)
 
 private fn fd_install_in(ctx: borrow &mut ProcessFdContext, fd: usize, reserved: bool,
                          close_on_exec: bool, handle: UnifiedObjectHandle)
-        -> UnifiedFdInstallResult !{unsafe} {
+        -> UnifiedFdInstallResult {
     let mut entry: FdEntry = fd_entry_of(ctx, fd);
     // GitHub issue #393: a descriptor number above this process's own soft
     // RLIMIT_NOFILE is refused as a bad argument, which is what Linux's
@@ -3389,7 +3383,7 @@ private fn fd_install_in(ctx: borrow &mut ProcessFdContext, fd: usize, reserved:
     return UnifiedFdInstallResult::Ok;
 }
 
-fn unified_fd_close(process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
+fn unified_fd_close(process: usize, fd: usize) -> UnifiedFdResult {
     let mut cleanup = ext2_inode_cleanup_begin(process);
     let result = unified_fd_close_in(cleanup, process, fd);
     // GitHub issues #1721, #1722: the dropped reference may be the last of
@@ -3408,14 +3402,14 @@ fn unified_fd_close(process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
 // The TCP release itself clears its descriptor with
 // unified_fd_connection_clear.
 fn unified_fd_close_in(cleanup: borrow mut Ext2InodeCleanup[scope],
-        process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
+        process: usize, fd: usize) -> UnifiedFdResult {
     return unified_fd_close_slot_in(cleanup, process, fd, false);
 }
 
 // GitHub issue #1911: the TCP release's own descriptor clear, after it has
 // closed (or found closed) the transport. The only caller that may drop a
 // connected socket's last reference.
-fn unified_fd_connection_clear(process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
+fn unified_fd_connection_clear(process: usize, fd: usize) -> UnifiedFdResult {
     let mut cleanup = ext2_inode_cleanup_begin(process);
     let result = unified_fd_close_slot_in(cleanup, process, fd, true);
     ext2_inode_cleanup_defer(cleanup);
@@ -3424,7 +3418,7 @@ fn unified_fd_connection_clear(process: usize, fd: usize) -> UnifiedFdResult !{u
 
 
 private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
-        process: usize, fd: usize, last_connection: bool) -> UnifiedFdResult !{unsafe} {
+        process: usize, fd: usize, last_connection: bool) -> UnifiedFdResult {
     let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
     let mut handle: UnifiedObjectHandle = { 0, 0 };
     let mut released: bool = false;
@@ -3465,7 +3459,7 @@ private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
 
 // The reference of an entry that is no longer in the table of `owner`.
 private fn fd_entry_release(cleanup: borrow mut Ext2InodeCleanup[scope], owner: usize,
-                            entry: FdEntry) -> UnifiedFdResult !{unsafe} {
+                            entry: FdEntry) -> UnifiedFdResult {
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
     // GitHub issue #2377: closing any descriptor of a file drops the
     // process's record locks on it, also when a copy stays open (POSIX).
@@ -3501,7 +3495,7 @@ private fn unified_fd_clone_install(
         transaction: sink UnifiedFdCloneTxn[child],
         child_ctx: borrow &mut ProcessFdContext, fd: usize, entry: FdEntry,
         inject_failure: bool)
-        -> (UnifiedFdInstallResult, UnifiedFdCloneTxn[child]) !{unsafe} {
+        -> (UnifiedFdInstallResult, UnifiedFdCloneTxn[child]) {
     let child_value: usize @ child = transaction.child_value;
     let previous_limit: usize = transaction.limit;
     if (inject_failure) {
@@ -3573,7 +3567,7 @@ fn unified_fd_clone_undo_installs(undo: borrow UnifiedFdCloneUndo[child]) -> usi
 // the release of a pipe end's last reference closes the end under the pipe's
 // TaskMutex. The same walk as fd_blocks_release, closing each live slot the
 // way unified_fd_close does before its block goes back.
-fn unified_fd_clone_undo_finish(undo: sink UnifiedFdCloneUndo[child]) !{unsafe} {
+fn unified_fd_clone_undo_finish(undo: sink UnifiedFdCloneUndo[child]) {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     unified_fd_clone_undo_finish_in(cleanup, undo);
     // GitHub issue #1842: the undone references share their objects with
@@ -3583,7 +3577,7 @@ fn unified_fd_clone_undo_finish(undo: sink UnifiedFdCloneUndo[child]) !{unsafe} 
 }
 
 fn unified_fd_clone_undo_finish_in(cleanup: borrow mut Ext2InodeCleanup[scope],
-        undo: sink UnifiedFdCloneUndo[child]) !{unsafe} {
+        undo: sink UnifiedFdCloneUndo[child]) {
     let mut address: usize = undo.block_head;
     let mut generation: usize = undo.block_head_generation;
     while (fd_block_matches(address, generation)) {
@@ -3628,7 +3622,7 @@ private fn unified_fd_clone_commit(
 // before the clone is published.
 private fn unified_fd_clone_run(parent: usize, child: usize,
                                 fault: UnifiedFdCloneFault)
-        -> UnifiedFdCloneRunResult !{unsafe} {
+        -> UnifiedFdCloneRunResult {
     if (parent == child) {
         return UnifiedFdCloneRunResult::Invalid;
     }
@@ -3654,7 +3648,7 @@ private fn unified_fd_clone_run(parent: usize, child: usize,
 // GitHub issue #295's read-only validation pass: it is what makes a refused
 // retain unreachable in the copy pass below, leaving the reference bound as
 // the one real failure mode there.
-private fn unified_fd_clone_valid(parent_ctx: borrow &mut ProcessFdContext) -> bool !{unsafe} {
+private fn unified_fd_clone_valid(parent_ctx: borrow &mut ProcessFdContext) -> bool {
     let mut from: usize = 0;
     let mut scanning: bool = true;
     while (scanning) {
@@ -3677,7 +3671,7 @@ private fn unified_fd_clone_valid(parent_ctx: borrow &mut ProcessFdContext) -> b
 private fn unified_fd_clone_copy(parent_ctx: borrow &mut ProcessFdContext,
                                  child_ctx: borrow &mut ProcessFdContext,
                                  child: usize, fault: UnifiedFdCloneFault)
-        -> UnifiedFdCloneRunResult !{unsafe} {
+        -> UnifiedFdCloneRunResult {
     // The child must be starting empty. That used to be checked fd by fd
     // against a constant; asking for its lowest open descriptor is the
     // same question over a table that no longer has a fixed width.
@@ -3740,7 +3734,7 @@ private fn unified_fd_clone_copy(parent_ctx: borrow &mut ProcessFdContext,
     return UnifiedFdCloneRunResult::Ok;
 }
 
-fn unified_fd_clone(parent: usize, child: usize) -> UnifiedFdCloneResult !{unsafe} {
+fn unified_fd_clone(parent: usize, child: usize) -> UnifiedFdCloneResult {
     match unified_fd_clone_run(parent, child, UnifiedFdCloneFault::Disabled) {
         UnifiedFdCloneRunResult::Invalid => { return UnifiedFdCloneResult::Invalid; }
         UnifiedFdCloneRunResult::Ok => { return UnifiedFdCloneResult::Ok; }
@@ -3754,7 +3748,7 @@ fn unified_fd_clone(parent: usize, child: usize) -> UnifiedFdCloneResult !{unsaf
 #[test_only]
 private fn unified_fd_clone_test_fail_after(
         parent: usize, child: usize, successful_installs: usize)
-        -> UnifiedFdCloneRunResult !{unsafe} {
+        -> UnifiedFdCloneRunResult {
     return unified_fd_clone_run(
         parent, child,
         UnifiedFdCloneFault::AfterSuccessfulInstalls(successful_installs));
@@ -3820,7 +3814,7 @@ fn unified_fd_offset(process: usize, fd: usize) -> UnifiedOffsetResult {
     return UnifiedOffsetResult::Found(offset);
 }
 
-fn unified_fd_destroy(process: usize) -> UnifiedFdResult !{unsafe} {
+fn unified_fd_destroy(process: usize) -> UnifiedFdResult {
     let mut cleanup = ext2_inode_cleanup_begin(process);
     let result = unified_fd_destroy_in(cleanup, process);
     // GitHub issues #1721, #1722: the dropped reference may be the last of
@@ -3830,7 +3824,7 @@ fn unified_fd_destroy(process: usize) -> UnifiedFdResult !{unsafe} {
     return result;
 }
 
-fn unified_fd_destroy_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: usize) -> UnifiedFdResult !{unsafe} {
+fn unified_fd_destroy_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: usize) -> UnifiedFdResult {
     let ctx_address: usize = fd_context_address(process);
     if (ctx_address == 0) { return UnifiedFdResult::Invalid; }
     let mut from: usize = 0;
@@ -3877,7 +3871,7 @@ fn unified_fd_probe_install(fd: usize, result: UnifiedObjectResult) -> bool {
 
 #[test_only]
 private fn unified_fd_probe_object_references(process: usize, fd: usize)
-        -> usize !{unsafe} {
+        -> usize {
     let mut entry: FdEntry = fd_entry_read(process, fd);
     if (entry.kind == UnifiedFdKind::Empty) { return 0; }
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
@@ -3885,7 +3879,7 @@ private fn unified_fd_probe_object_references(process: usize, fd: usize)
 }
 
 #[test_only]
-fn unified_fd_table_probe() -> bool !{unsafe} {
+fn unified_fd_table_probe() -> bool {
     // GitHub issue #831: the process the probe stands on, the boot
     // thread, rather than slot 0. The fd-context key of the current
     // process, read here rather than through syscall.tkb (#1841).
@@ -4110,7 +4104,7 @@ private fn fd_context_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
         pool: &RegionPool(ProcessFdContext) @ contexts, words: ProcessPoolHandleWords)
         -> RegionInspectionProbe(ProcessFdContext)[contexts, &kernel_world_stop]
-        !{unsafe, irq_masking_guard} {
+        !{irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
     return unsafe { region_pool_inspect_unproven__ProcessFdContext(pool, &kernel_world_stop, words.address, words.generation) };
 }
@@ -4119,7 +4113,7 @@ private fn fd_block_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
         pool: &RegionPool(FdBlock) @ blocks, address: usize, generation: usize)
         -> RegionInspectionProbe(FdBlock)[blocks, &kernel_world_stop]
-        !{unsafe, irq_masking_guard} {
+        !{irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
     return unsafe { region_pool_inspect_unproven__FdBlock(pool, &kernel_world_stop, address, generation) };
 }
@@ -4128,7 +4122,7 @@ private fn fd_block_inspect_stopped(
 // is Empty; held metadata locks and recycled handles are explicit refusals.
 fn kernel_fd_table_stopped_entry(
         stopped: borrow MachineStopped[&kernel_world_stop], process: usize,
-        fd: {0..<FD_BLOCK_SLOTS as usize}) -> FdDiagnosticResult !{unsafe} {
+        fd: {0..<FD_BLOCK_SLOTS as usize}) -> FdDiagnosticResult {
     let mut empty: FdDiagnosticEntry = { UnifiedFdKind::Empty, 0 };
     let mut words: ProcessPoolHandleWords = scheduled_process_fd_context_handle_stopped(stopped, process);
     if (words.address == 0) { return FdDiagnosticResult::Ready(empty); }
@@ -4158,7 +4152,7 @@ fn kernel_fd_table_stopped_entry(
 
 // The real initiating CPU retains its metadata guard across the query.
 #[test_only]
-private fn fd_context_stopped_pool_busy_probe() -> bool !{unsafe} {
+private fn fd_context_stopped_pool_busy_probe() -> bool {
     let guard = fd_context_pool_lock(&fd_context_pool);
     let mut refused: bool = false;
     match world_stop_machine_begin_holding_probe(DDB_WORLD_STOP_SPINS) {
@@ -4180,7 +4174,7 @@ private fn fd_context_stopped_pool_busy_probe() -> bool !{unsafe} {
 
 // The real initiating CPU retains its metadata guard across the query.
 #[test_only]
-private fn fd_block_stopped_pool_busy_probe() -> bool !{unsafe} {
+private fn fd_block_stopped_pool_busy_probe() -> bool {
     let guard = fd_block_pool_lock(&fd_block_pool);
     let mut refused: bool = false;
     match world_stop_machine_begin_holding_probe(DDB_WORLD_STOP_SPINS) {
@@ -4211,7 +4205,7 @@ fn kernel_fd_table_stopped_pool_busy_probe() -> bool {
 // KERNEL_PREEMPTIBLE; it does not authorize a shared per-thread fd table.
 // Samples allocator metadata while holding only this pool allocation guard.
 #[test_only]
-fn fd_context_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
+fn fd_context_pool_space_stats() -> (usize, usize, usize, usize) {
     let guard = fd_context_pool_lock(&fd_context_pool);
     let sample = region_pool_space_stats(guard);
     fd_context_pool_unlock(guard);
@@ -4222,7 +4216,7 @@ fn fd_context_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 // count. A chunk that holds a block in use is not among them, so a leaked
 // block's chunk still shows in the end-of-run page balance.
 #[test_only]
-fn fd_block_pool_empty_pages() -> usize !{unsafe} {
+fn fd_block_pool_empty_pages() -> usize {
     let guard = fd_block_pool_lock(&fd_block_pool);
     let empty: usize = region_pool_empty_chunks(guard);
     fd_block_pool_unlock(guard);
@@ -4231,7 +4225,7 @@ fn fd_block_pool_empty_pages() -> usize !{unsafe} {
 
 // Samples allocator metadata while holding only this pool allocation guard.
 #[test_only]
-fn fd_block_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
+fn fd_block_pool_space_stats() -> (usize, usize, usize, usize) {
     let guard = fd_block_pool_lock(&fd_block_pool);
     let sample = region_pool_space_stats(guard);
     fd_block_pool_unlock(guard);
@@ -4240,7 +4234,7 @@ fn fd_block_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 
 // Samples allocator metadata while holding only this pool allocation guard.
 #[test_only]
-fn object_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
+fn object_pool_space_stats() -> (usize, usize, usize, usize) {
     let guard = object_pool_lock(&object_pool);
     let sample = region_pool_space_stats(guard);
     object_pool_unlock(guard);
@@ -4250,7 +4244,7 @@ fn object_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 // Only fixtures hold by number: a system call resolves once (below).
 #[test_only]
 fn unified_ext2_position_hold(process: usize, fd: usize)
-        -> Ext2PositionOperationResult !{unsafe} {
+        -> Ext2PositionOperationResult {
     let UnifiedFileResult::Found(handle) = unified_file_lookup(process, fd) else {
         UnifiedFileResult::Missing => { return Ext2PositionOperationResult::Missing; }
     };
@@ -4318,7 +4312,7 @@ fn unified_status_allows(status_flags: u32, want_write: bool) -> bool {
 // `facts` is given as unified_call_facts_none() and filled when the number
 // names an open file.
 fn unified_call_file(process: usize, fd: usize, facts: &mut UnifiedCallFacts)
-        -> UnifiedCallFile !{unsafe} {
+        -> UnifiedCallFile {
     match fd_table_hold(process) {
         FdTableHeld::Missing => { return UnifiedCallFile::Unheld; }
         FdTableHeld::Held(table) => {
@@ -4332,7 +4326,7 @@ fn unified_call_file(process: usize, fd: usize, facts: &mut UnifiedCallFacts)
 // Under the hold, so no close can take the entry away between the lookup and
 // what keeps the file.
 private fn fd_call_file_in(table: borrow FdTable[p, k], fd: usize,
-        facts: &mut UnifiedCallFacts) -> UnifiedCallFile !{unsafe} {
+        facts: &mut UnifiedCallFacts) -> UnifiedCallFile {
     let mut entry: FdEntry = fd_entry_of(region_pin_record(table.pin), fd);
     if (entry.kind == UnifiedFdKind::Empty) { return UnifiedCallFile::Unheld; }
     match object_pin_handle(&object_pool,
@@ -4380,16 +4374,15 @@ private fn fd_call_object_new(pin: sink RegionPin(SharedObject)[p, k])
 
 // The offset of a directory or a procfs file, shared by every descriptor of
 // the object. The pin keeps the record after a close.
-fn unified_call_object_offset(held: borrow UnifiedCallObject[p, k]) -> usize !{unsafe} {
+fn unified_call_object_offset(held: borrow UnifiedCallObject[p, k]) -> usize {
     return region_pin_record(held.pin).offset;
 }
 
-fn unified_call_object_offset_set(held: borrow UnifiedCallObject[p, k], offset: usize)
-        !{unsafe} {
+fn unified_call_object_offset_set(held: borrow UnifiedCallObject[p, k], offset: usize) {
     region_pin_record(held.pin).offset = offset;
 }
 
-fn unified_call_object_end(held: sink UnifiedCallObject[p, k]) !{unsafe} {
+fn unified_call_object_end(held: sink UnifiedCallObject[p, k]) {
     let pin = field_take(held.pin);
     object_unpin(pin);
 }
@@ -4398,7 +4391,7 @@ fn unified_call_object_end(held: sink UnifiedCallObject[p, k]) !{unsafe} {
 // number meanwhile, this is the last release: an inode whose last name is
 // gone joins the retry queue, as at close (#1721).
 fn unified_call_position_end(process: usize,
-        held: sink Ext2OfdHold[records]) !{unsafe} {
+        held: sink Ext2OfdHold[records]) {
     match ext2_ofd_hold_open(held) {
         Ext2PositionOperationResult::Missing => {}
         Ext2PositionOperationResult::Exhausted => {}
@@ -4410,7 +4403,7 @@ fn unified_call_position_end(process: usize,
     }
 }
 
-fn unified_call_file_end(process: usize, file: sink UnifiedCallFile) !{unsafe} {
+fn unified_call_file_end(process: usize, file: sink UnifiedCallFile) {
     match file {
         UnifiedCallFile::Unheld => {}
         UnifiedCallFile::Exhausted => {}
@@ -4423,7 +4416,7 @@ fn unified_call_file_end(process: usize, file: sink UnifiedCallFile) !{unsafe} {
 // taken, so a probe can ask later whether the record is gone.
 #[test_only]
 fn unified_fd_position_for_test(process: usize, fd: usize)
-        -> RegionHeld(Ext2FilePosition) !{unsafe} {
+        -> RegionHeld(Ext2FilePosition) {
     let mut position: RegionHeld(Ext2FilePosition) = region_held_none__Ext2FilePosition();
     let UnifiedFileResult::Found(handle) = unified_file_lookup(process, fd) else {
         UnifiedFileResult::Missing => { return position; }

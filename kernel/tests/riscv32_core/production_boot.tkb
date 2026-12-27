@@ -17,6 +17,6 @@ private let root_image = embed_file("kernel/build/riscv32_core/production.ext2")
 
 fn block_memory_image() -> []const u8 { return root_image as []const u8; }
 
-fn main(hartid: usize, dtb: usize) !{unsafe} {
+fn main(hartid: usize, dtb: usize) {
     kernel_production_main();
 }

@@ -9,11 +9,11 @@
 // - The caller answers for the screen's address: raw memory, a line long.
 // - Words only when both addresses are multiples of 4, as the core has no
 //   unaligned access; else, and for what is left of a line, bytes.
-private fn byte_ref(address: usize) -> *io u8 !{unsafe} { return unsafe { address as *io u8 }; }
+private fn byte_ref(address: usize) -> *io u8 { return unsafe { address as *io u8 }; }
 
-private fn word_ref(address: usize) -> *io u32 !{unsafe} { return unsafe { address as *io u32 }; }
+private fn word_ref(address: usize) -> *io u32 { return unsafe { address as *io u32 }; }
 
-fn line_copy(to: usize, line: borrow []const u8) !{unsafe} {
+fn line_copy(to: usize, line: borrow []const u8) {
     let bytes: usize = line.len;
     let mut at: usize = 0;
     let words: *io u32 = unsafe { line as *u8 as *io u32 };
@@ -52,7 +52,7 @@ fn line_copy(to: usize, line: borrow []const u8) !{unsafe} {
 
 // `sum` carried over the line's bytes in the order of their addresses, which is
 // from a word's lowest byte to its highest.
-fn line_sum(from: usize, bytes: usize, sum: u32) -> u32 !{unsafe} {
+fn line_sum(from: usize, bytes: usize, sum: u32) -> u32 {
     let mut total: u32 = sum;
     let mut at: usize = 0;
     if (from % 4 == 0) {

@@ -16,7 +16,7 @@ use "kernel/drivers/video/fbdev.tkb";
 fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {}
 
 #[test_only]
-fn soc_i9_start(dtb: FdtBlob) !{unsafe} {
+fn soc_i9_start(dtb: FdtBlob) {
     let mut phase = boot_phase_mint();
     kernel_platform_boot_start(phase);
     // No report of this root reads the sampler.

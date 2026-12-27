@@ -66,7 +66,7 @@ fn requires_len(n: {20..<1501 as u16}) -> usize {
     return n as usize;
 }
 
-fn test_wire_endian() !{unsafe} {
+fn test_wire_endian() {
     let mut wire_bytes: [u8; 10];
     // Wire bytes for magic=0x0806, flags=0x2abc, len=1400 (0x0578), and
     // seq=0x12345678, each stored big-endian (most significant byte first).
@@ -156,6 +156,6 @@ fn test_wire_endian() !{unsafe} {
     uart_puts("done\r\n");
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     test_wire_endian();
 }

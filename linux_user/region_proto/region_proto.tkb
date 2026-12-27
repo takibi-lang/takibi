@@ -326,7 +326,7 @@ private let mut recycling_page: RecyclingPage;
 private let mut recycling_pool: RegionPool(Node);
 private let mut exhaustion_pool: RegionPool(Node);
 
-fn test_chunk_regrow() !{unsafe} {
+fn test_chunk_regrow() {
     static_assert(sizeof(RegionPool(Node)) == 24, "one durable generation word per pool");
     static_assert(sizeof(RegionReleaseSlot(Node)[p, k]) == 8, "release ownership adds no word");
     let address: usize = unsafe { &recycling_page.bytes[0] as usize };
@@ -400,7 +400,7 @@ fn test_chunk_regrow() !{unsafe} {
     uart_puts("regrow: four incarnations reject old take and pin\n");
 }
 
-fn test_generation_exhaustion() !{unsafe} {
+fn test_generation_exhaustion() {
     let guard = region_pool_lock(&exhaustion_pool);
     // Test-only fault injection at the compiler's trusted layout boundary.
     // There are no issued handles or owned slots. Narrow the raw cast to this
@@ -478,7 +478,7 @@ enum ChunkAnswer { Holds; TooSmall; Misaligned; Wrong; }
 // Grows the empty pool by one chunk, takes every record there is, checks
 // each one's place, and empties the pool again.
 private fn try_chunk(address: usize, bytes: usize, least: usize)
-        -> ChunkAnswer !{unsafe} {
+        -> ChunkAnswer {
     let guard = region_pool_lock(&wide_pool);
     let RegionBytes::Assumed(chunk) = unsafe { region_bytes_assume(address, bytes) } else {};
     match region_pool_grow(guard, chunk, least) {
@@ -520,7 +520,7 @@ private fn try_chunk(address: usize, bytes: usize, least: usize)
     return answer;
 }
 
-fn test_chunk_places() !{unsafe} {
+fn test_chunk_places() {
     let base: usize = unsafe { &recycling_page.bytes[0] as usize };
     let smallest: usize = 32 + 64 + 16 + 64 + 8;
     // Every start inside one record's alignment that suits the words, with
@@ -572,7 +572,7 @@ private fn store_region_probe(pending: PendingRegionProbe[b, o, n])
 
 private region let mut retained_region_arena: [u8; 8];
 
-fn test_retained_region() !{unsafe} {
+fn test_retained_region() {
     let RegionOf(u8)::Taken(memory) = region_of(retained_region_arena) else {
         RegionOf(u8)::Gone => { uart_puts("retained: already claimed\n"); return; }
     };

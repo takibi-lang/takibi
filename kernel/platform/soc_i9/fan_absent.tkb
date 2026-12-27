@@ -10,7 +10,7 @@ use "kernel/fs/procfs.tkb";
 //   image links it until the riscv32 kernel links its process core.
 // - The clock's rate is a constant of the board and is not reported.
 
-fn platform_clock_read() -> PlatformClockResult !{unsafe} {
+fn platform_clock_read() -> PlatformClockResult {
     return PlatformClockResult::NoClock;
 }
 

@@ -63,7 +63,7 @@ must_use variant Rpi5MailboxDtbResult {
 }
 
 private fn rpi5_mailbox_verify_boot_dtb(phase: borrow BootPhase[boot])
-        -> Rpi5MailboxDtbResult !{unsafe} {
+        -> Rpi5MailboxDtbResult {
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(dtb, bs"brcm,bcm2835-mbox") {
         FdtDeviceRegionResult::Invalid => { return Rpi5MailboxDtbResult::Invalid; }
@@ -95,7 +95,7 @@ private fn rpi5_property_query(message: [u32; 32..], at: {0..<28 as usize},
 
 // The clock, temperature and throttled state in one message. Failed names
 // the reason; nothing changed.
-fn platform_clock_read() -> PlatformClockResult !{unsafe} {
+fn platform_clock_read() -> PlatformClockResult {
     if (boot_mark_is_set(&rpi5_mailbox_attached) == false) {
         return PlatformClockResult::Failed(bs"no mailbox");
     }
@@ -134,7 +134,7 @@ fn platform_clock_read() -> PlatformClockResult !{unsafe} {
 // Asks for `hz`; the third word 0 lets the firmware raise what goes with an
 // ARM clock change, as Linux's request does. Answers whether the firmware
 // says it set exactly that rate.
-private fn rpi5_arm_clock_request(hz: u32) -> bool !{unsafe} {
+private fn rpi5_arm_clock_request(hz: u32) -> bool {
     let mut message: [u32; 32];
     for i: usize in 0..<32 { message[i] = 0; }
     message[0] = 128;
@@ -160,7 +160,7 @@ private fn rpi5_arm_clock_failed(reason: []const u8) {
 }
 
 // One request. A failure is one line, and never stops the boot.
-fn rpi5_arm_clock_boot(phase: borrow BootPhase[boot]) !{unsafe} {
+fn rpi5_arm_clock_boot(phase: borrow BootPhase[boot]) {
     match rpi5_mailbox_verify_boot_dtb(phase) {
         Rpi5MailboxDtbResult::Verified => {}
         Rpi5MailboxDtbResult::Invalid => {
@@ -179,7 +179,7 @@ fn rpi5_arm_clock_boot(phase: borrow BootPhase[boot]) !{unsafe} {
     }
 }
 
-private fn rpi5_arm_clock_raise(before: PlatformClock) !{unsafe} {
+private fn rpi5_arm_clock_raise(before: PlatformClock) {
     let mut target: u32 = RPI5_ARM_SPECIFIED_HZ;
     if (before.max_hz < target as usize) { target = before.max_hz as u32; }
     if (target == 0 || (target as usize) < before.min_hz) {

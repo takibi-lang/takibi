@@ -108,7 +108,7 @@ private fn procfs_parse_pid(component: borrow []const u8) -> ProcfsPidResult {
 }
 
 // A slash at the end names a directory only.
-fn procfs_lookup(path: borrow []const u8) -> ProcfsLookupResult !{unsafe} {
+fn procfs_lookup(path: borrow []const u8) -> ProcfsLookupResult {
     if (path.len < 2) { return procfs_lookup_name(path); }
     let last: usize = path.len - 1;
     if (last >= path.len || path[last] != 0x2F) { return procfs_lookup_name(path); }
@@ -119,7 +119,7 @@ fn procfs_lookup(path: borrow []const u8) -> ProcfsLookupResult !{unsafe} {
     return ProcfsLookupResult::Missing;
 }
 
-private fn procfs_lookup_name(path: borrow []const u8) -> ProcfsLookupResult !{unsafe} {
+private fn procfs_lookup_name(path: borrow []const u8) -> ProcfsLookupResult {
     let root_name = path[0..<path.len];
     match root_name {
         bs"proc" => {
@@ -558,7 +558,7 @@ private fn procfs_render_thermal(output: borrow uninit [u8; 1024..]) -> usize
 
 // /proc/takibi/clock (GitHub issue #2322): one line of name=value pairs, or
 // "none" (no firmware clock here), or "failed: " and the reason.
-private fn procfs_render_clock(output: borrow uninit [u8; 1024..]) -> usize !{unsafe}
+private fn procfs_render_clock(output: borrow uninit [u8; 1024..]) -> usize
         ensures init(output[0..<result]) {
     match platform_clock_read() {
         PlatformClockResult::NoClock => { return procfs_put_text(output, 0, bs"none\n"); }
@@ -603,8 +603,7 @@ private fn procfs_put_2digits(output: borrow uninit [u8; 1024..], offset_in: usi
 // sysinfo. The allocator reports total and live pages, so MemFree and
 // MemAvailable are the free pages. The kernel keeps no buffer, cache, swap
 // or shared-memory accounting, and those fields are 0.
-private fn procfs_render_meminfo(output: borrow uninit [u8; 1024..]) -> usize
-        !{unsafe} ensures init(output[0..<result]) {
+private fn procfs_render_meminfo(output: borrow uninit [u8; 1024..]) -> usize ensures init(output[0..<result]) {
     let (live, total) = page_allocator_counts_walk();
     let mut free: usize = 0;
     if (total > live) { free = total - live; }
@@ -697,8 +696,7 @@ private fn procfs_render_system_stat(output: borrow uninit [u8; 1024..]) -> usiz
 // /proc/loadavg (GitHub issue #2394): the kernel keeps no load average, so
 // the three averages and the running count are 0; the thread count is the
 // live process-pool records and the last field is the last minted pid.
-private fn procfs_render_loadavg(output: borrow uninit [u8; 1024..]) -> usize
-        !{unsafe} ensures init(output[0..<result]) {
+private fn procfs_render_loadavg(output: borrow uninit [u8; 1024..]) -> usize ensures init(output[0..<result]) {
     let mut offset: usize = procfs_put_text(output, 0, bs"0.00 0.00 0.00 0/");
     offset = procfs_put_usize(output, offset, scheduled_process_pool_live_count());
     offset = procfs_put_byte(output, offset, 0x20);
@@ -717,7 +715,7 @@ private fn procfs_render_version(output: borrow uninit [u8; 1024..]) -> usize
 // bytes before that length are initialized (GitHub issue #977); the rest
 // are left as they were.
 fn procfs_render_file(inode: usize, output: borrow uninit [u8; 1024..])
-        -> usize !{unsafe}
+        -> usize
         ensures init(output[0..<result]) {
     if (inode == PROCFS_MEMINFO_INODE) {
         return procfs_render_meminfo(output);
@@ -809,7 +807,7 @@ fn procfs_render_file(inode: usize, output: borrow uninit [u8; 1024..])
     return offset;
 }
 
-fn procfs_next_pid(after: usize) -> usize !{unsafe} {
+fn procfs_next_pid(after: usize) -> usize {
     return scheduled_process_diagnostic_next_pid(after);
 }
 
@@ -839,7 +837,7 @@ fn procfs_pid_name(pid: usize, output: borrow uninit [u8; 20..]) -> usize
 // 0 for an accepted command, or the Linux errno to return. A stop with no
 // session sampling is refused, so of two racing stops the loser can tell (#1339).
 fn procfs_write(inode: usize, bytes: []const u8) -> usize
-        !{allocates, requires_mmu, unsafe} {
+        !{allocates, requires_mmu} {
     if (inode == PROCFS_TAKIBI_FAN_INODE) { return procfs_write_fan(bytes); }
     if (inode != PROCFS_TAKIBI_PROFILE_INODE) { return LINUX_EBADF; }
     match profile_session_control(bytes) {

@@ -154,7 +154,7 @@ fn timed_out(t0: u64, timeout_us: u64) -> bool {
 // "brcm,bcm7216-pcie-sata-rescal", base 0x10_00119500). Linux's
 // reset-brcmstb-rescal.c: set bit0 at +0x0 to start calibration, poll
 // bit0 at +0x8 until set (done), then clear bit0 at +0x0.
-fn pcie_rescal_reset() -> bool !{unsafe} {
+fn pcie_rescal_reset() -> bool {
     pcie_rescal.start = pcie_rescal.start | 1;
 
     // 5ms timeout budget: generous compared to the original 10000-
@@ -184,7 +184,7 @@ fn pcie_rescal_reset() -> bool !{unsafe} {
 // see this file's own bcm2712.dtsi research) both fall in bank 1 (index
 // >> 5 == 1), at bits 0 and 12 respectively (index & 0x1f), so both can
 // be asserted/deasserted together with one write each.
-fn pcie2_bridge_reset(assert_reset: bool) !{unsafe} {
+fn pcie2_bridge_reset(assert_reset: bool) {
     let mask: u32 = (1 << 0) | (1 << 12);    // swinit (idx 32) | bridge (idx 44)
 
     if (assert_reset) {
@@ -199,7 +199,7 @@ fn pcie2_bridge_reset(assert_reset: bool) !{unsafe} {
 // (PCIE_PERSTB, 0x4): "Perst bit has moved and assert value is 0"
 // (brcm_pcie_perst_set_7278's own comment) -- write 0 to ASSERT PERST#,
 // write 1 to DEASSERT.
-fn pcie2_perst_set(assert_perst: bool) !{unsafe} {
+fn pcie2_perst_set(assert_perst: bool) {
     let mut v: u32 = pcie2.pcie_ctrl;
     if (assert_perst) {
         v = v & ~(1 << 2);
@@ -209,7 +209,7 @@ fn pcie2_perst_set(assert_perst: bool) !{unsafe} {
     pcie2.pcie_ctrl = v;
 }
 
-fn pcie2_link_up() -> bool !{unsafe} {
+fn pcie2_link_up() -> bool {
     let v: u32 = pcie2.pcie_status;
     let dl_active: u32 = v & 0x20;   // PCIE_MISC_PCIE_STATUS_PCIE_DL_ACTIVE_MASK
     let phy_linkup: u32 = v & 0x10;  // PCIE_MISC_PCIE_STATUS_PCIE_PHYLINKUP_MASK
@@ -265,7 +265,7 @@ fn pcie2_config_write32(bus: u32, devfn: u32, reg_where: u32, value: u32) {
 // BEFORE brcm_pcie_start_link()), not post-link tuning -- discovered
 // 2026-07-25 after a real-hardware attempt without it completed every
 // other step cleanly but never reported link-up.
-fn pcie2_mdio_write(regad: u32, wrdata: u32) -> bool !{unsafe} {
+fn pcie2_mdio_write(regad: u32, wrdata: u32) -> bool {
     pcie2.mdio_addr = regad & 0xffff;
     let flush: u32 = pcie2.mdio_addr;
 
@@ -290,7 +290,7 @@ fn pcie2_mdio_write(regad: u32, wrdata: u32) -> bool !{unsafe} {
 // then an L1SS power-management clock-period adjustment
 // (PCIE_RC_PL_PHY_CTL_15 @ pcie2 base + 0x184c). Register/value pairs
 // transcribed directly from Linux's own `regs[]`/`data[]` arrays.
-fn pcie2_post_setup_bcm2712() -> bool !{unsafe} {
+fn pcie2_post_setup_bcm2712() -> bool {
     if (pcie2_mdio_write(0x1f, 0x1600) == false) { return false; } // SET_ADDR_OFFSET
     if (pcie2_mdio_write(0x16, 0x50b9) == false) { return false; }
     if (pcie2_mdio_write(0x17, 0xbda1) == false) { return false; }
@@ -317,7 +317,7 @@ fn pcie2_post_setup_bcm2712() -> bool !{unsafe} {
 // by power-cycling) during the very first bring-up attempt, so each
 // step can be checkpointed independently over SWD instead of guessing
 // which one is unsafe.
-fn pcie2_serdes_enable() !{unsafe} {
+fn pcie2_serdes_enable() {
     pcie2.hard_debug = pcie2.hard_debug & ~(1 << 27);
     delay_us(150); // same ~100-200us settle as this file's other 400-iteration loops
 }
@@ -333,7 +333,7 @@ fn pcie2_serdes_enable() !{unsafe} {
 // research this port did; included here since they matched Linux's own
 // live, working configuration exactly, even though their individual
 // purpose isn't independently confirmed.
-fn pcie2_misc_ctrl_setup() !{unsafe} {
+fn pcie2_misc_ctrl_setup() {
     let mut mctrl: u32 = pcie2.misc_ctrl;
     mctrl = mctrl | (1 << 12); // SCB_ACCESS_EN
     mctrl = mctrl | (1 << 13); // CFG_READ_UR_MODE
@@ -363,7 +363,7 @@ fn pcie2_misc_ctrl_setup() !{unsafe} {
 // limit_mb most likely encodes a degenerate/zero-sized window on this
 // hardware, not an inclusive 1-MB range as originally assumed. Matching
 // Linux's own full-size window removes that guess entirely.
-fn pcie2_outbound_window_setup() !{unsafe} {
+fn pcie2_outbound_window_setup() {
     pcie2.win0_lo = 0;
     pcie2.win0_hi = 0;
     let cpu_addr: usize = boot_once_get(&rpi5_pcie_outbound_cpu_base);
@@ -390,7 +390,7 @@ fn pcie2_outbound_window_setup() !{unsafe} {
 // secondary bus number, a forwarding memory window, and Memory Space
 // Enable in its own Command register. Without these, RP1 config space is
 // visible but every BAR access returns 0xDEADDEAD.
-fn pcie2_root_bridge_setup() !{unsafe} {
+fn pcie2_root_bridge_setup() {
     // Linux brcm_pcie_setup(): identify the RC as a PCIe-to-PCIe bridge
     // instead of retaining the endpoint-mode default class code.
     pcie2.id_val3 = (pcie2.id_val3 & 0xFF000000) | 0x00060400;
@@ -428,7 +428,7 @@ fn pcie2_rp1_endpoint_setup() {
 // bcm2712.dtsi values (mip0 `brcm,msi-pci-addr` and `reg`). It is the one
 // PCIe-initiated path issue #164 needs; it does not expose ordinary RAM or
 // add a general DMA window.
-fn pcie2_mip0_inbound_setup() !{unsafe} {
+fn pcie2_mip0_inbound_setup() {
     // brcm_pcie_encode_ibar_size(4KB) = 0x1c.
     pcie2.rc_bar1_lo = (boot_once_get(&rpi5_mip0_target) as u32) | 0x1C;
     pcie2.rc_bar1_hi = (boot_once_get(&rpi5_mip0_target) >> 32) as u32;
@@ -489,7 +489,7 @@ fn pcie2_mip0_inbound_setup() !{unsafe} {
 const RP1_DMA_ARENA_SIZE_ENCODING: u32 = 3;
 extern symbol rp1_dma_arena_start;
 
-fn pcie2_dma_inbound_setup() !{unsafe} {
+fn pcie2_dma_inbound_setup() {
     let base: u32 = rp1_dma_arena_start as u32;
     pcie2.rc_bar2_lo = base | RP1_DMA_ARENA_SIZE_ENCODING;
     pcie2.rc_bar2_hi = 0x10;

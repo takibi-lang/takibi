@@ -456,7 +456,7 @@ in force; no general raw-pointer validity claim is inferred from the integer.
 
 ```takibi
 linear struct IoBorrow[tag: usize] { address: usize; length: usize; }
-fn begin(output: borrow uninit [u8; 8..]) -> IoBorrow[0] @ output !{unsafe}
+fn begin(output: borrow uninit [u8; 8..]) -> IoBorrow[0] @ output
     ensures init(output[0..<0]) {
     let mut d: IoBorrow[0] = {
         (unsafe { output as *u8 }) as usize, output.len
@@ -464,7 +464,7 @@ fn begin(output: borrow uninit [u8; 8..]) -> IoBorrow[0] @ output !{unsafe}
     return d;
 }
 fn length(d: borrow IoBorrow[tag]) -> usize { return d.length; }
-fn address(d: borrow IoBorrow[tag]) -> *u8 @ tag !{unsafe} {
+fn address(d: borrow IoBorrow[tag]) -> *u8 @ tag {
     return unsafe { d.address as *u8 };
 }
 fn end(d: sink IoBorrow[tag]) {}

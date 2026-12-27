@@ -29,7 +29,7 @@ const NS16550_RX_FIFO_DEPTH: usize = 16;
 // True when a BREAK arrived and the caller should enter the debugger.
 // The word recorded for a BREAK is the LSR value with bit 10 set, as the
 // PL011 path records DR.BE.
-fn uart_irq_service() -> bool !{interrupt, unsafe} {
+fn uart_irq_service() -> bool !{interrupt} {
     let status: u8 = uart_line_status();
     if ((status & LSR_BI) != 0) {
         uart_rx_byte(); // the BREAK's zero byte

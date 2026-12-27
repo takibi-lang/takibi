@@ -34,7 +34,7 @@ fn walk(head: &mut WaitQueueHead) -> usize {
     return 0;
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     let mut record: Record;
     zero_fill(&record);
     let head: &mut WaitQueueHead = &record.waiters;

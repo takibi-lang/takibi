@@ -78,7 +78,7 @@ fn irq_take(id: u32) -> IrqTaken {
 // GitHub issue #497/#500: sampling takes the interrupted PC from the saved
 // frame and clears or rearms the overflow.
 fn irq_pmu_clear(claim: sink IrqClaim[IrqSource::Pmu],
-        frame: borrow FrameRef[process, level]) -> IrqAcked !{interrupt, unsafe} {
+        frame: borrow FrameRef[process, level]) -> IrqAcked !{interrupt} {
     profile_sample_irq(frame);
     return view IrqAcked;
 }
@@ -87,7 +87,7 @@ fn irq_pmu_clear(claim: sink IrqClaim[IrqSource::Pmu],
 // RP1's level-triggered MSI-X wrapper needs its IACK after that, and the
 // retarget names the next core before the EOI.
 fn irq_gem_clear(claim: sink IrqClaim[IrqSource::Gem], id: u32)
-        -> IrqAcked !{interrupt, unsafe} {
+        -> IrqAcked !{interrupt} {
     gem_irq_handler();
     rp1_vector_iack(RP1_GEM_VECTOR);
     nic_irq_handled(irq_line_from_intid(id));
@@ -100,7 +100,7 @@ fn irq_gem_clear(claim: sink IrqClaim[IrqSource::Gem], id: u32)
 // edge-triggered, so there is no RP1-level IACK, matching
 // rp1_chained_handle_irq's own rp1_level_triggered_irq[hwirq] check.
 fn irq_usb_clear(claim: sink IrqClaim[IrqSource::Usb], id: u32)
-        -> IrqAcked !{interrupt, unsafe} {
+        -> IrqAcked !{interrupt} {
     xhci_irq_handler();
     xhci_irq_handled(id);
     return view IrqAcked;
@@ -110,7 +110,7 @@ fn irq_usb_clear(claim: sink IrqClaim[IrqSource::Usb], id: u32)
 // RP1's level-triggered MSI-X wrapper needs an IACK after the device
 // source has been serviced, matching rp1_chained_handle_irq.
 fn irq_uart_clear(claim: sink IrqClaim[IrqSource::Uart])
-        -> IrqUartServed !{interrupt, unsafe} {
+        -> IrqUartServed !{interrupt} {
     let debug_break: bool = uart_irq_serve();
     rp1_vector_iack(RP1_UART0_VECTOR);
     if (debug_break) { return IrqUartServed::Break(view IrqAcked); }
@@ -119,7 +119,7 @@ fn irq_uart_clear(claim: sink IrqClaim[IrqSource::Uart])
 
 // The tick's own source: the timer is rearmed before kernel_tick runs.
 fn irq_timer_clear(claim: sink IrqClaim[IrqSource::Timer])
-        -> IrqAcked !{interrupt, unsafe} {
+        -> IrqAcked !{interrupt} {
     timer_irq_handler();
     rpi5_fan_tick();
     return view IrqAcked;

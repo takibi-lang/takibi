@@ -59,7 +59,7 @@ private fn peer_settings_cpu_bit(cpu: usize) -> u8 {
     return 0;
 }
 
-private fn peer_settings_pin(cpu: usize) -> bool !{unsafe} {
+private fn peer_settings_pin(cpu: usize) -> bool {
     let bit: u8 = peer_settings_cpu_bit(cpu);
     if (bit == 0) { return false; }
     let mut mask: [u8; 8];
@@ -68,14 +68,14 @@ private fn peer_settings_pin(cpu: usize) -> bool !{unsafe} {
     return el0_setaffinity(0, mask as []u8) == 0;
 }
 
-private fn peer_settings_fail(line: borrow []const u8) !{unsafe} {
+private fn peer_settings_fail(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
-private fn peer_settings_nap() !{unsafe} {
+private fn peer_settings_nap() {
     let mut nap: [u8; 16];
     for index: usize in 0..<16 { nap[index] = 0; }
     // tv_sec = 0, tv_nsec = 1000000 (0x000F4240), little-endian.
@@ -85,7 +85,7 @@ private fn peer_settings_nap() !{unsafe} {
     el0_nanosleep(nap as []u8);
 }
 
-private fn peer_settings_reader(peer_cpu: usize) !{unsafe} {
+private fn peer_settings_reader(peer_cpu: usize) {
     let mut settings: [u8; 36];
     let mut buffer: [u8; 1];
     if (peer_settings_pin(peer_cpu) == false) {
@@ -140,7 +140,7 @@ private fn peer_settings_reader(peer_cpu: usize) !{unsafe} {
     svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
-fn peer_settings() !{unsafe} {
+fn peer_settings() {
     let mut saved: [u8; 36];
     let mut raw: [u8; 36];
     let peer_cpu: usize = svc5_plain(

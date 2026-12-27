@@ -97,7 +97,7 @@ must_use variant FreelistPopProbeBeginResult {
 }
 
 private fn freelist_pop_pending_new(head: usize @ pending)
-        -> FreelistPopPending[pending] !{unsafe} {
+        -> FreelistPopPending[pending] {
     // The head that the begin read.
     let mut value: FreelistPopPending[pending] = unsafe { { head } };
     return value;
@@ -111,7 +111,7 @@ private linear struct FreelistOwner[allocation: usize] {
 // Unsafe: the caller shows that the list gave `index` away under `generation` and
 // that no other owner of it lives.
 unsafe fn freelist_owner_new(index: usize, generation: usize @ allocation)
-        -> FreelistOwner[allocation] !{unsafe} {
+        -> FreelistOwner[allocation] {
     // The caller's condition.
     let mut owner: FreelistOwner[allocation] = unsafe { { index, generation } };
     return owner;
@@ -200,7 +200,7 @@ private fn freelist_core_insert_begin(core: &mut FreelistCore(N))
 private unsafe fn freelist_core_insert_commit(
         core: &mut FreelistCore(N),
         pending: sink FreelistPopPending[pending_head])
-        -> FreelistPopResult !{allocates, unsafe} {
+        -> FreelistPopResult !{allocates} {
     let head: usize = pending.head;
     if (core.next_generation == 0) {
         return FreelistPopResult::Exhausted;
@@ -222,7 +222,7 @@ private unsafe fn freelist_core_insert_commit(
 // Ordinary insertion keeps the head and its storage in one checked borrow.
 // Only the deliberate contention probe below splits capture from commit.
 fn freelist_core_insert(core: borrow uninit &mut FreelistCore(N)) -> FreelistPopResult
-        !{allocates, unsafe}
+        !{allocates}
         requires init_links(core.next_free, core.free_head)
         requires init(core.next_generation)
         ensures init_links(core.next_free, core.free_head) {
@@ -243,7 +243,7 @@ fn freelist_core_insert(core: borrow uninit &mut FreelistCore(N)) -> FreelistPop
 // linear pending value still makes commit or cancel mandatory on every path.
 // The type does not carry the originating core; see the commit.
 fn freelist_core_insert_probe_begin(core: &mut FreelistCore(N))
-        -> FreelistPopProbeBeginResult !{unsafe} {
+        -> FreelistPopProbeBeginResult {
     return freelist_core_insert_begin(core);
 }
 
@@ -251,13 +251,13 @@ fn freelist_core_insert_probe_begin(core: &mut FreelistCore(N))
 unsafe fn freelist_core_insert_probe_commit(
         core: &mut FreelistCore(N),
         pending: sink FreelistPopPending[pending_head])
-        -> FreelistPopResult !{allocates, unsafe} {
+        -> FreelistPopResult !{allocates} {
     // The caller's condition, passed on.
     return unsafe { freelist_core_insert_commit(core, pending) };
 }
 
 fn freelist_core_insert_probe_cancel(
-        pending: sink FreelistPopPending[pending_head]) !{unsafe} {}
+        pending: sink FreelistPopPending[pending_head]) {}
 
 // GitHub issue #1241: test-only. Moves the counter near its limit so a native
 // fixture reaches the last generation; 0 is refused, as is lowering it (an

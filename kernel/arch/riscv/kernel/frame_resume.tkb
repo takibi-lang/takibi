@@ -10,12 +10,12 @@ use "kernel/arch/riscv/kernel/frame_ref.tkb";
 const FRAME_SAVED_STATE_WORD: usize = 32;
 
 // Where the frame resumes: sepc.
-inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize {
     return frame_sepc(frame);
 }
 
 // The saved processor state the resume restores: sstatus.
-inline fn frame_saved_state(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+inline fn frame_saved_state(frame: borrow FrameRef[process, level]) -> usize {
     static_assert(offsetof(TrapFrame, sstatus) == FRAME_SAVED_STATE_WORD * sizeof(usize),
                   "FRAME_SAVED_STATE_WORD names TrapFrame's sstatus word");
     return frame_sstatus(frame);

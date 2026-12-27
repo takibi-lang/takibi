@@ -36,14 +36,14 @@ const MOVECOST_LINE: usize = 64;
 const MOVECOST_LINES: usize = 4096;
 const MOVECOST_ROUNDS: usize = 8;
 
-private fn movecost_fail(line: borrow []const u8) !{unsafe} {
+private fn movecost_fail(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
-private fn movecost_pin(cpu: usize) -> bool !{unsafe} {
+private fn movecost_pin(cpu: usize) -> bool {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
@@ -72,7 +72,7 @@ private fn movecost_measured_pass(set: borrow [u8; 262144..], round: usize,
                       round, cold, 0) == 1;
 }
 
-fn movecost_probe() !{unsafe} {
+fn movecost_probe() {
     // The two highest-numbered online CPUs: 1 and 0 on two-vCPU QEMU,
     // 3 and 2 on the board, where neither is core 0.
     let mut mask: [u8; 8];

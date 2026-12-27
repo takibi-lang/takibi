@@ -132,13 +132,13 @@ private let mut kernel_log_meta: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 private let mut kernel_log_head: AtomicU64;
 
 // The full head now: an acquire load, as kernel_log_observe.
-private fn kernel_log_head_now() -> u64 !{unsafe} {
+private fn kernel_log_head_now() -> u64 {
     return atomic_u64_load(&kernel_log_head);
 }
 
 // The head's low usize bits: the sequence as slots, state words and the
 // boot probes use it.
-private fn kernel_log_head_low() -> usize !{unsafe} {
+private fn kernel_log_head_low() -> usize {
     return kernel_log_head_now() as usize;
 }
 // Sequences a writer gave up (refused or discarded): the writer's report of
@@ -175,7 +175,7 @@ linear struct KernelLogSnapshotGuard[lock: addr] { private held: usize; }
 
 // The first holder claims the storage.
 fn kernel_log_snapshot_take() -> KernelLogSnapshotGuard[&kernel_log_snapshot_lock]
-        !{unsafe, may_block, acquires_lock_30_log_snapshot, lock_guard_30_log_snapshot} {
+        !{may_block, acquires_lock_30_log_snapshot, lock_guard_30_log_snapshot} {
     task_mutex_acquire(&kernel_log_snapshot_lock);
     // The lock was taken just above.
     let mut guard: KernelLogSnapshotGuard[&kernel_log_snapshot_lock] = unsafe { { 1 } };
@@ -187,7 +187,7 @@ fn kernel_log_snapshot_take() -> KernelLogSnapshotGuard[&kernel_log_snapshot_loc
 // keeps the actual BootPhase borrowed through the snapshot operations.
 fn kernel_log_snapshot_take_boot(phase: borrow BootPhase[boot])
         -> KernelLogSnapshotGuard[&kernel_log_snapshot_lock] @ boot
-        !{unsafe, acquires_lock_30_log_snapshot, lock_guard_30_log_snapshot} {
+        !{acquires_lock_30_log_snapshot, lock_guard_30_log_snapshot} {
     task_mutex_acquire_boot(&kernel_log_snapshot_lock, phase);
     // The lock was taken just above.
     let mut guard: KernelLogSnapshotGuard[&kernel_log_snapshot_lock] = unsafe { { 1 } };
@@ -215,16 +215,16 @@ fn kernel_log_snapshot_give(guard: sink KernelLogSnapshotGuard[&kernel_log_snaps
 }
 
 // The head's compare-swap, acq_rel as every compare-swap of the ring.
-private fn kernel_log_head_advance(expected: u64, by: usize) -> CasU64 !{unsafe} {
+private fn kernel_log_head_advance(expected: u64, by: usize) -> CasU64 {
     return atomic_u64_advance_acq_rel(&kernel_log_head, expected, by as u64);
 }
 
 // The word stores and loads the protocol above is made of.
-private fn kernel_log_publish(word: &AtomicWord, value: usize) !{unsafe} {
+private fn kernel_log_publish(word: &AtomicWord, value: usize) {
     atomic_word_store(word, value);
 }
 
-private fn kernel_log_observe(word: &AtomicWord) -> usize !{unsafe} {
+private fn kernel_log_observe(word: &AtomicWord) -> usize {
     return atomic_word_load(word);
 }
 
@@ -331,7 +331,7 @@ private fn kernel_log_seq_is(word: usize, seq: usize) -> bool {
 // the caller records the Refuse once the claimed slots are discarded, which
 // LogRing.tla does in the same step.
 private fn kernel_log_claim(first: usize, index: usize, span: usize)
-        -> (bool, usize, u64) !{unsafe} {
+        -> (bool, usize, u64) {
     let seq: usize = first + index;
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
     let seen_at: u64 = log_ring_trace_t0();
@@ -357,7 +357,7 @@ private fn kernel_log_claim(first: usize, index: usize, span: usize)
 // Reserved -> Discarded for the first `claimed` slots of a record this writer
 // holds. Nobody else changes a Reserved slot, so each swap succeeds; one that
 // does not is counted as a lost commit.
-private fn kernel_log_discard_slots(first: usize, claimed: usize) !{unsafe} {
+private fn kernel_log_discard_slots(first: usize, claimed: usize) {
     for index: usize in 0..<KERNEL_LOG_RECORD_SLOTS {
         if (index < claimed) {
             let seq: usize = first + index;
@@ -375,7 +375,7 @@ private fn kernel_log_discard_slots(first: usize, claimed: usize) !{unsafe} {
 }
 
 // A writer's own report of the sequences it gave up.
-private fn kernel_log_note_given_up(first: usize, span: usize) !{unsafe} {
+private fn kernel_log_note_given_up(first: usize, span: usize) {
     atomic_word_fetch_add(&kernel_log_discarded, span);
     kernel_log_publish(&kernel_log_last_discarded, first + 1);
 }
@@ -383,7 +383,7 @@ private fn kernel_log_note_given_up(first: usize, span: usize) !{unsafe} {
 // LogRing.tla Reserve, then Claim or Refuse for each slot. One compare-swap
 // on the head takes `span` sequences; another writer moving the head first is
 // retried from the value that swap observed.
-private fn kernel_log_reserve(span: usize) -> KernelLogReserve !{unsafe} {
+private fn kernel_log_reserve(span: usize) -> KernelLogReserve {
     if (span == 0 || span > KERNEL_LOG_RECORD_SLOTS) {
         return KernelLogReserve::Refused;
     }
@@ -478,7 +478,7 @@ private fn kernel_log_core_here() -> {0..<KERNEL_MAX_CORES as usize} {
 // the first slot's tick and metadata. Each store is a release (see the top of
 // this file); nothing here is visible until kernel_log_commit.
 private fn kernel_log_write(token: borrow LogReservation[0],
-                            cpu: CpuHere) !{unsafe} {
+                            cpu: CpuHere) {
     let length: usize = kernel_log_core_state[cpu].length;
     // LogRing.tla Write is per slot; the last slot's Write ends with the
     // tick and metadata stores.
@@ -534,7 +534,7 @@ private fn kernel_log_write(token: borrow LogReservation[0],
 // LogRing.tla Commit (and CommitLost): release compare-swap each slot from
 // Reserved to Committed, continuations first and the first slot last, so a
 // reader that finds the first slot Committed finds every continuation so.
-private fn kernel_log_commit(token: sink LogReservation[0]) !{unsafe} {
+private fn kernel_log_commit(token: sink LogReservation[0]) {
     for step: usize in 0..<KERNEL_LOG_RECORD_SLOTS {
         if (step < token.span) {
             let index: usize = token.span - 1 - step;
@@ -560,7 +560,7 @@ private fn kernel_log_commit(token: sink LogReservation[0]) !{unsafe} {
 
 // Give a reservation up: its slots become Discarded and its sequences are
 // counted with the refused ones, so a reader skips them as reported.
-private fn kernel_log_discard(token: sink LogReservation[0]) !{unsafe} {
+private fn kernel_log_discard(token: sink LogReservation[0]) {
     kernel_log_discard_slots(token.seq, token.span);
     kernel_log_note_given_up(token.seq, token.span);
 }
@@ -569,7 +569,7 @@ private fn kernel_log_discard(token: sink LogReservation[0]) !{unsafe} {
 // (KernelLogCoreState.wire), goes to the UART
 // (kernel_log_emit_line). A refusal is already counted, and the UART still
 // gets the text: losing a record never loses console output.
-private fn kernel_log_retain_line(cpu: CpuHere) !{unsafe} {
+private fn kernel_log_retain_line(cpu: CpuHere) {
     let length: usize = kernel_log_core_state[cpu].length;
     if (length == 0) { return; }
     let span: usize = (length + KERNEL_LOG_SLOT_BYTES - 1) / KERNEL_LOG_SLOT_BYTES;
@@ -657,7 +657,7 @@ private fn kernel_log_end_fragment_here(cpu: CpuHere) {
 // next record, marked as a continuation, so nothing is truncated.
 // `wire` counts for a line's first byte only.
 private fn kernel_log_stage_byte(cpu: CpuHere, owner: usize, value: u8,
-                                 wire: bool) -> bool !{unsafe} {
+                                 wire: bool) -> bool {
     if (kernel_log_core_state[cpu].active && kernel_log_core_state[cpu].owner != owner) {
         kernel_log_cut_line(cpu);
     }
@@ -691,7 +691,7 @@ private fn kernel_log_stage_byte(cpu: CpuHere, owner: usize, value: u8,
 // The staged piece goes out as a record of its own, ending in a newline, so
 // nothing the next writer stages joins it (#1159, as Linux's pr_cont). Its
 // writer, if it comes back, starts a new record.
-private fn kernel_log_cut_line(cpu: CpuHere) !{unsafe} {
+private fn kernel_log_cut_line(cpu: CpuHere) {
     let length: usize = kernel_log_core_state[cpu].length;
     if (length < KERNEL_LOG_LINE_BYTES) {
         let safe_length: {0..<KERNEL_LOG_LINE_BYTES as usize} = length;
@@ -912,12 +912,12 @@ const KERNEL_CONSOLE_TERMINAL: usize = 0x10000;
 private let mut kernel_log_tx_armed: AtomicWord;
 private let mut kernel_console_owner: AtomicWord;
 
-fn kernel_log_tx_is_live() -> bool !{unsafe} {
+fn kernel_log_tx_is_live() -> bool {
     return atomic_word_load(&kernel_log_tx_armed) != 0 &&
         atomic_word_load(&kernel_console_owner) == 0;
 }
 
-fn kernel_log_tx_activate() !{unsafe} {
+fn kernel_log_tx_activate() {
     let guard = console_lock();
     atomic_word_store(&kernel_log_tx_armed, 1);
     if (kernel_log_tx_flow_is_pending()) { uart_tx_irq_enable(); }
@@ -926,7 +926,7 @@ fn kernel_log_tx_activate() !{unsafe} {
 
 // kernel_log_init's half: the boot probe that enters the emergency on
 // purpose is followed by a re-init, which must give the console back.
-private fn kernel_log_tx_ownership_reset() !{unsafe} {
+private fn kernel_log_tx_ownership_reset() {
     atomic_word_store(&kernel_log_tx_armed, 0);
     atomic_word_store(&kernel_console_owner, 0);
 }
@@ -968,7 +968,7 @@ private fn kernel_console_owner_word(priority: usize) -> usize {
 
 // Every priority but the debugger's is a path that never gives the console
 // back.
-fn kernel_log_tx_stand_down(priority: usize) -> KernelLogTxStandDown !{unsafe} {
+fn kernel_log_tx_stand_down(priority: usize) -> KernelLogTxStandDown {
     match kernel_log_tx_take_owner(priority) {
         KernelLogTxStandDown::Took(found) => {
             uart_tx_flush();
@@ -982,8 +982,7 @@ fn kernel_log_tx_stand_down(priority: usize) -> KernelLogTxStandDown !{unsafe} {
 // the debug stop. A held core may own the console lock, so the queue drains
 // only if the lock is free now (uart_tx_flush_stopped). Every later byte
 // this side writes goes straight to the FIFO (uart_debug_putc).
-fn kernel_log_tx_stand_down_stopped(priority: usize) -> KernelLogTxStandDown
-        !{unsafe} {
+fn kernel_log_tx_stand_down_stopped(priority: usize) -> KernelLogTxStandDown {
     match kernel_log_tx_take_owner(priority) {
         KernelLogTxStandDown::Took(found) => {
             uart_tx_flush_stopped();
@@ -995,7 +994,7 @@ fn kernel_log_tx_stand_down_stopped(priority: usize) -> KernelLogTxStandDown
 
 // The ownership half both share: compare-exchanges only, no lock.
 private fn kernel_log_tx_take_owner(priority: usize)
-        -> KernelLogTxStandDown !{unsafe} {
+        -> KernelLogTxStandDown {
     let mine: usize = kernel_console_owner_word(priority);
     let mut terminal: usize = KERNEL_CONSOLE_TERMINAL;
     if (priority == KERNEL_CONSOLE_PRIORITY_DEBUGGER) { terminal = 0; }
@@ -1031,7 +1030,7 @@ private fn kernel_log_tx_take_owner(priority: usize)
 // not claim the guarded queue is a coherent snapshot. A pre-publication
 // producer finishes its ordinary kick when resumed. Never take its lock.
 fn kernel_log_tx_resume(stopped: borrow MachineStopped[&kernel_world_stop],
-                         previous: KernelLogTxStandDown, priority: usize) !{unsafe} {
+                         previous: KernelLogTxStandDown, priority: usize) {
     match previous {
         KernelLogTxStandDown::Took(found) => {
             let mine: usize = kernel_console_owner_word(priority);
@@ -1210,7 +1209,7 @@ private fn kernel_log_tx_pop(guard: borrow ConsoleGuard[&console_tx_lock])
 // Wait out the FIFO and write. This is what every byte cost before the queue
 // existed, and it is still the whole story for early boot, for DDB, and for a
 // queue that has filled.
-private fn uart_tx_spin_store(c: u8) !{unsafe} {
+private fn uart_tx_spin_store(c: u8) {
     let guard = console_lock();
     let spin_from: u64 = counter_read();
     while (uart_tx_fifo_full()) { }
@@ -1222,7 +1221,7 @@ private fn uart_tx_spin_store(c: u8) !{unsafe} {
 
 // The same under a hold the caller already has, for a whole line.
 private fn uart_tx_spin_store_locked(guard: borrow ConsoleGuard[&console_tx_lock],
-                                     c: u8) !{unsafe} {
+                                     c: u8) {
     let spin_from: u64 = counter_read();
     while (uart_tx_fifo_full()) { }
     kernel_log_note_tx_spin(counter_read() - spin_from);
@@ -1240,7 +1239,7 @@ private fn uart_tx_spin_store_locked(guard: borrow ConsoleGuard[&console_tx_lock
 // and echo admission update them, and a signal flush does not roll them
 // back. Keep that same accounting for each changed request, including a
 // configured printable/CR START or STOP even when pending requests coalesce.
-fn kernel_log_terminal_flow_request() !{unsafe} {
+fn kernel_log_terminal_flow_request() {
     let guard = console_lock();
     let wanted: bool = terminal_input_flow_requested();
     let mut control: u8 = terminal_flow_control_byte(false);
@@ -1362,7 +1361,7 @@ private fn uart_terminal_output_pending_locked(
            kernel_log_tx_flow_is_pending();
 }
 
-fn uart_terminal_resume_output() !{unsafe} {
+fn uart_terminal_resume_output() {
     let guard = console_lock();
     if (terminal_output_paused() == false) {
         uart_tx_drain_into_fifo(guard);
@@ -1377,7 +1376,7 @@ fn uart_terminal_resume_output() !{unsafe} {
 // space or invokes the logging policy. Masking console-guard acquisition is
 // permitted in an IRQ; no_handler_lock and may_block remain forbidden.
 private fn uart_tx_drain_into_fifo(
-        guard: borrow ConsoleGuard[&console_tx_lock]) !{unsafe} {
+        guard: borrow ConsoleGuard[&console_tx_lock]) {
     uart_tx_drain_into_fifo_mode(guard, false);
 }
 
@@ -1385,7 +1384,7 @@ private fn uart_tx_drain_into_fifo(
 // turn the interrupt off when there is nothing more to send. The lock is let go
 // BEFORE the caller (uart_irq_service) takes the run lock to wake a sleeping
 // writer -- never across it (kernel/models/ConsoleTx.tla, NESTED).
-fn uart_tx_service() !{unsafe} {
+fn uart_tx_service() {
     let guard = console_lock();
     if (kernel_log_tx_is_live() == false) {
         uart_tx_irq_disable();
@@ -1424,7 +1423,7 @@ private fn kernel_log_tx_writer_room_locked(
 
 // Fatal/DDB flushes must remain available even after a user sent XOFF.
 private fn uart_tx_drain_into_fifo_force(
-        guard: borrow ConsoleGuard[&console_tx_lock]) !{unsafe} {
+        guard: borrow ConsoleGuard[&console_tx_lock]) {
     uart_tx_drain_into_fifo_mode(guard, true);
 }
 
@@ -1432,7 +1431,7 @@ private fn uart_tx_drain_into_fifo_force(
 // holds the guard while making room cannot wait for a TX handler to take
 // that same guard. Every store still first checks physical FIFO room.
 private fn uart_tx_drain_into_fifo_mode(
-        guard: borrow ConsoleGuard[&console_tx_lock], force: bool) !{unsafe} {
+        guard: borrow ConsoleGuard[&console_tx_lock], force: bool) {
     if (force == false && kernel_log_tx_is_live() == false) { return; }
     let room_before: bool = kernel_log_tx_writer_room_locked(guard);
     let mut draining: bool = true;
@@ -1462,7 +1461,7 @@ private fn uart_tx_drain_into_fifo_mode(
     if (atomic_word_load(&kernel_log_tx_writer_wake_owed) != 0) { uart_tx_irq_enable(); }
 }
 
-fn uart_putc(c: u8) !{logs, unsafe} {
+fn uart_putc(c: u8) !{logs} {
     if (kernel_log_core_is_emergency()) {
         uart_debug_putc(c);
         return;
@@ -1483,7 +1482,7 @@ private fn kernel_log_column_note(value: u8) {
 
 // One byte from any CPU onto the wire, queued or spun; uart_putc without
 // the retained log's capture.
-private fn uart_wire_byte(c: u8) !{logs, unsafe} {
+private fn uart_wire_byte(c: u8) !{logs} {
     kernel_log_note_tx_byte();
     // The paused queue belongs to terminal writes. Kernel diagnostics and
     // terminal flow-control bytes remain usable without draining that queue.
@@ -1559,7 +1558,7 @@ const KERNEL_LOG_TX_DDB_ECHO_PENDING: usize = 1;
 const KERNEL_LOG_TX_DDB_TXIM: usize = 2;
 const KERNEL_LOG_TX_DDB_WAKE_OWED: usize = 4;
 
-fn kernel_log_tx_ddb_state() -> usize !{unsafe} {
+fn kernel_log_tx_ddb_state() -> usize {
     let mut state: usize = 0;
     if (terminal_echo_pending()) { state = state | KERNEL_LOG_TX_DDB_ECHO_PENDING; }
     if (uart_tx_irq_enabled()) { state = state | KERNEL_LOG_TX_DDB_TXIM; }
@@ -1617,7 +1616,7 @@ fn kernel_log_tx_writer_room() -> bool {
 // protocol is broken). Every CPU writes the ring, so these are the losses of
 // all of them, by sequence.
 #[test_only]
-fn kernel_log_ring_report() !{logs, unsafe} {
+fn kernel_log_ring_report() !{logs} {
     kernel_boot_log("kernel log: records=");
     uart_put_udec(kernel_log_head_low());
     kernel_boot_log(" discarded=");
@@ -1638,7 +1637,7 @@ fn kernel_log_ring_report() !{logs, unsafe} {
 // the caller spins byte by byte through uart_putc, which takes the lock itself.
 private fn uart_user_write_locked(
         guard: borrow ConsoleGuard[&console_tx_lock], bytes: borrow []const u8)
-        -> (usize, bool) !{unsafe} {
+        -> (usize, bool) {
     if (terminal_output_paused()) { return (0, false); }
     if (terminal_echo_pending()) { return (0, false); }
     let mut taken: usize = 0;
@@ -1665,7 +1664,7 @@ private fn uart_user_write_locked(
 // byte gets the bookkeeping uart_putc gives it, in the same order, and a byte
 // is only counted once it is certain to be queued, so the one a full queue
 // turns away is counted when the retried write takes it.
-fn uart_user_write(bytes: borrow []const u8) -> usize !{logs, unsafe} {
+fn uart_user_write(bytes: borrow []const u8) -> usize !{logs} {
     if (terminal_output_paused()) { return 0; }
     if (terminal_echo_pending()) { return 0; }
     if (kernel_log_tx_is_live() == false) {
@@ -1710,7 +1709,7 @@ fn uart_user_write_sleep_total() -> usize {
 // GitHub issue #920: uart_tx_flush after the debug stop. The queue drains
 // only if the console lock is free; a held core may own it, and then what it
 // queued stays queued and goes out after the machine resumes.
-fn uart_tx_flush_stopped() !{unsafe} {
+fn uart_tx_flush_stopped() {
     match console_try_lock() {
         ConsoleTry::Busy => { uart_tx_irq_disable(); }
         ConsoleTry::Taken(guard) => {
@@ -1724,7 +1723,7 @@ fn uart_tx_flush_stopped() !{unsafe} {
     }
 }
 
-fn uart_tx_flush() !{unsafe} {
+fn uart_tx_flush() {
     let guard = console_lock();
     while (uart_terminal_output_pending_locked(guard)) {
         while (uart_tx_fifo_full()) { }
@@ -1739,7 +1738,7 @@ fn uart_tx_flush() !{unsafe} {
 // into its own state, one byte per preempt_off region, so no lock is taken
 // here; the line takes the console lock once, when it is written out. Where the
 // region cannot be minted (early boot, a stopping path) no task can switch.
-fn kernel_log_capture_uart_byte(value: u8) -> bool !{unsafe} {
+fn kernel_log_capture_uart_byte(value: u8) -> bool {
     let mut direct: bool = true;
     preempt_off (cpu) {
         direct = kernel_log_capture_here(cpu, value, true);
@@ -1751,7 +1750,7 @@ fn kernel_log_capture_uart_byte(value: u8) -> bool !{unsafe} {
     return direct;
 }
 
-private fn kernel_log_capture_here(cpu: CpuHere, value: u8, wire: bool) -> bool !{unsafe} {
+private fn kernel_log_capture_here(cpu: CpuHere, value: u8, wire: bool) -> bool {
     let core: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
     if ((atomic_word_load(&kernel_log_emergency[core]) != 0) ||
         kernel_log_core_state[cpu].capturing == false) {
@@ -1774,7 +1773,7 @@ private fn kernel_log_core_is_emergency() -> bool {
 // Otherwise the hold waits, with the lock let go, until the queue has room
 // for the whole line or is empty; only a line longer than the queue then
 // waits out the FIFO inside the hold, for the part that does not fit.
-private fn kernel_log_emit_line(cpu: CpuHere) !{unsafe} {
+private fn kernel_log_emit_line(cpu: CpuHere) {
     let length: usize = kernel_log_core_state[cpu].length;
     if (kernel_log_tx_is_live() == false || terminal_output_paused()) {
         let guard = console_lock();
@@ -1818,7 +1817,7 @@ private fn kernel_log_emit_line(cpu: CpuHere) !{unsafe} {
 // One byte of a line into the queue, making room by waiting out the FIFO
 // when the queue is full -- only reached by a line longer than the queue.
 private fn kernel_log_emit_byte_locked(guard: borrow ConsoleGuard[&console_tx_lock],
-                                       value: u8) !{unsafe} {
+                                       value: u8) {
     while (kernel_log_tx_full(guard)) {
         while (uart_tx_fifo_full()) { }
         uart_tx_drain_into_fifo_force(guard);
@@ -1858,7 +1857,7 @@ private let mut kernel_log_peer_probe_emitted: [AtomicWord; KERNEL_MAX_CORES];
 // runs in each secondary's ordinary loop, and its lines go through the same
 // reservation token as core 0's: the probe is what shows a peer writing the
 // ring directly (#613 slice 5).
-fn kernel_log_peer_probe_step() !{logs, unsafe} {
+fn kernel_log_peer_probe_step() !{logs} {
     let core: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
     #[expect(fixed_core, reason = "the peer probe runs on secondaries only")]
     if (core == 0) { return; }
@@ -1904,20 +1903,20 @@ private let mut kernel_log_peer_console_probe_turn: AtomicWord;
 
 // Core 0: give the turn to `cpu`, or take it back with 0.
 #[test_only]
-fn kernel_log_peer_console_probe_arm(cpu: usize) !{unsafe} {
+fn kernel_log_peer_console_probe_arm(cpu: usize) {
     atomic_word_store(&kernel_log_peer_console_probe_turn, cpu);
 }
 
 // Core 0: whether `cpu` has had all four records admitted whole.
 #[test_only]
 fn kernel_log_peer_console_probe_done(cpu: {0..<KERNEL_MAX_CORES as usize})
-        -> bool !{unsafe} {
+        -> bool {
     return atomic_word_load(&kernel_log_peer_console_probe_sent[cpu]) >=
                KERNEL_LOG_PEER_CONSOLE_PROBE_LINES;
 }
 
 private fn kernel_log_peer_console_probe_step(
-        core: {0..<KERNEL_MAX_CORES as usize}) !{logs, unsafe} {
+        core: {0..<KERNEL_MAX_CORES as usize}) !{logs} {
     if (atomic_word_load(&kernel_log_peer_console_probe_turn) != core) { return; }
     let sent: usize = atomic_word_load(&kernel_log_peer_console_probe_sent[core]);
     if (sent >= KERNEL_LOG_PEER_CONSOLE_PROBE_LINES) { return; }
@@ -2032,7 +2031,7 @@ must_use variant KernelLogSlotView {
 }
 
 // LogRing.tla ReadHead's load: the first slot of sequence `seq`.
-private fn kernel_log_slot_load(seq: usize) -> usize !{unsafe} {
+private fn kernel_log_slot_load(seq: usize) -> usize {
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
     return kernel_log_observe(&kernel_log_slots[slot]);
 }
@@ -2056,7 +2055,7 @@ private fn kernel_log_slot_view(seq: usize, word: usize) -> KernelLogSlotView {
 
 // LogRing.tla HeadCheck's re-load: what the first slot holds now. The copy
 // is kept only when it is still what was seen (kernel_log_still).
-private fn kernel_log_reload(seen: KernelLogUnvalidated) -> usize !{unsafe} {
+private fn kernel_log_reload(seen: KernelLogUnvalidated) -> usize {
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seen.seq);
     return kernel_log_observe(&kernel_log_slots[slot]);
 }
@@ -2067,7 +2066,7 @@ private fn kernel_log_still(seen: KernelLogUnvalidated, now: usize) -> bool {
 
 // LogRing.tla HeadCopy's first load: the owner word of a slot, after the
 // acquire of its state word.
-private fn kernel_log_owner_load(seq: usize) -> usize !{unsafe} {
+private fn kernel_log_owner_load(seq: usize) -> usize {
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
     return kernel_log_observe(&kernel_log_owner[slot]);
 }
@@ -2086,7 +2085,7 @@ must_use variant KernelLogRecordCopy {
 // the read started from): the head now is more than one ring past it. The
 // bound is the 64-bit head's: it does not wrap, so the full sequence is
 // end_full - (end - seq) and the distance is exact.
-private fn kernel_log_overtaken(seq: usize, end: usize, end_full: u64) -> bool !{unsafe} {
+private fn kernel_log_overtaken(seq: usize, end: usize, end_full: u64) -> bool {
     let seq_full: u64 = end_full - ((end - seq) as u64);
     // No older than the read's own start (LogRingHead.tla's backwards check).
     let now: u64 = atomic_u64_load_since(&kernel_log_head, end_full);
@@ -2096,7 +2095,7 @@ private fn kernel_log_overtaken(seq: usize, end: usize, end_full: u64) -> bool !
 // Copy the first `count` bytes of slot `slot` into the snapshot.
 private fn kernel_log_copy_slot_text(snapshot: borrow &mut KernelLogSnapshot, slot: {0..<KERNEL_LOG_SLOT_COUNT as usize},
                                      count: usize, record: usize,
-                                     overwrite_mid_copy: bool) !{unsafe} {
+                                     overwrite_mid_copy: bool) {
     for byte_index: usize in 0..<KERNEL_LOG_SLOT_BYTES {
         if (byte_index < count) {
             let word_index: usize = slot * KERNEL_LOG_SLOT_WORDS + byte_index / KERNEL_LOG_WORD_BYTES;
@@ -2123,7 +2122,7 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
                                       reader: borrow &mut LogRingTraceReader,
                                       seq: usize, end: usize, end_full: u64,
                                       second_check: bool, overwrite_mid_copy: bool)
-        -> KernelLogRecordCopy !{unsafe} {
+        -> KernelLogRecordCopy {
     let mark: usize = snapshot.length;
     // Each load below is stamped for log_ring_trace.tkb, which records it
     // only inside a window (`at` is 0 otherwise).
@@ -2265,7 +2264,7 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
 // while this copied them, and records their writers gave up are each
 // reported explicitly instead of being presented as complete history.
 fn kernel_log_snapshot_build(guard: borrow KernelLogSnapshotGuard[&kernel_log_snapshot_lock])
-        -> usize !{unsafe} {
+        -> usize {
     return kernel_log_snapshot_build_from(guard, 0, false);
 }
 
@@ -2276,7 +2275,7 @@ fn kernel_log_snapshot_build(guard: borrow KernelLogSnapshotGuard[&kernel_log_sn
 // reported as overwritten, and that snapshot is never shown. `traced`: this
 // read is the one the open trace window records.
 fn kernel_log_snapshot_build_from(guard: borrow KernelLogSnapshotGuard[&kernel_log_snapshot_lock],
-                                  floor: usize, traced: bool) -> usize !{unsafe} {
+                                  floor: usize, traced: bool) -> usize {
     let length: usize = match place_borrow(guard, kernel_log_snapshot_store.state) {
         Place::Empty => { 0 }
         Place::Full(states) => {
@@ -2287,7 +2286,7 @@ fn kernel_log_snapshot_build_from(guard: borrow KernelLogSnapshotGuard[&kernel_l
 }
 
 private fn kernel_log_snapshot_fill(snapshot: borrow &mut KernelLogSnapshot, floor: usize,
-                                    traced: bool) -> usize !{unsafe} {
+                                    traced: bool) -> usize {
     let mut reader: LogRingTraceReader = { traced, false, 0 };
     snapshot.length = 0;
     // GitHub issue #1585: the full head once; the sequences below are its
@@ -2400,11 +2399,11 @@ must_use variant KernelLogRawSlot {
     Absent;
 }
 
-fn kernel_log_raw_head() -> usize !{unsafe} {
+fn kernel_log_raw_head() -> usize {
     return kernel_log_head_low();
 }
 
-fn kernel_log_raw_discarded() -> usize !{unsafe} {
+fn kernel_log_raw_discarded() -> usize {
     return kernel_log_observe(&kernel_log_discarded);
 }
 
@@ -2439,7 +2438,7 @@ fn kernel_log_raw_owner_word(cpu: usize) -> usize {
     return kernel_log_owner_word(1, cpu);
 }
 
-fn kernel_log_raw_slot(seq: usize) -> KernelLogRawSlot !{unsafe} {
+fn kernel_log_raw_slot(seq: usize) -> KernelLogRawSlot {
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
     let length: usize = kernel_log_observe(&kernel_log_meta[slot]) &
         KERNEL_LOG_META_LENGTH_MASK;
@@ -2464,7 +2463,7 @@ fn kernel_log_raw_staged_byte(stopped: borrow MachineStopped[&kernel_world_stop]
 }
 
 // Byte `index` of the record that begins at `seq`; 0 past the slots.
-fn kernel_log_raw_text_byte(seq: usize, index: usize) -> u8 !{unsafe} {
+fn kernel_log_raw_text_byte(seq: usize, index: usize) -> u8 {
     if (index >= KERNEL_LOG_LINE_BYTES) { return 0; }
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} =
         kernel_log_slot_of(seq + index / KERNEL_LOG_SLOT_BYTES);
@@ -2478,7 +2477,7 @@ fn kernel_log_raw_text_byte(seq: usize, index: usize) -> u8 !{unsafe} {
 
 // One byte of a line that is retained and never written to the UART: the
 // boot probes' lines and kernel_boot_log_only's.
-private fn kernel_log_only_byte(value: u8) -> bool !{unsafe} {
+private fn kernel_log_only_byte(value: u8) -> bool {
     let mut direct: bool = true;
     preempt_off (cpu) { direct = kernel_log_capture_here(cpu, value, false); }
     return direct;
@@ -2495,7 +2494,7 @@ private fn kernel_log_probe_record(byte: u8) {
 // The negative control's writer: core 0 retains records until `record`'s
 // slot has been taken over, each "bb\n", as a writer on another CPU would
 // during a peer's copy.
-private fn kernel_log_overwrite_slot_for_probe(record: usize) !{unsafe} {
+private fn kernel_log_overwrite_slot_for_probe(record: usize) {
     for step: usize in 0..<KERNEL_LOG_SLOT_COUNT {
         if (kernel_log_head_low() <=
             record + KERNEL_LOG_SLOT_COUNT) {
@@ -2507,7 +2506,7 @@ private fn kernel_log_overwrite_slot_for_probe(record: usize) !{unsafe} {
 // The boot probes' short views of the snapshot, each one guard hold.
 private fn kernel_log_probe_snapshot_record(phase: borrow BootPhase[boot], seq: usize, end: usize, second_check: bool,
                                             overwrite_mid_copy: bool)
-        -> KernelLogRecordCopy !{unsafe} {
+        -> KernelLogRecordCopy {
     let guard = kernel_log_snapshot_take_boot(phase);
     let mut reader: LogRingTraceReader = { false, false, 0 };
     let answer: KernelLogRecordCopy = match place_borrow(guard, kernel_log_snapshot_store.state) {
@@ -2556,7 +2555,7 @@ private fn kernel_log_probe_snapshot_byte(phase: borrow BootPhase[boot], index: 
 // not a silent skip. A two-slot record, then records until its head slot is
 // taken over but its continuation slot is not; the continuation's sequence
 // must come back Lost(1), and the snapshot must name it on its loss line.
-private fn kernel_log_stray_continuation_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+private fn kernel_log_stray_continuation_probe(phase: borrow BootPhase[boot]) -> bool {
     let wide: usize = kernel_log_head_low();
     kernel_log_probe_line(118, KERNEL_LOG_SLOT_BYTES);
     if (kernel_log_probe_span(wide) != 2) { return false; }
@@ -2595,7 +2594,7 @@ private fn kernel_log_stray_continuation_probe(phase: borrow BootPhase[boot]) ->
 // byte. The checked reader must drop the record and leave nothing of it in
 // the snapshot; the reader that skips the re-check must return it torn --
 // 'a' then 'b' -- which is what the check exists to catch.
-private fn kernel_log_torn_read_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+private fn kernel_log_torn_read_probe(phase: borrow BootPhase[boot]) -> bool {
     kernel_log_probe_record(97);
     kernel_log_probe_snapshot_clear(phase);
     let checked_end: usize = kernel_log_head_low();
@@ -2619,12 +2618,12 @@ private fn kernel_log_torn_read_probe(phase: borrow BootPhase[boot]) -> bool !{u
 }
 
 // The span and metadata of the record that begins at `seq`, for the probe.
-private fn kernel_log_probe_span(seq: usize) -> usize !{unsafe} {
+private fn kernel_log_probe_span(seq: usize) -> usize {
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
     return kernel_log_owner_span(kernel_log_observe(&kernel_log_owner[slot]));
 }
 
-private fn kernel_log_probe_meta(seq: usize) -> usize !{unsafe} {
+private fn kernel_log_probe_meta(seq: usize) -> usize {
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
     return kernel_log_observe(&kernel_log_meta[slot]);
 }
@@ -2644,7 +2643,7 @@ private fn kernel_log_probe_line(byte: u8, count: usize) {
 // The two owners are injected, since nothing switches tasks this early: the
 // first piece must be its own record, marked cut and ended by a newline, and
 // the second writer's line must hold only its own text.
-private fn kernel_log_second_writer_probe() -> bool !{unsafe} {
+private fn kernel_log_second_writer_probe() -> bool {
     preempt_off (cpu) {
         kernel_log_begin_fragment_here(cpu);
         let start: usize = kernel_log_head_low();
@@ -2672,7 +2671,7 @@ private fn kernel_log_second_writer_probe() -> bool !{unsafe} {
 
 // GitHub issue #2322: a kernel_boot_log_only line with a number between its
 // fragments is one whole record, and not a byte of it reaches the UART.
-private fn kernel_log_only_probe() -> bool !{unsafe} {
+private fn kernel_log_only_probe() -> bool {
     let start: usize = kernel_log_head_low();
     let sent: usize = atomic_word_load(&kernel_log_tx_bytes);
     kernel_boot_log_only(bs"n");
@@ -2692,7 +2691,7 @@ private fn kernel_log_only_probe() -> bool !{unsafe} {
 // settings/request/queue/retirement APIs, but never stores a
 // fixture byte into the FIFO. Real UART delivery remains the termios lane's
 // verdict. BootPhase and the masked-IRQ check prevent a live fixture entry.
-private fn kernel_log_terminal_flow_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+private fn kernel_log_terminal_flow_probe(phase: borrow BootPhase[boot]) -> bool {
     if (irq_cpu_masked() == false || kernel_log_tx_is_live() ||
         terminal_output_paused() || terminal_input_flow_requested() ||
         terminal_flow_control_byte(false) != 0 || terminal_flow_control_byte(true) != 0 ||
@@ -2965,7 +2964,7 @@ private fn kernel_log_terminal_flow_probe(phase: borrow BootPhase[boot]) -> bool
 // longer than the stage split into a continuation record; and a fatal report
 // bypassing a partial line, which stays staged and invisible; and a line for
 // the retained log only.
-fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool {
     let flow_ok: bool = kernel_log_terminal_flow_probe(phase);
     static_assert(KERNEL_LOG_TEXT_WORDS ==
                   KERNEL_LOG_SLOT_COUNT * KERNEL_LOG_SLOT_WORDS,
@@ -3058,7 +3057,7 @@ fn kernel_log_storm_per_writer() -> usize {
 }
 
 #[test_only]
-private fn kernel_log_storm_digits(value: usize, width: usize) !{unsafe} {
+private fn kernel_log_storm_digits(value: usize, width: usize) {
     let mut place_values: [usize; 6] = { 100000, 10000, 1000, 100, 10, 1 };
     for position: usize in 0..<6 {
         let divisor: usize = place_values[position];
@@ -3076,7 +3075,7 @@ private fn kernel_log_storm_digits(value: usize, width: usize) !{unsafe} {
 // file's KERNEL_PREEMPTIBLE assert). The fixture reports refusal if the
 // CPU has no authority.
 #[test_only]
-fn kernel_log_storm_write(round: usize, index: usize) -> bool !{unsafe} {
+fn kernel_log_storm_write(round: usize, index: usize) -> bool {
     preempt_off (cpu) {
         return kernel_log_storm_write_here(cpu, round, index);
     } else {
@@ -3085,7 +3084,7 @@ fn kernel_log_storm_write(round: usize, index: usize) -> bool !{unsafe} {
 }
 
 #[test_only]
-private fn kernel_log_storm_write_here(cpu: CpuHere, round: usize, index: usize) -> bool !{unsafe} {
+private fn kernel_log_storm_write_here(cpu: CpuHere, round: usize, index: usize) -> bool {
     let core: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
     if ((atomic_word_load(&kernel_log_emergency[core]) != 0) || kernel_log_core_state[cpu].active) {
         return false;
@@ -3115,7 +3114,7 @@ fn kernel_log_storm_found_mask(cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize {
 }
 
 #[test_only]
-private fn kernel_log_storm_number(seq: usize, from: usize, width: usize) -> usize !{unsafe} {
+private fn kernel_log_storm_number(seq: usize, from: usize, width: usize) -> usize {
     let mut value: usize = 0;
     for position: usize in 0..<6 {
         if (position < width) {
@@ -3135,7 +3134,7 @@ private fn kernel_log_storm_number(seq: usize, from: usize, width: usize) -> usi
 // and new; 1: not a storm record; 2: a storm record that is wrong.
 #[test_only]
 private fn kernel_log_storm_check(seq: usize, cpu: usize, length: usize,
-                                  round: usize) -> usize !{unsafe} {
+                                  round: usize) -> usize {
     let prefix = bs"storm c";
     for byte: usize in 0..<7 {
         if (kernel_log_raw_text_byte(seq, byte) != prefix[byte]) { return 1; }
@@ -3162,7 +3161,7 @@ private fn kernel_log_storm_check(seq: usize, cpu: usize, length: usize,
 // wrong round, core, index or length, or repeated).
 #[test_only]
 fn kernel_log_storm_verify(start: usize, end: usize, round: usize)
-        -> (usize, usize, usize, usize, usize) !{unsafe} {
+        -> (usize, usize, usize, usize, usize) {
     let mut records: usize = 0;
     let mut foreign: usize = 0;
     let mut lost: usize = 0;
@@ -3216,7 +3215,7 @@ fn uart_put_hex(value: usize) {
 // and kernel/platform/rpi5/uart.tkb. That is the shape issue #470 was
 // made of -- two copies of platform-independent code in platform files,
 // free to drift, with only one of them read on any given boot.
-fn uart_puts(s: *u8) !{unsafe} {
+fn uart_puts(s: *u8) {
     // The callers pass string literals, which end in a NUL.
     while (unsafe { *s } != 0) {
         uart_putc(unsafe { *s });

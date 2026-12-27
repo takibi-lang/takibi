@@ -31,44 +31,44 @@ fn loan_backing_claim() {
         }
     }
 }
-fn loan_records() -> *LoanRecords !{unsafe} {
+fn loan_records() -> *LoanRecords {
     return unsafe { atomic_word_load(&loan_backing_address) as *LoanRecords };
 }
 private let mut loan_lock_word: AtomicWord;
 // One thread runs, so the lock is only a name.
-fn loan_acquire(word: &AtomicWord @ lock) -> LoanRunGuard[lock] !{unsafe} { return unsafe { view LoanRunGuard[lock] }; }
+fn loan_acquire(word: &AtomicWord @ lock) -> LoanRunGuard[lock] { return unsafe { view LoanRunGuard[lock] }; }
 fn loan_release(guard: sink LoanRunGuard[lock]) {}
-private fn loan_mint_owner(slot: {0..<2 as usize}, generation: usize @ g) -> LoanOwner[g] !{unsafe} {
+private fn loan_mint_owner(slot: {0..<2 as usize}, generation: usize @ g) -> LoanOwner[g] {
     // The caller compared the generation of the slot.
     let mut owner: LoanOwner[g] = unsafe { { slot, generation } }; return owner;
 }
-private fn loan_mint_running(slot: {0..<2 as usize} @ s, generation: usize) -> LoanRunning[s] !{unsafe} {
+private fn loan_mint_running(slot: {0..<2 as usize} @ s, generation: usize) -> LoanRunning[s] {
     // The caller compared the generation of the slot.
     let mut running: LoanRunning[s] = unsafe { { slot, generation } }; return running;
 }
-fn loan_lookup(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> LoanOwnerLookup !{unsafe} {
+fn loan_lookup(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> LoanOwnerLookup {
     // The table lives as long as the program.
     if (unsafe { loan_records().slots[handle.slot].generation } != handle.generation) { return LoanOwnerLookup::Stale; }
     return LoanOwnerLookup::Found(loan_mint_owner(handle.slot, handle.generation));
 }
-fn loan_locked(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> &mut LoanRecord @ lock !{unsafe} {
+fn loan_locked(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> &mut LoanRecord @ lock {
     return unsafe { &loan_records().slots[handle.slot] };
 }
-fn loan_owned(owner: borrow LoanOwner[g]) -> &mut LoanRecord @ g !{unsafe} { return unsafe { &loan_records().slots[owner.slot] }; }
-fn loan_running_record(running: borrow LoanRunning[s]) -> &mut LoanRecord @ s !{unsafe} {
+fn loan_owned(owner: borrow LoanOwner[g]) -> &mut LoanRecord @ g { return unsafe { &loan_records().slots[owner.slot] }; }
+fn loan_running_record(running: borrow LoanRunning[s]) -> &mut LoanRecord @ s {
     return unsafe { &loan_records().slots[running.slot] };
 }
-fn loan_remove_slot(guard: borrow LoanRunGuard[lock], slot: {0..<2 as usize}) !{unsafe, record_mutates_LoanRunGuard} {
+fn loan_remove_slot(guard: borrow LoanRunGuard[lock], slot: {0..<2 as usize}) !{record_mutates_LoanRunGuard} {
     // Raw writes (#2158): the records are globals of this single-threaded test.
     unsafe { loan_records().slots[slot].generation = 0; }
 }
 fn loan_owner_end(owner: sink LoanOwner[g]) {}
 fn loan_running_end(running: sink LoanRunning[s]) {}
-fn loan_remove(guard: borrow LoanRunGuard[lock], owner: sink LoanOwner[g]) !{unsafe, record_mutates_LoanOwner} {
+fn loan_remove(guard: borrow LoanRunGuard[lock], owner: sink LoanOwner[g]) !{record_mutates_LoanOwner} {
     unsafe { loan_records().slots[owner.slot].generation = 0; }
 }
 
-fn loan_fixture_reset() !{unsafe} {
+fn loan_fixture_reset() {
     loan_backing_claim();
     unsafe {
         loan_records().slots[0].generation = 7; loan_records().slots[0].value = 40;
@@ -141,20 +141,20 @@ fn transfer_backing_claim() {
         }
     }
 }
-fn transfer_record() -> *TransferBacking !{unsafe} {
+fn transfer_record() -> *TransferBacking {
     return unsafe { atomic_word_load(&transfer_backing_address) as *TransferBacking };
 }
 // The one record lives as long as the program.
-private inline fn live_new(generation: usize @ g) -> PoolLive[g] !{unsafe} { return unsafe { view PoolLive[g] }; }
+private inline fn live_new(generation: usize @ g) -> PoolLive[g] { return unsafe { view PoolLive[g] }; }
 // The one record lives as long as the program.
-private inline fn running_new(generation: usize @ g) -> Running[g] !{unsafe} { return unsafe { view Running[g] }; }
+private inline fn running_new(generation: usize @ g) -> Running[g] { return unsafe { view Running[g] }; }
 inline fn live_end(live: sink PoolLive[g]) {}
 inline fn running_end(running: sink Running[g]) {}
-private inline fn payload(live: borrow PoolLive[g]) -> &mut TransferRecord @ g !{unsafe} { return unsafe { &transfer_record().record }; }
+private inline fn payload(live: borrow PoolLive[g]) -> &mut TransferRecord @ g { return unsafe { &transfer_record().record }; }
 private inline fn transfer(source: borrow PoolLive[g], destination: borrow Running[g]) -> &mut TransferRecord @ g !{loan_transfer} {
     return payload(source);
 }
-fn loan_transferred_after_pool_release() -> usize !{unsafe} {
+fn loan_transferred_after_pool_release() -> usize {
     transfer_backing_claim();
     unsafe { transfer_record().record.value = 120; }
     let live = live_new(1); let running = running_new(1);
@@ -182,7 +182,7 @@ fn loan_transferred_through_accessor() -> usize {
 }
 
 // Exercise a reference-return consumer's checked field indexing and raw widening.
-fn loan_reference_field_index() -> usize !{unsafe} {
+fn loan_reference_field_index() -> usize {
     let owner = loan_mint_owner(0, 7);
     let mut value: usize = 0;
     {

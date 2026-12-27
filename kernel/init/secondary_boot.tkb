@@ -70,7 +70,7 @@ fn kernel_secondary_boot_await(core: {0..<KERNEL_MAX_CORES as usize},
 // and takes its own timer -- is what has to hold before
 // KERNEL_ACTIVE_CORES may admit it to the scheduler.
 private fn kernel_secondary_boot_attempt(core: {0..<KERNEL_MAX_CORES as usize})
-        -> SecondaryBootResult !{unsafe} {
+        -> SecondaryBootResult {
     match cpu_start_reserve(core) {
         CpuStartResult::Busy => { return SecondaryBootResult::Busy; }
         CpuStartResult::Reserved(start) => {
@@ -83,7 +83,7 @@ private fn kernel_secondary_boot_attempt(core: {0..<KERNEL_MAX_CORES as usize})
 
 // True when core 1 started: the test root then runs the contention probes
 // (GitHub issue #1630 moved that call out to it).
-fn kernel_secondary_boot_report() -> bool !{logs, unsafe} {
+fn kernel_secondary_boot_report() -> bool !{logs} {
     kernel_secondary_boot_state_clear();
     let mut core_one_started: bool = false;
     for raw: usize in 1..<KERNEL_MAX_CORES {

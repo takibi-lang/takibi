@@ -75,7 +75,7 @@ private fn fbdev_put(record: borrow [u8; FB_VAR_BYTES..], offset: usize, value: 
 
 private fn fbdev_answer(current: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, record: borrow [u8; FB_VAR_BYTES..], bytes: usize)
-        -> FramebufferIoctl !{unsafe} {
+        -> FramebufferIoctl {
     match user_range_check_write(current, address, bytes) {
         UserWriteRangeResult::Fault => { return FramebufferIoctl::Fault; }
         UserWriteRangeResult::Ok(range) => {
@@ -96,7 +96,7 @@ private fn fbdev_answer(current: borrow ProcessCurrent[process, ProcessState::Ru
 
 // struct fb_var_screeninfo: 40 words, the same on every ABI.
 private fn fbdev_variable(current: borrow ProcessCurrent[process, ProcessState::Running],
-        address: usize) -> FramebufferIoctl !{unsafe} {
+        address: usize) -> FramebufferIoctl {
     let mut record: [u8; FB_VAR_BYTES];
     zero_fill(record as []u8);
     fbdev_put(record as [u8; FB_VAR_BYTES..], 0, fb_width_now());          // xres
@@ -118,7 +118,7 @@ private fn fbdev_variable(current: borrow ProcessCurrent[process, ProcessState::
 // struct fb_fix_screeninfo: char id[16], then smem_start, a user word, which
 // moves what follows it.
 private fn fbdev_fixed(current: borrow ProcessCurrent[process, ProcessState::Running],
-        address: usize) -> FramebufferIoctl !{unsafe} {
+        address: usize) -> FramebufferIoctl {
     static_assert(FB_FIX_BYTES_MAX <= FB_VAR_BYTES, "one buffer serves both records");
     let word: usize = user_abi_word_bytes(user_abi_current());
     let mut record: [u8; FB_VAR_BYTES];
@@ -138,7 +138,7 @@ private fn fbdev_fixed(current: borrow ProcessCurrent[process, ProcessState::Run
 // a channel, of which the device shows the upper eight. Nothing is written
 // unless every value could be read.
 private fn fbdev_palette(current: borrow ProcessCurrent[process, ProcessState::Running],
-        address: usize) -> FramebufferIoctl !{unsafe} {
+        address: usize) -> FramebufferIoctl {
     let word: usize = user_abi_word_bytes(user_abi_current());
     let mut start: usize = 0;
     let mut count: usize = 0;
@@ -190,7 +190,7 @@ private fn fbdev_palette(current: borrow ProcessCurrent[process, ProcessState::R
 }
 
 fn framebuffer_ioctl(current: borrow ProcessCurrent[process, ProcessState::Running],
-                     request: usize, address: usize) -> FramebufferIoctl !{unsafe} {
+                     request: usize, address: usize) -> FramebufferIoctl {
     let command: usize = request & 0xFFFFFFFF;
     if (command == FBIOGET_VSCREENINFO) { return fbdev_variable(current, address); }
     if (command == FBIOGET_FSCREENINFO) { return fbdev_fixed(current, address); }

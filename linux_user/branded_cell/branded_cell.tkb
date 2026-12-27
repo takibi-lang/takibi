@@ -14,7 +14,7 @@ struct Cell[p: addr] {
 }
 private let mut cells: IntrusivePool(Cell[&connections]);
 linear struct CellGuard[lock: addr] { private flags: usize; }
-fn cell_lock(mutex: &Mutex @ lock) -> CellGuard[lock] !{unsafe} borrows(mutex) {
+fn cell_lock(mutex: &Mutex @ lock) -> CellGuard[lock] borrows(mutex) {
     let flags: usize = mutex_acquire(mutex);
     // The lock was taken just above.
     let mut guard: CellGuard[lock] = unsafe { { flags } };
@@ -25,7 +25,7 @@ fn cell_unlock(mutex: &Mutex @ lock, guard: sink CellGuard[lock]) borrows(mutex)
 }
 // The caller shows that `cell` leads to a cell of a live pool slot. A struct
 // with an index, as Cell[p] is, cannot stand behind `&`.
-unsafe fn cell_exchange(cell: borrow *Cell[p], next: CellLink[p]) -> CellLink[p] !{unsafe} {
+unsafe fn cell_exchange(cell: borrow *Cell[p], next: CellLink[p]) -> CellLink[p] {
     let guard = cell_lock(unsafe { &cell.mutex });
     // Raw writes (#2158): a cell's storage is written while its pool or guard
     // makes it this test's own.
@@ -52,7 +52,7 @@ fn report_remove(result: IntrusivePoolRemoveResult) {
         IntrusivePoolRemoveResult::StaleHandle => { uart_puts("stale owner\n"); }
     }
 }
-fn app_main() !{unsafe} {
+fn app_main() {
     page_allocator_init();
     intrusive_pool_init(&connections);
     intrusive_pool_init(&cells);

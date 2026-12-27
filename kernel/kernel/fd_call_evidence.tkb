@@ -47,7 +47,7 @@ const FD_CALL_RELEASED: usize = 5;
 const FD_CALL_PENDING: usize = 6;
 const FD_CALL_SIGKILL: usize = 9;
 
-fn kernel_syscall_descriptor_resolved_note(fd: usize) !{unsafe} {
+fn kernel_syscall_descriptor_resolved_note(fd: usize) {
     let armed: usize = atomic_word_load(&fd_call_pid);
     if (armed == 0) { return; }
     if (armed != kernel_process_current_pid() || fd != atomic_word_load(&fd_call_fd)) {
@@ -81,7 +81,7 @@ fn kernel_syscall_descriptor_resolved_note(fd: usize) !{unsafe} {
 // Integers are the EL0 wire encoding. REMEMBER keeps the open file of `fd`
 // without a reference; RELEASED answers 1 when its record is gone, 0 while it
 // is there. PENDING answers 1 while an armed change has not been made.
-fn kernel_syscall_fd_call_probe(op: usize, fd: usize, other: usize) -> usize !{unsafe} {
+fn kernel_syscall_fd_call_probe(op: usize, fd: usize, other: usize) -> usize {
     if (op == FD_CALL_REMEMBER) {
         let mut position: RegionHeld(Ext2FilePosition) =
             unified_fd_position_for_test(kernel_syscall_process_key(), fd);

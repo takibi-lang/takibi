@@ -80,7 +80,7 @@ let mut fake_xhci_rt: IoHandle(XhciRuntimeRegs);
 io struct FakeRuntimeWords { words: [u32; 16] at 0x00; }
 let mut fake_xhci_words: IoHandle(FakeRuntimeWords);
 
-fn attach_runtime(phase: borrow BootPhase[boot]) !{unsafe} {
+fn attach_runtime(phase: borrow BootPhase[boot]) {
     let RegionOf(FakeRuntime)::Taken(memory) = region_of(fake_runtime) else {
         RegionOf(FakeRuntime)::Gone => { return; }
     };
@@ -124,12 +124,12 @@ private let mut test_cpu: AtomicWord;
 private let mut test_firmware: AtomicWord;
 
 // Where the buffer lies, which the test's bus offset is chosen from.
-fn hold(s: borrow TestBuf_Held[b, o, 64, r]) !{unsafe} {
+fn hold(s: borrow TestBuf_Held[b, o, 64, r]) {
     let mut span: DmaDeviceSpan = TestBuf_Held_span(s);
     atomic_word_store(&test_cpu, unsafe { dma_span_address(span) });
 }
 
-fn post(s: borrow TestBuf_Held[b, o, 64, r]) !{unsafe} {
+fn post(s: borrow TestBuf_Held[b, o, 64, r]) {
     let mut span: DmaDeviceSpan = TestBuf_Held_span(s);
     let cpu: usize = unsafe { dma_span_address(span) };
     let mut bus: Rp1DmaAddress = rp1_span_bus_address(span);
@@ -150,7 +150,7 @@ fn post(s: borrow TestBuf_Held[b, o, 64, r]) !{unsafe} {
 fn stuck(gone: sink TestBuf_Posted[b, o, 64, r]) { stuck(gone); }
 
 // The buffer stays with the device: the process ends while it holds it.
-fn span_words() -> i32 !{unsafe} {
+fn span_words() -> i32 {
     let RegionOf(u8)::Taken(memory) = region_of(test_buffer) else {
         RegionOf(u8)::Gone => { return 1; }
     };
@@ -173,7 +173,7 @@ fn span_words() -> i32 !{unsafe} {
     return 0;
 }
 
-fn address_words(bus: Rp1DmaAddress) !{unsafe} {
+fn address_words(bus: Rp1DmaAddress) {
     let mut table: Rp1DmaAddress = bus;
     fake_xhci_rt.erstba_lo = rp1_dma_low(table);
     fake_xhci_rt.erstba_hi = rp1_dma_high(table);
@@ -195,7 +195,7 @@ fn address_words(bus: Rp1DmaAddress) !{unsafe} {
     pair("trb setup   ", setup.dw2, setup.dw3);
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     uart_puts("sizes cap=");
     uart_print(sizeof(XhciCapabilityRegs) as u32);
     uart_puts(" op=");

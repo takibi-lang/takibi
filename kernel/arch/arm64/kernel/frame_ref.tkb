@@ -60,7 +60,7 @@ variant LeveledFrame[process: usize] {
 // Unsafe: the caller shows that `sp` names a whole saved frame of the process
 // `generation`, which nobody else reads or writes while the answer is used.
 private unsafe fn frame_leveled(sp: usize, generation: usize @ process)
-        -> LeveledFrame[process] !{unsafe} {
+        -> LeveledFrame[process] {
     static_assert(sizeof(FrameRef[process, ExceptionLevel::El0]) == sizeof(usize),
                   "FrameRef assembly ABI requires one machine word");
     // The caller names a saved frame. As an El0 view first; the retag reads the level.
@@ -81,7 +81,7 @@ private unsafe fn frame_leveled(sp: usize, generation: usize @ process)
 // stack, that `generation` is the process it entered from, and that no other use
 // of the frame meets this one.
 unsafe fn frame_ref_from_entry(sp: usize, generation: usize @ process)
-        -> LeveledFrame[process] !{unsafe} {
+        -> LeveledFrame[process] {
     // The caller's condition, passed on.
     return unsafe { frame_leveled(sp, generation) };
 }
@@ -92,7 +92,7 @@ unsafe fn frame_ref_from_entry(sp: usize, generation: usize @ process)
 //
 // Unsafe: as frame_ref_from_entry, and the frame returns to EL0.
 unsafe fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
-        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+        -> FrameRef[process, ExceptionLevel::El0] {
     // The caller is that entry.
     let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
     return frame;
@@ -106,7 +106,7 @@ unsafe fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
 // bytes of a kernel stack that is its own, for the process `generation`, and
 // writes the frame whole before anything reads it.
 unsafe fn frame_ref_fresh(sp: usize, generation: usize @ process)
-        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+        -> FrameRef[process, ExceptionLevel::El0] {
     // The caller owns this memory and writes the frame whole.
     let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
     return frame;
@@ -120,7 +120,7 @@ unsafe fn frame_ref_fresh(sp: usize, generation: usize @ process)
 // Unsafe: the caller shows that `saved_sp` is what was saved when the process
 // `generation` last left a CPU, and that no other CPU resumes it now.
 unsafe fn frame_ref_from_saved(saved_sp: usize, generation: usize @ process)
-        -> LeveledFrame[process] !{unsafe} {
+        -> LeveledFrame[process] {
     // The caller's condition, passed on.
     return unsafe { frame_leveled(saved_sp, generation) };
 }
@@ -131,7 +131,7 @@ fn frame_level(frame: sink FrameRef[process, level]) -> LeveledFrame[process] {
 }
 
 private inline fn frame_leveled_retag(frame: sink FrameRef[process, level])
-        -> LeveledFrame[process] !{unsafe} {
+        -> LeveledFrame[process] {
     let sp: usize = frame.sp;
     // The level is read before a view of it leaves this function.
     let mut low: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
@@ -181,7 +181,7 @@ fn frame_any_address(any: sink AnyFrame) -> usize {
     }
 }
 
-private fn frame_word(frame: borrow FrameRef[process, level], offset: usize) -> usize !{unsafe} {
+private fn frame_word(frame: borrow FrameRef[process, level], offset: usize) -> usize {
     // A FrameRef is the right to its saved frame, whose words the callers'
     // offsets name.
     return unsafe { *((frame.sp + offset) as *usize) };
@@ -200,7 +200,7 @@ must_use variant FrameStackWord {
 }
 
 fn frame_interrupted_stack_word(frame: borrow FrameRef[process, level], address: usize)
-        -> FrameStackWord !{unsafe} {
+        -> FrameStackWord {
     let run_bytes: usize = 1 << (KERNEL_STACK_SHIFT + 1);
     if (((frame.sp >> KERNEL_STACK_SHIFT) & 1) == 0) { return FrameStackWord::Outside; }
     let low: usize = frame.sp + EXC_CONTEXT_SIZE;
@@ -223,7 +223,7 @@ fn frame_interrupted_stack_word(frame: borrow FrameRef[process, level], address:
 //
 // Unsafe: the caller shows that `sp` is its own stack pointer, on a mapped kernel
 // stack.
-unsafe fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord !{unsafe} {
+unsafe fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord {
     let run_bytes: usize = 1 << (KERNEL_STACK_SHIFT + 1);
     if (((sp >> KERNEL_STACK_SHIFT) & 1) == 0) { return FrameStackWord::Outside; }
     let top: usize = (sp | (run_bytes - 1)) + 1;
@@ -234,8 +234,7 @@ unsafe fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord 
     return FrameStackWord::Word(unsafe { *(address as *usize) });
 }
 
-private fn frame_word_set(frame: borrow FrameRef[process, ExceptionLevel::El0], offset: usize, value: usize)
-        !{unsafe} {
+private fn frame_word_set(frame: borrow FrameRef[process, ExceptionLevel::El0], offset: usize, value: usize) {
     // A FrameRef is the right to its saved frame; the callers' offsets are
     // those of the frame's words.
     unsafe { *((frame.sp + offset) as *usize) = value; }
@@ -243,7 +242,7 @@ private fn frame_word_set(frame: borrow FrameRef[process, ExceptionLevel::El0], 
 
 // Clone copies the architectural fields and clears the child slot's
 // alignment tail. A saved frame need only initialize its declared fields.
-fn frame_copy(destination: borrow FrameRef[to, ExceptionLevel::El0], source: borrow FrameRef[from, ExceptionLevel::El0]) !{unsafe} {
+fn frame_copy(destination: borrow FrameRef[to, ExceptionLevel::El0], source: borrow FrameRef[from, ExceptionLevel::El0]) {
     // Literal slice bounds keep the tail check static. Tie them to the ABI.
     static_assert(sizeof(ExceptionFrame) == 0x328 && EXC_CONTEXT_SIZE == 0x330,
                   "clone frame copy must match the exception frame layout");
@@ -261,8 +260,7 @@ fn frame_copy(destination: borrow FrameRef[to, ExceptionLevel::El0], source: bor
 // new image installs its own TPIDR_EL0. PID 1 is then started from it by the
 // same el0_context_resume every other saved frame goes through, so there is
 // no separate first-entry eret to keep correct.
-fn frame_initial_user(frame: borrow FrameRef[process, ExceptionLevel::El0], entry: usize, stack: usize)
-        !{unsafe} {
+fn frame_initial_user(frame: borrow FrameRef[process, ExceptionLevel::El0], entry: usize, stack: usize) {
     let base: *u8 = unsafe { frame.sp as *u8 };
     let bytes: []u8 = unsafe { base[0..<EXC_CONTEXT_SIZE as isize] };
     zero_fill(bytes);
@@ -278,8 +276,7 @@ fn frame_initial_user(frame: borrow FrameRef[process, ExceptionLevel::El0], entr
 // Unsafe: as frame_ref_fresh.
 #[test_only]
 unsafe fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, spsr: usize,
-                      x0: usize, x30: usize, vector31_low: usize, stack_el0: usize)
-        !{unsafe} {
+                      x0: usize, x30: usize, vector31_low: usize, stack_el0: usize) {
     // The caller's memory; the next call writes it whole.
     let low = unsafe { frame_ref_fresh(sp, generation) };
     frame_initial_user(low, entry, stack_el0);
@@ -290,16 +287,14 @@ unsafe fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: u
 }
 
 // x0..x30, one word each.
-fn frame_general(frame: borrow FrameRef[process, level], index: {0..<31 as usize}) -> usize
-        !{unsafe} {
+fn frame_general(frame: borrow FrameRef[process, level], index: {0..<31 as usize}) -> usize {
     static_assert(offsetof(ExceptionFrame, x30) ==
                   offsetof(ExceptionFrame, x0) + 30 * 8,
                   "x0..x30 must be contiguous in ExceptionFrame");
     return frame_word(frame, offsetof(ExceptionFrame, x0) + index * 8);
 }
 
-fn frame_general_set(frame: borrow FrameRef[process, ExceptionLevel::El0], index: {0..<31 as usize}, value: usize)
-        !{unsafe} {
+fn frame_general_set(frame: borrow FrameRef[process, ExceptionLevel::El0], index: {0..<31 as usize}, value: usize) {
     static_assert(offsetof(ExceptionFrame, x30) ==
                   offsetof(ExceptionFrame, x0) + 30 * 8,
                   "x0..x30 must be contiguous in ExceptionFrame");
@@ -307,8 +302,7 @@ fn frame_general_set(frame: borrow FrameRef[process, ExceptionLevel::El0], index
 }
 
 // q0..q31 as 64 words of eight bytes.
-fn frame_vector_word(frame: borrow FrameRef[process, ExceptionLevel::El0], word: {0..<64 as usize}) -> usize
-        !{unsafe} {
+fn frame_vector_word(frame: borrow FrameRef[process, ExceptionLevel::El0], word: {0..<64 as usize}) -> usize {
     static_assert(offsetof(ExceptionFrame, q31) ==
                   offsetof(ExceptionFrame, q0) + 31 * 16,
                   "q0..q31 must be contiguous in ExceptionFrame");
@@ -316,54 +310,54 @@ fn frame_vector_word(frame: borrow FrameRef[process, ExceptionLevel::El0], word:
 }
 
 fn frame_vector_word_set(frame: borrow FrameRef[process, ExceptionLevel::El0], word: {0..<64 as usize},
-                         value: usize) !{unsafe} {
+                         value: usize) {
     static_assert(offsetof(ExceptionFrame, q31) ==
                   offsetof(ExceptionFrame, q0) + 31 * 16,
                   "q0..q31 must be contiguous in ExceptionFrame");
     frame_word_set(frame, offsetof(ExceptionFrame, q0) + word * 8, value);
 }
 
-fn frame_sp_el0(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
+fn frame_sp_el0(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize {
     return frame_word(frame, offsetof(ExceptionFrame, sp_el0));
 }
 
-fn frame_sp_el0_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+fn frame_sp_el0_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) {
     frame_word_set(frame, offsetof(ExceptionFrame, sp_el0), value);
 }
 
-fn frame_elr_el1(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+fn frame_elr_el1(frame: borrow FrameRef[process, level]) -> usize {
     return frame_word(frame, offsetof(ExceptionFrame, elr_el1));
 }
 
-fn frame_elr_el1_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+fn frame_elr_el1_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) {
     frame_word_set(frame, offsetof(ExceptionFrame, elr_el1), value);
 }
 
-fn frame_spsr_el1(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+fn frame_spsr_el1(frame: borrow FrameRef[process, level]) -> usize {
     return frame_word(frame, offsetof(ExceptionFrame, spsr_el1));
 }
 
-fn frame_spsr_el1_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+fn frame_spsr_el1_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) {
     // GitHub issue #992: M[4:0] stays EL0t, so an El0 frame stays one.
     frame_word_set(frame, offsetof(ExceptionFrame, spsr_el1), value & ~(0x1F as usize));
 }
 
-fn frame_fpsr(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
+fn frame_fpsr(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize {
     return frame_word(frame, offsetof(ExceptionFrame, fpsr));
 }
 
-fn frame_fpsr_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+fn frame_fpsr_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) {
     frame_word_set(frame, offsetof(ExceptionFrame, fpsr), value);
 }
 
 // fpcr is the word after fpsr.
-fn frame_fpcr(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
+fn frame_fpcr(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize {
     static_assert(offsetof(ExceptionFrame, fpcr) ==
                   offsetof(ExceptionFrame, fpsr) + 8,
                   "fpsr and fpcr must be adjacent in ExceptionFrame");
     return frame_word(frame, offsetof(ExceptionFrame, fpcr));
 }
 
-fn frame_fpcr_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+fn frame_fpcr_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) {
     frame_word_set(frame, offsetof(ExceptionFrame, fpcr), value);
 }

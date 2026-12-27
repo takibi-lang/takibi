@@ -5,6 +5,6 @@
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
 
 // The frame pointer the interrupted code was using: s0 (x8).
-inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize {
     return frame_general(frame, 8);
 }

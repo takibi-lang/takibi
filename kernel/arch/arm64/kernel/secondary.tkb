@@ -54,7 +54,7 @@ fn kernel_secondary_boot_entry_name() -> []const u8 {
 // is for.
 private let mut kernel_secondary_boot_state: [AtomicWord; KERNEL_MAX_CORES];
 
-fn kernel_secondary_boot_state_clear() !{unsafe} {
+fn kernel_secondary_boot_state_clear() {
     // GitHub issue #479: establish the lazily initialized VM record pools
     // before PSCI can expose a second kernel execution context. Their ordinary
     // callers retain lazy initialization for pre-secondary core-0 use; after
@@ -68,7 +68,7 @@ fn kernel_secondary_boot_state_clear() !{unsafe} {
 }
 
 fn kernel_secondary_boot_state_value_for(
-        core: {0..<KERNEL_MAX_CORES as usize}) -> usize !{unsafe} {
+        core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     return atomic_word_load(&kernel_secondary_boot_state[core]);
 }
 
@@ -90,7 +90,7 @@ fn kernel_secondary_boot_state_value_for(
 // waiting on wfe is woken by any core's SEV and core 0 executes one on
 // every tick -- the whole point is that this core wakes for its own
 // interrupt and nothing else.
-fn kernel_secondary_main(context: usize) !{unsafe} {
+fn kernel_secondary_main(context: usize) {
     let core_id: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
     // Every core the build reserves storage for comes up and idles here;
     // whether it may run processes is kernel_process_secondary_start's
@@ -163,7 +163,7 @@ fn kernel_secondary_main(context: usize) !{unsafe} {
 // between its read of the count and its read of the clock, and the secondary
 // that ticked meanwhile is not one without ticks.
 fn secondary_ticks_independent_for(
-        core: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+        core: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     #[expect(fixed_core, reason = "the probe asks whether a SECONDARY ticks while core 0 masks; core 0 is the asker")]
     if (core == 0) { return false; }
     let armed_from: usize = secondary_tick_value_for(core);

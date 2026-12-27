@@ -17,7 +17,7 @@ use "linux_user/intrusive_pool/intrusive_pool_lib.tkb";
 
 struct Payload { a: usize; b: usize; }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     page_allocator_init();
     uart_puts("intrusive_pool_portable\n");
 

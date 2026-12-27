@@ -22,7 +22,7 @@ use "kernel/arch/@/kernel/cache_geometry.tkb";
 use "kernel/arch/@/kernel/cache_geometry_extern.tkb";
 use "kernel/arch/@/kernel/user_access_extern.tkb";
 
-fn kernel_boot_prologue(phase: borrow BootPhase[boot]) !{logs, unsafe} {
+fn kernel_boot_prologue(phase: borrow BootPhase[boot]) !{logs} {
     // First, before anything has had a chance to go deep: fill the unused
     // part of the boot stack with poison so its high-water mark can be
     // measured at the end of the run, exactly as a process stack's is.
@@ -53,7 +53,7 @@ fn kernel_boot_prologue(phase: borrow BootPhase[boot]) !{logs, unsafe} {
 // core without FEAT_PAN (an ARMv8.0 part such as Cortex-A53) would run
 // with user memory open to every EL1 access, so it is refused rather than
 // run unprotected. Silent on success.
-fn kernel_pan_require(core: usize) !{logs, unsafe} {
+fn kernel_pan_require(core: usize) !{logs} {
     if (user_access_pan_enable() != 0) { return; }
     kernel_boot_log("pan: FEAT_PAN absent (ID_AA64MMFR1_EL1.PAN == 0) core=");
     uart_put_udec(core);
@@ -69,7 +69,7 @@ fn kernel_pan_require(core: usize) !{logs, unsafe} {
 // cost is one mrs and a few shifts per core. Silent on success (debugging
 // aids log only on failure); the line on failure carries the raw register
 // so a board report needs nothing else.
-fn kernel_cache_geometry_require(core: usize) !{logs, unsafe} {
+fn kernel_cache_geometry_require(core: usize) !{logs} {
     let ctr: usize = cache_geometry_read_type();
     match cache_geometry_check(ctr, DMA_CACHE_LINE) {
         CacheGeometryCheck::Fits => { return; }
@@ -101,12 +101,12 @@ fn kernel_cache_geometry_require(core: usize) !{logs, unsafe} {
 // FIFO path rather than the logging queue.
 // GitHub issue #1159: kernel/lib/set_once.tkb's refusal of a read of a
 // cell never set, through the same spinning path.
-fn set_once_unset_stop() !{unsafe} {
+fn set_once_unset_stop() {
     ddb_puts("set once: read before it was set (#1159)\n");
     kernel_invariant_stop();
 }
 
-fn boot_once_unwritten_stop() !{unsafe} {
+fn boot_once_unwritten_stop() {
     ddb_puts("boot once: read before its boot write (#1013) phase=");
     if (boot_phase_is_ended()) { ddb_puts("ended\n"); }
     else { ddb_puts("open\n"); }

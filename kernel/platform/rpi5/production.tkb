@@ -5,6 +5,6 @@
 use "kernel/platform/rpi5/boot.tkb";
 use "kernel/init/production.tkb";
 
-fn main() !{unsafe} {
+fn main() {
     kernel_production_main();
 }

@@ -6,7 +6,7 @@ use "linux_user/intrusive_pool/intrusive_pool_lib.tkb";
 
 let mut control_pool: IntrusivePool(usize);
 
-fn read_under_the_proof(address: usize) -> usize !{unsafe} {
+fn read_under_the_proof(address: usize) -> usize {
     match intrusive_pool_probe_slot(&control_pool, address) {
         IntrusiveSlotProbe::NoPayload => { return 0; }
         IntrusiveSlotProbe::Live(slot_view) => {
@@ -20,7 +20,7 @@ fn read_under_the_proof(address: usize) -> usize !{unsafe} {
     }
 }
 
-fn app_main() -> i32 !{unsafe} {
+fn app_main() -> i32 {
     let seen: usize = read_under_the_proof(0);
     return 0;
 }

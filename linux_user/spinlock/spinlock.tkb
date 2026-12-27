@@ -28,7 +28,7 @@ fn report(flag: bool) {
     if (flag) { uart_println_hex(1); } else { uart_println_hex(0); }
 }
 
-fn spinlock_roundtrip() -> i32 !{unsafe} {
+fn spinlock_roundtrip() -> i32 {
     let lock: &AtomicWord = &demo_lock;
 
     report(spin_lock_is_held(lock));
@@ -75,7 +75,7 @@ fn spinlock_roundtrip() -> i32 !{unsafe} {
 
 let mut demo_task_lock: TaskMutex;
 
-fn task_mutex_roundtrip() -> i32 !{unsafe} {
+fn task_mutex_roundtrip() -> i32 {
     task_mutex_init(&demo_task_lock);
     report(task_mutex_is_held(&demo_task_lock));
 
@@ -95,7 +95,7 @@ fn task_mutex_roundtrip() -> i32 !{unsafe} {
 // The shared device provider must exclude a second acquisition and release
 // the actual lock word. This is a native single-thread exclusion oracle,
 // not IRQ delivery or multicore scheduling evidence.
-fn block_device_roundtrip() -> i32 !{unsafe} {
+fn block_device_roundtrip() -> i32 {
     let guard = block_device_take_unaccounted();
     let held: bool = task_mutex_is_held(&block_device_lock);
     let busy: bool = match block_device_try_take() {
@@ -131,6 +131,6 @@ fn task_mutex_wake(address: usize) {}
 // #1586: the kernel's sleeping acquire (device_lock.tkb's take); this
 // single-threaded harness has no task to sleep, so it is the spin.
 fn task_mutex_acquire(m: &TaskMutex @ id)
-        !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
+        !{locks, may_block, acquires_lock_30_connection} borrows(m) {
     task_mutex_spin(m, 0);
 }

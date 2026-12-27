@@ -1260,7 +1260,7 @@ are `init` on entry and on return. `requires` and `ensures` are keywords.
 ```takibi
 fn copy_from_user_span(range: borrow UserReadRange[process],
                        destination: borrow uninit []u8,
-                       offset: usize, length: usize) -> bool !{unsafe}
+                       offset: usize, length: usize) -> bool
         ensures init(destination[offset..<offset + length]) if (result) { ... }
 
 fn read(buf: borrow uninit []u8) -> ReadResult
@@ -2507,7 +2507,7 @@ linear struct Owner[b: addr, k: usize] {
     private pin: RegionPin(Conn)[b, k];
 }
 
-fn conn_of(o: borrow Owner[b, k]) -> *Conn @ k !{unsafe} {
+fn conn_of(o: borrow Owner[b, k]) -> *Conn @ k {
     return region_pin_at(o.pin);              // borrowed while o lives
 }
 
@@ -3274,7 +3274,7 @@ extern fn heap_allocate(bytes: usize) -> *u8 !{allocates};
 extern fn mutex_take(m: *i32) !{locks};
 extern fn console_write(s: *u8) !{logs};
 fn mutex_lock(m: *i32 @ lock) -> MutexGuard[lock] !{may_block} { ... }
-fn raw_bytes(p: *u8) -> []u8 !{unsafe} { return unsafe { p[0..<16] }; }
+fn raw_bytes(p: *u8) -> []u8 { return unsafe { p[0..<16] }; }
 fn IRQ_Handler() !{interrupt} { acknowledge_irq(); }
 fn Sync_Handler() !{exception} { dispatch_sync_exception(); }
 fn poll_callback() !{} { acknowledge_irq(); }
@@ -3395,7 +3395,7 @@ No declaration states it and no function type carries it. `--facts DIR` writes
 `DIR/unsafereach.tsv` with each such function: its file and line, `contains`,
 `calls` or `value call`, and the callee through which it gets there.
 `--forbid-unsafe` refuses a program that has any. The word `unsafe` in a
-`!{...}` list is accepted and says nothing until the tree has dropped it.
+`!{...}` list is refused.
 
 `noreturn` is a checked contract on a Takibi function and a trusted contract
 on an extern function. A Takibi body must have no reachable normal return or
@@ -3573,7 +3573,7 @@ extern fn depart() -> usize !{masks_irq};
 
 linear struct Landing[id: usize] { from_irq: usize; }
 
-fn leave() -> Landing[1] !{irq_masking_guard, unsafe} {
+fn leave() -> Landing[1] !{irq_masking_guard} {
     let from_irq: usize = unsafe { depart() };
     let mut landing: Landing[1] = { from_irq };
     return landing;                    // interrupts are masked while this lives
@@ -3804,7 +3804,7 @@ arguments include `borrow IndexedOwner[...]`, for example:
 
 ```
 fn with_guard(phase: borrow BootPhase[ended],
-              body: fn !{unsafe}(borrow RealGuard[lock]) -> usize) -> usize {
+              body: fn !{}(borrow RealGuard[lock]) -> usize) -> usize {
     let guard = bootstrap_take(phase);
     let result = body(guard);
     release(guard);
@@ -4474,7 +4474,7 @@ clause and before initialization contracts or the body:
 
 ```takibi
 fn decode(image: []u8) -> ImageResult borrows(image -> image) { ... }
-fn map(plan: ImagePlan) -> MapResult !{unsafe} borrows(plan) { ... }
+fn map(plan: ImagePlan) -> MapResult borrows(plan) { ... }
 fn pair(a: ImagePlan, b: ImagePlan) -> ImagePair
     borrows(a, b -> a, b) { ... }
 ```
@@ -5138,7 +5138,7 @@ fn f() {
   needs `unsafe`:
   ```takibi
   fn take(p: &Pool) -> usize { return p.count; }
-  fn f(raw: *Pool) -> usize !{unsafe} {
+  fn f(raw: *Pool) -> usize {
       return take(unsafe { raw as &Pool });   // asserts raw is live
   }
   ```
@@ -6920,7 +6920,7 @@ moved across functions.
   ```takibi
   extern fn cpu_offset_asm() -> usize !{};
   // Safe for every caller: it reads one register.
-  inline fn cpu_offset() -> usize !{unsafe} {
+  inline fn cpu_offset() -> usize {
       return unsafe { cpu_offset_asm() };
   }
   ```
@@ -7655,7 +7655,7 @@ Currently gates these categories:
   where the caller can give one:
   ```takibi
   fn count_of(p: &Pool) -> usize { return p.count; }        // no mark
-  fn first_word(address: usize) -> u32 !{unsafe} {
+  fn first_word(address: usize) -> u32 {
       // The caller maps the page at `address`.
       return unsafe { *(address as *u32) };
   }
@@ -7780,7 +7780,7 @@ storing one authority does not make a guard of another lock true.
 
 ```takibi
 fn my_lock_take(m: &TaskMutex @ id) -> MyGuard[id]
-        !{unsafe, acquires_lock_30_my, lock_guard_30_my} {
+        !{acquires_lock_30_my, lock_guard_30_my} {
     task_mutex_acquire(m);
     // The lock was taken just above.
     let mut guard: MyGuard[id] = unsafe { { 1 } };
@@ -7815,10 +7815,10 @@ condition, and each caller shows it:
 
 ```takibi
 // The caller shows that a page is mapped at `address`.
-unsafe fn first_word(address: usize) -> u32 !{unsafe} {
+unsafe fn first_word(address: usize) -> u32 {
     return unsafe { *(address as *u32) };
 }
-fn boot_word() -> u32 !{unsafe} {
+fn boot_word() -> u32 {
     // The boot page is mapped for as long as the kernel runs.
     return unsafe { first_word(BOOT_PAGE) };
 }
@@ -8310,7 +8310,7 @@ uart.imsc = 0;
   ```takibi
   // dma_address.tkb; no other file can make a BusLow
   struct BusLow { private word: u32; }
-  fn bus_low(span: borrow DmaDeviceSpan) -> BusLow !{unsafe} { ... }
+  fn bus_low(span: borrow DmaDeviceSpan) -> BusLow { ... }
 
   // a driver
   io struct DeviceRegs { ring_low: BusLow at 0x18; }

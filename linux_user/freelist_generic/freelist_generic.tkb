@@ -99,7 +99,7 @@ fn data_stores_claim() {
         }
     }
 }
-fn stores() -> *DataStores !{unsafe} {
+fn stores() -> *DataStores {
     return unsafe { atomic_word_load(&data_stores_address) as *DataStores };
 }
 
@@ -118,7 +118,7 @@ fn stores() -> *DataStores !{unsafe} {
 // use of it, all only exercised by a full RPi5 hardware boot.
 const PARTS_POOL_N: usize = 1;
 
-fn app_main() !{unsafe} {
+fn app_main() {
     data_stores_claim();
     let usize_data = unsafe { stores().usizes as []usize };
     let point_data = unsafe { stores().points as []Point };

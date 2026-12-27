@@ -37,7 +37,7 @@ fn report(flag: bool) {
     if (flag) { uart_println_hex(1); } else { uart_println_hex(0); }
 }
 
-fn locked_cell_roundtrip() -> i32 !{unsafe} {
+fn locked_cell_roundtrip() -> i32 {
     report(locked_cell_is_held(&cell_a));
 
     let ga = locked_cell_take(&cell_a);
@@ -81,7 +81,7 @@ struct LockedRecord { value: usize; words: LockedWords; }
 fn locked_record_touch(words: &mut LockedWords) { words.pair[1] = 5; }
 private let mut record_cell: LockedCell(LockedRecord);
 
-fn locked_record_roundtrip() -> usize !{unsafe} {
+fn locked_record_roundtrip() -> usize {
     let guard = locked_cell_take(&record_cell);
     let mut source: LockedRecord = { 42, { { 11, 13 } } };
     locked_cell_store(guard, &record_cell, source);
@@ -134,14 +134,14 @@ private fn bootstrap_cell_take(phase: borrow BootPhase[ended])
     return locked_cell_take(&cell_a);
 }
 private fn bootstrap_cell_body(guard: borrow LockedCellGuard[&cell_a])
-        -> usize !{unsafe} {
+        -> usize !{requires_mmu} {
     if (locked_cell_is_held(&cell_a) == false) { linux_exit(91); }
     locked_cell_store(guard, &cell_a, 42);
     return locked_cell_load(guard, &cell_a);
 }
 private inline fn bootstrap_cell_scope(phase: borrow BootPhase[ended],
-        body: fn !{requires_mmu, unsafe}(borrow LockedCellGuard[&cell_a]) -> usize)
-        -> usize !{unsafe} {
+        body: fn !{requires_mmu}(borrow LockedCellGuard[&cell_a]) -> usize)
+        -> usize {
     let guard = bootstrap_cell_take(phase);
     let value = body(guard);
     locked_cell_give(&cell_a, guard);
@@ -150,8 +150,8 @@ private inline fn bootstrap_cell_scope(phase: borrow BootPhase[ended],
 // Execute the ordinary callback ABI as well as the inlined callsite above.
 // noinline keeps this real held-guard call/release boundary out of line.
 private noinline fn bootstrap_cell_scope_indirect(phase: borrow BootPhase[ended],
-        body: fn !{requires_mmu, unsafe}(borrow LockedCellGuard[&cell_a]) -> usize)
-        -> usize !{unsafe} {
+        body: fn !{requires_mmu}(borrow LockedCellGuard[&cell_a]) -> usize)
+        -> usize {
     let guard = bootstrap_cell_take(phase);
     let value = body(guard);
     locked_cell_give(&cell_a, guard);
@@ -159,7 +159,7 @@ private noinline fn bootstrap_cell_scope_indirect(phase: borrow BootPhase[ended]
 }
 fn boot_once_unwritten_stop() { linux_exit(92); }
 private let mut bootstrap_value: BootOnce(usize);
-private fn bootstrap_cell_roundtrip() -> usize !{unsafe} {
+private fn bootstrap_cell_roundtrip() -> usize {
     let phase = boot_phase_mint();
     boot_once_set(&bootstrap_value, phase, 42);
     let value = bootstrap_cell_scope(phase, bootstrap_cell_body);
@@ -183,7 +183,7 @@ fn hook_second(x: usize) -> usize { return x + 80; }
 let hook_initial: Hook = { hook_first, 2 };
 let mut hook_cell: LockedCell(Hook) = locked_cell_initial(hook_initial);
 
-fn hook_run() -> usize !{unsafe} {
+fn hook_run() -> usize {
     if (locked_cell_is_held(&hook_cell)) { linux_exit(98); }
     let guard = locked_cell_take(&hook_cell);
     let mut hook: Hook = locked_cell_load(guard, &hook_cell);
@@ -192,7 +192,7 @@ fn hook_run() -> usize !{unsafe} {
     return step(hook.slot);
 }
 
-fn initial_cell_roundtrip() -> usize !{unsafe} {
+fn initial_cell_roundtrip() -> usize {
     let first: usize = hook_run();
     let mut next: Hook = { hook_second, 3 };
     let guard = locked_cell_take(&hook_cell);
@@ -201,7 +201,7 @@ fn initial_cell_roundtrip() -> usize !{unsafe} {
     return first * 256 + hook_run();
 }
 
-fn app_main() -> i32 !{unsafe} {
+fn app_main() -> i32 {
     let result: i32 = locked_cell_roundtrip();
     uart_println_hex(locked_record_roundtrip() as i32);
     uart_println_hex(guarded_field_roundtrip() as i32);

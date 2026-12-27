@@ -68,8 +68,7 @@ fn amd64_refuse(why: []const u8) !{noreturn} {
 
 // The firmware asks for the memory map's key, and may have changed the map
 // between the two calls: then both are made once more.
-fn amd64_leave_firmware(system_table: usize, image_handle: usize)
-        !{unsafe} {
+fn amd64_leave_firmware(system_table: usize, image_handle: usize) {
     for attempt: usize in 0..<2 {
         // The thunks of efi_entry.S, under the first mapping, which keeps
         // the firmware's addresses.
@@ -84,7 +83,7 @@ fn amd64_leave_firmware(system_table: usize, image_handle: usize)
     amd64_refuse(bs"ExitBootServices failed");
 }
 
-fn amd64_load_descriptor_tables() !{unsafe} {
+fn amd64_load_descriptor_tables() {
     // The boot CPU, once, with interrupts masked: no other use of these
     // exists, and the CPU reads them from here on.
     unsafe {
@@ -108,7 +107,7 @@ fn amd64_load_descriptor_tables() !{unsafe} {
 
 // Map [start, end) of the image to where it was loaded.
 fn amd64_map_image(start: usize, end: usize, load_physical: usize,
-                   kind: Amd64PageKind) !{unsafe} {
+                   kind: Amd64PageKind) {
     if (start == end) { return; }
     // The boot CPU, before CR3 names these tables.
     let result: Amd64MapResult = unsafe {
@@ -128,7 +127,7 @@ fn amd64_map_image(start: usize, end: usize, load_physical: usize,
 }
 
 // The image and nothing else: W^X, and no mapping of the guard pages.
-fn amd64_build_tables(load_physical: usize) !{unsafe} {
+fn amd64_build_tables(load_physical: usize) {
     // The boot CPU, before CR3 names these tables.
     let tables: usize = unsafe { (&amd64_kernel_tables) as usize };
     unsafe {
@@ -150,7 +149,7 @@ fn amd64_build_tables(load_physical: usize) !{unsafe} {
                     load_physical, Amd64PageKind::KernelData);
 }
 
-fn amd64_use_tables(features: &Amd64CpuFeatures) !{unsafe} {
+fn amd64_use_tables(features: &Amd64CpuFeatures) {
     // NX and write protection first: the new entries have the NX bit. Global
     // pages are off while CR3 changes, which drops the old translations.
     // SMEP and SMAP come last, when no page of ring 3 is mapped.
@@ -165,7 +164,7 @@ fn amd64_use_tables(features: &Amd64CpuFeatures) !{unsafe} {
 
 // Entered from efi_entry.S on the boot stack.
 fn amd64_boot_main(image_handle: usize, system_table: usize,
-                   load_physical: usize) !{unsafe, noreturn} {
+                   load_physical: usize) !{noreturn} {
     com1_init();
     com1_print(bs"takibi amd64: entered\r\n");
     amd64_leave_firmware(system_table, image_handle);

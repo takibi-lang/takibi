@@ -47,7 +47,7 @@ const SYSCALL_INSTRUCTION: u32 = 0x00000073;
 const SYSCALL_INSTRUCTION_BYTES: usize = 4;
 
 // Whether the instruction in `range`, SYSCALL_INSTRUCTION_BYTES long, is it.
-inline fn syscall_instruction_in(range: borrow UserReadRange[process]) -> bool !{unsafe} {
+inline fn syscall_instruction_in(range: borrow UserReadRange[process]) -> bool {
     let (read_ok, instruction) = user_read_u32(range, 0);
     return read_ok && (instruction & SYSCALL_INSTRUCTION_MASK) == SYSCALL_INSTRUCTION;
 }

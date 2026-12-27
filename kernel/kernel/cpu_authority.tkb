@@ -101,7 +101,7 @@ inline fn cpu_here_index(cpu: CpuHere) -> {0..<KERNEL_MAX_CORES as usize} borrow
 //
 // Unsafe: the caller shows that it runs in an exception that cannot migrate before
 // it is done with the CpuHere.
-private(arch) inline unsafe fn exception_cpu_here() -> CpuHere !{unsafe} {
+private(arch) inline unsafe fn exception_cpu_here() -> CpuHere {
     let index: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
     // The caller's condition, and the CPU that this reads.
     let mut cpu: CpuHere = unsafe { { index } };
@@ -114,7 +114,7 @@ private(arch) inline unsafe fn exception_cpu_here() -> CpuHere !{unsafe} {
 // The build confines this mint and the sampled handler to their IRQ callers.
 //
 // Unsafe: the caller shows that it is that handler and that `index` is its CPU.
-private(prof) inline unsafe fn pmu_sample_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere !{unsafe, interrupt} {
+private(prof) inline unsafe fn pmu_sample_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere !{interrupt} {
     // The interrupt that calls this returns on the CPU that it sampled.
     let mut cpu: CpuHere = unsafe { { index } };
     return cpu;
@@ -125,7 +125,7 @@ private(prof) inline unsafe fn pmu_sample_cpu_here(index: {0..<KERNEL_MAX_CORES 
 //
 // Unsafe: the caller shows that interrupts stay masked while it uses the CpuHere,
 // and that `index` is its CPU.
-private(prof) inline unsafe fn irqsoff_masked_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere !{unsafe} {
+private(prof) inline unsafe fn irqsoff_masked_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere {
     // Its callers have interrupts masked.
     let mut cpu: CpuHere = unsafe { { index } };
     return cpu;
@@ -145,18 +145,18 @@ const PERCPU_STACK_GROUP_SHIFT: usize = 16;
 
 // TPIDR_EL1's slot number, unchecked: the one read of kernel_cpu_offset
 // (scripts/allowed_callers.tsv). Safe for every caller: it reads one register.
-private inline fn preempt_slot_index() -> usize !{unsafe} {
+private inline fn preempt_slot_index() -> usize {
     return unsafe { kernel_cpu_offset() } >> PERCPU_STACK_GROUP_SHIFT;
 }
 
 // The preempt count is what makes a CpuHere true, so every change of it is an
 // obligation of this file: a raise is safe anywhere, and a lower or a reset
 // only where the span or region that raised the count ends.
-private inline fn preempt_count_raise() !{unsafe} {
+private inline fn preempt_count_raise() {
     unsafe { preempt_count_add(1); }
 }
 
-private inline fn preempt_off_enter() -> CpuHere !{unsafe} {
+private inline fn preempt_off_enter() -> CpuHere {
     preempt_count_raise();
     let core: usize = cpu_id();
     if (core < KERNEL_MAX_CORES) {
@@ -190,7 +190,7 @@ private inline fn preempt_off_available() -> bool {
 }
 
 // Called by the compiler at every exit of a preempt_off block.
-private inline fn preempt_off_exit() !{unsafe} {
+private inline fn preempt_off_exit() {
     // Minus one: the raise that this exit answers. The callers end a region, a
     // lock or a span token.
     let lower: usize = ~(0 as usize);
@@ -247,7 +247,7 @@ inline fn preempt_span_begin_for_start() -> PreemptOff[1] {
 }
 
 inline fn preempt_span_start_cpu(span: borrow PreemptOff[1])
-        -> CpuHere !{unsafe} borrows(span -> span) {
+        -> CpuHere borrows(span -> span) {
     // The span holds the preempt count up, and the result borrows it.
     let mut cpu: CpuHere = unsafe { { span.core } };
     return cpu;
@@ -292,7 +292,7 @@ inline unsafe fn preempt_span_adopt() -> PreemptOff[0] {
 //
 // Unsafe: the caller shows that it has just arrived on this stack, or stands in
 // for that arrival, so that no span or region of the stack is open.
-unsafe fn preempt_count_after_switch() !{unsafe} {
+unsafe fn preempt_count_after_switch() {
     // The caller has just arrived on this stack, so no region or span is open.
     unsafe { preempt_count_reset(); }
 }
@@ -310,7 +310,7 @@ linear struct IdleStackClean[unit: usize] {
 //
 // Unsafe: the caller shows that it enters the idle loop from here and that nothing
 // else is live on this stack.
-unsafe fn preempt_count_idle_reset() -> IdleStackClean[0] !{unsafe} {
+unsafe fn preempt_count_idle_reset() -> IdleStackClean[0] {
     // An idle entry starts the idle stack anew, so nothing on it is open.
     unsafe { preempt_count_reset(); }
     let mut clean: IdleStackClean[0] = { 1 };
@@ -332,7 +332,7 @@ fn preempt_count_el1_resume_check() {
 }
 
 // This stack's preempt count.
-private fn preempt_count_here() -> usize !{unsafe} {
+private fn preempt_count_here() -> usize {
     // Adding zero only reads.
     return unsafe { preempt_count_add(0) };
 }
@@ -358,7 +358,7 @@ must_use variant PreemptCount {
 // stack run holds the word that is read.
 //
 // Unsafe: the caller shows that `frame_sp` is a live frame on a kernel stack.
-unsafe fn preempt_count_zero_at(frame_sp: usize) -> PreemptCount !{interrupt, unsafe} {
+unsafe fn preempt_count_zero_at(frame_sp: usize) -> PreemptCount !{interrupt} {
     if (unsafe { preempt_count_at(frame_sp) } != 0) { return PreemptCount::Open; }
     // The count was read as zero.
     return PreemptCount::Zero(unsafe { view PreemptCountZero });
@@ -369,7 +369,7 @@ unsafe fn preempt_count_zero_at(frame_sp: usize) -> PreemptCount !{interrupt, un
 // (frame_level in kernel/arch/@/kernel/frame_ref.tkb).
 //
 // Unsafe: the caller shows that the frame it interrupted returns to the user.
-inline unsafe fn preempt_count_zero_of_user() -> PreemptCountZero !{unsafe} {
+inline unsafe fn preempt_count_zero_of_user() -> PreemptCountZero {
     // User code opens no region.
     return unsafe { view PreemptCountZero };
 }
@@ -380,7 +380,7 @@ inline unsafe fn preempt_count_zero_of_user() -> PreemptCountZero !{unsafe} {
 //
 // Unsafe: the caller shows that this CPU's tick gave up the proof for the frame in
 // hand, and takes it once.
-inline unsafe fn preempt_count_zero_adopt() -> PreemptCountZero !{unsafe} {
+inline unsafe fn preempt_count_zero_adopt() -> PreemptCountZero {
     // The caller took this proof out of the frame that the tick noted.
     return unsafe { view PreemptCountZero };
 }

@@ -232,7 +232,7 @@ private fn ext2_write_exhaustion_check(guard: borrow Ext2MutationGuard[&ext2_mut
 // what the check made: recover a fence, unlink both fillers (absent is
 // fine), and require /mutable.txt and the free counts as they were.
 private fn ext2_exhaustion_filler_remove(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
-                                         name: []const u8) -> bool !{unsafe} {
+                                         name: []const u8) -> bool {
     match ext2_unlink_name(guard, mount, EXT2_ROOT_INODE, name) {
         Ext2UnlinkNameResult::Unlinked => { return true; }
         Ext2UnlinkNameResult::NotFound => { return true; }
@@ -243,7 +243,7 @@ private fn ext2_exhaustion_filler_remove(guard: borrow Ext2MutationGuard[&ext2_m
 }
 
 private fn ext2_exhaustion_restore(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, blocks: usize,
-                                   inodes: usize) -> bool !{unsafe} {
+                                   inodes: usize) -> bool {
     if (ext2_is_fenced()) {
         match ext2_recover(guard, mount) {
             Ext2RecoverResult::Failed => { return false; }
@@ -269,7 +269,7 @@ private fn ext2_exhaustion_restore(guard: borrow Ext2MutationGuard[&ext2_mutatio
 // lands inside enospc-a's one-byte range writes.
 const EXT2_EXHAUSTION_FAULT_SKIP: usize = 50;
 
-private fn ext2_exhaustion_fault_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool !{unsafe} {
+private fn ext2_exhaustion_fault_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     match ext2_free_counts(mount) {
         Ext2FreeCountsResult::Invalid => { return false; }
         Ext2FreeCountsResult::Counts(counts) => {
@@ -285,7 +285,7 @@ private fn ext2_exhaustion_fault_case(guard: borrow Ext2MutationGuard[&ext2_muta
 
 // The real check. On failure it restores and answers false, so the caller
 // halts before EL0 runs its ENOSPC fixture against a volume with room.
-private fn ext2_exhaustion_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool !{logs, unsafe} {
+private fn ext2_exhaustion_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool !{logs} {
     match ext2_free_counts(mount) {
         Ext2FreeCountsResult::Invalid => {
             kernel_boot_log("ext2 exhaustion: failed, free counts unreadable\n");
@@ -1395,7 +1395,7 @@ private fn ext2_log_virtio_timeout_snapshot(timeouts: usize) {
 }
 
 fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPhase[driver])
-        !{logs, unsafe} {
+        !{logs} {
     // This mount is the root filesystem every process runs
     // from. Configure the syscall path from it; otherwise
     // openat(2) observes an unconfigured filesystem and
@@ -1603,7 +1603,7 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
 // body made this identical, and scripts/check_platform_file_parity.py said so
 // on the next run -- the check finding the next layer down is what it is for.
 fn kernel_ext2_mount_and_run(device: KernelBlockDevice,
-                             phase: borrow TestDriverPhase[driver]) !{logs, unsafe} {
+                             phase: borrow TestDriverPhase[driver]) !{logs} {
     match ext2_mount_driver(device, phase) {
         Ext2MountDriverResult::Busy => {
             kernel_boot_log("ext2 mount: busy; fixture failed\n");

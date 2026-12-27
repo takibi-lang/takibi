@@ -149,7 +149,7 @@ private let mut asid_cell: LockedCell(AsidState);
 // Called from kernel_mmu_init with the MMU OFF: an mrs and some
 // arithmetic, no allocation, nothing that touches a page that is not
 // mapped yet (see kernel/MEMORY_MAP.md's note on that window).
-fn asid_init() !{mmu_off, unsafe} {
+fn asid_init() !{mmu_off} {
     // No mutex_init for the cell's lock; see kernel/lib/mutex.tkb.
     // 1 << 16 is 65536 numbers, of which 65535 are assignable.
     asid_boot_config_initialize(mmu_asid_bits());
@@ -171,7 +171,7 @@ fn asid_init() !{mmu_off, unsafe} {
 //
 // Unsafe: the caller shows that no other CPU assigns a number now, or that it only
 // prints the answer.
-unsafe fn asid_reporter_state() -> (usize, usize, usize) !{unsafe} {
+unsafe fn asid_reporter_state() -> (usize, usize, usize) {
     // The caller's condition, passed on.
     let mut state: AsidState = unsafe { locked_cell_load_reporter(&asid_cell) };
     return (state.generation, state.next, state.rollover_count);
@@ -270,7 +270,7 @@ fn asid_assign() -> (usize, usize) {
 // memory, which is what spin_lock's `!{requires_mmu}` says -- and also
 // correct: root 0 takes its ASID before PSCI has been asked for a second
 // core.
-fn asid_assign_boot() -> (usize, usize) !{mmu_off, unsafe} {
+fn asid_assign_boot() -> (usize, usize) !{mmu_off} {
     // The MMU is off, so no other CPU has started.
     let mut state: AsidState = unsafe { locked_cell_load_boot(&asid_cell) };
     let result: (usize, usize) = asid_assign_locked(&state);

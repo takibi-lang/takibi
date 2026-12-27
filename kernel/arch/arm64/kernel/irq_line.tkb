@@ -36,7 +36,7 @@ fn irq_line_route_any(line: IrqLine, count: usize) {
 const IRQ_TEST_IPI: usize = 3;
 
 #[test_only]
-inline fn irq_test_ipi_send(core: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+inline fn irq_test_ipi_send(core: {0..<KERNEL_MAX_CORES as usize}) {
     static_assert(IRQ_TEST_IPI != GIC_WORLD_STOP_SGI as usize &&
                   IRQ_TEST_IPI != GIC_DEBUG_STOP_SGI as usize,
                   "the test IPI must be one that nothing serves");

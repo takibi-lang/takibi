@@ -32,7 +32,7 @@ const SIG_SETMASK: usize = 2;
 // and the mask is emptied before any probe forks. A zero-initialized
 // global is the kernel_sigaction {handler SIG_DFL, flags, restorer, mask}.
 
-fn reset_inherited_signal_state() !{unsafe} {
+fn reset_inherited_signal_state() {
     let mut default_action: [usize; 4] = { 0, 0, 0, 0 };
     let mut empty_mask: [usize; 1] = { 0 };
     let mut sig: usize = 1;
@@ -49,7 +49,7 @@ fn reset_inherited_signal_state() !{unsafe} {
 
 // Forks a child that ends by `signal` when it is nonzero, else by exit
 // `code`, and returns the host's wait4 status word for it.
-fn host_status(signal: usize, code: usize) -> u32 !{unsafe} {
+fn host_status(signal: usize, code: usize) -> u32 {
     let child: isize = unsafe { linux_syscall(X86_64_NR_FORK, 0, 0, 0, 0) };
     if (child == 0) {
         if (signal != 0) {
@@ -70,7 +70,7 @@ fn host_status(signal: usize, code: usize) -> u32 !{unsafe} {
 // SIGCHLD blocked and rt_sigtimedwait, so no handler or timing is
 // involved. Returns si_code << 8 | si_status, or all ones when the
 // siginfo does not name the child.
-fn host_sigchld(signal: usize, code: usize) -> u32 !{unsafe} {
+fn host_sigchld(signal: usize, code: usize) -> u32 {
     let mut set: usize = SIGCHLD_SET;
     unsafe { linux_syscall(X86_64_NR_RT_SIGPROCMASK, 0, &set as usize, 0, 8); }
     let child: isize = unsafe { linux_syscall(X86_64_NR_FORK, 0, 0, 0, 0) };
@@ -103,7 +103,7 @@ fn host_sigchld(signal: usize, code: usize) -> u32 !{unsafe} {
 // ones unless si_pid names the FIRST sender and si_uid its real uid --
 // what kernel_process_signal_deliver_to records and
 // syscall_signal_frame_write reports.
-fn host_kill_siginfo() -> u32 !{unsafe} {
+fn host_kill_siginfo() -> u32 {
     let mut set: usize = SIGUSR1_SET;
     unsafe { linux_syscall(X86_64_NR_RT_SIGPROCMASK, 0, &set as usize, 0, 8); }
     let parent: isize = unsafe { linux_syscall(X86_64_NR_GETPID, 0, 0, 0, 0) };

@@ -36,7 +36,7 @@ must_use variant ClaimTake[cell: addr] {
     Taken(ClaimHeld[cell]);
 }
 
-fn claim_cell_take(T: type, cell: &ClaimCell(T) @ id) -> ClaimTake[id] !{unsafe} {
+fn claim_cell_take(T: type, cell: &ClaimCell(T) @ id) -> ClaimTake[id] {
     if (atomic_word_swap(&(*cell).claimed, 1) != 0) { return ClaimTake::Busy; }
     // The swap found this word free.
     let mut held: ClaimHeld[id] = unsafe { { 0 } };

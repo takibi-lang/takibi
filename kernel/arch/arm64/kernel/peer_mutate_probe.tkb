@@ -49,7 +49,7 @@ const LINUX_SIGKILL: usize = 9;
 const LINUX_O_CREAT_WRONLY: usize = 0x41;
 const PEER_TRUNCATE_ROUNDS: usize = 400;
 
-private fn peer_mutate_fail(line: borrow []const u8) !{unsafe, noreturn} {
+private fn peer_mutate_fail(line: borrow []const u8) !{noreturn} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -74,7 +74,7 @@ private fn peer_mutate_back_on_cpu1() {
     }
 }
 
-private fn peer_mutate_wait() !{unsafe} {
+private fn peer_mutate_wait() {
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         let mut mask: [u8; 8];
@@ -109,7 +109,7 @@ private fn peer_mutate_wait() !{unsafe} {
 // the inode's retirement, and the operation's end then owns it. That end
 // used to assert an empty cleanup batch and fail-stopped the kernel.
 // Nothing is printed: a stop ends the boot, and the lane sees it.
-private fn peer_mutate_truncate_race() !{unsafe} {
+private fn peer_mutate_truncate_race() {
     let path: []const u8 = bs"/peer-truncate\0";
     let path_address: usize = (unsafe { path as *u8 }) as usize;
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
@@ -144,7 +144,7 @@ private fn peer_mutate_truncate_race() !{unsafe} {
     }
 }
 
-fn peer_mutate() !{unsafe} {
+fn peer_mutate() {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = 2;

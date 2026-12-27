@@ -254,7 +254,7 @@ fn hardware_width() -> usize {
     return 8;
 }
 fn plain_consumer() -> usize { return asid_highest_value(); }
-fn main() !{mmu_off, unsafe} {
+fn main() !{mmu_off} {
     let before: usize = asid_width_bits();
     let before_limit: usize = asid_highest_value();
     asid_boot_config_initialize(hardware_width());
@@ -273,7 +273,7 @@ NEGATIVE = (
      'cannot be assigned as a whole'),
     ('forged-view', 'let mut own: BootDefaultWord; fn main() { let writer = view BootDefaultWriter[&own]; }',
      "cannot mint private view 'BootDefaultWriter'"),
-    ('private-mint', 'let mut own: BootDefaultWord; fn main() !{mmu_off, unsafe} '
+    ('private-mint', 'let mut own: BootDefaultWord; fn main() !{mmu_off} '
      '{ let writer = boot_default_writer_mint(&own); }',
      "private function"),
 )
@@ -281,15 +281,15 @@ NEGATIVE = (
 # The copy keeps the library's path below the temporary directory, because the
 # compiler takes BootDefaultWord as a protection only from that file (#2138).
 INSIDE = (
-    ('reused-writer', 'fn main() !{mmu_off, unsafe} { let writer = boot_default_writer_mint(&asid_bits); '
+    ('reused-writer', 'fn main() !{mmu_off} { let writer = boot_default_writer_mint(&asid_bits); '
      'boot_default_set(&asid_bits, writer, 16); boot_default_set(&asid_bits, writer, 8); }',
      "linear value 'writer' was already consumed"),
-    ('other-word', 'fn main() !{mmu_off, unsafe} { let writer = boot_default_writer_mint(&asid_bits); '
+    ('other-word', 'fn main() !{mmu_off} { let writer = boot_default_writer_mint(&asid_bits); '
      'boot_default_set(&asid_last, writer, 16); }',
      'asid_last'),
-    ('unused-writer', 'fn main() !{mmu_off, unsafe} { let writer = boot_default_writer_mint(&asid_bits); }',
+    ('unused-writer', 'fn main() !{mmu_off} { let writer = boot_default_writer_mint(&asid_bits); }',
      'never consumed'),
-    ('no-writer', 'fn main() !{mmu_off, unsafe} { boot_default_set(&asid_bits, 16); }',
+    ('no-writer', 'fn main() !{mmu_off} { boot_default_set(&asid_bits, 16); }',
      'boot_default_set'),
     ('global-writer', 'let mut escaped: BootDefaultWriter[&asid_bits]; fn main() {}',
      'cannot hold an erased view'),

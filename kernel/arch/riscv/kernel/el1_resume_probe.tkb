@@ -14,7 +14,7 @@ private const EL1_RESUME_PROBE_SUM: usize = 0x40000;
 
 // Unsafe: as frame_handmade_kernel.
 #[test_only]
-unsafe fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize) !{unsafe} {
+unsafe fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize) {
     let landing: usize = el1_resume_probe_landing_address();
     // The caller's condition, passed on.
     unsafe {
@@ -28,7 +28,7 @@ unsafe fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usi
 // hart's tp.
 // Unsafe: as el1_resume_probe_checked.
 #[test_only]
-unsafe fn arch_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
+unsafe fn arch_el1_resume_probe_run(frame: usize) -> bool {
     let mut results: [usize; 6];
     // The caller's condition, passed on.
     unsafe { el1_resume_probe_checked(frame, results as []usize); }

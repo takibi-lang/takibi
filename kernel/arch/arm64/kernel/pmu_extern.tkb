@@ -15,27 +15,27 @@ extern fn pmu_sample_supported_asm() -> usize;
 // The wrappers below are safe for every argument: each reads or writes PMU
 // registers of this CPU, which give no access to memory. A period sets only
 // when the next overflow interrupt comes.
-inline fn pmu_sample_supported() -> usize !{unsafe} {
+inline fn pmu_sample_supported() -> usize {
     return unsafe { pmu_sample_supported_asm() };
 }
 
 // Arm the 64-bit cycle counter to overflow after `period` cycles, counting
 // at EL0 and EL1 alike, and enable its overflow interrupt.
 extern fn pmu_sample_start_asm(period: usize) !{};
-inline fn pmu_sample_start(period: usize) !{unsafe} {
+inline fn pmu_sample_start(period: usize) {
     unsafe { pmu_sample_start_asm(period); }
 }
 
 // 1 when the cycle counter's overflow status bit is set.
 extern fn pmu_sample_pending_asm() -> usize;
-inline fn pmu_sample_pending() -> usize !{unsafe} {
+inline fn pmu_sample_pending() -> usize {
     return unsafe { pmu_sample_pending_asm() };
 }
 
 // The raw PMCCNTR_EL0, for telling "never counted" apart from "counted,
 // overflowed, and the interrupt was never delivered".
 extern fn pmu_sample_counter_asm() -> usize;
-inline fn pmu_sample_counter() -> usize !{unsafe} {
+inline fn pmu_sample_counter() -> usize {
     return unsafe { pmu_sample_counter_asm() };
 }
 
@@ -43,7 +43,7 @@ inline fn pmu_sample_counter() -> usize !{unsafe} {
 // asserted" apart from "it asserted and was not forwarded". See pmu.S for
 // the bit layout.
 extern fn pmu_sample_state_asm() -> usize;
-inline fn pmu_sample_state() -> usize !{unsafe} {
+inline fn pmu_sample_state() -> usize {
     return unsafe { pmu_sample_state_asm() };
 }
 
@@ -51,13 +51,13 @@ inline fn pmu_sample_state() -> usize !{unsafe} {
 // run before the interrupt controller's EOI: clearing the PMU overflow
 // status is what deasserts the interrupt line.
 extern fn pmu_sample_rearm_asm(period: usize);
-inline fn pmu_sample_rearm(period: usize) !{unsafe} {
+inline fn pmu_sample_rearm(period: usize) {
     unsafe { pmu_sample_rearm_asm(period); }
 }
 
 // Disable the counter and its interrupt, and clear any latched overflow.
 extern fn pmu_sample_stop_asm() !{};
-inline fn pmu_sample_stop() !{unsafe} {
+inline fn pmu_sample_stop() {
     unsafe { pmu_sample_stop_asm(); }
 }
 
@@ -67,21 +67,21 @@ inline fn pmu_sample_stop() !{unsafe} {
 
 // 1 when this CPU has PMUv3 with at least two event counters.
 extern fn pmu_count_supported_asm() -> usize;
-inline fn pmu_count_supported() -> usize !{unsafe} {
+inline fn pmu_count_supported() -> usize {
     return unsafe { pmu_count_supported_asm() };
 }
 
 // Program and enable both counters on this CPU without resetting them.
 extern fn pmu_count_start_asm();
-inline fn pmu_count_start() !{unsafe} {
+inline fn pmu_count_start() {
     unsafe { pmu_count_start_asm(); }
 }
 
 extern fn pmu_count_cycles_asm() -> usize;
-inline fn pmu_count_cycles() -> usize !{unsafe} {
+inline fn pmu_count_cycles() -> usize {
     return unsafe { pmu_count_cycles_asm() };
 }
 extern fn pmu_count_instructions_asm() -> usize;
-inline fn pmu_count_instructions() -> usize !{unsafe} {
+inline fn pmu_count_instructions() -> usize {
     return unsafe { pmu_count_instructions_asm() };
 }

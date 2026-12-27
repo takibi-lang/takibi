@@ -118,11 +118,11 @@ fn uart_rx_irq_disable() {
 }
 
 // As pl011.tkb's: received data and line status (BREAK) on, TX off.
-fn irq_uart_rx_unmask() !{unsafe} {
+fn irq_uart_rx_unmask() {
     uart.ier = IER_ERBFI | IER_ELSI;
 }
 
-fn uart_rx_discard(discarded: u8) !{unsafe} {
+fn uart_rx_discard(discarded: u8) !{} {
 }
 
 fn uart_isr_getc() -> u8 {

@@ -165,7 +165,7 @@ private fn call_is_plain(number: usize, a: usize, b: usize, c: usize, d: usize) 
     return false;
 }
 
-private fn call(number: usize, a: usize, b: usize, c: usize) -> usize !{unsafe} {
+private fn call(number: usize, a: usize, b: usize, c: usize) -> usize {
     // user_syscall says nothing of a fourth argument, so clock_nanosleep, which
     // has an address there, is refused here and takes `call6`.
     if (call_is_plain(number, a, b, c, 1) == false) { return NOT_CALLED; }
@@ -173,23 +173,23 @@ private fn call(number: usize, a: usize, b: usize, c: usize) -> usize !{unsafe} 
     return unsafe { user_syscall(number, a, b, c) };
 }
 
-private fn call6(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> usize !{unsafe} {
+private fn call6(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> usize {
     if (call_is_plain(number, a, b, c, d) == false) { return NOT_CALLED; }
     // The call writes nothing of the program.
     return unsafe { user_syscall6(number, a, b, c, d, e, f) };
 }
 
 // A number that the kernel does not serve, or that rv32 does not have.
-private fn call_bare(number: usize) -> usize !{unsafe} {
+private fn call_bare(number: usize) -> usize {
     // Every argument is 0, so the call names no memory.
     return unsafe { user_syscall(number, 0, 0, 0) };
 }
 
-private fn fcntl(fd: usize, command: usize, argument: usize) -> usize !{unsafe} {
+private fn fcntl(fd: usize, command: usize, argument: usize) -> usize {
     return call(SYS_FCNTL64, fd, command, argument);
 }
 
-private fn close(fd: usize) -> bool !{unsafe} { return call(SYS_CLOSE, fd, 0, 0) == 0; }
+private fn close(fd: usize) -> bool { return call(SYS_CLOSE, fd, 0, 0) == 0; }
 
 const F_DUPFD: usize = 0;
 const F_GETFD: usize = 1;
@@ -199,7 +199,7 @@ const F_DUPFD_CLOEXEC: usize = 1030;
 // asm-generic/fcntl.h's, which riscv uses and arm64 does not.
 const O_LARGEFILE: usize = 0x8000;
 
-private fn descriptors() -> usize !{unsafe} {
+private fn descriptors() -> usize {
     let fd: usize = file_open("/data", 0);
     if (fd >= 20) { return 1; }
     if (fcntl(fd, F_GETFD, 0) != 0 || fcntl(fd, F_SETFD, 1) != 0 || fcntl(fd, F_GETFD, 0) != 1 ||
@@ -247,12 +247,12 @@ private fn descriptors() -> usize !{unsafe} {
 // sizeof(struct statfs64) of rv32.
 const STATFS64_BYTES: usize = 88;
 
-private fn statfs(path: *u8, bytes: usize, buffer: usize) -> usize !{unsafe} {
+private fn statfs(path: *u8, bytes: usize, buffer: usize) -> usize {
     record_clear();
     return unsafe { user_syscall(SYS_STATFS64, path as usize, bytes, buffer) };
 }
 
-private fn file_system() -> usize !{unsafe} {
+private fn file_system() -> usize {
     if (statfs("/data", STATFS64_BYTES, record_address()) != 0) { return 1; }
     // f_type, f_bsize, then the high words of five counts of 64 bits.
     if (rec(0) != 0xEF53 || rec(1) != 1024) { return 2; }
@@ -291,7 +291,7 @@ private fn file_system() -> usize !{unsafe} {
     return 0;
 }
 
-private fn ids_are(number: usize, real: u32, effective: u32, saved: u32) -> bool !{unsafe} {
+private fn ids_are(number: usize, real: u32, effective: u32, saved: u32) -> bool {
     record_clear();
     let at: usize = record_address();
     return unsafe { user_syscall(number, at, at + 4, at + 8) } == 0 && rec(0) == real && rec(1) == effective &&
@@ -299,7 +299,7 @@ private fn ids_are(number: usize, real: u32, effective: u32, saved: u32) -> bool
 }
 
 // In a child, which gives up user 0 on the way. The step that failed, or 90.
-private fn ids_change() -> usize !{unsafe} {
+private fn ids_change() -> usize {
     if (ids_are(SYS_GETRESUID, 0, 0, 0) == false || ids_are(SYS_GETRESGID, 0, 0, 0) == false) { return 1; }
     if (unsafe { user_syscall(SYS_GETRESUID, record_address(), KERNEL, record_address()) } != EFAULT) { return 2; }
     if (call(SYS_GETGROUPS, 0, 0, 0) != 0 || call(SYS_GETGROUPS, KEEP, 0, 0) != EINVAL) { return 3; }
@@ -348,7 +348,7 @@ private fn ids_change() -> usize !{unsafe} {
     return 90;
 }
 
-private fn ids() -> usize !{unsafe} {
+private fn ids() -> usize {
     let pid: usize = fork();
     if (pid == 0) { leave(ids_change()); }
     let status: usize = child_status(pid);
@@ -358,9 +358,9 @@ private fn ids() -> usize !{unsafe} {
     return 0;
 }
 
-private fn me() -> usize !{unsafe} { return call(SYS_GETPID, 0, 0, 0); }
+private fn me() -> usize { return call(SYS_GETPID, 0, 0, 0); }
 
-private fn sessions() -> usize !{unsafe} {
+private fn sessions() -> usize {
     // 0 for the first process, until it asks for a session of its own.
     let own: usize = call(SYS_GETSID, 0, 0, 0);
     if (own >= 0x80000000 || call(SYS_GETSID, me(), 0, 0) != own) { return 1; }
@@ -384,31 +384,31 @@ const MILLISECOND: usize = 1000000;
 // An upper bound for "at once" here: two ticks of 1/64 s and some work.
 const SOON: usize = 60 * MILLISECOND;
 
-private fn clock_seconds() -> usize !{unsafe} {
+private fn clock_seconds() -> usize {
     if (unsafe { user_syscall(SYS_CLOCK_GETTIME64, CLOCK_MONOTONIC, (&time[0]) as usize, 0) } != 0) { return 0; }
     return atomic_word_load(&time[0]);
 }
 
 // Nanoseconds of the monotonic clock, of which 32 bits are kept: 4 s.
-private fn clock_now() -> usize !{unsafe} {
+private fn clock_now() -> usize {
     let seconds: usize = clock_seconds();
     return seconds * 1000000000 + atomic_word_load(&time[2]);
 }
 
-private fn sleep_for(nanoseconds: usize) -> usize !{unsafe} {
+private fn sleep_for(nanoseconds: usize) -> usize {
     let mut nap: [u32; 4] = { 0, 0, nanoseconds as u32, 0 };
     return call6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0,
                  (nap as *u32) as usize, 0, 0, 0);
 }
 
-private fn usage_is_sound(who: usize) -> bool !{unsafe} {
+private fn usage_is_sound(who: usize) -> bool {
     record_clear();
     if (unsafe { user_syscall(SYS_GETRUSAGE, who, record_address(), 0) } != 0) { return false; }
     // Two struct timeval of two longs, and 14 longs: 72 bytes.
     return rec(1) < 1000000 && rec(3) < 1000000 && untouched(18) && rec(17) != UNTOUCHED;
 }
 
-private fn usage() -> usize !{unsafe} {
+private fn usage() -> usize {
     // RUSAGE_THREAD, RUSAGE_CHILDREN, RUSAGE_SELF.
     if (usage_is_sound(1) == false || usage_is_sound(KEEP) == false) { return 1; }
     // Work of 100 ms shows in one of the two times, as microseconds: at least
@@ -426,7 +426,7 @@ private fn usage() -> usize !{unsafe} {
     return 0;
 }
 
-private fn uptime() -> usize !{unsafe} {
+private fn uptime() -> usize {
     record_clear();
     let before: usize = clock_seconds();
     if (unsafe { user_syscall(SYS_SYSINFO, record_address(), 0, 0) } != 0) { return 1; }
@@ -437,13 +437,13 @@ private fn uptime() -> usize !{unsafe} {
     return 0;
 }
 
-private fn affinity(number: usize, bytes: usize, mask: u32) -> usize !{unsafe} {
+private fn affinity(number: usize, bytes: usize, mask: u32) -> usize {
     record_clear();
     if (number == SYS_SCHED_SETAFFINITY) { rec_set(0, mask); }
     return unsafe { user_syscall(number, 0, bytes, record_address()) };
 }
 
-private fn processors() -> usize !{unsafe} {
+private fn processors() -> usize {
     record_clear();
     if (unsafe { user_syscall(SYS_GETCPU, record_address(), record_address() + 4, 0) } != 0 || rec(0) != 0 ||
         rec(1) != 0 || untouched(2) == false) {
@@ -481,7 +481,7 @@ const MADV_WILLNEED: usize = 3;
 const MADV_DONTNEED: usize = 4;
 const SYS_MUNMAP: usize = 215;
 
-private fn advice() -> usize !{unsafe} {
+private fn advice() -> usize {
     let at: usize = unsafe { user_syscall6(SYS_MMAP2, 0, 3 * PAGE_BYTES, PROT_READ_WRITE,
                                   MAP_PRIVATE_ANONYMOUS, KEEP, 0) };
     if (at % PAGE_BYTES != 0) { return 1; }
@@ -515,7 +515,7 @@ private fn advice() -> usize !{unsafe} {
 const LOG_READ_ALL: usize = 3;
 const LOG_SIZE: usize = 10;
 
-private fn kernel_log() -> usize !{unsafe} {
+private fn kernel_log() -> usize {
     let whole: usize = call(SYS_SYSLOG, LOG_SIZE, 0, 0);
     if (whole < 256 || whole > 0x7FFFFFFF) { return 1; }
     let mut text: [u8; 256];
@@ -534,19 +534,19 @@ private fn kernel_log() -> usize !{unsafe} {
     return 0;
 }
 
-private fn execveat(fd: usize, path: *u8, flags: usize) -> usize !{unsafe} {
+private fn execveat(fd: usize, path: *u8, flags: usize) -> usize {
     let mut vector: [u32; 2] = { address_of("quick") as u32, 0 };
     return unsafe { user_syscall6(SYS_EXECVEAT, fd, path as usize, (vector as *u32) as usize, 0, flags, 0) };
 }
 
 // second.tkb with one argument ends with 51.
-private fn second_runs(fd: usize, path: *u8) -> bool !{unsafe} {
+private fn second_runs(fd: usize, path: *u8) -> bool {
     let pid: usize = fork();
     if (pid == 0) { leave(execveat(fd, path, 0)); }
     return child_status(pid) == 51;
 }
 
-private fn programs() -> usize !{unsafe} {
+private fn programs() -> usize {
     let bin: usize = file_open("/bin", 0);
     let file: usize = file_open("/data", 0);
     if (bin >= FD_LIMIT || file >= FD_LIMIT) { return 1; }
@@ -569,7 +569,7 @@ extern symbol signal_area;
 const SIGNAL_AREA_WORDS: usize = 276;
 // The handler runs in this thread or before a join, so a call that sleeps
 // stands between its writes and this read.
-private fn signal_word(k: {0..<SIGNAL_AREA_WORDS as usize}) -> u32 !{unsafe} {
+private fn signal_word(k: {0..<SIGNAL_AREA_WORDS as usize}) -> u32 {
     let area: *u32 = words_at(signal_area);
     // family.S's storage of that many words.
     return unsafe { area[k as isize] };
@@ -582,7 +582,7 @@ const USR2: u32 = 0x800;
 
 private let mut sigset: [AtomicWord; 2];
 
-private fn mask_set(mask: u32) -> bool !{unsafe} {
+private fn mask_set(mask: u32) -> bool {
     atomic_word_store(&sigset[0], mask as usize);
     atomic_word_store(&sigset[1], 0);
     return call6(SYS_RT_SIGPROCMASK, SIG_SETMASK, (&sigset[0]) as usize, 0, 8, 0, 0) == 0;
@@ -590,7 +590,7 @@ private fn mask_set(mask: u32) -> bool !{unsafe} {
 
 // Waits for the signals of `mask`, at most `seconds` and `nanoseconds`. The high
 // word of tv_nsec is what a C library leaves there: nothing it cleared.
-private fn wait_for(mask: u32, seconds: u32, nanoseconds: usize) -> usize !{unsafe} {
+private fn wait_for(mask: u32, seconds: u32, nanoseconds: usize) -> usize {
     atomic_word_store(&sigset[0], mask as usize);
     atomic_word_store(&sigset[1], 0);
     let mut limit: [u32; 4] = { seconds, 0, nanoseconds as u32, 0xDEADBEEF };
@@ -599,7 +599,7 @@ private fn wait_for(mask: u32, seconds: u32, nanoseconds: usize) -> usize !{unsa
                          (limit as *u32) as usize, 8, 0, 0);
 }
 
-private fn send_later(pid: usize, number: usize) -> usize !{unsafe} {
+private fn send_later(pid: usize, number: usize) -> usize {
     let child: usize = fork();
     if (child == 0) {
         let slept: usize = sleep_for(40 * MILLISECOND);
@@ -608,7 +608,7 @@ private fn send_later(pid: usize, number: usize) -> usize !{unsafe} {
     return child;
 }
 
-private fn signal_waits() -> usize !{unsafe} {
+private fn signal_waits() -> usize {
     let set: usize = (&sigset[0]) as usize;
     if (mask_set(USR1) == false) { return 1; }
     // Nothing pending: a poll, and a wait that its timeout ends.
@@ -652,12 +652,12 @@ private fn signal_waits() -> usize !{unsafe} {
     return 0;
 }
 
-private fn send_file(out: usize, file: usize, count: usize) -> usize !{unsafe} {
+private fn send_file(out: usize, file: usize, count: usize) -> usize {
     return call6(SYS_SENDFILE64, out, file, 0, count, 0, 0);
 }
 
 // The runner looks for what this puts on the terminal.
-private fn file_sent() -> usize !{unsafe} {
+private fn file_sent() -> usize {
     let file: usize = file_open("/dir/inner", 0);
     let null: usize = file_open("/dev/null", 1);
     if (file >= FD_LIMIT || null >= FD_LIMIT) { return 1; }
@@ -675,11 +675,11 @@ private fn file_sent() -> usize !{unsafe} {
 
 const AT_EACCESS: usize = 0x200;
 
-private fn access(fd: usize, path: *u8, mode: usize, flags: usize) -> usize !{unsafe} {
+private fn access(fd: usize, path: *u8, mode: usize, flags: usize) -> usize {
     return call6(SYS_FACCESSAT2, fd, path as usize, mode, flags, 0, 0);
 }
 
-private fn access_by_flags() -> usize !{unsafe} {
+private fn access_by_flags() -> usize {
     let directory: usize = file_open("/dir", 0);
     let file: usize = file_open("/data", 0);
     if (directory >= FD_LIMIT || file >= FD_LIMIT) { return 1; }
@@ -711,7 +711,7 @@ const ADDRESS_FAMILY_PORT: u32 = 0xA31F0002;
 const ADDRESS_BYTES: usize = 16;
 
 // Every socket call on a descriptor that is none, one after the other.
-private fn socket_calls_answer(fd: usize, answer: usize) -> bool !{unsafe} {
+private fn socket_calls_answer(fd: usize, answer: usize) -> bool {
     let at: usize = record_address();
     return call(SYS_BIND, fd, at, ADDRESS_BYTES) == answer && call(SYS_LISTEN, fd, 1, 0) == answer &&
            call(SYS_ACCEPT, fd, 0, 0) == answer &&
@@ -722,7 +722,7 @@ private fn socket_calls_answer(fd: usize, answer: usize) -> bool !{unsafe} {
            call(SYS_SHUTDOWN, fd, 2, 0) == answer;
 }
 
-private fn sockets() -> usize !{unsafe} {
+private fn sockets() -> usize {
     let at: usize = record_address();
     for k: usize in 0..<RECORD_WORDS { rec_set(k, 0); }
     rec_set(0, ADDRESS_FAMILY_PORT);
@@ -789,7 +789,7 @@ const REBOOT_CAD_ON: usize = 0x89ABCDEF;
 const REBOOT_POWER_OFF: usize = 0x4321FEDC;
 
 // What must not stop the machine.
-private fn reboot_refusals() -> usize !{unsafe} {
+private fn reboot_refusals() -> usize {
     if (call(SYS_REBOOT, 0, REBOOT_MAGIC2, REBOOT_POWER_OFF) != EINVAL ||
         call(SYS_REBOOT, REBOOT_MAGIC1, 0, REBOOT_POWER_OFF) != EINVAL ||
         call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, 1) != EINVAL) {
@@ -854,12 +854,12 @@ private fn noted(k: {0..<NOTES as usize}) -> usize { return atomic_word_load(&th
 private fn note(k: {0..<NOTES as usize}, value: usize) { atomic_word_store(&thread_note[k], value); }
 
 private fn futex(word: usize, operation: usize, value: usize, timeout: usize, other: usize,
-                 last: usize) -> usize !{unsafe} {
+                 last: usize) -> usize {
     return unsafe { user_syscall6(SYS_FUTEX_TIME64, word, operation, value, timeout, other, last) };
 }
 
 // The thread `index`. The operation is the same for both that may run.
-fn thread_run(index: usize, tls: usize) -> usize !{unsafe} {
+fn thread_run(index: usize, tls: usize) -> usize {
     let operation: usize = atomic_word_load(&thread_operation);
     let word: usize = (&thread_word[0]) as usize;
     if (operation == THREAD_WHO) {
@@ -884,7 +884,7 @@ fn thread_run(index: usize, tls: usize) -> usize !{unsafe} {
     return 0;
 }
 
-private fn thread_start(k: {0..<THREADS as usize}, operation: usize) -> usize !{unsafe} {
+private fn thread_start(k: {0..<THREADS as usize}, operation: usize) -> usize {
     let word: usize = (&thread_tid[k]) as usize;
     atomic_word_store(&thread_operation, operation);
     // Each thread has a stack of its own in the mapping, and the one that had it
@@ -896,7 +896,7 @@ private fn thread_start(k: {0..<THREADS as usize}, operation: usize) -> usize !{
 
 // As pthread_join: the kernel clears the word and wakes who waits for it, and
 // it does not use FUTEX_PRIVATE_FLAG.
-private fn thread_join(k: {0..<THREADS as usize}) !{unsafe} {
+private fn thread_join(k: {0..<THREADS as usize}) {
     let mut tid: usize = atomic_word_load(&thread_tid[k]);
     while (tid != 0) {
         let ended: usize = futex((&thread_tid[k]) as usize, FUTEX_WAIT, tid, 0, 0, 0);
@@ -904,7 +904,7 @@ private fn thread_join(k: {0..<THREADS as usize}) !{unsafe} {
     }
 }
 
-private fn threads() -> usize !{unsafe} {
+private fn threads() -> usize {
     let stacks: usize = unsafe { user_syscall6(SYS_MMAP2, 0, THREADS * THREAD_STACK, PROT_READ_WRITE,
                               MAP_PRIVATE_ANONYMOUS, KEEP, 0) };
     if (stacks % PAGE_BYTES != 0) { return 1; }
@@ -923,7 +923,7 @@ private fn threads() -> usize !{unsafe} {
 }
 
 // A struct timespec64 whose padding a C library did not clear.
-private fn futex_until(operation: usize, seconds: usize, nanoseconds: usize) -> usize !{unsafe} {
+private fn futex_until(operation: usize, seconds: usize, nanoseconds: usize) -> usize {
     atomic_word_store(&time[0], seconds);
     atomic_word_store(&time[1], 0);
     atomic_word_store(&time[2], nanoseconds);
@@ -932,7 +932,7 @@ private fn futex_until(operation: usize, seconds: usize, nanoseconds: usize) -> 
 }
 
 // Both threads wait for thread_word[0], or for the other word later.
-private fn thread_waits() -> usize !{unsafe} {
+private fn thread_waits() -> usize {
     let word: usize = (&thread_word[0]) as usize;
     let other: usize = (&thread_word[1]) as usize;
     // rv32 Linux has futex_time64 alone, not 98.
@@ -984,7 +984,7 @@ private fn thread_waits() -> usize !{unsafe} {
     return 0;
 }
 
-private fn thread_signals() -> usize !{unsafe} {
+private fn thread_signals() -> usize {
     if (mask_set(USR1) == false) { return 1; }
     let tid: usize = thread_start(0, THREAD_SIGNAL);
     if (tid >= 0x80000000) { return 2; }
@@ -1024,7 +1024,7 @@ private fn thread_signals() -> usize !{unsafe} {
 const PR_SET_NAME: usize = 15;
 const PR_GET_NAME: usize = 16;
 
-private fn thread_names() -> usize !{unsafe} {
+private fn thread_names() -> usize {
     // 15 bytes of it are kept, and a 0.
     if (call(SYS_PRCTL, PR_SET_NAME, address_of("takibi-thread-names"), 0) != 0) { return 1; }
     odd_clear();
@@ -1046,7 +1046,7 @@ private fn thread_names() -> usize !{unsafe} {
     return 0;
 }
 
-private fn barriers() -> usize !{unsafe} {
+private fn barriers() -> usize {
     // GLOBAL, PRIVATE_EXPEDITED and its registration.
     if ((call(SYS_MEMBARRIER, 0, 0, 0) & 25) != 25) { return 1; }
     if (call(SYS_MEMBARRIER, 16, 0, 0) != 0) { return 2; }
@@ -1061,7 +1061,7 @@ private fn barriers() -> usize !{unsafe} {
 }
 
 // In a child: a thread that waits in the kernel ends with the process.
-private fn thread_ends() -> usize !{unsafe} {
+private fn thread_ends() -> usize {
     let child: usize = fork();
     if (child == 0) {
         if (thread_start(0, THREAD_FOREVER) >= 0x80000000) { leave(1); }
@@ -1075,7 +1075,7 @@ private fn thread_ends() -> usize !{unsafe} {
 
 // Numbers that arm64 answers and rv32 does not. rv32 Linux has no renameat,
 // newfstatat, fstat, nanosleep, rt_sigtimedwait or wait4.
-private fn absent() -> usize !{unsafe} {
+private fn absent() -> usize {
     if (call_bare(38) != ENOSYS || call_bare(79) != ENOSYS || call_bare(80) != ENOSYS ||
         call_bare(101) != ENOSYS || call_bare(137) != ENOSYS || call_bare(260) != ENOSYS) {
         return 1;
@@ -1091,7 +1091,7 @@ private fn absent() -> usize !{unsafe} {
     return 0;
 }
 
-fn program_main(stack: *usize) -> usize !{unsafe} {
+fn program_main(stack: *usize) -> usize {
     if (part("calls", "descriptor flags", descriptors()) == false) { return 1; }
     if (part("calls", "a file system's status", file_system()) == false) { return 2; }
     if (part("calls", "user and group ids", ids()) == false) { return 3; }

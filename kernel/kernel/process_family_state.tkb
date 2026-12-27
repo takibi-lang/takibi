@@ -67,7 +67,7 @@ struct ProcessFamilyFlags {
 inline fn scheduled_process_family_live_locked(
         guard: borrow ProcessRunGuard[lock],
         handle: ProcessHandle)
-        -> &mut ProcessFamilyPart @ lock !{unsafe} {
+        -> &mut ProcessFamilyPart @ lock {
     return &scheduled_process_record_live_locked(guard, handle).family.part;
 }
 
@@ -75,7 +75,7 @@ inline fn scheduled_process_family_live_locked(
 inline fn scheduled_process_family_found(
         found: sink ProcessRecordLockedView[lock, pool],
         guard: borrow ProcessRunGuard[lock])
-        -> &mut ProcessFamilyPart @ lock !{unsafe} {
+        -> &mut ProcessFamilyPart @ lock {
     return &scheduled_process_record_found(found, guard).family.part;
 }
 

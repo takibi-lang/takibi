@@ -42,7 +42,7 @@ it lives exactly as long as the region.
 ```takibi
 struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
 
-private fn preempt_off_enter() -> CpuHere !{unsafe} {
+private fn preempt_off_enter() -> CpuHere {
     let mut cpu: CpuHere = unsafe { { 0 } };
     return cpu;
 }
@@ -72,7 +72,7 @@ function 'this_cpu' cannot return the CPU authority: it is valid only
 ```takibi
 struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
 
-private fn preempt_off_enter() -> CpuHere !{unsafe} {
+private fn preempt_off_enter() -> CpuHere {
     let mut cpu: CpuHere = unsafe { { 0 } };
     return cpu;
 }

@@ -348,11 +348,6 @@ let rules = [
 let find name = match List.find_opt (fun rule -> rule.name = name) rules with
   | Some _ as rule -> rule
   | None -> dynamic_rule name
-(* GitHub issue #2137: `unsafe` was an effect. The compiler derives which
-   functions reach unsafe code, so the word is accepted and says nothing until
-   the tree has dropped it. *)
-let dropped word = word = "unsafe"
-
 let in_function_type rule = match rule.as_value with
   | Carried -> true
   | Body_only _ | Refused _ -> false

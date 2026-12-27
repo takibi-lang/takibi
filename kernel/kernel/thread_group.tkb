@@ -51,7 +51,7 @@ const THREAD_GROUP_CHUNK_PAGES: usize = 1;
 private let mut thread_group_pool: RegionPool(ThreadGroup);
 
 private fn thread_group_pool_lock(pool: &RegionPool(ThreadGroup) @ groups)
-        -> RegionPoolGuard(ThreadGroup)[groups] !{unsafe, acquires_lock_40_thread_group_pool,
+        -> RegionPoolGuard(ThreadGroup)[groups] !{acquires_lock_40_thread_group_pool,
           single_instance_lock, lock_guard_40_thread_group_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::ThreadGroup); }
@@ -62,8 +62,7 @@ private fn thread_group_pool_unlock(guard: sink RegionPoolGuard(ThreadGroup)[gro
     mutex_irq_restore(region_pool_unlock_saved(guard));
 }
 
-private fn thread_group_pool_return_empty(guard: borrow RegionPoolGuard(ThreadGroup)[groups])
-        !{unsafe} {
+private fn thread_group_pool_return_empty(guard: borrow RegionPoolGuard(ThreadGroup)[groups]) {
     let mut more: bool = true;
     while (more) {
         match region_pool_shrink(guard) {
@@ -75,8 +74,7 @@ private fn thread_group_pool_return_empty(guard: borrow RegionPoolGuard(ThreadGr
     }
 }
 
-private fn thread_group_pool_grow(guard: borrow RegionPoolGuard(ThreadGroup)[groups]) -> bool
-        !{unsafe} {
+private fn thread_group_pool_grow(guard: borrow RegionPoolGuard(ThreadGroup)[groups]) -> bool {
     match page_alloc_contiguous(THREAD_GROUP_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {
@@ -99,7 +97,7 @@ private fn thread_group_pool_grow(guard: borrow RegionPoolGuard(ThreadGroup)[gro
 // A zeroed group is one with no member, no action and nothing pending.
 private inline fn thread_group_hold(guard: borrow RegionPoolGuard(ThreadGroup)[p],
                                     slot: sink RegionSlot(ThreadGroup)[p, k])
-        -> ProcessPoolHandleWords !{unsafe} {
+        -> ProcessPoolHandleWords {
     region_slot_zero(slot);
     let group: &mut ThreadGroup = region_slot_record(slot);
     group.members = 1;
@@ -109,7 +107,7 @@ private inline fn thread_group_hold(guard: borrow RegionPoolGuard(ThreadGroup)[p
     return words;
 }
 
-private fn thread_group_alloc() -> ProcessPoolHandleWords !{unsafe} {
+private fn thread_group_alloc() -> ProcessPoolHandleWords {
     let mut words: ProcessPoolHandleWords = { 0, 0 };
     let mut full: bool = false;
     let guard = thread_group_pool_lock(&thread_group_pool);
@@ -135,7 +133,7 @@ must_use variant ThreadGroupCreated {
 }
 
 private fn thread_group_link(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                             member: ProcessHandle) !{unsafe} {
+                             member: ProcessHandle) {
     // The group's words by value first: nothing tells the compiler that a
     // group and a record are two objects.
     let group: &mut ThreadGroup = thread_group_locked(guard, member);
@@ -149,8 +147,7 @@ private fn thread_group_link(guard: borrow ProcessRunGuard[&scheduled_process_ru
 }
 
 // The new record joins the group of the thread that makes it.
-fn thread_group_join(creating: borrow ScheduledProcessOwner[process], source: ProcessHandle)
-        !{unsafe} {
+fn thread_group_join(creating: borrow ScheduledProcessOwner[process], source: ProcessHandle) {
     let mut member: ProcessHandle = scheduled_process_owner_handle(creating);
     let guard = process_run_lock();
     let mut words: ProcessPoolHandleWords =
@@ -167,8 +164,7 @@ fn thread_group_join(creating: borrow ScheduledProcessOwner[process], source: Pr
 }
 
 // A group of its own for a process being created, which nobody finds yet.
-fn thread_group_create(creating: borrow ScheduledProcessOwner[process]) -> ThreadGroupCreated
-        !{unsafe} {
+fn thread_group_create(creating: borrow ScheduledProcessOwner[process]) -> ThreadGroupCreated {
     let mut words: ProcessPoolHandleWords = thread_group_alloc();
     if (words.address == 0) {
         kernel_boot_log_resource_exhausted("thread group pool (out of pages)", 0);
@@ -191,7 +187,7 @@ fn thread_group_create(creating: borrow ScheduledProcessOwner[process]) -> Threa
 }
 
 private fn thread_group_unlink(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                               words: ProcessPoolHandleWords, slot: ProcessSlot) !{unsafe} {
+                               words: ProcessPoolHandleWords, slot: ProcessSlot) {
     let group: &ThreadGroup = thread_group_of_words(guard, words);
     let mut cursor: ProcessHandle = group.first;
     let mut remaining: usize = group.members;
@@ -226,7 +222,7 @@ private fn thread_group_unlink(guard: borrow ProcessRunGuard[&scheduled_process_
 // For the record of `slot`, which this hold removes: it names no group any
 // more, and the last one's group is freed. The leader may wait to be alone.
 fn thread_group_leave(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                      slot: ProcessSlot) !{unsafe} {
+                      slot: ProcessSlot) {
     let mut words: ProcessPoolHandleWords =
         process_handle_take(guard, slot, PROCESS_HANDLE_THREAD_GROUP);
     // One that got none: its creation failed before.
@@ -274,14 +270,14 @@ private inline fn thread_group_locked_view_new(
 }
 
 private inline fn thread_group_locked_view_record(
-        source: borrow ThreadGroupLockedView[lock, pool]) -> &mut ThreadGroup @ lock !{unsafe} {
+        source: borrow ThreadGroupLockedView[lock, pool]) -> &mut ThreadGroup @ lock {
     return region_held_record(source.live);
 }
 
 private inline fn thread_group_transfer_loan(
         source: borrow ThreadGroupLockedView[lock, pool],
         destination: borrow ProcessRunGuard[lock])
-        -> &mut ThreadGroup @ lock !{unsafe, loan_transfer} {
+        -> &mut ThreadGroup @ lock !{loan_transfer} {
     return thread_group_locked_view_record(source);
 }
 
@@ -294,14 +290,14 @@ private inline fn thread_group_locked_view_drop(source: sink ThreadGroupLockedVi
 // keeps the group: it leaves only in a hold of the same lock.
 private fn thread_group_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                member: ProcessHandle)
-        -> &mut ThreadGroup @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ThreadGroup @ &scheduled_process_run_lock {
     return thread_group_of_words(guard,
         process_handle_read_live(guard, member, PROCESS_HANDLE_THREAD_GROUP));
 }
 
 private fn thread_group_of_words(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                  words: ProcessPoolHandleWords)
-        -> &mut ThreadGroup @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ThreadGroup @ &scheduled_process_run_lock {
     let pool_guard = thread_group_pool_lock(&thread_group_pool);
     let mut held: RegionHeld(ThreadGroup) = region_held_at(pool_guard, words.address);
     if (region_held_generation(held) != words.generation) { thread_group_gone_stop(); }
@@ -319,24 +315,24 @@ private fn thread_group_of_words(guard: borrow ProcessRunGuard[&scheduled_proces
 
 fn thread_group_signals_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                member: ProcessHandle)
-        -> &mut ProcessSignals @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessSignals @ &scheduled_process_run_lock {
     return &thread_group_locked(guard, member).signals;
 }
 
 fn thread_group_umask_word(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                           member: ProcessHandle) -> usize !{unsafe} {
+                           member: ProcessHandle) -> usize {
     return thread_group_locked(guard, member).umask_from_default;
 }
 
 fn thread_group_set_umask_word(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                               member: ProcessHandle, word: usize) !{unsafe} {
+                               member: ProcessHandle, word: usize) {
     thread_group_locked(guard, member).umask_from_default = word;
 }
 
 // What a forked process's group has of its parent's, written in the hold that
 // publishes the process.
 fn thread_group_inherit(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                        parent: ProcessHandle, child: ProcessHandle) !{unsafe} {
+                        parent: ProcessHandle, child: ProcessHandle) {
     // By value: nothing tells the compiler that these are two groups. The masks
     // of the child follow from the actions.
     let source: &ThreadGroup = thread_group_locked(guard, parent);
@@ -356,7 +352,7 @@ private fn thread_group_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
         pool: &RegionPool(ThreadGroup) @ groups, words: ProcessPoolHandleWords)
         -> RegionInspectionProbe(ThreadGroup)[groups, &kernel_world_stop]
-        !{unsafe, irq_masking_guard} {
+        !{irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
     return unsafe { region_pool_inspect_unproven__ThreadGroup(pool, &kernel_world_stop,
                                                               words.address, words.generation) };
@@ -365,7 +361,7 @@ private fn thread_group_inspect_stopped(
 // The signals sent to the process of `words`, for the debugger; 0 when its
 // pool is not readable now.
 fn thread_group_pending_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
-                                words: ProcessPoolHandleWords) -> u64 !{unsafe} {
+                                words: ProcessPoolHandleWords) -> u64 {
     match thread_group_inspect_stopped(stopped, &thread_group_pool, words) {
         RegionInspectionProbe(ThreadGroup)::Busy => { return 0; }
         RegionInspectionProbe(ThreadGroup)::Stale => { return 0; }
@@ -378,7 +374,7 @@ fn thread_group_pending_stopped(stopped: borrow MachineStopped[&kernel_world_sto
 }
 
 #[test_only]
-fn thread_group_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
+fn thread_group_pool_space_stats() -> (usize, usize, usize, usize) {
     let guard = thread_group_pool_lock(&thread_group_pool);
     let sample = region_pool_space_stats(guard);
     thread_group_pool_unlock(guard);
@@ -394,19 +390,19 @@ private fn thread_group_wait_key(words: ProcessPoolHandleWords) -> TaskMutexWait
 }
 
 fn thread_group_leader(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                       member: ProcessHandle) -> ProcessHandle !{unsafe} {
+                       member: ProcessHandle) -> ProcessHandle {
     let mut leader: ProcessHandle = thread_group_locked(guard, member).leader;
     return leader;
 }
 
 fn thread_group_members(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                        member: ProcessHandle) -> usize !{unsafe} {
+                        member: ProcessHandle) -> usize {
     return thread_group_locked(guard, member).members;
 }
 
 // Where a walk of a group's threads begins; thread_next is the rest.
 fn thread_group_first(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                      member: ProcessHandle) -> ProcessHandle !{unsafe} {
+                      member: ProcessHandle) -> ProcessHandle {
     let mut first: ProcessHandle = thread_group_locked(guard, member).first;
     return first;
 }
@@ -414,7 +410,7 @@ fn thread_group_first(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]
 // The group ends with `status`, unless it already ends with another. Answers
 // the status that holds.
 fn thread_group_exit_begin(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                           member: ProcessHandle, status: ProcessEnd) -> ProcessEnd !{unsafe} {
+                           member: ProcessHandle, status: ProcessEnd) -> ProcessEnd {
     let group: &mut ThreadGroup = thread_group_locked(guard, member);
     if (group.exiting == false) {
         group.exiting = true;
@@ -425,12 +421,12 @@ fn thread_group_exit_begin(guard: borrow ProcessRunGuard[&scheduled_process_run_
 
 // The status an ending group ends with.
 fn thread_group_exit_status(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                            member: ProcessHandle) -> ProcessEnd !{unsafe} {
+                            member: ProcessHandle) -> ProcessEnd {
     return thread_group_locked(guard, member).exit_status;
 }
 
 fn thread_group_is_exiting(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                           member: ProcessHandle) -> bool !{unsafe} {
+                           member: ProcessHandle) -> bool {
     return thread_group_locked(guard, member).exiting;
 }
 
@@ -440,7 +436,7 @@ variant ThreadGroupStep {
 }
 
 fn thread_group_next(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                     member: ProcessHandle) -> ThreadGroupStep !{unsafe} {
+                     member: ProcessHandle) -> ThreadGroupStep {
     let family: &ProcessFamilyPart = scheduled_process_family_live_locked(guard, member);
     if (family.has_thread_next == false) { return ThreadGroupStep::End; }
     let mut next: ProcessHandle = family.thread_next;
@@ -451,7 +447,7 @@ fn thread_group_next(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
 // runs in the address space or uses a descriptor any more. For the leader,
 // before it gives them back.
 fn thread_group_wait_alone(current: borrow ProcessCurrent[process, ProcessState::Running])
-        !{unsafe, may_block} {
+        !{may_block} {
     let mut leader: ProcessHandle = kernel_process_handle_of_current(current);
     let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
         ProcessTaskMutexWaiter::NoTask => { return; }

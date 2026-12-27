@@ -2,7 +2,7 @@ const KERNEL_STACK_SHIFT: usize = 14;
 fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }
 // Keep the absent backend's declared call contract even though its body does
 // not touch a device.
-fn virtio_blk_capacity_sectors(guard: borrow BlockDeviceGuard[&block_device_lock]) -> usize !{unsafe} { return 0; }
+fn virtio_blk_capacity_sectors(guard: borrow BlockDeviceGuard[&block_device_lock]) -> usize { return 0; }
 fn virtio_blk_read_block(guard: borrow BlockDeviceGuard[&block_device_lock], sector: u32, buf: borrow [u8; 1024..]) -> bool { return false; }
 fn virtio_blk_write_block(guard: borrow BlockDeviceGuard[&block_device_lock], sector: u32, buf: borrow [u8; 1024..]) -> bool { return false; }
 fn workload_profile_note_block_read(bytes: usize) { }
@@ -15,7 +15,7 @@ fn task_mutex_wake(owner: usize) {}
 // #1586: the kernel's sleeping acquire and slot-pool sleep; one thread here,
 // so the acquire is the spin and a full pool is never slept on.
 fn task_mutex_acquire(m: &TaskMutex @ id)
-        !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
+        !{locks, may_block, acquires_lock_30_connection} borrows(m) {
     task_mutex_spin(m, 0);
 }
 fn slot_pool_wait_arm(pool: SlotPoolWaitPool) -> bool { return false; }

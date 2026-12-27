@@ -73,7 +73,7 @@ fn gem_fixture_reply(ready_in: sink NetRxCanAcquire[net], after_halt: bool)
 // refused at the reserve and the frame is sent plainly, a kept frame is
 // resent in place and stays Kept, and both are then freed.
 fn gem_fixture_keep(ready_in: sink NetRxCanAcquire[net], packet: borrow [u8; 1514..])
-        -> NetRxCanAcquire[net] !{may_block, unsafe} {
+        -> NetRxCanAcquire[net] !{may_block} {
     let mut ready = ready_in;
     let mut slots: [usize; 2];
     let mut kept: usize = 0;

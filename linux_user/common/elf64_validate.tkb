@@ -55,7 +55,7 @@ variant Elf64Validation {
 }
 
 fn elf64_validate_load(image_addr: usize, image_len: usize,
-                       page_va: usize) -> Elf64Validation !{unsafe} {
+                       page_va: usize) -> Elf64Validation {
     if (image_len < ELF64_HEADER_SIZE) {
         return Elf64Validation::Invalid;
     }

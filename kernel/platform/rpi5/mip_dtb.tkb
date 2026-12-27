@@ -6,7 +6,7 @@ must_use variant Rpi5MipDtbResult {
     Applied((usize, usize));
 }
 
-fn rpi5_mip0_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5MipDtbResult !{unsafe} {
+fn rpi5_mip0_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5MipDtbResult {
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_mip_regions(
             dtb, bs"brcm,bcm2712-mip", 0x1000130000) {

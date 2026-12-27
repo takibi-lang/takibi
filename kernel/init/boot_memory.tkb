@@ -31,7 +31,7 @@ use "kernel/mm/page.tkb";
 fn kernel_boot_memory_apply(detected: BootMemoryResult,
                             memory: borrow &BootMemoryMap,
                             source: []const u8)
-        !{logs, unsafe} {
+        !{logs} {
     match detected {
         BootMemoryResult::Filled => {
             // Boot runs on one CPU, and only page tables were allocated yet.

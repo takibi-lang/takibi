@@ -24,7 +24,7 @@ must_use variant Rpi5SystemTimerDtbResult {
 }
 
 fn rpi5_system_timer_verify_boot_dtb(phase: borrow BootPhase[boot])
-        -> Rpi5SystemTimerDtbResult !{unsafe} {
+        -> Rpi5SystemTimerDtbResult {
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(
             dtb, bs"brcm,bcm2835-system-timer") {

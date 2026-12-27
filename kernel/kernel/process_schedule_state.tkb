@@ -93,7 +93,7 @@ struct ProcessOrdinarySave {
 inline fn scheduled_process_schedule_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
-        -> &mut ProcessSchedulePart @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessSchedulePart @ &scheduled_process_run_lock {
     return &scheduled_process_record_found(found, guard).schedule.part;
 }
 
@@ -131,14 +131,14 @@ inline fn process_schedule_set_stack_owner(
 // The same by handle; a record that is gone stops the machine, as
 // scheduled_process_record_live_locked does.
 inline fn process_schedule_stack_owner_of(
-        guard: borrow ProcessRunGuard[lock], handle: ProcessHandle) -> usize !{unsafe} {
+        guard: borrow ProcessRunGuard[lock], handle: ProcessHandle) -> usize {
     return process_schedule_stack_owner(
         guard, &scheduled_process_record_live_locked(guard, handle).schedule);
 }
 
 inline fn process_schedule_set_stack_owner_of(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        handle: ProcessHandle, core: usize) !{unsafe} {
+        handle: ProcessHandle, core: usize) {
     process_schedule_set_stack_owner(
         guard, &scheduled_process_record_live_locked(guard, handle).schedule, core);
 }
@@ -227,14 +227,14 @@ inline fn process_saved_frame_set(
 
 inline fn process_saved_frame_set_of(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        handle: ProcessHandle, sp: usize) !{unsafe} {
+        handle: ProcessHandle, sp: usize) {
     process_saved_frame_set(
         guard, &scheduled_process_record_live_locked(guard, handle).saved_frame, sp);
 }
 
 // For a record that is being created: no other code has its handle.
 inline fn process_saved_frame_set_initial(
-        creating: borrow ScheduledProcessOwner[process], sp: usize) !{unsafe} {
+        creating: borrow ScheduledProcessOwner[process], sp: usize) {
     atomic_word_store_relaxed(
         &scheduled_process_record_owned(creating).saved_frame.sp, sp);
 }

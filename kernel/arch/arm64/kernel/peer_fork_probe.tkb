@@ -32,7 +32,7 @@ const PEER_FORK_ON_CORE0: usize = 2;
 const PEER_FORK_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
 const PEER_FORK_ARRIVAL_POLLS: usize = 1000000;
 
-private fn peer_fork_fail(line: borrow []const u8) !{unsafe} {
+private fn peer_fork_fail(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -47,7 +47,7 @@ private fn peer_fork_cpu() -> u8 {
 }
 
 // Pin to one CPU and wait until this process is running there.
-private fn peer_fork_move_to(cpu: u8) !{unsafe} {
+private fn peer_fork_move_to(cpu: u8) {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
@@ -67,7 +67,7 @@ private fn peer_fork_move_to(cpu: u8) !{unsafe} {
 
 // Fork; the child exits with its CPU number, and the parent reaps it and
 // answers the kernel's verdict on where the fork ran.
-private fn peer_fork_round(cpu: u8) -> usize !{unsafe} {
+private fn peer_fork_round(cpu: u8) -> usize {
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         svc5_plain(EXIT_SYSCALL, peer_fork_cpu() as usize, 0, 0, 0, 0);

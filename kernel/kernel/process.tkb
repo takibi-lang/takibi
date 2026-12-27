@@ -483,7 +483,7 @@ const PROCESS_POOL_CHUNK_PAGES: usize = 4;
 private let mut scheduled_process_recycled_reads: AtomicWord;
 
 private fn process_pool_lock()
-        -> RegionPoolGuard(ProcessRecord)[&scheduled_process_pool] !{unsafe, acquires_lock_40_process_pool, single_instance_lock,
+        -> RegionPoolGuard(ProcessRecord)[&scheduled_process_pool] !{acquires_lock_40_process_pool, single_instance_lock,
           lock_guard_40_process_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     if (region_pool_lock_contended_hint(&scheduled_process_pool)) { pool_lock_wait_contended(PoolLockWaitPool::Process); }
@@ -496,7 +496,7 @@ private fn process_pool_unlock(
 }
 
 // The Held record at a slot address now, or none.
-private fn process_pool_held_at(slot: usize) -> RegionHeld(ProcessRecord) !{unsafe} {
+private fn process_pool_held_at(slot: usize) -> RegionHeld(ProcessRecord) {
     let guard = process_pool_lock();
     let mut held: RegionHeld(ProcessRecord) = region_held_at(guard, slot);
     process_pool_unlock(guard);
@@ -505,7 +505,7 @@ private fn process_pool_held_at(slot: usize) -> RegionHeld(ProcessRecord) !{unsa
 
 // Whether a reference still names the record it was made for. A slot now
 // Held by a later occupant is counted as a recycled read.
-private fn process_pool_matches(held: RegionHeld(ProcessRecord)) -> bool !{unsafe} {
+private fn process_pool_matches(held: RegionHeld(ProcessRecord)) -> bool {
     let guard = process_pool_lock();
     let mut now: RegionHeld(ProcessRecord) = region_held_at(guard, region_held_address(held));
     let same: bool = region_held_equal(now, held);
@@ -518,7 +518,7 @@ private fn process_pool_matches(held: RegionHeld(ProcessRecord)) -> bool !{unsaf
 
 // Whether `slot` is any slot of the pool (Held or not): tells a freed slot
 // from an invented address.
-private fn process_pool_holds_slot(slot: usize) -> bool !{unsafe} {
+private fn process_pool_holds_slot(slot: usize) -> bool {
     let guard = process_pool_lock();
     let holds: bool = region_pool_holds_slot(guard, slot);
     process_pool_unlock(guard);
@@ -527,7 +527,7 @@ private fn process_pool_holds_slot(slot: usize) -> bool !{unsafe} {
 
 // One more chunk for the pool, from the page allocator.
 private fn process_pool_grow(
-        guard: borrow RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]) -> bool !{unsafe} {
+        guard: borrow RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]) -> bool {
     match page_alloc_contiguous(PROCESS_POOL_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {
@@ -555,7 +555,7 @@ must_use variant ProcessPoolAlloc {
     Held(RegionHeld(ProcessRecord));
 }
 
-private fn process_pool_alloc_held() -> ProcessPoolAlloc !{unsafe} {
+private fn process_pool_alloc_held() -> ProcessPoolAlloc {
     let guard = process_pool_lock();
     let mut grown: bool = true;
     if (region_pool_space_full(guard)) { grown = process_pool_grow(guard); }
@@ -583,7 +583,7 @@ private fn process_pool_alloc_held() -> ProcessPoolAlloc !{unsafe} {
 
 // Whether every slot is in use, so an allocation needs another chunk.
 private fn region_pool_space_full(
-        guard: borrow RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]) -> bool !{unsafe} {
+        guard: borrow RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]) -> bool {
     let (chunks, capacity, nonfree, bytes) = region_pool_space_stats(guard);
     return nonfree >= capacity;
 }
@@ -591,12 +591,12 @@ private fn region_pool_space_full(
 // The pool walked with no lock (#745, W2): the first slot address, or the
 // one after `slot`; 0 at the end. Every slot is validated again under the
 // lock before a record is read.
-private fn process_pool_first_slot() -> usize !{unsafe} {
+private fn process_pool_first_slot() -> usize {
     // This pool never gives a chunk back, so the walk reads live chunks only.
     return unsafe { region_pool_first_unproven(&scheduled_process_pool) };
 }
 
-private fn process_pool_next_slot(slot: usize) -> usize !{unsafe} {
+private fn process_pool_next_slot(slot: usize) -> usize {
     // As above.
     return unsafe { region_pool_next_unproven(&scheduled_process_pool, slot) };
 }
@@ -699,7 +699,7 @@ private linear struct SpareStackRunGuard[lock: addr] {
 
 private fn scheduled_process_spare_lock(lock: &Mutex @ address)
         -> SpareStackRunGuard[address]
-        !{unsafe, acquires_lock_40_spare_stack, lock_guard_40_spare_stack,
+        !{acquires_lock_40_spare_stack, lock_guard_40_spare_stack,
           irq_masking_guard} {
     let flags: usize = mutex_acquire(lock);
     // The lock was taken just above.
@@ -774,7 +774,7 @@ private fn scheduled_process_mint_pid() -> usize {
 // the session it leads. Under the run lock the new record's own pid is
 // assigned in the same section, so two records can never both pass.
 private fn scheduled_process_pid_in_use_locked(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) -> bool !{unsafe} {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) -> bool {
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     let mut used: bool = false;
@@ -854,7 +854,7 @@ must_use variant ScheduledPidProbeBeginResult {
 
 #[test_only]
 private fn scheduled_pid_probe_pending_new(pid: usize @ pending)
-        -> ScheduledPidProbePending[pending] !{unsafe} {
+        -> ScheduledPidProbePending[pending] {
     // The number after the one that the begin read.
     let mut value: ScheduledPidProbePending[pending] = unsafe { { pid } };
     return value;
@@ -864,7 +864,7 @@ private fn scheduled_pid_probe_pending_new(pid: usize @ pending)
 // the lock, on a cell whose loss it repairs.
 #[test_only]
 unsafe fn scheduled_process_mint_pid_probe_begin()
-        -> ScheduledPidProbeBeginResult !{unsafe} {
+        -> ScheduledPidProbeBeginResult {
     // The caller's condition, passed on.
     let minted: usize = unsafe { locked_cell_load_boot(&scheduled_process_pid_cell) };
     return ScheduledPidProbeBeginResult::Pending(
@@ -874,7 +874,7 @@ unsafe fn scheduled_process_mint_pid_probe_begin()
 // Unsafe: as the begin.
 #[test_only]
 unsafe fn scheduled_process_mint_pid_probe_commit(
-        pending: sink ScheduledPidProbePending[pending]) -> usize !{unsafe} {
+        pending: sink ScheduledPidProbePending[pending]) -> usize {
     // The caller's condition, passed on.
     unsafe { locked_cell_store_boot(&scheduled_process_pid_cell, pending.pid); }
     return pending.pid;
@@ -957,8 +957,7 @@ must_use variant ProcessRecordLookup[lock: addr] {
 }
 
 fn scheduled_process_record_locked(guard: borrow ProcessRunGuard[lock],
-                                   slot: ProcessSlot) -> ProcessRecordLookup[lock]
-        !{unsafe} {
+                                   slot: ProcessSlot) -> ProcessRecordLookup[lock] {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) {
         atomic_word_fetch_add(&scheduled_process_record_missing_count, 1);
         if (atomic_word_compare_exchange(&scheduled_process_missing_first_slot, 0, slot.word)) {
@@ -1042,14 +1041,14 @@ private inline fn scheduled_process_locked_view_new(
 
 private inline fn scheduled_process_locked_view_payload(
         source: borrow ProcessRecordLockedView[lock, pool])
-        -> &mut ProcessRecord @ lock !{unsafe} {
+        -> &mut ProcessRecord @ lock {
     return region_held_record(source.live);
 }
 
 private inline fn scheduled_process_transfer_locked_loan(
         source: borrow ProcessRecordLockedView[lock, pool],
         destination: borrow ProcessRunGuard[lock])
-        -> &mut ProcessRecord @ lock !{unsafe, loan_transfer} {
+        -> &mut ProcessRecord @ lock !{loan_transfer} {
     return scheduled_process_locked_view_payload(source);
 }
 
@@ -1062,7 +1061,7 @@ private inline fn scheduled_process_locked_view_drop(
 inline fn scheduled_process_record_found(
         found: sink ProcessRecordLockedView[lock, pool],
         guard: borrow ProcessRunGuard[lock])
-        -> &mut ProcessRecord @ lock !{unsafe} {
+        -> &mut ProcessRecord @ lock {
     let record = scheduled_process_transfer_locked_loan(found, guard);
     scheduled_process_locked_view_drop(found);
     return record;
@@ -1072,7 +1071,7 @@ inline fn scheduled_process_record_found(
 // a new occupant: that record is not the one asked about. It stays counted.
 fn scheduled_process_record_of_locked(
         guard: borrow ProcessRunGuard[lock],
-        handle: ProcessHandle) -> ProcessRecordLookup[lock] !{unsafe} {
+        handle: ProcessHandle) -> ProcessRecordLookup[lock] {
     if (scheduled_process_handle_matches(handle) == false) {
         atomic_word_fetch_add(&scheduled_process_stale_handle_reads, 1);
         if (atomic_word_compare_exchange(&scheduled_process_stale_first_slot, 0, region_held_address(handle.pool_index))) {
@@ -1095,7 +1094,7 @@ private fn scheduled_process_record_gone_stop() !{noreturn} {
 // Absent stops (#1289), as the witness forms do.
 fn scheduled_process_record_live_locked(
         guard: borrow ProcessRunGuard[lock],
-        handle: ProcessHandle) -> &mut ProcessRecord @ lock !{unsafe} {
+        handle: ProcessHandle) -> &mut ProcessRecord @ lock {
     match scheduled_process_record_of_locked(guard, handle) {
         ProcessRecordLookup::Absent => {
             scheduled_process_record_gone_stop();
@@ -1109,7 +1108,7 @@ fn scheduled_process_record_live_locked(
 // The pid in a slot under the run guard; 0, which only the boot thread has,
 // for no record.
 private fn scheduled_process_record_pid_locked(
-        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> usize !{unsafe} {
+        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> usize {
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => { return 0; }
         ProcessRecordLookup::Found(found) => {
@@ -1140,7 +1139,7 @@ must_use variant ProcessConstructingHere {
 }
 
 private inline fn process_running_new(generation: usize @ process)
-        -> ProcessCurrent[process, ProcessState::Running] !{unsafe} {
+        -> ProcessCurrent[process, ProcessState::Running] {
     // The caller read this generation as that of the running process.
     return unsafe { view ProcessCurrent[process, ProcessState::Running] };
 }
@@ -1152,18 +1151,18 @@ private inline fn process_running_new(generation: usize @ process)
 private inline fn process_resuming_new(
         owner: borrow ScheduledProcessOwner[process],
         running: borrow ScheduledProcessState[process, ProcessState::Running])
-        -> ProcessCurrent[process, ProcessState::Running] !{unsafe} {
+        -> ProcessCurrent[process, ProcessState::Running] {
     // The owner is Running, and the caller resumes it here.
     return unsafe { view ProcessCurrent[process, ProcessState::Running] };
 }
 
 private inline fn process_constructing_new(generation: usize @ process)
-        -> ProcessCurrent[process, ProcessState::Constructing] !{unsafe} {
+        -> ProcessCurrent[process, ProcessState::Constructing] {
     // The caller read this generation as that of the process under construction.
     return unsafe { view ProcessCurrent[process, ProcessState::Constructing] };
 }
 
-inline fn process_running_here() -> ProcessRunningHere !{unsafe} {
+inline fn process_running_here() -> ProcessRunningHere {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return ProcessRunningHere::Idle;
@@ -1173,7 +1172,7 @@ inline fn process_running_here() -> ProcessRunningHere !{unsafe} {
         process_running_new(current_task.generation));
 }
 
-inline fn process_constructing_here() -> ProcessConstructingHere !{unsafe} {
+inline fn process_constructing_here() -> ProcessConstructingHere {
     return ProcessConstructingHere::Constructing(
         process_constructing_new(kernel_process_entry_generation()));
 }
@@ -1199,14 +1198,14 @@ private inline fn scheduled_process_current_view_new(
 
 private inline fn scheduled_process_current_view_payload(
         source: borrow ProcessRecordCurrentView[process, &scheduled_process_pool])
-        -> &mut ProcessRecord @ process !{unsafe} {
+        -> &mut ProcessRecord @ process {
     return region_held_record(source.live);
 }
 
 private inline fn scheduled_process_transfer_current_loan(
         source: borrow ProcessRecordCurrentView[process, &scheduled_process_pool],
         destination: borrow ProcessCurrent[process, phase])
-        -> &mut ProcessRecord @ process !{unsafe, loan_transfer} {
+        -> &mut ProcessRecord @ process !{loan_transfer} {
     return scheduled_process_current_view_payload(source);
 }
 
@@ -1222,7 +1221,7 @@ private inline fn scheduled_process_current_view_drop(
 // is marked changes_witness_ProcessCurrent, so no witness outlives it. Only the
 // boot table reset removes a record otherwise, before dispatch opens.
 fn scheduled_process_record_current(running: borrow ProcessCurrent[process, phase])
-        -> &mut ProcessRecord @ process !{unsafe} {
+        -> &mut ProcessRecord @ process {
     let mut handle: ProcessHandle = process_current_handle(running);
     let pool_guard = process_pool_lock();
     match region_probe_held(pool_guard, handle.pool_index) {
@@ -1274,7 +1273,7 @@ fn scheduled_process_record_missing_uses() -> usize {
 // occupant's generation. The pool counts it; this only publishes it, so the
 // boot summary can add the pools up.
 #[test_only]
-fn scheduled_process_recycled_handle_count() -> usize !{unsafe} {
+fn scheduled_process_recycled_handle_count() -> usize {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return 0; }
     return atomic_word_load(&scheduled_process_recycled_reads);
 }
@@ -1776,7 +1775,7 @@ fn kernel_process_current_stopped_record(
 // refuses stale current handles and out-of-stack addresses without locks.
 fn kernel_process_crash_frame_usable(
         stopped: borrow MachineStopped[&kernel_world_stop], cpu: CpuHere,
-        frame_sp: usize) -> bool !{unsafe} {
+        frame_sp: usize) -> bool {
     if (execution_state[cpu].current_live == false) { return false; }
     let mut handle: ProcessHandle = execution_state[cpu].current_handle;
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return false; }
@@ -1813,13 +1812,13 @@ fn kernel_process_current_stopped_crash_detail(
 }
 
 fn kernel_process_stopped_metadata_busy(
-        stopped: borrow MachineStopped[&kernel_world_stop]) -> bool !{unsafe} {
+        stopped: borrow MachineStopped[&kernel_world_stop]) -> bool {
     return atomic_word_load(&scheduled_process_pool_ready) != 0 && region_pool_lock_is_held(&scheduled_process_pool);
 }
 
 fn scheduled_process_fd_context_handle_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop], key: usize)
-        -> ProcessPoolHandleWords !{unsafe} {
+        -> ProcessPoolHandleWords {
     match scheduled_process_record_stopped(
             stopped, stopped, process_slot_from_pool(key)) {
         ProcessRecordStopped::Absent => {
@@ -1887,7 +1886,7 @@ private fn kernel_process_protocol_owner(owner: usize) -> usize {
 
 // A record with no parent (PID 1, the boot thread, or an orphan the
 // teardown sweep detached) names nothing.
-private fn kernel_process_protocol_observe(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], unlocked: bool) !{unsafe} {
+private fn kernel_process_protocol_observe(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], unlocked: bool) {
     protocol_trace_pass_begin(guard, unlocked);
     let mut slot: usize = 0;
     if (atomic_word_load(&scheduled_process_pool_ready) != 0) {
@@ -2008,7 +2007,7 @@ must_use variant ProcessRecordStopped[stop: addr] {
 private fn scheduled_process_record_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
         scope: borrow MachineStopped[stop], slot: ProcessSlot)
-        -> ProcessRecordStopped[stop] !{unsafe} {
+        -> ProcessRecordStopped[stop] {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return ProcessRecordStopped::Absent; }
     // No chunk of this pool is ever freed, so a slot address stays readable.
     let generation: usize = unsafe { region_pool_generation_unproven__ProcessRecord(
@@ -2030,7 +2029,7 @@ private fn process_record_inspect_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
         pool: &RegionPool(ProcessRecord) @ records, address: usize, generation: usize)
         -> RegionInspectionProbe(ProcessRecord)[records, &kernel_world_stop]
-        !{unsafe, irq_masking_guard} {
+        !{irq_masking_guard} {
     // The machine is stopped (`stopped`), so nobody frees a slot meanwhile.
     return unsafe { region_pool_inspect_unproven__ProcessRecord(pool, &kernel_world_stop,
         address, generation) };
@@ -2053,7 +2052,7 @@ private inline fn scheduled_process_stopped_view_new(
 private inline fn scheduled_process_stopped_transfer(
         source: borrow ProcessRecordStoppedView[stop, &scheduled_process_pool],
         destination: borrow MachineStopped[stop])
-        -> &ProcessRecord @ stop !{unsafe, loan_transfer} {
+        -> &ProcessRecord @ stop !{loan_transfer} {
     return region_inspection_record(source.live);
 }
 
@@ -2066,7 +2065,7 @@ private inline fn scheduled_process_stopped_view_drop(
 // The pid in a slot under the stop; 0, which no process has, for no record.
 private fn scheduled_process_pid_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        slot: ProcessSlot) -> usize !{unsafe} {
+        slot: ProcessSlot) -> usize {
     match scheduled_process_record_stopped(stopped, stopped, slot) {
         ProcessRecordStopped::Absent => { return 0; }
         ProcessRecordStopped::Present(inspected) => {
@@ -2080,7 +2079,7 @@ private fn scheduled_process_pid_stopped(
 
 private fn scheduled_process_parent_pid_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        parent: ProcessHandle) -> usize !{unsafe} {
+        parent: ProcessHandle) -> usize {
     return scheduled_process_pid_stopped(stopped, process_slot_of(parent.pool_index));
 }
 
@@ -2088,7 +2087,7 @@ private fn scheduled_process_parent_pid_stopped(
 // runs on root 0.
 fn scheduled_process_address_space_root_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop], process: usize)
-        -> AddressSpaceRoot !{unsafe} {
+        -> AddressSpaceRoot {
     if (process == 0) { return address_space_boot_root(); }
     match scheduled_process_record_stopped(stopped, stopped, process_slot_from_pool(process)) {
         ProcessRecordStopped::Absent => {
@@ -2113,7 +2112,7 @@ fn scheduled_process_address_space_root_stopped(
 fn kernel_process_ddb_copy(
         stopped: borrow MachineStopped[&kernel_world_stop],
         output: borrow [ProcessDdbRecord; DDB_PROCESS_RECORDS..])
-        -> ProcessDdbCopyResult !{unsafe} {
+        -> ProcessDdbCopyResult {
     if (atomic_word_load(&scheduled_process_pool_ready) != 0 && region_pool_lock_is_held(&scheduled_process_pool)) {
         let mut refused: ProcessDdbCopyResult = { 0, true }; return refused;
     }
@@ -2160,7 +2159,7 @@ must_use variant ProcessDiagnosticResult {
 }
 
 private fn scheduled_process_live_pool_slot_from(cursor: usize)
-        -> ProcessSlotCursor !{unsafe} {
+        -> ProcessSlotCursor {
     let mut probe: usize = cursor;
     while (probe != 0) {
         if (region_held_address(process_pool_held_at(probe)) != 0) {
@@ -2171,8 +2170,7 @@ private fn scheduled_process_live_pool_slot_from(cursor: usize)
     return ProcessSlotCursor::Done;
 }
 
-private fn scheduled_process_first_pool_slot() -> ProcessSlotCursor
-        !{unsafe} {
+private fn scheduled_process_first_pool_slot() -> ProcessSlotCursor {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) {
         return ProcessSlotCursor::Done;
     }
@@ -2180,11 +2178,11 @@ private fn scheduled_process_first_pool_slot() -> ProcessSlotCursor
         process_pool_first_slot());
 }
 
-fn scheduled_process_first_slot() -> ProcessSlotCursor !{unsafe} {
+fn scheduled_process_first_slot() -> ProcessSlotCursor {
     return scheduled_process_first_pool_slot();
 }
 
-fn scheduled_process_next_slot(slot: ProcessSlot) -> ProcessSlotCursor !{unsafe} {
+fn scheduled_process_next_slot(slot: ProcessSlot) -> ProcessSlotCursor {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) {
         return ProcessSlotCursor::Done;
     }
@@ -2199,8 +2197,7 @@ fn scheduled_process_next_slot(slot: ProcessSlot) -> ProcessSlotCursor !{unsafe}
 // lock answered about a record a peer could be reaping or moving, and the
 // state and wait-reason pairs below were two separate unlocked reads.
 fn scheduled_process_record_state_locked(guard: borrow ProcessRunGuard[lock],
-                                         slot: ProcessSlot) -> ProcessSlotState
-        !{unsafe} {
+                                         slot: ProcessSlot) -> ProcessSlotState {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return ProcessSlotState::Free; }
     };
@@ -2225,8 +2222,7 @@ fn scheduled_process_record_state_locked(guard: borrow ProcessRunGuard[lock],
 // a handle: a slot from scheduled_process_slot_for_pid, the teardown sweep's
 // scan, and the crash paths.
 fn scheduled_process_state_of_locked(guard: borrow ProcessRunGuard[lock],
-                                     handle: ProcessHandle) -> ProcessSlotState
-        !{unsafe} {
+                                     handle: ProcessHandle) -> ProcessSlotState {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, handle) else {
         ProcessRecordLookup::Absent => { return ProcessSlotState::Free; }
     };
@@ -2235,8 +2231,7 @@ fn scheduled_process_state_of_locked(guard: borrow ProcessRunGuard[lock],
 }
 
 fn scheduled_process_record_wait_reason_locked(
-        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> ProcessWaitReason
-        !{unsafe} {
+        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> ProcessWaitReason {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return ProcessWaitReason::None; }
     };
@@ -2246,7 +2241,7 @@ fn scheduled_process_record_wait_reason_locked(
 
 fn scheduled_process_wait_reason_of_locked(
         guard: borrow ProcessRunGuard[lock], handle: ProcessHandle)
-        -> ProcessWaitReason !{unsafe} {
+        -> ProcessWaitReason {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, handle) else {
         ProcessRecordLookup::Absent => { return ProcessWaitReason::None; }
     };
@@ -2283,7 +2278,7 @@ fn scheduled_process_set_uart_block_delivery(
 // GitHub issue #693 step 5: under the run guard its callers take.
 fn scheduled_process_clone_file_state(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        slot: ProcessSlot) -> CloneFileState !{unsafe} {
+        slot: ProcessSlot) -> CloneFileState {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { let mut none: CloneFileState = { false }; return none; }
     };
@@ -2351,7 +2346,7 @@ must_use variant ProcessPinResult {
 fn kernel_process_pin_current_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        cpu: {0..<KERNEL_MAX_CORES as usize}) -> ProcessPinResult !{unsafe} {
+        cpu: {0..<KERNEL_MAX_CORES as usize}) -> ProcessPinResult {
     let previous = place_take(guard, scheduled_process_record_current(current).pin);
     match previous {
         Place::Empty => {
@@ -2377,7 +2372,7 @@ private fn process_pin_end(pin: sink ProcessPin[process]) {}
 // exists to keep it on one CPU until then.
 private fn scheduled_process_pin_release(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
+        owner: borrow ScheduledProcessOwner[process]) {
     let held = place_take(guard, scheduled_process_record_owned(owner).pin);
     match held {
         Place::Empty => {}
@@ -2462,7 +2457,7 @@ fn scheduled_process_set_exec_inode(guard: borrow ProcessRunGuard[&scheduled_pro
 // kernel_syscall_process_configure -- a whole-world reset that can run
 // while processes already exist. It walks rather than sweeping an index
 // range, because there is no index range.
-fn scheduled_process_reset_syscall_state_everywhere() !{unsafe} {
+fn scheduled_process_reset_syscall_state_everywhere() {
     // No caller holds the run lock (kernel_syscall_process_configure).
     let guard = process_run_lock();
     let mut cursor = scheduled_process_first_slot();
@@ -2534,7 +2529,7 @@ must_use variant ProcessScalarSnapshot {
 }
 
 private fn scheduled_process_scalar_snapshot(slot: ProcessSlot)
-        -> ProcessScalarSnapshot !{unsafe} {
+        -> ProcessScalarSnapshot {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) {
         return ProcessScalarSnapshot::Absent;
     }
@@ -2558,7 +2553,7 @@ private fn scheduled_process_scalar_snapshot(slot: ProcessSlot)
 // The same with a record that is gone as a free one of pid 0. A trace takes
 // all its values from one of these: every switch is traced, and a lookup
 // costs a search of the pool (GitHub issue #2154).
-private fn scheduled_process_scalars(slot: ProcessSlot) -> ProcessRecordScalarSnapshot !{unsafe} {
+private fn scheduled_process_scalars(slot: ProcessSlot) -> ProcessRecordScalarSnapshot {
     match scheduled_process_scalar_snapshot(slot) {
         ProcessScalarSnapshot::Absent => {
             let mut gone: ProcessRecordScalarSnapshot = {
@@ -2569,7 +2564,7 @@ private fn scheduled_process_scalars(slot: ProcessSlot) -> ProcessRecordScalarSn
     }
 }
 
-fn scheduled_process_pid_of_slot(slot: ProcessSlot) -> usize !{unsafe} {
+fn scheduled_process_pid_of_slot(slot: ProcessSlot) -> usize {
     match scheduled_process_scalar_snapshot(slot) {
         ProcessScalarSnapshot::Absent => { return 0; }
         ProcessScalarSnapshot::Present(snapshot) => { return snapshot.pid; }
@@ -2581,23 +2576,21 @@ fn scheduled_process_pid_of_slot(slot: ProcessSlot) -> usize !{unsafe} {
 // reads go through scheduled_process_record_state/_wait_reason, which
 // count -- these do not, because "the subject was reaped" is a normal
 // answer to a diagnostic and an abnormal one to the scheduler.
-fn scheduled_process_peek_state(slot: ProcessSlot) -> ProcessSlotState !{unsafe} {
+fn scheduled_process_peek_state(slot: ProcessSlot) -> ProcessSlotState {
     match scheduled_process_scalar_snapshot(slot) {
         ProcessScalarSnapshot::Absent => { return ProcessSlotState::Free; }
         ProcessScalarSnapshot::Present(snapshot) => { return snapshot.state; }
     }
 }
 
-fn scheduled_process_peek_wait_reason(slot: ProcessSlot) -> ProcessWaitReason
-        !{unsafe} {
+fn scheduled_process_peek_wait_reason(slot: ProcessSlot) -> ProcessWaitReason {
     match scheduled_process_scalar_snapshot(slot) {
         ProcessScalarSnapshot::Absent => { return ProcessWaitReason::None; }
         ProcessScalarSnapshot::Present(snapshot) => { return snapshot.wait_reason; }
     }
 }
 
-fn scheduled_process_pid_of_handle(handle: ProcessHandle) -> usize
-        !{unsafe} {
+fn scheduled_process_pid_of_handle(handle: ProcessHandle) -> usize {
     return scheduled_process_pid_of_slot(process_slot_of(handle.pool_index));
 }
 
@@ -2611,8 +2604,7 @@ must_use variant ProcessSlotForPidResult {
 // look the pid up with no lock and take the lock after: a reap and a fork in
 // between left it signalling whichever process the slot held by then.
 fn scheduled_process_slot_for_pid_locked(guard: borrow ProcessRunGuard[lock],
-                                         pid: usize) -> ProcessSlotForPidResult
-        !{unsafe} {
+                                         pid: usize) -> ProcessSlotForPidResult {
     if (pid == 0) { return ProcessSlotForPidResult::Missing; }
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
@@ -2633,7 +2625,7 @@ fn scheduled_process_slot_for_pid_locked(guard: borrow ProcessRunGuard[lock],
 // A stopped reporter walks without taking any metadata lock.
 private fn scheduled_process_slot_for_pid_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop], pid: usize)
-        -> ProcessSlotForPidResult !{unsafe} {
+        -> ProcessSlotForPidResult {
     if (pid == 0) { return ProcessSlotForPidResult::Missing; }
     if (atomic_word_load(&scheduled_process_pool_ready) == 0 ||
             region_pool_lock_is_held(&scheduled_process_pool)) {
@@ -2660,7 +2652,7 @@ private fn scheduled_process_slot_for_pid_stopped(
 // image handle it leads to carry generations, so an image freed in between
 // reads as 0 pages, never as another process's count.
 fn scheduled_process_diagnostic_snapshot(pid: usize)
-        -> ProcessDiagnosticResult !{unsafe} {
+        -> ProcessDiagnosticResult {
     // Zeroed so the Missing path, on which the fill never runs, still
     // leaves a definitely initialized value (GitHub issue #203).
     let mut snapshot: ProcessDiagnosticSnapshot;
@@ -2714,7 +2706,7 @@ must_use variant ProcessStoppedDiagnosticResult {
 // The monitor must not pin, take a pool lock, or wait on suspended metadata.
 private fn scheduled_process_diagnostic_copy(
         stopped: borrow MachineStopped[&kernel_world_stop], pid: usize)
-        -> ProcessStoppedDiagnosticResult !{unsafe} {
+        -> ProcessStoppedDiagnosticResult {
     if (atomic_word_load(&scheduled_process_pool_ready) != 0 && region_pool_lock_is_held(&scheduled_process_pool)) {
         return ProcessStoppedDiagnosticResult::Busy;
     }
@@ -2747,7 +2739,7 @@ private fn scheduled_process_diagnostic_fill_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
         record: borrow &ProcessRecord,
         snapshot: borrow uninit &mut ProcessDiagnosticSnapshot)
-        -> ProcessImageDiagnosticCount !{unsafe}
+        -> ProcessImageDiagnosticCount
         ensures match result {
             ProcessImageDiagnosticCount::Ready(pages) => init_fields(snapshot),
             ProcessImageDiagnosticCount::Busy => true,
@@ -2775,7 +2767,7 @@ private fn scheduled_process_diagnostic_fill_stopped(
     return ProcessImageDiagnosticCount::Ready(pages);
 }
 
-fn scheduled_process_diagnostic_next_pid(after: usize) -> usize !{unsafe} {
+fn scheduled_process_diagnostic_next_pid(after: usize) -> usize {
     let guard = process_run_lock();
     let mut next: usize = 0;
     let mut cursor = scheduled_process_first_slot();
@@ -2804,7 +2796,7 @@ fn scheduled_process_diagnostic_next_pid(after: usize) -> usize !{unsafe} {
 
 private fn scheduled_process_diagnostic_next_pid_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop], after: usize)
-        -> usize !{unsafe} {
+        -> usize {
     let mut next: usize = 0;
     if (atomic_word_load(&scheduled_process_pool_ready) == 0 ||
             region_pool_lock_is_held(&scheduled_process_pool)) { return next; }
@@ -2832,7 +2824,7 @@ private fn kernel_process_monitor_put_command(snapshot: ProcessDiagnosticSnapsho
 // Read-only monitor views deliberately consume the same value snapshot as
 // procfs. They never retain a ProcessRecord pointer while the kernel is
 // stopped, and the UART frontend does not become a second process model.
-fn kernel_process_monitor_ps(stopped: borrow MachineStopped[&kernel_world_stop]) !{unsafe} {
+fn kernel_process_monitor_ps(stopped: borrow MachineStopped[&kernel_world_stop]) {
     if (kernel_process_stopped_metadata_busy(stopped)) {
         ddb_puts("ps: unavailable reason=pool-busy\n"); return;
     }
@@ -2862,7 +2854,7 @@ fn kernel_process_monitor_ps(stopped: borrow MachineStopped[&kernel_world_stop])
     }
 }
 
-fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop], pid: usize) !{unsafe} {
+fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop], pid: usize) {
     if (kernel_process_stopped_metadata_busy(stopped)) {
         ddb_puts("proc: unavailable reason=pool-busy\n"); return;
     }
@@ -2930,7 +2922,7 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
 // their callers hold (#618's one critical section for a procfs reader).
 fn scheduled_process_set_command_line(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                       slot: ProcessSlot, value: borrow []const u8,
-                                      requested: usize) !{unsafe} {
+                                      requested: usize) {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return; }
     };
@@ -2948,7 +2940,7 @@ fn scheduled_process_set_command_line(guard: borrow ProcessRunGuard[&scheduled_p
 // Linux: a child inherits its parent's affinity mask across fork, and
 // execve keeps it, which this record does by surviving the exec.
 private fn scheduled_process_copy_affinity_mask(parent: borrow ProcessCurrent[p, ProcessState::Running],
-        child: borrow ScheduledProcessOwner[c]) !{unsafe} {
+        child: borrow ScheduledProcessOwner[c]) {
     // In one hold: sched_setaffinity on another CPU writes the parent's mask.
     let guard = process_run_lock();
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(
@@ -2971,7 +2963,7 @@ private fn scheduled_process_copy_affinity_mask(parent: borrow ProcessCurrent[p,
 // ProcessPoolHandleWords is defined in kernel/mm/address_space.tkb, which
 // is parsed first and holds one in AddressSpaceRoot.
 
-fn scheduled_process_fd_context_handle(key: usize) -> ProcessPoolHandleWords !{unsafe} {
+fn scheduled_process_fd_context_handle(key: usize) -> ProcessPoolHandleWords {
     let guard = process_run_lock();
     let mut words: ProcessPoolHandleWords =
         process_handle_read(guard, process_slot_from_pool(key), PROCESS_HANDLE_FD_CONTEXT);
@@ -2984,7 +2976,7 @@ fn scheduled_process_fd_context_handle(key: usize) -> ProcessPoolHandleWords !{u
 // on another CPU sees the pair before or after the write, never half of it.
 // A writer already holding the run guard is rejected at compile time (#694).
 fn scheduled_process_set_fd_context(key: usize, address: usize,
-                                    generation: usize) -> ProcessHandleStore !{unsafe} {
+                                    generation: usize) -> ProcessHandleStore {
     let mut words: ProcessPoolHandleWords = { address, generation };
     let guard = process_run_lock();
     let stored = process_handle_store(guard, process_slot_from_pool(key), PROCESS_HANDLE_FD_CONTEXT, words);
@@ -2993,7 +2985,7 @@ fn scheduled_process_set_fd_context(key: usize, address: usize,
 }
 
 // For the release: whoever asks by the slot afterwards finds none.
-fn scheduled_process_take_fd_context(key: usize) -> ProcessPoolHandleWords !{unsafe} {
+fn scheduled_process_take_fd_context(key: usize) -> ProcessPoolHandleWords {
     let guard = process_run_lock();
     let mut words: ProcessPoolHandleWords =
         process_handle_take(guard, process_slot_from_pool(key), PROCESS_HANDLE_FD_CONTEXT);
@@ -3003,7 +2995,7 @@ fn scheduled_process_take_fd_context(key: usize) -> ProcessPoolHandleWords !{uns
 
 // Reaping names the record by its exclusive process owner.
 fn scheduled_process_take_fd_context_owned(
-        owner: borrow ScheduledProcessOwner[process]) -> ProcessPoolHandleWords !{unsafe} {
+        owner: borrow ScheduledProcessOwner[process]) -> ProcessPoolHandleWords {
     let mut slot: ProcessSlot = scheduled_process_owner_slot(owner);
     let guard = process_run_lock();
     let mut words: ProcessPoolHandleWords = process_handle_take(guard, slot, PROCESS_HANDLE_FD_CONTEXT);
@@ -3017,7 +3009,7 @@ fn scheduled_process_take_fd_context_owned(
 // usize identity; the accessors above that serve it take that key.
 // A literal 0 there is what scripts/check_process_slot_zero.py still
 // rejects. Everything else names a process by ProcessSlot.
-inline fn scheduled_process_slot_key_valid(key: usize) -> bool !{unsafe} {
+inline fn scheduled_process_slot_key_valid(key: usize) -> bool {
     return scheduled_process_slot_valid(process_slot_from_pool(key));
 }
 
@@ -3025,7 +3017,7 @@ inline fn scheduled_process_slot_key_valid(key: usize) -> bool !{unsafe} {
 // and asking it by FUNCTION is what lets kernel/mm/address_space.tkb --
 // parsed before this file, so unable to name KERNEL_PROCESS_MAX in a
 // bound -- stop keeping its own copy of the number (issue #392).
-fn scheduled_process_slot_valid(slot: ProcessSlot) -> bool !{unsafe} {
+fn scheduled_process_slot_valid(slot: ProcessSlot) -> bool {
     // Every record is a pool slot (#831); root 0's own validity is
     // address_space_root_slot_valid's answer, not this one.
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return false; }
@@ -3037,7 +3029,7 @@ fn scheduled_process_slot_valid(slot: ProcessSlot) -> bool !{unsafe} {
 // caller already holding the run guard is rejected at compile time (#694).
 // A boot probe reads its root this way once, right after allocating its
 // process: the backing keeps its handle until the probe releases the slot.
-fn scheduled_process_address_space_root_lookup(slot: ProcessSlot) -> AddressSpaceRoot !{unsafe} {
+fn scheduled_process_address_space_root_lookup(slot: ProcessSlot) -> AddressSpaceRoot {
     let guard = process_run_lock();
     let mut root: AddressSpaceRoot =
         scheduled_process_address_space_root_locked(guard, slot);
@@ -3046,7 +3038,7 @@ fn scheduled_process_address_space_root_lookup(slot: ProcessSlot) -> AddressSpac
 }
 
 fn scheduled_process_address_space_root_current(
-        running: borrow ProcessCurrent[process, phase]) -> AddressSpaceRoot !{unsafe} {
+        running: borrow ProcessCurrent[process, phase]) -> AddressSpaceRoot {
     if (process_fixed_kernel_thread(&scheduled_process_record_current(running).fixed)) {
         return address_space_boot_root();
     }
@@ -3086,7 +3078,7 @@ private fn kernel_stack_run_usable(base: usize) -> bool {
 // read through the run's permission in the record (#672) under the process
 // pool's lock. 0 for a slot that is gone or has no run.
 private fn kernel_stack_run_depth(slot: ProcessSlot, offset: usize, count: usize)
-        -> usize !{unsafe} {
+        -> usize {
     if (offset < KERNEL_STACK_GUARD_BYTES ||
             atomic_word_load(&scheduled_process_pool_ready) == 0) { return 0; }
     let pool_guard = process_pool_lock();
@@ -3113,7 +3105,7 @@ private fn kernel_stack_run_depth(slot: ProcessSlot, offset: usize, count: usize
 }
 
 private fn kernel_stack_bottom(slot: ProcessSlot)
-        -> usize !{unsafe} {
+        -> usize {
     let base: usize = match scheduled_process_scalar_snapshot(slot) {
         ProcessScalarSnapshot::Absent => { 0 }
         ProcessScalarSnapshot::Present(snapshot) => { snapshot.stack_run }
@@ -3206,7 +3198,7 @@ must_use variant ScheduledProcessBlockedTakeResult {
 
 private fn scheduled_process_owner_new(
         slot: RegionHeld(ProcessRecord),
-        generation: usize @ process) -> ScheduledProcessOwner[process] !{unsafe} {
+        generation: usize @ process) -> ScheduledProcessOwner[process] {
     // No second owner can outlive the run lock. A new record's handle is in no
     // other code. The exited take writes Reaping first, which refuses every
     // take. The other takes write nothing, and `@ lock` ends their owner with
@@ -3293,7 +3285,7 @@ private inline fn scheduled_process_owned_view_drop(
 private inline fn scheduled_process_transfer_owned_loan(
         source: borrow ProcessRecordOwnedView[process, &scheduled_process_pool],
         destination: borrow ScheduledProcessOwner[process])
-        -> &mut ProcessRecord @ process !{unsafe, loan_transfer} {
+        -> &mut ProcessRecord @ process !{loan_transfer} {
     return region_held_record(source.live);
 }
 
@@ -3306,7 +3298,7 @@ private inline fn scheduled_process_transfer_owned_loan(
 // guard, so a Ready or Blocked owner ends in the hold that took it, or a start
 // makes it Running first (#2620). See kernel/CONCURRENCY.md.
 fn scheduled_process_record_owned(owner: borrow ScheduledProcessOwner[process])
-        -> &mut ProcessRecord @ process !{unsafe} {
+        -> &mut ProcessRecord @ process {
     let pool_guard = process_pool_lock();
     match region_probe_held(pool_guard, owner.pool_index) {
         RegionHeldProbe(ProcessRecord)::Stale => {
@@ -3353,7 +3345,7 @@ fn scheduled_process_owner_slot(
 // preempted inside the kernel comes back as an El1 frame. A successor path
 // resumes either; a delivery takes scheduled_process_parked_frame below.
 fn scheduled_process_saved_frame(
-        owner: borrow ScheduledProcessOwner[process]) -> LeveledFrame[process] !{unsafe} {
+        owner: borrow ScheduledProcessOwner[process]) -> LeveledFrame[process] {
     let saved_sp: usize = process_saved_frame_sp(
         &scheduled_process_record_owned(owner).saved_frame);
     // The word that this process left when it last left a CPU; whoever holds the
@@ -3398,7 +3390,7 @@ fn scheduled_process_release_locked(
 }
 
 #[test_only]
-fn scheduled_process_table_init() !{unsafe} {
+fn scheduled_process_table_init() {
     scheduled_process_pool_init();
     // AArch64 requires SP to be 16-byte aligned, and
     // scheduled_process_alloc sets saved_sp to the run's END. The run
@@ -3443,7 +3435,7 @@ fn scheduled_process_table_init() !{unsafe} {
 // GitHub issue #693 step 7: a whole-record write, so under the run guard a
 // reader of this record holds.
 private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                                          slot: ProcessSlot) !{unsafe} {
+                                          slot: ProcessSlot) {
     match scheduled_process_handle_of_slot(guard, slot) {
         ProcessHandleOfSlot::Absent => { return; }
         ProcessHandleOfSlot::Live(removed) => { process_signal_state_reset(guard, removed); }
@@ -3468,7 +3460,7 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
 // Everything a reap does for one process, done for every live one, the boot
 // thread included (GitHub issue #831: there is no static record left to
 // reset). Root 0's own image record is the kernel's and is kept.
-private fn scheduled_process_release_every_process() !{unsafe, changes_witness_ProcessCurrent} {
+private fn scheduled_process_release_every_process() !{changes_witness_ProcessCurrent} {
     let activity_before: KernelActivity =
         kernel_activity_enter(KernelActivity::ReleaseEveryProcess);
     scheduled_process_pool_init();
@@ -3504,7 +3496,7 @@ private fn scheduled_process_release_every_process() !{unsafe, changes_witness_P
 // backing until the record goes, so for that time the two disagree. Each
 // caller removes the record next, with scheduled_process_slot_remove. Nobody
 // reads the own copy meanwhile: that takes an owner or the running process.
-private fn scheduled_process_release_slot_resources_unowned(slot: ProcessSlot) !{unsafe} {
+private fn scheduled_process_release_slot_resources_unowned(slot: ProcessSlot) {
     unified_fd_context_release(process_slot_address(slot));
     let mut root: AddressSpaceRoot = scheduled_process_address_space_root_lookup(slot);
     address_space_release_root(root);
@@ -3526,7 +3518,7 @@ private fn scheduled_process_release_slot_resources_unowned(slot: ProcessSlot) !
 // loans, including loans through another authority. It adds no pin or lock.
 private fn scheduled_process_slot_remove(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        slot: ProcessSlot) !{unsafe, record_mutates_ProcessRunGuard,
+        slot: ProcessSlot) !{record_mutates_ProcessRunGuard,
                       changes_witness_RegionInspection__ProcessRecord,
                       changes_witness_RegionInspection__ThreadGroup} {
     let mut held: RegionHeld(ProcessRecord) = process_pool_held_at(slot.word);
@@ -3569,7 +3561,7 @@ private fn scheduled_process_slot_remove(
 // this one -- checked anyway, since the cost of being wrong is the
 // allocator handing out memory a live stack is standing on.
 private fn scheduled_process_park_stack_run(
-        incoming_place: Place(exists run: usize. StackBacking[run])) !{unsafe} {
+        incoming_place: Place(exists run: usize. StackBacking[run])) {
     match incoming_place {
         Place::Empty => { return; }
         Place::Full(incoming) => {
@@ -3627,7 +3619,7 @@ fn kernel_process_spare_stack_run_pages() -> usize {
 
 // The parked run, unless the calling CPU is still standing on it.
 private fn scheduled_process_take_spare_stack_run()
-        -> Place(exists run: usize. StackBacking[run]) !{unsafe} {
+        -> Place(exists run: usize. StackBacking[run]) {
     let guard = scheduled_process_spare_lock(
         &scheduled_process_spare.mutex);
     let previous: Place(exists run: usize. StackBacking[run]) = place_take(
@@ -3659,7 +3651,7 @@ private fn scheduled_process_take_spare_stack_run()
 
 // Whether the record already holds its stack run's permission.
 private fn scheduled_process_stack_backed(
-        creating: borrow ScheduledProcessOwner[process]) -> bool !{unsafe} {
+        creating: borrow ScheduledProcessOwner[process]) -> bool {
     // The record accessor takes the pool lock itself: called before the hold.
     let record: &mut ProcessRecord = scheduled_process_record_owned(creating);
     let pool_guard = process_pool_lock();
@@ -3673,7 +3665,7 @@ private fn scheduled_process_stack_backed(
 // for stack comparisons.
 private fn scheduled_process_adopt_stack_run(
         creating: borrow ScheduledProcessOwner[process],
-        run: sink StackBacking[r]) !{unsafe} {
+        run: sink StackBacking[r]) {
     stack_run_poison_fill(run, 0, KERNEL_STACK_RUN_BYTES - KERNEL_STACK_GUARD_BYTES,
                           KERNEL_STACK_POISON);
     // The preempt word starts at zero (#638).
@@ -3698,7 +3690,7 @@ private fn scheduled_process_adopt_stack_run(
     }
 }
 
-private fn scheduled_process_table_clear() !{unsafe} {
+private fn scheduled_process_table_clear() {
     // Reset can enter while a child root is in TTBR0_EL1. Select root 0,
     // the kernel's own, before releasing any nonzero backing record.
     process_image_activate_boot_root();
@@ -3722,7 +3714,7 @@ private fn scheduled_process_table_clear() !{unsafe} {
 // default placement change without a probe's private process becoming
 // something a peer will try to resume.
 #[test_only]
-fn scheduled_process_alloc() -> ScheduledPooledProcessAllocResult !{unsafe} {
+fn scheduled_process_alloc() -> ScheduledPooledProcessAllocResult {
     match scheduled_process_alloc_pending() {
         ScheduledPooledProcessAllocResult::Full => {
             return ScheduledPooledProcessAllocResult::Full;
@@ -3748,7 +3740,7 @@ fn scheduled_process_alloc() -> ScheduledPooledProcessAllocResult !{unsafe} {
 // Constructing and a probe publishes its own Ready
 // (scheduled_process_probe_publish_ready).
 private fn scheduled_process_alloc_pending()
-        -> ScheduledPooledProcessAllocResult !{unsafe} {
+        -> ScheduledPooledProcessAllocResult {
     match scheduled_process_alloc_unpublished(ProcessSharing::Own) {
         ScheduledProcessAllocResult::Full => {
             return ScheduledPooledProcessAllocResult::Full;
@@ -3778,7 +3770,7 @@ private fn scheduled_process_alloc_pending()
 variant ProcessSharing { Own; Thread(ProcessHandle); }
 
 private fn scheduled_process_alloc_unpublished(sharing: ProcessSharing)
-        -> ScheduledProcessAllocResult !{unsafe} {
+        -> ScheduledProcessAllocResult {
     scheduled_process_pool_init();
     match process_pool_alloc_held() {
         ProcessPoolAlloc::OutOfMemory => {
@@ -3799,7 +3791,7 @@ private fn scheduled_process_alloc_unpublished(sharing: ProcessSharing)
 // session, its links, and what it inherits of its parent's signal state
 // (GitHub issue #2401). Before it, nobody finds the process; after it, a
 // sender finds all of it.
-private fn scheduled_process_publish_begin() -> ProcessPublishHold !{unsafe} {
+private fn scheduled_process_publish_begin() -> ProcessPublishHold {
     for attempt: usize in 0..<PID_MINT_ATTEMPTS {
         let candidate: usize = scheduled_process_mint_pid();
         let guard = process_run_lock();
@@ -3819,7 +3811,7 @@ private fn scheduled_process_publish_begin() -> ProcessPublishHold !{unsafe} {
 // yet, and any CPU may run a Ready one.
 private fn scheduled_process_publish(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        creating: borrow ScheduledProcessOwner[process], pid: usize) !{unsafe} {
+        creating: borrow ScheduledProcessOwner[process], pid: usize) {
     let mut handle: ProcessHandle = { creating.pool_index, creating.generation };
     thread_group_signals_locked(guard, handle).unkillable = pid == 1;
     process_fixed_set_pid(guard, creating, pid);
@@ -3829,8 +3821,7 @@ private fn scheduled_process_publish(
 
 // GitHub issue #2373: what a thread's record names is its leader's, so the
 // thread's end gives none of it back.
-private fn scheduled_process_thread_detach(owner: borrow ScheduledProcessOwner[process])
-        !{unsafe} {
+private fn scheduled_process_thread_detach(owner: borrow ScheduledProcessOwner[process]) {
     scheduled_process_unshare_address_space(owner);
     let mut left: ProcessPoolHandleWords = scheduled_process_take_fd_context_owned(owner);
 }
@@ -3838,7 +3829,7 @@ private fn scheduled_process_thread_detach(owner: borrow ScheduledProcessOwner[p
 // Gives back a process that was never published, with everything
 // scheduled_process_alloc_finish gave it.
 private fn scheduled_process_alloc_abandon(
-        creating: sink ScheduledProcessOwner[process]) !{unsafe} {
+        creating: sink ScheduledProcessOwner[process]) {
     let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
     if (process_fixed_thread(&scheduled_process_record_owned(creating).fixed)) {
         scheduled_process_thread_detach(creating);
@@ -3865,8 +3856,7 @@ private fn scheduled_process_alloc_abandon(
 // kernel's), no EL0 frame, and no pid number (the next process minted is
 // pid 1). It is Ready for the caller to start, and its mask names only the
 // CPU that asked, so no idle loop ever takes it.
-fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult
-        !{unsafe} {
+fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult {
     scheduled_process_pool_init();
     let core: usize = cpu_id();
     if (core >= KERNEL_MAX_CORES) {
@@ -3929,7 +3919,7 @@ must_use variant ProcessResources { Ready; OutOfMemory; }
 // the stack that is there before this (check_process_stack_cache_dispatch).
 private noinline fn scheduled_process_alloc_resources(creating: borrow ScheduledProcessOwner[process],
                                              sharing: ProcessSharing)
-        -> ProcessResources !{unsafe} {
+        -> ProcessResources {
     let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
     match sharing {
         ProcessSharing::Own => {}
@@ -4003,7 +3993,7 @@ private noinline fn scheduled_process_alloc_resources(creating: borrow Scheduled
 private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                                          generation: usize @ process,
                                          sharing: ProcessSharing)
-        -> ScheduledProcessAllocResult !{unsafe} {
+        -> ScheduledProcessAllocResult {
     // GitHub issue #693 step 4: the process being created is not yet
     // visible to anyone else, so this path owns it; its record is read
     // through that ownership.
@@ -4258,7 +4248,7 @@ must_use variant InitProcessCreateResult {
     Created(ProcessHandle);
 }
 
-fn kernel_process_init_create() -> InitProcessCreateResult !{unsafe} {
+fn kernel_process_init_create() -> InitProcessCreateResult {
     match scheduled_process_alloc_pending() {
         ScheduledPooledProcessAllocResult::Full => {
             return InitProcessCreateResult::Full;
@@ -4280,7 +4270,7 @@ fn kernel_process_init_slot(handle: ProcessHandle) -> ProcessSlot {
 // becomes Ready with that frame saved and the stack owned by no CPU. False
 // when the record is no longer the Constructing one this handle names.
 fn kernel_process_init_publish(handle: ProcessHandle, entry: usize,
-                               stack: usize) -> bool !{unsafe} {
+                               stack: usize) -> bool {
     let mut slot: ProcessSlot = process_slot_of(handle.pool_index);
     let bottom: usize = kernel_stack_bottom(slot);
     if (bottom == 0) { return false; }
@@ -4618,7 +4608,7 @@ private fn process_wheel_queue(wheel: {0..<PROCESS_WHEELS as usize},
 // stops, as a stale witness does (#1289).
 private fn process_queue_record(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                 link: usize)
-        -> &mut ProcessRecord @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessRecord @ &scheduled_process_run_lock {
     match scheduled_process_record_locked(guard, process_slot_from_pool(link ^ 1)) {
         ProcessRecordLookup::Absent => {
             scheduled_process_record_gone_stop();
@@ -4632,7 +4622,7 @@ private fn process_queue_record(guard: borrow ProcessRunGuard[&scheduled_process
 // The places of the record that a link names.
 private fn process_queue_schedule(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                   link: usize)
-        -> &mut ProcessSchedulePart @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessSchedulePart @ &scheduled_process_run_lock {
     match scheduled_process_record_locked(guard, process_slot_from_pool(link ^ 1)) {
         ProcessRecordLookup::Absent => {
             scheduled_process_record_gone_stop();
@@ -4646,7 +4636,7 @@ private fn process_queue_schedule(guard: borrow ProcessRunGuard[&scheduled_proce
 // Off whatever queue this lane holds the record on; nothing when on none.
 private fn process_queue_remove(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                 lane: {0..<PROCESS_QUEUE_LANES as usize},
-                                slot: ProcessSlot) !{unsafe} {
+                                slot: ProcessSlot) {
     let target: usize = slot.word | 1;
     let places: &mut ProcessSchedulePart = process_queue_schedule(guard, target);
     let word: usize = places.queue_links[lane].queue;
@@ -4683,7 +4673,7 @@ private fn process_queue_remove(guard: borrow ProcessRunGuard[&scheduled_process
 private fn process_queue_append(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                 queue: {0..<PROCESS_QUEUES as usize},
                                 lane: {0..<PROCESS_QUEUE_LANES as usize},
-                                slot: ProcessSlot) !{unsafe} {
+                                slot: ProcessSlot) {
     process_queue_remove(guard, lane, slot);
     let target: usize = slot.word | 1;
     let head: usize = guarded_ref(guard, process_queues.heads)[queue];
@@ -4707,7 +4697,7 @@ private fn process_queue_append(guard: borrow ProcessRunGuard[&scheduled_process
 private fn process_wheel_insert(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                 wheel: {0..<PROCESS_WHEELS as usize},
                                 lane: {0..<PROCESS_QUEUE_LANES as usize},
-                                slot: ProcessSlot, due: u64) !{unsafe} {
+                                slot: ProcessSlot, due: u64) {
     let bucket = tick_wheel_bucket(tick_wheel_place(
         tick_wheel_period_of(due, timer_tick_period()),
         guarded_ref(guard, process_queues.wheel_last)[wheel]));
@@ -4732,7 +4722,7 @@ private fn process_wheel_next_due(guard: borrow ProcessRunGuard[&scheduled_proce
 // stamp is its age among all of them.
 private fn process_ready_enqueue(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                  slot: ProcessSlot,
-                                 owed: sink ProcessReadyOwed[0]) !{unsafe} {
+                                 owed: sink ProcessReadyOwed[0]) {
     process_ready_owed_settle(owed);
     let record = process_queue_record(guard, slot.word | 1);
     let stamp: u64 = guarded_ref(guard, process_queues.ready_stamp) + 1;
@@ -4744,7 +4734,7 @@ private fn process_ready_enqueue(guard: borrow ProcessRunGuard[&scheduled_proces
 
 // On the queue of `mask`, or on none when it names no CPU that exists.
 private fn process_ready_place(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                               slot: ProcessSlot, mask: usize) !{unsafe} {
+                               slot: ProcessSlot, mask: usize) {
     let queue: usize = mask & (PROCESS_READY_QUEUES - 1);
     if (mask != 0 && queue == 0) {
         process_queue_remove(guard, PROCESS_LANE_STATE, slot);
@@ -4884,7 +4874,7 @@ fn scheduled_process_reap_teardown(
         owner: sink ScheduledProcessOwner[process],
         reaping: sink ScheduledProcessState[process, ProcessState::Reapable])
         -> ProcessRunGuard[&scheduled_process_run_lock]
-        !{unsafe, invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
+        !{invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
     // GitHub issue #488: see scheduled_process_reaped_current_count.
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
@@ -4927,7 +4917,7 @@ fn scheduled_process_reap_teardown(
 }
 
 private fn scheduled_process_reap_measure_stack(
-        owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
+        owner: borrow ScheduledProcessOwner[process]) {
     // Read the watermark before the run is recycled -- see
     // scheduled_process_stack_deepest_reaped.
     let used: usize = kernel_stack_used_bytes(process_slot_of(owner.pool_index));
@@ -4949,7 +4939,7 @@ private fn scheduled_process_reap_remove(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: sink ScheduledProcessOwner[process],
         complete: sink OrdinaryReapComplete[process])
-        !{unsafe, invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
+        !{invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
     ordinary_reap_complete_end(complete);
     scheduled_process_reap_remove_record(guard, owner);
 }
@@ -4958,7 +4948,7 @@ private fn scheduled_process_reap_remove_legacy(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: sink ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Reapable])
-        !{unsafe, invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
+        !{invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
     scheduled_process_state_drop(state);
     scheduled_process_reap_remove_record(guard, owner);
 }
@@ -4966,7 +4956,7 @@ private fn scheduled_process_reap_remove_legacy(
 private fn scheduled_process_reap_remove_record(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: sink ScheduledProcessOwner[process])
-        !{unsafe, invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
+        !{invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
     scheduled_process_pin_release(guard, owner);
     scheduled_process_record_reset(guard, process_slot_of(owner.pool_index));
     scheduled_process_slot_remove(guard, process_slot_of(owner.pool_index));
@@ -5006,8 +4996,7 @@ private fn scheduled_process_reap_remove_record(
 // with the online mask and refuses an empty result, which is exactly right
 // for a syscall and exactly wrong here.
 #[test_only]
-private fn scheduled_process_probe_publish_ready(handle: ProcessHandle)
-        !{unsafe} {
+private fn scheduled_process_probe_publish_ready(handle: ProcessHandle) {
     if (scheduled_process_handle_matches(handle) == false) { return; }
     // GitHub issue #693 step 6: the record is already in the pool, so a
     // peer can see it; written under the run guard. No caller holds it.
@@ -5035,7 +5024,7 @@ fn scheduled_process_probe_cpu_allows(cpu: usize, handle: ProcessHandle)
 }
 
 #[test_only]
-fn scheduled_process_probe_slot_acquire() -> ProcessSlot !{unsafe} {
+fn scheduled_process_probe_slot_acquire() -> ProcessSlot {
     let mut slot: ProcessSlot = process_slot_none();
     match scheduled_process_alloc() {
         ScheduledPooledProcessAllocResult::Full => { return slot; }
@@ -5098,12 +5087,12 @@ fn scheduled_process_probe_root_release(
 // page.tkb's probe holds its slot as a bare word because it is parsed before
 // the slot type exists (#406); it gives the word back here. 0 is none.
 #[test_only]
-fn scheduled_process_probe_slot_release_word(word: usize) !{unsafe} {
+fn scheduled_process_probe_slot_release_word(word: usize) {
     if (word != 0) { scheduled_process_probe_slot_release(process_slot_from_pool(word)); }
 }
 
 #[test_only]
-fn scheduled_process_probe_slot_release(slot: ProcessSlot) !{unsafe} {
+fn scheduled_process_probe_slot_release(slot: ProcessSlot) {
     scheduled_process_release_slot_resources_unowned(slot);
     let removal_guard = process_run_lock();
     scheduled_process_record_reset(removal_guard, slot);
@@ -5112,7 +5101,7 @@ fn scheduled_process_probe_slot_release(slot: ProcessSlot) !{unsafe} {
 }
 
 #[test_only]
-fn scheduled_process_stack_top(handle: ProcessHandle) -> usize !{unsafe} {
+fn scheduled_process_stack_top(handle: ProcessHandle) -> usize {
     let guard = process_run_lock();
     let mut top: usize = 0;
     if (scheduled_process_handle_matches(handle)) {
@@ -5136,7 +5125,7 @@ fn scheduled_process_same_generation(
 // the probe exercises the transitions the same way the scheduler does
 // rather than a looser way of its own.
 #[test_only]
-fn scheduled_process_probe_cycle(handle: ProcessHandle) -> bool !{unsafe} {
+fn scheduled_process_probe_cycle(handle: ProcessHandle) -> bool {
     let guard = process_run_lock();
     if (scheduled_process_probe_cycle_locked(guard, handle) == false) {
         process_run_unlock(guard);
@@ -5180,8 +5169,7 @@ fn scheduled_process_second_reaper_minted_value() -> usize {
 }
 
 #[test_only]
-private fn scheduled_process_probe_second_reaper(handle: ProcessHandle)
-        !{unsafe} {
+private fn scheduled_process_probe_second_reaper(handle: ProcessHandle) {
     let mut slot: RegionHeld(ProcessRecord) = handle.pool_index;
     let generation: usize = handle.generation;
     let second_status: ProcessEnd = kernel_process_reap_zombie(handle, handle);
@@ -5248,7 +5236,7 @@ const PROCESS_TABLE_PROBE_COUNT: usize = 24;
 // back by scheduled_process_table_init. The counter is put back, as the
 // contention probe does, so no later pid moves.
 #[test_only]
-fn scheduled_process_pid_wrap_probe() -> bool !{unsafe} {
+fn scheduled_process_pid_wrap_probe() -> bool {
     scheduled_process_table_init();
     let saved: usize = scheduled_process_pid_counter();
     let mut ok: bool = true;
@@ -5281,7 +5269,7 @@ fn scheduled_process_pid_wrap_probe() -> bool !{unsafe} {
 // stack. The boot fixture checks the real alias PTEs of that backing.
 #[test_only]
 private fn process_stack_fragmented_pair(held: sink PageOwner[held_id],
-        left: sink PageOwner[left_id], right: sink PageOwner[right_id]) -> bool !{unsafe} {
+        left: sink PageOwner[left_id], right: sink PageOwner[right_id]) -> bool {
     let low: usize = page_physical_address(left);
     let high: usize = page_physical_address(right);
     page_free(left);
@@ -5317,7 +5305,7 @@ private fn process_stack_fragmented_pair(held: sink PageOwner[held_id],
 }
 
 #[test_only]
-private fn process_stack_fragmentation_probe() -> bool !{unsafe} {
+private fn process_stack_fragmentation_probe() -> bool {
     let a = match page_alloc(PageOwnerTag::BootFixture) {
         PageAllocResult::OutOfMemory => { return false; }
         PageAllocResult::Allocated(page) => { page }
@@ -5343,7 +5331,7 @@ private fn process_stack_fragmentation_probe() -> bool !{unsafe} {
 }
 
 #[test_only]
-fn scheduled_process_table_probe() -> bool !{unsafe} {
+fn scheduled_process_table_probe() -> bool {
     let pages_before: usize = page_allocator_live_count();
     if (process_stack_fragmentation_probe() == false ||
         page_allocator_live_count() != pages_before) { return false; }
@@ -5817,7 +5805,7 @@ fn kernel_process_stack_interrupt_depart() {
 //
 // Unsafe: the caller shows that `frame_sp` is the frame that this CPU is about to
 // resume, on the stack it now stands on.
-unsafe fn kernel_process_stack_switch_complete(frame_sp: usize) !{unsafe} {
+unsafe fn kernel_process_stack_switch_complete(frame_sp: usize) {
     // The span of whichever path chose this frame ends here, first (#1323): SP
     // has moved, IRQs are masked, and a default-action signal below can exit
     // the process through a span and a resume of its own.
@@ -5874,7 +5862,7 @@ private inline fn process_selected_el0_stack(generation: usize @ process)
 // The dedicated generated restore enters only after selecting the successor's SP.
 //
 // Unsafe: as kernel_process_stack_switch_complete, for an EL0 frame.
-unsafe fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{unsafe, may_block, changes_witness_ProcessCurrent} {
+unsafe fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{may_block, changes_witness_ProcessCurrent} {
     let generation: usize = kernel_process_entry_generation();
     // The caller's condition, passed on.
     let frame = unsafe { frame_ref_from_el0_entry(frame_sp, generation) };
@@ -5916,7 +5904,7 @@ private fn kernel_activity_handoff_probe(root: ProcessHandle) -> bool {
 // releases its stack collects it instead. Answers whether it deferred the reap.
 private fn kernel_process_parent_cannot_wait(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        process: ProcessHandle) -> bool !{unsafe} {
+        process: ProcessHandle) -> bool {
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, process);
     if (process_family_orphaned(&record.family_flags)) { return true; }
     if (process_family_has_parent(&record.family_flags) == false) { return false; }
@@ -5928,7 +5916,7 @@ private fn kernel_process_parent_cannot_wait(
 
 private fn kernel_process_orphan_defer(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        exited: ProcessHandle) -> bool !{unsafe} {
+        exited: ProcessHandle) -> bool {
     preempt_off (execution_cpu) {
         if (execution_state[execution_cpu].deferred_reap_live) { return false; }
         if (kernel_process_parent_cannot_wait(guard, exited) == false) { return false; }
@@ -6231,7 +6219,7 @@ private fn kernel_process_scheduler_probe_frame_b() -> usize {
 
 #[test_only]
 private inline fn process_probe_el0_frame_a(generation: usize @ process)
-        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+        -> FrameRef[process, ExceptionLevel::El0] {
     let address: usize = kernel_process_scheduler_probe_frame_a();
     // A whole frame in static storage that only the probes use, one at a time.
     return unsafe { frame_ref_from_el0_entry(address, generation) };
@@ -6239,7 +6227,7 @@ private inline fn process_probe_el0_frame_a(generation: usize @ process)
 
 #[test_only]
 private inline fn process_probe_el0_frame_b(generation: usize @ process)
-        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+        -> FrameRef[process, ExceptionLevel::El0] {
     let address: usize = kernel_process_scheduler_probe_frame_b();
     // As above.
     return unsafe { frame_ref_from_el0_entry(address, generation) };
@@ -6258,7 +6246,7 @@ private fn kernel_process_el1_resume_probe_frame() -> usize {
 
 // Unsafe: as frame_ref_fresh.
 #[test_only]
-private unsafe fn kernel_process_el1_resume_probe_fill(frame: usize) !{unsafe} {
+private unsafe fn kernel_process_el1_resume_probe_fill(frame: usize) {
     let generation: usize = kernel_process_entry_generation();
     let state: usize = kernel_process_probe_tick_state();
     // The caller's condition, passed on.
@@ -6275,7 +6263,7 @@ private unsafe fn kernel_process_el1_resume_probe_fill(frame: usize) !{unsafe} {
 // Unsafe: the caller shows that `frame` is the frame that
 // kernel_process_el1_resume_probe_fill wrote.
 #[test_only]
-private unsafe fn kernel_process_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
+private unsafe fn kernel_process_el1_resume_probe_run(frame: usize) -> bool {
     // GitHub issue #638 stage 9, option F (maintainer, 2026-11-07): no mask of
     // the probe's own. el0_context_resume masks DAIF.I before it moves SP, and
     // the El1 resume asserts the priority mask is open, as for every El1 frame;
@@ -6542,7 +6530,7 @@ private fn kernel_crash_trace_slot(cpu: {0..<KERNEL_MAX_CORES as usize},
 // Those still COMPILED after the counter became an array, which is GitHub
 // issue #487 -- an integer literal assigned to an array is accepted, the
 // same hole issue #460 found for structs.
-private fn kernel_process_crash_trace_reset() !{unsafe} {
+private fn kernel_process_crash_trace_reset() {
     atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
     for core: usize in 0..<KERNEL_MAX_CORES {
         atomic_word_store(&kernel_crash_trace_next[core], 0);
@@ -6559,7 +6547,7 @@ private fn kernel_process_crash_trace_reset() !{unsafe} {
 fn kernel_process_trace_record(event: usize, pid: usize, generation: usize,
                                peer_pid: usize, peer_generation: usize,
                                state: usize, wait_reason: usize, root: usize,
-                               saved_sp: usize, aux: usize) !{unsafe} {
+                               saved_sp: usize, aux: usize) {
     if (kernel_process_trace_is_enabled() == false) { return; }
     // The omit mask has one bit per event kind in a usize, which is 32 bits
     // on RV32 (GitHub issue #1585, docs/RV32_ATOMICS_DESIGN.md).
@@ -6671,7 +6659,7 @@ fn kernel_process_trace_debugger_omitted_pid() -> ProcessTraceOmittedPid {
 
 // GitHub issue #652: a pending caught signal taken into its handler (or
 // found unwritable) on the current process.
-fn kernel_process_trace_signal_take(signum: usize, outcome: usize) !{unsafe} {
+fn kernel_process_trace_signal_take(signum: usize, outcome: usize) {
     if (kernel_process_trace_is_enabled() == false) { return; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -6685,7 +6673,7 @@ fn kernel_process_trace_signal_take(signum: usize, outcome: usize) !{unsafe} {
 
 // GitHub issue #652: the value the current process's wait4 returns to EL0
 // from the syscall itself (a zombie found, WNOHANG, or an error).
-fn kernel_process_trace_wait4_return(value: usize, status: usize) !{unsafe} {
+fn kernel_process_trace_wait4_return(value: usize, status: usize) {
     if (kernel_process_trace_is_enabled() == false) { return; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -6700,7 +6688,7 @@ fn kernel_process_trace_wait4_return(value: usize, status: usize) !{unsafe} {
 // The same for a wait4 that blocked and is completed by a child's exit:
 // `parent` is the blocked parent whose saved frame receives `value`.
 fn kernel_process_trace_wait4_deliver(parent: borrow ScheduledProcessOwner[process],
-                                      value: usize, status: usize) !{unsafe} {
+                                      value: usize, status: usize) {
     if (kernel_process_trace_is_enabled() == false) { return; }
     kernel_process_trace_record(
         ProcessTraceWait4Return,
@@ -6759,7 +6747,7 @@ fn kernel_process_exec_failure_render() {
     }
 }
 
-fn kernel_process_trace_address_space_activate(root: usize) !{unsafe} {
+fn kernel_process_trace_address_space_activate(root: usize) {
     if (kernel_process_trace_is_enabled() == false) { return; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -6774,7 +6762,7 @@ fn kernel_process_trace_address_space_activate(root: usize) !{unsafe} {
         seen.saved_sp, 0);
 }
 
-fn kernel_process_trace_exec_prepare() !{unsafe} {
+fn kernel_process_trace_exec_prepare() {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return;
@@ -6784,7 +6772,7 @@ fn kernel_process_trace_exec_prepare() !{unsafe} {
 }
 
 fn kernel_process_trace_handle(event: usize, subject: ProcessHandle,
-                               peer: ProcessHandle, aux: usize) !{unsafe} {
+                               peer: ProcessHandle, aux: usize) {
     if (kernel_process_trace_is_enabled() == false) { return; }
     kernel_process_trace_handle_words(
         event, subject, scheduled_process_pid_of_handle(peer), peer.generation, aux);
@@ -6794,13 +6782,13 @@ fn kernel_process_trace_handle(event: usize, subject: ProcessHandle,
 // value) rather than a process: the sender of a signal, the child an exit's
 // SIGCHLD is for, wait4's result. Its peer generation word is 0.
 fn kernel_process_trace_handle_peer_pid(event: usize, subject: ProcessHandle,
-                                        peer: usize, aux: usize) !{unsafe} {
+                                        peer: usize, aux: usize) {
     kernel_process_trace_handle_words(event, subject, peer, 0, aux);
 }
 
 private fn kernel_process_trace_handle_words(
         event: usize, subject: ProcessHandle, peer: usize, peer_generation: usize,
-        aux: usize) !{unsafe} {
+        aux: usize) {
     // Before the lookup: a disabled trace costs the signal path one load.
     if (kernel_process_trace_is_enabled() == false) { return; }
     let mut seen: ProcessRecordScalarSnapshot =
@@ -7080,7 +7068,7 @@ fn kernel_process_execution_reset() !{changes_witness_ProcessCurrent, changes_wi
 // begin (kernel/kernel/test_driver_phase.tkb), which stops when it is false:
 // this is CPU 0, the boot handoff has not happened (so no peer dispatches a
 // process), and the current record is the boot thread.
-fn kernel_test_driver_phase_premise() -> bool !{unsafe} {
+fn kernel_test_driver_phase_premise() -> bool {
     // Core role: the boot fixtures run on the boot thread, which core 0 runs
     // (CONCURRENCY.md, Core roles: Test-driver phase).
     let mut boot_cpu: bool = false;
@@ -7101,7 +7089,7 @@ fn kernel_test_driver_phase_premise() -> bool !{unsafe} {
 }
 
 fn kernel_process_boot_handoff(phase: sink TestDriverPhase[driver])
-        !{unsafe, changes_witness_ProcessCurrent} {
+        !{changes_witness_ProcessCurrent} {
     // The test-driver phase ends here, before peers may dispatch (#1462).
     test_driver_phase_end(phase);
     preempt_off (cpu) {
@@ -7173,7 +7161,7 @@ fn kernel_process_ddb_reschedule_pending(cpu: CpuHere) -> usize {
 // run, which is what says a refused allocation gave its record back --
 // the page check one line below cannot say that on its own, because a
 // chunk keeps its page whether or not the record inside it was returned.
-fn scheduled_process_pool_live_count() -> usize !{unsafe} {
+fn scheduled_process_pool_live_count() -> usize {
     let guard = process_pool_lock();
     let held: usize = region_pool_held_count(guard);
     process_pool_unlock(guard);
@@ -7517,7 +7505,7 @@ must_use variant SpreadTimerResult { Invalid; Armed; Pending; Observed; }
 
 #[test_only]
 fn kernel_process_spread_timer_progress(pid: usize, arm: bool)
-        -> SpreadTimerResult !{unsafe} {
+        -> SpreadTimerResult {
     let guard = process_run_lock();
     let ProcessCurrentRead::Running(parent) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -7676,8 +7664,7 @@ private fn kernel_process_spread_timer_left(
 
 // Pid 0 is the caller, as in Linux.
 private fn kernel_process_affinity_slot(guard: borrow ProcessRunGuard[lock],
-                                         pid: usize) -> ProcessSlotForPidResult
-        !{unsafe} {
+                                         pid: usize) -> ProcessSlotForPidResult {
     if (pid == 0) {
         let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
             ProcessCurrentRead::Idle => {
@@ -7703,7 +7690,7 @@ private fn kernel_process_affinity_slot(guard: borrow ProcessRunGuard[lock],
 // Answers: 1 refused then accepted; 0 the process was not in that state;
 // 2 taken while another CPU owned its stack; 3 refused with none owning it.
 #[test_only]
-fn kernel_process_stack_owner_probe(pid: usize) -> usize !{unsafe} {
+fn kernel_process_stack_owner_probe(pid: usize) -> usize {
     let guard = process_run_lock();
     let mut slot: ProcessSlot = match scheduled_process_slot_for_pid_locked(guard, pid) {
         ProcessSlotForPidResult::Missing => {
@@ -7756,8 +7743,7 @@ fn kernel_process_stack_owner_probe(pid: usize) -> usize !{unsafe} {
 
 // sched_getaffinity: the mask the process set, or every online CPU when it
 // set none.
-fn kernel_process_affinity_get(pid: usize) -> ProcessAffinityResult
-        !{unsafe} {
+fn kernel_process_affinity_get(pid: usize) -> ProcessAffinityResult {
     let guard = process_run_lock();
     let mut slot: ProcessSlot = match kernel_process_affinity_slot(guard, pid) {
         ProcessSlotForPidResult::Missing => {
@@ -7783,7 +7769,7 @@ fn kernel_process_affinity_get(pid: usize) -> ProcessAffinityResult
 // caller's right to place it, then the mask.
 fn kernel_process_affinity_set(caller: borrow &ProcessCredentials,
                                pid: usize, requested: usize)
-        -> ProcessAffinitySet !{unsafe} {
+        -> ProcessAffinitySet {
     let mask: usize = requested & kernel_process_online_mask();
     let guard = process_run_lock();
     let mut slot: ProcessSlot = match kernel_process_affinity_slot(guard, pid) {
@@ -8104,7 +8090,7 @@ private let mut kernel_idle_starvation_reported: AtomicWord;
 // The pid in this slot when it is Ready, may run here and is on no stack;
 // else 0.
 private fn kernel_process_idle_left_at(guard: borrow ProcessRunGuard[process_run],
-                                       cpu: usize, slot: ProcessSlot) -> usize !{unsafe} {
+                                       cpu: usize, slot: ProcessSlot) -> usize {
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => { return 0; }
         ProcessRecordLookup::Found(found) => {
@@ -8119,7 +8105,7 @@ private fn kernel_process_idle_left_at(guard: borrow ProcessRunGuard[process_run
 }
 
 private fn kernel_process_idle_starvation_note(
-        guard: borrow ProcessRunGuard[process_run]) !{unsafe} {
+        guard: borrow ProcessRunGuard[process_run]) {
     let raw_cpu: usize = cpu_id();
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return; }
@@ -8645,7 +8631,7 @@ const KERNEL_STACK_WITNESS_BYTES: usize = 64;
 // it instead, because a sentinel that has to be out of range needs a range.
 private fn kernel_stack_guard_fail(reason: *u8, word: usize,
                                    process_stack: bool, base: usize,
-                                   frame: borrow FrameRef[process, ExceptionLevel::El0]) !{unsafe} {
+                                   frame: borrow FrameRef[process, ExceptionLevel::El0]) {
     // The process the failure is about; none for the boot stack.
     let mut slot: ProcessSlot = process_slot_from_pool(word);
     kernel_log_enter_emergency();
@@ -8683,7 +8669,7 @@ must_use variant KernelStackGuardResult {
 }
 
 private fn kernel_stack_guard_inspect()
-        -> KernelStackGuardResult !{unsafe} {
+        -> KernelStackGuardResult {
     // The boot stack first, and unconditionally: it is the stack every
     // path that is not a running process stands on, so the test below --
     // which needs a current process to have a stack to ask about -- can
@@ -8728,7 +8714,7 @@ private fn kernel_stack_guard_inspect()
     return KernelStackGuardResult::Intact;
 }
 
-fn kernel_stack_guard_check(frame: borrow FrameRef[process, ExceptionLevel::El0]) !{unsafe} {
+fn kernel_stack_guard_check(frame: borrow FrameRef[process, ExceptionLevel::El0]) {
     match kernel_stack_guard_inspect() {
         KernelStackGuardResult::Intact => {}
         KernelStackGuardResult::Failed(details) => {
@@ -8740,7 +8726,7 @@ fn kernel_stack_guard_check(frame: borrow FrameRef[process, ExceptionLevel::El0]
 
 // IRQ entry must not invoke the UART while it may have interrupted another
 // writer. The shared inspection remains identical; its fail-stop is silent.
-fn kernel_stack_guard_check_interrupt() !{unsafe} {
+fn kernel_stack_guard_check_interrupt() {
     match kernel_stack_guard_inspect() {
         KernelStackGuardResult::Intact => {}
         KernelStackGuardResult::Failed(details) => {
@@ -8815,7 +8801,7 @@ fn kernel_linker_stacks_well_shaped() -> bool {
 // It never returns. It cannot: the register shuffle that made a
 // memory-free SP test possible spent the interrupted x0, so there is no
 // context left to resume even if the stack were sound.
-fn kernel_stack_overflow_fail_stop(sp: usize) !{unsafe} {
+fn kernel_stack_overflow_fail_stop(sp: usize) {
     kernel_log_enter_emergency();
     kernel_boot_log("kernel stack: OVERFLOW at exception entry (issue #377) sp=");
     uart_put_udec(sp);
@@ -8898,7 +8884,7 @@ private inline fn kernel_stack_owner_name(sp: usize) -> StaticStackName {
     return StaticStackName::Other;
 }
 
-private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 !{unsafe} {
+private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -8961,7 +8947,7 @@ const KERNEL_BOOT_STACK_MARGIN_BYTES: usize = 512;
 // measurement is a lower bound rather than a guess -- which is the
 // honest direction for a stack that is already in use by the time
 // anything can poison it.
-fn kernel_boot_stack_arm() !{unsafe} {
+fn kernel_boot_stack_arm() {
     let sp: usize = kernel_stack_read_sp();
     let bottom: usize = boot_stack_bottom;
     let top: usize = boot_stack_top;
@@ -8985,7 +8971,7 @@ fn kernel_boot_stack_arm() !{unsafe} {
 // How far the boot stack has ever gone past its own bottom, into the
 // reserved half below it. The boot-stack twin of
 // kernel_stack_overflow_bytes, and 0 on a kernel that is behaving.
-fn kernel_boot_stack_overflow_bytes() -> usize !{unsafe} {
+fn kernel_boot_stack_overflow_bytes() -> usize {
     let run_bottom: usize = boot_stack_run_bottom + KERNEL_STACK_GUARD_BYTES;
     let bottom: usize = boot_stack_bottom;
     if (bottom <= run_bottom) { return 0; }
@@ -8999,7 +8985,7 @@ fn kernel_boot_stack_overflow_bytes() -> usize !{unsafe} {
 // boot stack is where everything that is not a process runs -- gating
 // this on `execution_state[cpu].current_live` the way the process check must be
 // gated would exempt exactly the paths that used to be unmeasurable.
-private fn kernel_boot_stack_witness_disturbed() -> bool !{unsafe} {
+private fn kernel_boot_stack_witness_disturbed() -> bool {
     let bottom: usize = boot_stack_bottom;
     if (bottom <= boot_stack_run_bottom) { return false; }
     let witness: usize = bottom - KERNEL_STACK_WITNESS_BYTES;
@@ -9017,7 +9003,7 @@ private fn kernel_boot_stack_witness_disturbed() -> bool !{unsafe} {
 // Unsafe: the caller shows that both are the linker symbols of one stack.
 #[test_only]
 private unsafe fn kernel_linker_stack_used_bytes(bottom: usize, top: usize)
-        -> usize !{unsafe} {
+        -> usize {
     if (top <= bottom) { return 0; }
     let bytes: usize = top - bottom;
     // The caller's condition, passed on.
@@ -9025,7 +9011,7 @@ private unsafe fn kernel_linker_stack_used_bytes(bottom: usize, top: usize)
 }
 
 #[test_only]
-fn kernel_boot_stack_used_bytes() -> usize !{unsafe} {
+fn kernel_boot_stack_used_bytes() -> usize {
     // The linker symbols of the boot stack.
     return unsafe { kernel_linker_stack_used_bytes(boot_stack_bottom, boot_stack_top) };
 }
@@ -9041,20 +9027,20 @@ fn kernel_boot_stack_used_bytes() -> usize !{unsafe} {
 // unpoisoned margin counted as used.
 //
 // Unsafe: the caller shows that no interrupt was taken yet on this CPU.
-unsafe fn kernel_irq_stack_arm() !{unsafe} {
+unsafe fn kernel_irq_stack_arm() {
     let from: usize = irq_stack_run_bottom + KERNEL_STACK_GUARD_BYTES;
     // The IRQ stack, which nothing stands on (the caller's condition).
     unsafe { stack_poison_fill(from, irq_stack_top, KERNEL_STACK_POISON); }
 }
 
 #[test_only]
-fn kernel_irq_stack_used_bytes() -> usize !{unsafe} {
+fn kernel_irq_stack_used_bytes() -> usize {
     // The linker symbols of the IRQ stack.
     return unsafe { kernel_linker_stack_used_bytes(irq_stack_bottom, irq_stack_top) };
 }
 
 #[test_only]
-fn kernel_irq_stack_overflow_bytes() -> usize !{unsafe} {
+fn kernel_irq_stack_overflow_bytes() -> usize {
     let from: usize = irq_stack_run_bottom + KERNEL_STACK_GUARD_BYTES;
     // The lower half of its run, between two linker symbols.
     let used: usize = unsafe { kernel_linker_stack_used_bytes(from, irq_stack_bottom) };
@@ -9072,7 +9058,7 @@ fn kernel_irq_stack_overflow_bytes() -> usize !{unsafe} {
 // Returns 0 for a slot with no backing page. A slot that has never run
 // reports 0 as well, which is correct rather than a special case.
 fn kernel_stack_used_bytes(slot: ProcessSlot)
-        -> usize !{unsafe} {
+        -> usize {
     let bottom: usize = kernel_stack_bottom(slot);
     if (bottom == 0) { return 0; }
     return kernel_stack_run_depth(slot, KERNEL_PROCESS_STACK_SIZE,
@@ -9089,7 +9075,7 @@ fn kernel_stack_used_bytes(slot: ProcessSlot)
 // stayed silent for as long as it did. Scanning DOWN from the top of
 // that region finds the deepest byte the stack reached below its bottom.
 fn kernel_stack_overflow_bytes(slot: ProcessSlot)
-        -> usize !{unsafe} {
+        -> usize {
     let bottom: usize = kernel_stack_bottom(slot);
     if (bottom == 0) { return 0; }
     return kernel_stack_run_depth(slot, KERNEL_STACK_GUARD_BYTES,
@@ -9099,7 +9085,7 @@ fn kernel_stack_overflow_bytes(slot: ProcessSlot)
 // The deepest any slot has been, which is the number that decides how big
 // a kernel stack has to be (issues #376/#377).
 #[test_only]
-fn kernel_stack_deepest_bytes() -> usize !{unsafe} {
+fn kernel_stack_deepest_bytes() -> usize {
     let mut deepest: usize = atomic_word_load(&scheduled_process_stack_deepest_reaped);
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
@@ -9126,7 +9112,7 @@ fn kernel_stack_deepest_bytes() -> usize !{unsafe} {
 const STACK_GUARD_TIMING_ROUNDS: usize = 4096;
 
 #[test_only]
-private fn kernel_stack_guard_timing_report() !{unsafe} {
+private fn kernel_stack_guard_timing_report() {
     let mut cursor = scheduled_process_first_slot();
     let mut chosen: ProcessSlot = process_slot_none();
     let mut found: bool = false;
@@ -9195,7 +9181,7 @@ private fn kernel_stack_guard_timing_report() !{unsafe} {
 // One byte of a slot's lowest witness, written through the run's permission
 // in its record under the process pool's lock (#672).
 #[test_only]
-private fn kernel_stack_witness_fill(slot: ProcessSlot, value: u8) !{unsafe} {
+private fn kernel_stack_witness_fill(slot: ProcessSlot, value: u8) {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return; }
     let pool_guard = process_pool_lock();
     let mut held: RegionHeld(ProcessRecord) = region_held_at(pool_guard, slot.word);
@@ -9225,7 +9211,7 @@ private fn kernel_stack_witness_fill(slot: ProcessSlot, value: u8) !{unsafe} {
 // #831 every record is pooled, so the probe takes a private one of its own,
 // which no CPU may run and so no tick's guard reads while the byte is wrong.
 #[test_only]
-private fn kernel_stack_guard_probe() !{unsafe} {
+private fn kernel_stack_guard_probe() {
     let mut slot: ProcessSlot = scheduled_process_probe_slot_acquire();
     if (process_slot_is_none(slot)) {
         kernel_boot_log("kernel stack guard: no probe process\n");
@@ -9253,7 +9239,7 @@ private fn kernel_stack_guard_probe() !{unsafe} {
 // well as the maximum: one slot being near the limit while the rest are
 // shallow says something different from all of them being near it.
 #[test_only]
-fn kernel_stack_watermark_report() !{unsafe} {
+fn kernel_stack_watermark_report() {
     kernel_stack_guard_timing_report();
     kernel_stack_guard_probe();
     let deepest: usize = kernel_stack_deepest_bytes();
@@ -9432,7 +9418,7 @@ private fn kernel_process_tick_leave_excluded(
 // count at zero: the consult is what the flip keeps. Zero carries the proof
 // that the switch asks for.
 fn kernel_process_el1_preempt_consult(
-        frame: borrow FrameRef[process, ExceptionLevel::El1]) -> PreemptCount !{interrupt, unsafe} {
+        frame: borrow FrameRef[process, ExceptionLevel::El1]) -> PreemptCount !{interrupt} {
     let mut enabled: bool = false;
     preempt_off (cpu) { enabled = atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled) != 0; }
     if (enabled == false) { return PreemptCount::Open; }
@@ -9501,7 +9487,7 @@ const EL1_PREEMPT_SPIN_ROUNDS: usize = 100000;
 // Spin in the window until a switch has come and gone, or four seconds pass.
 // False when a register did not survive, or nothing happened in time.
 #[test_only]
-private fn el1_preempt_spin_until_switch(from: usize) -> bool !{unsafe} {
+private fn el1_preempt_spin_until_switch(from: usize) -> bool {
     let start: u64 = counter_read();
     let deadline: u64 = counter_frequency() * 4;
     #[expect(wall_clock_hold, reason = "host ceiling: the awaited switch comes from this core's own tick, so four seconds only tell never from slow (#1877)")]
@@ -9513,7 +9499,7 @@ private fn el1_preempt_spin_until_switch(from: usize) -> bool !{unsafe} {
 }
 
 #[test_only]
-private fn el1_preempt_spin_until_refused(from: usize) -> bool !{unsafe} {
+private fn el1_preempt_spin_until_refused(from: usize) -> bool {
     let start: u64 = counter_read();
     let deadline: u64 = counter_frequency() * 4;
     #[expect(wall_clock_hold, reason = "host ceiling: the awaited switch comes from this core's own tick, so four seconds only tell never from slow (#1877)")]
@@ -9533,7 +9519,7 @@ private fn el1_preempt_spin_until_refused(from: usize) -> bool !{unsafe} {
 // 4. a second one, with the mask now naming only `target`, is taken there,
 //    with this CPU's ordinary IRQs open.
 #[test_only]
-fn kernel_process_el1_preempt_scenario(target: usize) -> usize !{unsafe} {
+fn kernel_process_el1_preempt_scenario(target: usize) -> usize {
     if (protocol_trace_is_active() == false || target >= KERNEL_MAX_CORES) {
         return ~(0 as usize);
     }
@@ -10135,7 +10121,7 @@ const PROCESS_CPU_TICKS_PER_SECOND: usize = 64;
 // gate first, as every other tick path: kernel_process_execution_reset closes
 // it before it clears the table with interrupts on and current_live still set,
 // and a stale handle read here would count as a recycled read.
-fn kernel_process_tick_charge(user: bool) !{interrupt, unsafe} {
+fn kernel_process_tick_charge(user: bool) !{interrupt} {
     preempt_off (execution_cpu) {
         if (atomic_word_load_relaxed(&execution_state[execution_cpu].scheduler_enabled) == 0) { return; }
         let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -10162,7 +10148,7 @@ enum CpuTimeOf: u8 { Process; Thread; Children; }
 
 // What the threads of a process have used, those that ended included.
 private fn process_group_cpu_time(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                                  member: ProcessHandle) -> ProcessCpuTime !{unsafe} {
+                                  member: ProcessHandle) -> ProcessCpuTime {
     let mut time: ProcessCpuTime = { 0, 0 };
     let mut cursor = ThreadGroupStep::At(thread_group_first(guard, member));
     let mut walking: bool = true;
@@ -10183,7 +10169,7 @@ private fn process_group_cpu_time(guard: borrow ProcessRunGuard[&scheduled_proce
 // What getrusage reports: the use of the process or of the thread running
 // here, or that of the children that have exited.
 fn kernel_process_current_cpu_time(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-                                   whose: CpuTimeOf) -> ProcessCpuTime !{unsafe} {
+                                   whose: CpuTimeOf) -> ProcessCpuTime {
     let mut time: ProcessCpuTime = { 0, 0 };
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -10393,7 +10379,7 @@ struct TakenOwnSignal {
 }
 
 private fn taken_signal_take_own(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                                 handle: ProcessHandle, number: usize) -> TakenOwnSignal !{unsafe} {
+                                 handle: ProcessHandle, number: usize) -> TakenOwnSignal {
     let mut taken: TakenOwnSignal = { false, false, 0 };
     // GitHub issue #1927: callers pass 1..=64; the bit is taken only where
     // that range proves the shift count.
@@ -10860,7 +10846,7 @@ struct ProcessItimerReal {
 // the one it had. Called by setitimer; getitimer passes `replace` false.
 fn kernel_process_current_itimer_real_swap(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        timer: ProcessItimerReal, replace: bool) -> ProcessItimerReal !{unsafe} {
+        timer: ProcessItimerReal, replace: bool) -> ProcessItimerReal {
     let mut old: ProcessItimerReal = { 0, 0, 0 };
     let mut current_task: ProcessHandle = kernel_process_leader_of_current(current_authority);
     let guard = process_run_lock();
@@ -10891,7 +10877,7 @@ fn kernel_process_current_itimer_real_swap(
 // path (sender 0, so SI_KERNEL as Linux's it_real_fn), then the interval's
 // rearm or the disarm. Every core's tick calls this; it takes the run lock
 // only when the earliest timer is due.
-fn kernel_process_itimer_fire_if_due() !{interrupt, unsafe} {
+fn kernel_process_itimer_fire_if_due() !{interrupt} {
     let due: u64 = atomic_u64_cell_load(&kernel_process_itimer_due);
     if (due == 0) { return; }
     if (counter_read() < due) { return; }
@@ -10919,7 +10905,7 @@ fn kernel_process_itimer_fire_if_due() !{interrupt, unsafe} {
 // The earliest timer in one bucket, 0 for none.
 private fn kernel_process_itimer_earliest(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        bucket: {0..<TICK_WHEEL_BUCKETS as usize}) -> u64 !{unsafe} {
+        bucket: {0..<TICK_WHEEL_BUCKETS as usize}) -> u64 {
     let head: usize = guarded_ref(guard, process_queues.heads)[
         process_wheel_queue(PROCESS_WHEEL_ITIMER, bucket)];
     let mut earliest: u64 = 0;
@@ -10940,7 +10926,7 @@ private fn kernel_process_itimer_earliest(
 // bucket, so the walk ends at the entry that was last when it began.
 private fn kernel_process_itimer_fire_bucket(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        bucket: {0..<TICK_WHEEL_BUCKETS as usize}, now: u64) !{interrupt, unsafe} {
+        bucket: {0..<TICK_WHEEL_BUCKETS as usize}, now: u64) !{interrupt} {
     let mut link: usize = guarded_ref(guard, process_queues.heads)[
         process_wheel_queue(PROCESS_WHEEL_ITIMER, bucket)];
     if (link == 0) { return; }
@@ -11001,7 +10987,7 @@ private fn kernel_process_itimer_fire_bucket(
 // `own`, from what was sent to it alone.
 private fn kernel_process_signal_forget(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        member: ProcessHandle, bit: u64, own: bool) !{unsafe} {
+        member: ProcessHandle, bit: u64, own: bool) {
     let mut cursor = ThreadGroupStep::At(thread_group_first(guard, member));
     let mut walking: bool = true;
     while (walking) {
@@ -11276,7 +11262,7 @@ must_use variant ProcessSignalSendResult {
 // the process ends all of it, once that thread takes it.
 private fn kernel_process_signal_deliver_thread(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        thread: ProcessHandle, signum: usize, sender_pid: usize) !{unsafe} {
+        thread: ProcessHandle, signum: usize, sender_pid: usize) {
     if (signum < 1 || signum > PROCESS_SIGNAL_ACTIONS) { return; }
     let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
     let bit: u64 = kernel_process_signal_bit(index);
@@ -11303,7 +11289,7 @@ private fn kernel_process_signal_deliver_thread(
 private fn kernel_process_signal_deliver_to(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         target: ProcessHandle, signum: usize, sender_pid: usize)
-        -> ProcessSignalSendResult !{unsafe} {
+        -> ProcessSignalSendResult {
     return kernel_process_signal_deliver_traced(guard, target, signum,
                                                 sender_pid, sender_pid);
 }
@@ -11319,7 +11305,7 @@ variant ProcessSignalThread {
 
 private fn kernel_process_signal_thread(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        member: ProcessHandle, bit: u64) -> ProcessSignalThread !{unsafe} {
+        member: ProcessHandle, bit: u64) -> ProcessSignalThread {
     let mut leader: ProcessHandle = thread_group_leader(guard, member);
     let routed: u64 = thread_group_signals_locked(guard, member).routed;
     let mut chosen = ProcessSignalThread::Missing;
@@ -11358,7 +11344,7 @@ private fn kernel_process_signal_thread(
 // was woken for go to another thread, or stay pending for every one.
 private fn kernel_process_signals_reroute(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        from: ProcessHandle, bits: u64) !{unsafe} {
+        from: ProcessHandle, bits: u64) {
     let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, from);
     let moved: u64 = run.routed & bits;
     if (moved == 0) { return; }
@@ -11382,7 +11368,7 @@ private fn kernel_process_signals_reroute(
 // `signum` is pending for the process, and `thread` is the one to take it.
 private fn kernel_process_signal_notify(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        thread: ProcessHandle, signum: usize) !{unsafe} {
+        thread: ProcessHandle, signum: usize) {
     if (signum < 1 || signum > PROCESS_SIGNAL_ACTIONS) { return; }
     let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
     let bit: u64 = kernel_process_signal_bit(index);
@@ -11414,7 +11400,7 @@ private fn kernel_process_signal_notify(
 // sleep is one that the signal ends.
 private fn kernel_process_signal_wake(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        target: ProcessHandle, signum: usize, interrupts: bool, terminates: bool) !{unsafe} {
+        target: ProcessHandle, signum: usize, interrupts: bool, terminates: bool) {
     if (signum < 1 || signum > 64 ||
         scheduled_process_state_of_locked(guard, target) != ProcessSlotState::Blocked) {
         return;
@@ -11538,7 +11524,7 @@ private fn kernel_process_signal_deliver_traced(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         target: ProcessHandle, signum: usize, sender_pid: usize,
         trace_peer: usize)
-        -> ProcessSignalSendResult !{unsafe} {
+        -> ProcessSignalSendResult {
     if (signum < 1 || signum > 64 ||
         scheduled_process_handle_matches(target) == false) {
         return ProcessSignalSendResult::Missing;
@@ -11634,7 +11620,7 @@ fn kernel_process_signal_child_exit(
 // GitHub issue #2402, for signal_contention_evidence.tkb: a peer sends SIGUSR1
 // to the boot thread while CPU 0, which is that thread, changes its action.
 #[test_only]
-fn kernel_process_boot_thread_signal() -> bool !{unsafe} {
+fn kernel_process_boot_thread_signal() -> bool {
     let guard = process_run_lock();
     let mut sent: bool = false;
     let mut cursor = scheduled_process_first_slot();
@@ -11867,7 +11853,7 @@ fn kernel_process_terminal_signal(
 // `sender_pid` is the pid of the process calling kill(2), which siginfo
 // reports as si_pid (GitHub issue #894).
 fn kernel_process_signal_send(pid: usize, signum: usize, sender_pid: usize)
-        -> ProcessSignalSendResult !{unsafe} {
+        -> ProcessSignalSendResult {
     let mut kernel_ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
     match kernel_process_kill(&kernel_ids, pid, signum, sender_pid) {
         ProcessKillResult::Missing => { return ProcessSignalSendResult::Missing; }
@@ -11888,7 +11874,7 @@ must_use variant ProcessKillResult {
 // signal 0 asks for the right too, as Linux's check_kill_permission does.
 fn kernel_process_kill(sender: borrow &ProcessCredentials, pid: usize,
                        signum: usize, sender_pid: usize)
-        -> ProcessKillResult !{unsafe} {
+        -> ProcessKillResult {
     // From the lookup to the delivery under one hold: see
     // scheduled_process_slot_for_pid_locked.
     let guard = process_run_lock();
@@ -11924,7 +11910,7 @@ fn kernel_process_kill(sender: borrow &ProcessCredentials, pid: usize,
 // A signal that the running thread's own call raises, Linux's
 // send_sig(signum, current, 0).
 fn kernel_process_current_signal(current: borrow ProcessCurrent[process, ProcessState::Running],
-                                 signum: usize) !{unsafe} {
+                                 signum: usize) {
     let sender_pid: usize = kernel_process_current_group_pid(current);
     let guard = process_run_lock();
     kernel_process_signal_deliver_thread(guard, process_current_handle(current), signum, sender_pid);
@@ -11933,7 +11919,7 @@ fn kernel_process_current_signal(current: borrow ProcessCurrent[process, Process
 
 // `group` is tgkill's pid, 0 for tkill, which asks for no process.
 fn kernel_process_thread_signal(sender: borrow &ProcessCredentials, group: usize, tid: usize,
-                                signum: usize, sender_pid: usize) -> ProcessKillResult !{unsafe} {
+                                signum: usize, sender_pid: usize) -> ProcessKillResult {
     let guard = process_run_lock();
     let mut thread: ProcessHandle = kernel_process_current_required();
     let mut found: bool = false;
@@ -11969,7 +11955,7 @@ fn kernel_process_thread_signal(sender: borrow &ProcessCredentials, group: usize
 }
 
 fn kernel_process_current_set_thread_name(
-        current: borrow ProcessCurrent[process, ProcessState::Running], name: borrow [const u8; 16..]) !{unsafe} {
+        current: borrow ProcessCurrent[process, ProcessState::Running], name: borrow [const u8; 16..]) {
     let guard = process_run_lock();
     let part: &mut ProcessExecPart =
         scheduled_process_exec_live_locked(guard, process_current_handle(current));
@@ -11979,7 +11965,7 @@ fn kernel_process_current_set_thread_name(
 
 // The name with zeros behind it, 15 bytes at most.
 fn kernel_process_current_thread_name(
-        current: borrow ProcessCurrent[process, ProcessState::Running], name: borrow [u8; 16..]) !{unsafe} {
+        current: borrow ProcessCurrent[process, ProcessState::Running], name: borrow [u8; 16..]) {
     for index: usize in 0..<16 { name[index] = 0; }
     let guard = process_run_lock();
     let part: &ProcessExecPart =
@@ -12126,7 +12112,7 @@ private fn kernel_process_tick_wake_note(core: {0..<KERNEL_MAX_CORES as usize}, 
 // wait), 1 for a NetRx retry on every tick -- or a deadline rerun on
 // every tick (ppoll's socket wait, #1951) -- else its absolute deadline.
 private fn kernel_process_tick_wake_due_of(
-        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> u64 !{unsafe} {
+        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> u64 {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return 0; }
     };
@@ -12151,7 +12137,7 @@ private fn kernel_process_tick_wake_due_of(
 // Queue a record that has just been published Blocked for this core's tick,
 // when its wait is one a tick ends. Called from scheduled_process_block only.
 private fn kernel_process_tick_wake_enqueue(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) !{unsafe} {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) {
     let due: u64 = kernel_process_tick_wake_due_of(guard, slot);
     if (due == 0) { return; }
     let raw_core: usize = cpu_id();
@@ -12172,7 +12158,7 @@ private fn kernel_process_tick_wake_enqueue(
 // directly from its saved frame with the result armed for it; a NetRx
 // waiter just runs again and retries. The wake unlinks the record.
 private fn kernel_process_tick_wake_one(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) !{interrupt, unsafe} {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) !{interrupt} {
     let reason: ProcessWaitReason =
         scheduled_process_record_wait_reason_locked(guard, slot);
     match scheduled_process_blocked_take_slot(guard, slot) {
@@ -12250,7 +12236,7 @@ private fn kernel_process_tick_wake_one(
 // wake takes the record off the queue; a wake takes off no other record.
 private fn kernel_process_tick_wake_queue(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        queue: {0..<PROCESS_QUEUES as usize}, now: u64) -> u64 !{interrupt, unsafe} {
+        queue: {0..<PROCESS_QUEUES as usize}, now: u64) -> u64 !{interrupt} {
     let mut left: u64 = 0;
     let mut link: usize = guarded_ref(guard, process_queues.heads)[queue];
     if (link == 0) { return 0; }
@@ -12275,7 +12261,7 @@ private fn kernel_process_tick_wake_queue(
 // One core's tick: wake what is due, and compute when to look again.
 fn kernel_process_tick_wake_scan(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                  core: {0..<KERNEL_MAX_CORES as usize},
-                                 now: u64) !{interrupt, unsafe} {
+                                 now: u64) !{interrupt} {
     let mut next_due: u64 = kernel_process_tick_wake_queue(
         guard, PROCESS_EVERY_TICK_BASE + core, now);
     let present: u64 = tick_wheel_period_of(now, timer_tick_period());
@@ -12303,7 +12289,7 @@ fn kernel_process_tick_wake_scan(guard: borrow ProcessRunGuard[&scheduled_proces
 // Every core's tick (GitHub issue #932), which holds no lock: it takes the
 // run lock only when its own queues may have something due, so an idle core's tick
 // costs one load.
-fn kernel_process_tick_wake_if_due() !{interrupt, unsafe} {
+fn kernel_process_tick_wake_if_due() !{interrupt} {
     let raw_core: usize = cpu_id();
     if (raw_core >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw_core;
@@ -12317,7 +12303,7 @@ fn kernel_process_tick_wake_if_due() !{interrupt, unsafe} {
 }
 
 // Boot probes clear the whole table; no record survives to be on a queue.
-private fn kernel_process_tick_wake_clear() !{unsafe} {
+private fn kernel_process_tick_wake_clear() {
     let guard = process_run_lock();
     match place_take(guard, tick_wake_store.lists) {
         Place::Empty => {}
@@ -12347,7 +12333,7 @@ fn kernel_process_block_uart_tx(current: borrow FrameRef[process, level])
 // Blocked to Ready out of an interrupt handler; two of the three took no
 // lock and walked one chain, and this is the other of those two.
 fn kernel_process_uart_tx_wake_all(guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
-        !{interrupt, unsafe} {
+        !{interrupt} {
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -12387,7 +12373,7 @@ fn kernel_ext2_mutation_abort_drain(guard: sink Ext2DrainGuard[&ext2_mutation_lo
 
 // Recheck and Blocked publication hold the same run lock as this wake.
 // An early wake cannot select a task whose private stack is still owned.
-fn kernel_ext2_read_enter() -> bool !{unsafe, changes_witness_CloseExt2ReaderReleased} {
+fn kernel_ext2_read_enter() -> bool !{changes_witness_CloseExt2ReaderReleased} {
     match ext2_read_admit() {
         Ext2ReaderAdmission::Counted => { return true; }
         Ext2ReaderAdmission::Refused => { return false; }
@@ -12398,13 +12384,13 @@ fn kernel_ext2_read_enter() -> bool !{unsafe, changes_witness_CloseExt2ReaderRel
     }
 }
 
-fn kernel_ext2_read_leave() !{unsafe} {
+fn kernel_ext2_read_leave() {
     if (ext2_read_leave()) {
         kernel_process_ext2_wake(ProcessWaitReason::Ext2ReaderDrain);
     }
 }
 
-private fn kernel_process_ext2_wake(reason: ProcessWaitReason) !{unsafe} {
+private fn kernel_process_ext2_wake(reason: ProcessWaitReason) {
     let guard = process_run_lock();
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
@@ -12475,7 +12461,7 @@ fn kernel_process_ext2_keyed_wait_clear(original: ProcessWaitIdentity) {
 // kernel_process_ext2_keyed_wake for one process, by a caller that holds the
 // run lock.
 fn kernel_process_keyed_wake_one(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                                 waiter: ProcessHandle, key: TaskMutexWaitKey) !{unsafe} {
+                                 waiter: ProcessHandle, key: TaskMutexWaitKey) {
     let wait: &mut ProcessWaitPart = scheduled_process_wait_live_locked(guard, waiter);
     if (ext2_wait_key_notify(&wait.ext2_wait_key, key) == false) { return; }
     if (scheduled_process_state_of_locked(guard, waiter) != ProcessSlotState::Blocked ||
@@ -12494,7 +12480,7 @@ fn kernel_process_keyed_wake_one(guard: borrow ProcessRunGuard[&scheduled_proces
 
 // Called after the releasing owner publishes availability. A matching
 // Running registrant records the early wake without giving up its stack.
-fn kernel_process_ext2_keyed_wake(key: TaskMutexWaitKey) !{unsafe} {
+fn kernel_process_ext2_keyed_wake(key: TaskMutexWaitKey) {
     let guard = process_run_lock();
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
@@ -12560,7 +12546,7 @@ fn kernel_process_block_pipe(current: borrow FrameRef[process, level])
 // changes the pipe next takes the pipe lock after this, so its wake below
 // finds the name. 0 when there is no current process, which leaves nothing
 // recorded and makes the block rerun the call.
-fn kernel_process_pipe_wait_prepare(pipe: usize) !{unsafe} {
+fn kernel_process_pipe_wait_prepare(pipe: usize) {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return;
@@ -12578,7 +12564,7 @@ fn kernel_process_pipe_wait_prepare(pipe: usize) !{unsafe} {
 // process whose stale name is left from a wait a signal ended is not Blocked
 // on Pipe and only loses the name. Called after the change, with or without
 // the pipe's lock; the walk is over every record, as the UART TX wake's is.
-fn kernel_process_pipe_wake(pipe: usize) !{unsafe} {
+fn kernel_process_pipe_wake(pipe: usize) {
     if (pipe == 0) { return; }
     let guard = process_run_lock();
     let mut cursor = scheduled_process_first_slot();
@@ -12637,7 +12623,7 @@ fn kernel_process_poll_waiter_tag(original: ProcessWaitIdentity) -> usize {
 // (kernel_process_block_would_miss), so a walk between its registration and
 // its sleep is not lost. A stale tag (a record reused since) costs a
 // spurious look, which the poller's loop tolerates.
-fn kernel_process_poll_wake(tag: usize) !{unsafe} {
+fn kernel_process_poll_wake(tag: usize) {
     if (tag == 0) { return; }
     let mut slot: ProcessSlot = process_slot_from_pool(tag ^ 1);
     let guard = process_run_lock();
@@ -12803,7 +12789,7 @@ variant ProcessUartWaiter {
 }
 
 private fn kernel_process_uart_waiter_any(guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
-        -> ProcessUartWaiter !{unsafe} {
+        -> ProcessUartWaiter {
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -12830,7 +12816,7 @@ private fn kernel_process_uart_waiter_any(guard: borrow ProcessRunGuard[&schedul
 
 private fn kernel_process_uart_waiter_related_or_any(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        current: ProcessHandle) -> ProcessUartWaiter !{unsafe} {
+        current: ProcessHandle) -> ProcessUartWaiter {
     match kernel_process_uart_waiter_related(guard, current) {
         ProcessUartWaiter::Found(related) => {
             return ProcessUartWaiter::Found(related);
@@ -12842,7 +12828,7 @@ private fn kernel_process_uart_waiter_related_or_any(
 
 private fn kernel_process_uart_waiter_related(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        current: ProcessHandle) -> ProcessUartWaiter !{unsafe} {
+        current: ProcessHandle) -> ProcessUartWaiter {
     let mut waiter: ProcessHandle = current;
     let mut found: bool = false;
     // GitHub issue #437: EVERY child, not just the first.
@@ -12965,7 +12951,7 @@ private fn kernel_process_uart_waiter_related(
 // kernel_process_block_reserved). So on any CPU, either this finds the reader
 // Blocked, or the reader finds this byte in the ring.
 fn kernel_process_uart_wake(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], value: usize)
-        -> ProcessUartWakeResult !{interrupt, unsafe} {
+        -> ProcessUartWakeResult !{interrupt} {
     // GitHub issue #592 made this reachable with no current process: core 0
     // idles now, and a reader pinned to a peer blocks on the terminal while
     // it does. The relative walks below start from core 0's current process,
@@ -13124,7 +13110,7 @@ private fn kernel_process_probe_blocks_to(
 // drives it from task context under an IRQ-masking guard.
 // Unsafe: as kernel_process_probe_tick_address.
 #[test_only]
-private unsafe fn kernel_process_probe_tick_masked(sp: usize) -> usize !{unsafe} {
+private unsafe fn kernel_process_probe_tick_masked(sp: usize) -> usize {
     let mask: IrqMaskGuard[0] = irq_mask_take();
     // The caller's condition, passed on.
     let address: usize = unsafe { kernel_process_probe_tick_address(sp) };
@@ -13136,7 +13122,7 @@ private unsafe fn kernel_process_probe_tick_masked(sp: usize) -> usize !{unsafe}
 //
 // Unsafe: the caller shows that `sp` is a frame of the scheduler probes.
 private unsafe fn kernel_process_probe_tick_address(sp: usize) -> usize
-        !{interrupt, unsafe} {
+        !{interrupt} {
     let generation: usize = kernel_process_entry_generation();
     // The caller's condition, passed on.
     let frame = unsafe { frame_ref_from_el0_entry(sp, generation) };
@@ -13180,7 +13166,7 @@ private noinline fn kernel_process_probe_deferred_address(
 }
 
 #[test_only]
-fn kernel_process_trace_block_wake_probe() -> bool !{unsafe} {
+fn kernel_process_trace_block_wake_probe() -> bool {
     kernel_process_execution_reset();
     kernel_process_trace_enable();
     process_test_evidence_set_uart_block_logged(true);
@@ -13343,7 +13329,7 @@ private fn kernel_process_ready_order_is(
 // pid. The children are Constructing on entry and Ready on return.
 #[test_only]
 private fn kernel_process_ready_order_probe(oldest: usize, middle: usize, newest: usize)
-        -> bool !{unsafe} {
+        -> bool {
     let mut pids: [usize; 3] = { oldest, middle, newest };
     let boot_core_only: usize = 1;
     let guard = process_run_lock();
@@ -13413,7 +13399,7 @@ private fn kernel_process_ready_order_probe(oldest: usize, middle: usize, newest
 // any time before that hold, as here, meets it.
 #[test_only]
 private fn kernel_process_fork_signal_probe() -> bool
-        !{changes_witness_ProcessCurrent, unsafe} {
+        !{changes_witness_ProcessCurrent} {
     let mut parent: ProcessHandle = kernel_process_current_required();
     let live: usize = scheduled_process_pool_live_count();
     // A signal would end the parent: no child is created, and it stays.
@@ -13503,8 +13489,7 @@ private fn kernel_process_fork_signal_probe() -> bool
 }
 
 #[test_only]
-private fn kernel_process_probe_signal(target: ProcessHandle, signum: usize) -> bool
-        !{unsafe} {
+private fn kernel_process_probe_signal(target: ProcessHandle, signum: usize) -> bool {
     let guard = process_run_lock();
     let sent: bool = match kernel_process_signal_deliver_to(guard, target, signum, 0) {
         ProcessSignalSendResult::Missing => { false }
@@ -13524,7 +13509,7 @@ private fn kernel_process_probe_pending(target: ProcessHandle) -> u64 {
 }
 
 #[test_only]
-fn kernel_process_fanout_probe() -> bool !{changes_witness_ProcessCurrent, unsafe} {
+fn kernel_process_fanout_probe() -> bool !{changes_witness_ProcessCurrent} {
     kernel_process_execution_reset();
     if (kernel_process_fork_signal_probe() == false) {
         kernel_boot_log("fork and signals: failed\n");
@@ -13961,7 +13946,7 @@ private fn kernel_process_probe_trace_holds(wanted: usize) -> bool {
 }
 
 #[test_only]
-fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent, unsafe} {
+fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     kernel_process_execution_reset();
     kernel_process_trace_enable();
     if (atomic_word_load(&scheduled_process_peer_dispatch_enabled) != 0) { return false; }
@@ -14240,7 +14225,7 @@ private fn kernel_process_clone_unselectable_probe(
         current: ProcessCurrent[process, ProcessState::Constructing],
         parent: ProcessHandle)
         -> ProcessCloneUnselectable[process]
-        !{unsafe, changes_witness_ProcessCurrent} {
+        !{changes_witness_ProcessCurrent} {
     process_current_end(current);
     let guard = process_run_lock();
     let protected: bool = kernel_process_clone_unselectable_locked(guard, parent);
@@ -14517,7 +14502,7 @@ must_use variant CloneFrameInputsResult {
 
 private fn kernel_process_clone_frame_inputs_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cpu: CpuHere, parent_sp: usize) -> CloneFrameInputsResult !{unsafe} {
+        cpu: CpuHere, parent_sp: usize) -> CloneFrameInputsResult {
     let mut child: ProcessHandle = execution_state[cpu].current_handle;
     let mut physical: ProcessHandle = execution_state[cpu].stack_handle;
     let ProcessRecordLookup::Found(found_child) =
@@ -14558,7 +14543,7 @@ private fn kernel_process_clone_frame_inputs_locked(
 // Reuse the existing child stack lookup's run guard. The enclosing clone
 // span keeps this CPU on the same physical stack until the frame copy ends.
 fn kernel_process_clone_frame_inputs(span: borrow PreemptOff[0],
-        parent_sp: usize) -> CloneFrameInputsResult !{unsafe} {
+        parent_sp: usize) -> CloneFrameInputsResult {
     preempt_off (cpu) {
         if (execution_state[cpu].current_live == false ||
                 execution_state[cpu].stack_live == false) {
@@ -14667,7 +14652,7 @@ must_use variant CloneInstall[process: usize] {
 
 fn kernel_process_clone_context_install(current_authority: ProcessCurrent[process, ProcessState::Constructing],
         parent: borrow FrameRef[parent_process, ExceptionLevel::El0],
-        child: borrow FrameRef[child_process, ExceptionLevel::El0]) -> CloneInstall[process] !{unsafe, changes_witness_ProcessCurrent} {
+        child: borrow FrameRef[child_process, ExceptionLevel::El0]) -> CloneInstall[process] !{changes_witness_ProcessCurrent} {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return CloneInstall::Failed(current_authority); }
     };
@@ -14762,7 +14747,7 @@ must_use variant ProcessParentLink {
 // - kernel_process_current_has_relative, which says why at its definition.
 private fn kernel_process_parent_link(
         current_authority: borrow ProcessCurrent[current_process, current_phase])
-        -> ProcessParentLink !{unsafe} {
+        -> ProcessParentLink {
     let guard = process_run_lock();
     let record = scheduled_process_record_current(current_authority);
     if (process_family_has_parent(&record.family_flags) == false &&
@@ -14797,7 +14782,7 @@ must_use variant ProcessCloneParentRoot {
 fn kernel_process_clone_parent_root(
         child: borrow ProcessCurrent[process, ProcessState::Constructing],
         span: borrow PreemptOff[0])
-        -> ProcessCloneParentRoot !{unsafe} {
+        -> ProcessCloneParentRoot {
     let guard = process_run_lock();
     let record = scheduled_process_record_current(child);
     if (process_family_has_parent(&record.family_flags) == false) {
@@ -14846,7 +14831,7 @@ fn kernel_process_parent_is_root(current_authority: borrow ProcessCurrent[curren
 // (this kernel keeps no subreaper and does not link it into init's children).
 fn kernel_process_current_ppid(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running])
-        -> usize !{unsafe} {
+        -> usize {
     let guard = process_run_lock();
     let mut leader: ProcessHandle = kernel_process_leader_of_current(current_authority);
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, leader);
@@ -15027,7 +15012,7 @@ fn kernel_process_current_pending_block_reason(current_authority: borrow Process
 // Ordinary trace diagnostics copy values under the pool view. Fatal
 // capture uses the separate MachineStopped readers and never reaches this
 // blocking scalar path.
-fn kernel_process_crash_state() -> usize !{unsafe} {
+fn kernel_process_crash_state() -> usize {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return 0; }
     };
@@ -15044,7 +15029,7 @@ fn kernel_process_crash_state() -> usize !{unsafe} {
     }
 }
 
-fn kernel_process_crash_wait_reason() -> usize !{unsafe} {
+fn kernel_process_crash_wait_reason() -> usize {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return 0; }
     };
@@ -15104,7 +15089,7 @@ inline fn kernel_process_slot_of_current(
 // operation selected rather than the current process's.
 must_use variant CurrentRootHere { Idle; Root(AddressSpaceRoot); }
 
-fn kernel_process_current_root_here() -> CurrentRootHere !{unsafe} {
+fn kernel_process_current_root_here() -> CurrentRootHere {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return CurrentRootHere::Idle;
@@ -15120,7 +15105,7 @@ fn kernel_process_current_root_here() -> CurrentRootHere !{unsafe} {
 // against the current process's root. With no current process there is no
 // root to grow or copy into, so the fault is refused (and fail-stops there).
 fn kernel_process_handle_el0_data_abort(esr: usize, fault_address: usize)
-        -> bool !{unsafe} {
+        -> bool {
     match process_running_here() {
         ProcessRunningHere::Idle => { return false; }
         ProcessRunningHere::Running(current) => {
@@ -15132,7 +15117,7 @@ fn kernel_process_handle_el0_data_abort(esr: usize, fault_address: usize)
     }
 }
 
-fn kernel_process_current_root(current_authority: borrow ProcessCurrent[current_process, current_phase]) -> AddressSpaceRoot !{unsafe} {
+fn kernel_process_current_root(current_authority: borrow ProcessCurrent[current_process, current_phase]) -> AddressSpaceRoot {
     // The witness says a process is running here, so an idle CPU holding one
     // is a wrong witness; the boot root would be a shared answer for it (#1308).
     match kernel_process_current_read() {
@@ -15168,7 +15153,7 @@ private fn kernel_process_wait4_names(
 // child by the time this one runs, and a wait that names it would stay for ever.
 private fn kernel_process_wait4_wake_threads(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        parent: ProcessHandle, child_pid: usize) !{unsafe} {
+        parent: ProcessHandle, child_pid: usize) {
     if (thread_group_members(guard, parent) == 1) { return; }
     let mut cursor = ThreadGroupStep::At(thread_group_first(guard, parent));
     let mut walking: bool = true;
@@ -15369,7 +15354,7 @@ private fn kernel_process_exit_reserved(
 // GitHub issue #2373: what a thread's end leaves to the process: the ticks
 // it used. Its children are the leader's already.
 private fn kernel_process_thread_exit_hand_over(
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) !{unsafe} {
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) {
     let record: &mut ProcessRecord = scheduled_process_record_current(current_authority);
     if (process_fixed_thread(&record.fixed) == false) { return; }
     let mut thread: ProcessHandle = process_current_handle(current_authority);
@@ -15407,7 +15392,7 @@ private fn kernel_process_thread_exit_hand_over(
 // kernel, where Linux shows a zombie.
 fn kernel_process_exit_settle(
         current_authority: borrow ProcessCurrent[process, ProcessState::Running],
-        status: ProcessEnd, whole: bool) -> ProcessEnd !{unsafe, may_block} {
+        status: ProcessEnd, whole: bool) -> ProcessEnd !{may_block} {
     let mut own: ProcessHandle = process_current_handle(current_authority);
     let thread: bool = kernel_process_current_is_thread(current_authority);
     let guard = process_run_lock();
@@ -15439,7 +15424,7 @@ fn kernel_process_exit_settle(
 // on with this one. False when the whole group is to end instead.
 fn kernel_process_exec_alone(
         current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> bool
-        !{unsafe, may_block} {
+        !{may_block} {
     let mut own: ProcessHandle = process_current_handle(current_authority);
     let guard = process_run_lock();
     if (thread_group_is_exiting(guard, own) == false) {
@@ -15456,7 +15441,7 @@ fn kernel_process_exec_alone(
 // Every other thread of the group ends at its next entry into the kernel or
 // return from it, by a SIGKILL of its own.
 private fn kernel_process_other_threads_kill(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], own: ProcessHandle) !{unsafe} {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], own: ProcessHandle) {
     let mut cursor = ThreadGroupStep::At(thread_group_first(guard, own));
     let mut walking: bool = true;
     while (walking) {
@@ -15473,7 +15458,7 @@ private fn kernel_process_other_threads_kill(
 }
 
 private fn kernel_process_thread_kill(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], thread: ProcessHandle) !{unsafe} {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], thread: ProcessHandle) {
     let state: ProcessSlotState = scheduled_process_state_of_locked(guard, thread);
     if (state == ProcessSlotState::Exited || state == ProcessSlotState::Reaping) { return; }
     let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, thread);
@@ -15486,13 +15471,13 @@ private fn kernel_process_thread_kill(
 // Whether the current thread was made by clone(CLONE_THREAD), and is so not
 // the one that the process ends with.
 fn kernel_process_current_is_thread(
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> bool !{unsafe} {
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> bool {
     return process_fixed_thread(&scheduled_process_record_current(current_authority).fixed);
 }
 
 // Whether the process has another thread than the current one.
 fn kernel_process_current_has_threads(
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> bool !{unsafe} {
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> bool {
     let guard = process_run_lock();
     let many: bool = thread_group_members(guard, process_current_handle(current_authority)) > 1;
     process_run_unlock(guard);
@@ -15501,7 +15486,7 @@ fn kernel_process_current_has_threads(
 
 // The pid of the process that the current thread belongs to: its leader's.
 fn kernel_process_current_group_pid(
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> usize {
     return scheduled_process_pid_of_handle(kernel_process_leader_of_current(current_authority));
 }
 
@@ -15514,20 +15499,19 @@ fn kernel_process_handle_of_current(
 // interval timer, its pid. It outlives every other thread of the group.
 fn kernel_process_leader_of_current(
         current_authority: borrow ProcessCurrent[process, ProcessState::Running])
-        -> ProcessHandle !{unsafe} {
+        -> ProcessHandle {
     return process_fixed_leader(&scheduled_process_record_current(current_authority).fixed,
                                 process_current_handle(current_authority));
 }
 
 // CLONE_CHILD_CLEARTID and set_tid_address.
 fn kernel_process_current_set_clear_tid(
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running], address: usize)
-        !{unsafe} {
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running], address: usize) {
     scheduled_process_identity_current(current_authority).clear_tid = address;
 }
 
 fn kernel_process_current_clear_tid(
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> usize {
     return scheduled_process_identity_current(current_authority).clear_tid;
 }
 
@@ -15842,7 +15826,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
 // above) uses the explicit _for(slot) pair further below instead.
 // The record that has the children of the process that `member` is a thread of.
 private fn kernel_process_children_of(guard: borrow ProcessRunGuard[lock], member: ProcessHandle)
-        -> ProcessRecordLookup[lock] !{unsafe} {
+        -> ProcessRecordLookup[lock] {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, member) else {
         ProcessRecordLookup::Absent => { return ProcessRecordLookup::Absent; }
     };
@@ -15894,7 +15878,7 @@ private fn kernel_process_first_zombie_of(guard: borrow ProcessRunGuard[lock], p
 // exits and every pass takes a child off its list, so the bound is not reached.
 private fn kernel_process_exit_lock_drained(
         current_authority: borrow ProcessCurrent[process, ProcessState::Running])
-        -> ProcessRunGuard[&scheduled_process_run_lock] !{unsafe} {
+        -> ProcessRunGuard[&scheduled_process_run_lock] {
     // The children are the leader's, and other threads wait for them.
     if (kernel_process_current_is_thread(current_authority)) { return process_run_lock(); }
     let mut draining: usize = scheduled_process_pool_live_count() + 1;
@@ -15972,7 +15956,7 @@ must_use variant ProcessReap { Lost; Reaped(ProcessEnd); }
 // whoever is there now and is the honest encoding of not knowing.
 private fn kernel_process_reap_claim(parent: ProcessHandle,
                                      child: ProcessHandle)
-        -> ProcessReap !{unsafe} {
+        -> ProcessReap {
     let mut parent_slot: RegionHeld(ProcessRecord) = parent.pool_index;
     let parent_generation: usize = parent.generation;
     // GitHub issue #437: scheduled_process_reap_teardown ends in
@@ -16083,7 +16067,7 @@ private fn kernel_process_reap_claim(parent: ProcessHandle,
 
 // For a caller that does not ask whether it lost: Exited(0) then.
 private fn kernel_process_reap_zombie(parent: ProcessHandle, child: ProcessHandle)
-        -> ProcessEnd !{unsafe} {
+        -> ProcessEnd {
     match kernel_process_reap_claim(parent, child) {
         ProcessReap::Lost => { return ProcessEnd::Exited(0); }
         ProcessReap::Reaped(status) => { return status; }
@@ -16095,7 +16079,7 @@ private fn kernel_process_reap_zombie(parent: ProcessHandle, child: ProcessHandl
 // so a link with has_parent set always names a live record.
 private fn kernel_process_orphan_children(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        reaped: ProcessHandle) !{unsafe} {
+        reaped: ProcessHandle) {
     let reaped_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, reaped);
     if (process_family_has_first_child(&reaped_record.family_flags) == false) { return; }
     let mut cursor: ProcessHandle =
@@ -16117,7 +16101,7 @@ private fn kernel_process_orphan_children(
 // it: its next_sibling has to be read while it is still ours to read.
 private fn kernel_process_unlink_child(
         unlink_guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        parent: ProcessHandle, child: ProcessHandle) !{unsafe} {
+        parent: ProcessHandle, child: ProcessHandle) {
     let mut following: ProcessHandle =
         scheduled_process_family_live_locked(unlink_guard, child).next_sibling;
     let has_following: bool =
@@ -16380,14 +16364,14 @@ private fn kernel_process_child_waitable_probe() -> bool {
 // wait4(pid)'s reap. Returns the status; the reaped pid is readable
 // afterwards through kernel_process_last_reaped_pid, same as wait4(-1).
 #[test_only]
-inline fn kernel_process_child_wait_status_pid(pid: usize) -> ProcessEnd !{unsafe} {
+inline fn kernel_process_child_wait_status_pid(pid: usize) -> ProcessEnd {
     match kernel_process_current_reap_pid(pid) {
         ProcessReap::Lost => { return ProcessEnd::Exited(0); }
         ProcessReap::Reaped(status) => { return status; }
     }
 }
 
-fn kernel_process_current_reap_pid(pid: usize) -> ProcessReap !{unsafe} {
+fn kernel_process_current_reap_pid(pid: usize) -> ProcessReap {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return ProcessReap::Lost;
@@ -16583,7 +16567,7 @@ fn kernel_process_child_exec_mark(current_authority: borrow ProcessCurrent[curre
 // guessing which one "current" means at the call site.
 // GitHub issue #693 step 5: the lookup and the read under one run-guard
 // hold; neither caller (the exit arm, test_driver's exec reap) holds it.
-fn kernel_process_exec_image_live_for_pid(pid: usize) -> bool !{unsafe} {
+fn kernel_process_exec_image_live_for_pid(pid: usize) -> bool {
     let guard = process_run_lock();
     let mut live: bool = false;
     match scheduled_process_slot_for_pid_locked(guard, pid) {
@@ -16601,7 +16585,7 @@ fn kernel_process_exec_image_live_for_pid(pid: usize) -> bool !{unsafe} {
     return live;
 }
 
-fn kernel_process_exec_clear_for_pid(pid: usize) !{unsafe} {
+fn kernel_process_exec_clear_for_pid(pid: usize) {
     let guard = process_run_lock();
     match scheduled_process_slot_for_pid_locked(guard, pid) {
         ProcessSlotForPidResult::Missing => {}
@@ -16689,7 +16673,7 @@ fn kernel_process_last_exited_child_pid() -> usize {
 // not the thing standing between that record and a leak, and a recurrence
 // fails a view instead of being collected quietly.
 #[test_only]
-fn kernel_process_reap_own_zombies() !{unsafe} {
+fn kernel_process_reap_own_zombies() {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return;
@@ -16840,7 +16824,7 @@ private fn scheduled_process_blocked_take_slot(guard: borrow ProcessRunGuard[loc
 // Coherent allocator metadata, independent of the process run-lock snapshot.
 #[test_only]
 fn scheduled_process_pool_space_stats()
-        -> (usize, usize, usize, usize, usize, usize) !{unsafe} {
+        -> (usize, usize, usize, usize, usize, usize) {
     let guard = process_pool_lock();
     let (chunks, capacity, live, bytes) = region_pool_space_stats(guard);
     process_pool_unlock(guard);
@@ -16920,12 +16904,12 @@ extern fn ordinary_resume_from_irq_asm(
 // in the process's own stack. The target is consumed, so it resumes once. The
 // assembly masks IRQs before it leaves this stack.
 inline fn ordinary_resume_from_process(
-        target: sink ProcessOrdinaryTarget[process]) !{noreturn, unsafe} {
+        target: sink ProcessOrdinaryTarget[process]) !{noreturn} {
     unsafe { ordinary_resume_from_process_asm(target); }
 }
 
 inline fn ordinary_resume_from_irq(
-        target: sink ProcessOrdinaryTarget[process]) !{noreturn, unsafe} {
+        target: sink ProcessOrdinaryTarget[process]) !{noreturn} {
     unsafe { ordinary_resume_from_irq_asm(target); }
 }
 
@@ -17091,7 +17075,7 @@ private fn kernel_process_ordinary_validate(
 
 private fn kernel_process_ordinary_complete(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
-        original: ProcessWaitIdentity, from_irq: usize) !{unsafe} {
+        original: ProcessWaitIdentity, from_irq: usize) {
     kernel_process_ordinary_validate(frame, original);
     // The stack of this frame, checked just above, is the one that the switch landed on.
     unsafe { preempt_count_after_switch(); }
@@ -17155,7 +17139,7 @@ inline fn kernel_process_close_slot_end(reserved: sink CloseContinuationReserved
 fn kernel_process_close_slot_reserve(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         frame: borrow FrameRef[process, ExceptionLevel::El0],
-        words: borrow &mut CloseContinuationStorage @ storage) -> ProcessCloseSlot[process, storage] !{unsafe} {
+        words: borrow &mut CloseContinuationStorage @ storage) -> ProcessCloseSlot[process, storage] {
     static_assert(24 * sizeof(usize) == CLOSE_CONTEXT_BYTES,
                   "the words are the slot close_depart_idle writes in");
     let area = (*words).words as [usize; 24..];
@@ -17225,7 +17209,7 @@ must_use variant TrialClosePark[process: usize] {
 private inline fn trial_process_close_depart(
         destination: sink ProcessOrdinaryDestination[process],
         words: borrow [usize; 24..], original: ProcessWaitIdentity)
-        -> TrialCloseLanding[process] !{may_block, irq_masking_guard, unsafe} {
+        -> TrialCloseLanding[process] !{may_block, irq_masking_guard} {
     let from_irq: usize = unsafe { close_depart_idle(destination, words) };
     let mut landing: TrialCloseLanding[process] = { original, from_irq };
     return landing;
@@ -17238,7 +17222,7 @@ private fn trial_process_close_park(
         current: sink ProcessCurrent[process, ProcessState::Running],
         reason: ProcessWaitReason, trace_aux: usize)
         -> TrialClosePark[process]
-        !{may_block, changes_witness_ProcessCurrent, unsafe} {
+        !{may_block, changes_witness_ProcessCurrent} {
     let mut task: ProcessHandle = process_current_handle(current);
     let mut original: ProcessWaitIdentity = {
         process_slot_of(task.pool_index), task.generation };
@@ -17306,7 +17290,7 @@ fn kernel_process_task_mutex_park_reserved(
 fn trial_process_close_land(
         frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
         landing: sink TrialCloseLanding[process])
-        -> ProcessCurrent[process, ProcessState::Running] !{unsafe} {
+        -> ProcessCurrent[process, ProcessState::Running] {
     let mut original: ProcessWaitIdentity = landing.original;
     let from_irq: usize = landing.from_irq;
     trial_process_close_landing_end(landing);
@@ -17319,7 +17303,7 @@ fn trial_process_close_land_limited(
         admission: borrow Ext2DrainGuard[&ext2_mutation_lock],
         frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
         landing: sink TrialCloseLanding[process])
-        -> ProcessCurrent[process, ProcessState::Running] !{unsafe} {
+        -> ProcessCurrent[process, ProcessState::Running] {
     let mut original: ProcessWaitIdentity = landing.original;
     let from_irq: usize = landing.from_irq;
     kernel_process_ordinary_validate(frame, original);
@@ -17431,7 +17415,7 @@ private fn kernel_process_ext2_keyed_park_inner(
 private fn kernel_process_ext2_ordinary_park(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity, reason: ProcessWaitReason, trace_aux: usize)
-        -> ProcessExt2Park !{may_block, requires_irq_unmasked, unsafe} {
+        -> ProcessExt2Park !{may_block, requires_irq_unmasked} {
     let address: usize = kernel_process_ext2_save_address(frame, original);
     if (address == 0) { return ProcessExt2Park::NoOrdinaryStack; }
     let mut destination: ProcessOrdinaryDestination[process] = { address };
@@ -17552,7 +17536,7 @@ fn kernel_process_futex_park(original: ProcessWaitIdentity) -> ProcessExt2Park !
 // The waiter has been taken off already, so one that does not sleep yet will
 // not begin to.
 fn kernel_process_futex_wake(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                             thread: ProcessHandle) !{unsafe} {
+                             thread: ProcessHandle) {
     if (scheduled_process_state_of_locked(guard, thread) != ProcessSlotState::Blocked ||
         scheduled_process_wait_reason_of_locked(guard, thread) != ProcessWaitReason::Futex) {
         return;
@@ -17569,7 +17553,7 @@ fn kernel_process_futex_wake(guard: borrow ProcessRunGuard[&scheduled_process_ru
 
 private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,
         reason: ProcessWaitReason, trace_aux: usize) -> ProcessExt2Park
-        !{may_block, preserves_witness_ProcessCurrent, unsafe} {
+        !{may_block, preserves_witness_ProcessCurrent} {
     let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return ProcessExt2Park::NoOrdinaryStack; }
     };
@@ -17590,7 +17574,7 @@ private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,
 private fn kernel_process_ext2_limited_park(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity, reason: ProcessWaitReason, trace_aux: usize)
-        -> ProcessExt2Park !{may_block, unsafe} {
+        -> ProcessExt2Park !{may_block} {
     let address: usize = kernel_process_ext2_save_address(frame, original);
     if (address == 0) { return ProcessExt2Park::NoOrdinaryStack; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -17755,7 +17739,7 @@ fn kernel_process_ext2_reader_wait_finish(original: ProcessWaitIdentity) {
     process_run_unlock(guard);
 }
 
-fn kernel_process_ext2_wait_complete(original: ProcessWaitIdentity) -> ProcessRunningHere !{unsafe} {
+fn kernel_process_ext2_wait_complete(original: ProcessWaitIdentity) -> ProcessRunningHere {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return ProcessRunningHere::Idle; }
     };

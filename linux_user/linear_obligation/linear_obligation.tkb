@@ -22,7 +22,7 @@ use "kernel/lib/atomic_word.tkb";
 linear opaque struct Obligation;
 let mut obligation_storage: AtomicWord;
 
-fn obtain() -> *Obligation !{unsafe} {
+fn obtain() -> *Obligation {
     return unsafe { &obligation_storage as *Obligation };
 }
 

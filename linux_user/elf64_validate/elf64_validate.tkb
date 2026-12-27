@@ -26,14 +26,14 @@ fn image_backing_claim() {
         }
     }
 }
-fn image_storage() -> *Image !{unsafe} {
+fn image_storage() -> *Image {
     return unsafe { atomic_word_load(&image_backing_address) as *Image };
 }
 fn image_bytes(image: &mut Image) -> [u8; 256..] {
     return image.bytes as [u8; 256..];
 }
 
-fn put_u16(image: &mut Image, offset: usize, value: u16) !{unsafe} {
+fn put_u16(image: &mut Image, offset: usize, value: u16) {
     let p: *u8 = image.bytes as *u8;
     // Raw writes (#2158): the image is this file's global; the offsets are
     // inside its bytes.
@@ -43,14 +43,14 @@ fn put_u16(image: &mut Image, offset: usize, value: u16) !{unsafe} {
     }
 }
 
-fn put_u32(image: &mut Image, offset: usize, value: u32) !{unsafe} {
+fn put_u32(image: &mut Image, offset: usize, value: u32) {
     let p: *u8 = image.bytes as *u8;
     for i: usize in 0..<4 {
         unsafe { p[(offset + i) as isize] = (value >> ((i * 8) as u32)) as u8; }
     }
 }
 
-fn put_u64(image: &mut Image, offset: usize, value: u64) !{unsafe} {
+fn put_u64(image: &mut Image, offset: usize, value: u64) {
     let p: *u8 = image.bytes as *u8;
     for i: usize in 0..<8 {
         unsafe { p[(offset + i) as isize] = (value >> ((i * 8) as u64)) as u8; }
@@ -307,7 +307,7 @@ fn kernel_plan_slot_is(plan: borrow &DistroElfLoadPlan, index: usize, access: us
 // page span, a slot past the table is NotLoad, and a header rewritten
 // after validation into one the rule refuses comes back Refused rather
 // than being mapped under a rule of the mapper's own.
-fn kernel_plan_segments_probe(image: &mut Image) !{unsafe} {
+fn kernel_plan_segments_probe(image: &mut Image) {
     second_load_init(image, 0x1080);
     put_u32(image, 68, 5);       // first PT_LOAD: PF_R|PF_X
     match distro_elf_validate_with_length(image_bytes(image), 256, USER_WINDOW) {
@@ -360,7 +360,7 @@ fn kernel_header_copy_probe(image: &mut Image) {
     else { uart_puts("kernel header copies: FAIL\n"); }
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     image_backing_claim();
     let image: &mut Image = unsafe { image_storage() as &mut Image };
     valid_image_init(image);

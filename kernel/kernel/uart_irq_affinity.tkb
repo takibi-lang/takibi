@@ -49,13 +49,13 @@ private let mut uart_irq_service_busy: AtomicWord;
 private let mut uart_irq_taken: [AtomicWord; KERNEL_MAX_CORES];
 
 // Any one of the online cores takes each interrupt.
-fn uart_irq_route(line: IrqLine) !{unsafe} {
+fn uart_irq_route(line: IrqLine) {
     irq_line_route_any(line, kernel_online_core_count());
 }
 
 // The UART interrupt, on whichever core took it. True when a BREAK arrived
 // and this core should enter DDB after its EOI.
-fn uart_irq_serve() -> bool !{interrupt, unsafe} {
+fn uart_irq_serve() -> bool !{interrupt} {
     let raw: usize = cpu_id();
     if (raw < KERNEL_MAX_CORES) {
         let core: {0..<KERNEL_MAX_CORES as usize} = raw;
@@ -72,14 +72,14 @@ fn uart_irq_serve() -> bool !{interrupt, unsafe} {
 
 // Both dispatches' tail after their own EOI: the route names every core
 // online now. A BREAK then enters DDB on this core, from the dispatch.
-fn uart_irq_after_eoi(line: IrqLine) !{unsafe} {
+fn uart_irq_after_eoi(line: IrqLine) {
     uart_irq_route(line);
     workload_profile_irq_exit();
 }
 
 // At the end of the boot: at least two cores took UART interrupts.
 #[test_only]
-fn uart_irq_evidence_report() !{logs, unsafe} {
+fn uart_irq_evidence_report() !{logs} {
     if (kernel_online_core_count() <= 1) { return; }
     let mut cores: usize = 0;
     for core: usize in 0..<KERNEL_MAX_CORES {
@@ -111,7 +111,7 @@ fn uart_irq_evidence_report() !{logs, unsafe} {
 let mut uart_irq_hang_request: AtomicWord;
 const UART_IRQ_HANG_SECONDS: u64 = 8;
 
-fn uart_irq_hang_poll() !{interrupt, unsafe} {
+fn uart_irq_hang_poll() !{interrupt} {
     let requested: usize = atomic_word_load(&uart_irq_hang_request);
     if (requested == 0 || requested != cpu_id() + 1) { return; }
     atomic_word_store(&uart_irq_hang_active, requested);

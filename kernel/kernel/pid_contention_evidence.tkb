@@ -57,7 +57,7 @@ private let mut pid_probe_committed: PeerRound;
 private let mut pid_probe_entered: PeerTally;
 
 private fn pid_probe_cycle(cpu: usize, online: usize, sequence: usize)
-        -> bool !{unsafe} {
+        -> bool {
     let locked: bool = atomic_word_load(&pid_probe_locked_phase) == 1;
     if (locked) {
         if (peer_round_meet(&pid_probe_arrived, cpu, online, sequence,
@@ -94,7 +94,7 @@ private fn pid_probe_cycle(cpu: usize, online: usize, sequence: usize)
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn pid_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn pid_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     if (cpu >= KERNEL_MAX_CORES) { return false; }
     let own: {0..<KERNEL_MAX_CORES as usize} = cpu;
     return atomic_word_load(&pid_probe_armed) == 1 &&
@@ -102,7 +102,7 @@ fn pid_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsaf
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn pid_contention_secondary_run(raw_cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn pid_contention_secondary_run(raw_cpu: {0..<KERNEL_MAX_CORES as usize}) {
     let online: usize = atomic_word_load(&pid_probe_online);
     #[expect(fixed_core, reason = "core 0 is the probe's primary and mints from the boot sequence; every other online core is a peer.")]
     if (raw_cpu == 0 || raw_cpu >= KERNEL_MAX_CORES || raw_cpu >= online) {
@@ -124,7 +124,7 @@ fn pid_contention_secondary_run(raw_cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsa
     atomic_word_store(&pid_probe_active[cpu], 0);
 }
 
-private fn pid_probe_peer_done_min(online: usize) -> usize !{unsafe} {
+private fn pid_probe_peer_done_min(online: usize) -> usize {
     let mut least: usize = PID_CONTENTION_ROUNDS;
     for cpu: usize in 1..<KERNEL_MAX_CORES {
         if (cpu < online && atomic_word_load(&pid_probe_done[cpu]) < least) {
@@ -134,7 +134,7 @@ private fn pid_probe_peer_done_min(online: usize) -> usize !{unsafe} {
     return least;
 }
 
-private fn pid_probe_calls(online: usize) -> usize !{unsafe} {
+private fn pid_probe_calls(online: usize) -> usize {
     let mut calls: usize = 0;
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         if (cpu < online) { calls = calls + atomic_word_load(&pid_probe_done[cpu]); }
@@ -142,7 +142,7 @@ private fn pid_probe_calls(online: usize) -> usize !{unsafe} {
     return calls;
 }
 
-private fn pid_probe_any_active(online: usize) -> bool !{unsafe} {
+private fn pid_probe_any_active(online: usize) -> bool {
     for cpu: usize in 1..<KERNEL_MAX_CORES {
         if (cpu < online && atomic_word_load(&pid_probe_active[cpu]) == 1) {
             return true;
@@ -152,7 +152,7 @@ private fn pid_probe_any_active(online: usize) -> bool !{unsafe} {
 }
 
 private fn pid_contention_report(stage: *u8, online: usize, advanced: usize,
-                                  calls: usize) !{unsafe} {
+                                  calls: usize) {
     kernel_boot_log("pid contention stage: ");
     kernel_boot_log(stage);
     kernel_boot_log("\n");
@@ -173,7 +173,7 @@ private fn pid_contention_report(stage: *u8, online: usize, advanced: usize,
 
 // A timeout must leave the monotonically advanced counter alone; restoring
 // it while a peer may still mint would move the counter backwards.
-private fn pid_probe_disarm_and_quiesce(online: usize) -> bool !{unsafe} {
+private fn pid_probe_disarm_and_quiesce(online: usize) -> bool {
     atomic_word_store(&pid_probe_armed, 0);
     for cpu: usize in 1..<KERNEL_MAX_CORES {
         if (cpu < online) {
@@ -187,7 +187,7 @@ private fn pid_probe_disarm_and_quiesce(online: usize) -> bool !{unsafe} {
     return pid_probe_any_active(online) == false;
 }
 
-private fn pid_contention_phase(locked: bool) -> bool !{unsafe} {
+private fn pid_contention_phase(locked: bool) -> bool {
     let online: usize = kernel_online_core_count();
     let next_before: usize = scheduled_process_pid_counter();
     for cpu: usize in 0..<KERNEL_MAX_CORES {
@@ -271,7 +271,7 @@ private fn pid_contention_phase(locked: bool) -> bool !{unsafe} {
            advanced == PID_CONTENTION_ROUNDS;
 }
 
-fn pid_contention_probe() -> bool !{unsafe} {
+fn pid_contention_probe() -> bool {
     scheduled_process_pool_init_for_probe();
     if (pid_contention_phase(false) == false) { return false; }
     if (pid_contention_phase(true) == false) { return false; }

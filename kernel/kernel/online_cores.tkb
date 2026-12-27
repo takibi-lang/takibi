@@ -80,20 +80,19 @@ fn kernel_online_core_count() -> usize {
 // core's view of a counter another core is incrementing, and the only
 // claim made is that the value read was one this core actually reached.
 fn secondary_tick_value_for(
-        core: {0..<KERNEL_MAX_CORES as usize}) -> usize !{unsafe} {
+        core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     return atomic_word_load(&secondary_tick_count[core]);
 }
 
 #[test_only]
-fn secondary_tick_value() -> usize !{unsafe} {
+fn secondary_tick_value() -> usize {
     return secondary_tick_value_for(1);
 }
 
 // Any core's tick count, core 0's included (GitHub issue #649): a measured
 // interval that took a tick on its own CPU is not measuring only itself.
 // membarrier waits for them too (GitHub issue #2375).
-fn kernel_tick_count_of(core: {0..<KERNEL_MAX_CORES as usize}) -> usize
-        !{unsafe} {
+fn kernel_tick_count_of(core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     return secondary_tick_value_for(core);
 }
 

@@ -70,7 +70,7 @@ private let mut page_baseline: AtomicWord;
 // The process pool retains linked chunks for reuse after its records are
 // freed. The fixture checks live records separately and reports chunk bytes
 // in the pool-space view.
-private fn kernel_retained_process_pool_pages() -> usize !{unsafe} {
+private fn kernel_retained_process_pool_pages() -> usize {
     let (chunks, capacity, live, bytes, stride, chunk_bytes) =
         scheduled_process_pool_space_stats();
     return bytes / PAGE_SIZE;
@@ -78,7 +78,7 @@ private fn kernel_retained_process_pool_pages() -> usize !{unsafe} {
 
 // The report runs in PID 1, after the fixture process has been reaped.
 private fn kernel_init_mmap_region_pages(
-        current: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
+        current: borrow ProcessCurrent[process, ProcessState::Running]) -> usize {
     return mmap_region_resident_pages(current) +
            mmap_region_pool_pages();
 }
@@ -137,7 +137,7 @@ fn kernel_init_boot_fixture_reaped(reaper_pid: usize, status: ProcessEnd) {
     atomic_word_store(&init_boot_fixture_pending, 1);
 }
 
-fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) !{unsafe} {
+fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
     if (atomic_word_load(&init_boot_fixture_pending) == 0) { return; }
     if (kernel_process_current_pid() != 1) { return; }
     if (atomic_word_compare_exchange(&init_boot_fixture_pending, 1, 0) == false) { return; }
@@ -720,7 +720,7 @@ private fn kernel_record_absent_publish_probe() -> bool {
 // GitHub issue #1245: what /proc/takibi/security renders this boot, from the
 // renderer itself, so kernel/tests/check_fdt_multibank_qemu.py can compare a
 // boot with a /chosen seed against one without.
-private fn kernel_boot_report_security_list() !{unsafe} {
+private fn kernel_boot_report_security_list() {
     let mut text: [u8; 1024];
     let total: usize = procfs_render_file(PROCFS_TAKIBI_SECURITY_INODE,
                                           text as [u8; 1024..]);
@@ -733,7 +733,7 @@ private fn kernel_boot_report_security_list() !{unsafe} {
     }
 }
 
-fn kernel_test_common_probes() !{unsafe} {
+fn kernel_test_common_probes() {
     if (kernel_syscall_filesystem_unconfigured_probe()) {
         kernel_boot_log("filesystem context: unconfigured entries refused\n");
     } else {
@@ -1044,7 +1044,7 @@ private noinline fn kernel_test_httpd_images_probe() {
     }
 }
 
-fn kernel_test_driver_run(kernel_test_init_script: bool) !{unsafe} {
+fn kernel_test_driver_run(kernel_test_init_script: bool) {
     console_measure_begin();
     // GitHub issue #414: the same baseline idea, one layer up, and
     // deliberately taken BEFORE the probes rather than after them like the
@@ -1267,7 +1267,7 @@ irq_uart_rx_unmask();
 // The test root's main (GitHub issue #1630), shared by both platforms'
 // init.tkb: the production boot (kernel/init/production.tkb) with the
 // FP/SIMD fixture, the contention probes and this driver in it.
-fn kernel_test_main() !{unsafe} {
+fn kernel_test_main() {
     // GitHub issue #1013: the boot phase, ended just before CPU_ON below.
     let mut phase = boot_phase_mint();
     kernel_platform_boot_start(phase);

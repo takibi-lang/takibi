@@ -152,7 +152,7 @@ private linear struct ProfileBufferGuard[lock: addr] {
 }
 
 private fn profile_buffer_lock(lock: &Mutex @ address) -> ProfileBufferGuard[address]
-        !{unsafe, acquires_lock_90_profile_buffer, lock_guard_90_profile_buffer,
+        !{acquires_lock_90_profile_buffer, lock_guard_90_profile_buffer,
           irq_masking_guard} {
     let flags: usize = mutex_acquire(lock);
     // The lock was taken just above.
@@ -168,7 +168,7 @@ must_use variant ProfileBufferTry[lock: addr] {
 }
 
 private fn profile_buffer_try_lock(lock: &Mutex @ address)
-        -> ProfileBufferTry[address] !{unsafe, irq_masking_guard} {
+        -> ProfileBufferTry[address] !{irq_masking_guard} {
     match mutex_try_acquire(lock) {
         MutexTry::Busy => { return ProfileBufferTry::Busy; }
         MutexTry::Taken(flags) => {
@@ -180,7 +180,7 @@ private fn profile_buffer_try_lock(lock: &Mutex @ address)
 }
 
 private fn profile_buffer_try_unlock(guard: sink ProfileBufferGuard[address],
-                                     lock: &Mutex @ address) !{unsafe} {
+                                     lock: &Mutex @ address) {
     mutex_try_release(lock, guard.flags);
 }
 
@@ -219,7 +219,7 @@ private fn profile_session_depth() -> usize {
 }
 
 // Give one core's buffer back to the page allocator.
-private fn profile_core_release(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+private fn profile_core_release(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     let guard = profile_buffer_lock(&profile_core_store[cpu].mutex);
     let taken = place_take(guard, &profile_core_store[cpu].mutex,
                            profile_core_store[cpu].buffer);
@@ -266,7 +266,7 @@ must_use variant ProfileStartResult {
 
 // One core's buffer: a run from the page allocator, typed as records.
 private fn profile_core_allocate(cpu: {0..<KERNEL_MAX_CORES as usize}, samples: usize)
-        -> bool !{allocates, requires_mmu, unsafe} {
+        -> bool !{allocates, requires_mmu} {
     let pages: usize = profile_pages_for(samples);
     match page_alloc_contiguous(pages, PageOwnerTag::ProfileBuffer) {
         PageRunAllocResult::OutOfMemory => { return false; }
@@ -318,7 +318,7 @@ private fn profile_core_allocate(cpu: {0..<KERNEL_MAX_CORES as usize}, samples: 
 // sampling refuses; a stopped one that was never dumped is discarded.
 // Nothing samples while the buffers are made: the mode is published last.
 fn profile_session_start(period: usize, samples: usize, depth: usize)
-        -> ProfileStartResult !{allocates, requires_mmu, unsafe} {
+        -> ProfileStartResult !{allocates, requires_mmu} {
     if (pmu_sample_supported() != 1) { return ProfileStartResult::NoPmu; }
     if (profile_sample_interval_active()) { return ProfileStartResult::Busy; }
     if (atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_IDLE,
@@ -378,7 +378,7 @@ fn profile_session_stop() -> bool {
 // every core's timer tick, on the way out of the world-stop pen and when
 // DDB continues, with IRQs masked. One load and compare when nothing
 // changed: the whole idle cost.
-fn profile_session_sync() !{unsafe} {
+fn profile_session_sync() {
     let raw_cpu: usize = cpu_id();
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
     let cpu: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
@@ -396,7 +396,7 @@ fn profile_session_sync() !{unsafe} {
 
 // The PMU overflow interrupt while a session samples. `frame` is the
 // interrupted context.
-fn profile_session_irq(frame: borrow FrameRef[process, level]) !{interrupt, unsafe} {
+fn profile_session_irq(frame: borrow FrameRef[process, level]) !{interrupt} {
     if (pmu_sample_pending() != 1) { return; }
     let raw_cpu: usize = cpu_id();
     if (atomic_word_load(&profile_session_mode) != 1 ||
@@ -433,7 +433,7 @@ const PROFILE_SAMPLE_SHARE: usize = 4;
 // share of the period puts the next sample off too. The way out of the
 // interrupt is not seen; the parts it leaves cover it.
 private fn profile_session_throttle(cpu: {0..<KERNEL_MAX_CORES as usize},
-                                    period: usize, skid: usize) !{interrupt, unsafe} {
+                                    period: usize, skid: usize) !{interrupt} {
     let handled: usize = pmu_sample_counter() - (0 - period);
     let mut owed: usize = (skid + handled) * (PROFILE_SAMPLE_SHARE - 1);
     // A machine that a debugger held samples again soon.
@@ -445,7 +445,7 @@ private fn profile_session_throttle(cpu: {0..<KERNEL_MAX_CORES as usize},
 }
 
 private fn profile_session_record(cpu: {0..<KERNEL_MAX_CORES as usize},
-        frame: borrow FrameRef[process, level], skid: usize) !{interrupt, unsafe} {
+        frame: borrow FrameRef[process, level], skid: usize) !{interrupt} {
     // Read the pid before the buffer lock: it takes the process pool lock
     // (rank 40), which must not nest inside profile_buffer (rank 90) (#789).
     let pid: usize = kernel_process_current_pid();
@@ -519,7 +519,7 @@ private fn profile_is_space(byte: u8) -> bool {
 // Parse and act on one write. `text` is the bytes written: a command word
 // and up to three decimal numbers, separated by blanks.
 fn profile_session_control(text: []const u8)
-        -> ProfileControlResult !{allocates, requires_mmu, unsafe} {
+        -> ProfileControlResult !{allocates, requires_mmu} {
     let mut command: [u8; 8];
     for c: usize in 0..<8 { command[c] = 0; }
     let mut command_length: usize = 0;
@@ -684,8 +684,7 @@ variant IrqsoffSink { Open; LongestTo; Standing; }
 //
 // Unsafe: the caller shows that `sp` is its own stack pointer.
 private unsafe fn irqsoff_walk(cpu: CpuHere, target: IrqsoffSink,
-                        fp_in: usize, sp: usize)
-        !{unsafe} {
+                        fp_in: usize, sp: usize) {
     let mut fp: usize = fp_in;
     let mut stored: usize = 0;
     let mut level: usize = 0;
@@ -744,7 +743,7 @@ private fn irqsoff_standing_sampling() -> bool {
 }
 
 // Called with IRQs just masked by the outermost save on this core.
-fn irqsoff_open() !{unsafe} {
+fn irqsoff_open() {
     let profiling: bool = atomic_word_load(&profile_session_mode) == 1;
     let standing: bool = irqsoff_standing_sampling();
     if (profiling == false && standing == false) { return; }
@@ -766,7 +765,7 @@ fn irqsoff_open() !{unsafe} {
 
 // Called by the matching restore just before it unmasks. A span opened
 // before the session started has opened == 0 and is not counted.
-fn irqsoff_close() !{unsafe} {
+fn irqsoff_close() {
     let profiling: bool = atomic_word_load(&profile_session_mode) == 1;
     let standing: bool = irqsoff_standing_sampling();
     if (profiling == false && standing == false) { return; }
@@ -901,7 +900,7 @@ private inline fn irqsoff_standing_copy(
 // The ordinary stop acknowledges only after a peer has finished its
 // IRQ-masked writer. Never read or format the table on a partial stop.
 #[test_only]
-fn irqsoff_standing_log() !{unsafe, acquires_lock_10_world_stop} {
+fn irqsoff_standing_log() !{acquires_lock_10_world_stop} {
     irqsoff_standing_stop();
     let mut empty_class: IrqsoffClass = { 0, { 0, 0, 0 } };
     let mut empty_report: IrqsoffStandingReport = {
@@ -1027,7 +1026,7 @@ private fn profile_frame_store(record: borrow &mut ProfileRecord, index: usize, 
 private fn profile_record_fill(record: borrow &mut ProfileRecord,
                                frame: borrow FrameRef[process, level], skid: usize,
                                pid: usize)
-        !{interrupt, unsafe} {
+        !{interrupt} {
     record.timestamp = counter_read();
     record.pid = pid;
     record.skid = skid;
@@ -1139,7 +1138,7 @@ private fn profile_put_udec_u64(value_in: u64) {
 // sample), parsed by scripts/profile_kernel_session.py:
 //
 //   profile-session: sample cpu=C t=HEX pid=P el=0|1 skid=N stop=S pcs=HEX,HEX,...
-fn profile_session_dump() !{unsafe} {
+fn profile_session_dump() {
     profile_puts(bs"profile-session: begin period=");
     profile_put_udec(profile_session_period());
     profile_puts(bs" depth=");

@@ -795,7 +795,7 @@ private fn workload_busy_absolute_difference(left: usize, right: usize)
 private fn workload_busy_record_progress_locked(
         guard: borrow ProcessRunGuard[lock],
         tag: usize, checksum: usize,
-        input_steps: usize) -> WorkloadBusyProgressResult !{unsafe} {
+        input_steps: usize) -> WorkloadBusyProgressResult {
     let restart_state_cell: &Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
     if (atomic_enum_load(restart_state_cell) ==
             WorkloadRestartReportState::Reported) {
@@ -1113,7 +1113,7 @@ fn workload_peer_read_reaped(pid: usize) {
 // for one copy only, so the two would hardly ever meet: the boot's whole
 // count of waits fell from about 60 on each CPU to 1 to 5. An answer of 1
 // therefore empties the block caches, and the pass reads from the device.
-fn workload_peer_core_read_ready() -> usize !{unsafe} {
+fn workload_peer_core_read_ready() -> usize {
     let guard = process_run_lock();
     if (kernel_process_parent_is_root_locked(guard) == false || cpu_id() != 0) {
         atomic_word_store(&workload_busy_pair.refused, atomic_word_load(&workload_busy_pair.refused) + 1);
@@ -1153,7 +1153,7 @@ fn workload_peer_read_peer_ready() -> usize {
 // and timer wake paths without admitting socket calls on a peer. Re-entry of
 // the same test syscall proves the Blocked record was woken and selected.
 fn workload_peer_net_wake_progress(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], step: usize)
-        -> WorkloadPeerNetWakeResult !{unsafe} {
+        -> WorkloadPeerNetWakeResult {
     let guard = process_run_lock();
     let pid: usize = kernel_process_current_pid();
     let mut record: WorkloadPeerRecord[0] = workload_peer_take(guard);
@@ -1582,7 +1582,7 @@ fn workload_settings_wake_ioctl_served(
 }
 
 fn workload_settings_wake_progress(operation: usize, count: usize,
-                                   checksum: usize) -> usize !{unsafe} {
+                                   checksum: usize) -> usize {
     let guard = process_run_lock();
     let pid: usize = kernel_process_current_pid();
     let mut answer: usize = 0;
@@ -1774,8 +1774,7 @@ fn workload_peer_daemon_handoff() {
     process_run_unlock(guard);
 }
 
-private fn workload_busy_start_profile(pid: usize, input_steps: usize)
-        !{unsafe} {
+private fn workload_busy_start_profile(pid: usize, input_steps: usize) {
     match world_stop_machine_begin(WORKLOAD_PROFILE_WORLD_STOP_SPINS) {
         MachineStopResult::Busy => {
             let retry_guard = process_run_lock();
@@ -2033,7 +2032,7 @@ fn workload_peer_mutation_report() -> usize {
 // process had just moved to. Answers 1 when the phase was taken, 0 when
 // this CPU has no usable counters or the call was refused.
 fn workload_move_cost_progress(phase: usize, round: usize, cold: usize)
-        -> usize !{unsafe} {
+        -> usize {
     if (phase == MOVE_COST_SUMMARY) { return workload_move_cost_report(); }
     if (pmu_count_supported() == 0) { return 0; }
     preempt_off (cpu) {
@@ -2125,7 +2124,7 @@ private fn workload_move_cost_report() -> usize {
 
 fn workload_busy_record_progress(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        tag: usize, checksum: usize, input_steps: usize) -> usize !{unsafe} {
+        tag: usize, checksum: usize, input_steps: usize) -> usize {
     if (tag == WORKLOAD_ORDINARY_PLACEMENT_REPORT_TAG) {
         return workload_ordinary_placement_report();
     }
@@ -2207,7 +2206,7 @@ fn workload_busy_record_progress(
 // already had (init did not restart it too) and its counter must have moved
 // while A was away (it kept running rather than waiting on its sibling).
 private fn workload_busy_restart_step(
-        guard: borrow ProcessRunGuard[process_run], tag: usize) -> usize !{unsafe} {
+        guard: borrow ProcessRunGuard[process_run], tag: usize) -> usize {
     let restart_state_cell: &Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
     if (atomic_word_load(&workload_busy_pair.restart_requested) == 0) {
         if (tag != WORKLOAD_BUSY_TAG_A) { return 0; }
@@ -2276,7 +2275,7 @@ private fn workload_busy_report_restart(guard: borrow ProcessRunGuard[lock]) {
 // the measurements, which are machine- and load-dependent and therefore
 // belong in the capture for a person (and for the one-core versus
 // two-core comparison) rather than in a fixture's expected output.
-private fn workload_busy_pair_report(stopped: borrow MachineStopped[&kernel_world_stop]) !{unsafe} {
+private fn workload_busy_pair_report(stopped: borrow MachineStopped[&kernel_world_stop]) {
     let online: usize = kernel_online_core_count();
     if (atomic_word_load(&workload_busy_pair.a_pid) != atomic_word_load(&workload_busy_pair.b_pid)) {
         kernel_boot_log("workload: busy pair two pids under init, ");
@@ -2442,7 +2441,7 @@ private fn workload_busy_pair_report(stopped: borrow MachineStopped[&kernel_worl
 // is a swap, so a second caller is excluded, not only unexpected.
 private let mut workload_peer_sleep_done: AtomicWord;
 
-fn workload_peer_sleep_progress(step: usize, child: usize) -> usize !{unsafe} {
+fn workload_peer_sleep_progress(step: usize, child: usize) -> usize {
     if (step == 0) {
         let guard = process_run_lock();
         let mut answer: usize = 0;

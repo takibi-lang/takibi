@@ -55,7 +55,7 @@ const SPREAD_PARENT_ARRIVAL_POLLS: usize = 4096;
 // An exit status no CPU number reaches, for a getcpu that failed.
 const SPREAD_NO_CPU: usize = 250;
 
-private fn spread_say(line: borrow []const u8) !{unsafe} {
+private fn spread_say(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -89,7 +89,7 @@ private fn spread_spin(chunks: usize) -> usize {
     return cpu;
 }
 
-private fn spread_set_mask(pid: usize, low: u8) -> bool !{unsafe} {
+private fn spread_set_mask(pid: usize, low: u8) -> bool {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = low;
@@ -112,7 +112,7 @@ private fn spread_leave_child() {
     svc5_plain(EXIT_SYSCALL, last, 0, 0, 0, 0);
 }
 
-private fn spread_leave() !{unsafe} {
+private fn spread_leave() {
     // Pinned to CPU 1 first, so the child inherits CPU 1 and nothing can
     // take it while this process runs there; the next mask is what decides
     // where it starts.
@@ -190,7 +190,7 @@ private fn spread_leave() !{unsafe} {
     spread_say(bs"spread: a child spinning without a syscall left the cpu its mask stopped naming\n");
 }
 
-fn spread_probe() !{unsafe} {
+fn spread_probe() {
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         let child_cpu: usize = spread_spin(SPREAD_CHILD_CHUNKS);

@@ -8,7 +8,7 @@ from pathlib import Path
 
 RELEASE_REGION = '''\
 // The real provider's page_run_release_region, same name and shape.
-private fn page_run_release_region(bytes: sink region(u8)[c, n]) !{unsafe} {
+private fn page_run_release_region(bytes: sink region(u8)[c, n]) {
     let physical: usize = region_bytes_address(bytes);
     let count: usize = region_count(bytes) / PAGE_SIZE;
     region_release(bytes);

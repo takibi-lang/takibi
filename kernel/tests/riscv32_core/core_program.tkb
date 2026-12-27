@@ -15,8 +15,7 @@ use "kernel/arch/@/kernel/user_entry_extern.tkb";
 // `file` is the program, `name` its one argument, with the NUL. The caller makes
 // the record first: none may be made while a slice such as `file` is lent.
 #[test_only]
-fn core_program_start(created: InitProcessCreateResult, file: []const u8, name: borrow []const u8)
-        !{unsafe} {
+fn core_program_start(created: InitProcessCreateResult, file: []const u8, name: borrow []const u8) {
     match created {
         InitProcessCreateResult::Full => {}
         InitProcessCreateResult::Created(init) => {
@@ -31,7 +30,7 @@ fn core_program_start(created: InitProcessCreateResult, file: []const u8, name: 
 
 // Nothing runs the program before this.
 #[test_only]
-fn core_program_handoff(driver_phase: sink TestDriverPhase[driver]) !{unsafe} {
+fn core_program_handoff(driver_phase: sink TestDriverPhase[driver]) {
     kernel_process_boot_handoff(driver_phase);
     kernel_boot_log("core: idle\n");
     // The handoff above released the boot context; nothing is left on this
@@ -40,7 +39,7 @@ fn core_program_handoff(driver_phase: sink TestDriverPhase[driver]) !{unsafe} {
 }
 
 #[test_only]
-fn core_program_run() !{unsafe} {
+fn core_program_run() {
     let mut driver_phase =
         test_driver_phase_begin(kernel_test_driver_phase_premise());
     core_program_handoff(driver_phase);

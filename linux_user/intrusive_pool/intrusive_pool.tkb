@@ -131,7 +131,7 @@ must_use variant AllocationTransferTest { Unavailable; Checked(bool); }
 private inline fn allocation_transfer(
         source: borrow IntrusiveAllocationView[&allocation_transfer_pool, g],
         destination: borrow IntrusiveOwner[&allocation_transfer_pool, g])
-        -> *usize @ g !{unsafe, loan_transfer} {
+        -> *usize @ g !{loan_transfer} {
     return intrusive_pool_allocation_payload_of(&allocation_transfer_pool, source);
 }
 
@@ -141,7 +141,7 @@ private linear view TransferCurrent[g: usize];
 private linear struct TransferLive[pool: addr, g: usize] {
     private live: IntrusiveSlotView[pool];
 }
-private inline fn transfer_current_new(generation: usize @ g) -> TransferCurrent[g] !{unsafe} {
+private inline fn transfer_current_new(generation: usize @ g) -> TransferCurrent[g] {
     // The caller names the generation of an allocation that it owns.
     return unsafe { view TransferCurrent[g] };
 }
@@ -151,11 +151,11 @@ private inline fn transfer_live_new(live: IntrusiveSlotView[&allocation_transfer
     return wrapped;
 }
 private inline fn transfer_live_payload(source: borrow TransferLive[&allocation_transfer_pool, g])
-        -> *usize @ g !{unsafe} {
+        -> *usize @ g {
     return intrusive_pool_payload_of(&allocation_transfer_pool, source.live);
 }
 private inline fn transfer_current(source: borrow TransferLive[&allocation_transfer_pool, g],
-        destination: borrow TransferCurrent[g]) -> *usize @ g !{unsafe, loan_transfer} {
+        destination: borrow TransferCurrent[g]) -> *usize @ g !{loan_transfer} {
     return transfer_live_payload(source);
 }
 private inline fn transfer_live_drop(source: sink TransferLive[&allocation_transfer_pool, g]) {
@@ -163,7 +163,7 @@ private inline fn transfer_live_drop(source: sink TransferLive[&allocation_trans
 }
 private inline fn transfer_current_end(current: sink TransferCurrent[g]) {}
 
-fn check_allocation_transfer() -> AllocationTransferTest !{unsafe} {
+fn check_allocation_transfer() -> AllocationTransferTest {
     intrusive_pool_init_retaining(&allocation_transfer_pool, 0);
     intrusive_pool_init(&allocation_foreign_pool);
     let guard = intrusive_pool_lock(&allocation_transfer_pool);
@@ -233,7 +233,7 @@ fn check_allocation_transfer() -> AllocationTransferTest !{unsafe} {
 // INTRUSIVE_POOL_LAST_GENERATION, and the next insert of either kind is
 // Exhausted with the pool's counts unchanged. Freeing a slot does not
 // revive the budget, and the live owners are removed normally afterwards.
-fn check_generation_exhaustion() -> bool !{unsafe} {
+fn check_generation_exhaustion() -> bool {
     let mut pool: IntrusivePool(usize);
     intrusive_pool_init(&pool);
     if (intrusive_pool_set_next_generation_for_test(&pool,
@@ -295,7 +295,7 @@ fn check_generation_exhaustion() -> bool !{unsafe} {
     return ok;
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     page_allocator_init();
     uart_puts("intrusive_pool\n");
     let mut inspection_pool: IntrusivePool(usize);
@@ -1531,7 +1531,7 @@ fn app_main() !{unsafe} {
 // and releasing on only one path is caught at the return.
 private let mut irq_reachable_pool: IntrusivePool(usize);
 
-fn irq_reachable_probe() !{interrupt, unsafe} {
+fn irq_reachable_probe() !{interrupt} {
     let g = intrusive_pool_lock(&irq_reachable_pool);
     match intrusive_pool_insert(&irq_reachable_pool, g) {
         IntrusivePoolInsertResult::Allocated(o) => { intrusive_owner_drop(o); }

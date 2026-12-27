@@ -86,7 +86,7 @@ private let mut pool_walk_admitted: AtomicWord;
 private let mut pool_walk_floor_bad: AtomicWord;
 private let mut pool_walk_steps: AtomicWord;
 
-private fn pool_walk_lock() -> RegionPoolGuard(PoolWalkItem)[&pool_walk_pool] !{unsafe, acquires_lock_40_pool_walk_pool, single_instance_lock,
+private fn pool_walk_lock() -> RegionPoolGuard(PoolWalkItem)[&pool_walk_pool] !{acquires_lock_40_pool_walk_pool, single_instance_lock,
           lock_guard_40_pool_walk_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     return region_pool_lock_saving(&pool_walk_pool, flags);
@@ -97,7 +97,7 @@ private fn pool_walk_unlock(guard: sink RegionPoolGuard(PoolWalkItem)[&pool_walk
 }
 
 // The stamp of the Held record a reference names, or 0 when it is Stale.
-private fn pool_walk_read(held: RegionHeld(PoolWalkItem)) -> usize !{unsafe} {
+private fn pool_walk_read(held: RegionHeld(PoolWalkItem)) -> usize {
     let guard = pool_walk_lock();
     let mut stamp: usize = 0;
     match region_probe_held(guard, held) {
@@ -111,7 +111,7 @@ private fn pool_walk_read(held: RegionHeld(PoolWalkItem)) -> usize !{unsafe} {
     return stamp;
 }
 
-private fn pool_walk_held_at(address: usize) -> RegionHeld(PoolWalkItem) !{unsafe} {
+private fn pool_walk_held_at(address: usize) -> RegionHeld(PoolWalkItem) {
     let guard = pool_walk_lock();
     let mut held: RegionHeld(PoolWalkItem) = region_held_at(guard, address);
     pool_walk_unlock(guard);
@@ -119,7 +119,7 @@ private fn pool_walk_held_at(address: usize) -> RegionHeld(PoolWalkItem) !{unsaf
 }
 
 // A record allocated, stamped and Held, or none.
-private fn pool_walk_hold() -> RegionHeld(PoolWalkItem) !{unsafe} {
+private fn pool_walk_hold() -> RegionHeld(PoolWalkItem) {
     let guard = pool_walk_lock();
     let mut held: RegionHeld(PoolWalkItem) = region_held_none__PoolWalkItem();
     match region_alloc(guard) {
@@ -135,7 +135,7 @@ private fn pool_walk_hold() -> RegionHeld(PoolWalkItem) !{unsafe} {
     return held;
 }
 
-private fn pool_walk_release(held: RegionHeld(PoolWalkItem)) -> bool !{unsafe} {
+private fn pool_walk_release(held: RegionHeld(PoolWalkItem)) -> bool {
     let guard = pool_walk_lock();
     match region_take_held(guard, held) {
         RegionTake(PoolWalkItem)::Stale => { pool_walk_unlock(guard); return false; }
@@ -150,7 +150,7 @@ private fn pool_walk_release(held: RegionHeld(PoolWalkItem)) -> bool !{unsafe} {
 
 // Core 0, before arming: the one chunk and the floor record. The chunk is
 // kept for the rest of the boot (a walked pool is never shrunk).
-private fn pool_walk_init() -> bool !{unsafe} {
+private fn pool_walk_init() -> bool {
     if (atomic_word_load(&pool_walk_ready) != 0) {
         return atomic_word_load(&pool_walk_floor) != 0;
     }
@@ -184,14 +184,14 @@ private fn pool_walk_init() -> bool !{unsafe} {
 
 // Armed for `cpu` while it is a peer: the run function holds it until
 // disarmed, so it cannot re-enter an armed probe (GitHub issue #860).
-fn pool_walk_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn pool_walk_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&pool_walk_armed) == 1 &&
            peer_tally_is_peer(&pool_walk_held_seq, cpu);
 }
 
 // One enumeration with no lock. Every slot is validated under the lock;
 // the round's record is where this core stops and hands the round over.
-private fn pool_walk_once(cpu: usize) !{unsafe} {
+private fn pool_walk_once(cpu: usize) {
     let round: usize = atomic_word_load(&pool_walk_seq);
     let target: usize = atomic_word_load(&pool_walk_target);
     // No chunk leaves this pool while the probe is armed.
@@ -231,7 +231,7 @@ private fn pool_walk_once(cpu: usize) !{unsafe} {
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn pool_walk_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn pool_walk_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (peer_tally_is_peer(&pool_walk_held_seq, cpu) == false) { return; }
     peer_tally_enter(&pool_walk_held_seq, cpu);
     while (atomic_word_load(&pool_walk_armed) == 1) {
@@ -242,7 +242,7 @@ fn pool_walk_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{un
 
 // -- The churning core -------------------------------------------------
 
-private fn pool_walk_report(stage: *u8) !{unsafe} {
+private fn pool_walk_report(stage: *u8) {
     kernel_boot_log("pool walk stage: ");
     kernel_boot_log(stage);
     kernel_boot_log("\n");
@@ -265,13 +265,13 @@ private fn pool_walk_report(stage: *u8) !{unsafe} {
 // Every online peer's word in `tally` at `target`, each wait bounded by that
 // peer's own ticks.
 private fn pool_walk_await(tally: &mut PeerTally, target: usize)
-        -> bool !{unsafe} {
+        -> bool {
     return peer_tally_peers_reached(tally, target, PeerTickPolicy::Entry);
 }
 
 must_use variant PoolWalkRound { Met; Failed(*u8); }
 
-private fn pool_walk_round(round: usize) -> PoolWalkRound !{unsafe} {
+private fn pool_walk_round(round: usize) -> PoolWalkRound {
     let mut held: RegionHeld(PoolWalkItem) = pool_walk_hold();
     if (region_held_address(held) == 0) {
         return PoolWalkRound::Failed("pool-full");
@@ -290,7 +290,7 @@ private fn pool_walk_round(round: usize) -> PoolWalkRound !{unsafe} {
     return PoolWalkRound::Met;
 }
 
-fn pool_walk_contention_probe() -> bool !{allocates, unsafe} {
+fn pool_walk_contention_probe() -> bool !{allocates} {
     if (pool_walk_init() == false) {
         pool_walk_report("floor-not-taken");
         return false;

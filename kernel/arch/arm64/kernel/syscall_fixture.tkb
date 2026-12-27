@@ -102,7 +102,7 @@ const EXEC_ELOOP: usize = 40;
 const EXEC_INNER: usize = 41;
 const EXEC_ROOT: usize = 42;
 
-private fn syscall_fixture_say(line: borrow []const u8) !{unsafe} {
+private fn syscall_fixture_say(line: borrow []const u8) {
     // Raw ABI input only: this syscall reads the readonly bytes.
     el0_write(1, line);
 }
@@ -131,7 +131,7 @@ private fn syscall_fixture_get_u64(input: borrow [const u8; 8..]) -> usize {
 }
 
 // 1: descriptors grow to this process's own RLIMIT_NOFILE, then EMFILE.
-private fn syscall_fixture_fd_emfile() -> bool !{unsafe} {
+private fn syscall_fixture_fd_emfile() -> bool {
     let mut old: [u8; 24];
     syscall_fixture_words(old as []u8, 0, 0, 0);
     if (unsafe { svc5(PRLIMIT64_SYSCALL, 0, RLIMIT_NOFILE, 0, old as *u8 as usize, 0) } != 0) {
@@ -196,7 +196,7 @@ private fn syscall_fixture_fd_emfile() -> bool !{unsafe} {
 }
 
 // 2: a user pointer the process does not map is EFAULT.
-private fn syscall_fixture_efault() -> bool !{unsafe} {
+private fn syscall_fixture_efault() -> bool {
     let mut ok: bool = true;
     if (unsafe { svc5(WRITE_SYSCALL, 1, 0, 1, 0, 0) } != LINUX_EFAULT) {
         syscall_fixture_say(bs"syscall-fixture: write from a null buffer was not EFAULT\n");
@@ -210,7 +210,7 @@ private fn syscall_fixture_efault() -> bool !{unsafe} {
 }
 
 // 4: the argument shapes this kernel refuses are EINVAL.
-private fn syscall_fixture_einval() -> bool !{unsafe} {
+private fn syscall_fixture_einval() -> bool {
     let mut ok: bool = true;
     if (unsafe { svc5(MMAP_SYSCALL, 0, 4096, PROT_EXEC, MAP_PRIVATE_ANONYMOUS,
              ~(0 as usize)) } != LINUX_EINVAL) {
@@ -235,7 +235,7 @@ private fn syscall_fixture_einval() -> bool !{unsafe} {
 }
 
 // 8: an alternate signal stack below MINSIGSTKSZ is ENOMEM.
-private fn syscall_fixture_enomem() -> bool !{unsafe} {
+private fn syscall_fixture_enomem() -> bool {
     let mut area: [u8; 1024];
     for i: usize in 0..<1024 { area[i] = 0; }
     let mut stack: [u8; 24];
@@ -248,14 +248,14 @@ private fn syscall_fixture_enomem() -> bool !{unsafe} {
 }
 
 // One fork that exits at once with `code`; the parent gets the pid.
-private fn syscall_fixture_child(code: usize) -> usize !{unsafe} {
+private fn syscall_fixture_child(code: usize) -> usize {
     let pid: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (pid == 0) { svc5_plain(EXIT_SYSCALL, code, 0, 0, 0, 0); }
     return pid;
 }
 
 // wait4(pid) must return that pid with `code` as its exit status.
-private fn syscall_fixture_reap(pid: usize, code: usize) -> bool !{unsafe} {
+private fn syscall_fixture_reap(pid: usize, code: usize) -> bool {
     let mut status: [u8; 4];
     for i: usize in 0..<4 { status[i] = 0xFF; }
     let got: usize = el0_wait4(pid, status as []u8, 0);
@@ -273,7 +273,7 @@ private fn syscall_fixture_reap(pid: usize, code: usize) -> bool !{unsafe} {
 }
 
 // 200 ms, for forked children to exit.
-private fn syscall_fixture_settle() !{unsafe} {
+private fn syscall_fixture_settle() {
     let mut delay: [u8; 24];
     syscall_fixture_words(delay as []u8, 0, 200000000, 0);
     el0_nanosleep(delay as []u8);
@@ -282,7 +282,7 @@ private fn syscall_fixture_settle() !{unsafe} {
 // One round of fan-out and wait4 by pid, the middle child first. With
 // `settle`, the parent sleeps 200 ms first so all three are zombies and
 // wait4 picks among them; without, it usually blocks and is woken.
-private fn syscall_fixture_fanout_round(settle: bool) -> bool !{unsafe} {
+private fn syscall_fixture_fanout_round(settle: bool) -> bool {
     let first: usize = syscall_fixture_child(11);
     let middle: usize = syscall_fixture_child(12);
     let last: usize = syscall_fixture_child(13);
@@ -299,14 +299,14 @@ private fn syscall_fixture_fanout_round(settle: bool) -> bool !{unsafe} {
 }
 
 // 16: both rounds: chosen among zombies, and woken while waiting.
-private fn syscall_fixture_fanout() -> bool !{unsafe} {
+private fn syscall_fixture_fanout() -> bool {
     let settled: bool = syscall_fixture_fanout_round(true);
     let woken: bool = syscall_fixture_fanout_round(false);
     return settled && woken;
 }
 
 // 32: a process whose parent is reaped while it exits is still a child.
-private fn syscall_fixture_orphan() -> bool !{unsafe} {
+private fn syscall_fixture_orphan() -> bool {
     let parent: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (parent == 0) {
         let forked: usize = syscall_fixture_child(118);
@@ -320,19 +320,19 @@ private fn syscall_fixture_orphan() -> bool !{unsafe} {
     return syscall_fixture_reap(parent, 21);
 }
 
-private fn syscall_fixture_say_to(fd: usize, line: borrow []const u8) !{unsafe} {
+private fn syscall_fixture_say_to(fd: usize, line: borrow []const u8) {
     // Raw ABI input only: this syscall reads the readonly bytes.
     el0_write(fd, line);
 }
 
-private fn syscall_fixture_nap(milliseconds: usize) !{unsafe} {
+private fn syscall_fixture_nap(milliseconds: usize) {
     let mut delay: [u8; 24];
     syscall_fixture_words(delay as []u8, 0, milliseconds * 1000000, 0);
     el0_nanosleep(delay as []u8);
 }
 
 // ppoll for a byte on the pipe `fd`, two seconds at most.
-private fn syscall_fixture_poll(fd: usize) -> bool !{unsafe} {
+private fn syscall_fixture_poll(fd: usize) -> bool {
     let mut entry: [u8; 24];
     syscall_fixture_words(entry as []u8, fd | (1 << 32), 0, 0);
     let mut timeout: [u8; 24];
@@ -343,7 +343,7 @@ private fn syscall_fixture_poll(fd: usize) -> bool !{unsafe} {
 
 // The child that wakes the sleeper on `fd` and exits at once, on the one CPU
 // both may use, so the sleeper is Ready and not yet run when it exits.
-private fn syscall_fixture_exit_waker(fd: usize) !{unsafe} {
+private fn syscall_fixture_exit_waker(fd: usize) {
     if (svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0) == 0) {
         syscall_fixture_nap(20);
         syscall_fixture_say_to(fd, bs"w");
@@ -354,7 +354,7 @@ private fn syscall_fixture_exit_waker(fd: usize) !{unsafe} {
 // One round, in a child of its own. Shape 0: the sleeper is the parent of the
 // process that exits, and ignores SIGCHLD. 1: a sibling, under such a parent.
 // 2: both are orphans, so the exit's reap is owed to nobody's disposition.
-private fn syscall_fixture_exit_wake(shape: usize) -> bool !{unsafe} {
+private fn syscall_fixture_exit_wake(shape: usize) -> bool {
     let mut wake: [u8; 24];
     let mut answer: [u8; 24];
     syscall_fixture_words(wake as []u8, 0, 0, 0);
@@ -409,7 +409,7 @@ private fn syscall_fixture_exit_wake(shape: usize) -> bool !{unsafe} {
     return ok;
 }
 
-private fn syscall_fixture_exit_wakes() -> bool !{unsafe} {
+private fn syscall_fixture_exit_wakes() -> bool {
     let mut ok: bool = true;
     for round: usize in 0..<EXIT_WAKE_ROUNDS {
         for shape: usize in 0..<3 {
@@ -421,28 +421,28 @@ private fn syscall_fixture_exit_wakes() -> bool !{unsafe} {
 
 // Paths below are readonly and NUL-terminated.
 private fn syscall_fixture_open(path: borrow []const u8, flags: usize,
-        mode: usize) -> usize !{unsafe} {
+        mode: usize) -> usize {
     return el0_openat(AT_FDCWD, path, flags, mode);
 }
 
-private fn syscall_fixture_mkdir(path: borrow []const u8) !{unsafe} {
+private fn syscall_fixture_mkdir(path: borrow []const u8) {
     el0_mkdirat(AT_FDCWD, path, MODE_EXECUTABLE);
 }
 
 private fn syscall_fixture_unlink(path: borrow []const u8, flags: usize)
-        -> bool !{unsafe} {
+        -> bool {
     return el0_unlinkat(AT_FDCWD, path, flags) == 0;
 }
 
 private fn syscall_fixture_rename(old: borrow []const u8,
-        new: borrow []const u8) -> bool !{unsafe} {
+        new: borrow []const u8) -> bool {
     return unsafe { svc5(RENAMEAT_SYSCALL, AT_FDCWD, old as *u8 as usize,
                 AT_FDCWD, new as *u8 as usize, 0) } == 0;
 }
 
 // An executable script at `path`.
 private fn syscall_fixture_script(path: borrow []const u8,
-        text: borrow []const u8) -> bool !{unsafe} {
+        text: borrow []const u8) -> bool {
     let fd: usize = syscall_fixture_open(path, O_WRONLY_CREAT_TRUNC, MODE_EXECUTABLE);
     if (fd >= LINUX_ERRNO_FLOOR) { return false; }
     let wrote: usize = el0_write(fd, text);
@@ -453,7 +453,7 @@ private fn syscall_fixture_script(path: borrow []const u8,
 // execveat (or execve, for the call number `number`) in a child: the exit
 // status must be `expected`, the image's own or the errno of a refusal.
 private fn syscall_fixture_exec(number: usize, dirfd: usize, path: borrow []const u8,
-        flags: usize, quiet: bool, expected: usize) -> bool !{unsafe} {
+        flags: usize, quiet: bool, expected: usize) -> bool {
     let pid: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (pid == 0) {
         if (quiet) {
@@ -483,7 +483,7 @@ private fn syscall_fixture_exec(number: usize, dirfd: usize, path: borrow []cons
 
 // One named case, so that a failure says which.
 private fn syscall_fixture_exec_case(name: borrow []const u8, dirfd: usize,
-        path: borrow []const u8, flags: usize, expected: usize) -> bool !{unsafe} {
+        path: borrow []const u8, flags: usize, expected: usize) -> bool {
     if (syscall_fixture_exec(EXECVEAT_SYSCALL, dirfd, path, flags, false,
                              expected)) {
         return true;
@@ -495,7 +495,7 @@ private fn syscall_fixture_exec_case(name: borrow []const u8, dirfd: usize,
 }
 
 // 64: /exec-at/sub/which exits 41 and its decoy /which exits 42.
-private fn syscall_fixture_exec_at() -> bool !{unsafe} {
+private fn syscall_fixture_exec_at() -> bool {
     let which: []const u8 = bs"which\0";
     let inner: []const u8 = bs"/exec-at/sub/which\0";
     syscall_fixture_mkdir(bs"/exec-at\0");
@@ -589,7 +589,7 @@ const CLONE_ARGS_EXIT_SIGNAL: usize = 4;
 // getppid names the forking parent, and an orphan answers init's pid.
 // The orphan writes its answer to /getppid-orphan after its parent is reaped,
 // so the fixture does not depend on a sleep to know the reap has happened.
-private fn syscall_fixture_getppid() -> bool !{unsafe} {
+private fn syscall_fixture_getppid() -> bool {
     let mut ok: bool = true;
     let own: usize = svc5_plain(GETPID_SYSCALL, 0, 0, 0, 0, 0);
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
@@ -684,7 +684,7 @@ private fn syscall_fixture_getppid() -> bool !{unsafe} {
 // Unsafe, as svc5: an address among the arguments is that of a live buffer, or
 // one that the test wants the kernel to refuse.
 private unsafe fn svc5_unlisted(number: usize, a: usize, b: usize, c: usize,
-        name: borrow []const u8) -> bool !{unsafe} {
+        name: borrow []const u8) -> bool {
     let own: usize = svc5_plain(GETPID_SYSCALL, 0, 0, 0, 0, 0);
     // The caller's condition.
     let answer: usize = unsafe { svc5(number, a, b, c, 0, 0) };
@@ -700,7 +700,7 @@ private unsafe fn svc5_unlisted(number: usize, a: usize, b: usize, c: usize,
 }
 
 // GitHub issue #1725: 58, 107 and 435 made a process, whatever they were asked.
-fn syscall_unlisted() !{unsafe} {
+fn syscall_unlisted() {
     let mut timer: [u8; 24];
     syscall_fixture_words(timer as []u8, 0x5A5A, 0, 0);
     let mut arguments: [usize; 8];
@@ -717,7 +717,7 @@ fn syscall_unlisted() !{unsafe} {
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
-fn syscall_fixture() !{unsafe} {
+fn syscall_fixture() {
     let mut failed: usize = 0;
     if (syscall_fixture_fd_emfile() == false) { failed = failed | 1; }
     if (syscall_fixture_efault() == false) { failed = failed | 2; }

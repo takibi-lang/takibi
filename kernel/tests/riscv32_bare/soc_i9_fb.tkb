@@ -17,7 +17,7 @@ fn stop() {
     }
 }
 
-fn main() !{unsafe} {
+fn main() {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase);
     if (attached == false) {

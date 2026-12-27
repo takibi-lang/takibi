@@ -24,7 +24,7 @@ fn print_arr(s: borrow []i32) {
     uart_puts("\r\n");
 }
 
-fn bubble_sort(s: borrow []i32) !{unsafe} {
+fn bubble_sort(s: borrow []i32) {
     let n: usize = s.len;
     for i: usize in 0..<(n - 1) {
         for j: usize in 0..<(n - 1 - i) {

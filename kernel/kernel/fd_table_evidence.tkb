@@ -19,7 +19,7 @@ use "kernel/kernel/process.tkb";
 use "kernel/kernel/syscall.tkb";
 
 // #1312: as process_image_record_absent_publish_probe.
-fn unified_fd_context_absent_publish_probe(absent: usize) -> bool !{unsafe} {
+fn unified_fd_context_absent_publish_probe(absent: usize) -> bool {
     let contexts: usize = unified_fd_context_live_count();
     match fd_context_allocate(absent) {
         ProcessFdContextReady::Ready(evidence) => { return false; }
@@ -41,7 +41,7 @@ fn unified_fd_context_absent_publish_probe(absent: usize) -> bool !{unsafe} {
 // covers the descriptor paths functionally, and this covers the pool.
 const OBJECT_POOL_PROBE_COUNT: usize = 24;
 
-fn unified_object_pool_probe() -> bool !{unsafe} {
+fn unified_object_pool_probe() -> bool {
     unified_fd_table_init();
     let before: usize = unified_object_live_count();
     let mut handles: [UnifiedObjectHandle; OBJECT_POOL_PROBE_COUNT];
@@ -94,7 +94,7 @@ fn unified_object_pool_probe() -> bool !{unsafe} {
 //
 // It still drives retain/release directly rather than through the
 // descriptor paths, which unified_fd_table_probe covers.
-fn unified_object_ref_ceiling_probe() -> bool !{unsafe} {
+fn unified_object_ref_ceiling_probe() -> bool {
     // GitHub issue #831: the process the probe stands on, the boot
     // thread, rather than slot 0.
     let process: usize = kernel_syscall_process_key();
@@ -214,7 +214,7 @@ fn unified_object_ref_ceiling_probe() -> bool !{unsafe} {
 
 // The number that an open would have, or 0 when it is refused one; 1 when dup3
 // takes a number that an open has and has not filled yet (GitHub issue #2601).
-private noinline fn unified_fd_table_probe_next(process: usize) -> usize !{unsafe} {
+private noinline fn unified_fd_table_probe_next(process: usize) -> usize {
     match unified_fd_alloc(process, 0, false) {
         UnifiedFdAllocResult::Refused(_) => { return 0; }
         UnifiedFdAllocResult::Allocated(place) => {
@@ -239,7 +239,7 @@ private noinline fn unified_fd_table_probe_next(process: usize) -> usize !{unsaf
 // object pool's own boundary (unified_object_pool_probe covers that).
 const FD_TABLE_PROBE_COUNT: usize = 40;
 
-fn unified_fd_table_growth_probe() -> bool !{unsafe} {
+fn unified_fd_table_growth_probe() -> bool {
     // GitHub issue #831: the process the probe stands on, the boot
     // thread, rather than slot 0.
     let process: usize = kernel_syscall_process_key();
@@ -319,7 +319,7 @@ fn unified_fd_table_growth_probe() -> bool !{unsafe} {
 // the previous occupant's generation. Three pools here, added up, because a
 // caller of the summary wants "did any descriptor-side lookup name a
 // recycled slot", not which of the three.
-fn unified_fd_recycled_handle_count() -> usize !{unsafe} {
+fn unified_fd_recycled_handle_count() -> usize {
     let mut total: usize = 0;
     return total;
 }

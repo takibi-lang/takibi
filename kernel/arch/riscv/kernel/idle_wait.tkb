@@ -14,6 +14,6 @@ inline fn idle_wait() {
 // sends what does not fit at once. Not before: the boot runs with interrupts
 // masked, and the idle loop is what opens them, so a byte queued earlier would
 // wait for the end of the boot, or for ever if the boot stops.
-inline fn idle_boot_end() !{unsafe} {
+inline fn idle_boot_end() {
     kernel_log_tx_activate();
 }

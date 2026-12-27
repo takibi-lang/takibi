@@ -215,7 +215,7 @@ private fn file_lock_wake_take(table: &mut FileLockTable) -> bool {
 }
 
 // The wait is over, whether a waker has taken it off the table or not.
-fn file_lock_wait_end(ticket: usize) !{unsafe} {
+fn file_lock_wait_end(ticket: usize) {
     let guard = locked_cell_take(&file_lock_cell);
     let table: &mut FileLockTable = locked_cell_record(guard, &file_lock_cell);
     for index: usize in 0..<FILE_LOCK_SLOTS {
@@ -250,7 +250,7 @@ private fn file_lock_try(table: &mut FileLockTable, request: borrow &FileLockReq
 
 // `wait`: when a lock of another process is in the way, the caller is on the
 // file's queue (futex_key_file_lock) already and will sleep.
-fn file_lock_set(request: borrow &FileLockRequest, wait: bool) -> FileLockSet !{unsafe} {
+fn file_lock_set(request: borrow &FileLockRequest, wait: bool) -> FileLockSet {
     let guard = locked_cell_take(&file_lock_cell);
     let table: &mut FileLockTable = locked_cell_record(guard, &file_lock_cell);
     let answer = file_lock_try(table, request, wait);
@@ -262,7 +262,7 @@ fn file_lock_set(request: borrow &FileLockRequest, wait: bool) -> FileLockSet !{
 
 // The first lock in the file that stops this one, or Free.
 fn file_lock_test(owner: usize, inode: usize, first: usize, last: usize,
-                  write: bool) -> FileLockTest !{unsafe} {
+                  write: bool) -> FileLockTest {
     let guard = locked_cell_take(&file_lock_cell);
     let table: &mut FileLockTable = locked_cell_record(guard, &file_lock_cell);
     let mut at: usize = FILE_LOCK_SLOTS;
@@ -285,7 +285,7 @@ fn file_lock_test(owner: usize, inode: usize, first: usize, last: usize,
 }
 
 // A close of one of the process's descriptors of the file.
-fn file_lock_drop(owner: usize, inode: usize) !{unsafe} {
+fn file_lock_drop(owner: usize, inode: usize) {
     let guard = locked_cell_take(&file_lock_cell);
     let table: &mut FileLockTable = locked_cell_record(guard, &file_lock_cell);
     let before: usize = table.live;

@@ -33,7 +33,7 @@ use "kernel/printk/number.tkb";
 private let mut ext2_deferred_reclaim_cpu: AtomicWord;
 
 // Called by kernel_ext2_reclaim_idle_pass after it drained a batch.
-fn kernel_ext2_reclaim_drained_note() !{unsafe} {
+fn kernel_ext2_reclaim_drained_note() {
     atomic_word_store(&ext2_deferred_reclaim_cpu, cpu_id() + 1);
 }
 
@@ -46,7 +46,7 @@ private let mut ext2_open_rollback_generation: AtomicWord;
 // before the install, as openat does between ext2_inode_ofd_get and a
 // failed unified_fd_install; 1 when built. The process then closes `fd`
 // and unlinks the file, which openat (no O_CREAT) does not exclude.
-private fn ext2_open_rollback_prepare(fd: usize) -> usize !{unsafe} {
+private fn ext2_open_rollback_prepare(fd: usize) -> usize {
     if (atomic_word_load(&ext2_open_rollback_slot) != 0) { return LINUX_EBUSY; }
     match unified_ext2_open_rollback_prepare(kernel_syscall_process_key(), fd) {
         UnifiedObjectResult::Invalid => { return LINUX_EBADF; }
@@ -65,7 +65,7 @@ private fn ext2_open_rollback_prepare(fd: usize) -> usize !{unsafe} {
 // unlinked inode's last, so the batch holds it; the wrapper used to assert
 // it empty and fail-stopped. 1 once it returned; mode 5 then answers 1
 // when an idle pass has emptied the retry queue, else 0.
-private fn ext2_open_rollback_finish() -> usize !{unsafe} {
+private fn ext2_open_rollback_finish() -> usize {
     let stored: usize = atomic_word_load(&ext2_open_rollback_slot);
     if (stored == 0) { return LINUX_EINVAL; }
     atomic_word_store(&ext2_open_rollback_slot, 0);
@@ -78,7 +78,7 @@ private fn ext2_open_rollback_finish() -> usize !{unsafe} {
 // unlinked ext2 file this process holds alone; 1 when the batch was
 // deferred. mode 2: 1 once the retry queue is empty after an idle pass
 // drained it, else 0. Integers are the EL0 wire encoding.
-fn kernel_syscall_ext2_deferred_reclaim_probe(mode: usize, fd: usize) -> usize !{unsafe} {
+fn kernel_syscall_ext2_deferred_reclaim_probe(mode: usize, fd: usize) -> usize {
     if (mode == 2) {
         if (ext2_inode_retry_pending()) { return 0; }
         let drained_by: usize = atomic_word_load(&ext2_deferred_reclaim_cpu);

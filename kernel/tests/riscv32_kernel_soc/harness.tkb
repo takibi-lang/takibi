@@ -159,7 +159,7 @@ fn riscv_evidence_console() {}
 // The trap path's fail-stop for a cause it does not handle: report and
 // park. The exception evidence (#1928, as #1844 slice 3 on QEMU) adds
 // scause, sepc and stval.
-fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn, unsafe} {
+fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn} {
     uart_puts(unexpected_line());
     riscv_exception_evidence(scause, sepc, stval);
 }
@@ -225,7 +225,7 @@ fn riscv_user_syscall(number: usize, a0: usize, a1: usize, a2: usize) -> usize {
     return ENOSYS_RESULT;
 }
 
-fn traps_check(dtb: FdtBlob) !{unsafe} {
+fn traps_check(dtb: FdtBlob) {
     let mut ticks: usize = 0;
     match fdt_find_timebase_frequency(dtb) {
         FdtTimebaseResult::Found(hz) => { ticks = hz / TIMER_MS_PER_SECOND; }
@@ -269,7 +269,7 @@ fn sv32_mapped(result: Sv32MapResult) -> bool {
 // Build a root through the arch mmu API (#1841 slice 15), map the user
 // window in it, turn Sv32 on. The harness runs identity-mapped, so a
 // table's address is its physical address.
-fn sv32_setup() -> bool !{unsafe} {
+fn sv32_setup() -> bool {
     let root_physical: usize = (&sv32_root) as usize;
     let leaf_physical: usize = (&sv32_user_leaf) as usize;
     let code_physical: usize = (&user_code_page[0]) as usize;
@@ -291,7 +291,7 @@ fn sv32_setup() -> bool !{unsafe} {
 }
 
 // Attach the UART under the root's boot phase.
-fn harness_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+fn harness_attach(phase: borrow BootPhase[boot]) -> bool {
     return uart_attach(phase);
 }
 
@@ -302,7 +302,7 @@ fn harness_start(dtb: FdtBlob) {
 }
 
 // Sv32 and the user program; the user exit parks the hart.
-fn harness_user() !{unsafe} {
+fn harness_user() {
     for i: usize in 0..<16 {
         atomic_word_store(&user_code_page[i], USER_PROGRAM[i] as usize);
     }

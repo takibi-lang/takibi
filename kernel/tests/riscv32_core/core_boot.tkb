@@ -38,7 +38,7 @@ let mut core_keys_seen: AtomicWord;
 // that waited for the UART. QEMU's UART takes every byte at once, so nothing
 // is left for the interrupt: the echo below is, since nobody else sends it.
 #[test_only]
-fn core_log_line_queued() !{unsafe} {
+fn core_log_line_queued() {
     let sent: usize = kernel_log_tx_byte_total();
     let waited: usize = kernel_log_tx_spun_total();
     kernel_boot_log("core: first key\n");
@@ -55,19 +55,19 @@ fn core_log_line_queued() !{unsafe} {
 
 // Ten bytes that wait for whoever sends next.
 #[test_only]
-fn core_echo_queue() !{unsafe} {
+fn core_echo_queue() {
     let text: []const u8 = bs"core: echo";
     for k: usize in 0..<text.len { uart_terminal_echo(TerminalEchoOperation::Byte(text[k])); }
     uart_terminal_echo(TerminalEchoOperation::Newline);
 }
 
-fn core_key(received: u8) !{unsafe} {
+fn core_key(received: u8) !{locks} {
     let before: usize = atomic_word_fetch_add(&core_keys, 1);
     kernel_uart_rx_isr(received);
 }
 
 #[test_only]
-fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {
     atomic_word_fetch_add(&core_passes, 1);
     let mut seen: usize = atomic_word_load(&core_keys_seen);
     if (atomic_word_load(&core_keys) == seen) { return; }
@@ -96,13 +96,13 @@ fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
 const SOC_DTB_ADDRESS: usize = 0x20200000;
 
 #[test_only]
-fn soc_dtb() -> FdtBlob !{unsafe} {
+fn soc_dtb() -> FdtBlob {
     // The runner puts a whole tree there, and nobody writes the flash.
     return unsafe { fdt_blob_at(SOC_DTB_ADDRESS) };
 }
 
 #[test_only]
-fn soc_dtb_check() !{unsafe} {
+fn soc_dtb_check() {
     let mut tree: FdtBlob = soc_dtb();
     let mut uart_source: usize = 0;
     match fdt_find_compatible_one_cell_interrupt(tree, bs"ns16550a") {
@@ -136,7 +136,7 @@ fn soc_dtb_check() !{unsafe} {
 }
 
 // core_probe.S.
-extern fn core_stack_descend(sp: usize, low: usize) !{unsafe};
+extern fn core_stack_descend(sp: usize, low: usize) !{};
 
 // GitHub issue #2501: overflow the stack that the DTB in the flash window asks
 // for, down to the middle of its guard page: 1 is the boot stack, from where it
@@ -144,7 +144,7 @@ extern fn core_stack_descend(sp: usize, low: usize) !{unsafe};
 // stack takes the lowest free one. The trap must end in the overflow report, so
 // a return is the failure.
 #[test_only]
-fn stack_overflow_asked() !{unsafe} {
+fn stack_overflow_asked() {
     let mut tree: FdtBlob = soc_dtb();
     let FdtDeviceRegionResult::Found(node) =
         fdt_find_compatible_reg(tree, bs"takibi-test,stack-overflow") else {
@@ -175,7 +175,7 @@ fn stack_overflow_asked() !{unsafe} {
 
 // Create processes until one is refused.
 #[test_only]
-fn stack_fill() -> usize !{unsafe} {
+fn stack_fill() -> usize {
     let mut made: usize = 0;
     while (made < 100000) {
         match kernel_process_init_create() {
@@ -187,7 +187,7 @@ fn stack_fill() -> usize !{unsafe} {
 }
 
 #[test_only]
-fn records_live() -> usize !{unsafe} {
+fn records_live() -> usize {
     let mut seen: usize = 0;
     let mut cursor = scheduled_process_first_slot();
     while (seen < 100000) {
@@ -227,7 +227,7 @@ fn stack_expect(ok: bool, what: *u8) -> bool {
 // pages and 7 records each, that the process record pool keeps, and 7 are the
 // parked stack.
 #[test_only]
-fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool !{unsafe} {
+fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool {
     let total: usize = page_allocator_total_count();
     let live: usize = page_allocator_live_count();
     let (open, taken) = stack_window_counts();
@@ -279,7 +279,7 @@ fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool !{unsafe} {
 }
 
 #[test_only]
-fn main(hartid: usize, dtb: usize) !{unsafe} {
+fn main(hartid: usize, dtb: usize) {
     let mut phase = boot_phase_mint();
     kernel_platform_boot_start(phase);
     // No report of this root reads the sampler.

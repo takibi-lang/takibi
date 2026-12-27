@@ -31,13 +31,13 @@ use "kernel/platform/soc_i9/timer.tkb";
 
 // GitHub issue #2692: the platform fills the boot memory map and the kernel
 // applies it. noinline: the map stays off the boot function's frame.
-private noinline fn soc_i9_boot_memory_apply() !{logs, unsafe} {
+private noinline fn soc_i9_boot_memory_apply() !{logs} {
     let mut memory: BootMemoryMap;
     let detected: BootMemoryResult = platform_memory_detect(&memory);
     kernel_boot_memory_apply(detected, &memory, platform_boot_source());
 }
 
-fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{logs, unsafe} {
+fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{logs} {
     match fdt_find_timebase_frequency(boot_dtb()) {
         FdtTimebaseResult::Found(hz) => { soc_i9_timebase_record(phase, hz as u64); }
         // No console yet: the runner's timeout reports it.
@@ -54,7 +54,7 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{logs, unsafe} {
 }
 
 // No network device (net_absent.tkb). The two keys are set before any process.
-fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) !{unsafe} {
+fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) {
     tcp_isn_key_init(phase, platform_boot_seed());
     random_key_init(phase, platform_boot_seed());
 }

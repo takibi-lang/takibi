@@ -16,7 +16,7 @@ fn uart_print_hex8(n: i32) {
     }
 }
 
-fn strlen(s: *u8) isize !{unsafe} {
+fn strlen(s: *u8) isize {
     let mut n: isize = 0;
     // The callers pass text that ends in a NUL.
     while (unsafe { *s } != 0) {
@@ -27,7 +27,7 @@ fn strlen(s: *u8) isize !{unsafe} {
 }
 
 // Unsafe: the caller shows that `data` is the first of `len` readable bytes.
-unsafe fn crc8(data: *u8, len: isize) u8 !{unsafe} {
+unsafe fn crc8(data: *u8, len: isize) u8 {
     let mut crc: u8 = 0;
     for i in 0..<len {
         crc = crc ^ unsafe { *(data + i) };
@@ -42,7 +42,7 @@ unsafe fn crc8(data: *u8, len: isize) u8 !{unsafe} {
     return crc;
 }
 
-fn test_crc8() !{unsafe} {
+fn test_crc8() {
     let s: *u8 = "123456789";
     // strlen counted the bytes of this literal.
     let result: i32 = unsafe { crc8(s, strlen(s)) } as i32;

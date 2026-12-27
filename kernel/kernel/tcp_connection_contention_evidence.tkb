@@ -28,13 +28,13 @@ private let mut tcp_owner_probe_seen: PeerTally;
 private let mut tcp_owner_probe_done: PeerTally;
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn tcp_connection_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn tcp_connection_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&tcp_owner_probe_armed) == 1 &&
            peer_tally_count(&tcp_owner_probe_done, cpu) != atomic_word_load(&tcp_owner_probe_sequence);
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn tcp_connection_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn tcp_connection_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (peer_tally_is_peer(&tcp_owner_probe_done, cpu) == false) { return; }
     let sequence: usize = atomic_word_load(&tcp_owner_probe_sequence);
     if (peer_tally_count(&tcp_owner_probe_done, cpu) == sequence) { return; }
@@ -62,7 +62,7 @@ fn tcp_connection_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize})
     peer_tally_set(&tcp_owner_probe_done, cpu, sequence);
 }
 
-private fn tcp_owner_probe_run_phase(phase: usize, online: usize) -> bool !{unsafe} {
+private fn tcp_owner_probe_run_phase(phase: usize, online: usize) -> bool {
     atomic_word_store(&tcp_owner_probe_phase, phase);
     peer_tally_reset(&tcp_owner_probe_seen, online);
     let sequence: usize = atomic_word_load(&tcp_owner_probe_sequence) + 1;
@@ -77,7 +77,7 @@ private fn tcp_owner_probe_run_phase(phase: usize, online: usize) -> bool !{unsa
 // "every-peer" when each peer saw the phase's expected answer, else the
 // number that did; the line is in a view shared by targets whose core
 // counts may differ.
-private fn tcp_owner_probe_put_seen(seen: usize, peers: usize) !{unsafe} {
+private fn tcp_owner_probe_put_seen(seen: usize, peers: usize) {
     if (seen == peers) {
         kernel_boot_log("every-peer");
     } else {
@@ -87,7 +87,7 @@ private fn tcp_owner_probe_put_seen(seen: usize, peers: usize) !{unsafe} {
     }
 }
 
-fn tcp_connection_contention_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsafe} {
+fn tcp_connection_contention_probe(ready: borrow NetRxCanAcquire[net]) -> bool {
     static_assert(KERNEL_ACTIVE_CORES >= 2,
                   "TCP connection contention evidence requires one peer");
     let online: usize = kernel_online_core_count();
@@ -178,7 +178,7 @@ private fn tcp_pin_cost_report(sample: usize, pin_ticks: i64,
 // unmask); `daif` is the same pair as it was before #920 (mrs DAIF, msr
 // DAIFSet/DAIFClr), with the same irqsoff hooks. Both from IRQs enabled.
 // Observations, not limits.
-private fn irq_mask_cost_pmr() -> i64 !{unsafe} {
+private fn irq_mask_cost_pmr() -> i64 {
     let start: i64 = tcp_pin_cost_clock();
     for round: usize in 0..<4096 {
         let flags: usize = mutex_irq_save();
@@ -203,7 +203,7 @@ private inline fn irq_cost_unmask(mask: sink IrqCostMask[0]) !{restores_saved_ir
     if (irq_cost_word(mask) == 0) { irq_cpu_unmask(); }
 }
 
-private fn irq_mask_cost_daif() -> i64 !{unsafe} {
+private fn irq_mask_cost_daif() -> i64 {
     let start: i64 = tcp_pin_cost_clock();
     for round: usize in 0..<4096 {
         let mask = irq_cost_mask();
@@ -217,7 +217,7 @@ private fn irq_mask_cost_daif() -> i64 !{unsafe} {
 // GitHub issue #958: `pmr` and `daif` run with the standing irqsoff
 // sampler paused, so they keep #920's meaning; `sampled` is the `pmr` pair
 // again with the sampler on, which is what every pair in the boot pays.
-private fn irq_mask_cost_report(sample: usize) !{unsafe} {
+private fn irq_mask_cost_report(sample: usize) {
     let sampled: i64 = irq_mask_cost_pmr();
     irqsoff_standing_pause(true);
     let pmr: i64 = irq_mask_cost_pmr();
@@ -238,7 +238,7 @@ private fn irq_mask_cost_report(sample: usize) !{unsafe} {
 
 must_use variant TcpPinCostEvidence { Failed; Complete; }
 
-fn tcp_pin_cost_evidence(ready: borrow NetRxCanAcquire[net]) -> TcpPinCostEvidence !{unsafe} {
+fn tcp_pin_cost_evidence(ready: borrow NetRxCanAcquire[net]) -> TcpPinCostEvidence {
     let first = match tcp_connection_alloc() {
         TcpConnectionAllocResult::Full => { return TcpPinCostEvidence::Failed; }
         TcpConnectionAllocResult::Allocated(owner) => { owner }
@@ -340,8 +340,7 @@ private let mut tcp_pool_cost_round: AtomicWord;
 private let mut tcp_pool_cost_go: AtomicWord;
 private let mut tcp_pool_cost_mode: AtomicWord;
 
-private fn tcp_pool_cost_work(cpu: {0..<KERNEL_MAX_CORES as usize}, mode: usize)
-        !{unsafe} {
+private fn tcp_pool_cost_work(cpu: {0..<KERNEL_MAX_CORES as usize}, mode: usize) {
     let mut completed: usize = 0;
     let mut ticks: i64 = 0;
     if (mode == 0) {
@@ -371,7 +370,7 @@ private fn tcp_pool_cost_work(cpu: {0..<KERNEL_MAX_CORES as usize}, mode: usize)
     atomic_word_store(&tcp_pool_cost_mailboxes[cpu].completed, completed);
 }
 
-fn tcp_pool_cost_secondary_poll(raw_cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn tcp_pool_cost_secondary_poll(raw_cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (raw_cpu >= KERNEL_MAX_CORES || raw_cpu == 0) { return; }
     let cpu: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
     let round: usize = atomic_word_load(&tcp_pool_cost_round);
@@ -397,7 +396,7 @@ must_use variant TcpPoolCostResult { Failed; Measured(usize); }
 // Wake-and-recheck rendezvous, bounded by peer timer progress. Failure
 // retains connections: it never frees storage a late participant may use.
 private fn tcp_pool_cost_parallel(round: usize, mode: usize, online: usize)
-        -> TcpPoolCostResult !{unsafe} {
+        -> TcpPoolCostResult {
     atomic_word_store(&tcp_pool_cost_mode, mode);
     atomic_word_store(&tcp_pool_cost_round, round);
     let mut peer_ticks: [usize; KERNEL_MAX_CORES];
@@ -452,7 +451,7 @@ struct TcpPoolCostSample {
 }
 private let mut tcp_pool_cost_samples: [TcpPoolCostSample; 3];
 
-fn tcp_pool_cost_evidence(ready: borrow NetRxCanAcquire[net]) -> TcpPinCostEvidence !{unsafe} {
+fn tcp_pool_cost_evidence(ready: borrow NetRxCanAcquire[net]) -> TcpPinCostEvidence {
     let online: usize = kernel_online_core_count();
     if (online < 2 || online > KERNEL_MAX_CORES) { return TcpPinCostEvidence::Failed; }
     for cpu: usize in 0..<KERNEL_MAX_CORES {
@@ -504,7 +503,7 @@ fn tcp_pool_cost_evidence(ready: borrow NetRxCanAcquire[net]) -> TcpPinCostEvide
 
 // Compare paired layouts in alternating order, keeping the global pool lock,
 // one-chunk validation path and payload-free work identical.
-fn pin_sharing_evidence() -> TcpPinCostEvidence !{unsafe} {
+fn pin_sharing_evidence() -> TcpPinCostEvidence {
     let baseline: usize = page_allocator_live_count();
     match pin_sharing_setup() {
         PinSharingSetupResult::NoMemory => { return TcpPinCostEvidence::Failed; }

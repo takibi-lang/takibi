@@ -30,7 +30,7 @@ let mut compares: AtomicWord;
 
 // Unsafe: the caller shows that `a` and `b` are each the first of `n` readable
 // bytes.
-noinline unsafe fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} !{unsafe} {
+noinline unsafe fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} {
     atomic_word_fetch_add(&compares, 1);
     for i: usize in 0..<n {
         if (unsafe { a[i as isize] } != unsafe { b[i as isize] }) {
@@ -41,7 +41,7 @@ noinline unsafe fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} !{unsafe} 
 }
 
 // Unsafe: the caller shows that `a` and `b` each point to a writable byte.
-unsafe fn test_memcmp(a: *u8, b: *u8) !{unsafe} {
+unsafe fn test_memcmp(a: *u8, b: *u8) {
     let same: i32 = unsafe { memcmp(a, b, 1) };
     unsafe { b[0] = 'z'; }
     let differ: i32 = unsafe { memcmp(a, b, 1) };
@@ -54,7 +54,7 @@ unsafe fn test_memcmp(a: *u8, b: *u8) !{unsafe} {
     uart_puts("\r\n");
 }
 
-fn test_mem() !{unsafe} {
+fn test_mem() {
     uart_puts("=== memset/memcpy test ===\r\n");
 
     let mut buf_a: [u8; 5];

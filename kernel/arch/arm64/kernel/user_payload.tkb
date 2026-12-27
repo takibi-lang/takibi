@@ -34,7 +34,7 @@ extern fn scheduler_probe_run(asid_va: borrow *u8, asid_marker: usize,
     -> usize;
 extern fn busy_spin_asm(count: usize);
 // Safe for every value: it counts down in one register.
-inline fn busy_spin(count: usize) !{unsafe} {
+inline fn busy_spin(count: usize) {
     unsafe { busy_spin_asm(count); }
 }
 extern fn user_payload_readv_invalid_tail(fd: usize, output: borrow *u8,
@@ -44,15 +44,15 @@ extern fn user_payload_readv_invalid_tail(fd: usize, output: borrow *u8,
 extern fn sigchld_probe_arm(record: usize);
 extern fn sigchld_probe_handler_address_asm() -> usize;
 // Safe, with the next two: each gives the address of a label.
-inline fn sigchld_probe_handler_address() -> usize !{unsafe} {
+inline fn sigchld_probe_handler_address() -> usize {
     return unsafe { sigchld_probe_handler_address_asm() };
 }
 extern fn sigchld_probe_restorer_address_asm() -> usize;
-inline fn sigchld_probe_restorer_address() -> usize !{unsafe} {
+inline fn sigchld_probe_restorer_address() -> usize {
     return unsafe { sigchld_probe_restorer_address_asm() };
 }
 extern fn altstack_probe_handler_address_asm() -> usize;
-inline fn altstack_probe_handler_address() -> usize !{unsafe} {
+inline fn altstack_probe_handler_address() -> usize {
     return unsafe { altstack_probe_handler_address_asm() };
 }
 extern fn shared_probe_mmap_asm(length: usize, prot: usize, flags: usize) -> usize;
@@ -60,12 +60,12 @@ extern fn file_probe_mmap_asm(address: usize, length: usize, prot: usize, flags:
                               fd: usize, offset: usize) -> usize;
 // Safe for every argument without MAP_FIXED: a new mapping never replaces one
 // that the program has. A caller that wants MAP_FIXED says `unsafe` itself.
-inline fn shared_probe_mmap(length: usize, prot: usize, flags: usize) -> usize !{unsafe} {
+inline fn shared_probe_mmap(length: usize, prot: usize, flags: usize) -> usize {
     if ((flags & MAP_FIXED_FLAG) != 0) { return EINVAL_RC; }
     return unsafe { shared_probe_mmap_asm(length, prot, flags) };
 }
 inline fn file_probe_mmap(address: usize, length: usize, prot: usize, flags: usize,
-                          fd: usize, offset: usize) -> usize !{unsafe} {
+                          fd: usize, offset: usize) -> usize {
     if ((flags & MAP_FIXED_FLAG) != 0) { return EINVAL_RC; }
     return unsafe { file_probe_mmap_asm(address, length, prot, flags, fd, offset) };
 }
@@ -139,7 +139,7 @@ const SI_USER: usize = 0;
  * old flat-blob mechanism, nothing depends on this being the first
  * function in the file's .text section anymore. Named for `-e
  * initial_user_payload` on the link line regardless. */
-fn initial_user_payload() !{unsafe} {
+fn initial_user_payload() {
     /* GitHub issue #241: this payload used to always be the very first
      * (pid 1) process the kernel created, so its own clone()'d child was
      * always exactly pid 2 -- now launched as an ordinary external command
@@ -1402,7 +1402,7 @@ fn initial_user_payload() !{unsafe} {
 // killed while Ready on this CPU, so this core's yield resumes it through
 // the selected EL0 restore. Its fatal exit reaps the inherited connections
 // on the reserved continuation slot. The parent keeps its own references.
-fn selected_fatal_connection_probe() !{unsafe} {
+fn selected_fatal_connection_probe() {
     let mut saved: [u8; 8];
     for index: usize in 0..<8 { saved[index] = 0; }
     fail_if(src_loc(), unsafe { svc5(123, 0, 8, saved as *u8 as usize, 0, 0) } != 8);
@@ -1423,7 +1423,7 @@ fn selected_fatal_connection_probe() !{unsafe} {
     fail_if(src_loc(), el0_setaffinity(0, saved as []u8) != 0);
 }
 
-fn free_blocks_by_mkdir() -> usize !{unsafe} {
+fn free_blocks_by_mkdir() -> usize {
     let mut probe_path: [u8; 11];
     let probe_stem: []const u8 = bs"/trunc-pA";
     for byte: usize in 0..<9 { probe_path[byte] = probe_stem[byte]; }
@@ -1458,12 +1458,12 @@ fn free_blocks_by_mkdir() -> usize !{unsafe} {
 // do not read it and the probe runs under qemu-aarch64 too.
 const SIGINFO_UNDEFINED: usize = 0xFFFFFFFFFFFFFFFF;
 
-fn sigchld_siginfo_probe_alone() !{unsafe} {
+fn sigchld_siginfo_probe_alone() {
     sigchld_siginfo_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-fn sigchld_siginfo_probe() !{unsafe} {
+fn sigchld_siginfo_probe() {
     let mut record: [u8; 40];
     for index: usize in 0..<40 { record[index] = 0; }
     let record_base: *u8 = record as *u8;
@@ -1576,16 +1576,16 @@ const ALTSTACK_FRAME_SIZE: usize = 4688;
 const EPERM_RC: usize = 0xFFFFFFFFFFFFFFFF;
 const ENOMEM_RC: usize = 0xFFFFFFFFFFFFFFF4;
 
-fn sigaltstack_probe_alone() !{unsafe} {
+fn sigaltstack_probe_alone() {
     sigaltstack_probe(false);
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-fn altstack_probe_install(stack: borrow [u8; 24..]) -> usize !{unsafe} {
+fn altstack_probe_install(stack: borrow [u8; 24..]) -> usize {
     return unsafe { svc5(SIGALTSTACK_SYSCALL, (stack as *u8) as usize, 0, 0, 0, 0) };
 }
 
-fn sigaltstack_probe(check_reserved: bool) !{unsafe} {
+fn sigaltstack_probe(check_reserved: bool) {
     let mut alt: [u8; ALTSTACK_PROBE_SIZE];
     let mut fill: u8 = 0;
     if (check_reserved) { fill = 0xA5; }
@@ -1723,7 +1723,7 @@ fn altstack_probe_expect_reserved_zero(alt: borrow [u8; ALTSTACK_PROBE_SIZE..],
 // Linux's do_sigaltstack, on_sig_stack and signal_setup_done: delivery
 // disarms the stack, so the handler sees none and may set one, and
 // rt_sigreturn puts back the stack its frame recorded.
-fn sigaltstack_autodisarm_probe() !{unsafe} {
+fn sigaltstack_autodisarm_probe() {
     let mut alt: [u8; ALTSTACK_PROBE_SIZE];
     for index: usize in 0..<ALTSTACK_PROBE_SIZE { alt[index] = 0; }
     let alt_base: usize = alt as *u8 as usize;
@@ -1749,7 +1749,7 @@ fn sigaltstack_autodisarm_probe() !{unsafe} {
 }
 
 // No alternate stack, and SIGUSR1 back to SIG_DFL.
-fn altstack_probe_reset() !{unsafe} {
+fn altstack_probe_reset() {
     let mut stack: [u8; 24];
     payload_altstack_build(stack as []u8, 0, SS_DISABLE, 0);
     let stack_base: *u8 = stack as *u8;
@@ -1767,7 +1767,7 @@ fn altstack_probe_set(base: *u8, offset: usize, sp: usize, flags: usize,
     payload_write_u64(base, offset + 16, size);
 }
 
-private fn altstack_probe_expect_guarded_query(alt_base: usize) !{unsafe} {
+private fn altstack_probe_expect_guarded_query(alt_base: usize) {
     let mut guarded: [u8; 40];
     for index: usize in 0..<40 { guarded[index] = 0xA5; }
     let output: *u8 = guarded[8..<32] as *u8;
@@ -1782,7 +1782,7 @@ private fn altstack_probe_expect_guarded_query(alt_base: usize) !{unsafe} {
 }
 
 fn altstack_probe_expect_query(output: borrow uninit [u8; 24..], sp: usize,
-        flags: usize, size: usize) !{unsafe} ensures init(output[0..<24]) {
+        flags: usize, size: usize) ensures init(output[0..<24]) {
     payload_altstack_build(output, 0xAA, 0xAAAA, 0xAA);
     let base: *u8 = output[0..<24] as *u8;
     fail_if(src_loc(), unsafe { svc5(SIGALTSTACK_SYSCALL, 0, (base as usize), 0, 0, 0) } != 0);
@@ -1799,7 +1799,7 @@ fn altstack_probe_on(sp: usize, alt_base: usize) -> bool {
 
 // SIGUSR1's handler, with SA_SIGINFO, SA_RESTORER and `flags`, sent to
 // this process; it runs at the kill's return.
-fn altstack_probe_raise(flags: usize) !{unsafe} {
+fn altstack_probe_raise(flags: usize) {
     let mut action: [u8; 32];
     payload_put_u64(action[0..<8], altstack_probe_handler_address());
     payload_put_u64(action[8..<16], SA_SIGINFO | SA_RESTORER | flags);
@@ -1844,8 +1844,7 @@ const MAP_PRIVATE_ANONYMOUS: usize = 0x22;
 const SHARED_PROBE_LENGTH: usize = 8192;
 
 // ru_utime plus ru_stime, in microseconds.
-fn rusage_total(output: borrow uninit [u8; 144..], who: usize) -> usize
-        !{unsafe} ensures init(output[0..<144]) {
+fn rusage_total(output: borrow uninit [u8; 144..], who: usize) -> usize ensures init(output[0..<144]) {
     if (unsafe { svc5(GETRUSAGE_SYSCALL, who, output as *u8 as usize, 0, 0, 0) } != 0) {
         fail_halt_at(src_loc());
     }
@@ -1857,7 +1856,7 @@ fn rusage_total(output: borrow uninit [u8; 144..], who: usize) -> usize
 
 // Spin in user mode and in the kernel until this process's time moves, for at
 // most ten seconds of the monotonic clock.
-fn rusage_burn_until_charged() !{unsafe} {
+fn rusage_burn_until_charged() {
     let mut usage: [u8; 144];
     let mut now: [u8; 16];
     let start_total: usize = rusage_total(usage as []u8, 0);
@@ -1870,12 +1869,12 @@ fn rusage_burn_until_charged() !{unsafe} {
     }
 }
 
-fn shared_mapping_probe_alone() !{unsafe} {
+fn shared_mapping_probe_alone() {
     shared_mapping_probe(false);
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-fn shared_mapping_probe(check_wait4_zero_fill: bool) !{unsafe} {
+fn shared_mapping_probe(check_wait4_zero_fill: bool) {
     // Neither shared nor private is EINVAL.
     fail_if(src_loc(), shared_probe_mmap(SHARED_PROBE_LENGTH, PROT_READ_WRITE, 0x20) != EINVAL_RC);
     let shared: usize = shared_probe_mmap(SHARED_PROBE_LENGTH, PROT_READ_WRITE,
@@ -2010,12 +2009,12 @@ const MADV_NOHUGEPAGE: usize = 15;
 const REGION_SHARED_LENGTH: usize = 0x200000;
 const REGION_PRIVATE_LENGTH: usize = 0x800000;
 
-fn mmap_region_probe_alone() !{unsafe} {
+fn mmap_region_probe_alone() {
     mmap_region_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-fn mmap_region_probe() !{unsafe} {
+fn mmap_region_probe() {
     let shared: usize = shared_probe_mmap(REGION_SHARED_LENGTH, PROT_READ_WRITE,
                                           MAP_SHARED_ANONYMOUS);
     fail_if(src_loc(), shared >= 0xFFFFFFFFFFFFF000 || shared % 4096 != 0);
@@ -2123,7 +2122,7 @@ const FILE_MMAP_LENGTH: usize = 8296;
 // movz w0, #0x2371; ret
 const FILE_MMAP_CODE: usize = 0xD65F03C052846E20;
 
-fn file_mmap_probe_alone() !{unsafe} {
+fn file_mmap_probe_alone() {
     file_mmap_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
@@ -2134,7 +2133,7 @@ fn file_mmap_word(offset: usize) -> usize {
     return 0x2371000000 + offset;
 }
 
-fn file_mmap_probe() !{unsafe} {
+fn file_mmap_probe() {
     let path: []const u8 = bs"mmap-probe\0";
     let made: usize = el0_openat(FILE_MMAP_CWD, path, O_CREAT_TRUNC_RDWR, 0x1A4);
     fail_if(src_loc(), made >= 64);
@@ -2247,18 +2246,18 @@ const MAPS_PAGE: usize = 4096;
 const MAPS_LENGTH: usize = 0x100000;
 const MAPS_NO_FD: usize = 0xFFFFFFFFFFFFFFFF;
 
-fn maps_probe_alone() !{unsafe} {
+fn maps_probe_alone() {
     maps_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
 // Whether a syscall may read a path from `address`, or write a time to it.
-private fn maps_probe_allows(address: usize, write: bool) -> bool !{unsafe} {
+private fn maps_probe_allows(address: usize, write: bool) -> bool {
     if (write) { return unsafe { svc5(CLOCK_GETTIME_SYSCALL, 1, address, 0, 0, 0) } != EFAULT_RC; }
     return unsafe { svc5(56, FILE_MMAP_CWD, address, 0, 0, 0) } != EFAULT_RC;
 }
 
-private fn maps_probe_child(child: usize, status: usize) !{unsafe} {
+private fn maps_probe_child(child: usize, status: usize) {
     fail_if(src_loc(), child >= 0x8000000000000000);
     let mut word: [u8; 8];
     payload_put_u64(word[0..<8], 0xFF);
@@ -2269,7 +2268,7 @@ private fn maps_probe_child(child: usize, status: usize) !{unsafe} {
     fail_if(src_loc(), (payload_read_u64(base, 0) & 0xFFFFFF7F) != status);
 }
 
-fn maps_probe() !{unsafe} {
+fn maps_probe() {
     // A thread's stack: a reservation, and all of it but the first page made
     // usable before anything touches it.
     let own: usize = shared_probe_mmap(MAPS_LENGTH, 0, MAP_PRIVATE_ANONYMOUS);
@@ -2396,19 +2395,19 @@ const THREAD_SIGNAL_WAITS: usize = 9;
 const THREAD_IGNORED: usize = 10;
 const SIGPIPE: usize = 13;
 
-private inline fn thread_word(address: usize) -> usize !{unsafe} {
+private inline fn thread_word(address: usize) -> usize {
     return payload_read_u64(unsafe { address as *u8 }, 0) & 0xFFFFFFFF;
 }
 
-private inline fn thread_put(block: usize, offset: usize, value: usize) !{unsafe} {
+private inline fn thread_put(block: usize, offset: usize, value: usize) {
     payload_write_u64(unsafe { block as *u8 }, offset, value);
 }
 
-private inline fn thread_get(block: usize, offset: usize) -> usize !{unsafe} {
+private inline fn thread_get(block: usize, offset: usize) -> usize {
     return payload_read_u64(unsafe { block as *u8 }, offset);
 }
 
-private fn thread_nap(milliseconds: usize) !{unsafe} {
+private fn thread_nap(milliseconds: usize) {
     let mut time: [u8; 16];
     payload_put_u64(time[0..<8], 0);
     payload_put_u64(time[8..<16], milliseconds * 1000000);
@@ -2416,7 +2415,7 @@ private fn thread_nap(milliseconds: usize) !{unsafe} {
 }
 
 // The thread that thread_probe_clone made; `block` is its own.
-fn thread_probe_run(block: usize) -> usize !{unsafe} {
+fn thread_probe_run(block: usize) -> usize {
     let shared: usize = block & ~(4095 as usize);
     let index: usize = (block & 4095) / THREAD_BLOCK;
     let operation: usize = thread_get(block, THREAD_OPERATION);
@@ -2492,7 +2491,7 @@ fn thread_probe_run(block: usize) -> usize !{unsafe} {
     return 0;
 }
 
-private fn thread_probe_start(shared: usize, index: usize, operation: usize) -> usize !{unsafe} {
+private fn thread_probe_start(shared: usize, index: usize, operation: usize) -> usize {
     let block: usize = shared + index * THREAD_BLOCK;
     let word: usize = shared + THREAD_TID_WORDS + 8 * index;
     thread_put(block, THREAD_OPERATION, operation);
@@ -2507,7 +2506,7 @@ private fn thread_probe_start(shared: usize, index: usize, operation: usize) -> 
 }
 
 // As pthread_join: the kernel clears the tid word and wakes who waits for it.
-private fn thread_probe_join(shared: usize, index: usize) !{unsafe} {
+private fn thread_probe_join(shared: usize, index: usize) {
     let word: usize = shared + THREAD_TID_WORDS + 8 * index;
     let mut tid: usize = thread_word(word);
     while (tid != 0) {
@@ -2516,18 +2515,18 @@ private fn thread_probe_join(shared: usize, index: usize) !{unsafe} {
     }
 }
 
-private fn thread_probe_area() -> usize !{unsafe} {
+private fn thread_probe_area() -> usize {
     let shared: usize = shared_probe_mmap(THREAD_AREA, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS);
     fail_if(src_loc(), shared >= 0xFFFFFFFFFFFFF000);
     return shared;
 }
 
-fn thread_probe_alone() !{unsafe} {
+fn thread_probe_alone() {
     thread_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-fn thread_probe() !{unsafe} {
+fn thread_probe() {
     let shared: usize = thread_probe_area();
     let word: usize = shared + THREAD_WORD;
     let other: usize = word + 8;
@@ -2662,12 +2661,12 @@ fn thread_probe() !{unsafe} {
 
 /* GitHub issue #2375: a signal for one thread, a name for each, and
  * membarrier. The same program answers the same on host Linux. */
-fn thread_signal_probe_alone() !{unsafe} {
+fn thread_signal_probe_alone() {
     thread_signal_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-fn thread_signal_probe() !{unsafe} {
+fn thread_signal_probe() {
     let shared: usize = thread_probe_area();
     let word: usize = shared + THREAD_WORD;
     let my_pid: usize = svc5_plain(172, 0, 0, 0, 0, 0);
@@ -2747,7 +2746,7 @@ fn thread_signal_probe() !{unsafe} {
 // What qemu-user does in another way: the process lives until the last thread
 // has ended, with the status of the first one; and to ignore a signal discards
 // one that a thread has pending for itself (POSIX, Linux's do_sigaction).
-fn thread_kernel_probe() !{unsafe} {
+fn thread_kernel_probe() {
     let shared: usize = thread_probe_area();
     let flag: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
     fail_if(src_loc(), flag >= 0xFFFFFFFFFFFFF000);
@@ -2786,7 +2785,7 @@ fn thread_kernel_probe() !{unsafe} {
 // MADV_REMOVE on a private mapping are EINVAL (madvise_behavior_valid,
 // madvise_remove), a range with an unmapped page is ENOMEM; and this
 // kernel's own limit, a mapping larger than the 224 MiB region is ENOMEM.
-fn mmap_region_kernel_probe() !{unsafe} {
+fn mmap_region_kernel_probe() {
     let own: usize = shared_probe_mmap(8192, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS);
     fail_if(src_loc(), own >= 0xFFFFFFFFFFFFF000);
     fail_if(src_loc(), unsafe { svc5(MADVISE_SYSCALL, own, 4096, 1000, 0, 0) } != EINVAL_RC);
@@ -2818,13 +2817,13 @@ const CLOCK_GETTIME_SYSCALL: usize = 113;
 const REALTIME_PROBE_SLEEP_NS: usize = 20000000;
 const REALTIME_PROBE_MIN_NS: usize = 10000000;
 
-fn realtime_clock_probe_alone() !{unsafe} {
+fn realtime_clock_probe_alone() {
     realtime_clock_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
 // One clock as nanoseconds; fails the probe on an error or a bad timespec.
-fn realtime_probe_read_ns(clock: usize) -> usize !{unsafe} {
+fn realtime_probe_read_ns(clock: usize) -> usize {
     let mut bytes: [u8; 32];
     for index: usize in 0..<32 { bytes[index] = 0xAD; }
     payload_clock(src_loc(), clock, bytes[8..<24]);
@@ -2837,7 +2836,7 @@ fn realtime_probe_read_ns(clock: usize) -> usize !{unsafe} {
     return seconds * 1000000000 + nanos;
 }
 
-fn realtime_clock_probe() !{unsafe} {
+fn realtime_clock_probe() {
     let real_before: usize = realtime_probe_read_ns(0);
     let mono_before: usize = realtime_probe_read_ns(1);
     fail_if(src_loc(), real_before < 1000000000 * 1000000000);
@@ -2875,7 +2874,7 @@ const ITIMER_SET_SYSCALL: usize = 103;
 const SIGALRM: usize = 14;
 const ITIMER_WHICH_REAL: usize = 0;
 
-fn itimer_probe_alone() !{unsafe} {
+fn itimer_probe_alone() {
     itimer_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
@@ -2896,8 +2895,7 @@ fn itimer_probe_us(time: borrow [const u8; 16..]) -> usize {
 }
 
 // The caller's ITIMER_REAL as (interval, remaining) microseconds.
-fn itimer_probe_get(output: borrow uninit [u8; 32..]) -> (usize, usize)
-        !{unsafe} ensures init(output[0..<32]) {
+fn itimer_probe_get(output: borrow uninit [u8; 32..]) -> (usize, usize) ensures init(output[0..<32]) {
     for byte: usize in 0..<32 { output[byte] = 0xFF; }
     let base: *u8 = output[0..<32] as *u8;
     fail_if(src_loc(), unsafe { svc5(GETITIMER_SYSCALL, ITIMER_WHICH_REAL, (base as usize), 0, 0, 0) } != 0);
@@ -2905,13 +2903,13 @@ fn itimer_probe_get(output: borrow uninit [u8; 32..]) -> (usize, usize)
 }
 
 // setitimer(ITIMER_REAL) with both values.
-fn itimer_probe_swap(value: borrow [u8; 32..], old: borrow [u8; 32..]) -> usize !{unsafe} {
+fn itimer_probe_swap(value: borrow [u8; 32..], old: borrow [u8; 32..]) -> usize {
     return unsafe { svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, (value as *u8) as usize,
                 (old as *u8) as usize, 0, 0) };
 }
 
 // rt_sigtimedwait for SIGALRM alone, at most `seconds`.
-fn itimer_probe_wait(seconds: usize) -> usize !{unsafe} {
+fn itimer_probe_wait(seconds: usize) -> usize {
     let mut set: [u8; 8];
     payload_put_u64(set[0..<8], 1 << (SIGALRM - 1));
     let set_base: *u8 = set as *u8;
@@ -2922,7 +2920,7 @@ fn itimer_probe_wait(seconds: usize) -> usize !{unsafe} {
     return unsafe { svc5(137, ptr_of(set_base, 0), 0, ptr_of(timeout_base, 0), 8, 0) };
 }
 
-fn itimer_probe() !{unsafe} {
+fn itimer_probe() {
     let mut value: [u8; 32];
     let mut old: [u8; 48];
     for index: usize in 0..<48 { old[index] = 0xA5; }
@@ -3015,7 +3013,7 @@ fn itimer_probe() !{unsafe} {
 // The kernel reports uptime and the allocator's memory counts, and clears
 // the fields it does not track. Keep sentinels outside the 112-byte result
 // to check the extent of that write.
-fn sysinfo_kernel_probe() !{unsafe} {
+fn sysinfo_kernel_probe() {
     let mut output: [u8; 128];
     for index: usize in 0..<128 { output[index] = 0xFF; }
     let base: *u8 = output as *u8;
@@ -3039,7 +3037,7 @@ fn sysinfo_kernel_probe() !{unsafe} {
 
 // This kernel reports CPU times and clears unaccounted fields. The host
 // Linux probe cannot require zeros for fields such as minor faults.
-fn rusage_kernel_probe() !{unsafe} {
+fn rusage_kernel_probe() {
     let mut output: [u8; 160];
     for index: usize in 0..<160 { output[index] = 0xFF; }
     let base: *u8 = output as *u8;
@@ -3050,7 +3048,7 @@ fn rusage_kernel_probe() !{unsafe} {
 }
 
 // Keep 1024 bytes queued between calls so neither cursor resets to zero.
-fn pipe_wrap_kernel_probe() !{unsafe} {
+fn pipe_wrap_kernel_probe() {
     let mut bytes: [u8; 3088];
     for index: usize in 0..<3088 { bytes[index] = 0xAD; }
     let fds = bytes[8..<16];
@@ -3093,7 +3091,7 @@ fn pipe_wrap_kernel_probe() !{unsafe} {
 
 // Keep eight canary bytes on either side of the 128-byte AArch64 stat.
 private fn payload_stat_check_extent(directory: usize, path: usize, expected_mode: usize,
-        expected_size: usize, expected_sectors: usize) !{unsafe} {
+        expected_size: usize, expected_sectors: usize) {
     let mut bytes: [u8; 144];
     for index: usize in 0..<144 { bytes[index] = 0xAD; }
     let output = bytes[8..<136];
@@ -3117,7 +3115,7 @@ private fn payload_stat_check_extent(directory: usize, path: usize, expected_mod
 // ext2 (0xEF53, 1 KiB blocks, counts within each other) and procfs
 // (0x9FA0), and openat and mkdirat apply the umask to the new inode's mode,
 // as Linux's vfs_create and vfs_mkdir do.
-fn statfs_umask_kernel_probe() !{unsafe} {
+fn statfs_umask_kernel_probe() {
     let mut fs: [u8; 120];
     for index: usize in 0..<120 { fs[index] = 0xFF; }
     fail_if(src_loc(), svc5_buffer(STATFS_SYSCALL, "/" as *u8 as usize, fs[0..<120], 0, 0, 0) != 0);
@@ -3206,7 +3204,7 @@ fn statfs_umask_kernel_probe() !{unsafe} {
 // GitHub issue #2394: the read-only /proc files used by BusyBox free,
 // mount and df. Each is opened and read through the syscall boundary; the
 // content checks are Linux's shape and the values the kernel reports.
-private fn procfs_read_file(path: borrow []const u8, output: borrow uninit []u8) -> usize !{unsafe}
+private fn procfs_read_file(path: borrow []const u8, output: borrow uninit []u8) -> usize
         ensures init(output[0..<result]) {
     let fd: usize = el0_openat(0xFFFFFFFFFFFFFF9C, path, 0, 0);
     fail_if(src_loc(), fd >= 0x8000000000000000);
@@ -3279,7 +3277,7 @@ private fn procfs_first_is_digit(text: borrow uninit [u8; 1024..], count: usize)
     return false;
 }
 
-fn procfs_kernel_probe() !{unsafe} {
+fn procfs_kernel_probe() {
     let mut text: [u8; 1024];
     let n_meminfo: usize = procfs_read_file(bs"/proc/meminfo\0", text as [u8; 1024..]);
     if (n_meminfo > 1024) { fail_halt_at(src_loc()); }
@@ -3331,7 +3329,7 @@ fn procfs_kernel_probe() !{unsafe} {
 // GitHub issue #1864: fd 0 is the terminal, not a socket, so getpeername
 // (and setsockopt, #1893) is ENOTSOCK and touches neither the address
 // nor its length.
-fn getpeername_kernel_probe() !{unsafe} {
+fn getpeername_kernel_probe() {
     let mut address: [u8; 24];
     let mut length: [u32; 3];
     for byte: usize in 0..<24 { address[byte] = 0xFF; }
@@ -3367,7 +3365,7 @@ fn getpeername_kernel_probe() !{unsafe} {
 // peer (ENOTCONN) and an unused descriptor is EBADF. `area` is 40 bytes:
 // the address at 0 and the 32-bit length at 32; `area` is its address.
 fn getpeername_connected_probe(bytes: borrow [u8; 40..],
-                               expected: borrow [const u8; 16..]) !{unsafe} {
+                               expected: borrow [const u8; 16..]) {
     for test: usize in 0..<3 {
         let mut capacity: usize = 28;
         if (test == 1) { capacity = 6; }
@@ -3414,7 +3412,7 @@ fn getpeername_connected_probe(bytes: borrow [u8; 40..],
 // GitHub issue #1986: a duplicate of the connected fd 5 keeps the connection
 // when fd 5 closes, and dup3 puts it back. Everything the caller then sends
 // and reads on fd 5 goes over the connection both closes left open.
-fn connected_duplicate_probe() !{unsafe} {
+fn connected_duplicate_probe() {
     // F_DUPFD_CLOEXEC at or above 7, then F_GETFD.
     fail_if(src_loc(), svc5_plain(25, 5, 1030, 7, 0, 0) != 7);
     fail_if(src_loc(), svc5_plain(25, 7, 1, 0, 0, 0) != 1);
@@ -3426,7 +3424,7 @@ fn connected_duplicate_probe() !{unsafe} {
 
 // GitHub issue #1901: accept4's SOCK_CLOEXEC sets fd 5's FD_CLOEXEC, and
 // F_SETFD clears and sets it on the connected socket.
-fn accept4_cloexec_flag_probe() !{unsafe} {
+fn accept4_cloexec_flag_probe() {
     fail_if(src_loc(), svc5_plain(25, 5, 1, 0, 0, 0) != 1);
     fail_if(src_loc(), svc5_plain(25, 5, 2, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(25, 5, 1, 0, 0, 0) != 0);
@@ -3437,7 +3435,7 @@ fn accept4_cloexec_flag_probe() !{unsafe} {
 // GitHub issue #1901: the parent closes its fd 5 first, then lets the
 // child exec /bin/sh -c "exit 0" with the close-on-exec fd 5 as the
 // connection's last holder, so exec's close sends the FIN.
-fn accept4_cloexec_exec_probe() !{unsafe} {
+fn accept4_cloexec_exec_probe() {
     let mut area: [u8; 64];
     for index: usize in 0..<64 { area[index] = 0; }
     // `area`: argv at 0, its strings at 32, the pipe's descriptors and then
@@ -3472,7 +3470,7 @@ fn accept4_cloexec_exec_probe() !{unsafe} {
     fail_if(src_loc(), (payload_get_u64(area[56..<64]) & 0xFFFFFFFF) != 0);
 }
 
-fn getcwd_kernel_probe() !{unsafe} {
+fn getcwd_kernel_probe() {
     let mut path: [u8; 8];
     for test: usize in 0..<4 {
         let mut capacity: usize = test;
@@ -3492,7 +3490,7 @@ fn getcwd_kernel_probe() !{unsafe} {
 
 // Fork a child that exits with `code`, or kills itself with SIGTERM when
 // `code` is 0. Returns the child's pid in the parent.
-fn sigchld_probe_child(code: usize) -> usize !{unsafe} {
+fn sigchld_probe_child(code: usize) -> usize {
     let pid: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
     if (pid == 0) {
         if (code == 0) {
@@ -3506,7 +3504,7 @@ fn sigchld_probe_child(code: usize) -> usize !{unsafe} {
 }
 
 // Block until `pid` is reaped. A handler run may interrupt the wait.
-fn sigchld_probe_reap(pid: usize) !{unsafe} {
+fn sigchld_probe_reap(pid: usize) {
     let mut reaped: usize = EINTR_RC;
     while (reaped == EINTR_RC) {
         reaped = svc5_plain(260, pid, 0, 0, 0, 0);
@@ -3517,7 +3515,7 @@ fn sigchld_probe_reap(pid: usize) !{unsafe} {
 // The handler has run `runs` times in all, the last time with this siginfo.
 // The getpid makes one more syscall return, where a pending handler runs.
 fn sigchld_probe_expect(record_base: *u8, runs: usize, code: usize,
-                        pid: usize, status: usize) !{unsafe} {
+                        pid: usize, status: usize) {
     svc5_plain(172, 0, 0, 0, 0, 0);
     fail_if(src_loc(), payload_read_u64(record_base, 0) != runs);
     fail_if(src_loc(), payload_read_u64(record_base, 8) != SIGCHLD);
@@ -3528,7 +3526,7 @@ fn sigchld_probe_expect(record_base: *u8, runs: usize, code: usize,
     }
 }
 
-fn fail_halt_at(loc: SrcLoc) !{unsafe, noreturn} {
+fn fail_halt_at(loc: SrcLoc) !{noreturn} {
     let message: []const u8 = bs"userspace syscall fixture: failed srcloc=0x";
     el0_write(2, message);
     let bits: u32 = loc as u32;
@@ -3574,7 +3572,7 @@ const ID_KEEP: usize = 0xFFFFFFFF;
 const CREDENTIALS_DROP_ID: usize = 1000;
 const EAFNOSUPPORT_RC: usize = 0xFFFFFFFFFFFFFF9F;
 
-fn credentials_probe_alone() !{unsafe} {
+fn credentials_probe_alone() {
     credentials_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
@@ -3582,7 +3580,7 @@ fn credentials_probe_alone() !{unsafe} {
 // getresgid (group) or getresuid into three 8-byte cells; true when the call
 // returned 0, all three IDs equal `want`, and their sentinels are intact.
 fn credentials_probe_res(group: bool, output: borrow uninit [u8; 24..], want: usize)
-        -> bool !{unsafe} ensures init(output[0..<24]) {
+        -> bool ensures init(output[0..<24]) {
     for byte: usize in 0..<24 { output[byte] = 0xFF; }
     let base: *u8 = output[0..<24] as *u8;
     let mut answer: usize = 0;
@@ -3601,7 +3599,7 @@ fn credentials_probe_res(group: bool, output: borrow uninit [u8; 24..], want: us
     return true;
 }
 
-fn credentials_probe_child() -> usize !{unsafe} {
+fn credentials_probe_child() -> usize {
     let mut ids: [u8; 24];
     let mut uid: usize = svc5_plain(174, 0, 0, 0, 0, 0);
     let mut gid: usize = svc5_plain(176, 0, 0, 0, 0, 0);
@@ -3666,7 +3664,7 @@ const REBOOT_MAGIC2: usize = 672274793;
 const REBOOT_CAD_ON: usize = 0x89ABCDEF;
 const NO_SUCH_PID: usize = 0x3FFFFFFF;
 
-fn credentials_probe_privileged(uid: usize) -> usize !{unsafe} {
+fn credentials_probe_privileged(uid: usize) -> usize {
     // Linux asks for CAP_SYS_BOOT before it looks at the magic numbers.
     if (svc5_plain(REBOOT_SYSCALL, REBOOT_MAGIC1, REBOOT_MAGIC2, REBOOT_CAD_ON, 0, 0)
             != EPERM_RC) { return 26; }
@@ -3716,7 +3714,7 @@ fn credentials_probe_privileged(uid: usize) -> usize !{unsafe} {
 
 // The same calls by root, with the kernel's own answers: only a run on
 // Takibi, because a root in a container has fewer rights than uid 0 here.
-fn credentials_root_kernel_probe() !{unsafe} {
+fn credentials_root_kernel_probe() {
     fail_if(src_loc(), svc5_plain(175, 0, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(REBOOT_SYSCALL, REBOOT_MAGIC1, REBOOT_MAGIC2,
                                   REBOOT_CAD_ON, 0, 0) != 0);
@@ -3735,7 +3733,7 @@ fn credentials_root_kernel_probe() !{unsafe} {
     fail_if(src_loc(), svc5_plain(57, opened, 0, 0, 0, 0) != 0);
 }
 
-fn credentials_probe() !{unsafe} {
+fn credentials_probe() {
     let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         svc5_plain(93, credentials_probe_child(), 0, 0, 0, 0);
@@ -3770,12 +3768,12 @@ const GETRANDOM_PROBE_BYTES: usize = 2496;
 const FIONCLEX: usize = 0x5450;
 const FIOCLEX: usize = 0x5451;
 
-fn getrandom_probe_alone() !{unsafe} {
+fn getrandom_probe_alone() {
     getrandom_probe(false);
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-fn getrandom_probe(partial: bool) !{unsafe} {
+fn getrandom_probe(partial: bool) {
     let area: usize = shared_probe_mmap(8192, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
     fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
     let bytes: *u8 = unsafe { area as *u8 };
@@ -3844,18 +3842,18 @@ fn getrandom_probe(partial: bool) !{unsafe} {
  * name, as Python's glob writes them. `path_slash_probe_alone` runs under
  * qemu-aarch64 in `make linuxcheck` against this line of the linux_file
  * view. */
-fn path_slash_probe_alone() !{unsafe} {
+fn path_slash_probe_alone() {
     path_slash_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-private fn path_slash_open(path: borrow []const u8, flags: usize) -> bool !{unsafe} {
+private fn path_slash_open(path: borrow []const u8, flags: usize) -> bool {
     let fd: usize = el0_openat(0xFFFFFFFFFFFFFF9C, path, flags, 0x180);
     return fd < 0x8000000000000000 && svc5_plain(57, fd, 0, 0, 0, 0) == 0;
 }
 
 // Whether PATH's file type, by newfstatat, is TYPE; 0 for a path refused.
-private fn path_slash_is(path: *u8, file_type: usize) -> bool !{unsafe} {
+private fn path_slash_is(path: *u8, file_type: usize) -> bool {
     let mut stat: [u8; 128];
     zero_fill(stat as []u8);
     let bytes: *u8 = stat as *u8;
@@ -3867,7 +3865,7 @@ private fn path_slash_is(path: *u8, file_type: usize) -> bool !{unsafe} {
 const PATH_LONG_ENAMETOOLONG: usize = 0xFFFFFFFFFFFFFFDC;
 
 // GitHub issue #2120: NAME_MAX and PATH_MAX, and one more of each.
-private fn path_long_probe() !{unsafe} {
+private fn path_long_probe() {
     let mut text: [u8; 4097];
     for index: usize in 0..<4097 { text[index] = 0; }
     let path: *u8 = text as *u8;
@@ -3901,7 +3899,7 @@ private fn path_long_probe() !{unsafe} {
     fail_if(src_loc(), path_slash_is(path, 0x4000) == false);
 }
 
-fn path_slash_probe() !{unsafe} {
+fn path_slash_probe() {
     let directory: []const u8 = bs"slash-probe\0";
     fail_if(src_loc(), el0_mkdirat(0xFFFFFFFFFFFFFF9C, directory, 0x1ED) != 0);
     fail_if(src_loc(), path_slash_open(bs"slash-probe//f\0", 0x42) == false);
@@ -3939,12 +3937,12 @@ const FDATASYNC_SYSCALL: usize = 83;
 const ESPIPE_RC: usize = 0xFFFFFFFFFFFFFFE3;
 const POSITIONED_FAR: usize = 5000;
 
-fn positioned_io_probe_alone() !{unsafe} {
+fn positioned_io_probe_alone() {
     positioned_io_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-private fn positioned_probe_open(path: borrow []const u8, flags: usize) -> usize !{unsafe} {
+private fn positioned_probe_open(path: borrow []const u8, flags: usize) -> usize {
     let fd: usize = el0_openat(0xFFFFFFFFFFFFFF9C, path, flags, 0x180);
     fail_if(src_loc(), fd >= 0x8000000000000000);
     return fd;
@@ -3952,14 +3950,14 @@ private fn positioned_probe_open(path: borrow []const u8, flags: usize) -> usize
 
 // What pread64, pwrite64 and fsync say of a descriptor with none of them.
 private fn positioned_probe_refusal(fd: usize, buffer: usize, read: usize, write: usize,
-                                    sync: usize) !{unsafe} {
+                                    sync: usize) {
     fail_if(src_loc(), unsafe { svc5(PREAD64_SYSCALL, fd, buffer, 8, 0, 0) } != read);
     fail_if(src_loc(), unsafe { svc5(PWRITE64_SYSCALL, fd, buffer, 8, 0, 0) } != write);
     fail_if(src_loc(), svc5_plain(FSYNC_SYSCALL, fd, 0, 0, 0, 0) != sync);
     fail_if(src_loc(), svc5_plain(FDATASYNC_SYSCALL, fd, 0, 0, 0, 0) != sync);
 }
 
-fn positioned_io_probe() !{unsafe} {
+fn positioned_io_probe() {
     let area: usize = shared_probe_mmap(12288, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
     fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
     let bytes: *u8 = unsafe { area as *u8 };
@@ -4035,7 +4033,7 @@ const F_UNLCK: usize = 2;
 const EOVERFLOW_RC: usize = 0xFFFFFFFFFFFFFFB5;
 const EDEADLK_RC: usize = 0xFFFFFFFFFFFFFFDD;
 
-fn file_lock_probe_alone() !{unsafe} {
+fn file_lock_probe_alone() {
     file_lock_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
@@ -4043,7 +4041,7 @@ fn file_lock_probe_alone() !{unsafe} {
 // One call with struct flock at the start of AREA; TYPE carries l_whence in
 // its second half-word.
 private fn lock_probe_call(area: usize, fd: usize, cmd: usize, type_word: usize,
-                           start: usize, length: usize) -> usize !{unsafe} {
+                           start: usize, length: usize) -> usize {
     let bytes: *u8 = unsafe { area as *u8 };
     payload_write_u64(bytes, 0, type_word);
     payload_write_u64(bytes, 8, start);
@@ -4052,7 +4050,7 @@ private fn lock_probe_call(area: usize, fd: usize, cmd: usize, type_word: usize,
     return unsafe { svc5(25, fd, cmd, area, 0, 0) };
 }
 
-private fn lock_probe_end(child: usize) !{unsafe} {
+private fn lock_probe_end(child: usize) {
     let mut status: [u8; 8];
     payload_put_u64(status[0..<8], 0xFF);
     fail_if(src_loc(), svc5_buffer(260, child, status[0..<8], 0, 0, 0) != child);
@@ -4061,7 +4059,7 @@ private fn lock_probe_end(child: usize) !{unsafe} {
 
 // While the parent holds write locks on 0..9 and 20..29 and a read lock on
 // 10..19.
-private fn lock_probe_first_child(area: usize, fd: usize, parent: usize) -> usize !{unsafe} {
+private fn lock_probe_first_child(area: usize, fd: usize, parent: usize) -> usize {
     let bytes: *u8 = unsafe { area as *u8 };
     let mut wrong: usize = 0;
     wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 5, 1) != EAGAIN_RC) as usize);
@@ -4079,7 +4077,7 @@ private fn lock_probe_first_child(area: usize, fd: usize, parent: usize) -> usiz
 }
 
 // After the parent unlocked 3..6: the two ends of its first lock stand.
-private fn lock_probe_split_child(area: usize, fd: usize) -> usize !{unsafe} {
+private fn lock_probe_split_child(area: usize, fd: usize) -> usize {
     let mut wrong: usize = 0;
     wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_WRLCK, 3, 4) != 0) as usize);
     wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 2, 1) != EAGAIN_RC) as usize);
@@ -4089,7 +4087,7 @@ private fn lock_probe_split_child(area: usize, fd: usize) -> usize !{unsafe} {
 
 // 50 ms, in which another process of the probe comes to its wait. No answer
 // below depends on it, except that a wait would not have been one.
-private fn lock_probe_pause() !{unsafe} {
+private fn lock_probe_pause() {
     let mut time: [u8; 16];
     payload_put_u64(time[0..<8], 0);
     payload_put_u64(time[8..<16], 50000000);
@@ -4097,21 +4095,21 @@ private fn lock_probe_pause() !{unsafe} {
     unsafe { svc5(101, ptr_of(time_base, 0), 0, 0, 0, 0) };
 }
 
-private fn lock_probe_flag(area: usize, index: usize) -> bool !{unsafe} {
+private fn lock_probe_flag(area: usize, index: usize) -> bool {
     return payload_read_u64(unsafe { area as *u8 }, 2048 + index * 8) != 0;
 }
 
-private fn lock_probe_flag_set(area: usize, index: usize) !{unsafe} {
+private fn lock_probe_flag_set(area: usize, index: usize) {
     payload_write_u64(unsafe { area as *u8 }, 2048 + index * 8, 1);
 }
 
-private fn lock_probe_flag_wait(area: usize, index: usize) !{unsafe} {
+private fn lock_probe_flag_wait(area: usize, index: usize) {
     while (lock_probe_flag(area, index) == false) { lock_probe_pause(); }
 }
 
 // A child that holds a write lock on byte 100 until it exits, 200 ms after
 // it has set flag INDEX; just before the exit it sets the next flag.
-private fn lock_probe_holder(area: usize, fd: usize, index: usize) -> usize !{unsafe} {
+private fn lock_probe_holder(area: usize, fd: usize, index: usize) -> usize {
     let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         let wrong: usize =
@@ -4127,7 +4125,7 @@ private fn lock_probe_holder(area: usize, fd: usize, index: usize) -> usize !{un
 }
 
 // F_SETLKW. Each process has a struct flock of its own in AREA.
-private fn lock_probe_waits(area: usize, fd: usize) !{unsafe} {
+private fn lock_probe_waits(area: usize, fd: usize) {
     // Until the holder unlocks, or makes its write lock a read lock.
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 0, 2) != 0);
     let waiter: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
@@ -4193,7 +4191,7 @@ private fn lock_probe_waits(area: usize, fd: usize) !{unsafe} {
 }
 
 // Bytes counted from the end of a file of ten.
-private fn lock_probe_from_end(area: usize, fd: usize) !{unsafe} {
+private fn lock_probe_from_end(area: usize, fd: usize) {
     let bytes: *u8 = unsafe { area as *u8 };
     fail_if(src_loc(), unsafe { svc5(68, fd, area, 10, 0, 0) } != 10);
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK | 0x20000, 0 - 2, 1) != 0);
@@ -4211,7 +4209,7 @@ private fn lock_probe_from_end(area: usize, fd: usize) !{unsafe} {
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_UNLCK, 0, 0) != 0);
 }
 
-fn file_lock_probe() !{unsafe} {
+fn file_lock_probe() {
     let area: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
     fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
     let path: []const u8 = bs"lock-probe\0";
@@ -4276,14 +4274,14 @@ const PROBE_UTIME_NOW: usize = 0x3FFFFFFF;
 const PROBE_UTIME_OMIT: usize = 0x3FFFFFFE;
 const AT_FDCWD_WORD: usize = 0xFFFFFFFFFFFFFF9C;
 
-fn file_attribute_probe_alone() !{unsafe} {
+fn file_attribute_probe_alone() {
     file_attribute_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
 // The mode, the access and the content time of FD, by fstat into AREA.
 private fn attribute_probe_is(area: usize, fd: usize, mode: usize, access: usize,
-                              content: usize) -> bool !{unsafe} {
+                              content: usize) -> bool {
     let bytes: *u8 = unsafe { area as *u8 };
     if (unsafe { svc5(80, fd, area, 0, 0, 0) } != 0) { return false; }
     return (payload_read_u64(bytes, 16) & 0xFFFFFFFF) == mode &&
@@ -4293,7 +4291,7 @@ private fn attribute_probe_is(area: usize, fd: usize, mode: usize, access: usize
 // utimensat with the two timespecs at AREA + 256.
 private fn attribute_probe_times(area: usize, dirfd: usize, path: usize, access: usize,
                                  access_nanos: usize, content: usize, content_nanos: usize)
-        -> usize !{unsafe} {
+        -> usize {
     let bytes: *u8 = unsafe { area as *u8 };
     payload_write_u64(bytes, 256, access);
     payload_write_u64(bytes, 264, access_nanos);
@@ -4302,7 +4300,7 @@ private fn attribute_probe_times(area: usize, dirfd: usize, path: usize, access:
     return unsafe { svc5(UTIMENSAT_SYSCALL, dirfd, path, area + 256, 0, 0) };
 }
 
-fn file_attribute_probe() !{unsafe} {
+fn file_attribute_probe() {
     let area: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
     fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
     let bytes: *u8 = unsafe { area as *u8 };
@@ -4367,14 +4365,14 @@ const DUP3_SYSCALL: usize = 24;
 const O_CLOEXEC_FLAG: usize = 0x80000;
 const O_NONBLOCK_FLAG: usize = 0x800;
 
-fn descriptor_flags_probe_alone() !{unsafe} {
+fn descriptor_flags_probe_alone() {
     descriptor_flags_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
 // Whether descriptor 9 of this process is open in a program that a child
 // execs: the shell fails when it cannot write there.
-private fn descriptor_probe_survives_exec() -> bool !{unsafe} {
+private fn descriptor_probe_survives_exec() -> bool {
     let mut area: [u8; 80];
     for index: usize in 0..<80 { area[index] = 0; }
     // argv at 0, its strings at 32, the status at 72. The null that ends
@@ -4400,7 +4398,7 @@ private fn descriptor_probe_survives_exec() -> bool !{unsafe} {
     return status == 0;
 }
 
-fn descriptor_flags_probe() !{unsafe} {
+fn descriptor_flags_probe() {
     let mut fds: [u8; 8];
     payload_pipe(src_loc(), fds as []u8);
     let read_fd: usize = payload_get_u64(fds[0..<8]) & 0xFFFFFFFF;
@@ -4442,13 +4440,13 @@ fn descriptor_flags_probe() !{unsafe} {
 const SA_RESTART: usize = 0x10000000;
 const PPOLL_SYSCALL: usize = 73;
 
-fn signal_conformance_probe_alone() !{unsafe} {
+fn signal_conformance_probe_alone() {
     signal_conformance_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
 // SIGALRM to the counting handler, with or without SA_RESTART.
-fn signal_conformance_alarm_action(flags: usize) !{unsafe} {
+fn signal_conformance_alarm_action(flags: usize) {
     let mut action: [u8; 32];
     payload_put_u64(action[0..<8], sigchld_probe_handler_address());
     payload_put_u64(action[8..<16], SA_SIGINFO | SA_RESTORER | flags);
@@ -4459,7 +4457,7 @@ fn signal_conformance_alarm_action(flags: usize) !{unsafe} {
 }
 
 // A one-shot ITIMER_REAL of `us` microseconds.
-fn signal_conformance_alarm(us: usize) !{unsafe} {
+fn signal_conformance_alarm(us: usize) {
     let mut value: [u8; 32];
     itimer_probe_store(value as []u8, 0, us);
     let value_base: *u8 = value as *u8;
@@ -4468,7 +4466,7 @@ fn signal_conformance_alarm(us: usize) !{unsafe} {
 }
 
 // wait4 for `pid`, retried across handler runs; returns the status word.
-fn signal_conformance_status(pid: usize) -> usize !{unsafe} {
+fn signal_conformance_status(pid: usize) -> usize {
     let mut status: [u8; 8];
     payload_put_u64(status[0..<8], 0);
     let status_base: *u8 = status as *u8;
@@ -4483,7 +4481,7 @@ fn signal_conformance_status(pid: usize) -> usize !{unsafe} {
 // #1373: a child that takes fault `kind` (0 load from 0x10, 1 branch to
 // 0x10, 2 undefined instruction, 3 PC alignment, 4 breakpoint). The
 // parent gets the child's pid.
-fn signal_conformance_fault_child(kind: usize) -> usize !{unsafe} {
+fn signal_conformance_fault_child(kind: usize) -> usize {
     let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         // Each takes a fault in this child, which it does not outlive.
@@ -4498,7 +4496,7 @@ fn signal_conformance_fault_child(kind: usize) -> usize !{unsafe} {
     return child;
 }
 
-fn signal_conformance_probe() !{unsafe} {
+fn signal_conformance_probe() {
     let mut record: [u8; 40];
     for index: usize in 0..<40 { record[index] = 0; }
     let record_base: *u8 = record as *u8;
@@ -4637,19 +4635,19 @@ const SA_RESETHAND: usize = 0x80000000;
 const RT_SIGTIMEDWAIT_SYSCALL: usize = 137;
 const XFAIL_FAULT_ADDRESS: usize = 0x10;
 
-fn signal_xfail_probe_alone() !{unsafe} {
+fn signal_xfail_probe_alone() {
     signal_xfail_probe(true);
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-fn signal_xfail_line(line: borrow []const u8) !{unsafe} {
+fn signal_xfail_line(line: borrow []const u8) {
     fail_if(src_loc(), el0_write(1, line) != line.len);
 }
 
 // #946: a child faults on an unmapped address with an SA_SIGINFO SIGSEGV
 // handler installed (SA_RESETHAND, so the fault repeated after the handler
 // returns ends it). The handler's record is a shared page the parent reads.
-fn signal_xfail_fault_handled() -> bool !{unsafe} {
+fn signal_xfail_fault_handled() -> bool {
     let shared: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
     fail_if(src_loc(), shared >= 0xFFFFFFFFFFFFF000 || shared % 4096 != 0);
     let record_base: *u8 = unsafe { shared as *u8 };
@@ -4686,7 +4684,7 @@ fn signal_xfail_fault_handled() -> bool !{unsafe} {
 // sent itself while blocked. Linux fills si_signo, si_code SI_USER and
 // si_pid the sender. The signal is then drained with no buffer and a zero
 // timeout, whichever answer the first call gave.
-fn signal_xfail_timedwait_filled() -> bool !{unsafe} {
+fn signal_xfail_timedwait_filled() -> bool {
     let mut set: [u8; 8];
     payload_put_u64(set[0..<8], 1 << (SIGUSR1 - 1));
     let set_base: *u8 = set as *u8;
@@ -4713,7 +4711,7 @@ fn signal_xfail_timedwait_filled() -> bool !{unsafe} {
     return filled;
 }
 
-fn signal_xfail_probe(run_fault: bool) !{unsafe} {
+fn signal_xfail_probe(run_fault: bool) {
     if (run_fault == false) {
         signal_xfail_line(bs"userspace signal xfail #946: fault row not run: an EL0 fault fail-stops the kernel (#1373)\n");
     } else if (signal_xfail_fault_handled()) {
@@ -4738,18 +4736,18 @@ fn fail_if(loc: SrcLoc, bad: bool) {
 
 // svc5 with a buffer as its second argument. The buffer is lent for the call.
 fn svc5_buffer(number: usize, first: usize, buffer: borrow [u8; 1..],
-               third: usize, fourth: usize, fifth: usize) -> usize !{unsafe} {
+               third: usize, fourth: usize, fifth: usize) -> usize {
     return unsafe { svc5(number, first, (buffer as *u8) as usize, third, fourth, fifth) };
 }
 
 // The same with the buffer as the third and last argument.
 fn svc5_buffer_third(number: usize, first: usize, second: usize,
-                     buffer: borrow [u8; 1..]) -> usize !{unsafe} {
+                     buffer: borrow [u8; 1..]) -> usize {
     return unsafe { svc5(number, first, second, (buffer as *u8) as usize, 0, 0) };
 }
 
 // accept4 or getpeername with one area: the sockaddr at 0, its length at 32.
-fn svc5_peer(number: usize, fd: usize, area: borrow [u8; 40..]) -> usize !{unsafe} {
+fn svc5_peer(number: usize, fd: usize, area: borrow [u8; 40..]) -> usize {
     let start: usize = (area as *u8) as usize;
     return unsafe { svc5(number, fd, start, start + 32, 0, 0) };
 }
@@ -4760,7 +4758,7 @@ fn ptr_of(base: *u8, offset: usize) -> usize {
 
 /* struct rlimit64's little-endian u64s, byte at a time. See the
  * prlimit64 block above for why not a pointer cast. */
-fn payload_read_u64(base: borrow *u8, offset: usize) -> usize !{unsafe} {
+fn payload_read_u64(base: borrow *u8, offset: usize) -> usize {
     let mut value: usize = 0;
     for i: usize in 0..<8 {
         // The callers name a buffer of their own that has eight bytes there.
@@ -4769,7 +4767,7 @@ fn payload_read_u64(base: borrow *u8, offset: usize) -> usize !{unsafe} {
     return value;
 }
 
-fn payload_write_u64(base: borrow *u8, offset: usize, value: usize) !{unsafe} {
+fn payload_write_u64(base: borrow *u8, offset: usize, value: usize) {
     for i: usize in 0..<8 {
         // The caller's buffer or mapping holds the eight bytes at offset.
         unsafe { base[(offset + i) as isize] = ((value >> (i * 8)) & 0xFF) as u8; }
@@ -4797,7 +4795,7 @@ fn payload_put_u64(output: borrow uninit [u8; 8..], value: usize)
 
 // Audited getcpu pair: each non-null output receives a u32 on success.
 fn payload_getcpu_pair(loc: SrcLoc, cpu: borrow uninit [u32; 1..],
-        node: borrow uninit [u32; 1..]) !{unsafe}
+        node: borrow uninit [u32; 1..])
         ensures init(cpu[0..<1])
         ensures init(node[0..<1]) {
     let result: usize = unsafe {
@@ -4812,16 +4810,14 @@ fn payload_getcpu_pair(loc: SrcLoc, cpu: borrow uninit [u32; 1..],
     }
 }
 
-fn payload_getaffinity(loc: SrcLoc, output: borrow uninit [u8; 8..])
-        !{unsafe} ensures init(output[0..<8]) {
+fn payload_getaffinity(loc: SrcLoc, output: borrow uninit [u8; 8..]) ensures init(output[0..<8]) {
     match el0_getaffinity(0, output) {
         El0AffinityResult::Ready => {}
         El0AffinityResult::Failed(code) => { fail_halt_at(loc); }
     }
 }
 
-fn payload_tcgets(loc: SrcLoc, output: borrow uninit [u8; 36..])
-        !{unsafe} ensures init(output[0..<36]) {
+fn payload_tcgets(loc: SrcLoc, output: borrow uninit [u8; 36..]) ensures init(output[0..<36]) {
     match el0_tcgets(0, output) {
         El0TermiosResult::Ready => {}
         El0TermiosResult::Failed(code) => { fail_halt_at(loc); }
@@ -4830,7 +4826,7 @@ fn payload_tcgets(loc: SrcLoc, output: borrow uninit [u8; 36..])
 
 // Audited old-limit output: prlimit64's success follows a 16-byte copy.
 fn payload_getrlimit(loc: SrcLoc, resource: usize,
-        output: borrow uninit [u8; 16..]) !{unsafe}
+        output: borrow uninit [u8; 16..])
         ensures init(output[0..<16]) {
     let raw: *u8 = unsafe { output as *u8 };
     if (unsafe { svc5(261, 0, resource, 0, raw as usize, 0) } != 0) { fail_halt_at(loc); }
@@ -4838,8 +4834,7 @@ fn payload_getrlimit(loc: SrcLoc, resource: usize,
 }
 
 // Audited pipe2 output: success follows both u32 descriptor writes.
-fn payload_pipe(loc: SrcLoc, output: borrow uninit [u8; 8..])
-        !{unsafe} ensures init(output[0..<8]) {
+fn payload_pipe(loc: SrcLoc, output: borrow uninit [u8; 8..]) ensures init(output[0..<8]) {
     let raw: *u8 = unsafe { output as *u8 };
     if (unsafe { svc5(59, raw as usize, 0, 0, 0, 0) } != 0) { fail_halt_at(loc); }
     unsafe { assume_init(output[0..<8]); }
@@ -4849,7 +4844,7 @@ must_use variant PayloadClockResult { Ready; Failed(usize); }
 
 // Audited clock_gettime byte layout: both u64 stores precede success.
 fn payload_clock_output(clock: usize, output: borrow uninit [u8; 16..])
-        -> PayloadClockResult !{unsafe}
+        -> PayloadClockResult
         ensures match result {
             PayloadClockResult::Ready => init(output[0..<16]),
             PayloadClockResult::Failed(code) => true
@@ -4873,8 +4868,7 @@ fn payload_clock(loc: SrcLoc, clock: usize, output: borrow uninit [u8; 16..])
 
 // Audited stat output: each success path starts with a checked full zero
 // fill, then joins the field-write results before returning zero.
-fn payload_stat(loc: SrcLoc, directory: usize, path: usize, output: borrow uninit [u8; 128..])
-        !{unsafe} ensures init(output[0..<128]) {
+fn payload_stat(loc: SrcLoc, directory: usize, path: usize, output: borrow uninit [u8; 128..]) ensures init(output[0..<128]) {
     let raw: *u8 = unsafe { output as *u8 };
     if (unsafe { svc5(79, directory, path, raw as usize, 0, 0) } != 0) {
         fail_halt_at(loc);
@@ -4902,7 +4896,7 @@ must_use variant PayloadAltstackResult { Ready; Failed(usize); }
 // Only ss_sp and ss_size are consumed by the fork-inheritance probe.
 // The four padding bytes after ss_flags deliberately receive no guarantee.
 fn payload_altstack_output(output: borrow uninit [u8; 24..])
-        -> PayloadAltstackResult !{unsafe}
+        -> PayloadAltstackResult
         ensures match result {
             PayloadAltstackResult::Ready => init(output[0..<8]),
             PayloadAltstackResult::Failed(code) => true
@@ -4924,7 +4918,7 @@ fn payload_altstack_output(output: borrow uninit [u8; 24..])
 // The second call stops before the invalid next segment. Both calls must
 // preserve the initialized suffix. Only the returned prefix is attributed
 // to the syscall.
-fn payload_readv_probe(loc: SrcLoc, output: borrow uninit [u8; 16..]) !{unsafe}
+fn payload_readv_probe(loc: SrcLoc, output: borrow uninit [u8; 16..])
         ensures init(output[0..<8]) {
     for index: usize in 8..<16 { output[index] = 0xA5; }
     // Each descriptor retains the source loan until explicitly ended.
@@ -4952,7 +4946,7 @@ fn payload_readv_probe(loc: SrcLoc, output: borrow uninit [u8; 16..]) !{unsafe}
 // scheduler_probe_run unconditionally stores one byte before its checks.
 // No claim is made about the unused seven bytes of the caller's slot.
 fn payload_scheduler_probe(output: borrow uninit [u8; 1..], marker: usize,
-        pattern: usize, count: usize) -> usize !{unsafe}
+        pattern: usize, count: usize) -> usize
         ensures init(output[0..<1]) {
     let raw: *u8 = unsafe { output as *u8 };
     let answer: usize = unsafe { scheduler_probe_run(raw, marker, pattern, count) };

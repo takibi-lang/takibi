@@ -56,7 +56,7 @@ fn ext2_syscall_write_errno(result: Ext2ResizeResult) -> usize {
 // write's.
 fn ext2_syscall_write_at(mount: borrow &Ext2Mount,
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        inode: usize, offset: usize, content: []u8) -> usize !{unsafe} {
+        inode: usize, offset: usize, content: []u8) -> usize {
     let length: usize = content.len;
     if (offset > EXT2_MAX_SINGLE_FILE_BLOCKS * KERNEL_BLOCK_SIZE - length) {
         return LINUX_EINVAL;
@@ -77,7 +77,7 @@ fn ext2_syscall_open_leaf(mount: borrow &Ext2Mount,
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
         parent_inode: usize, leaf: borrow []u8,
         create: bool, exclusive: bool, truncate: bool, permissions: usize)
-        -> Ext2SyscallOpenResult !{unsafe} {
+        -> Ext2SyscallOpenResult {
     match ext2_lookup_directory(mount, parent_inode, leaf) {
         Ext2LookupResult::Invalid => { return Ext2SyscallOpenResult::Errno(LINUX_EIO); }
         Ext2LookupResult::Found(existing) => {
@@ -114,7 +114,7 @@ fn ext2_syscall_open_leaf(mount: borrow &Ext2Mount,
 fn ext2_syscall_mkdir(mount: borrow &Ext2Mount,
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
         parent_inode: usize, leaf: borrow []u8, permissions: usize)
-        -> usize !{unsafe} {
+        -> usize {
     let mut answer: usize = 0;
     match ext2_lookup_directory(mount, parent_inode, leaf) {
         Ext2LookupResult::Found(existing) => { answer = LINUX_EEXIST; }
@@ -154,7 +154,7 @@ fn ext2_syscall_unlink_errno(result: Ext2UnlinkNameResult) -> usize {
 // every path that does not remove.
 fn ext2_syscall_rmdir(mount: borrow &Ext2Mount,
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        parent_inode: usize, leaf: borrow []u8) -> usize !{unsafe} {
+        parent_inode: usize, leaf: borrow []u8) -> usize {
     let mut answer: usize = 0;
     match ext2_claim_directory(mount, parent_inode, leaf) {
         Ext2ClaimResult::Invalid => { answer = LINUX_EIO; }

@@ -90,28 +90,28 @@ inline fn process_fixed_stack_run(cell: borrow &ProcessFixedCell) -> usize {
 // In the hold that publishes the process.
 inline fn process_fixed_set_pid(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        creating: borrow ScheduledProcessOwner[process], pid: usize) !{unsafe} {
+        creating: borrow ScheduledProcessOwner[process], pid: usize) {
     scheduled_process_record_owned(creating).fixed.pid = pid;
 }
 
 inline fn process_fixed_set_start_time(
-        creating: borrow ScheduledProcessOwner[process], ticks: u64) !{unsafe} {
+        creating: borrow ScheduledProcessOwner[process], ticks: u64) {
     scheduled_process_record_owned(creating).fixed.start_time_ticks = ticks;
 }
 
 inline fn process_fixed_set_kernel_thread(
-        creating: borrow ScheduledProcessOwner[process]) !{unsafe} {
+        creating: borrow ScheduledProcessOwner[process]) {
     scheduled_process_record_owned(creating).fixed.kernel_thread = true;
 }
 
 inline fn process_fixed_set_thread(
-        creating: borrow ScheduledProcessOwner[process], leader: ProcessHandle) !{unsafe} {
+        creating: borrow ScheduledProcessOwner[process], leader: ProcessHandle) {
     let cell: &mut ProcessFixedCell = &scheduled_process_record_owned(creating).fixed;
     cell.thread = true;
     cell.leader = leader;
 }
 
 inline fn process_fixed_set_stack_run(
-        creating: borrow ScheduledProcessOwner[process], base: usize) !{unsafe} {
+        creating: borrow ScheduledProcessOwner[process], base: usize) {
     scheduled_process_record_owned(creating).fixed.stack_run = base;
 }

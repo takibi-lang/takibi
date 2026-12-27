@@ -5,7 +5,7 @@
 # // An over-aligned local: the prologue rounds the stack pointer down.
 # extern fn take_bytes(p: *u8);
 #
-# fn meta_realigned() !{unsafe} {
+# fn meta_realigned() {
 #     let mut a: [u8; 64] align(64);
 #     for i: usize in 0..<64 { a[i] = 0; }
 #     unsafe { take_bytes(&a[0]); }

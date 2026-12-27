@@ -38,7 +38,7 @@ linear struct TestDriverPhase[phase: addr] {
 // kernel_test_driver_phase_premise() as its argument; stops when the premise
 // does not hold.
 fn test_driver_phase_begin(premise: bool)
-        -> TestDriverPhase[&test_driver_phase_ended] !{unsafe} {
+        -> TestDriverPhase[&test_driver_phase_ended] {
     // A begin after an end would be a second phase.
     if (premise == false || atomic_word_load(&test_driver_phase_ended) != 0) {
         kernel_invariant_stop();

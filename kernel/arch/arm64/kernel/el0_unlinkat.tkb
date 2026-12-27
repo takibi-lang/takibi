@@ -8,7 +8,7 @@
 // - A check that only asks whether the call failed cannot tell this refusal
 //   from the kernel's: it names the errno that it expects.
 
-inline fn el0_unlinkat(directory: usize, path: borrow []const u8, flags: usize) -> usize !{unsafe} {
+inline fn el0_unlinkat(directory: usize, path: borrow []const u8, flags: usize) -> usize {
     // Of an empty slice `last` wraps, and the first test refuses it.
     let last: usize = path.len - 1;
     if (last >= path.len || path[last] != 0) { return 0xFFFFFFFFFFFFFFDA; } // -ENOSYS

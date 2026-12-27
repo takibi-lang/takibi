@@ -73,7 +73,7 @@ private fn task_mutex_wait_key(address: usize) -> TaskMutexWaitKey {
 }
 
 // The waker task_mutex_release calls when its swap returned WAITERS.
-fn task_mutex_wake(owner: usize) !{unsafe} {
+fn task_mutex_wake(owner: usize) {
     kernel_process_ext2_keyed_wake(task_mutex_wait_key(owner));
 }
 
@@ -87,7 +87,7 @@ fn task_mutex_wake(owner: usize) !{unsafe} {
 // that claims the bit finds it (TaskMutexAdaptive Register before Unlock). A
 // changed word clears the registration and retries.
 fn task_mutex_acquire(m: &TaskMutex @ id)
-        !{locks, may_block, unsafe, acquires_lock_30_connection}
+        !{locks, may_block, acquires_lock_30_connection}
         borrows(m) {
     let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
         ProcessTaskMutexWaiter::NoTask => {
@@ -185,7 +185,7 @@ fn slot_pool_wait_finish(pool: SlotPoolWaitPool, armed: bool, held: bool) !{may_
 }
 
 // After a release stored its free slot word.
-fn slot_pool_wait_release(pool: SlotPoolWaitPool) !{unsafe} {
+fn slot_pool_wait_release(pool: SlotPoolWaitPool) {
     memory_barrier_full();
     let index: {0..<SLOT_POOL_WAIT_POOLS as usize} = slot_pool_wait_slot(pool);
     if (atomic_word_load(&slot_pool_sleepers[index]) == 0) { return; }

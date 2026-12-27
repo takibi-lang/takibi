@@ -43,13 +43,13 @@ const CLOEXEC_DUPFD: usize = 20;
 const KEPT_DUPFD: usize = 21;
 const SETFD_FD: usize = 22;
 
-private fn cloexec_say(line: borrow []const u8) !{unsafe} {
+private fn cloexec_say(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
 }
 
-fn cloexec_probe() !{unsafe} {
+fn cloexec_probe() {
     let source: usize = el0_openat(0, bs"/hello.txt\0", 0, 0);
     if (svc5_plain(FCNTL_SYSCALL, source, F_SETFD, FD_CLOEXEC, 0, 0) != 0) {
         cloexec_say(bs"cloexec: could not flag the source descriptor\n");

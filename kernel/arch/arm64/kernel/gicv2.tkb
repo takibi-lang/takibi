@@ -57,7 +57,7 @@ fn gic_enable_words() -> usize {
 
 // The world-stop notification, both platforms: every core in `mask` but the
 // initiator. `debug` picks the NMI-priority SGI (#920).
-fn platform_world_stop_notify(mask: usize, owner: usize, debug: bool) !{unsafe} {
+fn platform_world_stop_notify(mask: usize, owner: usize, debug: bool) {
     let mut targets: u32 = 0;
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         if ((mask & (1 << cpu)) != 0 && cpu != owner) {
@@ -73,7 +73,7 @@ fn platform_world_stop_notify(mask: usize, owner: usize, debug: bool) !{unsafe} 
 }
 
 // One SGI to the cores in `targets` (GICD_SGIR's CPU target list).
-fn platform_gic_sgi_send(targets: u32, sgi: u32) !{unsafe} {
+fn platform_gic_sgi_send(targets: u32, sgi: u32) {
     dsb_ishst();
     gicd.sgir = (targets << 16) | (sgi & 0xF);
 }
@@ -156,7 +156,7 @@ fn platform_pmu_irq_debug() -> usize {
 // handler. The platform's own sources are platform_irq_dispatch_ordinary,
 // defined once in each kernel/platform/<target>/intc.tkb.
 fn gic_irq_dispatch(frame: sink FrameRef[process, level])
-        -> IrqResume !{interrupt, unsafe} {
+        -> IrqResume !{interrupt} {
     // GitHub issue #632: GICC_IAR is not the interrupt number alone. For an
     // SGI, bits [12:10] name the CPU that sent it, so the world-stop SGI from
     // core 3 reads 0xC01, not 1, and comparing the raw word recognised only
@@ -211,7 +211,7 @@ fn gic_irq_dispatch(frame: sink FrameRef[process, level])
 // `id` is refined below GIC_SPURIOUS_INTID_FIRST (1020): the compiler refuses
 // a caller that has not returned on a spurious IAR first (GitHub issue #1119).
 fn gic_irq_dispatch_after_open(frame: sink FrameRef[process, level],
-        iar: u32, id: {0..<1020 as u32}) -> IrqResume !{interrupt, unsafe} {
+        iar: u32, id: {0..<1020 as u32}) -> IrqResume !{interrupt} {
     if (id == GIC_WORLD_STOP_SGI) {
         kernel_world_stop_serve(frame);
         gicc.eoir = iar;
@@ -227,14 +227,14 @@ fn gic_irq_dispatch_after_open(frame: sink FrameRef[process, level],
 //
 // Unsafe, with the next: only the vectors call these, each with the frame that it
 // saved, and it returns through the frame that comes back.
-unsafe fn platform_irq_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
+unsafe fn platform_irq_dispatch(frame_sp: usize) -> usize !{interrupt} {
     let generation: usize = kernel_process_entry_generation();
     // The caller's condition, and the process that this CPU runs.
     let frame = unsafe { frame_ref_from_entry(frame_sp, generation) };
     return frame_any_address(irq_resume_frame(gic_irq_dispatch_leveled(frame)));
 }
 
-unsafe fn platform_el0_irq_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
+unsafe fn platform_el0_irq_dispatch(frame_sp: usize) -> usize !{interrupt} {
     let generation: usize = kernel_process_entry_generation();
     // The caller's condition, and the process that this CPU runs.
     let frame = unsafe { frame_ref_from_entry(frame_sp, generation) };

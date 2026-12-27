@@ -30,18 +30,18 @@ private let mut kept: AtomicWord = atomic_word_initial(0);
 
 // Safe for every address: the kernel only reads, and when it does not refuse,
 // nothing of this program is left.
-private fn execve(path: usize, argv: usize) -> usize !{unsafe} {
+private fn execve(path: usize, argv: usize) -> usize {
     let mut environment: [u32; 2] = { address_of("PLACE=here") as u32, 0 };
     return unsafe { user_syscall(SYS_EXECVE, path, argv, (environment as *u32) as usize) };
 }
 
-private fn action_set(number: usize, handler: u32) -> bool !{unsafe} {
+private fn action_set(number: usize, handler: u32) -> bool {
     let mut action: [u32; 4] = { handler, 0, 0, 0 };
     // No signal is sent, so no handler runs.
     return unsafe { user_syscall6(SYS_RT_SIGACTION, number, (action as *u32) as usize, 0, 8, 0, 0) } == 0;
 }
 
-private fn action_is(number: usize, handler: u32) -> bool !{unsafe} {
+private fn action_is(number: usize, handler: u32) -> bool {
     // struct sigaction has 16 bytes.
     let mut action: [u32; 4] = { 0x55555555, 0, 0, 0 };
     return unsafe { user_syscall6(SYS_RT_SIGACTION, number, 0, (action as *u32) as usize, 8, 0, 0) } == 0 &&
@@ -50,7 +50,7 @@ private fn action_is(number: usize, handler: u32) -> bool !{unsafe} {
 
 // What second.tkb looks for: descriptors 3 and 4 closed by the exec, 5 to stay
 // at byte 100, a handler to go, SIG_IGN and the mask to stay.
-private fn state_made() -> bool !{unsafe} {
+private fn state_made() -> bool {
     // Two descriptors of 4 bytes.
     let mut ends: [u32; 2] = { 0, 0 };
     if (unsafe { user_syscall(SYS_PIPE2, (ends as *u32) as usize, O_CLOEXEC, 0) } != 0 || ends[0] != 3 ||
@@ -63,7 +63,7 @@ private fn state_made() -> bool !{unsafe} {
            unsafe { user_syscall6(SYS_RT_SIGPROCMASK, SIG_SETMASK, (sigset as *u32) as usize, 0, 8, 0, 0) } == 0;
 }
 
-private fn second_runs() -> usize !{unsafe} {
+private fn second_runs() -> usize {
     let pid: usize = fork();
     if (pid == 0) {
         if (state_made() == false) { leave(1); }
@@ -80,7 +80,7 @@ private fn second_runs() -> usize !{unsafe} {
 }
 
 // An executable of the other ELF type, which places itself.
-private fn moving_runs() -> usize !{unsafe} {
+private fn moving_runs() -> usize {
     let pid: usize = fork();
     if (pid == 0) {
         let mut vector: [u32; 2] = { address_of("moving") as u32, 0 };
@@ -92,13 +92,13 @@ private fn moving_runs() -> usize !{unsafe} {
     return 0;
 }
 
-private fn refused_with(path: *u8, errno: usize) -> bool !{unsafe} {
+private fn refused_with(path: *u8, errno: usize) -> bool {
     let mut vector: [u32; 2] = { address_of("x") as u32, 0 };
     return execve(path as usize, (vector as *u32) as usize) == errno;
 }
 
 // Nothing of the caller may have changed when execve comes back.
-private fn refusals() -> usize !{unsafe} {
+private fn refusals() -> usize {
     atomic_word_store(&kept, 0x1234);
     // argv: at most 17 strings and the null word.
     let mut vector: [u32; 18];
@@ -150,7 +150,7 @@ private fn refusals() -> usize !{unsafe} {
 // runs second.tkb twice: in the place of its copy of this program, then in the
 // place of the program itself.
 const RUNS: usize = 100;
-private fn execs_come_back() -> usize !{unsafe} {
+private fn execs_come_back() -> usize {
     let mut vector: [u32; 3] = { address_of("quick") as u32, address_of("quick") as u32, 0 };
     for i: usize in 0..<RUNS {
         let pid: usize = fork();
@@ -163,7 +163,7 @@ private fn execs_come_back() -> usize !{unsafe} {
     return 0;
 }
 
-fn program_main(stack: *usize) -> usize !{unsafe} {
+fn program_main(stack: *usize) -> usize {
     if (part("exec", "a program by its path", second_runs()) == false) { return 1; }
     if (part("exec", "one that places itself", moving_runs()) == false) { return 2; }
     if (part("exec", "refusals leave the caller", refusals()) == false) { return 3; }

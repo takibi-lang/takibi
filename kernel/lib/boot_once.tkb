@@ -68,7 +68,7 @@ linear struct BootPhase[phase: addr] {
 
 // Trusted: the one token for the whole boot, minted by each platform's
 // main before its first boot write (TRUSTED_BASE.md, boot-phase mint).
-fn boot_phase_mint() -> BootPhase[&boot_phase_ended] !{unsafe} {
+fn boot_phase_mint() -> BootPhase[&boot_phase_ended] {
     let mut phase: BootPhase[&boot_phase_ended] = { 1 };
     return phase;
 }

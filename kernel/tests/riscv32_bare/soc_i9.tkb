@@ -11,7 +11,7 @@ use "kernel/tests/riscv32_bare/console_test.tkb";
 // GitHub issue #1942: console_test.tkb's checks on the SoC's UART, without
 // the BREAK part (that UART has no line-status source; see console_test.tkb).
 // Here, not there, so each program's unused check sees only what it calls.
-fn console_test_soc_line() -> []const u8 !{unsafe} {
+fn console_test_soc_line() -> []const u8 {
     if (uart_interrupt_id() != IIR_NO_INT) {
         return bs"FAIL ns16550 iir: a source pending with IER clear\n";
     }
@@ -27,7 +27,7 @@ fn console_test_soc_line() -> []const u8 !{unsafe} {
     return bs"PASS ns16550 iir ier thre\n";
 }
 
-fn main() !{unsafe} {
+fn main() {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase);
     boot_phase_end(phase);

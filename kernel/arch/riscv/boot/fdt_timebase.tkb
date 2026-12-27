@@ -38,7 +38,7 @@ must_use variant FdtCpusScanResult {
     Scanned(FdtCpusScan);
 }
 
-fn fdt_find_timebase_frequency(base: FdtBlob) -> FdtTimebaseResult !{unsafe} {
+fn fdt_find_timebase_frequency(base: FdtBlob) -> FdtTimebaseResult {
     match fdt_scan_cpus(base) {
         FdtCpusScanResult::Invalid => { return FdtTimebaseResult::Invalid; }
         FdtCpusScanResult::Scanned(scan) => {
@@ -50,7 +50,7 @@ fn fdt_find_timebase_frequency(base: FdtBlob) -> FdtTimebaseResult !{unsafe} {
     }
 }
 
-fn fdt_count_harts(base: FdtBlob) -> FdtHartCountResult !{unsafe} {
+fn fdt_count_harts(base: FdtBlob) -> FdtHartCountResult {
     match fdt_scan_cpus(base) {
         FdtCpusScanResult::Invalid => { return FdtHartCountResult::Invalid; }
         FdtCpusScanResult::Scanned(scan) => {
@@ -62,7 +62,7 @@ fn fdt_count_harts(base: FdtBlob) -> FdtHartCountResult !{unsafe} {
 
 // A node name that starts with "cpu@".
 private fn fdt_name_is_cpu(base: FdtBlob, total: usize, offset: usize,
-                           name_end: usize) -> bool !{unsafe} {
+                           name_end: usize) -> bool {
     if (name_end < offset + 4) { return false; }
     return fdt_read_u8(base, total, offset) == 0x63 &&
            fdt_read_u8(base, total, offset + 1) == 0x70 &&
@@ -70,7 +70,7 @@ private fn fdt_name_is_cpu(base: FdtBlob, total: usize, offset: usize,
            fdt_read_u8(base, total, offset + 3) == 0x40;
 }
 
-private fn fdt_scan_cpus(base: FdtBlob) -> FdtCpusScanResult !{unsafe} {
+private fn fdt_scan_cpus(base: FdtBlob) -> FdtCpusScanResult {
     let header_total: usize = FDT_HEADER_SIZE;
     if (fdt_read_be32(base, header_total, 0) != FDT_MAGIC) {
         return FdtCpusScanResult::Invalid;
@@ -190,7 +190,7 @@ must_use variant FdtPlicContextResult {
 const FDT_RISCV_CAUSE_S_EXTERNAL: usize = 9;
 
 fn fdt_find_plic_s_context(base: FdtBlob, hart: usize)
-        -> FdtPlicContextResult !{unsafe} {
+        -> FdtPlicContextResult {
     let header_total: usize = FDT_HEADER_SIZE;
     if (fdt_read_be32(base, header_total, 0) != FDT_MAGIC) {
         return FdtPlicContextResult::Invalid;

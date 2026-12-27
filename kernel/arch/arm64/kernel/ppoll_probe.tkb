@@ -56,7 +56,7 @@ const POLLOUT: u8 = 4;
 const PPOLL_PROBE_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
 const PPOLL_PROBE_PAUSE: usize = 65536;
 
-private fn ppoll_probe_say(line: borrow []const u8) !{unsafe} {
+private fn ppoll_probe_say(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -66,7 +66,7 @@ private fn ppoll_probe_say(line: borrow []const u8) !{unsafe} {
 // and reads through it: readiness and reads follow the descriptor's object,
 // the terminal, whatever its number. A kernel that looked at fd 0 only
 // answered this ppoll 0 at once, and the child exited 1.
-private fn ppoll_probe_child() !{unsafe} {
+private fn ppoll_probe_child() {
     let terminal: usize = svc5_plain(DUP3_SYSCALL, 0, PPOLL_PROBE_DUP_FD, 0, 0, 0);
     if (terminal != PPOLL_PROBE_DUP_FD) {
         svc5_plain(EXIT_SYSCALL, 4, 0, 0, 0, 0);
@@ -89,12 +89,12 @@ private fn ppoll_probe_child() !{unsafe} {
 
 // pause(): no fds, no timeout, no mask. Only a signal ends it, and this
 // child catches none, so its only way out is the parent's SIGTERM.
-private fn ppoll_probe_pause_child() !{unsafe} {
+private fn ppoll_probe_pause_child() {
     unsafe { svc5(PPOLL_SYSCALL, 0, 0, 0, 0, 0); }
     svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
 }
 
-private fn ppoll_probe_pause() !{unsafe} {
+private fn ppoll_probe_pause() {
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { ppoll_probe_pause_child(); }
     if (child >= PPOLL_PROBE_ERROR_FLOOR) {
@@ -127,7 +127,7 @@ private fn ppoll_probe_pause() !{unsafe} {
 // room, and poll says so. fd 1 is the console here; a 1 s timeout gives the
 // queue time to drain should a burst of boot output have filled it. A
 // kernel that never reported POLLOUT answered 0 after the timeout.
-private fn ppoll_probe_writable() !{unsafe} {
+private fn ppoll_probe_writable() {
     // One little-endian pollfd between two eight-byte sentinels.
     let canary: usize = 0xA5A5A5A5A5A5A5A5;
     let inputs: usize = 1 | ((POLLOUT as usize) << 32);
@@ -154,7 +154,7 @@ private fn ppoll_probe_writable() !{unsafe} {
 // descriptor; both answer POLLIN | POLLOUT and the call counts two. Linux
 // reports DEFAULT_POLLMASK whatever the access mode, so the read-only zero
 // device is writable to poll too.
-private fn ppoll_probe_devices() !{unsafe} {
+private fn ppoll_probe_devices() {
     let zero: usize = el0_openat(0, bs"/dev/zero\0", 0, 0);
     let null: usize = el0_openat(0, bs"/dev/null\0", O_RDWR, 0);
     if (zero >= PPOLL_PROBE_ERROR_FLOOR || null >= PPOLL_PROBE_ERROR_FLOOR) {
@@ -179,7 +179,7 @@ private fn ppoll_probe_devices() !{unsafe} {
     ppoll_probe_say(bs"ppoll-probe: /dev/zero and /dev/null reported POLLIN | POLLOUT\n");
 }
 
-private fn ppoll_probe_timed() !{unsafe} {
+private fn ppoll_probe_timed() {
     let mut fds: [u8; 8];
     for index: usize in 0..<8 { fds[index] = 0; }
     if (unsafe { svc5(PIPE2_SYSCALL, fds as *u8 as usize, 0, 0, 0, 0) } != 0) {
@@ -228,7 +228,7 @@ private fn ppoll_probe_timed() !{unsafe} {
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
-fn ppoll_probe() !{unsafe} {
+fn ppoll_probe() {
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { ppoll_probe_child(); }
     if (child >= PPOLL_PROBE_ERROR_FLOOR) {

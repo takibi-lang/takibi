@@ -6,7 +6,7 @@ must_use variant El0ClockResult { Ready; Failed(usize); }
 // Success follows both user_write_u64 operations at offsets 0 and 8 in
 // kernel/kernel/syscall.tkb. Failure may write only part of the output.
 fn el0_clock_gettime(clock: usize, output: borrow uninit [u64; 2..])
-        -> El0ClockResult !{unsafe}
+        -> El0ClockResult
         ensures match result {
             El0ClockResult::Ready => init(output[0..<2]),
             El0ClockResult::Failed(code) => true

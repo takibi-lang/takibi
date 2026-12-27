@@ -70,7 +70,7 @@ fn uart_rx_irq_disable() {
     uart.imsc = uart.imsc & ~((1 << 4) | (1 << 6) | (1 << 9));
 }
 
-fn uart_rx_discard(discarded: u8) !{unsafe} {
+fn uart_rx_discard(discarded: u8) !{} {
 }
 
 fn uart_isr_getc() -> u8 {
@@ -116,7 +116,7 @@ fn uart_rx_word() -> u32 !{interrupt} {
     return uart.dr;
 }
 
-fn irq_uart_rx_unmask() !{unsafe} {
+fn irq_uart_rx_unmask() {
     uart.imsc = (1 << 4) | (1 << 6) | (1 << 9); // RXIM | RTIM | BEIM
 }
 
@@ -127,7 +127,7 @@ fn irq_uart_rx_unmask() !{unsafe} {
 // also exposes BE through MIS when BEIM is enabled. Both are checked, on both
 // platforms, because the kernel that runs under QEMU is the one that runs on
 // the board.
-fn uart_irq_service() -> bool !{interrupt, unsafe} {
+fn uart_irq_service() -> bool !{interrupt} {
     if (uart_tx_irq_flagged()) {
         uart_tx_service();
         // GitHub issue #544: a userspace writer that found the transmit

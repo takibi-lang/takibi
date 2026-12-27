@@ -32,7 +32,7 @@ extern fn signal_spin_forever(set: usize, bad_sp: usize) -> usize;
 extern symbol signal_exit_handler;
 extern symbol signal_terminal_handler;
 
-private fn boundary_fail(line: borrow []const u8) !{unsafe, noreturn} {
+private fn boundary_fail(line: borrow []const u8) !{noreturn} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -40,11 +40,11 @@ private fn boundary_fail(line: borrow []const u8) !{unsafe, noreturn} {
     while (true) { }
 }
 
-private fn boundary_line(line: borrow []const u8) !{unsafe} {
+private fn boundary_line(line: borrow []const u8) {
     el0_write(1, line);
 }
 
-private fn boundary_memory() !{unsafe} {
+private fn boundary_memory() {
     let old_break: usize = svc5_plain(214, 0, 0, 0, 0, 0);
     let first: usize = unsafe { svc5(222, 0, 4096, 3, 0x22, 0xFFFFFFFFFFFFFFFF) };
     if (first >= 0xFFFFFFFFFFFFF000 || first == 0) {
@@ -85,7 +85,7 @@ private fn boundary_memory() !{unsafe} {
     }
 }
 
-fn signal_boundary_probe() !{unsafe} {
+fn signal_boundary_probe() {
     let mut action: [usize; 4];
     action[0] = signal_boundary_handler as usize;
     action[1] = 0x04000004;
@@ -141,7 +141,7 @@ const INTERRUPT_EINTR: usize = 0xFFFFFFFFFFFFFFFC;
 // A child that sleeps `delay_ms`, sends `signum` to `target`, sleeps
 // `linger_ms` more and exits 0. Returns its pid to the parent.
 private fn interrupt_sender(target: usize, signum: usize, delay_ms: usize,
-                            linger_ms: usize) -> usize !{unsafe} {
+                            linger_ms: usize) -> usize {
     let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child != 0) { return child; }
     let mut pause: [usize; 2];
@@ -157,14 +157,14 @@ private fn interrupt_sender(target: usize, signum: usize, delay_ms: usize,
     return 0;
 }
 
-private fn interrupt_reap(child: usize) -> bool !{unsafe} {
+private fn interrupt_reap(child: usize) -> bool {
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
     return el0_wait4(child, status as []u8, 0) == child &&
            status[0] == 0 && status[1] == 0;
 }
 
-private fn interrupt_seconds() -> usize !{unsafe} {
+private fn interrupt_seconds() -> usize {
     let mut now: [u64; 2];
     interrupt_clock(now as []u64);
     return now[0] as usize;
@@ -175,7 +175,7 @@ private fn interrupt_seconds() -> usize !{unsafe} {
 // runs in `ran`. Without the wake, each call below sleeps until its own
 // end -- a four-second nanosleep returns 0, a wait4 returns the child --
 // and the checks fail.
-private fn boundary_interrupts() !{unsafe} {
+private fn boundary_interrupts() {
     let mut action: [usize; 4];
     action[0] = signal_interrupt_handler as usize;
     action[1] = 0x04000000;
@@ -319,7 +319,7 @@ private fn boundary_interrupts() !{unsafe} {
 }
 
 // Run on `cpu` alone: sched_setaffinity, then getcpu to see it took.
-private fn spin_pin(cpu: {0..<2 as usize}) -> bool !{unsafe} {
+private fn spin_pin(cpu: {0..<2 as usize}) -> bool {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << cpu) as u8;
@@ -332,7 +332,7 @@ private fn spin_pin(cpu: {0..<2 as usize}) -> bool !{unsafe} {
 
 // A child on CPU 0 that sleeps 100 ms, sends `signum` to `target` (none
 // for 0), sleeps `linger_ms` more and exits 0. Returns its pid.
-private fn spin_sender(target: usize, signum: usize, linger_ms: usize) -> usize !{unsafe} {
+private fn spin_sender(target: usize, signum: usize, linger_ms: usize) -> usize {
     let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child != 0) { return child; }
     if (spin_pin(0) == false) { svc5_plain(93, 1, 0, 0, 0, 0); }
@@ -355,7 +355,7 @@ private fn spin_sender(target: usize, signum: usize, linger_ms: usize) -> usize 
 // CPU 1 and its signal comes from CPU 0: first the SIGCHLD of a child that
 // exits, then a kill(2). Without delivery at the interrupt return the spin
 // runs out its bound and the check fails.
-private fn boundary_spin() !{unsafe} {
+private fn boundary_spin() {
     let mut action: [usize; 4];
     action[0] = signal_spin_handler as usize;
     action[1] = 0x14000000;
@@ -417,7 +417,7 @@ private fn boundary_spin() !{unsafe} {
 
 // The wait4 status word of `child` once it has ended, polled every 10 ms
 // for up to two seconds; 0xFFFF when it is still alive then.
-private fn spin_end_status(child: usize) -> usize !{unsafe} {
+private fn spin_end_status(child: usize) -> usize {
     let mut pause: [usize; 2];
     pause[0] = 0;
     pause[1] = 10000000;
@@ -442,7 +442,7 @@ private fn spin_end_status(child: usize) -> usize !{unsafe} {
 // spinner cannot be ordered that way, since that unblock's own return would
 // meet the bad stack; a signal that comes before its spin runs a handler
 // that exits 3 instead, and the case is tried again.
-private fn boundary_spin_end() !{unsafe} {
+private fn boundary_spin_end() {
     let mut everywhere: [u8; 8];
     match el0_getaffinity(0, everywhere as []u8) {
         El0AffinityResult::Ready => {}
@@ -520,7 +520,7 @@ private fn boundary_spin_end() !{unsafe} {
 }
 
 // A child that sleeps `delay_ms` and exits `code`. Returns its pid.
-private fn wait_named_child(delay_ms: usize, code: usize) -> usize !{unsafe} {
+private fn wait_named_child(delay_ms: usize, code: usize) -> usize {
     let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child != 0) { return child; }
     let mut pause: [usize; 2];
@@ -538,7 +538,7 @@ private fn wait_named_child(delay_ms: usize, code: usize) -> usize !{unsafe} {
 // SIGCHLD goes back to its default first. boundary_spin left a caught,
 // SA_RESTART handler on it, and that signal's wake reran the wait4 before
 // the exit's own wake was reached, so the shape passed without the fix.
-private fn boundary_wait_named() !{unsafe} {
+private fn boundary_wait_named() {
     let mut default_action: [usize; 4];
     for index: usize in 0..<4 { default_action[index] = 0; }
     if (unsafe { svc5(134, 17, default_action as *usize as usize, 0, 8, 0) } != 0) {
@@ -605,7 +605,7 @@ private fn boundary_wait_named() !{unsafe} {
 // the driver types the byte only after that line, so the byte cannot come
 // before the signal: the read the handler restarted is the one that
 // returns it, whether the byte is already queued or arrives later.
-fn signal_terminal_probe() !{unsafe} {
+fn signal_terminal_probe() {
     let mut action: [usize; 4];
     action[0] = signal_interrupt_handler as usize;
     action[1] = 0x04000000;
@@ -664,7 +664,7 @@ fn signal_terminal_probe() !{unsafe} {
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
 
-fn signal_terminal_skip() !{unsafe} {
+fn signal_terminal_skip() {
     boundary_line(bs"signal-terminal: rows not run on the board: a stray byte on its UART line would end the read\n");
     svc5_plain(93, 0, 0, 0, 0, 0);
 }
@@ -681,7 +681,7 @@ private fn interrupt_clock(output: borrow uninit [u64; 2..])
 // always stores x21 to it after svc, and restores its stack before returning.
 // The scalar result is unrelated to whether the handler-count word was stored.
 private fn interrupt_svc_output(number: usize, a0: usize, a1: usize, a2: usize,
-        a3: usize, ran: borrow uninit [usize; 1..]) -> usize !{unsafe}
+        a3: usize, ran: borrow uninit [usize; 1..]) -> usize
         ensures init(ran[0..<1]) {
     let raw: *usize = unsafe { ran as *usize };
     let result: usize = unsafe { signal_interrupt_svc(number, a0, a1, a2, a3, raw) };
@@ -700,7 +700,7 @@ const PL_SIGUSR1_BIT: usize = 0x200;
 const PL_EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
 const PL_EBADF: usize = 0xFFFFFFFFFFFFFFF7;
 
-private fn pl_row(name: borrow []const u8, ok: bool) !{unsafe} {
+private fn pl_row(name: borrow []const u8, ok: bool) {
     boundary_line(bs"boundary: poll-linux ");
     boundary_line(name);
     if (ok) { boundary_line(bs": as Linux\n"); }
@@ -714,7 +714,7 @@ private fn pl_word(fd: usize, events: usize) -> usize {
 private fn pl_revents(word: usize) -> usize { return (word >> 48) & 0xFFFF; }
 
 // rt_sigprocmask(how, {SIGUSR1}) and the mask it leaves.
-private fn pl_mask(how: usize) -> usize !{unsafe} {
+private fn pl_mask(how: usize) -> usize {
     let mut set: [usize; 1];
     set[0] = PL_SIGUSR1_BIT;
     let mut old: [usize; 1];
@@ -724,7 +724,7 @@ private fn pl_mask(how: usize) -> usize !{unsafe} {
     return old[0];
 }
 
-private fn boundary_poll_linux() !{unsafe} {
+private fn boundary_poll_linux() {
     let me: usize = svc5_plain(172, 0, 0, 0, 0, 0);
     let mut ran: [usize; 1];
     let mut fds: [u8; 8];

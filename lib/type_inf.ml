@@ -3850,8 +3850,7 @@ let check_initializer_function (senv : senv) eenv fenv genv (f : Ast.func) =
   (match StringMap.find_opt f.name fenv with
    | Some [_] -> ()
    | _ -> fail f.def_loc "it cannot be overloaded");
-  if List.exists (fun eff -> not (Effect_rules.dropped eff))
-      (Option.value f.effects ~default:[]) then
+  if Option.value f.effects ~default:[] <> [] then
     fail f.def_loc "it cannot have an effect";
   (* GitHub issue #2137: the compiler works the call out, so no run of the
      unsafe code would be there to see. *)
@@ -13514,7 +13513,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   in
   let validate_effects ~allow_declaration_only ~allow_noreturn loc kind name effects =
     let seen = ref StringSet.empty in
-    let effects = List.filter (fun eff -> not (Effect_rules.dropped eff)) effects in
+    if List.mem "unsafe" effects then
+      raise (TypeError (loc, Printf.sprintf
+        "'unsafe' on %s '%s' is no effect: the compiler derives which functions \
+         reach unsafe code, so remove the word (GitHub issue #2137)" kind name));
     List.iter (fun eff ->
       let rule = match Effect_rules.find eff with
         | Some rule -> rule

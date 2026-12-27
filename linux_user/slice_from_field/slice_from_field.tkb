@@ -41,11 +41,11 @@ struct Conn {
 // globals, and uses the slice before it asks for the next one.
 // The four functions that take a `*NetFrame` are unsafe: the caller shows that
 // it points to a live frame that nobody else writes meanwhile.
-unsafe fn frame_bytes(frame: *NetFrame) -> [u8; FRAME_MAX..] !{unsafe} {
+unsafe fn frame_bytes(frame: *NetFrame) -> [u8; FRAME_MAX..] {
     return unsafe { frame.bytes as [u8; FRAME_MAX..] };
 }
 
-unsafe fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) !{unsafe} {
+unsafe fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) {
     let bytes = unsafe { frame_bytes(frame) };
     for i: usize in 0..<count {
         if (i < FRAME_MAX) {
@@ -69,7 +69,7 @@ unsafe fn frame_byte(frame: *NetFrame, at: {0..<FRAME_MAX as usize}) -> usize {
     return bytes[at] as usize;
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     uart_puts("slice_from_field\n");
 
     let mut frame_a: NetFrame;

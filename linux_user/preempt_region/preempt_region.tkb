@@ -33,7 +33,7 @@ let mut open638: AtomicWord;
 let mut entered638: AtomicWord;
 let mut exited638: AtomicWord;
 
-private fn preempt_off_enter() -> Cpu638 !{unsafe} {
+private fn preempt_off_enter() -> Cpu638 {
     atomic_word_fetch_add(&open638, 1);
     atomic_word_fetch_add(&entered638, 1);
     // One thread runs, on CPU 0.

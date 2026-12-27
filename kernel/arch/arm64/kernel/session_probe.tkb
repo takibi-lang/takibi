@@ -12,14 +12,14 @@ private fn session_call(pid: usize) -> usize {
     return svc5_plain(156, pid, 0, 0, 0, 0);
 }
 
-private fn session_fail(line: borrow []const u8) !{unsafe} {
+private fn session_fail(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
     svc5_plain(93, 1, 0, 0, 0, 0);
 }
 
-fn session_probe() !{unsafe} {
+fn session_probe() {
     let parent: usize = svc5_plain(172, 0, 0, 0, 0, 0);
     let inherited: usize = session_call(0);
     if (inherited == 0 || inherited >= SESSION_ERROR_FLOOR ||

@@ -56,7 +56,7 @@ linear struct ProcessRunGuard[lock: addr] {
 
 
 fn process_run_guard_mint_raw() -> ProcessRunGuard[&scheduled_process_run_lock]
-        !{unsafe, acquires_lock_40_process_run, single_instance_lock,
+        !{acquires_lock_40_process_run, single_instance_lock,
           lock_guard_40_process_run,
           irq_masking_guard} {
     let flags: usize = mutex_acquire(&scheduled_process_run_lock);
@@ -88,7 +88,7 @@ fn process_run_guard_release_raw(guard: sink ProcessRunGuard[&scheduled_process_
 // Unsafe: nothing makes it true. The caller is that probe, on records of its own.
 #[test_only]
 unsafe fn process_run_guard_forge_unlocked()
-        -> ProcessRunGuard[process_run] !{unsafe} {
+        -> ProcessRunGuard[process_run] {
     // Not true: the probe shows what happens without the lock.
     let mut guard: ProcessRunGuard[process_run] = unsafe { { 0 } };
     return guard;
@@ -99,5 +99,5 @@ unsafe fn process_run_guard_forge_unlocked()
 // the probe cannot simply drop it.
 #[test_only]
 fn process_run_guard_discard_unlocked(
-        guard: sink ProcessRunGuard[process_run]) !{unsafe} {}
+        guard: sink ProcessRunGuard[process_run]) {}
 

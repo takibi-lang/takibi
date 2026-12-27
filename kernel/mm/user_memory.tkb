@@ -152,7 +152,7 @@ must_use variant UserWordPlace {
     Shared(usize);
 }
 
-fn user_word_place(root: AddressSpaceRoot, address: usize) -> UserWordPlace !{unsafe} {
+fn user_word_place(root: AddressSpaceRoot, address: usize) -> UserWordPlace {
     if (address < USER_TEXT_VA) { return UserWordPlace::Own; }
     let pte: usize = address_space_walk_pte(address_space_walk_of(root),
                                             (address - USER_TEXT_VA) / PAGE_SIZE);
@@ -249,7 +249,7 @@ private fn user_range_span_ok(walk: AddressSpaceWalk, address: usize, length: us
 // another thread's write takes a page off copy-on-write, and its descriptor is
 // empty for a moment then (mmu_pte_replace, #2372).
 private fn user_current_span_ok(population: MmapRegionPopulation, address: usize,
-                                length: usize, mode: UserAccessMode) -> bool !{unsafe} {
+                                length: usize, mode: UserAccessMode) -> bool {
     if (user_range_span_ok(population.walk, address, length, mode)) { return true; }
     let held = address_space_hold(population.root);
     let allowed: bool = user_range_span_ok(population.walk, address, length, mode);
@@ -264,7 +264,7 @@ private fn user_current_span_ok(population: MmapRegionPopulation, address: usize
 fn user_range_check_read(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, length: usize)
-        -> UserReadRangeResult[process] !{unsafe} {
+        -> UserReadRangeResult[process] {
     // GitHub issue #1151: an mmap page not yet touched is mapped first, as
     // the EL0 fault of the same access would have; one with no page left
     // fails the span check below.
@@ -287,7 +287,7 @@ fn user_range_check_read(
 fn user_range_check_write(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, length: usize)
-        -> UserWriteRangeResult[process] !{unsafe} {
+        -> UserWriteRangeResult[process] {
     let mut population: MmapRegionPopulation =
         mmap_region_populate_current(current, address, length);
     if (user_current_span_ok(population, address, length, UserAccessMode::Write) == false) {
@@ -325,7 +325,7 @@ private fn user_range_probe_write(root: AddressSpaceRoot, address: usize, length
 // only: the boot root is the active TTBR0 while they run.
 #[test_only]
 fn user_probe_boot_read_matches(address: usize, expected: borrow [const u8; 8..])
-        -> bool !{unsafe} {
+        -> bool {
     let mut root: AddressSpaceRoot = address_space_boot_root();
     if (user_range_span_ok(address_space_walk_of(root), address, 8, UserAccessMode::Read) == false) {
         return false;
@@ -357,7 +357,7 @@ fn user_probe_root_write_byte(
         owner: borrow ScheduledProcessOwner[source],
         running: borrow ScheduledProcessState[source, ProcessState::Running],
         address: usize, value: u8)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
     if (user_range_span_ok(address_space_walk_of(root), address, 1, UserAccessMode::Write) == false) {
         return UserWriteResult::Fault;
@@ -388,7 +388,7 @@ fn user_probe_root_read_byte(
         owner: borrow ScheduledProcessOwner[source],
         running: borrow ScheduledProcessState[source, ProcessState::Running],
         address: usize)
-        -> (bool, u8) !{unsafe} {
+        -> (bool, u8) {
     let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
     if (user_range_span_ok(address_space_walk_of(root), address, 1, UserAccessMode::Read) == false) {
         return (false, 0);
@@ -415,7 +415,7 @@ fn user_probe_root_read_byte(
 // unresolved read-only COW mapping admit reads. Reuse the checked u32
 // load without exporting a second range or revalidating the mapping.
 inline fn user_read_u32_from_write_range(
-        range: borrow UserWriteRange[process], offset: usize) -> (bool, u32) !{unsafe} {
+        range: borrow UserWriteRange[process], offset: usize) -> (bool, u32) {
     // What may be written may be read.
     let mut read_range: UserReadRange[process] =
         unsafe { { range.root, range.address, range.length } };
@@ -445,7 +445,7 @@ const USER_COPY_RETRIES: usize = 16;
 // in the user range, whether mapped or not, and that `kernel` is the start of as
 // many bytes of its own.
 private unsafe fn user_access_once(user: usize, kernel: borrow *u8, length: usize,
-                            mode: UserAccessMode) -> usize !{unsafe} {
+                            mode: UserAccessMode) -> usize {
     let at: *u8 = unsafe { user as *u8 };
     // The caller's condition, passed on.
     if (mode == UserAccessMode::Write) { return unsafe { user_access_copy(at, kernel, length) }; }
@@ -453,7 +453,7 @@ private unsafe fn user_access_once(user: usize, kernel: borrow *u8, length: usiz
 }
 
 private unsafe fn user_transfer(root: AddressSpaceRoot, user: usize, kernel: borrow *u8, length: usize,
-                         mode: UserAccessMode) -> bool !{unsafe} {
+                         mode: UserAccessMode) -> bool {
     let write: bool = mode == UserAccessMode::Write;
     let mut done: usize = 0;
     let mut retries: usize = 0;
@@ -476,7 +476,6 @@ private unsafe fn user_transfer(root: AddressSpaceRoot, user: usize, kernel: bor
 // GitHub issue #954: a true result initializes the whole destination, so a
 // caller need not zero-fill a buffer it then reads only on success.
 fn copy_from_user(range: borrow UserReadRange[process], destination: borrow uninit []u8) -> bool
-        !{unsafe}
         ensures init(destination) if (result) {
     if (destination.len > range.length) { return false; }
     // The compiler does not see the store of the assembly leaf. The copy
@@ -490,7 +489,7 @@ fn copy_from_user(range: borrow UserReadRange[process], destination: borrow unin
 
 fn copy_to_user(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], source: borrow init []const u8)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     if (source.len > range.length) { return UserWriteResult::Fault; }
     let raw: *u8 = unsafe { source as *u8 };
     // Not longer than the range, and the whole of `source`.
@@ -508,7 +507,7 @@ fn copy_to_user(current: borrow ProcessCurrent[process, ProcessState::Running],
 // a raw pointer into its buffer; a span outside the slice is refused like a
 // fault.
 fn copy_from_user_span(range: borrow UserReadRange[process], destination: borrow uninit []u8,
-                       offset: usize, length: usize) -> bool !{unsafe}
+                       offset: usize, length: usize) -> bool
         ensures init(destination[offset..<offset + length]) if (result) {
     if (offset > destination.len) { return false; }
     let tail = destination[offset..<destination.len];
@@ -520,7 +519,7 @@ fn copy_from_user_span(range: borrow UserReadRange[process], destination: borrow
 // the source is borrow uninit with that requires.
 fn copy_to_user_span(current: borrow ProcessCurrent[process, ProcessState::Running],
                      range: borrow UserWriteRange[process], source: borrow uninit []const u8,
-                     offset: usize, length: usize) -> UserWriteResult !{unsafe}
+                     offset: usize, length: usize) -> UserWriteResult
         requires init(source[offset..<offset + length]) {
     if (offset > source.len) { return UserWriteResult::Fault; }
     let tail = source[offset..<source.len];
@@ -528,7 +527,7 @@ fn copy_to_user_span(current: borrow ProcessCurrent[process, ProcessState::Runni
     return copy_to_user(current, range, tail[0..<length]);
 }
 
-fn user_read_byte(range: borrow UserReadRange[process], offset: usize) -> (bool, u8) !{unsafe} {
+fn user_read_byte(range: borrow UserReadRange[process], offset: usize) -> (bool, u8) {
     if (offset >= range.length) { return (false, 0); }
     let mut field: [u8; 1] = { 0 };
     // Checked above; `field` has the byte.
@@ -539,12 +538,12 @@ fn user_read_byte(range: borrow UserReadRange[process], offset: usize) -> (bool,
 
 inline fn user_write_byte(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: u8)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     return user_write_byte_in_range(range, offset, value);
 }
 
 private fn user_write_byte_in_range(range: borrow UserWriteRange[process],
-        offset: usize, value: u8) -> UserWriteResult !{unsafe} {
+        offset: usize, value: u8) -> UserWriteResult {
     let mut field: [u8; 1] = { value };
     // `field` has the byte.
     return unsafe { user_write_field(range, offset, field as *u8, 1) };
@@ -555,7 +554,7 @@ private fn user_write_byte_in_range(range: borrow UserWriteRange[process],
 // (#2531): user_copy takes any. An aligned 4 or 8 bytes is one store on
 // AArch64, and 4 on riscv32, as futex and the thread id words need.
 private unsafe fn user_write_field(range: borrow UserWriteRange[process], offset: usize,
-                            field: borrow *u8, size: usize) -> UserWriteResult !{unsafe} {
+                            field: borrow *u8, size: usize) -> UserWriteResult {
     if (offset + size > range.length || offset + size < offset) { return UserWriteResult::Fault; }
     // Checked above, and the caller's condition.
     if (unsafe { user_transfer(range.root, range.address + offset, field, size, UserAccessMode::Write) }) {
@@ -566,7 +565,7 @@ private unsafe fn user_write_field(range: borrow UserWriteRange[process], offset
 
 fn user_write_u32(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: u32)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     let mut field: [u32; 1] = { value };
     // `field` has 4 bytes.
     return unsafe { user_write_field(range, offset, field as *u32 as *u8, 4) };
@@ -574,13 +573,13 @@ fn user_write_u32(current: borrow ProcessCurrent[process, ProcessState::Running]
 
 // One try at a page that already allows it: nothing is made present, nothing
 // sleeps. False when it was not read or written.
-fn user_read_u32_present(range: borrow UserReadRange[process]) -> (bool, u32) !{unsafe} {
+fn user_read_u32_present(range: borrow UserReadRange[process]) -> (bool, u32) {
     if (range.length < 4) { return (false, 0); }
     // The range has 4 bytes.
     return unsafe { user_u32_once(range.address, 0, UserAccessMode::Read) };
 }
 
-fn user_write_u32_present(range: borrow UserWriteRange[process], value: u32) -> bool !{unsafe} {
+fn user_write_u32_present(range: borrow UserWriteRange[process], value: u32) -> bool {
     if (range.length < 4) { return false; }
     // The range has 4 bytes.
     let (written, kept) = unsafe { user_u32_once(range.address, value, UserAccessMode::Write) };
@@ -588,7 +587,7 @@ fn user_write_u32_present(range: borrow UserWriteRange[process], value: u32) -> 
 }
 
 // Unsafe: the caller shows that 4 bytes from `user` lie in the user range.
-private unsafe fn user_u32_once(user: usize, value: u32, mode: UserAccessMode) -> (bool, u32) !{unsafe} {
+private unsafe fn user_u32_once(user: usize, value: u32, mode: UserAccessMode) -> (bool, u32) {
     let mut field: [u32; 1] = { value };
     // The caller's condition; `field` has 4 bytes.
     let done: bool = unsafe { user_access_once(user, field as *u32 as *u8, 4, mode) } == 0;
@@ -597,7 +596,7 @@ private unsafe fn user_u32_once(user: usize, value: u32, mode: UserAccessMode) -
 
 fn user_write_u64(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: u64)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     let mut field: [u64; 1] = { value };
     // `field` has 8 bytes.
     return unsafe { user_write_field(range, offset, field as *u64 as *u8, 8) };
@@ -608,7 +607,7 @@ fn user_write_u64(current: borrow ProcessCurrent[process, ProcessState::Running]
 // fd) without ever dereferencing a raw user pointer directly. Bounds
 // checked the same way as the write side; the bool result distinguishes
 // "out of range" and a fault from a genuine value of 0.
-fn user_read_u32(range: borrow UserReadRange[process], offset: usize) -> (bool, u32) !{unsafe} {
+fn user_read_u32(range: borrow UserReadRange[process], offset: usize) -> (bool, u32) {
     if (offset + 4 > range.length || offset + 4 < offset) { return (false, 0); }
     let mut field: [u32; 1] = { 0 };
     // Checked above; `field` has 4 bytes.
@@ -617,7 +616,7 @@ fn user_read_u32(range: borrow UserReadRange[process], offset: usize) -> (bool, 
     return (read, field[0]);
 }
 
-fn user_read_u64(range: borrow UserReadRange[process], offset: usize) -> (bool, u64) !{unsafe} {
+fn user_read_u64(range: borrow UserReadRange[process], offset: usize) -> (bool, u64) {
     if (offset + 8 > range.length || offset + 8 < offset) { return (false, 0); }
     let mut field: [u64; 1] = { 0 };
     // Checked above; `field` has 8 bytes.
@@ -630,7 +629,7 @@ fn user_read_u64(range: borrow UserReadRange[process], offset: usize) -> (bool, 
 // user ABI, widened to usize. The kernel's usize is the user word on both
 // supported ABIs (lp64 on AArch64, ilp32 on RV32, decision D11), so a
 // struct of usize fields such as Iovec has the user layout.
-fn user_read_word(range: borrow UserReadRange[process], offset: usize) -> (bool, usize) !{unsafe} {
+fn user_read_word(range: borrow UserReadRange[process], offset: usize) -> (bool, usize) {
     static_assert(sizeof(usize) == 8 || sizeof(usize) == 4,
                   "#1563: the user word is the kernel usize");
     match user_abi_current() {
@@ -649,7 +648,7 @@ fn user_read_word(range: borrow UserReadRange[process], offset: usize) -> (bool,
 // wider than an ilp32 word is refused as a fault rather than truncated.
 fn user_write_word(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: usize)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     match user_abi_current() {
         UserAbi::Lp64 => {
             return user_write_u64(current, range, offset, value as u64);
@@ -667,7 +666,7 @@ fn user_write_word(current: borrow ProcessCurrent[process, ProcessState::Running
 // so this avoids introducing a signed/u16 read-write pair for one use.
 fn user_write_u16(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: usize)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     if (offset + 2 > range.length || offset + 2 < offset) {
         return UserWriteResult::Fault;
     }
@@ -677,7 +676,7 @@ fn user_write_u16(current: borrow ProcessCurrent[process, ProcessState::Running]
 }
 
 fn user_zero_fill(current: borrow ProcessCurrent[process, ProcessState::Running],
-        range: borrow UserWriteRange[process]) -> UserWriteResult !{unsafe} {
+        range: borrow UserWriteRange[process]) -> UserWriteResult {
     let mut zeros: [u8; 256];
     zero_fill(zeros as []u8);
     let mut done: usize = 0;
@@ -720,7 +719,7 @@ must_use variant UserRangeClass { Mixed; One(usize); }
 // made read-only in the same hold.
 fn user_current_range_class(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        first: usize, last: usize, read_only: bool) -> UserRangeClass !{unsafe} {
+        first: usize, last: usize, read_only: bool) -> UserRangeClass {
     let mut root: AddressSpaceRoot = kernel_process_current_root(current);
     let held = address_space_hold(root);
     let class: usize = user_page_class_at(root, first);
@@ -774,7 +773,7 @@ fn user_memory_boundary_probe() -> bool {
 #[test_only]
 fn user_memory_boundary_probe_run(base: usize,
                                   data_page: sink PageOwner[data],
-                                  text_page: sink PageOwner[text]) -> bool !{unsafe} {
+                                  text_page: sink PageOwner[text]) -> bool {
     let mut root: AddressSpaceRoot = address_space_boot_root();
     let data_page_bytes = page_bytes(data_page);
     zero_fill(data_page_bytes[0..<4096]);
@@ -869,7 +868,7 @@ fn user_memory_boundary_probe_run(base: usize,
 // own root's real mapping and fail identically, regardless of the two
 // roots' genuinely different content.
 #[test_only]
-fn user_memory_root_isolation_probe() -> bool !{unsafe} {
+fn user_memory_root_isolation_probe() -> bool {
     let index: usize = match user_va_find_free_run(1) {
         UserVaRunResult::None => { return false; }
         UserVaRunResult::Found(found) => { found }

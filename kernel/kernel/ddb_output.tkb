@@ -33,7 +33,7 @@ fn ddb_write(text: []const u8) {
     }
 }
 
-fn ddb_puts(text: *u8) !{unsafe} {
+fn ddb_puts(text: *u8) {
     // The callers pass string literals, which end in a NUL.
     while (unsafe { *text } != 0) {
         uart_debug_putc(unsafe { *text });
@@ -41,7 +41,7 @@ fn ddb_puts(text: *u8) !{unsafe} {
     }
 }
 
-fn ddb_put_hex(value: usize) !{unsafe} {
+fn ddb_put_hex(value: usize) {
     ddb_puts("0x");
     // GitHub issue #1927: the upper half is taken by two 16-bit shifts, so
     // no count reaches 32 and a 32-bit usize prints eight leading zeros
@@ -59,7 +59,7 @@ fn ddb_put_hex(value: usize) !{unsafe} {
     }
 }
 
-fn ddb_put_udec(value_in: usize) !{unsafe} {
+fn ddb_put_udec(value_in: usize) {
     let mut digits: [u8; 20];
     let mut count: usize = 0;
     let mut value: usize = value_in;

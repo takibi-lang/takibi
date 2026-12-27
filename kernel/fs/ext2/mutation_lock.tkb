@@ -130,8 +130,7 @@ linear struct Ext2MutationGuard[lock: addr] {
 private let mut ext2_readers: AtomicWord;
 
 fn ext2_mutation_take() -> Ext2MutationGuard[&ext2_mutation_lock]
-        !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation,
-          unsafe} {
+        !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation} {
     static_assert(KERNEL_PREEMPTIBLE == 0,
                   "a mutator with no task (inode retirement on the idle path) still spins for ext2 readers; the boot fixture and evidence probes left this take in #1626; a task sleeps since #1586. With preemption the spin lasts until a tick switches in a reader preempted on its CPU (live: the take is may_block, so no span holds it). Lifted at the flip (#1626)");
     task_mutex_acquire(&ext2_mutation_lock);
@@ -150,8 +149,7 @@ fn ext2_mutation_take() -> Ext2MutationGuard[&ext2_mutation_lock]
 #[test_only]
 fn ext2_mutation_take_before_handoff(phase: borrow TestDriverPhase[driver])
         -> Ext2MutationGuard[&ext2_mutation_lock]
-        !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation,
-          unsafe} {
+        !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation} {
     task_mutex_acquire(&ext2_mutation_lock);
     memory_barrier_full();
     let cpu: usize = ext2_mutation_guard_mint_cpu();
@@ -169,7 +167,7 @@ fn ext2_mutation_take_before_handoff(phase: borrow TestDriverPhase[driver])
 // and waited for; one that saw it held has undone its count.
 private fn ext2_mutation_drain_readers(initial: sink Ext2DrainGuard[&ext2_mutation_lock])
         -> Ext2MutationGuard[&ext2_mutation_lock]
-        !{may_block, lock_guard_20_ext2_mutation, unsafe} {
+        !{may_block, lock_guard_20_ext2_mutation} {
     let mut admission: Ext2DrainGuard[&ext2_mutation_lock] = initial;
     while (true) {
         match ext2_mutation_check_drain(admission) {
@@ -185,7 +183,7 @@ private fn ext2_mutation_drain_readers(initial: sink Ext2DrainGuard[&ext2_mutati
 }
 
 private fn ext2_mutation_spin_drained(admission: sink Ext2DrainGuard[&ext2_mutation_lock])
-        -> Ext2MutationGuard[&ext2_mutation_lock] !{lock_guard_20_ext2_mutation, unsafe} {
+        -> Ext2MutationGuard[&ext2_mutation_lock] !{lock_guard_20_ext2_mutation} {
     while (atomic_word_load(&ext2_readers) != 0) { }
     // The drain guard shows the lock held, and no reader is left.
     let mut guard: Ext2MutationGuard[&ext2_mutation_lock] = unsafe { { admission.cpu } };
@@ -210,7 +208,7 @@ must_use variant Ext2DrainAcquire {
 }
 
 fn ext2_mutation_try_take() -> Ext2DrainAcquire
-        !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation, unsafe} {
+        !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation} {
     if (task_mutex_trylock(&ext2_mutation_lock) == false) {
         return Ext2DrainAcquire::Busy;
     }
@@ -227,7 +225,7 @@ must_use variant Ext2DrainCheck {
 }
 
 fn ext2_mutation_check_drain(guard: sink Ext2DrainGuard[&ext2_mutation_lock])
-        -> Ext2DrainCheck !{unsafe, lock_guard_20_ext2_mutation} {
+        -> Ext2DrainCheck !{lock_guard_20_ext2_mutation} {
     if (ext2_readers_drained() == false) { return Ext2DrainCheck::ActiveReaders(guard); }
     // The drain guard shows the lock held, and no reader is left.
     let mut ready: Ext2MutationGuard[&ext2_mutation_lock] = unsafe { { guard.cpu } };
@@ -247,8 +245,7 @@ fn ext2_mutation_abort_drain(guard: sink Ext2DrainGuard[&ext2_mutation_lock]) {
 #[test_only]
 unsafe fn ext2_mutation_take_without_readers_unchecked()
         -> Ext2MutationGuard[&ext2_mutation_lock]
-        !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation,
-          unsafe} {
+        !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation} {
     task_mutex_acquire_frameless(&ext2_mutation_lock);
     let cpu: usize = cpu_id();
     // Not true while a reader is inside: the control phase shows what then happens.
@@ -265,7 +262,7 @@ must_use variant Ext2ReaderAdmission {
     RefusedLastReader;
 }
 
-fn ext2_read_admit() -> Ext2ReaderAdmission !{unsafe} {
+fn ext2_read_admit() -> Ext2ReaderAdmission {
     let before: usize = atomic_word_fetch_add(&ext2_readers, 1);
     memory_barrier_full();
     if (task_mutex_is_held(&ext2_mutation_lock)) {
@@ -278,7 +275,7 @@ fn ext2_read_admit() -> Ext2ReaderAdmission !{unsafe} {
 // Only the last reader can wake a drain writer. Pair the barrier after
 // our decrement and before the mutex load with the writer's barrier
 // after taking the mutex and before checking the reader count.
-private fn ext2_read_drop_should_wake() -> bool !{unsafe} {
+private fn ext2_read_drop_should_wake() -> bool {
     let counted: usize = atomic_word_fetch_add(&ext2_readers, ~(0 as usize));
     if (counted != 1) { return false; }
     memory_barrier_full();
@@ -286,7 +283,7 @@ private fn ext2_read_drop_should_wake() -> bool !{unsafe} {
 }
 
 // Every ext2 access of the syscall is complete before the count drops.
-fn ext2_read_leave() -> bool !{unsafe} {
+fn ext2_read_leave() -> bool {
     memory_barrier_full();
     return ext2_read_drop_should_wake();
 }
@@ -301,6 +298,6 @@ fn ext2_mutation_give(guard: sink Ext2MutationGuard[&ext2_mutation_lock]) {
 
 // The reader's question. One acquire-load of the lock word, no spin, no
 // wait: true means some core is inside a mutation right now.
-fn ext2_mutation_in_flight() -> bool !{unsafe} {
+fn ext2_mutation_in_flight() -> bool {
     return task_mutex_is_held(&ext2_mutation_lock);
 }

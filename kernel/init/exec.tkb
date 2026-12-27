@@ -76,7 +76,7 @@ linear struct ExecWindowSlot[unit: usize] {
 // A free slot, waiting for one if every slot is held. The acquire pairs with
 // the release store below, so the previous holder's reads of the windows
 // happen before this holder's ext2 reads overwrite them.
-fn exec_window_slot_acquire() -> ExecWindowSlot[0] !{unsafe, may_block} {
+fn exec_window_slot_acquire() -> ExecWindowSlot[0] !{may_block} {
     preempt_assert_blockable();
     let mut index: {0..<KERNEL_MAX_CORES as usize} = 0;
     let mut held: bool = false;
@@ -157,7 +157,7 @@ must_use variant DynamicExecResolveResult {
 // answers Invalid met a directory it could not read (#2263).
 fn kernel_exec_resolve_ext2_name_at(mount: borrow &Ext2Mount, name: borrow []const u8,
                                     metadata: [u8; EXEC_METADATA_SIZE..])
-        -> ExecResolveResult !{unsafe} borrows(metadata -> metadata) {
+        -> ExecResolveResult borrows(metadata -> metadata) {
     match ext2_lookup_path(mount, name) {
         Ext2PathResult::Invalid => { return ExecResolveResult::Unreadable; }
         Ext2PathResult::NotDirectory => { return ExecResolveResult::NotFound; }
@@ -173,7 +173,7 @@ fn kernel_exec_resolve_ext2_name_at(mount: borrow &Ext2Mount, name: borrow []con
 // The same resolution from an inode execve already looked up (#591).
 fn kernel_exec_resolve_ext2_inode_at(mount: borrow &Ext2Mount, inode: usize,
                                      metadata: [u8; EXEC_METADATA_SIZE..])
-        -> ExecResolveResult !{unsafe} borrows(metadata -> metadata) {
+        -> ExecResolveResult borrows(metadata -> metadata) {
     let file_length: usize = match ext2_regular_file_length(mount, inode) {
         Ext2RegularFileLength::Unreadable => { return ExecResolveResult::Unreadable; }
         Ext2RegularFileLength::NotRegular => { return ExecResolveResult::Invalid; }
@@ -209,7 +209,7 @@ fn kernel_exec_resolve_ext2_inode_at(mount: borrow &Ext2Mount, inode: usize,
 // `primary` keeps a view of its own window; `window` is the interpreter's.
 fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: borrow &Ext2Mount,
                                  window: [u8; EXEC_METADATA_SIZE..])
-        -> DynamicExecResolveResult !{unsafe} borrows(primary,window -> primary,window) {
+        -> DynamicExecResolveResult borrows(primary,window -> primary,window) {
     if (exec_interpreter_is_musl(primary.plan) == false) {
         return DynamicExecResolveResult::Invalid;
     }
@@ -242,7 +242,7 @@ fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: borrow &Ext2Moun
 #[test_only]
 fn kernel_exec_resolve_dynamic_ext2_images(mount: borrow &Ext2Mount,
                                            windows: [u8; EXEC_WINDOWS_SIZE..])
-        -> DynamicExecResolveResult !{unsafe} borrows(windows -> windows) {
+        -> DynamicExecResolveResult borrows(windows -> windows) {
     match kernel_exec_resolve_ext2_name_at(
             mount, bs"bin/busybox-extras",
             windows[EXEC_WINDOW_PRIMARY..<EXEC_WINDOW_INTERPRETER]) {
@@ -280,7 +280,7 @@ must_use variant ExecImageResolveResult {
 }
 fn kernel_exec_resolve_ext2_exec(mount: borrow &Ext2Mount,
                                  windows: [u8; EXEC_WINDOWS_SIZE..])
-        -> ExecImageResolveResult !{unsafe} borrows(windows -> windows) {
+        -> ExecImageResolveResult borrows(windows -> windows) {
     let inode: usize = syscall_exec_inode_number(kernel_syscall_exec_inode());
     // Zero only when execve ran before the root was mounted, and the
     // prepare has no mount then either.
@@ -328,7 +328,7 @@ fn kernel_exec_resolve_ext2_exec(mount: borrow &Ext2Mount,
 }
 
 fn kernel_exec_primary_is_busybox_extras(mount: borrow &Ext2Mount, inode: usize)
-        -> bool !{unsafe} {
+        -> bool {
     match ext2_lookup_path(mount, bs"bin/busybox-extras") {
         Ext2PathResult::Invalid => { return false; }
         Ext2PathResult::NotDirectory => { return false; }
@@ -697,7 +697,7 @@ fn kernel_process_child_exec_reap() {
 // when PID 1 was not published), so a test root can record its baselines
 // between the publish and the handoff and a production root needs none.
 fn kernel_init_process_start(mount: borrow &Ext2Mount)
-        -> KernelInitStartResult !{unsafe} {
+        -> KernelInitStartResult {
     let window = exec_window_slot_acquire();
     let init: ProcessHandle = match kernel_process_init_create() {
         InitProcessCreateResult::Full => {

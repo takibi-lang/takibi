@@ -109,7 +109,7 @@ def main():
     check_windows({**tree, fresh: '// peer_tick_window_peer() in a comment\n'
            'fn harmless() { let text: *u8 = "peer_tick_window_peer()"; }\n'})
     cases.note()
-    check_windows({**tree, fresh: 'fn fresh_wait() !{unsafe} {\n'
+    check_windows({**tree, fresh: 'fn fresh_wait() {\n'
            '    let mut window = peer_tick_window_policy(\n'
            '        peer_tick_window_peer(), PeerTickPolicy::Arrival);\n'
            '    peer_tick_window_end(window);\n}\n'},

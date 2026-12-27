@@ -106,7 +106,7 @@ struct ProcessWaitDecision {
 inline fn scheduled_process_wait_live_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle)
-        -> &mut ProcessWaitPart @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessWaitPart @ &scheduled_process_run_lock {
     return &scheduled_process_record_live_locked(guard, handle).wait.part;
 }
 
@@ -114,7 +114,7 @@ inline fn scheduled_process_wait_live_locked(
 inline fn scheduled_process_wait_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
-        -> &mut ProcessWaitPart @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessWaitPart @ &scheduled_process_run_lock {
     return &scheduled_process_record_found(found, guard).wait.part;
 }
 

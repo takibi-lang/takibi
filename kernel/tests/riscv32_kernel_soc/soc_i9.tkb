@@ -5,7 +5,7 @@ use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/tests/riscv32_kernel_soc/harness.tkb";
 
 // The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
-fn main(hartid: usize, dtb: usize) !{unsafe} {
+fn main(hartid: usize, dtb: usize) {
     let mut phase = boot_phase_mint();
     let attached: bool = harness_attach(phase);
     boot_phase_end(phase);

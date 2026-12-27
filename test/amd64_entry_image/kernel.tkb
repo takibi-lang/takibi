@@ -42,7 +42,7 @@ fn uart_putc(c: u8) {
     outb_com1_data(c as usize);
 }
 
-fn uart_puts(s: *u8) !{unsafe} {
+fn uart_puts(s: *u8) {
     let mut at: *u8 = s;
     while (unsafe { *at } != 0) {
         uart_putc(unsafe { *at });
@@ -50,18 +50,18 @@ fn uart_puts(s: *u8) !{unsafe} {
     }
 }
 
-fn fail(what: *u8) !{unsafe} {
+fn fail(what: *u8) {
     uart_puts("amd64 entry: FAIL ");
     uart_puts(what);
     uart_puts("\r\n");
     unsafe { exit_qemu(EXIT_FAIL); }
 }
 
-fn check(holds: bool, what: *u8) !{unsafe} {
+fn check(holds: bool, what: *u8) {
     if (holds == false) { fail(what); }
 }
 
-fn report(frame_sp: usize) !{unsafe} {
+fn report(frame_sp: usize) {
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
     uart_puts("trap vector=");
     uart_put_udec(unsafe { f.vector });
@@ -73,7 +73,7 @@ fn report(frame_sp: usize) !{unsafe} {
 }
 
 // Every trap runs with the kernel's GS base, from either ring.
-fn check_gs(from_user: bool) !{unsafe} {
+fn check_gs(from_user: bool) {
     let base: usize = rdmsr_gs_base();
     check(base == KERNEL_GS, "the GS base in a trap is not the kernel's");
     if (from_user) {
@@ -82,7 +82,7 @@ fn check_gs(from_user: bool) !{unsafe} {
     }
 }
 
-fn trap_dispatch(frame_sp: usize) -> usize !{exception, unsafe} {
+fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
     report(frame_sp);
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
     let at: usize = unsafe { step };
@@ -132,7 +132,7 @@ exception_restore resume_frame {
     frame: TrapFrame;
 }
 
-fn enter_user() !{unsafe} {
+fn enter_user() {
     let frame_sp: usize = unsafe { first_frame_address() };
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
     let rip: usize = unsafe { user_code_address() };
@@ -151,7 +151,7 @@ fn enter_user() !{unsafe} {
 }
 
 // Reached by the iretq of the last trap from ring 3.
-fn kernel_done() !{unsafe} {
+fn kernel_done() {
     check(unsafe { step } == 5, "the run ended early");
     check(rdmsr_gs_base() == KERNEL_GS,
           "the return to ring 0 swapped the GS base");
@@ -159,7 +159,7 @@ fn kernel_done() !{unsafe} {
     unsafe { exit_qemu(EXIT_PASS); }
 }
 
-fn kmain() !{unsafe} {
+fn kmain() {
     uart_puts("amd64 entry: boot\r\n");
     // A GS base decides what a %gs address names (GitHub issue #2137). No
     // code of this image, the generated entry included, addresses memory

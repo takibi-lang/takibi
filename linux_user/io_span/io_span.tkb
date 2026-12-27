@@ -6,12 +6,12 @@
 // passes numbers or a local or global of that size.
 extern fn linux_syscall(nr: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> isize;
 
-fn io_fixture_fail() !{noreturn, unsafe} {
+fn io_fixture_fail() !{noreturn} {
     unsafe { linux_syscall(60, 1, 0, 0, 0); }
     while (true) {}
 }
 
-fn io_fixture_case(count: {0..<9 as usize}) !{unsafe} {
+fn io_fixture_case(count: {0..<9 as usize}) {
     let mut fds: [u32; 2] = { 0, 0 };
     // pipe2 writes two descriptors synchronously; initialized test storage
     // makes this raw host ABI boundary independent of assume_init.
@@ -52,7 +52,7 @@ fn io_fixture_case(count: {0..<9 as usize}) !{unsafe} {
     uart_println(checksum as u64);
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     io_fixture_case(8);
     io_fixture_case(4);
     io_fixture_case(2);

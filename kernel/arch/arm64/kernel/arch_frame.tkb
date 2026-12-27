@@ -29,17 +29,17 @@ const FRAME_SAVED_STATE_WORD: usize = 33;
 const FRAME_KERNEL_TICK_STATE: usize = 0x4003C5;
 
 // The frame pointer the interrupted code was using: x29.
-inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize {
     return frame_general(frame, 29);
 }
 
 // Where the frame resumes: ELR_EL1.
-inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize {
     return frame_elr_el1(frame);
 }
 
 // The saved processor state the resume restores: SPSR_EL1.
-inline fn frame_saved_state(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+inline fn frame_saved_state(frame: borrow FrameRef[process, level]) -> usize {
     static_assert(offsetof(ExceptionFrame, spsr_el1) == FRAME_SAVED_STATE_WORD * 8,
                   "FRAME_SAVED_STATE_WORD names ExceptionFrame's SPSR word");
     return frame_spsr_el1(frame);
@@ -51,24 +51,24 @@ inline fn frame_saved_state_is_user(state: usize) -> bool {
 }
 
 // The user stack pointer: SP_EL0.
-inline fn frame_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
+inline fn frame_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize {
     return frame_sp_el0(frame);
 }
 
 // The writes. The saved state keeps the frame at its level (M[4:0] stays
 // EL0t, frame_spsr_el1_set).
 inline fn frame_return_address_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                   value: usize) !{unsafe} {
+                                   value: usize) {
     frame_elr_el1_set(frame, value);
 }
 
 inline fn frame_saved_state_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                value: usize) !{unsafe} {
+                                value: usize) {
     frame_spsr_el1_set(frame, value);
 }
 
 inline fn frame_user_stack_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                               value: usize) !{unsafe} {
+                               value: usize) {
     frame_sp_el0_set(frame, value);
 }
 
@@ -76,26 +76,26 @@ inline fn frame_user_stack_set(frame: borrow FrameRef[process, ExceptionLevel::E
 // is safe for every value: the word is the user program's own register, and
 // the borrowed frame is a saved El0 context.
 inline fn el0_context_set_return_address(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                         value: usize) !{unsafe} {
+                                         value: usize) {
     unsafe { el0_context_set_elr_el1(frame, value); }
 }
 
 inline fn el0_context_set_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                     value: usize) !{unsafe} {
+                                     value: usize) {
     unsafe { el0_context_set_sp_el0(frame, value); }
 }
 
 inline fn el0_context_set_thread_pointer(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                         value: usize) !{unsafe} {
+                                         value: usize) {
     unsafe { el0_context_set_tpidr_el0(frame, value); }
 }
 
 // The kernel stack pointer, and the user translation root (TTBR0_EL1) for a
 // crash snapshot. Safe for every caller: each reads one register.
-inline fn kernel_stack_read_sp() -> usize !{unsafe} {
+inline fn kernel_stack_read_sp() -> usize {
     return unsafe { kernel_stack_read_sp_el1() };
 }
 
-inline fn crash_snapshot_read_user_root() -> usize !{unsafe} {
+inline fn crash_snapshot_read_user_root() -> usize {
     return unsafe { crash_snapshot_read_ttbr0_el1() };
 }

@@ -40,7 +40,7 @@ const PEER_SLEEP_NS: usize = 200000000;
 const PEER_SLEEP_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
 const PEER_SLEEP_ARRIVAL_POLLS: usize = 1000000;
 
-private fn peer_sleep_fail(line: borrow []const u8) !{unsafe} {
+private fn peer_sleep_fail(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     el0_write(1, line);
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
@@ -54,7 +54,7 @@ private fn peer_sleep_cpu() -> u8 {
 }
 
 // Pin to one CPU and wait until this process is running there.
-private fn peer_sleep_move_to(cpu: u8) !{unsafe} {
+private fn peer_sleep_move_to(cpu: u8) {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
@@ -93,7 +93,7 @@ private fn peer_sleep_competitor() {
     svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
-private fn peer_sleep_child() !{unsafe} {
+private fn peer_sleep_child() {
     let competitor: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (competitor == 0) { peer_sleep_competitor(); }
     if (competitor >= PEER_SLEEP_ERROR_FLOOR) {
@@ -126,7 +126,7 @@ private fn peer_sleep_child() !{unsafe} {
     svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
-fn peer_sleep() !{unsafe} {
+fn peer_sleep() {
     // Fork before pinning: the child inherits this mask, and an unpinned
     // child can reach CPU 1 while core 0 is masked below.
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);

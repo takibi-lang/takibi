@@ -6,7 +6,7 @@ use "linux_user/growable_pool/fake_page_provider.tkb";
 extern fn linux_write(fd: i32, buf: *u8, len: usize) -> isize;
 extern fn linux_exit_asm(code: i32) -> void;
 // Safe for every value: it ends the process.
-inline fn linux_exit(code: i32) !{unsafe} {
+inline fn linux_exit(code: i32) {
     unsafe { linux_exit_asm(code); }
 }
 const REPORT_CAPACITY: usize = 2048;
@@ -27,7 +27,7 @@ fn uart_putc(c: u8) {
         }
     }
 }
-fn uart_puts(s: *u8) !{unsafe} {
+fn uart_puts(s: *u8) {
     let mut offset: usize = 0;
     // The callers pass text that ends in a NUL.
     while (unsafe { *(s + (offset as isize)) } != 0) {
@@ -35,7 +35,7 @@ fn uart_puts(s: *u8) !{unsafe} {
         offset = offset + 1;
     }
 }
-fn growable_report_flush() !{unsafe} {
+fn growable_report_flush() {
     let mut bytes: [u8; REPORT_CAPACITY];
     let mut length: usize = 0;
     preempt_off (cpu) {

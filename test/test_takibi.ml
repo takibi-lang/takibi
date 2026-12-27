@@ -390,7 +390,7 @@ let row_use (spec : Takibi.Instr_spec.t) =
   let effects, marked = match spec.safety with
     | Takibi.Builtin_safety.Safe -> "", Printf.sprintf "%s"
     | Takibi.Builtin_safety.Needs _ ->
-        " !{unsafe}", Printf.sprintf "unsafe { %s }" in
+        "", Printf.sprintf "unsafe { %s }" in
   match spec.shape with
   | Takibi.Instr_spec.Read ->
       Printf.sprintf "fn row() -> usize%s { return %s; }" effects
@@ -1728,7 +1728,7 @@ let no_address_array_field_prelude =
   "struct P { a: [u8; 4]; b: u8; }
    private linear struct L[n: usize] { private a: [u8; 4]; private b: u8; }
    struct N[n: usize] { s: P; }
-   fn mkp(g: *P) -> P !{unsafe} { let mut p: P = unsafe { *g }; return p; }
+   fn mkp(g: *P) -> P { let mut p: P = unsafe { *g }; return p; }
    fn mkl(o: L[1]) -> L[1] { return o; }
    fn fin(l: sink L[1]) {}
    "
@@ -2203,7 +2203,7 @@ let parser_tests = [
          fn gf485_get(T: type, f: *GF485(T)) -> T { return (*f).v; }
          struct Holder485 { a: usize; b: GF485(usize); }
          generic struct Box485(T: type) { bytes: [u8; sizeof(T)]; }
-         fn box485_first(T: type, b: *Box485(T)) -> u8 !{unsafe} {
+         fn box485_first(T: type, b: *Box485(T)) -> u8 {
              return unsafe { (*b).bytes[0] };
          }
          private let mut hb485: Box485(Holder485);
@@ -3703,7 +3703,7 @@ let region_fixture =
      private idx: {0..<4 as usize} @ d;
    }
    let mut reg_bufs: [u8; 8192];
-   fn reg_make(idx: {0..<4 as usize} @ d) -> RegOwn[d] !{unsafe} {
+   fn reg_make(idx: {0..<4 as usize} @ d) -> RegOwn[d] {
      let mut own: RegOwn[d] = unsafe { { idx } };
      return own;
    }
@@ -3819,7 +3819,7 @@ let authority_pointer_fixture =
    let mut authority_lock_word: i32;
    let mut authority_data: AuthorityData;
    let mut authority_stash: *AuthorityData;
-   fn authority_lock(m: *i32 @ lock) -> AuthorityGuard[lock] !{unsafe} {
+   fn authority_lock(m: *i32 @ lock) -> AuthorityGuard[lock] {
      return unsafe { view AuthorityGuard[lock] };
    }
    fn authority_unlock(g: sink AuthorityGuard[lock], m: *i32 @ lock) {}
@@ -3836,7 +3836,7 @@ let authority_pointer_fixture =
 let run_guard_fixture =
   "linear view RunGuard[lock: addr];
    let mut run_lock_word: i32;
-   fn run_lock(m: *i32 @ lock) -> RunGuard[lock] !{unsafe} {
+   fn run_lock(m: *i32 @ lock) -> RunGuard[lock] {
      return unsafe { view RunGuard[lock] };
    }
    fn run_unlock(g: sink RunGuard[lock], m: *i32 @ lock) {}
@@ -3867,14 +3867,14 @@ let frame_handle_fixture =
      let mut frame: FrameRef[process] = { saved };
      return frame;
    }
-   fn owner_new(slot: usize, generation: usize @ process) -> Owner[process] !{unsafe} {
+   fn owner_new(slot: usize, generation: usize @ process) -> Owner[process] {
      let mut owner: Owner[process] = unsafe { { slot, generation } };
      return owner;
    }
    fn owner_drop(owner: sink Owner[process]) {}
    extern fn set_x0(frame: borrow FrameRef[process], value: usize);
    extern fn resume_asm(frame: sink FrameRef[process]) !{noreturn};
-   fn resume(frame: sink FrameRef[process]) !{noreturn, unsafe} { unsafe { resume_asm(frame); } }
+   fn resume(frame: sink FrameRef[process]) !{noreturn} { unsafe { resume_asm(frame); } }
    "
 
 (* GitHub issue #992: the FrameRef level index, as frame_ref.tkb spells it. *)
@@ -3963,7 +3963,7 @@ let pool_page_2540 grow = Printf.sprintf {|
 struct Page { words: [u64; 512]; }
 const CHUNK_PAGES: usize = 1;
 private let mut pool: RegionPool(Page);
-fn f(address: usize, bytes: usize) !{unsafe} {
+fn f(address: usize, bytes: usize) {
     let RegionBytes::Assumed(chunk) = unsafe { region_bytes_assume(address, bytes) } else {};
     let g = region_pool_lock(&pool);
     match %s {
@@ -4018,7 +4018,7 @@ let retained_region_api = {|
 
 let retained_region_consumer body = {|
   private region let mut bytes720: [u8; 8];
-  fn probe720() !{unsafe} {
+  fn probe720() {
     let RegionOf(u8)::Taken(memory) = region_of(bytes720) else {
       RegionOf(u8)::Gone => { return; }
     };
@@ -4048,13 +4048,13 @@ fn owner746(f: sink region(Frame746)[c, 1], g: usize @ page) -> Owner746[page] {
     let mut o: Owner746[page] = { f, g };
     return o;
 }
-fn alloc746(arr: borrow places(Frame746)[b, n], i: usize) -> Alloc746 !{unsafe} {
+fn alloc746(arr: borrow places(Frame746)[b, n], i: usize) -> Alloc746 {
     match places_take_run(arr, i, 1) {
         PlaceRun(Frame746)::Out => { return Alloc746::Out; }
         PlaceRun(Frame746)::Taken(f) => { return Alloc746::Got(owner746(f, i)); }
     }
 }
-fn bytes746(o: borrow Owner746[page]) -> [u8; 64..] @ page !{unsafe} {
+fn bytes746(o: borrow Owner746[page]) -> [u8; 64..] @ page {
     return region_at(o.frame, 0).bytes[0..<64];
 }
 |}
@@ -4071,28 +4071,28 @@ let expect_region_error fragment src () =
           (String.concat " | " (List.map snd errors))
 
 let owner_publication_1513 ?(helpers = "") body = put_back_746 ^ {|
-fn release746(o: sink Owner746[page]) !{unsafe} {
+fn release746(o: sink Owner746[page]) {
     region_release(o.frame);
 }
-fn publish746(o: sink Owner746[page]) !{unsafe}
+fn publish746(o: sink Owner746[page])
         requires init(bytes746(o)[0..<64]) {
     release746(o);
 }
 fn publish746(value: usize) -> usize { return value; }
-fn fill746(o: borrow Owner746[page], ready: bool) -> bool !{unsafe} {
+fn fill746(o: borrow Owner746[page], ready: bool) -> bool {
     if (ready == false) { return false; }
     let bytes = bytes746(o);
     for i: usize in 0..<64 { bytes[i] = 0; }
     return true;
 }
 variant Fill746 { Ready; Skipped; }
-fn fill_variant746(o: borrow Owner746[page], ready: bool) -> Fill746 !{unsafe} {
+fn fill_variant746(o: borrow Owner746[page], ready: bool) -> Fill746 {
     if (fill746(o, ready)) { return Fill746::Ready; }
     return Fill746::Skipped;
 }
 extern fn opaque746(bytes: borrow [u8; 64..]);
 |} ^ helpers ^ {|
-fn check746(arr: borrow places(Frame746)[b, n], ready: bool) !{unsafe} {
+fn check746(arr: borrow places(Frame746)[b, n], ready: bool) {
     match alloc746(arr, 2) {
         Alloc746::Out => {}
         Alloc746::Got(o) => {
@@ -4104,7 +4104,7 @@ fn check746(arr: borrow places(Frame746)[b, n], ready: bool) !{unsafe} {
 
 let owner_copy_publication_1513 count =
   let helpers = Printf.sprintf {|
-fn copy746(owner: borrow Owner746[page], ready: bool) -> bool !{unsafe} {
+fn copy746(owner: borrow Owner746[page], ready: bool) -> bool {
     if (ready == false) { return false; }
     let mut source: [u8; 64];
     for i: usize in 0..<64 { source[i] = i as u8; }
@@ -4120,17 +4120,17 @@ fn copy746(owner: borrow Owner746[page], ready: bool) -> bool !{unsafe} {
 
 let owner_variant_producer_1513 ?(skipped = "release746(o);") count =
   let helpers = Printf.sprintf {|
-fn fill_full746(o: borrow Owner746[page]) !{unsafe}
+fn fill_full746(o: borrow Owner746[page])
         ensures init(bytes746(o)[0..<64]) {
     let bytes = bytes746(o);
     for i: usize in 0..<%d { bytes[i] = 0; }
 }
-fn produce746(o: borrow Owner746[page], ready: bool) -> Fill746 !{unsafe} {
+fn produce746(o: borrow Owner746[page], ready: bool) -> Fill746 {
     if (ready == false) { return Fill746::Skipped; }
     fill_full746(o);
     return Fill746::Ready;
 }
-fn forward746(o: borrow Owner746[page], ready: bool) -> Fill746 !{unsafe} {
+fn forward746(o: borrow Owner746[page], ready: bool) -> Fill746 {
     return produce746(o, ready);
 }
 |} count in
@@ -4142,7 +4142,7 @@ fn forward746(o: borrow Owner746[page], ready: bool) -> Fill746 !{unsafe} {
 |} skipped)
 
 let owner_prefix_1513 body = put_back_746 ^ {|
-fn observe746(owner: borrow Owner746[page], count: usize) -> u8 !{unsafe}
+fn observe746(owner: borrow Owner746[page], count: usize) -> u8
         requires init(bytes746(owner)[0..<count]) {
     let bytes = bytes746(owner);
     if (count > 0 && count <= 64) { return bytes[count - 1]; }
@@ -4150,7 +4150,7 @@ fn observe746(owner: borrow Owner746[page], count: usize) -> u8 !{unsafe}
 }
 
 fn check746(arr: borrow places(Frame746)[b, n], count: usize)
-        -> u8 !{unsafe} {
+        -> u8 {
     match alloc746(arr, 2) {
         Alloc746::Out => { return 0; }
         Alloc746::Got(owner) => {
@@ -4165,17 +4165,15 @@ fn check746(arr: borrow places(Frame746)[b, n], count: usize)
 
 let owner_prefix_producer_1513 fill =
   put_back_746 ^ {|
-fn fill_prefix746(owner: borrow Owner746[page], count: {0..<65 as usize})
-        !{unsafe} ensures init(bytes746(owner)[0..<count]) {
+fn fill_prefix746(owner: borrow Owner746[page], count: {0..<65 as usize}) ensures init(bytes746(owner)[0..<count]) {
 |} ^ fill ^ {|
 }
-fn read_prefix746(owner: borrow Owner746[page], count: {0..<65 as usize}) -> u8
-        !{unsafe} requires init(bytes746(owner)[0..<count]) {
+fn read_prefix746(owner: borrow Owner746[page], count: {0..<65 as usize}) -> u8 requires init(bytes746(owner)[0..<count]) {
     let bytes = bytes746(owner);
     if (count > 0) { return bytes[count - 1]; }
     return 0;
 }
-fn fill_and_read746(owner: borrow Owner746[page], count: {0..<65 as usize}) -> u8 !{unsafe} {
+fn fill_and_read746(owner: borrow Owner746[page], count: {0..<65 as usize}) -> u8 {
     fill_prefix746(owner, count);
     return read_prefix746(owner, count);
 }
@@ -4187,7 +4185,7 @@ linear struct Packet746[page: usize] {
     private owner: Owner746[page];
     private length: usize;
 } requires init(bytes746(owner)[0..<length])
-fn packet746(owner: sink Owner746[page], count: {0..<64 as usize}) -> Packet746[page] !{unsafe} {
+fn packet746(owner: sink Owner746[page], count: {0..<64 as usize}) -> Packet746[page] {
     let bytes = bytes746(owner);
     zero_fill(bytes[0..<count]);
     let mut packet: Packet746[page] = { owner, |} ^ assigned ^ {| };
@@ -4204,15 +4202,15 @@ let independent_owner_prefix_1513 checked_prefix =
 linear struct OtherOwner746[page: usize] {
     private frame: exists c: addr. exists c__off: usize. region(Frame746)[c, 1];
 }
-fn other_bytes746(o: borrow OtherOwner746[page]) -> [u8; 64..] @ page !{unsafe} {
+fn other_bytes746(o: borrow OtherOwner746[page]) -> [u8; 64..] @ page {
     return region_at(o.frame, 0).bytes[0..<64];
 }
-fn other_read746(o: borrow OtherOwner746[page]) -> u8 !{unsafe}
+fn other_read746(o: borrow OtherOwner746[page]) -> u8
         requires init(other_bytes746(o)[0..<1]) {
     let bytes = other_bytes746(o);
     return bytes[0];
 }
-fn other_check746(o: borrow OtherOwner746[page]) -> u8 !{unsafe} {
+fn other_check746(o: borrow OtherOwner746[page]) -> u8 {
     let bytes = other_bytes746(o);
     zero_fill(bytes[0..<|} ^ string_of_int checked_prefix ^ {|]);
     return other_read746(o);
@@ -4225,15 +4223,15 @@ struct PooledFrame746 { bytes: [u8; 64]; }
 linear struct PooledOwner746[pool: addr, index: usize] {
     private frame: RegionSlot(PooledFrame746)[pool, index];
 }
-fn pooled_bytes746(o: borrow PooledOwner746[pool, index]) -> [u8; 64..] @ pool !{unsafe} {
+fn pooled_bytes746(o: borrow PooledOwner746[pool, index]) -> [u8; 64..] @ pool {
     return region_slot_record(o.frame).bytes[0..<64];
 }
-fn pooled_read746(o: borrow PooledOwner746[pool, index]) -> u8 !{unsafe}
+fn pooled_read746(o: borrow PooledOwner746[pool, index]) -> u8
         requires init(pooled_bytes746(o)[0..<1]) {
     let bytes = pooled_bytes746(o);
     return bytes[0];
 }
-fn pooled_check746(o: borrow PooledOwner746[pool, index]) -> u8 !{unsafe} {
+fn pooled_check746(o: borrow PooledOwner746[pool, index]) -> u8 {
     let bytes = pooled_bytes746(o);
     zero_fill(bytes[0..<|} ^ string_of_int count ^ {|]);
     return pooled_read746(o);
@@ -4273,10 +4271,10 @@ struct RxQueue746 {
     private packet: Place(exists page: usize. RxPacket746[page]);
 }
 private let mut rx_queue746: RxQueue746;
-fn rx_lock746(lock: *i32 @ l) -> RxGuard746[l] !{unsafe} { return unsafe { view RxGuard746[l] }; }
+fn rx_lock746(lock: *i32 @ l) -> RxGuard746[l] { return unsafe { view RxGuard746[l] }; }
 fn rx_unlock746(guard: sink RxGuard746[l]) {}
 fn queue_roundtrip746(owner: sink Owner746[page], length: |} ^ length_type ^ {|)
-        -> Place(exists page: usize. RxPacket746[page]) !{unsafe}|} ^ declaration ^ {| {
+        -> Place(exists page: usize. RxPacket746[page])|} ^ declaration ^ {| {
     let mut packet: RxPacket746[page] = { owner, length };
     let guard = rx_lock746(&rx_queue746.lock);
     match place_put(guard, &rx_queue746.lock, rx_queue746.packet, packet) {
@@ -4298,11 +4296,11 @@ let slot_publication_1513 body = {|
 struct Pipe1513 { buffer: [u8; 64]; }
 private let mut pool1513: RegionPool(Pipe1513);
 fn publish1513(g: borrow RegionPoolGuard(Pipe1513)[b],
-               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513) !{unsafe}
+               slot: sink RegionSlot(Pipe1513)[b, k]) -> RegionHandle(Pipe1513)
         requires init_fields(region_slot_record(slot)) {
     return region_give(g, slot);
 }
-fn check1513() !{unsafe} {
+fn check1513() {
     let g = region_pool_lock(&pool1513);
     match region_alloc(g) {
         RegionPoolAlloc(Pipe1513)::Full => { region_pool_unlock(g); return; }
@@ -4374,18 +4372,18 @@ let frame_hold_use late =
      Some(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]);
    }
    fn frame_bytes(slot: borrow RegionSlot(NetFrame)[p, k])
-       -> [u8; 1514..] @ p !{unsafe} {
+       -> [u8; 1514..] @ p {
      return unsafe { region_slot_at(slot).bytes as [u8; 1514..] };
    }
    fn fill(frame: borrow [u8; 1514..]) { frame[0] = 1; }
    fn hold() -> FrameLink { return FrameLink::None; }
-   fn unhold(link: sink FrameLink) !{unsafe} {
+   fn unhold(link: sink FrameLink) {
      match link {
        FrameLink::None => {}
        FrameLink::Some(slot) => { region_slot_abandon(slot); }
      }
    }
-   fn send() -> bool !{unsafe} {
+   fn send() -> bool {
      let FrameLink::Some(tx) = hold() else {
        FrameLink::None => { return false; }
      };
@@ -4403,7 +4401,7 @@ let pin_use body =
   "struct Node { key: usize; value: usize; }
    let mut pool: RegionPool(Node);
    let mut other: RegionPool(Node);
-   fn f(h: RegionHandle(Node)) !{unsafe} {
+   fn f(h: RegionHandle(Node)) {
      let g = region_pool_lock(&pool);
      let pinned = region_pin(g, h);
      region_pool_unlock(g);
@@ -4427,7 +4425,7 @@ let table_use body =
   "struct Node { key: usize; value: usize; }
    region let mut pool_a: [Node; 4];
    region let mut pool_b: [Node; 4];
-   fn use_pools() !{unsafe} {
+   fn use_pools() {
      let RegionTableOf(Node)::Taken(a) = region_table_of(pool_a) else {
        RegionTableOf(Node)::Gone => { return; }
      };
@@ -4462,7 +4460,7 @@ let owner_derived_fixture =
      private generation: usize @ c;
    }
    let mut conns: [Conn; 4];
-   fn owner_new(slot: usize, generation: usize @ c) -> Owner[c] !{unsafe} {
+   fn owner_new(slot: usize, generation: usize @ c) -> Owner[c] {
      let mut o: Owner[c] = unsafe { { slot, generation } };
      return o;
    }
@@ -4470,7 +4468,7 @@ let owner_derived_fixture =
    fn conn_of(owner: borrow Owner[c]) -> *Conn @ c {
      return &conns[0];
    }
-   fn ok(owner: borrow Owner[c]) -> usize !{unsafe} {
+   fn ok(owner: borrow Owner[c]) -> usize {
      let p = conn_of(owner);
      return unsafe { p.n };
    }
@@ -4514,7 +4512,7 @@ let nested_slot_fixture = {|
 linear struct NestedSlot[unit: usize] { private index: {0..<1 as usize}; }
 struct NestedRow { bytes: [u8; 2]; }
 private let mut nested_rows: [NestedRow; 1] owned_by(NestedSlot.index, 1);
-fn acquire_nested() -> NestedSlot[0] !{unsafe} {
+fn acquire_nested() -> NestedSlot[0] {
   let mut slot: NestedSlot[0] = unsafe { { 0 } };
   return slot;
 }
@@ -4584,10 +4582,10 @@ linear struct ProofOwner[p: addr, k: usize] {
 must_use variant ProofTaken {
     Ready(exists p: addr. exists k: usize. ProofOwner[p,k]);
 }
-fn lock_cell(m: &ProofMutex @ address) !{locks, unsafe, acquires(m)} {
+fn lock_cell(m: &ProofMutex @ address) !{locks, acquires(m)} {
     while (atomic_word_compare_exchange(&m.word, 0, 1) == false) {}
 }
-fn unlock_cell(m: &ProofMutex @ address) !{locks, unsafe, releases(m)} {
+fn unlock_cell(m: &ProofMutex @ address) !{locks, releases(m)} {
     atomic_word_store(&m.word, 0);
 }
 fn mint(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofOwner[p,k] {
@@ -4602,7 +4600,7 @@ const WAITERS: usize = 1;
 struct no_copy OwnerMutex { private word: AtomicWord lockword(0, owner); }
 fn owner_running(seen: usize) -> bool { return seen > 64; }
 fn park(context: usize) {}
-fn wait_cell(m: &OwnerMutex @ address, context: usize) !{locks, unsafe} {
+fn wait_cell(m: &OwnerMutex @ address, context: usize) !{locks} {
     let seen: usize = atomic_word_load(&m.word);
     if (seen == 0) { return; }
     if (owner_running(seen)) { return; }
@@ -4610,7 +4608,7 @@ fn wait_cell(m: &OwnerMutex @ address, context: usize) !{locks, unsafe} {
         park(context);
     }
 }
-fn release_cell(m: &OwnerMutex @ address) !{locks, unsafe, releases(m)} {
+fn release_cell(m: &OwnerMutex @ address) !{locks, releases(m)} {
     let mut seen: usize = atomic_word_load(&m.word);
     while (atomic_word_compare_exchange_acq_rel(&m.word, seen, 0) == false) {
         seen = atomic_word_load(&m.word);
@@ -4622,14 +4620,14 @@ fn release_cell(m: &OwnerMutex @ address) !{locks, unsafe, releases(m)} {
 let projected_lock_tests =
   let open Alcotest in
   let take = {|
-fn take(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofTaken !{locks,unsafe} {
+fn take(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofTaken !{locks} {
     lock_cell(&region_pin_record(pin).mutex);
     return ProofTaken::Ready(mint(pin));
 }
 |} in
   [test_case "owner carries the lock through a variant" `Quick (fun () ->
      ignore (infer_regions (projected_lock_fixture ^ take ^ {|
-fn use_taken(taken: sink ProofTaken) !{locks,unsafe} {
+fn use_taken(taken: sink ProofTaken) !{locks} {
     match taken {
         ProofTaken::Ready(owner) => {
             let pin = owner.pin;
@@ -4645,7 +4643,7 @@ fn use_taken(taken: sink ProofTaken) !{locks,unsafe} {
    test_case "mint needs the same pin" `Quick
      (expect_region_error "owner factory needs the same live pin" (projected_lock_fixture ^ {|
 fn wrong(first: sink RegionPin(ProofRecord)[p,k],
-         second: sink RegionPin(ProofRecord)[q,j]) -> (ProofOwner[q,j], RegionPin(ProofRecord)[p,k]) !{locks,unsafe} {
+         second: sink RegionPin(ProofRecord)[q,j]) -> (ProofOwner[q,j], RegionPin(ProofRecord)[p,k]) !{locks} {
     lock_cell(&region_pin_record(first).mutex);
     return (mint(second), first);
 }
@@ -4659,7 +4657,7 @@ fn sibling_mint(pin: sink RegionPin(ProofRecord)[p,k]) -> SiblingOwner[p,k] {
     let mut owner: SiblingOwner[p,k] = { pin };
     return owner;
 }
-fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> SiblingOwner[p,k] !{locks,unsafe} {
+fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> SiblingOwner[p,k] !{locks} {
     lock_cell(&region_pin_record(pin).mutex);
     return sibling_mint(pin);
 }
@@ -4668,7 +4666,7 @@ fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> SiblingOwner[p,k] !{locks,uns
      (expect_region_error "release needs the same live pin" (projected_lock_fixture ^ {|
 fn wrong(first: sink RegionPin(ProofRecord)[p,k],
          second: sink RegionPin(ProofRecord)[q,j])
-         -> (RegionPin(ProofRecord)[p,k], RegionPin(ProofRecord)[q,j]) !{locks,unsafe} {
+         -> (RegionPin(ProofRecord)[p,k], RegionPin(ProofRecord)[q,j]) !{locks} {
     lock_cell(&region_pin_record(first).mutex);
     unlock_cell(&region_pin_record(second).mutex);
     return (first, second);
@@ -4676,7 +4674,7 @@ fn wrong(first: sink RegionPin(ProofRecord)[p,k],
 |}));
    test_case "release before mint loses the right" `Quick
      (expect_region_error "owner factory needs the same live pin" (projected_lock_fixture ^ {|
-fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofTaken !{locks,unsafe} {
+fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofTaken !{locks} {
     lock_cell(&region_pin_record(pin).mutex);
     unlock_cell(&region_pin_record(pin).mutex);
     return ProofTaken::Ready(mint(pin));
@@ -4685,14 +4683,14 @@ fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofTaken !{locks,unsafe} {
    test_case "failed compare-exchange is not an acquire" `Quick
      (expect_type_error "does not make the declared transition" (atomic_word_fixture ^ {|
 struct no_copy ProofMutex { private word: AtomicWord lockword(0, 1); }
-fn wrong(m: &ProofMutex @ address) !{locks,unsafe,acquires(m)} {
+fn wrong(m: &ProofMutex @ address) !{locks,acquires(m)} {
     if (atomic_word_compare_exchange(&m.word, 0, 1)) { return; }
 }
 |}));
    test_case "an owner word takes, waits and releases with a flag" `Quick (fun () ->
      ignore (infer_regions (owner_word_fixture ^ {|
 fn acquire_cell(m: &OwnerMutex @ address, me: usize, context: usize)
-        !{locks, unsafe, acquires(m)} {
+        !{locks, acquires(m)} {
     let word: usize = me * 4;
     while (atomic_word_compare_exchange(&m.word, 0, word | LOCKED) == false) {
         wait_cell(m, context);
@@ -4701,27 +4699,27 @@ fn acquire_cell(m: &OwnerMutex @ address, me: usize, context: usize)
 |})));
    test_case "an owner word acquire must write a nonzero word" `Quick
      (expect_type_error "invalid atomic operation on the declared lock cell" (owner_word_fixture ^ {|
-fn acquire_cell(m: &OwnerMutex @ address, me: usize) !{locks, unsafe, acquires(m)} {
+fn acquire_cell(m: &OwnerMutex @ address, me: usize) !{locks, acquires(m)} {
     while (atomic_word_compare_exchange(&m.word, 0, me) == false) {}
 }
 |}));
    test_case "setting the waiters flag is not an acquire" `Quick
      (expect_type_error "does not make the declared transition" (owner_word_fixture ^ {|
-fn acquire_cell(m: &OwnerMutex @ address) !{locks, unsafe, acquires(m)} {
+fn acquire_cell(m: &OwnerMutex @ address) !{locks, acquires(m)} {
     let seen: usize = atomic_word_load(&m.word);
     while (atomic_word_compare_exchange(&m.word, seen, seen | WAITERS) == false) {}
 }
 |}));
    test_case "a failed owner release keeps the hold" `Quick
      (expect_type_error "does not make the declared transition" (owner_word_fixture ^ {|
-fn release_once(m: &OwnerMutex @ address) !{locks, unsafe, releases(m)} {
+fn release_once(m: &OwnerMutex @ address) !{locks, releases(m)} {
     let seen: usize = atomic_word_load(&m.word);
     if (atomic_word_compare_exchange_acq_rel(&m.word, seen, 0)) { return; }
 }
 |}));
    test_case "the lock cell cannot be bound to a local" `Quick
      (expect_type_error "cannot be copied or cast" (owner_word_fixture ^ {|
-fn acquire_cell(m: &OwnerMutex @ address) !{locks, unsafe, acquires(m)} {
+fn acquire_cell(m: &OwnerMutex @ address) !{locks, acquires(m)} {
     let alias = &m.word;
     while (atomic_word_compare_exchange(&m.word, 0, LOCKED) == false) {}
 }
@@ -4744,7 +4742,7 @@ extern fn foreign_aligned(record: *align(8) ProofRecord);
      (expect_region_error "external declaration cannot carry a protected owner, pin, or record"
         (projected_lock_fixture ^ {|
 extern fn foreign_pin(pin: borrow RegionPin(ProofRecord)[p,k]);
-fn forward_pin(pin: borrow RegionPin(ProofRecord)[p,k]) !{unsafe} {
+fn forward_pin(pin: borrow RegionPin(ProofRecord)[p,k]) {
     unsafe { foreign_pin(pin); }
 }
 fn inspect(owner: borrow ProofOwner[p,k]) {
@@ -4753,8 +4751,8 @@ fn inspect(owner: borrow ProofOwner[p,k]) {
 |}));
    test_case "lock address cannot reach an unverified helper" `Quick
      (expect_region_error "projected lock address escapes" (projected_lock_fixture ^ {|
-fn legacy(m: &ProofMutex @ address) !{locks,unsafe} { atomic_word_store(&m.word, 0); }
-fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) !{locks,unsafe} {
+fn legacy(m: &ProofMutex @ address) !{locks} { atomic_word_store(&m.word, 0); }
+fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) !{locks} {
     legacy(&region_pin_record(pin).mutex);
     region_unpin(pin);
 }
@@ -4774,7 +4772,7 @@ let stack_proof_fixture =
      Standing(State[process, ProcessState::Ready]);
      Startable(State[process, ProcessState::Startable]);
    }
-   fn owner_new(slot: usize, generation: usize @ process) -> Owner[process] !{unsafe} {
+   fn owner_new(slot: usize, generation: usize @ process) -> Owner[process] {
      let mut owner: Owner[process] = unsafe { { slot, generation } };
      return owner;
    }
@@ -4866,7 +4864,7 @@ let async_tx_fixture =
 (* Issue #370: a durable cell preserves one concrete global pool brand. *)
 let per_cpu_base = "
   struct cpu_authority CpuIndex704 { private id: {0..<4 as usize}; }
-  private fn cpu_here704(raw: {0..<4 as usize}) -> CpuIndex704 !{unsafe} {
+  private fn cpu_here704(raw: {0..<4 as usize}) -> CpuIndex704 {
     let mut c: CpuIndex704 = unsafe { { raw } };
     return c;
   }
@@ -4878,7 +4876,7 @@ let per_cpu_base = "
     private value: Place(exists n: usize. Token704[n]);
   }
   private let mut slots704: [Slot704; 4];
-  fn slot_lock704(m: &AtomicWord @ lock) -> SlotGuard704[lock] !{unsafe} {
+  fn slot_lock704(m: &AtomicWord @ lock) -> SlotGuard704[lock] {
     return unsafe { view SlotGuard704[lock] };
   }
   fn slot_unlock704(g: sink SlotGuard704[lock], m: &AtomicWord @ lock) {}
@@ -5006,7 +5004,7 @@ let own_lock_base = "
     plain: usize;
   }
   linear struct Gd2135[l: addr] { private cpu: usize; }
-  fn take2135(m: &Lock2135 @ l) -> Gd2135[l] !{unsafe} { let mut g: Gd2135[l] = unsafe { { 0 } }; return g; }
+  fn take2135(m: &Lock2135 @ l) -> Gd2135[l] { let mut g: Gd2135[l] = unsafe { { 0 } }; return g; }
   fn give2135(m: &Lock2135 @ l, g: sink Gd2135[l]) { let c = g.cpu; }
   let mut p2135: Pipe2135;
   "
@@ -5028,7 +5026,7 @@ let own_lock_one_place_tests =
     struct Rec2135 { a: usize; }
     struct Two { private x: Rec2135 guarded_by(la); private la: Lock2135; }
     private linear struct GA[c: addr] guards(Two.la) { private f: usize; }
-    fn take(c: &Two @ i) -> GA[i] !{unsafe} { let mut g: GA[i] = unsafe { { 0 } }; return g; }
+    fn take(c: &Two @ i) -> GA[i] { let mut g: GA[i] = unsafe { { 0 } }; return g; }
     fn give(c: &Two @ i, g: sink GA[i]) {}
     fn part(g: borrow GA[i], c: &Two @ i) -> &mut Rec2135 @ i { return &guarded_ref(g, c.x); }
     " in
@@ -5042,7 +5040,7 @@ let own_lock_one_place_tests =
         struct Keep { s: []u8; }
         fn keep(s: []u8, k: &mut Keep) { k.s = s; }
         linear struct GH[l: addr] { private f: usize; }
-        fn takeh(m: &Lock2135 @ l) -> GH[l] !{unsafe} {
+        fn takeh(m: &Lock2135 @ l) -> GH[l] {
           let mut g: GH[l] = unsafe { { 0 } }; return g; }
         fn giveh(m: &Lock2135 @ l, g: sink GH[l]) {}
         " ^ body)) in
@@ -5073,7 +5071,7 @@ let stored_slice_copy_tests =
     struct Box { private h: Held guarded_by(la); private la: Lock2135; }
     private linear struct GB[c: addr] guards(Box.la) { private f: usize; }
     private let mut box2135: Box;
-    fn take(c: &Box @ i) -> GB[i] !{unsafe} { let mut g: GB[i] = unsafe { { 0 } }; return g; }
+    fn take(c: &Box @ i) -> GB[i] { let mut g: GB[i] = unsafe { { 0 } }; return g; }
     fn give(g: sink GB[i]) {}
     fn see(v: borrow []const u8) -> u8 { if (v.len > 0) { return v[0]; } return 0; }
     fn poke(h: &Held) { let w: []u8 = h.s; if (w.len > 0) { w[0] = 1; } }
@@ -5104,7 +5102,7 @@ let stored_slice_copy_tests =
         struct Box2 { private h: Seen guarded_by(la); private la: Lock2135; }
         private linear struct GB2[c: addr] guards(Box2.la) { private f: usize; }
         private let mut read2135: Box2;
-        fn take2(c: &Box2 @ i) -> GB2[i] !{unsafe} {
+        fn take2(c: &Box2 @ i) -> GB2[i] {
           let mut g: GB2[i] = unsafe { { 0 } }; return g; }
         fn give2(g: sink GB2[i]) {}
         fn f(other: []const u8) -> u8 { let g = take2(&read2135);
@@ -5126,8 +5124,8 @@ let guards_base = "
   }
   private linear struct GA2509[c: addr] guards(Two2509.la) { private f: usize; }
   private linear struct GB2509[c: addr] guards(Two2509.lb) { private f: usize; }
-  fn ta2509(c: &Two2509 @ i) -> GA2509[i] !{unsafe} { let mut g: GA2509[i] = unsafe { { 0 } }; return g; }
-  fn tb2509(c: &Two2509 @ i) -> GB2509[i] !{unsafe} { let mut g: GB2509[i] = unsafe { { 0 } }; return g; }
+  fn ta2509(c: &Two2509 @ i) -> GA2509[i] { let mut g: GA2509[i] = unsafe { { 0 } }; return g; }
+  fn tb2509(c: &Two2509 @ i) -> GB2509[i] { let mut g: GB2509[i] = unsafe { { 0 } }; return g; }
   fn ga2509(c: &Two2509 @ i, g: sink GA2509[i]) {}
   fn gb2509(c: &Two2509 @ i, g: sink GB2509[i]) {}
   fn part2509(g: borrow GA2509[i], c: &Two2509 @ i) -> &mut Rec2509 @ i {
@@ -5180,7 +5178,7 @@ let no_copy_bulk_base = "
 
 let no_copy_guarded_payload_base = no_copy_bulk_base ^ "
   linear struct G1510[id: addr] { private flag: usize; }
-  fn take1510(c: &mut Box1510 @ id) -> G1510[id] !{unsafe} {
+  fn take1510(c: &mut Box1510 @ id) -> G1510[id] {
     let mut g: G1510[id] = unsafe { {0} }; return g;
   }
   fn give1510(g: sink G1510[id]) {}
@@ -5199,7 +5197,7 @@ let issue370_cell_fixture = {|
   private let mut other_pool: usize;
   private let mut brand_cell: BrandCell[&brand_pool];
   private linear view CellGuard[l: addr];
-  fn brand_lock(m: *usize @ l) -> CellGuard[l] !{unsafe} { return unsafe { view CellGuard[l] }; }
+  fn brand_lock(m: *usize @ l) -> CellGuard[l] { return unsafe { view CellGuard[l] }; }
   fn brand_unlock(g: sink CellGuard[l]) {}
   fn brand_owner(pool: *usize @ p) -> CellOwner[p] {
     let mut owner: CellOwner[p] = { 42 };
@@ -5238,7 +5236,7 @@ let pool_code_riscv32 ~optimize =
       (Region_builtin.run ~enabled:true (parse {|
       struct Node { value: usize; }
       let mut pool: RegionPool(Node);
-      fn use_pool(address: usize) -> bool !{unsafe} {
+      fn use_pool(address: usize) -> bool {
         let g = region_pool_lock(&pool);
         let held: bool = region_pool_holds(g, address);
         region_pool_unlock(g);
@@ -5300,13 +5298,13 @@ let pool_slot_word_tests =
   let use = {|
     struct Node { value: usize; }
     let mut pool: RegionPool(Node);
-    fn use_pool() !{unsafe} {
+    fn use_pool() {
       let g = region_pool_lock(&pool);
       region_pool_unlock(g);
     }
   |} in
   let inside index = [ "", use; Region_builtin.builtin_file, Printf.sprintf
-    "fn planted(chunk: usize, i: usize) -> usize !{unsafe} { return unsafe { *pool_word(chunk, %s) }; }"
+    "fn planted(chunk: usize, i: usize) -> usize { return unsafe { *pool_word(chunk, %s) }; }"
     index ] in
   [
     Alcotest.test_case "pool words: a header word has a plain pointer" `Quick
@@ -5390,7 +5388,7 @@ let pool_slot_word_tests =
 
 let region_inspection_tests =
   let wrap body = region_inspection_fixture ({|
-    fn probe() !{unsafe} {
+    fn probe() !{} {
       match unsafe { region_pool_inspect_unproven__Node(&pool, &controller, 0, 0) } {
         RegionInspectionProbe(Node)::Busy => {}
         RegionInspectionProbe(Node)::Stale => {}
@@ -5424,7 +5422,7 @@ let region_inspection_tests =
         struct no_copy Node { value: usize; }
         let mut pool: RegionPool(Node);
         let mut controller: u8;
-        fn probe() !{unsafe} {
+        fn probe() !{} {
           match unsafe { region_pool_inspect_unproven__Node(&pool, &controller, 0, 0) } {
             RegionInspectionProbe(Node)::Busy => {}
             RegionInspectionProbe(Node)::Stale => {}
@@ -5437,7 +5435,7 @@ let region_inspection_tests =
       |});
     Alcotest.test_case "inspection: wrong pool is refused" `Quick
       (expect_region_error "static value mismatch" (region_inspection_fixture {|
-        fn probe() !{unsafe} {
+        fn probe() !{} {
           match unsafe { region_pool_inspect_unproven__Node(&other, &controller, 0, 0) } {
             RegionInspectionProbe(Node)::Busy => {}
             RegionInspectionProbe(Node)::Stale => {}
@@ -5449,7 +5447,7 @@ let region_inspection_tests =
       |}));
     Alcotest.test_case "inspection: wrong controller is refused" `Quick
       (expect_region_error "static value mismatch" (region_inspection_fixture {|
-        fn probe() !{unsafe} {
+        fn probe() !{} {
           match unsafe { region_pool_inspect_unproven__Node(&pool, &other_controller, 0, 0) } {
             RegionInspectionProbe(Node)::Busy => {}
             RegionInspectionProbe(Node)::Stale => {}
@@ -5604,7 +5602,7 @@ let infer_tests = [
     (expect_type_error "retaining parameter" {|
       struct InferredRow { bytes: [u8; 2]; }
       extern fn retain_unknown(row: &mut InferredRow);
-      fn escape() !{unsafe} { let mut local: InferredRow; zero_fill(&local); unsafe { retain_unknown(&local); } }
+      fn escape() { let mut local: InferredRow; zero_fill(&local); unsafe { retain_unknown(&local); } }
     |});
   Alcotest.test_case "inferred loans: 1024 forward definitions converge without global rescans" `Quick
     (fun () ->
@@ -5951,11 +5949,11 @@ let infer_tests = [
         struct B { value: usize; }
         let mut pool_a: RegionPool(A);
         let mut pool_b: RegionPool(B);
-        fn take_a() !{unsafe} {
+        fn take_a() {
           let guard = region_pool_lock(&pool_a);
           region_pool_unlock(guard);
         }
-        fn take_b() !{unsafe} {
+        fn take_b() {
           let guard = region_pool_lock(&pool_b);
           region_pool_unlock(guard);
         }
@@ -5983,7 +5981,7 @@ let infer_tests = [
       let prog = Monomorphize.run (parse {|
         extern fn outside();
         fn small(x: u8) {}
-        fn large(x: usize) !{unsafe} { unsafe { outside(); } }
+        fn large(x: usize) { unsafe { outside(); } }
         fn call(T: type, x: T, narrow: bool) { if (narrow) { small(1); } else { large(2); } }
         fn root(a: u8, b: usize) { call(a, true); call(b, false); }
       |}) in
@@ -6078,7 +6076,7 @@ let infer_tests = [
       refused "a scratch global" ~says:"owned_by"
         "scratch let mut g: [u8; 4]; fn f() { zero_fill(g as []u8); }";
       refused "one use outside unsafe" ~says:"is outside `unsafe`"
-        "let mut g: usize; fn f() -> usize !{unsafe} { unsafe { g = 1; } return g; }";
+        "let mut g: usize; fn f() -> usize !{} { unsafe { g = 1; } return g; }";
       refused "a callee that writes the index (#1715)"
         "private let mut words: [AtomicWord; 4]; let mut g: usize; \
          fn clobber() { g = 9; } \
@@ -6086,9 +6084,9 @@ let infer_tests = [
       accepted "a shadowing local"
         "let mut g: AtomicWord; fn f() -> usize { let mut g: usize = 1; g = 2; return g; }";
       accepted "an unsafe block, nested statements included"
-        "let mut g: usize; fn f(b: bool) !{unsafe} { unsafe { if (b) { g = 1; } g = 2; } }";
+        "let mut g: usize; fn f(b: bool) !{} { unsafe { if (b) { g = 1; } g = 2; } }";
       accepted "an unsafe expression"
-        "let mut g: usize; fn f() -> usize !{unsafe} { return unsafe { g }; }";
+        "let mut g: usize; fn f() -> usize !{} { return unsafe { g }; }";
       accepted "an immutable global" "let g: [u8; 2] = { 1, 2 }; fn f() -> u8 { return g[0]; }";
       Alcotest.(check int) "every global is reported" 2
         (List.length (errors "let mut a: usize; let mut b: bool;")));
@@ -6112,7 +6110,7 @@ let infer_tests = [
          private let mut assigned: Rec;
          private let mut plain: Plain;
          extern fn device(p: *Rec);
-         fn write(i: {0..<4 as usize}) !{unsafe} {
+         fn write(i: {0..<4 as usize}) {
            let a = publish_begin(&ring[i]); a.v = 1; publish_commit(a, 1);
            let b = publish_begin(&open_ring[i]); b.v = 1; publish_commit(b, 1);
            let c = publish_begin(&aliased); c.v = 1; publish_commit(c, 1);
@@ -6265,7 +6263,7 @@ linear struct OriginSlot[u: usize] { private index: {0..<1 as usize}; }
 struct OriginLock { value: usize; }
 struct OriginRow { lock: OriginLock; bytes: [u8; 2]; }
 private let mut origin_rows: [OriginRow; 1] owned_by(OriginSlot.index, 1);
-fn acquire_origin() -> OriginSlot[0] !{unsafe} {
+fn acquire_origin() -> OriginSlot[0] {
   let mut slot: OriginSlot[0] = unsafe { {0} }; return slot;
 }
 fn release_origin(slot: sink OriginSlot[0]) {}
@@ -6434,7 +6432,7 @@ fn retain_word(slot: borrow NestedSlot[0]) {
 |}) ();
       expect_type_error "atomic scalar operands" {|
 struct BorrowWordRow { bytes: [u8; 2]; }
-fn retain_raw(row: borrow &mut BorrowWordRow, destination: usize) !{unsafe} {
+fn retain_raw(row: borrow &mut BorrowWordRow, destination: usize) {
   unsafe { atomic_store_release(destination, &row.bytes[0] as usize); }
 }
 |} ());
@@ -6465,7 +6463,7 @@ fn loan_use() -> usize {
     (fun () ->
       List.iter (fun reborrow ->
         let body released = nested_slot_fixture ^ {|
-fn pointer_use() -> u8 !{unsafe} {
+fn pointer_use() -> u8 {
   let slot = acquire_nested();
   let row: &mut NestedRow = &nested_rows[slot.index];
 |} ^ reborrow ^ (if released then "release_nested(slot);" else "") ^ {|
@@ -6503,7 +6501,7 @@ fn loan_use() { let f: fn([]u8) -> []u8 = prefix; }
     (fun () ->
       expect_type_error "opaque or indirect" (nested_slot_fixture ^ {|
 extern fn foreign_sink(image: []u8);
-fn loan_use() !{unsafe} {
+fn loan_use() {
   let slot = acquire_nested();
   unsafe { foreign_sink(nested_rows[slot.index].bytes as []u8); }
   release_nested(slot);
@@ -6867,13 +6865,13 @@ fn ordinary() -> usize {
     (fun () ->
       ignore (infer_files ["deref.tkb",
         "struct S { a: i32; }\n\
-         fn reads(p: *S, q: *i32, r: *i32) -> i32 !{unsafe} {\n\
+         fn reads(p: *S, q: *i32, r: *i32) -> i32 !{} {\n\
          \  let x: i32 = unsafe { p.a };\n\
          \  let y: i32 = unsafe { *q };\n\
          \  let z: i32 = unsafe { r[1] };\n\
          \  return x;\n\
          }\n\
-         fn writes(p: *S, q: *i32, r: *i32) !{unsafe} {\n\
+         fn writes(p: *S, q: *i32, r: *i32) {\n\
          \  unsafe { p.a = 1; *q = 2; r[3] = 4; }\n\
          }\n"]);
       let sites = Type_inf.raw_deref_sites () in
@@ -6893,8 +6891,8 @@ fn ordinary() -> usize {
   Alcotest.test_case "raw deref audit lists *io and aligned pointers by kind" `Quick
     (fun () ->
       ignore (infer
-        "fn device(register: *io u32) -> u32 !{unsafe} { return unsafe { *register }; }
-         fn aligned(word: *align(8) u64) -> u64 !{unsafe} { return unsafe { *word }; }");
+        "fn device(register: *io u32) -> u32 !{} { return unsafe { *register }; }
+         fn aligned(word: *align(8) u64) -> u64 { return unsafe { *word }; }");
       let summary = List.map (fun site ->
         (site.Type_inf.raw_function, site.Type_inf.raw_pointer))
         (Type_inf.raw_deref_sites ()) |> List.sort compare in
@@ -6923,16 +6921,16 @@ fn ordinary() -> usize {
         private let mut evs: [Ev; 4];
         private let mut copies: [Ev; 4];
         private region let mut nodes: [Node; 4];
-        fn write(i: {0..<4 as usize}) !{unsafe} {
+        fn write(i: {0..<4 as usize}) {
           let w = publish_begin(&evs[i]);
           w.a = 1;
           w.b = 2;
           publish_commit(w, 1);
         }
-        fn read(i: {0..<4 as usize}) -> usize !{unsafe} {
+        fn read(i: {0..<4 as usize}) -> usize !{} {
           return publish_copy(&evs[i], &copies[i]);
         }
-        fn region() -> usize !{unsafe} {
+        fn region() -> usize {
           let RegionOf(Node)::Taken(r) = region_of(nodes) else {
             RegionOf(Node)::Gone => { return 0; }
           };
@@ -6951,7 +6949,7 @@ fn ordinary() -> usize {
     (fun () ->
       ignore (infer {|
         struct publish Ev { seq: usize; a: usize; }
-        fn write(p: *Ev) !{unsafe} {
+        fn write(p: *Ev) {
           let w = unsafe { publish_begin(p) };
           unsafe { w.a = 1; publish_commit(w, 1); }
         }|});
@@ -6961,14 +6959,14 @@ fn ordinary() -> usize {
     (expect_type_error "never consumed" {|
       struct publish Ev { seq: usize; a: usize; }
       private let mut evs: [Ev; 4];
-      fn write(i: {0..<4 as usize}) !{unsafe} {
+      fn write(i: {0..<4 as usize}) {
         let w = publish_begin(&evs[i]);
         w.a = 1;
       }|});
   Alcotest.test_case "raw deref audit counts a generic function's site once" `Quick
     (fun () ->
       ignore (infer_files ["generic.tkb",
-        "fn peek(T: type, p: *T) -> T !{unsafe} { return unsafe { *p }; }\n\
+        "fn peek(T: type, p: *T) -> T { return unsafe { *p }; }\n\
          fn use_both(a: *i32, b: *u8) -> i32 {\n\
          \  let x: i32 = peek(a);\n\
          \  let y: u8 = peek(b);\n\
@@ -6984,7 +6982,7 @@ fn ordinary() -> usize {
   Alcotest.test_case "raw deref audit counts a source site once and resets" `Quick
     (fun () ->
       ignore (infer
-        "fn twice(p: *i32) -> i32 !{unsafe} { return unsafe { *p } + unsafe { *p }; }");
+        "fn twice(p: *i32) -> i32 { return unsafe { *p } + unsafe { *p }; }");
       Alcotest.(check int) "two dereferences on one line are two columns" 2
         (List.length (Type_inf.raw_deref_sites ()));
       ignore (infer "fn empty() { return; }");
@@ -7417,7 +7415,7 @@ fn ordinary() -> usize {
     "authority pointer: access before guard consumption is accepted" `Quick
     (fun () ->
       ignore (infer (authority_pointer_fixture ^
-        "fn authority_pointer_ok() -> i32 !{unsafe} {
+        "fn authority_pointer_ok() -> i32 {
            let guard = authority_lock(&authority_lock_word);
            let data = authority_access(guard);
            unsafe { data.value = 7; }
@@ -7572,7 +7570,7 @@ fn f(p: *u8) -> u8 {
     (fun () -> ignore (infer {|enum Idx: u16 { Zero = 0; _; }
 struct packed be Hdr { kind: u16; len: u16; tag: [u8; 4]; }
 struct packed Ring { flags: u16; idx: Idx; next: usize; }
-fn f(frame: borrow [u8; 8..], p: *u8) -> u16 !{unsafe} {
+fn f(frame: borrow [u8; 8..], p: *u8) -> u16 !{} {
     let h: *Hdr = frame as *Hdr;
     let r: *Ring = p as *Ring;
     return unsafe { h.len } as u16;
@@ -7631,7 +7629,7 @@ fn f(s: &mut S) {
   Alcotest.test_case "byte write: zero_fill of an enum without 0 refused even in unsafe" `Quick
     (expect_type_error "exhaustive enum 'Kind' has no 0 case" {|enum Kind: u8 { A = 1; B = 2; }
 struct S { k: Kind; }
-fn f(s: &mut S) !{unsafe} {
+fn f(s: &mut S) !{} {
     unsafe { zero_fill(s); }
 }
 |});
@@ -7644,7 +7642,7 @@ fn f(p: *S) {
   Alcotest.test_case "byte view: readonly view of a claim pointee accepted" `Quick
     (fun () -> ignore (infer {|enum Kind: u8 { A = 1; B = 2; }
 struct packed S { ok: bool; len: {1..<9 as u8}; k: Kind; }
-fn f(r: &S, m: &mut S, p: *S) -> u8 !{unsafe} {
+fn f(r: &S, m: &mut S, p: *S) -> u8 !{} {
     let a: []const u8 = r as []const u8;
     let b: []const u8 = m as []const u8;
     let c: []const u8 = unsafe { p as []const u8 };
@@ -7659,7 +7657,7 @@ fn f(r: &S, m: &mut S, p: *S) -> u8 !{unsafe} {
     (fun () -> ignore (infer {|enum Kind: u8 { Z = 0; A = 1; }
 struct packed P { a: u8; b: u16; }
 struct Q { ok: bool; n: {0..<4 as u8}; k: Kind; }
-fn f(p: *P, m: &mut P, q: &mut Q) -> u8 !{unsafe} {
+fn f(p: *P, m: &mut P, q: &mut Q) -> u8 !{} {
     let b: *u8 = p as *u8;
     let w: []u8 = m as []u8;
     zero_fill(q);
@@ -7669,14 +7667,14 @@ fn f(p: *P, m: &mut P, q: &mut Q) -> u8 !{unsafe} {
 |}));
   Alcotest.test_case "byte write: writable claim views under unsafe accepted" `Quick
     (fun () -> ignore (infer {|struct packed S { ok: bool; n: u8; }
-fn f(p: *S, m: &mut S) !{unsafe} {
+fn f(p: *S, m: &mut S) !{} {
     let b: *u8 = unsafe { p as *u8 };
     let w: []u8 = unsafe { m as []u8 };
 }
 |}));
   Alcotest.test_case "raw overlay: refined field under unsafe accepted" `Quick
     (fun () -> ignore (infer {|struct packed Hdr { kind: u16; len: {20..<1501 as u16}; }
-fn f(p: *u8) -> u16 !{unsafe} {
+fn f(p: *u8) -> u16 !{} {
     let h: *Hdr = unsafe { p as *Hdr };
     return unsafe { h.len };
 }
@@ -7970,16 +7968,15 @@ fn probe() {
          private frame: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]); }
        private let mut frame_cell: FrameCell;
        linear view FrameGuard131[lock: addr];
-       fn frame_lock(m: *i32 @ lock) -> FrameGuard131[lock] !{unsafe} {
+       fn frame_lock(m: *i32 @ lock) -> FrameGuard131[lock] {
          return unsafe { view FrameGuard131[lock] };
        }
        fn frame_unlock(g: sink FrameGuard131[lock], m: *i32 @ lock) {}
        fn frame_bytes(slot: borrow RegionSlot(NetFrame)[p, k])
-           -> [u8; 1514..] @ p !{unsafe} {
+           -> [u8; 1514..] @ p {
          return unsafe { region_slot_at(slot).bytes as [u8; 1514..] };
        }
-       fn park(link: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]))
-           !{unsafe} {
+       fn park(link: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k])) {
          let g = frame_lock(&frame_cell.mutex);
          let displaced: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) =
            match link {
@@ -7999,7 +7996,7 @@ fn probe() {
          frame_unlock(g, &frame_cell.mutex);
          return held;
        }
-       fn touch() -> bool !{unsafe} {
+       fn touch() -> bool {
          let Place::Full(tx) = unpark() else {
            Place::Empty => { return false; }
          };
@@ -8427,14 +8424,14 @@ fn probe() {
       linear opaque struct Token;
       extern fn token_drop(t: sink *Token);
       extern fn token_make() -> *Token;
-      fn f() !{unsafe} { let m = Maybe::Just(unsafe { token_make() }); }|});
+      fn f() !{} { let m = Maybe::Just(unsafe { token_make() }); }|});
   Alcotest.test_case "generic variant: a linear payload bound in an arm must be consumed" `Quick
     (expect_type_error "never consumed" {|
       generic variant Maybe(T: type) { Nothing; Just(T); }
       linear opaque struct Token;
       extern fn token_drop(t: sink *Token);
       extern fn token_make() -> *Token;
-      fn f() !{unsafe} { match Maybe::Just(unsafe { token_make() }) { Maybe::Nothing => {} Maybe::Just(t) => {} } }|});
+      fn f() !{} { match Maybe::Just(unsafe { token_make() }) { Maybe::Nothing => {} Maybe::Just(t) => {} } }|});
   Alcotest.test_case "generic variant: a must_use generic variant must be handled" `Quick
     (expect_type_error "must-use" {|
       generic variant Maybe(T: type) { Nothing; Just(T); }
@@ -8459,7 +8456,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k], t: sink *Token) -> usize !{unsafe} { let old = field_take(h.a); field_put(h.a, t); let n = unsafe { holder_peek(h) }; unsafe { holder_drop(h); } unsafe { token_drop(old); } return n; }|}));
+      fn f(h: sink Holder[k], t: sink *Token) -> usize !{} { let old = field_take(h.a); field_put(h.a, t); let n = unsafe { holder_peek(h) }; unsafe { holder_drop(h); } unsafe { token_drop(old); } return n; }|}));
   Alcotest.test_case "place: taking every field discharges the holder" `Quick
     (fun () -> ignore (infer {|
       linear opaque struct Token;
@@ -8472,7 +8469,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) !{unsafe} { let x = field_take(h.a); let y = field_take(h.b); unsafe { token_drop(x); } unsafe { token_drop(y); } }|}));
+      fn f(h: sink Holder[k]) !{} { let x = field_take(h.a); let y = field_take(h.b); unsafe { token_drop(x); } unsafe { token_drop(y); } }|}));
   Alcotest.test_case "place: a field is borrowed through a borrowed holder" `Quick
     (fun () -> ignore (infer {|
       linear opaque struct Token;
@@ -8485,7 +8482,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: borrow Holder[k]) -> usize !{unsafe} { return unsafe { token_use(h.a) }; }|}));
+      fn f(h: borrow Holder[k]) -> usize !{} { return unsafe { token_use(h.a) }; }|}));
   Alcotest.test_case "place: double take" `Quick
     (expect_type_error "already taken out" {|
       linear opaque struct Token;
@@ -8498,7 +8495,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) !{unsafe} { let x = field_take(h.a); let y = field_take(h.a); unsafe { token_drop(x); } unsafe { token_drop(y); } let z = field_take(h.b); unsafe { token_drop(z); } }|});
+      fn f(h: sink Holder[k]) !{} { let x = field_take(h.a); let y = field_take(h.a); unsafe { token_drop(x); } unsafe { token_drop(y); } let z = field_take(h.b); unsafe { token_drop(z); } }|});
   Alcotest.test_case "place: use of an empty field" `Quick
     (expect_type_error "'h.a' was already taken out" {|
       linear opaque struct Token;
@@ -8511,7 +8508,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) !{unsafe} { let x = field_take(h.a); let n = unsafe { token_use(h.a) }; unsafe { token_drop(x); } unsafe { holder_drop(h); } }|});
+      fn f(h: sink Holder[k]) !{} { let x = field_take(h.a); let n = unsafe { token_use(h.a) }; unsafe { token_drop(x); } unsafe { holder_drop(h); } }|});
   Alcotest.test_case "place: whole use while a field is out" `Quick
     (expect_type_error "put a value back with field_put" {|
       linear opaque struct Token;
@@ -8524,7 +8521,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) !{unsafe} { let x = field_take(h.a); unsafe { holder_drop(h); } unsafe { token_drop(x); } }|});
+      fn f(h: sink Holder[k]) !{} { let x = field_take(h.a); unsafe { holder_drop(h); } unsafe { token_drop(x); } }|});
   Alcotest.test_case "place: borrow whole while a field is out" `Quick
     (expect_type_error "put a value back with field_put" {|
       linear opaque struct Token;
@@ -8537,7 +8534,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) -> usize !{unsafe} { let x = field_take(h.a); let n = unsafe { holder_peek(h) }; field_put(h.a, x); unsafe { holder_drop(h); } return n; }|});
+      fn f(h: sink Holder[k]) -> usize !{} { let x = field_take(h.a); let n = unsafe { holder_peek(h) }; field_put(h.a, x); unsafe { holder_drop(h); } return n; }|});
   Alcotest.test_case "place: put into a full field" `Quick
     (expect_type_error "may still hold its value" {|
       linear opaque struct Token;
@@ -8550,7 +8547,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k], t: sink *Token) !{unsafe} { field_put(h.a, t); unsafe { holder_drop(h); } }|});
+      fn f(h: sink Holder[k], t: sink *Token) !{} { field_put(h.a, t); unsafe { holder_drop(h); } }|});
   Alcotest.test_case "place: put on one path only" `Quick
     (expect_type_error "put a value back with field_put" {|
       linear opaque struct Token;
@@ -8563,7 +8560,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k], c: bool) !{unsafe} { let x = field_take(h.a); if (c) { field_put(h.a, x); } else { unsafe { token_drop(x); } } unsafe { holder_drop(h); } }|});
+      fn f(h: sink Holder[k], c: bool) !{} { let x = field_take(h.a); if (c) { field_put(h.a, x); } else { unsafe { token_drop(x); } } unsafe { holder_drop(h); } }|});
   Alcotest.test_case "place: a holder left with one field out" `Quick
     (expect_type_error "move its owner field out on every path" {|
       linear opaque struct Token;
@@ -8615,7 +8612,7 @@ fn probe() {
       extern fn holder_drop(h: sink Holder[k]);
       extern fn token_use(t: borrow *Token) -> usize;
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
-      fn f(h: sink Holder[k]) -> usize !{unsafe} { let i = field_take(h.id); unsafe { holder_drop(h); } return i; }|});
+      fn f(h: sink Holder[k]) -> usize !{} { let i = field_take(h.id); unsafe { holder_drop(h); } return i; }|});
   (* #622's shape: a fixed-DMA CPU token held in a frame owner, borrowed in
      place to derive the frame's bytes, and refused once taken out. *)
   Alcotest.test_case "place: a DMA token borrowed in place derives its bytes" `Quick
@@ -8660,15 +8657,15 @@ fn probe() {
       linear struct One[l: addr] { private g: Gd[l]; }
       fn tok() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }
       fn drop(t: sink Tok[n]) { let i = t.id; }
-      fn take() -> Gd[&lk] !{unsafe} { let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
+      fn take() -> Gd[&lk] { let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
       fn give(g: sink Gd[&lk]) { let c = g.cpu; }
       fn peek(g: borrow Gd[l]) -> &mut Rec @ l { return &rec; }
       fn peek_raw(g: borrow Gd[l]) -> *Rec @ l { return &rec; }
       fn part(g: borrow Gd[l]) -> [u8; 8..] @ l { return raw[0..<8]; }
       |} in
-    let held body = base ^ "fn f() !{unsafe} { let mut h: Held[&lk, 1] = unsafe { { take(), tok() } }; "
+    let held body = base ^ "fn f() !{} { let mut h: Held[&lk, 1] = unsafe { { take(), tok() } }; "
                     ^ body ^ " drop(field_take(h.tok)); }" in
-    let one body = base ^ "fn f() !{unsafe} { let mut h: One[&lk] = unsafe { { take() } }; " ^ body ^ " }" in
+    let one body = base ^ "fn f() !{} { let mut h: One[&lk] = unsafe { { take() } }; " ^ body ^ " }" in
     let gone = "is derived from linear value 'h.g' and cannot be used after 'h.g'" in
     List.iter (fun (what, src) -> expect_type_error what src ())
       [ gone, held "let s = peek(h.g); give(field_take(h.g)); s.v = 7;";
@@ -8688,7 +8685,7 @@ fn probe() {
   (* GitHub issue #131, first slice: a linear struct holding a pin. *)
   Alcotest.test_case "stored owner: held, borrowed, moved out once" `Quick
     (fun () -> ignore (infer_regions (stored_owner_use
-      "fn f(o: sink Owner[b, k]) -> RegionPin(Node)[b, k] !{unsafe} {
+      "fn f(o: sink Owner[b, k]) -> RegionPin(Node)[b, k] !{} {
          unsafe { region_pin_at(o.pin).key = 1; }
          return o.pin;
        }")));
@@ -8831,7 +8828,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
     (fun () -> ignore (infer_regions
       "struct Node { key: usize; value: usize; }
        let mut pool: RegionPool(Node);
-       fn f(address: usize) !{unsafe} {
+       fn f(address: usize) !{} {
          let RegionBytes::Assumed(chunk) = unsafe { region_bytes_assume(address, 4096) } else {};
          let g = region_pool_lock(&pool);
          match region_pool_grow(g, chunk, 4096) {
@@ -9021,7 +9018,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
       ignore (infer_files
         [ "frame.tkb", frame_handle_fixture;
           "user.tkb",
-          "fn deliver(owner: borrow Owner[process], saved: usize) !{unsafe} {\n\
+          "fn deliver(owner: borrow Owner[process], saved: usize) {\n\
            \  let parked = frame_from_saved(owner, saved);\n\
            \  unsafe { set_x0(parked, 1) };\n\
            \  resume(parked);\n\
@@ -9038,7 +9035,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
          \  deliver_into(parent, child_frame);\n\
          }\n\
          fn deliver_into(owner: borrow Owner[process],\n\
-         \               frame: borrow FrameRef[process]) !{unsafe} {\n\
+         \               frame: borrow FrameRef[process]) {\n\
          \  unsafe { set_x0(frame, 2) };\n\
          }\n" ]);
 
@@ -9047,7 +9044,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
     (fun () -> ignore (infer_files
       [ "frame.tkb", frame_handle_fixture;
         "user.tkb",
-        "fn after(owner: borrow Owner[process], saved: usize) !{unsafe} {\n\
+        "fn after(owner: borrow Owner[process], saved: usize) {\n\
          \  let parked = frame_from_saved(owner, saved);\n\
          \  resume(parked);\n\
          \  unsafe { set_x0(parked, 1) };\n\
@@ -9395,7 +9392,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
     (expect_type_error "call through a function pointer"
       (authority_runtime_guard_fixture ^
        "linear view Held[lock: addr]; let mut lock: usize;
-        fn take() -> Held[&lock] !{unsafe, lock_guard_30_test, acquires_lock_30_test} { return unsafe { view Held[&lock] }; }
+        fn take() -> Held[&lock] !{lock_guard_30_test, acquires_lock_30_test} { return unsafe { view Held[&lock] }; }
         fn give(g: sink Held[&lock]) {}
         fn run(p: borrow ScopePhase[id], callback: fn !{}(borrow ScopePhase[id]) -> void) !{locks} {
           let g = take(); callback(p); give(g);
@@ -9404,58 +9401,58 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
   Alcotest.test_case "scoped callback: closed named target is valid under held guard" `Quick
     (expect_ok {|linear struct Held[lock: addr] { private flags: usize; }
 let mut callback_lock: usize;
-fn take() -> Held[&callback_lock] !{unsafe, acquires_lock_40_high, lock_guard_40_high, single_instance_lock} {
+fn take() -> Held[&callback_lock] !{acquires_lock_40_high, lock_guard_40_high, single_instance_lock} {
   let mut g: Held[&callback_lock] = unsafe { { 0 } }; return g;
 }
 fn give(g: sink Held[&callback_lock]) {}
-fn safe(g: borrow Held[&callback_lock]) !{locks, unsafe} {}
-fn run(callback: fn !{locks, unsafe}(borrow Held[&callback_lock]) -> void) !{locks, unsafe} {
+fn safe(g: borrow Held[&callback_lock]) !{locks} {}
+fn run(callback: fn !{locks}(borrow Held[&callback_lock]) -> void) !{locks} {
   let g = take(); callback(g); give(g);
 }
-fn entry() !{locks, unsafe} { run(safe); }|});
+fn entry() !{locks} { run(safe); }|});
 
   Alcotest.test_case "scoped callback: target union preserves lock inversion rejection" `Quick
     (expect_type_error "cannot acquire 'low' (rank 30) while holding 'high' (rank 40)" {|linear struct Held[lock: addr] { private flags: usize; }
 let mut callback_lock: usize;
-fn take() -> Held[&callback_lock] !{unsafe, acquires_lock_40_high, lock_guard_40_high, single_instance_lock} {
+fn take() -> Held[&callback_lock] !{acquires_lock_40_high, lock_guard_40_high, single_instance_lock} {
   let mut g: Held[&callback_lock] = unsafe { { 0 } }; return g;
 }
 fn give(g: sink Held[&callback_lock]) {}
-fn safe(g: borrow Held[&callback_lock]) !{locks, unsafe} {}
-fn run(callback: fn !{locks, unsafe}(borrow Held[&callback_lock]) -> void) !{locks, unsafe} {
+fn safe(g: borrow Held[&callback_lock]) !{locks} {}
+fn run(callback: fn !{locks}(borrow Held[&callback_lock]) -> void) !{locks} {
   let g = take(); callback(g); give(g);
 }
 fn low() !{acquires_lock_30_low} {}
-fn conflict(g: borrow Held[&callback_lock]) !{locks, unsafe} { low(); }
-fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
+fn conflict(g: borrow Held[&callback_lock]) !{locks} { low(); }
+fn entry() !{locks} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "scoped callback: target union preserves IRQ restore rejection" `Quick
     (expect_type_error "cannot restore IRQs" {|linear struct Held[lock: addr] { private flags: usize; }
 let mut callback_lock: usize;
-fn take() -> Held[&callback_lock] !{unsafe, acquires_lock_40_high, lock_guard_40_high, single_instance_lock, irq_masking_guard} {
+fn take() -> Held[&callback_lock] !{acquires_lock_40_high, lock_guard_40_high, single_instance_lock, irq_masking_guard} {
   let mut g: Held[&callback_lock] = unsafe { { 0 } }; return g;
 }
 fn give(g: sink Held[&callback_lock]) {}
-fn safe(g: borrow Held[&callback_lock]) !{locks, unsafe} {}
-fn run(callback: fn !{locks, unsafe}(borrow Held[&callback_lock]) -> void) !{locks, unsafe} {
+fn safe(g: borrow Held[&callback_lock]) !{locks} {}
+fn run(callback: fn !{locks}(borrow Held[&callback_lock]) -> void) !{locks} {
   let g = take(); callback(g); give(g);
 }
-fn conflict(g: borrow Held[&callback_lock]) !{locks, unsafe} { msr_daifclr_irq(); }
-fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
+fn conflict(g: borrow Held[&callback_lock]) !{locks} { msr_daifclr_irq(); }
+fn entry() !{locks} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "scoped callback: closed target preserves single-instance rejection" `Quick
     (expect_type_error "re-acquires single-instance lock 'high'" {|linear struct Held[lock: addr] { private flags: usize; }
 let mut callback_lock: usize;
-fn take() -> Held[&callback_lock] !{unsafe, acquires_lock_40_high, lock_guard_40_high, single_instance_lock} {
+fn take() -> Held[&callback_lock] !{acquires_lock_40_high, lock_guard_40_high, single_instance_lock} {
   let mut g: Held[&callback_lock] = unsafe { { 0 } }; return g;
 }
 fn give(g: sink Held[&callback_lock]) {}
-fn safe(g: borrow Held[&callback_lock]) !{locks, unsafe} {}
-fn run(callback: fn !{locks, unsafe}(borrow Held[&callback_lock]) -> void) !{locks, unsafe} {
+fn safe(g: borrow Held[&callback_lock]) !{locks} {}
+fn run(callback: fn !{locks}(borrow Held[&callback_lock]) -> void) !{locks} {
   let g = take(); callback(g); give(g);
 }
-fn conflict(g: borrow Held[&callback_lock]) !{locks, unsafe} { let other = take(); give(other); }
-fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
+fn conflict(g: borrow Held[&callback_lock]) !{locks} { let other = take(); give(other); }
+fn entry() !{locks} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "authority guard: affine authority cannot expire under outer guard" `Quick
     (expect_type_error "cannot end authority 'p' while derived guard 'g' is live" {|
@@ -9817,7 +9814,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     (expect_type_error
       "pointer 'data' is derived from linear value 'guard' and cannot be used after 'guard' is consumed"
       (authority_pointer_fixture ^
-        "fn authority_guard_rebind_bad() !{unsafe} {
+        "fn authority_guard_rebind_bad() {
            let mut guard = authority_lock(&authority_lock_word);
            let data = authority_access(guard);
            authority_unlock(guard, &authority_lock_word);
@@ -9848,7 +9845,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
       "authority-derived pointer 'data' cannot be stored in a variant payload"
       (authority_pointer_fixture ^
         "variant AuthorityPointerBox { Empty; Data(*AuthorityData); }
-         fn authority_variant_launder_bad() !{unsafe} {
+         fn authority_variant_launder_bad() {
            let guard = authority_lock(&authority_lock_word);
            let data = authority_access(guard);
            let boxed: AuthorityPointerBox = AuthorityPointerBox::Data(data);
@@ -9976,7 +9973,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     (expect_type_error
       "value 'raw' is derived from linear value 'o' and cannot be used after 'o' is consumed"
       (region_fixture ^
-        "fn reg_ptr_integer_roundtrip_bad() -> i32 !{unsafe} {
+        "fn reg_ptr_integer_roundtrip_bad() -> i32 {
            let idx: {0..<4 as usize} = 0;
            let o = reg_make(idx);
            let raw: usize = (reg_frame(o) as *u8) as usize;
@@ -10002,7 +9999,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     "region pointer: cast and arithmetic before release remain accepted" `Quick
     (fun () ->
       ignore (infer (region_fixture ^
-        "fn reg_ptr_before_release_ok() -> i32 !{unsafe} {
+        "fn reg_ptr_before_release_ok() -> i32 {
            let idx: {0..<4 as usize} = 0;
            let o = reg_make(idx);
            let p: *u8 = reg_frame(o) as *u8;
@@ -10060,7 +10057,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
       "struct Outer { inner: Plan; k: usize; }
        fn plan_fwd(p: borrow &Plan) -> u8 { return plan_peek(p); }
        fn outer_fwd(q: borrow &Outer) -> u8 { return plan_peek(&q.inner); }
-       fn plan_case() -> u8 !{unsafe} {
+       fn plan_case() -> u8 {
          let idx: {0..<4 as usize} = 0;
          let o = reg_make(idx);
          let f = reg_frame(o);
@@ -10154,7 +10151,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
       (shared_plan_fixture ^
         "struct Held { image: []u8; result: PlanResult; }
          fn held_peek(h: borrow &Held) -> u8 { return h.image[0]; }
-         fn plan_case() -> u8 !{unsafe} {
+         fn plan_case() -> u8 {
            let idx: {0..<4 as usize} = 0;
            let o = reg_make(idx);
            let f = reg_frame(o);
@@ -10334,7 +10331,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     (fun () ->
       ignore (infer
         "struct BorrowScalarHolder { value: i32; }
-         fn borrow_scalar_copy(h: borrow *BorrowScalarHolder) -> i32 !{unsafe} {
+         fn borrow_scalar_copy(h: borrow *BorrowScalarHolder) -> i32 {
            return unsafe { h.value };
          }"));
 
@@ -10653,9 +10650,9 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     (expect_type_error "of immutable binding 'q'"
       (no_address_array_field_prelude ^ "variant W { A(N[1]); B; } fn w(g: *N[1]) -> W { let mut n: N[1] = *g; return W::A(n); } fn r(g: *N[1], c: bool) -> u8 { let q: N[1] = *g; if (c) { let W::A(q) = w(g) else { W::B => { return 0; } }; let v: u8 = q.s.a[1]; } return q.s.a[1]; }"));
   Alcotest.test_case "#1281: an immutable let in a block leaves a let-else binder" `Quick
-    (expect_ok (no_address_array_field_prelude ^ "variant W { A(N[1]); B; } fn w(g: *N[1]) -> W !{unsafe} { let mut n: N[1] = unsafe { *g }; return W::A(n); } fn r(g: *N[1], c: bool) -> u8 !{unsafe} { let W::A(q) = w(g) else { W::B => { return 0; } }; if (c) { let q: N[1] = unsafe { *g }; let v: u8 = q.s.b; } return q.s.a[1]; }"));
+    (expect_ok (no_address_array_field_prelude ^ "variant W { A(N[1]); B; } fn w(g: *N[1]) -> W !{} { let mut n: N[1] = unsafe { *g }; return W::A(n); } fn r(g: *N[1], c: bool) -> u8 !{} { let W::A(q) = w(g) else { W::B => { return 0; } }; if (c) { let q: N[1] = unsafe { *g }; let v: u8 = q.s.b; } return q.s.a[1]; }"));
   Alcotest.test_case "#1281: a let-else binder keeps its address across a join" `Quick
-    (expect_ok (no_address_array_field_prelude ^ "variant W { A(N[1]); B; } fn w(g: *N[1]) -> W !{unsafe} { let mut n: N[1] = unsafe { *g }; return W::A(n); } fn r(g: *N[1], c: bool) -> u8 { let W::A(q) = w(g) else { W::B => { return 0; } }; while (c) { if (c) { return 1; } } return q.s.a[1]; }"));
+    (expect_ok (no_address_array_field_prelude ^ "variant W { A(N[1]); B; } fn w(g: *N[1]) -> W !{} { let mut n: N[1] = unsafe { *g }; return W::A(n); } fn r(g: *N[1], c: bool) -> u8 { let W::A(q) = w(g) else { W::B => { return 0; } }; while (c) { if (c) { return 1; } } return q.s.a[1]; }"));
   Alcotest.test_case "#1281: address of an array element of an immutable binding" `Quick
     (expect_type_error "of immutable binding 'l'"
       (no_address_array_field_prelude ^ "fn r(o: L[1]) { let l: L[1] = mkl(o); let q: *u8 = &l.a[1]; fin(l); }"));
@@ -11003,10 +11000,10 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   (* -- Pointer type inference ---------------------------------------- *)
 
   Alcotest.test_case "local pointer annotation type-checks" `Quick
-    (expect_ok "fn f() !{unsafe} { let p: *i32 = 0x09000000; unsafe { *p = 1; } }");
+    (expect_ok "fn f() !{} { let p: *i32 = 0x09000000; unsafe { *p = 1; } }");
 
   Alcotest.test_case "deref yields element type" `Quick (fun () ->
-    let pt = infer "fn f(p: *i32) i32 !{unsafe} { return unsafe { *p }; }" in
+    let pt = infer "fn f(p: *i32) i32 !{} { return unsafe { *p }; }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "return type is i32" Ast.TypeI32 fi.Types.ret_type
   );
@@ -11022,7 +11019,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   (* -- Type inference for io-qualified types -------------------------------------------- *)
 
   Alcotest.test_case "deref *io i32 param yields i32" `Quick (fun () ->
-    let pt = infer "fn f(p: *io i32) -> i32 !{unsafe} { return unsafe { *p }; }" in
+    let pt = infer "fn f(p: *io i32) -> i32 !{} { return unsafe { *p }; }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "return type is i32" Ast.TypeI32 fi.Types.ret_type
   );
@@ -11049,7 +11046,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
        "fn f(x: i32) { *x = 1; }");
 
   Alcotest.test_case "write through immutable pointer variable is allowed" `Quick
-    (expect_ok "fn f() !{unsafe} { let p: *i32 = 0x09000000; unsafe { *p = 1; } }");
+    (expect_ok "fn f() !{} { let p: *i32 = 0x09000000; unsafe { *p = 1; } }");
 
   (* -- Unary minus --------------------------------------------- *)
 
@@ -11102,7 +11099,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     (expect_ok "fn f() { let mut buf: [u8; 8]; }");
 
   Alcotest.test_case "array write via pointer arith type-checks" `Quick
-    (expect_ok "fn f() !{unsafe} { let mut buf: [u8; 8] = {0, 0, 0, 0, 0, 0, 0, 0}; unsafe { *(buf + 0) = 'A'; } }");
+    (expect_ok "fn f() !{} { let mut buf: [u8; 8] = {0, 0, 0, 0, 0, 0, 0, 0}; unsafe { *(buf + 0) = 'A'; } }");
 
   Alcotest.test_case "pointer minus isize returns a pointer" `Quick
     (expect_ok "fn f(p: *u8, offset: isize) *u8 { return p - offset; }");
@@ -11133,14 +11130,14 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
                 fn f() { let mut buf: [u8; 4] = {0, 0, 0, 0}; fill(buf, 4); }");
 
   Alcotest.test_case "array write arr[i]=v type-checks" `Quick
-    (expect_ok "fn f(arr: *u8) !{unsafe} { unsafe { arr[0] = 'A'; } }");
+    (expect_ok "fn f(arr: *u8) !{} { unsafe { arr[0] = 'A'; } }");
 
   Alcotest.test_case "array write to non-pointer is a type error" `Quick
     (expect_type_error "non-array/pointer"
        "fn f(n: i32) { n[0] = 1; }");
 
   Alcotest.test_case "array write with deref index buf[*ptr]=val type-checks" `Quick
-    (expect_ok "fn f(buf: *i32, tail: *isize) !{unsafe} { unsafe { buf[*tail] = 42; } }");
+    (expect_ok "fn f(buf: *i32, tail: *isize) !{} { unsafe { buf[*tail] = 42; } }");
 
   Alcotest.test_case "addrof mut var as function argument type-checks" `Quick
     (expect_ok "fn push(tail: *i32) {}
@@ -11170,7 +11167,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "struct field access type-checks" `Quick
     (expect_ok "struct Point { x: i32; y: i32; }
-                fn sum(p: *Point) -> i32 !{unsafe} { return unsafe { p.x } + unsafe { p.y }; }");
+                fn sum(p: *Point) -> i32 !{} { return unsafe { p.x } + unsafe { p.y }; }");
 
   Alcotest.test_case "struct field write type-checks" `Quick
     (expect_ok "struct Point { x: i32; y: i32; }
@@ -11186,13 +11183,13 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "pointer-indexed struct field write type-checks" `Quick
     (expect_ok "struct PointerPoint { x: i32; }
-                fn pointer_indexed_write(p: *PointerPoint, i: isize) !{unsafe} {
+                fn pointer_indexed_write(p: *PointerPoint, i: isize) {
                   unsafe { p[i].x = 3; }
                 }");
 
   Alcotest.test_case "struct passed by pointer type-checks" `Quick
     (expect_ok "struct Point { x: i32; y: i32; }
-                fn sum(p: *Point) -> i32 !{unsafe} { return unsafe { p.x } + unsafe { p.y }; }
+                fn sum(p: *Point) -> i32 !{} { return unsafe { p.x } + unsafe { p.y }; }
                 fn f() { let mut s: Point; s.x = 1; s.y = 2; sum(&s); }");
 
   Alcotest.test_case "global struct variable type-checks" `Quick
@@ -11475,7 +11472,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   Alcotest.test_case "unsafe marks a computed cast to an affine handle" `Quick
     (expect_ok "affine opaque struct Token;
                 fn release(t: sink *Token) {}
-                fn f(idx: usize) !{unsafe} {
+                fn f(idx: usize) !{} {
                     let t: *Token = unsafe { idx as *Token };
                     release(t);
                 }");
@@ -11497,7 +11494,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   Alcotest.test_case "unsafe marks a literal cast to an affine handle (issue #325)" `Quick
     (expect_ok "affine opaque struct Token;
                 fn release(t: sink *Token) {}
-                fn f() !{unsafe} {
+                fn f() !{} {
                     let t: *Token = unsafe { 1 as usize as *Token };
                     release(t);
                 }");
@@ -11521,13 +11518,13 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "unsafe marks a calculated ordinary-pointer cast as audited (issue #218)" `Quick
     (expect_ok
-       "fn f(base: usize, offset: usize) !{unsafe} {
+       "fn f(base: usize, offset: usize) !{} {
           let p: *u32 = unsafe { (base + offset) as *u32 };
         }");
 
   Alcotest.test_case "an audited calculated ordinary-pointer cast is not unnecessary unsafe (issue #218)" `Quick
     (expect_unnecessary_unsafe 0
-       "fn f(base: usize, offset: usize) !{unsafe} {
+       "fn f(base: usize, offset: usize) !{} {
           let p: *u32 = unsafe { (base + offset) as *u32 };
         }");
 
@@ -11542,7 +11539,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
        "fn f(base: usize, offset: usize) { let p: *io u32 = (base + offset) as *io u32; }");
 
   Alcotest.test_case "unsafe marks a non-literal cast to *io (issue #316)" `Quick
-    (expect_ok "fn f(base: usize, offset: usize) !{unsafe} {
+    (expect_ok "fn f(base: usize, offset: usize) !{} {
                     let p: *io u32 = unsafe { (base + offset) as *io u32 };
                 }");
 
@@ -11551,7 +11548,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
        "fn f() { let p: *io u32 = 0x107FFF9000 as *io u32; }");
 
   Alcotest.test_case "unsafe marks a literal cast to *io (issue #316)" `Quick
-    (expect_ok "fn f() !{unsafe} { let p: *io u32 = unsafe { 0x107FFF9000 as *io u32 }; }");
+    (expect_ok "fn f() !{} { let p: *io u32 = unsafe { 0x107FFF9000 as *io u32 }; }");
 
   (* SPEC.md's "MMIO / Volatile" sugar ("An integer literal can be assigned
      directly to an MMIO pointer type") bypasses the Cast AST node entirely
@@ -11564,7 +11561,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
        "fn f() { let dr: *io u8 = 0x09000000; }");
 
   Alcotest.test_case "unsafe { stmt* } marks the direct-literal *io sugar too (issue #316)" `Quick
-    (expect_ok "fn f() !{unsafe} { unsafe { let dr: *io u8 = 0x09000000; } }");
+    (expect_ok "fn f() !{} { unsafe { let dr: *io u8 = 0x09000000; } }");
 
   (* Regression coverage for two real "unnecessary unsafe" false positives
      found and fixed the same session (both genuinely required `unsafe`,
@@ -11591,12 +11588,12 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
      coverage: keep this named `f`. *)
   Alcotest.test_case "the direct-literal *io sugar records zero unnecessary-unsafe sites (issue #316 lint fix)" `Quick
     (expect_unnecessary_unsafe 0
-       "fn f() !{unsafe} { unsafe { let dr: *io u8 = 0x09000000; } }");
+       "fn f() !{} { unsafe { let dr: *io u8 = 0x09000000; } }");
 
   Alcotest.test_case "a cast reinterpreting an existing pointer as *io Struct records zero unnecessary-unsafe sites" `Quick
     (expect_unnecessary_unsafe 0
        "struct packed Used align(2) { idx: u16; }
-        fn used_idx_get(queue_mem: *u8) -> u16 !{unsafe} {
+        fn used_idx_get(queue_mem: *u8) -> u16 {
             let used: *io Used = unsafe { (queue_mem + 4096) as *io Used };
             return unsafe { used.idx };
         }");
@@ -11619,7 +11616,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     `Quick
     (expect_unnecessary_unsafe 0
        "affine opaque struct Token;
-        fn make_from_index(idx: usize) -> *Token !{unsafe} {
+        fn make_from_index(idx: usize) -> *Token {
           return unsafe { idx as *Token };
         }");
 
@@ -11640,14 +11637,14 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     `Quick
     (expect_unnecessary_unsafe 1
        "affine opaque struct Token;
-        fn make_from_address() !{unsafe} {
+        fn make_from_address() {
           let mut storage: u8 = 0;
           let token: *Token = unsafe { &storage as *Token };
         }");
 
   Alcotest.test_case "a non-literal cast to *io inside unsafe remains accepted" `Quick
     (expect_ok
-       "fn f(base: usize, offset: usize) !{unsafe} {
+       "fn f(base: usize, offset: usize) !{} {
             let p: *io u32 = unsafe { (base + offset) as *io u32 };
         }");
 
@@ -11673,7 +11670,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "a literal zero cast to an io pointer is refused inside unsafe too (issue #659)" `Quick
     (expect_type_error "writes a null raw pointer"
-       "fn f() !{unsafe} { let p: *io u32 = unsafe { 0 as *io u32 }; }");
+       "fn f() !{} { let p: *io u32 = unsafe { 0 as *io u32 }; }");
 
   Alcotest.test_case "comparing a raw pointer with zero is refused, either side (issue #659)" `Quick
     (expect_type_error "tests for a null"
@@ -11710,7 +11707,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   Alcotest.test_case "slice-to-struct cast with a provably-sufficient minimum length needs no unsafe" `Quick
     (expect_ok
        "struct packed P4 { a: u32; }
-        fn f(s: [u8; 4..]) -> u32 !{unsafe} { let p: *P4 = s as *P4; return unsafe { p.a }; }");
+        fn f(s: [u8; 4..]) -> u32 !{} { let p: *P4 = s as *P4; return unsafe { p.a }; }");
 
   Alcotest.test_case "slice-to-struct cast with a provably-INSUFFICIENT minimum length is rejected" `Quick
     (expect_type_error "proven minimum length 2 is smaller than sizeof(P4) = 4 bytes"
@@ -11730,7 +11727,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   Alcotest.test_case "unsafe marks an otherwise-unprovable slice-to-struct cast" `Quick
     (expect_ok
        "struct packed P4 { a: u32; }
-        fn f(s: []u8) -> u32 !{unsafe} {
+        fn f(s: []u8) -> u32 !{} {
           let p: *P4 = unsafe { s as *P4 };
           return unsafe { p.a };
         }");
@@ -11790,7 +11787,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     "issue #385: &arr[i] retains the legacy raw-pointer result when context expects *T" `Quick
     (expect_codegen_ok
        "struct Refnum385RawResultCell { value: u8; }
-        fn refnum385_raw_result() -> u8 !{unsafe} {
+        fn refnum385_raw_result() -> u8 {
           let mut arr: [Refnum385RawResultCell; 2] = {{3}, {5}};
           let p: *Refnum385RawResultCell = &arr[1];
           return unsafe { p.value };
@@ -11855,7 +11852,7 @@ fn view_bytes(value: &mut ByteView) -> u8 {
     return bytes[0];
 }
 let mut status: [u8; 64] align(64);
-fn receive() !{unsafe} {
+fn receive() {
     unsafe { dma_prepare_rx(status, 64); }
     unsafe { dma_finish_rx(status, 64); }
 }
@@ -12170,7 +12167,7 @@ fn packed_array_size_again() -> usize {
        "fn f(p: *u8) { let q: *align(32) u8 = p; }");
 
   Alcotest.test_case "unsafe marks an unproven cast to *align(N) T" `Quick
-    (expect_ok "fn f(p: *u8) -> *align(32) u8 !{unsafe} { return unsafe { p as *align(32) u8 }; }");
+    (expect_ok "fn f(p: *u8) -> *align(32) u8 !{} { return unsafe { p as *align(32) u8 }; }");
 
   (* Real end-to-end codegen: array decay + pointer arithmetic by a
      literal multiple of N (the examples/common_stm32/eth.tkb `eth_rx_bufs
@@ -12179,7 +12176,7 @@ fn packed_array_size_again() -> usize {
   Alcotest.test_case "aligned pointer arithmetic and indexing codegens correctly" `Quick
     (expect_codegen_ok
        "let mut bufs: [u8; 1536] align(32);
-        fn touch(p: *align(32) u8) !{unsafe} {
+        fn touch(p: *align(32) u8) {
             unsafe { p[0] = 1; }
         }
         fn app_main_align_codegen(i: isize) {
@@ -12187,17 +12184,17 @@ fn packed_array_size_again() -> usize {
         }");
 
   Alcotest.test_case "borrow is accepted for non-retaining raw pointer parameters" `Quick
-    (fun () -> ignore (infer "fn inspect(x: borrow *u8) !{unsafe} { let b: u8 = unsafe { x[0] }; }"));
+    (fun () -> ignore (infer "fn inspect(x: borrow *u8) { let b: u8 = unsafe { x[0] }; }"));
 
   (* -- extern fn --------------------------------------------------- *)
 
   Alcotest.test_case "extern fn void can be called" `Quick
     (expect_ok "extern fn uart_putc(c: u8);
-                fn f() !{unsafe} { unsafe { uart_putc('A'); } }");
+                fn f() !{} { unsafe { uart_putc('A'); } }");
 
   Alcotest.test_case "extern fn with return type propagates" `Quick
     (expect_ok "extern fn uart_getc() -> u8;
-                fn f() u8 !{unsafe} { return unsafe { uart_getc() }; }");
+                fn f() u8 !{} { return unsafe { uart_getc() }; }");
 
   (* -- String literals -------------------------------------------- *)
 
@@ -12290,7 +12287,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
         struct TempPointerOuter { r: TempPointerInner; }
         let mut temp_storage: TempPointerOuter;
         fn temp_ptr() -> *TempPointerOuter { return &temp_storage; }
-        fn f() !{unsafe} { unsafe { temp_ptr().r.a = 1; } }");
+        fn f() !{} { unsafe { temp_ptr().r.a = 1; } }");
 
   Alcotest.test_case "storing a call result in a mutable struct allows field assignment" `Quick
     (expect_codegen_ok
@@ -12346,7 +12343,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
 
   Alcotest.test_case "field assign via pointer receiver type-checks" `Quick
     (expect_ok "struct Point { x: i32; y: i32; }
-                fn f(p: *Point) !{unsafe} { unsafe { p.x = 1; } unsafe { p.y = 2; } }");
+                fn f(p: *Point) !{} { unsafe { p.x = 1; } unsafe { p.y = 2; } }");
 
   (* -- let mut local variable (uninitialized) ----------------------- *)
 
@@ -12402,7 +12399,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
 
   Alcotest.test_case "raw-pointer slice bounds use isize offsets" `Quick
     (expect_ok
-       "fn f(p: *u8, lo: isize, hi: isize) -> []u8 !{unsafe} {
+       "fn f(p: *u8, lo: isize, hi: isize) -> []u8 !{} {
           return unsafe { p[lo..<hi] };
         }");
 
@@ -12419,7 +12416,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
        "fn f(p: *u8, i: i32) { p[i] = 1 as u8; }");
 
   Alcotest.test_case "raw-pointer negative index infers as isize" `Quick
-    (expect_ok "fn f(p: *u8) -> u8 !{unsafe} { return unsafe { p[-1] }; }");
+    (expect_ok "fn f(p: *u8) -> u8 !{} { return unsafe { p[-1] }; }");
 
   Alcotest.test_case "raw-pointer slice rejects non-isize bounds" `Quick
     (expect_type_error "must be isize"
@@ -12502,7 +12499,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
     (expect_ok "fn f(i: {0..<8 as i32}) i32 { return i; }");
 
   Alcotest.test_case "TypeRefined can be used as array index" `Quick
-    (expect_ok "fn f(i: {0..<8 as isize}, p: *u8) !{unsafe} { unsafe { p[i] = 'A'; } }");
+    (expect_ok "fn f(i: {0..<8 as isize}, p: *u8) !{} { unsafe { p[i] = 'A'; } }");
 
   (* -- Step 3.3c: Range propagation ------------------------------------ *)
 
@@ -12650,7 +12647,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
      manual let-binding workaround (issue #217 Gap 1)" `Quick
     (expect_ok
       "struct Core217T { next_free: [usize; 8]; } \
-       fn f(core: *Core217T, i: usize) -> usize !{unsafe} { return unsafe { core.next_free[i] }; }");
+       fn f(core: *Core217T, i: usize) -> usize !{} { return unsafe { core.next_free[i] }; }");
 
   Alcotest.test_case
     "struct-field array WRITE struct_ptr.field[i] = v type-checks with no \
@@ -13277,15 +13274,15 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
 
   Alcotest.test_case "packed struct field access type-checks" `Quick
     (expect_ok "struct packed Hdr { a: u8; b: u16; }
-     fn f(h: *Hdr) -> u8 !{unsafe} { return unsafe { h.a }; }");
+     fn f(h: *Hdr) -> u8 !{} { return unsafe { h.a }; }");
 
   Alcotest.test_case "struct align(N) field access type-checks" `Quick
     (expect_ok "struct Vec4 align(16) { x: i32; y: i32; }
-     fn f(v: *Vec4) -> i32 !{unsafe} { return unsafe { v.x }; }");
+     fn f(v: *Vec4) -> i32 !{} { return unsafe { v.x }; }");
 
   Alcotest.test_case "struct packed align(N) field access type-checks" `Quick
     (expect_ok "struct packed Hdr align(4) { a: u8; b: u16; }
-     fn f(h: *Hdr) -> u8 !{unsafe} { return unsafe { h.a }; }");
+     fn f(h: *Hdr) -> u8 !{} { return unsafe { h.a }; }");
 
   Alcotest.test_case "usize annotation type-checks" `Quick
     (expect_ok "let mut g: u8; fn f() { let x: usize = 0; }");
@@ -13475,7 +13472,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
            PlaceState::Ready => { return 1; }
          }
        }
-       fn place_matrix(p: *PlaceEntry, i: {0..<2 as usize}) -> usize !{unsafe} {
+       fn place_matrix(p: *PlaceEntry, i: {0..<2 as usize}) -> usize {
          place_entries[i].state = PlaceState::Ready;
          unsafe { (*p).value = place_entries[i].value; }
          if (unsafe { (*p).state } == PlaceState::Ready) {
@@ -13972,7 +13969,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
     (fun () ->
        match infer_files [
          "a.tkb", "generic struct GCell(T: type) { private v: T; }
-                   fn gcell_get(T: type, c: *GCell(T)) -> T !{unsafe} { return unsafe { (*c).v }; }
+                   fn gcell_get(T: type, c: *GCell(T)) -> T { return unsafe { (*c).v }; }
                    fn use_it(c: *GCell(usize)) -> usize { return gcell_get(c); }";
        ] with
        | _ -> ()
@@ -15502,7 +15499,7 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
        "struct VariantPair7b { left: i32; right: i32; }
         variant VariantStruct7b { None; Pair(VariantPair7b); }
         struct VariantSlot7b { value: VariantStruct7b; }
-        fn variant_slot_put7b(slot: *VariantSlot7b, value: VariantStruct7b) !{unsafe} {
+        fn variant_slot_put7b(slot: *VariantSlot7b, value: VariantStruct7b) {
           unsafe { slot.value = value; }
         }
         fn variant_pair_sum7b(value: VariantStruct7b) -> i32 {
@@ -15584,7 +15581,7 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
           private value: Place(exists n: usize. StableOwner7e[n]);
         }
         private let mut stable_slot7e: StableSlot7e;
-        fn stable_lock7e(m: *i32 @ lock) -> StableGuard7e[lock] !{unsafe} {
+        fn stable_lock7e(m: *i32 @ lock) -> StableGuard7e[lock] {
           return unsafe { view StableGuard7e[lock] };
         }
         fn stable_unlock7e(g: sink StableGuard7e[lock], m: *i32 @ lock) {}
@@ -15649,7 +15646,7 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
           private value: Place(exists run: usize. RunOwner7k[run]);
         }
         private let mut spare_cell7k: SpareCell7k;
-        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] !{unsafe} {
+        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] {
           return unsafe { view SpareGuard7k[lock] };
         }
         fn spare_unlock7k(g: sink SpareGuard7k[lock], m: *i32 @ lock) {}
@@ -15680,7 +15677,7 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
           private value: Place(exists run: usize. RunOwner7k[run]);
         }
         private let mut spare_cell7k: SpareCell7k;
-        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] !{unsafe} {
+        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] {
           return unsafe { view SpareGuard7k[lock] };
         }
         fn spare_unlock7k(g: sink SpareGuard7k[lock], m: *i32 @ lock) {}
@@ -15704,7 +15701,7 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
           private value: Place(exists run: usize. RunOwner7k[run]);
         }
         private let mut spare_cell7k: SpareCell7k;
-        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] !{unsafe} {
+        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] {
           return unsafe { view SpareGuard7k[lock] };
         }
         fn spare_unlock7k(g: sink SpareGuard7k[lock], m: *i32 @ lock) {}
@@ -15736,7 +15733,7 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
           private value: Place(exists run: usize. RunOwner7k[run]);
         }
         private let mut spare_cell7k: SpareCell7k;
-        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] !{unsafe} {
+        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] {
           return unsafe { view SpareGuard7k[lock] };
         }
         fn spare_unlock7k(g: sink SpareGuard7k[lock], m: *i32 @ lock) {}
@@ -15769,7 +15766,7 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
           private value: Place(exists run: usize. RunOwner7k[run]);
         }
         private let mut spare_cell7k: SpareCell7k;
-        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] !{unsafe} {
+        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] {
           return unsafe { view SpareGuard7k[lock] };
         }
         fn spare_unlock7k(g: sink SpareGuard7k[lock], m: *i32 @ lock) {}
@@ -15804,7 +15801,7 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
           private value: Place(exists run: usize. RunOwner7k[run]);
         }
         private let mut spare_cell7k: SpareCell7k;
-        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] !{unsafe} {
+        fn spare_lock7k(m: *i32 @ lock) -> SpareGuard7k[lock] {
           return unsafe { view SpareGuard7k[lock] };
         }
         fn spare_unlock7k(g: sink SpareGuard7k[lock], m: *i32 @ lock) {}
@@ -15842,7 +15839,7 @@ linear struct Ext749[c: addr, c__off: usize, n: usize] {
 private region let mut arena749s: [Node749s; 8];
 private region let mut tag749s: [u8; 8];
 private region let mut cell749s: [u8; 256] align(16);
-fn inner(arr: borrow places(Node749s)[b, n], i: usize @ k) -> usize !{unsafe} {
+fn inner(arr: borrow places(Node749s)[b, n], i: usize @ k) -> usize !{} {
     if (i < places_count(arr)) {
         match place_borrow(arr[i]) {
             Place::Empty => {}
@@ -15851,7 +15848,7 @@ fn inner(arr: borrow places(Node749s)[b, n], i: usize @ k) -> usize !{unsafe} {
     }
     return 1;
 }
-fn outer(ext: borrow slots(Ext749)[b, n], j: usize @ m, i: usize @ k) -> usize !{unsafe} {
+fn outer(ext: borrow slots(Ext749)[b, n], j: usize @ m, i: usize @ k) -> usize !{} {
     let mut got: usize = 0;
     if (j < places_count(ext)) {
         match place_borrow(ext[j]) {
@@ -15873,7 +15870,7 @@ fn extent_new(p: sink places(Node749s)[c, n]) -> Ext749[c, c__off, n] {
     return x;
 }
 fn extent_drop(x: sink Ext749[c, o, n]) { places_keep(x.nodes); }
-fn main749s() -> i32 !{unsafe} {
+fn main749s() -> i32 {
     let RegionOf(Node749s)::Taken(r) = region_of(arena749s) else { RegionOf(Node749s)::Gone => { return 0; } };
     let RegionOf(u8)::Taken(t) = region_of(tag749s) else { RegionOf(u8)::Gone => { region_release(r); return 0; } };
     let RegionOf(u8)::Taken(cm) = region_of(cell749s) else { RegionOf(u8)::Gone => { region_release(r); region_release(t); return 0; } };
@@ -15896,7 +15893,7 @@ linear struct Ext749[c: addr, c__off: usize, n: usize] {
 private region let mut arena749s: [Node749s; 8];
 private region let mut tag749s: [u8; 8];
 private region let mut cell749s: [u8; 256] align(16);
-fn inner(arr: borrow places(Node749s)[b, n], i: usize @ k) -> usize !{unsafe} {
+fn inner(arr: borrow places(Node749s)[b, n], i: usize @ k) -> usize !{} {
     if (i < places_count(arr)) {
         match place_borrow(arr[i]) {
             Place::Empty => {}
@@ -15905,7 +15902,7 @@ fn inner(arr: borrow places(Node749s)[b, n], i: usize @ k) -> usize !{unsafe} {
     }
     return 1;
 }
-fn outer(ext: borrow slots(Ext749)[b, n], j: usize @ m, i: usize @ k) -> usize !{unsafe} {
+fn outer(ext: borrow slots(Ext749)[b, n], j: usize @ m, i: usize @ k) -> usize !{} {
     let mut got: usize = 0;
     if (j < places_count(ext)) {
         match place_borrow(ext[j]) {
@@ -15927,7 +15924,7 @@ fn extent_new(p: sink places(Node749s)[c, n]) -> Ext749[c, c__off, n] {
     return x;
 }
 fn extent_drop(x: sink Ext749[c, o, n]) { places_keep(x.nodes); }
-fn main749s() -> i32 !{unsafe} {
+fn main749s() -> i32 {
     let RegionOf(Node749s)::Taken(r) = region_of(arena749s) else { RegionOf(Node749s)::Gone => { return 0; } };
     let RegionOf(u8)::Taken(t) = region_of(tag749s) else { RegionOf(u8)::Gone => { region_release(r); return 0; } };
     let RegionOf(u8)::Taken(cm) = region_of(cell749s) else { RegionOf(u8)::Gone => { region_release(r); region_release(t); return 0; } };
@@ -15950,7 +15947,7 @@ fn main749s() -> i32 !{unsafe} {
         private let mut tags749: [u8; 8];
         private let mut other749: [Node749; 8];
         private let mut otags749: [u8; 8];
-        fn use749(arr: borrow places(Node749)[b, n], i: usize @ k, j: usize @ m) -> usize !{unsafe} {
+        fn use749(arr: borrow places(Node749)[b, n], i: usize @ k, j: usize @ m) -> usize {
           let mut got: usize = 0;
           if (i < places_count(arr)) {
             match place_borrow(arr[i]) {
@@ -15976,7 +15973,7 @@ fn main749s() -> i32 !{unsafe} {
         private let mut tags749: [u8; 8];
         private let mut other749: [Node749; 8];
         private let mut otags749: [u8; 8];
-        fn use749(arr: borrow places(Node749)[b, n], i: usize @ k, j: usize @ m) -> usize !{unsafe} {
+        fn use749(arr: borrow places(Node749)[b, n], i: usize @ k, j: usize @ m) -> usize {
           let mut got: usize = 0;
           if (i < places_count(arr) && j < places_count(arr)) {
             match place_take(arr[i]) {
@@ -15998,7 +15995,7 @@ fn main749s() -> i32 !{unsafe} {
         private let mut tags749: [u8; 8];
         private let mut other749: [Node749; 8];
         private let mut otags749: [u8; 8];
-        fn use749(arr: borrow places(Node749)[b, n], arr2: borrow places(Node749)[c, n], i: usize @ k) -> usize !{unsafe} {
+        fn use749(arr: borrow places(Node749)[b, n], arr2: borrow places(Node749)[c, n], i: usize @ k) -> usize {
           let mut got: usize = 0;
           if (i < places_count(arr) && i < places_count(arr2)) {
             match place_take(arr[i]) {
@@ -16020,7 +16017,7 @@ fn main749s() -> i32 !{unsafe} {
         private let mut tags749: [u8; 8];
         private let mut other749: [Node749; 8];
         private let mut otags749: [u8; 8];
-        fn use749(arr: borrow places(Node749)[b, n], i: usize @ k, j: usize @ m) -> usize !{unsafe} {
+        fn use749(arr: borrow places(Node749)[b, n], i: usize @ k, j: usize @ m) -> usize {
           let mut got: usize = 0;
           if (i < places_count(arr)) {
             match place_borrow(arr[i]) {
@@ -16037,7 +16034,7 @@ fn main749s() -> i32 !{unsafe} {
         private let mut tags749: [u8; 8];
         private let mut other749: [Node749; 8];
         private let mut otags749: [u8; 8];
-        fn use749(arr: borrow places(Node749)[b, n], i: usize @ k, j: usize @ m) -> usize !{unsafe} {
+        fn use749(arr: borrow places(Node749)[b, n], i: usize @ k, j: usize @ m) -> usize {
           let mut got: usize = 0;
           match place_take(arr[i]) {
             Place::Empty => {}
@@ -16055,7 +16052,7 @@ fn main749s() -> i32 !{unsafe} {
   Alcotest.test_case "region_hold: hold, probe, take back once" `Quick
     (fun () -> ignore (infer_regions ({|struct Rec745 { value: usize; }
 private let mut pool745: RegionPool(Rec745);
-fn use745() -> usize !{unsafe} {
+fn use745() -> usize {
     let g = region_pool_lock(&pool745);
     let RegionPoolAlloc(Rec745)::Allocated(slot) = region_alloc(g) else {
         RegionPoolAlloc(Rec745)::Full => { region_pool_unlock(g); return 0; }
@@ -16082,7 +16079,7 @@ fn use745() -> usize !{unsafe} {
   Alcotest.test_case "region_hold: the slot is gone once held" `Quick
     (expect_region_error "was already consumed" ({|struct Rec745 { value: usize; }
 private let mut pool745: RegionPool(Rec745);
-fn use745() !{unsafe} {
+fn use745() {
     let g = region_pool_lock(&pool745);
     let RegionPoolAlloc(Rec745)::Allocated(slot) = region_alloc(g) else {
         RegionPoolAlloc(Rec745)::Full => { region_pool_unlock(g); return; }
@@ -16096,7 +16093,7 @@ fn use745() !{unsafe} {
   Alcotest.test_case "region_hold: a record read is refused after its view ends" `Quick
     (expect_region_error "cannot be used after" ({|struct Rec745 { value: usize; }
 private let mut pool745: RegionPool(Rec745);
-fn use745(held: RegionHeld(Rec745)) -> usize !{unsafe} {
+fn use745(held: RegionHeld(Rec745)) -> usize {
     let g = region_pool_lock(&pool745);
     let mut v: usize = 0;
     match region_probe_held(g, held) {
@@ -16128,7 +16125,7 @@ fn uncount2140(c: sink Counted2140[b, k]) {
     region_held_view_drop(v);
 }
 fn use2140(held: RegionHeld(Rec2140), handle: RegionHandle(Rec2140), flag: bool)
-        -> usize !{unsafe} {
+        -> usize {
     let mut g = region_pool_lock(&pool2140);
     let mut v: usize = 0;
 |} ^ Printf.sprintf (Scanf.format_from_string body "%s") release ^ {|
@@ -16140,7 +16137,7 @@ fn use2140(held: RegionHeld(Rec2140), handle: RegionHandle(Rec2140), flag: bool)
     return v;
 }
 fn keep2140(v: sink RegionHeldView(Rec2140)[b, k]) { uncount2140(count2140(v)); }
-fn enter2140(r: RegionHeld(Rec2140), h: RegionHandle(Rec2140)) -> usize !{unsafe} {
+fn enter2140(r: RegionHeld(Rec2140), h: RegionHandle(Rec2140)) -> usize {
     let g = region_pool_lock(&pool2140);
     match region_probe_held(g, r) {
         RegionHeldProbe(Rec2140)::Stale => {}
@@ -16245,7 +16242,7 @@ private let mut lock2140: Lock2140;
 struct State2140 { private n: usize guarded_by(lock2140); }
 private let mut state2140: State2140;
 linear struct G2140[l: addr] { private cpu: usize; }
-fn take2140() -> G2140[&lock2140] !{unsafe} { let mut g: G2140[&lock2140] = unsafe { { 0 } }; return g; }
+fn take2140() -> G2140[&lock2140] { let mut g: G2140[&lock2140] = unsafe { { 0 } }; return g; }
 fn give2140(g: sink G2140[&lock2140]) { guarded_ref(g, state2140.n) = 0; }
 |} ^ decl ^ "\n" ^ make ^ "\n" ^ use ^ {|
 fn f2140(slot: usize @ s, flag: bool) {
@@ -16416,7 +16413,7 @@ fn change_packet746(packet: sink Packet746[page]) -> Packet746[page] {
   Alcotest.test_case "owner prefix invariant: a writable alias cannot escape" `Quick
     (expect_region_error "cannot take a writable address of an owner prefix invariant"
        (owner_prefix_constructor_1513 "count" ^ {|
-fn address_packet746(packet: sink Packet746[page]) -> Packet746[page] !{unsafe} {
+fn address_packet746(packet: sink Packet746[page]) -> Packet746[page] {
     let address: *usize = &packet.length;
     *address = 64;
     return packet;
@@ -16425,7 +16422,7 @@ fn address_packet746(packet: sink Packet746[page]) -> Packet746[page] !{unsafe} 
   Alcotest.test_case "owner prefix invariant: field borrow requires unpacking" `Quick
     (expect_region_error "consume the owner prefix packet before borrowing"
        (owner_prefix_constructor_1513 "count" ^ {|
-fn borrow_packet746(packet: sink Packet746[page]) -> Packet746[page] !{unsafe} {
+fn borrow_packet746(packet: sink Packet746[page]) -> Packet746[page] {
     let bytes = bytes746(packet.owner);
     zero_fill(bytes[0..<64]);
     return packet;
@@ -16480,7 +16477,7 @@ linear struct Packet746[page: usize] {
   Alcotest.test_case "owner prefix: a locally wrapped region slot tracks its writes" `Quick
     (fun () -> ignore (infer_regions (pooled_owner_prefix_1513 1 ^ {|
 extern fn return_slot746(slot: sink RegionSlot(PooledFrame746)[pool, index]);
-fn local_pool_check746(slot: sink RegionSlot(PooledFrame746)[pool, index]) -> u8 !{unsafe} {
+fn local_pool_check746(slot: sink RegionSlot(PooledFrame746)[pool, index]) -> u8 {
     let mut owner: PooledOwner746[pool, index] = unsafe { { slot } };
     let bytes = pooled_bytes746(owner);
     zero_fill(bytes[0..<1]);
@@ -16587,13 +16584,13 @@ fn local_pool_check746(slot: sink RegionSlot(PooledFrame746)[pool, index]) -> u8
   (* GitHub issue #746: give-back by address. *)
   Alcotest.test_case "places_put_back: an owner's permission goes back by address" `Quick
     (fun () -> ignore (infer_regions (put_back_746 ^ {|
-fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) -> bool !{unsafe} {
+fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) -> bool {
     match places_put_back(arr, o.frame) {
         PlaceBack(Frame746)::Stored => { return true; }
         PlaceBack(Frame746)::Foreign(back) => { region_release(back); return false; }
     }
 }
-fn use746(arr: borrow places(Frame746)[b, n]) !{unsafe} {
+fn use746(arr: borrow places(Frame746)[b, n]) {
     match alloc746(arr, 2) {
         Alloc746::Out => {}
         Alloc746::Got(o) => {
@@ -16606,7 +16603,7 @@ fn use746(arr: borrow places(Frame746)[b, n]) !{unsafe} {
 
   Alcotest.test_case "places_put_back: the owner is gone after give-back" `Quick
     (expect_region_error "'o.frame' was already taken out" (put_back_746 ^ {|
-fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) -> usize !{unsafe} {
+fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) -> usize {
     match places_put_back(arr, o.frame) {
         PlaceBack(Frame746)::Stored => { return o.generation; }
         PlaceBack(Frame746)::Foreign(back) => { region_release(back); return 0; }
@@ -16615,7 +16612,7 @@ fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) -> usize 
 
   Alcotest.test_case "places_put_back: a permission cannot be given back twice" `Quick
     (expect_region_error "'o.frame' was already taken out" (put_back_746 ^ {|
-fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) !{unsafe} {
+fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) {
     match places_put_back(arr, o.frame) {
         PlaceBack(Frame746)::Stored => {}
         PlaceBack(Frame746)::Foreign(back) => { region_release(back); }
@@ -16628,13 +16625,13 @@ fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) !{unsafe}
 
   Alcotest.test_case "places_put_back: page bytes are refused after give-back" `Quick
     (expect_region_error "cannot be used after" (put_back_746 ^ {|
-fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) !{unsafe} {
+fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) {
     match places_put_back(arr, o.frame) {
         PlaceBack(Frame746)::Stored => {}
         PlaceBack(Frame746)::Foreign(back) => { region_release(back); }
     }
 }
-fn use746(arr: borrow places(Frame746)[b, n]) !{unsafe} {
+fn use746(arr: borrow places(Frame746)[b, n]) {
     match alloc746(arr, 2) {
         Alloc746::Out => {}
         Alloc746::Got(o) => {
@@ -16660,7 +16657,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "region_bytes_typed: typed region indexed under a count check" `Quick
     (fun () -> ignore (infer_regions "struct Meta744 { occupied: u8; next: usize; }
         private let mut backing744: [u8; 64] align(16);
-        fn use744(i: usize) -> usize !{unsafe} {
+        fn use744(i: usize) -> usize {
           let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume((&backing744) as usize, 64) } else {};
           match region_bytes_typed__Meta744(bytes) {
             RegionTyped(Meta744)::Misaligned(back) => { region_release(back); return 0; }
@@ -16676,7 +16673,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "region_bytes_typed: an index the count does not bound is refused" `Quick
     (expect_region_error "region_at requires" "struct Meta744 { occupied: u8; next: usize; }
         private let mut backing744: [u8; 64] align(16);
-        fn use744(i: usize) -> usize !{unsafe} {
+        fn use744(i: usize) -> usize {
           let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume((&backing744) as usize, 64) } else {};
           match region_bytes_typed__Meta744(bytes) {
             RegionTyped(Meta744)::Misaligned(back) => { region_release(back); return 0; }
@@ -16697,7 +16694,7 @@ linear struct Owner746b[page: usize] {
         linear struct Tok744[k: usize] { id: usize @ k; }
         struct Store744 { private tok: Place(exists k: usize. Tok744[k]) guarded_by(lock744); }
         private let mut store744: Store744;
-        fn take744() -> Guard744[&lock744] !{unsafe} { return unsafe { view Guard744[&lock744] }; }
+        fn take744() -> Guard744[&lock744] { return unsafe { view Guard744[&lock744] }; }
         fn give744(g: sink Guard744[lock]) {}
         fn id744(t: borrow Tok744[k]) -> usize { return t.id; }
         fn drop744(t: sink Tok744[k]) {}
@@ -16719,7 +16716,7 @@ linear struct Owner746b[page: usize] {
         linear struct Tok744y[k: usize] { id: usize @ k; }
         struct Store744y { private tok: Place(exists k: usize. Tok744y[k]) guarded_by(lock744y); }
         private let mut store744y: Store744y;
-        fn take744y() -> Guard744y[&lock744y] !{unsafe} { return unsafe { view Guard744y[&lock744y] }; }
+        fn take744y() -> Guard744y[&lock744y] { return unsafe { view Guard744y[&lock744y] }; }
         fn give744y(g: sink Guard744y[lock]) {}
         fn id744y(t: borrow Tok744y[k]) -> usize { return t.id; }
         fn peek744y() -> usize {
@@ -16739,7 +16736,7 @@ linear struct Owner746b[page: usize] {
         linear struct Tok744y[k: usize] { id: usize @ k; }
         struct Store744y { private tok: Place(exists k: usize. Tok744y[k]) guarded_by(lock744y); }
         private let mut store744y: Store744y;
-        fn take744y() -> Guard744y[&lock744y] !{unsafe} { return unsafe { view Guard744y[&lock744y] }; }
+        fn take744y() -> Guard744y[&lock744y] { return unsafe { view Guard744y[&lock744y] }; }
         fn give744y(g: sink Guard744y[lock]) {}
         fn id744y(t: borrow Tok744y[k]) -> usize { return t.id; }
         fn peek744y() -> usize {
@@ -16758,7 +16755,7 @@ linear struct Owner746b[page: usize] {
         linear struct Tok744[k: usize] { id: usize @ k; }
         struct Store744 { private tok: Place(exists k: usize. Tok744[k]) guarded_by(lock744); }
         private let mut store744: Store744;
-        fn take744() -> Guard744[&lock744] !{unsafe} { return unsafe { view Guard744[&lock744] }; }
+        fn take744() -> Guard744[&lock744] { return unsafe { view Guard744[&lock744] }; }
         fn give744(g: sink Guard744[lock]) {}
         fn id744(t: borrow Tok744[k]) -> usize { return t.id; }
         fn drop744(t: sink Tok744[k]) {}
@@ -16780,7 +16777,7 @@ linear struct Owner746b[page: usize] {
         linear struct Tok744[k: usize] { id: usize @ k; }
         struct Store744 { private tok: Place(exists k: usize. Tok744[k]) guarded_by(lock744); }
         private let mut store744: Store744;
-        fn take744() -> Guard744[&lock744] !{unsafe} { return unsafe { view Guard744[&lock744] }; }
+        fn take744() -> Guard744[&lock744] { return unsafe { view Guard744[&lock744] }; }
         fn give744(g: sink Guard744[lock]) {}
         fn id744(t: borrow Tok744[k]) -> usize { return t.id; }
         fn drop744(t: sink Tok744[k]) {}
@@ -16803,7 +16800,7 @@ linear struct Owner746b[page: usize] {
         linear struct Tok744[k: usize] { id: usize @ k; }
         struct Store744 { private tok: Place(exists k: usize. Tok744[k]) guarded_by(lock744); }
         private let mut store744: Store744;
-        fn take744() -> Guard744[&lock744] !{unsafe} { return unsafe { view Guard744[&lock744] }; }
+        fn take744() -> Guard744[&lock744] { return unsafe { view Guard744[&lock744] }; }
         fn give744(g: sink Guard744[lock]) {}
         fn id744(t: borrow Tok744[k]) -> usize { return t.id; }
         fn drop744(t: sink Tok744[k]) {}
@@ -16868,10 +16865,10 @@ linear struct Owner746b[page: usize] {
        "linear view RunGuard7g[lock: addr];
         private let mut run_lock7g: i32;
         private let mut other_lock7g: i32;
-        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] !{unsafe} {
+        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] {
           return unsafe { view RunGuard7g[&run_lock7g] };
         }
-        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] !{unsafe} {
+        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] {
           return unsafe { view RunGuard7g[&other_lock7g] };
         }
         fn run_lock_give7g(g: sink RunGuard7g[lock]) {}
@@ -16882,7 +16879,7 @@ linear struct Owner746b[page: usize] {
           private pin: Place(Pin7g[self]) guarded_by(run_lock7g);
         }
         private let mut recs7g: [Rec7g; 4];
-        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p !{unsafe} {
+        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p {
           return &recs7g[0];
         }
         fn pin_drop7g(t: sink Pin7g[p]) {}
@@ -16912,10 +16909,10 @@ linear struct Owner746b[page: usize] {
        "linear view RunGuard7g[lock: addr];
         private let mut run_lock7g: i32;
         private let mut other_lock7g: i32;
-        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] !{unsafe} {
+        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] {
           return unsafe { view RunGuard7g[&run_lock7g] };
         }
-        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] !{unsafe} {
+        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] {
           return unsafe { view RunGuard7g[&other_lock7g] };
         }
         fn run_lock_give7g(g: sink RunGuard7g[lock]) {}
@@ -16926,7 +16923,7 @@ linear struct Owner746b[page: usize] {
           private pin: Place(Pin7g[self]) guarded_by(run_lock7g);
         }
         private let mut recs7g: [Rec7g; 4];
-        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p !{unsafe} {
+        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p {
           return &recs7g[0];
         }
         fn pin_drop7g(t: sink Pin7g[p]) {}
@@ -16949,10 +16946,10 @@ linear struct Owner746b[page: usize] {
        "linear view RunGuard7g[lock: addr];
         private let mut run_lock7g: i32;
         private let mut other_lock7g: i32;
-        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] !{unsafe} {
+        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] {
           return unsafe { view RunGuard7g[&run_lock7g] };
         }
-        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] !{unsafe} {
+        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] {
           return unsafe { view RunGuard7g[&other_lock7g] };
         }
         fn run_lock_give7g(g: sink RunGuard7g[lock]) {}
@@ -16963,7 +16960,7 @@ linear struct Owner746b[page: usize] {
           private pin: Place(Pin7g[self]) guarded_by(run_lock7g);
         }
         private let mut recs7g: [Rec7g; 4];
-        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p !{unsafe} {
+        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p {
           return &recs7g[0];
         }
         fn pin_drop7g(t: sink Pin7g[p]) {}
@@ -16986,10 +16983,10 @@ linear struct Owner746b[page: usize] {
        "linear view RunGuard7g[lock: addr];
         private let mut run_lock7g: i32;
         private let mut other_lock7g: i32;
-        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] !{unsafe} {
+        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] {
           return unsafe { view RunGuard7g[&run_lock7g] };
         }
-        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] !{unsafe} {
+        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] {
           return unsafe { view RunGuard7g[&other_lock7g] };
         }
         fn run_lock_give7g(g: sink RunGuard7g[lock]) {}
@@ -17000,7 +16997,7 @@ linear struct Owner746b[page: usize] {
           private pin: Place(Pin7g[self]) guarded_by(run_lock7g);
         }
         private let mut recs7g: [Rec7g; 4];
-        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p !{unsafe} {
+        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p {
           return &recs7g[0];
         }
         fn pin_drop7g(t: sink Pin7g[p]) {}
@@ -17018,10 +17015,10 @@ linear struct Owner746b[page: usize] {
        "linear view RunGuard7g[lock: addr];
         private let mut run_lock7g: i32;
         private let mut other_lock7g: i32;
-        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] !{unsafe} {
+        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] {
           return unsafe { view RunGuard7g[&run_lock7g] };
         }
-        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] !{unsafe} {
+        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] {
           return unsafe { view RunGuard7g[&other_lock7g] };
         }
         fn run_lock_give7g(g: sink RunGuard7g[lock]) {}
@@ -17032,7 +17029,7 @@ linear struct Owner746b[page: usize] {
           private pin: Place(Pin7g[self]) guarded_by(run_lock7g);
         }
         private let mut recs7g: [Rec7g; 4];
-        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p !{unsafe} {
+        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p {
           return &recs7g[0];
         }
         fn pin_drop7g(t: sink Pin7g[p]) {}
@@ -17065,12 +17062,12 @@ linear struct Owner746b[page: usize] {
          "linear view ViewPin7n[p: usize];
           private let mut lock7n: i32;
           linear view Guard7n[lock: addr];
-          fn lock_take7n() -> Guard7n[&lock7n] !{unsafe} { return unsafe { view Guard7n[&lock7n] }; }
+          fn lock_take7n() -> Guard7n[&lock7n] { return unsafe { view Guard7n[&lock7n] }; }
           fn lock_give7n(g: sink Guard7n[lock]) {}
           linear struct Owner7n[p: usize] { private g: usize @ p; }
           struct ViewRec7n { n: usize; private pin: Place(ViewPin7n[self]) guarded_by(lock7n); }
           private let mut view_rec7n: ViewRec7n;
-          fn rec7n(o: borrow Owner7n[p]) -> &mut ViewRec7n @ p !{unsafe} { return &view_rec7n; }
+          fn rec7n(o: borrow Owner7n[p]) -> &mut ViewRec7n @ p { return &view_rec7n; }
           fn pin_end7n(v: sink ViewPin7n[p]) {}
           fn drain7n(o: borrow Owner7n[p]) {
             let g = lock_take7n();
@@ -17088,10 +17085,10 @@ linear struct Owner746b[page: usize] {
        "linear view RunGuard7g[lock: addr];
         private let mut run_lock7g: i32;
         private let mut other_lock7g: i32;
-        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] !{unsafe} {
+        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] {
           return unsafe { view RunGuard7g[&run_lock7g] };
         }
-        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] !{unsafe} {
+        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] {
           return unsafe { view RunGuard7g[&other_lock7g] };
         }
         fn run_lock_give7g(g: sink RunGuard7g[lock]) {}
@@ -17102,7 +17099,7 @@ linear struct Owner746b[page: usize] {
           private pin: Place(Pin7g[self]) guarded_by(run_lock7g);
         }
         private let mut recs7g: [Rec7g; 4];
-        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p !{unsafe} {
+        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p {
           return &recs7g[0];
         }
         fn pin_drop7g(t: sink Pin7g[p]) {}
@@ -17123,10 +17120,10 @@ linear struct Owner746b[page: usize] {
        "linear view RunGuard7g[lock: addr];
         private let mut run_lock7g: i32;
         private let mut other_lock7g: i32;
-        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] !{unsafe} {
+        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] {
           return unsafe { view RunGuard7g[&run_lock7g] };
         }
-        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] !{unsafe} {
+        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] {
           return unsafe { view RunGuard7g[&other_lock7g] };
         }
         fn run_lock_give7g(g: sink RunGuard7g[lock]) {}
@@ -17137,7 +17134,7 @@ linear struct Owner746b[page: usize] {
           private pin: Place(Pin7g[self]) guarded_by(run_lock7g);
         }
         private let mut recs7g: [Rec7g; 4];
-        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p !{unsafe} {
+        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p {
           return &recs7g[0];
         }
         fn pin_drop7g(t: sink Pin7g[p]) {}
@@ -17158,10 +17155,10 @@ linear struct Owner746b[page: usize] {
        "linear view RunGuard7g[lock: addr];
         private let mut run_lock7g: i32;
         private let mut other_lock7g: i32;
-        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] !{unsafe} {
+        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] {
           return unsafe { view RunGuard7g[&run_lock7g] };
         }
-        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] !{unsafe} {
+        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] {
           return unsafe { view RunGuard7g[&other_lock7g] };
         }
         fn run_lock_give7g(g: sink RunGuard7g[lock]) {}
@@ -17172,12 +17169,12 @@ linear struct Owner746b[page: usize] {
           private pin: Place(Pin7g[self]) guarded_by(run_lock7g);
         }
         private let mut recs7g: [Rec7g; 4];
-        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p !{unsafe} {
+        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p {
           return &recs7g[0];
         }
         fn pin_drop7g(t: sink Pin7g[p]) {}
         fn main() -> i32 { return 0; }
-        fn pin_anon7g(t: sink Pin7g[p]) !{unsafe} {
+        fn pin_anon7g(t: sink Pin7g[p]) {
           let g = run_lock_take7g();
           let prev = place_put(g, recs7g[0].pin, t);
           run_lock_give7g(g);
@@ -17193,10 +17190,10 @@ linear struct Owner746b[page: usize] {
        "linear view RunGuard7g[lock: addr];
         private let mut run_lock7g: i32;
         private let mut other_lock7g: i32;
-        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] !{unsafe} {
+        fn run_lock_take7g() -> RunGuard7g[&run_lock7g] {
           return unsafe { view RunGuard7g[&run_lock7g] };
         }
-        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] !{unsafe} {
+        fn other_lock_take7g() -> RunGuard7g[&other_lock7g] {
           return unsafe { view RunGuard7g[&other_lock7g] };
         }
         fn run_lock_give7g(g: sink RunGuard7g[lock]) {}
@@ -17207,14 +17204,14 @@ linear struct Owner746b[page: usize] {
           private pin: Place(Pin7g[self]) guarded_by(run_lock7g);
         }
         private let mut recs7g: [Rec7g; 4];
-        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p !{unsafe} {
+        fn rec_owned7g(o: borrow Owner7g[p]) -> &mut Rec7g @ p {
           return &recs7g[0];
         }
         fn pin_drop7g(t: sink Pin7g[p]) {}
         fn main() -> i32 { return 0; }
         struct Mixed7g { mutex: i32; private pin: Place(Pin7g[self]) guarded_by(run_lock7g); }
         private let mut mixed7g: Mixed7g;
-        fn mixed_lock7g(m: *i32 @ lock) -> RunGuard7g[lock] !{unsafe} { return unsafe { view RunGuard7g[lock] }; }
+        fn mixed_lock7g(m: *i32 @ lock) -> RunGuard7g[lock] { return unsafe { view RunGuard7g[lock] }; }
         fn mixed7g_take() -> Place(exists q: usize. Pin7g[q]) {
           let g = mixed_lock7g(&mixed7g.mutex);
           return place_take(g, &mixed7g.mutex, mixed7g.pin);
@@ -17240,7 +17237,7 @@ linear struct Owner746b[page: usize] {
        (guarded_ref_base ^ "fn f() -> State1159 { return st1159; }"));
   Alcotest.test_case "guarded aggregate: argument" `Quick
     (expect_type_error "aggregate access contains guarded_by storage"
-       (guarded_ref_base ^ "extern fn take(s: State1159); fn f() !{unsafe} { unsafe { take(st1159); } }"));
+       (guarded_ref_base ^ "extern fn take(s: State1159); fn f() !{} { unsafe { take(st1159); } }"));
   Alcotest.test_case "guarded aggregate: overwrite" `Quick
     (expect_type_error "aggregate access contains guarded_by storage"
        (guarded_ref_base ^ "let mut second1509: State1159; fn f() { st1159 = second1509; }"));
@@ -17294,7 +17291,7 @@ linear struct Owner746b[page: usize] {
        (guarded_ref_base ^ "variant Wrapped1509 { Value(State1159); } fn f(v: Wrapped1509) {}"));
   Alcotest.test_case "guarded aggregate: unsafe typed zero" `Quick
     (expect_type_error "aggregate access contains guarded_by storage"
-       (guarded_ref_base ^ "fn f() !{unsafe} { zero_fill(&st1159); }"));
+       (guarded_ref_base ^ "fn f() !{} { zero_fill(&st1159); }"));
   Alcotest.test_case "guarded aggregate: fresh literal and pointer values remain usable" `Quick
     (expect_codegen_ok "
       let mut lock1509: usize;
@@ -17612,7 +17609,7 @@ linear struct Owner746b[page: usize] {
           icr: u32 at 0x44;
         }
         private let mut uart7p: IoHandle(Uart7p);
-        fn attach7p(address: usize, bytes: usize) -> bool !{unsafe} {
+        fn attach7p(address: usize, bytes: usize) -> bool {
           let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(address, bytes) } else {};
           match io_handle_attach(&uart7p, window) {
             IoAttach::TooSmall => { return false; }
@@ -17633,13 +17630,13 @@ linear struct Owner746b[page: usize] {
         let mut p: BootPhase[&phase_flag] = { 1 }; return p;
       }
       fn phase_end(p: sink BootPhase[boot]) { let held: usize = p.held; }
-      fn attach_phase(phase: borrow BootPhase[boot], base: usize) !{unsafe} {
+      fn attach_phase(phase: borrow BootPhase[boot], base: usize) {
         let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, 4) } else {};
         match io_handle_attach(&phase_regs, window) {
           IoAttach::Attached => {} IoAttach::TooSmall => {}
         }
       }
-      fn run() !{unsafe} {
+      fn run() {
         let phase = phase_mint(); phase_end(phase); attach_phase(phase, 4096);
       }
     |});
@@ -17652,7 +17649,7 @@ linear struct Owner746b[page: usize] {
           icr: u32 at 0x44;
         }
         private let mut uart7p: IoHandle(Uart7p);
-        fn attach7p(address: usize, bytes: usize) -> bool !{unsafe} {
+        fn attach7p(address: usize, bytes: usize) -> bool {
           let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(address, bytes) } else {};
           match io_handle_attach(&uart7p, window) {
             IoAttach::TooSmall => { return false; }
@@ -17670,7 +17667,7 @@ linear struct Owner746b[page: usize] {
           icr: u32 at 0x44;
         }
         private let mut uart7p: IoHandle(Uart7p);
-        fn attach7p(address: usize, bytes: usize) -> bool !{unsafe} {
+        fn attach7p(address: usize, bytes: usize) -> bool {
           let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(address, bytes) } else {};
           match io_handle_attach(&uart7p, window) {
             IoAttach::TooSmall => { return false; }
@@ -17698,7 +17695,7 @@ linear struct Owner746b[page: usize] {
           icr: u32 at 0x44;
         }
         private let mut uart7p: IoHandle(Uart7p);
-        fn attach7p(address: usize, bytes: usize) -> bool !{unsafe} {
+        fn attach7p(address: usize, bytes: usize) -> bool {
           let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(address, bytes) } else {};
           match io_handle_attach(&uart7p, window) {
             IoAttach::TooSmall => { return false; }
@@ -17794,7 +17791,7 @@ linear struct Owner746b[page: usize] {
        (per_cpu_base ^ "fn alias704(s: *Slot704) {}"));
   Alcotest.test_case "per-CPU store cannot be forged by an unsafe cast" `Quick
     (expect_type_error "a cast cannot produce per-CPU storage"
-       (per_cpu_base ^ "fn forge704(raw: usize) !{unsafe} {
+       (per_cpu_base ^ "fn forge704(raw: usize) {
           let s = unsafe { raw as *Slot704 };
         }"));
   Alcotest.test_case "CPU authority cannot be kept in a global" `Quick
@@ -17977,7 +17974,7 @@ linear struct Owner746b[page: usize] {
           private value: Place(exists p: addr. exists k: usize. PlaceOwner131[p, k]);
         }
         private let mut place_slot131: PlaceSlot131;
-        fn place_lock131(m: *i32 @ lock) -> PlaceGuard131[lock] !{unsafe} {
+        fn place_lock131(m: *i32 @ lock) -> PlaceGuard131[lock] {
           return unsafe { view PlaceGuard131[lock] };
         }
         fn place_unlock131(g: sink PlaceGuard131[lock], m: *i32 @ lock) {}
@@ -18059,7 +18056,7 @@ linear struct Owner746b[page: usize] {
           struct StableSlot7z { private mutex: i32; private value: Place(StablePermit7z); }
           private let mut stable_slot7z: StableSlot7z;
           private let mut stable_other7z: StableSlot7z;
-          fn stable_lock7z(m: *i32 @ lock) -> StableGuard7z[lock] !{unsafe} {
+          fn stable_lock7z(m: *i32 @ lock) -> StableGuard7z[lock] {
             let mut g: StableGuard7z[lock] = unsafe { { 0 } };
             return g;
           }
@@ -18116,7 +18113,7 @@ linear struct Owner746b[page: usize] {
             identity: usize;
           }
           linear struct EntryGuard452[lock: addr] { private flags: usize; }
-          fn entry_lock452(m: *i32 @ id) -> EntryGuard452[id] !{unsafe} {
+          fn entry_lock452(m: *i32 @ id) -> EntryGuard452[id] {
             let mut g: EntryGuard452[id] = unsafe { { 0 } };
             return g;
           }
@@ -18125,7 +18122,7 @@ linear struct Owner746b[page: usize] {
               -> *GuardedState452 @ id {
             return &e.state;
           }
-          fn bump452(e: *Entry452) -> usize !{unsafe} {
+          fn bump452(e: *Entry452) -> usize {
             let guard = entry_lock452(&e.mutex);
             let s = entry_state452(guard, e);
             unsafe { s.count = s.count + 1; }
@@ -18217,7 +18214,7 @@ linear struct Owner746b[page: usize] {
           private value: Place(exists n: usize. StableArrOwner158[n]);
         }
         private let mut stable_arr158: [StableArrSlot158; 4];
-        fn stable_arr_lock158(m: *i32 @ lock) -> StableArrGuard158[lock] !{unsafe} {
+        fn stable_arr_lock158(m: *i32 @ lock) -> StableArrGuard158[lock] {
           return unsafe { view StableArrGuard158[lock] };
         }
         fn stable_arr_unlock158(g: sink StableArrGuard158[lock], m: *i32 @ lock) {}
@@ -18407,7 +18404,7 @@ linear struct Owner746b[page: usize] {
     (fun () ->
       let types = infer
         "extern fn effect_wait14() !{may_block};
-         fn effect_leaf14() !{unsafe} { unsafe { effect_wait14(); } }
+         fn effect_leaf14() { unsafe { effect_wait14(); } }
          fn effect_top14() { effect_leaf14(); }" in
       let leaf = Types.StringMap.find "effect_leaf14" types.functions in
       let top = Types.StringMap.find "effect_top14" types.functions in
@@ -18457,7 +18454,7 @@ linear struct Owner746b[page: usize] {
     "unsafe { stmt* } covers MULTIPLE unproven ops with one wrap (the \
      fd_table.tkb motivating case)" `Quick
     (expect_ok
-       "fn block315_two_ops(p: *u8, q: *u8) !{unsafe} {
+       "fn block315_two_ops(p: *u8, q: *u8) {
           unsafe {
             let a = p[0..<4];
             let b = q[0..<8];
@@ -18468,7 +18465,7 @@ linear struct Owner746b[page: usize] {
     "unsafe { stmt* } wrapping an entire loop body covers every unproven \
      op inside it with one wrap" `Quick
     (expect_ok
-       "fn block315_loop(p: *u8, n: usize) !{unsafe} {
+       "fn block315_loop(p: *u8, n: usize) {
           unsafe {
             for i: usize in 0..<n {
               let a = p[0..<4];
@@ -18480,7 +18477,7 @@ linear struct Owner746b[page: usize] {
     "unsafe { stmt* } does not leak past its own closing brace -- a \
      sibling statement right after the block still needs its own unsafe" `Quick
     (expect_type_error "asserts a length without evidence"
-       "fn block315_scope_leak(p: *u8, q: *u8) !{unsafe} {
+       "fn block315_scope_leak(p: *u8, q: *u8) {
           unsafe { let a = p[0..<4]; }
           let b = q[0..<8];
         }");
@@ -18489,7 +18486,7 @@ linear struct Owner746b[page: usize] {
     "unsafe { stmt* } scopes its own `let` bindings the same as a plain \
      { } block -- a name declared inside is unbound after the closing brace" `Quick
     (expect_type_error "Unbound variable: a"
-       "fn block315_let_scope(p: *u8) !{unsafe} {
+       "fn block315_let_scope(p: *u8) {
           unsafe { let a = p[0..<4]; }
           let b = a;
         }");
@@ -18498,7 +18495,7 @@ linear struct Owner746b[page: usize] {
     "unsafe { stmt* } nests: a block-form unsafe directly inside another \
      still grants (unsafe_depth survives a doubled increment/decrement)" `Quick
     (expect_ok
-       "fn block315_nested(p: *u8) !{unsafe} {
+       "fn block315_nested(p: *u8) {
           unsafe {
             unsafe {
               let a = p[0..<4];
@@ -18522,7 +18519,7 @@ linear struct Owner746b[page: usize] {
      (unsafe is not required in the declared effect set of a caller that \
      merely reaches it)" `Quick
     (expect_ok
-       "fn unsafe_leaf_contract(p: *u8) !{unsafe} {
+       "fn unsafe_leaf_contract(p: *u8) {
           let s = unsafe { p[0..<1] };
         }
         fn safe_caller_contract(p: *u8) !{} { unsafe_leaf_contract(p); }");
@@ -18537,7 +18534,7 @@ linear struct Owner746b[page: usize] {
     (expect_type_error
        "effect_irq15 -> effect_helper15 -> effect_wait15"
        "extern fn effect_wait15() !{may_block};
-        fn effect_helper15() !{unsafe} { unsafe { effect_wait15(); } }
+        fn effect_helper15() { unsafe { effect_wait15(); } }
         fn effect_irq15() !{interrupt} { effect_helper15(); }");
 
   Alcotest.test_case "Slice 4: interrupt_wait is intrinsically blocking" `Quick
@@ -18586,15 +18583,15 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "#1350: a no_handler_lock function fills a may_block slot" `Quick
     (expect_ok
        "extern fn short1350a() !{no_handler_lock};
-        fn short_cb1350() !{no_handler_lock, unsafe} { unsafe { short1350a(); } }
-        fn install1350(cb: fn !{may_block, unsafe}() -> void) {}
+        fn short_cb1350() !{no_handler_lock} { unsafe { short1350a(); } }
+        fn install1350(cb: fn !{may_block}() -> void) {}
         fn use1350() { install1350(short_cb1350); }");
 
   Alcotest.test_case "#1350: a may_block function cannot fill a no_handler_lock slot" `Quick
     (expect_type_error "destination contract does not allow"
        "extern fn sleep1350b() !{may_block};
-        fn sleep_cb1350() !{may_block, unsafe} { unsafe { sleep1350b(); } }
-        fn install1350b(cb: fn !{no_handler_lock, unsafe}() -> void) {}
+        fn sleep_cb1350() !{may_block} { unsafe { sleep1350b(); } }
+        fn install1350b(cb: fn !{no_handler_lock}() -> void) {}
         fn use1350b() { install1350b(sleep_cb1350); }");
 
   Alcotest.test_case "Slice 5: blocking function cannot enter a non-blocking slot" `Quick
@@ -18627,7 +18624,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "Slice 5: explicit non-blocking function contract is checked" `Quick
     (expect_type_error "violates its explicit !{} effect-free contract"
        "extern fn effect_wait27() !{may_block};
-        fn effect_helper27() !{unsafe} { unsafe { effect_wait27(); } }
+        fn effect_helper27() { unsafe { effect_wait27(); } }
         fn effect_bad27() !{} { effect_helper27(); }");
 
   Alcotest.test_case "Slice 5: explicit non-blocking contract rejects unknown indirect effects" `Quick
@@ -18660,7 +18657,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "Exception: root rejects a transitive blocking call" `Quick
     (expect_type_error "sync_handler29e -> sync_helper29e -> sync_wait29e"
        "extern fn sync_wait29e() !{may_block};
-        fn sync_helper29e() !{unsafe} { unsafe { sync_wait29e(); } }
+        fn sync_helper29e() { unsafe { sync_wait29e(); } }
         fn sync_handler29e() !{exception} { sync_helper29e(); }");
 
   Alcotest.test_case "Exception: root rejects unknown indirect effects" `Quick
@@ -18695,7 +18692,7 @@ linear struct Owner746b[page: usize] {
        "linear struct Resume29k[elr: usize] { value: usize @ elr; }
         extern fn fail_stop29k() !{noreturn};
         fn sync_handler29k(elr: usize @ saved) -> Resume29k[saved]
-            !{exception, unsafe} {
+            !{exception} {
           unsafe { fail_stop29k(); }
         }");
 
@@ -18704,20 +18701,20 @@ linear struct Owner746b[page: usize] {
        "affine struct StopFrame706[p: usize] { private sp: usize; }
         extern fn stop706() !{noreturn};
         extern fn stop_frame706(frame: borrow StopFrame706[p]) !{noreturn};
-        fn no_frame706() !{unsafe} { unsafe { stop706(); } }
-        fn with_frame706(frame: borrow StopFrame706[p]) !{unsafe} { unsafe { stop_frame706(frame); } }");
+        fn no_frame706() { unsafe { stop706(); } }
+        fn with_frame706(frame: borrow StopFrame706[p]) { unsafe { stop_frame706(frame); } }");
 
   Alcotest.test_case "Explicit stop: integer zero is not frame evidence" `Quick
     (expect_type_error "cannot use integer literal 0"
        "affine struct StopFrame706[p: usize] { private sp: usize; }
         extern fn stop_frame706(frame: borrow StopFrame706[p]) !{noreturn};
-        fn bad706() !{unsafe} { unsafe { stop_frame706(0); } }");
+        fn bad706() { unsafe { stop_frame706(0); } }");
 
   Alcotest.test_case "Explicit stop: indexed frame identity cannot be relabelled" `Quick
     (expect_type_error "static value mismatch"
        "affine struct StopFrame706[p: usize] { private sp: usize; }
         extern fn stop_frame706(frame: borrow StopFrame706[0]) !{noreturn};
-        fn bad706(frame: borrow StopFrame706[1]) !{unsafe} { unsafe { stop_frame706(frame); } }");
+        fn bad706(frame: borrow StopFrame706[1]) { unsafe { stop_frame706(frame); } }");
 
   Alcotest.test_case "Short-read contract cannot justify a whole-buffer comparison" `Quick
     (expect_type_error "initialized"
@@ -18757,7 +18754,7 @@ linear struct Owner746b[page: usize] {
       "fn f() { let mut s: [u8; 4..]; zero_fill(s); }");
   Alcotest.test_case "Out pointer to a slice local initializes its descriptor (#1786)" `Quick
     (expect_codegen_ok
-      "fn mk(out: borrow uninit *[u8; 4..], src: [u8; 4..]) !{unsafe} { unsafe { *out = src; } } fn f(src: [u8; 4..]) -> usize { let mut s: [u8; 4..]; mk(&s, src); s[0] = 1; return s.len; }");
+      "fn mk(out: borrow uninit *[u8; 4..], src: [u8; 4..]) { unsafe { *out = src; } } fn f(src: [u8; 4..]) -> usize { let mut s: [u8; 4..]; mk(&s, src); s[0] = 1; return s.len; }");
   Alcotest.test_case "Caller-supplied borrow uninit slice descriptor stays usable (#1786)" `Quick
     (expect_codegen_ok
       "fn f(s: borrow uninit [u8; 4..], v: u8) -> usize ensures init(s[0..<4]) { s[0] = v; s[1] = v; s[2] = v; s[3] = v; return s.len; } fn g(src: [u8; 4..], v: u8) -> usize { let mut s: [u8; 4..]; s = src; s[0] = v; return s.len; }");
@@ -18771,11 +18768,11 @@ linear struct Owner746b[page: usize] {
 
   Alcotest.test_case "#1787 init flow uses the resolved overload, plain-pointer overload first" `Quick
     (expect_type_error "'a.x' is uninitialized"
-      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 { return p.x; } fn setup(p: borrow uninit *A, k: u16) -> u64 !{unsafe} { unsafe { p.x = 0; } return 0; }
+      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 { return p.x; } fn setup(p: borrow uninit *A, k: u16) -> u64 { unsafe { p.x = 0; } return 0; }
        fn f() -> u64 { let mut a: A; let kk: u8 = 1; return setup(&a, kk); }");
   Alcotest.test_case "#1787 borrow uninit overload accepted, plain-pointer overload first" `Quick
     (expect_codegen_ok
-      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 !{unsafe} { return unsafe { p.x }; } fn setup(p: borrow uninit *A, k: u16) -> u64 !{unsafe} { unsafe { p.x = 0; } return 0; }
+      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 { return unsafe { p.x }; } fn setup(p: borrow uninit *A, k: u16) -> u64 { unsafe { p.x = 0; } return 0; }
        fn f() -> u64 { let mut a: A; let kk: u16 = 1; let r: u64 = setup(&a, kk); return a.x + r; }");
   Alcotest.test_case "#1787 ensures of the resolved overload, short overload first" `Quick
     (expect_type_error "not shown initialized"
@@ -18783,11 +18780,11 @@ linear struct Owner746b[page: usize] {
        fn f() -> u8 { let mut buf: [u8; 8]; let k: u8 = 0x55; fill(buf as []u8, k); return buf[7]; }");
   Alcotest.test_case "#1787 init flow uses the resolved overload, plain-pointer overload second" `Quick
     (expect_type_error "'a.x' is uninitialized"
-      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 !{unsafe} { unsafe { p.x = 0; } return 0; } fn setup(p: *A, k: u8) -> u64 { return p.x; }
+      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 { unsafe { p.x = 0; } return 0; } fn setup(p: *A, k: u8) -> u64 { return p.x; }
        fn f() -> u64 { let mut a: A; let kk: u8 = 1; return setup(&a, kk); }");
   Alcotest.test_case "#1787 borrow uninit overload accepted, plain-pointer overload second" `Quick
     (expect_codegen_ok
-      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 !{unsafe} { unsafe { p.x = 0; } return 0; } fn setup(p: *A, k: u8) -> u64 !{unsafe} { return unsafe { p.x }; }
+      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 { unsafe { p.x = 0; } return 0; } fn setup(p: *A, k: u8) -> u64 { return unsafe { p.x }; }
        fn f() -> u64 { let mut a: A; let kk: u16 = 1; let r: u64 = setup(&a, kk); return a.x + r; }");
   Alcotest.test_case "#1787 ensures of the resolved overload, short overload second" `Quick
     (expect_type_error "not shown initialized"
@@ -18874,7 +18871,7 @@ linear struct Owner746b[page: usize] {
     (expect_type_error "cannot take the address of singleton value"
       "struct A { data: [usize; 4]; }
        extern fn touch(p: borrow *usize);
-       fn f(a: &mut A, chunk: usize @ k) -> usize !{unsafe} where k < 4 { unsafe { touch(&chunk); } return a.data[chunk]; }");
+       fn f(a: &mut A, chunk: usize @ k) -> usize !{} where k < 4 { unsafe { touch(&chunk); } return a.data[chunk]; }");
   Alcotest.test_case "Where arithmetic refuses a short fixed array" `Quick
     (expect_trap_sites 1
       "struct A { data: [usize; 5]; }
@@ -18932,9 +18929,9 @@ linear struct Owner746b[page: usize] {
       "fn f() { let mut a: [u8; 8]; io_read_span(a as []u8); }");
   Alcotest.test_case "I/O write span cannot become a read destination" `Quick
     (expect_type_error "IoReadSpan"
-      "fn f(fd: usize) -> usize !{unsafe} { let s = io_write_span(bs\"abc\"); let n = unsafe { io_readv(fd, s) }; io_span_end(s); return n; }");
+      "fn f(fd: usize) -> usize !{} { let s = io_write_span(bs\"abc\"); let n = unsafe { io_readv(fd, s) }; io_span_end(s); return n; }");
   Alcotest.test_case "I/O readv emits a fixed three-segment syscall" `Quick
-    (expect_codegen_ok "fn f(fd: usize) -> usize !{unsafe} { let mut a: [u8; 8]; let x = io_read_span(a[0..<3]); let y = io_read_span(a[3..<3]); let z = io_read_span(a[3..<8]); let n = unsafe { io_readv(fd, x, y, z) }; io_span_end(z); io_span_end(y); io_span_end(x); return n; }");
+    (expect_codegen_ok "fn f(fd: usize) -> usize !{} { let mut a: [u8; 8]; let x = io_read_span(a[0..<3]); let y = io_read_span(a[3..<3]); let z = io_read_span(a[3..<8]); let n = unsafe { io_readv(fd, x, y, z) }; io_span_end(z); io_span_end(y); io_span_end(x); return n; }");
   Alcotest.test_case "I/O spans cannot hide source-owner release through a slice alias" `Quick
     (expect_type_error "guard 's' is derived from linear value 'o'"
       "linear struct Owner[n: usize] { idx: usize @ n; } let mut backing: [u8; 8]; fn data(o: borrow Owner[n]) -> [u8; 8..] @ n { return backing as []u8; } fn release(o: sink Owner[n]) {} fn f(o: Owner[0]) { let alias = data(o); let s = io_read_span(alias); release(o); io_span_end(s); }");
@@ -18959,7 +18956,7 @@ linear struct Owner746b[page: usize] {
   (* GitHub issue #2136: a declared stop of the kernel. *)
   Alcotest.test_case "kernel_stop: an extern stop and a body that ends in it or in a loop" `Quick
     (expect_codegen_ok "extern fn halt2136() !{noreturn, kernel_stop};
-      fn report2136(n: usize) !{noreturn, kernel_stop, unsafe} { if (n == 0) { unsafe { halt2136(); } } while (true) {} }");
+      fn report2136(n: usize) !{noreturn, kernel_stop} { if (n == 0) { unsafe { halt2136(); } } while (true) {} }");
   Alcotest.test_case "kernel_stop without noreturn is refused on a function" `Quick
     (expect_type_error "function 'halt2136' is declared 'kernel_stop' without 'noreturn'"
       "fn halt2136() !{kernel_stop} { while (true) {} }");
@@ -18972,11 +18969,11 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "kernel_stop: a body that goes on elsewhere is refused" `Quick
     (expect_type_error "it calls 'resume2136', which does not return and is not declared 'kernel_stop'"
       "extern fn resume2136() !{noreturn}; extern fn halt2136() !{noreturn, kernel_stop};
-       fn bad2136(c: bool) !{noreturn, kernel_stop, unsafe} { if (c) { unsafe { resume2136(); } } unsafe { halt2136(); } }");
+       fn bad2136(c: bool) !{noreturn, kernel_stop} { if (c) { unsafe { resume2136(); } } unsafe { halt2136(); } }");
   Alcotest.test_case "kernel_stop: a body that returns is refused" `Quick
     (expect_type_error "noreturn function has a reachable return"
       "extern fn halt2136() !{noreturn, kernel_stop};
-       fn bad2136(c: bool) !{noreturn, kernel_stop, unsafe} { if (c) { unsafe { halt2136(); } } }");
+       fn bad2136(c: bool) !{noreturn, kernel_stop} { if (c) { unsafe { halt2136(); } } }");
   Alcotest.test_case "Checked noreturn closes only the failing output path" `Quick
     (expect_codegen_ok "fn stop1456() !{noreturn} { while (true) {} } fn fill1456(out: borrow uninit []u8, ok: bool) ensures init(out) { if (ok) { zero_fill(out); } else { stop1456(); } } fn f() -> u8 { let mut a: [u8; 4]; fill1456(a as []u8, true); return a[0]; }");
   Alcotest.test_case "A returning failure helper cannot certify output" `Quick
@@ -19003,7 +19000,7 @@ linear struct Owner746b[page: usize] {
         "extern fn alloc_boundary298() !{allocates};
          extern fn lock_boundary298() !{locks};
          extern fn log_boundary298() !{logs};
-         fn all_effects298() !{unsafe} {
+         fn all_effects298() {
            unsafe { alloc_boundary298(); } unsafe { lock_boundary298(); } unsafe { log_boundary298(); }
          }" in
       let info = Types.StringMap.find "all_effects298" types.functions in
@@ -19013,7 +19010,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "interrupt rejects transitive allocation" `Quick
     (expect_type_error "alloc_irq298 -> alloc_helper298 -> alloc_leaf298"
        "extern fn alloc_leaf298() !{allocates};
-        fn alloc_helper298() !{unsafe} { unsafe { alloc_leaf298(); } }
+        fn alloc_helper298() { unsafe { alloc_leaf298(); } }
         fn alloc_irq298() !{interrupt} { alloc_helper298(); }");
 
   (* GitHub issue #449: was "interrupt rejects transitive lock
@@ -19028,31 +19025,31 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "interrupt accepts transitive lock acquisition" `Quick
     (expect_ok
        "extern fn lock_leaf298() !{locks};
-        fn lock_helper298() !{unsafe} { unsafe { lock_leaf298(); } }
+        fn lock_helper298() { unsafe { lock_leaf298(); } }
         fn lock_irq298() !{interrupt} { lock_helper298(); }");
 
   Alcotest.test_case "interrupt rejects transitive logging" `Quick
     (expect_type_error "log_irq298 -> log_helper298 -> log_leaf298"
        "extern fn log_leaf298() !{logs};
-        fn log_helper298() !{unsafe} { unsafe { log_leaf298(); } }
+        fn log_helper298() { unsafe { log_leaf298(); } }
         fn log_irq298() !{interrupt} { log_helper298(); }");
 
   Alcotest.test_case "exception rejects transitive allocation" `Quick
     (expect_type_error "alloc_exception298 -> alloc_helper_e298 -> alloc_leaf_e298"
        "extern fn alloc_leaf_e298() !{allocates};
-        fn alloc_helper_e298() !{unsafe} { unsafe { alloc_leaf_e298(); } }
+        fn alloc_helper_e298() { unsafe { alloc_leaf_e298(); } }
         fn alloc_exception298() !{exception} { alloc_helper_e298(); }");
 
   Alcotest.test_case "exception accepts transitive lock acquisition" `Quick
     (expect_ok
        "extern fn lock_leaf_e298() !{locks};
-        fn lock_helper_e298() !{unsafe} { unsafe { lock_leaf_e298(); } }
+        fn lock_helper_e298() { unsafe { lock_leaf_e298(); } }
         fn lock_exception298() !{exception} { lock_helper_e298(); }");
 
   Alcotest.test_case "exception rejects transitive logging" `Quick
     (expect_type_error "log_exception298 -> log_helper_e298 -> log_leaf_e298"
        "extern fn log_leaf_e298() !{logs};
-        fn log_helper_e298() !{unsafe} { unsafe { log_leaf_e298(); } }
+        fn log_helper_e298() { unsafe { log_leaf_e298(); } }
         fn log_exception298() !{exception} { log_helper_e298(); }");
 
   Alcotest.test_case "interrupt rejects an effect-contracted logging callback" `Quick
@@ -19073,7 +19070,7 @@ linear struct Owner746b[page: usize] {
     (expect_type_error
        "logging_irq298 -> recursive_logger298 -> log_sink298"
        "extern fn log_sink298() !{logs};
-        fn recursive_logger298(n: i32) !{unsafe} {
+        fn recursive_logger298(n: i32) {
           if (n > 0) { recursive_logger298(n - 1); }
           unsafe { log_sink298(); }
         }
@@ -19087,7 +19084,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "MMU-off root rejects an operation requiring the MMU" `Quick
     (expect_type_error "boot_root395 -> boot_helper395 -> mmu_leaf395"
        "extern fn mmu_leaf395() !{allocates, requires_mmu};
-        fn boot_helper395() !{unsafe} { unsafe { mmu_leaf395(); } }
+        fn boot_helper395() { unsafe { mmu_leaf395(); } }
         fn boot_root395() !{mmu_off} { boot_helper395(); }");
 
   Alcotest.test_case "MMU-off root rejects an MMU-requiring callback contract" `Quick
@@ -19105,22 +19102,22 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "MMU-off root accepts bootstrap-safe allocation" `Quick
     (expect_ok
        "extern fn boot_page_alloc395() !{allocates};
-        fn boot_leaf395() !{unsafe} { unsafe { boot_page_alloc395(); } }
+        fn boot_leaf395() { unsafe { boot_page_alloc395(); } }
         fn boot_root_ok395() !{mmu_off} { boot_leaf395(); }");
 
   Alcotest.test_case "MMU-off root rejects a raw atomic through a helper" `Quick
     (expect_type_error
        "boot_atomic_root484 -> boot_atomic_helper484 -> atomic_store_release"
-       "fn boot_atomic_helper484(addr: usize) !{unsafe} {
+       "fn boot_atomic_helper484(addr: usize) {
           unsafe { atomic_store_release(addr, 1); }
         }
-        fn boot_atomic_root484(addr: usize) !{mmu_off, unsafe} {
+        fn boot_atomic_root484(addr: usize) !{mmu_off} {
           unsafe { boot_atomic_helper484(addr); }
         }");
 
   Alcotest.test_case "raw atomics remain accepted after MMU initialization" `Quick
     (expect_ok
-       "fn atomic_after_mmu484(addr: usize) -> usize !{unsafe} {
+       "fn atomic_after_mmu484(addr: usize) -> usize {
           unsafe { atomic_store_release(addr, 1); }
           let loaded: usize = unsafe { atomic_load_acquire(addr) };
           let swapped: usize = unsafe { atomic_swap_acquire(addr, loaded) };
@@ -19631,12 +19628,12 @@ linear struct Owner746b[page: usize] {
     (expect_ok
        "struct Pool { count: usize; }
         fn take(p: &Pool) -> usize { return p.count; }
-        fn f(raw: *Pool) -> usize !{unsafe} { return take(unsafe { raw as &Pool }); }");
+        fn f(raw: *Pool) -> usize !{} { return take(unsafe { raw as &Pool }); }");
 
   Alcotest.test_case "&T widens to *T with no unsafe (existing, un-migrated callee keeps working)" `Quick
     (expect_ok
        "struct Pool { count: usize; }
-        fn legacy_peek(p: *Pool) -> usize !{unsafe} { return unsafe { p.count }; }
+        fn legacy_peek(p: *Pool) -> usize { return unsafe { p.count }; }
         fn f() { let mut pool: Pool = {0}; let n = legacy_peek(&pool); }");
 
   Alcotest.test_case "&mut T widens to &T (reborrow as shared)" `Quick
@@ -19767,10 +19764,10 @@ linear struct Owner746b[page: usize] {
     (fun () ->
       ignore (gen_codegen
         "io struct GicDist7s { ctlr: u32 at 0x0; isenabler: [u32; 32] at 0x100; }
-         fn read7s(r: *GicDist7s, i: {0..<32 as usize}) -> u32 !{unsafe} {
+         fn read7s(r: *GicDist7s, i: {0..<32 as usize}) -> u32 {
            return unsafe { r.isenabler[i] };
          }
-         fn write7s(r: *GicDist7s, i: {0..<32 as usize}, v: u32) !{unsafe} {
+         fn write7s(r: *GicDist7s, i: {0..<32 as usize}, v: u32) {
            unsafe { r.isenabler[i] = v; }
          }
          fn main() -> i32 { return 0; }");
@@ -19972,10 +19969,10 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
-        fn ok(device: borrow *Span623Device) -> usize !{unsafe} {
+        fn ok(device: borrow *Span623Device) -> usize !{} {
           let mut data = dma_device_span(device, Span623, 0, 1024);
           let mut status = dma_device_span(device, Span623, 1024, 1);
           return desc623(data) + desc623(status);
@@ -19986,10 +19983,10 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
-        fn ok(device: borrow *Span623Device) -> usize !{unsafe} {
+        fn ok(device: borrow *Span623Device) -> usize !{} {
           let mut whole = dma_device_span(device, Span623, 0, 1088);
           let mut empty = dma_device_span(device, Span623, 1088, 0);
           return desc623(whole) + desc623(empty);
@@ -20000,10 +19997,10 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
-        fn ok(device: borrow *Span623Device, n: {1..<1089 as usize}) -> usize !{unsafe} {
+        fn ok(device: borrow *Span623Device, n: {1..<1089 as usize}) -> usize !{} {
           let mut span = dma_device_span(device, Span623, 0, n);
           return desc623(span);
         }");
@@ -20014,7 +20011,7 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
         fn bad(device: borrow *Span623Device) {
@@ -20027,7 +20024,7 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
         fn bad(device: borrow *Span623Device, n: {1..<1090 as usize}) {
@@ -20040,7 +20037,7 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
         fn bad(device: borrow *Span623Device, n: usize) {
@@ -20053,7 +20050,7 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
         fn bad(cpu: borrow *Span623Cpu) {
@@ -20066,7 +20063,7 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
         fn bad() { let mut span: DmaDeviceSpan = { 0, 4096 }; }");
@@ -20077,7 +20074,7 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
         fn bad(span: borrow DmaDeviceSpan) -> usize { return span.length; }");
@@ -20088,10 +20085,10 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
-        fn bad(cpu: sink *Span623Cpu) -> *Span623Cpu !{unsafe} {
+        fn bad(cpu: sink *Span623Cpu) -> *Span623Cpu !{} {
           let device = dma_begin_rx(cpu, Span623);
           let mut span = dma_device_span(device, Span623, 0, 8);
           let back = dma_finish_owned_rx(device, Span623);
@@ -20105,7 +20102,7 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
         let mut kept623: DmaDeviceSpan;
@@ -20117,7 +20114,7 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed Span623 { private bytes: [u8; 1088]; }
         private let mut span623: Span623 align(64);
-        fn desc623(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+        fn desc623(span: borrow DmaDeviceSpan) -> usize {
           return unsafe { dma_span_address(span) } + dma_span_length(span);
         }
         fn keep(span: DmaDeviceSpan) {}
@@ -20163,7 +20160,7 @@ linear struct Owner746b[page: usize] {
        "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
         struct dma_fixed DmaTx717 { private bytes: [u8; 64]; }
         private let mut dma_tx717: DmaTx717 align(64);
-        fn send717(cpu: sink *DmaTx717Cpu) -> *DmaTx717Cpu !{unsafe} {
+        fn send717(cpu: sink *DmaTx717Cpu) -> *DmaTx717Cpu {
           let bytes = dma_cpu_slice(cpu, DmaTx717);
           bytes[0] = 7;
           let device = dma_begin_tx(cpu, DmaTx717);
@@ -20322,9 +20319,9 @@ linear struct NestedGuard[unit: usize] { private span: PreemptOff[0]; }
 struct NestedFrame { bytes: [u8; 2]; }
 private let mut frames: [NestedFrame; 1];
 extern fn sleep_nested() !{may_block};
-fn blocking_index() -> {0..<1 as usize} !{unsafe} { unsafe { sleep_nested(); } return 0; }
+fn blocking_index() -> {0..<1 as usize} { unsafe { sleep_nested(); } return 0; }
 fn short_index() -> {0..<1 as usize} { return 0; }
-fn begin_nested() -> NestedGuard[0] !{unsafe, lock_guard_30_report} {
+fn begin_nested() -> NestedGuard[0] !{lock_guard_30_report} {
   let mut span: PreemptOff[0] = { 1 };
   let mut guard: NestedGuard[0] = unsafe { { span } };
   return guard;
@@ -20368,7 +20365,7 @@ fn leaf(i: usize) -> u64 {
     return a[(i / 3) % 8];
 }
 fn pick(i: usize) -> u64 { return table[i % 4]; }
-fn hand() !{unsafe} { unsafe { ext_sink(table as []const u64); } }
+fn hand() { unsafe { ext_sink(table as []const u64); } }
 fn main() {}
 |}
 
@@ -20691,7 +20688,7 @@ let codegen_tests = [
         struct dma_fixed DmaSlot596 { private bytes: [u8; 64]; }
         private let mut dma_slot596: DmaSlot596 align(64);
         linear struct DmaGuard596[lock: addr] { private flags: usize; }
-        fn dma_lock596(m: &SpinLock @ lock) -> DmaGuard596[lock] !{unsafe} {
+        fn dma_lock596(m: &SpinLock @ lock) -> DmaGuard596[lock] {
           let mut guard: DmaGuard596[lock] = unsafe { { 0 } };
           return guard;
         }
@@ -20719,7 +20716,7 @@ let codegen_tests = [
         struct dma_fixed DmaSlot1096 { private bytes: [u8; 64]; }
         private let mut dma_slot1096: DmaSlot1096 align(64);
         linear struct DmaGuard1096[lock: addr] { private held: usize; }
-        fn dma_lock1096(m: &SpinLock @ lock) -> DmaGuard1096[lock] !{unsafe} {
+        fn dma_lock1096(m: &SpinLock @ lock) -> DmaGuard1096[lock] {
           unsafe { spinlock_acquire(m); }
           let mut guard: DmaGuard1096[lock] = { 1 };
           return guard;
@@ -20783,7 +20780,7 @@ let codegen_tests = [
         struct dma_fixed DmaCodegen596 { private bytes: [u8; 64]; }
         private let mut dma_codegen596: DmaCodegen596 align(64);
         fn dma_roundtrip596(cpu: sink *DmaCodegen596Cpu)
-            -> *DmaCodegen596Cpu !{unsafe} {
+            -> *DmaCodegen596Cpu {
           let bytes = dma_cpu_slice(cpu, DmaCodegen596);
           let value = bytes[0];
           let device = dma_begin_rx(cpu, DmaCodegen596);
@@ -20868,8 +20865,7 @@ let codegen_tests = [
     "disjoint same-name inferred locals retain their own pointer widths" `Quick
     (fun () ->
       let src =
-        "fn cg_scoped_local_width(flag: bool, byte_out: *u8, word_out: *u64)
-             !{unsafe} {
+        "fn cg_scoped_local_width(flag: bool, byte_out: *u8, word_out: *u64) {
            if (flag) {
              let previous = byte_out;
              unsafe { previous[0 as isize] = 0; }
@@ -21272,7 +21268,7 @@ let codegen_tests = [
     (fun () ->
       ignore (gen_codegen
         "extern fn cg_exception_stop5() !{noreturn};
-         fn cg_exception_call5() !{unsafe} { unsafe { cg_exception_stop5(); } }");
+         fn cg_exception_call5() { unsafe { cg_exception_stop5(); } }");
       let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
       Alcotest.(check bool) "noreturn attribute" true
         (contains_substring ir "noreturn"));
@@ -21429,7 +21425,7 @@ let codegen_tests = [
     `Quick
     (fun () ->
       ignore (gen_codegen
-        "fn cg_region_ptr(p: borrow *u8) -> u8 !{unsafe} { return unsafe { p[0] }; }
+        "fn cg_region_ptr(p: borrow *u8) -> u8 { return unsafe { p[0] }; }
          fn cg_region_slice(s: borrow [u8; 4..]) -> u8 { return s[0]; }");
       let find name = match Hashtbl.find_opt Llvm_gen.functions name with
         | Some (_, f) -> f
@@ -21664,10 +21660,10 @@ let codegen_tests = [
            let mut args: CgRequestArgs3b = { left, right };
            return CgRequest3b::Add(args);
          }
-         fn cgr3b_put(slot: *CgRequestSlot3b, value: CgRequest3b) !{unsafe} {
+         fn cgr3b_put(slot: *CgRequestSlot3b, value: CgRequest3b) {
            unsafe { slot.value = value; }
          }
-         fn cgr3b_take(slot: *CgRequestSlot3b) -> CgRequest3b !{unsafe} {
+         fn cgr3b_take(slot: *CgRequestSlot3b) -> CgRequest3b {
            return unsafe { slot.value };
          }
          fn cgr3b_sum(value: CgRequest3b) -> i32 {
@@ -21708,7 +21704,7 @@ let codegen_tests = [
            private value: Place(exists n: usize. CgStableOwner3c[n]);
          }
          private let mut cg_stable_slot3c: CgStableSlot3c;
-         fn cg_stable_lock3c(m: *i32 @ lock) -> CgStableGuard3c[lock] !{unsafe} {
+         fn cg_stable_lock3c(m: *i32 @ lock) -> CgStableGuard3c[lock] {
            return unsafe { view CgStableGuard3c[lock] };
          }
          fn cg_stable_unlock3c(g: sink CgStableGuard3c[lock],
@@ -22685,7 +22681,7 @@ let codegen_tests = [
     (fun () ->
        let _ = gen_codegen
          "struct CodegenIoReg { value: u32; }
-          fn codegen_io_indexed_store(p: *io CodegenIoReg, i: isize) !{unsafe} {
+          fn codegen_io_indexed_store(p: *io CodegenIoReg, i: isize) {
             unsafe { p[i].value = 1 as u32; }
           }"
        in
@@ -22705,7 +22701,7 @@ let codegen_tests = [
     `Quick
     (expect_codegen_ok
        "struct CodegenPair { a: usize; b: usize; }
-        fn codegen_deref_field_store(p: *CodegenPair) -> usize !{unsafe} {
+        fn codegen_deref_field_store(p: *CodegenPair) -> usize {
           unsafe { (*p).a = 1; }
           return unsafe { (*p).a };
         }");
@@ -22718,7 +22714,7 @@ let codegen_tests = [
     `Quick
     (expect_codegen_ok
        "struct CodegenPoolState { data: [usize; 4]; head: usize; }
-        fn codegen_deref_array_field_store(p: *CodegenPoolState) -> usize !{unsafe} {
+        fn codegen_deref_array_field_store(p: *CodegenPoolState) -> usize {
           unsafe { (*p).head = 1; }
           return unsafe { (*p).head };
         }");
@@ -22812,7 +22808,7 @@ let codegen_tests = [
      kernel/lib/growable_pool.tkb shape (issue #296 codegen sync)" `Quick
     (expect_trap_sites 0
        "struct Pool296 { occ: [usize; 6]; }
-        fn f296b(pool: *Pool296, idx: usize) !{unsafe} {
+        fn f296b(pool: *Pool296, idx: usize) {
           let index: usize = idx;
           if (index >= 6) { return; }
           if (unsafe { pool.occ[index] } == 0) { return; }
@@ -23331,7 +23327,7 @@ let codegen_tests = [
     (expect_codegen_ok
        "struct Core217Inner { next_free: [usize; 4]; }
         struct Core217Outer { inner: Core217Inner; }
-        fn core217_nested(o: *Core217Outer, i: {0..<4 as usize}) -> usize !{unsafe} {
+        fn core217_nested(o: *Core217Outer, i: {0..<4 as usize}) -> usize {
           return unsafe { o.inner.next_free[i] };
         }");
 
@@ -23340,7 +23336,7 @@ let codegen_tests = [
      (same regression as above, through a *u8 parameter instead of an \
      array)" `Quick
     (expect_codegen_ok
-       "fn codegen_u8_index_cmp_ptr(p: *u8) -> i32 !{unsafe} {
+       "fn codegen_u8_index_cmp_ptr(p: *u8) -> i32 {
           if (unsafe { p[0] } == 6 as u8) { return 1; }
           return 0;
         }");
@@ -23350,7 +23346,7 @@ let codegen_tests = [
      comparisons (the exact shape used in examples/arp_reply/arp_reply.tkb \
      for ARP header validation)" `Quick
     (expect_codegen_ok
-       "fn codegen_u8_cast_chain(p: *u8) -> i32 !{unsafe} {
+       "fn codegen_u8_cast_chain(p: *u8) -> i32 {
           if (unsafe { p[0] } == 6 as u8 && unsafe { p[1] } == 4 as u8) { return 1; }
           return 0;
         }");
@@ -23891,7 +23887,7 @@ let codegen_tests = [
      through the pointer can change v after the condition was checked" `Quick
     (expect_trap_sites 1
        "let mut fkill_buf_b: [u8; 8];
-        fn fkill_alias(v: usize) -> u8 !{unsafe} {
+        fn fkill_alias(v: usize) -> u8 {
           if (v >= 0 && v < 8) {
             let p: *usize = &v;
             unsafe { *p = 100; }
@@ -23938,7 +23934,7 @@ let codegen_tests = [
      leaves no range on v" `Quick
     (expect_trap_sites 1
        "let mut ab_buf: [u8; 8];
-        fn ab_index(v: usize) -> u8 !{unsafe} {
+        fn ab_index(v: usize) -> u8 {
           let p: *usize = &v;
           if (v < 8) { unsafe { *p = 100; } return ab_buf[v]; }
           return 0 as u8;
@@ -23946,7 +23942,7 @@ let codegen_tests = [
   Alcotest.test_case
     "#1714: `&d` before the branch, divisor form: d is not proven nonzero" `Quick
     (expect_trap_sites 1
-       "fn ab_div(n: u32, d: u32) -> u32 !{unsafe} {
+       "fn ab_div(n: u32, d: u32) -> u32 {
           let p: *u32 = &d;
           if (d != 0) { unsafe { *p = 0; } return n / d; }
           return 0;
@@ -23957,7 +23953,7 @@ let codegen_tests = [
     (expect_trap_sites 1
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_shrink(q: *[]u8) -> {0..<8 as usize} !{unsafe} { unsafe { *q = ab_b as []u8; } return 6; }
+        fn ab_shrink(q: *[]u8) -> {0..<8 as usize} { unsafe { *q = ab_b as []u8; } return 6; }
         fn ab_slice() -> u8 {
           let mut s: []u8 = ab_a as []u8;
           let q: *[]u8 = &s;
@@ -23969,7 +23965,7 @@ let codegen_tests = [
      pointer" `Quick
     (expect_trap_sites 2
        "let mut ab_buf: [u8; 8];
-        fn ab_set(p: *usize, k: usize) !{unsafe} { unsafe { *p = k; } }
+        fn ab_set(p: *usize, k: usize) { unsafe { *p = k; } }
         fn ab_call(v: usize) -> u8 {
           let p: *usize = &v;
           if (v < 8) { ab_set(p, 100); return ab_buf[v]; }
@@ -23986,19 +23982,19 @@ let codegen_tests = [
     (expect_trap_sites 3
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_ret_index(v: usize) -> u8 !{unsafe} {
+        fn ab_ret_index(v: usize) -> u8 {
           let p: *usize = &v;
           if (v >= 8) { return 0 as u8; }
           unsafe { *p = 100; }
           return ab_a[v];
         }
-        fn ab_ret_div(n: u32, d: u32) -> u32 !{unsafe} {
+        fn ab_ret_div(n: u32, d: u32) -> u32 {
           let p: *u32 = &d;
           if (d == 0) { return 0; }
           unsafe { *p = 0; }
           return n / d;
         }
-        fn ab_ret_slice() -> u8 !{unsafe} {
+        fn ab_ret_slice() -> u8 {
           let mut s: []u8 = ab_a as []u8;
           let q: *[]u8 = &s;
           if (s.len < 8) { return 0 as u8; }
@@ -24010,17 +24006,17 @@ let codegen_tests = [
     (expect_trap_sites 3
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_while_index(v: usize) -> u8 !{unsafe} {
+        fn ab_while_index(v: usize) -> u8 {
           let p: *usize = &v;
           while (v < 8) { unsafe { *p = 100; } return ab_a[v]; }
           return 0 as u8;
         }
-        fn ab_while_div(n: u32, d: u32) -> u32 !{unsafe} {
+        fn ab_while_div(n: u32, d: u32) -> u32 {
           let p: *u32 = &d;
           while (d != 0) { unsafe { *p = 0; } return n / d; }
           return 0;
         }
-        fn ab_while_slice() -> u8 !{unsafe} {
+        fn ab_while_slice() -> u8 {
           let mut s: []u8 = ab_a as []u8;
           let q: *[]u8 = &s;
           while (s.len >= 8) { unsafe { *q = ab_b as []u8; } return s[6]; }
@@ -24031,8 +24027,8 @@ let codegen_tests = [
     (expect_trap_sites 4
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_put(p: *usize, k: usize) -> bool !{unsafe} { unsafe { *p = k; } return true; }
-        fn ab_cut(q: *[]u8) -> bool !{unsafe} { unsafe { *q = ab_b as []u8; } return true; }
+        fn ab_put(p: *usize, k: usize) -> bool { unsafe { *p = k; } return true; }
+        fn ab_cut(q: *[]u8) -> bool { unsafe { *q = ab_b as []u8; } return true; }
         fn ab_and_index(v: usize) -> bool {
           let p: *usize = &v;
           return v < 8 && (ab_put(p, 100) && ab_a[v] == 0);
@@ -24054,7 +24050,7 @@ let codegen_tests = [
     "#1714: `&v` inside the condition itself ends the fact too" `Quick
     (expect_trap_sites 2
        "let mut ab_buf: [u8; 8];
-        fn ab_bump(p: *usize, k: usize) -> bool !{unsafe} { unsafe { *p = k; } return true; }
+        fn ab_bump(p: *usize, k: usize) -> bool { unsafe { *p = k; } return true; }
         fn ab_cond_index(v: usize) -> u8 {
           if (v < 8 && ab_bump(&v, 100)) { return ab_buf[v]; }
           return 0 as u8;
@@ -24068,7 +24064,7 @@ let codegen_tests = [
      parameter" `Quick
     (expect_type_error "cannot pass unproven"
        "fn ab_need(i: {0..<8 as usize}) -> usize { return i; }
-        fn ab_arg(v: usize) -> usize !{unsafe} {
+        fn ab_arg(v: usize) -> usize {
           let p: *usize = &v;
           if (v < 8) { unsafe { *p = 100; } return ab_need(v); }
           return 0;
@@ -24079,7 +24075,7 @@ let codegen_tests = [
     (expect_trap_sites 1
        "let mut ab_buf: [u8; 8];
         let mut ab_g: usize;
-        fn ab_global() -> u8 !{unsafe} {
+        fn ab_global() -> u8 {
           let p: *usize = &ab_g;
           if (ab_g < 8) { unsafe { *p = 100; } return ab_buf[ab_g]; }
           return 0 as u8;
@@ -24089,19 +24085,19 @@ let codegen_tests = [
     (expect_trap_sites 0
        "let mut ab_a: [u8; 8];
         let mut ab_b: [u8; 1];
-        fn ab_copy_index(v: usize) -> u8 !{unsafe} {
+        fn ab_copy_index(v: usize) -> u8 {
           let p: *usize = &v;
           let at: usize = v;
           if (at < 8) { unsafe { *p = 100; } return ab_a[at]; }
           return 0 as u8;
         }
-        fn ab_copy_div(n: u32, d: u32) -> u32 !{unsafe} {
+        fn ab_copy_div(n: u32, d: u32) -> u32 {
           let p: *u32 = &d;
           let by: u32 = d;
           if (by != 0) { unsafe { *p = 0; } return n / by; }
           return 0;
         }
-        fn ab_copy_slice() -> u8 !{unsafe} {
+        fn ab_copy_slice() -> u8 {
           let mut s: []u8 = ab_a as []u8;
           let q: *[]u8 = &s;
           let held: []u8 = s;
@@ -24118,7 +24114,7 @@ let codegen_tests = [
           if (d != 0) { return n / k; }
           return 0;
         }
-        fn ab_stale_alias(n: u32, d: u32) -> u32 !{unsafe} {
+        fn ab_stale_alias(n: u32, d: u32) -> u32 {
           let p: *u32 = &d;
           let k = d;
           unsafe { *p = 5; }
@@ -24139,7 +24135,7 @@ let codegen_tests = [
           if (ab_g < 8) { ab_bump(); return ab_buf[ab_g]; }
           return 0 as u8;
         }
-        fn ab_by_param(p: *usize) -> u8 !{unsafe} {
+        fn ab_by_param(p: *usize) -> u8 {
           if (ab_g < 8) { unsafe { *p = 100; } return ab_buf[ab_g]; }
           return 0 as u8;
         }
@@ -24193,7 +24189,7 @@ let codegen_tests = [
           let mut ab_gi: {0..<4 as usize};
           fn ab_lock(m: *i32 @ l) -> AbG[l] { return view AbG[l]; }
           fn ab_unlock(g: sink AbG[l], m: *i32 @ l) {}
-          fn ab_set(p: *{0..<4 as usize}) !{unsafe} { unsafe { *p = 3; } }
+          fn ab_set(p: *{0..<4 as usize}) { unsafe { *p = 3; } }
           fn ab_set_pos(p: &mut AbPos) { p.i = 3; }
           fn ab_set_global() { ab_gi = 3; }
           " in
@@ -24234,7 +24230,7 @@ let codegen_tests = [
           fn ab_lock(m: *i32 @ l) -> AbG[l] { return view AbG[l]; }
           fn ab_use(g: borrow AbG[l], m: *i32 @ l) {}
           fn ab_drop(g: sink AbG[l]) {}
-          fn ab_pos(g: usize @ p) -> AbPos[p] !{unsafe} { let mut o: AbPos[p] = unsafe { { 0, g } }; return o; }
+          fn ab_pos(g: usize @ p) -> AbPos[p] { let mut o: AbPos[p] = unsafe { { 0, g } }; return o; }
           fn ab_move(o: borrow mut AbPos[p]) { o.i = 3; }
           fn ab_end(o: sink AbPos[p]) {}
           fn ab_f() {
@@ -24275,14 +24271,14 @@ let codegen_tests = [
           struct AbRec { gen: usize; private pin: Place(AbPin[self]) guarded_by(ab_l); }
           private let mut ab_recs: [AbRec; 4];
           let mut ab_gi: {0..<4 as usize};
-          fn ab_acquire() -> AbGuard[&ab_l] !{unsafe} { return unsafe { view AbGuard[&ab_l] }; }
+          fn ab_acquire() -> AbGuard[&ab_l] { return unsafe { view AbGuard[&ab_l] }; }
           fn ab_release(g: sink AbGuard[l]) {}
-          fn ab_owner(g: usize @ p) -> AbOwner[p] !{unsafe} { let mut o: AbOwner[p] = unsafe { { g } }; return o; }
+          fn ab_owner(g: usize @ p) -> AbOwner[p] { let mut o: AbOwner[p] = unsafe { { g } }; return o; }
           fn ab_owner_end(o: sink AbOwner[p]) {}
           fn ab_pin(g: usize @ p) -> AbPin[p] { let mut x: AbPin[p] = { g }; return x; }
           fn ab_pin_end(x: sink AbPin[p]) {}
           fn ab_rec(o: borrow AbOwner[p], i: {0..<4 as usize}) -> &mut AbRec @ p { return &ab_recs[i]; }
-          fn ab_set(p: *{0..<4 as usize}) !{unsafe} { unsafe { *p = 1; } }
+          fn ab_set(p: *{0..<4 as usize}) { unsafe { *p = 1; } }
           fn ab_set_global() { ab_gi = 1; }
           " in
        let program ~decl ~index ~move =
@@ -24318,7 +24314,7 @@ let codegen_tests = [
           fn ab_set_pos(p: &mut AbPos) { p.i = 3; }
           " in
        expect_type_error "uninitialized" (base ^
-         "fn ab_f() -> u8 !{unsafe} {
+         "fn ab_f() -> u8 {
             let mut i: {0..<4 as usize} = 0;
             let p: *{0..<4 as usize} = &i;
             ab_sb[i].x = 1; unsafe { *p = 3; }
@@ -24830,7 +24826,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
      sites); without the marker it is a compile error" `Quick
     (fun () ->
        expect_trap_sites 0
-         "fn ftsl_from_ptr(p: *u8) -> u8 !{unsafe} {
+         "fn ftsl_from_ptr(p: *u8) -> u8 {
             let s = unsafe { p[0..<8] };
             return s[7];
           }" ();
@@ -25037,7 +25033,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
      slice casts remain errors" `Quick
     (fun () ->
        expect_codegen_ok
-         "fn ftp3_takes_ptr(p: *u8) -> u8 !{unsafe} { return unsafe { p[0] }; }
+         "fn ftp3_takes_ptr(p: *u8) -> u8 { return unsafe { p[0] }; }
           fn ftp3_bridge(s: [u8; 4..]) -> u8 {
             return ftp3_takes_ptr(s as *u8);
           }" ();
@@ -25072,7 +25068,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
         let mut ftp372_one: Ftp372;
         let mut ftp372_many: [Ftp372; 3];
         let mut ftp372_src: [u8; 4];
-        fn ftp372_via_ptr(p: *Ftp372) -> usize !{unsafe} {
+        fn ftp372_via_ptr(p: *Ftp372) -> usize {
           return slice_copy(unsafe { p.ip as []u8 }, ftp372_src as []u8);
         }
         fn ftp372_all(i: {0..<3 as usize}) -> usize {
@@ -25408,25 +25404,25 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
           negative/positive alignment cases in isolation. *)
        expect_ok
          "fn cache_ops(p: *align(DMA_CACHE_LINE) u8,
-                       n: multiple(DMA_CACHE_LINE) usize) !{unsafe} {
+                       n: multiple(DMA_CACHE_LINE) usize) {
            unsafe { dma_prepare_tx(p, n); }
            unsafe { dma_prepare_rx(p, n); }
             unsafe { dma_finish_rx(p, n); }
           }" ();
        expect_type_error "raw pointer"
-         "fn bad_cache_ptr(n: usize) !{unsafe} { unsafe { dma_prepare_tx(n, n); } }" ();
+         "fn bad_cache_ptr(n: usize) { unsafe { dma_prepare_tx(n, n); } }" ();
        expect_type_error "cannot unify"
-         "fn bad_cache_len(p: *align(DMA_CACHE_LINE) u8, n: i32) !{unsafe} { unsafe { dma_finish_rx(p, n); } }" ());
+         "fn bad_cache_len(p: *align(DMA_CACHE_LINE) u8, n: i32) { unsafe { dma_finish_rx(p, n); } }" ());
 
   Alcotest.test_case
     "DMA RX alignment follows the target and exposes DMA_CACHE_LINE" `Quick
     (fun () ->
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        expect_type_error "*align(64)"
-         "fn f(p: *align(32) u8) !{unsafe} { unsafe { dma_prepare_rx(p, 64); } }" ();
+         "fn f(p: *align(32) u8) !{} { unsafe { dma_prepare_rx(p, 64); } }" ();
        expect_ok
          "let mut buf: [u8; 64] align(DMA_CACHE_LINE);
-          fn f(p: *align(DMA_CACHE_LINE) u8) !{unsafe} {
+          fn f(p: *align(DMA_CACHE_LINE) u8) !{} {
            unsafe { dma_prepare_rx(p, 64); }
             unsafe { dma_finish_rx(p, 64); }
           }
@@ -25440,7 +25436,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
     (fun () ->
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        expect_codegen_ok
-         "fn receive(p: *align(DMA_CACHE_LINE) u8, sectors: usize) !{unsafe} {
+         "fn receive(p: *align(DMA_CACHE_LINE) u8, sectors: usize) {
             let length: multiple(DMA_CACHE_LINE) usize =
                 sectors * 512;
            unsafe { dma_prepare_rx(p, length); }
@@ -25449,9 +25445,9 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
           }
           fn line_size() -> usize { return DMA_CACHE_LINE; }" ();
        expect_type_error "cannot prove this usize value is a multiple of 64"
-         "fn bad(p: *align(64) u8, n: usize) !{unsafe} { unsafe { dma_prepare_rx(p, n); } }" ();
+         "fn bad(p: *align(64) u8, n: usize) { unsafe { dma_prepare_rx(p, n); } }" ();
        expect_type_error "cannot prove this usize value is a multiple of 64"
-         "fn bad(p: *align(64) u8) !{unsafe} { unsafe { dma_finish_rx(p, 8); } }" ();
+         "fn bad(p: *align(64) u8) { unsafe { dma_finish_rx(p, 8); } }" ();
        expect_type_error "cannot prove this usize value is a multiple of 64"
          "fn bad(n: usize) -> multiple(64) usize {
             return n as multiple(64) usize;
@@ -25471,7 +25467,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
          "fn bad(p: *multiple(64) usize) -> *usize { return p; }" ();
        expect_codegen_ok
          "struct Desc align(64) { flags: u32; }
-          fn receive(p: *align(64) u8) !{unsafe} {
+          fn receive(p: *align(64) u8) {
             unsafe { dma_finish_rx(p, sizeof(Desc)); }
           }" ();
        expect_type_error "positive power-of-two"
@@ -25488,19 +25484,19 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        expect_codegen_ok
          "let mut status: [u8; 64] align(64);
-          fn receive() !{unsafe} {
+          fn receive() {
            unsafe { dma_prepare_rx(status, 64); }
             unsafe { dma_finish_rx(status, 64); }
           }" ();
        expect_type_error "exceeds fixed allocation 'status' (64 bytes)"
          "let mut status: [u8; 64] align(64);
-          fn bad() !{unsafe} { unsafe { dma_prepare_rx(status, 128); } }" ();
+          fn bad() { unsafe { dma_prepare_rx(status, 128); } }" ();
        expect_type_error "exceeds fixed allocation 'words' (64 bytes)"
          "let mut words: [u32; 16] align(64);
-          fn bad() !{unsafe} { unsafe { dma_finish_rx(words, 128); } }" ();
+          fn bad() { unsafe { dma_finish_rx(words, 128); } }" ();
        expect_codegen_ok
          "let mut status: [u8; 64] align(64);
-          fn receive() !{unsafe} {
+          fn receive() {
             let first = status;
             let second = first;
            unsafe { dma_prepare_rx(second, 64); }
@@ -25508,20 +25504,20 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
           }" ();
        expect_type_error "exceeds fixed allocation 'status' (64 bytes)"
          "let mut status: [u8; 64] align(64);
-          fn bad() !{unsafe} {
+          fn bad() {
             let first = status;
             let second = first;
             unsafe { dma_prepare_rx(second, 128); }
           }" ();
        expect_type_error "exceeds fixed allocation 'words' (64 bytes)"
          "let mut words: [u32; 16] align(64);
-          fn bad() !{unsafe} {
+          fn bad() {
             let p = words as *align(64) u8;
             unsafe { dma_finish_rx(p, 128); }
           }" ();
        expect_codegen_ok
          "let mut status: [u8; 64] align(64);
-          fn receive(status: *align(64) u8) !{unsafe} {
+          fn receive(status: *align(64) u8) {
             unsafe { dma_prepare_rx(status, 128); }
           }" ();
        Target_info.reset ());
@@ -25529,8 +25525,8 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
   Alcotest.test_case "dma_finish_rx rejects an unproven pointer, dma_prepare_tx accepts it" `Quick
     (fun () ->
        expect_type_error "cannot pass unproven"
-         "fn f(p: *u8) !{unsafe} { unsafe { dma_finish_rx(p, 512); } }" ();
-       expect_ok "fn f(p: *u8) !{unsafe} { unsafe { dma_prepare_tx(p, 512); } }" ());
+         "fn f(p: *u8) !{} { unsafe { dma_finish_rx(p, 512); } }" ();
+       expect_ok "fn f(p: *u8) !{} { unsafe { dma_prepare_tx(p, 512); } }" ());
 
   (* GitHub issue #227 item 2: `vector_table { N => target; ... }` declares
      the target's hardware exception vector table -- checked exhaustively
@@ -26466,7 +26462,7 @@ fn hidden_witnessed() -> usize {
           }") ();
        (* #1714: nor one that a pointer can write. *)
        expect_type_error "may name a destroyed object" (base ^
-         "fn issue493_overwrite(p: *Issue493Handle) !{unsafe} { unsafe { p.slot = 9; } }
+         "fn issue493_overwrite(p: *Issue493Handle) { unsafe { p.slot = 9; } }
           fn issue493_aliased() -> usize {
             let c = issue493_take();
             let mut me: Issue493Handle = issue493_current(c);
@@ -26585,14 +26581,14 @@ fn hidden_witnessed() -> usize {
     (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
        let base =
          "linear view G2228[id: usize];
-          fn enable2228() !{unsafe} { unsafe { csrw_sstatus(csrr_sstatus() | 2); } }
+          fn enable2228() { unsafe { csrw_sstatus(csrr_sstatus() | 2); } }
           fn mask2228() !{masks_irq} { csrw_sie(csrr_sie() & 1); }
-          fn restore2228(old: usize) !{unsafe, restores_saved_irq} { unsafe { csrw_sstatus(old); } }
+          fn restore2228(old: usize) !{restores_saved_irq} { unsafe { csrw_sstatus(old); } }
           fn take2228() -> G2228[1] !{irq_masking_guard} { mask2228(); return view G2228[1]; }
           fn put2228(g: sink G2228[1]) { restore2228(2); }
           fn backoff2228() !{requires_irq_unmasked} {}
           " in
-       let under what = base ^ "fn f() !{unsafe} { let g = take2228(); " ^ what ^ " put2228(g); }" in
+       let under what = base ^ "fn f() !{} { let g = take2228(); " ^ what ^ " put2228(g); }" in
        expect_type_error "reaches csrw_sstatus (enable2228 -> csrw_sstatus)"
          (under "enable2228();") ();
        expect_type_error "'csrw_sstatus' reaches csrw_sstatus" (under "unsafe { csrw_sstatus(2); }") ();
@@ -26610,7 +26606,7 @@ fn hidden_witnessed() -> usize {
                           restore2228(s); backoff2228(); }") ();
        (* The read inside a write is no save: the restore after it belongs to
           the save before the mask. *)
-       expect_ok (base ^ "fn f() !{unsafe} { let s = csrr_sstatus(); mask2228();
+       expect_ok (base ^ "fn f() !{} { let s = csrr_sstatus(); mask2228();
                           unsafe { csrw_sstatus(csrr_sstatus() | 256); } restore2228(s); backoff2228(); }") ();
        (* SIE alone: the instruction says which, as msr_daifset_irq does. *)
        expect_type_error "'csrsi_sstatus_sie' reaches csrsi_sstatus_sie"
@@ -26632,11 +26628,11 @@ fn hidden_witnessed() -> usize {
   Alcotest.test_case "issue #2228: the issue's two programs" `Quick
     (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
        let program enable body = "linear struct G[unit: usize] { private flags: usize; }
-         fn restore(flags: usize) !{unsafe, restores_saved_irq} { if (flags == 0) { unsafe { csrw_sstatus(2); } } }
-         fn take() -> G[0] !{unsafe, irq_masking_guard} { unsafe { csrw_sstatus(0); } let mut g: G[0] = { 0 }; return g; }
+         fn restore(flags: usize) !{restores_saved_irq} { if (flags == 0) { unsafe { csrw_sstatus(2); } } }
+         fn take() -> G[0] !{irq_masking_guard} { unsafe { csrw_sstatus(0); } let mut g: G[0] = { 0 }; return g; }
          fn give(g: sink G[0]) { restore(g.flags); }
-         fn enable() !{unsafe} { " ^ enable ^ " }
-         fn f() !{unsafe} { let a = take(); " ^ body ^ " give(a); }
+         fn enable() { " ^ enable ^ " }
+         fn f() !{} { let a = take(); " ^ body ^ " give(a); }
          fn main() -> i32 { f(); return 0; }" in
        let refused = expect_type_error "cannot restore IRQs while 'a' (G) is live" in
        List.iter (fun set ->
@@ -26710,11 +26706,11 @@ fn hidden_witnessed() -> usize {
     (fun () ->
        expect_type_error "nmi function 'stop920' may acquire a lock via stop920 -> helper920 -> lock920"
          "extern fn lock920() !{locks};
-          fn helper920() !{unsafe} { unsafe { lock920(); } }
+          fn helper920() { unsafe { lock920(); } }
           fn stop920() !{nmi} { helper920(); }" ();
        expect_type_error "nmi function 'stoplog920' may log via"
          "extern fn log920() !{logs};
-          fn stoplog920() !{nmi, unsafe} { unsafe { log920(); } }" ();
+          fn stoplog920() !{nmi} { unsafe { log920(); } }" ();
        expect_type_error "nmi function 'stopback920' reaches a back-off"
          "fn back920() !{requires_irq_unmasked} {}
           fn stopback920() !{nmi} { back920(); }" ();
@@ -26728,7 +26724,7 @@ fn hidden_witnessed() -> usize {
          "fn pen920(n: usize) !{nmi} { let mut i: usize = 0; while (i < n) { i = i + 1; } }" ();
        expect_ok
          "extern fn lock920b() !{locks};
-          fn irq920() !{interrupt, unsafe} { unsafe { lock920b(); } }" ());
+          fn irq920() !{interrupt} { unsafe { lock920b(); } }" ());
 
   (* GitHub issue #1937: a lock class whose function does not say `locks`,
      and anything that may mask interrupts, are out of an nmi root's reach. *)
@@ -26741,19 +26737,19 @@ fn hidden_witnessed() -> usize {
        let base =
          "fn class1937() !{acquires_lock_99_cell} {}
           fn dis1937() !{masks_irq} {}
-          fn try1937() !{unsafe} { dis1937(); }
-          fn call1937(f: fn !{unsafe}() -> void) { f(); }
-          fn keep1937(f: fn !{unsafe}() -> void) {}
-          fn plain1937() !{unsafe} {}
+          fn try1937() !{} { dis1937(); }
+          fn call1937(f: fn !{}() -> void) { f(); }
+          fn keep1937(f: fn !{}() -> void) {}
+          fn plain1937() !{} {}
           extern fn silent1937();
           extern fn stated1937() !{};
           extern fn masks1937() !{masks_irq};
           " in
        let bad message body = expect_type_error message
-         (base ^ "fn helper1937() !{unsafe} { " ^ body ^ " }
+         (base ^ "fn helper1937() { " ^ body ^ " }
                   fn stop1937() !{nmi} { helper1937(); }") () in
        let good role body = expect_ok
-         (base ^ "fn helper1937() !{unsafe} { " ^ body ^ " }
+         (base ^ "fn helper1937() { " ^ body ^ " }
                   fn root1937() !{" ^ role ^ "} { helper1937(); }") () in
        bad "nmi function 'stop1937' takes a ranked lock class via stop1937 -> helper1937 -> class1937"
          "class1937();";
@@ -26765,7 +26761,7 @@ fn hidden_witnessed() -> usize {
           fn restore1937(f: usize) !{restores_saved_irq} {
             if (f == 0) { msr_daifclr_irq(); } }
           fn try1937() { let f: usize = save1937(); restore1937(f); }
-          fn stop1937() !{nmi, unsafe} { try1937(); }" ();
+          fn stop1937() !{nmi} { try1937(); }" ();
        (* A function type does not say whether the function masks. *)
        bad "helper1937 -> call1937 -> <indirect call>" "call1937(try1937);";
        bad "helper1937 -> call1937 -> <indirect call>" "call1937(plain1937);";
@@ -26782,7 +26778,7 @@ fn hidden_witnessed() -> usize {
        Target_info.configure ~pointer_bits:32 "riscv32-unknown-none-elf";
        List.iter (fun write -> expect_type_error
          ("may mask interrupts via stop1937 -> hart1937 -> " ^ write)
-         ("fn hart1937(v: usize) !{unsafe} { unsafe { " ^ write ^ "(v); } }
+         ("fn hart1937(v: usize) { unsafe { " ^ write ^ "(v); } }
            fn stop1937() !{nmi} { hart1937(0); }") ())
          ["csrw_sstatus"; "csrw_sie"]);
 
@@ -26791,7 +26787,7 @@ fn hidden_witnessed() -> usize {
        let program role body =
          "fn open2560() { msr_daifclr_irq(); }
           extern fn back2560(flags: usize) !{restores_saved_irq};
-          fn helper2560() !{unsafe} { " ^ body ^ " }
+          fn helper2560() { " ^ body ^ " }
           fn stop2560() !{" ^ role ^ "} { helper2560(); }" in
        List.iter (fun (body, path) ->
          expect_type_error ("nmi function 'stop2560' may unmask interrupts via \
@@ -26807,7 +26803,7 @@ fn hidden_witnessed() -> usize {
   Alcotest.test_case "issues #2228, #2560: the RISC-V mask instructions in an nmi root" `Quick
     (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
        List.iter (fun (body, what) ->
-         let source role = "fn helper2560() !{unsafe} { " ^ body ^ "; }
+         let source role = "fn helper2560() { " ^ body ^ "; }
            fn stop2560() !{" ^ role ^ "} { helper2560(); }" in
          expect_type_error ("nmi function 'stop2560' may " ^ what) (source "nmi") ();
          List.iter (fun role -> expect_ok (source role) ())
@@ -26838,7 +26834,7 @@ fn hidden_witnessed() -> usize {
          (base ^ "fn plain920() { let t = begin920(); end920(t); }") ();
        expect_type_error "debug_stopped function 'locked920' has effect locks via locked920 -> helper920 -> lock920"
          (base ^
-         "fn helper920() !{unsafe} { unsafe { lock920(); } }
+         "fn helper920() { unsafe { lock920(); } }
           fn locked920() !{interrupt, debug_stopped} {
             let t = begin920(); helper920(); end920(t);
           }") ();
@@ -26846,7 +26842,7 @@ fn hidden_witnessed() -> usize {
          (base ^
          "fn leak920() -> Tok920[1] !{debug_stopped} { return begin920(); }") ();
        (* An interrupt root may still lock; only the debug root may not. *)
-       expect_ok (base ^ "fn irq920c() !{interrupt, unsafe} { unsafe { lock920(); } }") ());
+       expect_ok (base ^ "fn irq920c() !{interrupt} { unsafe { lock920(); } }") ());
 
   (* GitHub issue #1780: the walk dropped the state at break/continue and
      walked a while condition once, before the loop. *)
@@ -26914,7 +26910,7 @@ fn hidden_witnessed() -> usize {
           fn retry809() { backoff809(); }
           fn take809() -> G809[1] !{irq_masking_guard} { return view G809[1]; }
           fn put809(g: sink G809[id]) !{restores_saved_irq} {}
-          fn lock809() -> L809[2] !{unsafe, lock_guard_40_l809} { return unsafe { view L809[2] }; }
+          fn lock809() -> L809[2] !{lock_guard_40_l809} { return unsafe { view L809[2] }; }
           fn unlock809(g: sink L809[id]) {}
           fn mask809() { msr_daifset_irq(); }
           fn unmask809() { msr_daifclr_irq(); }
@@ -27067,7 +27063,7 @@ fn hidden_witnessed() -> usize {
           extern fn silent2740() -> usize !{};
           fn backoff2740() !{requires_irq_unmasked} {}
           linear struct Landing2740[id: usize] { from_irq: usize; }
-          fn leave2740() -> Landing2740[1] !{irq_masking_guard, unsafe} {
+          fn leave2740() -> Landing2740[1] !{irq_masking_guard} {
             let from_irq: usize = unsafe { depart2740() };
             let mut landing: Landing2740[1] = { from_irq };
             return landing;
@@ -27081,13 +27077,13 @@ fn hidden_witnessed() -> usize {
           " in
        expect_type_error "(at the call to 'depart2740')"
          (base ^
-         "fn direct2740() !{unsafe} {
+         "fn direct2740() {
             let from_irq: usize = unsafe { depart2740() };
             backoff2740();
           }") ();
        expect_type_error "(at the call to 'helper2740')"
          (base ^
-         "fn helper2740() !{unsafe} { let from_irq: usize = unsafe { depart2740() }; }
+         "fn helper2740() { let from_irq: usize = unsafe { depart2740() }; }
           fn through2740() {
             helper2740();
             backoff2740();
@@ -27095,7 +27091,7 @@ fn hidden_witnessed() -> usize {
        (* Without the guard, the arm that did not depart is refused too. *)
        expect_type_error "masked them with no guard"
          (base ^
-         "fn bare2740(stay: bool) !{unsafe} {
+         "fn bare2740(stay: bool) {
             if (stay == false) { let from_irq: usize = unsafe { depart2740() }; }
             backoff2740();
           }") ();
@@ -27128,7 +27124,7 @@ fn hidden_witnessed() -> usize {
             }
             backoff2740();
           }
-          fn silent_call2740() !{unsafe} {
+          fn silent_call2740() {
             let answer: usize = unsafe { silent2740() };
             backoff2740();
           }") ();
@@ -27138,7 +27134,7 @@ fn hidden_witnessed() -> usize {
          "linear view Taken2740[id: usize];
           extern fn take2740() -> Taken2740[1] !{irq_masking_guard};
           extern fn give2740(g: sink Taken2740[1]) !{restores_saved_irq};
-          fn held2740() !{unsafe} {
+          fn held2740() {
             let held = unsafe { take2740() };
             backoff2740();
             unsafe { give2740(held); }
@@ -27161,11 +27157,11 @@ linear view Guard2737[id: usize];
 linear view Lock2737[id: usize];
 fn take2737() -> Guard2737[1] !{irq_masking_guard} { return view Guard2737[1]; }
 fn put2737(g: sink Guard2737[id]) !{restores_saved_irq} {}
-fn lock2737() -> Lock2737[2] !{lock_guard_30_maps, acquires_lock_30_maps, unsafe} { return unsafe { view Lock2737[2] }; }
+fn lock2737() -> Lock2737[2] !{lock_guard_30_maps, acquires_lock_30_maps} { return unsafe { view Lock2737[2] }; }
 fn unlock2737(g: sink Lock2737[id]) {}
 fn leaf2737() {}
 fn seal2737() { msr_daifset_irq(); }
-fn caller2737() !{unsafe} {
+fn caller2737() {
     leaf2737();
     msr_daifset_irq();
     leaf2737();
@@ -27269,7 +27265,7 @@ fn caller2737() !{unsafe} {
   Alcotest.test_case "indirect calls are refused while a lock guard is live" `Quick
     (fun () ->
       let base = {|linear struct Run714[k: usize] { private flags: usize; }
-fn run714(k: usize) -> Run714[k] !{unsafe, acquires_lock_40_run, lock_guard_40_run} {
+fn run714(k: usize) -> Run714[k] !{acquires_lock_40_run, lock_guard_40_run} {
   let mut guard: Run714[k] = unsafe { { 0 } }; return guard;
 }
 fn run714_release(guard: sink Run714[k]) {}
@@ -27300,7 +27296,7 @@ fn via714(f: fn() -> void) { f(); }
     (fun () ->
       let base = {|linear struct StoredHigh[k: usize] { private flags: usize; }
 linear struct StoredHighHolder[k: usize] { private guard: StoredHigh[k]; }
-fn stored_high(k: usize) -> StoredHigh[k] !{unsafe, acquires_lock_40_high, lock_guard_40_high} {
+fn stored_high(k: usize) -> StoredHigh[k] !{acquires_lock_40_high, lock_guard_40_high} {
   let mut guard: StoredHigh[k] = unsafe { { 0 } }; return guard;
 }
 fn stored_high_drop(guard: sink StoredHigh[k]) {}
@@ -27359,10 +27355,10 @@ fn stored_report() {
     (fun () ->
       let base = {|linear view ShadowLow[id: usize];
 linear view ShadowHigh[id: usize];
-fn shadow_low(id: usize) -> ShadowLow[id] !{unsafe, acquires_lock_30_low, lock_guard_30_low} {
+fn shadow_low(id: usize) -> ShadowLow[id] !{acquires_lock_30_low, lock_guard_30_low} {
   return unsafe { view ShadowLow[id] };
 }
-fn shadow_high(id: usize) -> ShadowHigh[id] !{unsafe, acquires_lock_40_high, lock_guard_40_high} {
+fn shadow_high(id: usize) -> ShadowHigh[id] !{acquires_lock_40_high, lock_guard_40_high} {
   return unsafe { view ShadowHigh[id] };
 }
 fn shadow_put_low(g: sink ShadowLow[id]) {}
@@ -27384,7 +27380,7 @@ fn shadow_wrapper() { shadow_middle(); }
 }|}) ();
       expect_type_error "re-acquires single-instance lock 'high' while 'g' holds it"
         (base ^ {|fn shadow_single() -> ShadowHigh[1]
-    !{unsafe, acquires_lock_40_high, lock_guard_40_high, single_instance_lock} {
+    !{acquires_lock_40_high, lock_guard_40_high, single_instance_lock} {
   return unsafe { view ShadowHigh[1] };
 }
 fn shadow_single_wrapper() {
@@ -27437,13 +27433,13 @@ fn span_begin() -> PreemptOff[0] { let mut span: PreemptOff[0] = { 1 }; return s
 fn span_end(span: sink PreemptOff[0]) { }
 extern fn sleep1350() !{may_block};
 extern fn short1350() !{no_handler_lock};
-fn wait_inside() !{unsafe} { unsafe { sleep1350(); } }
-fn hand_over(span: sink PreemptOff[0]) !{unsafe} { span_end(span); unsafe { sleep1350(); } }
+fn wait_inside() { unsafe { sleep1350(); } }
+fn hand_over(span: sink PreemptOff[0]) { span_end(span); unsafe { sleep1350(); } }
 variant Carry1350 { Stay; Go(PreemptOff[0]); }
 |} in
       (* After the span ends or is handed over, and a short lock inside it:
          accepted. *)
-      expect_ok (base ^ {|fn caller1350(flag: bool) !{unsafe} {
+      expect_ok (base ^ {|fn caller1350(flag: bool) {
   let span = span_begin();
   unsafe { short1350(); }
   if (flag) { span_end(span); } else { hand_over(span); }
@@ -27494,7 +27490,7 @@ variant Carry1350 { Stay; Go(PreemptOff[0]); }
   span_end(span);
 }|}) ();
       (* #1383: every rejected call is listed, not only the first. *)
-      let two = base ^ {|fn two1383() !{unsafe} {
+      let two = base ^ {|fn two1383() {
   let span = span_begin();
   wait_inside();
   unsafe { sleep1350(); }
@@ -27563,7 +27559,7 @@ fn entry() {
           let sites = held_guard_sites ["guards.tkb", {|
 linear view ReportGuard[id: usize];
 fn take(id: usize) -> ReportGuard[id]
-    !{unsafe, acquires_lock_30_report, lock_guard_30_report} {
+    !{acquires_lock_30_report, lock_guard_30_report} {
   return unsafe { view ReportGuard[id] };
 }
 fn leaf() {}
@@ -27618,7 +27614,7 @@ fn caller(stop: bool) {
         [source; object_file; report]) (fun () ->
         let oc = open_out source in
         output_string oc {|linear view CliGuard[id: usize];
-fn take(id: usize) -> CliGuard[id] !{unsafe, lock_guard_30_cli} { return unsafe { view CliGuard[id] }; }
+fn take(id: usize) -> CliGuard[id] !{lock_guard_30_cli} { return unsafe { view CliGuard[id] }; }
 fn put(g: sink CliGuard[id]) {}
 fn leaf() {}
 fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
@@ -27736,11 +27732,11 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          "linear view Issue466ConnectionGuard[id: usize];
           linear view Issue466PoolGuard[id: usize];
           fn issue466_connection_take(id: usize) -> Issue466ConnectionGuard[id]
-              !{unsafe, acquires_lock_30_connection, lock_guard_30_connection} {
+              !{acquires_lock_30_connection, lock_guard_30_connection} {
             return unsafe { view Issue466ConnectionGuard[id] };
           }
           fn issue466_pool_take(id: usize) -> Issue466PoolGuard[id]
-              !{unsafe, acquires_lock_40_pool, lock_guard_40_pool} {
+              !{acquires_lock_40_pool, lock_guard_40_pool} {
             return unsafe { view Issue466PoolGuard[id] };
           }
           fn issue466_connection_put(g: sink Issue466ConnectionGuard[id]) {}
@@ -27799,13 +27795,13 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          "linear view Issue694RunGuard[id: usize];
           linear view Issue694PoolGuard[id: usize];
           fn issue694_run_lock() -> Issue694RunGuard[0]
-              !{unsafe, acquires_lock_40_run, single_instance_lock,
+              !{acquires_lock_40_run, single_instance_lock,
                 lock_guard_40_run} {
             return unsafe { view Issue694RunGuard[0] };
           }
           fn issue694_run_unlock(g: sink Issue694RunGuard[0]) {}
           fn issue694_pool_take(id: usize) -> Issue694PoolGuard[id]
-              !{unsafe, acquires_lock_40_pool, lock_guard_40_pool} {
+              !{acquires_lock_40_pool, lock_guard_40_pool} {
             return unsafe { view Issue694PoolGuard[id] };
           }
           fn issue694_pool_put(g: sink Issue694PoolGuard[id]) {}
@@ -27872,7 +27868,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        expect_ok
-         "fn issue226_one_arg_calls(v: usize) !{unsafe} {
+         "fn issue226_one_arg_calls(v: usize) {
             msr_cntp_tval_el0(v);
             msr_cntp_ctl_el0(v);
            unsafe { msr_sctlr_el1(v); }
@@ -27883,11 +27879,11 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
             tlbi_aside1is(v);
           }" ();
        expect_type_error "expects one argument"
-         "fn bad_msr_call() !{unsafe} { unsafe { msr_ttbr0_el1(); } }" ();
+         "fn bad_msr_call() { unsafe { msr_ttbr0_el1(); } }" ();
        expect_type_error "expects one argument"
          "fn bad_tlbi_call(a: usize, b: usize) { tlbi_vae1is(a, b); }" ();
        expect_type_error "cannot unify"
-         "fn bad_msr_type(v: i32) !{unsafe} { unsafe { msr_ttbr0_el1(v); } }" ());
+         "fn bad_msr_type(v: i32) { unsafe { msr_ttbr0_el1(v); } }" ());
 
   Alcotest.test_case "issue #226: smc4 takes four usize and returns usize"
     `Quick
@@ -27895,25 +27891,25 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        ignore (ensure_default_target ());
        Llvm_gen.configured_cpu := "cortex-a53";
        expect_ok
-         "fn issue226_smc4(a: usize, b: usize, c: usize, d: usize) -> usize !{unsafe} {
+         "fn issue226_smc4(a: usize, b: usize, c: usize, d: usize) -> usize {
             return unsafe { smc4(a, b, c, d) };
           }" ();
        expect_type_error "expects four arguments"
-         "fn bad_smc4(a: usize) !{unsafe} { let r: usize = unsafe { smc4(a, a, a) }; }" ();
+         "fn bad_smc4(a: usize) { let r: usize = unsafe { smc4(a, a, a) }; }" ();
        expect_type_error "cannot unify"
-         "fn bad_smc4_type(a: i32) !{unsafe} { let r: usize = unsafe { smc4(a, a, a, a) }; }" ());
+         "fn bad_smc4_type(a: i32) { let r: usize = unsafe { smc4(a, a, a, a) }; }" ());
 
   Alcotest.test_case "issue #237: hvc4 takes four usize and returns usize"
     `Quick
     (fun () ->
        expect_ok
-         "fn issue237_hvc4(a: usize, b: usize, c: usize, d: usize) -> usize !{unsafe} {
+         "fn issue237_hvc4(a: usize, b: usize, c: usize, d: usize) -> usize {
             return unsafe { hvc4(a, b, c, d) };
           }" ();
        expect_type_error "expects four arguments"
-         "fn bad_hvc4(a: usize) !{unsafe} { let r: usize = unsafe { hvc4(a, a, a) }; }" ();
+         "fn bad_hvc4(a: usize) { let r: usize = unsafe { hvc4(a, a, a) }; }" ();
        expect_type_error "cannot unify"
-         "fn bad_hvc4_type(a: i32) !{unsafe} { let r: usize = unsafe { hvc4(a, a, a, a) }; }" ());
+         "fn bad_hvc4_type(a: i32) { let r: usize = unsafe { hvc4(a, a, a, a) }; }" ());
 
   (* GitHub issue #17: the closed atomic set. Same coverage shape as the
      #226 intrinsics above -- arity, argument type, cannot-be-redefined --
@@ -27929,7 +27925,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        expect_ok
-         "fn issue17_atomics(addr: usize, v: usize) -> usize !{unsafe} {
+         "fn issue17_atomics(addr: usize, v: usize) -> usize {
             unsafe { atomic_store_release(addr, v); }
             let seen: usize = unsafe { atomic_load_acquire(addr) };
             let old: usize = unsafe { atomic_swap_acquire(addr, v) };
@@ -27959,27 +27955,27 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        expect_type_error "expects one argument"
-         "fn bad_load(a: usize) -> usize !{unsafe} {
+         "fn bad_load(a: usize) -> usize {
             return unsafe { atomic_load_acquire(a, a) };
           }" ();
        expect_type_error "expects two arguments"
-         "fn bad_store(a: usize) !{unsafe} {
+         "fn bad_store(a: usize) {
             unsafe { atomic_store_release(a); }
           }" ();
        expect_type_error "expects three arguments"
-         "fn bad_cas(a: usize, v: usize) -> bool !{unsafe} {
+         "fn bad_cas(a: usize, v: usize) -> bool {
             return unsafe { atomic_compare_exchange_acquire(a, v) };
           }" ();
        expect_type_error "expects two arguments"
-         "fn bad_swap(a: usize) -> usize !{unsafe} {
+         "fn bad_swap(a: usize) -> usize {
             return unsafe { atomic_swap_acquire(a) };
           }" ();
        expect_type_error "cannot unify"
-         "fn bad_addr_type(a: i32) -> usize !{unsafe} {
+         "fn bad_addr_type(a: i32) -> usize {
             return unsafe { atomic_load_acquire(a) };
           }" ();
        expect_type_error "cannot unify"
-         "fn bad_value_type(a: usize, v: i32) !{unsafe} {
+         "fn bad_value_type(a: usize, v: i32) {
             unsafe { atomic_store_release(a, v); }
           }" ());
 
@@ -28024,7 +28020,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     (fun () ->
        with_codegen_target "aarch64-none-elf" (fun () ->
          expect_codegen_ok
-           "fn issue17_codegen(addr: usize, v: usize) -> usize !{unsafe} {
+           "fn issue17_codegen(addr: usize, v: usize) -> usize {
               unsafe { atomic_store_release(addr, v); }
               let seen: usize = unsafe { atomic_load_acquire(addr) };
               let old: usize = unsafe { atomic_swap_acquire(addr, v) };
@@ -28075,7 +28071,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     (fun () ->
        with_codegen_target "x86_64-pc-linux-gnu" (fun () ->
          expect_codegen_ok
-           "fn issue17_x86(addr: usize, v: usize) -> usize !{unsafe} {
+           "fn issue17_x86(addr: usize, v: usize) -> usize {
               unsafe { atomic_store_release(addr, v); }
               let seen: usize = unsafe { atomic_load_acquire(addr) };
               let old: usize = unsafe { atomic_swap_acquire(addr, v) };
@@ -28105,7 +28101,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        with_codegen_target "thumbv7em-none-eabi" (fun () ->
          (* GitHub issue #1548: at type-check time, no longer at codegen. *)
          expect_type_error "atomic operations are not implemented"
-           "fn issue17_wrong_target(addr: usize) -> usize !{unsafe} {
+           "fn issue17_wrong_target(addr: usize) -> usize {
               return unsafe { atomic_load_acquire(addr) };
             }" ()));
 
@@ -28155,14 +28151,14 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        expect_ok
-         "fn cas_ok(addr: usize, v: usize) -> usize !{unsafe} {
+         "fn cas_ok(addr: usize, v: usize) -> usize {
             match unsafe { atomic_compare_swap_acquire(addr, 0, v) } {
               CasResult::Swapped => { return 0; }
               CasResult::Observed(seen) => { return seen; }
             }
             return 0;
           }
-          fn cas_acq_rel(addr: usize, v: usize) -> bool !{unsafe} {
+          fn cas_acq_rel(addr: usize, v: usize) -> bool {
             match unsafe { atomic_compare_swap_acq_rel(addr, 0, v) } {
               CasResult::Swapped => { return true; }
               CasResult::Observed(_) => { return false; }
@@ -28175,22 +28171,22 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        expect_type_error "non-exhaustive"
-         "fn cas_partial(addr: usize, v: usize) -> usize !{unsafe} {
+         "fn cas_partial(addr: usize, v: usize) -> usize {
             match unsafe { atomic_compare_swap_acquire(addr, 0, v) } {
               CasResult::Swapped => { return 0; }
             }
             return 0;
           }" ();
        expect_type_error "must-use value of type CasResult"
-         "fn cas_dropped(addr: usize, v: usize) !{unsafe} {
+         "fn cas_dropped(addr: usize, v: usize) {
             unsafe { atomic_compare_swap_acquire(addr, 0, v); }
           }" ();
        expect_type_error "must-use"
-         "fn cas_bound_dropped(addr: usize, v: usize) !{unsafe} {
+         "fn cas_bound_dropped(addr: usize, v: usize) {
             let r: CasResult = unsafe { atomic_compare_swap_acquire(addr, 0, v) };
           }" ();
        expect_type_error "cannot unify"
-         "fn cas_as_bool(addr: usize, v: usize) -> bool !{unsafe} {
+         "fn cas_as_bool(addr: usize, v: usize) -> bool {
             return unsafe { atomic_compare_swap_acquire(addr, 0, v) };
           }" ();
        expect_type_error "counts as an `unsafe fn`"
@@ -28202,7 +28198,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
             return 0;
           }" ();
        expect_type_error "expects three arguments"
-         "fn cas_arity(addr: usize) -> usize !{unsafe} {
+         "fn cas_arity(addr: usize) -> usize {
             match unsafe { atomic_compare_swap_acquire(addr, 0) } {
               CasResult::Swapped => { return 0; }
               CasResult::Observed(seen) => { return seen; }
@@ -28220,7 +28216,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        List.iter (fun body ->
          expect_type_error "two observations"
            (Printf.sprintf
-              "fn cas_then_load(addr: usize, v: usize) -> usize !{unsafe} {
+              "fn cas_then_load(addr: usize, v: usize) -> usize {
                  %s
                }" body) ())
          ["if (unsafe { atomic_compare_exchange_acquire(addr, 0, v) }) { return 0; }
@@ -28243,7 +28239,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        (* A retry loop re-reads before its next compare, a different word
           may be loaded, and the compare-swap form needs no load at all. *)
        expect_ok
-         "fn retry(addr: usize) -> usize !{unsafe} {
+         "fn retry(addr: usize) -> usize {
             while (true) {
               let w: usize = unsafe { atomic_load_acquire(addr) };
               if (unsafe { atomic_compare_exchange_acq_rel(addr, w, w + 1) }) {
@@ -28252,7 +28248,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
             }
             return 0;
           }
-          fn other_word(a: usize, b: usize) -> usize !{unsafe} {
+          fn other_word(a: usize, b: usize) -> usize {
             if (unsafe { atomic_compare_exchange_acquire(a, 0, 1) }) { return 0; }
             return unsafe { atomic_load_acquire(b) };
           }" ());
@@ -28581,7 +28577,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        List.iter (fun triple ->
          with_codegen_target triple (fun () ->
            expect_codegen_ok
-             "fn cas_ir(addr: usize, v: usize) -> usize !{unsafe} {
+             "fn cas_ir(addr: usize, v: usize) -> usize {
                 match unsafe { atomic_compare_swap_acquire(addr, 0, v) } {
                   CasResult::Swapped => {}
                   CasResult::Observed(seen) => { return seen; }
@@ -28893,7 +28889,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          (lock ^ "fn inferred_copy() { let mut copied = source; }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be copied by value"
          (lock ^ "extern fn receive(value: Lock557);
-                  fn argument_copy() !{unsafe} { unsafe { receive(source); } }") ();
+                  fn argument_copy() { unsafe { receive(source); } }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be copied by value"
          (lock ^ "fn unreachable_value_parameter(value: Lock557) { }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be copied by value"
@@ -28912,7 +28908,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          (lock ^ "fn holder_copy() { let mut copied: Holder557 = source; }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be copied by value"
          (lock ^ "extern fn receive(value: Holder557);
-                  fn argument_copy() !{unsafe} { unsafe { receive(source); } }") ();
+                  fn argument_copy() { unsafe { receive(source); } }") ();
        expect_type_error "struct no_copy 'Lock557' cannot be assigned as a whole"
          ("struct no_copy Lock557 { private word: usize; }
            generic struct Box557(T: type) { value: T; }
@@ -28926,7 +28922,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     (expect_codegen_ok
        "struct no_copy Lock557 { private word: usize; }
         let mut global_lock: Lock557;
-        fn init_lock(lock: *Lock557) !{unsafe} { unsafe { lock.word = 0; } }
+        fn init_lock(lock: *Lock557) { unsafe { lock.word = 0; } }
         fn fresh_lock() {
           let mut local_lock: Lock557 = {0};
           init_lock(&local_lock);
@@ -28949,7 +28945,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        (no_copy_bulk_base ^ "fn f() { let bytes = &cell1510 as []u8; }"));
   Alcotest.test_case "no_copy bulk: unsafe typed zero" `Quick
     (expect_type_error "bulk access contains no_copy storage"
-       (no_copy_bulk_base ^ "fn f() !{unsafe} { zero_fill(&cell1510); }"));
+       (no_copy_bulk_base ^ "fn f() !{} { zero_fill(&cell1510); }"));
   Alcotest.test_case "no_copy bulk: reference zero" `Quick
     (expect_type_error "bulk access contains no_copy storage"
        (no_copy_bulk_base ^ "fn f(c: &mut Box1510) { zero_fill(c); }"));
@@ -28984,17 +28980,17 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        (guarded_ref_base ^ "fn f(s: []State1159) { let bytes = s as *u8; zero_fill(bytes); }"));
   Alcotest.test_case "no_copy bulk: raw initialization is an explicit trust boundary" `Quick
     (expect_codegen_ok (no_copy_bulk_base ^ "
-      fn initialize(c: &mut Box1510) !{unsafe} {
+      fn initialize(c: &mut Box1510) {
         unsafe {
           let bytes: *u8 = &(*c).lock as *u8;
           zero_fill(bytes[0..<(sizeof(Lock1510) as isize)]);
         }
       }"));
   Alcotest.test_case "no_copy bulk: payload-only view stays usable with guard" `Quick
-    (expect_codegen_ok (no_copy_guarded_payload_base ^ "fn f() !{unsafe} { let g = take1510(&cell1510); let p = payload1510(g, &cell1510); let bytes = unsafe { p as []u8 }; zero_fill(bytes); give1510(g); }"));
+    (expect_codegen_ok (no_copy_guarded_payload_base ^ "fn f() !{} { let g = take1510(&cell1510); let p = payload1510(g, &cell1510); let bytes = unsafe { p as []u8 }; zero_fill(bytes); give1510(g); }"));
   Alcotest.test_case "no_copy bulk: payload-only view expires with guard" `Quick
     (expect_type_error "cannot be used after"
-       (no_copy_guarded_payload_base ^ "fn f() !{unsafe} { let g = take1510(&cell1510); let p = payload1510(g, &cell1510); let bytes = unsafe { p as []u8 }; give1510(g); zero_fill(bytes); }"));
+       (no_copy_guarded_payload_base ^ "fn f() !{} { let g = take1510(&cell1510); let p = payload1510(g, &cell1510); let bytes = unsafe { p as []u8 }; give1510(g); zero_fill(bytes); }"));
   Alcotest.test_case
     "issue #476: a commit requires every scalar payload field on every path"
     `Quick
@@ -29139,7 +29135,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        let program body =
          "struct publish Ev { seq: usize; cpu: usize; code: usize; }
           struct Holder { n: usize; ev: Ev; }
-          fn issue2137(p: *Holder, out: &mut Ev) !{unsafe} { " ^ body ^ " }" in
+          fn issue2137(p: *Holder, out: &mut Ev) { " ^ body ^ " }" in
        let commit = " w.cpu = 1; w.code = 2; publish_commit(w, 3);" in
        List.iter (fun body ->
          ignore (gen_codegen (program body));
@@ -29483,7 +29479,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        let _ = gen_codegen
-         "fn codegen_issue226_regs(v: usize) -> usize !{unsafe} {
+         "fn codegen_issue226_regs(v: usize) -> usize {
             unsafe { msr_ttbr0_el1(v); }
             tlbi_vae1is(v);
             tlbi_vmalle1is();
@@ -29527,7 +29523,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        Llvm_gen.configured_cpu := "cortex-a53";
        let _ = gen_codegen
          "fn codegen_issue226_smc4(a: usize, b: usize, c: usize, d: usize)
-               -> usize !{unsafe} {
+               -> usize {
             return unsafe { smc4(a, b, c, d) };
           }"
        in
@@ -29548,7 +29544,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     (fun () ->
        let _ = gen_codegen
          "fn codegen_issue237_hvc4(a: usize, b: usize, c: usize, d: usize)
-               -> usize !{unsafe} {
+               -> usize {
             return unsafe { hvc4(a, b, c, d) };
           }"
        in
@@ -29568,13 +29564,13 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     `Quick
     (fun () ->
        expect_ok
-         "fn issue228_svc5(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize !{unsafe} {
+         "fn issue228_svc5(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize {
             return unsafe { svc5(nr, a, b, c, d, e) };
           }" ();
        expect_type_error "expects six arguments"
-         "fn bad_svc5(a: usize) !{unsafe} { let r: usize = unsafe { svc5(a, a, a, a, a) }; }" ();
+         "fn bad_svc5(a: usize) { let r: usize = unsafe { svc5(a, a, a, a, a) }; }" ();
        expect_type_error "cannot unify"
-         "fn bad_svc5_type(a: i32) !{unsafe} { let r: usize = unsafe { svc5(a, a, a, a, a, a) }; }" ());
+         "fn bad_svc5_type(a: i32) { let r: usize = unsafe { svc5(a, a, a, a, a, a) }; }" ());
 
   Alcotest.test_case "issue #228: svc5 cannot be redefined" `Quick
     (fun () ->
@@ -29586,7 +29582,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     (fun () ->
        let _ = gen_codegen
          "fn codegen_issue228_svc5(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize)
-               -> usize !{unsafe} {
+               -> usize {
             return unsafe { svc5(nr, a, b, c, d, e) };
           }"
        in
@@ -29737,7 +29733,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
           let mut o: Issue345Owner[pool, allocation] = { slot, generation };
           return o;
         }
-        fn issue345_take(T: type, p: *Issue345Pool(T) @ pool) -> Issue345Take[pool] !{unsafe} {
+        fn issue345_take(T: type, p: *Issue345Pool(T) @ pool) -> Issue345Take[pool] {
           if (unsafe { p.head } == 0) { return Issue345Take::Empty; }
           return Issue345Take::Got(issue345_owner_new(unsafe { p.head }, 7, p));
         }
@@ -30136,7 +30132,7 @@ fn check() {
           for b in s { sum = sum + (b as i32); }
           return sum;
         }
-        fn ftp4c1_unsafe_slice(pkt: [u8; 40..], raw_ihl: usize, tcp_len: usize) -> i32 !{unsafe} {
+        fn ftp4c1_unsafe_slice(pkt: [u8; 40..], raw_ihl: usize, tcp_len: usize) -> i32 {
           let ihl: usize = min(raw_ihl & 0x3f, 20);
           let room: usize = 40 - ihl;
           let tl: usize = max(tcp_len, 0);
@@ -30453,7 +30449,7 @@ fn check() {
     "unsafe on a single-element SLICE load skips the runtime check \
      entirely (zero trap sites)" `Quick
     (expect_trap_sites 0
-       "fn funsafe249_slice_load(s: []u8, i: usize) -> u8 !{unsafe} {
+       "fn funsafe249_slice_load(s: []u8, i: usize) -> u8 {
           return unsafe { s[i] };
         }");
 
@@ -30470,7 +30466,7 @@ fn check() {
      entirely (zero trap sites)" `Quick
     (expect_trap_sites 0
        "let mut funsafe249_arr_a: [u8; 8];
-        fn funsafe249_array_load(i: usize) -> u8 !{unsafe} {
+        fn funsafe249_array_load(i: usize) -> u8 {
           return unsafe { funsafe249_arr_a[i] };
         }");
 
@@ -30487,7 +30483,7 @@ fn check() {
     "unsafe on a single-element SLICE store skips the runtime check \
      entirely (zero trap sites)" `Quick
     (expect_trap_sites 0
-       "fn funsafe249_slice_store(s: []u8, i: usize) !{unsafe} {
+       "fn funsafe249_slice_store(s: []u8, i: usize) {
           unsafe { s[i] = 7 };
         }");
 
@@ -30504,7 +30500,7 @@ fn check() {
      entirely (zero trap sites)" `Quick
     (expect_trap_sites 0
        "let mut funsafe249_arr_c: [u8; 8];
-        fn funsafe249_array_store(i: usize) !{unsafe} {
+        fn funsafe249_array_store(i: usize) {
           unsafe { funsafe249_arr_c[i] = 7 };
         }");
 
@@ -30526,7 +30522,7 @@ fn check() {
      wraps (zero trap sites for two ops under one wrap)" `Quick
     (expect_trap_sites 0
        "let mut funsafe315_g1: [u8; 8];
-        fn funsafe315_block_two_ops(s: []u8, i: usize, j: usize) !{unsafe} {
+        fn funsafe315_block_two_ops(s: []u8, i: usize, j: usize) {
           unsafe {
             let a: u8 = s[i];
             funsafe315_g1[j] = a;
@@ -30548,7 +30544,7 @@ fn check() {
      statement right after the block still gets its trap check" `Quick
     (expect_trap_sites 1
        "let mut funsafe315_g3: [u8; 8];
-        fn funsafe315_block_scope_leak(s: []u8, i: usize, j: usize) !{unsafe} {
+        fn funsafe315_block_scope_leak(s: []u8, i: usize, j: usize) {
           unsafe {
             let a: u8 = s[i];
           }
@@ -30562,7 +30558,7 @@ fn check() {
      collapsed into 1 covering the whole loop body)" `Quick
     (expect_trap_sites 0
        "let mut funsafe315_g4: [u8; 8];
-        fn funsafe315_loop_wrap(s: []u8, n: usize) !{unsafe} {
+        fn funsafe315_loop_wrap(s: []u8, n: usize) {
           unsafe {
             for i: usize in 0..<n {
               let a: u8 = s[i];
@@ -30590,7 +30586,7 @@ fn check() {
      nesting test above, since llvm_gen.ml keeps its own separate \
      unsafe_depth counter (sync rule)" `Quick
     (expect_trap_sites 0
-       "fn funsafe315_nested(s: []u8, i: usize) -> u8 !{unsafe} {
+       "fn funsafe315_nested(s: []u8, i: usize) -> u8 {
           unsafe {
             unsafe {
               return s[i];
@@ -30610,7 +30606,7 @@ fn check() {
      an unsafe { } scope is flagged even though sibling statements in the \
      same scope genuinely need it" `Quick
     (expect_unnecessary_unsafe 1
-       "fn funsafe315_lint_nested(s: []u8, n: usize, proven: {0..<4 as usize}) !{unsafe} {
+       "fn funsafe315_lint_nested(s: []u8, n: usize, proven: {0..<4 as usize}) {
           let mut funsafe315_lint_a: [u8; 4] = {0, 0, 0, 0};
           unsafe {
             for i: usize in 0..<n {
@@ -30625,7 +30621,7 @@ fn check() {
     "unnecessary-unsafe lint: every statement in the scope genuinely \
      needing an elided check records zero unnecessary-unsafe sites" `Quick
     (expect_unnecessary_unsafe 0
-       "fn funsafe315_lint_clean(s: []u8, i: usize, j: usize) !{unsafe} {
+       "fn funsafe315_lint_clean(s: []u8, i: usize, j: usize) {
           unsafe {
             let a: u8 = s[i];
             let b: u8 = s[j];
@@ -30636,7 +30632,7 @@ fn check() {
     "unnecessary-unsafe lint: the expr form (`unsafe { expr }`) is also \
      covered, not just the block form" `Quick
     (expect_unnecessary_unsafe 1
-       "fn funsafe315_lint_expr_form(proven: {0..<4 as usize}) -> u8 !{unsafe} {
+       "fn funsafe315_lint_expr_form(proven: {0..<4 as usize}) -> u8 {
           let mut arr: [u8; 4] = {0, 0, 0, 0};
           return unsafe { arr[proven] };
         }");
@@ -30784,20 +30780,20 @@ fn check() {
             let mut s: OwnerSlot = { word };
             return Owner::Process(s);
           }
-          fn owner_valid(word: usize) -> bool !{unsafe} {
+          fn owner_valid(word: usize) -> bool {
             match owner_of(word) {
               Owner::Kernel => { return true; }
               Owner::Process(p) => { return unsafe { slot_valid(p) }; }
             }
           }
-          fn read_snap(x: usize) -> Rd !{unsafe} {
+          fn read_snap(x: usize) -> Rd {
             match unsafe { io_read(x) } {
               Io::Invalid => { return Rd::Invalid; }
               Io::Ok => { return Rd::Read(1024); }
               Io::Retry => { return Rd::Invalid; }
             }
           }
-          fn three_snap(x: usize) -> Rd !{unsafe} {
+          fn three_snap(x: usize) -> Rd {
             match unsafe { io_read(x) } {
               Io::Invalid => { return Rd::Invalid; }
               Io::Ok => { return Rd::Read(x); }
@@ -30890,7 +30886,7 @@ fn check() {
           fn abi_boxed(v: AbiBoxed) -> AbiBoxed { return v; }
           fn abi_pass(end: AbiEnd) -> AbiEnd { return end; }
           fn abi_entry(end: AbiEnd) -> AbiEnd { return abi_pass(end); }
-          fn abi_code(end: AbiEnd) -> u8 !{unsafe} {
+          fn abi_code(end: AbiEnd) -> u8 {
             match abi_pass(unsafe { abi_extern(end) }) {
               AbiEnd::Exited(c) => { return c; }
               AbiEnd::Signaled(s) => { return s; }
@@ -30927,7 +30923,7 @@ fn check() {
           fn arr_take(r: ArrRec) -> usize { let b: u8 = r.command[3]; return r.pid + (b as usize); }
           fn arr_plain(p: ArrPlain) -> usize { return p.a; }
           fn arr_entry(r: ArrRec) -> usize { return arr_take(r); }
-          fn arr_call(r: ArrRec) -> usize !{unsafe} { return arr_take(r) + unsafe { arr_extern(r) }; }" in
+          fn arr_call(r: ArrRec) -> usize { return arr_take(r) + unsafe { arr_extern(r) }; }" in
        let result = (try ignore (gen_codegen src); None
                      with Llvm_gen.Error msg -> Some msg) in
        Llvm_gen.set_external_entries [];
@@ -31169,7 +31165,7 @@ fn check() {
           value: i32;
         }
 
-        fn codegen_debug_info_struct_ptr(n: *DwarfNode) -> i32 !{unsafe} {
+        fn codegen_debug_info_struct_ptr(n: *DwarfNode) -> i32 {
           let mut node: DwarfNode;
           let mut arr: [i32; 4];
           node.value = unsafe { n.value };
@@ -31255,7 +31251,7 @@ fn check() {
           private value: Place(exists n: usize. DwarfStableOwner[n]);
         }
         private let mut dwarf_stable_slot: DwarfStableSlot;
-        fn dwarf_stable_lock(m: *i32 @ lock) -> DwarfStableGuard[lock] !{unsafe} {
+        fn dwarf_stable_lock(m: *i32 @ lock) -> DwarfStableGuard[lock] {
           return unsafe { view DwarfStableGuard[lock] };
         }
         fn dwarf_stable_unlock(g: sink DwarfStableGuard[lock], m: *i32 @ lock) {}
@@ -31378,7 +31374,7 @@ fn check() {
          Llvm_gen.setup_target ~triple:"aarch64-none-elf" () in
        expect_unnecessary_unsafe 0
          "struct packed P4 { a: u32; }
-          fn f(s: []u8) -> u32 !{unsafe} {
+          fn f(s: []u8) -> u32 !{} {
             let p: *P4 = unsafe { s as *P4 };
             return unsafe { p.a };
           }" ());
@@ -31442,7 +31438,7 @@ fn check() {
        let (_ : Llvm_target.TargetMachine.t) =
          Llvm_gen.setup_target ~triple:"thumbv7em-none-eabi" ~cpu:"cortex-m7" () in
        let _ = gen_codegen
-         "fn codegen_dma_cache(p: *align(32) u8, n: multiple(32) usize) !{unsafe} {
+         "fn codegen_dma_cache(p: *align(32) u8, n: multiple(32) usize) {
            unsafe { dma_prepare_tx(p, n); }
            unsafe { dma_prepare_rx(p, n); }
             unsafe { dma_finish_rx(p, n); }
@@ -31472,7 +31468,7 @@ fn check() {
        let (_ : Llvm_target.TargetMachine.t) =
          Llvm_gen.setup_target ~triple:"thumbv7em-none-eabi" ~cpu:"cortex-m7" () in
        expect_codegen_ok
-         "fn codegen_usize_ptr_roundtrip_cortexm(p: *i32) -> *i32 !{unsafe} {
+         "fn codegen_usize_ptr_roundtrip_cortexm(p: *i32) -> *i32 {
             let addr: usize = p as usize;
             return unsafe { addr as *i32 };
           }
@@ -31869,7 +31865,7 @@ fn check() {
         fn le_get_loop() -> LeGot { return LeGot::None; }
         fn le_at(t: borrow LeTok[k]) -> *LeNode @ k { return &le_nodes[0]; }
         fn le_give(t: sink LeTok[k]) {}
-        fn le_loop(n: usize) -> usize !{unsafe} {
+        fn le_loop(n: usize) -> usize {
             let mut i: usize = 0;
             let mut a: usize = 0;
             while (i < n) {
@@ -31912,7 +31908,7 @@ fn check() {
         fn le_get_loop() -> LeGot { return LeGot::None; }
         fn le_at(t: borrow LeTok[k]) -> *LeNode @ k { return &le_nodes[0]; }
         fn le_give(t: sink LeTok[k]) {}
-        fn le_loop(n: usize) -> usize !{unsafe} {
+        fn le_loop(n: usize) -> usize {
             let mut i: usize = 0;
             let mut a: usize = 0;
             while (i < n) {
@@ -31977,23 +31973,23 @@ fn check() {
     (expect_type_error "already consumed"
        "linear opaque struct Wc;
         extern fn wc_end(t: sink *Wc) -> bool;
-        fn wc_loop(t: sink *Wc) !{unsafe} { while (unsafe { wc_end(t) }) { } }");
+        fn wc_loop(t: sink *Wc) { while (unsafe { wc_end(t) }) { } }");
   Alcotest.test_case "while condition consumes a linear view" `Quick
     (expect_type_error "already consumed"
        "linear view WcPerm;
         extern fn wc_end(t: sink WcPerm) -> bool;
-        fn wc_loop(t: sink WcPerm) !{unsafe} { while (unsafe { wc_end(t) }) { } }");
+        fn wc_loop(t: sink WcPerm) { while (unsafe { wc_end(t) }) { } }");
   Alcotest.test_case "while condition consumes a linear indexed owner" `Quick
     (expect_type_error "already consumed"
        "linear struct WcLease[n: usize] { slot: usize @ n; }
         extern fn wc_end(l: sink WcLease[n]) -> bool;
-        fn wc_loop(l: sink WcLease[n]) !{unsafe} { while (unsafe { wc_end(l) }) { } }");
+        fn wc_loop(l: sink WcLease[n]) { while (unsafe { wc_end(l) }) { } }");
   Alcotest.test_case "while condition that borrows an owner is accepted" `Quick
     (fun () -> ignore (infer
        "linear struct WcLease[n: usize] { slot: usize @ n; }
         extern fn wc_more(l: borrow WcLease[n]) -> bool;
         extern fn wc_end(l: sink WcLease[n]) -> bool;
-        fn wc_loop(l: sink WcLease[n]) -> bool !{unsafe} { while (unsafe { wc_more(l) }) { } return unsafe { wc_end(l) }; }"));
+        fn wc_loop(l: sink WcLease[n]) -> bool { while (unsafe { wc_more(l) }) { } return unsafe { wc_end(l) }; }"));
 
   Alcotest.test_case
     "while conditional break retains outer affine consumption" `Quick
@@ -32360,7 +32356,7 @@ fn check() {
        "struct I184Counter { n: usize; }
         must_use variant I184MixedResult { Cleanup; Value(usize); }
         fn i184_mixed_arm(r: I184MixedResult, c: *I184Counter,
-                          arr: [usize; 4], i: {0..<4 as usize}) -> usize !{unsafe} {
+                          arr: [usize; 4], i: {0..<4 as usize}) -> usize {
             let mut text: usize = match r {
                 I184MixedResult::Cleanup => {
                     unsafe { c.n = 0; }
@@ -33083,11 +33079,11 @@ fn check() {
   Alcotest.test_case "issue #1005: a call with the wrong operand count is rejected from the row" `Quick
     (fun () ->
        expect_type_error "expects one argument: msr_tcr_el1(v)"
-         "fn bad_write() !{unsafe} { unsafe { msr_tcr_el1(); } }" ();
+         "fn bad_write() { unsafe { msr_tcr_el1(); } }" ();
        expect_type_error "expects four arguments"
-         "fn bad_trap() -> usize !{unsafe} { return unsafe { hvc4(1, 2, 3) }; }" ();
+         "fn bad_trap() -> usize { return unsafe { hvc4(1, 2, 3) }; }" ();
        expect_type_error "expects six arguments"
-         "fn bad_svc() -> usize !{unsafe} { return unsafe { svc5(1) }; }" ());
+         "fn bad_svc() -> usize { return unsafe { svc5(1) }; }" ());
 
   Alcotest.test_case "issue #1005: a name with no row is an unresolved identifier" `Quick
     (fun () ->
@@ -33159,7 +33155,7 @@ fn check() {
            | Takibi.Instr_spec.Write1 ->
                Printf.sprintf (if spec.safety = Takibi.Builtin_safety.Safe
                  then "fn rv_row(v: usize) { %s(v); }"
-                 else "fn rv_row(v: usize) !{unsafe} { unsafe { %s(v); } }") name
+                 else "fn rv_row(v: usize) { unsafe { %s(v); } }") name
            | _ -> Printf.sprintf "fn rv_row() { %s(); }" name in
          let dis = riscv32_disassemble src in
          if not (contains_substring dis ("\t" ^ insn ^ "\n")) then
@@ -33241,17 +33237,17 @@ fn check() {
        expect_ok "fn close2755() { clac(); }" ();
        let window =
          "linear struct W2755[w: usize] { private open: usize; }
-          fn open2755() -> W2755[0] !{unsafe} {
+          fn open2755() -> W2755[0] {
               unsafe { stac(); }
               let mut w: W2755[0] = { 1 };
               return w;
           }
           fn close2755(w: sink W2755[0]) { clac(); }
           " in
-       expect_ok (window ^ "fn f(c: bool) !{unsafe} {
+       expect_ok (window ^ "fn f(c: bool) !{} {
                               let w: W2755[0] = open2755(); close2755(w); }") ();
        expect_type_error "linear value 'w' is still pending at this return"
-         (window ^ "fn f(c: bool) !{unsafe} {
+         (window ^ "fn f(c: bool) !{} {
                       let w: W2755[0] = open2755();
                       if (c) { return; }
                       close2755(w); }") ()));
@@ -33277,13 +33273,13 @@ fn check() {
        let base =
          "linear view G2697[id: usize];
           fn mask2697() !{masks_irq} { cli_irq(); }
-          fn restore2697(old: usize) !{restores_saved_irq, unsafe} { unsafe { write_rflags(old); } }
+          fn restore2697(old: usize) !{restores_saved_irq} { unsafe { write_rflags(old); } }
           fn take2697() -> G2697[1] !{irq_masking_guard} { mask2697(); return view G2697[1]; }
           fn put2697(g: sink G2697[1]) { restore2697(2); }
           fn backoff2697() !{requires_irq_unmasked} {}
           " in
        let under what =
-         base ^ "fn f() !{unsafe} { let g = take2697(); " ^ what ^ " put2697(g); }" in
+         base ^ "fn f() !{} { let g = take2697(); " ^ what ^ " put2697(g); }" in
        (* May unmask: refused while a guard is live, directly and through a
           helper. *)
        List.iter (fun (name, call) ->
@@ -33307,7 +33303,7 @@ fn check() {
          (base ^ "fn f() { cli_irq(); let s = read_rflags(); cli_irq();
                   restore2697(s); backoff2697(); }") ();
        (* The read inside a write is no save. *)
-       expect_ok (base ^ "fn f() !{unsafe} { let s = read_rflags(); cli_irq();
+       expect_ok (base ^ "fn f() !{} { let s = read_rflags(); cli_irq();
                           unsafe { write_rflags(read_rflags() | 1024); }
                           restore2697(s);
                           backoff2697(); }") ();
@@ -33358,22 +33354,22 @@ fn check() {
   Alcotest.test_case "issue #1548: the raw atomics disassemble to RV32A on riscv32" `Quick
     (fun () ->
        let dis = riscv32_disassemble
-         "fn rv_load(a: usize) -> usize !{unsafe} {
+         "fn rv_load(a: usize) -> usize {
             return unsafe { atomic_load_acquire(a) };
           }
-          fn rv_store(a: usize, v: usize) !{unsafe} {
+          fn rv_store(a: usize, v: usize) {
             unsafe { atomic_store_release(a, v); }
           }
-          fn rv_swap(a: usize, v: usize) -> usize !{unsafe} {
+          fn rv_swap(a: usize, v: usize) -> usize {
             return unsafe { atomic_swap_acquire(a, v) };
           }
-          fn rv_add(a: usize, v: usize) -> usize !{unsafe} {
+          fn rv_add(a: usize, v: usize) -> usize {
             return unsafe { atomic_fetch_add_relaxed(a, v) };
           }
-          fn rv_cas(a: usize, e: usize, d: usize) -> bool !{unsafe} {
+          fn rv_cas(a: usize, e: usize, d: usize) -> bool {
             return unsafe { atomic_compare_exchange_acquire(a, e, d) };
           }
-          fn rv_cas_ar(a: usize, e: usize, d: usize) -> bool !{unsafe} {
+          fn rv_cas_ar(a: usize, e: usize, d: usize) -> bool {
             return unsafe { atomic_compare_exchange_acq_rel(a, e, d) };
           }" in
        List.iter (fun insn ->
@@ -33394,7 +33390,7 @@ fn check() {
          expect_type_error "dsb_ish is an AArch64 instruction"
            "fn rv_dsb() { dsb_ish(); }" ();
          expect_type_error "svc5 is an AArch64 instruction"
-           "fn rv_svc() -> usize !{unsafe} { return unsafe { svc5(1, 2, 3, 4, 5, 6) }; }" ());
+           "fn rv_svc() -> usize { return unsafe { svc5(1, 2, 3, 4, 5, 6) }; }" ());
        (* ARM64 and AMD64 do not gain the RISC-V rows. *)
        with_codegen_target "aarch64-none-elf" (fun () ->
          expect_type_error
@@ -33411,7 +33407,7 @@ fn check() {
          expect_type_error "wfi is an AArch64 instruction"
            "fn rv64_wfi() { wfi(); }" ();
          expect_type_error "atomic operations are not implemented for target 'riscv64"
-           "fn rv64_atomic(a: usize) -> usize !{unsafe} {
+           "fn rv64_atomic(a: usize) -> usize {
               return unsafe { atomic_load_acquire(a) };
             }" ());
        (* Without a configured target (inference-only) the table is not
@@ -33452,7 +33448,7 @@ fn check() {
   Alcotest.test_case "issue #1867: riscv32 DMA cache builtins lower to Zicbom with fences" `Quick
     (fun () ->
        let text = riscv32_disassemble ~features:"+m,+a,+zicsr,+zifencei,+zicbom"
-           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) !{unsafe} {
+           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) {
            unsafe { dma_prepare_tx(p, DMA_CACHE_LINE); }
            unsafe { dma_prepare_rx(p, DMA_CACHE_LINE); }
               unsafe { dma_finish_rx(p, DMA_CACHE_LINE); }
@@ -33487,7 +33483,7 @@ fn check() {
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->
          expect_codegen_error
            "dma_prepare_tx on target 'riscv32-unknown-none-elf' needs the Zicbom extension (+zicbom in --features)"
-           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) !{unsafe} { unsafe { dma_prepare_tx(p, DMA_CACHE_LINE); } }" ()));
+           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) { unsafe { dma_prepare_tx(p, DMA_CACHE_LINE); } }" ()));
 
   (* GitHub issue #1557: a riscv32 program that does not define the
      function behind interrupt_wait or interrupt_notify (#85) is refused by
@@ -33514,7 +33510,7 @@ fn check() {
          with_codegen_target triple (fun () ->
            ignore (gen_codegen
              "fn arm_events() { interrupt_wait(); interrupt_notify(); }
-              fn arm_dma(p: *align(DMA_CACHE_LINE) u8) !{unsafe} {
+              fn arm_dma(p: *align(DMA_CACHE_LINE) u8) {
            unsafe { dma_prepare_tx(p, DMA_CACHE_LINE); }
            unsafe { dma_prepare_rx(p, DMA_CACHE_LINE); }
                 unsafe { dma_finish_rx(p, DMA_CACHE_LINE); }
@@ -33831,15 +33827,15 @@ fn check() {
                (contains_substring body text)) texts) rows) in
        List.iter (fun triple ->
          check triple
-           "noinline fn wu8(p: *align(16) u8, v: u8) !{unsafe} { unsafe { *p = v; } }
-            noinline fn wi8(p: *align(16) i8, v: i8) !{unsafe} { unsafe { *p = v; } }
-            noinline fn wu16(p: *align(16) u16, v: u16) !{unsafe} { unsafe { *p = v; } }
-            noinline fn wbe(p: *align(16) u16be, v: u16be) !{unsafe} { unsafe { *p = v; } }
-            noinline fn wr(p: *align(16) {1..<9 as u8}) !{unsafe} { unsafe { *p = 3; } }
-            noinline fn wsum(p: *align(16) u8, v: u8) !{unsafe} { unsafe { *(p + 16) = v; } }
-            noinline fn wat(p: *u8 @ l, v: u8) !{unsafe} { unsafe { *p = v; } }
-            noinline fn wio(p: *align(16) io u32) !{unsafe} { unsafe { *p = 1; *p = 2; *p = 3; } }
-            noinline fn wio8(p: *align(16) io u8, v: u8) !{unsafe} { unsafe { *p = v; } }"
+           "noinline fn wu8(p: *align(16) u8, v: u8) { unsafe { *p = v; } }
+            noinline fn wi8(p: *align(16) i8, v: i8) { unsafe { *p = v; } }
+            noinline fn wu16(p: *align(16) u16, v: u16) { unsafe { *p = v; } }
+            noinline fn wbe(p: *align(16) u16be, v: u16be) { unsafe { *p = v; } }
+            noinline fn wr(p: *align(16) {1..<9 as u8}) { unsafe { *p = 3; } }
+            noinline fn wsum(p: *align(16) u8, v: u8) { unsafe { *(p + 16) = v; } }
+            noinline fn wat(p: *u8 @ l, v: u8) { unsafe { *p = v; } }
+            noinline fn wio(p: *align(16) io u32) { unsafe { *p = 1; *p = 2; *p = 3; } }
+            noinline fn wio8(p: *align(16) io u8, v: u8) { unsafe { *p = v; } }"
            ["wu8", ["store i8 %trunc"]; "wi8", ["store i8 %trunc"];
             "wu16", ["store i16 %trunc"]; "wbe", ["store i16 "];
             "wr", ["store i8 3,"]; "wsum", ["store i8 %trunc"];
@@ -33848,10 +33844,10 @@ fn check() {
                     "store volatile i32 3,"];
             "wio8", ["store volatile i8 "]];
          check triple
-           "noinline fn ru8(p: *align(16) u8) -> u8 !{unsafe} { return unsafe { *p }; }
-            noinline fn ri16(p: *align(16) i16) -> i16 !{unsafe} { return unsafe { *p }; }
-            noinline fn rat(p: *i16 @ l) -> i16 !{unsafe} { return unsafe { *p }; }
-            noinline fn rio(p: *align(16) io u32) -> bool !{unsafe} { return unsafe { *p } == 3; }"
+           "noinline fn ru8(p: *align(16) u8) -> u8 { return unsafe { *p }; }
+            noinline fn ri16(p: *align(16) i16) -> i16 { return unsafe { *p }; }
+            noinline fn rat(p: *i16 @ l) -> i16 { return unsafe { *p }; }
+            noinline fn rio(p: *align(16) io u32) -> bool { return unsafe { *p } == 3; }"
            ["ru8", ["load i8,"; "zext i8"]; "ri16", ["load i16,"; "sext i16"];
             "rat", ["load i16,"; "sext i16"]; "rio", ["load volatile i32,"]])
          ["x86_64-pc-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
@@ -33878,7 +33874,7 @@ fn check() {
          expect_codegen_ok
            "noinline fn memcmp(p: *u8, q: *u8, k: usize) -> i32 { return 9; }
             extern fn bcmp(p: *u8, q: *u8, k: usize) -> i32;
-            noinline fn other(p: *u8) -> i32 !{unsafe} { return memcmp(p, p, 1) + unsafe { bcmp(p, p, 1) }; }" ();
+            noinline fn other(p: *u8) -> i32 !{} { return memcmp(p, p, 1) + unsafe { bcmp(p, p, 1) }; }" ();
          let has name attr = match Llvm.lookup_function name !Llvm_gen.the_module with
            | Some f -> Array.exists (fun a -> Llvm.repr_of_attr a = attr)
                          (Llvm_ext.Safe.function_attrs f Llvm.AttrIndex.Function)
@@ -33981,10 +33977,10 @@ fn check() {
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->
          expect_type_error
            "io_readv has no lowering for target 'riscv32-unknown-none-elf'"
-           "fn f(fd: usize) -> usize !{unsafe} { let mut a: [u8; 8]; let s = io_read_span(a as []u8); let n = unsafe { io_readv(fd, s) }; io_span_end(s); return n; }" ();
+           "fn f(fd: usize) -> usize !{} { let mut a: [u8; 8]; let s = io_read_span(a as []u8); let n = unsafe { io_readv(fd, s) }; io_span_end(s); return n; }" ();
          expect_type_error
            "io_writev has no lowering for target 'riscv32-unknown-none-elf'"
-           "fn f(fd: usize) -> usize !{unsafe} { let s = io_write_span(bs\"abc\"); let n = unsafe { io_writev(fd, s) }; io_span_end(s); return n; }" ()));
+           "fn f(fd: usize) -> usize !{} { let s = io_write_span(bs\"abc\"); let n = unsafe { io_writev(fd, s) }; io_span_end(s); return n; }" ()));
 
   Alcotest.test_case "issue #1578: dma_publish/dma_consume are rejected at type check on a target without a barrier lowering" `Quick
     (fun () ->
@@ -34004,7 +34000,7 @@ fn check() {
          ignore (Llvm_gen.setup_target ~triple:"riscv32-unknown-none-elf"
                    ~features:"+m" ());
          expect_codegen_error "needs the A extension"
-           "fn rv_noa(a: usize, v: usize) -> usize !{unsafe} {
+           "fn rv_noa(a: usize, v: usize) -> usize {
               return unsafe { atomic_swap_acquire(a, v) };
             }" ()));
 
@@ -34023,9 +34019,9 @@ fn check() {
     (fun () ->
        with_codegen_target "aarch64-none-elf" (fun () ->
          let _ = gen_codegen
-           "fn i762_helper(p: *usize) !{unsafe} { unsafe { *p = 0; } }
-            fn i762_root(p: *usize) !{mmu_off, unsafe} { i762_helper(p); }
-            fn i762_other(p: *usize) !{unsafe} { unsafe { *p = 1; } }" in
+           "fn i762_helper(p: *usize) { unsafe { *p = 0; } }
+            fn i762_root(p: *usize) !{mmu_off} { i762_helper(p); }
+            fn i762_other(p: *usize) { unsafe { *p = 1; } }" in
          let features name =
            match Llvm.lookup_function name !Llvm_gen.the_module with
            | None -> Alcotest.failf "%s was not emitted" name
@@ -34527,7 +34523,7 @@ fn check() {
        in
        let _ = gen_codegen
          "fn codegen_dma_cache_aarch64(p: *align(64) u8,
-                                       n: multiple(64) usize) !{unsafe} {
+                                       n: multiple(64) usize) {
            unsafe { dma_prepare_tx(p, n); }
            unsafe { dma_prepare_rx(p, n); }
             unsafe { dma_finish_rx(p, n); }
@@ -34555,7 +34551,7 @@ fn check() {
        List.iter (fun (triple, mfence) ->
          with_codegen_target triple (fun () ->
            let _ = gen_codegen
-             "fn codegen_dma_cache_x86(p: *align(32) u8, n: usize) !{unsafe} {
+             "fn codegen_dma_cache_x86(p: *align(32) u8, n: usize) {
                  unsafe { dma_prepare_tx(p, n); }
                  unsafe { dma_prepare_rx(p, n); }
                  unsafe { dma_finish_rx(p, n); }
@@ -34586,7 +34582,7 @@ fn check() {
        in
        expect_type_error
          "no DMA cache-maintenance contract"
-         "fn f(p: *align(32) u8, n: usize) !{unsafe} { unsafe { dma_prepare_tx(p, n); } }" ());
+         "fn f(p: *align(32) u8, n: usize) !{} { unsafe { dma_prepare_tx(p, n); } }" ());
 
   Alcotest.test_case
     "GitHub issue #79: a refined `io` global (the common_stm32/uart.tkb \
@@ -34828,7 +34824,7 @@ fn check() {
         fn refnum100_takes_refined(i: {0..<8 as usize}) -> u8 {
           return refnum100_buf[i];
         }
-        fn refnum100_via_ptr(p: *Refnum100Foo) -> u8 !{unsafe} {
+        fn refnum100_via_ptr(p: *Refnum100Foo) -> u8 {
           return refnum100_buf[unsafe { p.idx }];
         }
         fn refnum100_ok() -> u8 {
@@ -34854,7 +34850,7 @@ fn check() {
          with_codegen_target triple (fun () ->
            expect_type_error message
              "struct Refnum100Foo { idx: {0..<8 as usize}; }
-              fn refnum100_unproven(f: *Refnum100Foo, n: usize) !{unsafe} {
+              fn refnum100_unproven(f: *Refnum100Foo, n: usize) {
                 unsafe { f.idx = n; }
               }" ()))
          [ ("aarch64-none-elf", "cannot prove refined field store lies in [0, 8)");
@@ -34928,7 +34924,7 @@ fn check() {
          "generic struct Boxg207fn(T: type) {
             value: T;
           }
-          fn boxg207fn_get(T: type, b: *Boxg207fn(T)) -> T !{unsafe} {
+          fn boxg207fn_get(T: type, b: *Boxg207fn(T)) -> T {
             return unsafe { b.value };
           }
           fn boxg207fn_use() -> usize {
@@ -34950,7 +34946,7 @@ fn check() {
          "generic struct Boxg207fn2(T: type) {
             value: T;
           }
-          fn boxg207fn2_get(T: type, b: *Boxg207fn2(T)) -> T !{unsafe} {
+          fn boxg207fn2_get(T: type, b: *Boxg207fn2(T)) -> T {
             return unsafe { b.value };
           }
           fn boxg207fn2_use_usize() -> usize {
@@ -35064,7 +35060,7 @@ fn check() {
          "generic struct FixedBufCg3(T: type, N: usize) {
             data: [T; N];
           }
-          fn fixedbufcg3_get(T: type, b: *FixedBufCg3(T, N)) -> T !{unsafe} {
+          fn fixedbufcg3_get(T: type, b: *FixedBufCg3(T, N)) -> T {
             let d = b.data;
             return unsafe { d[0] };
           }
@@ -35183,7 +35179,7 @@ fn check() {
          "generic struct FixedBufCg10(N: usize) {
             data: [usize; N];
           }
-          fn fixedbufcg10_init(target: *FixedBufCg10(N)) !{unsafe} {
+          fn fixedbufcg10_init(target: *FixedBufCg10(N)) {
             let next = target.data;
             for i: isize in 0..<N {
               unsafe { next[i] = i as usize; }
@@ -35222,7 +35218,7 @@ fn check() {
             data: [usize; N];
             dummy: usize;
           }
-          fn regr_inner_init(target: *RegrInner(N)) !{unsafe} {
+          fn regr_inner_init(target: *RegrInner(N)) {
             let d = target.data;
             for i: isize in 0..<N {
               unsafe { d[i] = i as usize + 1; }
@@ -35262,7 +35258,7 @@ fn check() {
 generic struct IndexCell(T: type) { value: T; }
 struct IndexRow { bytes: [u8; 4]; }
 private let mut rows: [IndexRow; 4];
-fn read_index(T: type, p: *IndexCell(T)) -> T !{unsafe} { return unsafe { p.value }; }
+fn read_index(T: type, p: *IndexCell(T)) -> T { return unsafe { p.value }; }
 |} in
       List.iter (fun body ->
         expect_codegen_ok (declarations ^
@@ -35349,7 +35345,7 @@ fn location_read_16(p: *LocationCell(u16)) -> u8 { return location_read(p); }
   Alcotest.test_case
     "generic inference through a *T (TypePtr) parameter (issue #322)" `Quick
     (expect_codegen_ok
-       "fn inner322ptr(T: type, p: *T) -> T !{unsafe} { return unsafe { *p }; }
+       "fn inner322ptr(T: type, p: *T) -> T { return unsafe { *p }; }
         fn outer322ptr() -> usize {
           let mut x: usize = 7;
           return inner322ptr(&x);
@@ -35451,7 +35447,7 @@ fn location_read_16(p: *LocationCell(u16)) -> u8 { return location_read(p); }
     "generic inference through a *io T (TypeIo) parameter (issue #322)"
     `Quick
     (expect_codegen_ok
-       "fn inner322io(T: type, p: *io T) -> T !{unsafe} { return unsafe { *p }; }
+       "fn inner322io(T: type, p: *io T) -> T { return unsafe { *p }; }
         fn outer322io(p: *io u32) -> u32 {
           return inner322io(p);
         }");
@@ -35470,7 +35466,7 @@ fn location_read_16(p: *LocationCell(u16)) -> u8 { return location_read(p); }
     (expect_codegen_ok
        "generic struct Field322Core(T: type) { n: T; }
         generic struct Field322Outer(T: type) { core: Field322Core(T); }
-        fn inner322field(T: type, p: *Field322Core(T)) -> T !{unsafe} { return unsafe { p.n }; }
+        fn inner322field(T: type, p: *Field322Core(T)) -> T { return unsafe { p.n }; }
         fn outer322field(o: Field322Outer(usize)) -> usize {
           return inner322field(&o.core);
         }");
@@ -35993,7 +35989,7 @@ let depfile_tests =
       write "root.tkb" "use \"member.tkb\";\nmodule m { \"member.tkb\" }\n";
       let member_with_mint =
         "module m;\nstruct Inner { value: usize; }\nstruct Outer { inner: Inner; }\n\
-         fn read(raw: *Outer) -> usize !{unsafe} { let c: &Inner = unsafe { &raw.inner }; return c.value; }\n\
+         fn read(raw: *Outer) -> usize { let c: &Inner = unsafe { &raw.inner }; return c.value; }\n\
          fn probe() -> usize { return read(4096 as *Outer); }\n" in
       write "member.tkb" member_with_mint;
       write "other.tkb" "fn other() {}\n";
@@ -36192,7 +36188,7 @@ let record_loan_fixture = {|// Indexed authority and destructive-call compiler c
 linear struct Owner[p: usize] { private slot: {0..<2 as usize} @ p; }
 struct Record { value: usize; }
 private let mut records: [Record; 2];
-fn mint(slot: {0..<2 as usize} @ p) -> Owner[p] !{unsafe} {
+fn mint(slot: {0..<2 as usize} @ p) -> Owner[p] {
     let mut owner: Owner[p] = unsafe { { slot } }; return owner;
 }
 fn access(owner: borrow Owner[p]) -> *Record @ p {
@@ -36212,7 +36208,7 @@ fn run(owner: borrow Owner[p], callback: fn !{}(borrow Owner[p]) -> void) -> usi
 |}));
 
   Alcotest.test_case "positive_other_record" `Quick
-    (fun () -> ignore (infer (record_loan_fixture ^ {|fn probe(flag: bool) -> usize !{unsafe} {
+    (fun () -> ignore (infer (record_loan_fixture ^ {|fn probe(flag: bool) -> usize {
 let a = mint(0); let b = mint(1);
 let mut value: usize = 0; { let ptr = access(a); destroy(b); value = unsafe { ptr.value }; }
 destroy(a); return value;
@@ -36250,7 +36246,7 @@ destroy(a); return value;
 }
 |}));
   Alcotest.test_case "scope_end_allows_free" `Quick
-    (fun () -> ignore (infer (record_loan_fixture ^ {|fn probe() -> usize !{unsafe} { let a = mint(0); let mut v: usize = 0; { let p = access(a); v = unsafe { p.value }; } destroy(a); return v; }
+    (fun () -> ignore (infer (record_loan_fixture ^ {|fn probe() -> usize { let a = mint(0); let mut v: usize = 0; { let p = access(a); v = unsafe { p.value }; } destroy(a); return v; }
 |})));
   Alcotest.test_case "helper_same" `Quick
     (expect_type_error "may invalidate live derived value" (record_loan_fixture ^ {|fn helper(a: sink Owner[p]) { destroy(a); }
@@ -36291,12 +36287,12 @@ linear struct Running[s: usize] {
 must_use variant OwnerLookup { Stale; Found(exists g: usize. Owner[g]); }
 private let mut records: [Record; 2];
 private let mut lock_word: usize;
-fn acquire(word: *usize @ lock) -> RunGuard[lock] !{unsafe} { return unsafe { view RunGuard[lock] }; }
+fn acquire(word: *usize @ lock) -> RunGuard[lock] { return unsafe { view RunGuard[lock] }; }
 fn release(guard: sink RunGuard[lock]) {}
-private fn mint_owner(slot: {0..<2 as usize}, generation: usize @ g) -> Owner[g] !{unsafe} {
+private fn mint_owner(slot: {0..<2 as usize}, generation: usize @ g) -> Owner[g] {
     let mut owner: Owner[g] = unsafe { { slot, generation } }; return owner;
 }
-private fn mint_running(slot: {0..<2 as usize} @ s, generation: usize) -> Running[s] !{unsafe} {
+private fn mint_running(slot: {0..<2 as usize} @ s, generation: usize) -> Running[s] {
     let mut running: Running[s] = unsafe { { slot, generation } }; return running;
 }
 fn lookup(guard: borrow RunGuard[lock], handle: Handle) -> OwnerLookup {
@@ -36322,7 +36318,7 @@ fn remove(guard: borrow RunGuard[lock], owner: sink Owner[g]) !{record_mutates_O
 
 let record_boundary_tests = [
   Alcotest.test_case "positive_three_paths" `Quick
-    (fun () -> ignore (infer (record_boundary_fixture ^ {|fn probe(handle: Handle) -> usize !{unsafe} {
+    (fun () -> ignore (infer (record_boundary_fixture ^ {|fn probe(handle: Handle) -> usize {
 let guard = acquire(&lock_word);
 let OwnerLookup::Found(owner) = lookup(guard, handle) else {
     OwnerLookup::Stale => { release(guard); return 0; }
@@ -36396,7 +36392,7 @@ let p = running_record(running); running_end(running); return p.value;
 }
 |}));
   Alcotest.test_case "positive_owner_outside_guard" `Quick
-    (fun () -> ignore (infer (record_boundary_fixture ^ {|fn probe(handle: Handle) -> usize !{unsafe} {
+    (fun () -> ignore (infer (record_boundary_fixture ^ {|fn probe(handle: Handle) -> usize {
 let guard = acquire(&lock_word);
 let OwnerLookup::Found(owner) = lookup(guard, handle) else {
     OwnerLookup::Stale => { release(guard); return 0; }
@@ -36407,7 +36403,7 @@ owner_end(owner); return value;
 }
 |})));
   Alcotest.test_case "positive_running_without_guard" `Quick
-    (fun () -> ignore (infer (record_boundary_fixture ^ {|fn probe(handle: Handle) -> usize !{unsafe} {
+    (fun () -> ignore (infer (record_boundary_fixture ^ {|fn probe(handle: Handle) -> usize {
 let running = mint_running(handle.slot, handle.generation);
 let mut value: usize = 0; { let p = running_record(running); value = unsafe { p.value }; }
 running_end(running); return value;
@@ -36431,7 +36427,7 @@ let value = p.value; owner_end(owner); release(guard); return value;
 }
 |}));
   Alcotest.test_case "positive_scalar_copy_lower_remove" `Quick
-    (fun () -> ignore (infer (record_boundary_fixture ^ {|fn probe(handle: Handle) -> usize !{unsafe} {
+    (fun () -> ignore (infer (record_boundary_fixture ^ {|fn probe(handle: Handle) -> usize {
 let guard = acquire(&lock_word);
 let value = unsafe { locked(guard, handle).value };
 remove_slot(guard, handle.slot); release(guard); return value;
@@ -36443,7 +36439,7 @@ let record_loan_contract_tests = [
   Alcotest.test_case "record checking preserves checked indexing and the runtime ABI" `Quick
     (fun () ->
       ignore (gen_codegen (record_loan_fixture ^ {|
-        fn probe() -> usize !{unsafe} {
+        fn probe() -> usize {
           let a = mint(0); let b = mint(1); let mut value: usize = 0;
           { let ptr = access(a); destroy(b); unsafe { ptr.value = 42; } value = unsafe { ptr.value }; }
           destroy(a); return value;
@@ -36471,13 +36467,13 @@ let record_loan_contract_tests = [
   Alcotest.test_case "builtin pins preserve an independent payload lifetime" `Quick
     (fun () -> ignore (infer_regions (record_loan_fixture ^ {|
       struct Node { key: usize; }
-      fn helper(pin: borrow RegionPin(Node)[pool, rec], owner: sink Owner[p]) -> usize !{unsafe} {
+      fn helper(pin: borrow RegionPin(Node)[pool, rec], owner: sink Owner[p]) -> usize {
         let node = region_pin_at(pin); destroy(owner); return unsafe { node.key };
       }|})));
   Alcotest.test_case "builtin pin consumption still ends its loan" `Quick
     (expect_region_error "consumed" (record_loan_fixture ^ {|
       struct Node { key: usize; }
-      fn helper(pin: sink RegionPin(Node)[pool, rec], owner: sink Owner[p]) -> usize !{unsafe} {
+      fn helper(pin: sink RegionPin(Node)[pool, rec], owner: sink Owner[p]) -> usize {
         let node = region_pin_at(pin); destroy(owner);
         match region_unpin(pin) {
           RegionUnpin(Node)::Unpinned => {}
@@ -36534,7 +36530,7 @@ let record_loan_contract_tests = [
         fn destroy_value(owner: sink Owner[p]) -> usize !{record_mutates_Owner} {
           records[owner.slot].value = 0; return 0;
         }
-        fn read(ptr: borrow *Record, unused: usize) -> usize !{unsafe} { return unsafe { ptr.value }; }
+        fn read(ptr: borrow *Record, unused: usize) -> usize { return unsafe { ptr.value }; }
         fn probe() -> usize {
           let a = mint(0); let b = mint(1);
           let value = read(access(a), destroy_value(b)); destroy(a); return value;
@@ -36561,8 +36557,8 @@ struct TransferRecord { value: usize; }
 linear view PoolLive[g: usize];
 linear view Running[g: usize];
 private let mut record: TransferRecord;
-private inline fn live_new(generation: usize @ g) -> PoolLive[g] !{unsafe} { return unsafe { view PoolLive[g] }; }
-private inline fn running_new(generation: usize @ g) -> Running[g] !{unsafe} { return unsafe { view Running[g] }; }
+private inline fn live_new(generation: usize @ g) -> PoolLive[g] { return unsafe { view PoolLive[g] }; }
+private inline fn running_new(generation: usize @ g) -> Running[g] { return unsafe { view Running[g] }; }
 inline fn live_end(live: sink PoolLive[g]) {}
 inline fn running_end(running: sink Running[g]) {}
 private inline fn payload(live: borrow PoolLive[g]) -> *TransferRecord @ g { return &record; }
@@ -36575,7 +36571,7 @@ let indexed_reference_fixture = {|
 struct RefRecord { value: usize; elements: []usize; }
 linear view RefOwner[g: usize];
 private let mut ref_record: RefRecord;
-private fn ref_new() -> RefOwner[1] !{unsafe} { return unsafe { view RefOwner[1] }; }
+private fn ref_new() -> RefOwner[1] { return unsafe { view RefOwner[1] }; }
 fn ref_end(owner: sink RefOwner[g]) {}
 private fn ref_at(owner: borrow RefOwner[g]) -> &mut RefRecord @ g {
   return &ref_record;
@@ -36635,7 +36631,7 @@ struct publish Pub { seq: usize; c: usize; }
         ~bytes ~zero ~publish) rows) in
   let typed_region w call = w ^ Printf.sprintf {|
 private region let mut raw: [u8; 1024] align(16);
-fn f() !{unsafe} {
+fn f() {
   let RegionOf(u8)::Taken(b) = region_of(raw) else { RegionOf(u8)::Gone => { return; } };
   match %s {
     RegionTyped(W)::Misaligned(x) => { region_release(x); }
@@ -36672,7 +36668,7 @@ fn f() !{unsafe} {
     each "region_slot_zero" (fun row w ~bytes:_ ~zero ~publish:_ ->
       cell ~infer:regions "region_slot_zero" zero "#2243" row (w ^ {|
 private let mut pool: RegionPool(W);
-fn f() !{unsafe} {
+fn f() {
   let g = region_pool_lock(&pool);
   let RegionPoolAlloc(W)::Allocated(s) = region_alloc(g) else {
     RegionPoolAlloc(W)::Full => { region_pool_unlock(g); return; }
@@ -36696,14 +36692,14 @@ fn f() !{unsafe} {
       List.iter (fun source ->
         List.iter (fun (target, accepted) ->
           cell "cast" accepted "cannot cast" target (Printf.sprintf
-            "%sfn f(x: %s) !{unsafe} { let y = unsafe { x as %s }; }"
+            "%sfn f(x: %s) { let y = unsafe { x as %s }; }"
             decls source target))
           [ "fn(usize) -> usize", false; "Var", false; "[bool; 2]", false;
             "usize", true; "bool", true ])
         ["usize"; "u8"; "bool"]);
     t "a pointer becomes no function" `Quick
       (expect_type_error "an address is no evidence of a function"
-        "fn f(p: *u8) !{unsafe} { let y = unsafe { p as fn(u8) -> u8 }; }");
+        "fn f(p: *u8) { let y = unsafe { p as fn(u8) -> u8 }; }");
     t "a number is stored, passed or returned as no function" `Quick (fun () ->
       List.iter (fun body ->
         expect_type_error "#2038" ("struct H { f: fn(u8) -> u8; }\n\
@@ -36734,7 +36730,7 @@ let mut p1: P; let mut p2: P;
         [ "fn f(p: *W[3], q: *W[3]) { *p = *q; }"; "fn f() { g = V::A(src); }";
           "fn f() { h = h2; }"; "fn f() { h.v = h2.v; }" ];
       List.iter (fun body -> ignore (infer (decls ^ body)))
-        [ "fn f(p: *Q[3], q: *Q[3]) !{unsafe} { unsafe { *p = *q; } }"; "fn f() { p1 = p2; }" ]);
+        [ "fn f(p: *Q[3], q: *Q[3]) { unsafe { *p = *q; } }"; "fn f() { p1 = p2; }" ]);
     t "a zeroed tuple payload (#2272)" `Quick (fun () ->
       let global payload =
         "struct S { a: u32; }\nvariant V { A(" ^ payload ^ "); N; }\nlet mut g: V;" in
@@ -36748,12 +36744,12 @@ let mut p1: P; let mut p2: P;
    other place that takes a function value. *)
 let function_global_tests =
   let decls = {|fn one() -> u32 { return 1; }
-fn reads(p: *u32) -> u32 !{unsafe} { return unsafe { *p }; }
+fn reads(p: *u32) -> u32 !{} { return unsafe { *p }; }
 fn blocks() !{may_block} {}
 fn hidden() !{may_block} { blocks(); }
 fn quiet() !{} {}
 fn bounded(n: usize) where n < 4 {}
-struct Row { a: u32; f: fn !{unsafe}() -> void; }
+struct Row { a: u32; f: fn !{}() -> void; }
 |} in
   let t = Alcotest.test_case in
   let refused name fragment src =
@@ -36764,13 +36760,13 @@ let b: fn() -> u32 = later;
 let mut c: fn() -> u32 = b;
 let mut d: Row = { 1, quiet };
 let e: [fn() -> u32; 2] = { one, later };
-let mut f: fn !{unsafe}(*u32) -> u32 = reads;
+let mut f: fn !{}(*u32) -> u32 = reads;
 fn later() -> u32 { return a() + b() + c(); }|}));
     refused "another type" "argument count" "let mut a: fn(u32) -> u32 = one;";
     refused "an effect outside the row" "may have effect may_block"
       "let mut a: fn !{}() -> void = blocks;";
     refused "an effect of a callee" "may have effect may_block"
-      "let mut a: fn !{unsafe}() -> void = hidden;";
+      "let mut a: fn !{}() -> void = hidden;";
     refused "the same in a struct literal" "may have effect may_block"
       "let mut a: Row = { 1, hidden };";
     refused "a later value that does not fit an inferred row" "may have effect may_block"
@@ -37055,7 +37051,7 @@ let type_argument_walk_tests =
   let witness ty value arm = Printf.sprintf
     {|linear view Current[g: usize];
 let mut epoch: usize = 1;
-fn begin(e: usize @ g) -> Current[g] !{unsafe} { return unsafe { view Current[g] }; }
+fn begin(e: usize @ g) -> Current[g] { return unsafe { view Current[g] }; }
 fn end(c: sink Current[g]) {}
 fn replace() !{changes_witness_Current} { epoch = epoch + 1; }
 fn f() { let m: %s = %s; replace(); %s }|} ty value arm in
@@ -37064,11 +37060,11 @@ fn f() { let m: %s = %s; replace(); %s }|} ty value arm in
   let locks result ret call = Printf.sprintf
     {|linear struct Outer[n: usize] { w: usize @ n; }
 linear struct Inner[n: usize] { w: usize @ n; }
-fn low() -> Inner[1] !{unsafe, acquires_lock_10_low, lock_guard_10_low} {
+fn low() -> Inner[1] !{acquires_lock_10_low, lock_guard_10_low} {
   let mut g: Inner[1] = unsafe { { 1 } }; return g; }
 fn low_release(g: sink Inner[n]) {}
 fn high_release(g: sink Outer[n]) {}
-fn try_high() -> %s !{unsafe, acquires_lock_30_high, lock_guard_30_high} {
+fn try_high() -> %s !{acquires_lock_30_high, lock_guard_30_high} {
   let mut g: Outer[1] = unsafe { { 1 } }; return %s; }
 fn f() { %s }|} result ret call in
   let order = "lock order violation: cannot acquire 'low' (rank 10) while holding 'high' (rank 30)" in
@@ -37082,13 +37078,13 @@ fn leak() -> %s { %s }|} result body in
   let lease = "linear struct Lease[n: usize] { slot: usize @ n; }\n" in
   let arity = "indexed struct 'Lease' expects 1 static argument(s), got 2" in
   let owner arm = projected_lock_fixture ^ generic ^ Printf.sprintf {|
-fn drop_pin(pin: sink RegionPin(ProofRecord)[p,k]) !{unsafe} {
+fn drop_pin(pin: sink RegionPin(ProofRecord)[p,k]) {
     match region_unpin(pin) {
         RegionUnpin(ProofRecord)::Unpinned => {}
         RegionUnpin(ProofRecord)::Last(slot) => { region_slot_abandon(slot); }
     }
 }
-fn f(o: sink ProofOwner[p,k]) !{locks, unsafe} {
+fn f(o: sink ProofOwner[p,k]) !{locks} {
     match Maybe::Just(o) {
         Maybe::Nothing => {}
         Maybe::Just(owner) => { let pin = owner.pin; %s drop_pin(pin); }
@@ -37160,9 +37156,9 @@ let proved_value_tests =
     formal more actual argument in
   let leaves = "struct S { f: u32; }\nlet mut arr: [u32; 4];\nfn get() -> u32 { return arr[0]; }" in
   let narrowed e = Printf.sprintf
-    "%s\nfn f(s: *S, p: *u32) -> {0..<200 as usize} !{unsafe} { return ((%s as u8) as usize) as {0..<200 as usize}; }" leaves e in
+    "%s\nfn f(s: *S, p: *u32) -> {0..<200 as usize} { return ((%s as u8) as usize) as {0..<200 as usize}; }" leaves e in
   let divided e = Printf.sprintf
-    "%s\nfn f(s: *S, p: *u32, n: usize) -> usize !{unsafe} { return n / ((%s as u8) as usize); }" leaves e in
+    "%s\nfn f(s: *S, p: *u32, n: usize) -> usize { return n / ((%s as u8) as usize); }" leaves e in
   List.concat_map (fun (what, e) ->
     [ refused (what ^ " narrowed by a cast in the middle") cast (narrowed e);
       refused (what ^ " times 256 narrowed to a divisor") zero (divided ("(" ^ e ^ " * 256)")) ])
@@ -37240,7 +37236,7 @@ let open_end_tests =
 enum E: u8 { A = 1; B = 2; }
 variant V { X; Y; }
 extern fn stop_asm() !{noreturn};
-fn stop() !{noreturn, unsafe} { unsafe { stop_asm(); } }
+fn stop() !{noreturn} { unsafe { stop_asm(); } }
 |} in
   let bad name src = Alcotest.test_case (name ^ " is refused") `Quick
     (expect_type_error "can reach its end without a return" (types ^ src)) in
@@ -37297,7 +37293,7 @@ fn permit_give(p: sink *Permit) {}" in
     foreign "a private handle read through a field (#2328)"
       (holder ^ "fn f() { let mut r: Raw = { 4096 }; let h = &r as *Holder; permit_give(h.p); }");
     foreign "the same inside unsafe"
-      (holder ^ "fn f() !{unsafe} { let mut r: Raw = { 4096 }; let h = unsafe { &r as *Holder }; permit_give(h.p); }");
+      (holder ^ "fn f() { let mut r: Raw = { 4096 }; let h = unsafe { &r as *Holder }; permit_give(h.p); }");
     bad "a repeated parameter (#2215)" "duplicate parameter 'a' of 'f'" "fn f(a: u32, a: u32) {}";
     bad "a repeated external parameter" "duplicate parameter 'a' of 'f'" "extern fn f(a: u32, a: u32);";
     bad "a repeated field" "duplicate field 'S.a'" "struct S { a: u32; a: u8; }";
@@ -37365,7 +37361,7 @@ fn look(g: borrow G[0]) { }
 fn swap(g: G[0]) -> G[0] { give(g); return take(); }
 fn cond() -> bool { return true; }
 linear struct L[unit: usize] { private n: usize; }
-fn ltake() -> L[0] !{unsafe, lock_guard_30_x} { let mut g: L[0] = unsafe { { 0 } }; return g; }
+fn ltake() -> L[0] !{lock_guard_30_x} { let mut g: L[0] = unsafe { { 0 } }; return g; }
 fn lgive(g: sink L[0]) { }
 must_use variant TryG { Busy; Taken(G[0]); }
 fn try_take() -> TryG { if (cond()) { return TryG::Busy; } return TryG::Taken(take()); }
@@ -37461,7 +37457,7 @@ must_use variant TryG { Busy; Taken(G[0]); }
     bad "a function that is given two guards"
       (g ^ {|fn f(a: G[0], b: G[0]) { give(b); give(a); }|});
     bad "an external function that is given two"
-      (g ^ {|fn f() !{unsafe} { let a = take(); let b = take(); unsafe { two(a, b); } }|});
+      (g ^ {|fn f() { let a = take(); let b = take(); unsafe { two(a, b); } }|});
     bad "a parameter given back under a local guard"
       (g ^ {|fn f(a: G[0]) { let b = take(); give(a); give(b); }|});
     ok "a parameter given back last"
@@ -37592,7 +37588,7 @@ let held_guard_tests =
   let bad name message src = on (name ^ " is refused") (expect_type_error message src) in
   let ok name src = on (name ^ " is accepted") (expect_ok src) in
   let locks = {|linear struct High[id: usize] { private flags: usize; }
-fn high_take(id: usize) -> High[id] !{unsafe, acquires_lock_40_high, lock_guard_40_high} { let mut g: High[id] = unsafe { { 0 } }; return g; }
+fn high_take(id: usize) -> High[id] !{acquires_lock_40_high, lock_guard_40_high} { let mut g: High[id] = unsafe { { 0 } }; return g; }
 fn high_put(g: sink High[id]) {}
 fn middle() !{acquires_lock_35_middle} {}
 fn upper() !{acquires_lock_45_upper} {}
@@ -37610,7 +37606,7 @@ fn needs() !{requires_irq_unmasked} {}
 fn tick() !{interrupt} {}
 |} in
   let once = {|linear struct One[id: usize] { private flags: usize; }
-fn one_take() -> One[1] !{unsafe, acquires_lock_40_one, lock_guard_40_one, single_instance_lock} { let mut g: One[1] = unsafe { { 0 } }; return g; }
+fn one_take() -> One[1] !{acquires_lock_40_one, lock_guard_40_one, single_instance_lock} { let mut g: One[1] = unsafe { { 0 } }; return g; }
 fn one_put(g: sink One[id]) {}
 must_use variant Try1 { Missing; Live(One[1]); }
 |} in
@@ -37624,7 +37620,7 @@ fn mask() -> Ig[1] !{irq_masking_guard} { masked = 1; let mut g: Ig[1] = { 0 }; 
 fn unmask(g: sink Ig[k]) !{restores_saved_irq} { masked = 0; let x = g.f; }
 fn tick() !{interrupt} { }
 fn wait() !{requires_irq_unmasked} { }
-fn f(c: bool) !{unsafe} { let g = mask(); let t = tok(); let mut h: Held[1] = unsafe { { g, t } }; |} in
+fn f(c: bool) !{} { let g = mask(); let t = tok(); let mut h: Held[1] = unsafe { { g, t } }; |} in
   let handlers = {|let mut hits: usize = 0;
 fn handler() !{interrupt} { hits = hits + 1; }
 fn opens() { msr_daifclr_irq(); }
@@ -37643,8 +37639,8 @@ fn neither() { n = 3; }
 struct no_copy Mutex { private word: AtomicWord lockword(%s, owner); }
 struct Record { mutex: Mutex; }
 linear struct Owner[p: addr, k: usize] { private pin: RegionPin(Record)[p,k] owns_lock(region_pin_record, mutex); }
-fn lock_cell(m: &Mutex @ address, me: usize) !{locks, unsafe, acquires(m)} { while (atomic_word_compare_exchange(&m.word, %s, me | 1) == false) {} }
-fn unlock_cell(m: &Mutex @ address) !{locks, unsafe, releases(m)} { atomic_word_store(&m.word, %s); }
+fn lock_cell(m: &Mutex @ address, me: usize) !{locks, acquires(m)} { while (atomic_word_compare_exchange(&m.word, %s, me | 1) == false) {} }
+fn unlock_cell(m: &Mutex @ address) !{locks, releases(m)} { atomic_word_store(&m.word, %s); }
 |} free free free in
   [
     bad "a guard in a variant local (#1776)" "lock order violation"
@@ -37656,7 +37652,7 @@ fn unlock_cell(m: &Mutex @ address) !{locks, unsafe, releases(m)} { atomic_word_
     bad "a guard in a holder declared before the one it holds (#2227)" "lock order violation"
       (locks ^ {|linear struct Outer[id: usize] { private inner: Inner[id]; }
 linear struct Inner[id: usize] { private held: High[id]; }
-fn f() !{unsafe} { let g = high_take(2); let mut i: Inner[2] = unsafe { { g } }; let mut o: Outer[2] = unsafe { { i } }; middle(); let k = o.inner; high_put(k.held); }|});
+fn f() !{} { let g = high_take(2); let mut i: Inner[2] = unsafe { { g } }; let mut o: Outer[2] = unsafe { { i } }; middle(); let k = o.inner; high_put(k.held); }|});
     bad "a guard stored under exists (#2227)" "lock order violation"
       (locks ^ {|linear struct Any[id: usize] { private held: exists n: usize. High[n]; }
 fn f() { let g = high_take(2); let mut a: Any[1] = { g }; middle(); let k = a.held; high_put(k); }|});
@@ -37901,7 +37897,7 @@ fn f() -> *Tok { let n = 1; return %s; }|} value)) [ "n"; "n + 1" ];
 struct TaskMutex { word: usize; }
 struct dma_fixed RxBuf { private data: [u8; 64]; }
 private let mut rx: RxBuf align(64);
-fn second_owner(device: *RxBufDevice) -> *RxBufDevice !{unsafe} {
+fn second_owner(device: *RxBufDevice) -> *RxBufDevice {
     let n = 1 as usize;
     let cpu: *RxBufCpu = unsafe { 1 };
     let s = dma_cpu_slice(cpu, RxBuf);
@@ -37909,7 +37905,7 @@ fn second_owner(device: *RxBufDevice) -> *RxBufDevice !{unsafe} {
     end(dma_begin_rx(cpu, RxBuf));
     return device;
 }
-fn end(d: sink *RxBufDevice) !{unsafe} {}|});
+fn end(d: sink *RxBufDevice) {}|});
     t "a literal must be in the range that its type gets" `Quick (fun () ->
       List.iter (fun body -> refused body "#2144"
         (Printf.sprintf "%s%sfn f() -> usize { %s }" decls get body))
@@ -37949,7 +37945,7 @@ fn end(d: sink *RxBufDevice) !{unsafe} {}|});
     t "a literal address written at its use stays accepted" `Quick (fun () ->
       accepted "literal" "fn take(p: *u8) {}\nfn f() { take(0x10000000); }";
       accepted "literal in unsafe"
-        "fn f() !{unsafe} { let p: *io u32 = unsafe { 0x10000000 }; }") ]
+        "fn f() { let p: *io u32 = unsafe { 0x10000000 }; }") ]
 
 (* GitHub issues #2353 to #2358, #2345, #2347, #2348: a rule reads a type
    once. Each program settles a type after the place that must be refused,
@@ -37997,13 +37993,13 @@ let settled_late_tests =
         (bind "put((v + 7) & 7);") "last()"));
     t "alignment after pointer arithmetic (#2353)" `Quick (fun () ->
       refused "" (loop "let mut m: [u8; 16] align(8);\n\
-        fn base() -> *align(8) u8 !{unsafe} { return unsafe { &m as *align(8) u8 }; }\n\
-        fn low(p: *align(8) u8) !{unsafe} {}\n" (bind "low(v + 1);") "base()"));
+        fn base() -> *align(8) u8 !{} { return unsafe { &m as *align(8) u8 }; }\n\
+        fn low(p: *align(8) u8) {}\n" (bind "low(v + 1);") "base()"));
     t "zero_fill (#2355)" `Quick (fun () ->
       let slice elem = Printf.sprintf
         "enum Kind: u8 { A = 1; B = 2; }\nstruct no_copy P { seq: u32; }\n\
          extern fn all_ext() -> []%s;\n\
-         fn all() -> []%s !{unsafe} { return unsafe { all_ext() }; }\n" elem elem in
+         fn all() -> []%s { return unsafe { all_ext() }; }\n" elem elem in
       List.iter (fun (elem, fragment) ->
         both fragment (slice elem) ("[]" ^ elem) (bind "zero_fill(v);") "all()")
         [ "{1..<9 as u32}", "makes a claim zero breaks";
@@ -38012,7 +38008,7 @@ let settled_late_tests =
     t "a dropped linear payload (#2356)" `Quick (fun () ->
       let decls = "linear struct Tok[n: usize] { v: usize @ n; }\n\
         fn mint() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }\n\
-        fn done(t: sink Tok[1]) !{unsafe} {}\n" in
+        fn done(t: sink Tok[1]) {}\n" in
       let program annotation arm = Printf.sprintf "%s%sfn f() {\n\
           let mut o%s = Maybe::Nothing;\n  for i: i32 in 0..<3 {\n\
             match o { %s Maybe::Nothing => {} }\n    o = Maybe::Just(mint());\n  }\n\
@@ -38029,7 +38025,7 @@ let settled_late_tests =
         struct Plain { a: usize; }\nlet mut plain: Plain;\n\
         extern fn all() -> []Lock;\nextern fn some() -> []const Lock;\n\
         let mut l: Lock; let mut b: Box; let mut r: Rec;\n" in
-      let copy ?source annotation body value = Printf.sprintf "%s%sfn f() !{unsafe} {\n\
+      let copy ?source annotation body value = Printf.sprintf "%s%sfn f() {\n\
           let mut src%s = Maybe::Nothing; let mut dst%s = Maybe::Nothing;\n\
           for i: i32 in 0..<2 {\n\
             match src { Maybe::Just(p) => { match dst {\n\
@@ -38052,7 +38048,7 @@ let settled_late_tests =
     t "wire-order integers (#2358)" `Quick (fun () ->
       List.iter (fun ty ->
         let decls = Printf.sprintf "extern fn port_ext() -> %s;\n\
-          fn port() -> %s !{unsafe} { return unsafe { port_ext() }; }\nlet mut r: u32;\n" ty ty in
+          fn port() -> %s { return unsafe { port_ext() }; }\nlet mut r: u32;\n" ty ty in
         List.iter (fun body ->
           both "wire" decls ty (bind body) "port()")
           [ "if (v < 256) { r = 1; }"; "if (v >= 256) { r = 1; }";
@@ -38060,10 +38056,10 @@ let settled_late_tests =
         accepted (loop decls (bind "if (v == 3) { r = 1; }") "port()"))
         [ "u16be"; "u32be" ];
       both "cannot cast u16be to u32" "extern fn port_ext() -> u16be;\n\
-        fn port() -> u16be !{unsafe} { return unsafe { port_ext() }; }\n" "u16be"
+        fn port() -> u16be { return unsafe { port_ext() }; }\n" "u16be"
         (bind "let x = v as u32;") "port()";
       accepted (loop "extern fn port_ext() -> u16be;\n\
-        fn port() -> u16be !{unsafe} { return unsafe { port_ext() }; }\nlet mut r: u32;\n"
+        fn port() -> u16be { return unsafe { port_ext() }; }\nlet mut r: u32;\n"
         (bind "if ((v as u16) < 256) { r = 1; }") "port()");
       refused "#2358" "fn wire(x: u16be) {}\nfn f() { wire(255 + 1); }";
       refused "#2358"
@@ -38324,7 +38320,7 @@ let min_max_operand_tests =
         "fn g(x: {0..<9 as u16be}) {}\nfn f() { g(min(5, 8)); }";
       refused "wire order" "generic variant Maybe(T: type) { Nothing; Just(T); }\n\
         extern fn port() -> u16be;\n\
-        fn f() !{unsafe} { let mut o = Maybe::Nothing; for i: i32 in 0..<2 {\n\
+        fn f() { let mut o = Maybe::Nothing; for i: i32 in 0..<2 {\n\
         match o { Maybe::Just(v) => { let z = min(v, 5); } Maybe::Nothing => {} }\n\
         o = Maybe::Just(unsafe { port() }); } }");
     t "handles and other values (#2346)" `Quick (fun () ->
@@ -38522,7 +38518,7 @@ let raw_read_tests =
   refused "read: a pointer made from &mut T"
     "fn f(r: &mut S) -> usize { let p: *S = r; return p.a; }";
   refused "read: a cast in unsafe does not cover the read"
-    "fn f(a: usize) -> usize !{unsafe} { return *(unsafe { a as *usize }); }";
+    "fn f(a: usize) -> usize { return *(unsafe { a as *usize }); }";
   (* Positions. *)
   refused "read: an operand" "fn f(p: *usize) -> usize { return 1 + *p; }";
   refused "read: a condition" "fn f(p: *S) -> usize { if (p.on) { return 1; } return 0; }";
@@ -38537,14 +38533,14 @@ let raw_read_tests =
   refused "read: an index" "fn f(p: *usize) -> usize { return table[*p & 3]; }";
   refused "read: the value of a store" "fn f(p: *usize) -> usize { let mut n: usize = 0; n = *p; return n; }";
   refused "read: the value of a marked store"
-    "fn f(p: *usize, q: *usize) !{unsafe} { let n: usize = *q; unsafe { *p = n; } }";
+    "fn f(p: *usize, q: *usize) { let n: usize = *q; unsafe { *p = n; } }";
   refused "read: an inline function"
     "inline fn get(p: *usize) -> usize { return *p; } fn f(p: *usize) -> usize { return get(p); }";
   refused "read: a generic function's instance"
     "fn get(T: type, p: *T) -> T { return *p; } fn f(p: *usize) -> usize { return get(p); }";
   refused "read: a function that nothing calls" "private fn unused(p: *usize) -> usize { return *p; }";
   refused "read: the mark ends with the block"
-    "fn f(p: *S) -> usize !{unsafe} { let n: usize = unsafe { p.a }; return n + p.a; }";
+    "fn f(p: *S) -> usize { let n: usize = unsafe { p.a }; return n + p.a; }";
   refused "read: publish_copy's source" ~message:"publish_copy reads its source through the raw pointer type"
     "fn f(s: *Ev, d: &mut Ev) -> usize { return publish_copy(s, d); }";
   accepted "read: the mark is all that the function needs"
@@ -38557,7 +38553,7 @@ let raw_read_tests =
       m.a = r.a + m.inn.x;
       if (s.len > 0 && s[0] == 1) { return r.rows[1].x; }
       return (*r).a + s.len; }";
-  accepted "read: a register in unsafe" "fn f(p: *io u32, r: *Regs, d: *Dev) -> u32 !{unsafe} {
+  accepted "read: a register in unsafe" "fn f(p: *io u32, r: *Regs, d: *Dev) -> u32 {
       return unsafe { *p } + unsafe { p[1] } + unsafe { r.ctrl } + unsafe { d.status }; }";
   refused "read: a register behind *io" "fn f(p: *io u32) -> u32 { return *p; }";
   refused "read: a register at an index" "fn f(p: *io u32) -> u32 { return p[1]; }";
@@ -38566,18 +38562,18 @@ let raw_read_tests =
   accepted "read: the address of a register" "fn f(r: *Regs) -> usize { return &r.ctrl as usize; }";
   accepted "read: an atomic operation" "fn f(p: &Word) -> usize { return atomic_word_load(&p.count); }";
   accepted "read: the caller of a marked reader"
-    "fn get(p: *usize) -> usize !{unsafe} { return unsafe { *p }; }
+    "fn get(p: *usize) -> usize { return unsafe { *p }; }
      fn f(p: *usize) -> usize { return get(p); }";
-  accepted "read: a part of a marked place" "fn f(p: *S) -> usize !{unsafe} {
+  accepted "read: a part of a marked place" "fn f(p: *S) -> usize {
       return (unsafe { *p }).a + (unsafe { p.inn }).x; }";
-  marks "read: each mark is needed" 0 "fn f(p: *S, b: *u8, h: *Holder, i: *S @ id, t: *Text) -> usize !{unsafe} {
+  marks "read: each mark is needed" 0 "fn f(p: *S, b: *u8, h: *Holder, i: *S @ id, t: *Text) -> usize {
       let mut n: usize = unsafe { p.a } + unsafe { (*p).inn.x } + unsafe { p.rows[1].x };
       n = n + (unsafe { b[2] } as usize) + unsafe { t.text.len } + unsafe { i.a };
       if (unsafe { p.on } && unsafe { *b } != 0) { n = n + 1; }
       match (unsafe { h.v }) { V::Num(k) => { n = n + k; } V::None => { } }
       return n; }";
   marks "read: a mark on an address is not" 1
-    "fn f(p: *S) -> usize !{unsafe} { let q: *In = unsafe { &p.inn }; return q as usize; }";
+    "fn f(p: *S) -> usize { let q: *In = unsafe { &p.inn }; return q as usize; }";
 ]
 
 (* GitHub issue #2158: a raw pointer does not say who may write its storage, so
@@ -38629,13 +38625,13 @@ let raw_write_tests =
   refused "publish_copy's destination"
     "fn f(s: &Ev, d: *Ev) -> usize { return publish_copy(s, d); }";
   refused "the mark ends with the block"
-    "fn f(p: *S) !{unsafe} { unsafe { p.a = 1; } p.a = 2; }";
+    "fn f(p: *S) !{} { unsafe { p.a = 1; } p.a = 2; }";
   Alcotest.test_case "a mark around the struct only" `Quick
     (expect_type_error "cannot assign to a field of the value of `unsafe" (program
-      "fn f(p: *S) !{unsafe} { (unsafe { p.inn }).x = 1; }"));
+      "fn f(p: *S) !{} { (unsafe { p.inn }).x = 1; }"));
   refused "a generic function's instance"
     "fn set(T: type, p: *T, v: T) { *p = v; } fn f(p: *usize) { set(p, 1); }";
-  accepted "the writes in unsafe" "fn f(p: *S, b: *u8, e: *Ev) !{unsafe} {
+  accepted "the writes in unsafe" "fn f(p: *S, b: *u8, e: *Ev) !{} {
       unsafe { p.a = 1; p.inn.x = 1; p.arr[1] = 1; p.rows[1].x = 1; p.a += 1;
                *b = 1; b[2] = 1; zero_fill(p); zero_fill(&p.inn); }
       let w = unsafe { publish_begin(e) };
@@ -38644,7 +38640,7 @@ let raw_write_tests =
       let mut v: S; zero_fill(&v); zero_fill(r); zero_fill(&r.inn); zero_fill(b);
       let mut a: [u8; 4]; zero_fill(a); zero_fill(r.arr); }";
   refused "zero_fill of an array field of a pointee" "fn f(p: *S) { zero_fill(p.arr); }";
-  accepted "a register has rules of its own" "fn f(p: *io u32, r: *Regs) !{unsafe} {
+  accepted "a register has rules of its own" "fn f(p: *io u32, r: *Regs) !{} {
       unsafe { *p = 1; p[1] = 2; r.ctrl = 1; r.ctrl |= 2; } }";
   Alcotest.test_case "a register behind a raw pointer needs the mark" `Quick (fun () ->
     List.iter (fun (what, f) ->
@@ -38656,7 +38652,7 @@ let raw_write_tests =
         message, "fn f(r: *Regs) { r.ctrl = 1; }";
         message, "fn f(r: *Regs) { r.ctrl |= 1; }" ]);
   Alcotest.test_case "each mark is needed" `Quick (fun () ->
-    ignore (gen_codegen (program "fn f(p: *S) !{unsafe} {
+    ignore (gen_codegen (program "fn f(p: *S) !{} {
       unsafe { p.inn.x = 5; zero_fill(p); } unsafe { p.arr[0] = 1; } }"));
     Alcotest.(check int) "unnecessary marks" 0
       (List.length !Llvm_gen.unnecessary_unsafe_sites));
@@ -38671,7 +38667,7 @@ let shared_to_raw_tests =
     struct publish Ev { seq: usize; code: usize; }
     variant Kept { Some(*In); None; }
     let ros: [In; 2] = { { 5 }, { 6 } };
-    fn put(q: *In) !{unsafe} { unsafe { q.x = 9; } }
+    fn put(q: *In) { unsafe { q.x = 9; } }
     " ^ f in
   let refused_with message name f =
     Alcotest.test_case name `Quick (expect_type_error message (program f)) in
@@ -38687,20 +38683,20 @@ let shared_to_raw_tests =
       (List.length !Llvm_gen.unnecessary_unsafe_sites)) in [
   (* The three programs of the issue. *)
   refused "through_ref: a shared reference to .rodata"
-    "fn through_ref(r: &In) !{unsafe} { put(r); }
-     fn f() -> usize !{unsafe} { through_ref(&ros[0]); return ros[0].x; }";
+    "fn through_ref(r: &In) { put(r); }
+     fn f() -> usize { through_ref(&ros[0]); return ros[0].x; }";
   refused "nested: a shared reference to a field"
-    "fn nested(r: &S) !{unsafe} { let i: &In = &r.inn; put(i); }";
+    "fn nested(r: &S) { let i: &In = &r.inn; put(i); }";
   refused_with "the shared reference &S does not become the raw pointer *S"
     "whole: a shared reference as a raw local"
-    "fn whole(r: &S) !{unsafe} { let q: *S = r; unsafe { q.a = 9; } }";
+    "fn whole(r: &S) { let q: *S = r; unsafe { q.a = 9; } }";
   (* The other places where a value meets the type of its destination. *)
-  refused "an argument inside unsafe" "fn f(r: &In) !{unsafe} { unsafe { put(r); } }";
-  refused "a parameter with an identity" "fn f(r: &In @ id) !{unsafe} { put(r); }";
-  refused "a borrow parameter" "fn f(r: borrow &In) !{unsafe} { put(r); }";
-  refused "a local without a type" "fn f(r: &In) !{unsafe} { let q = r; put(q); }";
+  refused "an argument inside unsafe" "fn f(r: &In) { unsafe { put(r); } }";
+  refused "a parameter with an identity" "fn f(r: &In @ id) { put(r); }";
+  refused "a borrow parameter" "fn f(r: borrow &In) { put(r); }";
+  refused "a local without a type" "fn f(r: &In) { let q = r; put(q); }";
   refused "a shared reborrow of &mut T"
-    "fn f(m: &mut In) !{unsafe} { let r: &In = m; put(r); }";
+    "fn f(m: &mut In) { let r: &In = m; put(r); }";
   refused "a call through a function value" "fn f(r: &In, g: fn(*In) -> void) { g(r); }";
   refused "an assignment" "fn f(r: &In, m: *In) { let mut p: *In = m; p = r; }";
   refused "an array element"
@@ -38720,7 +38716,7 @@ let shared_to_raw_tests =
   refused "a cast outside unsafe" "fn f(r: &In) { let p = r as *In; }";
   refused "a cast of a reference with an identity" "fn f(r: &In @ id) { let p = r as *In; }";
   refused_with "struct type mismatch: S vs In" "another pointee is named as that"
-    "fn f(r: &S) !{unsafe} { put(r); }";
+    "fn f(r: &S) { put(r); }";
   (* The built-ins that write what their argument names. *)
   refused_with "cannot write through a shared reference '&Ev'" "publish_begin of a shared reference"
     "fn f(r: &Ev) { let w = publish_begin(r); w.code = 7; publish_commit(w, 1); }";
@@ -38731,9 +38727,9 @@ let shared_to_raw_tests =
   accepted "publish_copy from a shared reference"
     "fn f(s: &Ev, d: &mut Ev) -> usize { return publish_copy(s, d); }";
   marks "a cast in unsafe, and its mark is needed" 0
-    "fn f(r: &In, i: &In @ id) !{unsafe} { put(unsafe { r as *In }); put(unsafe { i as *In }); }";
+    "fn f(r: &In, i: &In @ id) { put(unsafe { r as *In }); put(unsafe { i as *In }); }";
   marks "the mark on a cast of &mut T is not" 1
-    "fn f(r: &mut In) !{unsafe} { let p = unsafe { r as *In }; unsafe { p.x = 1; } }";
+    "fn f(r: &mut In) { let p = unsafe { r as *In }; unsafe { p.x = 1; } }";
   accepted "reads and the address of a &T need no mark"
     "fn f(r: &In, i: &In @ id) -> usize {
        let mut c: In = *r;
@@ -38782,13 +38778,13 @@ let raw_lend_tests =
     "fn f(p: *Out) -> usize { return use_bytes(p as []const u8); }";
   refused "the bytes of a field" "slice"
     "fn f(p: *Out) -> usize { return use_bytes(&p.q as []const u8); }";
-  accepted "the same in unsafe" "fn f(p: *Out) -> usize !{unsafe} {
+  accepted "the same in unsafe" "fn f(p: *Out) -> usize {
       let r: &In = unsafe { &p.q };
       let mut n: usize = use_bytes(unsafe { p.b as []const u8 });
       n = n + use_bytes(unsafe { p.b[1..<3] }) + use_bytes(unsafe { p as []const u8 });
       unsafe { use_mut(&p.rows[1]); }
       return n + (r.v as usize); }";
-  accepted "a raw result needs no unsafe" "fn f(p: *Out) -> u32 !{unsafe} {
+  accepted "a raw result needs no unsafe" "fn f(p: *Out) -> u32 {
       let q: *In = &p.q; let v: *u32 = &p.q.v; return unsafe { q.v } + unsafe { *v }; }";
   accepted "a place behind a reference needs no unsafe" "fn f(p: &mut Out) -> usize {
       use_mut(&p.q);
@@ -38800,16 +38796,16 @@ let raw_lend_tests =
       return use_in(&o) + (use_bytes(o.items as []const u8) as u32)
         + (use_bytes(&o as []const u8) as u32); }";
   sites "unsafe around raw accesses and extern calls is needed" 0
-    "fn f(p: *Out) -> u32 !{unsafe} {
+    "fn f(p: *Out) -> u32 {
       unsafe { p.a = 5; device_poke(1); }
       return unsafe { p.a } + unsafe { *(&p.a) } + (unsafe { p.b[1] } as u32); }";
   sites "unsafe around a raw address or a checked read is not" 2
-    "fn f(p: *Out, r: &Out) -> u32 !{unsafe} {
+    "fn f(p: *Out, r: &Out) -> u32 {
       let q: *u32 = unsafe { &p.a };
       return unsafe { *q } + unsafe { r.a }; }";
   Alcotest.test_case "the mark ends with the block, for a reference" `Quick
     (expect_type_error "making a reference through the raw pointer" (program
-      "fn f(p: *Out) -> u32 !{unsafe} {
+      "fn f(p: *Out) -> u32 {
          unsafe { p.a = 1; }
          return use_in(&p.q); }"));
 ]
@@ -38833,14 +38829,14 @@ struct Row2141 { cell: Cell2141; spare: usize; }
 let mut rows2141: [Row2141; 4];
 let mut word2141: AtomicWord;
 linear struct Guard2141[n: usize] { private flags: usize; }
-fn take2141() -> Guard2141[0] !{unsafe} {
+fn take2141() -> Guard2141[0] {
     let mut g: Guard2141[0] = unsafe { { 0 } };
     return g;
 }
 fn end2141(g: sink Guard2141[n]) {}
 fn set2141(cell: &mut Cell2141, value: usize) { (*cell).value = value; }
 fn leaf2141() {}
-fn entry2141() -> usize !{unsafe} {
+fn entry2141() -> usize {
     let g = take2141();
     unsafe { set2141(&rows2141[1].cell, 3); }
     unsafe { rows2141[2].spare = 4; }
@@ -38918,13 +38914,13 @@ let mint_tests =
   let bare literal = literal and marked literal = "unsafe { " ^ literal ^ " }" in
   let kinds = [
     "a guard that opens a field", "'Guard2137'", "it is the guard of a lock",
-      (fun mark -> guard ^ "fn f() !{unsafe} {
+      (fun mark -> guard ^ "fn f() {
         let mut g: Guard2137[&lock2137] = " ^ mark "{ 1 }" ^ "; end2137(g); }");
     "a guard that a lock function returns", "'Taken2137'", "it is the guard of a lock",
       (fun mark -> "linear struct Taken2137[lock: addr] { private flags: usize; }
         let mut lock2137: AtomicWord;
         fn take2137() -> Taken2137[&lock2137]
-            !{unsafe, acquires_lock_30_t2137, lock_guard_30_t2137} {
+            !{acquires_lock_30_t2137, lock_guard_30_t2137} {
           let mut g: Taken2137[&lock2137] = " ^ mark "{ 1 }" ^ "; return g; }
         fn end2137(g: sink Taken2137[id]) {}
         fn f() { let g = take2137(); end2137(g); }");
@@ -38932,14 +38928,14 @@ let mint_tests =
       (fun mark -> "struct Cell2137 { private value: usize guarded_by(claimed);
           private claimed: AtomicWord; }
         linear struct Held2137[cell: addr] guards(Cell2137.claimed) { private unit: usize; }
-        fn take2137(cell: &Cell2137 @ id) -> Held2137[id] !{unsafe} {
+        fn take2137(cell: &Cell2137 @ id) -> Held2137[id] {
           let mut held: Held2137[id] = " ^ mark "{ 0 }" ^ "; return held; }
         fn f() {}");
     "the authority of per-CPU storage", "'Cpu2137'", "the per-CPU stores",
       (fun mark -> "struct cpu_authority Cpu2137 { private id: {0..<2 as usize}; }
         struct per_cpu Slot2137 { value: usize; }
         private let mut slots2137: [Slot2137; 2];
-        private fn preempt_off_enter() -> Cpu2137 !{unsafe} {
+        private fn preempt_off_enter() -> Cpu2137 {
           let mut cpu: Cpu2137 = " ^ mark "{ 0 }" ^ "; return cpu; }
         fn preempt_off_exit() {}
         fn f() -> usize { preempt_off (cpu) { return slots2137[cpu].value; } }");
@@ -38947,33 +38943,33 @@ let mint_tests =
       (fun mark -> "let mut stop2137: AtomicWord;
         linear struct MachineStopped[stop: addr] { private mask: usize; }
         fn end2137(s: sink MachineStopped[id]) {}
-        fn f() !{unsafe} { let mut s: MachineStopped[&stop2137] = " ^ mark "{ 0 }" ^ ";
+        fn f() { let mut s: MachineStopped[&stop2137] = " ^ mark "{ 0 }" ^ ";
           end2137(s); }");
     "the proof that no preempt_off block is open", "'PreemptCountZero'",
       "no preempt_off block is open",
       (fun mark -> "private linear view PreemptCountZero;
         fn end2137(p: sink PreemptCountZero) {}
-        fn f() !{unsafe} { end2137(" ^ mark "view PreemptCountZero" ^ "); }");
+        fn f() { end2137(" ^ mark "view PreemptCountZero" ^ "); }");
     "a token of an owned_by field", "'Slot'", "a slot of an `owned_by` field",
-      (fun mark -> owned_by_fixture ^ "fn take2137() -> Slot[0] !{unsafe} {
+      (fun mark -> owned_by_fixture ^ "fn take2137() -> Slot[0] {
           let mut s: Slot[0] = " ^ mark "{ 1 }" ^ "; return s; }
         fn f() {}");
     "a token that lends a record", "'Current2137'", "'record2137' lends memory",
       (fun mark -> "struct Record2137 { value: AtomicWord; }
         let mut record_2137: Record2137;
         linear view Current2137[p: usize];
-        fn record2137(c: borrow Current2137[p]) -> &Record2137 @ p !{unsafe} {
+        fn record2137(c: borrow Current2137[p]) -> &Record2137 @ p {
           return &record_2137; }
         fn end2137(c: sink Current2137[p]) {}
-        fn f(generation: usize @ p) !{unsafe} {
+        fn f(generation: usize @ p) {
           let c = " ^ mark "view Current2137[p]" ^ "; end2137(c); }");
     "an address that an unsafe trusts", "'Range2137'", "trusts its field 'address'",
       (fun mark -> "linear struct Range2137[p: usize] { private address: usize; }
-        fn byte2137(r: borrow Range2137[p], i: usize) -> u8 !{unsafe} {
+        fn byte2137(r: borrow Range2137[p], i: usize) -> u8 {
           let base: usize = r.address + i;
           return unsafe { *(base as *u8) }; }
         fn end2137(r: sink Range2137[p]) {}
-        fn f() !{unsafe} { let mut r: Range2137[0] = " ^ mark "{ 4096 }" ^ ";
+        fn f() { let mut r: Range2137[0] = " ^ mark "{ 4096 }" ^ ";
           byte2137(r, 0); end2137(r); }");
   ] in
   let program src = atomic_word_fixture ^ src in
@@ -38998,7 +38994,7 @@ let mint_tests =
     (* The example of the issue: a second guard of a lock that is held. *)
     Alcotest.test_case "two guards of one lock: the second needs unsafe" `Quick
       (expect_type_error "making a 'Guard2137' from nothing needs `unsafe`" (program (guard ^ "
-        fn take2137() -> Guard2137[&lock2137] !{unsafe} {
+        fn take2137() -> Guard2137[&lock2137] {
           // The test says so.
           let mut g: Guard2137[&lock2137] = unsafe { { 1 } }; return g; }
         fn f() { let first = take2137();
@@ -39006,7 +39002,7 @@ let mint_tests =
           end2137(second); end2137(first); }")));
     Alcotest.test_case "the error names the functions that give one" `Quick
       (expect_type_error "Call 'take2137', or, where the claim is established" (program (guard ^ "
-        fn take2137() -> Guard2137[&lock2137] !{unsafe} {
+        fn take2137() -> Guard2137[&lock2137] {
           let mut g: Guard2137[&lock2137] = unsafe { { 1 } }; return g; }
         fn f() { let mut g: Guard2137[&lock2137] = { 1 }; end2137(g); }")));
     Alcotest.test_case "a literal in a generic function" `Quick
@@ -39057,7 +39053,7 @@ let mint_tests =
       linear struct Wrapped2137[p: usize] { private inner: Owner2137[p]; }
       fn owned2137(o: borrow Owner2137[p]) -> &Record2137 @ p {
         return &record_2137; }
-      fn wrapped2137(w: borrow Wrapped2137[p]) -> &Record2137 @ p !{unsafe} {
+      fn wrapped2137(w: borrow Wrapped2137[p]) -> &Record2137 @ p {
         let seen: u8 = unsafe { *(4096 as *u8) };
         return &record_2137; }
       fn wrap2137(o: sink Owner2137[p]) -> Wrapped2137[p] {
@@ -39066,23 +39062,23 @@ let mint_tests =
     free "the parts of a marked literal do not make their struct an authority" "
       linear struct MachineStopped[stop: usize] { private owner: usize; }
       linear struct Stopping2137[stop: usize] { private owner: usize; }
-      fn stopped2137(s: sink Stopping2137[id]) -> MachineStopped[id] !{unsafe} {
+      fn stopped2137(s: sink Stopping2137[id]) -> MachineStopped[id] {
         let mut m: MachineStopped[id] = unsafe { { s.owner + 1 } }; return m; }
       fn end2137(m: sink MachineStopped[id]) {}
-      fn f() !{unsafe} { let mut s: Stopping2137[0] = { 1 }; end2137(stopped2137(s)); }";
+      fn f() { let mut s: Stopping2137[0] = { 1 }; end2137(stopped2137(s)); }";
     Alcotest.test_case "a mark on a literal of a plain struct is unnecessary" `Quick
       (expect_unnecessary_unsafe 1 "struct P2137 { x: usize; }
-        fn f() -> usize !{unsafe} { let mut p: P2137 = unsafe { { 1 } }; return p.x; }");
+        fn f() -> usize { let mut p: P2137 = unsafe { { 1 } }; return p.x; }");
     Alcotest.test_case "the mark is on the literal, not on what follows" `Quick
       (expect_type_error "making a 'Guard2137' from nothing" (program (guard ^ "
-        fn f() !{unsafe} { let mut g: Guard2137[&lock2137] = unsafe { { 1 } }; end2137(g);
+        fn f() { let mut g: Guard2137[&lock2137] = unsafe { { 1 } }; end2137(g);
           let mut h: Guard2137[&lock2137] = { 1 }; end2137(h); }")));
     Alcotest.test_case "the marked literal has the code of the bare one" `Quick (fun () ->
       let ir literal =
         ignore (gen_codegen ("struct P2137 { x: usize; row: [u8; 3]; }
           linear struct Q2137[id: usize] { private p: P2137; private n: u8; }
           fn end2137(q: sink Q2137[id]) -> usize { return q.p.x; }
-          fn f(n: usize) -> usize !{unsafe} {
+          fn f(n: usize) -> usize {
             let mut q: Q2137[0] = " ^ literal ^ "; return end2137(q); }"));
         match Llvm.lookup_function "f" !Llvm_gen.the_module with
         | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f" in
@@ -39168,7 +39164,7 @@ let cell_reference_tests =
        return atomic_word_load(&word.count) + atomic_word_load(&p.count) + atomic_word_load(q); }
      fn g() -> usize { return f(&word, &word.count); }");
   accepted "cell: a raw pointer that the program marks" (cells
-    "fn f(p: *AtomicWord, w: *Word) -> usize !{unsafe} {
+    "fn f(p: *AtomicWord, w: *Word) -> usize {
        return atomic_word_load(unsafe { p as &AtomicWord }) + atomic_word_load(unsafe { &w.count }); }");
   refused "pool: region_pool_lock of a raw pointer" raw_pool (pools
     "fn f(p: *RegionPool(Node)) { let g = region_pool_lock(p); region_pool_unlock(g); }");
@@ -39214,13 +39210,13 @@ let unsafe_fn_tests =
       List.iter2 (fun part (_, message) ->
         if not (contains_substring message part) then
           Alcotest.failf "expected '%s' in: %s" part message) expected errors) in
-  let caller = word ^ "fn f(n: usize) -> usize !{unsafe} { return unsafe { word2137(sizeof(u32)) }; }
-    fn g(n: usize) !{unsafe} { unsafe { hvc4(n, n, n, n); } }" in
+  let caller = word ^ "fn f(n: usize) -> usize { return unsafe { word2137(sizeof(u32)) }; }
+    fn g(n: usize) { unsafe { hvc4(n, n, n, n); } }" in
   [ refused "a bare call" bare (word ^ "fn f() -> usize { return word2137(1); }");
     refused "a bare call as a statement in a function that says unsafe" bare
-      (word ^ "fn f() !{unsafe} { word2137(1); }");
+      (word ^ "fn f() { word2137(1); }");
     refused "a bare call after a marked one" bare
-      (word ^ "fn f() !{unsafe} { unsafe { word2137(1); } word2137(1); }");
+      (word ^ "fn f() { unsafe { word2137(1); } word2137(1); }");
     refused "a bare call in the body of another one" bare
       (word ^ "unsafe fn f(a: usize) -> usize { return word2137(a); }");
     refused "a bare recursive call" "'f' is an `unsafe fn`"
@@ -39239,26 +39235,26 @@ let unsafe_fn_tests =
        fn f() -> usize { let a: u64 = 1; return g(a); }";
     accepted "marked calls, in both forms"
       (word ^ "unsafe fn g(T: type, p: *T) -> usize { return sizeof(T); }
-               fn f() -> usize !{unsafe} { let mut x: u32 = 3;
+               fn f() -> usize { let mut x: u32 = 3;
                  unsafe { word2137(1); } return unsafe { g(&x) }; }");
     accepted "after every other word of a header"
       "private inline unsafe fn a() {} private noinline unsafe fn b() {} inline unsafe fn c() {}
        private unsafe fn d() {}
-       fn f() !{unsafe} { unsafe { a(); b(); c(); d(); } }";
+       fn f() { unsafe { a(); b(); c(); d(); } }";
     Alcotest.test_case "the word does not mark the body" `Quick (fun () ->
       expect_type_error "unsafe"
-        "unsafe fn f(a: usize) -> usize !{unsafe} { let p = a as *usize; return *p; }" ();
+        "unsafe fn f(a: usize) -> usize { let p = a as *usize; return *p; }" ();
       expect_ok
         (word ^ "unsafe fn f(a: usize) -> usize { return unsafe { word2137(a) }; }") ());
     Alcotest.test_case "the mark on such a call is never unnecessary, and one on an ordinary call is"
       `Quick (fun () ->
-        expect_unnecessary_unsafe 0 (word ^ "fn f() !{unsafe} { unsafe { word2137(1); } }") ();
-        expect_unnecessary_unsafe 1 (word ^ "fn f() !{unsafe} { unsafe { plain2137(1); } }") ());
+        expect_unnecessary_unsafe 0 (word ^ "fn f() { unsafe { word2137(1); } }") ();
+        expect_unnecessary_unsafe 1 (word ^ "fn f() { unsafe { plain2137(1); } }") ());
     Alcotest.test_case "it is no ordinary function value" `Quick (fun () ->
       List.iter (fun src -> expect_type_error ordinary (word ^ src) ())
         ["fn g(h: fn(usize) -> usize) {} fn f() { g(word2137); }";
          "fn f() { let h: fn(usize) -> usize = word2137; }";
-         "fn f() !{unsafe} { let h: fn(usize) -> usize = unsafe { word2137 }; }";
+         "fn f() { let h: fn(usize) -> usize = unsafe { word2137 }; }";
          "fn f() { let mut h = plain2137; h = word2137; }";
          "fn f() -> fn(usize) -> usize { return word2137; }";
          "struct H { h: fn(usize) -> usize; } fn f() { let mut s: H = { word2137 }; }";
@@ -39273,7 +39269,7 @@ let unsafe_fn_tests =
          "fn f() -> usize { let h = word2137; return h(1); }";
          "fn f() -> usize { let h: unsafe fn(usize) -> usize = plain2137; return h(1); }"]);
     accepted "an `unsafe fn` value, called in unsafe, and an ordinary function as one"
-      (word ^ "fn g(h: unsafe fn(usize) -> usize) -> usize !{unsafe} { return unsafe { h(1) }; }
+      (word ^ "fn g(h: unsafe fn(usize) -> usize) -> usize { return unsafe { h(1) }; }
                fn f() -> usize { return g(word2137) + g(plain2137); }
                fn takes(h: unsafe fn(usize) -> usize) {} fn k(h: fn(fn(usize) -> usize)) {}
                fn m() { k(takes); }");
@@ -39292,9 +39288,9 @@ let unsafe_fn_tests =
       expect_type_error "the declaration is an `unsafe fn` and it is not"
         "unsafe fn a(); fn a() {}" ();
       expect_type_error "'a' is an `unsafe fn`" "unsafe fn a(); unsafe fn a() {} fn f() { a(); }" ();
-      expect_ok "unsafe fn a(); unsafe fn a() {} fn f() !{unsafe} { unsafe { a(); } }" ();
-      expect_ok "unsafe fn a(); extern fn a(); fn f() !{unsafe} { unsafe { a(); } }" ();
-      expect_ok "fn a(); extern fn a(); fn f() !{unsafe} { unsafe { a(); } }" ());
+      expect_ok "unsafe fn a(); unsafe fn a() {} fn f() { unsafe { a(); } }" ();
+      expect_ok "unsafe fn a(); extern fn a(); fn f() { unsafe { a(); } }" ();
+      expect_ok "fn a(); extern fn a(); fn f() { unsafe { a(); } }" ());
     Alcotest.test_case "an instruction with no operand is safe only when listed here" `Quick
       (fun () ->
         (* GitHub issue #2755: the row constructors make such a row safe. Each
@@ -39313,7 +39309,7 @@ let unsafe_fn_tests =
           (List.sort compare listed) (List.sort compare safe));
     Alcotest.test_case "every built-in with a condition is refused bare and accepted marked"
       `Quick (fun () ->
-        let word = "fn f(n: usize, p: *align(64) u8) !{unsafe} { " in
+        let word = "fn f(n: usize, p: *align(64) u8) { " in
         let calls = [
           Some "aarch64-none-elf",
           [ "msr_sctlr_el1(n)"; "msr_mair_el1(n)"; "msr_tcr_el1(n)"; "msr_ttbr0_el1(n)";
@@ -39356,7 +39352,7 @@ let unsafe_fn_tests =
         "fn f(a: usize) { let RegionBytes::Assumed(b) = region_bytes_assume(a, 64) else {};
            region_release(b); }" ();
       ignore (infer_regions
-        "fn f(a: usize) !{unsafe} {
+        "fn f(a: usize) {
            let RegionBytes::Assumed(b) = unsafe { region_bytes_assume(a, 64) } else {};
            region_release(b); }"));
     policy "a file listed for these calls may make them" ~mints:[] ~calls:["calls.tkb"] caller [];
@@ -39364,7 +39360,7 @@ let unsafe_fn_tests =
     policy "a file on no list may not" ~mints:[] ~calls:["other.tkb"] caller
       ["raw-authority confinement"; "raw-authority confinement"];
     policy "nor may a listed file hide an access in an argument" ~mints:[] ~calls:["calls.tkb"]
-      (word ^ "fn f(p: *usize) -> usize !{unsafe} { return unsafe { word2137(*p) }; }")
+      (word ^ "fn f(p: *usize) -> usize { return unsafe { word2137(*p) }; }")
       ["only for one call of an `unsafe fn`"; "raw-authority confinement: raw"];
     Alcotest.test_case "each marked call is counted, so that a listed file without one is stale"
       `Quick (fun () -> with_codegen_target "aarch64-none-elf" @@ fun () ->
@@ -39375,19 +39371,19 @@ let unsafe_fn_tests =
         Alcotest.(check (list (pair string int))) "calls" ["/calls.tkb", 2] (count caller);
         Alcotest.(check (list (pair string int))) "none" [] (count word));
     policy "nor call an extern function" ~mints:[] ~calls:["calls.tkb"]
-      "extern fn e2137(); fn f() !{unsafe} { unsafe { e2137(); } }"
+      "extern fn e2137(); fn f() { unsafe { e2137(); } }"
       ["only for one call of an `unsafe fn`"];
     policy ~infer:infer_region_files "nor make a region" ~mints:[] ~calls:["calls.tkb"]
-      "fn f(a: usize) !{unsafe} {
+      "fn f(a: usize) {
          let RegionBytes::Assumed(b) = unsafe { region_bytes_assume(a, 64) } else {};
          region_release(b); }"
       ["an address becomes a region"];
     policy "nor change the translation" ~mints:[] ~calls:["calls.tkb"]
-      "fn g(a: usize) !{unsafe} { unsafe { msr_ttbr0_el1(a); } }"
+      "fn g(a: usize) { unsafe { msr_ttbr0_el1(a); } }"
       ["raw translation intrinsic"];
     Alcotest.test_case "a marked call of a counted built-in is one raw site" `Quick (fun () ->
       with_codegen_target "aarch64-none-elf" @@ fun () ->
-      let src = "fn g(a: usize) !{unsafe} { unsafe { msr_ttbr0_el1(a); } }" in
+      let src = "fn g(a: usize) { unsafe { msr_ttbr0_el1(a); } }" in
       let lexbuf = Lexing.from_string src in
       Lexing.set_filename lexbuf "/calls.tkb";
       let source_program = Parser.program Lexer.read lexbuf in
@@ -39415,35 +39411,35 @@ let extern_call_tests =
         if not (contains_substring message part) then
           Alcotest.failf "expected '%s' in: %s" part message) expected errors) in
   let caller = "extern fn poke2137(word: usize) -> usize;
-    fn call2137(word: usize) -> usize !{unsafe} { return unsafe { poke2137(word) }; }
-    fn stop2137(word: usize) !{unsafe} { unsafe { poke2137(word); } }" in
+    fn call2137(word: usize) -> usize { return unsafe { poke2137(word) }; }
+    fn stop2137(word: usize) { unsafe { poke2137(word); } }" in
   let guard2137 = "linear struct MachineStopped[stop: usize] { private flags: usize; }
-    fn take2137(flags: usize @ id) -> MachineStopped[id] !{unsafe} {
+    fn take2137(flags: usize @ id) -> MachineStopped[id] {
       let mut g: MachineStopped[id] = unsafe { { flags } }; return g; }" in
   [ refused "a bare call" (ext ^ "fn f() -> usize { return poke2137(1); }");
-    refused "a bare call as a statement" (ext ^ "fn f() !{unsafe} { quiet2137(); }");
+    refused "a bare call as a statement" (ext ^ "fn f() { quiet2137(); }");
     refused "a bare call after a marked one"
-      (ext ^ "fn f() !{unsafe} { unsafe { quiet2137(); } quiet2137(); }");
+      (ext ^ "fn f() { unsafe { quiet2137(); } quiet2137(); }");
     refused "a bare call in a generic function"
       (ext ^ "fn g(T: type, value: T) -> T { quiet2137(); return value; }
               fn f() -> usize { let n: usize = 3; return g(n); }");
     refused "a bare call as an argument of a marked one's neighbour"
       (ext ^ "fn id(n: usize) -> usize { return n; }
-              fn f() !{unsafe} { id(poke2137(1)); unsafe { quiet2137(); } }");
+              fn f() { id(poke2137(1)); unsafe { quiet2137(); } }");
     accepted "the expression form and the block form"
-      (ext ^ "fn f() -> usize !{unsafe} { unsafe { quiet2137(); } return unsafe { poke2137(1) }; }");
+      (ext ^ "fn f() -> usize { unsafe { quiet2137(); } return unsafe { poke2137(1) }; }");
     accepted "a wrapper has callers without unsafe"
-      (ext ^ "inline fn poke(word: usize) -> usize !{unsafe} { return unsafe { poke2137(word) }; }
+      (ext ^ "inline fn poke(word: usize) -> usize { return unsafe { poke2137(word) }; }
               fn f() -> usize { return poke(1); }");
     Alcotest.test_case "the mark is all that the function with the call needs" `Quick
       (expect_ok (ext ^ "fn f() { unsafe { quiet2137(); } }"));
     Alcotest.test_case "an extern function is no value, marked or not" `Quick (fun () ->
       List.iter (fun value -> expect_type_error "cannot be used as a value"
-          (ext ^ "fn f() !{unsafe} { let g: fn !{}() -> void = " ^ value ^ "; g(); }") ())
+          (ext ^ "fn f() { let g: fn !{}() -> void = " ^ value ^ "; g(); }") ())
         ["quiet2137"; "unsafe { quiet2137 }"]);
     Alcotest.test_case "the mark on an extern call is never unnecessary" `Quick
       (expect_unnecessary_unsafe 0
-        (ext ^ "fn f() !{unsafe} { unsafe { quiet2137(); } }"));
+        (ext ^ "fn f() { unsafe { quiet2137(); } }"));
     policy "a file listed for extern calls may make them" ~mints:[] ~calls:["calls.tkb"]
       ["calls.tkb", caller] [];
     policy "a mint file may make them" ~mints:["calls.tkb"] ~calls:[]
@@ -39452,7 +39448,7 @@ let extern_call_tests =
       ["calls.tkb", caller] ["raw-authority confinement"; "raw-authority confinement"];
     policy "a file listed for extern calls may do nothing else" ~mints:[] ~calls:["calls.tkb"]
       ["calls.tkb", caller ^ "
-        fn read2137(address: usize) -> usize !{unsafe} { let p: *usize = unsafe { address as *usize }; return 1; }"]
+        fn read2137(address: usize) -> usize { let p: *usize = unsafe { address as *usize }; return 1; }"]
       ["only for one call of an extern function"];
     policy "a file listed for authority literals may make them" ~mints:[] ~calls:[]
       ~makes:["guard.tkb"] ["guard.tkb", guard2137] [];
@@ -39461,7 +39457,7 @@ let extern_call_tests =
       ["only for one literal of an authority"; "only for one literal of an authority"];
     policy "nor read memory in a part of the literal" ~mints:[] ~calls:[] ~makes:["guard.tkb"]
       ["guard.tkb", "linear struct MachineStopped[stop: usize] { private flags: usize; }
-        fn take2137(id: usize @ id, p: *usize) -> MachineStopped[id] !{unsafe} {
+        fn take2137(id: usize @ id, p: *usize) -> MachineStopped[id] {
           let mut g: MachineStopped[id] = unsafe { { *p } }; return g; }"]
       ["only for one literal of an authority"; "raw-authority confinement: raw"];
     policy "a file on both narrow lists may do both" ~mints:[] ~calls:["calls.tkb"]
@@ -39470,11 +39466,11 @@ let extern_call_tests =
       ~calls:["guard.tkb"] ["guard.tkb", guard2137] ["only for one call of an extern function"];
     policy "nor hide an access in an argument" ~mints:[] ~calls:["calls.tkb"]
       ["calls.tkb", "extern fn poke2137(word: usize) -> usize; let mut plain2137: [usize; 2];
-        fn f(i: usize) -> usize !{unsafe} { return unsafe { poke2137(plain2137[i]) }; }"]
+        fn f(i: usize) -> usize { return unsafe { poke2137(plain2137[i]) }; }"]
       ["only for one call of an extern function"];
     policy "nor put a second statement beside the call" ~mints:[] ~calls:["calls.tkb"]
       ["calls.tkb", "extern fn poke2137(word: usize) -> usize; let mut word2137: usize;
-        fn f() !{unsafe} { unsafe { poke2137(1); word2137 = 1; } }"]
+        fn f() { unsafe { poke2137(1); word2137 = 1; } }"]
       ["only for one call of an extern function"];
     Alcotest.test_case "a listed file must call one, and be on one list" `Quick (fun () ->
       let dir = Filename.concat (Filename.get_temp_dir_name ())
@@ -39505,7 +39501,7 @@ let extern_call_tests =
           Llvm_gen.enable_debug_info "test.tkb";
           Llvm_gen.set_external_entries ["f"];
           ignore (gen_codegen (ext ^ "
-            inline fn wrapper(word: usize) -> usize !{unsafe} { return unsafe { poke2137(word) }; }
+            inline fn wrapper(word: usize) -> usize { return unsafe { poke2137(word) }; }
             inline fn plain(word: usize) -> usize { return word + 1; }
             fn f() -> usize { return wrapper(plain(1)); }"));
           Llvm_gen.run_optimizations machine;
@@ -39523,7 +39519,7 @@ let raw_authority_policy_tests = [
       let declarations = "struct InnerMint { value: usize; } struct OuterMint { inner: InnerMint; } " in
       List.iter (fun reference ->
         ignore (infer_files [("consumer.tkb", declarations ^
-          "fn read(raw: *OuterMint) -> usize !{unsafe} { let checked: " ^ reference ^
+          "fn read(raw: *OuterMint) -> usize { let checked: " ^ reference ^
           " InnerMint = unsafe { &raw.inner }; return checked.value; }")]);
         Alcotest.(check int) "address does not load raw storage" 0
           (List.length (Type_inf.raw_deref_sites ()));
@@ -39546,7 +39542,7 @@ let raw_authority_policy_tests = [
   Alcotest.test_case "generic raw field mint retains its original source" `Quick
     (fun () ->
       ignore (infer_files [
-        ("mint.tkb", "generic struct MintBox(T: type) { value: T; } struct MintInner { value: usize; } fn read(T: type, raw: *MintBox(T)) -> usize !{unsafe} { let checked: &T = unsafe { &raw.value }; return 7; }");
+        ("mint.tkb", "generic struct MintBox(T: type) { value: T; } struct MintInner { value: usize; } fn read(T: type, raw: *MintBox(T)) -> usize { let checked: &T = unsafe { &raw.value }; return 7; }");
         ("consumer.tkb", "fn consume_mint(raw: *MintBox(MintInner)) -> usize { return read(raw); }")]);
       Alcotest.(check int) "original mint file accepted" 0
         (List.length (Raw_authority_policy.check ~mint_files:["mint.tkb"] ()));
@@ -39557,7 +39553,7 @@ let raw_authority_policy_tests = [
         (List.length (Raw_authority_policy.check ~mint_files:[] ())));
   Alcotest.test_case "dormant generic unsafe assertion retains its source boundary" `Quick
     (fun () ->
-      let source = "fn dormant(T: type, value: T) !{unsafe} { unsafe { let pointer = (value as usize) as *usize; } } fn main() -> usize { return 42; }" in
+      let source = "fn dormant(T: type, value: T) { unsafe { let pointer = (value as usize) as *usize; } } fn main() -> usize { return 42; }" in
       let source_program = parse source in
       ignore (Ir_check.infer_program
         (Declared_type_resolver.run (Monomorphize.run source_program)));
@@ -39573,7 +39569,7 @@ let raw_authority_policy_tests = [
 
   Alcotest.test_case "address-to-region call requires a declared mint file" `Quick
     (fun () ->
-      let source = "fn attach() !{unsafe} { let mapped = unsafe { region_bytes_assume(4096, 64) }; } fn quiet() -> usize { return 0; } fn main() -> usize { return 42; }" in
+      let source = "fn attach() { let mapped = unsafe { region_bytes_assume(4096, 64) }; } fn quiet() -> usize { return 0; } fn main() -> usize { return 42; }" in
       let source_program = parse source in
       let errors = List.filter (fun (_, message) ->
           contains_substring message "an address becomes a region")
@@ -39596,7 +39592,7 @@ let raw_authority_policy_tests = [
   Alcotest.test_case "parse clears Type_inf's site tables of an earlier compilation" `Quick
     (fun () ->
       ignore (Ir_check.infer_program (Declared_type_resolver.run (Monomorphize.run
-        (parse "fn f() !{unsafe} { unsafe { let dr: *io u8 = 0x09000000; } } fn main() -> usize { return 42; }"))));
+        (parse "fn f() { unsafe { let dr: *io u8 = 0x09000000; } } fn main() -> usize { return 42; }"))));
       Alcotest.(check bool) "the earlier compilation recorded a site" true
         (Type_inf.unsafe_authority_sites () <> []);
       ignore (parse "fn main() -> usize { return 42; }");
@@ -39609,7 +39605,7 @@ let raw_authority_policy_tests = [
           (Raw_authority_policy.check ~source_program ~mint_files ()) in
       List.iter (fun spec ->
         let callee = spec.Atomic_spec.name in
-        let source = "fn poke(address: usize) !{unsafe} { let seen = " ^ callee
+        let source = "fn poke(address: usize) { let seen = " ^ callee
                      ^ "(address); } fn main() -> usize { return 42; }" in
         let source_program = parse source in
         (match atomic_errors source_program [] with
@@ -39651,7 +39647,7 @@ let raw_authority_policy_tests = [
         List.filter (fun (_, message) -> contains_substring message "raw cache maintenance")
           (Raw_authority_policy.check ~source_program ~mint_files ()) in
       List.iter (fun callee ->
-        let source = "let mut buf: [u8; 64] align(64); fn flush() !{unsafe} { " ^ callee
+        let source = "let mut buf: [u8; 64] align(64); fn flush() { " ^ callee
                      ^ "(buf as *u8, 64); } fn main() -> usize { return 42; }" in
         let source_program = parse source in
         (match cache_errors source_program [] with
@@ -39724,7 +39720,7 @@ let raw_authority_policy_tests = [
         let path = Filename.concat dir name in
         let out = open_out path in output_string out "// fixture\n"; close_out out; path in
       let mint = write "mint.tkb" and quiet = write "quiet.tkb" and other = write "other.tkb" in
-      ignore (infer_files [(mint, "fn load(pointer: *usize) -> usize !{unsafe} { return unsafe { *pointer }; }");
+      ignore (infer_files [(mint, "fn load(pointer: *usize) -> usize { return unsafe { *pointer }; }");
         (quiet, "fn safe() -> usize { return 42; }")]);
       let stale mint_files = Raw_authority_policy.stale_entries
           ~compiled_files:[mint; quiet] ~mint_files () in
@@ -39811,9 +39807,9 @@ let raw_authority_policy_tests = [
 
   Alcotest.test_case "raw-site counts cover declared and undeclared files" `Quick
     (fun () ->
-      let source = "fn attach() !{unsafe} { let mapped = unsafe { region_bytes_assume(4096, 64) }; } fn main() -> usize { return 42; }" in
+      let source = "fn attach() { let mapped = unsafe { region_bytes_assume(4096, 64) }; } fn main() -> usize { return 42; }" in
       let source_program = parse source in
-      ignore (infer_files [("mint.tkb", "fn load(pointer: *usize) -> usize !{unsafe} { return unsafe { *pointer }; } fn load2(pointer: *usize) -> usize !{unsafe} { return unsafe { *pointer }; }");
+      ignore (infer_files [("mint.tkb", "fn load(pointer: *usize) -> usize { return unsafe { *pointer }; } fn load2(pointer: *usize) -> usize { return unsafe { *pointer }; }");
         ("quiet.tkb", "fn safe() -> usize { return 42; }")]);
       let counts = Raw_authority_policy.site_counts ~source_program () in
       Alcotest.(check (option int)) "two dereferences and their marks counted" (Some 4)
@@ -39825,7 +39821,7 @@ let raw_authority_policy_tests = [
 
   Alcotest.test_case "generic access retains its original mint file" `Quick
     (fun () ->
-      ignore (infer_files [("mint.tkb", "fn load(T: type, pointer: *T) -> T !{unsafe} { return unsafe { *pointer }; }");
+      ignore (infer_files [("mint.tkb", "fn load(T: type, pointer: *T) -> T { return unsafe { *pointer }; }");
         ("consumer.tkb", "fn read(pointer: *usize) -> usize { return load(pointer); }")]);
       Alcotest.(check int) "original file declared" 0
         (List.length (Raw_authority_policy.check ~mint_files:["mint.tkb"] ()));
@@ -39835,7 +39831,7 @@ let raw_authority_policy_tests = [
   Alcotest.test_case "raw accesses require the accessing file's declaration" `Quick
     (fun () ->
       ignore (infer_files [("mint.tkb", "struct Record { value: usize; } fn address(p: *Record) -> *Record { return p; }");
-        ("consumer.tkb", "fn read(p: *Record) -> usize !{unsafe} { return unsafe { address(p).value }; }")]);
+        ("consumer.tkb", "fn read(p: *Record) -> usize { return unsafe { address(p).value }; }")]);
       let errors = Raw_authority_policy.check ~mint_files:["mint.tkb"] () in
       Alcotest.(check int) "consumer rejected, the access and its mark" 2 (List.length errors);
       let loc, _ = List.hd errors in
@@ -39848,7 +39844,7 @@ let raw_authority_policy_tests = [
     (fun () ->
       ignore (infer_files [("mint.tkb", {|
         struct Record { value: usize; }
-        fn mint(pointer: *Record) -> usize !{unsafe} {
+        fn mint(pointer: *Record) -> usize !{} {
           let reference: &mut Record = unsafe { pointer as &mut Record };
           return reference.value;
         }|})]);
@@ -39861,7 +39857,7 @@ let raw_authority_policy_tests = [
         (List.length (Raw_authority_policy.check ~mint_files:["./mint.tkb"] ())));
   Alcotest.test_case "unsafe statement block is confined" `Quick
     (fun () ->
-      ignore (infer_files [("consumer.tkb", "fn mint(address: usize) !{unsafe} { unsafe { let pointer = address as *usize; } }")]);
+      ignore (infer_files [("consumer.tkb", "fn mint(address: usize) !{} { unsafe { let pointer = address as *usize; } }")]);
       Alcotest.(check int) "block rejected" 1
         (List.length (Raw_authority_policy.check ~mint_files:[] ())));
   Alcotest.test_case "references arrays and slices need no application mint" `Quick
@@ -39875,14 +39871,14 @@ let raw_authority_policy_tests = [
         (List.length (Raw_authority_policy.check ~mint_files:[] ())));
   Alcotest.test_case "raw authority audit resets between compilations" `Quick
     (fun () ->
-      ignore (infer "fn mint(address: usize) -> *usize !{unsafe} { return unsafe { address as *usize }; }");
+      ignore (infer "fn mint(address: usize) -> *usize !{} { return unsafe { address as *usize }; }");
       ignore (infer "fn safe() -> usize { return 42; }");
       Alcotest.(check int) "no stale authority" 0
         (List.length (Raw_authority_policy.check ~mint_files:[] ())));
   Alcotest.test_case "raw reference mint consumes its necessary unsafe grant" `Quick
     (expect_unnecessary_unsafe 0 {|
       struct Record { value: usize; }
-      fn mint(pointer: *Record) -> usize !{unsafe} {
+      fn mint(pointer: *Record) -> usize !{} {
         let reference: &mut Record = unsafe { pointer as &mut Record };
         return reference.value;
       }|});
@@ -39911,7 +39907,7 @@ let array_record_loan_fixture = {|
   struct ArrayLoanRecord { words: [usize; 2]; }
   linear view ArrayGuard[g: usize];
   private let mut array_loan_record: ArrayLoanRecord;
-  fn array_guard_new() -> ArrayGuard[1] !{unsafe} { return unsafe { view ArrayGuard[1] }; }
+  fn array_guard_new() -> ArrayGuard[1] { return unsafe { view ArrayGuard[1] }; }
   fn array_guard_end(guard: sink ArrayGuard[g]) {}
   fn array_record(guard: borrow ArrayGuard[g]) -> &mut ArrayLoanRecord @ g {
     return &array_loan_record;
@@ -39934,19 +39930,19 @@ let init_record_contract_tests =
   [
     t "raw output slice address does not initialize storage"
       (expect_type_error "ensures clause"
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } }");
     t "raw output slice assertion transfers only the audited prefix"
       (expect_codegen_ok
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } unsafe { assume_init(p[0..<4]); } } fn f() -> usize !{unsafe} { let mut a: [usize; 8]; fill(a as []usize); return a[3]; }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } unsafe { assume_init(p[0..<4]); } } fn f() -> usize { let mut a: [usize; 8]; fill(a as []usize); return a[3]; }");
     t "raw output slice assertion does not fill the caller tail"
       (expect_type_error "not shown initialized"
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } unsafe { assume_init(p[0..<4]); } } fn f() -> usize !{unsafe} { let mut a: [usize; 8]; fill(a as []usize); return a[4]; }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } unsafe { assume_init(p[0..<4]); } } fn f() -> usize { let mut a: [usize; 8]; fill(a as []usize); return a[4]; }");
     t "raw output address export consumes its unsafe justification"
       (expect_unnecessary_unsafe 0
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } unsafe { assume_init(p[0..<4]); } }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) ensures init(p[0..<4]) { let raw: *usize = unsafe { p as *usize }; unsafe { write_words(raw); } unsafe { assume_init(p[0..<4]); } }");
     t "raw output slice export still requires unsafe"
       (expect_type_error "uninitialized"
-        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) !{unsafe} ensures init(p[0..<4]) { let raw: *usize = p as *usize; unsafe { write_words(raw); } }");
+        "extern fn write_words(p: borrow *usize); fn fill(p: borrow uninit [usize; 4..]) ensures init(p[0..<4]) { let raw: *usize = p as *usize; unsafe { write_words(raw); } }");
     t "record array typed fields can be initialized without padding"
       (expect_codegen_ok (record ^ "fn fill(p: borrow uninit [P1511; 2..]) ensures init_fields(p[0..<1]) { let mut v: P1511 = {1, 2}; p[0] = v; } fn f() -> usize { let mut a: [P1511; 2]; fill(a as []P1511); return a[0].b; }"));
     t "record array typed copy cannot certify whole bytes"
@@ -39967,16 +39963,16 @@ let init_record_contract_tests =
       (expect_type_error "not shown initialized" (record ^ "fn fill(p: borrow uninit [P1511; 2..]) ensures init_fields(p[0..<1]) { let mut v: P1511 = {1, 2}; p[0] = v; } fn f() -> usize { let mut a: [P1511; 2]; fill(a as []P1511); return a[1].b; }"));
     t "raw output mint requires a post-write initialization assertion"
       (expect_type_error "ensures clause"
-        "struct no_copy Lock1511 { word: usize; } struct Out1511 { lock: Lock1511; } fn fill(p: borrow uninit &mut Out1511) !{unsafe} ensures init_fields(p) { unsafe { let bytes: *u8 = &p.lock as *u8; zero_fill(bytes[0..<(sizeof(Lock1511) as isize)]); } }");
+        "struct no_copy Lock1511 { word: usize; } struct Out1511 { lock: Lock1511; } fn fill(p: borrow uninit &mut Out1511) ensures init_fields(p) { unsafe { let bytes: *u8 = &p.lock as *u8; zero_fill(bytes[0..<(sizeof(Lock1511) as isize)]); } }");
     t "raw output mint with an explicit assertion can initialize a lock"
       (expect_codegen_ok
-        "struct no_copy Lock1511 { word: usize; } struct Out1511 { lock: Lock1511; } fn fill(p: borrow uninit &mut Out1511) !{unsafe} ensures init_fields(p) { unsafe { let bytes: *u8 = &p.lock as *u8; zero_fill(bytes[0..<(sizeof(Lock1511) as isize)]); assume_init(&p.lock); } }");
+        "struct no_copy Lock1511 { word: usize; } struct Out1511 { lock: Lock1511; } fn fill(p: borrow uninit &mut Out1511) ensures init_fields(p) { unsafe { let bytes: *u8 = &p.lock as *u8; zero_fill(bytes[0..<(sizeof(Lock1511) as isize)]); assume_init(&p.lock); } }");
     t "raw output mint cannot traverse an uninitialized pointer"
       (expect_type_error "uninitialized"
-        "struct Lock1511 { word: usize; } fn mint() !{unsafe} { let mut p: *Lock1511; unsafe { let bytes: *u8 = &(*p).word as *u8; zero_fill(bytes[0..<8]); } }");
+        "struct Lock1511 { word: usize; } fn mint() { let mut p: *Lock1511; unsafe { let bytes: *u8 = &(*p).word as *u8; zero_fill(bytes[0..<8]); } }");
     t "unsafe does not permit a checked byte view of uninitialized output"
       (expect_type_error "uninitialized"
-        "struct Out1511 { word: usize; } fn mint(p: borrow uninit &mut Out1511) !{unsafe} { unsafe { let bytes: []u8 = p as []u8; zero_fill(bytes); } }");
+        "struct Out1511 { word: usize; } fn mint(p: borrow uninit &mut Out1511) { unsafe { let bytes: []u8 = p as []u8; zero_fill(bytes); } }");
     t "address-indexed output contract preserves the brand"
       (expect_codegen_ok
         "struct Out1511 { word: usize; } fn fill(p: borrow uninit &mut Out1511 @ id) ensures init_fields(p) { p.word = 7; } fn read() -> usize { let mut out: Out1511; fill(&out); return out.word; }");
@@ -40133,7 +40129,7 @@ let affine_call_where_tests =
     t "guarded snapshots prove a directly resolved affine call"
       (expect_trap_sites 0 (guarded "fit(offset, count);"));
     t "a missing path premise keeps the call error"
-      (reject (fit ^ "fn use_fit(offset: usize, count: usize) !{unsafe} { fit(offset, count); }"));
+      (reject (fit ^ "fn use_fit(offset: usize, count: usize) { fit(offset, count); }"));
     t "an opaque result is outside deferred affine calls"
       (reject ("extern fn unknown() -> usize; " ^ guarded "fit(offset, unsafe { unknown() });"));
     t "mutable actuals are outside deferred affine calls"
@@ -40710,7 +40706,7 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
     t "issue #2017: a while invariant names no binding of the body"
       (expect_type_error "'b' is uninitialized"
          "extern fn next_start(off: usize) -> {0..<64 as usize};
-          fn collect(x: usize) -> u8 !{unsafe} {
+          fn collect(x: usize) -> u8 {
             let mut b: [u8; 64];
             let mut end: usize = 0;
             while (end < 60) {
@@ -40723,7 +40719,7 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
       (expect_type_error "'b' is uninitialized"
          "variant O { N; S({0..<64 as usize}); }
           extern fn next_start(off: usize) -> O;
-          fn collect(x: usize) -> u8 !{unsafe} {
+          fn collect(x: usize) -> u8 {
             let mut b: [u8; 64];
             let mut end: usize = 0;
             while (end < 60) {
@@ -40737,7 +40733,7 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
     t "issue #2017: a for invariant names no binding of the body"
       (expect_type_error "'b' is uninitialized"
          "extern fn next_start(off: usize) -> {0..<64 as usize};
-          fn collect(x: usize) -> u8 !{unsafe} {
+          fn collect(x: usize) -> u8 {
             let mut b: [u8; 64];
             let mut end: usize = 0;
             for k: usize in 0..<15 {
@@ -40749,7 +40745,7 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
     t "issue #2017: a for invariant does not name its own counter"
       (expect_type_error "'b' is uninitialized"
          "extern fn next_end(off: usize) -> {0..<64 as usize};
-          fn collect(x: usize) -> u8 !{unsafe} {
+          fn collect(x: usize) -> u8 {
             let mut b: [u8; 64];
             let mut end: usize = 0;
             for i: usize in 0..<60 {
@@ -41346,7 +41342,7 @@ let definite_init_tests =
       (expect_type_error "the built-in 'assume_init' counts as an `unsafe fn`"
          "fn f(dst: borrow uninit []u8) { assume_init(dst); }");
     t "issue #203: unsafe assume_init discharges a borrow uninit parameter"
-      (expect_ok "fn f(dst: borrow uninit []u8) !{unsafe} { unsafe { assume_init(dst); } }");
+      (expect_ok "fn f(dst: borrow uninit []u8) { unsafe { assume_init(dst); } }");
     t "issue #203: init and uninit stay ordinary identifiers elsewhere"
       (expect_ok "fn f(init: usize, uninit: usize) -> usize { return init + uninit; }");
   ] @
@@ -41546,12 +41542,12 @@ let indexed_reference_tests = [
     (expect_type_error "cannot be returned" {|
       struct Record { words: [usize; 2]; }
       struct Outer { inner: Record; }
-      fn wrong() -> []usize !{unsafe} { let mut value: Outer = unsafe { { { { 11, 13 } } } };
+      fn wrong() -> []usize { let mut value: Outer = unsafe { { { { 11, 13 } } } };
         return value.inner.words[0..<2]; }
     |});
   Alcotest.test_case "raw widened record array slice retains authority" `Quick
     (expect_type_error "cannot be used after" (array_record_loan_fixture ^ {|
-      fn wrong() -> usize !{unsafe} { let guard = array_guard_new(); let record = array_record(guard);
+      fn wrong() -> usize { let guard = array_guard_new(); let record = array_record(guard);
         let raw = record as *ArrayLoanRecord; let words = unsafe { raw.words as []usize };
         array_guard_end(guard); return words[0]; }
     |}));
@@ -41637,18 +41633,18 @@ let indexed_reference_tests = [
       struct GlobalRecord { other: usize; }
       struct LocalRecord { words: [usize; 2]; }
       private let mut record: GlobalRecord;
-      fn probe(input: *LocalRecord) -> usize !{unsafe} {
+      fn probe(input: *LocalRecord) -> usize {
         let record = input; unsafe { record.words[0] = 42; } return unsafe { record.words[0] };
       }|}));
   Alcotest.test_case "ordinary reference widens without an integer mint" `Quick
     (fun () -> ignore (gen_codegen {|
       struct Record { value: usize; }
-      fn probe(record: &mut Record) -> usize !{unsafe} { return unsafe { (record as *Record).value }; }
+      fn probe(record: &mut Record) -> usize { return unsafe { (record as *Record).value }; }
     |}));
 
   Alcotest.test_case "reference widening codegen retains address representation" `Quick
     (fun () -> ignore (gen_codegen (indexed_reference_fixture ^ {|
-      fn probe() -> usize !{unsafe} { let owner = ref_new(); let mut value: usize = 0;
+      fn probe() -> usize { let owner = ref_new(); let mut value: usize = 0;
         { let record = ref_at(owner); let pointer = record as *RefRecord;
           unsafe { pointer.value = 42; } value = unsafe { pointer.value }; }
         ref_end(owner); return value; }|})));
@@ -41738,7 +41734,7 @@ linear view Destination[g: usize];
 fn payload_at(pool: *Arena @ p, live: borrow Live[p, g]) -> *Arena @ g { return &arena_a; }
 fn live_drop(live: sink Live[p, g]) {}
 fn destination_drop(destination: sink Destination[g]) {}
-private fn transfer_allocation(source: borrow Live[&arena_a, g], destination: borrow Destination[g]) -> *Arena @ g !{unsafe, loan_transfer} {
+private fn transfer_allocation(source: borrow Live[&arena_a, g], destination: borrow Destination[g]) -> *Arena @ g !{loan_transfer} {
   return payload_at(&arena_a, source);
 }
 |}
@@ -41762,7 +41758,7 @@ fn wrapped_guard_drop(guard: sink WrappedGuard[l]) {}
 let loan_transfer_tests = [
   Alcotest.test_case "wrapped pool proof transfers through a different domain index" `Quick
     (fun () -> ignore (gen_codegen (wrapped_transfer_fixture ^ {|
-      fn probe(source: LockedWrapper[l, &wrapped_pool], guard: WrappedGuard[l]) -> usize !{unsafe} {
+      fn probe(source: LockedWrapper[l, &wrapped_pool], guard: WrappedGuard[l]) -> usize {
         let mut value: usize = 0;
         { let ptr = wrapper_transfer(source, guard); wrapper_drop(source); value = unsafe { ptr.value }; }
         wrapped_guard_drop(guard); return value;
@@ -41786,24 +41782,24 @@ let loan_transfer_tests = [
 
   Alcotest.test_case "allocation index need not be the source first index" `Quick
     (fun () -> ignore (infer (allocation_transfer_fixture ^ {|
-      fn probe(source: Live[&arena_a, g], destination: Destination[g]) -> usize !{unsafe} {
+      fn probe(source: Live[&arena_a, g], destination: Destination[g]) -> usize {
         let mut value: usize = 0;
         { let ptr = transfer_allocation(source, destination); live_drop(source); value = unsafe { ptr.value }; }
         destination_drop(destination); return value;
       }|})));
   Alcotest.test_case "foreign pool cannot enter the private allocation boundary" `Quick
     (expect_type_error "static value mismatch" (allocation_transfer_fixture ^ {|
-      fn probe(source: borrow Live[&arena_b, g], destination: borrow Destination[g]) !{unsafe} {
+      fn probe(source: borrow Live[&arena_b, g], destination: borrow Destination[g]) {
         let ptr = transfer_allocation(source, destination);
       }|}));
   Alcotest.test_case "wrong generation cannot enter the allocation boundary" `Quick
     (expect_type_error "static value mismatch" (allocation_transfer_fixture ^ {|
-      fn probe(source: borrow Live[&arena_a, 1], destination: borrow Destination[2]) !{unsafe} {
+      fn probe(source: borrow Live[&arena_a, 1], destination: borrow Destination[2]) {
         let ptr = transfer_allocation(source, destination);
       }|}));
   Alcotest.test_case "wrong pool cannot supply the source payload" `Quick
     (expect_type_error "static value mismatch" (allocation_transfer_fixture ^ {|
-      private fn wrong(source: borrow Live[&arena_a, g], destination: borrow Destination[g]) -> *Arena @ g !{unsafe, loan_transfer} {
+      private fn wrong(source: borrow Live[&arena_a, g], destination: borrow Destination[g]) -> *Arena @ g !{loan_transfer} {
         return payload_at(&arena_b, source);
       }|}));
   Alcotest.test_case "stored proof loan dies with the whole holder" `Quick
@@ -41820,7 +41816,7 @@ let loan_transfer_tests = [
     (fun () -> ignore (infer (loan_transfer_struct_fixture ^ {|
         linear struct Holder[g: usize] { private proof: PoolProof[g]; }
         fn held_record(holder: borrow Holder[g]) -> *TransferRecord @ g { return payload(holder.proof); }
-        fn probe(holder: borrow Holder[g]) -> usize !{unsafe} { let ptr = held_record(holder); return unsafe { ptr.value }; }
+        fn probe(holder: borrow Holder[g]) -> usize { let ptr = held_record(holder); return unsafe { ptr.value }; }
       |})));
   Alcotest.test_case "ordinary accessor temporary cannot lose its loan" `Quick
     (expect_type_error "directly tracked authority bindings"
@@ -41831,7 +41827,7 @@ let loan_transfer_tests = [
   Alcotest.test_case "erased transfer lowers to an ordinary pointer return" `Quick
     (fun () ->
       ignore (gen_codegen (loan_transfer_fixture ^ {|
-        fn read(source: borrow PoolLive[g], destination: borrow Running[g]) -> usize !{unsafe} {
+        fn read(source: borrow PoolLive[g], destination: borrow Running[g]) -> usize {
           let ptr = transfer(source, destination);
           unsafe { ptr.value = 121; } return unsafe { ptr.value };
         }|}));
@@ -41855,7 +41851,7 @@ let loan_transfer_tests = [
     (expect_type_error "two borrowed indexed authorities"
       (loan_transfer_fixture ^ {|private fn wrong(source: borrow PoolLive[a], destination: borrow Running[b]) -> *TransferRecord @ a !{loan_transfer} { return payload(source); }|}));
   Alcotest.test_case "source proof can end before transferred loan" `Quick
-    (fun () -> ignore (infer (loan_transfer_fixture ^ {|fn probe() -> usize !{unsafe} { let live = live_new(1); let running = running_new(1); let mut v: usize = 0; { let ptr = transfer(live, running); live_end(live); v = unsafe { ptr.value }; } running_end(running); return v; }|})));
+    (fun () -> ignore (infer (loan_transfer_fixture ^ {|fn probe() -> usize { let live = live_new(1); let running = running_new(1); let mut v: usize = 0; { let ptr = transfer(live, running); live_end(live); v = unsafe { ptr.value }; } running_end(running); return v; }|})));
   Alcotest.test_case "destination consumed before use" `Quick
     (expect_type_error "cannot be used after" (loan_transfer_fixture ^ {|fn probe() -> usize { let live = live_new(1); let running = running_new(1); let ptr = transfer(live, running); live_end(live); running_end(running); return ptr.value; }|}));
   Alcotest.test_case "original alias remains tied to source" `Quick
@@ -41879,7 +41875,7 @@ let loan_transfer_tests = [
       private fn wrapper(running: borrow Running[g], generation: usize @ g) -> *TransferRecord @ g {
         let live = live_new(generation); let ptr = transfer(live, running); live_end(live); return ptr;
       }
-      fn probe() -> usize !{unsafe} { let running = running_new(1); let mut v: usize = 0; { let ptr = wrapper(running, 1); v = unsafe { ptr.value }; } running_end(running); return v; }|})));
+      fn probe() -> usize { let running = running_new(1); let mut v: usize = 0; { let ptr = wrapper(running, 1); v = unsafe { ptr.value }; } running_end(running); return v; }|})));
   Alcotest.test_case "wrapper cannot return unrelated local proof loan" `Quick
     (expect_type_error "cannot be returned" (loan_transfer_fixture ^ {|
       private fn wrapper(running: borrow Running[g], generation: usize @ g) -> *TransferRecord @ g {
@@ -41904,7 +41900,7 @@ let loan_transfer_tests = [
 let witness_change_fixture = {|
   private linear view Current[g: usize];
   private linear view Other[g: usize];
-  private fn mint(generation: usize @ g) -> Current[g] !{unsafe} { return unsafe { view Current[g] }; }
+  private fn mint(generation: usize @ g) -> Current[g] { return unsafe { view Current[g] }; }
   private fn other(generation: usize @ g) -> Other[g] { return view Other[g]; }
   fn end(current: sink Current[g]) {}
   fn other_end(current: sink Other[g]) {}
@@ -42009,11 +42005,11 @@ let witness_change_tests =
         fn changed() -> usize { replace(); return 0; }
         fn probe() { take(Hold::Held(mint(1)), changed()); }|};
     bad "external replacement obeys the same local boundary"
-      {|extern fn foreign() !{changes_witness_Current}; fn probe(current: Current[g]) !{unsafe} { unsafe { foreign(); } end(current); }|};
+      {|extern fn foreign() !{changes_witness_Current}; fn probe(current: Current[g]) { unsafe { foreign(); } end(current); }|};
     good "a loan of an erased witness ends with its last use" {|
       private let mut cell: usize;
       private fn access(current: borrow Current[g]) -> *usize @ g { return &cell; }
-      fn probe() -> usize !{unsafe} {
+      fn probe() -> usize {
         let current = mint(1); let ptr = access(current); let value: usize = unsafe { *ptr };
         end(current); replace(); return value;
       }|};
@@ -42026,7 +42022,7 @@ let witness_change_tests =
     good "erased witness scalar survives replacement" {|
       private let mut cell: usize;
       private fn access(current: borrow Current[g]) -> *usize @ g { return &cell; }
-      fn probe() -> usize !{unsafe} {
+      fn probe() -> usize {
         let current = mint(1); let value: usize = unsafe { *access(current) };
         end(current); replace(); return value;
       }|};
@@ -42044,14 +42040,14 @@ linear view PageOwner[page: usize];
 private let mut machine: Stop;
 private let mut other_machine: Stop;
 private let mut record: Record;
-private fn mint(controller: *Stop @ s) -> Stopped[s] !{unsafe} {
+private fn mint(controller: *Stop @ s) -> Stopped[s] {
     let mut stopped: Stopped[s] = unsafe { { 0 } }; return stopped;
 }
 private fn partial(controller: *Stop @ s) -> Partial[s] {
     let mut stopped: Partial[s] = { 0 }; return stopped;
 }
 private fn physical_resume(controller: *Stop @ s)
-        !{unsafe, changes_witness_Stopped, changes_witness_Partial} { unsafe { controller.word = 0; } }
+        !{changes_witness_Stopped, changes_witness_Partial} { unsafe { controller.word = 0; } }
 private inline fn stopped_end(stopped: sink Stopped[s]) {}
 private inline fn partial_end(stopped: sink Partial[s]) {}
 fn release(stopped: sink Stopped[s], controller: *Stop @ s) {
@@ -42085,7 +42081,7 @@ let stopped_diagnostic_tests =
         }|})));
     Alcotest.test_case "loan scope ends before resume" `Quick
       (fun () -> ignore (infer (stopped_diagnostic_fixture ^ {|
-        fn probe() -> usize !{unsafe} {
+        fn probe() -> usize {
           let stopped = mint(&machine); let mut value: usize = 0;
           { let ptr = diagnostic_loan(stopped); value = unsafe { ptr.value }; }
           release(stopped, &machine); return value;
@@ -42093,7 +42089,7 @@ let stopped_diagnostic_tests =
     Alcotest.test_case "independent page authority survives resume" `Quick
       (fun () -> ignore (infer (stopped_diagnostic_fixture ^ {|
         private fn page_at(owner: borrow PageOwner[p]) -> *Record @ p { return &record; }
-        fn probe(page: borrow PageOwner[p]) -> usize !{unsafe} {
+        fn probe(page: borrow PageOwner[p]) -> usize {
           let stopped = mint(&machine); let ptr = page_at(page);
           release(stopped, &machine); return unsafe { ptr.value };
         }|})));
@@ -42117,7 +42113,7 @@ let stopped_diagnostic_tests =
         release(stopped, &machine); return ptr.value;
       }|};
     good "resume after the last use of a loan" {|
-      fn probe() -> usize !{unsafe} {
+      fn probe() -> usize {
         let stopped = mint(&machine); let ptr = diagnostic_loan(stopped);
         let value = unsafe { ptr.value }; release(stopped, &machine); return value;
       }|};
@@ -42178,9 +42174,9 @@ let infer_production_boot_snapshot code =
     const KERNEL_MAX_CORES: usize = 4;
     struct cpu_authority CpuHere { private id: {0..<KERNEL_MAX_CORES as usize}; }
     struct no_copy AtomicWord { private value: usize; }
-    fn spin_lock(word: &AtomicWord) !{locks, unsafe} {}
-    fn spin_unlock(word: &AtomicWord) !{locks, unsafe} {}
-    fn task_mutex_spin(m: &TaskMutex @ id, owner: usize) !{locks, unsafe} {}
+    fn spin_lock(word: &AtomicWord) !{locks} {}
+    fn spin_unlock(word: &AtomicWord) !{locks} {}
+    fn task_mutex_spin(m: &TaskMutex @ id, owner: usize) !{locks} {}
     fn task_mutex_wake(address: usize) {}
   |} in
   let parse_at file source =
@@ -42247,9 +42243,9 @@ let infer_production_spinlock code =
     const KERNEL_MAX_CORES: usize = 4;
     struct cpu_authority CpuHere { private id: {0..<KERNEL_MAX_CORES as usize}; }
     struct no_copy AtomicWord { private value: usize; }
-    fn spin_lock(word: &AtomicWord) !{locks, unsafe} {}
-    fn spin_unlock(word: &AtomicWord) !{locks, unsafe} {}
-    fn spin_lock_is_held(word: &AtomicWord) -> bool !{unsafe} { return true; }
+    fn spin_lock(word: &AtomicWord) !{locks} {}
+    fn spin_unlock(word: &AtomicWord) !{locks} {}
+    fn spin_lock_is_held(word: &AtomicWord) -> bool { return true; }
     fn preempt_count_add(delta: usize) -> usize { return 1; }
   |} in
   let authority_private = parse_at "kernel/kernel/cpu_authority.tkb"
@@ -42283,7 +42279,7 @@ let production_spinlock_tests =
   [
     Alcotest.test_case "#638 R2: a short hold under a real SpinLock compiles" `Quick
       (fun () -> ignore (infer_production_spinlock (fixture ^ {|
-        fn probe() !{unsafe} {
+        fn probe() {
           let guard = unsafe { spinlock_acquire(&probe_lock) };
           unsafe { probe_short(); }
           spinlock_release(guard, &probe_lock);
@@ -42292,7 +42288,7 @@ let production_spinlock_tests =
       |})));
     bad "#638 R2: sleeping under a real SpinLock guard is refused"
       "while PreemptOff 'guard' is held" (fixture ^ {|
-        fn probe() !{unsafe} {
+        fn probe() {
           let guard = unsafe { spinlock_acquire(&probe_lock) };
           unsafe { probe_sleep(); }
           spinlock_release(guard, &probe_lock);
@@ -42300,8 +42296,8 @@ let production_spinlock_tests =
       |});
     bad "#638 R2: a callee that may sleep is refused under a real SpinLock guard"
       "while PreemptOff 'guard' is held" (fixture ^ {|
-        fn waits() !{unsafe} { unsafe { probe_sleep(); } }
-        fn probe() !{unsafe} {
+        fn waits() { unsafe { probe_sleep(); } }
+        fn probe() {
           let guard = unsafe { spinlock_acquire(&probe_lock) };
           waits();
           spinlock_release(guard, &probe_lock);
@@ -42310,28 +42306,28 @@ let production_spinlock_tests =
     bad "#638 R2: sleeping under a slot wrapper of a real SpinLock guard is refused"
       "while PreemptOff 'guard' is held" (fixture ^ {|
         linear struct WrapGuard[lock: addr] { private held: SpinLockGuard[lock]; }
-        fn wrap_lock(lock: &SpinLock @ a) -> WrapGuard[a] !{unsafe} {
+        fn wrap_lock(lock: &SpinLock @ a) -> WrapGuard[a] {
           let held = unsafe { spinlock_acquire(lock) };
           let mut guard: WrapGuard[a] = { held };
           return guard;
         }
-        fn wrap_unlock(guard: sink WrapGuard[a], lock: &SpinLock @ a) !{unsafe} {
+        fn wrap_unlock(guard: sink WrapGuard[a], lock: &SpinLock @ a) {
           spinlock_release(guard.held, lock);
         }
-        fn probe() !{unsafe} {
+        fn probe() {
           let guard = wrap_lock(&probe_lock);
           unsafe { probe_sleep(); }
           wrap_unlock(guard, &probe_lock);
         }
       |});
     bad "#638 R2: a SpinLock guard cannot be dropped" "linear value 'guard' is never consumed" (fixture ^ {|
-        fn probe() !{unsafe} {
+        fn probe() {
           let guard = unsafe { spinlock_acquire(&probe_lock) };
         }
       |});
     bad "#638 R2: an interrupt handler cannot take a SpinLock" "takes a lock no handler may reach via probe -> spinlock_acquire"
       (fixture ^ {|
-        fn probe() !{interrupt, unsafe} {
+        fn probe() !{interrupt} {
           let guard = unsafe { spinlock_acquire(&probe_lock) };
           spinlock_release(guard, &probe_lock);
         }
@@ -42405,9 +42401,9 @@ let infer_production_retx code =
     declarations in
   let primitives = parse_at "kernel/kernel/cpu_authority.tkb" {|
     struct no_copy AtomicWord { private value: usize; }
-    fn spin_lock(word: &AtomicWord) !{locks, unsafe} {}
-    fn spin_unlock(word: &AtomicWord) !{locks, unsafe} {}
-    fn task_mutex_spin(m: &TaskMutex @ id, owner: usize) !{locks, unsafe} {}
+    fn spin_lock(word: &AtomicWord) !{locks} {}
+    fn spin_unlock(word: &AtomicWord) !{locks} {}
+    fn task_mutex_spin(m: &TaskMutex @ id, owner: usize) !{locks} {}
     fn task_mutex_wake(address: usize) {}
     fn preempt_count_add(value: usize) -> usize { return 1; }
     private fn preempt_off_exit() {}
@@ -42462,7 +42458,7 @@ let production_retx_guard_tests =
         ]);
     Alcotest.test_case "real retransmit guard releases before blocking" `Quick
       (fun () -> ignore (infer_production_retx (prefix ^ {|
-        fn probe() !{unsafe} {
+        fn probe() {
           let guard = retx_lock(&retx_test_mutex);
           retx_unlock(guard, &retx_test_mutex);
           unsafe { retx_test_wait(); }
@@ -42470,7 +42466,7 @@ let production_retx_guard_tests =
       |})));
     bad "real retransmit guard excludes blocking"
       "while PreemptOff 'guard' is held" (prefix ^ {|
-        fn probe() !{unsafe} {
+        fn probe() {
           let guard = retx_lock(&retx_test_mutex);
           unsafe { retx_test_wait(); }
           retx_unlock(guard, &retx_test_mutex);
@@ -42478,7 +42474,7 @@ let production_retx_guard_tests =
       |});
     bad "real retransmit guard excludes interrupt handlers"
       "takes a lock no handler may reach" (prefix ^ {|
-        fn probe() !{interrupt, unsafe} {
+        fn probe() !{interrupt} {
           let guard = retx_lock(&retx_test_mutex);
           retx_unlock(guard, &retx_test_mutex);
         }
@@ -42556,7 +42552,7 @@ let infer_production_stop_boundary ?(clock = false)
     struct Record { value: usize; }
     let mut machine: WorldStop;
     private let mut record: Record;
-    fn mint(controller: *WorldStop @ s) -> WorldStopped[s] !{unsafe} {
+    fn mint(controller: *WorldStop @ s) -> WorldStopped[s] {
       let mut stopped: WorldStopped[s] = unsafe { { 1, 0 } }; return stopped;
     }
     private fn partial(controller: *WorldStop @ s) -> WorldStopPartial[s] {
@@ -42669,7 +42665,7 @@ let production_stop_boundary_tests =
             contains_substring message "contains a live WorldStopped witness") errors)) in
   [
     good "production complete release after scalar copy" {|
-      fn probe() -> usize !{unsafe} {
+      fn probe() -> usize {
         let stopped = mint(&machine); let value = unsafe { loan(stopped).value };
         world_stop_release(stopped, &machine); return value;
       }|};
@@ -42727,11 +42723,11 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
     }
     fn intrusive_pool_inspection_busy(T: type, pool: &mut IntrusivePool(T) @ p) -> bool { return false; }
     fn intrusive_pool_probe_slot_unproven(T: type, pool: &mut IntrusivePool(T) @ p,
-                                         slot: usize) -> IntrusiveSlotProbe[p] !{unsafe} {
+                                         slot: usize) -> IntrusiveSlotProbe[p] {
       return IntrusiveSlotProbe::NoPayload;
     }
     fn intrusive_pool_payload_of(T: type, pool: &mut IntrusivePool(T) @ p,
-                                 slot_view: borrow IntrusiveSlotView[p]) -> *T @ p !{unsafe} {
+                                 slot_view: borrow IntrusiveSlotView[p]) -> *T @ p {
       return &pool.value;
     }
     fn intrusive_view_drop(slot_view: sink IntrusiveSlotView[p]) {}
@@ -42771,7 +42767,7 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
     fn cpu_id() -> usize { return 0; }
     fn counter_read() -> u64 { return 0; }
     fn counter_frequency() -> u64 { return 1; }
-    fn platform_world_stop_notify(mask: usize, owner: usize, debug: bool) !{unsafe} {}
+    fn platform_world_stop_notify(mask: usize, owner: usize, debug: bool) {}
   |} in
   let types = ["WorldStop"; "WorldStopped"; "WorldStopPartial";
     "CpuParticipants"; "MachineStopped"; "CpuStart"; "MachineStopPartial"] in
@@ -42850,7 +42846,7 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
     private let mut record_pool: IntrusivePool(Record);
     linear struct ProcessRunGuard[g: addr] { private flags: usize; }
     private fn guard_end(guard: sink ProcessRunGuard[g]) {}
-    private fn guard_new(controller: *WorldStop @ g) -> ProcessRunGuard[g] !{unsafe} {
+    private fn guard_new(controller: *WorldStop @ g) -> ProcessRunGuard[g] {
       let mut guard: ProcessRunGuard[g] = unsafe { { 0 } }; return guard;
     }
     fn inspect(stopped: borrow MachineStopped[&kernel_world_stop]) -> usize { return 1; }
@@ -42894,7 +42890,7 @@ let production_nic_rx_look_tests =
   List.concat_map (fun file -> [
     Alcotest.test_case (file ^ ": full stop admits the look") `Quick (fun () ->
       ignore (infer_production_machine_boundary (signature_of file ^ {|
-        fn probe() !{unsafe} { match world_stop_machine_begin(20) {
+        fn probe() { match world_stop_machine_begin(20) {
           MachineStopResult::Busy => {}
           MachineStopResult::Partial(partial) => { machine_stop_partial_release(partial, &kernel_world_stop); }
           MachineStopResult::Complete(stopped) => {
@@ -42904,10 +42900,10 @@ let production_nic_rx_look_tests =
         } }
       |})));
     expect_rejected file "look with no stop" "argument" {|
-      fn probe() !{unsafe} { let state = kernel_net_rx_frame_pending(); }
+      fn probe() { let state = kernel_net_rx_frame_pending(); }
     |};
     expect_rejected file "look under a subset stop" "MachineStopped" {|
-      fn probe() !{unsafe} { match world_stop_begin(&kernel_world_stop, 1, 20) {
+      fn probe() { match world_stop_begin(&kernel_world_stop, 1, 20) {
         WorldStopResult::Busy => {}
         WorldStopResult::Partial(partial) => { world_stop_partial_release(partial, &kernel_world_stop); }
         WorldStopResult::Complete(stopped) => {
@@ -42932,7 +42928,7 @@ let production_machine_boundary_tests =
           Alcotest.failf "expected %s, received %s" message
             (String.concat "; " (List.map snd errors))) in
   let full body = {|
-    fn probe() !{unsafe} { match world_stop_machine_begin(20) {
+    fn probe() { match world_stop_machine_begin(20) {
       MachineStopResult::Busy => {}
       MachineStopResult::Partial(partial) => { machine_stop_partial_release(partial, &kernel_world_stop); }
       MachineStopResult::Complete(stopped) => {
@@ -43182,7 +43178,7 @@ let runtime_bounds_tests =
       if (k < n) { k = n; return bounded(n, k); } return 0; }|});
     bad "shadowed scalar is rejected" (bounded ^ {|fn bad(n: usize, k: usize) -> usize {
       if (k < n) { let k: usize = n; return bounded(n, k); } return 0; }|});
-    bad "escaped scalar alias invalidates proof" (bounded ^ {|fn change(p: *usize) !{unsafe} { unsafe { *p = 100; } }
+    bad "escaped scalar alias invalidates proof" (bounded ^ {|fn change(p: *usize) { unsafe { *p = 100; } }
       fn bad(n: usize, k: usize) -> usize {
         let p: *usize = &k;
         if (k < n) { change(p); return bounded(n, k); } return 0; }|});
@@ -43228,7 +43224,7 @@ let runtime_bounds_tests =
       }|});
     Alcotest.test_case "previously escaped slice alias retains bounds check" `Quick
       (expect_trap_sites 1 {|
-        fn replace(p: *[]usize, shorter: []usize) !{unsafe} { unsafe { *p = shorter; } }
+        fn replace(p: *[]usize, shorter: []usize) { unsafe { *p = shorter; } }
         fn bad(data: []usize, index: usize) -> usize {
           let alias: *[]usize = &data;
           if (index < data.len) {
@@ -43237,7 +43233,7 @@ let runtime_bounds_tests =
         }|});
     Alcotest.test_case "escaped slice alias also invalidates loop evidence" `Quick
       (expect_trap_sites 1 {|
-        fn replace(p: *[]usize, shorter: []usize) !{unsafe} { unsafe { *p = shorter; } }
+        fn replace(p: *[]usize, shorter: []usize) { unsafe { *p = shorter; } }
         fn bad(data: []usize) -> usize {
           let alias: *[]usize = &data;
           for index: usize in 0..<data.len {
@@ -43246,7 +43242,7 @@ let runtime_bounds_tests =
         }|});
     Alcotest.test_case "escaped slice alias invalidates early-return endpoint" `Quick
       (expect_trap_sites 1 {|
-        fn replace(p: *[]usize, shorter: []usize) !{unsafe} { unsafe { *p = shorter; } }
+        fn replace(p: *[]usize, shorter: []usize) { unsafe { *p = shorter; } }
         fn bad(data: []usize, endpoint: usize) -> usize {
           let alias: *[]usize = &data;
           if (endpoint > data.len) { return 0; }
@@ -43376,7 +43372,7 @@ let cpu_authority_initialization_tests =
     struct per_cpu Store738 { value: usize; }
     private let mut stores738: [Store738; 2];
     fn read738(cpu: Cpu738) -> usize { return stores738[cpu].value; }
-    private fn mint738(id: {0..<2 as usize}) -> Cpu738 !{unsafe} {
+    private fn mint738(id: {0..<2 as usize}) -> Cpu738 {
       let mut cpu: Cpu738 = unsafe { { id } }; return cpu;
     }" in
   let bad title body = Alcotest.test_case title `Quick
@@ -43393,7 +43389,7 @@ let cpu_authority_initialization_tests =
     bad "nested branch" "fn bad738(flag: bool) {
       if (flag) { let mut cpu: Cpu738; } else { let mut cpu: Cpu738; }
     }";
-    bad "unsafe does not mint" "fn bad738() !{unsafe} {
+    bad "unsafe does not mint" "fn bad738() {
       unsafe { let mut cpu: Cpu738; }
     }";
     bad "inferred type is checked after constraints" "fn bad738() -> usize {
@@ -43525,7 +43521,7 @@ let preempt_off_tests =
   let mint = "struct cpu_authority Cpu638 { private id: {0..<2 as usize}; }
     struct per_cpu Store638 { value: usize; }
     private let mut stores638: [Store638; 2];
-    private fn preempt_off_enter() -> Cpu638 !{unsafe} {
+    private fn preempt_off_enter() -> Cpu638 !{} {
       let mut cpu: Cpu638 = unsafe { { 0 } }; return cpu;
     }
     private fn preempt_off_exit() { }
@@ -43540,21 +43536,21 @@ let preempt_off_tests =
   [
     bad "block refuses no_handler_lock (#1350)" "may block via"
       "extern fn short1350() !{no_handler_lock};
-       fn bad1350() !{unsafe} { preempt_off (cpu) { unsafe { short1350(); } } }";
+       fn bad1350() { preempt_off (cpu) { unsafe { short1350(); } } }";
     bad "interrupt root refuses no_handler_lock (#1350)" "short1350"
       "extern fn short1350() !{no_handler_lock};
-       fn bad1350() !{interrupt, unsafe} { unsafe { short1350(); } }";
+       fn bad1350() !{interrupt} { unsafe { short1350(); } }";
     bad "bare contract refuses no_handler_lock (#1350)" "short1350"
       "extern fn short1350() !{no_handler_lock};
-       fn helper1350() !{unsafe} { unsafe { short1350(); } }
+       fn helper1350() { unsafe { short1350(); } }
        fn bad1350() !{} { helper1350(); }";
     good "ordinary code reaches no_handler_lock (#1350)"
       "extern fn short1350() !{no_handler_lock};
-       fn good1350() !{unsafe} { unsafe { short1350(); } }";
+       fn good1350() { unsafe { short1350(); } }";
     good "block mints the authority for per-CPU access" "fn good638() {
       preempt_off (cpu) { bump638(cpu); }
     }";
-    good "blocking outside the block is allowed" "fn good638() !{unsafe} {
+    good "blocking outside the block is allowed" "fn good638() {
       preempt_off (cpu) { bump638(cpu); }
       unsafe { sleep638(); }
     }";
@@ -43580,7 +43576,7 @@ let preempt_off_tests =
            }
          }"));
     Alcotest.test_case "a span ended before a noreturn resume compiles" `Quick
-      (fun () -> ignore (infer (span1323 ^ "fn good1323(flag: bool) !{unsafe} {
+      (fun () -> ignore (infer (span1323 ^ "fn good1323(flag: bool) {
            match choose1323(flag) {
              Switch1323::Stay => {}
              Switch1323::Switch(span) => { span_end(span); unsafe { resume1323(); } }
@@ -43599,13 +43595,13 @@ let preempt_off_tests =
          }"));
     bad "direct blocking call inside the block"
       "preempt_off block in function 'bad638' may block via sleep638"
-      "fn bad638() !{unsafe} { preempt_off (cpu) { bump638(cpu); unsafe { sleep638(); } } }";
+      "fn bad638() { preempt_off (cpu) { bump638(cpu); unsafe { sleep638(); } } }";
     bad "blocking reached through a callee given the authority"
       "may block via deep638 -> sleep638"
-      "fn deep638(cpu: Cpu638) !{unsafe} { bump638(cpu); unsafe { sleep638(); } }
+      "fn deep638(cpu: Cpu638) { bump638(cpu); unsafe { sleep638(); } }
        fn bad638() { preempt_off (cpu) { deep638(cpu); } }";
     bad "blocking in a nested block" "may block via sleep638"
-      "fn bad638(flag: bool) !{unsafe} {
+      "fn bad638(flag: bool) {
          preempt_off (cpu) { if (flag) { while (flag) { unsafe { sleep638(); } } } }
        }";
     bad "indirect call with unknown effects"
@@ -43619,15 +43615,15 @@ let preempt_off_tests =
     (* GitHub issue #1008 s2: a mint in the authority file is private. *)
     Alcotest.test_case "a public CpuHere mint in the mint file is refused" `Quick
       (expect_type_error "returns the CPU authority and must be `private`"
-        (mint ^ "fn counterfeit638() -> Cpu638 !{unsafe} { let mut c: Cpu638 = unsafe { { 0 } }; return c; }"));
+        (mint ^ "fn counterfeit638() -> Cpu638 { let mut c: Cpu638 = unsafe { { 0 } }; return c; }"));
     Alcotest.test_case "a private(M) CpuHere mint in the mint file is accepted" `Quick
       (fun () -> ignore (infer_files ["mint638.tkb",
-        mint ^ "private(prof) fn granted638() -> Cpu638 !{unsafe} { let mut c: Cpu638 = unsafe { { 0 } }; return c; }"]));
+        mint ^ "private(prof) fn granted638() -> Cpu638 { let mut c: Cpu638 = unsafe { { 0 } }; return c; }"]));
     Alcotest.test_case "the authority cannot escape a block by return, even in the mint file" `Quick
       (expect_type_error "function 'escape638' cannot return the CPU authority"
         (mint ^ "private fn escape638() -> Cpu638 { preempt_off (cpu) { return cpu; } }"));
     Alcotest.test_case "a block lowers through the mint to per-CPU access" `Quick
-      (expect_codegen_ok (mint ^ "fn good638(flag: bool) -> usize !{unsafe} {
+      (expect_codegen_ok (mint ^ "fn good638(flag: bool) -> usize {
         preempt_off (cpu) {
           if (flag) { return stores638[cpu].value; }
           bump638(cpu);
@@ -43699,8 +43695,8 @@ let preempt_off_tests =
       "fn bad638() { preempt_off (cpu) { } else { bump638(cpu); } }";
     bad "blocking in the region of a fallible block is still refused"
       "may block via sleep638"
-      "fn bad638() !{unsafe} { preempt_off (cpu) { unsafe { sleep638(); } } else { } }";
-    good "the else arm may block: it is not a region" "fn good638() !{unsafe} {
+      "fn bad638() { preempt_off (cpu) { unsafe { sleep638(); } } else { } }";
+    good "the else arm may block: it is not a region" "fn good638() {
       preempt_off (cpu) { bump638(cpu); } else { unsafe { sleep638(); } }
     }";
     bad "the availability test cannot be called directly"
@@ -43816,7 +43812,7 @@ let private_default_construction_tests =
       let mut frame: Frame735[3] = mint735(1, 3);
       let forged = default735(frame); use735(forged);
     }";
-    bad "nested unsafe declaration" "fn bad735(g: usize @ p) !{unsafe} {
+    bad "nested unsafe declaration" "fn bad735(g: usize @ p) {
       unsafe { { let mut frame: Frame735[p]; } }
     }";
     bad "shadowing keeps declaration identity" "fn bad735(g: usize @ p) {
@@ -43875,15 +43871,15 @@ let struct_pointer_cast_tests =
     bad "AtomicWord element is not a raw pointer"
       "fn bad1488() -> *u8 { return words1488[0] as *u8; }";
     bad "unsafe does not turn AtomicWord into an address"
-      "fn bad1488() -> *u8 !{unsafe} { return unsafe { words1488[0] as *u8 }; }";
+      "fn bad1488() -> *u8 { return unsafe { words1488[0] as *u8 }; }";
     bad "plain struct element is not a raw pointer"
       "fn bad1488() -> *u8 { return rows1488[0] as *u8; }";
     bad "unsafe does not turn plain struct into an address"
-      "fn bad1488() -> *u8 !{unsafe} { return unsafe { rows1488[0] as *u8 }; }";
+      "fn bad1488() -> *u8 { return unsafe { rows1488[0] as *u8 }; }";
     bad "AtomicWord cannot supply an aligned raw pointer"
-      "fn bad1488() -> *align(8) u8 !{unsafe} { return unsafe { words1488[0] as *align(8) u8 }; }";
+      "fn bad1488() -> *align(8) u8 { return unsafe { words1488[0] as *align(8) u8 }; }";
     bad "plain struct cannot supply an aligned raw pointer"
-      "fn bad1488() -> *align(8) u8 !{unsafe} { return unsafe { rows1488[0] as *align(8) u8 }; }";
+      "fn bad1488() -> *align(8) u8 { return unsafe { rows1488[0] as *align(8) u8 }; }";
     bad "plain struct parameter is not an address"
       "fn bad1488(row: CastPlain1488) -> *u8 { return row as *u8; }";
     Alcotest.test_case "struct cast diagnostic locates the source expression" `Quick
@@ -43896,9 +43892,9 @@ fn bad1488() -> *u8 {
 |ess});
     Alcotest.test_case "explicit atomic load and cell address codegen" `Quick
       (expect_codegen_ok (globals ^ {|
-        fn loaded1488() -> *u8 !{unsafe} { let address: usize = atomic_word_load(&words1488[0]); return unsafe { address as *u8 }; }
+        fn loaded1488() -> *u8 { let address: usize = atomic_word_load(&words1488[0]); return unsafe { address as *u8 }; }
         fn cell1488() -> *AtomicWord { return &words1488[0]; }
-        fn cell_bytes1488() -> *u8 !{unsafe} { return unsafe { (&words1488[0]) as *u8 }; }
+        fn cell_bytes1488() -> *u8 { return unsafe { (&words1488[0]) as *u8 }; }
         fn plain1488() -> *CastPlain1488 { return &rows1488[0]; }
       |}));
     Alcotest.test_case "struct pointers references arrays slices and enums still codegen" `Quick
@@ -43907,11 +43903,11 @@ fn bad1488() -> *u8 {
         enum CastCode1488: u8 { One = 1; }
         fn pointer1488(p: *CastPlain1488) -> *u8 { return p as *u8; }
         fn aligned1488(p: *align(8) CastPlain1488) -> *u8 { return p as *u8; }
-        fn shared1488(r: &CastPlain1488) -> *CastPlain1488 !{unsafe} { return unsafe { r as *CastPlain1488 }; }
+        fn shared1488(r: &CastPlain1488) -> *CastPlain1488 { return unsafe { r as *CastPlain1488 }; }
         fn exclusive1488(r: &mut CastPlain1488) -> *CastPlain1488 { return r as *CastPlain1488; }
         fn array1488() -> *CastPlain1488 { return rows1488 as *CastPlain1488; }
         fn overlay1488(s: [u8; 4..]) -> *CastPacked1488 { return s as *CastPacked1488; }
-        fn enum1488(code: CastCode1488) -> *u8 !{unsafe} { return unsafe { (code as usize) as *u8 }; }
+        fn enum1488(code: CastCode1488) -> *u8 { return unsafe { (code as usize) as *u8 }; }
       |}));
     Alcotest.test_case "enum keeps its own direct-pointer diagnostic" `Quick
       (expect_type_error "cannot cast enum" {|
@@ -43995,7 +43991,7 @@ let stopped_store_tests =
     Alcotest.test_case "borrowed stop cannot be consumed before a store" `Quick
       (expect_type_error "borrow" (base ^
         "extern fn drop1159(stopped: sink MachineStopped[&controller1159]); " ^
-        "fn bad1159(" ^ ordinary ^ ") !{unsafe} { unsafe { drop1159(stopped); } " ^
+        "fn bad1159(" ^ ordinary ^ ") { unsafe { drop1159(stopped); } " ^
         "stopped_store(stopped, store1159[core].word, 1); }"));
     Alcotest.test_case "stop does not grant private field access" `Quick
       (expect_type_error_files "is private to" [
@@ -44064,7 +44060,7 @@ let stopped_store_tests =
       "stopped_store(stopped, store1159[core].word, 1); store1159[core].word = 2;";
     Alcotest.test_case "unsafe keeps dynamic destination bounds" `Quick
       (expect_trap_sites 2 (base ^ "fn unsafe_checked1159(" ^ guard ^
-        ", core: usize, slot: usize, p: *usize) !{unsafe} {
+        ", core: usize, slot: usize, p: *usize) {
           unsafe { let observed = *p;
             stopped_store(stopped, store1159[core].inner.flags[slot], observed as u8);
           }
@@ -44094,7 +44090,7 @@ let immutable_global_array_tests =
         "fn bad1489() { if (true) { let mut bytes1489: [u8; 1]; bytes1489[0] = 0; } bytes1489[0] = 7; }"));
     Alcotest.test_case "raw parameter cannot receive immutable decay" `Quick
       (expect_type_error "immutable global array" (root ^
-        "extern fn raw1489(p: *u8); fn bad1489() !{unsafe} { unsafe { raw1489(bytes1489); } }"));
+        "extern fn raw1489(p: *u8); fn bad1489() { unsafe { raw1489(bytes1489); } }"));
     bad "bare decay cannot export writable pointer" "immutable global array"
       "let pointer: *u8 = bytes1489;";
     bad "element address cannot export writable pointer" "immutable global array"
@@ -44215,7 +44211,7 @@ let readonly_literal_tests =
     bad "byte literal rejects element store" "let s = bs\"abc\"; s[0] = 120;";
     bad "string slice rejects element store" "let s = \"abc\" as []u8; s[1] = 120;";
     Alcotest.test_case "unsafe does not permit a literal slice store" `Quick
-      (expect_type_error "readonly" "fn bad729(index: usize) !{unsafe} {
+      (expect_type_error "readonly" "fn bad729(index: usize) {
         let s = bs\"abc\"; unsafe { s[index] = 120; }
       }");
     bad "alias retains readonly access" "let s = bs\"abc\"; let alias = s; alias[0] = 120;";
@@ -44656,7 +44652,7 @@ let guarded_protocol =
             let mut m1159a: Lock1159a;\n\
             let mut other1159a: Lock1159a;\n\
             linear struct G1159a[lock: addr] { private held: usize; }\n\
-            fn g1159a_take() -> G1159a[&m1159a] !{unsafe} { let mut g: G1159a[&m1159a] = unsafe { { 1 } }; return g; }\n\
+            fn g1159a_take() -> G1159a[&m1159a] { let mut g: G1159a[&m1159a] = unsafe { { 1 } }; return g; }\n\
             fn g1159a_give(g: sink G1159a[&m1159a]) { let h: usize = g.held; }\n\
             struct St1159a { private seen: usize guarded_by(m1159a); }\n\
             private let mut st1159a: St1159a;"
@@ -44683,10 +44679,10 @@ let token_protocol =
        ~by:"observe reset(Unconfirmed[req], confirmation: sink ResetConfirmation[&space])"
   |> replace_once ~sub:"private let mut space: usize = 1;"
        ~by:"private linear struct ResetConfirmation[device: addr] { private observed: usize; }\n\
-            fn reset_observed() -> ResetConfirmation[&space] !{unsafe} { let mut c: ResetConfirmation[&space] = unsafe { { 1 } }; return c; }\n\
+            fn reset_observed() -> ResetConfirmation[&space] { let mut c: ResetConfirmation[&space] = unsafe { { 1 } }; return c; }\n\
             private let mut space: usize = 1;"
   |> replace_once ~sub:"fn reset(s: borrow Ring_Unconfirmed[b, o, n, r]) -> Ring_reset_Raw {"
-       ~by:"fn reset(s: borrow Ring_Unconfirmed[b, o, n, r], confirmation: sink ResetConfirmation[&space]) -> Ring_reset_Raw !{unsafe} {\n\
+       ~by:"fn reset(s: borrow Ring_Unconfirmed[b, o, n, r], confirmation: sink ResetConfirmation[&space]) -> Ring_reset_Raw {\n\
             let observed: usize = confirmation.observed;"
   |> replace_once ~sub:"private let mut space: usize = 1;" ~by:"let mut space: usize = 1;"
 
@@ -45020,7 +45016,7 @@ protocol Rx[inst: usize] retains region(u8)[b, BUF] rx {
     model cells 2;
 }
 private let mut doorbell: usize = 0;
-fn post(s: borrow Rx_Posted[b, o, 64, r]) !{unsafe} {
+fn post(s: borrow Rx_Posted[b, o, 64, r]) {
     let mut span: DmaDeviceSpan = Rx_Posted_span(s);
     doorbell = unsafe { dma_span_address(span) };
 }
@@ -45130,7 +45126,7 @@ struct Slot {
 }
 private let mut slot: Slot;
 linear struct SlotGuard[lock: addr] { private flags: usize; }
-fn slot_lock(mutex: *i32 @ lock) -> SlotGuard[lock] !{unsafe} {
+fn slot_lock(mutex: *i32 @ lock) -> SlotGuard[lock] {
     let mut guard: SlotGuard[lock] = unsafe { { 0 } };
     return guard;
 }
@@ -45505,7 +45501,7 @@ let device_protocol_tests = [
        "struct type mismatch: Rx_Posted vs Rx_Ready");
   Alcotest.test_case "device protocol: a publishing lowering takes the device state" `Quick
     (expect_device_error ~in_proto:true
-       ~sub:"fn post(s: borrow Rx_Posted[b, o, 64, r]) !{unsafe} {\n\
+       ~sub:"fn post(s: borrow Rx_Posted[b, o, 64, r]) {\n\
              \    let mut span: DmaDeviceSpan = Rx_Posted_span(s);\n\
              \    doorbell = unsafe { dma_span_address(span) };\n}"
        ~by:"fn post(s: borrow Rx_Ready[b, o, 64]) {}"
@@ -45682,7 +45678,7 @@ linear struct Tok[n: usize] { private id: usize @ n; }
 fn tok() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }
 fn drop(t: sink Tok[n]) { let i = t.id; }
 linear struct Held[b: addr, o: usize] { private ready: Tx_Ready[b, o, 1]; private tok: Tok[1]; }
-fn hold(ready: Tx_Ready[b, o, 1]) -> Held[b, o] !{unsafe} {
+fn hold(ready: Tx_Ready[b, o, 1]) -> Held[b, o] {
     let mut h: Held[b, o] = unsafe { { ready, tok() } };
     return h;
 }
@@ -46015,7 +46011,7 @@ fn tab_reclaim(s: borrow Tab_Live[b, o, 8, r]) {}
 |}
 
 let live_table_use = {|
-fn put(live: borrow Tab_Live[b, o, 8, r], i: {0..<8 as usize}, at: usize) !{unsafe} {
+fn put(live: borrow Tab_Live[b, o, 8, r], i: {0..<8 as usize}, at: usize) {
     let mut slot: Slot = unsafe { { at } };
     Tab_Live_store(live, i, slot);
 }
@@ -46494,25 +46490,25 @@ fn pick(s: Slot) -> usize { if (s == 0) { return 1; } return s.word; }");
 let function_value_effect_tests =
   let prefix =
     "fn wait1493() !{may_block} {}\n\
-     fn hidden1493(c: u8) !{unsafe} { wait1493(); }\n" in
+     fn hidden1493(c: u8) !{may_block} { wait1493(); }\n" in
   let reject name body = Alcotest.test_case name `Quick
     (expect_type_error "destination contract does not allow"
       (prefix ^ body)) in
   let accept name body = Alcotest.test_case name `Quick (expect_ok body) in
   [
     reject "direct actual UART-shaped registration"
-      "fn install1493(cb: fn !{unsafe}(u8) -> void) {}
+      "fn install1493(cb: fn !{}(u8) -> void) {}
        fn probe1493() { install1493(hidden1493); }";
     reject "inferred local alias"
       "fn probe1493() { let alias = hidden1493;
-         let callback: fn !{unsafe}(u8) -> void = alias; }";
+         let callback: fn !{}(u8) -> void = alias; }";
     reject "mutable inferred alias replacement cannot hide effects"
-      "fn safe1493(c: u8) !{unsafe} {}
+      "fn safe1493(c: u8) !{} {}
        fn probe1493() { let mut alias = safe1493; alias = hidden1493;
-         let callback: fn !{unsafe}(u8) -> void = alias; }";
+         let callback: fn !{}(u8) -> void = alias; }";
     Alcotest.test_case "inferred alias call retains actual IRQ effects" `Quick
       (expect_type_error "may block via"
-        (prefix ^ "fn probe1493() !{interrupt, unsafe} {
+        (prefix ^ "fn probe1493() !{interrupt} {
            let alias = hidden1493; alias(0); }"));
     Alcotest.test_case "inferred alias with unknown row stays unknown in IRQ" `Quick
       (expect_type_error "unknown effects"
@@ -46529,62 +46525,62 @@ let function_value_effect_tests =
          alias = hidden1493; alias(0); }");
     Alcotest.test_case "same hidden mutable alias remains blocking in IRQ" `Quick
       (expect_type_error "may block via"
-        (prefix ^ "fn probe1493() !{interrupt, unsafe} { let mut alias = hidden1493;
+        (prefix ^ "fn probe1493() !{interrupt} { let mut alias = hidden1493;
            alias = hidden1493; alias(0); }"));
     accept "snapshot and replacement conform to the actual initial row"
       "fn locked1493() !{locks} {}
-       fn broad1493() !{unsafe} { locked1493(); }
-       fn narrow1493() !{unsafe} {}
+       fn broad1493() !{locks} { locked1493(); }
+       fn narrow1493() !{} {}
        fn probe1493() { let mut alias = broad1493; let snapshot = alias;
-         alias = narrow1493; let callback: fn !{locks, unsafe}() -> void = snapshot; }";
+         alias = narrow1493; let callback: fn !{locks}() -> void = snapshot; }";
     accept "written source row conforms to the actual inferred destination"
-      (prefix ^ "fn probe1493(cb: fn !{may_block, unsafe}(u8) -> void) {
+      (prefix ^ "fn probe1493(cb: fn !{may_block}(u8) -> void) {
          let mut alias = hidden1493; alias = cb; }");
     accept "unknown reachable inferred initial row stays unknown in ordinary code"
       "fn first1493() {} let mut opaque1493: fn() -> void = first1493;
-       fn hidden1493() !{unsafe} { opaque1493(); }
+       fn hidden1493() !{may_block} { opaque1493(); }
        fn probe1493() { let mut alias = hidden1493; alias = hidden1493; alias(); }";
     reject "branch assignment cannot exceed the actual initial row"
-      "fn safe1493(c: u8) !{unsafe} {}
+      "fn safe1493(c: u8) !{} {}
        fn probe1493(choose: bool) { let mut alias = safe1493;
          if (choose) { alias = hidden1493; } else { alias = safe1493; } }";
     reject "tuple alias retains the actual function source"
       "fn probe1493() { let (callback, number) = (hidden1493, 0);
-         let stored: fn !{unsafe}(u8) -> void = callback; }";
+         let stored: fn !{}(u8) -> void = callback; }";
     reject "let-match initial row cannot hide a wider alternative"
-      "fn safe1493(c: u8) !{unsafe} {}
+      "fn safe1493(c: u8) !{} {}
        fn probe1493(choose: i32) { let callback = match choose {
          0 => { safe1493 } _ => { hidden1493 }
        }; }";
     accept "let-match initial actual row admits a narrower alternative"
-      (prefix ^ "fn safe1493(c: u8) !{unsafe} {}
+      (prefix ^ "fn safe1493(c: u8) !{} {}
        fn probe1493(choose: i32) { let callback = match choose {
          0 => { hidden1493 } _ => { safe1493 }
-       }; let stored: fn !{may_block, unsafe}(u8) -> void = callback; }");
+       }; let stored: fn !{may_block}(u8) -> void = callback; }");
     Alcotest.test_case "let-match admitted source union stays blocking in IRQ" `Quick
       (expect_type_error "may block via"
-        (prefix ^ "fn safe1493(c: u8) !{unsafe} {}
-         fn probe1493(choose: i32) !{interrupt, unsafe} { let callback = match choose {
+        (prefix ^ "fn safe1493(c: u8) !{} {}
+         fn probe1493(choose: i32) !{interrupt} { let callback = match choose {
            0 => { hidden1493 } _ => { safe1493 }
          }; callback(0); }"));
     Alcotest.test_case "effect obligations reset after a failed compilation" `Quick
       (fun () ->
         expect_type_error "destination contract does not allow"
-          (prefix ^ "fn probe1493() { let callback: fn !{unsafe}(u8) -> void = hidden1493; }") ();
+          (prefix ^ "fn probe1493() { let callback: fn !{}(u8) -> void = hidden1493; }") ();
         expect_ok "fn hidden1493(c: u8) !{} {}
-          fn probe1493() { let callback: fn !{unsafe}(u8) -> void = hidden1493; }" ());
+          fn probe1493() { let callback: fn !{}(u8) -> void = hidden1493; }" ());
     Alcotest.test_case "inferred writable pointer rows use actual invariance" `Quick
       (expect_type_error "invariant behind writable pointers"
-        (prefix ^ "fn safe1493(c: u8) !{unsafe} {}
-         fn probe1493() !{interrupt, unsafe} {
+        (prefix ^ "fn safe1493(c: u8) !{} {}
+         fn probe1493() !{interrupt} {
            let mut broad = hidden1493; let mut narrow = safe1493;
            let mut alias = &broad; alias = &narrow;
            unsafe { *alias = hidden1493; } narrow(0); }"));
     Alcotest.test_case "nested function rows retain actual writable invariance" `Quick
       (expect_type_error "invariant behind writable pointers"
         "fn wait1493() !{may_block} {}
-         fn broad1493(cb: fn !{unsafe}(u8) -> void) !{unsafe} { wait1493(); }
-         fn narrow1493(cb: fn !{unsafe}(u8) -> void) !{unsafe} {}
+         fn broad1493(cb: fn !{}(u8) -> void) !{locks} { wait1493(); }
+         fn narrow1493(cb: fn !{}(u8) -> void) !{} {}
          fn probe1493() { let mut broad = broad1493; let mut narrow = narrow1493;
            let mut alias = &broad; alias = &narrow; }");
     Alcotest.test_case "multi-level pointers remain rejected structurally" `Quick
@@ -46593,25 +46589,25 @@ let function_value_effect_tests =
            let mut pointer = &callback; let nested = &pointer; }"));
     Alcotest.test_case "nested written callback rows remain invariant" `Quick
       (expect_type_error "invariant behind writable pointers"
-        "fn first1493(cb: fn !{}() -> void) !{unsafe} {}
-         fn second1493(cb: fn !{may_block}() -> void) !{unsafe} {}
+        "fn first1493(cb: fn !{}() -> void) !{} {}
+         fn second1493(cb: fn !{may_block}() -> void) !{} {}
          fn probe1493() { let mut first = first1493; let mut second = second1493;
            let mut alias = &first; alias = &second; }");
     Alcotest.test_case "array storage enforces its actual element contract" `Quick
       (expect_type_error "destination contract does not allow"
         (prefix ^ "fn probe1493() {
-           let mut array: [fn !{unsafe}(u8) -> void; 1] = { hidden1493 }; }"));
+           let mut array: [fn !{}(u8) -> void; 1] = { hidden1493 }; }"));
     accept "equal actual inferred rows admit writable pointer aliases"
       (prefix ^ "fn other1493(c: u8) !{may_block} { wait1493(); }
-       fn probe1493() !{unsafe} { let mut first = hidden1493; let mut second = other1493;
+       fn probe1493() { let mut first = hidden1493; let mut second = other1493;
          let mut alias = &first; alias = &second; unsafe { *alias = hidden1493; } }");
     accept "actual inferred row matches a written writable pointer row"
       (prefix ^ "fn probe1493() { let mut callback = hidden1493;
-         let alias: *fn !{may_block, unsafe}(u8) -> void = &callback; }");
+         let alias: *fn !{may_block}(u8) -> void = &callback; }");
     Alcotest.test_case "valid array contracts and indirect call erase through LLVM" `Quick
       (expect_codegen_ok
         (prefix ^ "fn probe1493() {
-           let mut array: [fn !{may_block, unsafe}(u8) -> void; 1] = { hidden1493 };
+           let mut array: [fn !{may_block}(u8) -> void; 1] = { hidden1493 };
            let callback = array[0]; callback(0); }"));
     Alcotest.test_case "failed unification discards only its deferred effects" `Quick
       (fun () ->
@@ -46629,46 +46625,49 @@ let function_value_effect_tests =
           Alcotest.(check bool) "earlier successful obligations survive unchanged"
             true (!(Types.function_effect_obligations) == before)));
     reject "explicit local initializer"
-      "fn probe1493() { let callback: fn !{unsafe}(u8) -> void = hidden1493; }";
+      "fn probe1493() { let callback: fn !{}(u8) -> void = hidden1493; }";
     reject "mutable local assignment"
-      "fn probe1493() { let mut callback: fn !{unsafe}(u8) -> void;
+      "fn probe1493() { let mut callback: fn !{}(u8) -> void;
          callback = hidden1493; }";
     reject "global aggregate initializer before function inference"
-      "struct GlobalSlot1493 { callback: fn !{unsafe}(u8) -> void; }
+      "struct GlobalSlot1493 { callback: fn !{}(u8) -> void; }
        let mut slot1493: GlobalSlot1493 = { hidden1493 };";
     reject "global storage through inferred alias"
-      "fn first1493(c: u8) !{unsafe} {}
-       let mut callback1493: fn !{unsafe}(u8) -> void = first1493;
+      "fn first1493(c: u8) !{} {}
+       let mut callback1493: fn !{}(u8) -> void = first1493;
        fn probe1493() { let alias = hidden1493; callback1493 = alias; }";
     reject "global assignment"
-      "fn first1493(c: u8) !{unsafe} {}
-       let mut callback1493: fn !{unsafe}(u8) -> void = first1493;
+      "fn first1493(c: u8) !{} {}
+       let mut callback1493: fn !{}(u8) -> void = first1493;
        fn probe1493() { callback1493 = hidden1493; }";
     reject "explicit return contract"
-      "fn probe1493() -> fn !{unsafe}(u8) -> void { return hidden1493; }";
+      "fn probe1493() -> fn !{}(u8) -> void { return hidden1493; }";
     reject "returned callback then argument"
-      "fn get1493() -> fn !{unsafe}(u8) -> void { return hidden1493; }
-       fn install1493(cb: fn !{unsafe}(u8) -> void) {}
+      "fn get1493() -> fn !{}(u8) -> void { return hidden1493; }
+       fn install1493(cb: fn !{}(u8) -> void) {}
        fn probe1493() { install1493(get1493()); }";
     reject "struct field storage"
-      "struct Slot1493 { callback: fn !{unsafe}(u8) -> void; }
+      "struct Slot1493 { callback: fn !{}(u8) -> void; }
        fn probe1493() { let mut slot: Slot1493 = { hidden1493 }; }";
     reject "generic callback entrance"
-      "fn install1493(T: type, cb: fn !{unsafe}(u8) -> void, value: T) {}
+      "fn install1493(T: type, cb: fn !{}(u8) -> void, value: T) {}
        fn probe1493() { let value: bool = true; install1493(hidden1493, value); }";
     reject "generic target monomorphization"
-      "fn generic1493(T: type, value: T) !{unsafe} { wait1493(); }
+      "fn generic1493(T: type, value: T) { wait1493(); }
        fn wrapper1493(value: u8) !{locks} { generic1493(value); }
        fn probe1493() { let callback: fn !{locks}(u8) -> void = wrapper1493; }";
     reject "forward recursive helper closure"
-      "fn recursive1493(c: u8) !{unsafe} { other1493(c); }
+      "fn recursive1493(c: u8) !{} { other1493(c); }
        fn other1493(c: u8) { recursive1493(c); wait1493(); }
-       fn probe1493() { let callback: fn !{unsafe}(u8) -> void = recursive1493; }";
+       fn probe1493() { let callback: fn !{}(u8) -> void = recursive1493; }";
     Alcotest.test_case "unknown indirect hidden by annotated helper" `Quick
       (expect_type_error "cannot verify the explicit destination contract"
         "fn first1493() {} let mut unknown1493: fn() -> void = first1493;
          fn hidden1493() !{locks} { unknown1493(); }
          fn probe1493() { let callback: fn !{locks}() -> void = hidden1493; }");
+    Alcotest.test_case "the word unsafe in an effect list is refused (#2137)" `Quick
+      (expect_type_error "'unsafe' on function 'marked' is no effect"
+        ("fn marked() !{" ^ "unsafe} {}"));
     accept "reaching unsafe code is no part of a function type"
       "fn raw1493() !{} { let x: u32 = unsafe { 1 }; }
        fn wrapper1493() !{locks} { raw1493(); }
@@ -46680,7 +46679,7 @@ let function_value_effect_tests =
          fn probe1493() { let callback: fn !{locks}() -> void = wrapper1493; }");
     accept "transitive effects fit destination"
       (prefix ^ "fn probe1493() {
-         let callback: fn !{may_block, unsafe}(u8) -> void = hidden1493; }");
+         let callback: fn !{may_block}(u8) -> void = hidden1493; }");
     accept "nonempty declaration is not a global closed upper bound"
       (prefix ^ "fn probe1493() { hidden1493(0); }");
     accept "function value without explicit destination remains legal"
@@ -46783,7 +46782,7 @@ let init_link_tests = [
   Alcotest.test_case "Opaque external calls still invalidate linked frames" `Quick
     (expect_type_error "init_links cannot prove" (origin_fixture ^
       "extern fn foreign_touch();
-       fn wrapper() !{unsafe} { let mut p: Links; empty(&p); unsafe { foreign_touch(); } accept(&p); }"));
+       fn wrapper() { let mut p: Links; empty(&p); unsafe { foreign_touch(); } accept(&p); }"));
 
   (* GitHub issue #2577. *)
   Alcotest.test_case "An atomic cell operation keeps proofs about other memory (#2577)" `Quick
@@ -46818,27 +46817,27 @@ let init_link_tests = [
          given(&row[2]); accept(&p); }"));
   Alcotest.test_case "An atomic cell write ends a proof about that cell (#2577)" `Quick
     (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^
-      "fn wrapper() !{unsafe} {
+      "fn wrapper() {
          let mut p: Links; empty(&p);
          atomic_word_store(unsafe { &p.head as *u8 as usize as *AtomicWord as &AtomicWord }, 0);
          accept(&p); }"));
   Alcotest.test_case "A callee's atomic cell write ends a proof about that cell (#2577)" `Quick
     (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^
       "fn given(w: &AtomicWord) { atomic_word_store(w, 0); }
-       fn wrapper() !{unsafe} {
+       fn wrapper() {
          let mut p: Links; empty(&p);
          given(unsafe { &p.head as *u8 as usize as *AtomicWord as &AtomicWord });
          accept(&p); }"));
   Alcotest.test_case "A raw atomic still writes anything (#2577)" `Quick
     (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^
-      "fn wrapper(address: usize) !{unsafe} {
+      "fn wrapper(address: usize) {
          let mut p: Links; empty(&p);
          unsafe { atomic_store_release(address, 0); }
          accept(&p); }"));
   (* GitHub issue #2577: the number in [at.to_] says where the write goes. *)
   Alcotest.test_case "An atomic write through a cast of a stored address ends proofs (#2577)" `Quick
     (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^ stored_address_fixture ^
-      "fn wrapper() !{unsafe} {
+      "fn wrapper() {
          let mut p: Links; empty(&p);
          let mut at: Address; record(&at, unsafe { &p.head as *u8 as usize });
          unsafe { atomic_word_store(at.to_ as *AtomicWord as &AtomicWord, 0); }
@@ -46847,7 +46846,7 @@ let init_link_tests = [
     (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^ stored_address_fixture ^
       "struct Cell { word: usize; }
        fn clear(c: &mut Cell) { c.word = 0; }
-       fn wrapper() !{unsafe} {
+       fn wrapper() {
          let mut p: Links; empty(&p);
          let mut at: Address; record(&at, unsafe { &p.head as *u8 as usize });
          unsafe { clear(at.to_ as *Cell as &mut Cell); }
@@ -46858,7 +46857,7 @@ let init_link_tests = [
        "struct P { a: u8; b: u32; }
         fn put(p: &mut P) { let mut q: P; q.a = 1; q.b = 2; *p = q; }
         fn bytes(v: borrow []const u8) -> u8 { if (1 < v.len) { return v[1]; } return 0; }
-        fn f() -> u8 !{unsafe} {
+        fn f() -> u8 {
           let mut v: P; zero_fill(&v as []u8); zero_fill(&v);
           let mut at: Address; record(&at, &v as usize);
           unsafe { put(at.to_ as *P as &mut P); }
@@ -46954,7 +46953,7 @@ let init_link_tests = [
   Alcotest.test_case "Write footprints follow immutable field reference aliases" `Quick
     (expect_codegen_ok
       "struct Links { next: [usize; 3]; head: usize; count: usize; }
-       fn metadata(p: borrow uninit &mut Links) !{unsafe} requires init(p.count) {
+       fn metadata(p: borrow uninit &mut Links) requires init(p.count) {
          let alias = &p.count; unsafe { *alias = 1; }
        }
        fn keep(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
@@ -46962,7 +46961,7 @@ let init_link_tests = [
   Alcotest.test_case "Alias writes to a linked head invalidate its certificate" `Quick
     (expect_type_error "init_links cannot prove"
       "struct Links { next: [usize; 3]; head: usize; count: usize; }
-       fn change(p: borrow uninit &mut Links) !{unsafe} requires init(p.head) {
+       fn change(p: borrow uninit &mut Links) requires init(p.head) {
          let alias = &p.head; unsafe { *alias = 0; }
        }
        fn bad(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
@@ -46970,7 +46969,7 @@ let init_link_tests = [
   Alcotest.test_case "Rebound reference aliases cannot retain an earlier write destination" `Quick
     (expect_type_error "init_links cannot prove"
       "struct Links { next: [usize; 3]; head: usize; count: usize; }
-       fn change(p: borrow uninit &mut Links) !{unsafe} requires init(p.head) requires init(p.count) {
+       fn change(p: borrow uninit &mut Links) requires init(p.head) requires init(p.count) {
          let mut alias = &p.count; alias = &p.head; unsafe { *alias = 0; }
        }
        fn bad(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
@@ -47014,8 +47013,8 @@ let init_link_tests = [
   Alcotest.test_case "Linked contracts do not permit partial storage address erasure" `Quick
     (expect_type_error "uninitialized"
       "struct Links { next: [usize; 3]; head: usize; }
-       fn overwrite(address: usize) !{unsafe} { let p: *usize = unsafe { address as *usize }; unsafe { *p = 0; } }
-       fn bad(p: borrow uninit &mut Links) !{unsafe}
+       fn overwrite(address: usize) { let p: *usize = unsafe { address as *usize }; unsafe { *p = 0; } }
+       fn bad(p: borrow uninit &mut Links)
          requires init_links(p.next, p.head) ensures init_links(p.next, p.head) {
            let raw: *Links = unsafe { p as *Links }; overwrite((raw as usize) + 8);
          }");
@@ -47106,37 +47105,37 @@ let init_link_tests = [
     (expect_type_error "init_links cannot prove"
       "struct Links { next: [usize; 3]; head: usize; }
        let mut address: *usize;
-       fn touch() !{unsafe} { unsafe { *address = 0; } }
-       fn bad(p: borrow uninit &mut Links) !{unsafe} requires init_links(p.next, p.head)
+       fn touch() { unsafe { *address = 0; } }
+       fn bad(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
          ensures init_links(p.next, p.head) { touch(); }");
   Alcotest.test_case "Atomic reads preserve linked write frames" `Quick
     (expect_codegen_ok
       "struct Links { next: [usize; 3]; head: usize; }
-       fn read(addr: usize) -> usize !{unsafe} { return unsafe { atomic_load_acquire(addr) }; }
-       fn keep(p: borrow uninit &mut Links, addr: usize) !{unsafe}
+       fn read(addr: usize) -> usize { return unsafe { atomic_load_acquire(addr) }; }
+       fn keep(p: borrow uninit &mut Links, addr: usize) !{}
          requires init_links(p.next, p.head) ensures init_links(p.next, p.head)
          { let observed = read(addr); }");
   Alcotest.test_case "Register reads preserve linked write frames" `Quick
     (expect_ok
       "struct Links { next: [usize; 3]; head: usize; }
-       fn read() -> usize !{unsafe} { return mrs_daif(); }
-       fn keep(p: borrow uninit &mut Links) !{unsafe}
+       fn read() -> usize { return mrs_daif(); }
+       fn keep(p: borrow uninit &mut Links) !{}
          requires init_links(p.next, p.head) ensures init_links(p.next, p.head)
          { let observed = read(); }");
   Alcotest.test_case "Atomic stores cannot preserve unknown linked storage" `Quick
     (expect_type_error "init_links cannot prove"
       "struct Links { next: [usize; 3]; head: usize; }
-       fn write(addr: usize) !{unsafe} { unsafe { atomic_store_release(addr, 0); } }
-       fn bad(p: borrow uninit &mut Links, addr: usize) !{unsafe}
+       fn write(addr: usize) { unsafe { atomic_store_release(addr, 0); } }
+       fn bad(p: borrow uninit &mut Links, addr: usize)
          requires init_links(p.next, p.head) ensures init_links(p.next, p.head)
          { write(addr); }");
   Alcotest.test_case "Atomic read arguments retain their write effects" `Quick
     (expect_type_error "init_links cannot prove"
       "struct Links { next: [usize; 3]; head: usize; }
        fn address(p: borrow uninit &mut Links) -> usize requires init(p.head) { p.head = 0; return 4096; }
-       fn read(p: borrow uninit &mut Links) -> usize !{unsafe} requires init(p.head)
+       fn read(p: borrow uninit &mut Links) -> usize requires init(p.head)
          { return unsafe { atomic_load_acquire(address(p)) }; }
-       fn bad(p: borrow uninit &mut Links) !{unsafe}
+       fn bad(p: borrow uninit &mut Links)
          requires init_links(p.next, p.head) ensures init_links(p.next, p.head)
          { let observed = read(p); }");
   Alcotest.test_case "An inferred empty write footprint preserves the relation" `Quick
@@ -47167,7 +47166,7 @@ let init_link_tests = [
     (expect_type_error "init_links cannot prove"
       "struct Links { next: [usize; 3]; head: usize; }
        extern fn external_write();
-       fn relay(p: borrow uninit &mut Links) !{unsafe} requires init(p.head) { unsafe { external_write(); } }
+       fn relay(p: borrow uninit &mut Links) requires init(p.head) { unsafe { external_write(); } }
        fn bad(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
          ensures init_links(p.next, p.head) { relay(p); }");
   Alcotest.test_case "Empty linked constructor transfers a checked contract" `Quick
@@ -47280,7 +47279,7 @@ let parse_dma_address_files () =
       String.sub tail 0 (Option.get (substring_position tail "\n}") + 2) in
   let stubs = parse_at "dma-address-stubs.tkb"
     "let mut rp1_dma_pci_offset: usize;
-     fn boot_once_get(cell: borrow *usize) -> usize !{unsafe} { return unsafe { *cell }; }" in
+     fn boot_once_get(cell: borrow *usize) -> usize { return unsafe { *cell }; }" in
   stubs @ List.concat_map (fun file ->
     let path = List.find Sys.file_exists ["../" ^ file; file] in
     let words = List.mem file dma_address_maker_files in
@@ -47422,15 +47421,15 @@ let register_word_tests =
       let regs = word ^ "struct Other { private bits: u32; }
           io struct Regs { w: Word at 0x0; } " in
       expect_type_error "cannot use integer literal 5"
-        (regs ^ "fn f(r: *Regs) !{unsafe} { unsafe { r.w = 5; } }") ();
+        (regs ^ "fn f(r: *Regs) { unsafe { r.w = 5; } }") ();
       expect_type_error "mismatch"
-        (regs ^ "fn f(r: *Regs, o: Other) !{unsafe} { unsafe { r.w = o; } }") ());
+        (regs ^ "fn f(r: *Regs, o: Other) { unsafe { r.w = o; } }") ());
     case "a register word is volatile in LLVM: no store and no load is dropped" (fun () ->
       List.iter (fun triple -> with_codegen_target triple (fun () ->
         expect_codegen_ok (word ^
           "io struct Regs { a: u32 at 0x0; w: Word at 0x4; }
-           noinline fn twice(r: *Regs, w: Word) !{unsafe} { unsafe { r.w = w; r.w = w; } }
-           noinline fn drop_one(r: *Regs) -> Word !{unsafe} {
+           noinline fn twice(r: *Regs, w: Word) { unsafe { r.w = w; r.w = w; } }
+           noinline fn drop_one(r: *Regs) -> Word {
              let mut first: Word = unsafe { r.w }; let mut second: Word = unsafe { r.w }; return second; }") ();
         let count name access =
           match Llvm.lookup_function name !Llvm_gen.the_module with
@@ -47463,8 +47462,8 @@ let production_uart_registration_files code =
     fn mutex_irq_restore(flags: usize) {}
     fn uart_rx_ready() -> bool { return false; }
     fn uart_isr_getc() -> u8 { return 0; }
-    fn uart_rx_discard(c: u8) !{unsafe} {}
-    fn task_mutex_wake(owner: usize) !{unsafe} {}
+    fn uart_rx_discard(c: u8) !{} {}
+    fn task_mutex_wake(owner: usize) {}
     fn boot_once_unwritten_stop() {}
   |}) :: files
 
@@ -47475,10 +47474,10 @@ let production_uart_registration_tests =
     expect_type_error_files message (production_uart_registration_files code) ()) in
   [
     good "postboot exchange, old snapshot, and reentrant registration" {|
-      fn successor(c: u8) !{unsafe} {}
+      fn successor(c: u8) !{} {}
       fn reentrant(c: u8) !{locks} { uart_set_rx_handler(successor); }
-      fn irq_probe() !{interrupt, unsafe} { uart_rx_deliver(0); }
-      fn probe() !{unsafe} {
+      fn irq_probe() !{interrupt} { uart_rx_deliver(0); }
+      fn probe() {
         uart_rx_deliver(0);
         uart_set_rx_handler(reentrant);
         let mut old: UartRxHandler = uart_rx_handler_snapshot();
@@ -47490,12 +47489,12 @@ let production_uart_registration_tests =
       }
     |};
     bad "a blocking callback cannot be registered" "may have effect may_block" {|
-      fn blocking(c: u8) !{unsafe, may_block} {}
+      fn blocking(c: u8) !{may_block} {}
       fn probe() { uart_set_rx_handler(blocking); }
     |};
     bad "a transitively blocking callback cannot be registered" "may have effect may_block" {|
       fn wait_helper() !{may_block} {}
-      fn blocking(c: u8) !{unsafe} { wait_helper(); }
+      fn blocking(c: u8) !{} { wait_helper(); }
       fn probe() { uart_set_rx_handler(blocking); }
     |};
     bad "a different cell guard cannot update the registration" "static value mismatch" {|
@@ -47515,7 +47514,7 @@ let production_uart_registration_tests =
       }
     |};
     bad "callback invocation cannot retain the registration guard" "call through a function pointer" {|
-      fn probe() !{unsafe} {
+      fn probe() {
         let guard = locked_cell_take(&uart_rx_handler);
         let mut value: UartRxHandler = locked_cell_load(guard, &uart_rx_handler);
         let callback = value.call;
@@ -47551,19 +47550,19 @@ let unlocked_cell_guard_tests =
     good "an interrupt call under the locked guard is accepted"
       "fn f() { let g = locked_cell_take(&cell); handler(); locked_cell_give(&cell, g); }";
     bad "an interrupt call under the unlocked guard is refused" "holds no irq_masking_guard guard"
-      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; handler(); locked_cell_give_unlocked(&cell, g); }";
+      "fn f() { let g = unsafe { locked_cell_take_unlocked(&cell) }; handler(); locked_cell_give_unlocked(&cell, g); }";
     good "the unlocked guard is given back by its own function"
-      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; locked_cell_give_unlocked(&cell, g); }";
+      "fn f() { let g = unsafe { locked_cell_take_unlocked(&cell) }; locked_cell_give_unlocked(&cell, g); }";
     bad "the unlocked guard cannot be given back as a locked one" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
-      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; locked_cell_give(&cell, g); }";
+      "fn f() { let g = unsafe { locked_cell_take_unlocked(&cell) }; locked_cell_give(&cell, g); }";
     bad "a locked guard cannot be given back as an unlocked one" "struct type mismatch: LockedCellGuard vs LockedCellUnlocked"
-      "fn f() !{unsafe} { let g = locked_cell_take(&cell); locked_cell_give_unlocked(&cell, g); }";
+      "fn f() { let g = locked_cell_take(&cell); locked_cell_give_unlocked(&cell, g); }";
     bad "the unlocked guard does not open the locked accessor" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
-      "fn f() -> usize !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; let v: usize = locked_cell_load(g, &cell); locked_cell_give_unlocked(&cell, g); return v; }";
+      "fn f() -> usize { let g = unsafe { locked_cell_take_unlocked(&cell) }; let v: usize = locked_cell_load(g, &cell); locked_cell_give_unlocked(&cell, g); return v; }";
     bad "the unlocked taker needs unsafe" "'locked_cell_take_unlocked' is an `unsafe fn`"
-      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); unsafe { locked_cell_give_unlocked(&cell, g); } }";
+      "fn f() { let g = locked_cell_take_unlocked(&cell); unsafe { locked_cell_give_unlocked(&cell, g); } }";
     bad "another file cannot build the unlocked guard" "cannot construct struct 'LockedCellUnlocked'"
-      "fn f() !{unsafe} { let mut g: LockedCellUnlocked[&cell] = unsafe { { 0 } }; locked_cell_give_unlocked(&cell, g); }";
+      "fn f() { let mut g: LockedCellUnlocked[&cell] = unsafe { { 0 } }; locked_cell_give_unlocked(&cell, g); }";
   ]
 
 (* GitHub issue #2476: locked_cell_record lends a cell's struct as `&mut`. Its
@@ -47585,21 +47584,21 @@ let locked_cell_record_tests =
     on name (expect_type_error_files message (files code)) in
   [
     good "a part of the record goes to a callee by &mut"
-      "fn f() -> usize !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); bump(&r.links); r.count = 1; let n = r.links.next[2]; locked_cell_give(&cell, g); return n; }";
+      "fn f() -> usize { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); bump(&r.links); r.count = 1; let n = r.links.next[2]; locked_cell_give(&cell, g); return n; }";
     good "the same under the unlocked guard"
-      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; let r = locked_cell_record_unlocked(g, &cell); bump(&r.links); locked_cell_give_unlocked(&cell, g); }";
+      "fn f() { let g = unsafe { locked_cell_take_unlocked(&cell) }; let r = locked_cell_record_unlocked(g, &cell); bump(&r.links); locked_cell_give_unlocked(&cell, g); }";
     bad "another cell's guard is refused" "static value mismatch: &other vs &cell"
-      "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &other); r.count = 1; locked_cell_give(&cell, g); }";
+      "fn f() { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &other); r.count = 1; locked_cell_give(&cell, g); }";
     bad "the record is not used after the give" "pointer 'r' is derived from linear value 'g'"
-      "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); locked_cell_give(&cell, g); r.count = 1; }";
+      "fn f() { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); locked_cell_give(&cell, g); r.count = 1; }";
     bad "a part of the record is not used after the give" "is derived from linear value 'g'"
-      "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); let l: &mut Links = &r.links; locked_cell_give(&cell, g); bump(l); }";
+      "fn f() { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); let l: &mut Links = &r.links; locked_cell_give(&cell, g); bump(l); }";
     good "neither the accessor nor its caller is unsafe"
       "fn f() { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); bump(&r.links); locked_cell_give(&cell, g); }";
     bad "a second record while the first is used" "is borrowed exclusively here while"
       "fn f() { let c: &LockedCell(Rec) = &cell; let g = locked_cell_take(c); let r = locked_cell_record(g, c); let s = locked_cell_record(g, c); r.count = 1; s.count = 2; locked_cell_give(c, g); }";
     bad "the unlocked guard does not open the locked record" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
-      "fn f() !{unsafe} { let g = unsafe { locked_cell_take_unlocked(&cell) }; let r = locked_cell_record(g, &cell); r.count = 1; locked_cell_give_unlocked(&cell, g); }";
+      "fn f() { let g = unsafe { locked_cell_take_unlocked(&cell) }; let r = locked_cell_record(g, &cell); r.count = 1; locked_cell_give_unlocked(&cell, g); }";
   ]
 
 (* GitHub issue #2509: `guards(S.lock)` at a guard's type, and the one address
@@ -48371,7 +48370,7 @@ let wait_queue_files user =
    it does with the table [after]. *)
 let poll_table_files rest =
   wait_queue_files
-    ("fn poll_many() !{unsafe} {
+    ("fn poll_many() {
         let mut entries: [usize; POLL_TABLE_WORDS] =
             { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
         let head: &mut WaitQueueHead = &polled.head;
@@ -48385,7 +48384,7 @@ let wait_queue_tests = [
   Alcotest.test_case "wait queue: an add matched by a remove compiles" `Quick
     (fun () ->
       ignore (infer_files (wait_queue_files
-        "fn poll_once() !{unsafe} {
+        "fn poll_once() {
            let head: &mut WaitQueueHead = &polled.head;
            match wait_queue_add(head, 7) {
              WaitQueueAdd::Full => {}
@@ -48395,7 +48394,7 @@ let wait_queue_tests = [
   Alcotest.test_case "wait queue: a registration left pending is rejected" `Quick
     (expect_type_error_files "still pending"
       (wait_queue_files
-        "fn poll_once() -> usize !{unsafe} {
+        "fn poll_once() -> usize {
            let head: &mut WaitQueueHead = &polled.head;
            match wait_queue_add(head, 7) {
              WaitQueueAdd::Full => { return 0; }
@@ -48406,7 +48405,7 @@ let wait_queue_tests = [
   Alcotest.test_case "wait queue: a registration removed from another head is rejected" `Quick
     (expect_type_error_files "static value mismatch"
       (wait_queue_files
-        "fn poll_once() !{unsafe} {
+        "fn poll_once() {
            let head: &mut WaitQueueHead = &polled.head;
            let other: &mut WaitQueueHead = &polled.other;
            match wait_queue_add(head, 7) {
@@ -48462,7 +48461,7 @@ fn run(h: fn([]u8, usize, usize) -> u8, x: usize) -> u8 { return h(tab as []u8, 
   let init = {|linear struct Slot[u: usize] { private index: {0..<2 as usize}; }
 struct Row { path: [u8; 16]; len: usize; }
 private scratch let mut rows: [Row; 2];
-fn take(i: {0..<2 as usize}) -> Slot[0] !{unsafe} { let mut s: Slot[0] = unsafe { { i } }; return s; }
+fn take(i: {0..<2 as usize}) -> Slot[0] { let mut s: Slot[0] = unsafe { { i } }; return s; }
 fn free(s: sink Slot[u]) {}
 fn get_len(s: borrow Slot[0]) -> usize requires init(rows[s.index].len) { return rows[s.index].len; }
 |} in
@@ -48471,7 +48470,7 @@ fn make() -> *Token { return &byte as *Token; }
 fn release(t: sink *Token) {}
 |} in
   let owner = {|linear struct Own[n: usize] { private i: usize; }
-fn own() -> Own[1] !{unsafe} { let mut o: Own[1] = unsafe { { 1 } }; return o; }
+fn own() -> Own[1] { let mut o: Own[1] = unsafe { { 1 } }; return o; }
 fn give(o: sink Own[n]) {}
 fn look(o: borrow Own[1]) {}
 fn copy(x: borrow mut Own[1], y: borrow Own[1]) { x.i = y.i; }
@@ -48481,7 +48480,7 @@ fn drop_(v: May) { match v { May::None => {} May::Some(o) => { give(o); } } }
 fn pair() -> (Own[1], usize) { return (own(), 1); }
 |} in
   let scoped = {|linear struct Own[n: usize] { private i: usize @ n; }
-fn own(i: usize @ n) -> Own[n] !{unsafe} { let mut o: Own[n] = unsafe { { i } }; return o; }
+fn own(i: usize @ n) -> Own[n] { let mut o: Own[n] = unsafe { { i } }; return o; }
 fn give(o: sink Own[n]) {}
 fn enter(o: borrow Own[n], h: fn !{}(borrow Own[n], usize) -> usize) -> usize { return h(o, 7); }
 fn any(o: borrow Own[n], i: usize @ k) -> usize !{} { return 1; }
@@ -48534,7 +48533,7 @@ fn run(h: fn(usize) -> usize) -> usize { return h(3); }
         (token "linear" ^ "fn f() { let g = make; g(); }");
       bad "an extern consumer" (not_a_value "whether parameter 't' consumes")
         "linear opaque struct Token; extern fn rel_ext(t: sink *Token);
-         fn rel(t: sink *Token) !{unsafe} { unsafe { rel_ext(t); } } fn f() { let g = rel; }";
+         fn rel(t: sink *Token) !{} { unsafe { rel_ext(t); } } fn f() { let g = rel; }";
       bad "a must-use result" (not_a_value "that its result must be handled")
         "must_use variant M { Ok; Err(usize); } fn m() -> M { return M::Ok; } fn f() { let g = m; g(); }" ]
   @ List.map (fun (name, what) -> bad ("indexed owner: " ^ name) (not_a_value what)
@@ -48645,7 +48644,7 @@ noinline fn in_branch(n: u32, k: u32) -> u32 {
 }|};
   trap "#2148: a copy of a parameter tested after it changed (after_return)" "division by zero check remains"
     {|extern fn ext(x: usize) -> usize;
-noinline fn after_return(n: u32, k: u32) -> u32 !{unsafe} {
+noinline fn after_return(n: u32, k: u32) -> u32 !{} {
     let d: u32 = k;
     k = unsafe { ext(5) } as u32;
     if (k == 0) { return 1; }
@@ -48653,7 +48652,7 @@ noinline fn after_return(n: u32, k: u32) -> u32 !{unsafe} {
 }|};
   trap "#2148: a copy of a parameter tested after it changed (signed_div)" "division by zero check remains"
     {|extern fn ext(x: usize) -> usize;
-noinline fn signed_div(n: i32, k: i32) -> i32 !{unsafe} {
+noinline fn signed_div(n: i32, k: i32) -> i32 !{} {
     let d: i32 = k;
     k = unsafe { ext(5) } as i32;
     if (k > 0) { return n / d; }
@@ -48741,7 +48740,7 @@ fn q() { let mut q: [R; 8]; q[1].x = 8; }|};
     {|linear struct O[k: usize] { n: usize; }
 private let mut victim: usize;
 noinline fn adr() -> usize { let mut p: *usize = &victim; return p as usize; }
-noinline fn mk(n: usize) -> O[1] !{unsafe} { let mut o: O[1] = unsafe { { n } }; return o; }
+noinline fn mk(n: usize) -> O[1] { let mut o: O[1] = unsafe { { n } }; return o; }
 noinline fn end(o: sink O[k]) { let i = o.n; }
 noinline fn set(o: borrow mut O[k], n: usize) { o.n = n; }
 fn main() -> i32 {
@@ -48755,7 +48754,7 @@ fn main() -> i32 {
     {|affine struct O[k: usize] { n: usize; }
 private let mut victim: usize;
 noinline fn adr() -> usize { let mut p: *usize = &victim; return p as usize; }
-noinline fn mk(n: usize) -> O[1] !{unsafe} { let mut o: O[1] = unsafe { { n } }; return o; }
+noinline fn mk(n: usize) -> O[1] { let mut o: O[1] = unsafe { { n } }; return o; }
 noinline fn end(o: sink O[k]) { let i = o.n; }
 noinline fn set(o: borrow mut O[k], n: usize) { o.n = n; }
 fn main() -> i32 {
@@ -48768,7 +48767,7 @@ fn main() -> i32 {
     {|linear struct O[k: usize] { n: usize; }
 private let mut victim: usize;
 noinline fn adr() -> usize { let mut p: *usize = &victim; return p as usize; }
-noinline fn mk(n: usize) -> O[1] !{unsafe} { let mut o: O[1] = unsafe { { n } }; return o; }
+noinline fn mk(n: usize) -> O[1] { let mut o: O[1] = unsafe { { n } }; return o; }
 noinline fn end(o: sink O[k]) { let i = o.n; }
 noinline fn set(o: borrow mut O[k], n: usize) { o.n = n; }
 noinline fn add(o: borrow mut O[k], n: usize) { o.n = o.n + n; }
@@ -48783,7 +48782,7 @@ fn main() -> i32 {
     {|linear struct O[k: usize] { n: usize; }
 private let mut victim: usize;
 noinline fn adr() -> usize { let mut p: *usize = &victim; return p as usize; }
-noinline fn mk(n: usize) -> O[1] !{unsafe} { let mut o: O[1] = unsafe { { n } }; return o; }
+noinline fn mk(n: usize) -> O[1] { let mut o: O[1] = unsafe { { n } }; return o; }
 noinline fn end(o: sink O[k]) { let i = o.n; }
 noinline fn set(o: borrow mut O[k], n: usize) { o.n = n; }
 fn main() -> i32 {
@@ -48815,12 +48814,12 @@ let per_cpu_borrow_tests =
     private let mut slots: [Slot; 1];
     let mut elsewhere: AtomicWord;
     private linear struct Held[k: addr] guards(Kept.held) { private unit: usize; }
-    fn take(k: &Kept @ i) -> Held[i] !{unsafe} { let mut h: Held[i] = unsafe { { 0 } }; return h; }
+    fn take(k: &Kept @ i) -> Held[i] { let mut h: Held[i] = unsafe { { 0 } }; return h; }
     fn give(h: sink Held[i]) {}
     fn data_of(h: borrow Held[i], k: &Kept @ i) -> &mut In @ i {
       return &guarded_ref(h, k.data);
     }
-    private fn preempt_off_enter() -> Cpu !{unsafe} { let mut c: Cpu = unsafe { { 0 } }; return c; }
+    private fn preempt_off_enter() -> Cpu { let mut c: Cpu = unsafe { { 0 } }; return c; }
     private fn preempt_off_exit() {}
     fn look(p: borrow &In) -> u64 { return p.v; }
     fn sum(s: borrow []const u8) -> usize { return s.len; }
@@ -48858,7 +48857,7 @@ let per_cpu_borrow_tests =
     refused "a part of a slice" "bytes"
       "fn f() { preempt_off (c) { sum(slots[c].bytes[2..<4]); } }";
     refused "inside unsafe" "value"
-      "fn f() !{unsafe} { preempt_off (c) { unsafe { let q = &slots[c].value as *u64; *q = 1; } } }";
+      "fn f() { preempt_off (c) { unsafe { let q = &slots[c].value as *u64; *q = 1; } } }";
     refused "plain data beside a cell that does not guard it" "loose"
       "fn f() { preempt_off (c) { let q: &Loose = &slots[c].loose; bump(&q.held); } }";
     accepted "by value"
@@ -48903,7 +48902,7 @@ let per_cpu_interrupt_tests =
     struct cpu_authority Cpu { private id: {0..<1 as usize}; }
     struct per_cpu Slot { value: u64; other: u64; note: AtomicWord; }
     private let mut slots: [Slot; 1];
-    private fn preempt_off_enter() -> Cpu !{unsafe} { let mut c: Cpu = unsafe { { 0 } }; return c; }
+    private fn preempt_off_enter() -> Cpu { let mut c: Cpu = unsafe { { 0 } }; return c; }
     private fn preempt_off_exit() {}
     let mut masked: AtomicWord;
     private linear struct Mask[unit: usize] { private flags: usize; }
@@ -48916,7 +48915,7 @@ let per_cpu_interrupt_tests =
     }
     private linear view PreemptCountZero;
     must_use variant PreemptCount { Open; Zero(PreemptCountZero); }
-    fn count_zero(count: usize) -> PreemptCount !{unsafe} {
+    fn count_zero(count: usize) -> PreemptCount {
       if (count != 0) { return PreemptCount::Open; }
       return PreemptCount::Zero(unsafe { view PreemptCountZero });
     }
@@ -49001,7 +49000,7 @@ let per_cpu_interrupt_tests =
        ends it, and a whole write shows nothing. *)
     Alcotest.test_case "RISC-V: SIE cleared, set and written" `Quick (fun () ->
       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
-        let program body = prelude ^ bump ^ tick "bump();" ^ "fn g() !{unsafe} { " ^ body ^ " }" in
+        let program body = prelude ^ bump ^ tick "bump();" ^ "fn g() { " ^ body ^ " }" in
         ignore (held_guard_sites
           [("p.tkb", program "csrci_sstatus_sie(); bump(); csrsi_sstatus_sie();")]);
         List.iter (fun body -> expect_type_error written (program body) ())
@@ -49025,7 +49024,7 @@ let operand_order_tests =
 struct Rec { k: usize; b: [u8; 8]; arr: [Rec2; 4]; } struct Rec2 { k: usize; q: [u8; 8]; }
 let mut rec: Rec;
 linear struct Own[n: usize] { private i: usize @ n; }
-fn own(i: usize @ n) -> Own[n] !{unsafe} { let mut o: Own[n] = unsafe { { i } }; return o; }
+fn own(i: usize @ n) -> Own[n] { let mut o: Own[n] = unsafe { { i } }; return o; }
 fn data(o: borrow Own[n]) -> [u8; 8..] @ n { return pool[0..<8]; }
 fn node(o: borrow Own[n]) -> &mut Rec @ n { return &rec; }
 fn give(o: sink Own[n]) -> {0..<4 as usize} { pool[0] = 0xab; return 2; }
@@ -49053,7 +49052,7 @@ variant Opt { None; Some(usize); }
 linear struct Gd[l: addr] { private cpu: usize; }
 struct St { private batch: [u8; 8] guarded_by(lk); private n: usize guarded_by(lk); }
 private let mut st: St;
-fn take() -> Gd[&lk] !{unsafe} { let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
+fn take() -> Gd[&lk] { let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
 fn give(g: sink Gd[&lk]) -> {0..<4 as usize} { let c = g.cpu; return 2; }
 fn poke(out: borrow [u8; 4..], v: usize) { out[1] = v as u8; }
 fn poke_all(out: borrow []u8, v: usize) { }
@@ -49063,7 +49062,7 @@ linear view VG[l: addr];
 linear struct Pg[n: usize] { private i: usize @ n; }
 struct Cell { private mutex: i32; private value: Place(exists n: usize. Pg[n]); }
 private let mut cell: Cell;
-fn vlock(m: *i32 @ l) -> VG[l] !{unsafe} { return unsafe { view VG[l] }; }
+fn vlock(m: *i32 @ l) -> VG[l] { return unsafe { view VG[l] }; }
 fn vunlock(g: sink VG[l]) -> usize { return 1; }
 fn page(x: usize) -> Pg[0] { let mut o: Pg[0] = { 0 }; return o; }
 fn pdrop(p: sink Pg[n]) { let i = p.i; }
@@ -49080,7 +49079,7 @@ fn same(a: Handle, b: Handle) -> bool { return a.slot == b.slot; }
 fn idx(h: Handle) -> usize { return h.slot; }
 linear struct Slot[u: usize] { private index: {0..<2 as usize}; }
 private let mut table: [usize; 2] owned_by(Slot.index, 1);
-fn tk(i: {0..<2 as usize}) -> Slot[0] !{unsafe} { let mut s: Slot[0] = unsafe { { i } }; return s; }
+fn tk(i: {0..<2 as usize}) -> Slot[0] { let mut s: Slot[0] = unsafe { { i } }; return s; }
 fn free(s: sink Slot[u]) -> usize { let i = s.index; return 0; }
 linear struct Irq[k: usize] { private flags: usize; }
 fn mask() -> Irq[0] !{irq_masking_guard} { let mut g: Irq[0] = { 0 }; return g; }
@@ -49146,7 +49145,7 @@ fn wants(x: usize, g: sink Irq[k]) !{interrupt} { let r = unmask(g); }
       {|fn f() { let o = own(1); let r = node(o); r.arr[0].q[1] = give(o) as u8; }|};
     refused owned "an owner, deref store"
       "after 'o' is consumed"
-      {|fn f() !{unsafe} { let o = own(1); let p = node(o) as *Rec as *usize; unsafe { *p = give(o); } }|};
+      {|fn f() { let o = own(1); let p = node(o) as *Rec as *usize; unsafe { *p = give(o); } }|};
     refused owned "an owner, accessor store"
       "after 'o' is consumed"
       {|fn f() { let o = own(1); node(o).k = give(o); }|};
@@ -49340,11 +49339,11 @@ linear view GB[l: addr];
 private let mut la: usize = 0;
 private let mut lb: usize = 0;
 private let mut bad: usize = 0;
-fn take_a() -> GA[&la] !{unsafe, locks, acquires_lock_30_a, lock_guard_30_a, single_instance_lock} {
+fn take_a() -> GA[&la] !{locks, acquires_lock_30_a, lock_guard_30_a, single_instance_lock} {
     if (la == 1) { bad = bad + 100; }   // a real lock would spin here for ever
     la = 1; return unsafe { view GA[&la] };
 }
-fn take_b() -> GB[&lb] !{unsafe, locks, acquires_lock_10_b, lock_guard_10_b} {
+fn take_b() -> GB[&lb] !{locks, acquires_lock_10_b, lock_guard_10_b} {
     if (la == 1) { bad = bad + 1; }     // rank 10 taken while rank 30 is held
     lb = 1; return unsafe { view GB[&lb] };
 }
@@ -49376,7 +49375,7 @@ fn finish(a: sink GA[l], n: usize) { give_a(a); }
 private let mut word: usize;
 fn mask() -> Irq[&word] !{irq_masking_guard} { return view Irq[&word]; }
 extern fn finish_asm(g: sink Irq[l], n: usize) !{restores_saved_irq};
-fn finish(g: sink Irq[l], n: usize) !{restores_saved_irq, unsafe} { unsafe { finish_asm(g, n); } }
+fn finish(g: sink Irq[l], n: usize) !{restores_saved_irq} { unsafe { finish_asm(g, n); } }
 fn sleepy() -> usize !{requires_irq_unmasked} { return 1; }
 |} in
   [
@@ -49422,7 +49421,7 @@ let ir_interp_tests =
         (outcome, Buffer.contents out)) in
   let prelude = "extern fn linux_exit_asm(code: i32) -> void;
     extern fn linux_write(fd: i32, buf: *u8, len: usize) -> isize;
-    inline fn linux_exit(code: i32) !{unsafe} { unsafe { linux_exit_asm(code); } }
+    inline fn linux_exit(code: i32) { unsafe { linux_exit_asm(code); } }
     " in
   let exits ?(output = "") ?broken_checker name status src =
     Alcotest.test_case name `Quick (fun () ->
@@ -49447,7 +49446,7 @@ let ir_interp_tests =
       fn f() -> i32 { let mut w: u32 = 0; " ^ text ^ " return 0; }
       fn main() -> i32 { return f(); }") in
   let raw body =
-    "fn main() !{unsafe} { let mut buf: [u8; 8]; for i: usize in 0..<8 { buf[i] = 0; }
+    "fn main() { let mut buf: [u8; 8]; for i: usize in 0..<8 { buf[i] = 0; }
        unsafe { " ^ body ^ " } linux_exit(buf[0] as i32); }" in
   let violates name = stops Ir_interp.Violation name in
   (* The checker rejects these programs (#1714, #2256): [first] shows that. With
@@ -49456,44 +49455,44 @@ let ir_interp_tests =
   let checker_misses first name =
     stops ~broken_checker:true ~first Ir_interp.Violation name in
   let unproven = expect_trap_sites 1 in
-  let pointer body = "fn main() !{unsafe} { let mut a: [u8; 4] = { 1, 2, 3, 4 };
+  let pointer body = "fn main() { let mut a: [u8; 4] = { 1, 2, 3, 4 };
       let p: *u8 = &a as *u8; let mut n: u8 = 0; unsafe { " ^ body ^ " }
       linux_exit(n as i32); }" in
   let kept body = "struct S { a: u32; b: u32; }
     let mut kept: *u32;
     fn keep() { let mut x: u32 = 7; kept = &x; " ^ body ^ " }
-    fn main() !{unsafe} { keep(); let mut n: u32 = 9;
+    fn main() { keep(); let mut n: u32 = 9;
       unsafe { n = *kept; } linux_exit(n as i32); }" in
   let uninit write = "struct S { a: u32; b: u32; }
-    fn main() !{unsafe} { let mut s: S; s.a = 1; " ^ write ^ "
+    fn main() { let mut s: S; s.a = 1; " ^ write ^ "
       let p: *u32 = &s.a; let b: usize = (p as usize) + 4;
       let mut n: u32 = 0; unsafe { n = *(b as *u32); }
       linux_exit(n as i32); }" in
   let fact bump = "let mut i: usize = 0; let mut buf: [u8; 8];
     fn bump() { " ^ bump ^ " }
     fn f() -> u8 { if (i < 8) { bump(); return buf[i]; } return 1; }
-    fn main() !{unsafe} { linux_exit(f() as i32); }" in
+    fn main() { linux_exit(f() as i32); }" in
   let earlier store = "let mut buf: [u8; 8];
-    fn f() -> u8 !{unsafe} { let mut v: usize = 0; let p: *usize = &v;
+    fn f() -> u8 !{} { let mut v: usize = 0; let p: *usize = &v;
       if (v < 8) { " ^ store ^ " return buf[v]; } return 1; }
-    fn main() !{unsafe} { linux_exit(f() as i32); }" in
+    fn main() { linux_exit(f() as i32); }" in
   let token second = "linear struct Tok[n: usize] { slot: usize @ n; }
     fn make(slot: usize @ n) -> Tok[n] { let mut t: Tok[n] = { slot }; return t; }
     fn done(t: sink Tok[n]) -> usize { return t.slot; }
     fn look(t: borrow Tok[n]) -> usize { return t.slot; }
     fn both(a: borrow Tok[a], b: sink Tok[b]) -> usize { done(b); return look(a); }
-    fn main() !{unsafe} { let t = make(3); " ^ second ^ " }" in
-  let copy target = "fn main() !{unsafe} { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    fn main() { let t = make(3); " ^ second ^ " }" in
+  let copy target = "fn main() { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
       slice_copy(a[" ^ target ^ "], a[0..<4]); linux_exit(a[7] as i32); }" in
   (* #2468: reads the byte [at] bytes after the byte [from] in memory. *)
   let byte_after ?(decls = "") body from at = Printf.sprintf "struct P { a: u8; b: u64; }
     struct Q { a: u32; b: u32; } struct Outer { n: u64; p: P; }
     variant V { Y(P); Small(u8); N; } %s
     fn cleared() -> P { let mut s: P; zero_fill(&s as []u8); s.a = 1; s.b = 2; return s; }
-    fn main() !{unsafe} { let mut v: P; zero_fill(&v as []u8); v.a = 3; v.b = 2;
+    fn main() { let mut v: P; zero_fill(&v as []u8); v.a = 3; v.b = 2;
       let mut n: u8 = 0; %s let q: usize = (&%s as *u8 as usize) + %d;
       unsafe { n = *(q as *u8); } linux_exit(n as i32); }" decls body from at in
-  let element body = byte_after ~decls:"fn peek(s: borrow []P) -> u8 !{unsafe} {
+  let element body = byte_after ~decls:"fn peek(s: borrow []P) -> u8 {
       let mut n: u8 = 0; if (1 < s.len) { let q: usize = (&s[1].a as *u8 as usize) + 1;
         unsafe { n = *(q as *u8); } } return n; }"
     ("let mut w: [P; 2]; zero_fill(&w as []u8); " ^ body ^ " n = peek(w as []P);") "v.a" 0 in
@@ -49502,7 +49501,7 @@ let ir_interp_tests =
     fn push(a: &mut V, n: usize) { a.len = a.len + n; }
     fn grow(a: &mut V) -> usize { a.len = 5; return 1; }
     fn length(a: &V) -> usize { return a.len; }
-    fn main() !{unsafe} { let mut v: V = { 3, 0 }; " ^ body ^ "
+    fn main() { let mut v: V = { 3, 0 }; " ^ body ^ "
       linux_exit(v.len as i32); }" in
   let guarded use = "struct Lock { private word: usize; } let mut lock: Lock;
     linear struct Guard[l: addr] { private cpu: usize; }
@@ -49511,24 +49510,24 @@ let ir_interp_tests =
     fn give(g: sink Guard[&lock]) -> usize { let c: usize = g.cpu; return c; }
     let mut seen: usize;
     fn poke(out: borrow [u8; 4..], v: usize) { out[1] = v as u8; seen = v; }
-    fn main() !{unsafe} { let g = take(); " ^ use ^ " linux_exit(seen as i32); }" in
+    fn main() { let g = take(); " ^ use ^ " linux_exit(seen as i32); }" in
   let handle between = "linear view Current[id: usize]; linear view Zombie[id: usize];
     struct Handle { slot: usize; generation: usize; }
     fn reap(z: sink Zombie[id]) !{invalidates_Handle} {}
     fn current(c: borrow Current[id]) -> Handle !{handle_of_witness} {
       let mut h: Handle = { 5, 0 }; return h; }
-    fn take() -> Current[1] !{unsafe} { return unsafe { view Current[1] }; }
+    fn take() -> Current[1] { return unsafe { view Current[1] }; }
     fn leave(c: sink Current[id]) {}
     fn deliver() { let z = view Zombie[3]; reap(z); }
-    fn main() !{unsafe} { let mut c = take(); let mut me: Handle = current(c); " ^ between ^ "
+    fn main() { let mut c = take(); let mut me: Handle = current(c); " ^ between ^ "
       deliver(); let n: usize = me.slot; leave(c); linux_exit(n as i32); }" in
   let lock_of between = "linear view G[l: addr]; struct Slot { m: i32; }
     let mut slots: [Slot; 4];
-    fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+    fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
     fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
     fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
-    fn set(p: *{0..<4 as usize}) !{unsafe} { unsafe { *p = 3; } }
-    fn main() !{unsafe} { let mut i: {0..<4 as usize} = 0;
+    fn set(p: *{0..<4 as usize}) { unsafe { *p = 3; } }
+    fn main() { let mut i: {0..<4 as usize} = 0;
       let g = lock(&slots[i].m); " ^ between ^ " unlock(g, &slots[i].m);
       linux_exit(slots[0].m); }" in
   let frame turn result = "linear struct Frame[d: usize] { idx: {0..<4 as usize} @ d; }
@@ -49539,28 +49538,28 @@ let ir_interp_tests =
     fn end_(f: sink Frame[d]) { rx[0] = 0xEE as u8; }
     fn finish(f: sink Frame[d]) -> {0..<4 as usize} { end_(f); return 0; }
     fn first(s: borrow [u8; 1..]) -> u8 { return s[0]; }
-    fn main() !{unsafe} { let mut s: [u8; 16..] = idle[0..<16]; let mut n: u8 = 0;
+    fn main() { let mut s: [u8; 16..] = idle[0..<16]; let mut n: u8 = 0;
       for i: usize in 0..<2 { let f = new_(1); " ^ turn ^ "
       linux_exit(" ^ result ^ " as i32); }" in
   let position use = "struct Pos { n: {0..<8 as usize}; r: [u8; 8..]; }
     let mut g: [u8; 8];
     fn fill(p: borrow uninit &mut Pos) -> {0..<8 as usize} { p.n = 3; p.r = g[0..<8]; return 5; }
-    fn main() !{unsafe} { let mut p: Pos; " ^ use ^ " linux_exit(g[3] as i32); }" in
+    fn main() { let mut p: Pos; " ^ use ^ " linux_exit(g[3] as i32); }" in
   let handle_argument use = "struct Handle { slot: usize; }
     fn reap() -> usize !{invalidates_Handle} { return 7; }
     fn read(h: Handle, n: usize) -> usize { return h.slot; }
     fn find() -> Handle { let mut h: Handle = { 0 }; return h; }
     fn read_last(n: usize, h: Handle) -> usize { return h.slot; }
-    fn main() !{unsafe} { let mut me: Handle = { 5 }; linux_exit(" ^ use ^ " as i32); }" in
+    fn main() { let mut me: Handle = { 5 }; linux_exit(" ^ use ^ " as i32); }" in
   let condition body = "let mut buf: [u8; 8];
-    fn bump(p: *usize) -> bool !{unsafe} { unsafe { *p = 100; } return true; }
+    fn bump(p: *usize) -> bool { unsafe { *p = 100; } return true; }
     fn same(p: *usize) -> bool { return true; }
     fn f(v0: usize) -> u8 { let mut v: usize = v0; " ^ body ^ " }
-    fn main() !{unsafe} { linux_exit(f(1) as i32); }" in
-  let halves second = "fn main() !{unsafe} { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    fn main() { linux_exit(f(1) as i32); }" in
+  let halves second = "fn main() { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
       let low = a[0..<4]; let high = a[" ^ second ^ "]; low[0] = 9; high[0] = 9; low[1] = 9;
       linux_exit(a[4] as i32); }" in
-  let flag value = "fn main() !{unsafe} { let mut b: bool = false;
+  let flag value = "fn main() { let mut b: bool = false;
       let p: *u8 = unsafe { &b as usize as *u8 }; unsafe { *p = " ^ value ^ "; }
       if (b) { linux_exit(1); } linux_exit(0); }" in
   [ short_circuit "a field of a call after &&" "while (w < 3 && mk(w).b == 1) { w = w + 1; }";
@@ -49630,7 +49629,7 @@ let ir_interp_tests =
     exits "control: the last element" 4 (pointer "n = p[3];");
     violates "a pointer that leaves the element it borrows" "outside what was borrowed"
       "struct V { a: u32; b: u32; } let mut two: [V; 2];
-       fn main() !{unsafe} { let r: &mut V = &two[0]; let p: *V = r as *V;
+       fn main() { let r: &mut V = &two[0]; let p: *V = r as *V;
          unsafe { (p + 1).a = 1; } linux_exit(0); }";
     exits "control: a pointer may leave the array and come back" 1
       (pointer "let q: *u8 = p + 100; n = *(q - 100);");
@@ -49644,7 +49643,7 @@ let ir_interp_tests =
     exits "control: the field is written" 6 (uninit "s.b = 6;");
     exits "control: a copy does not need the padding" 6
       "struct S { a: u8; b: u32; }
-       fn main() !{unsafe} { let mut s: S; s.a = 1; s.b = 6; let mut t: S = s;
+       fn main() { let mut s: S; s.a = 1; s.b = 6; let mut t: S = s;
          linux_exit(t.b as i32); }";
     (* The checker refuses these functions as values since #2236. *)
     checker_misses (expect_type_error "cannot be used as a value")
@@ -49653,7 +49652,7 @@ let ir_interp_tests =
        fn read(s: []u8, i: usize @ k, n: usize @ m) -> u8 where k < m {
          if (n <= s.len) { return s[i]; } return 0; }
        fn run(h: fn([]u8, usize, usize) -> u8, x: usize) -> u8 { return h(tab as []u8, x, 4); }
-       fn main() !{unsafe} { linux_exit(run(read, 100) as i32); }";
+       fn main() { linux_exit(run(read, 100) as i32); }";
     checker_misses (expect_type_error "cannot be used as a value")
       "a value given away twice (#1745)" "after it was moved out"
       "linear opaque struct Token; let mut byte: u8;
@@ -49674,7 +49673,7 @@ let ir_interp_tests =
     checker_misses unproven "a divisor copied before its source changed (#1714)"
       "a division by zero"
       "fn quot(d: u32) -> u32 { let k = d; d = 5; if (d != 0) { return 7 / k; } return 0; }
-       fn main() !{unsafe} { linux_exit(quot(0) as i32); }";
+       fn main() { linux_exit(quot(0) as i32); }";
     violates "a bool that is 7" "'bool'" (flag "7");
     exits "control: a bool that is 1" 1 (flag "1");
     (* Other rules *)
@@ -49682,15 +49681,15 @@ let ir_interp_tests =
     (* An address made of two halves is no longer known to be of 'a'. *)
     violates "the same through an address without an origin" "that overlap"
       "struct Four { b: [u8; 4]; }
-       fn again(n: usize) -> *Four !{unsafe} {
+       fn again(n: usize) -> *Four {
          return unsafe { (((n >> 32) << 32) | ((n << 32) >> 32)) as *Four }; }
-       fn main() !{unsafe} { let mut a: Four = { { 1, 2, 3, 4 } };
+       fn main() { let mut a: Four = { { 1, 2, 3, 4 } };
          let n: usize = &a as *Four as usize;
          let p = again(n); let q = again(n);
          unsafe { slice_copy(p.b[1..<3], q.b[0..<2]); } linux_exit(0); }";
     exits "control: slice_copy between ranges that do not" 4 (copy "4..<8");
     violates "a write to a string literal" "read-only"
-      "fn main() !{unsafe} { let p: *u8 = \"abc\"; unsafe { *p = 0; } }";
+      "fn main() { let p: *u8 = \"abc\"; unsafe { *p = 0; } }";
     (* Borrows *)
     violates "one place as two &mut arguments" "a second exclusive borrow of 'v'"
       (vector "both(&v, &v);");
@@ -49717,7 +49716,7 @@ let ir_interp_tests =
       (raw "let p: *u8 = &buf[0]; *p = 1; buf[0] = 2;");
     exits "control: a raw pointer made from a raw pointer" 5
       ("struct P { a: u8; b: u8; }
-       fn main() !{unsafe} { let mut v: P = { 0, 0 };
+       fn main() { let mut v: P = { 0, 0 };
          unsafe { let p: *P = &v; let q: *u8 = &p.a; *q = 1; p.a = 4; *q = p.a + 1; }
          linux_exit(v.a as i32); }");
     exits "control: an address that was kept as a number" 3
@@ -49728,7 +49727,7 @@ let ir_interp_tests =
       "struct V { len: usize; } let mut g: V;
        fn push(a: &mut V, n: usize) { a.len = n; }
        fn set() -> usize { g.len = 5; return 1; }
-       fn main() !{unsafe} { push(&g, set()); linux_exit(0); }";
+       fn main() { push(&g, set()); linux_exit(0); }";
     violates "a write while a shared borrow is still used" "a shared borrow of 'v'"
       (vector "let r: &V = &v; v.len = 4; let n: usize = r.other;");
     exits "control: the shared borrow is not used later" 4
@@ -49740,9 +49739,9 @@ let ir_interp_tests =
     violates "a write to a place lent to a running call" "is lent to a running call"
       "let mut a: [u8; 4];
        fn f(s: borrow [u8; 4..]) { a[0] = 1; }
-       fn main() !{unsafe} { f(a as [u8; 4..]); linux_exit(0); }";
+       fn main() { f(a as [u8; 4..]); linux_exit(0); }";
     violates "a write to a slice that a loop walks" "which had ended: a write"
-      "fn main() !{unsafe} { let mut a: [u8; 4] = { 1, 2, 3, 4 }; let mut n: u32 = 0;
+      "fn main() { let mut a: [u8; 4] = { 1, 2, 3, 4 }; let mut n: u32 = 0;
          let s = a as []u8; for x in s { a[3] = 9; n = n + (x as u32); }
          linux_exit(n as i32); }";
     (* Authorities *)
@@ -49757,10 +49756,10 @@ let ir_interp_tests =
     checker_misses unproven "the same: a guard (#2015)" "'{0..<8 as usize}'"
       (condition "if (v >= 8 || bump(&v) == false) { return 0; } return buf[v];");
     checker_misses unproven "the same: a divisor (#2015)" "a division by zero"
-      "fn zero(p: *u32) -> bool !{unsafe} { unsafe { *p = 0; } return true; }
+      "fn zero(p: *u32) -> bool { unsafe { *p = 0; } return true; }
        fn quot(n: u32, k: u32) -> u32 {
          if (k != 0 && zero(&k)) { return n / k; } return 7; }
-       fn main() !{unsafe} { linux_exit(quot(4, 2) as i32); }";
+       fn main() { linux_exit(quot(4, 2) as i32); }";
     exits ~broken_checker:true "control: the condition changes nothing" 0
       (condition "if (v < 8 && same(&v)) { return buf[v]; } return 9;");
     violates "an owner overwritten before it is consumed (#1746)" "that nothing consumed"
@@ -49778,14 +49777,14 @@ let ir_interp_tests =
        fn done(t: sink Tok[n]) { }
        fn lose() -> usize { let mut u = make(1); done(u);
          for i: usize in 0..<1 { u = make(1); } return 1; }
-       fn main() !{unsafe} { linux_exit(lose() as i32); }";
+       fn main() { linux_exit(lose() as i32); }";
     exits "control: an owner taken apart is consumed" 7
       "linear struct Tok[n: usize] { slot: usize @ n; }
        linear struct Pair[n: usize] { tok: Tok[n]; other: usize; }
        fn make(slot: usize @ n) -> Tok[n] { let mut t: Tok[n] = { slot }; return t; }
        fn done(t: sink Tok[n]) -> usize { return t.slot; }
        fn apart(p: sink Pair[n]) -> usize { let q = p; return done(q.tok); }
-       fn main() !{unsafe} { let mut p: Pair[7] = { make(7), 1 };
+       fn main() { let mut p: Pair[7] = { make(7), 1 };
          linux_exit(apart(p) as i32); }";
     checker_misses (expect_type_error "already consumed")
       "a guarded place used after the guard is given up (#1778)"
@@ -49818,7 +49817,7 @@ let ir_interp_tests =
     violates "the padding of a call result (#2468)" "before it was written"
       (byte_after "let mut w: P = cleared();" "w.a" 1);
     violates "the padding of a by-value argument (#2468)" "before it was written"
-      (byte_after ~decls:"fn look(p: P) -> u8 !{unsafe} { let mut c: P = p; let mut n: u8 = 0;
+      (byte_after ~decls:"fn look(p: P) -> u8 !{} { let mut c: P = p; let mut n: u8 = 0;
            let q: usize = (&p.a as *u8 as usize) + 1; unsafe { n = *(q as *u8); } return n; }"
          "n = look(v);" "v.a" 0);
     violates "the padding of a struct in a struct (#2468)" "before it was written"
@@ -49863,40 +49862,40 @@ let ir_interp_tests =
     (* A failed check of the program is not a violation. *)
     stops Trap "an index that the program checks" "out of the bounds of 4 elements"
       "fn get(i: usize) -> u8 { let mut a: [u8; 4] = { 1, 2, 3, 4 }; return a[i]; }
-       fn main() !{unsafe} { linux_exit(get(9) as i32); }";
+       fn main() { linux_exit(get(9) as i32); }";
     (* What it cannot run stops it. *)
     stops Refused "an external function" "external function 'other'"
-      "extern fn other() -> i32; fn main() !{unsafe} { linux_exit(unsafe { other() }); }";
+      "extern fn other() -> i32; fn main() { linux_exit(unsafe { other() }); }";
     stops Refused "a device register" "device register at 0x9000000"
-      "fn main() !{unsafe} { unsafe { let r: *io u8 = 0x09000000 as *io u8; *r = 1; } }";
+      "fn main() { unsafe { let r: *io u8 = 0x09000000 as *io u8; *r = 1; } }";
     stops Refused "a published record" "a published record"
       "struct publish P { seq: usize; v: usize; } private let mut p: P;
        fn main() { let t = publish_begin(&p); t.v = 1; publish_commit(t, 1); }";
     stops Refused ~limit:1000 "a program that is too long" "limit of instructions"
       "fn main() { while (true) { } }";
     (* The lowering, checked by running it *)
-    exits "output" 0 ~output:"hi" "fn main() !{unsafe} { unsafe { linux_write(1, \"hi\", 2); } }";
+    exits "output" 0 ~output:"hi" "fn main() { unsafe { linux_write(1, \"hi\", 2); } }";
     exits "a byte view has every byte of a layout only the target knows (D3010)" 16
       "struct W { a: usize; b: usize; }
        fn count(b: []const u8) -> usize { return b.len; }
-       fn main() !{unsafe} { let mut w: W = { 1, 2 }; let r: &W = &w;
+       fn main() { let mut w: W = { 1, 2 }; let r: &W = &w;
          linux_exit(count(r as []const u8) as i32); }";
     exits "a function pointer's borrow parameter lends its argument (D3011)" 6
       "linear struct Tok[n: usize] { slot: usize @ n; }
        fn make(slot: usize @ n) -> Tok[n] { let mut t: Tok[n] = { slot }; return t; }
        fn done(t: sink Tok[n]) -> usize { return t.slot; }
-       fn look(t: borrow Tok[3]) -> usize !{unsafe} { return t.slot; }
-       fn use_(f: fn !{unsafe}(borrow Tok[3]) -> usize) -> usize !{unsafe} {
+       fn look(t: borrow Tok[3]) -> usize !{} { return t.slot; }
+       fn use_(f: fn !{}(borrow Tok[3]) -> usize) -> usize {
          let t = make(3); let n = f(t); return n + done(t); }
-       fn main() !{unsafe} { linux_exit(use_(look) as i32); }";
+       fn main() { linux_exit(use_(look) as i32); }";
     exits "a u16be number is what it means; its bytes are in wire order" 1
       "struct packed P { a: u16be; }
        fn first(b: []const u8) -> u8 { if (b.len > 0) { return b[0]; } return 9; }
-       fn main() !{unsafe} { let mut p: P; p.a = 0x0102; let r: &P = &p;
+       fn main() { let mut p: P; p.a = 0x0102; let r: &P = &p;
          linux_exit(first(r as []const u8) as i32); }";
     exits "an operation has the width of its operands' type (#1752)" 44
       "fn add(a: u8, b: u8) -> i32 { return (a + b) as i32; }
-       fn main() !{unsafe} { linux_exit(add(200, 100)); }";
+       fn main() { linux_exit(add(200, 100)); }";
     Alcotest.test_case "a report names the instruction and the callers" `Quick (fun () ->
       match interpret (prelude ^ kept "") with
       | Stopped r, _ ->
@@ -49931,7 +49930,7 @@ let ir_guard_tests =
               (if g.sure then "held" else "maybe")) x.guards)))
           (List.filter (fun (x : Ir_guards.site) -> x.caller = "f") guards.sites)) in
   let base = {|linear struct High[id: usize] { private flags: usize; }
-    fn take() -> High[2] !{unsafe, acquires_lock_40_high, lock_guard_40_high} { let mut g: High[2] = unsafe { { 0 } }; return g; }
+    fn take() -> High[2] !{acquires_lock_40_high, lock_guard_40_high} { let mut g: High[2] = unsafe { { 0 } }; return g; }
     fn put(g: sink High[id]) {}
     fn middle() !{acquires_lock_35_middle} {}
     must_use variant Try { Missing; Live(High[2]); }
@@ -49970,7 +49969,7 @@ let issue_program_tests =
     issue 2040 ~before:{|struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
 let mut now: {0..<4 as usize} = 0;
 let mut cnt: u32 = 0;
-private fn preempt_off_enter() -> CpuHere !{unsafe} { cnt = cnt + 1; let mut c: CpuHere = unsafe { { now } }; return c; }
+private fn preempt_off_enter() -> CpuHere { cnt = cnt + 1; let mut c: CpuHere = unsafe { { now } }; return c; }
 private fn preempt_off_exit() { cnt = cnt - 1; }
 fn migrate(to: {0..<4 as usize}) { now = to; }
 fn depth() -> u32 { return cnt; }
@@ -50016,7 +50015,7 @@ fn first(s: []u8) -> u8 { if (s.len > 0) { return s[0]; } return 0; }|} ~after:{
     let mut b: Buf[1] = { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 };
     return b.a as []u8;
 }|}, Some "it would outlive the local";
-      "leak_linear", {|noinline fn leak_linear() -> [u8; 8..] !{unsafe} {
+      "leak_linear", {|noinline fn leak_linear() -> [u8; 8..] {
     let mut o: Own[1] = unsafe { { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 } };
     let s: [u8; 8..] = o.a as []u8;
     drop_own(o);
@@ -50027,7 +50026,7 @@ fn first(s: []u8) -> u8 { if (s.len > 0) { return s[0]; } return 0; }|} ~after:{
     saved = b.a as []u8;
 }|}, Some "it would outlive the local";
       "local use", {|fn f() -> u8 { let mut b: Buf[1] = { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 }; return first(b.a as []u8); }|}, None;
-      "local use linear", {|fn f() -> u8 !{unsafe} { let mut o: Own[1] = unsafe { { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 } }; let r = first(o.a as []u8); drop_own(o); return r; }|}, None;
+      "local use linear", {|fn f() -> u8 { let mut o: Own[1] = unsafe { { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 } }; let r = first(o.a as []u8); drop_own(o); return r; }|}, None;
       "slice of a sub-range", {|fn l2() -> [u8; 4..] { let mut b: Buf[1] = { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 }; return b.a[0..<4]; }|}, Some "it would outlive the local";
     ];
     (* #2143 *)
@@ -50036,11 +50035,11 @@ struct Lock { value: usize; }
 struct Row { lock: Lock; bytes: [u8; 2]; }
 private let mut rows: [Row; 1] owned_by(Slot.index, 1);
 let mut kept: *Lock;
-fn take() -> Slot[0] !{unsafe} { let mut s: Slot[0] = unsafe { {0} }; return s; }
+fn take() -> Slot[0] { let mut s: Slot[0] = unsafe { {0} }; return s; }
 fn give(s: sink Slot[0]) {}
 fn row_of(s: borrow Slot[u]) -> &mut Row @ u { return &rows[s.index]; }
 fn retain(l: *Lock) { kept = l; }
-fn late() !{unsafe} { unsafe { kept.value = 5; } }
+fn late() { unsafe { kept.value = 5; } }
 fn main() -> i32 {|} ~after:{|  late();
   let s2 = take(); let v = row_of(s2).lock.value; give(s2);
   return v as i32;
@@ -50052,13 +50051,13 @@ fn main() -> i32 {|} ~after:{|  late();
     (* #2187 *)
     issue 2187 ~before:{|struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
 let mut current: {0..<4 as usize} = 0;
-private fn preempt_off_enter() -> CpuHere !{unsafe} { let mut c: CpuHere = unsafe { { current } }; return c; }
+private fn preempt_off_enter() -> CpuHere { let mut c: CpuHere = unsafe { { current } }; return c; }
 private fn preempt_off_exit() {}
 fn migrate(to: {0..<4 as usize}) { current = to; }
 struct per_cpu Store { v: u32; }
 private let mut store: [Store; 4];
 fn see(k: {0..<4 as usize}) -> usize { migrate(k); preempt_off (c) { return store[c].v as usize; } }|} ~after:{||} [
-      "by_name", {|fn by_name() -> usize !{unsafe} { let p = store; unsafe { p[2].v = 7; } return see(2); }|}, Some "is reached only as `store[cpu]`";
+      "by_name", {|fn by_name() -> usize { let p = store; unsafe { p[2].v = 7; } return see(2); }|}, Some "is reached only as `store[cpu]`";
       "by_slice", {|fn by_slice() -> usize { let s = store[0..<4]; s[3].v = 8; return see(3); }|}, Some "is reached only as `store[cpu]`";
       "by_loop", {|fn by_loop() -> usize { let mut t: usize = 0; for x in store[0..<4] { t = t + (x.v as usize); } return t; }|}, Some "is reached only as `store[cpu]`";
       "by_fill", {|fn by_fill() -> usize { zero_fill(store); return see(1); }|}, Some "is reached only as `store[cpu]`";
@@ -50070,7 +50069,7 @@ fn see(k: {0..<4 as usize}) -> usize { migrate(k); preempt_off (c) { return stor
     issue 2188 ~before:{|struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
 struct no_copy AtomicWord { private value: usize; }
 let mut current: AtomicWord;
-private fn preempt_off_enter() -> CpuHere !{unsafe} {
+private fn preempt_off_enter() -> CpuHere {
   let mut c: CpuHere = unsafe { { atomic_word_load(&current) & 3 } }; return c; }
 private fn preempt_off_exit() {}
 fn migrate(to: {0..<4 as usize}) { atomic_word_store(&current, to); }
@@ -50087,7 +50086,7 @@ fn may_sleep() !{may_block} { migrate(2); }|} ~after:{||} [
     store[k].v = 7;                 // writes the element of CPU 0
     return see(0) * 16 + see(2);
 }|}, Some "after the scope of";
-      "slot_kept", {|fn slot_kept() -> usize !{unsafe} {
+      "slot_kept", {|fn slot_kept() -> usize {
     migrate(1);
     let mut p: *u32;
     preempt_off (c) { p = &store[c].v; }
@@ -50105,7 +50104,7 @@ fn may_sleep() !{may_block} { migrate(2); }|} ~after:{||} [
     store[k].v = 7;                 // writes the element of CPU 0
     return see(0) * 16 + see(2);
 }|}, Some "after the scope of";
-      "field to helper in block", {|fn bump(p: borrow *u32) !{unsafe} { unsafe { *p = *p + 1; } }
+      "field to helper in block", {|fn bump(p: borrow *u32) { unsafe { *p = *p + 1; } }
 fn g() { preempt_off (c) { bump(&store[c].v); } }|},
         Some "the plain per-CPU field 'store[cpu].v' is read and written by value";
     ];
@@ -50114,8 +50113,8 @@ fn g() { preempt_off (c) { bump(&store[c].v); } }|},
 linear view Live[g: usize];
 linear view Running[g: usize];
 private let mut record: Rec;
-private inline fn live_new(generation: usize @ g) -> Live[g] !{unsafe} { return unsafe { view Live[g] }; }
-private inline fn running_new(generation: usize @ g) -> Running[g] !{unsafe} { return unsafe { view Running[g] }; }
+private inline fn live_new(generation: usize @ g) -> Live[g] { return unsafe { view Live[g] }; }
+private inline fn running_new(generation: usize @ g) -> Running[g] { return unsafe { view Running[g] }; }
 inline fn live_end(live: sink Live[g]) {}
 inline fn running_end(running: sink Running[g]) {}
 private inline fn payload(live: borrow Live[g]) -> *Rec @ g { return &record; }
@@ -50128,7 +50127,7 @@ private fn other(n: usize) -> usize {
     for i: usize in 0..<8 { s = s + a[i]; }
     return s;
 }
-fn run(n: usize) -> usize !{unsafe} {
+fn run(n: usize) -> usize {
     let live = live_new(1);
     let running = running_new(1);
     let p = transfer(live, running);
@@ -50191,7 +50190,7 @@ fn f() -> usize { let mut s: P = {3, 4}; let v: V = V::A(&s); match v { V::A(q) 
       "back", {|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];
-noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn drop(g: sink G[l]) { }
@@ -50243,7 +50242,7 @@ fn main() -> i32 { fill(); f(); return got; }|}, Some "static value mismatch";
       "back without write", {|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];
-noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn drop(g: sink G[l]) { }
@@ -50265,7 +50264,7 @@ fn main() -> i32 {
       "write first", {|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];
-noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn drop(g: sink G[l]) { }
@@ -50290,7 +50289,7 @@ fn main() -> i32 {
     issue 2291 ~before:{|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];|} ~after:{||} [
-      "base", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+      "base", {|noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn f(i: {0..<2 as usize}) {
@@ -50305,7 +50304,7 @@ fn main() -> i32 {
   return 0;
 }|}, Some "static value mismatch";
       "global", {|let mut cur: *Slot;
-noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn next() { cur = &slots[2]; }
@@ -50317,43 +50316,43 @@ fn main() -> i32 {
   if (slots[0].m == 1 && slots[2].m == 0 - 1) { return 90; }
   return 0;
 }|}, Some "static value mismatch";
-      "raw pointer", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+      "raw pointer", {|noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn f(i: {0..<2 as isize}) { let mut q: *Slot = &slots[0]; let g = lock(&q[i].m); q = &slots[2]; unlock(g, &q[i].m); }|}, Some "static value mismatch";
-      "shadow", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+      "shadow", {|noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn f(s: [Slot; 2..], t: [Slot; 2..], i: {0..<2 as usize}) { let g = lock(&s[i].m); { let s = t; unlock(g, &s[i].m); } }|}, Some "static value mismatch";
-      "sets(&s)", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+      "sets(&s)", {|noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 fn sets(p: *[Slot; 2..]) { *p = slots[2..<4]; }
 noinline fn f(i: {0..<2 as usize}) { let mut s: [Slot; 2..] = slots[0..<2]; let g = lock(&s[i].m); sets(&s); unlock(g, &s[i].m); }|}, Some "static value mismatch";
-      "global slice", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+      "global slice", {|noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 let mut gs: [Slot; 2..] = slots[0..<2];
 fn nx() { gs = slots[2..<4]; }
 noinline fn f(i: {0..<2 as usize}) { let g = lock(&gs[i].m); nx(); unlock(g, &gs[i].m); }|}, Some "static value mismatch";
-      "local struct", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+      "local struct", {|noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 struct H { s: [Slot; 2..]; }
 noinline fn f(i: {0..<2 as usize}) { let mut h: H = { slots[0..<2] }; let g = lock(&h.s[i].m); h.s = slots[2..<4]; unlock(g, &h.s[i].m); }|}, Some "static value mismatch";
-      "global struct", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+      "global struct", {|noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 struct H { s: [Slot; 2..]; }
 let mut gh: H = { slots[0..<2] };
 fn nx() { gh.s = slots[2..<4]; }
 noinline fn f(i: {0..<2 as usize}) { let g = lock(&gh.s[i].m); nx(); unlock(g, &gh.s[i].m); }|}, Some "static value mismatch";
-      "no write", {|noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+      "no write", {|noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn f(i: {0..<2 as usize}) { let mut s: [Slot; 2..] = slots[0..<2]; let g = lock(&s[i].m); unlock(g, &s[i].m); }|}, None;
       "let c = cur", {|let mut cur: *Slot;
-noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn next() { cur = &slots[2]; }
@@ -50371,7 +50370,7 @@ fn main() -> i32 {
 struct Rec { private arr: [u8; 8] guarded_by(lk); }
 private let mut rec: Rec;
 linear struct Gd[l: addr] { private cpu: usize; }
-noinline fn take() -> Gd[&lk] !{unsafe} { lk = 1; let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
+noinline fn take() -> Gd[&lk] { lk = 1; let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
 noinline fn give(g: sink Gd[&lk]) { let c = g.cpu; lk = 0; }
 noinline fn other() -> usize {
   let k = take();
@@ -50541,7 +50540,7 @@ fn f() -> u32 { let mut s: V = {0, 0}; let mut p: &V = &s; { let mut x: V = {3, 
       "affine", {|struct Rec { v: usize; }
 private let mut rec: Rec;
 affine view Live[g: usize];
-fn live(n: usize @ g) -> Live[g] !{unsafe} { return unsafe { view Live[g] }; }
+fn live(n: usize @ g) -> Live[g] !{} { return unsafe { view Live[g] }; }
 fn get(l: borrow Live[g]) -> *Rec @ g { return &rec; }
 fn main() -> i32 {
   let mut p: *Rec = &rec;
@@ -50673,7 +50672,7 @@ linear struct Held[lock: addr] { private id: usize; }
 struct Mu { w: i32; }
 struct Slot { m: Mu; }
 let mut slots: [Slot; 8];
-fn take(m: *Mu @ l) -> Held[l] !{unsafe} { let mut r: Held[l] = unsafe { {0} }; return r; }
+fn take(m: *Mu @ l) -> Held[l] { let mut r: Held[l] = unsafe { {0} }; return r; }
 fn drop(g: sink Held[l], m: *Mu @ l) { let x = g.id; }
 fn before(i: usize) -> usize { let i = i; return i; }
 fn f(c: {0..<8 as usize}, d: {0..<8 as usize}) {
@@ -50734,11 +50733,11 @@ let mut regs: [io u32; 4];|} [
       "a cast of a field", "fn f(p: &mut R) -> usize { let s = p.r as []io u32; return s.len; }", Some io;
       "a range of a field", "fn f(p: &mut R) -> usize { let s = p.r[1..<3]; return s.len; }", Some io;
       "a loop", "fn f() -> u32 { let mut t: u32 = 0; for x in regs as []io u32 { t = t | x; } return t; }", Some io;
-      "a range of a pointer", "fn f(p: *io u32) -> usize !{unsafe} { let s = unsafe { p[0..<2] }; return s.len; }", Some io;
-      "a field behind *io, cast", "fn f(p: *io Plain) -> usize !{unsafe} { let s = unsafe { p.ar as []u32 }; return s.len; }", Some io;
-      "a field behind *io, range", "fn f(p: *io Plain) -> usize !{unsafe} { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
-      "a register array, cast", "fn f(p: *io Rg) -> usize !{unsafe} { let s = unsafe { p.ar as []u32 }; return s.len; }", Some io;
-      "a register array, range", "fn f(p: *io Rg) -> usize !{unsafe} { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
+      "a range of a pointer", "fn f(p: *io u32) -> usize { let s = unsafe { p[0..<2] }; return s.len; }", Some io;
+      "a field behind *io, cast", "fn f(p: *io Plain) -> usize { let s = unsafe { p.ar as []u32 }; return s.len; }", Some io;
+      "a field behind *io, range", "fn f(p: *io Plain) -> usize { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
+      "a register array, cast", "fn f(p: *io Rg) -> usize { let s = unsafe { p.ar as []u32 }; return s.len; }", Some io;
+      "a register array, range", "fn f(p: *io Rg) -> usize { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
       "a register array of a handle, cast", "struct IoHandle__Rg { private address: usize; }\nfn f(h: &IoHandle(Rg)) -> usize { let s = h.ar as []u32; return s.len; }", Some io;
       "a register array of a handle, range", "struct IoHandle__Rg { private address: usize; }\nfn f(h: &IoHandle(Rg)) -> usize { let s = h.ar[0..<2]; return s.len; }", Some io;
       "the bytes of a record", "fn f(p: &One) -> usize { let s = p as []const u8; return s.len; }", Some io;
@@ -50750,24 +50749,24 @@ let mut regs: [io u32; 4];|} [
 noinline fn f(s: []One) -> u32 { if (0 < s.len) { return s[0].a; } return 0; }|};
       body "#2499: publish_begin of *align(N) T" ["stlr"; "store i64 0"]
         {|struct publish Ev { seq: usize; a: usize; }
-noinline fn f(r: *align(8) Ev) !{unsafe} { unsafe { let w = publish_begin(r); w.a = 3; publish_commit(w, 1); } }|};
+noinline fn f(r: *align(8) Ev) { unsafe { let w = publish_begin(r); w.a = 3; publish_commit(w, 1); } }|};
       body "#2499: publish_copy of *align(N) T" ["ldar"]
         {|struct publish Ev { seq: usize; a: usize; }
-noinline fn f(r: *align(8) Ev, d: *align(8) Ev) -> usize !{unsafe} { return unsafe { publish_copy(r, d) }; }|};
+noinline fn f(r: *align(8) Ev, d: *align(8) Ev) -> usize { return unsafe { publish_copy(r, d) }; }|};
       body "#2499: the bytes of *T @ place" ["i64 8"]
         {|struct H { a: u32; b: u32; }
-noinline fn f(p: *H @ l) -> usize !{unsafe} { let s = unsafe { p as []const u8 }; return s.len; }|} ];
+noinline fn f(p: *H @ l) -> usize { let s = unsafe { p as []const u8 }; return s.len; }|} ];
     issue 2499 ~after:"" ~before:{|struct publish Ev { seq: usize; a: usize; }
 struct H { a: u32; b: u32; }|} [
       "*align(N) of another struct", "fn f(r: *align(8) H) { let w = publish_begin(r); publish_abandon(w); }",
         Some "a pointer to a `struct publish` record";
       "the bytes of *T @ place need unsafe", "fn f(p: *H @ l) -> usize { let s = p as []const u8; return s.len; }",
         Some "asserts live storage";
-      "the bytes of *align(N) T @ place", "fn f(p: *align(8) H @ l) -> usize !{unsafe} { let s = unsafe { p as []const u8 }; return s.len; }", None;
+      "the bytes of *align(N) T @ place", "fn f(p: *align(8) H @ l) -> usize { let s = unsafe { p as []const u8 }; return s.len; }", None;
       "the bytes of &T @ place", "fn f(p: &H @ l) -> usize { let s = p as []const u8; return s.len; }", None;
       "a shared reference with a place is not writable", "fn f(p: &H @ l) { let s = p as []u8; if (0 < s.len) { s[0] = 1; } }",
         Some "shared";
-      "too short", "fn f(p: *H @ l) !{unsafe} { let s = unsafe { p as [const u8; 9..] }; }", Some "sizeof(H) is not provable" ] ]
+      "too short", "fn f(p: *H @ l) { let s = unsafe { p as [const u8; 9..] }; }", Some "sizeof(H) is not provable" ] ]
 
 (* #2525: every way by which an access to a register can lose `io`. *)
 (* GitHub issues #2438 to #2441: the compiler computes with exact integers. *)
@@ -50846,7 +50845,7 @@ let located_error_tests =
     case "#2461: arithmetic on *void" 1 "'void' has no size"
       "fn f(p: *void, n: isize) { let r = p + n; }";
     case "#2461: a slice of *void" 1 "'void' has no size"
-      "fn f(p: *void) !{unsafe} { let b = unsafe { p[0..<8] }; }";
+      "fn f(p: *void) { let b = unsafe { p[0..<8] }; }";
     case "#2461: a struct that holds itself" 1 "type 'P' holds itself by value"
       "struct P { h: P; }\nfn f(b: P) {}";
     case "#2461: a struct that holds itself through others" 3 "holds itself by value"
@@ -50876,9 +50875,9 @@ let located_error_tests =
     case ~codegen:"aarch64-none-elf" "#2461: a local above the limit" 1 "a local may take at most"
       "fn f() {\n  let mut a: [u8; 1073741825]; a[0] = 1; }";
     case ~codegen:"aarch64-none-elf" "#2461: smc4 for a core without EL3" 2 "smc4 needs a target with EL3"
-      "fn f() -> usize !{unsafe} {\n  return unsafe { smc4(1, 2, 3, 4) }; }";
+      "fn f() -> usize {\n  return unsafe { smc4(1, 2, 3, 4) }; }";
     case ~codegen:"riscv32-none-elf" "#2461: DMA without Zicbom" 3 "needs the Zicbom extension"
-      "let mut b: [u8; 64] align(64);\nfn f() !{unsafe} {\n  unsafe { dma_prepare_tx(&b, 64) }; }";
+      "let mut b: [u8; 64] align(64);\nfn f() {\n  unsafe { dma_prepare_tx(&b, 64) }; }";
   ]
 
 let exact_constant_tests =
@@ -51100,8 +51099,8 @@ let mut gh: Holder;
 let mut cells: [*Tok; 2];
 extern fn release_ext(t: sink *Tok);
 extern fn look_ext(t: borrow *Tok);
-fn release(t: sink *Tok) !{unsafe} { unsafe { release_ext(t); } }
-fn look(t: borrow *Tok) !{unsafe} { unsafe { look_ext(t); } }
+fn release(t: sink *Tok) { unsafe { release_ext(t); } }
+fn look(t: borrow *Tok) { unsafe { look_ext(t); } }
 fn make() -> *Tok { return &byte as *Tok; }|} ~after:"" [
     "a global", "fn f() { g = make(); release(g); release(g); }",
       Some "'g' cannot be moved out of a global";
@@ -51134,10 +51133,10 @@ fn make() -> *Tok { return &byte as *Tok; }|} ~after:"" [
        fn f() { let mut a: Holder = { make(), 1 }; use_(a); use_(a); }",
       Some "'a.t' was already taken out";
     "a field of a field twice",
-      "fn f() !{unsafe} { let mut o: Outer = unsafe { { { make(), 1 }, 2 } }; release(o.h.t); release(o.h.t); }",
+      "fn f() { let mut o: Outer = unsafe { { { make(), 1 }, 2 } }; release(o.h.t); release(o.h.t); }",
       Some "'o.h.t' was already taken out";
     "control: a field of a field",
-      "fn f() !{unsafe} { let mut o: Outer = unsafe { { { make(), 1 }, 2 } }; release(o.h.t); }", None;
+      "fn f() { let mut o: Outer = unsafe { { { make(), 1 }, 2 } }; release(o.h.t); }", None;
     "control: stored and dropped", "fn f() { g = make(); g = make(); gh.t = make(); }", None;
     "control: lent from memory",
       "fn f(h: &Holder, s: []*Tok) { look(g); look(g); look(gh.t); look(cells[0]); look(h.t); \
@@ -51156,31 +51155,31 @@ private region let mut cells: [u8; 512] align(16);
 private let mut live: usize = 0;
 fn mk(x: usize @ g) -> Tok[g] { live = live + 1; let mut t: Tok[g] = { x }; return t; }
 fn end_(t: sink Tok[g]) { live = live - 1; }
-fn store(a: borrow slots(Tok)[b, n], i: usize @ k, t: sink Tok[g]) !{unsafe} {
+fn store(a: borrow slots(Tok)[b, n], i: usize @ k, t: sink Tok[g]) {
     if (i < places_count(a)) {
         match place_put(a[i], t) { Place::Empty => {} Place::Full(o) => { end_(o); } }
     } else { end_(t); }
 }
-fn lend(a: borrow slots(Tok)[b, n], i: usize @ k) !{unsafe} {
+fn lend(a: borrow slots(Tok)[b, n], i: usize @ k) {
     if (i < places_count(a)) { match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => {} } }
 }
-fn in_arm(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m], i: usize @ k) !{unsafe} {
+fn in_arm(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m], i: usize @ k) {
     if (i < places_count(a)) {
         match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => { store(z, 0, mk(2)); } }
     }
 }
-fn forward(z: borrow slots(Tok)[c, m], a: borrow slots(Tok)[b, n]) !{unsafe} { in_arm(a, z, 0); }
-fn one_by_one(z: borrow slots(Tok)[c, m], a: borrow slots(Tok)[b, n]) !{unsafe} {
+fn forward(z: borrow slots(Tok)[c, m], a: borrow slots(Tok)[b, n]) { in_arm(a, z, 0); }
+fn one_by_one(z: borrow slots(Tok)[c, m], a: borrow slots(Tok)[b, n]) {
     lend(a, 0); store(z, 0, mk(1)); lend(z, 0);
 }
 linear struct Holder[c: addr, c__off: usize, n: usize] { private s: slots(Tok)[c, n]; }
-fn held(h: borrow Holder[c, c__off, n], a: borrow slots(Tok)[b, m], i: usize @ k) !{unsafe} {
+fn held(h: borrow Holder[c, c__off, n], a: borrow slots(Tok)[b, m], i: usize @ k) {
     if (i < places_count(a)) {
         match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => { store(h.s, 0, mk(2)); } }
     }
 }
 extern fn outside(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m]);
-fn made() !{unsafe} {
+fn made() {
     let RegionOf(u8)::Taken(c) = region_of(cells) else { RegionOf(u8)::Gone => { return; } };
     let SlotsFrom(Tok)::Made(a) = slots_from_bytes__Tok(c) else {
         SlotsFrom(Tok)::Misaligned(k) => { region_release(k); return; } };
@@ -51194,29 +51193,29 @@ fn made() !{unsafe} {
     Alcotest.test_case ("#2251 control: " ^ name) `Quick (fun () ->
       ignore (infer_regions (source text))) in
   [ refused "both parameters" (lent ^ "a')")
-      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { in_arm(a, a, 0); }";
+      "fn f(a: borrow slots(Tok)[b, n]) { in_arm(a, a, 0); }";
     refused "forwarded" "parameters 1 and 2 of 'forward' are given one array"
-      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { forward(a, a); }";
+      "fn f(a: borrow slots(Tok)[b, n]) { forward(a, a); }";
     refused "forwarded by one parameter" "parameters 1 and 2 of 'in_arm' are given one array"
-      "fn f(z: borrow slots(Tok)[b, n]) !{unsafe} { in_arm(z, z, 0); }
-       fn g(z: borrow slots(Tok)[b, n]) !{unsafe} { f(z); }";
+      "fn f(z: borrow slots(Tok)[b, n]) { in_arm(z, z, 0); }
+       fn g(z: borrow slots(Tok)[b, n]) { f(z); }";
     refused "an owner's array" (lent ^ "a')")
-      "fn f(a: sink slots(Tok)[b, n]) !{unsafe} { in_arm(a, a, 0); places_keep(a); }";
+      "fn f(a: sink slots(Tok)[b, n]) { in_arm(a, a, 0); places_keep(a); }";
     refused "a struct and the array in it" (lent ^ "h')")
-      "fn f(h: borrow Holder[c, c__off, n]) !{unsafe} { held(h, h.s, 0); }";
+      "fn f(h: borrow Holder[c, c__off, n]) { held(h, h.s, 0); }";
     refused "the array in a struct twice" (lent ^ "h.s')")
-      "fn f(h: borrow Holder[c, c__off, n]) !{unsafe} { in_arm(h.s, h.s, 0); }";
+      "fn f(h: borrow Holder[c, c__off, n]) { in_arm(h.s, h.s, 0); }";
     refused "an extern function" "the callee may lend an element"
-      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { unsafe { outside(a, a); } }";
+      "fn f(a: borrow slots(Tok)[b, n]) { unsafe { outside(a, a); } }";
     refused "control: the array's own name in the arm" "the arm cannot use 'a'"
-      "fn f(a: borrow slots(Tok)[b, n], i: usize @ k) !{unsafe} { if (i < places_count(a)) {
+      "fn f(a: borrow slots(Tok)[b, n], i: usize @ k) { if (i < places_count(a)) {
          match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => { store(a, 0, mk(2)); } } } }";
-    accepted "two arrays" "fn f(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m]) !{unsafe} {
+    accepted "two arrays" "fn f(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m]) {
          in_arm(a, z, 0); forward(a, z); unsafe { outside(a, z); } }";
     accepted "a callee that lends each alone"
-      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { one_by_one(a, a); }";
+      "fn f(a: borrow slots(Tok)[b, n]) { one_by_one(a, a); }";
     accepted "one array and another struct"
-      "fn f(h: borrow Holder[c, c__off, n], a: borrow slots(Tok)[b, m]) !{unsafe} { held(h, a, 0); }";
+      "fn f(h: borrow Holder[c, c__off, n], a: borrow slots(Tok)[b, m]) { held(h, a, 0); }";
   ]
 
 (* GitHub issue #2391: protected storage out of plain bytes. *)
@@ -51239,7 +51238,7 @@ let mut bytes: [u8; 64] align(8);|} ~after:"" [
     "from another record", "fn f(p: *Plain) -> *Rec { return p as *Rec; }", mark;
     "from the address of a variable", "fn f() -> *Rec { return &bytes as *Rec; }", mark;
     "from one protected record to another", "fn f(p: *Rec) -> *Ev { return p as *Ev; }", mark;
-    "control: marked", "fn f(p: *u8) -> *Rec !{unsafe} { return unsafe { p as *Rec }; }", None;
+    "control: marked", "fn f(p: *u8) -> *Rec { return unsafe { p as *Rec }; }", None;
     "control: the same record", "fn f(p: *Rec, q: &mut Rec) -> *Rec { let r = q as *Rec; return p as *Rec; }", None;
     "control: a plain record", "fn f(p: *u8) -> *Plain { return p as *Plain; }", None;
     "control: a literal address", "fn f() -> *Rec { return 0x9000 as *Rec; }", None;
@@ -51277,12 +51276,12 @@ struct Held { s: io Sub; k: u32; }
   let take = "fn g(x: &mut Sub) { x.a = 1; }\nfn s(x: &Sub) -> u32 { return x.a; }\n" in
   List.concat [
     issue 2525 ~after:"" ~before:types [
-      "&mut T of a field", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &p.s }); }", Some ref_;
-      "&T of a field", take ^ "fn f(p: *io G) -> u32 !{unsafe} { return s(unsafe { &p.s }); }", Some ref_;
-      "&mut T of an element", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &p.subs[1] }); }", Some ref_;
-      "&mut T below an index", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &p[1].s }); }", Some ref_;
-      "&mut T below a dereference", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &(*p).s }); }", Some ref_;
-      "&mut T of a branded struct's field", take ^ "fn f(p: *io Branded[n]) !{unsafe} { g(unsafe { &p.s }); }", Some ref_;
+      "&mut T of a field", take ^ "fn f(p: *io G) { g(unsafe { &p.s }); }", Some ref_;
+      "&T of a field", take ^ "fn f(p: *io G) -> u32 { return s(unsafe { &p.s }); }", Some ref_;
+      "&mut T of an element", take ^ "fn f(p: *io G) { g(unsafe { &p.subs[1] }); }", Some ref_;
+      "&mut T below an index", take ^ "fn f(p: *io G) { g(unsafe { &p[1].s }); }", Some ref_;
+      "&mut T below a dereference", take ^ "fn f(p: *io G) { g(unsafe { &(*p).s }); }", Some ref_;
+      "&mut T of a branded struct's field", take ^ "fn f(p: *io Branded[n]) { g(unsafe { &p.s }); }", Some ref_;
       "&mut T of an io field", take ^ "fn f(p: &mut Held) { g(&p.s); }", Some "cannot unify io Sub with Sub";
       "&p.s is not *Sub", "fn f(p: *io G) { let q: *Sub = &p.s; }", Some "cannot unify io Sub with Sub";
       "&p.dr is not *u32", "fn f(p: *io G) { let q: *u32 = &p.dr; }", Some "cannot unify io u32 with u32";
@@ -51294,10 +51293,10 @@ struct Held { s: io Sub; k: u32; }
       "an array of a handle as a number", "struct IoHandle__Rg { private address: usize; }\nlet mut h: IoHandle(Rg);\nfn f() -> usize !{requires_devices} { return h.ar as usize; }", Some handle;
       "the address of an element of a handle", "struct IoHandle__Rg { private address: usize; }\nlet mut h: IoHandle(Rg);\nfn f() !{requires_devices} { let q = &h.ar[1]; }", Some handle;
       "a cast of *io Struct", "fn f(p: *io G) { let q = p as *G; }", Some cast;
-      "a cast in unsafe", "fn f(p: *io u32) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
-      "a cast to another type", "fn f(p: *io G) !{unsafe} { let q = unsafe { p as *u8 }; }", Some cast;
-      "a cast of a register block", "fn f(p: *Rg) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
-      "a cast of a struct with a register", "fn f(p: *F) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
+      "a cast in unsafe", "fn f(p: *io u32) { let q = unsafe { p as *u32 }; }", Some cast;
+      "a cast to another type", "fn f(p: *io G) { let q = unsafe { p as *u8 }; }", Some cast;
+      "a cast of a register block", "fn f(p: *Rg) { let q = unsafe { p as *u32 }; }", Some cast;
+      "a cast of a struct with a register", "fn f(p: *F) { let q = unsafe { p as *u32 }; }", Some cast;
       "a copy out", "fn f(q: &F) -> u32 { let mut z: F = *q; return z.k; }", Some copy;
       "a copy of a field", "fn f(q: &FF) -> u32 { let mut z: F = q.f; return z.k; }", Some copy;
       "a copy in", "fn f(p: &mut F, q: &F) { *p = *q; }", Some copy;
@@ -51306,35 +51305,35 @@ struct Held { s: io Sub; k: u32; }
       "a result by value", "fn f(q: &F) -> F { return *q; }", Some copy;
       "a loop over elements", "fn f(s: []F) -> u32 { let mut t: u32 = 0; for x in s { t = t | x.k; } return t; }", Some copy;
       "control: a reference to an ordinary field", take ^ "fn f(p: &mut G) { g(&p.s); g(&p.subs[1]); }", None;
-      "control: a reference through an ordinary pointer", take ^ "fn f(p: *G) !{unsafe} { g(unsafe { &p.s }); }", None;
+      "control: a reference through an ordinary pointer", take ^ "fn f(p: *G) { g(unsafe { &p.s }); }", None;
       "control: a reference to a register block", "fn g(p: &mut Rg) { p.dr = 1; }\nfn f(p: &mut Rg) { g(&*p); }", None;
       "control: a reference to a struct with a register", "fn g(p: &mut F) { p.r = 1; }\nfn f(p: &mut FF) { g(&p.f); }", None;
-      "control: a cast that keeps io", "fn f(p: *io G) !{unsafe} { let q = unsafe { p as *io u32 }; }", None;
+      "control: a cast that keeps io", "fn f(p: *io G) { let q = unsafe { p as *io u32 }; }", None;
       "control: the address as a number", "fn f(p: *io G) -> usize { return p as usize; }", None;
       "control: ordinary decay and address", "fn f(p: &mut G) { let q: *u32 = p.ar; let r: *u32 = &p.dr; }", None;
       "control: a new struct with a register", "fn f() -> u32 { let mut z: F = { 1, 2 }; z.r = 3; return z.r; }", None ];
     [ volatile "#2525: the address of a field" 2
-        "fn f(p: *io G) !{unsafe} { let q: *io Sub = &p.s; unsafe { q.a = 1; q.a = 2; } }";
+        "fn f(p: *io G) { let q: *io Sub = &p.s; unsafe { q.a = 1; q.a = 2; } }";
       volatile "#2525: the address of a register" 2
-        "fn f(p: *io G) !{unsafe} { let q = &p.dr; unsafe { *q = 1; *q = 2; } }";
+        "fn f(p: *io G) { let q = &p.dr; unsafe { *q = 1; *q = 2; } }";
       volatile "#2525: the address of an element" 2
-        "fn f(p: *io G) !{unsafe} { let q = &p.ar[1]; unsafe { *q = 1; *q = 2; } }";
+        "fn f(p: *io G) { let q = &p.ar[1]; unsafe { *q = 1; *q = 2; } }";
       volatile "#2525: a decayed array" 2
-        "fn f(p: *io G) !{unsafe} { let q = p.ar; unsafe { q[0] = 1; q[0] = 2; } }";
+        "fn f(p: *io G) { let q = p.ar; unsafe { q[0] = 1; q[0] = 2; } }";
       volatile "#2525: the address of a dereference" 2
-        "fn f(p: *io G) !{unsafe} { let q = &*p; unsafe { q.dr = 1; q.dr = 2; } }";
+        "fn f(p: *io G) { let q = &*p; unsafe { q.dr = 1; q.dr = 2; } }";
       volatile "#2525: used without a name" 2
-        "fn f(p: *io G) !{unsafe} { unsafe { *(&p.dr) = 1; *(&p.ar[1]) = 2; } }";
+        "fn f(p: *io G) { unsafe { *(&p.dr) = 1; *(&p.ar[1]) = 2; } }";
       volatile "#2525: a register of a block behind a reference" 2
-        "fn f(p: &mut Rg) !{unsafe} { let q = &p.dr; let r = p.ar; unsafe { *q = 1; r[1] = 2; } }";
+        "fn f(p: &mut Rg) { let q = &p.dr; let r = p.ar; unsafe { *q = 1; r[1] = 2; } }";
       volatile "#2525: a branded struct" 4
-        "fn f(p: *io Branded[n]) !{unsafe} { unsafe { p.x = 1; p.x = 2; p.s.a = 1; p.s.a = 2; } }";
+        "fn f(p: *io Branded[n]) { unsafe { p.x = 1; p.x = 2; p.s.a = 1; p.s.a = 2; } }";
       volatile "#2525: a pointer with a place" 2
-        "fn f(p: *io G @ l) !{unsafe} { unsafe { p.dr = 1; p.s.a = 2; } }";
+        "fn f(p: *io G @ l) { unsafe { p.dr = 1; p.s.a = 2; } }";
       volatile "#2525: a struct element is copied out" 1
-        "fn f(p: *io G) -> u32 !{unsafe} { let mut z: Sub = unsafe { p.subs[1] }; return z.a; }";
+        "fn f(p: *io G) -> u32 { let mut z: Sub = unsafe { p.subs[1] }; return z.a; }";
       volatile "#2525: an enum element" 1
-        "fn f(p: *io Modes) -> bool !{unsafe} { return unsafe { p.m[1] } == Mode::On; }";
+        "fn f(p: *io Modes) -> bool { return unsafe { p.m[1] } == Mode::On; }";
       volatile "#2525: a field of type io Struct" 2
         "fn f(p: &mut Held) { p.s.a = 1; p.s.a = 2; }" ] ]
 
@@ -51369,7 +51368,7 @@ fn get(p: &H) -> u32 { return p.v; }|} [
       "a mutable pattern binding", "fn f() { match mv() { V::A(mut s) => { s.h.v = 5; set(&s.h); } V::B => {} } }", None;
       "a loop binding", "let mut b: [S; 2]; fn f() { for s in b as []S { s.x = 5; } }", Some ro;
       "a parameter", "fn f(s: S) { s.x = 5; set(&s.h); }", None;
-      "behind an immutable pointer", "fn f(p: *S, r: &mut S) !{unsafe} { let q = p; unsafe { q.x = 1; } unsafe { q.y[0] = 2; } let e = r; e.h.v = 3; }", None ];
+      "behind an immutable pointer", "fn f(p: *S, r: &mut S) { let q = p; unsafe { q.x = 1; } unsafe { q.y[0] = 2; } let e = r; e.h.v = 3; }", None ];
     issue 2327 ~after:"" ~before:{|struct In { v: usize; w: [usize; 2]; }
 private linear struct O[k: usize] { private id: usize @ k; private n: usize; private nn: In; }
 fn h(p: &mut In) { p.v = 9; }
@@ -51392,7 +51391,7 @@ fn hr(p: &In) -> usize { return p.v; }|} [
 fn tok() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }
 fn end(t: sink Tok[n]) { }
 linear struct One[d: usize] { private a: Tok[d]; }
-fn one() -> One[1] !{unsafe} { let x = tok(); let mut h: One[1] = unsafe { { x } }; return h; }
+fn one() -> One[1] { let x = tok(); let mut h: One[1] = unsafe { { x } }; return h; }
 fn f() {|} ~after:"end(field_take(h.a)); field_put(h.a, tok()); end(h.a); }" [
       "field_put into an immutable holder", "let h = one();", Some "indexed owner 'h'; use 'let mut'";
       "field_put into a mutable holder", "let mut h = one();", None ];
@@ -51413,7 +51412,7 @@ let mut z: usize;|} [
 struct Rec { v: [usize; 2]; }
 struct per_cpu Slot { ar: [usize; 4]; r: [Rec; 2]; n: usize; }
 private let mut slots: [Slot; 4];
-private fn preempt_off_enter() -> Cpu !{unsafe} { let mut c: Cpu = unsafe { { 2 } }; return c; }
+private fn preempt_off_enter() -> Cpu { let mut c: Cpu = unsafe { { 2 } }; return c; }
 private fn preempt_off_exit() { }
 linear struct MachineStopped[s: usize] { private z: usize; }|} [
       "an array field", "fn peek(s: borrow MachineStopped[k]) -> *usize { return stopped_read(s, slots[2].ar); }",
@@ -51540,11 +51539,11 @@ let ir_ownership_tests =
     fn try_take() -> Maybe(exists n: usize. Tok[n]) { return Maybe::Just(tok()); }
     linear view Perm; fn perm_end(p: sink Perm) -> bool { return false; }
     linear opaque struct Token; extern fn token_end_asm(t: sink *Token) -> bool;
-    fn token_end(t: sink *Token) -> bool !{unsafe} { return unsafe { token_end_asm(t) }; }
+    fn token_end(t: sink *Token) -> bool { return unsafe { token_end_asm(t) }; }
     affine opaque struct Hint; extern fn hint_end(t: sink *Hint); extern fn hint() -> *Hint;
     extern fn stop_asm() -> void !{noreturn}; extern fn halt_asm() -> void !{noreturn, kernel_stop};
-    fn stop() !{noreturn, unsafe} { unsafe { stop_asm(); } }
-    fn halt() !{noreturn, kernel_stop, unsafe} { unsafe { halt_asm(); } }
+    fn stop() !{noreturn} { unsafe { stop_asm(); } }
+    fn halt() !{noreturn, kernel_stop} { unsafe { halt_asm(); } }
     let mut bytes: [u8; 4];
     " in
   let accepted name text = Alcotest.test_case name `Quick (fun () ->
@@ -51556,7 +51555,7 @@ let ir_ownership_tests =
     expect_type_error message (base ^ text) ();
     Alcotest.(check (list string)) name expected (listed (base ^ text))) in
   let handle = "struct Handle { slot: usize; } linear view Current[id: usize];
-    fn enter() -> Current[1] !{unsafe} { return unsafe { view Current[1] }; }
+    fn enter() -> Current[1] { return unsafe { view Current[1] }; }
     fn leave(c: sink Current[id]) { }
     fn current(c: borrow Current[id]) -> Handle !{handle_of_witness} {
       let mut h: Handle = { 0 }; return h; }
@@ -51569,7 +51568,7 @@ let ir_ownership_tests =
   let cell = "linear view Held[lock: addr];
     struct Cell { private mutex: i32; private value: Place(exists n: usize. Tok[n]); }
     private let mut cell: Cell;
-    fn lock(m: *i32 @ l) -> Held[l] !{unsafe} { return unsafe { view Held[l] }; }
+    fn lock(m: *i32 @ l) -> Held[l] !{} { return unsafe { view Held[l] }; }
     fn unlock(g: sink Held[l]) { }
     " in
   let stale v = Printf.sprintf "handle used after its object may be gone: %s, all paths" v in
@@ -51613,7 +51612,7 @@ let ir_ownership_tests =
                 ~by:("-> Evt_evt_poll_Raw {\n    note();\n")
                 (replace_once ~sub:"private let mut resets"
                    ~by:(Printf.sprintf "linear struct High[id: usize] { private flags: usize; }
-fn take() -> High[2] !{unsafe, acquires_lock_40_high, lock_guard_40_high} { let mut g: High[2] = unsafe { { 0 } }; return g; }
+fn take() -> High[2] !{acquires_lock_40_high, lock_guard_40_high} { let mut g: High[2] = unsafe { { 0 } }; return g; }
 fn put(g: sink High[id]) {}
 fn note() !{acquires_lock_%d_other} {}
 private let mut resets" rank) proto))
@@ -51735,7 +51734,7 @@ private let mut resets" rank) proto))
       "let mut lk: usize; linear struct Gd[l: addr] { private cpu: usize; }
        struct Rec { private pin: Place(exists n: usize. Tok[n]) guarded_by(lk); }
        private let mut recs: [Rec; 4];
-       fn take() -> Gd[&lk] !{unsafe} { let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
+       fn take() -> Gd[&lk] { let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
        fn give(g: sink Gd[&lk]) -> {0..<4 as usize} { return 1; }
        fn f() -> bool { let g = take(); return place_is_full(g, recs[give(g)].pin); }";
     (* What a put gives back was proved empty; what a take gives back is not. *)
@@ -51795,10 +51794,10 @@ private let mut resets" rank) proto))
     refused "a borrowed parameter is given away" "borrow" ["borrowed value moved: t, all paths"]
       "fn f(t: borrow Tok[n]) { done(t); }";
     accepted "control: an affine value may be dropped"
-      "fn f(c: bool) !{unsafe} { let t = unsafe { hint() }; if (c) { unsafe { hint_end(t); } } }";
+      "fn f(c: bool) !{} { let t = unsafe { hint() }; if (c) { unsafe { hint_end(t); } } }";
     refused "an affine value used after one branch gave it away" "already consumed"
       ["used after move: t, some paths"]
-      "fn f(c: bool) !{unsafe} { let t = unsafe { hint() }; if (c) { unsafe { hint_end(t); } } unsafe { hint_end(t); } }";
+      "fn f(c: bool) !{} { let t = unsafe { hint() }; if (c) { unsafe { hint_end(t); } } unsafe { hint_end(t); } }";
     (* Handles: a call that may destroy objects, and what vouches for one *)
     refused "#1779: the witness's local holds another witness" "may name a destroyed object"
       [stale "me"]
@@ -51901,7 +51900,7 @@ let ir_place_tests =
     private let mut rec: Rec; private let mut rec2: Rec; private let mut rp: *Rec;
     private let mut recs: [Rec; 4]; let arr: [usize; 3] = { 0, 1, 2 };
     generic variant Maybe(T: type) { Nothing; Just(T); }
-    fn take() -> Gd[&lk] !{unsafe} { lk = 1; let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
+    fn take() -> Gd[&lk] { lk = 1; let mut g: Gd[&lk] = unsafe { { 0 } }; return g; }
     fn give(g: sink Gd[&lk]) { let c = g.cpu; lk = 0; }
     fn pin_new() -> Pin[0] { live = live + 1; let mut p: Pin[0] = { 0 }; return p; }
     fn pin_end(p: sink Pin[n]) { let i = p.id; live = live - 1; }
@@ -51922,7 +51921,7 @@ let ir_place_tests =
     fn move_rp() { rp = &rec2; }
     fn cur() -> *Rec { if (sel == 0) { return &rec; } return &rec2; }
     linear struct Owner[p: usize] { private slot: {0..<4 as usize} @ p; }
-    fn owner(slot: {0..<4 as usize} @ p) -> Owner[p] !{unsafe} { let mut o: Owner[p] = unsafe { { slot } }; return o; }
+    fn owner(slot: {0..<4 as usize} @ p) -> Owner[p] { let mut o: Owner[p] = unsafe { { slot } }; return o; }
     fn owner_end(o: sink Owner[p]) { }
     fn rec_of(o: borrow Owner[p]) -> &mut Rec @ p { return &recs[o.slot]; }
     fn rec_also(o: borrow Owner[p]) -> &mut Rec @ p { return &recs[o.slot]; }
@@ -51930,7 +51929,7 @@ let ir_place_tests =
   let put = "let Place::Empty = place_put(g, rec.pin, pin_new());" in
   let checked = "let k = end_old(place_put(g, rec.pin, pin_new()));" in
   let empty = "let n = end_old(place_take(g, rec.pin));" in
-  let source ?(helper = "") body = base ^ helper ^ "fn main() -> i32 !{unsafe} { rp = &rec; let mut g = take(); " ^ body ^
+  let source ?(helper = "") body = base ^ helper ^ "fn main() -> i32 { rp = &rec; let mut g = take(); " ^ body ^
     " let e = end_old(place_take(g, rec.pin)); let f = end_old(place_take(g, rec2.pin));
       give(g); return live as i32; }" in
   let lowered src =
@@ -52116,7 +52115,7 @@ let ir_borrow_tests =
     linear struct Own[n: usize] { slot: usize @ n; }
     struct Rec { v: usize; }
     private let mut rec: Rec;
-    fn make(slot: usize @ n) -> Own[n] !{unsafe} { let mut o: Own[n] = unsafe { { slot } }; return o; }
+    fn make(slot: usize @ n) -> Own[n] { let mut o: Own[n] = unsafe { { slot } }; return o; }
     fn done(o: sink Own[n]) { }
     fn inside(o: borrow Own[n]) -> &mut Rec @ n { return &rec; }
     fn look(o: borrow Own[n]) { }
@@ -52129,7 +52128,7 @@ let ir_borrow_tests =
     let mut kept: []u8;
     " in
   let body ?riscv32 name expected text = case ?riscv32 name expected
-      (base ^ "fn f(k: usize, m: usize) -> usize !{unsafe} {
+      (base ^ "fn f(k: usize, m: usize) -> usize {
          let mut v: V = { 1, 2 }; let mut u: V = { 1, 2 };
          " ^ text ^ "
          return v.len + u.len; }") in
@@ -52197,7 +52196,7 @@ let ir_borrow_tests =
       fn touch(a: borrow [u8; 8..], g: borrow Guard[&lock], i: {0..<4 as usize}) { guarded_ref(g, kept.rows)[i].bytes[0] = a[1]; }\n\
       fn touch_first(a: borrow [u8; 8..], g: borrow Guard[&lock]) { guarded_ref(g, kept.rows)[0].bytes[0] = a[1]; }\n\
       fn f(g: borrow Guard[&lock], i: {0..<4 as usize}, j: {0..<4 as usize}, s: []u8, k: usize, m: usize,\n\
-      rows: [Rec; 4..], table: [Two; 4..], store: &mut Buf) !{unsafe} {\n" ^ body ^ "}" in
+      rows: [Rec; 4..], table: [Two; 4..], store: &mut Buf) {\n" ^ body ^ "}" in
     Alcotest.(check (list string)) name expected
       (List.sort_uniq compare (List.map (fun ((at : Lexing.position), text) ->
          Printf.sprintf "%d %s" (at.pos_lnum - 14)
@@ -52207,7 +52206,7 @@ let ir_borrow_tests =
     ^ text ^ " }" in
   let row text = "struct Row { bytes: [u8; 2]; } let mut kept: []u8; let mut kept_row: *Row;
     let mut still: Row; extern fn unknown(row: &mut Row); extern fn known_ext(row: borrow &mut Row);
-    fn known(row: borrow &mut Row) !{unsafe} { unsafe { known_ext(row); } }
+    fn known(row: borrow &mut Row) { unsafe { known_ext(row); } }
     fn keep(row: &mut Row) { kept_row = row as *Row; }
     fn pass_on(row: &mut Row) { keep(row); }
     fn look(row: borrow &mut Row) -> u8 { return row.bytes[0]; }
@@ -52215,7 +52214,7 @@ let ir_borrow_tests =
   let record text = "linear struct Owner[p: usize] { private slot: {0..<2 as usize} @ p; }
     struct Record { value: usize; }
     private let mut records: [Record; 2]; let mut kept: *Record;
-    fn mint(slot: {0..<2 as usize} @ p) -> Owner[p] !{unsafe} {
+    fn mint(slot: {0..<2 as usize} @ p) -> Owner[p] {
       let mut owner: Owner[p] = unsafe { { slot } }; return owner; }
     fn access(owner: borrow Owner[p]) -> *Record @ p { return &records[owner.slot]; }
     fn release(owner: sink Owner[p]) { }
@@ -52244,7 +52243,7 @@ let ir_borrow_tests =
       scope_close(g); scope_end(p); } " in
   let live text = "struct Rec { v: usize; } private let mut rec: Rec;
     affine view Live[g: usize];
-    fn live(n: usize @ g) -> Live[g] !{unsafe} { return unsafe { view Live[g] }; }
+    fn live(n: usize @ g) -> Live[g] { return unsafe { view Live[g] }; }
     fn pass(l: sink Live[g]) -> Live[g] { return l; }
     fn get(l: borrow Live[g]) -> *Rec @ g { return &rec; }
     private fn move_loan(l: borrow Live[g], r: borrow Live[g]) -> *Rec @ g !{loan_transfer} {
@@ -52282,10 +52281,10 @@ let ir_borrow_tests =
         let mut store: B;
         let mut kept: *B;
         fn init() { kept = &store; }
-        fn s() !{unsafe} { unsafe { "
+        fn s() !{} { unsafe { "
        ^ String.concat " " (List.init count (Printf.sprintf "kept.a[%d] = 1;")) ^ " } }
-        fn two(p: borrow [u8; 8..]) !{unsafe} { s(); p[0] = 1; }
-        fn u() !{unsafe} { unsafe { two(kept.a[" ^ from ^ "]); } }") in
+        fn two(p: borrow [u8; 8..]) { s(); p[0] = 1; }
+        fn u() !{} { unsafe { two(kept.a[" ^ from ^ "]); } }") in
   [ stored_slice "a callee writes through a field" callee_uses
       "fn put(h: &mut H) { h.a[1] = 7; }" "let r = h.a; put(&h); r[1] = 3;";
     stored_slice "a callee reads through a field" callee_uses
@@ -52323,16 +52322,16 @@ let ir_borrow_tests =
          "let m: &mut AtomicWord = &c.gate;"; "let m: *Mixed = &c.mixed;"]);
     case "a raw pointer to an element is a borrow (#2414)" ["B1 place used by name, certain"]
       "let mut b: [u8; 8];
-       fn f() !{unsafe} { let p: *u8 = &b[0]; b[0] = 2; unsafe { *p = 3; } }";
+       fn f() { let p: *u8 = &b[0]; b[0] = 2; unsafe { *p = 3; } }";
     case "an array used as a pointer is a borrow (#2414)" ["B1 place used by name, certain"]
       "let mut b: [u8; 8];
-       fn f() !{unsafe} { let p: *u8 = b; b[3] = 2; unsafe { *p = 3; } }";
+       fn f() { let p: *u8 = b; b[3] = 2; unsafe { *p = 3; } }";
     case "control: a raw pointer that is not used again" []
       "let mut b: [u8; 8];
-       fn f() !{unsafe} { let p: *u8 = &b[0]; unsafe { *p = 3; } b[0] = 2; }";
+       fn f() { let p: *u8 = &b[0]; unsafe { *p = 3; } b[0] = 2; }";
     case "control: a raw pointer made from a raw pointer" []
       "struct P { a: u8; b: u8; }
-       fn f(p: *P) !{unsafe} { unsafe { let q: *u8 = &p.a; p.a = 1; *q = 3; } }";
+       fn f(p: *P) { unsafe { let q: *u8 = &p.a; p.a = 1; *q = 3; } }";
     case "control: an address kept as a number" []
       "let mut b: [u8; 8];
        fn f() -> usize { let n: usize = (b as *u8) as usize; b[0] = 2; return n; }";
@@ -52340,7 +52339,7 @@ let ir_borrow_tests =
       "struct no_copy AtomicWord { private value: usize; }
        struct no_copy C { word: AtomicWord; n: usize; }
        let mut c: C;
-       fn f() !{unsafe} { let p: *C = &c; c.n = 2; unsafe { p.n = 3; } }";
+       fn f() { let p: *C = &c; c.n = 2; unsafe { p.n = 3; } }";
     body "B2: a write to a frozen place" ["B2 place used by name, certain"]
       "let r: &V = &v; v.len = 4; let n: usize = r.other; u.len = n;";
     body "B2 control: a write after the last read" []
@@ -52692,7 +52691,7 @@ let ir_borrow_tests =
        if (m <= t.len) {\nlet b = t[0..<m]; fill(a, b); } }";
     verdict "#2510 control: a raw pointer is only listed" []
       "let mut b: [u8; 8];
-       fn f() !{unsafe} { let p: *u8 = &b[0]; b[0] = 2; unsafe { *p = 3; } }";
+       fn f() { let p: *u8 = &b[0]; b[0] = 2; unsafe { *p = 3; } }";
     verdict "#2510 control: a call result that holds only a raw pointer" []
       "struct At[l: addr] { m: *i32 @ l; } let mut n: i32;
        fn at(m: *i32 @ l) -> At[l] { let mut r: At[l] = { m }; return r; }
@@ -52713,7 +52712,7 @@ let ir_borrow_tests =
        fn f() { let p: Perm = view Perm; two(p, p); }";
     owner_twice "B6: one handle as borrow and as sink"
       "linear opaque struct Token; extern fn give(t: sink *Token);
-       fn two(keep: borrow *Token, last: sink *Token) !{unsafe} { unsafe { give(last); } }
+       fn two(keep: borrow *Token, last: sink *Token) { unsafe { give(last); } }
        fn f(t: sink *Token) { two(t, t); }";
     body "B7: a slice from a global with another borrow"
       ["B7 call conflict, unproven"] "w(kept, buf as []u8);";
@@ -52820,7 +52819,7 @@ let ir_borrow_tests =
       (row "fn f() { let mut r: Row; zero_fill(&r); pass_on(&r); }");
     refused "F5: an extern can keep a pointer to a local" "retaining parameter"
       ["F5 outlives its place, certain"]
-      (row "fn f() !{unsafe} { let mut r: Row; zero_fill(&r); unsafe { unknown(&r); } }");
+      (row "fn f() { let mut r: Row; zero_fill(&r); unsafe { unknown(&r); } }");
     case "F5 control: a callee or an extern that only borrows" []
       (row "fn f() -> u8 { let mut r: Row; zero_fill(&r); known(&r); return look(&r); }");
     refused "B3: a borrow parameter is stored" "cannot be stored"
@@ -52947,7 +52946,7 @@ let ir_borrow_tests =
       (live "fn f() -> usize { let p = get(pass(live(1))); return p.v; }");
     refused "B3: the same through a loan_transfer" "directly tracked"
       ["B3 outlives its place, certain, authority"]
-      (live "fn f(l: borrow Live[1]) !{unsafe} { let p = move_loan(l, live(1)); unsafe { p.v = 1; } }");
+      (live "fn f(l: borrow Live[1]) { let p = move_loan(l, live(1)); unsafe { p.v = 1; } }");
     case "B3: a pointer after the scope of its affine authority"
       ["B3 outlives its place, certain, authority"]
       (live "fn f() -> usize { let mut p: *Rec = &rec;
@@ -52995,7 +52994,7 @@ let ir_borrow_tests =
       (record "fn f(a: borrow Owner[x], b: sink Owner[y]) -> usize { let n: usize = access(a).value;
          destroy(b); return n; }");
     case "B9 control: two raw pointers from one owner" []
-      (record "fn f(a: borrow Owner[x]) -> usize !{unsafe} { let p = access(a); let q = access(a);
+      (record "fn f(a: borrow Owner[x]) -> usize { let p = access(a); let q = access(a);
          unsafe { p.value = 1; } unsafe { q.value = 2; } return p.value; }");
     case "control: a header and the slice after it" []
       "struct packed Hdr { a: u8; b: u8; c: u16; }
@@ -53010,7 +53009,7 @@ let common_ir_tests =
   let per_cpu_ir = "struct cpu_authority Cpu { private id: {0..<2 as usize}; }
     struct per_cpu Store { v: usize; }
     private let mut s: [Store; 2];
-    private fn preempt_off_enter() -> Cpu !{unsafe} { let mut c: Cpu = unsafe { { 0 } }; return c; }
+    private fn preempt_off_enter() -> Cpu { let mut c: Cpu = unsafe { { 0 } }; return c; }
     private fn preempt_off_exit() { }
     linear struct Irq[unit: usize] { private flags: usize; }
     fn restore(flags: usize) !{restores_saved_irq} {
@@ -53025,11 +53024,11 @@ let common_ir_tests =
     io struct Regs { status: u32 at 0; }
     private let mut device: IoHandle(Regs);
     private region let mut table: [Rec; 2];
-    fn t() !{unsafe} { let t = region_table_lock(table); region_table_unlock(t); }
+    fn t() !{} { let t = region_table_lock(table); region_table_unlock(t); }
     fn end_(o: sink Own[n]) {}
     fn h(a: borrow slots(Own)[b, n], i: usize @ k) where k < n {
       match place_take(a[i]) { Place::Empty => {} Place::Full(o) => { end_(o); } } }
-    fn f() !{unsafe} {
+    fn f() !{} {
       let g = region_pool_lock(&pool);
       match region_alloc(g) {
         RegionPoolAlloc(Rec)::Full => {}
@@ -53115,8 +53114,8 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         [ "borrow shared ((*%0) view []const u8) : []const u8" ]);
     Alcotest.test_case "a pointer's declared type says what it borrows (D3011)" `Quick
       (contains "f" "linear struct Tok[n: usize] { slot: usize @ n; }
-         fn f(t: borrow Tok[3], g: fn !{unsafe}(borrow Tok[3]) -> usize)
-             -> usize !{unsafe} { return g(t); }"
+         fn f(t: borrow Tok[3], g: fn !{}(borrow Tok[3]) -> usize)
+             -> usize !{} { return g(t); }"
         [ "borrow shared t#0 : borrow Tok[3]"; "call indirect" ]);
     Alcotest.test_case "E2: the target's parts, the value, then the store" `Quick
       (shows "f" (holder ^ "fn f(h: &mut H) { h.p[0] = move_it(h); }")
@@ -53171,7 +53170,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         [ "load copy plain n#1 : {0..<4 as usize}"; "proved] : u8" ]);
     Alcotest.test_case "volatile, atomic and trusted accesses are marked" `Quick
       (contains "f" "struct R { status: io u32; }\n\
-                     fn f(r: *R, w: usize, s: []const u8, n: usize) -> u32 !{unsafe} {\n\
+                     fn f(r: *R, w: usize, s: []const u8, n: usize) -> u32 !{} {\n\
                      let x: u32 = unsafe { (atomic_load_acquire(w) as u32) + r.status };\n\
                      return x + (unsafe { s[n] } as u32); }"
         [ "load copy volatile (*"; "atomic "; "trusted] : u8" ]);
@@ -53217,7 +53216,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
                      linear view Held[lock: addr];\n\
                      struct Cell { private mutex: i32; private tok: Place(Tok[0]); }\n\
                      private let mut cell: Cell;\n\
-                     fn hold(m: *i32 @ lock) -> Held[lock] !{unsafe} { return unsafe { view Held[lock] }; }\n\
+                     fn hold(m: *i32 @ lock) -> Held[lock] { return unsafe { view Held[lock] }; }\n\
                      fn give(g: sink Held[lock], m: *i32 @ lock) {}\n\
                      fn f() -> Place(Tok[0]) { let g = hold(&cell.mutex);\n\
                      let t: Place(Tok[0]) = place_take(g, &cell.mutex, cell.tok);\n\
@@ -53303,8 +53302,8 @@ fn push(h: &mut H, n: usize) { h.len = n; }
           let old = csrr_sie(); csrw_sie(0); let mut g: Irq[0] = { old }; return g; }
         fn put_back(flags: usize) !{restores_saved_irq} { csrw_sie(flags); }
         fn give(g: sink Irq[0]) { put_back(g.flags); }
-        fn enable() !{unsafe} { unsafe { csrw_sstatus(csrr_sstatus() | 2); } }
-        fn f() !{unsafe} { enable(); let a = take(); give(a); unsafe { csrw_sstatus(csrr_sstatus()); } }"
+        fn enable() { unsafe { csrw_sstatus(csrr_sstatus() | 2); } }
+        fn f() !{} { enable(); let a = take(); give(a); unsafe { csrw_sstatus(csrr_sstatus()); } }"
         [ "[interrupts not known, may unmask]";
           "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ();
       contains "f" "fn f() { csrci_sstatus_sie(); csrsi_sstatus_sie(); }"
@@ -53434,7 +53433,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
           "%3 = copy_range %0 := %1 : usize";
           "return %3" ]);
     Alcotest.test_case "value, memory and machine built-ins" `Quick
-      (on_arm64 (contains "f" "fn f(a: []u8, n: usize) -> usize !{unsafe} {\n\
+      (on_arm64 (contains "f" "fn f(a: []u8, n: usize) -> usize !{} {\n\
                      zero_fill(a); unsafe { assume_init(a); }\n\
                      signal_fence(); msr_daifset_irq();\n\
                      if (slice_eq(a, bs\"x\")) { return mrs_daif(); }\n\
@@ -53462,14 +53461,14 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         let src = "struct no_copy SpinLock { private word: usize; }
           struct dma_fixed Rx { private bytes: [u8; 64]; }
           private let mut rx: Rx align(64);
-          fn begin_(t: sink *RxCpu) -> *RxDevice !{unsafe} { return dma_begin_rx(t, Rx); }
-          fn back(t: sink *RxDevice) -> *RxCpu !{unsafe} { return dma_finish_owned_rx(t, Rx); }
+          fn begin_(t: sink *RxCpu) -> *RxDevice { return dma_begin_rx(t, Rx); }
+          fn back(t: sink *RxDevice) -> *RxCpu { return dma_finish_owned_rx(t, Rx); }
           fn first(t: borrow *RxCpu) -> u8 { let s = dma_cpu_slice(t, Rx); return s[0]; }" in
         contains "begin_" src [ "consume %"; "= dma begin from device Rx %" ] ();
         contains "back" src [ "consume %"; "= dma finish from device Rx %" ] ();
         contains "first" src [ "borrow shared t#0"; "= dma cpu_slice Rx %" ] ()));
     Alcotest.test_case "I/O spans lend their buffers" `Quick
-      (on_arm64 (contains "f" "fn f(fd: usize, a: []u8) -> usize !{unsafe} {
+      (on_arm64 (contains "f" "fn f(fd: usize, a: []u8) -> usize !{} {
           let s = io_read_span(a); let n: usize = io_span_length(s);
           let got: usize = unsafe { io_readv(fd, s) }; io_span_end(s); return got + n; }"
         [ "= io_read_span %"; "io_span_length %"; "io_readv %"; "consume %";
@@ -53665,21 +53664,21 @@ fn f(g: fn(usize) -> usize) -> usize { return g(1); }|};
 struct OriginLock { value: usize; } let mut seen: usize;
 struct OriginRow { lock: OriginLock; bytes: [u8; 2]; }
 private let mut origin_rows: [OriginRow; 1] owned_by(OriginSlot.index, 1);
-fn acquire_origin() -> OriginSlot[0] !{unsafe} { let mut slot: OriginSlot[0] = unsafe { {0} }; return slot; }
+fn acquire_origin() -> OriginSlot[0] { let mut slot: OriginSlot[0] = unsafe { {0} }; return slot; }
 fn release_origin(slot: sink OriginSlot[0]) {}
 fn legacy_origin(slot: borrow OriginSlot[u]) -> &mut OriginRow @ u { return &origin_rows[slot.index]; }
 fn checked_origin(lock: &mut OriginLock, value: usize) borrows(lock) {}
-fn f() !{unsafe} { let slot = acquire_origin(); let row = &origin_rows[slot.index]; { let row: usize = 5; seen = row; } seen = unsafe { row.lock.value }; release_origin(slot); }|};
+fn f() { let slot = acquire_origin(); let row = &origin_rows[slot.index]; { let row: usize = 5; seen = row; } seen = unsafe { row.lock.value }; release_origin(slot); }|};
   ok "a counter that hides a loan"
     {|linear struct OriginSlot[u: usize] { private index: {0..<1 as usize}; }
 struct OriginLock { value: usize; } let mut seen: usize;
 struct OriginRow { lock: OriginLock; bytes: [u8; 2]; }
 private let mut origin_rows: [OriginRow; 1] owned_by(OriginSlot.index, 1);
-fn acquire_origin() -> OriginSlot[0] !{unsafe} { let mut slot: OriginSlot[0] = unsafe { {0} }; return slot; }
+fn acquire_origin() -> OriginSlot[0] { let mut slot: OriginSlot[0] = unsafe { {0} }; return slot; }
 fn release_origin(slot: sink OriginSlot[0]) {}
 fn legacy_origin(slot: borrow OriginSlot[u]) -> &mut OriginRow @ u { return &origin_rows[slot.index]; }
 fn checked_origin(lock: &mut OriginLock, value: usize) borrows(lock) {}
-fn f() !{unsafe} { let slot = acquire_origin(); let row = &origin_rows[slot.index]; for row: usize in 0..<2 { seen = row; } seen = unsafe { row.lock.value }; release_origin(slot); }|};
+fn f() { let slot = acquire_origin(); let row = &origin_rows[slot.index]; for row: usize in 0..<2 { seen = row; } seen = unsafe { row.lock.value }; release_origin(slot); }|};
   (* Two bindings of one name are two bindings. *)
   bad "#2083: a tuple's name is not the owner's index" "static value mismatch"
     {|generic variant Maybe(T: type) { Nothing; Just(T); }
@@ -53713,7 +53712,7 @@ fn two_matches() -> usize {
     {|linear view G[l: addr];
 struct Slot { m: i32; }
 let mut slots: [Slot; 4];
-noinline fn add(p: *i32, d: i32) !{unsafe} { unsafe { *p = *p + d; } }
+noinline fn add(p: *i32, d: i32) { unsafe { *p = *p + d; } }
 noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
 noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
 noinline fn two() -> ({0..<4 as usize}, bool) { return (2, true); }
@@ -53823,7 +53822,7 @@ private linear struct O[k: usize] {
 }
 private let mut src: In;
 private let mut buf: [usize; 24];
-fn mk() -> O[1] !{unsafe} {
+fn mk() -> O[1] {
   let mut o: O[1] = unsafe { { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } } };
   return o;
 }
@@ -53844,7 +53843,7 @@ private linear struct O[k: usize] {
 }
 private let mut src: In;
 private let mut buf: [usize; 24];
-fn mk() -> O[1] !{unsafe} {
+fn mk() -> O[1] {
   let mut o: O[1] = unsafe { { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } } };
   return o;
 }
@@ -53865,7 +53864,7 @@ private linear struct O[k: usize] {
 }
 private let mut src: In;
 private let mut buf: [usize; 24];
-fn mk() -> O[1] !{unsafe} {
+fn mk() -> O[1] {
   let mut o: O[1] = unsafe { { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } } };
   return o;
 }
@@ -53886,7 +53885,7 @@ private linear struct O[k: usize] {
 }
 private let mut src: In;
 private let mut buf: [usize; 24];
-fn mk() -> O[1] !{unsafe} {
+fn mk() -> O[1] {
   let mut o: O[1] = unsafe { { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } } };
   return o;
 }
@@ -53907,7 +53906,7 @@ private linear struct O[k: usize] {
 }
 private let mut src: In;
 private let mut buf: [usize; 24];
-fn mk() -> O[1] !{unsafe} {
+fn mk() -> O[1] {
   let mut o: O[1] = unsafe { { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } } };
   return o;
 }
@@ -53928,7 +53927,7 @@ private linear struct O[k: usize] {
 }
 private let mut src: In;
 private let mut buf: [usize; 24];
-fn mk() -> O[1] !{unsafe} {
+fn mk() -> O[1] {
   let mut o: O[1] = unsafe { { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } } };
   return o;
 }
@@ -53949,7 +53948,7 @@ private linear struct O[k: usize] {
 }
 private let mut src: In;
 private let mut buf: [usize; 24];
-fn mk() -> O[1] !{unsafe} {
+fn mk() -> O[1] {
   let mut o: O[1] = unsafe { { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } } };
   return o;
 }
@@ -53972,7 +53971,7 @@ fn f() -> usize { { let k = h; if (k(1) == 9) { return 0; } } let k = h; return 
     with_codegen_target "aarch64-none-elf"
       (expect_type_error "where *align(64) u8 is required"
     {|let mut rx: [u8; DMA_CACHE_LINE] align(DMA_CACHE_LINE);
-fn receive() -> u8 !{unsafe} {
+fn receive() -> u8 {
     let mut rx: [u8; DMA_CACHE_LINE];
     zero_fill(rx as []u8);
     unsafe { dma_prepare_rx(rx, DMA_CACHE_LINE); }
@@ -54063,15 +54062,15 @@ fn look(r: &Rec) -> usize { return r.n; }
 fn raw(r: *Rec) -> usize { return 1; }
 fn out(r: borrow uninit &mut Rec) { zero_fill(r); }
 fn part(r: borrow uninit &mut Rec) ensures init(r.n) { r.n = 1; }
-fn clear(s: borrow RegionSlot(Rec)[p, i]) !{unsafe} { region_slot_zero(s); }
-fn twice(s: borrow RegionSlot(Rec)[p, i]) !{unsafe} { clear(s); }
-fn sometimes(s: borrow RegionSlot(Rec)[p, i], c: bool) !{unsafe} { if (c) { region_slot_zero(s); } }
-fn only_n(s: borrow RegionSlot(Rec)[p, i]) -> usize !{unsafe} { return region_slot_record(s).n; }
+fn clear(s: borrow RegionSlot(Rec)[p, i]) { region_slot_zero(s); }
+fn twice(s: borrow RegionSlot(Rec)[p, i]) { clear(s); }
+fn sometimes(s: borrow RegionSlot(Rec)[p, i], c: bool) { if (c) { region_slot_zero(s); } }
+fn only_n(s: borrow RegionSlot(Rec)[p, i]) -> usize { return region_slot_record(s).n; }
 fn same(s: sink RegionSlot(Rec)[p, i]) -> RegionSlot(Rec)[p, i] { return s; }
 fn park(s: sink RegionSlot(Rec)[p, i]) -> Place(RegionSlot(Rec)[p, i]) { return Place::Full(s); }
 |} in
   let f ?(all = "region_free(g, s);") body = base ^ {|
-fn f(c: bool, n: usize) !{unsafe} {
+fn f(c: bool, n: usize) {
   let g = region_pool_lock(&pool);
   let RegionPoolAlloc(Rec)::Allocated(s) = region_alloc(g) else {
     RegionPoolAlloc(Rec)::Full => { region_pool_unlock(g); return; }
@@ -54151,10 +54150,10 @@ fn f(c: bool, n: usize) !{unsafe} {
       (f ~all:"let t = same(s); let mut h: RegionHandle(Rec) = region_give(g, t);"
         "region_slot_zero(s);");
     bad "a slot from a function that allocates it" (base ^ {|
-fn make(g: borrow RegionPoolGuard(Rec)[b]) -> RegionPoolAlloc(Rec)[b] !{unsafe} {
+fn make(g: borrow RegionPoolGuard(Rec)[b]) -> RegionPoolAlloc(Rec)[b] {
   return region_alloc(g);
 }
-fn f(g: borrow RegionPoolGuard(Rec)[b]) !{unsafe} {
+fn f(g: borrow RegionPoolGuard(Rec)[b]) {
   match make(g) {
     RegionPoolAlloc(Rec)::Allocated(s) => { seen = region_slot_record(s).n; region_free(g, s); }
     RegionPoolAlloc(Rec)::Full => {}
@@ -54162,7 +54161,7 @@ fn f(g: borrow RegionPoolGuard(Rec)[b]) !{unsafe} {
   }
 }|});
     bad "a slot of the second turn of a loop" (base ^ {|
-fn f(g: borrow RegionPoolGuard(Rec)[b]) !{unsafe} {
+fn f(g: borrow RegionPoolGuard(Rec)[b]) {
   for t: usize in 0..<2 {
     match region_alloc(g) {
       RegionPoolAlloc(Rec)::Allocated(s) => { if (t == 1) { seen = region_slot_record(s).n; } region_slot_zero(s); region_free(g, s); }
@@ -54173,7 +54172,7 @@ fn f(g: borrow RegionPoolGuard(Rec)[b]) !{unsafe} {
 }|});
     bad "a slot of a table" (base ^ {|
 private region let mut cells: [Rec; 4];
-fn f() !{unsafe} {
+fn f() {
   let RegionTableOf(Rec)::Taken(t) = region_table_of(cells) else {
     RegionTableOf(Rec)::Gone => { return; }
   };
@@ -54185,7 +54184,7 @@ fn f() !{unsafe} {
 }|});
     (* A slot that was stored is initialized. *)
     ok "a slot that is taken out again" (f ~all:give ("region_slot_zero(s); ") ^ {|
-fn t(g: borrow RegionPoolGuard(Rec)[b], h: RegionHandle(Rec)) !{unsafe} {
+fn t(g: borrow RegionPoolGuard(Rec)[b], h: RegionHandle(Rec)) !{} {
   match region_take(g, h) {
     RegionTake(Rec)::Stale => {}
     RegionTake(Rec)::Taken(s) => { seen = region_slot_record(s).n; region_free(g, s); }
@@ -54201,11 +54200,11 @@ let padding_loss_tests =
 let mut gl: P;
 let mut word: usize;
 fn put(p: &mut P) { let mut q: P; q.a = 1; q.b = 2; *p = q; }
-fn putp(p: *P) !{unsafe} { let mut q: P; q.a = 1; q.b = 2; unsafe { *p = q; } }
+fn putp(p: *P) { let mut q: P; q.a = 1; q.b = 2; unsafe { *p = q; } }
 fn putb(p: &mut P) -> bool { put(p); return true; }
 fn first(s: []P) { let mut q: P; q.a = 1; q.b = 2; if (0 < s.len) { s[0] = q; } }
 fn look(p: &P) -> u8 { return p.a; }
-fn num(p: *usize) !{unsafe} { unsafe { *p = 1; } }
+fn num(p: *usize) { unsafe { *p = 1; } }
 fn big(n: usize) -> bool { return n > 4; }
 fn bytes(v: borrow []const u8) -> u8 { if (1 < v.len) { return v[1]; } return 0; }
 variant R { Ok; No; }
@@ -54218,7 +54217,7 @@ fn fill(o: borrow uninit &mut P, k: usize) -> R
   let clear = "let mut v: P; zero_fill(&v as []u8); zero_fill(&v); " in
   let q = "let mut q: P; q.a = 1; q.b = 2; " in
   let use = " return bytes(&v as []const u8); }" in
-  let f body = base ^ "fn f(n: usize) -> u8 !{unsafe} { " ^ clear ^ q ^ body ^ use in
+  let f body = base ^ "fn f(n: usize) -> u8 { " ^ clear ^ q ^ body ^ use in
   let bad name src = Alcotest.test_case (name ^ " leaves padding undefined") `Quick
       (expect_type_error "is used as bytes here, but the padding of" src) in
   let ok name src = Alcotest.test_case (name ^ " keeps padding") `Quick (expect_ok src) in
@@ -54448,23 +54447,23 @@ fn clear(o: borrow uninit []u8) { zero_fill(o); }
       "fn f(s: borrow uninit &mut P) -> u8 { zero_fill(s as []u8); s.a = 1; s.b = 2;
          return bytes(s as []const u8); }";
     raw "#2481: a raw pointer parameter"
-      "fn f(x: *P) -> u8 !{unsafe} { return bytes(unsafe { x as []const u8 }); }";
+      "fn f(x: *P) -> u8 { return bytes(unsafe { x as []const u8 }); }";
     raw "#2481: a struct inside the one a raw pointer names"
-      "fn f(x: *Outer) -> u8 !{unsafe} { return bytes(unsafe { &x.p as []const u8 }); }";
+      "fn f(x: *Outer) -> u8 { return bytes(unsafe { &x.p as []const u8 }); }";
     raw "#2481: a local that holds the address of a struct"
-      "fn f() -> u8 !{unsafe} { let mut s: P = mk(); let r = &s;
+      "fn f() -> u8 { let mut s: P = mk(); let r = &s;
          return bytes(unsafe { r as []const u8 }); }";
     raw "#2481: a tracked local that holds a pointer"
-      "fn f() -> u8 !{unsafe} { let mut s: P = mk(); let mut r: *P; r = &s;
+      "fn f() -> u8 { let mut s: P = mk(); let mut r: *P; r = &s;
          return bytes(unsafe { r as []const u8 }); }";
     raw "#2481: a pointer cast to the struct"
-      "fn f(x: usize) -> u8 !{unsafe} { return bytes(unsafe { (x as *P) as []const u8 }); }";
+      "fn f(x: usize) -> u8 { return bytes(unsafe { (x as *P) as []const u8 }); }";
     raw "#2481: a pointer of a generic function"
-      "fn g(T: type, x: &T, k: *T) -> u8 !{unsafe} { return bytes(unsafe { k as []const u8 }); }
-       fn f(y: borrow &P, x: borrow &Tight) -> u8 !{unsafe} {
+      "fn g(T: type, x: &T, k: *T) -> u8 { return bytes(unsafe { k as []const u8 }); }
+       fn f(y: borrow &P, x: borrow &Tight) -> u8 {
          return g(x, unsafe { x as *Tight }) + g(y, unsafe { y as *P }); }";
     untracked "through a pointer" "#2481: the result of a call through a function value"
-      "fn f(g: fn() -> *P) -> u8 !{unsafe} { return bytes(unsafe { g() as []const u8 }); }";
+      "fn f(g: fn() -> *P) -> u8 { return bytes(unsafe { g() as []const u8 }); }";
     element "#2481: an element of a slice"
       "fn f(v: borrow [P; 1..]) -> u8 { return bytes(&v[0] as []const u8); }";
     element "#2481: a struct inside an element"
@@ -54473,16 +54472,16 @@ fn clear(o: borrow uninit []u8) { zero_fill(o); }
       "fn f(v: borrow [P; 1..]) -> u8 { let b = &v[0] as []const u8; return bytes(b); }";
     global "#2481: a global"
       "private let mut G: A;
-       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G as []const u8 }); }";
+       fn f() -> u8 { return bytes(unsafe { &G as []const u8 }); }";
     global "#2481: a global array"
       "private let mut G: [P; 4];
-       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G as []const u8 }); }";
+       fn f() -> u8 { return bytes(unsafe { &G as []const u8 }); }";
     global "#2481: an element of a global array"
       "private let mut G: [P; 4];
-       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G[1] as []const u8 }); }";
+       fn f() -> u8 { return bytes(unsafe { &G[1] as []const u8 }); }";
     global "#2481: a field of a global"
       "private let mut G: Outer;
-       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G.p as []const u8 }); }";
+       fn f() -> u8 { return bytes(unsafe { &G.p as []const u8 }); }";
     bad "#2481: an element of an output slice that was assigned"
       "fn f(v: borrow uninit [P; 1..]) -> u8 { zero_fill(v); v[0] = mk();
          return bytes(&v[0] as []const u8); }";
@@ -54492,12 +54491,12 @@ fn clear(o: borrow uninit []u8) { zero_fill(o); }
       "fn f() -> u8 { let mut v: [P; 4]; zero_fill(&v as []u8); return bytes(&v[1] as []const u8); }";
     ok "#2481: structs without padding in the three places"
       "private let mut G: Named;
-       fn f(x: *Named, v: borrow [Tight; 1..]) -> u8 !{unsafe} {
+       fn f(x: *Named, v: borrow [Tight; 1..]) -> u8 {
          return bytes(unsafe { x as []const u8 }) + bytes(&v[0] as []const u8)
            + bytes(unsafe { &G as []const u8 }); }";
     ok "#2481: bytes in the three places that are only written"
       "private let mut G: A;
-       fn f(x: *P, v: [P; 1..], b: borrow []const u8) !{unsafe} {
+       fn f(x: *P, v: [P; 1..], b: borrow []const u8) {
          zero_fill(unsafe { x as []u8 }); clear(unsafe { x as []u8 });
          slice_copy(unsafe { x as []u8 }, b);
          zero_fill(&v[0] as []u8); clear(&v[0] as []u8); slice_copy(&v[0] as []u8, b);
@@ -54514,10 +54513,10 @@ let partial_fill_tests =
 struct R { ar: [usize; 4]; }
 fn sum(s: []const usize) -> usize { let mut t: usize = 0; for x in s { t = t + x; } return t; }
 fn add(s: &S) -> usize { return s.x + s.y + s.z; }
-fn one(p: borrow uninit *usize) !{unsafe} { unsafe { *p = 1; } }
-fn onee(p: borrow uninit *usize) !{unsafe} ensures init(p) { unsafe { *p = 1; } }
-fn one8(p: borrow uninit *u8) !{unsafe} { unsafe { *p = 1; } }
-fn whole(p: borrow uninit *S) !{unsafe} { unsafe { p.x = 1; } unsafe { p.y = 1; } unsafe { p.z = 1; } }
+fn one(p: borrow uninit *usize) { unsafe { *p = 1; } }
+fn onee(p: borrow uninit *usize) ensures init(p) { unsafe { *p = 1; } }
+fn one8(p: borrow uninit *u8) { unsafe { *p = 1; } }
+fn whole(p: borrow uninit *S) { unsafe { p.x = 1; } unsafe { p.y = 1; } unsafe { p.z = 1; } }
 |} in
   let bad name message src = Alcotest.test_case (name ^ " is one part only") `Quick
       (expect_type_error message src) in
@@ -54534,22 +54533,22 @@ fn whole(p: borrow uninit *S) !{unsafe} { unsafe { p.x = 1; } unsafe { p.y = 1; 
     bad "#2342: an array field as the only write of an output" "'o' must be initialized on every return" (base ^
       {|fn g(o: borrow uninit &mut R) { zero_fill(o.ar); }|});
     bad "#2342: a struct cast to *u8" "'s.x' is uninitialized" (base ^
-      {|fn g() -> usize !{unsafe} { let mut s: S; unsafe { zero_fill(&s as *u8); } return add(&s); }|});
+      {|fn g() -> usize { let mut s: S; unsafe { zero_fill(&s as *u8); } return add(&s); }|});
     bad "#2342: a struct cast to the pointer of its first field" "'s.x' is uninitialized" (base ^
-      {|fn g() -> usize !{unsafe} { let mut s: S; unsafe { zero_fill(&s as *usize); } return add(&s); }|});
+      {|fn g() -> usize { let mut s: S; unsafe { zero_fill(&s as *usize); } return add(&s); }|});
     bad "#2342: a struct cast to *u8 as an out pointer" "'s.x' is uninitialized" (base ^
       {|fn g() -> usize { let mut s: S; one8(&s as *u8); return add(&s); }|});
     bad "#2342: a scratch array passed to zero_fill" "'buf[literal:3]' is uninitialized" (base ^
       {|scratch let mut buf: [usize; 4];
 fn g() -> usize { zero_fill(buf); return buf[3]; }|});
     bad "#2481: a pointer that was never assigned, passed to zero_fill" "'r' is uninitialized" (base ^
-      {|fn g() -> usize !{unsafe} { let mut r: *S; unsafe { zero_fill(r); } return r.x; }|});
+      {|fn g() -> usize { let mut r: *S; unsafe { zero_fill(r); } return r.x; }|});
     bad "#2481: a pointer that was never assigned, passed as an out pointer" "'r' is uninitialized" (base ^
-      {|fn g() !{unsafe} { let mut r: *S; unsafe { whole(r); } }|});
+      {|fn g() { let mut r: *S; unsafe { whole(r); } }|});
     bad "#2481: a pointer that was never assigned, viewed as bytes" "'r' is uninitialized" (base ^
-      {|fn g() !{unsafe} { let mut r: *S; unsafe { zero_fill(r as []u8); } }|});
+      {|fn g() { let mut r: *S; unsafe { zero_fill(r as []u8); } }|});
     ok "#2481: an assigned pointer passed to zero_fill and as an out pointer" (base ^
-      {|fn g(p: *S) -> usize !{unsafe} { let mut r: *S; r = p;
+      {|fn g(p: *S) -> usize { let mut r: *S; r = p;
          unsafe { zero_fill(r); whole(r); zero_fill(r as []u8); } return unsafe { r.x }; }|});
     ok "#2342: the first element after zero_fill" (base ^
       {|fn g() -> usize { let mut s: [usize; 4]; zero_fill(s); return s[0]; }|});
@@ -54564,7 +54563,7 @@ fn g() -> usize { zero_fill(buf); return buf[3]; }|});
     ok "#2342: the address of the struct" (base ^
       {|fn g() -> usize { let mut s: S; zero_fill(&s); return add(&s); }|});
     ok "#2342: a cast to the same pointer type" (base ^
-      {|fn g() -> usize !{unsafe} { let mut s: S; unsafe { zero_fill(&s as *S); } return add(&s); }|});
+      {|fn g() -> usize { let mut s: S; unsafe { zero_fill(&s as *S); } return add(&s); }|});
     ok "#2342: an out pointer to the struct" (base ^
       {|fn g() -> usize { let mut s: S; whole(&s); return add(&s); }|});
     ok "#2342: a slice of an output field" (base ^
@@ -54695,15 +54694,15 @@ let interface_decl_tests =
 linear struct Owner[k: usize] { private at: usize; }
 affine view Permit[a: usize, b: usize];
 linear view Loan[k: usize];
-fn owner_bytes(o: borrow Owner[k]) -> *u8 !{unsafe} { return unsafe { o.at as *u8 }; }
+fn owner_bytes(o: borrow Owner[k]) -> *u8 { return unsafe { o.at as *u8 }; }
 |} in
   let declared = fixture ^ {|
-fn op_clear(table: usize, index: {0..<8 as usize}) !{changes_witness_Loan, unsafe};
+fn op_clear(table: usize, index: {0..<8 as usize}) !{changes_witness_Loan};
 fn op_update(at: usize @ place, value: usize @ word, permit: sink Permit[place, word]);
 fn op_order(low: usize @ i, high: usize @ j) where i < j;
 fn op_find(at: usize) -> bool;
 |} in
-  let clear = "fn op_clear(t: usize, i: {0..<8 as usize}) !{unsafe, changes_witness_Loan} {}\n" in
+  let clear = "fn op_clear(t: usize, i: {0..<8 as usize}) !{changes_witness_Loan} {}\n" in
   let update = "inline fn op_update(a: usize @ x, v: usize @ y, p: sink Permit[x, y]) {}\n" in
   let order = "fn op_order(a: usize @ m, b: usize @ n) where m < n {}\n" in
   let find = "fn op_find(a: usize) -> bool { return a == 0; }\n" in
@@ -54725,10 +54724,10 @@ fn op_find(at: usize) -> bool;
       "const A: usize = 8;\nconst B: usize = 8;\n\
        fn op(i: {0..<A as usize});\nfn op(i: {0..<B as usize}) {}\n";
     accepted "an extern function implements a declaration"
-      "fn op(a: usize) -> usize !{unsafe};\nextern fn op(b: usize) -> usize !{unsafe};\n";
+      "fn op(a: usize) -> usize;\nextern fn op(b: usize) -> usize;\n";
     refused "a dropped changes_witness is refused"
       "it does not state the effect 'changes_witness_Loan'"
-      (program ~clear:"fn op_clear(t: usize, i: {0..<8 as usize}) !{unsafe} {}\n" ());
+      (program ~clear:"fn op_clear(t: usize, i: {0..<8 as usize}) {}\n" ());
     refused "a dropped effect list is refused" "it does not state the effect"
       (program ~clear:"fn op_clear(t: usize, i: {0..<8 as usize}) {}\n" ());
     refused "an effect that the declaration does not state is refused"
@@ -54799,7 +54798,7 @@ let packed_alignment_tests =
               struct Inner { a: u32; b: u32; }\n\
               struct packed Outer { t: u8; inner: Inner; }\n\
               struct packed Row align(4) { rows: [H; 2]; }\n\
-              fn word(s: *u32) -> u32 !{unsafe} { return unsafe { *s }; }\n\
+              fn word(s: *u32) -> u32 { return unsafe { *s }; }\n\
               fn sum(s: borrow []u16) -> u16 { let mut n: u16 = 0; for x in s { n = x; } return n; }\n\
               fn bytes(s: borrow []u8) -> usize { return s.len; }\n" in
   let targets = [ "riscv32-unknown-none-elf", "+m,+a"; "aarch64-none-elf", "" ] in
@@ -54866,9 +54865,9 @@ let packed_alignment_tests =
     refused "a subslice of an array field" "a slice of this array needs 2-byte"
       "fn f(l: &mut L) -> u16 { return sum(l.a[0..<2]); }";
     refused "an array field as a pointer" "array field 'a' needs 2-byte"
-      "fn first(s: *u16) -> u16 !{unsafe} { return unsafe { *s }; }\nfn f(l: &mut L) -> u16 { return first(l.a); }";
+      "fn first(s: *u16) -> u16 { return unsafe { *s }; }\nfn f(l: &mut L) -> u16 { return first(l.a); }";
     refused "the address of an element" "the address of an element needs 2-byte"
-      "fn first(s: *u16) -> u16 !{unsafe} { return unsafe { *s }; }\nfn f(l: &mut L) -> u16 { return first(&l.a[1]); }";
+      "fn first(s: *u16) -> u16 { return unsafe { *s }; }\nfn f(l: &mut L) -> u16 { return first(&l.a[1]); }";
     refused "a plain struct in a packed one" "the address of field 'inner'"
       "fn rd(s: &Inner) -> u32 { return s.b; }\nfn f(o: &mut Outer) -> u32 { return rd(&o.inner); }";
     refused "a field of a plain struct in a packed one" "the address of field 'b'"
@@ -54880,9 +54879,9 @@ let packed_alignment_tests =
     refused "an io field that align(N) does not cover" "at offset 2 needs 4-byte"
       "struct packed R align(4) { t: u16; w: io u32; }";
     refused "a field through *io" "a volatile (`io`) access needs 4-byte"
-      "fn f(r: *io H) -> u32 !{unsafe} { return unsafe { r.w }; }";
+      "fn f(r: *io H) -> u32 { return unsafe { r.w }; }";
     refused "a store through *io" "a volatile (`io`) access needs 4-byte"
-      "fn f(r: *io H) !{unsafe} { unsafe { r.w = 1; } }";
+      "fn f(r: *io H) { unsafe { r.w = 1; } }";
     refused "an io field of a plain struct in a packed one"
       "a volatile (`io`) access needs 4-byte"
       "struct Reg { v: io u32; }\nstruct packed R { t: u8; reg: Reg; }\n\
@@ -54891,14 +54890,14 @@ let packed_alignment_tests =
       "fn f(al: &mut A, pa: &mut PA) -> u32 { atomic_word_store(&pa.w, 1); return word(&al.w) + (sum(al.h as []u16) as u32) + (sum(al.h[0..<2]) as u32); }";
     accepted "bytes of any packed struct"
       "fn f(l: &mut L) -> usize { return bytes(l.b as []u8) + bytes(l.b[1..<3]); }\n\
-       fn t(s: *u8) -> u8 !{unsafe} { return unsafe { *s }; }\nfn k(g: &mut H) -> u8 { return t(&g.t); }";
+       fn t(s: *u8) -> u8 { return unsafe { *s }; }\nfn k(g: &mut H) -> u8 { return t(&g.t); }";
     accepted "the address of a packed struct in a packed one"
       "fn rd(s: &H) -> u32 { return s.w; }\nfn f(row: &mut Row) -> u32 { return rd(&row.rows[1]); }";
     accepted "io fields with align(N), and io bytes"
       "struct packed R align(4) { w: io u32; t: io u8; }\n\
        fn f(r: &mut R) -> u32 { r.t = 1; return r.w; }\n\
        struct packed B { a: u8; b: io u8; }\nfn k(b: &B) -> u8 { return b.b; }\n\
-       fn m(x: *io A) -> u32 !{unsafe} { return unsafe { x.w }; }";
+       fn m(x: *io A) -> u32 { return unsafe { x.w }; }";
   ]
 
 

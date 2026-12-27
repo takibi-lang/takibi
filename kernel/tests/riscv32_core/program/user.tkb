@@ -43,21 +43,21 @@ const SYS_WAITID: usize = 95;
 const SYS_CLONE: usize = 220;
 const SIGCHLD: usize = 17;
 
-fn fd_write(fd: usize, bytes: borrow []const u8) -> usize !{unsafe} {
+fn fd_write(fd: usize, bytes: borrow []const u8) -> usize {
     return unsafe { user_syscall_buffer(SYS_WRITE, fd, bytes as *u8, bytes.len) };
 }
 
-fn fd_read(fd: usize, bytes: borrow []u8) -> usize !{unsafe} {
+fn fd_read(fd: usize, bytes: borrow []u8) -> usize {
     return unsafe { user_syscall_buffer(SYS_READ, fd, bytes as *u8, bytes.len) };
 }
 
-fn fd_close(fd: usize) -> usize !{unsafe} { return unsafe { user_syscall(SYS_CLOSE, fd, 0, 0) }; }
+fn fd_close(fd: usize) -> usize { return unsafe { user_syscall(SYS_CLOSE, fd, 0, 0) }; }
 
 // The program's own memory: a string, its record of the stack, or its mapping
 // of the framebuffer.
-fn bytes_at(address: usize) -> *u8 !{unsafe} { return unsafe { address as *u8 }; }
+fn bytes_at(address: usize) -> *u8 { return unsafe { address as *u8 }; }
 
-fn words_at(address: usize) -> *u32 !{unsafe} { return unsafe { address as *u32 }; }
+fn words_at(address: usize) -> *u32 { return unsafe { address as *u32 }; }
 
 // A buffer for records at an address that is not a multiple of 4 (GitHub issue
 // #2531). The program reads and writes it in the whole words that hold a byte: it
@@ -103,7 +103,7 @@ fn odd_word(at: usize) -> u32 {
 fn address_of(text: *u8) -> usize { return text as usize; }
 
 // At most TEXT_MAX bytes of a string that ends in a NUL.
-fn put(text: *u8) !{unsafe} {
+fn put(text: *u8) {
     let mut length: usize = 0;
     // The callers pass strings that end in a NUL.
     while (length < TEXT_MAX && unsafe { text[length as isize] } != 0) { length = length + 1; }
@@ -112,7 +112,7 @@ fn put(text: *u8) !{unsafe} {
 }
 
 // In base 10 or 16, with zeros before it up to `least` digits.
-fn put_digits(value: usize, base: {2..<17 as usize}, least: usize) !{unsafe} {
+fn put_digits(value: usize, base: {2..<17 as usize}, least: usize) {
     let mut digits: [u8; 12];
     let mut at: usize = 11;
     let mut rest: usize = value;
@@ -129,10 +129,10 @@ fn put_digits(value: usize, base: {2..<17 as usize}, least: usize) !{unsafe} {
     put(bytes_at((digits as *u8) as usize + at));
 }
 
-fn put_number(value: usize) !{unsafe} { put_digits(value, 10, 1); }
+fn put_number(value: usize) { put_digits(value, 10, 1); }
 
 // The line of one part of a test: its name, or the step that failed.
-fn part(program: *u8, name: *u8, failed: usize) -> bool !{unsafe} {
+fn part(program: *u8, name: *u8, failed: usize) -> bool {
     put(program);
     put(": ");
     put(name);
@@ -147,15 +147,15 @@ fn part(program: *u8, name: *u8, failed: usize) -> bool !{unsafe} {
 }
 
 // The child has a copy of everything, so nothing is shared but devices.
-fn fork() -> usize !{unsafe} { return unsafe { user_syscall(SYS_CLONE, SIGCHLD, 0, 0) }; }
+fn fork() -> usize { return unsafe { user_syscall(SYS_CLONE, SIGCHLD, 0, 0) }; }
 
-fn leave(status: usize) !{unsafe} {
+fn leave(status: usize) {
     let never: usize = unsafe { user_syscall(SYS_EXIT_GROUP, status, 0, 0) };
 }
 
 // Waits until the child has ended. Its exit status, or 1000 and more when it was
 // not a child or did not exit by itself.
-fn child_status(pid: usize) -> usize !{unsafe} {
+fn child_status(pid: usize) -> usize {
     // siginfo_t has 128 bytes.
     let mut info: [u32; 32];
     for k: usize in 0..<32 { info[k] = 0; }
@@ -168,11 +168,11 @@ fn child_status(pid: usize) -> usize !{unsafe} {
 }
 
 // A descriptor, or an error's number. The kernel only reads the path.
-fn file_open_at(dir: usize, path: *u8, flags: usize) -> usize !{unsafe} {
+fn file_open_at(dir: usize, path: *u8, flags: usize) -> usize {
     return unsafe { user_syscall6(SYS_OPENAT, dir, path as usize, flags, 0x1ED, 0, 0) };
 }
 
-fn file_open(path: *u8, flags: usize) -> usize !{unsafe} {
+fn file_open(path: *u8, flags: usize) -> usize {
     return file_open_at(AT_FDCWD, path, flags);
 }
 
@@ -181,7 +181,7 @@ const SEEK_END: usize = 2;
 const NO_POSITION: usize = 0xFFFFFFFF;
 
 // The new position in the file, or NO_POSITION.
-fn file_seek(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
+fn file_seek(fd: usize, offset: usize, whence: usize) -> usize {
     // loff_t has 8 bytes.
     let mut position: [u32; 2] = { 0, 0 };
     if (unsafe { user_syscall6(SYS_LLSEEK, fd, 0, offset, (position as *u32) as usize, whence, 0) } != 0 ||
@@ -192,7 +192,7 @@ fn file_seek(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
 }
 
 // ICANON (2) and ECHO (8) of c_lflag off.
-fn single_keys() -> bool !{unsafe} {
+fn single_keys() -> bool {
     // struct termios has 36 bytes.
     let mut termios: [u32; 9] = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     let settings: usize = (termios as *u32) as usize;
@@ -208,13 +208,13 @@ must_use variant UserKey {
 }
 
 // Sleeps until there is one.
-fn key_read() -> UserKey !{unsafe} {
+fn key_read() -> UserKey {
     let mut key: [u8; 1] = { 0 };
     if (fd_read(0, key as []u8) != 1) { return UserKey::Ended; }
     return UserKey::Key(key[0]);
 }
 
-fn put_key(received: u8) !{unsafe} {
+fn put_key(received: u8) {
     let mut key: [u8; 1] = { received };
     let written: usize = fd_write(1, key as []const u8);
 }
@@ -236,11 +236,11 @@ must_use variant FbShapeResult {
 }
 
 // A descriptor, or an error's number, which is above 100.
-fn fb_open() -> usize !{unsafe} {
+fn fb_open() -> usize {
     return file_open("/dev/fb0", O_RDWR);
 }
 
-fn fb_shape(fd: usize) -> FbShapeResult !{unsafe} {
+fn fb_shape(fd: usize) -> FbShapeResult {
     // Both records fit: the longer one has 160 bytes.
     let mut words: [u32; 64];
     for k: usize in 0..<64 { words[k] = 0; }
@@ -262,7 +262,7 @@ fn fb_shape(fd: usize) -> FbShapeResult !{unsafe} {
 
 // The whole palette, each colour 0x00RRGGBB. A channel is the upper byte of 16
 // bits. The lower byte is 0x55, which must not be shown.
-fn fb_colours_set(fd: usize, colours: borrow [const u32; 16..]) -> bool !{unsafe} {
+fn fb_colours_set(fd: usize, colours: borrow [const u32; 16..]) -> bool {
     let mut channels: [u16; 48];
     for k: usize in 0..<48 { channels[k] = 0; }
     for k: usize in 0..<16 {
@@ -279,7 +279,7 @@ fn fb_colours_set(fd: usize, colours: borrow [const u32; 16..]) -> bool !{unsafe
 
 // The mapping's address, which is a whole number of pages, or an error's
 // number, which is not.
-fn fb_map(fd: usize, bytes: usize, prot: usize, offset_pages: usize) -> usize !{unsafe} {
+fn fb_map(fd: usize, bytes: usize, prot: usize, offset_pages: usize) -> usize {
     // Without MAP_FIXED, so it replaces nothing that the program has.
     return unsafe { user_syscall6(SYS_MMAP2, 0, bytes, prot, MAP_SHARED, fd, offset_pages) };
 }

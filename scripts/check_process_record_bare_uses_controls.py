@@ -20,11 +20,11 @@ def main() -> int:
         "owned transfer marker": replace_once(
             source,
             "destination: borrow ScheduledProcessOwner[process])\n"
-            "        -> &mut ProcessRecord @ process !{unsafe, loan_transfer}",
+            "        -> &mut ProcessRecord @ process !{loan_transfer}",
             "destination: borrow ScheduledProcessOwner[process])\n"
-            "        -> &mut ProcessRecord @ process !{unsafe}"),
+            "        -> &mut ProcessRecord @ process"),
         "public owned transfer": replace_once(source, "private inline fn scheduled_process_transfer_owned_loan(", "inline fn scheduled_process_transfer_owned_loan("),
-        "slot removal marker": replace_once(source, "unsafe, record_mutates_ProcessRunGuard", "unsafe"),
+        "slot removal marker": replace_in_function(source, "private fn scheduled_process_slot_remove(", "record_mutates_ProcessRunGuard,", ""),
         "reap removal marker": replace_in_function(source, "fn scheduled_process_reap_remove(", "record_mutates_ScheduledProcessOwner", ""),
         "commented marker": replace_in_function(source, "fn scheduled_process_reap_remove(", "record_mutates_ScheduledProcessOwner", "// record_mutates_ScheduledProcessOwner\n"),
         "borrowed teardown marker": replace_in_function(source, "fn scheduled_process_reap_teardown(", "record_mutates_ScheduledProcessOwner", ""),

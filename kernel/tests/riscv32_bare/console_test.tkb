@@ -30,7 +30,7 @@ let IIR_ID_LINE_STATUS: u8 = 0x06;
 // BREAK once its main loop reads stdin, well within this.
 let CONSOLE_TEST_BREAK_POLLS: usize = 4000000;
 
-fn console_test_line() -> []const u8 !{unsafe} {
+fn console_test_line() -> []const u8 {
     if (uart_interrupt_id() != IIR_NO_INT) {
         return bs"FAIL ns16550 iir: a source pending with IER clear\n";
     }
@@ -44,7 +44,7 @@ fn console_test_line() -> []const u8 !{unsafe} {
 
 // The BREAK the runner sent, seen through the line-status source. An
 // empty result is a pass.
-fn console_test_break() -> []const u8 !{unsafe} {
+fn console_test_break() -> []const u8 {
     let mut seen: bool = false;
     for poll: usize in 0..<CONSOLE_TEST_BREAK_POLLS {
         if (uart_interrupt_id() == IIR_ID_LINE_STATUS) {
@@ -78,7 +78,7 @@ fn console_test_break() -> []const u8 !{unsafe} {
 
 // ETBEI's THRE source and the IER bits, after irq_uart_rx_unmask. An
 // empty result is a pass.
-fn console_test_tx() -> []const u8 !{unsafe} {
+fn console_test_tx() -> []const u8 {
     if (uart_tx_irq_enabled()) {
         return bs"FAIL ns16550 ier: ETBEI on after the RX unmask\n";
     }

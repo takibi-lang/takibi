@@ -25,7 +25,7 @@ private region let mut foreign_bytes: [u8; SWEEP_BYTES] align(16);
 // of the pool and of the walk over its slots, which finds them by adding a
 // slot's size. Each slot is held, and at the end given back by its address.
 fn sweep(first: sink region(u8)[a, n],
-         second: sink region(u8)[c, m]) !{unsafe} {
+         second: sink region(u8)[c, m]) {
     let mut chunks: [usize; 2] = {region_bytes_address(first), region_bytes_address(second)};
     let guard = region_pool_lock(&mixed);
     match region_pool_grow(guard, first, MIXED_BYTES) {
@@ -97,7 +97,7 @@ fn sweep(first: sink region(u8)[a, n],
     uart_puts(" wrong\n");
 }
 
-fn held_value(r: RegionHeld(Rec)) -> usize !{unsafe} {
+fn held_value(r: RegionHeld(Rec)) -> usize {
     let guard = region_pool_lock(&pool);
     let mut value: usize = 0;
     match region_probe_held(guard, r) {
@@ -112,7 +112,7 @@ fn held_value(r: RegionHeld(Rec)) -> usize !{unsafe} {
 }
 
 // 1 when the permission came out and was freed, 0 when Stale.
-fn release(r: RegionHeld(Rec)) -> usize !{unsafe} {
+fn release(r: RegionHeld(Rec)) -> usize {
     let guard = region_pool_lock(&pool);
     match region_take_held(guard, r) {
         RegionTake(Rec)::Stale => { region_pool_unlock(guard); return 0; }
@@ -124,7 +124,7 @@ fn release(r: RegionHeld(Rec)) -> usize !{unsafe} {
     }
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     let RegionOf(u8)::Taken(chunk) = region_of(bytes) else {
         RegionOf(u8)::Gone => { uart_puts("FAIL arena\n"); return; }
     };
@@ -218,7 +218,7 @@ fn app_main() !{unsafe} {
 
 // While the permission of a held slot is out, its reference has the right
 // generation still, and only the slot's state refuses it.
-fn test_held_out() !{unsafe} {
+fn test_held_out() {
     let guard = region_pool_lock(&pool);
     match region_alloc(guard) {
         RegionPoolAlloc(Rec)::Full => { uart_puts("FAIL full\n"); }
@@ -258,7 +258,7 @@ fn test_held_out() !{unsafe} {
 }
 
 // A reference to a record whose slot has a later occupant.
-fn test_held_later() !{unsafe} {
+fn test_held_later() {
     let mut old: RegionHeld(Rec) = region_held_none__Rec();
     for turn: usize in 0..<2 {
         let guard = region_pool_lock(&pool);
@@ -288,7 +288,7 @@ fn test_held_later() !{unsafe} {
 }
 
 // A slot of this pool offered to another one of the same type.
-fn test_foreign() !{unsafe} {
+fn test_foreign() {
     let RegionOf(u8)::Taken(chunk) = region_of(foreign_bytes) else {
         RegionOf(u8)::Gone => { uart_puts("FAIL arena\n"); return; }
     };
@@ -316,11 +316,11 @@ fn test_foreign() !{unsafe} {
 
 // One word of a chunk, written behind the pool's back: what a chunk that has
 // left the pool can hold, or a pin count that no test reaches by pinning.
-fn plant(word: usize, value: usize) !{unsafe} {
+fn plant(word: usize, value: usize) {
     unsafe { *(word as *usize) = value; }
 }
 
-fn accepts(guard: borrow RegionPoolGuard(Rec)[&foreign], h: RegionHandle(Rec)) -> bool !{unsafe} {
+fn accepts(guard: borrow RegionPoolGuard(Rec)[&foreign], h: RegionHandle(Rec)) -> bool {
     match region_pin(guard, h) {
         RegionPinned(Rec)::Stale => {}
         RegionPinned(Rec)::Pinned(pin) => {
@@ -345,7 +345,7 @@ const SMALL_BYTES: usize = 200;
 
 // What region_pin and region_take ask about the chunk of a handle and the
 // number of its slot, and the end of the pin count.
-fn test_old_handles() !{unsafe} {
+fn test_old_handles() {
     let guard = region_pool_lock(&foreign);
     let RegionShrink(Rec)::Chunk(whole) = region_pool_shrink(guard) else {
         RegionShrink(Rec)::Nothing => { region_pool_unlock(guard); uart_puts("FAIL shrink\n"); return; }

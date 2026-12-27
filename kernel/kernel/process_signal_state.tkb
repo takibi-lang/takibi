@@ -131,7 +131,7 @@ struct ProcessRunCell {
 inline fn scheduled_process_run_live_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle)
-        -> &mut ProcessRunPart @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessRunPart @ &scheduled_process_run_lock {
     return &scheduled_process_record_live_locked(guard, handle).run.part;
 }
 
@@ -155,7 +155,7 @@ inline fn process_run_seen_of(run: borrow &ProcessRunPart) -> ProcessRunSeen {
 }
 
 inline fn process_run_seen(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                           handle: ProcessHandle) -> ProcessRunSeen !{unsafe} {
+                           handle: ProcessHandle) -> ProcessRunSeen {
     return process_run_seen_of(scheduled_process_run_live_locked(guard, handle));
 }
 
@@ -221,7 +221,7 @@ fn process_signal_actions_exec_reset(signals: borrow &mut ProcessSignals) {
 // hold.
 fn process_signal_state_reset(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        removed: ProcessHandle) !{unsafe} {
+        removed: ProcessHandle) {
     let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, removed);
     run.signal_mask = 0;
     run.own_pending = 0;

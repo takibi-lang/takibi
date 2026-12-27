@@ -24,7 +24,7 @@ use "kernel/net/tcp.tkb";
 // (waiting out a holder, as close(2) does, owner before capability), sent
 // an RST when established (kernel_tcp_send_reset), and freed. A pair the
 // pool no longer knows was freed already (an expired handshake).
-fn listener_queue_abort(stopped: ListenerQueueStop) !{unsafe} {
+fn listener_queue_abort(stopped: ListenerQueueStop) {
     match stopped {
         ListenerQueueStop::Empty => {}
         ListenerQueueStop::Taken(taken) => {
@@ -39,7 +39,7 @@ fn listener_queue_abort(stopped: ListenerQueueStop) !{unsafe} {
     }
 }
 
-private fn listener_queue_abort_one(slot: usize, generation: usize) !{unsafe} {
+private fn listener_queue_abort_one(slot: usize, generation: usize) {
     match tcp_connection_take(slot, generation) {
         TcpConnectionTakeResult::Missing => {}
         TcpConnectionTakeResult::Ready(owner) => {
@@ -65,7 +65,7 @@ private fn listener_queue_abort_one(slot: usize, generation: usize) !{unsafe} {
 
 // GitHub issue #1953: frees every orphaned listener's queue (fd_table.tkb's
 // unified_listener_orphan_take). One load when there is none.
-fn listener_orphans_reap() !{unsafe} {
+fn listener_orphans_reap() {
     let mut more: bool = unified_listener_orphans_pending();
     while (more) {
         match unified_listener_orphan_take() {

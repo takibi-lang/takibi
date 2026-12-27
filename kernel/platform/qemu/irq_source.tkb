@@ -78,7 +78,7 @@ fn irq_take(id: u32) -> IrqTaken {
 // GitHub issue #497/#500: sampling takes the interrupted PC from the saved
 // frame and clears or rearms the overflow.
 fn irq_pmu_clear(claim: sink IrqClaim[IrqSource::Pmu],
-        frame: borrow FrameRef[process, level]) -> IrqAcked !{interrupt, unsafe} {
+        frame: borrow FrameRef[process, level]) -> IrqAcked !{interrupt} {
     profile_sample_irq(frame);
     return view IrqAcked;
 }
@@ -86,7 +86,7 @@ fn irq_pmu_clear(claim: sink IrqClaim[IrqSource::Pmu],
 // GitHub issue #830: the handler acknowledges the device and sends SEV; the
 // retarget names the next core before the EOI.
 fn irq_net_clear(claim: sink IrqClaim[IrqSource::Net], id: u32)
-        -> IrqAcked !{interrupt, unsafe} {
+        -> IrqAcked !{interrupt} {
     virtio_net_irq_handler();
     nic_irq_handled(irq_line_from_intid(id));
     return view IrqAcked;
@@ -94,14 +94,14 @@ fn irq_net_clear(claim: sink IrqClaim[IrqSource::Net], id: u32)
 
 // GitHub issue #830 (UART slice): one core at a time serves the UART.
 fn irq_uart_clear(claim: sink IrqClaim[IrqSource::Uart])
-        -> IrqUartServed !{interrupt, unsafe} {
+        -> IrqUartServed !{interrupt} {
     if (uart_irq_serve()) { return IrqUartServed::Break(view IrqAcked); }
     return IrqUartServed::Plain(view IrqAcked);
 }
 
 // The tick's own source: the timer is rearmed before kernel_tick runs.
 fn irq_timer_clear(claim: sink IrqClaim[IrqSource::Timer])
-        -> IrqAcked !{interrupt, unsafe} {
+        -> IrqAcked !{interrupt} {
     timer_irq_handler();
     return view IrqAcked;
 }

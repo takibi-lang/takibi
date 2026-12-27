@@ -31,7 +31,7 @@ private let mut task_mutex_trace_lock: TaskMutex;
 // The holder: it alone has the real EL1 window. It names its waiter, then
 // keeps the lock until that waiter has published Blocked on this CPU or two
 // seconds pass. 1 when the waiter parked.
-private fn task_mutex_trace_hold(waiter: usize) -> usize !{unsafe} {
+private fn task_mutex_trace_hold(waiter: usize) -> usize {
     if (el1_preempt_window_admits(kernel_process_current_pid(), 0) == false) {
         return LINUX_EINVAL;
     }
@@ -50,7 +50,7 @@ private fn task_mutex_trace_hold(waiter: usize) -> usize !{unsafe} {
 // mode 0 polls whether the caller is the named waiter, 1 takes the lock as
 // that waiter (parking while the holder is off CPU), 2 holds it naming
 // waiter `waiter`. Integers are the EL0 wire encoding.
-fn kernel_syscall_task_mutex_trace_probe(mode: usize, waiter: usize) -> usize !{unsafe} {
+fn kernel_syscall_task_mutex_trace_probe(mode: usize, waiter: usize) -> usize {
     if (mode == 0) {
         if (el1_position_probe_matches(kernel_process_current_pid())) { return 1; }
         return 0;

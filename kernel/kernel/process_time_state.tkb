@@ -50,7 +50,7 @@ struct ProcessTimeCell {
 inline fn scheduled_process_time_live_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle)
-        -> &mut ProcessTimePart @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessTimePart @ &scheduled_process_run_lock {
     return &scheduled_process_record_live_locked(guard, handle).time.part;
 }
 

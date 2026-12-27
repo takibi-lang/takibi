@@ -109,7 +109,7 @@ private linear struct VirtioUsedGuard[lock: addr] { private held: SpinLockGuard[
 
 private fn virtio_used_lock(lock: &SpinLock @ address)
         -> VirtioUsedGuard[address]
-        !{unsafe, no_handler_lock, acquires_lock_30_virtio_used, lock_guard_30_virtio_used} {
+        !{no_handler_lock, acquires_lock_30_virtio_used, lock_guard_30_virtio_used} {
     let held = spinlock_acquire(lock);
     // The guard of the same lock is inside.
     let mut guard: VirtioUsedGuard[address] = unsafe { { held } };
@@ -169,7 +169,7 @@ must_use variant VirtioUsedStart {
 
 // The ring zeroed and handed to the device; NotReady when queue `i` holds no
 // Ready ring.
-fn virtio_used_go(i: usize) -> VirtioUsedStart !{unsafe} {
+fn virtio_used_go(i: usize) -> VirtioUsedStart {
     let Place::Full(held) = virtio_used_take(i) else {
         Place::Empty => { return VirtioUsedStart::NotReady; }
     };
@@ -258,7 +258,7 @@ private fn virtio_block_reset() -> VirtioUsedResetOutcome {
 }
 
 fn virtio_used_reclaim_block_after_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
-        -> VirtioUsedResetOutcome !{unsafe} {
+        -> VirtioUsedResetOutcome {
     if (virtio_transport_status(VirtioDevice::Block) != 0) {
         return VirtioUsedResetOutcome::Unconfirmed;
     }

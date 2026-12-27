@@ -11,7 +11,7 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/arch/@/kernel/ipi_reason.tkb";
 use "kernel/arch/@/kernel/ipi.tkb";
 
-fn platform_world_stop_notify(mask: usize, owner: usize, debug: bool) !{unsafe} {
+fn platform_world_stop_notify(mask: usize, owner: usize, debug: bool) {
     static_assert(KERNEL_MAX_CORES == RISCV_MAX_HARTS, "one SSWI register per core");
     let mut reason: usize = IPI_REASON_STOP;
     if (debug) { reason = IPI_REASON_DEBUG_STOP; }

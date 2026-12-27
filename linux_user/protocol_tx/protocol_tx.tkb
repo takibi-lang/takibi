@@ -43,7 +43,7 @@ private let mut rung_third: AtomicWord;
 private let mut polls: AtomicWord;
 
 // The doorbell: runs after the clean and the state change, on InFlight.
-fn submit(s: borrow TxRing_InFlight[b, o, 4, r], tail: u32) !{unsafe} {
+fn submit(s: borrow TxRing_InFlight[b, o, 4, r], tail: u32) {
     let mut whole: DmaDeviceSpan = TxRing_InFlight_span(s);
     let mut third: DmaDeviceSpan = TxRing_InFlight_span_at(s, 2);
     atomic_word_store(&rung_base, unsafe { dma_span_address(whole) });
@@ -70,7 +70,7 @@ struct RingSlot {
 private let mut slot: RingSlot;
 
 linear struct SlotGuard[lock: addr] { private flags: usize; }
-fn slot_lock(mutex: &AtomicWord @ lock) -> SlotGuard[lock] !{unsafe} {
+fn slot_lock(mutex: &AtomicWord @ lock) -> SlotGuard[lock] {
     // One thread runs, so the lock is only a name.
     let mut guard: SlotGuard[lock] = unsafe { { 0 } };
     return guard;
@@ -91,7 +91,7 @@ fn park(ready: TxRing_Ready[b, o, 4]) {
 }
 
 // One request from the parked owner and back into the slot.
-fn step(value: u64) !{unsafe} {
+fn step(value: u64) {
     let guard = slot_lock(&slot.mutex);
     let taken = place_take(guard, &slot.mutex, slot.value);
     slot_unlock(&slot.mutex, guard);
@@ -123,7 +123,7 @@ fn wait(flight: TxRing_InFlight[b, o, 4, r]) -> TxRing_Ready[b, o, 4] {
 
 private region let mut ring: [Desc; 4] align(64);
 
-fn app_main() !{unsafe} {
+fn app_main() {
     let RegionOf(Desc)::Taken(memory) = region_of(ring) else {
         RegionOf(Desc)::Gone => { uart_puts("ring: already taken\n"); return; }
     };

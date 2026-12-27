@@ -42,7 +42,7 @@ REJECTED_FAMILIES = {"inclusive"}
 # The oracle: a C function (see driver) behind a wrapper that is safe for every
 # value, since it only compares numbers.
 OBSERVE = """extern fn fuzz_observe_c(value: i32, lo: i32, hi: i32);
-inline fn fuzz_observe(value: i32, lo: i32, hi: i32) !{unsafe} { unsafe { fuzz_observe_c(value, lo, hi); } }
+inline fn fuzz_observe(value: i32, lo: i32, hi: i32) { unsafe { fuzz_observe_c(value, lo, hi); } }
 """
 
 
@@ -259,12 +259,12 @@ def interpreted(source: str, pairs: list[tuple[int, int]]) -> str:
     interpreter runs no C."""
     calls = "\n".join(f"    if (fuzz_entry({x}) != {y}) {{ linux_exit(91); }}"
                       for x, y in pairs)
-    return (source.replace(OBSERVE, """fn fuzz_observe(value: i32, lo: i32, hi: i32) !{unsafe} {
+    return (source.replace(OBSERVE, """fn fuzz_observe(value: i32, lo: i32, hi: i32) {
     if (value < lo || value >= hi) { linux_exit(90); }
 }
 """) + "extern fn linux_exit_asm(code: i32) -> void;\n"
-       "inline fn linux_exit(code: i32) !{unsafe} { unsafe { linux_exit_asm(code); } }\n"
-        + f"fn main() !{{unsafe}} {{\n{calls}\n}}\n")
+       "inline fn linux_exit(code: i32) { unsafe { linux_exit_asm(code); } }\n"
+        + f"fn main() {{\n{calls}\n}}\n")
 
 
 def interpret(compiler: Path, source: str, pairs: list[tuple[int, int]],

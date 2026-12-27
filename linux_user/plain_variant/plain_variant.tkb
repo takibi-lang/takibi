@@ -34,7 +34,7 @@ struct per_cpu Last { level: Level; reading: Reading; }
 private let mut last: [Last; 1];
 
 // One thread runs, on CPU 0.
-private fn preempt_off_enter() -> Cpu !{unsafe} { let mut cpu: Cpu = unsafe { { 0 } }; return cpu; }
+private fn preempt_off_enter() -> Cpu { let mut cpu: Cpu = unsafe { { 0 } }; return cpu; }
 private fn preempt_off_exit() {}
 
 fn last_level_get() -> Level {

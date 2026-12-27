@@ -287,7 +287,7 @@ private fn root_current_commit_control(
         cases.append((f'clone parent lookup with {phase} current', f'''
 private fn clone_parent_phase_control(
         current: borrow ProcessCurrent[process, ProcessState::{phase}],
-        span: borrow PreemptOff[0]) -> ProcessCloneParentRoot !{{unsafe}} {{
+        span: borrow PreemptOff[0]) -> ProcessCloneParentRoot {{
     return kernel_process_clone_parent_root(current, span);
 }}
 ''', phase == 'Constructing', 'static value mismatch'))
@@ -336,7 +336,7 @@ private fn task_start_span_expiry_control(span: sink PreemptOff[1]) -> usize {{
                 ('scheduled_process_owner_drop(owner);', '', True),
                 ('', 'scheduled_process_owner_drop(owner);', False)]:
             cases.append((f"{take} owner {'within' if accepts else 'after'} its hold", f"""
-private fn taken_owner_control({key}) !{{unsafe}} {{
+private fn taken_owner_control({key}) {{
     let guard = process_run_lock();
     match scheduled_process_{take}(guard, {name}) {{
         ScheduledProcess{taken}TakeResult::Missing => {{ process_run_unlock(guard); }}
@@ -351,7 +351,7 @@ private fn taken_owner_control({key}) !{{unsafe}} {{
 }}
 """, accepts, "value 'owner' is derived from linear value 'guard'"))
     cases.append(('one record taken in two holds', """
-private fn taken_twice_control(handle: ProcessHandle) !{unsafe} {
+private fn taken_twice_control(handle: ProcessHandle) {
     let guard = process_run_lock();
     match scheduled_process_blocked_take(guard, handle) {
         ScheduledProcessBlockedTakeResult::Missing => { process_run_unlock(guard); }
@@ -377,7 +377,7 @@ private fn taken_twice_control(handle: ProcessHandle) !{unsafe} {
     # The owner that does outlive the hold is the one a start gives back: the
     # start has written Running into the record.
     cases.append(('a started owner outlives the hold', """
-private fn started_owner_control(handle: ProcessHandle) !{unsafe} {
+private fn started_owner_control(handle: ProcessHandle) {
     let guard = process_run_lock();
     match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => { process_run_unlock(guard); }
@@ -394,12 +394,12 @@ private fn started_owner_control(handle: ProcessHandle) !{unsafe} {
     # retired tables name both.
     cases.extend([
         ('reap image with its retired tables', """
-private fn reap_image_owner_control(retired: borrow OrdinaryRootTablesGone[process]) !{unsafe} {
+private fn reap_image_owner_control(retired: borrow OrdinaryRootTablesGone[process]) {
     process_image_reap_teardown(retired);
 }
 """, True, ''),
         ('reap image with a root that is not retired', """
-private fn reap_image_owner_control(root: AddressSpaceRoot) !{unsafe} {
+private fn reap_image_owner_control(root: AddressSpaceRoot) {
     process_image_reap_teardown(root);
 }
 """, False, 'cannot unify AddressSpaceRoot with OrdinaryRootTablesGone'),
@@ -407,12 +407,12 @@ private fn reap_image_owner_control(root: AddressSpaceRoot) !{unsafe} {
 
     cases.extend([
         ('FD context release takes the process owner', """
-private fn fd_context_owner_control(owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
+private fn fd_context_owner_control(owner: borrow ScheduledProcessOwner[process]) {
     unified_fd_context_release_owned(owner);
 }
 """, True, ''),
         ('FD context release rejects a separate key and handle', """
-private fn fd_context_owner_control(key: usize, words: ProcessPoolHandleWords) !{unsafe} {
+private fn fd_context_owner_control(key: usize, words: ProcessPoolHandleWords) {
     unified_fd_context_release_words(key, words);
 }
 """, False, "'unified_fd_context_release_words' is a private function"),
@@ -422,26 +422,25 @@ private fn fd_context_owner_control(key: usize, words: ProcessPoolHandleWords) !
         cases.append((f'reap image recovery with {recovery_index} reservation', f"""
 private fn reap_image_recovery_control(
         owner: borrow ScheduledProcessOwner[process],
-        recovery: borrow ScheduledProcessState[{recovery_index}, ProcessState::Reapable])
-        !{{unsafe}} {{
+        recovery: borrow ScheduledProcessState[{recovery_index}, ProcessState::Reapable]) {{
     process_image_reap_legacy_teardown(owner, recovery);
 }}
 """, accepts, 'static value mismatch'))
     cases.append(('image teardown rejects a foreign root and handle', """
 private fn reap_image_root_control(
-        root: AddressSpaceRoot, words: ProcessPoolHandleWords) !{unsafe} {
+        root: AddressSpaceRoot, words: ProcessPoolHandleWords) {
     process_image_exec_teardown(root, words);
 }
 """, False, "'process_image_exec_teardown' is a private function"))
 
     cases.extend([
         ('image record release takes the address space', """
-private fn image_record_release_control(root: AddressSpaceRoot) !{unsafe} {
+private fn image_record_release_control(root: AddressSpaceRoot) {
     process_image_record_release(root);
 }
 """, True, ''),
         ('image record release rejects a bare handle', """
-private fn image_record_release_control(words: ProcessPoolHandleWords) !{unsafe} {
+private fn image_record_release_control(words: ProcessPoolHandleWords) {
     process_image_record_release_words(words);
 }
 """, False, "'process_image_record_release_words' is a private function"),
@@ -454,7 +453,7 @@ private fn selected_signal_generation_control(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         current: sink ProcessCurrent[{running_index}, ProcessState::Running],
         admitted: sink SelectedEl0Stack[{stack_index}])
-        !{{unsafe, may_block, changes_witness_ProcessCurrent}} {{
+        !{{may_block, changes_witness_ProcessCurrent}} {{
     kernel_signal_return_deliver_selected(frame, current, admitted);
 }}
 """, accepts, 'static value mismatch'))
@@ -466,7 +465,7 @@ private fn selected_close_storage_control(
         admitted: sink SelectedEl0Stack[process], original: ProcessWaitIdentity,
         words: borrow &mut CloseContinuationStorage @ storage,
         other: borrow &mut CloseContinuationStorage @ alternate)
-        !{{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent}} {{
+        !{{may_block, requires_irq_unmasked, changes_witness_ProcessCurrent}} {{
     let reserved = kernel_process_selected_close_slot_reserve(admitted, current, frame, words);
     process_current_end(current);
     let parked = kernel_process_task_mutex_park_reserved(reserved, {park_words}, frame, original);
@@ -476,7 +475,7 @@ private fn selected_close_storage_control(
     for level in ('El0', 'El1'):
         cases.append((f'selected restore refuses bare {level} frame', f"""
 private fn selected_restore_context_control(
-        frame: sink FrameRef[process, ExceptionLevel::{level}]) !{{unsafe}} {{
+        frame: sink FrameRef[process, ExceptionLevel::{level}]) {{
     unsafe {{ el0_selected_context_resume(frame); }}
 }}
 """, False, 'SelectedEl0Restore'))
@@ -499,7 +498,7 @@ private fn selected_restore_context_control(
         cases.append((name, f'''
 private fn clone_parent_walk_scope_control(
         {other}span: sink PreemptOff[0], parent: AddressSpaceRoot,
-        destination: AddressSpaceRoot) -> ProcessCloneVmResult !{{unsafe}} {{
+        destination: AddressSpaceRoot) -> ProcessCloneVmResult {{
     let slot: usize = root_slot_word(address_space_root_slot(parent));
     let generation: usize = address_space_root_generation(parent);
     let walk = clone_parent_walk(parent, slot, generation, span);

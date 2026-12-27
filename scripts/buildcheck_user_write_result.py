@@ -51,7 +51,7 @@ def retained_rx_cases(repo: Path):
 private fn retained_rx_wrong_owner(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         a: borrow NetRxReading[ab, ao], b: borrow NetRxReading[bb, bo],
-        range: borrow UserWriteRange[process]) -> UserWriteResult !{unsafe} {
+        range: borrow UserWriteRange[process]) -> UserWriteResult {
     let bytes = net_rx_read_bytes(a);
     return net_rx_retained_copy_span(current, b, range, 0, bytes.len);
 }
@@ -95,7 +95,7 @@ def main() -> int:
     cases = [
         ("handled store", """
 private fn user_write_control(current: borrow ProcessCurrent[process, ProcessState::Running],
-        range: borrow UserWriteRange[process]) -> bool !{unsafe} {
+        range: borrow UserWriteRange[process]) -> bool {
     match user_write_join(user_zero_fill(current, range), user_write_u32(current, range, 0, 1)) {
         UserWriteResult::Fault => { return false; }
         UserWriteResult::Written => { return true; }
@@ -104,32 +104,32 @@ private fn user_write_control(current: borrow ProcessCurrent[process, ProcessSta
 """, None),
         ("ignored store", """
 private fn user_write_control(current: borrow ProcessCurrent[process, ProcessState::Running],
-        range: borrow UserWriteRange[process]) !{unsafe} {
+        range: borrow UserWriteRange[process]) {
     user_zero_fill(current, range);
 }
 """, ("must-use result of 'user_zero_fill'",)),
         ("store bound and never matched", """
 private fn user_write_control(current: borrow ProcessCurrent[process, ProcessState::Running],
-        range: borrow UserWriteRange[process], source: borrow []u8) !{unsafe} {
+        range: borrow UserWriteRange[process], source: borrow []u8) {
     let copied = copy_to_user_span(current, range, source, 0, 1);
 }
 """, ("must-use value 'copied' is never handled",)),
         ("store read as a bool", """
 private fn user_write_control(current: borrow ProcessCurrent[process, ProcessState::Running],
-        range: borrow UserWriteRange[process], source: []u8) -> bool !{unsafe} {
+        range: borrow UserWriteRange[process], source: []u8) -> bool {
     let sent: bool = copy_to_user(current, range, source);
     return sent;
 }
 """, ("cannot unify", "UserWriteResult", "bool")),
         ("store with another running generation", """
 private fn user_write_control(current: borrow ProcessCurrent[other, ProcessState::Running],
-        range: borrow UserWriteRange[process], source: []u8) -> UserWriteResult !{unsafe} {
+        range: borrow UserWriteRange[process], source: []u8) -> UserWriteResult {
     return copy_to_user(current, range, source);
 }
 """, ("static value mismatch",)),
         ("scalar store with another running generation", """
 private fn user_write_control(current: borrow ProcessCurrent[other, ProcessState::Running],
-        range: borrow UserWriteRange[process]) -> UserWriteResult !{unsafe} {
+        range: borrow UserWriteRange[process]) -> UserWriteResult {
     return user_write_u32(current, range, 0, 1);
 }
 """, ("static value mismatch",)),

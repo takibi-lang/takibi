@@ -106,7 +106,7 @@ must_use variant Ext2InodeIndexLookup {
 
 private fn ext2_inode_index_lookup(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
-        key: Ext2InodeKey) -> Ext2InodeIndexLookup !{unsafe} {
+        key: Ext2InodeKey) -> Ext2InodeIndexLookup {
     let bucket = ext2_inode_bucket(key);
     let mut cursor: RegionHeld(Ext2InodeLifetime) = ext2_inode_index_head(
         guarded_ref(guard, ext2_inode_buckets.heads) as []RegionHeld(Ext2InodeLifetime),
@@ -139,7 +139,7 @@ private fn ext2_inode_index_lookup(
 // must first establish no OFD, operation or pending retirement needs it.
 private fn ext2_inode_index_remove(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
-        key: Ext2InodeKey, entry: Ext2InodeIndexEntry) -> bool !{unsafe} {
+        key: Ext2InodeKey, entry: Ext2InodeIndexEntry) -> bool {
     let RegionHeldProbe(Ext2InodeLifetime)::Held(own_view) =
             region_probe_held(guard, entry.held) else {
         RegionHeldProbe(Ext2InodeLifetime)::Stale => { return false; }
@@ -176,13 +176,13 @@ private fn ext2_inode_index_remove(
 
 private fn ext2_inode_pool_lock(pool: &RegionPool(Ext2InodeLifetime) @ records)
         -> RegionPoolGuard(Ext2InodeLifetime)[records]
-        !{unsafe, acquires_lock_39_ext2_inode_pool, single_instance_lock,
+        !{acquires_lock_39_ext2_inode_pool, single_instance_lock,
           no_handler_lock, lock_guard_39_ext2_inode_pool} {
     preempt_lock_raise();
     return region_pool_lock(pool);
 }
 
-private fn ext2_inode_pool_unlock(guard: sink RegionPoolGuard(Ext2InodeLifetime)[records]) !{unsafe} {
+private fn ext2_inode_pool_unlock(guard: sink RegionPoolGuard(Ext2InodeLifetime)[records]) {
     region_pool_unlock(guard);
     // The raise of the take that made this guard; the lock is released.
     unsafe { preempt_lock_lower(); }
@@ -190,7 +190,7 @@ private fn ext2_inode_pool_unlock(guard: sink RegionPoolGuard(Ext2InodeLifetime)
 
 private fn ext2_inode_pool_grow(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[records],
-        owner: sink PageRunOwner[run]) -> bool !{unsafe} {
+        owner: sink PageRunOwner[run]) -> bool {
     let RegionBytes::Assumed(chunk) = page_run_into_region(owner) else {};
     match region_pool_grow(guard, chunk, PAGE_SIZE) {
         RegionGrow(Ext2InodeLifetime)::Grown => { return true; }
@@ -210,7 +210,7 @@ enum Ext2InodeReferenceKind { Ofd; Operation; }
 private fn ext2_inode_lifetime_publish(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
         fresh: sink RegionSlot(Ext2InodeLifetime)[&ext2_inode_lifetime_pool, key],
-        identity: Ext2InodeKey, kind: Ext2InodeReferenceKind) -> RegionHeld(Ext2InodeLifetime) !{unsafe} {
+        identity: Ext2InodeKey, kind: Ext2InodeReferenceKind) -> RegionHeld(Ext2InodeLifetime) {
     region_slot_zero(fresh);
     let lifetime: &mut Ext2InodeLifetime = region_slot_record(fresh);
     lifetime.inode = identity.inode;
@@ -240,7 +240,7 @@ must_use variant Ext2InodeOfdResult {
 
 private fn ext2_inode_ofd_get_with(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
-        key: Ext2InodeKey, kind: Ext2InodeReferenceKind) -> Ext2InodeOfdResult !{unsafe} {
+        key: Ext2InodeKey, kind: Ext2InodeReferenceKind) -> Ext2InodeOfdResult {
     match ext2_inode_index_lookup(guard, key) {
         Ext2InodeIndexLookup::StaleLink => {
             return Ext2InodeOfdResult::StaleLink;
@@ -297,12 +297,12 @@ private fn ext2_inode_reference_add(lifetime: borrow &mut Ext2InodeLifetime,
     return true;
 }
 
-fn ext2_inode_ofd_get(key: Ext2InodeKey) -> Ext2InodeOfdResult !{unsafe} {
+fn ext2_inode_ofd_get(key: Ext2InodeKey) -> Ext2InodeOfdResult {
     return ext2_inode_reference_get(key, Ext2InodeReferenceKind::Ofd);
 }
 
 private fn ext2_inode_reference_get(key: Ext2InodeKey, kind: Ext2InodeReferenceKind)
-        -> Ext2InodeOfdResult !{unsafe} {
+        -> Ext2InodeOfdResult {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let outcome = ext2_inode_ofd_get_with(guard, key, kind);
     ext2_inode_pool_unlock(guard);
@@ -327,7 +327,7 @@ private fn ext2_inode_reference_get(key: Ext2InodeKey, kind: Ext2InodeReferenceK
 }
 
 private fn ext2_inode_ofd_get_prepared(key: Ext2InodeKey, kind: Ext2InodeReferenceKind, page: sink PageRunOwner[run])
-        -> Ext2InodeOfdResult !{unsafe} {
+        -> Ext2InodeOfdResult {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let outcome = ext2_inode_ofd_get_with(guard, key, kind);
     match outcome {
@@ -363,7 +363,7 @@ private fn ext2_inode_ofd_get_prepared(key: Ext2InodeKey, kind: Ext2InodeReferen
     }
 }
 
-fn ext2_inode_ofd_put(reference: RegionHeld(Ext2InodeLifetime)) !{unsafe} {
+fn ext2_inode_ofd_put(reference: RegionHeld(Ext2InodeLifetime)) {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     ext2_inode_ofd_put_in(cleanup, reference);
     // GitHub issue #1842: openat without O_CREAT holds no ext2 mutation
@@ -374,7 +374,7 @@ fn ext2_inode_ofd_put(reference: RegionHeld(Ext2InodeLifetime)) !{unsafe} {
 }
 
 fn ext2_inode_ofd_put_in(cleanup: borrow mut Ext2InodeCleanup[scope],
-        reference: RegionHeld(Ext2InodeLifetime)) !{unsafe} {
+        reference: RegionHeld(Ext2InodeLifetime)) {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let dropped: bool = ext2_inode_ofd_put_with(guard, cleanup, reference);
     ext2_inode_pool_unlock(guard);
@@ -384,7 +384,7 @@ fn ext2_inode_ofd_put_in(cleanup: borrow mut Ext2InodeCleanup[scope],
 private fn ext2_inode_ofd_put_with(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
         cleanup: borrow mut Ext2InodeCleanup[scope],
-        reference: RegionHeld(Ext2InodeLifetime)) -> bool !{unsafe} {
+        reference: RegionHeld(Ext2InodeLifetime)) -> bool {
     let RegionHeldProbe(Ext2InodeLifetime)::Held(held_view) =
             region_probe_held(guard, reference) else {
         RegionHeldProbe(Ext2InodeLifetime)::Stale => { return false; }
@@ -409,7 +409,7 @@ private fn ext2_inode_ofd_put_with(
 // eviction path can be used by namespace mutation.
 private fn ext2_inode_discard(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
-        key: Ext2InodeKey, reference: RegionHeld(Ext2InodeLifetime)) -> bool !{unsafe} {
+        key: Ext2InodeKey, reference: RegionHeld(Ext2InodeLifetime)) -> bool {
     let Ext2InodeIndexLookup::Found(entry) = ext2_inode_index_lookup(guard, key) else {
         Ext2InodeIndexLookup::Missing => { return false; }
         Ext2InodeIndexLookup::StaleLink => { return false; }
@@ -452,7 +452,7 @@ must_use variant Ext2InodeAcquire[records: addr, key: usize] {
 
 private fn ext2_inode_try_take(held_record: borrow RegionHeldView(Ext2InodeLifetime)[records, key])
         -> Ext2InodeAcquire[records, key]
-        !{unsafe, acquires_lock_19_ext2_inode, lock_guard_19_ext2_inode} {
+        !{acquires_lock_19_ext2_inode, lock_guard_19_ext2_inode} {
     let record = region_held_record(held_record);
     if (task_mutex_trylock(&record.inode_lock) == false) {
         return Ext2InodeAcquire::Busy;
@@ -463,7 +463,7 @@ private fn ext2_inode_try_take(held_record: borrow RegionHeldView(Ext2InodeLifet
 }
 
 private fn ext2_inode_guard_give(held_record: borrow RegionHeldView(Ext2InodeLifetime)[records, key],
-        guard: sink Ext2InodeGuard[records, key]) -> TaskMutexWaitKey !{unsafe} {
+        guard: sink Ext2InodeGuard[records, key]) -> TaskMutexWaitKey {
     let record = region_held_record(held_record);
     task_mutex_release(&record.inode_lock);
     ext2_inode_guard_end(guard);
@@ -489,7 +489,7 @@ must_use variant Ext2InodeOperationResult[records: addr] {
 // The OFD supplies the checked reference while its short object pin is
 // live. An operation never looks the descriptor number up after a wait.
 fn ext2_inode_operation_begin(reference: RegionHeld(Ext2InodeLifetime))
-        -> Ext2InodeOperationResult[&ext2_inode_lifetime_pool] !{unsafe} {
+        -> Ext2InodeOperationResult[&ext2_inode_lifetime_pool] {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let result = ext2_inode_operation_hold(guard, reference);
     ext2_inode_pool_unlock(guard);
@@ -499,7 +499,7 @@ fn ext2_inode_operation_begin(reference: RegionHeld(Ext2InodeLifetime))
 must_use variant Ext2OfdInodeNumber { Missing; Found(usize); }
 
 fn ext2_inode_ofd_number(reference: RegionHeld(Ext2InodeLifetime))
-        -> Ext2OfdInodeNumber !{unsafe} {
+        -> Ext2OfdInodeNumber {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let result: Ext2OfdInodeNumber = match region_probe_held(guard, reference) {
         RegionHeldProbe(Ext2InodeLifetime)::Stale => { Ext2OfdInodeNumber::Missing }
@@ -514,7 +514,7 @@ fn ext2_inode_ofd_number(reference: RegionHeld(Ext2InodeLifetime))
 }
 
 fn ext2_inode_operation_number(operation: borrow Ext2InodeOperation[records, key])
-        -> usize !{unsafe} {
+        -> usize {
     return region_held_record(operation.held_record).inode;
 }
 
@@ -525,19 +525,19 @@ fn ext2_inode_operation_wait_key(operation: borrow Ext2InodeOperation[records, k
 
 fn ext2_inode_operation_try_take(operation: borrow Ext2InodeOperation[records, key])
         -> Ext2InodeAcquire[records, key]
-        !{unsafe, acquires_lock_19_ext2_inode, lock_guard_19_ext2_inode} {
+        !{acquires_lock_19_ext2_inode, lock_guard_19_ext2_inode} {
     return ext2_inode_try_take(operation.held_record);
 }
 
 fn ext2_inode_operation_give(operation: borrow Ext2InodeOperation[records, key],
-        guard: sink Ext2InodeGuard[records, key]) -> TaskMutexWaitKey !{unsafe} {
+        guard: sink Ext2InodeGuard[records, key]) -> TaskMutexWaitKey {
     return ext2_inode_guard_give(operation.held_record, guard);
 }
 
 private fn ext2_inode_operation_hold(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[records],
         reference: RegionHeld(Ext2InodeLifetime))
-        -> Ext2InodeOperationResult[records] !{unsafe} {
+        -> Ext2InodeOperationResult[records] {
     match region_probe_held(guard, reference) {
         RegionHeldProbe(Ext2InodeLifetime)::Stale => {
             return Ext2InodeOperationResult::Stale;
@@ -551,7 +551,7 @@ private fn ext2_inode_operation_hold(
 private fn ext2_inode_operation_register(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[records],
         held_record: sink RegionHeldView(Ext2InodeLifetime)[records, key])
-        -> Ext2InodeOperationResult[records] !{unsafe} {
+        -> Ext2InodeOperationResult[records] {
     let lifetime = region_held_record(held_record);
     let operations: usize = lifetime.operations;
     if (lifetime.reclaiming || lifetime.ofds == 0) {
@@ -580,7 +580,7 @@ must_use variant Ext2InodePathOperationResult {
 // dropped, while this task acquires rank 19 and revalidates at rank 20.
 fn ext2_inode_path_operation_begin(
         namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], inode: usize)
-        -> Ext2InodePathOperationResult !{unsafe} {
+        -> Ext2InodePathOperationResult {
     let mut identity: Ext2InodeKey = { Ext2InodeMount::Root, inode };
     let Ext2InodeOfdResult::Held(reference) =
             ext2_inode_reference_get(identity, Ext2InodeReferenceKind::Operation) else {
@@ -610,7 +610,7 @@ private fn ext2_inode_operation_adopt(
 }
 
 fn ext2_inode_operation_end(
-        operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key]) !{unsafe} {
+        operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key]) {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     ext2_inode_operation_end_in(cleanup, operation);
     // GitHub issue #1722: an unlink may stage the retirement while the
@@ -620,7 +620,7 @@ fn ext2_inode_operation_end(
 }
 
 fn ext2_inode_operation_end_in(cleanup: borrow mut Ext2InodeCleanup[scope],
-        operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key]) !{unsafe} {
+        operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key]) {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let dropped = ext2_inode_operation_drop(guard, cleanup, operation);
     ext2_inode_pool_unlock(guard);
@@ -629,7 +629,7 @@ fn ext2_inode_operation_end_in(cleanup: borrow mut Ext2InodeCleanup[scope],
 
 private fn ext2_inode_operation_drop(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
-        cleanup: borrow mut Ext2InodeCleanup[scope], operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key]) -> bool !{unsafe} {
+        cleanup: borrow mut Ext2InodeCleanup[scope], operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key]) -> bool {
     let mut reference: RegionHeld(Ext2InodeLifetime) = region_held_view_ref(operation.held_record);
     let lifetime = region_held_record(operation.held_record);
     let operations: usize = lifetime.operations;
@@ -660,7 +660,7 @@ private fn ext2_inode_retirement_reserve(
         namespace: borrow Ext2MutationGuard[lock],
         operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key],
         inode_number: usize @ inode)
-        -> Ext2RetirementReservation[&ext2_inode_lifetime_pool, key, inode] @ lock !{unsafe} {
+        -> Ext2RetirementReservation[&ext2_inode_lifetime_pool, key, inode] @ lock {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let record = region_held_record(operation.held_record);
     let mut admitted: bool = false;
@@ -677,7 +677,7 @@ private fn ext2_inode_retirement_reserve(
 
 private fn ext2_inode_retirement_cancel(
         namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope],
-        reservation: sink Ext2RetirementReservation[&ext2_inode_lifetime_pool, key, inode]) !{unsafe} {
+        reservation: sink Ext2RetirementReservation[&ext2_inode_lifetime_pool, key, inode]) {
     let admitted: bool = reservation.admitted;
     let held_record = reservation.held_record;
     if (admitted) {
@@ -713,7 +713,7 @@ private fn ext2_inode_retirement_publish(
         namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope],
         reservation: sink Ext2RetirementReservation[&ext2_inode_lifetime_pool, key, inode],
         admitted: sink Ext2RetirementAdmitted[key, inode],
-        removed: sink Ext2LastNameRemoved[inode]) !{unsafe} {
+        removed: sink Ext2LastNameRemoved[inode]) {
     let held_record = reservation.held_record;
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     guarded_ref(guard, region_held_record(held_record).retirement_reserved) = false;
@@ -739,7 +739,7 @@ fn trial_ext2_unlink_reserving_retirement(
         operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key],
         slot: borrow Ext2Slot[0], parent: usize, leaf: borrow []const u8,
         target: Ext2UnlinkTarget, inode_number: usize @ inode)
-        -> TrialExt2RetainedUnlink[inode] !{unsafe} {
+        -> TrialExt2RetainedUnlink[inode] {
     let reservation = ext2_inode_retirement_reserve(namespace, operation, inode_number);
     let Ext2RetirementAdmission::Admitted(admitted) = ext2_inode_retirement_admission(reservation) else {
         Ext2RetirementAdmission::Denied => {
@@ -782,7 +782,7 @@ fn trial_ext2_rename_reserving_retirement(
         slot: borrow Ext2Slot[0], old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8, move: Ext2RenameReplacementTarget,
         target_inode: usize @ inode)
-        -> TrialExt2RetainedRename[inode] !{unsafe} {
+        -> TrialExt2RetainedRename[inode] {
     let reservation = ext2_inode_retirement_reserve(namespace, operation, target_inode);
     let Ext2RetirementAdmission::Admitted(admitted) = ext2_inode_retirement_admission(reservation) else {
         Ext2RetirementAdmission::Denied => {
@@ -814,7 +814,7 @@ fn trial_ext2_rename_reserving_retirement(
 private fn ext2_inode_retirement_install(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
         held_record: borrow RegionHeldView(Ext2InodeLifetime)[&ext2_inode_lifetime_pool, key],
-        inode_number: usize @ inode) -> bool !{unsafe} {
+        inode_number: usize @ inode) -> bool {
     match place_take(guard, region_held_record(held_record).pending) {
         Place::Empty => {
             let staged = ext2_retirement_stage(inode_number);
@@ -846,7 +846,7 @@ must_use variant Ext2InodeReclaimClaim {
 private fn ext2_inode_reclaim_claim_with(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
         held_record: sink RegionHeldView(Ext2InodeLifetime)[&ext2_inode_lifetime_pool, key])
-        -> Ext2InodeReclaimClaim !{unsafe} {
+        -> Ext2InodeReclaimClaim {
     let record = region_held_record(held_record);
     if (record.ofds != 0 || record.operations != 0 || record.reclaiming ||
         record.cleanup_queued || guarded_ref(guard, record.retirement_reserved) ||
@@ -878,7 +878,7 @@ must_use variant Ext2InodeReclaimOutcome { Released; Retained; }
 private fn ext2_inode_reclaim_try(
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
         claim: sink Ext2InodeReclaim[&ext2_inode_lifetime_pool, key, inode, generation])
-        -> Ext2InodeReclaimOutcome !{unsafe} {
+        -> Ext2InodeReclaimOutcome {
     let record = field_take(claim.record);
     let permit = field_take(claim.permit);
     match ext2_retirement_try(guard, mount, permit) {
@@ -894,8 +894,7 @@ private fn ext2_inode_reclaim_try(
 }
 
 private fn ext2_inode_reclaim_retry_enqueue(
-        held_record: sink RegionHeldView(Ext2InodeLifetime)[&ext2_inode_lifetime_pool, key])
-        !{unsafe} {
+        held_record: sink RegionHeldView(Ext2InodeLifetime)[&ext2_inode_lifetime_pool, key]) {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let mut tail_ref: RegionHeld(Ext2InodeLifetime) = ext2_inode_retry_end(
         guarded_ref(guard, ext2_inode_retry_queue.ends) as []RegionHeld(Ext2InodeLifetime),
@@ -937,13 +936,13 @@ private fn ext2_inode_reclaim_retry_enqueue(
 const EXT2_INODE_RETRY_BATCH: usize = 8;
 
 // True when the queue holds an entry: the idle pass's whole cost when not.
-fn ext2_inode_retry_pending() -> bool !{unsafe} {
+fn ext2_inode_retry_pending() -> bool {
     return atomic_word_load(&ext2_inode_retry_queued) != 0;
 }
 
 fn ext2_inode_reclaim_retry_batch(
         mutation: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        mount: borrow &Ext2Mount) !{unsafe} {
+        mount: borrow &Ext2Mount) {
     for attempt: usize in 0..<EXT2_INODE_RETRY_BATCH {
         let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
         let claim = ext2_inode_reclaim_retry_claim(guard);
@@ -962,7 +961,7 @@ fn ext2_inode_reclaim_retry_batch(
 
 private fn ext2_inode_reclaim_retry_claim(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool])
-        -> Ext2InodeReclaimClaim !{unsafe} {
+        -> Ext2InodeReclaimClaim {
     let mut head: RegionHeld(Ext2InodeLifetime) = ext2_inode_retry_end(
         guarded_ref(guard, ext2_inode_retry_queue.ends) as []RegionHeld(Ext2InodeLifetime),
         0);
@@ -992,7 +991,7 @@ private fn ext2_inode_reclaim_retry_claim(
 
 private fn ext2_inode_reclaim_complete(
         held_record: sink RegionHeldView(Ext2InodeLifetime)[&ext2_inode_lifetime_pool, key],
-        receipt: sink Ext2RetirementCommitted[inode, generation]) !{unsafe} {
+        receipt: sink Ext2RetirementCommitted[inode, generation]) {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let mut reference: RegionHeld(Ext2InodeLifetime) = region_held_view_ref(held_record);
     let number: usize = region_held_record(held_record).inode;
@@ -1063,7 +1062,7 @@ private fn ext2_inode_cleanup_end_empty(cleanup: sink Ext2InodeCleanup[scope]) {
 // retry also leaves, so the retry queue's claim takes them unchanged: the
 // whole list joins the queue's tail. The next drain or idle pass
 // (kernel_ext2_reclaim_idle_pass) reclaims them.
-fn ext2_inode_cleanup_defer(initial: sink Ext2InodeCleanup[scope]) !{unsafe} {
+fn ext2_inode_cleanup_defer(initial: sink Ext2InodeCleanup[scope]) {
     let mut cleanup: Ext2InodeCleanup[scope] = initial;
     let mut head: RegionHeld(Ext2InodeLifetime) = cleanup.head;
     if (region_held_address(head) == 0) {
@@ -1128,7 +1127,7 @@ fn ext2_inode_cleanup_defer(initial: sink Ext2InodeCleanup[scope]) !{unsafe} {
 private fn ext2_inode_cleanup_enqueue(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
         cleanup: borrow mut Ext2InodeCleanup[scope],
-        held_record: borrow RegionHeldView(Ext2InodeLifetime)[&ext2_inode_lifetime_pool, key]) !{unsafe} {
+        held_record: borrow RegionHeldView(Ext2InodeLifetime)[&ext2_inode_lifetime_pool, key]) {
     let record = region_held_record(held_record);
     if (record.ofds == 0 && record.operations == 0 &&
         record.cleanup_queued == false && guarded_ref(guard, record.retirement_reserved) == false &&
@@ -1143,7 +1142,7 @@ private fn ext2_inode_cleanup_enqueue(
 // park keeps the intact batch and never holds a claim across that wait.
 fn ext2_inode_cleanup_drain(
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
-        initial: sink Ext2InodeCleanup[scope]) !{unsafe} {
+        initial: sink Ext2InodeCleanup[scope]) {
     // Retry up to a batch of queued entries -- earlier failures and batches
     // deferred by a taker with no task -- under the existing mutation guard.
     // A failure in this batch stays queued for a later admission.
@@ -1166,7 +1165,7 @@ fn ext2_inode_cleanup_drain(
 // The list is drained only after descriptor pins and higher-rank scopes
 // end. Entries use existing registry storage and carry exact generations.
 private fn ext2_inode_cleanup_next(cleanup: borrow mut Ext2InodeCleanup[scope])
-        -> Ext2InodeReclaimClaim !{unsafe} {
+        -> Ext2InodeReclaimClaim {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let result = ext2_inode_cleanup_next_with(guard, cleanup);
     ext2_inode_pool_unlock(guard);
@@ -1176,7 +1175,7 @@ private fn ext2_inode_cleanup_next(cleanup: borrow mut Ext2InodeCleanup[scope])
 private fn ext2_inode_cleanup_next_with(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
         cleanup: borrow mut Ext2InodeCleanup[scope])
-        -> Ext2InodeReclaimClaim !{unsafe} {
+        -> Ext2InodeReclaimClaim {
     if (region_held_address(cleanup.head) == 0) { return Ext2InodeReclaimClaim::Unavailable; }
     match region_probe_held(guard, cleanup.head) {
         RegionHeldProbe(Ext2InodeLifetime)::Stale => { kernel_invariant_stop(); }

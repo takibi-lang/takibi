@@ -35,8 +35,7 @@ private let mut tcp_isn_key1: BootOnce(u64);
 
 // Boot core only, before net_init and the secondaries (#1227). The platform
 // passes the seed its firmware left.
-fn tcp_isn_key_init(phase: borrow BootPhase[boot], seed: BootSeed)
-        !{unsafe} {
+fn tcp_isn_key_init(phase: borrow BootPhase[boot], seed: BootSeed) {
     match seed {
         BootSeed::Found(words) => {
             boot_once_set(&tcp_isn_key0, phase, words.word0);

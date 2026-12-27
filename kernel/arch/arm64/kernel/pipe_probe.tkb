@@ -99,17 +99,17 @@ const PIPE_PROBE_ARRIVAL_POLLS: usize = 1000000;
 const PIPE_PROBE_HIGHEST_FD: usize = 63;
 
 // write(2) of readonly bytes to `fd`; the kernel's answer.
-private fn pipe_probe_write(fd: usize, bytes: borrow []const u8) -> usize !{unsafe} {
+private fn pipe_probe_write(fd: usize, bytes: borrow []const u8) -> usize {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     return el0_write(fd, bytes);
 }
 
-private fn pipe_probe_say(line: borrow []const u8) !{unsafe} {
+private fn pipe_probe_say(line: borrow []const u8) {
     pipe_probe_write(1, line);
 }
 
-private fn pipe_probe_fail(line: borrow []const u8) !{unsafe} {
+private fn pipe_probe_fail(line: borrow []const u8) {
     pipe_probe_say(line);
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
@@ -135,7 +135,7 @@ private fn pipe_probe_cpu() -> u8  {
 }
 
 // Pin to one CPU and wait until this process is running there.
-private fn pipe_probe_move_to(cpu: u8) !{unsafe} {
+private fn pipe_probe_move_to(cpu: u8) {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
@@ -154,7 +154,7 @@ private fn pipe_probe_move_to(cpu: u8) !{unsafe} {
 }
 
 // pipe2 into a fresh pair; (read end, write end), or a failure line.
-private fn pipe_probe_pipe(flags: usize) -> (usize, usize) !{unsafe} {
+private fn pipe_probe_pipe(flags: usize) -> (usize, usize) {
     let mut fds: [u8; 8];
     for index: usize in 0..<8 { fds[index] = 0xFF; }
     if (unsafe { svc5(PIPE2_SYSCALL, fds as *u8 as usize, flags, 0, 0, 0) } != 0) {
@@ -173,7 +173,7 @@ private fn pipe_probe_pipe(flags: usize) -> (usize, usize) !{unsafe} {
 // revents, the second, CLOCK_MONOTONIC seconds the call took.)
 private fn pipe_probe_poll_two(first: usize, second: usize, events: u8,
                                nfds: usize, wait: usize)
-        -> (usize, u8, u8, usize) !{unsafe} {
+        -> (usize, u8, u8, usize) {
     let mut area: [u8; 48];
     for index: usize in 0..<48 { area[index] = 0; }
     let base: usize = area as *u8 as usize;
@@ -208,7 +208,7 @@ private fn pipe_probe_poll(fd: usize, events: u8, zero: bool) -> (usize, u8) {
 // Read the waking child's 'R' from `read_end`, close it, and reap `child`
 // with status 0; `lost` names the failure of the read.
 private fn pipe_probe_take_wake(read_end: usize, child: usize,
-                                lost: borrow []const u8) !{unsafe} {
+                                lost: borrow []const u8) {
     let mut scratch: [u8; 8];
     for index: usize in 0..<8 { scratch[index] = 0xFF; }
     let address: usize = scratch as *u8 as usize;
@@ -224,7 +224,7 @@ private fn pipe_probe_take_wake(read_end: usize, child: usize,
 }
 
 // SIGPIPE's action: SIG_IGN (1) or SIG_DFL (0).
-private fn pipe_probe_sigpipe(handler: u8) !{unsafe} {
+private fn pipe_probe_sigpipe(handler: u8) {
     let mut action: [u8; 32];
     for index: usize in 0..<32 { action[index] = 0; }
     action[0] = handler;
@@ -237,7 +237,7 @@ private fn pipe_probe_close(fd: usize) {
     svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
 }
 
-private fn pipe_probe_refusals() !{unsafe} {
+private fn pipe_probe_refusals() {
     let mut fds: [u8; 8];
     for index: usize in 0..<8 { fds[index] = 0; }
     if (unsafe { svc5(PIPE2_SYSCALL, fds as *u8 as usize, PIPE_PROBE_BAD_FLAG, 0, 0, 0) } != LINUX_EINVAL) {
@@ -310,7 +310,7 @@ private fn pipe_probe_broken_child(write_end: usize) {
     svc5_plain(EXIT_SYSCALL, 2, 0, 0, 0, 0);
 }
 
-private fn pipe_probe_broken() !{unsafe} {
+private fn pipe_probe_broken() {
     let (read_end, write_end) = pipe_probe_pipe(0);
     pipe_probe_close(read_end);
     pipe_probe_sigpipe(1);
@@ -336,7 +336,7 @@ private fn pipe_probe_broken() !{unsafe} {
     pipe_probe_say(bs"pipe-probe: EPIPE and POLLERR with no reader, and SIGPIPE ends a writer that does not ignore it\n");
 }
 
-private fn pipe_probe_stream_child(read_end: usize, write_end: usize) !{unsafe} {
+private fn pipe_probe_stream_child(read_end: usize, write_end: usize) {
     pipe_probe_close(read_end);
     pipe_probe_move_to(1);
     let mut message: [u8; PIPE_PROBE_MESSAGE];
@@ -353,7 +353,7 @@ private fn pipe_probe_stream_child(read_end: usize, write_end: usize) !{unsafe} 
     svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
-private fn pipe_probe_stream() !{unsafe} {
+private fn pipe_probe_stream() {
     let (read_end, write_end) = pipe_probe_pipe(0);
     pipe_probe_move_to(0);
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
@@ -394,7 +394,7 @@ private fn pipe_probe_stream() !{unsafe} {
     pipe_probe_say(bs"pipe-probe: 12000 bytes written on cpu 1 in 100-byte writes were read on cpu 0 whole and in order\n");
 }
 
-private fn pipe_probe_wake_child(read_end: usize, write_end: usize) !{unsafe} {
+private fn pipe_probe_wake_child(read_end: usize, write_end: usize) {
     pipe_probe_close(read_end);
     pipe_probe_move_to(1);
     // 50 ms, long enough that the parent's ppoll is asleep by then.
@@ -479,7 +479,7 @@ private fn pipe_probe_mixed_wake() {
 
 // fstat(fd): (answer, st_mode, st_rdev, st_size) from the asm-generic
 // AArch64 struct stat, little-endian.
-private fn pipe_probe_stat(fd: usize) -> (usize, usize, usize, usize) !{unsafe} {
+private fn pipe_probe_stat(fd: usize) -> (usize, usize, usize, usize) {
     let mut stat: [u8; 128];
     for index: usize in 0..<128 { stat[index] = 0xA5; }
     let answer: usize = unsafe { svc5(FSTAT_SYSCALL, fd, stat as *u8 as usize, 0, 0, 0) };
@@ -500,7 +500,7 @@ private fn pipe_probe_stat(fd: usize) -> (usize, usize, usize, usize) !{unsafe} 
 // and /dev/null are S_IFCHR|0666 as chars 1:5 and 1:3 and answer any
 // lseek with 0 (drivers/char/mem.c null_lseek); an ext2 and a procfs
 // directory are S_IFDIR. Each closes once, then is EBADF.
-private fn pipe_probe_kinds() !{unsafe} {
+private fn pipe_probe_kinds() {
     let (tty_answer, tty_mode, tty_rdev, tty_size) = pipe_probe_stat(0);
     if (tty_answer != 0 || (tty_mode & S_IFMT) != S_IFCHR) {
         pipe_probe_fail(bs"fd-kinds: terminal fstat\n");
@@ -575,7 +575,7 @@ private fn pipe_probe_field(stat: borrow []const u8, offset: usize, width: usize
 // and a file of the image keeps the time it was built with. Linux's answers
 // for an ext2 of 1 KiB blocks; its times are the last tick's, so there the
 // first read has to be of the coarse clock.
-private fn pipe_probe_times() !{unsafe} {
+private fn pipe_probe_times() {
     let directory: []const u8 = bs"/file-times\0";
     let path: []const u8 = bs"/file-times/f\0";
     let mut before: [u8; 128];
@@ -628,7 +628,7 @@ private fn pipe_probe_times() !{unsafe} {
     pipe_probe_say(bs"file-times: a new file and directory carry the clock's time, a device and their blocks; the image's keep theirs\n");
 }
 
-private fn pipe_probe_status(read_end: usize, write_end: usize) !{unsafe} {
+private fn pipe_probe_status(read_end: usize, write_end: usize) {
     let (read_answer, read_mode, read_rdev, read_size) = pipe_probe_stat(read_end);
     let (write_answer, write_mode, write_rdev, write_size) = pipe_probe_stat(write_end);
     // fs/pipe.c get_pipe_inode: S_IFIFO|0600.
@@ -675,7 +675,7 @@ private fn pipe_probe_status(read_end: usize, write_end: usize) !{unsafe} {
     pipe_probe_say(bs"fd-status: open and duplicate share flags, pipe ends and sockets report access, closed fd returns EBADF\n");
 }
 
-fn pipe_probe() !{unsafe} {
+fn pipe_probe() {
     // Whatever the shell left open above stderr goes, so the pairs below
     // take known numbers.
     for fd: usize in 3..<PIPE_PROBE_HIGHEST_FD { pipe_probe_close(fd); }

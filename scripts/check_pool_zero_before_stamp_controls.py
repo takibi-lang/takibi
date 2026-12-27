@@ -26,7 +26,7 @@ POOL = "linux_user/intrusive_pool/intrusive_pool_lib.tkb"
 CORRECT = '''private fn intrusive_pool_insert_unchecked(T: type, pool: &mut P,
                                            guard: borrow G,
                                            zero_payload: bool)
-        -> R !{unsafe} {
+        -> R {
     header.free_head = *intrusive_slot_link_at(pool, slot_address);
     let generation: usize = pool.next_generation;
     if (zero_payload) {

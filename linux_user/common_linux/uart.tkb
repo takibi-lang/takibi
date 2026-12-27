@@ -1,16 +1,16 @@
 extern fn linux_write(fd: i32, buf: *u8, len: usize) -> isize;
 extern fn linux_exit_asm(code: i32) -> void;
 // Safe for every value: it ends the process.
-inline fn linux_exit(code: i32) !{unsafe} {
+inline fn linux_exit(code: i32) {
     unsafe { linux_exit_asm(code); }
 }
 
-fn uart_putc(c: u8) !{unsafe} {
+fn uart_putc(c: u8) {
     let mut byte: u8 = c;
     unsafe { linux_write(1, &byte, 1); }
 }
 
-fn uart_puts(s: *u8) !{unsafe} {
+fn uart_puts(s: *u8) {
     let start: *u8 = s;
     let mut len: usize = 0;
     // The callers pass text that ends in a NUL.

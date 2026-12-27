@@ -83,7 +83,7 @@ private fn peer_read_cpu() -> usize  {
     }
 }
 
-fn peer_read() !{unsafe} {
+fn peer_read() {
     let mut buffer: [u8; PEER_READ_CHUNK];
 
     // The busy-pair replacement enters only after peer exit. Registration
@@ -165,7 +165,7 @@ fn peer_read() !{unsafe} {
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
-fn core_read() !{unsafe} {
+fn core_read() {
     let mut buffer: [u8; PEER_READ_CHUNK];
     // The competing reader is the core-0 half of the evidence. With an unset
     // affinity mask now admitting every online CPU, ask for core 0 instead
@@ -217,7 +217,7 @@ private fn peer_cpu_bit(cpu: usize) -> u8 {
     return 0;
 }
 
-private fn peer_pin(cpu: usize) -> bool !{unsafe} {
+private fn peer_pin(cpu: usize) -> bool {
     let bit: u8 = peer_cpu_bit(cpu);
     if (bit == 0) { return false; }
     let mut mask: [u8; 8];
@@ -227,7 +227,7 @@ private fn peer_pin(cpu: usize) -> bool !{unsafe} {
 }
 
 // GitHub issue #843: a named failure line, then leave.
-private fn peer_console_say(line: borrow []const u8) !{unsafe} {
+private fn peer_console_say(line: borrow []const u8) {
     // Raw ABI input only: this syscall reads the readonly bytes.
     el0_write(1, line);
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
@@ -235,7 +235,7 @@ private fn peer_console_say(line: borrow []const u8) !{unsafe} {
 
 // The writer's report was refused: say what the first write returned, then
 // leave. Shared by the early report after that write and the final one.
-private fn peer_console_refused(first: usize) !{unsafe} {
+private fn peer_console_refused(first: usize) {
     let label = bs"peer console: refused first=0x";
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
@@ -258,7 +258,7 @@ private fn peer_console_refused(first: usize) !{unsafe} {
 // that has a defined place in the stream rather than data silently dropped.
 // A report is accepted only after a complete real write bracketed by getcpu.
 private fn peer_console_order_write(bytes: borrow []const u8, cpu: usize,
-        step: usize) -> bool !{unsafe} {
+        step: usize) -> bool {
     if (peer_read_cpu() != cpu) { return false; }
     if (el0_write(1, bytes) != bytes.len) {
         return false;
@@ -267,7 +267,7 @@ private fn peer_console_order_write(bytes: borrow []const u8, cpu: usize,
         svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PEER_CONSOLE_TAG, 0x663, step, 0, 0) == step;
 }
 
-fn peer_console() !{unsafe} {
+fn peer_console() {
     let output = bs"peer user console: record=01/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=02/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=03/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=04/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=05/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=06/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=07/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=08/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=09/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=10/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=11/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=12/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=13/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=14/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=15/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=16/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\npeer user console: record=17/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n";
     // The kernel answers 0 while it is not this writer's turn: init starts
     // it long before the filesystem reader's verdict. Wait by SLEEPING
@@ -406,7 +406,7 @@ private fn peer_uname_field_tail_zero(
 // Returns the position-weighted sum of `machine`, or 0 for any failure, so
 // one number carries the whole verdict to the kernel.
 private fn peer_identity(peer_cpu: usize)
-        -> usize !{unsafe} {
+        -> usize {
     let mut uts: [u8; PEER_IDENT_UTSNAME_BUFFER_BYTES];
     let mut info: [u8; PEER_IDENT_SYSINFO_BYTES];
     for index: usize in 0..<PEER_IDENT_UTSNAME_BUFFER_BYTES { uts[index] = 0xFF; }
@@ -596,7 +596,7 @@ private fn peer_identity(peer_cpu: usize)
 // byte at a time, and after every read getcpu must still name the peer. The
 // count and a position-weighted sum let the kernel tell a lost, repeated or
 // reordered byte from the line the driver typed.
-fn peer_tty() !{unsafe} {
+fn peer_tty() {
     // This probe measures raw byte order including CR/LF, independently
     // of the persistent shell's now-supported canonical termios settings.
     let mut saved_terminal: [u8; 36];

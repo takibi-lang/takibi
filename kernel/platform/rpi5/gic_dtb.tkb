@@ -6,7 +6,7 @@ must_use variant Rpi5GicDtbResult {
     Applied((usize, usize));
 }
 
-fn rpi5_gic_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5GicDtbResult !{unsafe} {
+fn rpi5_gic_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5GicDtbResult {
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_gicv2_regions(dtb, bs"arm,gic-400") {
         FdtGicV2RegionsResult::Invalid => {

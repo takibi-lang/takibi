@@ -21,7 +21,7 @@ const EL0_PLAIN_REFUSED: usize = 0xFFFFFFFFFFFFFFDA; // -ENOSYS
 // One function, and not a predicate beside it: the compiler emits a copy of
 // each into every program, whose place in the disk image is limited.
 inline fn svc5_plain(number: usize, a: usize, b: usize, c: usize, d: usize,
-                     e: usize) -> usize !{unsafe} {
+                     e: usize) -> usize {
     let mut plain: bool = false;
     // The first ones name none for any arguments: a bit for each number.
     if (number < 64) {

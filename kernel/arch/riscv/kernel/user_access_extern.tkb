@@ -7,11 +7,11 @@
 // (scripts/allowed_callers.tsv), and so is user_copy.
 extern fn user_access_pan_enable_asm() -> usize;
 // Safe for every caller: it only takes access to user memory away.
-inline fn user_access_pan_enable() -> usize !{unsafe} {
+inline fn user_access_pan_enable() -> usize {
     return unsafe { user_access_pan_enable_asm() };
 }
 extern fn user_access_open();
 extern fn user_access_close();
-extern fn user_copy(destination: borrow *u8, source: borrow *u8, length: usize) -> usize !{unsafe};
+extern fn user_copy(destination: borrow *u8, source: borrow *u8, length: usize) -> usize !{};
 extern symbol user_copy_start;
 extern symbol user_copy_fault;

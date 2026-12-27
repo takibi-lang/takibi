@@ -29,7 +29,7 @@ must_use variant QemuAttach {
 // Unsafe: the caller shows that these are the windows of that device, which only
 // its handles reach.
 unsafe fn qemu_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_bytes: usize,
-                   cpu_base: usize, cpu_bytes: usize) -> QemuAttach !{unsafe} {
+                   cpu_base: usize, cpu_bytes: usize) -> QemuAttach {
     let RegionBytes::Assumed(dist) = unsafe { region_bytes_assume(dist_base, dist_bytes) } else {};
     match io_handle_attach(&gicd, dist) {
         IoAttach::TooSmall => { return QemuAttach::Refused; }
@@ -46,7 +46,7 @@ unsafe fn qemu_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_
 }
 
 // The console before the DTB: the platform's fixed address.
-fn qemu_uart_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
+fn qemu_uart_attach_bootstrap(phase: borrow BootPhase[boot]) {
     // The board's own window, until the device tree is read.
     match unsafe { qemu_uart_attach_window(phase, QEMU_UART_BOOTSTRAP_BASE, QEMU_UART_WINDOW_BYTES) } {
         QemuAttach::Attached => {}
@@ -60,7 +60,7 @@ fn qemu_uart_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
 // Unsafe: the caller shows that this is the window of that device, which only
 // its handle reaches.
 unsafe fn qemu_uart_attach_window(phase: borrow BootPhase[boot], base: usize, bytes: usize)
-        -> QemuAttach !{unsafe} {
+        -> QemuAttach {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&uart, window) {
         IoAttach::TooSmall => { return QemuAttach::Refused; }
@@ -89,7 +89,7 @@ must_use variant QemuRtcResult {
 // Unsafe: the caller shows that [base, base + bytes) is the PL031's register
 // window, which only its handle reaches.
 unsafe fn qemu_rtc_attach(phase: borrow BootPhase[boot], base: usize, bytes: usize)
-        -> QemuAttach !{unsafe} {
+        -> QemuAttach {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&pl031, window) {
         IoAttach::TooSmall => { return QemuAttach::Refused; }
@@ -98,7 +98,7 @@ unsafe fn qemu_rtc_attach(phase: borrow BootPhase[boot], base: usize, bytes: usi
 }
 
 // The RTC's current time from the boot DTB's PL031 node, or why there is none.
-fn qemu_rtc_read_boot_dtb(phase: borrow BootPhase[boot]) -> QemuRtcResult !{unsafe} {
+fn qemu_rtc_read_boot_dtb(phase: borrow BootPhase[boot]) -> QemuRtcResult {
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(dtb, bs"arm,pl031") {
         FdtDeviceRegionResult::Invalid => { return QemuRtcResult::Invalid; }
@@ -136,7 +136,7 @@ must_use variant QemuVirtioDtbResult {
 let mut qemu_psci_use_hvc: BootOnce(bool);
 
 fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: FdtBlob)
-        -> QemuVirtioDtbResult !{unsafe} {
+        -> QemuVirtioDtbResult {
     let mut index: usize = 0;
     let mut net_found: bool = false;
     let mut block_found: bool = false;
@@ -206,7 +206,7 @@ fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: FdtBlob)
     return QemuVirtioDtbResult::Invalid;
 }
 
-fn qemu_boot_devices_apply_dtb(phase: borrow BootPhase[boot]) -> QemuBootDevicesResult !{unsafe} {
+fn qemu_boot_devices_apply_dtb(phase: borrow BootPhase[boot]) -> QemuBootDevicesResult {
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(dtb, bs"arm,pl011") {
         FdtDeviceRegionResult::Invalid => {

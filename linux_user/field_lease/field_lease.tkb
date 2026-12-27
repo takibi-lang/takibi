@@ -23,7 +23,7 @@ use "kernel/lib/atomic_word.tkb";
 affine opaque struct Lease;
 let mut lease_storage: AtomicWord;
 
-fn acquire() -> *Lease !{unsafe} {
+fn acquire() -> *Lease {
     return unsafe { &lease_storage as *Lease };
 }
 

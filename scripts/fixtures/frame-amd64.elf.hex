@@ -6,13 +6,13 @@
 # // meta_chain reaches meta_large through meta_middle.
 # extern fn take_bytes(p: *u8);
 #
-# fn meta_large() !{unsafe} {
+# fn meta_large() {
 #     let mut a: [u8; 2096];
 #     for i: usize in 0..<2096 { a[i] = 0; }
 #     unsafe { take_bytes(&a[0]); }
 # }
 #
-# fn meta_small() !{unsafe} {
+# fn meta_small() {
 #     let mut a: [u8; 80];
 #     for i: usize in 0..<80 { a[i] = 0; }
 #     unsafe { take_bytes(&a[0]); }
@@ -20,7 +20,7 @@
 #
 # fn meta_leaf() {}
 #
-# fn meta_middle() !{unsafe} {
+# fn meta_middle() {
 #     let mut a: [u8; 80];
 #     for i: usize in 0..<80 { a[i] = 0; }
 #     unsafe { take_bytes(&a[0]); }
@@ -28,7 +28,7 @@
 #     unsafe { take_bytes(&a[0]); }
 # }
 #
-# fn meta_chain() !{unsafe} {
+# fn meta_chain() {
 #     meta_middle();
 #     meta_small();
 # }

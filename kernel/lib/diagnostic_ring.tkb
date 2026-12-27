@@ -79,7 +79,7 @@ private fn diagnostic_trace_slot(cpu: {0..<DIAGNOSTIC_TRACE_CPUS as usize},
 }
 
 fn diagnostic_trace_record(event: usize, a: usize, b: usize,
-                           c: usize, d: usize) !{interrupt, unsafe} {
+                           c: usize, d: usize) !{interrupt} {
     if (atomic_word_load(&diagnostic_trace_test_enabled) == 0 &&
         event != DiagnosticEventDdbStopBusy &&
         event != DiagnosticEventDdbStopPartial) { return; }
@@ -103,7 +103,7 @@ fn diagnostic_trace_record(event: usize, a: usize, b: usize,
     publish_commit(w, sequence);
 }
 
-fn diagnostic_trace_record_uart_break(data: usize) !{interrupt, unsafe} {
+fn diagnostic_trace_record_uart_break(data: usize) !{interrupt} {
     diagnostic_trace_record(DiagnosticEventUartBreak, data, 0, 0, 0);
 }
 
@@ -114,7 +114,7 @@ fn diagnostic_trace_record_uart_break(data: usize) !{interrupt, unsafe} {
 fn diagnostic_trace_copy_cpu(
         _stopped: borrow MachineStopped[&kernel_world_stop], cpu: usize,
         output: borrow uninit [DiagnosticEvent; DIAGNOSTIC_TRACE_EVENTS..])
-        -> DiagnosticTraceCopyResult !{interrupt, unsafe}
+        -> DiagnosticTraceCopyResult !{interrupt}
         ensures init_fields(output[0..<result.count]) {
     let mut count: usize = 0;
     let mut damaged: usize = 0;

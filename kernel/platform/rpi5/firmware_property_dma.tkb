@@ -64,7 +64,7 @@ private linear struct FirmwarePropertyGuard[lock: addr] {
 
 private fn firmware_property_lock(lock: &SpinLock @ address)
         -> FirmwarePropertyGuard[address]
-        !{unsafe, no_handler_lock, acquires_lock_30_firmware_property,
+        !{no_handler_lock, acquires_lock_30_firmware_property,
           lock_guard_30_firmware_property} {
     let held = spinlock_acquire(lock);
     // The guard of the same lock is inside.
@@ -118,7 +118,7 @@ must_use variant Rpi5PropertyResult {
 // Posts one property message and waits for its answer, which replaces the
 // message. `message` is the whole buffer in the interface's layout: size in
 // bytes, request code, tags, a zero end tag.
-fn rpi5_firmware_property(message: [u32; 32..]) -> Rpi5PropertyResult !{unsafe} {
+fn rpi5_firmware_property(message: [u32; 32..]) -> Rpi5PropertyResult {
     static_assert(sizeof(FirmwareProperty) == RPI5_PROPERTY_WORDS * 4,
                   "the property buffer is the message's 32 words");
     let Place::Full(authority) = firmware_property_take() else {

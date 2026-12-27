@@ -59,7 +59,7 @@ private fn exec_args_new(pages: sink PageRunOwner[run], arguments: usize, variab
 // with the NULs. The caller has held them all to EXEC_ARGS_BYTES_MAX.
 fn exec_args_alloc(arguments: usize, variables: usize, argument_bytes: usize,
                    variable_bytes: usize)
-        -> ExecArgsAlloc !{allocates, requires_mmu, unsafe} {
+        -> ExecArgsAlloc !{allocates, requires_mmu} {
     static_assert(PROCESS_STACK_AUXV_WORDS_STATIC <= PROCESS_STACK_AUXV_WORDS_DYNAMIC,
                   "#1039: the block is sized for the longer auxv");
     if (argument_bytes > EXEC_ARGS_BYTES_MAX || variable_bytes > EXEC_ARGS_BYTES_MAX ||
@@ -86,7 +86,7 @@ fn exec_args_alloc(arguments: usize, variables: usize, argument_bytes: usize,
     }
 }
 
-fn exec_args_free(args: sink ExecArgs[run]) !{unsafe} {
+fn exec_args_free(args: sink ExecArgs[run]) {
     page_run_free(args.pages);
 }
 
@@ -95,11 +95,11 @@ fn exec_args_arguments(args: borrow ExecArgs[run]) -> usize { return args.argume
 fn exec_args_variables(args: borrow ExecArgs[run]) -> usize { return args.variables; }
 fn exec_args_strings(args: borrow ExecArgs[run]) -> usize { return args.strings; }
 
-fn exec_args_page(args: borrow ExecArgs[run], index: usize) -> [u8; PAGE_SIZE..] @ run !{unsafe} {
+fn exec_args_page(args: borrow ExecArgs[run], index: usize) -> [u8; PAGE_SIZE..] @ run {
     return page_run_page_bytes(args.pages, index);
 }
 
-fn exec_args_path(args: borrow ExecArgs[run]) -> [u8; 256..] @ run !{unsafe} {
+fn exec_args_path(args: borrow ExecArgs[run]) -> [u8; 256..] @ run {
     static_assert(EXEC_ARGS_PATH_BYTES == 256, "the path's room");
     let page: [u8; PAGE_SIZE..] = page_run_page_bytes(args.pages, 0);
     return page[0..<256];
@@ -112,7 +112,7 @@ fn exec_args_end(args: borrow ExecArgs[run]) -> usize {
 
 // Puts kernel bytes at offset `at`, or answers false when they do not fit.
 fn exec_args_store(args: borrow ExecArgs[run], at: usize, source: borrow []const u8)
-        -> bool !{unsafe} {
+        -> bool {
     let end: usize = exec_args_end(args);
     if (at > end || source.len > end - at) { return false; }
     for index: usize in 0..<source.len {
@@ -124,7 +124,7 @@ fn exec_args_store(args: borrow ExecArgs[run], at: usize, source: borrow []const
 // argv for an image that the kernel starts itself, one run of
 // NUL-terminated strings, with an empty environment.
 fn exec_args_of_strings(strings: borrow []const u8, arguments: usize)
-        -> ExecArgsAlloc !{allocates, requires_mmu, unsafe} {
+        -> ExecArgsAlloc !{allocates, requires_mmu} {
     match exec_args_alloc(arguments, 0, strings.len, 0) {
         ExecArgsAlloc::OutOfMemory => { return ExecArgsAlloc::OutOfMemory; }
         ExecArgsAlloc::Allocated(args) => {
@@ -140,7 +140,7 @@ fn exec_args_of_strings(strings: borrow []const u8, arguments: usize)
 // argv's strings as a command line, or their start with a NUL at its end.
 // Answers how many bytes it is.
 fn exec_args_command_line(args: borrow ExecArgs[run], destination: borrow []u8)
-        -> usize !{unsafe} {
+        -> usize {
     let length: usize = min(args.argument_bytes, destination.len);
     for index: usize in 0..<length {
         destination[index] = exec_args_byte(args, args.strings + index);
@@ -151,13 +151,13 @@ fn exec_args_command_line(args: borrow ExecArgs[run], destination: borrow []u8)
     return length;
 }
 
-fn exec_args_byte(args: borrow ExecArgs[run], offset: usize) -> u8 !{unsafe} {
+fn exec_args_byte(args: borrow ExecArgs[run], offset: usize) -> u8 {
     let within: {0..<PAGE_SIZE as usize} = offset % PAGE_SIZE;
     let page: [u8; PAGE_SIZE..] = exec_args_page(args, offset / PAGE_SIZE);
     return page[within];
 }
 
-fn exec_args_store_byte(args: borrow ExecArgs[run], offset: usize, value: u8) !{unsafe} {
+fn exec_args_store_byte(args: borrow ExecArgs[run], offset: usize, value: u8) {
     let within: {0..<PAGE_SIZE as usize} = offset % PAGE_SIZE;
     let page: [u8; PAGE_SIZE..] = exec_args_page(args, offset / PAGE_SIZE);
     page[within] = value;
@@ -165,7 +165,7 @@ fn exec_args_store_byte(args: borrow ExecArgs[run], offset: usize, value: u8) !{
 
 // GitHub issue #1563: a word is the user ABI's (kernel/lib/user_abi.tkb):
 // 8 bytes on lp64, 4 on ilp32, the low byte first.
-fn exec_args_store_word(args: borrow ExecArgs[run], offset: usize, value: u64) !{unsafe} {
+fn exec_args_store_word(args: borrow ExecArgs[run], offset: usize, value: u64) {
     let mut rest: u64 = value;
     for index: usize in 0..<user_abi_word_bytes(user_abi_current()) {
         exec_args_store_byte(args, offset + index, rest as u8);
@@ -174,7 +174,7 @@ fn exec_args_store_word(args: borrow ExecArgs[run], offset: usize, value: u64) !
 }
 
 #[test_only]
-fn exec_args_load_word(args: borrow ExecArgs[run], offset: usize) -> u64 !{unsafe} {
+fn exec_args_load_word(args: borrow ExecArgs[run], offset: usize) -> u64 {
     let mut value: u64 = 0;
     let bytes: usize = user_abi_word_bytes(user_abi_current());
     for index: usize in 0..<bytes {

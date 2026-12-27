@@ -6,7 +6,7 @@ must_use variant Rpi5GemDtbResult {
     Applied((usize, usize, usize, usize, usize));
 }
 
-fn rpi5_gem_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5GemDtbResult !{unsafe} {
+fn rpi5_gem_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5GemDtbResult {
     let mut dtb: FdtBlob = boot_dtb();
     let mut gem_base: usize = 0;
     let mut clocks_base: usize = 0;

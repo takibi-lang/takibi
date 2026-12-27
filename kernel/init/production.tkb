@@ -102,7 +102,7 @@ fn kernel_syscall_persistent_shell_checkpoint_exec_commit(pid: usize) {
 
 // Mount the platform's root device, configure the syscall path from it and
 // start PID 1. Returns only when PID 1 could not be started.
-private fn kernel_production_init_run() !{unsafe} {
+private fn kernel_production_init_run() {
     // GitHub issue #241: the RX handler and its IRQ, before any process can
     // block reading the console.
     uart_set_rx_handler(kernel_uart_rx_isr);
@@ -157,7 +157,7 @@ private fn kernel_production_init_run() !{unsafe} {
     }
 }
 
-fn kernel_production_main() !{unsafe} {
+fn kernel_production_main() {
     // GitHub issue #1013: the boot phase, ended just before CPU_ON below.
     let mut phase = boot_phase_mint();
     kernel_platform_boot_start(phase);

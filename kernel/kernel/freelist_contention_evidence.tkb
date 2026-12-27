@@ -184,7 +184,7 @@ private fn freelist_probe_close_admission() -> bool {
     return (gate & 1) == 0;
 }
 
-private fn freelist_probe_close() -> FreelistProbeDrain !{unsafe} {
+private fn freelist_probe_close() -> FreelistProbeDrain {
     atomic_word_store(&freelist_probe_armed, 0);
     if (freelist_probe_close_admission() == false) {
         return FreelistProbeDrain::ClosureBusy;
@@ -213,7 +213,7 @@ private fn freelist_probe_close() -> FreelistProbeDrain !{unsafe} {
 // would report duplicates that were its own fault.
 private fn freelist_probe_rendezvous(cpu: usize, sequence: usize,
                                      round: &mut PeerRound)
-        -> FreelistProbeRendezvousResult !{unsafe} {
+        -> FreelistProbeRendezvousResult {
     let online: usize = peer_tally_online(&freelist_probe_tally);
     if (peer_round_meet(round, cpu, online, sequence,
                         &freelist_probe_armed)) {
@@ -225,7 +225,7 @@ private fn freelist_probe_rendezvous(cpu: usize, sequence: usize,
 private fn freelist_probe_record_pop(core: &mut FreelistCore(FREELIST_CONTENTION_SLOTS),
                                      result: FreelistPopResult,
                                      cpu: usize, sequence: usize)
-        -> bool !{unsafe} {
+        -> bool {
     match result {
         FreelistPopResult::Empty => {
             if (atomic_word_load( &freelist_probe_locked_phase) == 0) {
@@ -267,7 +267,7 @@ private fn freelist_probe_record_pop(core: &mut FreelistCore(FREELIST_CONTENTION
 }
 
 private fn freelist_probe_cycle(cpu: usize, sequence: usize)
-        -> bool !{unsafe} {
+        -> bool {
     let locked: bool = atomic_word_load(&freelist_probe_locked_phase) == 1;
     let mut taken: bool = false;
     if (locked) {
@@ -321,13 +321,13 @@ private fn freelist_probe_cycle(cpu: usize, sequence: usize)
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn freelist_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn freelist_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&freelist_probe_armed) == 1 &&
            peer_tally_count(&freelist_probe_tally, cpu) < FREELIST_CONTENTION_ROUNDS;
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn freelist_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn freelist_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (cpu >= KERNEL_MAX_CORES) { return; }
     let peer: {0..<KERNEL_MAX_CORES as usize} = cpu;
     let FreelistProbeAdmission::Registered(visit) = freelist_probe_register(peer) else {
@@ -353,7 +353,7 @@ fn freelist_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{uns
     freelist_probe_unregister(visit);
 }
 
-private fn freelist_contention_report(stage: *u8) !{unsafe} {
+private fn freelist_contention_report(stage: *u8) {
     kernel_boot_log("freelist contention stage: ");
     kernel_boot_log(stage);
     kernel_boot_log("\n");
@@ -371,7 +371,7 @@ private fn freelist_contention_report(stage: *u8) !{unsafe} {
 // Only this test opens admission. The proof was produced before any peer
 // registration or returned after the preceding phase's last peer left.
 private fn freelist_probe_open(proof: sink FreelistProbeQuiesced[&freelist_probe_admission],
-                                locked: bool) !{unsafe} {
+                                locked: bool) {
     freelist_probe_release_quiesced(proof);
     peer_tally_reset(&freelist_probe_tally, kernel_online_core_count());
     atomic_word_store(&freelist_probe_duplicates, 0);
@@ -393,7 +393,7 @@ private fn freelist_probe_open(proof: sink FreelistProbeQuiesced[&freelist_probe
     atomic_word_store(&freelist_probe_admission, 1);
 }
 
-private fn freelist_contention_run() -> FreelistProbeProgress !{unsafe} {
+private fn freelist_contention_run() -> FreelistProbeProgress {
     // A peer's entry count survives its first rendezvous timing out, unlike
     // the active flag. Wait on each peer's own tick window.
     if (peer_tally_peers_entered(&freelist_probe_tally, PeerTickPolicy::Entry) == false) {
@@ -424,7 +424,7 @@ private fn freelist_contention_run() -> FreelistProbeProgress !{unsafe} {
 }
 
 private fn freelist_contention_phase(proof: sink FreelistProbeQuiesced[&freelist_probe_admission],
-                                      locked: bool) -> FreelistProbePhaseResult !{unsafe} {
+                                      locked: bool) -> FreelistProbePhaseResult {
     freelist_probe_open(proof, locked);
     let progress = freelist_contention_run();
     // Every outcome closes admission and drains exactly once. A failed
@@ -472,7 +472,7 @@ private fn freelist_contention_phase(proof: sink FreelistProbeQuiesced[&freelist
     }
 }
 
-fn freelist_contention_duplicates() -> usize !{unsafe} {
+fn freelist_contention_duplicates() -> usize {
     return atomic_word_load(&freelist_probe_duplicates);
 }
 
@@ -485,7 +485,7 @@ fn freelist_contention_duplicates() -> usize !{unsafe} {
 // lock around it. A test that only checked phase 2 would assert nothing
 // about whether its contention control still exercised the vulnerable
 // read/update window.
-fn freelist_contention_probe() -> bool !{unsafe} {
+fn freelist_contention_probe() -> bool {
     // This one-shot boot fixture is the only source of the initial proof.
     if (atomic_word_compare_exchange(&freelist_probe_ready, 0, 1) == false) {
         return false;

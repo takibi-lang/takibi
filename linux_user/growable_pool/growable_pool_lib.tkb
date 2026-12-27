@@ -458,7 +458,7 @@ fn growable_pool_matches(T: type, pool: borrow uninit &GrowablePool(T, SLOTS_PER
 // unreachable branch (mirrors kernel/mm/page.tkb's page_bytes's own
 // accepted-fallback style).
 fn growable_pool_ptr_for_index(T: type, pool: borrow uninit &GrowablePool(T, SLOTS_PER_CHUNK, MAX_CHUNKS, N),
-                               index: usize) -> *T !{unsafe}
+                               index: usize) -> *T
         requires init(pool.chunk_data_base) {
     let chunk: usize = index / SLOTS_PER_CHUNK;
     let local: usize = index % SLOTS_PER_CHUNK;
@@ -509,7 +509,7 @@ fn growable_pool_ref_at(T: type, pool: borrow uninit &GrowablePool(T, SLOTS_PER_
 // have live pages of their own -- and deliberately never calls
 // page_allocator_reclaim_all(), which would wipe out those probes' own
 // allocations.
-fn growable_pool_probe() -> bool !{unsafe} {
+fn growable_pool_probe() -> bool {
     let mut pool: GrowablePool(usize, 2, 3, 6);
     growable_pool_init(&pool);
     let live_before: usize = page_allocator_live_count();

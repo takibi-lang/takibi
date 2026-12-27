@@ -95,7 +95,7 @@ private let mut contention_overlap: AtomicWord;
 
 
 private fn contention_pool_lock()
-        -> RegionPoolGuard(ContentionItem)[&contention_pool] !{unsafe, acquires_lock_40_contention_pool, single_instance_lock,
+        -> RegionPoolGuard(ContentionItem)[&contention_pool] !{acquires_lock_40_contention_pool, single_instance_lock,
           lock_guard_40_contention_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     return region_pool_lock_saving(&contention_pool, flags);
@@ -107,7 +107,7 @@ private fn contention_pool_unlock(
 }
 
 // Core 0 only, before arming: the pool's one chunk.
-private fn contention_pool_init() !{unsafe} {
+private fn contention_pool_init() {
     if (atomic_word_load(&contention_pool_ready) != 0) { return; }
     atomic_word_store(&contention_pool_ready, 1);
     match page_alloc_contiguous(CONTENTION_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
@@ -130,7 +130,7 @@ private fn contention_pool_init() !{unsafe} {
 }
 
 // A slot allocated and Held, or none when the pool is full.
-private fn contention_hold() -> RegionHeld(ContentionItem) !{unsafe} {
+private fn contention_hold() -> RegionHeld(ContentionItem) {
     let guard = contention_pool_lock();
     let mut held: RegionHeld(ContentionItem) = region_held_none__ContentionItem();
     match region_alloc(guard) {
@@ -146,7 +146,7 @@ private fn contention_hold() -> RegionHeld(ContentionItem) !{unsafe} {
 }
 
 // The held permission back out and freed; false when it was not Held.
-private fn contention_release(held: RegionHeld(ContentionItem)) -> bool !{unsafe} {
+private fn contention_release(held: RegionHeld(ContentionItem)) -> bool {
     let guard = contention_pool_lock();
     match region_take_held(guard, held) {
         RegionTake(ContentionItem)::Stale => {
@@ -161,7 +161,7 @@ private fn contention_release(held: RegionHeld(ContentionItem)) -> bool !{unsafe
     }
 }
 
-private fn contention_live_count() -> usize !{unsafe} {
+private fn contention_live_count() -> usize {
     let guard = contention_pool_lock();
     let held: usize = region_pool_held_count(guard);
     contention_pool_unlock(guard);
@@ -177,7 +177,7 @@ private fn contention_live_count() -> usize !{unsafe} {
 // Stale -- rather than corrupting anything. The pool refusing is itself
 // the detector, which is why this counts refusals rather than trying to
 // catch the overlap.
-private fn contention_cycle() -> bool !{unsafe} {
+private fn contention_cycle() -> bool {
     let mut held: RegionHeld(ContentionItem) = contention_hold();
     if (region_held_address(held) == 0) { return false; }
     if (contention_release(held) == false) {
@@ -193,7 +193,7 @@ private fn contention_cycle() -> bool !{unsafe} {
 // Called by the secondary core from its idle loop. Spins while core 0 keeps
 // it armed, so the two are inside the same lock at the same time rather
 // than taking turns a timer tick apart.
-fn pool_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn pool_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (peer_tally_is_peer(&contention_tally, cpu) == false) { return; }
     peer_tally_enter(&contention_tally, cpu);
     // Complete one cycle, then WAIT for the primary to have started.
@@ -228,7 +228,7 @@ fn pool_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe}
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn pool_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn pool_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&contention_armed) == 1 &&
            peer_tally_count(&contention_tally, cpu) < CONTENTION_ROUNDS;
 }
@@ -239,7 +239,7 @@ fn pool_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsa
 // deliberately broken lock -- produced a boot that stopped with no counts
 // at all. A diagnostic that vanishes exactly when it fires is worse than
 // none, because it looks like a hang of unknown origin.
-private fn contention_report(stage: *u8) !{unsafe} {
+private fn contention_report(stage: *u8) {
     // The stage is stable across boots and the numbers are not, so they
     // are two lines: a view can compare the first and a human reads the
     // second.
@@ -259,7 +259,7 @@ private fn contention_report(stage: *u8) !{unsafe} {
 
 // Core 0's half, and the verdict. Returns true when both cores cycled, no
 // remove was refused, and the pool came back to exactly the floor.
-fn pool_contention_probe() -> bool !{unsafe} {
+fn pool_contention_probe() -> bool {
     contention_pool_init();
 
     // The floor. Allocated before anything is armed and held for the whole

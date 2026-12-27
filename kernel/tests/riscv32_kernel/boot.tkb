@@ -146,14 +146,14 @@ extern fn rv_probe_load(address: usize) -> usize;
 // The breakpoint probe's ebreak address (probes.S, #1894).
 extern fn rv_probe_breakpoint_address_asm() -> usize;
 // Safe: it gives the address of a label.
-inline fn rv_probe_breakpoint_address() -> usize !{unsafe} {
+inline fn rv_probe_breakpoint_address() -> usize {
     return unsafe { rv_probe_breakpoint_address_asm() };
 }
 // The caller's s0 (probes.S, #1863).
 extern fn rv_frame_pointer_asm() -> usize;
 // Safe for every caller: it reads one register. Inline, so s0 is the
 // caller's still.
-inline fn rv_frame_pointer() -> usize !{unsafe} {
+inline fn rv_frame_pointer() -> usize {
     return unsafe { rv_frame_pointer_asm() };
 }
 
@@ -370,7 +370,7 @@ fn unexpected_line() -> []const u8 {
     return bs"FAIL riscv32 traps: unexpected trap\n";
 }
 
-fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+fn finisher_attach(phase: borrow BootPhase[boot]) -> bool {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) } else {};
     match io_handle_attach(&finisher, window) {
         IoAttach::TooSmall => { return false; }
@@ -390,7 +390,7 @@ fn riscv_evidence_console() {}
 // The trap path's fail-stop for a cause it does not handle: report and
 // park without the finisher, so the runner sees the line and a timeout.
 // The exception evidence (#1844 slice 3) adds scause, sepc and stval.
-fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn, unsafe} {
+fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn} {
     uart_puts(unexpected_line());
     riscv_exception_evidence(scause, sepc, stval);
 }
@@ -478,7 +478,7 @@ const KERNEL_STACK_SHIFT: usize = 14;
 // double-breakpoint control traps again at the next word and must still
 // reach the trap-count FAIL line.
 // Unsafe: only trap.tkb calls it, with that frame.
-unsafe fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
+unsafe fn riscv_trap_breakpoint_frame(frame_sp: usize) {
     if (atomic_word_load(&riscv_trap_breakpoints) != 1) {
         return;
     }
@@ -498,7 +498,7 @@ unsafe fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
     }
 }
 
-fn traps_check(dtb: FdtBlob) !{unsafe} {
+fn traps_check(dtb: FdtBlob) {
     let mut ticks: usize = 0;
     match fdt_find_timebase_frequency(dtb) {
         FdtTimebaseResult::Found(hz) => { ticks = hz / TIMER_MS_PER_SECOND; }
@@ -553,7 +553,7 @@ fn traps_check(dtb: FdtBlob) !{unsafe} {
 // (kernel/arch/riscv/kernel/caller_frame.S), so they must be this
 // function's s0 and an sp below its record. Silent on success: the traps
 // PASS line follows; a mismatch prints the frames FAIL line and stops.
-noinline fn frame_record_inner(outer_fp: usize) -> bool !{unsafe} {
+noinline fn frame_record_inner(outer_fp: usize) -> bool {
     let fp: usize = caller_frame_address();
     let sp: usize = caller_stack_address();
     if (fp != rv_frame_pointer() || fp % 16 != 0 || fp >= outer_fp) {
@@ -568,12 +568,12 @@ noinline fn frame_record_inner(outer_fp: usize) -> bool !{unsafe} {
     return previous == outer_fp && return_pc != 0 && return_pc % 4 == 0;
 }
 
-noinline fn frame_record_outer() -> bool !{unsafe} {
+noinline fn frame_record_outer() -> bool {
     let fp: usize = rv_frame_pointer();
     return frame_record_inner(fp);
 }
 
-fn frames_check() !{unsafe} {
+fn frames_check() {
     if (frame_record_outer() == false) {
         uart_puts(frames_fail_line());
         stop();
@@ -895,7 +895,7 @@ fn event_check() {
 
 // GitHub issue #1841 slice 21: the kernel's boot reads its RAM through this
 // same function; entry.S kept the DTB address for it.
-fn memory_check(dtb: usize) !{unsafe} {
+fn memory_check(dtb: usize) {
     let mut found: bool = false;
     if (boot_dtb_address_read() == dtb) {
         let mut memory: BootMemoryMap;
@@ -921,7 +921,7 @@ fn memory_check(dtb: usize) !{unsafe} {
     uart_puts(memory_pass_line());
 }
 
-fn ipi_attach(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsafe} {
+fn ipi_attach(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool {
     match fdt_find_compatible_reg(dtb, bs"riscv,aclint-sswi") {
         FdtDeviceRegionResult::Found(region) => {
             // The device tree's window for this device.
@@ -977,7 +977,7 @@ fn ring_check(dtb: FdtBlob, ipi_ready: bool) {
 // (sip.SSIP seen and cleared there), on a per-hart stack. It records the
 // hart and passes the ring on; its return parks the hart in entry.S, as
 // nothing else runs on these harts yet.
-fn secondary_main(hartid: usize) !{unsafe} {
+fn secondary_main(hartid: usize) {
     fence();
     let index: usize = atomic_word_load(&ring_count);
     // A return parks the hart in entry.S.
@@ -1013,7 +1013,7 @@ fn sv32_mapped(result: Sv32MapResult) -> bool {
 // harness has no device for; their encoding is checked by the #1867
 // Alcotest. A missed invalidation is only observable on the FPGA
 // (takibi-hardware#65).
-fn dma_check() !{unsafe} {
+fn dma_check() {
     let mut dma_probe: [u8; 64] align(DMA_CACHE_LINE);
     zero_fill(dma_probe as []u8);
     unsafe { dma_prepare_tx(dma_probe, 64); }
@@ -1023,7 +1023,7 @@ fn dma_check() !{unsafe} {
 // GitHub issue #1844 slice 4: QEMU virt wires UART0 to PLIC source 10.
 const PLIC_UART_SOURCE: usize = 10;
 
-fn plic_attach(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsafe} {
+fn plic_attach(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool {
     match fdt_find_compatible_reg(dtb, bs"riscv,plic0") {
         FdtDeviceRegionResult::Found(region) => {
             // The device tree's window for this device.
@@ -1041,7 +1041,7 @@ fn plic_attach(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsafe} {
 // and a second claim must find nothing. (QEMU 8.2's PLIC latches pending
 // on the line's rising edge, so the second claim does not show that the
 // silence came first; the RISC-V PLIC spec's gateway would re-pend.)
-fn plic_check(plic_ready: bool, plic_dtb: FdtBlob) !{unsafe} {
+fn plic_check(plic_ready: bool, plic_dtb: FdtBlob) {
     if (plic_ready == false) {
         uart_puts(plic_missing_line());
         stop();
@@ -1106,7 +1106,7 @@ fn sv32_root_physical() -> usize {
 
 // Build a root through the arch mmu API, map the finisher and the user
 // window in it, turn Sv32 on.
-fn sv32_setup() -> bool !{unsafe} {
+fn sv32_setup() -> bool {
     let root_physical: usize = sv32_root_physical();
     let leaf_physical: usize = (&sv32_user_leaf) as usize;
     let code_physical: usize = (&user_code_page[0]) as usize;
@@ -1148,7 +1148,7 @@ fn kernel_leaf_ok(va: usize, entry: usize, text: bool) -> bool {
 // Walk the live tables over the kernel GiB with sv32.tkb's bits, not
 // mmu.tkb's: one root entry is the text's leaf table, every other one an
 // identity megapage of read-write memory.
-fn kernel_identity_ok() -> bool !{unsafe} {
+fn kernel_identity_ok() -> bool {
     let mut text_pages: usize = 0;
     let mut leaf_tables: usize = 0;
     for i: usize in 512..<768 {
@@ -1223,7 +1223,7 @@ fn stack_window_fail_line() -> []const u8 {
 // Every page of the slot shows its own physical page, and the guard below
 // it nothing. The marker is written at the page's identity address and read
 // at the slot's.
-fn stack_test_mapping_ok(slot: borrow StackSlot[n]) -> bool !{unsafe} {
+fn stack_test_mapping_ok(slot: borrow StackSlot[n]) -> bool {
     for page: usize in 0..<STACK_TEST_BACKING {
         atomic_word_store(&stack_test_pages[(page * 1024) % 9216], 0x51A0 + page);
         if (stack_slot_map_page(slot, page, stack_test_page(page)) == false) { return false; }
@@ -1239,7 +1239,7 @@ fn stack_test_mapping_ok(slot: borrow StackSlot[n]) -> bool !{unsafe} {
         && stack_window_readable(stack_slot_va(slot), 1) == false;
 }
 
-fn stack_test_slot(slot: borrow StackSlot[n], number: usize) -> bool !{unsafe} {
+fn stack_test_slot(slot: borrow StackSlot[n], number: usize) -> bool {
     if (stack_slot_va(slot) != KERNEL_STACK_ALIAS_BASE + number * 0x8000) { return false; }
     if (number != 0 && number != STACK_TEST_SLOTS - 1) { return true; }
     let mapped: bool = stack_test_mapping_ok(slot);
@@ -1249,7 +1249,7 @@ fn stack_test_slot(slot: borrow StackSlot[n], number: usize) -> bool !{unsafe} {
 
 // Hold slot `number` while every later one is taken, so all are out at once
 // when the last call finds none left; each is given back on the way up.
-fn stack_test_exhaust(number: usize) -> bool !{unsafe} {
+fn stack_test_exhaust(number: usize) -> bool {
     match stack_slot_alloc() {
         StackSlotAlloc::NoneLeft => { return number == STACK_TEST_SLOTS; }
         StackSlotAlloc::Allocated(slot) => {
@@ -1264,7 +1264,7 @@ fn stack_test_exhaust(number: usize) -> bool !{unsafe} {
 }
 
 // Twice: the second round finds every slot of the first one again.
-fn stack_window_check() !{unsafe} {
+fn stack_window_check() {
     // Another clear page of this file.
     unsafe { mmu_stack_window_link(1, stack_test_page(STACK_TEST_LEAVES + 1)); }
     let slots: usize = stack_window_slots_for(STACK_TEST_PAGES);
@@ -1295,7 +1295,7 @@ fn asid0_probe_map(user_entry: usize) {
 // changed without an sfence.vma, and only mmu_activate_root's own flush makes
 // the second load see the new frame. The runner plants a bare satp write in
 // its place, which must print the FAIL line.
-fn mmu_asid0_flushes() -> bool !{unsafe} {
+fn mmu_asid0_flushes() -> bool {
     let root: usize = sv32_root_physical();
     asid0_probe_map(sv32_table_entry(&sv32_user_leaf, 0));  // the user program's page
     unsafe { kernel_mmu_activate(root, 0); }
@@ -1311,7 +1311,7 @@ fn mmu_asid0_flushes() -> bool !{unsafe} {
 // The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
 // GitHub issue #1841 slice 25: context_check.tkb, with interrupts masked and
 // nothing pending.
-fn context_check() !{unsafe} {
+fn context_check() {
     if (context_departures_ok() == false) {
         uart_puts(context_depart_fail_line());
         stop();
@@ -1324,7 +1324,7 @@ fn context_check() !{unsafe} {
 }
 
 #[test_only]
-fn main(hartid: usize, dtb: usize) !{unsafe} {
+fn main(hartid: usize, dtb: usize) {
     // The boot ROM passed the address of its device tree, which nothing here
     // writes. The argument itself, not the word that entry.S stored: only
     // memory_check may depend on that word (D5326).

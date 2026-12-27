@@ -74,7 +74,7 @@ inline fn signal_context_write(
         range: borrow UserWriteRange[current_process],
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         value: usize, user_sp: usize, restorer: usize, sofar: UserWriteResult)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     let mut written: UserWriteResult = sofar;
     for index: usize in 0..<31 {
         let register: usize = frame_general(frame, index);
@@ -126,7 +126,7 @@ struct SignalContext {
 }
 
 inline fn signal_context_read(range: borrow UserReadRange[process])
-        -> SignalContext !{unsafe} {
+        -> SignalContext {
     let (magic_ok, magic) = user_read_u32(range, SIGFRAME_FPSIMD);
     let (size_ok, size) = user_read_u32(range, SIGFRAME_FPSIMD_SIZE_AT);
     let (pc_ok, pc) = user_read_u64(range, SIGFRAME_PC);
@@ -163,7 +163,7 @@ inline fn signal_context_stack(context: SignalContext) -> usize {
 // PSTATE of `context`, which signal_context_valid accepted. Answers x0.
 inline fn signal_context_restore(range: borrow UserReadRange[current_process],
                                  here: borrow FrameRef[process, ExceptionLevel::El0],
-                                 context: SignalContext) -> usize !{unsafe} {
+                                 context: SignalContext) -> usize {
     let mut x0: usize = 0;
     for index: usize in 0..<31 {
         let (register_ok, register) =
@@ -195,7 +195,7 @@ inline fn signal_context_restore(range: borrow UserReadRange[current_process],
 // for the caller to put there.
 inline fn signal_handler_arguments_set(here: borrow FrameRef[process, ExceptionLevel::El0],
                                        base: usize, signum: usize, restorer: usize)
-        -> usize !{unsafe} {
+        -> usize {
     frame_general_set(here, 1, base);
     frame_general_set(here, 2, base + SIGFRAME_UCONTEXT);
     frame_general_set(here, 30, restorer);

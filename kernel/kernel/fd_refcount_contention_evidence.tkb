@@ -73,13 +73,13 @@ private linear struct FdRefcountProbeReceipt[published: addr] {
 
 private inline fn fd_refcount_probe_release(
         receipt: sink FdRefcountProbeReceipt[&fd_refcount_probe_key])
-        -> UnifiedObjectReleaseResult !{unsafe} {
+        -> UnifiedObjectReleaseResult {
     return unified_object_release(receipt.handle);
 }
 
 // Each attempt uses the admitted key, including after a failed lookup or
 // retirement. The constructor copies the key; retain checks the live pool.
-private fn fd_refcount_probe_cycle(key: FdRefcountProbeKey) !{unsafe} {
+private fn fd_refcount_probe_cycle(key: FdRefcountProbeKey) {
     let mut handle: UnifiedObjectHandle = unified_object_handle_new(key.slot, key.generation);
     match unified_object_retain(handle) {
         UnifiedObjectRetainResult::Invalid => {
@@ -106,12 +106,12 @@ private fn fd_refcount_probe_cycle(key: FdRefcountProbeKey) !{unsafe} {
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn fd_refcount_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn fd_refcount_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&fd_refcount_probe_armed) == 1 &&
            peer_tally_count(&fd_refcount_probe_tally, cpu) < FD_REFCOUNT_CONTENTION_ROUNDS;
 }
 
-fn fd_refcount_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn fd_refcount_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (peer_tally_is_peer(&fd_refcount_probe_tally, cpu) == false) {
         return;
     }
@@ -146,7 +146,7 @@ fn fd_refcount_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{
 }
 
 private fn fd_refcount_contention_report(stage: *u8, refs: usize,
-                                         baseline: usize) !{unsafe} {
+                                         baseline: usize) {
     kernel_boot_log("fd refcount contention stage: ");
     kernel_boot_log(stage);
     kernel_boot_log("\n");
@@ -163,7 +163,7 @@ private fn fd_refcount_contention_report(stage: *u8, refs: usize,
     kernel_boot_log("\n");
 }
 
-fn fd_refcount_contention_probe() -> bool !{unsafe} {
+fn fd_refcount_contention_probe() -> bool {
     unified_fd_table_init();
     let mut key: FdRefcountProbeKey;
     if (set_once_is_set(&fd_refcount_probe_key) == false) {

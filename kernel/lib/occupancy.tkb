@@ -204,11 +204,11 @@ let mut kernel_world_stop: WorldStop;
 // until release. The holding pen spins rather than using interrupt_wait:
 // interrupt handlers cannot carry may_block, and this is a bounded diagnostic
 // interval rather than an idle state.
-fn world_stop_interrupt_hold() !{interrupt, unsafe} {
+fn world_stop_interrupt_hold() !{interrupt} {
     world_stop_hold(&kernel_world_stop);
 }
 
-private fn world_stop_hold(stop: &WorldStop @ id) !{interrupt, unsafe} {
+private fn world_stop_hold(stop: &WorldStop @ id) !{interrupt} {
     let generation: usize =
         atomic_word_load(&(*stop).requested);
     if (generation == 0) { return; }
@@ -249,7 +249,7 @@ must_use variant WorldStopClaimResult {
 }
 
 private fn world_stop_claim_as(stop: &WorldStop @ id, holder: usize)
-        -> WorldStopClaimResult !{unsafe} {
+        -> WorldStopClaimResult {
     match atomic_word_compare_swap(&(*stop).claimed, 0, holder) {
         CasResult::Swapped => { return WorldStopClaimResult::Acquired; }
         CasResult::Observed(current) => {
@@ -262,7 +262,7 @@ private fn world_stop_claim_as(stop: &WorldStop @ id, holder: usize)
 }
 
 private fn world_stop_claim(stop: &WorldStop @ id)
-        -> WorldStopClaimResult !{unsafe} {
+        -> WorldStopClaimResult {
     return world_stop_claim_as(stop, WORLD_STOP_CLAIM_STOP);
 }
 
@@ -270,7 +270,7 @@ private fn world_stop_claim(stop: &WorldStop @ id)
 private fn world_stop_begin_config(stop: &WorldStop @ id, cores: usize,
                                    spins: usize, notify: bool,
                                    stale_ack_probe: bool)
-        -> WorldStopResult[id] !{unsafe} {
+        -> WorldStopResult[id] {
     let raw_owner: usize = cpu_id();
     if (cores == 0 || cores > KERNEL_MAX_CORES || raw_owner >= cores ||
             raw_owner >= KERNEL_MAX_CORES) { return WorldStopResult::Busy; }
@@ -288,7 +288,7 @@ private fn world_stop_begin_config(stop: &WorldStop @ id, cores: usize,
 private fn world_stop_begin_claimed(stop: &WorldStop @ id, mask: usize,
                                     spins: usize, notify: bool,
                                     stale_ack_probe: bool, debug: bool)
-        -> WorldStopResult[id] !{unsafe} {
+        -> WorldStopResult[id] {
     let raw_owner: usize = cpu_id();
     let previous: usize = atomic_word_load(&(*stop).generation);
     if (previous == ~(0 as usize)) {
@@ -351,7 +351,7 @@ private fn world_stop_begin_claimed(stop: &WorldStop @ id, mask: usize,
 
 #[test_only]
 fn world_stop_begin(stop: &WorldStop @ id, cores: usize, spins: usize)
-        -> WorldStopResult[id] !{unsafe} {
+        -> WorldStopResult[id] {
     return world_stop_begin_config(stop, cores, spins, true, false);
 }
 
@@ -363,7 +363,7 @@ fn world_stop_begin(stop: &WorldStop @ id, cores: usize, spins: usize)
 #[test_only]
 fn world_stop_machine_begin(spins: usize)
         -> MachineStopResult[&kernel_world_stop]
-        !{unsafe, irq_masking_guard, acquires_lock_10_world_stop,
+        !{irq_masking_guard, acquires_lock_10_world_stop,
           lock_guard_40_world_stop} {
     return world_stop_machine_begin_holding_probe(spins);
 }
@@ -377,7 +377,7 @@ fn world_stop_machine_begin(spins: usize)
 #[test_only]
 fn world_stop_machine_begin_holding_probe(spins: usize)
         -> MachineStopResult[&kernel_world_stop]
-        !{unsafe, irq_masking_guard, lock_guard_40_world_stop} {
+        !{irq_masking_guard, lock_guard_40_world_stop} {
     return world_stop_machine_begin_kind(spins, false);
 }
 
@@ -388,14 +388,14 @@ fn world_stop_machine_begin_holding_probe(spins: usize)
 // holds to taking none and to spending the token inside.
 fn world_stop_debug_begin(spins: usize)
         -> MachineStopResult[&kernel_world_stop]
-        !{unsafe, irq_masking_guard, acquires_lock_10_world_stop,
+        !{irq_masking_guard, acquires_lock_10_world_stop,
           lock_guard_40_world_stop, starts_debug_stop} {
     return world_stop_machine_begin_kind(spins, true);
 }
 
 private fn world_stop_machine_begin_kind(spins: usize, debug: bool)
         -> MachineStopResult[&kernel_world_stop]
-        !{unsafe, irq_masking_guard, lock_guard_40_world_stop} {
+        !{irq_masking_guard, lock_guard_40_world_stop} {
     let irq_flags: usize = mutex_irq_save();
     // GitHub issue #556: a CPU start reservation is held only across PSCI
     // CPU_ON, and the core it starts may fault before core 0 gives it back.
@@ -457,16 +457,14 @@ private fn world_stop_machine_begin_kind(spins: usize, debug: bool)
 
 private inline fn cpu_participants_end(participants: sink CpuParticipants[id]) {}
 
-fn machine_stop_release(machine: sink MachineStopped[id], stop: &WorldStop @ id)
-        !{unsafe} {
+fn machine_stop_release(machine: sink MachineStopped[id], stop: &WorldStop @ id) {
     let irq_flags: usize = machine.irq_flags;
     cpu_participants_end(machine.participants);
     world_stop_resume(stop);
     mutex_irq_restore(irq_flags);
 }
 
-fn machine_stop_partial_release(pending: sink MachineStopPartial[id], stop: &WorldStop @ id)
-        !{unsafe} {
+fn machine_stop_partial_release(pending: sink MachineStopPartial[id], stop: &WorldStop @ id) {
     let irq_flags: usize = pending.irq_flags;
     world_stop_partial_release(pending.partial, stop);
     mutex_irq_restore(irq_flags);
@@ -520,7 +518,7 @@ fn machine_stopped_mask(machine: borrow MachineStopped[id]) -> usize {
 // also reject starts in a caller retaining a machine authority or its loans.
 fn cpu_start_reserve(core: {0..<KERNEL_MAX_CORES as usize})
         -> CpuStartResult[&kernel_world_stop]
-        !{unsafe, irq_masking_guard, lock_guard_40_world_stop, changes_witness_CpuParticipants, changes_witness_MachineStopped,
+        !{irq_masking_guard, lock_guard_40_world_stop, changes_witness_CpuParticipants, changes_witness_MachineStopped,
           changes_witness_RegionInspection__ProcessRecord,
           changes_witness_RegionInspection__ThreadGroup,
           changes_witness_RegionInspection__AddressSpaceBacking,
@@ -556,7 +554,7 @@ fn cpu_start_core(start: borrow CpuStart[id]) -> {0..<KERNEL_MAX_CORES as usize}
 // exist. Started, Failed and a missing handshake keep it in the possible set.
 // Never remove an old member.
 fn cpu_start_finish(start: sink CpuStart[&kernel_world_stop],
-                    answer: CpuStartAnswer) !{unsafe} {
+                    answer: CpuStartAnswer) {
     let core: usize = start.core;
     let was_present: bool = start.was_present;
     let irq_flags: usize = start.irq_flags;
@@ -575,7 +573,7 @@ fn cpu_start_finish(start: sink CpuStart[&kernel_world_stop],
 }
 
 private fn cpu_start_gate_release()
-        !{unsafe, changes_witness_CpuStart, changes_witness_CpuParticipants,
+        !{changes_witness_CpuStart, changes_witness_CpuParticipants,
           changes_witness_MachineStopped, changes_witness_RegionInspection__ProcessRecord,
           changes_witness_RegionInspection__ThreadGroup,
           changes_witness_RegionInspection__AddressSpaceBacking,
@@ -599,7 +597,7 @@ must_use variant WorldStopClaimProbeResult {
 #[test_only]
 fn world_stop_busy_claim_probe(stopped: borrow WorldStopped[id],
                                stop: &WorldStop @ id)
-        -> WorldStopClaimProbeResult !{unsafe} {
+        -> WorldStopClaimProbeResult {
     match world_stop_claim(stop) {
         WorldStopClaimResult::Acquired => { return WorldStopClaimProbeResult::UnexpectedUnclaimed; }
         WorldStopClaimResult::StartHeld => { return WorldStopClaimProbeResult::Busy; }
@@ -613,7 +611,7 @@ fn world_stop_busy_claim_probe(stopped: borrow WorldStopped[id],
 #[test_only]
 fn world_stop_begin_nonack_probe(
         stop: &WorldStop @ id, cores: usize, spins: usize)
-        -> WorldStopResult[id] !{unsafe} {
+        -> WorldStopResult[id] {
     return world_stop_begin_config(stop, cores, spins, false, false);
 }
 
@@ -622,12 +620,12 @@ fn world_stop_begin_nonack_probe(
 #[test_only]
 fn world_stop_begin_stale_ack_probe(
         stop: &WorldStop @ id, cores: usize, spins: usize)
-        -> WorldStopResult[id] !{unsafe} {
+        -> WorldStopResult[id] {
     return world_stop_begin_config(stop, cores, spins, false, true);
 }
 
 private fn world_stop_resume(stop: &WorldStop @ id)
-        !{unsafe, changes_witness_WorldStopped, changes_witness_WorldStopPartial,
+        !{changes_witness_WorldStopped, changes_witness_WorldStopPartial,
           changes_witness_MachineStopped, changes_witness_MachineStopPartial,
           changes_witness_CpuParticipants, changes_witness_CpuStart,
           changes_witness_RegionInspection__ProcessRecord,
@@ -649,7 +647,7 @@ private inline fn world_stop_partial_end(partial: sink WorldStopPartial[id]) {}
 
 #[test_only]
 fn world_stop_release(stopped: sink WorldStopped[id],
-                      stop: &WorldStop @ id) !{unsafe} {
+                      stop: &WorldStop @ id) {
     world_stopped_end(stopped);
     world_stop_resume(stop);
 }
@@ -664,7 +662,7 @@ linear struct WorldResumeTick[stop: addr, peer: usize] {
 fn world_stop_release_for_tick(stopped: sink WorldStopped[id],
                                stop: &WorldStop @ id,
                                peer: {0..<KERNEL_MAX_CORES as usize} @ p)
-        -> WorldResumeTick[id, p] !{unsafe} {
+        -> WorldResumeTick[id, p] {
     let mut baseline: PeerTickStamp[p] = peer_tick_stamp(peer);
     world_stop_release(stopped, stop);
     let mut ticket: WorldResumeTick[id, p] = { peer, baseline };
@@ -672,7 +670,7 @@ fn world_stop_release_for_tick(stopped: sink WorldStopped[id],
 }
 // Wake-and-recheck: false requires another observation or explicit cancellation.
 #[test_only]
-fn world_resume_tick_observed(ticket: borrow WorldResumeTick[id, p]) -> bool !{unsafe} {
+fn world_resume_tick_observed(ticket: borrow WorldResumeTick[id, p]) -> bool {
     let mut now: PeerTickStamp[p] = peer_tick_stamp(ticket.core);
     return peer_tick_stamp_changed(ticket.baseline, now);
 }
@@ -681,7 +679,7 @@ fn world_resume_tick_observed(ticket: borrow WorldResumeTick[id, p]) -> bool !{u
 fn world_resume_tick_cancel(ticket: sink WorldResumeTick[id, p]) {}
 
 fn world_stop_partial_release(partial: sink WorldStopPartial[id],
-                              stop: &WorldStop @ id) !{unsafe} {
+                              stop: &WorldStop @ id) {
     world_stop_partial_end(partial);
     world_stop_resume(stop);
 }
@@ -690,25 +688,22 @@ fn world_stop_partial_release(partial: sink WorldStopPartial[id],
 // it, which request is out, and what each core last acknowledged. Plain
 // atomic loads, no token: a reporter takes nothing, and these words are only
 // ever read and written atomically. The four are not one snapshot.
-fn world_stop_reporter_word(which: usize) -> usize !{unsafe} {
+fn world_stop_reporter_word(which: usize) -> usize {
     return world_stop_word_of(&kernel_world_stop, which);
 }
 
-private fn world_stop_word_of(stop: &WorldStop @ id, which: usize) -> usize
-        !{unsafe} {
+private fn world_stop_word_of(stop: &WorldStop @ id, which: usize) -> usize {
     if (which == 0) { return atomic_word_load(&(*stop).claimed); }
     if (which == 1) { return atomic_word_load(&(*stop).owner); }
     return atomic_word_load(&(*stop).requested);
 }
 
-fn world_stop_reporter_ack(cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize
-        !{unsafe} {
+fn world_stop_reporter_ack(cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     return world_stop_ack_of(&kernel_world_stop, cpu);
 }
 
 private fn world_stop_ack_of(stop: &WorldStop @ id,
-                             cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize
-        !{unsafe} {
+                             cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     return atomic_word_load(&(*stop).ack[cpu]);
 }
 
@@ -732,7 +727,7 @@ private fn occupancy_cpu() -> {0..<KERNEL_MAX_CORES as usize} {
 // and, more to the point here, so a drain that sees 0 is seeing a core
 // that has really finished.
 #[test_only]
-fn occupancy_enter(region: &Occupancy @ id) -> Occupying[id] !{unsafe} {
+fn occupancy_enter(region: &Occupancy @ id) -> Occupying[id] {
     let cpu: {0..<KERNEL_MAX_CORES as usize} = occupancy_cpu();
     atomic_word_store(&(*region).inside[cpu], 1);
     let mut visit: Occupying[id] = { cpu };
@@ -740,8 +735,7 @@ fn occupancy_enter(region: &Occupancy @ id) -> Occupying[id] !{unsafe} {
 }
 
 #[test_only]
-fn occupancy_leave(visit: sink Occupying[id], region: &Occupancy @ id)
-        !{unsafe} {
+fn occupancy_leave(visit: sink Occupying[id], region: &Occupancy @ id) {
     let cpu: usize = visit.cpu;
     if (cpu < KERNEL_MAX_CORES) {
         let inside_cpu: {0..<KERNEL_MAX_CORES as usize} = cpu;
@@ -756,7 +750,7 @@ fn occupancy_leave(visit: sink Occupying[id], region: &Occupancy @ id)
 // with `Busy`.
 #[test_only]
 fn occupancy_drain(region: &Occupancy @ id, spins: usize)
-        -> OccupancyDrainResult[id] !{unsafe} {
+        -> OccupancyDrainResult[id] {
     let mut remaining: usize = spins;
     let mut empty: bool = false;
     while (empty == false && remaining != 0) {

@@ -34,14 +34,14 @@ linear struct UserAccessWindow[window: usize] {
     private open: usize;
 }
 
-fn user_access_window_open() -> UserAccessWindow[0] !{unsafe} {
+fn user_access_window_open() -> UserAccessWindow[0] {
     // The window made here is linear, so a close is owed on every path.
     unsafe { user_access_open(); }
     let mut window: UserAccessWindow[0] = { 1 };
     return window;
 }
 
-fn user_access_window_close(window: sink UserAccessWindow[0]) !{unsafe} {
+fn user_access_window_close(window: sink UserAccessWindow[0]) {
     // The window is consumed: no copy of it is left to access through.
     unsafe { user_access_close(); }
 }
@@ -50,8 +50,7 @@ fn user_access_window_close(window: sink UserAccessWindow[0]) !{unsafe} {
 //
 // Unsafe: the caller shows that one of the two is the start of `length` of its
 // own bytes, and that the other is an address in the user range.
-unsafe fn user_access_copy(destination: borrow *u8, source: borrow *u8, length: usize) -> usize
-        !{unsafe} {
+unsafe fn user_access_copy(destination: borrow *u8, source: borrow *u8, length: usize) -> usize {
     let window: UserAccessWindow[0] = user_access_window_open();
     // The caller's condition, and the window is open; a fault at the user
     // address ends the copy.

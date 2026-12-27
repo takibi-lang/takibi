@@ -242,8 +242,7 @@ fn block_cache_fill(slot: borrow BlockSlot[0], backend: u8, block: usize,
 // so any other write to the bucket since then leaves the copy stale.
 fn block_cache_note_write(slot: borrow BlockSlot[0], backend: u8, block: usize,
                           source: borrow [u8; BLOCK_CACHE_BYTES..],
-                          written: bool, epoch_before: BlockCacheEpoch)
-        !{unsafe} {
+                          written: bool, epoch_before: BlockCacheEpoch) {
     block_cache_count_write(block_cache_bucket(block));
     if (written) {
         block_cache_store(slot, backend, block, source,

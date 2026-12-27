@@ -13,7 +13,7 @@ use "kernel/kernel/syscall.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
 
 #[test_only]
-private fn root_files_mount(phase: borrow TestDriverPhase[driver]) -> bool !{unsafe} {
+private fn root_files_mount(phase: borrow TestDriverPhase[driver]) -> bool {
     match virtio_block_device_ext2() {
         KernelBlockDeviceResult::Invalid => { return false; }
         KernelBlockDeviceResult::Ready(device) => {
@@ -30,7 +30,7 @@ private fn root_files_mount(phase: borrow TestDriverPhase[driver]) -> bool !{uns
 }
 
 #[test_only]
-fn root_files_program_run() !{unsafe} {
+fn root_files_program_run() {
     let mut driver_phase =
         test_driver_phase_begin(kernel_test_driver_phase_premise());
     if (root_files_mount(driver_phase) == false) {

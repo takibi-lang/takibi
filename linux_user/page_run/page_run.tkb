@@ -14,7 +14,7 @@
 // than quietly returning something discontiguous.
 use "linux_user/growable_pool/fake_page_provider.tkb";
 
-fn app_main() !{unsafe} {
+fn app_main() {
     page_allocator_init();
     uart_puts("page_run\n");
 

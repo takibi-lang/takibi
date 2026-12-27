@@ -290,7 +290,7 @@ private fn gem_rx_ring_ready() -> GemRxRingHeld {
 // (the buffer's rx edge, then the ring's arm). False when no buffer is
 // free: RX then waits until a buffer is recycled or sent, which calls this
 // again.
-fn gem_rearm_rx(r: borrow mut NetRxCanAcquire[net]) -> bool !{unsafe} {
+fn gem_rearm_rx(r: borrow mut NetRxCanAcquire[net]) -> bool {
     if ((r.rx_pkt as usize) < GEM_PKTS) { return true; }
     let index: usize = gem_pkt_free_index();
     let Place::Full(held) = gem_pkt_take(index) else {
@@ -334,13 +334,13 @@ fn gem_rearm_rx(r: borrow mut NetRxCanAcquire[net]) -> bool !{unsafe} {
 // A received buffer the stack is done with: Free again, and RX rearmed if
 // it was waiting for one.
 private fn gem_pkt_recycle_at(r: borrow mut NetRxCanAcquire[net], index: usize,
-                              pkt: GemPkt_Filled[pb, po, 1]) !{unsafe} {
+                              pkt: GemPkt_Filled[pb, po, 1]) {
     gem_pkt_park(index, GemPktHeld::Free(GemPkt_gem_pkt_recycle(pkt)));
     gem_rearm_rx(r);
 }
 
 // A ring's bus address, from its Ready owner's span (`addressed`).
-private fn gem_rx_ring_bus(r: borrow GemRxRing_Ready[b, o, 4]) -> Rp1DmaAddress !{unsafe} {
+private fn gem_rx_ring_bus(r: borrow GemRxRing_Ready[b, o, 4]) -> Rp1DmaAddress {
     let mut span: DmaDeviceSpan = GemRxRing_Ready_span(r);
     match set_once_claim(&gem_rx_ring_cpu_address) {
         SetOnceBegin::Taken => {}
@@ -350,7 +350,7 @@ private fn gem_rx_ring_bus(r: borrow GemRxRing_Ready[b, o, 4]) -> Rp1DmaAddress 
     }
     return rp1_span_bus_address(span);
 }
-private fn gem_tx_ring_bus(r: borrow GemTxRing_Ready[b, o, 4]) -> Rp1DmaAddress !{unsafe} {
+private fn gem_tx_ring_bus(r: borrow GemTxRing_Ready[b, o, 4]) -> Rp1DmaAddress {
     let mut span: DmaDeviceSpan = GemTxRing_Ready_span(r);
     return rp1_span_bus_address(span);
 }
@@ -359,7 +359,7 @@ private fn gem_tx_ring_bus(r: borrow GemTxRing_Ready[b, o, 4]) -> Rp1DmaAddress 
 // both TX descriptors are USED (CPU-owned). The RX descriptor is armed
 // around the first pool buffer; the TX ring stays Ready until the first
 // TSTART.
-private fn gem_rings_program(r: borrow mut NetRxCanAcquire[net]) -> bool !{unsafe} {
+private fn gem_rings_program(r: borrow mut NetRxCanAcquire[net]) -> bool {
     if (gem_rings_claim() == false || gem_pkts_claim() == false) { return false; }
     let GemRxRingHeld::Ready(rx) = gem_rx_ring_ready() else {
         GemRxRingHeld::Armed(armed) => {
@@ -411,7 +411,7 @@ fn gem_halt() -> bool {
     return false;
 }
 
-fn net_init() -> NetInitResult !{unsafe} {
+fn net_init() -> NetInitResult {
     let init_guard = match init_once_begin(&net_init_once) {
         InitOnceBegin::AlreadyComplete => { return NetInitResult::Failed; }
         InitOnceBegin::Start(guard) => { guard }
@@ -489,7 +489,7 @@ fn net_init() -> NetInitResult !{unsafe} {
 // posted buffer, which gem_rearm_rx sets after the new descriptor is armed
 // and net_rx_acquire clears after the take.
 fn kernel_net_rx_frame_pending(stopped: borrow MachineStopped[&kernel_world_stop])
-        -> NetPendingState !{unsafe} {
+        -> NetPendingState {
     if (atomic_word_load(&rp1_gem_net_ready) == 0) { return NetPendingState::No; }
     if (atomic_word_load(&gem_rx_pkt_published) >= GEM_PKTS) { return NetPendingState::No; }
     if (set_once_is_set(&gem_rx_ring_cpu_address) == false) { return NetPendingState::Unknown; }
@@ -522,7 +522,7 @@ fn net_rx_wait() !{may_block} {
     workload_profile_interrupt_wait();
 }
 
-fn net_rx_acquire(ready: sink NetRxCanAcquire[net]) -> NetRxAcquire[net] !{unsafe} {
+fn net_rx_acquire(ready: sink NetRxCanAcquire[net]) -> NetRxAcquire[net] {
     let mut r = ready;
     if (gem_rx_ring_poll() == false) {
         // No frame, but a buffer freed off-turn rearms RX here.
@@ -602,7 +602,7 @@ fn net_rx_frame(packet: borrow NetPacket[pb, po, net]) -> [u8; 1514..] @ pb {
     return net_rx_held_frame(packet.held);
 }
 
-fn net_rx_release(packet: sink NetPacket[pb, po, net]) -> NetRxCanAcquire[net] !{unsafe} {
+fn net_rx_release(packet: sink NetPacket[pb, po, net]) -> NetRxCanAcquire[net] {
     let held = field_take(packet.held);
     let (index, pkt) = net_rx_retained_unpack(held);
     let mut r = field_take(packet.ready);
@@ -687,7 +687,7 @@ private fn net_rx_read_bytes(reading: borrow NetRxReading[pb, po]) -> [const u8;
 private inline fn net_rx_retained_copy_span(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
-        start: usize, count: usize) -> UserWriteResult !{unsafe}
+        start: usize, count: usize) -> UserWriteResult
         requires init(net_rx_read_bytes(reading)[0..<start + count]) {
     return copy_to_user_span(current, range, net_rx_read_bytes(reading), start, count);
 }
@@ -702,7 +702,7 @@ inline fn net_rx_copy_to_user(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
         payload_start: usize, payload_length: usize, offset: usize, count: usize)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     let bytes = net_rx_read_bytes(reading);
     if (payload_start <= bytes.len && payload_length <= bytes.len - payload_start &&
         offset <= payload_length && count <= payload_length - offset) {
@@ -777,7 +777,7 @@ fn net_packet_free(kept: sink NetPacketKept[pb, po]) {
 // again in its slot (#740). Not sent once TX is down; it stays Kept for
 // the caller's eventual free.
 fn net_packet_kept_resend(ready: sink NetRxCanAcquire[net], kept: sink NetPacketKept[pb, po])
-        -> NetRxCanAcquire[net] !{may_block, unsafe} {
+        -> NetRxCanAcquire[net] !{may_block} {
     let mut r = ready;
     let index: usize = kept.index;
     let len: {0..<1515 as i32} = kept.len;
@@ -923,7 +923,7 @@ private fn gem_tx_pkt(index: usize) -> GemPktHeld {
 // The deadline expired with the descriptor still GEM's: the frame may still be
 // read. Halt GEM; only a confirmed halt returns the buffer to the CPU, and
 // either way no later frame is sent this boot.
-private fn gem_tx_unconfirmed(r: borrow mut NetRxCanAcquire[net], index: usize) !{unsafe} {
+private fn gem_tx_unconfirmed(r: borrow mut NetRxCanAcquire[net], index: usize) {
     atomic_word_fetch_add(&gem_tx_timeouts, 1);
     kernel_boot_log("rp1 gem: tx completion unconfirmed; halting tx\n");
     atomic_word_store(&gem_tx_down, 1);
@@ -955,7 +955,7 @@ private fn gem_tx_unconfirmed(r: borrow mut NetRxCanAcquire[net], index: usize) 
 // retransmission; true then. A halt's reclaim still returns it Free.
 private fn gem_tx_finish(r: borrow mut NetRxCanAcquire[net], slot: {0..<2 as usize},
                          index: usize, keep: bool,
-                         len: {0..<1515 as i32}) -> bool !{may_block, unsafe} {
+                         len: {0..<1515 as i32}) -> bool !{may_block} {
     if (gem_tx_wait(slot) && gem_tx_ring_settle(true)) {
         let GemPktHeld::TxPosted(held_posted) = gem_tx_pkt(index) else {
             GemPktHeld::Free(p) => { gem_pkt_lost(GemPktHeld::Free(p)); return false; }
@@ -1000,7 +1000,7 @@ private fn gem_tx_claim() -> GemTxClaim {
 // seeing this reply, so RX is rearmed with another pool buffer before TX
 // starts, and an immediate TCP ACK is not lost while this one completes.
 fn net_transmit(reply: sink NetRxReplyReady[pb, po, net])
-        -> NetTxInFlight[pb, po, net] !{unsafe} {
+        -> NetTxInFlight[pb, po, net] {
     let index: usize = reply.index;
     let len: {0..<1515 as i32} = reply.len;
     let pkt = field_take(reply.pkt);
@@ -1025,7 +1025,7 @@ fn gem_tx_slot_done(slot: {0..<2 as usize}) -> bool {
 }
 
 fn net_tx_complete(in_flight: sink NetTxInFlight[pb, po, net]) -> NetRxCanAcquire[net]
-        !{may_block, unsafe} {
+        !{may_block} {
     let slot: {0..<2 as usize} = in_flight.slot;
     let index: usize = in_flight.index;
     let mut r = in_flight.ready;
@@ -1034,7 +1034,7 @@ fn net_tx_complete(in_flight: sink NetTxInFlight[pb, po, net]) -> NetRxCanAcquir
 }
 
 fn net_rx_send_reply(reply: sink NetRxReplyReady[pb, po, net])
-        -> NetRxCanAcquire[net] !{may_block, unsafe} {
+        -> NetRxCanAcquire[net] !{may_block} {
     match gem_tx_claim() {
         GemTxClaim::Ready => { return net_tx_complete(net_transmit(reply)); }
         GemTxClaim::Down => {
@@ -1067,7 +1067,7 @@ fn net_transmit_ready(ready: sink NetRxCanAcquire[net],
 // when the slot no longer passes that check.
 fn net_transmit_keep(ready: sink NetRxCanAcquire[net], index: usize,
                      bytes: borrow [u8; 1514..], len: i32)
-        -> NetTxKeep[net] !{may_block, unsafe} {
+        -> NetTxKeep[net] !{may_block} {
     if (index == NET_KEPT_NONE || net_tx_keep_slot() != index) {
         return NetTxKeep::Sent(net_transmit_ready(ready, bytes, len));
     }
@@ -1084,7 +1084,7 @@ fn net_transmit_keep(ready: sink NetRxCanAcquire[net], index: usize,
 // True when keep was asked and the completion parked it Kept.
 private fn gem_send_built(r: borrow mut NetRxCanAcquire[net], index: usize, keep: bool,
                           bytes: borrow [u8; 1514..],
-                          safe_len: {0..<1515 as i32}) -> bool !{may_block, unsafe} {
+                          safe_len: {0..<1515 as i32}) -> bool !{may_block} {
     let Place::Full(held) = gem_pkt_take(index) else {
         Place::Empty => { return false; }
     };

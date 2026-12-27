@@ -5,6 +5,6 @@
 // Current limitations (2026-12-26):
 // - The kernel's side is trusted: write(2) reads the named bytes during the
 //   call and keeps no address.
-inline fn el0_write(fd: usize, bytes: borrow []const u8) -> usize !{unsafe} {
+inline fn el0_write(fd: usize, bytes: borrow []const u8) -> usize {
     return unsafe { svc5(64, fd, bytes as *u8 as usize, bytes.len, 0, 0) };
 }

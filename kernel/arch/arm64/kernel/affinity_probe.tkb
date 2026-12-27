@@ -83,7 +83,7 @@ const AFFINITY_PEER_PIN_POLLS: usize = 256;
 // parent's narrowing (GitHub issue #776).
 const AFFINITY_REMOTE_ROUNDS: usize = 2000000;
 
-private fn affinity_say(line: borrow []const u8) !{unsafe} {
+private fn affinity_say(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -96,7 +96,7 @@ private fn affinity_fail(line: borrow []const u8) {
 
 // Keep the failing ABI answer in the UART evidence, without changing success output.
 private fn affinity_expect_result(label: borrow []const u8,
-        actual: usize, expected: usize) !{unsafe} {
+        actual: usize, expected: usize) {
     if (actual == expected) { return; }
     affinity_say(label);
     let mut answer: [u8; 19];
@@ -157,7 +157,7 @@ private fn affinity_cpu() -> usize  {
 // lifetime is a tenth of the core-0 spinner's -- a lost signal here costs the
 // lane two seconds rather than twenty, and the lifetime is not what this is
 // measuring.
-private fn affinity_peer_spinner() !{unsafe} {
+private fn affinity_peer_spinner() {
     let mut mask: [u8; 8];
     affinity_mask_fill(mask as []u8, 2, 0);
     if (el0_setaffinity(0, mask as []u8) != 0) {
@@ -206,7 +206,7 @@ private fn affinity_spin_for(limit: usize) {
 // narrows its mask to CPU 0 alone, and SYSCALLS.md's sched_setaffinity row
 // says a process on a peer its mask no longer names is handed back at its
 // next syscall. The exit status says which step failed.
-private fn affinity_remote_target() !{unsafe} {
+private fn affinity_remote_target() {
     let mut mask: [u8; 8];
     affinity_mask_fill(mask as []u8, 2, 0);
     if (el0_setaffinity(0, mask as []u8) != 0) {
@@ -246,7 +246,7 @@ private fn affinity_remote_target() !{unsafe} {
     svc5_plain(EXIT_SYSCALL, 5, 0, 0, 0, 0);
 }
 
-fn affinity_probe() !{unsafe} {
+fn affinity_probe() {
     let mut mask: [u8; 8];
     affinity_mask_fill(mask as []u8, 0, 0);
     let mask_address: usize = mask as *u8 as usize;

@@ -22,7 +22,7 @@ struct PeerRound {
     arrived: [AtomicWord; KERNEL_MAX_CORES];
 }
 
-fn peer_round_reset(round: &mut PeerRound) !{unsafe} {
+fn peer_round_reset(round: &mut PeerRound) {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         atomic_word_store(&round.arrived[cpu], 0);
     }
@@ -32,7 +32,7 @@ fn peer_round_reset(round: &mut PeerRound) !{unsafe} {
 // False when a peer did not arrive in time or `armed` was cleared; a timeout
 // clears `armed` itself, so the other participants give up as well.
 fn peer_round_meet(round: &mut PeerRound, self_cpu: usize, online: usize,
-                   sequence: usize, armed: &AtomicWord) -> bool !{unsafe} {
+                   sequence: usize, armed: &AtomicWord) -> bool {
     if (self_cpu < KERNEL_MAX_CORES) {
         let own: {0..<KERNEL_MAX_CORES as usize} = self_cpu;
         atomic_word_store(&round.arrived[own], sequence);
@@ -63,7 +63,7 @@ fn peer_round_meet(round: &mut PeerRound, self_cpu: usize, online: usize,
 // a later peer on a loaded host. Core 0's bounded waits therefore bound this
 // one, and each caller's core 0 must do one of the two on every path.
 fn peer_await_primary(cell: &AtomicWord, value: usize, armed: &AtomicWord)
-        -> bool !{unsafe} {
+        -> bool {
     while (atomic_word_load(cell) < value && atomic_word_load(armed) == 1) { }
     return atomic_word_load(cell) >= value;
 }
@@ -94,7 +94,7 @@ struct PeerTally {
 }
 
 // Core 0, before arming: zero every word and fix the participants.
-fn peer_tally_reset(tally: &mut PeerTally, online: usize) !{unsafe} {
+fn peer_tally_reset(tally: &mut PeerTally, online: usize) {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         atomic_word_store(&tally.count[cpu], 0);
         atomic_word_store(&tally.active[cpu], 0);
@@ -103,18 +103,18 @@ fn peer_tally_reset(tally: &mut PeerTally, online: usize) !{unsafe} {
     atomic_word_store(&tally.online, online);
 }
 
-fn peer_tally_online(tally: &mut PeerTally) -> usize !{unsafe} {
+fn peer_tally_online(tally: &mut PeerTally) -> usize {
     return atomic_word_load(&tally.online);
 }
 
 // True when `cpu` is a peer of this tally: online, and not the primary.
-fn peer_tally_is_peer(tally: &mut PeerTally, cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn peer_tally_is_peer(tally: &mut PeerTally, cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     #[expect(fixed_core, reason = "core 0 is the probe's primary, which runs the boot sequence; the peers are every other online core.")]
     return cpu != 0 && cpu < KERNEL_MAX_CORES &&
            cpu < atomic_word_load(&tally.online);
 }
 
-fn peer_tally_count(tally: &mut PeerTally, cpu: usize) -> usize !{unsafe} {
+fn peer_tally_count(tally: &mut PeerTally, cpu: usize) -> usize {
     if (cpu < KERNEL_MAX_CORES) {
         let own: {0..<KERNEL_MAX_CORES as usize} = cpu;
         return atomic_word_load(&tally.count[own]);
@@ -122,21 +122,21 @@ fn peer_tally_count(tally: &mut PeerTally, cpu: usize) -> usize !{unsafe} {
     return 0;
 }
 
-fn peer_tally_add(tally: &mut PeerTally, cpu: usize) !{unsafe} {
+fn peer_tally_add(tally: &mut PeerTally, cpu: usize) {
     if (cpu < KERNEL_MAX_CORES) {
         let own: {0..<KERNEL_MAX_CORES as usize} = cpu;
         atomic_word_fetch_add(&tally.count[own], 1);
     }
 }
 
-fn peer_tally_set(tally: &mut PeerTally, cpu: usize, value: usize) !{unsafe} {
+fn peer_tally_set(tally: &mut PeerTally, cpu: usize, value: usize) {
     if (cpu < KERNEL_MAX_CORES) {
         let own: {0..<KERNEL_MAX_CORES as usize} = cpu;
         atomic_word_store(&tally.count[own], value);
     }
 }
 
-fn peer_tally_enter(tally: &mut PeerTally, cpu: usize) !{unsafe} {
+fn peer_tally_enter(tally: &mut PeerTally, cpu: usize) {
     if (cpu < KERNEL_MAX_CORES) {
         let own: {0..<KERNEL_MAX_CORES as usize} = cpu;
         atomic_word_fetch_add(&tally.entered[own], 1);
@@ -150,7 +150,7 @@ fn peer_tally_enter(tally: &mut PeerTally, cpu: usize) !{unsafe} {
 // clock for whichever peer had not yet come, so a peer that had entered and
 // was ticking timed out the wait for one still masked.
 fn peer_tally_peers_entered(tally: &mut PeerTally, policy: PeerTickPolicy)
-        -> bool !{unsafe} {
+        -> bool {
     let online: usize = atomic_word_load(&tally.online);
     let mut all: bool = online >= 2;
     for cpu: usize in 1..<KERNEL_MAX_CORES {
@@ -166,7 +166,7 @@ fn peer_tally_peers_entered(tally: &mut PeerTally, policy: PeerTickPolicy)
     return all;
 }
 
-fn peer_tally_leave(tally: &mut PeerTally, cpu: usize) !{unsafe} {
+fn peer_tally_leave(tally: &mut PeerTally, cpu: usize) {
     if (cpu < KERNEL_MAX_CORES) {
         let own: {0..<KERNEL_MAX_CORES as usize} = cpu;
         atomic_word_store(&tally.active[own], 0);
@@ -177,7 +177,7 @@ fn peer_tally_leave(tally: &mut PeerTally, cpu: usize) !{unsafe} {
 // bounded by that peer's own ticks. False when some peer did not; the
 // caller's evidence line carries peer_tally_peers_least.
 fn peer_tally_peers_reached(tally: &mut PeerTally, at_least: usize,
-                            policy: PeerTickPolicy) -> bool !{unsafe} {
+                            policy: PeerTickPolicy) -> bool {
     let online: usize = atomic_word_load(&tally.online);
     let mut all: bool = online >= 2;
     for cpu: usize in 1..<KERNEL_MAX_CORES {
@@ -195,7 +195,7 @@ fn peer_tally_peers_reached(tally: &mut PeerTally, at_least: usize,
 
 // Core 0: the same wait for the one peer `cpu`.
 fn peer_tally_peer_reached(tally: &mut PeerTally, cpu: usize, at_least: usize,
-                           policy: PeerTickPolicy) -> bool !{unsafe} {
+                           policy: PeerTickPolicy) -> bool {
     if (cpu >= KERNEL_MAX_CORES) { return false; }
     let peer: {0..<KERNEL_MAX_CORES as usize} = cpu;
     let mut window = peer_tick_window_policy(peer, policy);
@@ -208,7 +208,7 @@ fn peer_tally_peer_reached(tally: &mut PeerTally, cpu: usize, at_least: usize,
 
 // Core 0: wait until no peer is inside its run function.
 fn peer_tally_peers_left(tally: &mut PeerTally, policy: PeerTickPolicy)
-        -> bool !{unsafe} {
+        -> bool {
     let online: usize = atomic_word_load(&tally.online);
     let mut all: bool = true;
     for cpu: usize in 1..<KERNEL_MAX_CORES {
@@ -225,7 +225,7 @@ fn peer_tally_peers_left(tally: &mut PeerTally, policy: PeerTickPolicy)
 }
 
 // The least count among the peers (0 when there is none).
-fn peer_tally_peers_least(tally: &mut PeerTally) -> usize !{unsafe} {
+fn peer_tally_peers_least(tally: &mut PeerTally) -> usize {
     let online: usize = atomic_word_load(&tally.online);
     let mut least: usize = 0;
     let mut seen: bool = false;
@@ -240,7 +240,7 @@ fn peer_tally_peers_least(tally: &mut PeerTally) -> usize !{unsafe} {
 }
 
 // The sum of the peers' counts.
-fn peer_tally_peers_sum(tally: &mut PeerTally) -> usize !{unsafe} {
+fn peer_tally_peers_sum(tally: &mut PeerTally) -> usize {
     let online: usize = atomic_word_load(&tally.online);
     let mut sum: usize = 0;
     for cpu: usize in 1..<KERNEL_MAX_CORES {
@@ -250,7 +250,7 @@ fn peer_tally_peers_sum(tally: &mut PeerTally) -> usize !{unsafe} {
 }
 
 // The number of peers: online cores other than core 0.
-fn peer_tally_peers(tally: &mut PeerTally) -> usize !{unsafe} {
+fn peer_tally_peers(tally: &mut PeerTally) -> usize {
     let online: usize = atomic_word_load(&tally.online);
     if (online == 0) { return 0; }
     return online - 1;
@@ -258,7 +258,7 @@ fn peer_tally_peers(tally: &mut PeerTally) -> usize !{unsafe} {
 
 // The evidence fields every converted probe prints after its own name:
 // " cores=<online> primary=<core 0's count> peers-least=<n> peers-sum=<n>".
-fn peer_tally_put_counts(tally: &mut PeerTally) !{unsafe} {
+fn peer_tally_put_counts(tally: &mut PeerTally) {
     kernel_boot_log(" cores=");
     uart_put_udec(atomic_word_load(&tally.online));
     kernel_boot_log(" primary=");

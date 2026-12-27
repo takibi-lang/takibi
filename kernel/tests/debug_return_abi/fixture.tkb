@@ -41,14 +41,14 @@ const DEBUG_ABI_FORCED_WIDE: u64 = 0x5A5A0077;
 // Probes in one round differ by one in the high half.
 const DEBUG_ABI_KEY_STEP: u64 = 0x100000000;
 
-fn debug_abi_putc(c: u8) !{unsafe} {
+fn debug_abi_putc(c: u8) {
     let data: *io u32 = unsafe { DEBUG_ABI_UART as *io u32 };
     // The data register of the test board's UART.
     unsafe { *data = c as u32; }
 }
 
 // String literals are NUL-terminated byte pointers.
-fn debug_abi_puts(text: *u8) !{unsafe} {
+fn debug_abi_puts(text: *u8) {
     let mut i: isize = 0;
     while (unsafe { text[i] } != 0) {
         debug_abi_putc(unsafe { text[i] });
@@ -57,7 +57,7 @@ fn debug_abi_puts(text: *u8) !{unsafe} {
 }
 
 // Bit 31 of UARTFR is reserved and reads as zero; the compiler cannot know.
-fn debug_abi_seed() -> u64 !{unsafe} {
+fn debug_abi_seed() -> u64 {
     let flags: *io u32 = unsafe { (DEBUG_ABI_UART + 0x18) as *io u32 };
     // The flag register of the same UART.
     return (unsafe { *flags } >> 31) as u64;
@@ -100,7 +100,7 @@ noinline fn debug_abi_array(key: u64) -> DebugAbiArray {
 }
 
 // A normal result must carry the payload the callee built from its key.
-fn debug_abi_report(name: *u8, round: *u8, normal: bool, intact: bool) !{unsafe} {
+fn debug_abi_report(name: *u8, round: *u8, normal: bool, intact: bool) {
     debug_abi_puts("debug-return-abi: ");
     debug_abi_puts(name);
     debug_abi_puts(" ");
@@ -113,7 +113,7 @@ fn debug_abi_report(name: *u8, round: *u8, normal: bool, intact: bool) !{unsafe}
     }
 }
 
-fn debug_abi_round(round: *u8, key: u64) !{unsafe} {
+fn debug_abi_round(round: *u8, key: u64) {
     match debug_abi_direct(key) {
         DebugAbiDirect::Normal(w) => {
             debug_abi_report("direct", round, true,
@@ -209,7 +209,7 @@ noinline fn debug_abi_scopes(arm: u64, a: u64) -> u64 {
 
 // The runner's GDB forces only the second round, whose keys are
 // 0x50 to 0x55 in the high half.
-fn debug_abi_main() !{unsafe} {
+fn debug_abi_main() {
     let seed: u64 = debug_abi_seed();
     let arms: u64 = debug_abi_scopes(seed + 1, seed + 100) + debug_abi_scopes(seed + 2, seed + 100);
     if (arms == 411 && debug_abi_scopes(seed + 3, seed) == 26) {

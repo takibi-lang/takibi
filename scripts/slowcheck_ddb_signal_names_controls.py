@@ -150,8 +150,8 @@ def main() -> int:
     # And if the renderer itself is gone or reshaped.
     failures += case(
         "the renderer reshaped",
-        edit(DEBUGGER, "private fn ddb_put_signal_set(set: usize) !{unsafe} {",
-             "private fn ddb_put_signal_set(bits: usize) !{unsafe} {"),
+        edit(DEBUGGER, "private fn ddb_put_signal_set(set: usize) {",
+             "private fn ddb_put_signal_set(bits: usize) {"),
         "is missing or reshaped")
 
     # GitHub issue #818: the renderer's subtraction only in a comment.

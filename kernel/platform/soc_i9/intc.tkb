@@ -25,7 +25,7 @@ let mut soc_i9_uart_source: BootOnce(usize);
 
 // False when the DTB names no PLIC or no UART source this kernel can use. The UART's own
 // receive interrupt stays off until irq_uart_rx_unmask().
-fn platform_irq_init(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsafe} {
+fn platform_irq_init(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool {
     match fdt_find_compatible_reg(dtb, bs"riscv,plic0") {
         FdtDeviceRegionResult::Found(region) => {
             // The device tree's window for this device.
@@ -60,7 +60,7 @@ fn platform_irq_init(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsa
 
 // The external interrupt. The PLIC has nothing to give when another claim
 // took it first.
-fn platform_irq_dispatch() !{interrupt, unsafe} {
+fn platform_irq_dispatch() !{interrupt} {
     #[expect(fixed_core, reason = "only hart 0's PLIC context has a source enabled")]
     if (cpu_id() != 0) { kernel_invariant_stop(); }
     let interrupted: usize = irq_nest_open();

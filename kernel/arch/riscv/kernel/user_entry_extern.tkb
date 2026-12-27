@@ -22,11 +22,11 @@ extern fn el0_selected_context_resume(
 extern fn kernel_ddb_breakpoint_asm();
 // Safe for every caller: the debugger's handler returns to the next
 // instruction with every register restored.
-inline fn kernel_ddb_breakpoint() !{unsafe} {
+inline fn kernel_ddb_breakpoint() {
     unsafe { kernel_ddb_breakpoint_asm(); }
 }
 
-inline fn user_code_sync_page(page: borrow PageOwner[id]) !{unsafe}
+inline fn user_code_sync_page(page: borrow PageOwner[id])
         requires init(page_bytes(page)[0..<PAGE_SIZE])
         ensures init(page_bytes(page)[0..<PAGE_SIZE]) {
     // The borrowed owner keeps the page live, and the range is that page.
@@ -49,7 +49,7 @@ const RISCV_ECALL_BYTES: usize = 4;
 
 // Resume a frame whose process the caller does not name. Unsafe: the
 // caller shows what el0_context_resume asks.
-unsafe fn frame_any_resume(any: sink AnyFrame) !{unsafe} {
+unsafe fn frame_any_resume(any: sink AnyFrame) {
     match any {
         AnyFrame::Frame(frame) => {
             // The caller's condition, passed on.
@@ -74,7 +74,7 @@ extern fn kernel_idle_boot_enter() !{noreturn};
 extern fn kernel_invariant_stop_with_frame_asm(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop};
 // Safe for every caller, as kernel_invariant_stop is: the borrowed frame is
 // only read.
-inline fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop, unsafe} {
+inline fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop} {
     unsafe { kernel_invariant_stop_with_frame_asm(frame); }
 }
 
@@ -87,7 +87,7 @@ extern fn el1_resume_probe_run(frame_address: usize, results: borrow *usize);
 // Unsafe: the caller shows that `frame_address` is a frame that
 // frame_handmade_kernel wrote, on a stack that nobody uses, with this CPU masked.
 unsafe fn el1_resume_probe_checked(frame_address: usize,
-        results: borrow uninit [usize; 6..]) !{unsafe}
+        results: borrow uninit [usize; 6..])
         ensures init(results[0..<6]) {
     let raw: *usize = unsafe { results as *usize };
     unsafe { el1_resume_probe_run(frame_address, raw); }
@@ -95,6 +95,6 @@ unsafe fn el1_resume_probe_checked(frame_address: usize,
 }
 extern fn el1_resume_probe_landing_address_asm() -> usize;
 // Safe: it gives the address of a label.
-inline fn el1_resume_probe_landing_address() -> usize !{unsafe} {
+inline fn el1_resume_probe_landing_address() -> usize {
     return unsafe { el1_resume_probe_landing_address_asm() };
 }

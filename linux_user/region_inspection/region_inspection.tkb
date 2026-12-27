@@ -9,7 +9,7 @@ private let mut pool: RegionPool(Node);
 private region let mut bytes: [u8; 1024] align(16);
 private let mut controller: AtomicWord;
 
-fn expect_live(address: usize, generation: usize) -> bool !{unsafe} {
+fn expect_live(address: usize, generation: usize) -> bool {
     match unsafe { region_pool_inspect_unproven__Node(&pool, &controller, address, generation) } {
         RegionInspectionProbe(Node)::Busy => { return false; }
         RegionInspectionProbe(Node)::Stale => { return false; }
@@ -23,7 +23,7 @@ fn expect_live(address: usize, generation: usize) -> bool !{unsafe} {
     }
 }
 
-fn expect_stale(address: usize, generation: usize) -> bool !{unsafe} {
+fn expect_stale(address: usize, generation: usize) -> bool {
     match unsafe { region_pool_inspect_unproven__Node(&pool, &controller, address, generation) } {
         RegionInspectionProbe(Node)::Busy => { return false; }
         RegionInspectionProbe(Node)::Stale => { return true; }
@@ -33,7 +33,7 @@ fn expect_stale(address: usize, generation: usize) -> bool !{unsafe} {
     }
 }
 
-fn expect_busy(address: usize, generation: usize) -> bool !{unsafe} {
+fn expect_busy(address: usize, generation: usize) -> bool {
     let guard = region_pool_lock(&pool);
     match unsafe { region_pool_inspect_unproven__Node(&pool, &controller, address, generation) } {
         RegionInspectionProbe(Node)::Busy => { region_pool_unlock(guard); return true; }

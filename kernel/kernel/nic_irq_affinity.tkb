@@ -51,13 +51,13 @@ private let mut nic_irq_evidence_line: IrqLineCell;
 // The core a rotating device interrupt goes to on `turn`: the online cores
 // in index order. The xHCI route (kernel/platform/rpi5/xhci_irq_affinity.tkb)
 // shares this with the NIC.
-fn irq_rotation_core(turn: usize) -> usize !{unsafe} {
+fn irq_rotation_core(turn: usize) -> usize {
     let online: usize = kernel_online_core_count();
     if (online == 0) { return 0; }
     return turn % online;
 }
 
-fn nic_irq_target_core() -> usize !{unsafe} {
+fn nic_irq_target_core() -> usize {
     let pinned: usize = atomic_word_load(&nic_irq_pin);
     if (pinned != 0) { return pinned - 1; }
     return irq_rotation_core(atomic_word_load(&nic_irq_turn));
@@ -65,13 +65,13 @@ fn nic_irq_target_core() -> usize !{unsafe} {
 
 // Routes `line` to the current target. The drivers call this where they used
 // to write a fixed core 0.
-fn nic_irq_route(line: IrqLine) !{unsafe} {
+fn nic_irq_route(line: IrqLine) {
     irq_line_route(line, nic_irq_target_core());
 }
 
 // Called by the platform dispatch on the core that took the NIC interrupt,
 // after the driver's handler and before the EOI.
-fn nic_irq_handled(line: IrqLine) !{unsafe} {
+fn nic_irq_handled(line: IrqLine) {
     let raw: usize = cpu_id();
     if (raw < KERNEL_MAX_CORES) {
         let core: {0..<KERNEL_MAX_CORES as usize} = raw;
@@ -82,21 +82,21 @@ fn nic_irq_handled(line: IrqLine) !{unsafe} {
 }
 
 #[test_only]
-private fn nic_irq_phase_mark() !{unsafe} {
+private fn nic_irq_phase_mark() {
     for core: usize in 0..<KERNEL_MAX_CORES {
         atomic_word_store(&nic_irq_phase_start[core], atomic_word_load(&nic_irq_taken[core]));
     }
 }
 
 #[test_only]
-private fn nic_irq_phase_taken(core: {0..<KERNEL_MAX_CORES as usize}) -> usize !{unsafe} {
+private fn nic_irq_phase_taken(core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     return atomic_word_load(&nic_irq_taken[core]) - atomic_word_load(&nic_irq_phase_start[core]);
 }
 
 // The boot fixture's first phase: every NIC interrupt goes to one non-zero
 // core, so the view can name it. Called before net_init enables the line.
 #[test_only]
-fn nic_irq_evidence_pin_begin(line: IrqLine) !{unsafe} {
+fn nic_irq_evidence_pin_begin(line: IrqLine) {
     if (kernel_online_core_count() <= SECONDARY_CORE_ID) { return; }
     irq_line_cell_store(&nic_irq_evidence_line, line);
     atomic_word_store(&nic_irq_pin, nic_irq_evidence_core() + 1);
@@ -107,7 +107,7 @@ fn nic_irq_evidence_pin_begin(line: IrqLine) !{unsafe} {
 // Back to rotation without a report: the boot exchange stopped early (no
 // fixture peer), so there is no phase to judge.
 #[test_only]
-fn nic_irq_evidence_unpin() !{unsafe} {
+fn nic_irq_evidence_unpin() {
     if (atomic_word_load(&nic_irq_pin) == 0) { return; }
     atomic_word_store(&nic_irq_pin, 0);
     nic_irq_route(irq_line_cell_load(&nic_irq_evidence_line));
@@ -124,7 +124,7 @@ private fn nic_irq_evidence_core() -> usize {
 }
 
 #[test_only]
-private fn nic_irq_log_counts() !{logs, unsafe} {
+private fn nic_irq_log_counts() !{logs} {
     kernel_boot_log(" taken=");
     let mut separator: bool = false;
     for core: usize in 0..<KERNEL_MAX_CORES {
@@ -139,7 +139,7 @@ private fn nic_irq_log_counts() !{logs, unsafe} {
 
 // End of the pinned phase: report, then rotate from here on.
 #[test_only]
-fn nic_irq_evidence_pin_end() !{logs, unsafe} {
+fn nic_irq_evidence_pin_end() !{logs} {
     if (atomic_word_load(&nic_irq_pin) == 0) { return; }
     let pinned: usize = atomic_word_load(&nic_irq_pin) - 1;
     let mut elsewhere: usize = 0;
@@ -165,7 +165,7 @@ fn nic_irq_evidence_pin_end() !{logs, unsafe} {
 
 // End of the rotating phase: at least two cores took NIC interrupts.
 #[test_only]
-fn nic_irq_evidence_rotation_report() !{logs, unsafe} {
+fn nic_irq_evidence_rotation_report() !{logs} {
     if (kernel_online_core_count() <= SECONDARY_CORE_ID) { return; }
     let mut cores: usize = 0;
     for core: usize in 0..<KERNEL_MAX_CORES {

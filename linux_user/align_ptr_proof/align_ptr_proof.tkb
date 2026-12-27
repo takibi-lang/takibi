@@ -25,36 +25,36 @@ const ALIGN_SLOT_COUNT: isize = 4;
 // Each function of this file that takes a pointer is unsafe: the caller shows
 // that the pointer is to a live element of the type. The alignment is in the
 // type; that the object is there is not.
-unsafe fn touch_slot(p: *align(32) u8, v: u8) !{unsafe} {
+unsafe fn touch_slot(p: *align(32) u8, v: u8) {
     unsafe { p[0] = v; }
 }
 
-unsafe fn read_slot(p: *align(32) u8) -> u8 !{unsafe} {
+unsafe fn read_slot(p: *align(32) u8) -> u8 {
     return unsafe { p[0] };
 }
 
 // GitHub issue #2281: `*p = v` stores one element and leaves the next ones.
-noinline unsafe fn put_u8(p: *align(32) u8, v: u8) !{unsafe} {
+noinline unsafe fn put_u8(p: *align(32) u8, v: u8) {
     unsafe { *p = v; }
 }
 
-noinline unsafe fn put_i16(p: *align(32) i16, v: i16) !{unsafe} {
+noinline unsafe fn put_i16(p: *align(32) i16, v: i16) {
     unsafe { *p = v; }
 }
 
-noinline unsafe fn put_small(p: *align(32) {1..<9 as u8}) !{unsafe} {
+noinline unsafe fn put_small(p: *align(32) {1..<9 as u8}) {
     unsafe { *p = 3; }
 }
 
-noinline unsafe fn put_at(p: *u8 @ place, v: u8) !{unsafe} {
+noinline unsafe fn put_at(p: *u8 @ place, v: u8) {
     unsafe { *p = v; }
 }
 
-noinline unsafe fn get_i16(p: *align(32) i16) -> i16 !{unsafe} {
+noinline unsafe fn get_i16(p: *align(32) i16) -> i16 {
     return unsafe { *p };
 }
 
-fn test_narrow_store() !{unsafe} {
+fn test_narrow_store() {
     let mut bytes: [u8; 4] align(32) = {1, 2, 3, 4};
     let mut halves: [i16; 2] align(32) = {1, 7};
     let mut small: [{1..<9 as u8}; 4] align(32) = {2, 2, 2, 2};
@@ -84,7 +84,7 @@ fn test_narrow_store() !{unsafe} {
     uart_puts("\r\n");
 }
 
-fn test_align_ptr_proof() !{unsafe} {
+fn test_align_ptr_proof() {
     let mut bufs: [u8; 128] align(32);  // SLOT_COUNT * SLOT_SIZE bytes
     zero_fill(bufs as []u8);
     for i: isize in 0..<ALIGN_SLOT_COUNT {

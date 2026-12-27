@@ -30,14 +30,14 @@ def main() -> int:
         ("borrowed evidence", backing, """
 private fn backing_exists_control(
         evidence: borrow AddressSpaceBackingExists[slot],
-        value: AddressSpaceTables) !{unsafe} {
+        value: AddressSpaceTables) {
     address_space_backing_write(evidence, value);
     address_space_backing_write(evidence, value);
 }
 """, None),
         ("write without evidence", backing, """
 private fn backing_exists_control(root: AddressSpaceRoot,
-        value: AddressSpaceTables) !{unsafe} {
+        value: AddressSpaceTables) {
     address_space_backing_write(root, value);
 }
 """, ("cannot unify", "AddressSpaceBackingExists", "AddressSpaceRoot")),

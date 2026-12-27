@@ -32,13 +32,13 @@ extern fn rv_context_swap_from_idle(word: &AtomicWord, target: usize) -> usize;
 extern fn ordinary_resume_from_irq_asm(target: usize) !{noreturn};
 extern fn kernel_stack_read_sp_riscv() -> usize;
 // Safe: it reads one register.
-inline fn context_stack_pointer() -> usize !{unsafe} {
+inline fn context_stack_pointer() -> usize {
     return unsafe { kernel_stack_read_sp_riscv() };
 }
 extern fn el1_resume_probe_run(frame_address: usize, results: *usize);
 extern fn el1_resume_probe_landing_address_asm() -> usize;
 // Safe: it gives the address of a label.
-inline fn context_landing_address() -> usize !{unsafe} {
+inline fn context_landing_address() -> usize {
     return unsafe { el1_resume_probe_landing_address_asm() };
 }
 
@@ -68,7 +68,7 @@ fn context_on(sp: usize, top: usize) -> bool {
     return sp < top && top - sp < 1024;
 }
 
-fn context_after_switch(frame_sp: usize) !{unsafe} {
+fn context_after_switch(frame_sp: usize) {
     atomic_word_store(&context_hook_frame, frame_sp);
     if (context_masked() && context_on(context_stack_pointer(), frame_sp)) {
         atomic_word_store(&context_hook_ok, 1);
@@ -77,7 +77,7 @@ fn context_after_switch(frame_sp: usize) !{unsafe} {
 
 // Where the departures to idle arrive. The first step also leaves the idle
 // context itself for the task and is resumed once the task swaps back.
-fn kernel_idle_block_reenter() !{noreturn, unsafe} {
+fn kernel_idle_block_reenter() !{noreturn} {
     if (context_masked() == false ||
             context_on(context_stack_pointer(), boot_stack_top) == false) {
         atomic_word_store(&context_idle_ok, 0);
@@ -99,7 +99,7 @@ fn context_stray() !{noreturn} {
 }
 
 // Each departure and its way back; the caller runs with interrupts open once.
-fn context_departures_ok() -> bool !{unsafe} {
+fn context_departures_ok() -> bool {
     atomic_word_store(&context_idle_ok, 1);
     atomic_word_store(&context_step, CONTEXT_STEP_SWAP);
     // Out to idle, back because idle swapped to this context.
@@ -112,7 +112,7 @@ fn context_departures_ok() -> bool !{unsafe} {
     return atomic_word_load(&context_task) == slot + 1 && atomic_word_load(&context_idle_ok) == 1;
 }
 
-fn context_frame_ok() -> bool !{unsafe} {
+fn context_frame_ok() -> bool {
     let top: usize = (&context_frame_stack[0]) as usize + 4096;
     let frame: usize = top - RISCV_TRAP_FRAME_BYTES;
     // The top of an array that only this check uses as a stack.

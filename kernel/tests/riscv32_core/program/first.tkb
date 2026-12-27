@@ -31,7 +31,7 @@ const DEEP_SUM: usize = 1142550;
 // the first fault on each.
 // The system call in the middle has the array's address, so the compiler
 // keeps the array.
-private fn deep_stack() -> usize !{unsafe} {
+private fn deep_stack() -> usize {
     let mut deep: [u8; DEEP_BYTES];
     for i: usize in 0..<DEEP_BYTES { deep[i] = (i & 0xFF) as u8; }
     if (unsafe { user_syscall(SYS_IOCTL, 0, TCGETS, (deep as *u8) as usize) } != 0) { return 0; }
@@ -40,7 +40,7 @@ private fn deep_stack() -> usize !{unsafe} {
     return sum;
 }
 
-private fn read_key(name: *u8) !{unsafe} {
+private fn read_key(name: *u8) {
     match key_read() {
         UserKey::Ended => { return; }
         UserKey::Key(received) => {
@@ -54,7 +54,7 @@ private fn read_key(name: *u8) !{unsafe} {
 }
 
 // Entry k is red 17 k, green 17 (15 - k), blue 17 (5 k modulo 16).
-private fn fb_colours(fd: usize) -> bool !{unsafe} {
+private fn fb_colours(fd: usize) -> bool {
     let mut colours: [u32; 16];
     for k: usize in 0..<16 {
         colours[k] = ((17 * k) << 16 | (17 * (15 - k)) << 8 | 17 * ((5 * k) & 15)) as u32;
@@ -67,7 +67,7 @@ private fn fb_colour(x: usize, y: usize) -> usize {
 }
 
 // The left pixel of a byte is its low half.
-private fn fb_draw(pixels: usize, width: usize, height: usize, line: usize) !{unsafe} {
+private fn fb_draw(pixels: usize, width: usize, height: usize, line: usize) {
     let mut y: usize = 0;
     while (y < height) {
         let row: *u8 = bytes_at(pixels + y * line);
@@ -82,7 +82,7 @@ private fn fb_draw(pixels: usize, width: usize, height: usize, line: usize) !{un
 }
 
 // 0, or the step that failed.
-private fn fb_picture(name: *u8) -> usize !{unsafe} {
+private fn fb_picture(name: *u8) -> usize {
     let fd: usize = fb_open();
     if (fd > 100) { return 1; }
     let mut shape: FbShape = match fb_shape(fd) {
@@ -128,7 +128,7 @@ private fn fb_picture(name: *u8) -> usize !{unsafe} {
 // The kernel's word on where this program's header table is, against the
 // table's own: its first entry describes the table. `stack` holds argc, one
 // argument, two terminators and the auxiliary vector.
-private fn header_table_found(stack: *usize) -> bool !{unsafe} {
+private fn header_table_found(stack: *usize) -> bool {
     // The auxiliary vector and the header table that the kernel left.
     for pair: usize in 0..<16 {
         if (unsafe { stack[(4 + 2 * pair) as isize] } == AT_PHDR) {
@@ -140,7 +140,7 @@ private fn header_table_found(stack: *usize) -> bool !{unsafe} {
     return false;
 }
 
-fn program_main(stack: *usize) -> usize !{unsafe} {
+fn program_main(stack: *usize) -> usize {
     if (unsafe { stack[0] } != 1 || header_table_found(stack) == false) { return 2; }
     let name: *u8 = bytes_at(unsafe { stack[1] });
     if ( deep_stack() != DEEP_SUM || single_keys() == false) { return 1; }

@@ -1,5 +1,5 @@
 // An ordinary no-frame invariant stop; the linked BL is its sole origin.
-fn invariant_stop_fixture_run() !{unsafe} {
+fn invariant_stop_fixture_run() {
     disable_irq();
     let mut phase = boot_phase_mint();
     qemu_uart_attach_bootstrap(phase);

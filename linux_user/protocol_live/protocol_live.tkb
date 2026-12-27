@@ -48,15 +48,15 @@ let mut table_seen: AtomicWord;
 let mut ring_seen: AtomicWord;
 
 // The device: every address goes to it as a number.
-fn device_slot(i: usize) -> usize !{unsafe} {
+fn device_slot(i: usize) -> usize {
     let table: *Slots = unsafe { atomic_word_load(&table_seen) as *Slots };
     return unsafe { table.all[i % 8].address };
 }
-fn device_ring() -> *Queue !{unsafe} {
+fn device_ring() -> *Queue {
     return unsafe { atomic_word_load(&ring_seen) as *Queue };
 }
-fn device_index() -> usize !{unsafe} { return unsafe { device_ring().index } as usize; }
-fn device_job(i: usize) -> usize !{unsafe} {
+fn device_index() -> usize { return unsafe { device_ring().index } as usize; }
+fn device_job(i: usize) -> usize {
     return unsafe { device_ring().jobs[i % 4].number } as usize;
 }
 
@@ -66,7 +66,7 @@ fn table_reset(s: borrow Table_Live[b, o, 8, r]) -> Table_table_reset_Raw {
 }
 fn table_reclaim(s: borrow Table_Live[b, o, 8, r]) {}
 fn ring_go(s: borrow Ring_Live[b, o, 1, r]) {}
-fn ring_kick(s: borrow Ring_Live[b, o, 1, r], bell: usize) !{unsafe} {
+fn ring_kick(s: borrow Ring_Live[b, o, 1, r], bell: usize) {
     uart_puts("bell ");
     uart_print(bell);
     uart_puts(": index ");
@@ -83,7 +83,7 @@ fn ring_reclaim(s: borrow Ring_Live[b, o, 1, r]) {}
 private region let mut slots: [Slot; 8] align(64);
 private region let mut queue: [Queue; 1] align(64);
 
-fn table_run() !{unsafe} {
+fn table_run() {
     let RegionOf(Slot)::Taken(memory) = region_of(slots) else {
         RegionOf(Slot)::Gone => { return; }
     };
@@ -135,7 +135,7 @@ fn ring_drain(live: Ring_Live[b, o, 1, r]) {
         Ring_ring_reset_Outcome::Running => { ring_drain(live); }
     }
 }
-fn ring_run() !{unsafe} {
+fn ring_run() {
     let RegionOf(Queue)::Taken(memory) = region_of(queue) else {
         RegionOf(Queue)::Gone => { return; }
     };

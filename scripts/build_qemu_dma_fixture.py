@@ -42,10 +42,10 @@ def main():
             else:
                 (target / name).symlink_to(source)
     init = kernel / "platform/qemu/init.tkb"
-    replace_once(init, "fn main() !{unsafe} {", "fn production_main() !{unsafe} {")
+    replace_once(init, "fn main() {", "fn production_main() {")
     init.write_text('use "kernel/tests/qemu/dma/virtio_blk_fixture.tkb";\n' +
                     init.read_text(encoding="ascii") +
-                    '\n#[test_only]\nfn main() !{unsafe} { dma_fixture_run(); }\n',
+                    '\n#[test_only]\nfn main() { dma_fixture_run(); }\n',
                     encoding="ascii")
     driver = kernel / "drivers/block/virtio_blk.tkb"
     submit = ("    virtio_transport_notify(VirtioDevice::Block, virtio_queue_bell_number(\n"

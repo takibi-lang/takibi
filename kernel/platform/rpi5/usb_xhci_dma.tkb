@@ -46,7 +46,7 @@ private let mut msc_data_transmit: MscDataTransmit align(64);
 private linear struct MscDmaGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
 private fn msc_dma_lock(lock: &SpinLock @ address) -> MscDmaGuard[address]
-        !{unsafe, no_handler_lock, acquires_lock_30_msc_dma, lock_guard_30_msc_dma} {
+        !{no_handler_lock, acquires_lock_30_msc_dma, lock_guard_30_msc_dma} {
     let held = spinlock_acquire(lock);
     // The guard of the same lock is inside.
     let mut guard: MscDmaGuard[address] = unsafe { { held } };
@@ -176,7 +176,7 @@ fn msc_data_put(value: sink MscDataReceiveAuthority) {
 
 // A control DATA IN TD has one final Transfer Event. On a missing event,
 // halt and reset the controller before restoring CPU ownership.
-fn xhci_receive_configuration(guard: borrow BlockDeviceGuard[&block_device_lock], length: {1..<257 as u32}) -> u32 !{unsafe} {
+fn xhci_receive_configuration(guard: borrow BlockDeviceGuard[&block_device_lock], length: {1..<257 as u32}) -> u32 {
     static_assert(sizeof(XhciControlReceive) == 256,
                   "the protected control receive extent covers the descriptor");
     match xhci_control_take() {
@@ -223,7 +223,7 @@ must_use variant MscReceiveDataResult {
 }
 
 fn msc_data_receive_once(guard: borrow BlockDeviceGuard[&block_device_lock], length: {1..<65537 as u32})
-        -> MscReceiveDataResult !{unsafe} {
+        -> MscReceiveDataResult {
     static_assert(sizeof(MscDataReceive) ==
                   MSC_MAX_TRANSFER_SECTORS * MSC_SECTOR_SIZE,
                   "the protected receive extent covers one maximal USB transfer");
@@ -260,7 +260,7 @@ fn msc_data_receive_once(guard: borrow BlockDeviceGuard[&block_device_lock], len
 
 // The CSW is always 13 bytes (USB MSC BOT 1.0, 5.2).
 fn msc_data_receive_code(guard: borrow BlockDeviceGuard[&block_device_lock], length: {1..<65537 as u32})
-        -> MscDataReceiveResult !{unsafe} {
+        -> MscDataReceiveResult {
     match msc_data_receive_once(guard, length) {
         MscReceiveDataResult::Completed(received) => {
             let code: u32 = received.status >> 24;
@@ -307,7 +307,7 @@ fn msc_received_copy_full(received: sink MscReceivedData[0],
     }
 }
 
-fn msc_csw_receive_once(guard: borrow BlockDeviceGuard[&block_device_lock]) -> MscDataReceiveResult !{unsafe} {
+fn msc_csw_receive_once(guard: borrow BlockDeviceGuard[&block_device_lock]) -> MscDataReceiveResult {
     static_assert(sizeof(MscCswReceive) >= 13,
                   "the protected CSW extent covers its transfer");
     match msc_csw_take() {
@@ -412,7 +412,7 @@ fn msc_data_out_put(value: sink MscDataTransmitAuthority) {
 }
 
 // The CBW is always 31 bytes (USB MSC BOT 1.0, 5.1).
-fn msc_cbw_send_once(guard: borrow BlockDeviceGuard[&block_device_lock]) -> MscDataReceiveResult !{unsafe} {
+fn msc_cbw_send_once(guard: borrow BlockDeviceGuard[&block_device_lock]) -> MscDataReceiveResult {
     match msc_cbw_take() {
         MscCbwTransmitAuthority::Cpu(cpu) => {
             let device = dma_begin_tx(cpu, MscCbwTransmit);
@@ -443,7 +443,7 @@ fn msc_cbw_send_once(guard: borrow BlockDeviceGuard[&block_device_lock]) -> MscD
 }
 
 // One bulk-out data stage of `length` bytes from the start of the payload.
-fn msc_data_send_once(guard: borrow BlockDeviceGuard[&block_device_lock], length: {1..<65537 as u32}) -> MscDataReceiveResult !{unsafe} {
+fn msc_data_send_once(guard: borrow BlockDeviceGuard[&block_device_lock], length: {1..<65537 as u32}) -> MscDataReceiveResult {
     match msc_data_out_take() {
         MscDataTransmitAuthority::Cpu(cpu) => {
             let device = dma_begin_tx(cpu, MscDataTransmit);

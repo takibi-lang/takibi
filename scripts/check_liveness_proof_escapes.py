@@ -86,7 +86,7 @@ def pool_payload_controls():
     """The rule refuses the shapes it exists for and admits the bound one."""
     failures = []
     for bad in ("fn leak(T: type, p: &mut Pool(T)) -> *T {",
-                "fn leak(T: type, p: &mut Pool(T),\n        o: borrow O[a]) -> &mut T !{unsafe} {",
+                "fn leak(T: type, p: &mut Pool(T),\n        o: borrow O[a]) -> &mut T {",
                 "inline fn leak(T: type) -> *IntrusiveSlot(T) {"):
         if not unbound_payload_returns([("control.tkb", bad)]):
             failures.append("control accepted an unbound payload return: %r" % bad)

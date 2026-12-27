@@ -22,7 +22,7 @@ must_use variant KernelInitStartResult {
 // image, and publish it Ready at the image's entry.
 fn kernel_init_image_publish(init: ProcessHandle,
                              pages: sink ProcessImagePages[image])
-        -> KernelInitStartResult !{unsafe} {
+        -> KernelInitStartResult {
     let mut init_slot: ProcessSlot = kernel_process_init_slot(init);
     let entry: usize = process_image_entry(pages);
     let stack: usize = process_image_stack_pointer(pages);
@@ -66,7 +66,7 @@ fn kernel_init_image_publish(init: ProcessHandle,
 // the lock a reader publishes Blocked under. A reader on another CPU can then
 // neither become Blocked between the two, nor miss the byte afterwards. The
 // lock masks interrupts, so this core never interrupts its own holder.
-fn kernel_uart_rx_isr(c: u8) !{unsafe} {
+fn kernel_uart_rx_isr(c: u8) !{locks} {
     let guard = process_run_lock();
     match kernel_process_uart_wake(guard, c as usize) {
         ProcessUartWakeResult::Missing => {}

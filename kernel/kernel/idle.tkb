@@ -25,7 +25,7 @@ use "kernel/printk/log.tkb";
 // the reenters below once it has left a process's stack for its idle stack
 // (user_entry.S, .Lidle_stack). It leaves as soon as a process this core may
 // run is Ready: every IRQ still arrives here, and each wake re-asks.
-fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
+fn kernel_idle_loop(clean: sink IdleStackClean[0]) {
     idle_stack_clean_enter(clean);
     let core_id: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
     enable_irq();
@@ -80,21 +80,21 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
 
 // GitHub issue #831: core 0's boot work is done and its boot context given
 // back; nothing is left to release.
-fn kernel_idle_boot_reenter() !{unsafe} {
+fn kernel_idle_boot_reenter() {
     idle_boot_end();
     // The idle entry has just put this CPU on its idle stack.
     kernel_idle_loop(unsafe { preempt_count_idle_reset() });
 }
 
 // An EL0 process exited with no other eligible process on this CPU.
-fn kernel_idle_exit_reenter() !{unsafe} {
+fn kernel_idle_exit_reenter() {
     kernel_process_stack_idle_complete();
     // The idle entry has just put this CPU on its idle stack.
     kernel_idle_loop(unsafe { preempt_count_idle_reset() });
 }
 
 // GitHub issue #583: a wait was published Blocked with no successor.
-fn kernel_idle_block_reenter() !{unsafe} {
+fn kernel_idle_block_reenter() {
     kernel_process_stack_idle_blocked();
     // The idle entry has just put this CPU on its idle stack.
     kernel_idle_loop(unsafe { preempt_count_idle_reset() });
@@ -102,7 +102,7 @@ fn kernel_idle_block_reenter() !{unsafe} {
 
 // GitHub issues #9 and #592: a live process was handed away -- a peer's
 // migration to core 0, or core 0 leaving a process its affinity excludes.
-fn kernel_idle_yield_reenter() !{unsafe} {
+fn kernel_idle_yield_reenter() {
     kernel_process_stack_idle_yield();
     // The idle entry has just put this CPU on its idle stack.
     kernel_idle_loop(unsafe { preempt_count_idle_reset() });
@@ -111,7 +111,7 @@ fn kernel_idle_yield_reenter() !{unsafe} {
 // Where the tick's enter (kernel_timer_tick_leave) lands. The process's
 // stack was released at IRQ entry and its state published Ready before the
 // interrupt was acknowledged, so there is nothing left to hand over.
-fn kernel_idle_tick_reenter() !{unsafe} {
+fn kernel_idle_tick_reenter() {
     // GitHub issue #638: the idle stack still holds the span the idle loop's
     // own start raised before it resumed the process (kernel_process_
     // secondary_start); like every idle entry, reset it, or the next wfi's

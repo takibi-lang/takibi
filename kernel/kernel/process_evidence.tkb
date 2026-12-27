@@ -20,7 +20,7 @@ use "kernel/kernel/process_test_evidence.tkb";
 // GitHub issue #209: how many slots could the scheduler still choose
 // between. Exited slots are excluded: they are awaiting reap, never
 // selection.
-fn kernel_process_schedulable_count() -> usize !{unsafe} {
+fn kernel_process_schedulable_count() -> usize {
     let guard = process_run_lock();
     let mut live: usize = 0;
     let mut cursor = scheduled_process_first_slot();

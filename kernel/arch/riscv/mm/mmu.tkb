@@ -67,7 +67,7 @@ fn mmu_asid_bits() -> usize {
 }
 
 // Both writes keep the root and the mode, so every address keeps its meaning.
-private inline fn sv32_asid_bits_kept() -> usize !{unsafe} {
+private inline fn sv32_asid_bits_kept() -> usize {
     let old: usize = csrr_satp();
     unsafe { csrw_satp(old | (SV32_SATP_ASID_MASK << SV32_SATP_ASID_SHIFT)); }
     let kept: usize = (csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK;
@@ -111,14 +111,14 @@ private const SV32_ENTRY_RWX: usize = 0xE;
 // Unsafe: the caller shows that `base` is a page table of the kernel, a whole page
 // in its identity-mapped RAM that nobody else writes now, and that `value` is right
 // for that entry.
-private unsafe fn sv32_entry_write(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
+private unsafe fn sv32_entry_write(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}, value: usize) {
     // The caller's condition.
     unsafe { *((base + index * 4) as *usize) = value; }
 }
 
 // Unsafe: the caller shows that `base` is a live page table, a whole page in the
 // identity-mapped RAM.
-private unsafe fn sv32_entry_read(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
+private unsafe fn sv32_entry_read(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}) -> usize {
     // The caller's condition.
     return unsafe { *((base + index * 4) as *usize) };
 }
@@ -131,7 +131,7 @@ private fn sv32_user_root_index(branch: {0..<USER_LEAF_TABLE_COUNT as usize}) ->
 }
 
 // Unsafe: the caller shows that `leaf_physical` is a live leaf table.
-unsafe fn mmu_pte_read(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize !{unsafe} {
+unsafe fn mmu_pte_read(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize {
     // The caller's condition, passed on.
     return unsafe { sv32_entry_read(leaf_physical, index) };
 }
@@ -140,7 +140,7 @@ unsafe fn mmu_pte_read(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT a
 // R/W/X clear).
 //
 // Unsafe: the caller shows that `root_physical` is a live root.
-unsafe fn mmu_user_leaf_physical(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize !{unsafe} {
+unsafe fn mmu_user_leaf_physical(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize {
     // The caller's condition, passed on.
     let entry: usize = unsafe { sv32_entry_read(root_physical, sv32_user_root_index(branch)) };
     if ((entry & (SV32_ENTRY_VALID | SV32_ENTRY_RWX)) != SV32_ENTRY_VALID) { return 0; }
@@ -214,7 +214,7 @@ private fn mmu_stack_window_leaf(va: usize) -> usize {
 //
 // Unsafe: the caller shows that `leaf_physical` is a cleared page that stays a
 // leaf table for ever.
-unsafe fn mmu_stack_window_link(index: usize, leaf_physical: usize) !{unsafe} {
+unsafe fn mmu_stack_window_link(index: usize, leaf_physical: usize) {
     if (index >= SV32_STACK_ROOT_COUNT) { return; }
     atomic_word_store(&stack_window_leaves[index], leaf_physical);
     let running: usize = csrr_satp();
@@ -232,7 +232,7 @@ unsafe fn mmu_stack_window_link(index: usize, leaf_physical: usize) !{unsafe} {
 // Built once, translation off, before the first root. The atomic accessors
 // need the MMU, so this and mmu_init_root_physical, which also builds root 0,
 // use the raw entry helpers.
-fn mmu_init_kernel_identity_tables() !{unsafe} {
+fn mmu_init_kernel_identity_tables() {
     let leaves: usize = (&kernel_identity_leaves[0]) as usize;
     let text_block: usize = (kernel_text_start >> 22) << 22;
     let stack_block: usize = mmu_stack_megapage() << 22;
@@ -255,7 +255,7 @@ fn mmu_init_kernel_identity_tables() !{unsafe} {
 // hart: the limitation at the top of this file).
 //
 // Unsafe: the caller shows that the page is its own and that no satp names it.
-unsafe fn mmu_init_root_physical(root_physical: usize) !{unsafe} {
+unsafe fn mmu_init_root_physical(root_physical: usize) {
     static_assert(SV32_USER_ROOT_FIRST + USER_LEAF_TABLE_COUNT == SV32_KERNEL_ROOT_FIRST &&
                   SV32_KERNEL_ROOT_END + SV32_STACK_ROOT_COUNT <= SV32_TABLE_ENTRY_COUNT,
                   "the kernel identity follows the user window, and the stack window it, inside the root");
@@ -309,7 +309,7 @@ private const SV32_SATP_PPN_LOW_MASK: usize = 0xFFFFF;
 //
 // Unsafe: the caller shows that root_physical is the root of a live table that
 // maps the kernel as every root does, and that asid is its number.
-unsafe fn mmu_activate_root(root_physical: usize, asid: usize) !{unsafe} {
+unsafe fn mmu_activate_root(root_physical: usize, asid: usize) {
     // The caller's condition, passed on.
     unsafe { csrw_satp(SV32_SATP_MODE_SV32 | ((asid & SV32_SATP_ASID_MASK) << SV32_SATP_ASID_SHIFT)
               | (root_physical >> 12)); }
@@ -329,7 +329,7 @@ inline fn mmu_root_table_of(root_value: usize) -> usize {
 // this hart's TLB held before and, like arm64's tlbi vmalle1, is local.
 // Unsafe: as mmu_activate_root, and the table maps the code that runs now at
 // its own address.
-unsafe fn kernel_mmu_activate(root_physical: usize, asid: usize) !{unsafe} {
+unsafe fn kernel_mmu_activate(root_physical: usize, asid: usize) {
     // The caller's condition, passed on.
     unsafe { mmu_activate_root(root_physical, asid); }
     sfence_vma();

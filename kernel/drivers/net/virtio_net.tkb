@@ -200,7 +200,7 @@ fn net_tx_submission_count() -> usize { return atomic_word_load(&virtio_net_tx_s
 #[test_only]
 fn net_tx_timeout_count() -> usize { return atomic_word_load(&virtio_net_tx_timeouts); }
 
-fn virtio_net_find() -> bool !{unsafe} {
+fn virtio_net_find() -> bool {
     return virtio_transport_present(VirtioDevice::Net) && virtio_net_irq_known();
 }
 
@@ -246,7 +246,7 @@ fn virtio_negotiate(features_low: u32) -> bool {
 
 // Queue `queue` at its descriptor table, avail ring and used ring; false when
 // the device offers fewer than QNUM entries or one of them is not free.
-private fn virtio_queue_setup(guard: borrow BlockDeviceGuard[&block_device_lock], queue: {0..<2 as usize}, used_queue: {0..<3 as usize}) -> bool !{unsafe} {
+private fn virtio_queue_setup(guard: borrow BlockDeviceGuard[&block_device_lock], queue: {0..<2 as usize}, used_queue: {0..<3 as usize}) -> bool {
     if (virtio_transport_select_queue(VirtioDevice::Net, queue as i32) < QNUM as u32) {
         return false;
     }
@@ -358,7 +358,7 @@ fn net_init() -> NetInitResult {
 // caches, so the index loaded with acquire ordering is current. It is
 // compared with the driver's shadow as the stopped core left it.
 fn kernel_net_rx_frame_pending(stopped: borrow MachineStopped[&kernel_world_stop])
-        -> NetPendingState !{unsafe} {
+        -> NetPendingState {
     if (atomic_word_load(&virtio_net_ready) == 0) { return NetPendingState::No; }
     let address: usize = atomic_word_load(&virtio_net_used_addr[0]);
     if (address == 0) { return NetPendingState::Unknown; }
@@ -622,7 +622,7 @@ private fn net_rx_read_bytes(reading: borrow NetRxReading[pb, po]) -> [const u8;
 private inline fn net_rx_retained_copy_span(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
-        start: usize, count: usize) -> UserWriteResult !{unsafe}
+        start: usize, count: usize) -> UserWriteResult
         requires init(net_rx_read_bytes(reading)[0..<start + count]) {
     return copy_to_user_span(current, range, net_rx_read_bytes(reading), start, count);
 }
@@ -637,7 +637,7 @@ inline fn net_rx_copy_to_user(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
         payload_start: usize, payload_length: usize, offset: usize, count: usize)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     let bytes = net_rx_read_bytes(reading);
     if (payload_start <= bytes.len && payload_length <= bytes.len - payload_start &&
         offset <= payload_length && count <= payload_length - offset) {

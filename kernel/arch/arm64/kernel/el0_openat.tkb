@@ -11,7 +11,7 @@
 //   program of the fixture image, which has few free blocks.
 
 inline fn el0_openat(directory: usize, path: borrow []const u8, flags: usize,
-                     mode: usize) -> usize !{unsafe} {
+                     mode: usize) -> usize {
     // Of an empty slice `last` wraps, and the first test refuses it.
     let last: usize = path.len - 1;
     if (last >= path.len || path[last] != 0) { return 0xFFFFFFFFFFFFFFDA; } // -ENOSYS

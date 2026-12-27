@@ -20,7 +20,7 @@ use "kernel/lib/atomic_word.tkb";
 
 let mut atomic_cell: AtomicWord;
 
-fn atomic_roundtrip() -> i32 !{unsafe} {
+fn atomic_roundtrip() -> i32 {
     let addr: usize = (&atomic_cell) as usize;
 
     unsafe { atomic_store_release(addr, 0x1234); }

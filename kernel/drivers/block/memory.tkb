@@ -324,7 +324,7 @@ private fn block_fault_hits(
 // the cache; the hits are counted beside it.
 fn block_read(device: KernelBlockDevice, block: usize,
               destination: borrow [u8; KERNEL_BLOCK_SIZE..])
-        -> BlockIoResult !{unsafe} {
+        -> BlockIoResult {
     if (block >= device.length / KERNEL_BLOCK_SIZE) {
         return BlockIoResult::Invalid;
     }
@@ -353,7 +353,7 @@ must_use variant BlockStampedRead { Invalid; Read(BlockStamp); }
 // block_read, and the stamp of what it read.
 fn block_read_stamped(device: KernelBlockDevice, block: usize,
                       destination: borrow [u8; KERNEL_BLOCK_SIZE..])
-        -> BlockStampedRead !{unsafe} {
+        -> BlockStampedRead {
     if (block >= device.length / KERNEL_BLOCK_SIZE) {
         return BlockStampedRead::Invalid;
     }
@@ -391,7 +391,7 @@ fn block_stamp_current(stamp: borrow &BlockStamp, device: KernelBlockDevice) -> 
 private inline fn block_read_with(slot: borrow BlockSlot[0],
                                   device: KernelBlockDevice, block: usize,
                                   destination: borrow [u8; KERNEL_BLOCK_SIZE..])
-        -> BlockIoResult !{unsafe} {
+        -> BlockIoResult {
     let mut epoch: BlockCacheEpoch = match block_read_start(slot, device, block, destination) {
         BlockReadStart::Hit => { return BlockIoResult::Ok; }
         BlockReadStart::Read(saved) => { saved }
@@ -419,7 +419,7 @@ private inline fn block_read_with(slot: borrow BlockSlot[0],
 private fn block_read_start(slot: borrow BlockSlot[0],
                            device: KernelBlockDevice, block: usize,
                            destination: borrow [u8; KERNEL_BLOCK_SIZE..])
-        -> BlockReadStart !{unsafe} {
+        -> BlockReadStart {
     match block_cache_read(slot, device.backend, block, destination) {
         BlockCacheReadResult::Hit => { return BlockReadStart::Hit; }
         BlockCacheReadResult::Miss => { }
@@ -439,7 +439,7 @@ private fn block_read_start(slot: borrow BlockSlot[0],
 fn block_read_driver(device: KernelBlockDevice, block: usize,
                      destination: borrow [u8; KERNEL_BLOCK_SIZE..],
                      phase: borrow TestDriverPhase[driver])
-        -> BlockDriverIoResult !{unsafe} {
+        -> BlockDriverIoResult {
     if (block >= device.length / KERNEL_BLOCK_SIZE) {
         return BlockDriverIoResult::Invalid;
     }
@@ -453,7 +453,7 @@ private fn block_read_driver_with(slot: borrow BlockSlot[0],
                                   device: KernelBlockDevice, block: usize,
                                   destination: borrow [u8; KERNEL_BLOCK_SIZE..],
                                   phase: borrow TestDriverPhase[driver])
-        -> BlockDriverIoResult !{unsafe} {
+        -> BlockDriverIoResult {
     let mut epoch: BlockCacheEpoch = match block_read_start(slot, device, block, destination) {
         BlockReadStart::Hit => { return BlockDriverIoResult::Ok; }
         BlockReadStart::Read(saved) => { saved }
@@ -569,7 +569,7 @@ private fn block_run_note_single(slot: borrow BlockSlot[0],
 // Read the run starting at `first` into this slot's buffer. False leaves
 // no run behind, and the caller reads the one block it wanted instead.
 private fn block_run_read(slot: borrow BlockSlot[0], device: KernelBlockDevice,
-                          first: usize) -> bool !{unsafe} {
+                          first: usize) -> bool {
     let plan: (usize, usize) = match block_run_read_start(slot, device, first) {
         BlockRunReadStart::Invalid => { return false; }
         BlockRunReadStart::Read(saved) => { saved }
@@ -599,7 +599,7 @@ private fn block_run_read_start(slot: borrow BlockSlot[0], device: KernelBlockDe
 private fn block_run_read_driver(slot: borrow BlockSlot[0],
                                  device: KernelBlockDevice, first: usize,
                                  phase: borrow TestDriverPhase[driver])
-        -> BlockDriverIoResult !{unsafe} {
+        -> BlockDriverIoResult {
     let plan: (usize, usize) = match block_run_read_start(slot, device, first) {
         BlockRunReadStart::Invalid => { return BlockDriverIoResult::Invalid; }
         BlockRunReadStart::Read(saved) => { saved }
@@ -636,7 +636,7 @@ private fn block_run_publish(slot: borrow BlockSlot[0], device: KernelBlockDevic
 private fn block_run_transfer_locked(
         guard: borrow BlockDeviceGuard[&block_device_lock],
         slot: borrow BlockSlot[0], device: KernelBlockDevice,
-        first: usize, count: usize) -> bool !{unsafe} {
+        first: usize, count: usize) -> bool {
     if (block_fault_hits(guard, false)) { return false; }
     if (device.backend == 1) {
         if (count > BLOCK_RUN_BLOCKS) { return false; }
@@ -681,7 +681,7 @@ private fn block_run_transfer_locked(
 private fn block_run_from_store(
         guard: borrow BlockDeviceGuard[&block_device_lock],
         slot: borrow BlockSlot[0], device: KernelBlockDevice,
-        first: usize, count: usize) -> bool !{unsafe} {
+        first: usize, count: usize) -> bool {
     for offset: usize in 0..<BLOCK_RUN_BLOCKS {
         if (offset < count) {
             let base: usize = offset * KERNEL_BLOCK_SIZE;
@@ -698,7 +698,7 @@ private fn block_run_from_store(
 private fn block_run_note_device_read(
         guard: borrow BlockDeviceGuard[&block_device_lock],
         slot: borrow BlockSlot[0], device: KernelBlockDevice,
-        first: usize, offset: {0..<BLOCK_RUN_BLOCKS as usize}) !{unsafe} {
+        first: usize, offset: {0..<BLOCK_RUN_BLOCKS as usize}) {
     let base: usize = offset * KERNEL_BLOCK_SIZE;
     block_store_fill(guard, device.backend, first + offset,
                      block_run_data[slot.index].bytes[base..<base + KERNEL_BLOCK_SIZE]);
@@ -720,7 +720,7 @@ fn block_run_hit_total() -> usize {
 
 fn block_write(device: KernelBlockDevice, block: usize,
                source: borrow [u8; KERNEL_BLOCK_SIZE..])
-        -> BlockIoResult !{unsafe} {
+        -> BlockIoResult {
     if (block >= device.length / KERNEL_BLOCK_SIZE) {
         return BlockIoResult::Invalid;
     }
@@ -740,7 +740,7 @@ fn block_write(device: KernelBlockDevice, block: usize,
 
 // A write that went around block_write -- usb_provision_rootfs's batched
 // USB path -- retires every cached copy, counted as this slot's writes.
-fn block_forget_all() !{unsafe} {
+fn block_forget_all() {
     let slot: BlockSlot[0] = block_slot_acquire();
     let guard = block_device_take(slot);
     block_store_drop_all(guard);
@@ -764,7 +764,7 @@ private fn block_read_device_driver(slot: borrow BlockSlot[0],
                                     device: KernelBlockDevice, block: usize,
                                     destination: borrow [u8; KERNEL_BLOCK_SIZE..],
                                     phase: borrow TestDriverPhase[driver])
-        -> BlockDriverIoResult !{unsafe} {
+        -> BlockDriverIoResult {
     let guard = match block_device_try_take() {
         BlockDeviceTry::Busy => {
             return BlockDriverIoResult::Busy;
@@ -794,7 +794,7 @@ private fn block_read_device_locked(
         slot: borrow BlockSlot[0],
         guard: borrow BlockDeviceGuard[&block_device_lock],
         device: KernelBlockDevice, block: usize,
-        destination: borrow [u8; KERNEL_BLOCK_SIZE..]) -> BlockIoResult !{unsafe} {
+        destination: borrow [u8; KERNEL_BLOCK_SIZE..]) -> BlockIoResult {
     if (block >= device.length / KERNEL_BLOCK_SIZE) {
         return BlockIoResult::Invalid;
     }
@@ -826,7 +826,7 @@ private fn block_write_device_locked(
         slot: borrow BlockSlot[0],
         guard: borrow BlockDeviceGuard[&block_device_lock],
         device: KernelBlockDevice, block: usize,
-        source: borrow [u8; KERNEL_BLOCK_SIZE..]) -> BlockIoResult !{unsafe} {
+        source: borrow [u8; KERNEL_BLOCK_SIZE..]) -> BlockIoResult {
     if (block >= device.length / KERNEL_BLOCK_SIZE) {
         return BlockIoResult::Invalid;
     }

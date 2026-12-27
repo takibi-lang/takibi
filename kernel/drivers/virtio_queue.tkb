@@ -173,7 +173,7 @@ must_use variant VirtioQueueStart {
 
 // The queue emptied and handed to the device; NotIdle when it is not here.
 fn virtio_queue_go(guard: borrow BlockDeviceGuard[&block_device_lock],
-        queue: {0..<3 as usize}) -> VirtioQueueStart !{unsafe} {
+        queue: {0..<3 as usize}) -> VirtioQueueStart {
     let Place::Full(held) = place_take(guard, virtio_queue_slots[queue].held) else {
         Place::Empty => { return VirtioQueueStart::NotIdle; }
     };
@@ -291,7 +291,7 @@ fn virtio_queue_offered(guard: borrow BlockDeviceGuard[&block_device_lock],
 }
 
 private inline fn virtio_queue_reset_confirmed(reset: borrow VirtioBlockReset[0])
-        -> VirtioQueueResetConfirmation[&block_device_lock] !{unsafe} {
+        -> VirtioQueueResetConfirmation[&block_device_lock] {
     // The device was reset, so it uses neither the table nor the ring.
     let mut confirmed: VirtioQueueResetConfirmation[&block_device_lock] = unsafe { { 1 } };
     return confirmed;

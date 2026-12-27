@@ -35,7 +35,7 @@ must_use variant IrqResume {
 
 // GitHub issue #932: this core's tick, counted from timer_irq_handler on
 // every core, core 0 included.
-fn kernel_tick_note() !{unsafe} {
+fn kernel_tick_note() {
     if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_TICK); }
     let raw_core: usize = cpu_id();
     if (raw_core >= KERNEL_MAX_CORES) { return; }
@@ -46,7 +46,7 @@ fn kernel_tick_note() !{unsafe} {
 // one body; kernel_tick then runs the scheduling half. Rearm, count, wake,
 // profile, busy-worker note: each is this core's own and costs one load or
 // compare when there is nothing to do.
-fn timer_irq_handler() !{interrupt, unsafe} {
+fn timer_irq_handler() !{interrupt} {
     timer_tick_rearm();
     kernel_tick_note();
     // GitHub issue #829: this core's own tick-wake list -- the deadline and
@@ -92,7 +92,7 @@ private fn kernel_tick_switch(frame: borrow FrameRef[process, ExceptionLevel::El
 // constant, whose assertions then name every site. The one exception is the
 // window of kernel/kernel/el1_preempt_scenario.tkb (#638 stage 8).
 fn kernel_tick(frame: sink FrameRef[process, level])
-        -> TimerSwitch !{interrupt, unsafe} {
+        -> TimerSwitch !{interrupt} {
     // GitHub issue #774: the timer was rearmed by the platform's
     // irq_timer_clear, which consumed the tick's claim before this call.
     let frequency: u64 = counter_frequency();
@@ -144,7 +144,7 @@ fn kernel_tick(frame: sink FrameRef[process, level])
 //
 // Unsafe: the caller shows that `switch` is what this tick's schedule answered and
 // that the interrupt is acknowledged: ToIdle abandons this stack.
-unsafe fn kernel_timer_tick_leave(switch: TimerSwitch) -> IrqResume !{interrupt, unsafe} {
+unsafe fn kernel_timer_tick_leave(switch: TimerSwitch) -> IrqResume !{interrupt} {
     match switch {
         TimerSwitch::Resume(frame) => { return IrqResume::Exception(frame); }
         TimerSwitch::Ordinary(target) => { return IrqResume::Ordinary(target); }

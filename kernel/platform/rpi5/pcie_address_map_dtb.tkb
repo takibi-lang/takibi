@@ -7,7 +7,7 @@ must_use variant Rpi5PcieAddressMapDtbResult {
 }
 
 fn rpi5_pcie_address_map_apply_boot_dtb(phase: borrow BootPhase[boot])
-        -> Rpi5PcieAddressMapDtbResult !{unsafe} {
+        -> Rpi5PcieAddressMapDtbResult {
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_pcie_address_map(
             dtb, bs"brcm,bcm2712-pcie", RPI5_PCIE2_BASE) {

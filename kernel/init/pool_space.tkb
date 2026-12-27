@@ -26,7 +26,7 @@ private fn kernel_pool_space_row(name: *u8, object_bytes: usize,
     kernel_boot_log("\n");
 }
 
-fn kernel_pool_space_report(phase: *u8) !{unsafe} {
+fn kernel_pool_space_report(phase: *u8) {
     kernel_boot_log("pool space: begin="); kernel_boot_log(phase);
     kernel_boot_log("\n");
     let (chunks, capacity, live, bytes, stride, chunk_bytes) =

@@ -4,7 +4,7 @@
 // Current limitations (2026-12-26):
 // - The kernel's side is trusted, as in el0_write.tkb.
 
-inline fn el0_sigmask_set(how: usize, set: borrow [const u8; 8..]) -> usize !{unsafe} {
+inline fn el0_sigmask_set(how: usize, set: borrow [const u8; 8..]) -> usize {
     // The set's 8 bytes lie in the slice; nothing is written back.
     return unsafe { svc5(135, how, set as *u8 as usize, 0, 8, 0) };
 }

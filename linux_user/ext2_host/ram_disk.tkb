@@ -46,10 +46,10 @@ fn ram_disk_backing_claim() {
         }
     }
 }
-fn ram_disk_storage() -> *RamDisk !{unsafe} {
+fn ram_disk_storage() -> *RamDisk {
     return unsafe { atomic_word_load(&ram_disk_backing_address) as *RamDisk };
 }
-fn ram_disk_bytes() -> [u8; KERNEL_EXT2_IMAGE_LEN..] !{unsafe} {
+fn ram_disk_bytes() -> [u8; KERNEL_EXT2_IMAGE_LEN..] {
     return unsafe { ram_disk_storage().bytes as [u8; KERNEL_EXT2_IMAGE_LEN..] };
 }
 let mut ram_disk_writes: AtomicWord;

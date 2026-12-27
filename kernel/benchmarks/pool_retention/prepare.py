@@ -42,7 +42,7 @@ def instrument(text, retain):
         body = replace_once(body, anchor, f'RegionGrow({ty})::Grown => {{\n                    {prefix}_grows = {prefix}_grows + 1;\n                    {prefix}_grow_ticks = {prefix}_grow_ticks + ((counter_read() - started) as usize);\n                    return true;\n                }}')
         text = text[:start]+body+text[stop:]
         text += f'''
-private fn {prefix}_report(phase: *u8) !{{unsafe}} {{
+private fn {prefix}_report(phase: *u8) {{
     let guard = {pool}_pool_lock(&{pool}_pool);
     let grows: usize = {prefix}_grows;
     let shrinks: usize = {prefix}_shrinks;
@@ -63,7 +63,7 @@ private fn {prefix}_report(phase: *u8) !{{unsafe}} {{
     kernel_boot_log("\\n");
 }}
 '''
-    return text+'\nfn retention_report(phase: *u8) !{unsafe} {\n    retention_fd_block_report(phase);\n    retention_object_report(phase);\n}\n'
+    return text+'\nfn retention_report(phase: *u8) {\n    retention_fd_block_report(phase);\n    retention_object_report(phase);\n}\n'
 
 
 def main():

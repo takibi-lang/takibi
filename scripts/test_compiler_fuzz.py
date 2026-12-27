@@ -65,7 +65,7 @@ class ExecutionControls(unittest.TestCase):
     def test_violation_fails_although_the_result_is_right(self):
         # The write ends the borrow that is used after it (B1). The compiler
         # does not refuse that for a raw pointer; the interpreter reports it.
-        source = fuzz.OBSERVE + """fn fuzz_entry(x: i32) -> i32 !{unsafe} {
+        source = fuzz.OBSERVE + """fn fuzz_entry(x: i32) -> i32 {
     let mut a: [i32; 2] = {1, 2};
     let p: *i32 = &a[0];
     a[0] = 5;

@@ -25,7 +25,7 @@ use "kernel/printk/number.tkb";
 // although nothing was wrong (the #851 shape). Four ticks of core 1 are the
 // same sixteenth of a second while core 1 runs and do not elapse while it
 // does not; the window's ten-second wall backstop still ends a dead core.
-fn irq_count_fixture() !{logs, unsafe} {
+fn irq_count_fixture() !{logs} {
     let core: {0..<KERNEL_MAX_CORES as usize} = 1;
     let raw_number: usize = IRQ_TEST_IPI;
     if (raw_number >= IRQ_COUNT_BANKED) { return; }

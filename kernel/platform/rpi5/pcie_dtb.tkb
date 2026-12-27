@@ -11,7 +11,7 @@ must_use variant Rpi5PcieDtbResult {
     Applied(usize);
 }
 
-fn rpi5_pcie2_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5PcieDtbResult !{unsafe} {
+fn rpi5_pcie2_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5PcieDtbResult {
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(dtb, bs"brcm,bcm2712-pcie") {
         FdtDeviceRegionResult::Invalid => {

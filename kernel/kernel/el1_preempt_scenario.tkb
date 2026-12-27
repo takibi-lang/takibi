@@ -68,7 +68,7 @@ private let mut el1_position_probe_blocked: AtomicWord;
 private let mut el1_position_probe_core: AtomicWord;
 
 #[test_only]
-fn el1_position_probe_arm(pid: usize) !{unsafe} {
+fn el1_position_probe_arm(pid: usize) {
     preempt_off (cpu) { atomic_word_store(&el1_position_probe_core, cpu_here_index(cpu)); }
     atomic_word_store(&el1_position_probe_blocked, 0);
     atomic_word_store(&el1_position_probe_waiter, pid);
@@ -214,7 +214,7 @@ fn el1_preempt_real_cross_read() -> usize {
 
 // Zero once, on the return that installs the frame the tick chose: the tick
 // had the proof, and gave it up where it switched.
-fn el1_preempt_switch_take(frame_sp: usize) -> PreemptCount !{unsafe} {
+fn el1_preempt_switch_take(frame_sp: usize) -> PreemptCount {
     let mut taken: bool = false;
     preempt_off (cpu) {
         if (atomic_word_load_relaxed(&el1_switch_pending[cpu].frame_sp) == frame_sp) {

@@ -42,7 +42,7 @@ struct Node[p: addr] {
 private linear view NodeGuard[lock: addr];
 private let mut nodes: IntrusivePool(Node[&nodes]);
 
-fn node_lock(m: *i32 @ address) -> NodeGuard[address] !{unsafe} {
+fn node_lock(m: *i32 @ address) -> NodeGuard[address] {
     // One thread runs, so the lock is only a name.
     return unsafe { view NodeGuard[address] };
 }
@@ -56,7 +56,7 @@ fn link_was_occupied(l: Place(exists a: usize. IntrusiveOwner[&nodes, a])) -> bo
     }
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     page_allocator_init();
     intrusive_pool_init(&nodes);
     uart_puts("pool_container\n");

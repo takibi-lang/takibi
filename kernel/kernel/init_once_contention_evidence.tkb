@@ -32,12 +32,12 @@ private let mut init_once_probe_served: PeerTally;
 private let mut init_once_probe_naive_complete: AtomicWord;
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn init_once_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn init_once_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&init_once_probe_armed) == 1 &&
            peer_tally_count(&init_once_probe_served, cpu) != atomic_word_load(&init_once_probe_sequence);
 }
 
-private fn init_once_probe_wait_release() !{unsafe} {
+private fn init_once_probe_wait_release() {
     atomic_word_fetch_add(&init_once_probe_arrived, 1);
     while (atomic_word_load(&init_once_probe_release) == 0 &&
            atomic_word_load(&init_once_probe_armed) == 1) { }
@@ -54,7 +54,7 @@ private fn init_once_probe_locked_attempt() -> usize {
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn init_once_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn init_once_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (peer_tally_is_peer(&init_once_probe_won, cpu) == false) { return; }
     let sequence: usize = atomic_word_load(&init_once_probe_sequence);
     if (peer_tally_count(&init_once_probe_served, cpu) == sequence) { return; }
@@ -78,7 +78,7 @@ fn init_once_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{un
 
 // Every online core at the release point, each peer's wait bounded by its
 // own ticks.
-private fn init_once_probe_wait_arrived(online: usize) -> bool !{unsafe} {
+private fn init_once_probe_wait_arrived(online: usize) -> bool {
     for cpu: usize in 1..<KERNEL_MAX_CORES {
         if (cpu < online) {
             let mut window = peer_tick_window_policy(cpu, PeerTickPolicy::Arrival);
@@ -90,7 +90,7 @@ private fn init_once_probe_wait_arrived(online: usize) -> bool !{unsafe} {
     return atomic_word_load(&init_once_probe_arrived) >= online;
 }
 
-private fn init_once_probe_prepare(phase: usize, online: usize) !{unsafe} {
+private fn init_once_probe_prepare(phase: usize, online: usize) {
     atomic_word_store(&init_once_probe_phase, phase);
     atomic_word_store(&init_once_probe_arrived, 0);
     atomic_word_store(&init_once_probe_release, 0);
@@ -100,7 +100,7 @@ private fn init_once_probe_prepare(phase: usize, online: usize) !{unsafe} {
     atomic_word_fetch_add(&init_once_probe_arrived, 1);
 }
 
-private fn init_once_probe_abandon(stage: *u8) !{unsafe} {
+private fn init_once_probe_abandon(stage: *u8) {
     atomic_word_store(&init_once_probe_armed, 0);
     atomic_word_store(&init_once_probe_release, 1);
     kernel_boot_log("network init contention stage: ");
@@ -108,12 +108,12 @@ private fn init_once_probe_abandon(stage: *u8) !{unsafe} {
     kernel_boot_log("\n");
 }
 
-private fn init_once_probe_winners() -> usize !{unsafe} {
+private fn init_once_probe_winners() -> usize {
     return peer_tally_count(&init_once_probe_won, 0) +
            peer_tally_peers_sum(&init_once_probe_won);
 }
 
-fn init_once_contention_probe() -> bool !{unsafe} {
+fn init_once_contention_probe() -> bool {
     static_assert(KERNEL_ACTIVE_CORES >= 2,
                   "init-once contention evidence requires one peer");
     let online: usize = kernel_online_core_count();

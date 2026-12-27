@@ -102,7 +102,7 @@ private let mut fake_last_generation: AtomicWord;
 
 struct cpu_authority FakeCpu { private id: {0..<1 as usize}; }
 // One thread runs, on CPU 0.
-private(report_uart) fn preempt_off_enter() -> FakeCpu !{unsafe} { let mut cpu: FakeCpu = unsafe { { 0 } }; return cpu; }
+private(report_uart) fn preempt_off_enter() -> FakeCpu { let mut cpu: FakeCpu = unsafe { { 0 } }; return cpu; }
 private(report_uart) fn preempt_off_exit() {}
 // The real provider holds its lock, which masks interrupts, around what is
 // below. A host program takes none, so this only says so to the compiler:
@@ -121,7 +121,7 @@ must_use variant PageAllocResult {
 }
 
 fn page_owner_new(index: {0..<PAGE_COUNT as usize},
-                  generation: usize @ page) -> PageOwner[page] !{unsafe} {
+                  generation: usize @ page) -> PageOwner[page] {
     // The caller took this page off the free list.
     let mut owner: PageOwner[page] = unsafe { { index, generation } };
     return owner;
@@ -180,7 +180,7 @@ fn page_alloc(owner: PageOwnerTag) -> PageAllocResult {
     }
 }
 
-fn page_physical_address(owner: borrow PageOwner[page]) -> usize !{unsafe} {
+fn page_physical_address(owner: borrow PageOwner[page]) -> usize {
     let base: usize = unsafe { (fake_pages as *u8) as usize };
     return base + owner.index * PAGE_SIZE;
 }
@@ -201,7 +201,7 @@ fn page_owner_transfer_index(owner: sink PageOwner[page])
 //
 // Unsafe, as in the real provider: the caller shows that it holds this page and
 // does not use it after this.
-unsafe fn page_transferred_release_physical(physical: usize) !{unsafe} {
+unsafe fn page_transferred_release_physical(physical: usize) {
     fake_irq_mask();
     preempt_off (cpu) {
         let base: usize = unsafe { (fake_pages as *u8) as usize };
@@ -231,7 +231,7 @@ unsafe fn page_transferred_release_physical(physical: usize) !{unsafe} {
 // Mirrors kernel/mm/page.tkb's page_bytes: the page's own storage as a
 // length-refined slice branded to the page it came from, so a caller
 // cannot pass one page's owner and another page's bytes.
-fn page_bytes(owner: borrow PageOwner[page]) -> [u8; PAGE_SIZE..] @ page !{unsafe} {
+fn page_bytes(owner: borrow PageOwner[page]) -> [u8; PAGE_SIZE..] @ page {
     let start: usize = owner.index * PAGE_SIZE;
     return unsafe { fake_pages[start..<start + PAGE_SIZE] };
 }
@@ -250,7 +250,7 @@ fn page_allocator_live_count() -> usize {
 // through this before dereferencing a header inside it, so a stand-in
 // that answered loosely would let the prototype pass a check the kernel
 // fails.
-fn page_owner_tag_at(address: usize) -> PageOwnerTag !{unsafe} {
+fn page_owner_tag_at(address: usize) -> PageOwnerTag {
     fake_irq_mask();
     preempt_off (cpu) {
         let base: usize = unsafe { (fake_pages as *u8) as usize };
@@ -381,7 +381,7 @@ private fn fake_page_run_alloc(count: usize, align_pages: usize,
     }
 }
 
-fn page_run_physical_address(owner: borrow PageRunOwner[run]) -> usize !{unsafe} {
+fn page_run_physical_address(owner: borrow PageRunOwner[run]) -> usize {
     let base: usize = unsafe { (fake_pages as *u8) as usize };
     return base + owner.index * PAGE_SIZE;
 }
@@ -412,8 +412,7 @@ fn page_run_free(owner: sink PageRunOwner[run]) {
 //
 // Unsafe, as there: the caller shows that it holds the run and uses none of it
 // after this.
-unsafe fn page_run_transferred_release_physical(physical: usize, count: usize)
-        !{unsafe} {
+unsafe fn page_run_transferred_release_physical(physical: usize, count: usize) {
     let base: usize = unsafe { (fake_pages as *u8) as usize };
     let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;
     if (physical < base || physical >= base + pool_bytes ||
@@ -423,7 +422,7 @@ unsafe fn page_run_transferred_release_physical(physical: usize, count: usize)
     fake_page_run_release((physical - base) / PAGE_SIZE, count);
 }
 
-private fn fake_page_run_release(start: usize, count: usize) !{unsafe} {
+private fn fake_page_run_release(start: usize, count: usize) {
     fake_irq_mask();
     preempt_off (cpu) {
         for i: usize in 0..<PAGE_COUNT {

@@ -32,7 +32,7 @@ fn extent_drop(x: sink Extent[c, o, n]) { places_keep(x.pages); }
 // across the take and the put, GitHub issue #755); a second take while it is out finds
 // the element Empty. Answers what was written, or 0.
 fn page_cycle(pages: borrow places(Page)[b, n], i: usize, value: usize)
-        -> usize !{unsafe} {
+        -> usize {
     if (i < places_count(pages)) {
         match place_take(pages[i]) {
             Place::Empty => { return 0; }
@@ -58,7 +58,7 @@ fn page_cycle(pages: borrow places(Page)[b, n], i: usize, value: usize)
 
 // Lend extent j and cycle its page i.
 fn extent_page_cycle(extents: borrow slots(Extent)[b, n], j: usize @ m,
-                     i: usize @ k, value: usize) -> usize !{unsafe} {
+                     i: usize @ k, value: usize) -> usize {
     let mut seen: usize = 0;
     if (j < places_count(extents)) {
         match place_borrow(extents[j]) {
@@ -70,7 +70,7 @@ fn extent_page_cycle(extents: borrow slots(Extent)[b, n], j: usize @ m,
 }
 
 fn store_extent(extents: borrow slots(Extent)[b, n], j: usize @ m,
-                x: sink Extent[c, o, p]) -> bool !{unsafe} {
+                x: sink Extent[c, o, p]) -> bool {
     if (j < places_count(extents)) {
         match place_put(extents[j], x) {
             Place::Empty => { return true; }
@@ -81,7 +81,7 @@ fn store_extent(extents: borrow slots(Extent)[b, n], j: usize @ m,
     return false;
 }
 
-fn test_place_array() !{unsafe} {
+fn test_place_array() {
     let RegionOf(Page)::Taken(low) = region_of(low_pages) else {
         RegionOf(Page)::Gone => { return; }
     };
@@ -153,7 +153,7 @@ fn frame_owner_new(f: sink region(Frame)[c, 1], g: usize @ page) -> FrameOwner[p
 }
 
 fn frame_alloc(arr: borrow places(Frame)[b, n], first: usize)
-        -> FrameAlloc !{unsafe} {
+        -> FrameAlloc {
     match places_take_run(arr, first, 1) {
         PlaceRun(Frame)::Out => { return FrameAlloc::Out; }
         PlaceRun(Frame)::Taken(f) => { return FrameAlloc::Got(frame_owner_new(f, first)); }
@@ -161,24 +161,22 @@ fn frame_alloc(arr: borrow places(Frame)[b, n], first: usize)
 }
 
 // 1 when stored, 0 when it came back Foreign.
-fn frame_give(arr: borrow places(Frame)[b, n], f: sink region(Frame)[c, m]) -> usize
-        !{unsafe} {
+fn frame_give(arr: borrow places(Frame)[b, n], f: sink region(Frame)[c, m]) -> usize {
     match places_put_back(arr, f) {
         PlaceBack(Frame)::Stored => { return 1; }
         PlaceBack(Frame)::Foreign(back) => { region_release(back); return 0; }
     }
 }
 
-fn frame_free(arr: borrow places(Frame)[b, n], o: sink FrameOwner[page]) -> usize
-        !{unsafe} {
+fn frame_free(arr: borrow places(Frame)[b, n], o: sink FrameOwner[page]) -> usize {
     return frame_give(arr, o.frame);
 }
 
-fn frame_write(o: borrow FrameOwner[page], value: u8) !{unsafe} {
+fn frame_write(o: borrow FrameOwner[page], value: u8) {
     region_at(o.frame, 0).bytes[5] = value;
 }
 
-fn test_put_back() !{unsafe} {
+fn test_put_back() {
     // This phase forges permissions over the array on purpose, so the
     // array is not a region backing global (whose name has no use besides
     // its claim, #720): the array and the forgeries both come from the
@@ -333,7 +331,7 @@ fn test_borrow_index_name() {
     places_keep(a);
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     test_place_array();
     test_put_back();
     test_borrow_index_name();

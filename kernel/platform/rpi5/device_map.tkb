@@ -37,7 +37,7 @@ fn rpi5_boot_config_seed(phase: borrow BootPhase[boot]) {
 }
 
 // The console's window before the DTB has been checked.
-fn rpi5_uart_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
+fn rpi5_uart_attach_bootstrap(phase: borrow BootPhase[boot]) {
     // The board's own window.
     match unsafe { rpi5_uart_attach_window(phase, RPI5_RP1_UART0_BASE, RPI5_RP1_UART0_WINDOW_BYTES) } {
         Rpi5Attach::Attached => {}
@@ -50,7 +50,7 @@ fn rpi5_uart_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
 //
 // Unsafe: the caller shows that this is the window of that device, which only
 // its handle reaches.
-unsafe fn rpi5_uart_attach_window(phase: borrow BootPhase[boot], base: usize, bytes: usize) -> Rpi5Attach !{unsafe} {
+unsafe fn rpi5_uart_attach_window(phase: borrow BootPhase[boot], base: usize, bytes: usize) -> Rpi5Attach {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&uart, window) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
@@ -64,7 +64,7 @@ unsafe fn rpi5_uart_attach_window(phase: borrow BootPhase[boot], base: usize, by
 // The fixed RP1 BAR assignment is checked against the boot DTB before
 // networking starts. Attach before the GIC can dispatch a retained GEM IRQ;
 // net_init is too late for initializing an interrupt handler's handle.
-fn rpi5_gem_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
+fn rpi5_gem_attach_bootstrap(phase: borrow BootPhase[boot]) {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(RP1_GEM_BASE, 0x4000) } else {};
     match io_handle_attach(&gem, window) {
         IoAttach::Attached => {}
@@ -101,7 +101,7 @@ fn rpi5_gem_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
 // pcie2, its SERDES calibration reset and bcm_reset, at the bases the
 // boot DTB readers left (the board's addresses, or DTB reg entries already
 // compared with them and checked for these sizes). Before pcie2_init.
-fn rpi5_pcie_windows_attach(phase: borrow BootPhase[boot]) !{unsafe} {
+fn rpi5_pcie_windows_attach(phase: borrow BootPhase[boot]) {
     let RegionBytes::Assumed(bridge) =
         unsafe { region_bytes_assume(boot_once_get(&rpi5_pcie2_base), 0x9310) } else {};
     match io_handle_attach(&pcie2, bridge) {
@@ -127,7 +127,7 @@ fn rpi5_pcie_windows_attach(phase: borrow BootPhase[boot]) !{unsafe} {
 //
 // Unsafe: the caller shows that this is the window of that device, which only
 // its handle reaches.
-unsafe fn rpi5_avs_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach !{unsafe} {
+unsafe fn rpi5_avs_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach {
     let RegionBytes::Assumed(window) =
         unsafe { region_bytes_assume(base, sizeof(Rpi5AvsMonitorRegs)) } else {};
     match io_handle_attach(&rpi5_avs_monitor, window) {
@@ -141,7 +141,7 @@ unsafe fn rpi5_avs_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Att
 //
 // Unsafe: the caller shows that this is the window of that device, which only
 // its handle reaches.
-unsafe fn rpi5_mailbox_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach !{unsafe} {
+unsafe fn rpi5_mailbox_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach {
     let RegionBytes::Assumed(window) =
         unsafe { region_bytes_assume(base, sizeof(Rpi5MailboxRegs)) } else {};
     match io_handle_attach(&rpi5_mailbox, window) {
@@ -155,7 +155,7 @@ unsafe fn rpi5_mailbox_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi
 //
 // Unsafe: the caller shows that this is the window of that device, which only
 // its handle reaches.
-unsafe fn rpi5_system_timer_attach(phase: borrow BootPhase[boot], base: usize, bytes: usize) -> Rpi5Attach !{unsafe} {
+unsafe fn rpi5_system_timer_attach(phase: borrow BootPhase[boot], base: usize, bytes: usize) -> Rpi5Attach {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&rpi5_system_timer, window) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
@@ -174,7 +174,7 @@ unsafe fn rpi5_system_timer_attach(phase: borrow BootPhase[boot], base: usize, b
 // and is aligned (xhci_place_blocks), and only then makes a window for each
 // block at the base the controller reported. A block outside the window is
 // the only refusal; it is named, with the offset read, before the stop.
-fn rpi5_xhci_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
+fn rpi5_xhci_attach_bootstrap(phase: borrow BootPhase[boot]) {
     let RegionBytes::Assumed(cap_window) = unsafe { region_bytes_assume(
         RP1_USBHOST0_BASE, sizeof(XhciCapabilityRegs)) } else {};
     match io_handle_attach(&rp1_xhci_cap, cap_window) {
@@ -240,7 +240,7 @@ fn rpi5_xhci_refuse(register: borrow []const u8, offset: u32) {
 // Unsafe: the caller shows that these are the windows of that device, which only
 // its handles reach.
 unsafe fn rpi5_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_bytes: usize,
-                   cpu_base: usize, cpu_bytes: usize) -> Rpi5Attach !{unsafe} {
+                   cpu_base: usize, cpu_bytes: usize) -> Rpi5Attach {
     let RegionBytes::Assumed(dist) = unsafe { region_bytes_assume(dist_base, dist_bytes) } else {};
     match io_handle_attach(&gicd, dist) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
@@ -258,7 +258,7 @@ unsafe fn rpi5_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_
 
 // Unsafe: the caller shows that this is the window of that device, which only
 // its handle reaches.
-unsafe fn rpi5_mip0_attach(phase: borrow BootPhase[boot], base: usize, bytes: usize) -> Rpi5Attach !{unsafe} {
+unsafe fn rpi5_mip0_attach(phase: borrow BootPhase[boot], base: usize, bytes: usize) -> Rpi5Attach {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&mip0, window) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
@@ -280,7 +280,7 @@ const RP1_MSIX_CFG_SET_BYTES: usize = 64 * 4;
 // Every RPi5 interrupt-path window at the board's known addresses, before
 // any DTB has been read. Halts if one cannot be attached: no interrupt
 // could be routed.
-fn rpi5_irq_windows_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
+fn rpi5_irq_windows_attach_bootstrap(phase: borrow BootPhase[boot]) {
     // The board's own windows.
     match unsafe { rpi5_gic_attach(phase, RPI5_GICD_BASE, 0x1000, RPI5_GICC_BASE, 0x2000) } {
         Rpi5Attach::Attached => {}

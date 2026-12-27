@@ -43,7 +43,7 @@ private let mut page_probe_tally: PeerTally;
 private let mut page_probe_overlap: AtomicWord;
 
 // Take one page and give it straight back. Every online core runs this.
-private fn page_probe_cycle() -> bool !{allocates, unsafe} {
+private fn page_probe_cycle() -> bool !{allocates} {
     match page_alloc(PageOwnerTag::UserPage) {
         PageAllocResult::OutOfMemory => {
             // Memory is plentiful, so a refusal fails the probe: disarmed,
@@ -60,13 +60,13 @@ private fn page_probe_cycle() -> bool !{allocates, unsafe} {
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn page_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn page_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&page_probe_armed) == 1 &&
            peer_tally_count(&page_probe_tally, cpu) < PAGE_CONTENTION_ROUNDS;
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn page_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{allocates, unsafe} {
+fn page_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{allocates} {
     if (peer_tally_is_peer(&page_probe_tally, cpu) == false) { return; }
     peer_tally_enter(&page_probe_tally, cpu);
     // Complete one cycle, then WAIT for the primary to have started.
@@ -93,7 +93,7 @@ fn page_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{allocat
 }
 
 private fn page_contention_report(stage: *u8, baseline: usize,
-                                  doubles_before: usize) !{unsafe} {
+                                  doubles_before: usize) {
     kernel_boot_log("page contention stage: ");
     kernel_boot_log(stage);
     kernel_boot_log("\n");
@@ -108,7 +108,7 @@ private fn page_contention_report(stage: *u8, baseline: usize,
     kernel_boot_log("\n");
 }
 
-fn page_contention_probe() -> bool !{allocates, unsafe} {
+fn page_contention_probe() -> bool !{allocates} {
     let baseline: usize = page_allocator_live_count();
     let doubles_before: usize = page_allocator_double_free_count();
     atomic_word_store(&page_probe_overlap, 0);

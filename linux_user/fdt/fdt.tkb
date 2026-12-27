@@ -110,7 +110,7 @@ fn report_seed(name: *u8, result: FdtBootSeedResult) {
 
 // `blob` is the fixture's own address: the map exports no raw base
 // (GitHub issue #1018, the frame API rule).
-fn report_memory(result: FdtMemoryResult, blob: usize) !{unsafe} {
+fn report_memory(result: FdtMemoryResult, blob: usize) {
     match result {
         FdtMemoryResult::Invalid => { uart_puts("memory invalid\n"); }
         FdtMemoryResult::NotFound => { uart_puts("memory not found\n"); }
@@ -299,7 +299,7 @@ fn report_psci(label: *u8, result: FdtPsciMethodResult) {
     }
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     // The raw-address FDT API reads fresh mutable copies. Keep their
     // backing arrays in this frame through every parser and map use.
     let mut fdt_fixture_copy: [u8; 4319];

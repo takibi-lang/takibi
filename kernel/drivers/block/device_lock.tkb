@@ -24,7 +24,7 @@ must_use variant BlockDeviceTry {
 }
 
 fn block_device_take_unaccounted() -> BlockDeviceGuard[&block_device_lock]
-        !{unsafe, acquires_lock_30_block_device, lock_guard_30_block_device} {
+        !{acquires_lock_30_block_device, lock_guard_30_block_device} {
     task_mutex_acquire(&block_device_lock);
     // The lock was taken just above.
     let mut guard: BlockDeviceGuard[&block_device_lock] = unsafe { { 1 } };
@@ -32,7 +32,7 @@ fn block_device_take_unaccounted() -> BlockDeviceGuard[&block_device_lock]
 }
 
 fn block_device_try_take() -> BlockDeviceTry
-        !{unsafe, acquires_lock_30_block_device, lock_guard_30_block_device} {
+        !{acquires_lock_30_block_device, lock_guard_30_block_device} {
     if (task_mutex_trylock(&block_device_lock) == false) {
         return BlockDeviceTry::Busy;
     }

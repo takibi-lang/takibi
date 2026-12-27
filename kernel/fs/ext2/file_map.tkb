@@ -115,7 +115,7 @@ fn ext2_file_map_second(Inode: type, map: borrow &mut Ext2FileMap(Inode),
                         device: KernelBlockDevice,
                         block: usize, entry: usize,
                         scratch: borrow [u8; KERNEL_BLOCK_SIZE..])
-        -> Ext2MapName !{unsafe} {
+        -> Ext2MapName {
     if (map.second_entry != entry || block_stamp_holds(&map.second, device, block) == false) {
         match block_read_stamped(device, block, scratch) {
             BlockStampedRead::Invalid => { return Ext2MapName::Invalid; }
@@ -133,7 +133,7 @@ fn ext2_file_map_second(Inode: type, map: borrow &mut Ext2FileMap(Inode),
 // the one kept.
 fn ext2_file_map_leaf(Inode: type, map: borrow &mut Ext2FileMap(Inode),
                       device: KernelBlockDevice,
-                      block: usize, entry: usize) -> Ext2MapName !{unsafe} {
+                      block: usize, entry: usize) -> Ext2MapName {
     if (block_stamp_holds(&map.leaf, device, block) == false) {
         // A read that fails can leave part of a block behind.
         map.leaf = block_stamp_none();

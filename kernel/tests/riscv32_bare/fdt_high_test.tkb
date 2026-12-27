@@ -15,7 +15,7 @@ const TREE_STRINGS: usize = 400;
 private let mut high_tree: [AtomicWord; TREE_BYTES / 4] align(8);
 private let mut tree_at: AtomicWord;
 
-private fn tree() -> FdtBlob !{unsafe} {
+private fn tree() -> FdtBlob {
     // This file's own storage, which it writes before it reads the tree.
     return unsafe { fdt_blob_at((&high_tree[0]) as usize) };
 }
@@ -103,7 +103,7 @@ private fn tree_build(ram: u64, ram_size: u64, device: u64,
 
 // The tree's only usable region is [base, base + size), or there is none if
 // size is 0.
-private fn tree_ram_is(base: usize, size: usize) -> bool !{unsafe} {
+private fn tree_ram_is(base: usize, size: usize) -> bool {
     match fdt_detect_memory(tree()) {
         FdtMemoryResult::Invalid => { return false; }
         FdtMemoryResult::NotFound => { return size == 0; }
@@ -120,7 +120,7 @@ private fn tree_ram_is(base: usize, size: usize) -> bool !{unsafe} {
     }
 }
 
-private fn tree_device_is(base: usize) -> bool !{unsafe} {
+private fn tree_device_is(base: usize) -> bool {
     match fdt_find_compatible_reg(tree(), bs"dev") {
         FdtDeviceRegionResult::Invalid => { return base == 0; }
         FdtDeviceRegionResult::NotFound => { return false; }
@@ -128,7 +128,7 @@ private fn tree_device_is(base: usize) -> bool !{unsafe} {
     }
 }
 
-private fn tree_seed_is(word0: u64, word1: u64) -> bool !{unsafe} {
+private fn tree_seed_is(word0: u64, word1: u64) -> bool {
     match fdt_find_boot_seed(tree()) {
         FdtBootSeedResult::Missing => { return false; }
         FdtBootSeedResult::Found(seed) => {
@@ -137,7 +137,7 @@ private fn tree_seed_is(word0: u64, word1: u64) -> bool !{unsafe} {
     }
 }
 
-fn fdt_high_line() -> []const u8 !{unsafe} {
+fn fdt_high_line() -> []const u8 {
     tree_build(0x80000000, 0x8000000, 0xc000000, 0, 0);
     if (tree_ram_is(0x80000000, 0x8000000) == false) { return bs"FAIL fdt: ram below 4 GiB\n"; }
     if (tree_device_is(0xc000000) == false) { return bs"FAIL fdt: device below 4 GiB\n"; }

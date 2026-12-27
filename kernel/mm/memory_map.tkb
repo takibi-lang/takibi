@@ -41,20 +41,20 @@ fn memory_map_pool_record_unlocked(g: borrow LockedCellUnlocked[&boot_page_pool_
 // page_allocator_plan_metadata chose inside RAM the DTB reported, clear of
 // the live DTB and of the bootstrap pages in use. Minted once, at boot.
 // Unsafe: the caller shows that.
-unsafe fn memory_map_metadata_bytes(base: usize, span: usize) -> RegionBytes !{unsafe} {
+unsafe fn memory_map_metadata_bytes(base: usize, span: usize) -> RegionBytes {
     // The caller's condition, passed on.
     return unsafe { region_bytes_assume(base, span) };
 }
 
 // No bytes at all, for an empty array (the page allocator's places before
 // and after the bootstrap window). Nothing can be reached through it.
-fn memory_map_empty_bytes() -> RegionBytes !{unsafe} {
+fn memory_map_empty_bytes() -> RegionBytes {
     return unsafe { region_bytes_assume((&boot_page_pool_cell) as usize, 0) };
 }
 
 // An empty extent table, the allocator's until memory is applied. It holds
 // no bytes, so nothing can be reached through it.
-fn memory_map_empty_extents() -> RegionTyped(PageExtent) !{unsafe} {
+fn memory_map_empty_extents() -> RegionTyped(PageExtent) {
     let RegionBytes::Assumed(none) =
         unsafe { region_bytes_assume((&boot_page_pool_cell) as usize, 0) } else {};
     return region_bytes_typed__PageExtent(none);
@@ -66,7 +66,7 @@ fn memory_map_empty_extents() -> RegionTyped(PageExtent) !{unsafe} {
 // it reads one. page_allocator_fill_metadata does, and answers false when it
 // did not reach the last page; the region is then given up unread.
 unsafe fn memory_map_metadata_records(bytes: sink region(u8)[c, n])
-        -> RegionTyped(PageMeta) !{unsafe} {
+        -> RegionTyped(PageMeta) {
     return unsafe { region_bytes_typed__PageMeta(bytes) };
 }
 
@@ -75,7 +75,7 @@ unsafe fn memory_map_metadata_records(bytes: sink region(u8)[c, n])
 // places; and a transferred page or run its holder gives back by address
 // (see the limitations above). Unsafe: the caller shows that the pages are
 // one of these, and that nobody else has their permission.
-unsafe fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame) !{unsafe} {
+unsafe fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame) {
     // The caller's condition, passed on.
     let RegionBytes::Assumed(bytes) = unsafe { region_bytes_assume(base, count * PAGE_SIZE) } else {};
     return region_bytes_typed__PageFrame(bytes);
@@ -84,7 +84,7 @@ unsafe fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame)
 // Unsafe: the caller has checked that the borrowed mapping names a managed page.
 unsafe fn memory_map_copy_managed_page(
         source: borrow CowMappingLoan[slot, backing, table, index, pte],
-        descriptor: usize @ pte, destination: borrow PageOwner[page]) !{unsafe} {
+        descriptor: usize @ pte, destination: borrow PageOwner[page]) {
     let source_physical: usize = user_pte_physical(descriptor);
     static_assert(PAGE_SIZE == 4096, "the managed copy covers one page");
     let source_base: *u8 = unsafe { source_physical as *u8 };
@@ -98,7 +98,7 @@ unsafe fn memory_map_copy_managed_page(
 //
 // Unsafe: the caller shows that it holds the run and has put nothing in it.
 #[test_only]
-unsafe fn memory_map_run_tail_probe(base: usize, count: usize) -> bool !{unsafe} {
+unsafe fn memory_map_run_tail_probe(base: usize, count: usize) -> bool {
     let mut payload_only: bool = true;
     for k: usize in 0..<count {
         // The run was just allocated, and only this function knows of it.

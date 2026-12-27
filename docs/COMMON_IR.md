@@ -507,7 +507,7 @@ instruction. `ir.txt` starts with it, one item on each line:
 
 ```text
 struct publish Event { seq: usize; code: usize }
-extern fn outside(*u8) -> usize !{unsafe}
+extern fn outside(*u8) -> usize !{}
 global mut @slot: Event align 64 = zero  ; a.tkb:12
 global @low: i32 = -(5 i32)  ; a.tkb:14
 entry main

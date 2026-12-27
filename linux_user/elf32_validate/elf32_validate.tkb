@@ -10,7 +10,7 @@ const USER_WINDOW: usize = 0x40000000;
 
 struct Image { bytes: [u8; 256]; }
 
-fn put_u16(image: borrow &mut Image, offset: usize, value: u16) !{unsafe} {
+fn put_u16(image: borrow &mut Image, offset: usize, value: u16) {
     let p: *u8 = image.bytes as *u8;
     // Raw writes (#2158): the image is this file's global; the offsets are
     // inside its bytes.
@@ -20,7 +20,7 @@ fn put_u16(image: borrow &mut Image, offset: usize, value: u16) !{unsafe} {
     }
 }
 
-fn put_u32(image: borrow &mut Image, offset: usize, value: u32) !{unsafe} {
+fn put_u32(image: borrow &mut Image, offset: usize, value: u32) {
     let p: *u8 = image.bytes as *u8;
     for i: usize in 0..<4 {
         unsafe { p[(offset + i) as isize] = (value >> ((i * 8) as u32)) as u8; }

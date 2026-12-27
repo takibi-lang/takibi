@@ -423,7 +423,7 @@ const TCP_CONNECTION_CHUNK_PAGES: usize = 1;
 
 private fn tcp_connection_pool_lock(
         pool: &RegionPool(TcpRecord) @ conns)
-        -> RegionPoolGuard(TcpRecord)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
+        -> RegionPoolGuard(TcpRecord)[conns] !{acquires_lock_40_tcp_connection_pool, single_instance_lock,
           lock_guard_40_tcp_connection_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::TcpConnection); }
@@ -442,7 +442,7 @@ const TCP_DDB_CONNECTION_PROBE_BUDGET: usize = 64;
 // an already-held pool or connection lock means its payload may be midway
 // through a write, so the snapshot reports Unknown. The slot walk is bounded
 // because this function runs on the interrupted stack.
-fn kernel_tcp_ddb_connection_pending() -> NetPendingState !{unsafe} {
+fn kernel_tcp_ddb_connection_pending() -> NetPendingState {
     if (region_pool_lock_contended_hint(&tcp_connection_pool)) {
         return NetPendingState::Unknown;
     }
@@ -522,7 +522,7 @@ let mut tcp_injected_syn_pending: AtomicWord;
 let mut tcp_listen_overflow_port: AtomicWord;
 
 #[test_only]
-fn tcp_listen_overflow_last_port() -> usize !{unsafe} {
+fn tcp_listen_overflow_last_port() -> usize {
     return atomic_word_load(&tcp_listen_overflow_port);
 }
 // GitHub issue #180: a single write() (up to TCP_MAX_PAYLOAD) used to be
@@ -729,7 +729,7 @@ private linear struct TcpRetainedPacket[id: usize] {
     private payload_length: u16;
 }
 
-fn tcp_rx_bytes(frame: borrow TcpRxFrame[p, k]) -> [u8; 1514..] @ p !{unsafe} {
+fn tcp_rx_bytes(frame: borrow TcpRxFrame[p, k]) -> [u8; 1514..] @ p {
     return region_slot_record(frame.storage).bytes[0..<1514];
 }
 
@@ -759,21 +759,21 @@ const TCP_FRAME_CHUNK_PAGES: usize = 2;
 // name (#370), so it comes in through the pointer: callers pass
 // &tcp_frame_pool.
 private fn tcp_frame_pool_lock(pool: &RegionPool(NetFrame) @ frames)
-        -> RegionPoolGuard(NetFrame)[frames] !{unsafe, acquires_lock_39_tcp_frame_pool, single_instance_lock, no_handler_lock,
+        -> RegionPoolGuard(NetFrame)[frames] !{acquires_lock_39_tcp_frame_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_tcp_frame_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::TcpFrame); }
     preempt_lock_raise();
     return region_pool_lock(pool);
 }
 
-private fn tcp_frame_pool_unlock(guard: sink RegionPoolGuard(NetFrame)[frames]) !{unsafe} {
+private fn tcp_frame_pool_unlock(guard: sink RegionPoolGuard(NetFrame)[frames]) {
     region_pool_unlock(guard);
     // The raise of the take that made this guard; the lock is released.
     unsafe { preempt_lock_lower(); }
 }
 
 #[test_only]
-fn tcp_frame_live_count() -> usize !{unsafe} {
+fn tcp_frame_live_count() -> usize {
     let guard = tcp_frame_pool_lock(&tcp_frame_pool);
     let live: usize = region_pool_live_count(guard);
     tcp_frame_pool_unlock(guard);
@@ -782,7 +782,7 @@ fn tcp_frame_live_count() -> usize !{unsafe} {
 
 // Give every chunk whose frames are all free back to the page allocator.
 private fn tcp_frame_pool_return_empty(
-        guard: borrow RegionPoolGuard(NetFrame)[frames]) !{unsafe} {
+        guard: borrow RegionPoolGuard(NetFrame)[frames]) {
     let mut more: bool = true;
     while (more) {
         match region_pool_shrink(guard) {
@@ -796,7 +796,7 @@ private fn tcp_frame_pool_return_empty(
 
 
 fn tcp_frame_lock(m: &TaskMutex @ address) -> FrameGuard[address]
-        !{unsafe, no_handler_lock, acquires_lock_30_frame, lock_guard_30_frame} borrows(m) {
+        !{no_handler_lock, acquires_lock_30_frame, lock_guard_30_frame} borrows(m) {
     let span = preempt_span_begin();
     task_mutex_acquire_short(m);
     // The lock was taken just above.
@@ -818,7 +818,7 @@ fn tcp_frame_unlock(guard: sink FrameGuard[address],
 // generation off the handle, discharge it, and rebuild -- which is
 // exactly the one way to produce a handle the pool did not mint, and
 // exactly why remove validates before it trusts one.
-fn tcp_frame_release_link(link: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k])) !{unsafe} {
+fn tcp_frame_release_link(link: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k])) {
     match link {
         Place::Empty => {}
         Place::Full(parked) => {
@@ -851,7 +851,7 @@ fn tcp_frame_release_link(link: Place(exists p: addr. exists k: usize. RegionSlo
 // recycled slot would otherwise put a previous connection's bytes on the
 // wire past the length the caller meant to send -- and the same argument
 // covers a receive buffer read back past its recorded length.
-fn tcp_frame_take() -> (Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]), bool) !{unsafe} {
+fn tcp_frame_take() -> (Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]), bool) {
     let guard = tcp_frame_pool_lock(&tcp_frame_pool);
     let mut attempts: usize = 0;
     while (attempts < 2) {
@@ -902,7 +902,7 @@ private fn tcp_rx_empty(storage: sink RegionSlot(NetFrame)[p, k]) -> TcpRxPacket
     return packet;
 }
 
-private fn tcp_connection_frames_acquire(conn: borrow &mut TcpRecord) -> bool !{unsafe} {
+private fn tcp_connection_frames_acquire(conn: borrow &mut TcpRecord) -> bool {
     task_mutex_init(&conn.frames_mutex);
     let (tx, tx_taken) = tcp_frame_take();
     if (tx_taken == false) {
@@ -941,7 +941,7 @@ private fn tcp_connection_frames_acquire(conn: borrow &mut TcpRecord) -> bool !{
 // Acquiring over a frame this connection already had. Release rather than
 // leak it, and say so: the acquire/release pairing is supposed to make
 // this unreachable.
-fn tcp_frame_release_displaced(link: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k])) !{unsafe} {
+fn tcp_frame_release_displaced(link: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k])) {
     match link {
         Place::Empty => {}
         Place::Full(stale) => {
@@ -951,7 +951,7 @@ fn tcp_frame_release_displaced(link: Place(exists p: addr. exists k: usize. Regi
     }
 }
 
-private fn tcp_connection_frames_release(conn: borrow &mut TcpRecord) !{unsafe} {
+private fn tcp_connection_frames_release(conn: borrow &mut TcpRecord) {
     let tx_guard = tcp_frame_lock(&conn.frames_mutex);
     let held_tx: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) = place_take(
         tx_guard, &conn.frames_mutex, conn.tx);
@@ -973,7 +973,7 @@ private fn tcp_connection_frames_release(conn: borrow &mut TcpRecord) !{unsafe} 
 
 // The connection owner keeps the connection locked across the exchange.
 fn tcp_connection_frame_hold(owner: borrow TcpConnectionOwner[connection_pool, connection])
-        -> Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) !{unsafe} {
+        -> Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) {
     let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let held = place_take(guard, &conn.frames_mutex, conn.tx);
@@ -982,7 +982,7 @@ fn tcp_connection_frame_hold(owner: borrow TcpConnectionOwner[connection_pool, c
 }
 
 fn tcp_connection_frame_unhold(owner: borrow TcpConnectionOwner[connection_pool, connection],
-                               frame: sink RegionSlot(NetFrame)[p, k]) !{unsafe} {
+                               frame: sink RegionSlot(NetFrame)[p, k]) {
     let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let displaced = place_put(guard, &conn.frames_mutex, conn.tx, frame);
@@ -990,7 +990,7 @@ fn tcp_connection_frame_unhold(owner: borrow TcpConnectionOwner[connection_pool,
     tcp_frame_release_displaced(displaced);
 }
 
-private fn tcp_rx_release(held: Place(exists p: addr. exists k: usize. TcpRxPacket[p, k])) !{unsafe} {
+private fn tcp_rx_release(held: Place(exists p: addr. exists k: usize. TcpRxPacket[p, k])) {
     match held {
         Place::Empty => {}
         Place::Full(packet) => {
@@ -1001,7 +1001,7 @@ private fn tcp_rx_release(held: Place(exists p: addr. exists k: usize. TcpRxPack
 }
 
 private fn tcp_rx_take(owner: borrow TcpConnectionOwner[connection_pool, connection])
-        -> Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]) !{unsafe} {
+        -> Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]) {
     let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let held = place_take(guard, &conn.frames_mutex, conn.rx);
@@ -1010,7 +1010,7 @@ private fn tcp_rx_take(owner: borrow TcpConnectionOwner[connection_pool, connect
 }
 
 private fn tcp_rx_put(owner: borrow TcpConnectionOwner[connection_pool, connection],
-                      packet: sink TcpRxPacket[p, k]) !{unsafe} {
+                      packet: sink TcpRxPacket[p, k]) {
     let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let displaced = place_put(guard, &conn.frames_mutex, conn.rx, packet);
@@ -1019,7 +1019,7 @@ private fn tcp_rx_put(owner: borrow TcpConnectionOwner[connection_pool, connecti
 }
 
 private fn tcp_retained_take(conn: borrow &mut TcpRecord)
-        -> Place(TcpRetainedPacket[0]) !{unsafe} {
+        -> Place(TcpRetainedPacket[0]) {
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let packet = place_take(guard, &conn.frames_mutex, conn.retained_rx);
     tcp_frame_unlock(guard, &conn.frames_mutex);
@@ -1034,8 +1034,7 @@ private fn tcp_retained_discard(packet: sink TcpRetainedPacket[0]) {
     }
 }
 
-private fn tcp_retained_put(conn: borrow &mut TcpRecord, packet: sink TcpRetainedPacket[0])
-        !{unsafe} {
+private fn tcp_retained_put(conn: borrow &mut TcpRecord, packet: sink TcpRetainedPacket[0]) {
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let displaced = place_put(guard, &conn.frames_mutex, conn.retained_rx, packet);
     tcp_frame_unlock(guard, &conn.frames_mutex);
@@ -1048,7 +1047,7 @@ private fn tcp_retained_put(conn: borrow &mut TcpRecord, packet: sink TcpRetaine
 // The frame's bytes, tied to the borrowed permission: once it is given back
 // a use of the slice, or of anything cut from it, does not compile.
 fn tcp_frame_bytes(slot: borrow RegionSlot(NetFrame)[p, k])
-        -> [u8; 1514..] @ p !{unsafe} {
+        -> [u8; 1514..] @ p {
     return region_slot_record(slot).bytes as [u8; 1514..];
 }
 
@@ -1063,7 +1062,7 @@ must_use variant TcpFrameFill { Filled; NotFilled; }
 
 fn tcp_connection_frame_fill(owner: borrow TcpConnectionOwner[connection_pool, connection],
                              source: borrow []const u8)
-        -> TcpFrameFill !{unsafe} {
+        -> TcpFrameFill {
     if (source.len > 1514) { return TcpFrameFill::NotFilled; }
     let Place::Full(previous) = tcp_rx_take(owner) else {
         Place::Empty => { tcp_frame_missing(); return TcpFrameFill::NotFilled; }
@@ -1073,7 +1072,7 @@ fn tcp_connection_frame_fill(owner: borrow TcpConnectionOwner[connection_pool, c
 }
 
 private fn tcp_rx_fill(previous: sink TcpRxPacket[p, k], source: borrow []const u8)
-        -> TcpRxPacket[p, k] !{unsafe} {
+        -> TcpRxPacket[p, k] {
     let length: usize = source.len;
     if (length > 1514) { return previous; }
     let frame = previous.frame;
@@ -1087,7 +1086,7 @@ fn tcp_connection_frame_read(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         owner: borrow TcpConnectionOwner[connection_pool, connection],
         range: borrow UserWriteRange[process],
-                             offset: usize, count: usize) -> UserWriteResult !{unsafe} {
+                             offset: usize, count: usize) -> UserWriteResult {
     let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     match place_take(guard, &conn.frames_mutex, conn.retained_rx) {
@@ -1127,7 +1126,7 @@ fn tcp_connection_frame_read(
 private fn tcp_rx_copy(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         packet: sink TcpRxPacket[p, k], range: borrow UserWriteRange[process],
-        offset: usize, count: usize) -> (TcpRxPacket[p, k], UserWriteResult) !{unsafe} {
+        offset: usize, count: usize) -> (TcpRxPacket[p, k], UserWriteResult) {
     let length: usize = packet.length;
     if (offset > length || count > length - offset) {
         return (packet, UserWriteResult::Fault);
@@ -1151,7 +1150,7 @@ private fn tcp_retained_rx_read(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         ticket: sink NetRxTicket[0], range: borrow UserWriteRange[process],
         payload_start: usize, payload_length: usize,
-        offset: usize, count: usize) -> TcpRetainedRead !{unsafe} {
+        offset: usize, count: usize) -> TcpRetainedRead {
     let NetRxOpened::Opened(reading) = net_rx_begin_read(ticket) else {
         NetRxOpened::Missing => { return TcpRetainedRead::Lost; }
     };
@@ -1188,7 +1187,7 @@ fn tcp_frame_missing() {
 // Unsafe: the caller shows that it has just taken the lock of the connection that
 // `pin` holds, and that no other owner of it lives.
 unsafe fn tcp_connection_owner_new(pin: sink RegionPin(TcpRecord)[p, k])
-        -> TcpConnectionOwner[p, k] !{unsafe, lock_guard_30_connection} {
+        -> TcpConnectionOwner[p, k] !{lock_guard_30_connection} {
     // The caller's condition.
     let mut owner: TcpConnectionOwner[p, k] = unsafe { { pin } };
     return owner;
@@ -1198,7 +1197,7 @@ unsafe fn tcp_connection_owner_new(pin: sink RegionPin(TcpRecord)[p, k])
 // the one place that publishes the readiness word: still under the lock,
 // which the caller releases next.
 private fn tcp_connection_owner_release(owner: sink TcpConnectionOwner[p, k])
-        -> RegionPin(TcpRecord)[p, k] !{unsafe} {
+        -> RegionPin(TcpRecord)[p, k] {
     tcp_connection_ready_publish(region_pin_record(owner.pin));
     return owner.pin;
 }
@@ -1206,28 +1205,26 @@ private fn tcp_connection_owner_release(owner: sink TcpConnectionOwner[p, k])
 // The connection an owner holds, derived from its pin: no lookup, nothing
 // to find missing, and it dies with the borrow of the owner.
 fn tcp_connection_of(owner: borrow TcpConnectionOwner[p, connection])
-        -> &mut TcpConnection @ connection !{unsafe} {
+        -> &mut TcpConnection @ connection {
     return &region_pin_record(owner.pin).conn;
 }
 
 // The record, for the frame links alone: nothing keeps this borrow.
 private fn tcp_connection_record(owner: borrow TcpConnectionOwner[p, connection])
-        -> &mut TcpRecord @ connection !{unsafe} {
+        -> &mut TcpRecord @ connection {
     return region_pin_record(owner.pin);
 }
 
 // Give up a pin. The last pin of a freed connection gives its slot back
 // to the pool here.
-private fn tcp_connection_unpin(pin: sink RegionPin(TcpRecord)[p, k])
-        !{unsafe} {
+private fn tcp_connection_unpin(pin: sink RegionPin(TcpRecord)[p, k]) {
     match region_unpin(pin) {
         RegionUnpin(TcpRecord)::Unpinned => {}
         RegionUnpin(TcpRecord)::Last(slot) => { tcp_connection_slot_free(slot); }
     }
 }
 
-private fn tcp_connection_slot_free(slot: sink RegionSlot(TcpRecord)[p, k])
-        !{unsafe} {
+private fn tcp_connection_slot_free(slot: sink RegionSlot(TcpRecord)[p, k]) {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     match region_slot_adopt(guard, slot) {
         RegionAdopt(TcpRecord)::Foreign(stray) => {
@@ -1242,8 +1239,7 @@ private fn tcp_connection_slot_free(slot: sink RegionSlot(TcpRecord)[p, k])
     tcp_connection_pool_unlock(guard);
 }
 
-private fn tcp_connection_slot_free(slot: sink RegionReleaseSlot(TcpRecord)[p, k])
-        !{unsafe} {
+private fn tcp_connection_slot_free(slot: sink RegionReleaseSlot(TcpRecord)[p, k]) {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     match region_slot_adopt(guard, slot) {
         RegionReleaseAdopt(TcpRecord)::Foreign(stray) => {
@@ -1259,7 +1255,7 @@ private fn tcp_connection_slot_free(slot: sink RegionReleaseSlot(TcpRecord)[p, k
 }
 
 private fn tcp_connection_pool_return_empty(
-        guard: borrow RegionPoolGuard(TcpRecord)[conns]) !{unsafe} {
+        guard: borrow RegionPoolGuard(TcpRecord)[conns]) {
     let mut more: bool = true;
     while (more) {
         match region_pool_shrink(guard) {
@@ -1275,7 +1271,7 @@ private fn tcp_connection_pool_return_empty(
 // The pool lock is held only for the check; the pin outlives it.
 private fn tcp_connection_pin(pool: &RegionPool(TcpRecord) @ conns,
                               address: usize, generation: usize)
-        -> RegionPinned(TcpRecord)[conns] !{unsafe} {
+        -> RegionPinned(TcpRecord)[conns] {
     let guard = tcp_connection_pool_lock(pool);
     let mut handle: RegionHandle(TcpRecord) =
         region_handle_from(guard, address, generation);
@@ -1302,7 +1298,7 @@ private fn tcp_connection_pin(pool: &RegionPool(TcpRecord) @ conns,
 // operation that actually wanted doing anyway: a daemon restarting has no
 // use for the previous one's unacknowledged segments, and
 // pending_tcp_reset_all returns their pages properly.
-fn tcp_connection_pool_init(ready: borrow NetRxCanAcquire[net]) !{unsafe} {
+fn tcp_connection_pool_init(ready: borrow NetRxCanAcquire[net]) {
     // Neither pool needs construction: a built-in region_pool starts empty
     // from .bss, and tcp_retx_chain's mutex is already free (no mutex_init:
     // it FORCE-FREES, GitHub issue #479). Both retain no empty chunk: the
@@ -1319,7 +1315,7 @@ fn tcp_connection_pool_init(ready: borrow NetRxCanAcquire[net]) !{unsafe} {
 // walk restarts on every free rather than carrying a cursor across it: an
 // emptied chunk goes straight back to the page allocator. O(live^2) over a
 // handful of connections, once per reset.
-fn tcp_connection_free_first_live(ready: borrow NetRxCanAcquire[net]) -> bool !{unsafe} {
+fn tcp_connection_free_first_live(ready: borrow NetRxCanAcquire[net]) -> bool {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let first = region_pool_next(guard, region_handle_from(guard, 0, 0));
     tcp_connection_pool_unlock(guard);
@@ -1466,7 +1462,7 @@ private fn tcp_ready_state_write(state: usize) -> TcpWriteReady {
 // #581). The pin must still name the descriptor's transport generation, so
 // a reused slot reads as gone, never as another connection's state.
 fn tcp_connection_ready_hint(address: usize, generation: usize)
-        -> (TcpReadReady, TcpWriteReady) !{unsafe} {
+        -> (TcpReadReady, TcpWriteReady) {
     let pinned = tcp_connection_pin(&tcp_connection_pool, address, generation);
     match pinned {
         RegionPinned(TcpRecord)::Stale => {
@@ -1481,7 +1477,7 @@ fn tcp_connection_ready_hint(address: usize, generation: usize)
 }
 
 #[test_only]
-fn tcp_any_connection_open() -> bool !{unsafe} {
+fn tcp_any_connection_open() -> bool {
     return tcp_any_connection_where(true);
 }
 
@@ -1490,12 +1486,12 @@ fn tcp_any_connection_open() -> bool !{unsafe} {
 // socket fixture ends with none: a queue its listener's close or shutdown
 // left behind would show here.
 #[test_only]
-fn tcp_any_connection_live() -> bool !{unsafe} {
+fn tcp_any_connection_live() -> bool {
     return tcp_any_connection_where(false);
 }
 
 #[test_only]
-private fn tcp_any_connection_where(open_only: bool) -> bool !{unsafe} {
+private fn tcp_any_connection_where(open_only: bool) -> bool {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let mut cursor: RegionHandle(TcpRecord) = region_handle_from(guard, 0, 0);
     let mut open: bool = false;
@@ -1537,7 +1533,7 @@ private fn tcp_any_connection_where(open_only: bool) -> bool !{unsafe} {
     return open;
 }
 
-fn tcp_connection_drain_all(ready: borrow NetRxCanAcquire[net]) !{unsafe} {
+fn tcp_connection_drain_all(ready: borrow NetRxCanAcquire[net]) {
     let mut draining: bool = true;
     while (draining) {
         draining = tcp_connection_free_first_live(ready);
@@ -1546,7 +1542,7 @@ fn tcp_connection_drain_all(ready: borrow NetRxCanAcquire[net]) !{unsafe} {
 
 // One page for the pool, or false when the page allocator is empty.
 private fn tcp_connection_pool_grow(
-        guard: borrow RegionPoolGuard(TcpRecord)[conns]) -> bool !{unsafe} {
+        guard: borrow RegionPoolGuard(TcpRecord)[conns]) -> bool {
     match page_alloc_contiguous(TCP_CONNECTION_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {
@@ -1573,7 +1569,7 @@ private fn tcp_connection_pool_grow(
 // keep the result they always had: the accept path retries, which is the
 // right answer to memory pressure and what dropping a SYN under pressure
 // means in TCP.
-fn tcp_connection_alloc() -> TcpConnectionAllocResult !{unsafe} {
+fn tcp_connection_alloc() -> TcpConnectionAllocResult {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     match region_alloc(guard) {
         RegionPoolAlloc(TcpRecord)::Allocated(slot) => {
@@ -1603,7 +1599,7 @@ fn tcp_connection_alloc() -> TcpConnectionAllocResult !{unsafe} {
 // pinned for its first owner.
 private fn tcp_connection_open_slot(pool: &RegionPool(TcpRecord) @ conns,
                                     slot: sink RegionSlot(TcpRecord)[conns, k])
-        -> TcpConnectionAllocResult !{unsafe} {
+        -> TcpConnectionAllocResult {
     // Zeroed: a recycled slot holds its last occupant, the frame links are
     // stable owner storage whose empty state is a zero tag (#369), and a
     // zero TaskMutex is a free one.
@@ -1643,19 +1639,19 @@ fn tcp_connection_slot(owner: borrow TcpConnectionOwner[p, connection]) -> usize
 }
 
 fn tcp_connection_identity(owner: borrow TcpConnectionOwner[p, connection])
-        -> usize !{unsafe} {
+        -> usize {
     return region_pin_generation(owner.pin);
 }
 
 private fn tcp_connection_wait_key(pin: borrow RegionPin(TcpRecord)[p, k])
-        -> TaskMutexWaitKey !{unsafe} {
+        -> TaskMutexWaitKey {
     let mut key: TaskMutexWaitKey = {
         TaskMutexWaitDomain::TcpConnection, region_pin_address(pin), region_pin_generation(pin)
     };
     return key;
 }
 
-private fn tcp_connection_unlock(pin: borrow RegionPin(TcpRecord)[p, k]) !{unsafe} {
+private fn tcp_connection_unlock(pin: borrow RegionPin(TcpRecord)[p, k]) {
     let record = region_pin_record(pin);
     task_mutex_release(&record.lock);
     // The release followed by this acquire load pairs with the waiter's
@@ -1674,8 +1670,7 @@ private fn tcp_connection_unlock(pin: borrow RegionPin(TcpRecord)[p, k]) !{unsaf
 // The release. Linear, so every path out of every syscall that took a
 // connection reaches exactly one of these (GitHub issue #462). The lock
 // goes first: the pin is what keeps the lock's memory there.
-fn tcp_connection_put(owner: sink TcpConnectionOwner[p, connection])
-        !{unsafe} {
+fn tcp_connection_put(owner: sink TcpConnectionOwner[p, connection]) {
     let pin = tcp_connection_owner_release(owner);
     tcp_connection_unlock(pin);
     tcp_connection_unpin(pin);
@@ -1687,7 +1682,7 @@ fn tcp_connection_put(owner: sink TcpConnectionOwner[p, connection])
 // owner for it. No pool lock is held while the connection lock is taken:
 // free holds the connection lock and then takes the pool lock.
 fn tcp_connection_take(slot_value: usize, generation: usize)
-        -> TcpConnectionTakeResult !{unsafe} {
+        -> TcpConnectionTakeResult {
     let RegionPinned(TcpRecord)::Pinned(pin) =
             tcp_connection_pin(&tcp_connection_pool, slot_value, generation) else {
         RegionPinned(TcpRecord)::Stale => {
@@ -1712,7 +1707,7 @@ must_use variant TcpConnectionPinnedTry[pool: addr, connection: usize] {
 
 // Busy retains the original generation but no connection lock.
 private fn tcp_connection_try_take_pinned(pin: sink RegionPin(TcpRecord)[p, k])
-        -> TcpConnectionPinnedTry[p, k] !{unsafe} {
+        -> TcpConnectionPinnedTry[p, k] {
     if (task_mutex_trylock(&region_pin_record(pin).lock) == false) {
         return TcpConnectionPinnedTry::Busy(pin);
     }
@@ -1732,7 +1727,7 @@ must_use variant TcpConnectionFirstTry {
 }
 
 fn tcp_connection_first_try(slot_value: usize, generation: usize)
-        -> TcpConnectionFirstTry !{unsafe} {
+        -> TcpConnectionFirstTry {
     let RegionPinned(TcpRecord)::Pinned(initial) =
             tcp_connection_pin(&tcp_connection_pool, slot_value, generation) else {
         RegionPinned(TcpRecord)::Stale => { return TcpConnectionFirstTry::Missing; }
@@ -1744,13 +1739,13 @@ fn tcp_connection_first_try(slot_value: usize, generation: usize)
     }
 }
 
-fn tcp_connection_abandon_wait_pin(pin: sink RegionPin(TcpRecord)[p, k]) !{unsafe} {
+fn tcp_connection_abandon_wait_pin(pin: sink RegionPin(TcpRecord)[p, k]) {
     tcp_connection_unpin(pin);
 }
 
 fn tcp_connection_take_parked(initial: sink RegionPin(TcpRecord)[p, k],
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
-        -> TcpConnectionTakeResult !{unsafe, may_block, requires_irq_unmasked} {
+        -> TcpConnectionTakeResult !{may_block, requires_irq_unmasked} {
     let mut pin: RegionPin(TcpRecord)[p, k] = initial;
     let mut key: TaskMutexWaitKey = tcp_connection_wait_key(pin);
     while (kernel_process_ext2_keyed_wait_prepare(original, key)) {
@@ -1788,7 +1783,7 @@ fn tcp_connection_take_parked_reserved(initial: sink RegionPin(TcpRecord)[p, k],
         reserved: borrow CloseContinuationReserved[process, storage],
         words: borrow &mut CloseContinuationStorage @ storage,
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
-        -> TcpReservedTake !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
+        -> TcpReservedTake !{may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
     let mut pin: RegionPin(TcpRecord)[p, k] = initial;
     let mut key: TaskMutexWaitKey = tcp_connection_wait_key(pin);
     while (kernel_process_ext2_keyed_wait_prepare(original, key)) {
@@ -1817,7 +1812,7 @@ fn tcp_connection_take_parked_reserved(initial: sink RegionPin(TcpRecord)[p, k],
 // A receiver may own another connection while routing the frame. Keep this
 // entry nonblocking and drop the temporary pin on Busy as before.
 fn tcp_connection_try_take(slot_value: usize, generation: usize)
-        -> TcpConnectionTryTakeResult !{unsafe} {
+        -> TcpConnectionTryTakeResult {
     let RegionPinned(TcpRecord)::Pinned(pin) =
             tcp_connection_pin(&tcp_connection_pool, slot_value, generation) else {
         RegionPinned(TcpRecord)::Stale => {
@@ -1851,7 +1846,7 @@ fn tcp_pin_cost_clock() -> i64 {
 #[test_only]
 private fn tcp_connection_pool_lock_uncounted(
         pool: &RegionPool(TcpRecord) @ conns)
-        -> RegionPoolGuard(TcpRecord)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
+        -> RegionPoolGuard(TcpRecord)[conns] !{acquires_lock_40_tcp_connection_pool, single_instance_lock,
           lock_guard_40_tcp_connection_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     return region_pool_lock_saving(pool, flags);
@@ -1863,7 +1858,7 @@ private fn tcp_connection_pool_lock_uncounted(
 // lane when the difference passes 1 ns per pair. Run by core 0 with the
 // peers idle, so the lock is uncontended.
 #[test_only]
-fn tcp_pool_lock_wait_cost_log() !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock} {
+fn tcp_pool_lock_wait_cost_log() !{acquires_lock_40_tcp_connection_pool, single_instance_lock} {
     let mut plain: i64 = 0;
     let mut counted: i64 = 0;
     for sample: usize in 0..<3 {
@@ -1892,7 +1887,7 @@ fn tcp_pool_lock_wait_cost_log() !{unsafe, acquires_lock_40_tcp_connection_pool,
 
 // Empty critical-section cost, separate from handle and object-lock work.
 #[test_only]
-fn tcp_connection_pool_lock_cost() -> i64 !{unsafe} {
+fn tcp_connection_pool_lock_cost() -> i64 {
     let start: i64 = tcp_pin_cost_clock();
     for round: usize in 0..<4096 {
         let guard = tcp_connection_pool_lock(&tcp_connection_pool);
@@ -1903,7 +1898,7 @@ fn tcp_connection_pool_lock_cost() -> i64 !{unsafe} {
 
 #[test_only]
 fn tcp_connection_pin_cost(owner: borrow TcpConnectionOwner[p, connection])
-        -> TcpPinCostResult !{unsafe} {
+        -> TcpPinCostResult {
     let address: usize = tcp_connection_slot(owner);
     let generation: usize = tcp_connection_identity(owner);
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
@@ -1949,21 +1944,21 @@ must_use variant PinSharingCleanupResult { Busy; InvalidChunk; Released; }
 
 #[test_only]
 private fn pin_sharing_lock() -> RegionPoolGuard(PinSharingCell)[&pin_sharing_pool]
-        !{unsafe, acquires_lock_39_pin_sharing_pool, single_instance_lock, no_handler_lock,
+        !{acquires_lock_39_pin_sharing_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_pin_sharing_pool} {
     preempt_lock_raise();
     return region_pool_lock(&pin_sharing_pool);
 }
 
 #[test_only]
-private fn pin_sharing_unlock(guard: sink RegionPoolGuard(PinSharingCell)[&pin_sharing_pool]) !{unsafe} {
+private fn pin_sharing_unlock(guard: sink RegionPoolGuard(PinSharingCell)[&pin_sharing_pool]) {
     region_pool_unlock(guard);
     // The raise of the take that made this guard; the lock is released.
     unsafe { preempt_lock_lower(); }
 }
 
 #[test_only]
-fn pin_sharing_setup() -> PinSharingSetupResult !{unsafe} {
+fn pin_sharing_setup() -> PinSharingSetupResult {
     static_assert(sizeof(PinSharingCell) == sizeof(usize), "pin sharing cell must be one word");
     static_assert(PAGE_SIZE == 4096, "pin sharing layout uses one 4 KiB chunk");
     let run = match page_alloc_contiguous(1, PageOwnerTag::PoolChunk) {
@@ -2026,7 +2021,7 @@ fn pin_sharing_setup() -> PinSharingSetupResult !{unsafe} {
 
 #[test_only]
 fn pin_sharing_cycles(cpu: {0..<KERNEL_MAX_CORES as usize}, separate: bool)
-        -> TcpPinCostResult !{unsafe} {
+        -> TcpPinCostResult {
     static_assert(KERNEL_MAX_CORES == 4, "pin sharing layout covers four reserved CPUs");
     // Words for slots 5..8 lie in line 1, avoiding the chunk header's line.
     // Slots 5,13,21,29 occupy lines 1,2,3,4 of the SAME chunk instead.
@@ -2062,7 +2057,7 @@ fn pin_sharing_cycles(cpu: {0..<KERNEL_MAX_CORES as usize}, separate: bool)
 }
 
 #[test_only]
-fn pin_sharing_cleanup() -> PinSharingCleanupResult !{unsafe} {
+fn pin_sharing_cleanup() -> PinSharingCleanupResult {
     let guard = pin_sharing_lock();
     for index: usize in 0..<PIN_SHARING_HANDLES {
         let handle = match set_once_pin_sharing_handle(&pin_sharing_handles, index) {
@@ -2105,7 +2100,7 @@ fn pin_sharing_cleanup() -> PinSharingCleanupResult !{unsafe} {
 // released so a taker waiting for it wakes and gives up, and its pin is
 // retired: no new pin is granted from here on, and whoever gives up the
 // last pin (this owner, or a waiter) returns the slot to the pool.
-fn tcp_connection_free(ready: borrow NetRxCanAcquire[net], owner: sink TcpConnectionOwner[p, connection]) !{unsafe} {
+fn tcp_connection_free(ready: borrow NetRxCanAcquire[net], owner: sink TcpConnectionOwner[p, connection]) {
     let conn: &mut TcpConnection = tcp_connection_of(owner);
     pending_tcp_reset_all(ready, conn);
     conn.state = ConnState::Listen;
@@ -2121,7 +2116,7 @@ fn tcp_connection_free(ready: borrow NetRxCanAcquire[net], owner: sink TcpConnec
 }
 
 #[test_only]
-fn tcp_connection_live_count() -> usize !{unsafe} {
+fn tcp_connection_live_count() -> usize {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let live: usize = region_pool_live_count(guard);
     tcp_connection_pool_unlock(guard);
@@ -2144,7 +2139,7 @@ fn tcp_connection_live_count() -> usize !{unsafe} {
 // over TCP_CONNECTION_MAX array slots. With a pool it is a scan, and it
 // visits only connections that actually exist.
 #[test_only]
-fn kernel_tcp_clear_injection_markers() !{unsafe} {
+fn kernel_tcp_clear_injection_markers() {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let mut cursor: RegionHandle(TcpRecord) = region_handle_from(guard, 0, 0);
     let mut walking: bool = true;
@@ -2209,7 +2204,7 @@ fn tcp_retx_pass_held() -> bool {
 }
 
 fn retx_lock(m: &TaskMutex @ address) -> RetxGuard[address]
-        !{unsafe, no_handler_lock, acquires_lock_30_retx, lock_guard_30_retx} borrows(m) {
+        !{no_handler_lock, acquires_lock_30_retx, lock_guard_30_retx} borrows(m) {
     let span = preempt_span_begin();
     task_mutex_acquire_short(m);
     // The lock was taken just above.
@@ -2316,7 +2311,7 @@ fn retx_entry_put_next(entry: borrow &mut RetxEntry, link: Place(exists p: addr.
 // run-time check that it is an Out slot of this pool, as for frames. Its
 // own link is taken first: freeing an entry that still held one would
 // lose the rest of a chain.
-fn retx_entry_release(parked: sink RegionSlot(RetxEntry)[p, k]) !{unsafe} {
+fn retx_entry_release(parked: sink RegionSlot(RetxEntry)[p, k]) {
     let entry: &mut RetxEntry = region_slot_record(parked);
     retx_kept_free(entry.kept_slot);
     match retx_entry_take_next(entry) {
@@ -2351,21 +2346,21 @@ fn retx_kept_free(slot: usize) {
 }
 
 private fn tcp_retx_pool_lock(pool: &RegionPool(RetxEntry) @ entries)
-        -> RegionPoolGuard(RetxEntry)[entries] !{unsafe, acquires_lock_39_tcp_retx_pool, single_instance_lock, no_handler_lock,
+        -> RegionPoolGuard(RetxEntry)[entries] !{acquires_lock_39_tcp_retx_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_tcp_retx_pool} {
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::TcpRetx); }
     preempt_lock_raise();
     return region_pool_lock(pool);
 }
 
-private fn tcp_retx_pool_unlock(guard: sink RegionPoolGuard(RetxEntry)[entries]) !{unsafe} {
+private fn tcp_retx_pool_unlock(guard: sink RegionPoolGuard(RetxEntry)[entries]) {
     region_pool_unlock(guard);
     // The raise of the take that made this guard; the lock is released.
     unsafe { preempt_lock_lower(); }
 }
 
 #[test_only]
-fn tcp_retx_live_count() -> usize !{unsafe} {
+fn tcp_retx_live_count() -> usize {
     let guard = tcp_retx_pool_lock(&tcp_retx_pool);
     let live: usize = region_pool_live_count(guard);
     tcp_retx_pool_unlock(guard);
@@ -2381,7 +2376,7 @@ const TCP_RETX_CHUNK_PAGES: usize = 2;
 // take a fresh page run from page_alloc_contiguous, a scan of the whole
 // page table (about 3 ms on RPi5), dozens of times per transfer.
 private fn tcp_retx_pool_return_empty(
-        guard: borrow RegionPoolGuard(RetxEntry)[entries]) !{unsafe} {
+        guard: borrow RegionPoolGuard(RetxEntry)[entries]) {
     let mut more: bool = region_pool_empty_chunks(guard) > 1;
     while (more) {
         match region_pool_shrink(guard) {
@@ -2397,7 +2392,7 @@ private fn tcp_retx_pool_return_empty(
 // One zeroed entry, or End when the page allocator is empty. Zeroed for
 // the reason intrusive_pool_insert_zeroed was required: `next` is stable
 // owner storage, whose empty state is a zero tag (#369).
-fn tcp_retx_take() -> Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) !{unsafe} {
+fn tcp_retx_take() -> Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) {
     let guard = tcp_retx_pool_lock(&tcp_retx_pool);
     let mut attempts: usize = 0;
     while (attempts < 2) {
@@ -2443,7 +2438,7 @@ fn tcp_retx_take() -> Place(exists p: addr. exists k: usize. RegionSlot(RetxEntr
 // the order the nine arrays gave (pending_tcp_record took the lowest free
 // slot and pending_tcp_service_once scanned 0 upward) -- and the order
 // that retransmits the gap-filling segment first.
-fn retx_chain_reverse(link_in: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k])) -> Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) !{unsafe} {
+fn retx_chain_reverse(link_in: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k])) -> Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) {
     let mut link: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = link_in;
     let mut reversed: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = Place::Empty;
     let mut walking: bool = true;
@@ -2472,7 +2467,7 @@ fn retx_chain_reverse(link_in: Place(exists p: addr. exists k: usize. RegionSlot
 // the queue alone. Called once per connection from kernel_tcp_accept_begin
 // (alongside its own state = Listen reset), so a new connection never
 // inherits a previous one's outstanding segments.
-fn pending_tcp_reset_all(ready: borrow NetRxCanAcquire[net], conn: borrow &mut TcpConnection) !{unsafe} {
+fn pending_tcp_reset_all(ready: borrow NetRxCanAcquire[net], conn: borrow &mut TcpConnection) {
     let connection_address: usize = conn.self_address;
     let mut link: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = retx_chain_take(retx_chain_turn(ready));
     let mut kept: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = Place::Empty;
@@ -2528,7 +2523,7 @@ fn pending_tcp_reset_all(ready: borrow NetRxCanAcquire[net], conn: borrow &mut T
 fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borrow TcpConnectionOwner[connection_pool, connection],
                       kind: PendingTcpKind, frame: borrow [u8; 1514..],
                       frame_length: usize, kept_slot: usize)
-        -> usize !{unsafe} {
+        -> usize {
     let generation: usize = tcp_connection_identity(connection_owner);
     let conn: &mut TcpConnection = tcp_connection_of(connection_owner);
     match tcp_retx_take() {
@@ -2614,7 +2609,7 @@ fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borr
 // cleanup shared across all eight failure returns in the body.
 // The frame ownership stays with the connection.
 #[test_only]
-fn pending_tcp_chain_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsafe} {
+fn pending_tcp_chain_probe(ready: borrow NetRxCanAcquire[net]) -> bool {
     let owner_a: exists a_pool: addr. exists a: usize. TcpConnectionOwner[a_pool, a] =
             match tcp_connection_alloc() {
         TcpConnectionAllocResult::Full => { return false; }
@@ -2639,7 +2634,7 @@ fn pending_tcp_chain_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsafe}
 #[test_only]
 fn pending_tcp_chain_probe_body(ready: borrow NetRxCanAcquire[net], owner_a: borrow TcpConnectionOwner[first_pool, first],
                                  owner_b: borrow TcpConnectionOwner[second_pool, second])
-        -> bool !{unsafe} {
+        -> bool {
     // The chain probe copies a zero frame into each owned retransmit entry.
     // Initialize every byte before the nonretaining borrowed copy boundary.
     let mut probe_frame: [u8; 1514];
@@ -2784,7 +2779,7 @@ fn pending_tcp_ack_matches(frame: borrow [u8; 1514..], len: i32,
 // against every entry this connection still has outstanding, and each one
 // it acknowledges released. The caller holds the network capability, which
 // is what keeps a second walker off the stack-wide chain (#838).
-fn pending_tcp_ack_frame(held: borrow NetPacket[pb, po, net], conn: borrow &mut TcpConnection, len: i32) !{unsafe} {
+fn pending_tcp_ack_frame(held: borrow NetPacket[pb, po, net], conn: borrow &mut TcpConnection, len: i32) {
     let mut link: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = retx_chain_take(retx_chain_turn_rx(held));
     let frame = net_rx_frame(held);
     let mut kept: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = Place::Empty;
@@ -2851,7 +2846,7 @@ fn retx_entry_service(conn: borrow &mut TcpConnection,
                       parked: borrow RegionSlot(RetxEntry)[p, k],
                       ready_in: sink NetRxCanAcquire[net],
                       now: u64, retry_ticks: u64)
-        -> RetxEntryService[net] !{may_block, unsafe} {
+        -> RetxEntryService[net] !{may_block} {
     let mut ready = ready_in;
     let entry: &mut RetxEntry = region_slot_record(parked);
     // GitHub issue #452: decide and mutate under the guard, TRANSMIT
@@ -2917,7 +2912,7 @@ fn retx_entry_service(conn: borrow &mut TcpConnection,
 fn pending_tcp_retransmit_due(conn: borrow &mut TcpConnection,
                               ready_in: sink NetRxCanAcquire[net],
                               retry_ticks: u64)
-        -> NetRxCanAcquire[net] !{may_block, unsafe} {
+        -> NetRxCanAcquire[net] !{may_block} {
     let mut ready = ready_in;
     let now: u64 = counter_read();
     let mut link: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = retx_chain_take(retx_chain_turn(ready));
@@ -3046,7 +3041,7 @@ private fn retx_due_earliest(current: u64, candidate: u64) -> u64 {
 
 // The entry's connection, without waiting for its lock, when `attempt`.
 private fn retx_pass_try_take(attempt: bool, entry: borrow &mut RetxEntry)
-        -> TcpConnectionTryTakeResult !{unsafe} {
+        -> TcpConnectionTryTakeResult {
     if (attempt == false) {
         return TcpConnectionTryTakeResult::Missing;
     }
@@ -3059,7 +3054,7 @@ private fn retx_pass_try_take(attempt: bool, entry: borrow &mut RetxEntry)
 // syscall holds is skipped and retried by the next pass, so this never
 // waits on a lock while it holds the capability and masks interrupts.
 fn tcp_retx_service_all(ready_in: sink NetRxCanAcquire[net])
-        -> NetRxCanAcquire[net] !{may_block, unsafe} {
+        -> NetRxCanAcquire[net] !{may_block} {
     let mut ready = ready_in;
     let retry_ticks: u64 = tcp_retx_retry_ticks();
     let started: u64 = counter_read();
@@ -3165,7 +3160,7 @@ fn tcp_retx_service_all(ready_in: sink NetRxCanAcquire[net])
 fn pending_tcp_service_once(conn: borrow &mut TcpConnection,
                             ready_in: sink NetRxCanAcquire[net],
                              retry_ticks: u64)
-        -> NetRxCanAcquire[net] !{may_block, unsafe} {
+        -> NetRxCanAcquire[net] !{may_block} {
     let mut ready = ready_in;
     match net_rx_acquire(ready) {
         NetRxAcquire::None(next) => { ready = next; }
@@ -3412,7 +3407,7 @@ must_use variant KernelTcpAcceptStep[net: addr] {
 // two together are what the old blocking accept loop used to be.
 fn kernel_tcp_accept_begin(ready: borrow NetRxCanAcquire[net],
                            owner: borrow TcpConnectionOwner[connection_pool, connection],
-                           port: u16) !{unsafe} {
+                           port: u16) {
     let conn: &mut TcpConnection = tcp_connection_of(owner);
     conn.state = ConnState::Listen;
     conn.local_port = port;
@@ -3450,7 +3445,7 @@ fn kernel_tcp_accept_begin(ready: borrow NetRxCanAcquire[net],
 // between calls and comes back.
 fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, connection],
                           ready_in: sink NetRxCanAcquire[net])
-        -> KernelTcpAcceptStep[net] !{unsafe} {
+        -> KernelTcpAcceptStep[net] {
     let mut ready = ready_in;
     let own_slot: usize = tcp_connection_slot(owner);
     // Another receive waiter can acquire the final ACK first and complete
@@ -3725,7 +3720,7 @@ must_use variant KernelTcpAcceptOwnerResult {
 fn kernel_tcp_accept_resume_or_begin(ready: borrow NetRxCanAcquire[net],
                                      slot_value: usize, generation: usize,
                                      port: u16)
-        -> KernelTcpAcceptOwnerResult !{unsafe} {
+        -> KernelTcpAcceptOwnerResult {
     if (slot_value != 0) {
         match tcp_connection_try_take(slot_value, generation) {
             TcpConnectionTryTakeResult::Missing => {}
@@ -3754,7 +3749,7 @@ fn kernel_tcp_accept_resume_or_begin(ready: borrow NetRxCanAcquire[net],
 // GitHub issue #1961: an abandoned handshake is back in Listen but takes
 // only its own peer's SYN, so it is not the listener's Listen entry: the
 // service begins a fresh one if the backlog has room.
-fn tcp_connection_listening(owner: borrow TcpConnectionOwner[p, connection]) -> bool !{unsafe} {
+fn tcp_connection_listening(owner: borrow TcpConnectionOwner[p, connection]) -> bool {
     let conn: &mut TcpConnection = tcp_connection_of(owner);
     return conn.state == ConnState::Listen &&
         (conn.accept_syn_ack_retries as usize) < TCP_ACCEPT_ABANDONED;
@@ -3767,7 +3762,7 @@ fn tcp_connection_listening(owner: borrow TcpConnectionOwner[p, connection]) -> 
 // SYN is dropped and the peer retransmits it.
 fn tcp_tuple_held_elsewhere(current_address: usize, local_port: u16,
                             remote_ip: borrow [u8; 4..], remote_port: u16)
-        -> bool !{unsafe} {
+        -> bool {
     let start = tcp_connection_pool_lock(&tcp_connection_pool);
     let mut cursor: RegionHandle(TcpRecord) = region_handle_from(start, 0, 0);
     tcp_connection_pool_unlock(start);
@@ -3827,7 +3822,7 @@ fn tcp_connection_take_reset(conn: borrow &mut TcpConnection) {
 fn tcp_route_received_segment(current_address: usize,
                               frame: borrow [u8; 1514..],
                               header: TcpSegmentHeader)
-        -> TcpReceiveRouteResult !{unsafe} {
+        -> TcpReceiveRouteResult {
     if (header.tcp_hdr_len != 20) {
         return TcpReceiveRouteResult::NoReceiver;
     }
@@ -4008,7 +4003,7 @@ fn tcp_route_received_segment(current_address: usize,
 private fn tcp_queue_receive_payload(
         owner: borrow TcpConnectionOwner[connection_pool, connection],
         acquired: sink NetPacket[pb, po, net], length: {1..<1461 as usize})
-        -> (NetRxCanAcquire[net], TcpFrameFill) !{unsafe} {
+        -> (NetRxCanAcquire[net], TcpFrameFill) {
     let end: usize = 54 + length;
     match net_rx_retain(acquired) {
         NetRxRetain::Copy(original) => {
@@ -4047,7 +4042,7 @@ private fn tcp_queue_receive_payload(
 
 fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, connection],
                            ready_in: sink NetRxCanAcquire[net])
-        -> KernelTcpReceiveResult[net] !{unsafe} {
+        -> KernelTcpReceiveResult[net] {
     let mut ready = ready_in;
     let own_slot: usize = tcp_connection_slot(owner);
     let conn: &mut TcpConnection = tcp_connection_of(owner);
@@ -4357,7 +4352,7 @@ fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connec
 fn tcp_send_and_record(owner: borrow TcpConnectionOwner[connection_pool, connection],
                        ready: sink NetRxCanAcquire[net], kind: PendingTcpKind,
                        frame: borrow [u8; 1514..], frame_length: usize)
-        -> NetRxCanAcquire[net] !{may_block, unsafe} {
+        -> NetRxCanAcquire[net] !{may_block} {
     let slot: usize = net_tx_keep_slot();
     match net_transmit_keep(ready, slot, frame, frame_length as i32) {
         NetTxKeep::Kept(after) => {
@@ -4562,7 +4557,7 @@ fn kernel_tcp_send_reset(owner: borrow TcpConnectionOwner[connection_pool, conne
 
 // Samples allocator metadata while holding only this pool allocation guard.
 #[test_only]
-fn tcp_connection_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
+fn tcp_connection_pool_space_stats() -> (usize, usize, usize, usize) {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let sample = region_pool_space_stats(guard);
     tcp_connection_pool_unlock(guard);
@@ -4571,7 +4566,7 @@ fn tcp_connection_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 
 // Samples allocator metadata while holding only this pool allocation guard.
 #[test_only]
-fn tcp_retx_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
+fn tcp_retx_pool_space_stats() -> (usize, usize, usize, usize) {
     let guard = tcp_retx_pool_lock(&tcp_retx_pool);
     let sample = region_pool_space_stats(guard);
     tcp_retx_pool_unlock(guard);
@@ -4580,7 +4575,7 @@ fn tcp_retx_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 
 // Samples allocator metadata while holding only this pool allocation guard.
 #[test_only]
-fn tcp_frame_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
+fn tcp_frame_pool_space_stats() -> (usize, usize, usize, usize) {
     let guard = tcp_frame_pool_lock(&tcp_frame_pool);
     let sample = region_pool_space_stats(guard);
     tcp_frame_pool_unlock(guard);

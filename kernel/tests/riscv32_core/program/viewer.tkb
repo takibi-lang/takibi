@@ -32,14 +32,14 @@ struct Window align(4096) {
     bytes: usize;
 }
 
-private fn stop(why: *u8) -> usize !{unsafe} {
+private fn stop(why: *u8) -> usize {
     put("slides: ");
     put(why);
     put("\n");
     return 1;
 }
 
-private fn black(screen: Screen) -> bool !{unsafe} {
+private fn black(screen: Screen) -> bool {
     let mut colours: [u32; COLOURS];
     for k: usize in 0..<COLOURS { colours[k] = 0; }
     return screen_colours_set(screen, colours as [const u32; COLOURS..]);
@@ -47,7 +47,7 @@ private fn black(screen: Screen) -> bool !{unsafe} {
 
 // Has the window hold `bytes` of the file from `from` on: it is read from there
 // when it does not.
-private fn window_holds(window: borrow &mut Window, file: usize, from: usize, bytes: usize) -> bool !{unsafe} {
+private fn window_holds(window: borrow &mut Window, file: usize, from: usize, bytes: usize) -> bool {
     if (from >= window.from && from - window.from <= window.bytes &&
         bytes <= window.bytes - (from - window.from)) {
         return true;
@@ -76,7 +76,7 @@ must_use variant Shown {
 }
 
 private fn show(window: borrow &mut Window, file: usize, screen: Screen, deck: SlideDeck, number: u32)
-        -> Shown !{unsafe} {
+        -> Shown {
     let mut shape: FbShape = screen.shape;
     let pixels: usize = screen.pixels;
     if (black(screen) == false) { return Shown::NoColours; }
@@ -125,7 +125,7 @@ private fn show(window: borrow &mut Window, file: usize, screen: Screen, deck: S
 
 // 0, or the program's exit status.
 private fn show_and_say(window: borrow &mut Window, file: usize, screen: Screen,
-                        deck: SlideDeck, number: u32, draw: usize) -> usize !{unsafe} {
+                        deck: SlideDeck, number: u32, draw: usize) -> usize {
     match show(window, file, screen, deck, number) {
         Shown::NoSuchSlide => { return stop("no such slide"); }
         Shown::NotRead => { return stop("the file cannot be read"); }
@@ -146,7 +146,7 @@ private fn show_and_say(window: borrow &mut Window, file: usize, screen: Screen,
     }
 }
 
-fn program_main(stack: *usize) -> usize !{unsafe} {
+fn program_main(stack: *usize) -> usize {
     let mut window: Window;
     for k: usize in 0..<WINDOW { window.held[k] = 0; }
     window.from = 0;

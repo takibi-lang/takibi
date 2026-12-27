@@ -40,8 +40,8 @@ let () = Alcotest.run "stored-prefix" ["acceptance",[
     " align(65536)" ""));
 ]; "owner acceptance",[
   Alcotest.test_case "separate output state preserves owner frame" `Quick (owner false (fun s ->
-    replace (replace s "fn main() !{unsafe} {"
-      "let mut test_report_count: usize = 0;\nfn record_output() { test_report_count = test_report_count + 1; }\nfn main() !{unsafe} {")
+    replace (replace s "fn main() {"
+      "let mut test_report_count: usize = 0;\nfn record_output() { test_report_count = test_report_count + 1; }\nfn main() {")
       " *growable_pool_ref(&pool, owner) = 7;"
       " record_output();\n *growable_pool_ref(&pool, owner) = 7;"));
   Alcotest.test_case "provider mutation invalidates owner frame" `Quick (owner true (fun s -> replace s

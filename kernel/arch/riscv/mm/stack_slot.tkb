@@ -165,7 +165,7 @@ private fn stack_slot_page_va(slot: borrow StackSlot[n], page: usize) -> usize {
 }
 
 fn stack_slot_entry_read(slot: borrow StackSlot[n],
-        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) -> usize !{unsafe} {
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) -> usize {
     let va: usize = stack_slot_page_va(slot, page);
     let leaf: usize = mmu_stack_window_leaf(va);
     if (leaf == 0) { return 0; }
@@ -181,7 +181,7 @@ fn stack_slot_entry_expected(physical: usize) -> usize {
 // Map one backing page. False when the slot has no leaf table or the entry
 // is in use; the caller then unmaps the pages it had mapped.
 fn stack_slot_map_page(slot: borrow StackSlot[n],
-        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}, physical: usize) -> bool !{unsafe} {
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}, physical: usize) -> bool {
     let va: usize = stack_slot_page_va(slot, page);
     let leaf: usize = mmu_stack_window_leaf(va);
     if (leaf == 0 || physical % 4096 != 0) { return false; }
@@ -194,7 +194,7 @@ fn stack_slot_map_page(slot: borrow StackSlot[n],
 }
 
 fn stack_slot_unmap_page(slot: borrow StackSlot[n],
-        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) !{unsafe} {
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) {
     let va: usize = stack_slot_page_va(slot, page);
     let leaf: usize = mmu_stack_window_leaf(va);
     if (leaf != 0) {
@@ -210,7 +210,7 @@ fn stack_slot_unmap(slot: borrow StackSlot[n]) {
 }
 
 // Whether the guard page's entry is empty.
-fn stack_slot_guard_ok(slot: borrow StackSlot[n]) -> bool !{unsafe} {
+fn stack_slot_guard_ok(slot: borrow StackSlot[n]) -> bool {
     let va: usize = stack_slot_va(slot);
     let leaf: usize = mmu_stack_window_leaf(va);
     // A linked leaf table of the window.
@@ -218,7 +218,7 @@ fn stack_slot_guard_ok(slot: borrow StackSlot[n]) -> bool !{unsafe} {
 }
 
 // Whether every page of va ..< va + count is mapped in the window.
-fn stack_window_readable(va: usize, count: usize) -> bool !{unsafe} {
+fn stack_window_readable(va: usize, count: usize) -> bool {
     if (count == 0 || va < KERNEL_STACK_ALIAS_BASE ||
             va - KERNEL_STACK_ALIAS_BASE >= KERNEL_STACK_ALIAS_BYTES ||
             count > KERNEL_STACK_ALIAS_BYTES - (va - KERNEL_STACK_ALIAS_BASE)) {

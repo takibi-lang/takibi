@@ -32,7 +32,7 @@ const LINUX_REBOOT_MAGIC1: usize = 0xFEE1DEAD;
 const LINUX_REBOOT_MAGIC2: usize = 672274793;
 const LINUX_REBOOT_CMD_RESTART: usize = 0x01234567;
 
-private fn hang_core_fail(line: borrow []const u8) !{unsafe} {
+private fn hang_core_fail(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     el0_write(1, line);
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
@@ -45,7 +45,7 @@ private fn hang_core_cpu() -> u8 {
     }
 }
 
-fn hang_core() !{unsafe} {
+fn hang_core() {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << HANG_CORE_INITIATOR) as u8;

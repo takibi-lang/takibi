@@ -10,7 +10,6 @@ must_use variant El0CpuResult { Ready(usize); Failed(usize); }
 // getcpu(x0, NULL, NULL) writes one little-endian u32 at x0 on success.
 // kernel/kernel/syscall.tkb returns zero only after user_write_u32 succeeds.
 private fn el0_getcpu_output(output: borrow uninit [u8; 4..]) -> El0OutputResult
-        !{unsafe}
         ensures match result {
             El0OutputResult::Ready => init(output[0..<4]),
             El0OutputResult::Failed(code) => true

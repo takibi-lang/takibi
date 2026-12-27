@@ -51,7 +51,7 @@ use "linux_user/growable_pool/growable_pool_lib.tkb";
 
 // Capture the transcript without external I/O while pool proofs are live.
 // app_main flushes it after this function returns, including early failures.
-fn growable_pool_exercise() !{unsafe} {
+fn growable_pool_exercise() {
     page_allocator_init();
     uart_puts("growable_pool\n");
 

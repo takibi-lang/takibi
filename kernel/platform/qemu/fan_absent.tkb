@@ -8,7 +8,7 @@ use "kernel/fs/procfs.tkb";
 // - None beyond absence: nothing is read or written.
 
 // (GitHub issue #2322) and no firmware that sets the CPU clock.
-fn platform_clock_read() -> PlatformClockResult !{unsafe} {
+fn platform_clock_read() -> PlatformClockResult {
     return PlatformClockResult::NoClock;
 }
 

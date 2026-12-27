@@ -30,7 +30,7 @@ fn report(flag: bool) {
     if (flag) { uart_println_hex(1); } else { uart_println_hex(0); }
 }
 
-fn app_main() -> i32 !{unsafe} {
+fn app_main() -> i32 {
     report(set_once_is_set(&cell_root));
     match set_once_claim(&cell_root) {
         SetOnceBegin::Taken => { report(false); }

@@ -8,7 +8,7 @@ use "kernel/arch/@/kernel/irq_line.tkb";
 
 // The EOI after a source's clear, for every source with no work after it.
 fn irq_finish(acked: sink IrqAcked, frame: sink FrameRef[process, level],
-        iar: u32) -> IrqResume !{interrupt, unsafe} {
+        iar: u32) -> IrqResume !{interrupt} {
     irq_eoi(acked, iar);
     workload_profile_irq_exit();
     return IrqResume::Exception(frame);
@@ -17,7 +17,7 @@ fn irq_finish(acked: sink IrqAcked, frame: sink FrameRef[process, level],
 // GitHub issue #830 (UART slice): the route is rewritten after the EOI, and
 // a BREAK enters DDB on this core after it.
 fn irq_uart_finish(served: sink IrqUartServed, frame: sink FrameRef[process, level],
-        iar: u32, id: u32) -> IrqResume !{interrupt, unsafe} {
+        iar: u32, id: u32) -> IrqResume !{interrupt} {
     match served {
         IrqUartServed::Plain(acked) => {
             irq_eoi(acked, iar);
@@ -40,7 +40,7 @@ fn irq_uart_finish(served: sink IrqUartServed, frame: sink FrameRef[process, lev
 // GitHub issue #830: the DDB lane's hung-core scenario polls first (a no-op
 // unless a debugger armed it).
 fn irq_timer_finish(claim: sink IrqClaim[IrqSource::Timer],
-        frame: sink FrameRef[process, level], iar: u32) -> IrqResume !{interrupt, unsafe} {
+        frame: sink FrameRef[process, level], iar: u32) -> IrqResume !{interrupt} {
     uart_irq_hang_poll();
     let acked: IrqAcked = irq_timer_clear(claim);
     let switch: TimerSwitch = kernel_tick(frame);
@@ -52,7 +52,7 @@ fn irq_timer_finish(claim: sink IrqClaim[IrqSource::Timer],
 
 // An INTID this build does not handle.
 fn irq_unclaimed_finish(stray: sink IrqStray, frame: sink FrameRef[process, level],
-        iar: u32) -> IrqResume !{interrupt, unsafe} {
+        iar: u32) -> IrqResume !{interrupt} {
     uart_irq_hang_poll();
     return irq_finish(irq_unclaimed(stray), frame, iar);
 }

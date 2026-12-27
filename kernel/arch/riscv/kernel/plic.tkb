@@ -45,7 +45,7 @@ let mut riscv_plic: IoHandle(RiscvPlicRegs);
 // Unsafe: the caller shows that this is the window of that device, which only
 // its handle reaches.
 unsafe fn riscv_plic_attach(phase: borrow BootPhase[boot], base: usize, size: usize)
-        -> bool !{unsafe} {
+        -> bool {
     if (size < RISCV_PLIC_BYTES) { return false; }
     // The device tree's window, whose size was checked, or the board's own.
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, RISCV_PLIC_BYTES) } else {};
@@ -71,7 +71,7 @@ must_use variant RiscvPlicContextResult[hart: usize] {
 }
 
 fn riscv_plic_context(dtb: FdtBlob, hart: {0..<RISCV_MAX_HARTS as usize})
-        -> RiscvPlicContextResult[hart] !{unsafe} {
+        -> RiscvPlicContextResult[hart] {
     match fdt_find_plic_s_context(dtb, hart) {
         FdtPlicContextResult::Invalid => { return RiscvPlicContextResult::Invalid; }
         FdtPlicContextResult::NotFound => { return RiscvPlicContextResult::NotFound; }

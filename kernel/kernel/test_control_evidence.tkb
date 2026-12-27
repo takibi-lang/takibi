@@ -30,7 +30,7 @@ use "kernel/kernel/fd_call_evidence.tkb";
 fn kernel_syscall_private(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         number: usize, x0: usize, x1: usize, x2: usize, x3: usize)
-        -> TestControlAnswer !{unsafe} {
+        -> TestControlAnswer {
     // The test payload's raw console reader: one byte, or block until one
     // arrives.
     if (number == TAKIBI_NR_UART_RX_WAIT) {
@@ -64,7 +64,7 @@ fn kernel_syscall_private(
 // TAKIBI_NR_WORKLOAD_PROGRESS: x0 is the tag.
 private fn test_control_workload(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        x0: usize, x1: usize, x2: usize, x3: usize) -> TestControlAnswer !{unsafe} {
+        x0: usize, x1: usize, x2: usize, x3: usize) -> TestControlAnswer {
     // #1626 S2: /bin/protocol-trace's TaskMutex park
     // (kernel/kernel/task_mutex_trace_evidence.tkb).
     if (x0 == 30) {

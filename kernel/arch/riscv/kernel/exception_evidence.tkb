@@ -36,7 +36,7 @@ fn riscv_evidence_park() !{noreturn} {
     while (true) { riscv_park_wait(); }
 }
 
-fn riscv_exception_evidence(scause: usize, sepc: usize, stval: usize) !{noreturn, unsafe} {
+fn riscv_exception_evidence(scause: usize, sepc: usize, stval: usize) !{noreturn} {
     riscv_evidence_console();
     ddb_write(bs"riscv exception: scause=");
     ddb_put_hex(scause);
@@ -49,7 +49,7 @@ fn riscv_exception_evidence(scause: usize, sepc: usize, stval: usize) !{noreturn
 }
 
 fn riscv_stack_overflow_evidence(hart: usize, sp: usize, scause: usize,
-                                 sepc: usize, stval: usize) !{unsafe} {
+                                 sepc: usize, stval: usize) {
     riscv_evidence_console();
     ddb_write(bs"riscv stack overflow: hart=");
     ddb_put_udec(hart);
@@ -66,7 +66,7 @@ fn riscv_stack_overflow_evidence(hart: usize, sp: usize, scause: usize,
 
 // kernel_invariant_stop (cpu_stop.S) masks SIE and branches here with
 // origin 1, no frame, and its caller's return address, as on arm64.
-fn kernel_invariant_evidence(origin: usize, frame_sp: usize, caller_return_pc: usize) !{noreturn, unsafe} {
+fn kernel_invariant_evidence(origin: usize, frame_sp: usize, caller_return_pc: usize) !{noreturn} {
     riscv_evidence_console();
     ddb_write(bs"riscv invariant stop: origin=");
     ddb_put_udec(origin);

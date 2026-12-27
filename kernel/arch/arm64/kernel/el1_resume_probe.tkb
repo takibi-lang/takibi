@@ -18,7 +18,7 @@ const EL1_RESUME_PROBE_USER_SP: usize = 0x1194000000000e10;
 // saved state, and the markers.
 // Unsafe: as frame_handmade_kernel.
 #[test_only]
-unsafe fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize) !{unsafe} {
+unsafe fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize) {
     let landing: usize = el1_resume_probe_landing_address();
     // The caller's condition, passed on.
     unsafe {
@@ -33,7 +33,7 @@ unsafe fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usi
 // all masked (0x3C0), and PAN unchanged across the resume.
 // Unsafe: as el1_resume_probe_checked.
 #[test_only]
-unsafe fn arch_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
+unsafe fn arch_el1_resume_probe_run(frame: usize) -> bool {
     let mut results: [usize; 10];
     // The caller's condition, passed on.
     let out = results as []usize;

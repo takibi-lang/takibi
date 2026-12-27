@@ -50,7 +50,7 @@ linear struct SpinLockGuard[lock: addr] {
 
 // A zeroed SpinLock is free: the slots are zero-initialised globals.
 fn spinlock_acquire(m: &SpinLock @ id) -> SpinLockGuard[id]
-        !{locks, no_handler_lock, unsafe, acquires_lock_30_connection} borrows(m) {
+        !{locks, no_handler_lock, acquires_lock_30_connection} borrows(m) {
     let span = preempt_span_begin();
     spin_lock(&m.word);
     let mut guard: SpinLockGuard[id] = { span };
@@ -58,7 +58,7 @@ fn spinlock_acquire(m: &SpinLock @ id) -> SpinLockGuard[id]
 }
 
 fn spinlock_release(guard: sink SpinLockGuard[id], m: &SpinLock @ id)
-        !{locks, unsafe} borrows(m) {
+        !{locks} borrows(m) {
     spin_unlock(&m.word);
     preempt_span_end(guard.span);
 }

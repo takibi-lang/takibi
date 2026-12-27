@@ -14,7 +14,7 @@ struct publish Pair { seq: usize; left: u8; right: u8; }
 
 // Unsafe: the caller shows that `dst` points to a writable T that stays live
 // while the result does.
-unsafe fn copy_of(T: type, src: borrow &T, dst: *T) -> Snapshot(T) !{unsafe} {
+unsafe fn copy_of(T: type, src: borrow &T, dst: *T) -> Snapshot(T) {
     if (unsafe { publish_copy(src, dst) } == 0) { return Snapshot::Unpublished; }
     return Snapshot::Copied(dst);
 }
@@ -40,7 +40,7 @@ fn nested(m: Maybe(Maybe(u8))) -> usize {
     }
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     uart_puts("instances of one variant (usize, nothing): ");
     uart_print(or_zero(just(41)) + 1);
     uart_puts(" ");

@@ -198,7 +198,7 @@ private let mut gem_tx_ring_slot: GemTxRingSlot;
 private linear struct GemRingGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
 private fn gem_ring_lock(lock: &SpinLock @ address) -> GemRingGuard[address]
-        !{unsafe, no_handler_lock, acquires_lock_30_gem_ring, lock_guard_30_gem_ring} {
+        !{no_handler_lock, acquires_lock_30_gem_ring, lock_guard_30_gem_ring} {
     let held = spinlock_acquire(lock);
     // The guard of the same lock is inside.
     let mut guard: GemRingGuard[address] = unsafe { { held } };
@@ -428,11 +428,11 @@ fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] 
 fn gem_pkt_recycle(s: borrow GemPkt_Filled[b, o, 1]) {}
 
 // The bus address a posted buffer gives its descriptor, from its owner.
-fn gem_pkt_rx_address(s: borrow GemPkt_RxPosted[b, o, 1, r]) -> Rp1DmaAddress !{unsafe} {
+fn gem_pkt_rx_address(s: borrow GemPkt_RxPosted[b, o, 1, r]) -> Rp1DmaAddress {
     let mut span: DmaDeviceSpan = GemPkt_RxPosted_span(s);
     return rp1_span_bus_address(span);
 }
-fn gem_pkt_tx_address(s: borrow GemPkt_TxPosted[b, o, 1, r]) -> Rp1DmaAddress !{unsafe} {
+fn gem_pkt_tx_address(s: borrow GemPkt_TxPosted[b, o, 1, r]) -> Rp1DmaAddress {
     let mut span: DmaDeviceSpan = GemPkt_TxPosted_span(s);
     return rp1_span_bus_address(span);
 }

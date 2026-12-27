@@ -52,11 +52,11 @@ STUBS = {
     "mutex_irq_save": ((), "fn mutex_irq_save() -> usize { return 1; }"),
     "mutex_irq_restore": (
         (), "fn mutex_irq_restore(flags: usize) !{restores_saved_irq} {}"),
-    "task_mutex_wake": ((), "fn task_mutex_wake(owner: usize) !{unsafe} {}"),
+    "task_mutex_wake": ((), "fn task_mutex_wake(owner: usize) {}"),
     "task_mutex_acquire": (
         ("kernel/lib/task_mutex.tkb",),
         "fn task_mutex_acquire(m: &TaskMutex @ id)\n"
-        "        !{locks, may_block, unsafe, acquires_lock_30_connection}\n"
+        "        !{locks, may_block, acquires_lock_30_connection}\n"
         "        borrows(m) {}"),
     "slot_pool_wait_arm": (
         ("kernel/lib/slot_pool_wait.tkb",),
@@ -67,11 +67,11 @@ STUBS = {
         "held: bool)\n        !{may_block} {}"),
     "slot_pool_wait_release": (
         ("kernel/lib/slot_pool_wait.tkb",),
-        "fn slot_pool_wait_release(pool: SlotPoolWaitPool) !{unsafe} {}"),
-    "uart_putc": ((), "fn uart_putc(c: u8) !{logs, unsafe} {}"),
+        "fn slot_pool_wait_release(pool: SlotPoolWaitPool) {}"),
+    "uart_putc": ((), "fn uart_putc(c: u8) !{logs} {}"),
     "kernel_boot_log": ((), "fn kernel_boot_log(message: *u8) {}"),
     "boot_once_unwritten_stop": (
-        (), "fn boot_once_unwritten_stop() !{unsafe} {}"),
+        (), "fn boot_once_unwritten_stop() {}"),
     # SpinLock is the type of the record's slot lock; its own file is pending.
     "dma_span_record": (
         ("kernel/drivers/dma_fixed.tkb",),
@@ -280,7 +280,7 @@ ARCH_STUBS = {
         "fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }\n",
     "kernel/secondary.tkb":
         "const SECONDARY_CORE_ID: usize = 1;\n"
-        "fn kernel_online_core_count() -> usize !{unsafe} { return 1; }\n",
+        "fn kernel_online_core_count() -> usize { return 1; }\n",
 }
 
 

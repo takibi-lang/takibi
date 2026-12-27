@@ -32,7 +32,7 @@ private linear view BootDefaultWriter[cell: addr];
 private let mut asid_bits: BootDefaultWord = { 8 };
 private let mut asid_last: BootDefaultWord = { 255 };
 private fn boot_default_writer_mint(cell: &BootDefaultWord @ id)
-        -> BootDefaultWriter[id] !{mmu_off, unsafe} {
+        -> BootDefaultWriter[id] !{mmu_off} {
     return view BootDefaultWriter[id];
 }
 private fn boot_default_set(cell: &mut BootDefaultWord @ id,
@@ -40,7 +40,7 @@ private fn boot_default_set(cell: &mut BootDefaultWord @ id,
                             value: usize) !{mmu_off} {
     (*cell).value = value;
 }
-fn asid_boot_config_initialize(bits: usize) !{mmu_off, unsafe} {
+fn asid_boot_config_initialize(bits: usize) !{mmu_off} {
     if (bits > 16) { return; }
     let bits_writer = boot_default_writer_mint(&asid_bits);
     let last_writer = boot_default_writer_mint(&asid_last);
@@ -68,7 +68,7 @@ BOOT_BODY = '''{
     }
 }'''
 BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
-        -> AddressSpaceAllocateResult !{mmu_off, changes_witness_CowMappingLoan, unsafe} {
+        -> AddressSpaceAllocateResult !{mmu_off, changes_witness_CowMappingLoan} {
     match page_alloc_contiguous_boot(MMU_ROOT_PAGE_COUNT, PageOwnerTag::PageTable) {
         PageRunAllocResult::OutOfMemory => {
             return AddressSpaceAllocateResult::OutOfMemory;
@@ -108,7 +108,7 @@ struct no_copy BootRootStorage {
 private let mut address_space_backing_root0: BootRootStorage align(16);
 extern fn kernel_boot_publish_secondary_root(handoff: borrow *SecondaryBootstrapHandoff);
 unsafe fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
-                      asid: usize, asid_generation: usize) !{mmu_off, unsafe} {
+                      asid: usize, asid_generation: usize) !{mmu_off} {
     unsafe {
         address_space_backing_root0.secondary.l1_physical = l1_physical;
         address_space_backing_root0.secondary.asid = asid;
@@ -123,10 +123,10 @@ unsafe fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
         address_space_backing_root0.backing.live = true;
     }
 }
-inline fn boot_root_backing() -> BootRootBacking !{unsafe} {
+inline fn boot_root_backing() -> BootRootBacking {
     return unsafe { address_space_backing_root0.backing };
 }
-unsafe fn kernel_mmu_init_secondary() !{mmu_off, unsafe} {
+unsafe fn kernel_mmu_init_secondary() !{mmu_off} {
     unsafe {
         kernel_mmu_activate(address_space_backing_root0.secondary.l1_physical,
                             address_space_backing_root0.secondary.asid);
@@ -156,8 +156,8 @@ def problems(path, source):
         return (() if len(init) == len(main) == 1 and init[0].start() < main[0].start()
                 else ('primary assembly entry must initialize the MMU once before main',))
     name, expected, header = (
-        ('asid_init', INITIALIZER, 'fnasid_init()!{mmu_off,unsafe}') if path == ASID
-        else ('kernel_mmu_init', BOOT_BODY, 'fnkernel_mmu_init()!{mmu_off,unsafe}'))
+        ('asid_init', INITIALIZER, 'fnasid_init()!{mmu_off}') if path == ASID
+        else ('kernel_mmu_init', BOOT_BODY, 'fnkernel_mmu_init()!{mmu_off}'))
     bodies = [(h, b) for n, h, b in functions(source) if n == name]
     if len(bodies) != 1:
         return (f'{name}: expected one boot initializer',)

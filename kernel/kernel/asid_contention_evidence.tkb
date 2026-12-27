@@ -62,13 +62,13 @@ private fn asid_probe_cycle() {
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn asid_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn asid_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&asid_probe_armed) == 1 &&
            peer_tally_count(&asid_probe_tally, cpu) < ASID_CONTENTION_ROUNDS;
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn asid_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn asid_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (peer_tally_is_peer(&asid_probe_tally, cpu) == false) { return; }
     peer_tally_enter(&asid_probe_tally, cpu);
     // One cycle, published, and then WAIT for the primary to have started.
@@ -95,7 +95,7 @@ fn asid_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe}
 }
 
 private fn asid_contention_report(stage: *u8, advanced: usize,
-                                  calls: usize) !{unsafe} {
+                                  calls: usize) {
     kernel_boot_log("asid contention stage: ");
     kernel_boot_log(stage);
     kernel_boot_log("\n");
@@ -110,7 +110,7 @@ private fn asid_contention_report(stage: *u8, advanced: usize,
     kernel_boot_log("\n");
 }
 
-fn asid_contention_probe() -> bool !{unsafe} {
+fn asid_contention_probe() -> bool {
     let (generation_before, next_before, rollovers_before) = asid_counters();
     atomic_word_store(&asid_probe_overlap, 0);
     peer_tally_reset(&asid_probe_tally, kernel_online_core_count());

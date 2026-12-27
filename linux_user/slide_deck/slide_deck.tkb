@@ -119,7 +119,7 @@ fn one_bit(copy: borrow &mut Deck) {
 // with and without a block of 16; the interpreter's limit leaves out the rest.
 fn line_byte(index: usize) -> u32 { return ((index * 37 + 1) & 0xFF) as u32; }
 
-fn lines_agree() -> bool !{unsafe} {
+fn lines_agree() -> bool {
     let mut line: [u8; 28] align(4);
     for k: usize in 0..<28 { line[k] = line_byte(k) as u8; }
     let mut screen: [u32; 7];
@@ -156,7 +156,7 @@ fn lines_agree() -> bool !{unsafe} {
     return true;
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     let mut copy: Deck;
     zero_fill(copy.bytes as []u8);
     if (slice_copy(copy.bytes as []u8, file as []const u8) != SLIDE_FILE_BYTES) { return; }

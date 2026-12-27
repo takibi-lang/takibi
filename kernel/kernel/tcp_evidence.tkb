@@ -20,7 +20,7 @@ use "kernel/printk/number.tkb";
 // GitHub issue #1321: what one read of current costs, the preempt_off region
 // and its snapshot, beside the lock pair above. The least of three samples of
 // 4096 reads, including the loop and the match.
-fn kernel_process_current_read_cost_log() !{unsafe} {
+fn kernel_process_current_read_cost_log() {
     let mut least: i64 = 0;
     let mut running: usize = 0;
     for sample: usize in 0..<3 {
@@ -45,7 +45,7 @@ fn kernel_process_current_read_cost_log() !{unsafe} {
 
 // GitHub issue #2267: what ppoll's lockless look answers for a connection.
 private fn tcp_ready_hint_is(address: usize, generation: usize,
-                             read: TcpReadReady, write: TcpWriteReady) -> bool !{unsafe} {
+                             read: TcpReadReady, write: TcpWriteReady) -> bool {
     let (seen_read, seen_write) = tcp_connection_ready_hint(address, generation);
     return seen_read == read && seen_write == write;
 }
@@ -53,7 +53,7 @@ private fn tcp_ready_hint_is(address: usize, generation: usize,
 // The same after an owner left these fields and let go.
 private fn tcp_ready_hint_after(address: usize, generation: usize, buffered: u16,
                                 fin: bool, reset: bool, reset_pending: bool,
-                                read: TcpReadReady, write: TcpWriteReady) -> bool !{unsafe} {
+                                read: TcpReadReady, write: TcpWriteReady) -> bool {
     match tcp_connection_take(address, generation) {
         TcpConnectionTakeResult::Missing => { return false; }
         TcpConnectionTakeResult::Ready(owner) => {
@@ -81,7 +81,7 @@ private fn tcp_ready_hint_after(address: usize, generation: usize, buffered: u16
 // old probe did -- there is no transfer-to-usize helper for
 // TcpConnectionOwner -- which is also why the count is a literal here
 // rather than a loop bound.
-fn tcp_connection_pool_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsafe} {
+fn tcp_connection_pool_probe(ready: borrow NetRxCanAcquire[net]) -> bool {
     tcp_connection_pool_init(ready);
     let pages_before: usize = page_allocator_live_count();
 
@@ -312,7 +312,7 @@ fn build_fin_ack(conn: borrow &mut TcpConnection,
 // -- the same thing accept() does, and the reason the pool needs no
 // special case for "the connection nobody asked for".
 fn kernel_tcp_echo_check(ready_in: sink NetRxCanAcquire[net])
-        -> KernelTcpResult[net] !{may_block, unsafe} {
+        -> KernelTcpResult[net] !{may_block} {
     let mut ready = ready_in;
     let echo_owner: exists e_pool: addr. exists e: usize. TcpConnectionOwner[e_pool, e] =
             match tcp_connection_alloc() {
@@ -475,7 +475,7 @@ fn tcp_recycled_handle_count() -> usize { return 0; }
 // tcp_connection_try_take. The increment is a deliberately multi-statement
 // read-modify-write of real connection state.
 fn tcp_connection_probe_step(slot_value: usize, generation: usize)
-        -> TcpConnectionProbeStep !{unsafe} {
+        -> TcpConnectionProbeStep {
     match tcp_connection_try_take(slot_value, generation) {
         TcpConnectionTryTakeResult::Missing => { return TcpConnectionProbeStep::Missing; }
         TcpConnectionTryTakeResult::Busy => { return TcpConnectionProbeStep::Busy; }
@@ -488,7 +488,7 @@ fn tcp_connection_probe_step(slot_value: usize, generation: usize)
     }
 }
 
-fn kernel_tcp_inject_drop_data_segment(index: usize) !{unsafe} {
+fn kernel_tcp_inject_drop_data_segment(index: usize) {
     atomic_word_store(&tcp_drop_data_segment_index, index + 1);
     atomic_word_store(&tcp_drop_data_segment_rearm, 0);
     kernel_tcp_clear_injection_markers();
@@ -520,7 +520,7 @@ fn kernel_tcp_hold_retransmit_pass_until_recovered() {
     atomic_word_store(&tcp_retx_pass_hold_until_recovered, 1);
 }
 
-fn kernel_tcp_inject_drop_next_fin() !{unsafe} {
+fn kernel_tcp_inject_drop_next_fin() {
     atomic_word_store(&tcp_drop_next_fin, 1);
     kernel_tcp_clear_injection_markers();
 }

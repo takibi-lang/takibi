@@ -150,7 +150,7 @@ fn terminal_converts_output(guard: borrow ProcessRunGuard[&scheduled_process_run
     return answer;
 }
 
-fn terminal_input_flow_refresh(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) !{unsafe} {
+fn terminal_input_flow_refresh(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
     let mut record: TerminalStateRecord[0] = terminal_state_take(guard);
     let queued: usize = kernel_uart_rx_queued(&record.rx);
     terminal_input_flow_update(&record.settings, queued);
@@ -159,7 +159,7 @@ fn terminal_input_flow_refresh(guard: borrow ProcessRunGuard[&scheduled_process_
 
 // One received byte's line edit, in terminal_io.tkb, on the state.
 fn terminal_state_edit(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                       received: u8) -> TerminalIoAfter !{unsafe} {
+                       received: u8) -> TerminalIoAfter {
     terminal_state_frames_claim(guard);
     let mut record: TerminalStateRecord[0] = terminal_state_take(guard);
     let after: TerminalIoAfter = match place_borrow(guard, terminal_state_store.frames) {
@@ -180,7 +180,7 @@ fn terminal_state_edit(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
 // (TCSETSF) empties the ring first.
 fn terminal_settings_install(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                              bytes: borrow [u8; TERMINAL_TERMIOS_BYTES..], flush: bool)
-        -> TerminalSettingsResult !{unsafe} {
+        -> TerminalSettingsResult {
     terminal_state_frames_claim(guard);
     let mut record: TerminalStateRecord[0] = terminal_state_take(guard);
     let mut applied: bool = true;

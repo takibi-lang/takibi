@@ -23,7 +23,7 @@ const PL011_RX_FIFO_DEPTH: usize = 32;
 // True when a BREAK arrived and the caller should enter the debugger. A word
 // carrying DR.BE (QEMU's CHR_EVENT_BREAK) or a latched BEMIS (the board)
 // ends the drain there: what follows the BREAK belongs to the debugger.
-fn uart_rx_drain() -> bool !{interrupt, unsafe} {
+fn uart_rx_drain() -> bool !{interrupt} {
     for taken: usize in 0..<PL011_RX_FIFO_DEPTH {
         if (uart_rx_ready() == false) { break; }
         let received: u32 = uart_rx_word();

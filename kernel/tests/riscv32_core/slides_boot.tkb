@@ -26,7 +26,7 @@ fn block_memory_image() -> []const u8 { return root_image as []const u8; }
 fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {}
 
 #[test_only]
-fn main(hartid: usize, dtb: usize) !{unsafe} {
+fn main(hartid: usize, dtb: usize) {
     let mut phase = boot_phase_mint();
     kernel_platform_boot_start(phase);
     // No report of this root reads the sampler.

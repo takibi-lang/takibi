@@ -49,7 +49,7 @@ fn mutex_irq_save() -> usize { return 0; }
 fn mutex_irq_restore(flags: usize) {}
 fn task_mutex_wake(address: usize) {}
 fn task_mutex_acquire(m: &TaskMutex @ id)
-        !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
+        !{locks, may_block, acquires_lock_30_connection} borrows(m) {
     task_mutex_spin(m, 0);
 }
 // A clock that advances once per read, so every timed wait ends.
@@ -59,16 +59,16 @@ fn counter_read() -> u64 {
     return atomic_word_load(&fake_now) as u64;
 }
 fn counter_frequency() -> u64 { return 50; }
-fn kernel_invariant_stop() !{noreturn, unsafe} {
+fn kernel_invariant_stop() !{noreturn} {
     uart_puts("FAIL: the driver stopped on an invariant\n");
     linux_exit(1);
     while (true) {}
 }
-fn boot_once_unwritten_stop() !{unsafe} {
+fn boot_once_unwritten_stop() {
     uart_puts("FAIL: a boot word read before its write\n");
     linux_exit(1);
 }
-fn set_once_unset_stop() !{unsafe} {
+fn set_once_unset_stop() {
     uart_puts("FAIL: a set-once word read before its write\n");
     linux_exit(1);
 }
@@ -159,32 +159,32 @@ fn count(word: &AtomicWord) {
 
 // ---- guest memory, which the device reads and writes ----
 
-fn peek8(address: usize) -> u8 !{unsafe} {
+fn peek8(address: usize) -> u8 {
     return unsafe { *(address as *u8) };
 }
-fn peek16(address: usize) -> u16 !{unsafe} {
+fn peek16(address: usize) -> u16 {
     return unsafe { *(address as *u16) };
 }
-fn peek32(address: usize) -> u32 !{unsafe} {
+fn peek32(address: usize) -> u32 {
     return unsafe { *(address as *u32) };
 }
-fn peek64(address: usize) -> u64 !{unsafe} {
+fn peek64(address: usize) -> u64 {
     return unsafe { *(address as *u64) };
 }
-fn poke8(address: usize, value: u8) !{unsafe} {
+fn poke8(address: usize, value: u8) {
     unsafe { *(address as *u8) = value; }
 }
-fn poke16(address: usize, value: u16) !{unsafe} {
+fn poke16(address: usize, value: u16) {
     unsafe { *(address as *u16) = value; }
 }
-fn poke32(address: usize, value: u32) !{unsafe} {
+fn poke32(address: usize, value: u32) {
     unsafe { *(address as *u32) = value; }
 }
 
 // ---- the block device's work ----
 
 // One request: header, data, status (virtio 1.x, 5.2.6).
-fn device_request(queue: {0..<4 as usize}, head: usize) !{unsafe} {
+fn device_request(queue: {0..<4 as usize}, head: usize) {
     let table: usize = atomic_word_load(&dev_queue_desc[queue]);
     let size: usize = atomic_word_load(&dev_queue_size[queue]);
     let mut addresses: [usize; 3];
@@ -224,7 +224,7 @@ fn device_request(queue: {0..<4 as usize}, head: usize) !{unsafe} {
     count(&seen_requests);
 }
 
-fn device_complete(queue: {0..<4 as usize}, head: usize) !{unsafe} {
+fn device_complete(queue: {0..<4 as usize}, head: usize) {
     let used: usize = atomic_word_load(&dev_queue_used[queue]);
     let index: u16 = peek16(used + 2);
     let element: usize = used + 4 + ((index as usize) % 8) * 8;
@@ -238,8 +238,7 @@ fn device_complete(queue: {0..<4 as usize}, head: usize) !{unsafe} {
     poke16(used + 2, (((index as u32) + 1) & 0xFFFF) as u16);
 }
 
-fn device_kick(slot: {0..<SLOTS as usize}, queue: {0..<2 as usize})
-        !{unsafe} {
+fn device_kick(slot: {0..<SLOTS as usize}, queue: {0..<2 as usize}) {
     let q: {0..<4 as usize} = slot * 2 + queue;
     if (slot != BLK) { return; }
     if ((atomic_word_load(&dev_status[slot]) & 4) == 0 ||
@@ -425,7 +424,7 @@ fn register_read(slot: {0..<SLOTS as usize}, offset: usize, width: usize)
 }
 
 fn register_write(slot: {0..<SLOTS as usize}, offset: usize, width: usize,
-                  value: u32) !{unsafe} {
+                  value: u32) {
     if (offset < 0x38) {
         if (common_width(offset) != width) { count(&seen_width); }
         common_write(slot, offset, value);
@@ -571,7 +570,7 @@ fn meanwhile(word: {0..<TABLE_WORDS as usize}, value: u32) {
     }
 }
 
-fn fake_write(address: usize, width: usize, value: u32) !{unsafe} {
+fn fake_write(address: usize, width: usize, value: u32) {
     match fake_address(address) {
         FakeAddress::Stray => { count(&seen_stray); }
         FakeAddress::Table(word) => {
@@ -1019,7 +1018,7 @@ fn on_disk(blocks: borrow &Blocks) -> bool {
 }
 
 fn requests(guard: borrow BlockDeviceGuard[&block_device_lock],
-            blocks: borrow &mut Blocks) !{unsafe} {
+            blocks: borrow &mut Blocks) {
     fill(blocks, 3);
     yes("write: ",
         virtio_blk_write_block(guard, 4, blocks.wrote[0..<1024]));
@@ -1029,7 +1028,7 @@ fn requests(guard: borrow BlockDeviceGuard[&block_device_lock],
 }
 
 fn driver(phase: borrow BootPhase[boot], hardware: &BootHardware,
-          functions: &mut PciFunctions, device: &mut PciDevice) !{unsafe} {
+          functions: &mut PciFunctions, device: &mut PciDevice) {
     let mut blocks: Blocks;
     zero_fill(&blocks);
     fake_blk();
@@ -1148,7 +1147,7 @@ fn message_case(name: *u8, phase: borrow BootPhase[boot],
 }
 
 fn network(phase: borrow BootPhase[boot], hardware: &BootHardware,
-           functions: &mut PciFunctions, device: &mut PciDevice) !{unsafe} {
+           functions: &mut PciFunctions, device: &mut PciDevice) {
     // No MSI-X capability, then a table outside its BAR.
     fake_net();
     fake_set(NET, 32, 0x09 | (16 << 16) | (4 << 24), 0);
@@ -1408,7 +1407,7 @@ fn input_lines(phase: borrow BootPhase[boot], hardware: &mut BootHardware) {
 }
 
 // Every register answers all ones and takes no write.
-fn gone() !{unsafe} {
+fn gone() {
     let mut blocks: Blocks;
     zero_fill(&blocks);
     let guard = block_device_take_unaccounted();
@@ -1425,7 +1424,7 @@ fn gone() !{unsafe} {
     print_faults();
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     let mut hardware: BootHardware;
     zero_fill(&hardware);
     boot_hardware_clear_pci_windows(&hardware);

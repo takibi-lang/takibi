@@ -42,7 +42,7 @@ const SCAUSE_USER_STORE_PAGE_FAULT: usize = 15;
 // scause names a missing table, a missing page and a read-only page alike
 // (mm/user_fault.tkb). Interrupts are masked, so the root is the one that
 // faulted.
-private fn riscv_user_fault_word(scause: usize, address: usize) -> usize !{unsafe} {
+private fn riscv_user_fault_word(scause: usize, address: usize) -> usize {
     if (address < USER_TEXT_VA ||
         address - USER_TEXT_VA >= USER_SPACE_PAGE_COUNT * PAGE_SIZE) {
         return scause;
@@ -67,7 +67,7 @@ private inline fn riscv_interrupts_open() {
 // one of the syscall tails and does not return.
 //
 // Unsafe: `frame_sp` is the frame that the trap entry saved for a trap from U.
-unsafe fn riscv_user_sync(frame_sp: usize) -> usize !{unsafe, may_block} {
+unsafe fn riscv_user_sync(frame_sp: usize) -> usize !{may_block} {
     // The caller's condition, passed on.
     let frame = unsafe { frame_ref_from_el0_entry(frame_sp, kernel_process_entry_generation()) };
     let scause: usize = frame_scause(frame);
@@ -95,7 +95,7 @@ unsafe fn riscv_user_sync(frame_sp: usize) -> usize !{unsafe, may_block} {
 // back (el0_context_retry_syscall). The syscall runs with interrupts open; a
 // trap it takes builds its frame below this one.
 private fn riscv_user_syscall_trap(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                   scause: usize) !{noreturn, unsafe, may_block} {
+                                   scause: usize) !{noreturn, may_block} {
     frame_sepc_set(frame, frame_sepc(frame) + RISCV_ECALL_BYTES);
     riscv_interrupts_open();
     while (true) {
@@ -115,7 +115,7 @@ private fn riscv_user_syscall_trap(frame: borrow FrameRef[process, ExceptionLeve
 // The action table of a syscall or of a fault that ends the process
 // (kernel_syscall_dispatch), as arm64's .Lsyscall_action.
 private fn riscv_user_action(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                             action: usize, value: usize) !{noreturn, unsafe} {
+                             action: usize, value: usize) !{noreturn} {
     let sp: usize = frame_ref_address(frame);
     if (action == 2) { kernel_syscall_init_exit(value); }
     // The frame of this trap, and for 4 what the exit answered. None of them

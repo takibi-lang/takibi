@@ -2,13 +2,13 @@
 // Declares a [u8; 8] array, reads/writes via arr[i]=v / arr[i], and passes it to fill() as *u8.
 
 // Unsafe: the caller shows that `p` is the first of `n` writable bytes.
-unsafe fn fill(p: *u8, val: u8, n: isize) !{unsafe} {
+unsafe fn fill(p: *u8, val: u8, n: isize) {
     for i in 0..<n {
         unsafe { p[i] = val; }
     }
 }
 
-fn test_array() !{unsafe} {
+fn test_array() {
     uart_puts("=== array test ===\r\n");
 
     let mut buf: [u8; 8];

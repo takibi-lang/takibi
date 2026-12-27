@@ -96,7 +96,7 @@ def main():
         (PATH, replace_once(sources[PATH], '= { 255 };', '= { 0 };')),
         (PATH, replace_once(sources[PATH], 'return asid_bits.value;', 'return 16;')),
         (PATH, sources[PATH] + '\nfn overwrite() { asid_bits.value = 16; }\n'),
-        (PATH, sources[PATH] + '\nfn mint_again() !{mmu_off, unsafe} { boot_default_set(&asid_bits, boot_default_writer_mint(&asid_bits), 9); }\n'),
+        (PATH, sources[PATH] + '\nfn mint_again() !{mmu_off} { boot_default_set(&asid_bits, boot_default_writer_mint(&asid_bits), 9); }\n'),
         (PATH, sources[PATH] + '\nprivate let alias: *BootDefaultWord = &asid_bits;\n'),
         (ASID, replace_in_function(sources[ASID], 'fn asid_init(',
                                   'asid_boot_config_initialize(mmu_asid_bits());',
@@ -130,7 +130,7 @@ def main():
                                        'address_space_backing_root0.backing.l1_physical,')),
         (ROOT_FILE, replace_once(sources[ROOT_FILE], 'private let mut address_space_backing_root0',
                                  'let mut address_space_backing_root0')),
-        (ROOT_FILE, sources[ROOT_FILE] + '\nfn overwrite_handoff() !{unsafe} { unsafe { address_space_backing_root0.secondary.asid = 0; } }\n'),
+        (ROOT_FILE, sources[ROOT_FILE] + '\nfn overwrite_handoff() { unsafe { address_space_backing_root0.secondary.asid = 0; } }\n'),
         (ROOT_FILE, sources[ROOT_FILE] + '\nprivate let mut another: usize;\n'),
     ]
     for path in ENTRIES:

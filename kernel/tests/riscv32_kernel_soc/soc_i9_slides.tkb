@@ -78,7 +78,7 @@ fn slides_run() !{noreturn} {
 }
 
 // The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
-fn main(hartid: usize, dtb: usize) !{unsafe} {
+fn main(hartid: usize, dtb: usize) {
     let mut phase = boot_phase_mint();
     let attached: bool = harness_attach(phase);
     if (attached == false) {

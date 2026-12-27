@@ -67,7 +67,7 @@ private fn random_key_set(phase: borrow BootPhase[boot], seed0: u64, seed1: u64)
 
 // Boot core only, before the secondaries. The platform passes the seed its
 // firmware left.
-fn random_key_init(phase: borrow BootPhase[boot], seed: BootSeed) !{unsafe} {
+fn random_key_init(phase: borrow BootPhase[boot], seed: BootSeed) {
     match seed {
         BootSeed::Found(words) => {
             random_key_set(phase, words.word0, words.word1);

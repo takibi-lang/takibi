@@ -28,7 +28,7 @@ def replace_once(path, before, after):
 # Both stages run the same code on real frames from the runner's peer; the first
 # shows that this path does write when the buffer is inside the window.
 WINDOW_CLOSED_FIXTURE = """
-fn gem_fixture_close_window() !{unsafe} {
+fn gem_fixture_close_window() {
     gem_fixture_print_inbound_bars();
     let moved: u32 = (rp1_dma_arena_start as u32) + 0x40000;
     pcie2.ubus_bar2_remap_lo = 0;
@@ -52,7 +52,7 @@ fn gem_fixture_print_bar(bar: usize, lo: u32, remap: u32) {
 
 // Slots 1..3 sit in the first register bank, 4..10 in the second, each slot
 // one LO/HI pair. Only LO holds the size and only REMAP_LO the enable.
-fn gem_fixture_print_inbound_bars() !{unsafe} {
+fn gem_fixture_print_inbound_bars() {
     gem_fixture_print_bar(1, pcie2.rc_bar1_lo, pcie2.ubus_bar1_remap_lo);
     gem_fixture_print_bar(2, pcie2.rc_bar2_lo, pcie2.ubus_bar2_remap_lo);
     gem_fixture_print_bar(3, pcie2.rc_bar3_lo, pcie2.ubus_bar3_remap_lo);
@@ -68,10 +68,10 @@ fn gem_fixture_print_inbound_bars() !{unsafe} {
 
 # The driver is a raw mint file, so the raw half of the control is appended there.
 WINDOW_CLOSED_DRIVER = """
-fn gem_fixture_store(address: usize, value: usize) !{unsafe} {
+fn gem_fixture_store(address: usize, value: usize) {
     unsafe { atomic_store_release(address, value); }
 }
-fn gem_fixture_load(address: usize) -> usize !{unsafe} {
+fn gem_fixture_load(address: usize) -> usize {
     return unsafe { atomic_load_acquire(address) };
 }
 
@@ -79,7 +79,7 @@ let mut gem_fixture_rx_outside: [AtomicWord; 256] align(64);
 
 // GitHub issue #1268: xHCI's stages need the raw half too, and this is the
 // mint file the overlay has.
-fn gem_fixture_sentinel_arm(buffer: usize) !{unsafe} {
+fn gem_fixture_sentinel_arm(buffer: usize) {
     for offset: usize in 0..<64 {
         gem_fixture_store(buffer + offset * 8, 0xA5A5A5A5A5A5A5A5);
     }
@@ -87,7 +87,7 @@ fn gem_fixture_sentinel_arm(buffer: usize) !{unsafe} {
     unsafe { dma_finish_rx(buffer as *align(64) u8, 512); }
 }
 
-fn gem_fixture_sentinel_changed(buffer: usize) -> usize !{unsafe} {
+fn gem_fixture_sentinel_changed(buffer: usize) -> usize {
     unsafe { dma_finish_rx(buffer as *align(64) u8, 512); }
     let mut changed: usize = 0;
     for offset: usize in 0..<64 {
@@ -100,7 +100,7 @@ fn gem_fixture_sentinel_changed(buffer: usize) -> usize !{unsafe} {
 
 // One receive with RX re-enabled by hand: the MAC is halted and this control
 // is the last thing the image does, so no driver owner is live on the path.
-fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) !{unsafe} {
+fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) {
     gem.ncr = 1 << 4;
     for offset: usize in 0..<256 {
         gem_fixture_store(buffer + offset * 8, 0xA5A5A5A5A5A5A5A5);
@@ -152,7 +152,7 @@ fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) !{unsafe} {
     kernel_boot_log("\\n");
 }
 
-fn gem_fixture_rx_control() !{unsafe} {
+fn gem_fixture_rx_control() {
     pcie2_dma_inbound_setup();
     let desc: usize = set_once_get(&gem_rx_ring_cpu_address);
     unsafe { dma_finish_rx(desc as *align(64) u8, 64); }
@@ -253,7 +253,7 @@ fn gem_fixture_xhci_bus(address: usize) -> Rp1DmaAddress {
 // were left; the completion code, 1 for success, is its top byte.
 fn gem_fixture_xhci_cbw_sent(cbw: sink MscCbw[0]) {}
 
-fn gem_fixture_xhci_cbw_out(guard: borrow BlockDeviceGuard[&block_device_lock]) -> u32 !{unsafe} {
+fn gem_fixture_xhci_cbw_out(guard: borrow BlockDeviceGuard[&block_device_lock]) -> u32 {
     let cbw: MscCbw[0] = msc_cbw_header(guard, 512, true, 10);
     msc_scsi_lba_cdb(cbw, 0x28, 0, 1);
     let mut bus: Rp1DmaAddress = gem_fixture_xhci_cbw_bus();
@@ -262,7 +262,7 @@ fn gem_fixture_xhci_cbw_out(guard: borrow BlockDeviceGuard[&block_device_lock]) 
     return sent;
 }
 
-fn gem_fixture_xhci_stage(guard: borrow BlockDeviceGuard[&block_device_lock], name: *u8, buffer: usize) !{unsafe} {
+fn gem_fixture_xhci_stage(guard: borrow BlockDeviceGuard[&block_device_lock], name: *u8, buffer: usize) {
     gem_fixture_sentinel_arm(buffer);
     let cbw: u32 = gem_fixture_xhci_cbw_out(guard);
     let data: u32 = usb_bulk_xfer(guard, true, gem_fixture_xhci_bus(buffer), 512) >> 24;
@@ -281,7 +281,7 @@ fn gem_fixture_xhci_stage(guard: borrow BlockDeviceGuard[&block_device_lock], na
     kernel_boot_log("\\n");
 }
 
-fn gem_fixture_xhci_control() !{unsafe} {
+fn gem_fixture_xhci_control() {
     let slot: BlockSlot[0] = block_slot_acquire();
     let guard = block_device_take(slot);
     gem_fixture_xhci_control_locked(guard);
@@ -289,7 +289,7 @@ fn gem_fixture_xhci_control() !{unsafe} {
     block_slot_release(slot);
 }
 
-fn gem_fixture_xhci_control_locked(guard: borrow BlockDeviceGuard[&block_device_lock]) !{unsafe} {
+fn gem_fixture_xhci_control_locked(guard: borrow BlockDeviceGuard[&block_device_lock]) {
     match disk_initialize(guard) {
         DiskIoResult::Err(error) => {
             gem_fixture_require(false, "xHCI initialization");

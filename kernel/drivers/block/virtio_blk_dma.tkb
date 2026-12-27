@@ -84,7 +84,7 @@ private linear struct VirtioBlkReceiveGuard[lock: addr] {
 // its CPU.
 private fn virtio_blk_receive_lock(lock: &SpinLock @ address)
         -> VirtioBlkReceiveGuard[address]
-        !{unsafe, no_handler_lock, acquires_lock_30_virtio_blk_receive,
+        !{no_handler_lock, acquires_lock_30_virtio_blk_receive,
           lock_guard_30_virtio_blk_receive} {
     let held = spinlock_acquire(lock);
     // The guard of the same lock is inside.
@@ -266,7 +266,7 @@ fn virtio_blk_used_index() -> usize {
 }
 
 fn virtio_blk_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
-        -> bool !{unsafe} {
+        -> bool {
     let mut status: VirtioBlkStatus = virtio_blk_status(guard);
     status.ready = false;
     virtio_blk_status_store(guard, status);
@@ -301,7 +301,7 @@ must_use variant VirtioBlkReceiveUsed {
 // device token back unchanged for the reset path.
 fn virtio_blk_receive_settle_used(guard: borrow BlockDeviceGuard[&block_device_lock],
                                   device: sink *VirtioBlkReceiveDevice)
-        -> VirtioBlkReceiveUsed !{unsafe} {
+        -> VirtioBlkReceiveUsed {
     let mut status: VirtioBlkStatus = virtio_blk_status(guard);
     let VirtioUsedSeen::Seen(used) = virtio_used_snapshot(VIRTIO_USED_BLK, status.used_seen) else {
         VirtioUsedSeen::Unavailable => { return VirtioBlkReceiveUsed::Pending(device); }
@@ -324,7 +324,7 @@ fn virtio_blk_receive_settle_used(guard: borrow BlockDeviceGuard[&block_device_l
 // reused in this boot.
 fn virtio_blk_receive_settle_reset(guard: borrow BlockDeviceGuard[&block_device_lock],
                                    device: sink *VirtioBlkReceiveDevice)
-        -> bool !{unsafe} {
+        -> bool {
     if (virtio_blk_reset(guard) == false) {
         virtio_blk_receive_put(VirtioBlkReceiveAuthority::Device(device));
         return false;

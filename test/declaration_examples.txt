@@ -186,7 +186,7 @@ extern fn f(x: &H, y: *H);
 struct cpu_authority C { private id: {0..<4 as usize}; }
 extern fn f(x: &C);
 === extern fn | Order | ok |  |
-fn f() !{unsafe} { unsafe { g() }; }
+fn f() { unsafe { g() }; }
 extern fn g();
 === extern symbol | Twice | ok |  |
 extern symbol s;

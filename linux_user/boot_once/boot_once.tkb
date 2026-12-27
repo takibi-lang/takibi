@@ -40,7 +40,7 @@ fn report(flag: bool) {
     if (flag) { uart_println_hex(1); } else { uart_println_hex(0); }
 }
 
-fn app_main() -> i32 !{unsafe} {
+fn app_main() -> i32 {
     report(boot_once_is_written(&cell_base));
     let mut phase = boot_phase_mint();
     report(boot_phase_is_ended());

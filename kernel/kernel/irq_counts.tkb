@@ -50,7 +50,7 @@ private let mut irq_count_cores: [IrqCountCore; KERNEL_MAX_CORES];
 // number it acknowledged. Before the debug stop is told apart from the rest, so
 // it may run on top of any lock's holder: `nmi`
 // (scripts/buildcheck_nmi_entry.py, GitHub issue #2560).
-fn irq_count_record(id: u32) !{nmi, unsafe} {
+fn irq_count_record(id: u32) !{nmi} {
     let raw: usize = cpu_id();
     if (raw >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw;
@@ -78,21 +78,21 @@ fn irq_count_record(id: u32) !{nmi, unsafe} {
 
 // One CPU's count for one per-CPU source.
 fn irq_count_banked_of(core: {0..<KERNEL_MAX_CORES as usize},
-                       number: {0..<IRQ_COUNT_BANKED as usize}) -> usize !{unsafe} {
+                       number: {0..<IRQ_COUNT_BANKED as usize}) -> usize {
     return atomic_word_load(&irq_count_cores[core].banked[number]);
 }
 
 // One CPU's shared slot: the number it holds (0 when unclaimed) and its count.
 fn irq_count_shared_number_of(core: {0..<KERNEL_MAX_CORES as usize},
-                              slot: {0..<IRQ_COUNT_SHARED_SLOTS as usize}) -> usize !{unsafe} {
+                              slot: {0..<IRQ_COUNT_SHARED_SLOTS as usize}) -> usize {
     return atomic_word_load(&irq_count_cores[core].shared_number[slot]);
 }
 
 fn irq_count_shared_count_of(core: {0..<KERNEL_MAX_CORES as usize},
-                             slot: {0..<IRQ_COUNT_SHARED_SLOTS as usize}) -> usize !{unsafe} {
+                             slot: {0..<IRQ_COUNT_SHARED_SLOTS as usize}) -> usize {
     return atomic_word_load(&irq_count_cores[core].shared_count[slot]);
 }
 
-fn irq_count_other_of(core: {0..<KERNEL_MAX_CORES as usize}) -> usize !{unsafe} {
+fn irq_count_other_of(core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     return atomic_word_load(&irq_count_cores[core].other);
 }

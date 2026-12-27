@@ -39,7 +39,7 @@ ARCHES = {
 RULE = "does not state the interface declared at kernel/mm/address_space.tkb"
 # (operation, text of its signature, replacement, the diagnostic's end)
 WEAKENINGS = [
-    ("mmu_pte_clear", "changes_witness_CowMappingLoan, ", "",
+    ("mmu_pte_clear", " !{changes_witness_CowMappingLoan}", "",
      "it does not state the effect 'changes_witness_CowMappingLoan'"),
     ("mmu_user_leaf_install", "requires init(", None,
      "its 'requires' and 'ensures' clauses differ"),

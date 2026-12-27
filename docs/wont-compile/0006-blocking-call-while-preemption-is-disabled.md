@@ -54,7 +54,7 @@ row is rejected rather than assumed harmless, as under an interrupt root.
 ```takibi
 struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
 
-private fn preempt_off_enter() -> CpuHere !{unsafe} {
+private fn preempt_off_enter() -> CpuHere {
     let mut cpu: CpuHere = unsafe { { 0 } };
     return cpu;
 }
@@ -66,7 +66,7 @@ private let mut scratch: [Scratch; 4];
 
 extern fn disk_wait() !{may_block};
 
-fn disk_read_into(cpu: CpuHere) !{unsafe} {
+fn disk_read_into(cpu: CpuHere) {
     unsafe { disk_wait(); }
     scratch[cpu].bytes[0] = 1;
 }
@@ -89,7 +89,7 @@ preempt_off block in function 'parse_block' may block via
 ```takibi
 struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
 
-private fn preempt_off_enter() -> CpuHere !{unsafe} {
+private fn preempt_off_enter() -> CpuHere {
     let mut cpu: CpuHere = unsafe { { 0 } };
     return cpu;
 }
@@ -101,7 +101,7 @@ private let mut scratch: [Scratch; 4];
 
 extern fn disk_wait() !{may_block};
 
-fn parse_block() !{unsafe} {
+fn parse_block() {
     unsafe { disk_wait(); }
     preempt_off (cpu) {
         scratch[cpu].bytes[0] = 1;

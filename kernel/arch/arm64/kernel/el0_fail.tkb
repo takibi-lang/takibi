@@ -8,7 +8,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
  * it. */
 
 fn el0_fail_at(message: borrow []const u8, image: borrow []const u8,
-               loc: SrcLoc) !{unsafe} {
+               loc: SrcLoc) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, message);

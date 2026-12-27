@@ -26,7 +26,7 @@ const PEER_EXEC_ON_PEER: usize = 1;
 const PEER_EXEC_ON_CORE0: usize = 2;
 const PEER_EXEC_ARRIVAL_POLLS: usize = 1000000;
 
-private fn peer_exec_fail(line: borrow []const u8) !{unsafe} {
+private fn peer_exec_fail(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -34,7 +34,7 @@ private fn peer_exec_fail(line: borrow []const u8) !{unsafe} {
 }
 
 // Pin to one CPU and wait until this process is running there.
-private fn peer_exec_move_to(cpu: u8) !{unsafe} {
+private fn peer_exec_move_to(cpu: u8) {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     // GitHub issue #1927: a shift count is proved below the width, and a
@@ -57,7 +57,7 @@ private fn peer_exec_move_to(cpu: u8) !{unsafe} {
     }
 }
 
-private fn peer_exec_image_exec() !{unsafe} {
+private fn peer_exec_image_exec() {
     let mut argv: [usize; 2];
     argv[0] = "/bin/peer-exec-image" as *u8 as usize;
     argv[1] = 0;

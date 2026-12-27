@@ -53,16 +53,16 @@ fn backing_claim() {
         }
     }
 }
-fn bytes() -> *Backing !{unsafe} {
+fn bytes() -> *Backing {
     return unsafe { atomic_word_load(&backing_address) as *Backing };
 }
 
-fn first() -> [u8; 4..] !{unsafe} { return unsafe { bytes().first as [u8; 4..] }; }
-fn second() -> [u8; 4..] !{unsafe} { return unsafe { bytes().second as [u8; 4..] }; }
-fn rows_a() -> [Row; 1..] !{unsafe} { return unsafe { bytes().rows_a as [Row; 1..] }; }
-fn rows_b() -> [Row; 1..] !{unsafe} { return unsafe { bytes().rows_b as [Row; 1..] }; }
-fn rows_long() -> [Row; 8..] !{unsafe} { return unsafe { bytes().rows_long as [Row; 8..] }; }
-fn rows_short() -> [Row; 1..] !{unsafe} { return unsafe { bytes().rows_short as [Row; 1..] }; }
+fn first() -> [u8; 4..] { return unsafe { bytes().first as [u8; 4..] }; }
+fn second() -> [u8; 4..] { return unsafe { bytes().second as [u8; 4..] }; }
+fn rows_a() -> [Row; 1..] { return unsafe { bytes().rows_a as [Row; 1..] }; }
+fn rows_b() -> [Row; 1..] { return unsafe { bytes().rows_b as [Row; 1..] }; }
+fn rows_long() -> [Row; 8..] { return unsafe { bytes().rows_long as [Row; 8..] }; }
+fn rows_short() -> [Row; 1..] { return unsafe { bytes().rows_short as [Row; 1..] }; }
 
 struct GuardLock { private word: AtomicWord; }
 let mut guard_lock: GuardLock;
@@ -78,7 +78,7 @@ linear struct MachineStopped[stop: addr] { private mask: usize; }
 private let mut world_stop: AtomicWord;
 
 // One thread runs, on CPU 0.
-private fn preempt_off_enter() -> Cpu !{unsafe} { let mut cpu: Cpu = unsafe { { 0 } }; return cpu; }
+private fn preempt_off_enter() -> Cpu { let mut cpu: Cpu = unsafe { { 0 } }; return cpu; }
 private fn preempt_off_exit() {}
 
 fn reset() {
@@ -101,7 +101,7 @@ fn field_index(h: &mut Holder) -> {0..<4 as usize} {
 }
 fn field_value(h: &mut Holder) -> u8 { field_index(h); return 9; }
 // Unsafe, with the next: the caller shows that `s` points to a live slice.
-unsafe fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} !{unsafe} { unsafe { *s = second(); } return 1; }
+unsafe fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} { unsafe { *s = second(); } return 1; }
 unsafe fn local_value(s: *[u8; 4..]) -> u8 { unsafe { local_index(s); } return 9; }
 
 fn holder_reset(h: &mut Holder) { reset(); h.s = first(); }
@@ -151,7 +151,7 @@ fn elements() {
 // -- The proof and the access use one slice, a copy of `s` that `q` cannot
 // reach. `q` is made before the test.
 // Unsafe: the caller shows that `s` points to a live slice.
-unsafe fn shrink(s: *[]Row) -> {0..<8 as usize} !{unsafe} { unsafe { *s = rows_short(); } return 6; }
+unsafe fn shrink(s: *[]Row) -> {0..<8 as usize} { unsafe { *s = rows_short(); } return 6; }
 fn min_length() {
     let long = rows_long();
     for i: usize in 0..<8 { long[i].n = 7; }
@@ -177,7 +177,7 @@ fn guard_index() -> {0..<4 as usize} {
     guard_give(inner);
     return 1;
 }
-fn guard_take() -> Guard[&guard_lock] !{unsafe} {
+fn guard_take() -> Guard[&guard_lock] {
     // One thread runs, so the lock is only a name.
     let mut g: Guard[&guard_lock] = unsafe { { 0 } };
     return g;
@@ -223,7 +223,7 @@ fn stopped_places(stopped: borrow MachineStopped[&world_stop]) {
 }
 fn stop_end(stopped: sink MachineStopped[&world_stop]) { let mask: usize = stopped.mask; }
 
-fn order() !{unsafe} {
+fn order() {
     let mut nested: [Inner; 2];
     zero_fill(&nested);
     uart_puts("nested store order ");

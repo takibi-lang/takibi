@@ -33,7 +33,7 @@ private let mut futex_order: AtomicWord;
 // The word at `address`, which the caller has read or written. `private_word`
 // is FUTEX_PRIVATE_FLAG: the caller says that no other process has it.
 fn futex_key(current: borrow ProcessCurrent[process, ProcessState::Running],
-             address: usize, private_word: bool) -> FutexKey !{unsafe} {
+             address: usize, private_word: bool) -> FutexKey {
     let mut key: FutexKey = { false, address };
     if (private_word) { return key; }
     match user_word_place(kernel_process_current_root(current), address) {
@@ -51,7 +51,7 @@ private fn futex_key_same(left: borrow &FutexKey, right: borrow &FutexKey) -> bo
 }
 
 fn futex_queue(current: borrow ProcessCurrent[process, ProcessState::Running],
-               key: FutexKey, bitset: u32, deadline: u64) !{unsafe} {
+               key: FutexKey, bitset: u32, deadline: u64) {
     let guard = process_run_lock();
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(
         guard, kernel_process_handle_of_current(current));
@@ -62,8 +62,7 @@ fn futex_queue(current: borrow ProcessCurrent[process, ProcessState::Running],
 }
 
 // Whether no waker has taken the thread off.
-fn futex_is_queued(current: borrow ProcessCurrent[process, ProcessState::Running]) -> bool
-        !{unsafe} {
+fn futex_is_queued(current: borrow ProcessCurrent[process, ProcessState::Running]) -> bool {
     let guard = process_run_lock();
     let queued: bool = scheduled_process_wait_live_locked(
         guard, kernel_process_handle_of_current(current)).futex.queued;
@@ -74,7 +73,7 @@ fn futex_is_queued(current: borrow ProcessCurrent[process, ProcessState::Running
 // The thread waits no more; answers what futex_is_queued would have. Every
 // futex_queue ends here, and the deadline that it set goes with it: a wait
 // for a signal takes the record's deadline as its own.
-fn futex_unqueue(current: borrow ProcessCurrent[process, ProcessState::Running]) -> bool !{unsafe} {
+fn futex_unqueue(current: borrow ProcessCurrent[process, ProcessState::Running]) -> bool {
     let guard = process_run_lock();
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(
         guard, kernel_process_handle_of_current(current));
@@ -91,14 +90,14 @@ variant FutexWaiter {
 
 private fn futex_matches(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                          thread: ProcessHandle, key: borrow &FutexKey, bitset: u32,
-                         before: usize) -> bool !{unsafe} {
+                         before: usize) -> bool {
     let wait: &FutexWait = &scheduled_process_wait_live_locked(guard, thread).futex;
     return wait.queued && futex_key_same(&wait.key, key) && (wait.bitset & bitset) != 0 &&
         wait.order < before;
 }
 
 private fn futex_first_shared(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                              key: borrow &FutexKey, bitset: u32) -> FutexWaiter !{unsafe} {
+                              key: borrow &FutexKey, bitset: u32) -> FutexWaiter {
     let mut first = FutexWaiter::None;
     let mut before: usize = ~(0 as usize);
     let mut cursor = scheduled_process_first_slot();
@@ -125,8 +124,7 @@ private fn futex_first_shared(guard: borrow ProcessRunGuard[&scheduled_process_r
 
 // The one that has waited longest.
 private fn futex_first(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                       member: ProcessHandle, key: borrow &FutexKey, bitset: u32) -> FutexWaiter
-        !{unsafe} {
+                       member: ProcessHandle, key: borrow &FutexKey, bitset: u32) -> FutexWaiter {
     if (key.shared) { return futex_first_shared(guard, key, bitset); }
     let mut first = FutexWaiter::None;
     let mut before: usize = ~(0 as usize);
@@ -148,14 +146,14 @@ private fn futex_first(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
 }
 
 private fn futex_wake_one(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                          thread: ProcessHandle) !{unsafe} {
+                          thread: ProcessHandle) {
     scheduled_process_wait_live_locked(guard, thread).futex.queued = false;
     kernel_process_futex_wake(guard, thread);
 }
 
 private fn futex_wake_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                              member: ProcessHandle, key: borrow &FutexKey, count: usize, bitset: u32)
-        -> usize !{unsafe} {
+        -> usize {
     let mut woken: usize = 0;
     while (woken < count) {
         match futex_first(guard, member, key, bitset) {
@@ -177,7 +175,7 @@ fn futex_key_file_lock(inode: usize) -> FutexKey {
 }
 
 // Every waiter for a key that is not one process's own, by any caller.
-fn futex_wake_shared(key: FutexKey) !{unsafe} {
+fn futex_wake_shared(key: FutexKey) {
     let guard = process_run_lock();
     let mut waiting: bool = key.shared;
     while (waiting) {
@@ -190,7 +188,7 @@ fn futex_wake_shared(key: FutexKey) !{unsafe} {
 }
 
 fn futex_wake(current: borrow ProcessCurrent[process, ProcessState::Running],
-              key: FutexKey, count: usize, bitset: u32) -> usize !{unsafe} {
+              key: FutexKey, count: usize, bitset: u32) -> usize {
     let guard = process_run_lock();
     let woken: usize = futex_wake_locked(guard, kernel_process_handle_of_current(current),
                                          &key, count, bitset);
@@ -211,7 +209,7 @@ must_use variant FutexRequeue {
 // `expected`, read in the hold in which it is done. Answers both numbers added.
 fn futex_requeue(current: borrow ProcessCurrent[process, ProcessState::Running],
                  word: borrow UserReadRange[process], compare: bool, expected: u32,
-                 from: FutexKey, wake: usize, to: FutexKey, move: usize) -> FutexRequeue !{unsafe} {
+                 from: FutexKey, wake: usize, to: FutexKey, move: usize) -> FutexRequeue {
     let mut member: ProcessHandle = kernel_process_handle_of_current(current);
     let guard = process_run_lock();
     if (compare) {
@@ -245,7 +243,7 @@ fn futex_requeue(current: borrow ProcessCurrent[process, ProcessState::Running],
 
 // A sleep until `deadline`, or less.
 fn futex_nap(current: borrow ProcessCurrent[process, ProcessState::Running], deadline: u64)
-        !{unsafe, may_block} {
+        !{may_block} {
     let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
         ProcessTaskMutexWaiter::NoTask => { return; }
     };

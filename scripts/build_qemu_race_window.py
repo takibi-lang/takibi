@@ -73,7 +73,7 @@ RACE_609_ENTRY = ("kernel/process.tkb",
                   "    preempt_off (execution_cpu) {\n"
                   "        let core: usize = cpu_id();\n")
 RACE_678_ARMED = ("fn freelist_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize})"
-                  " -> bool !{unsafe} {\n")
+                  " -> bool {\n")
 RACE_678_DONE = (
     "    // With per-round rendezvous this is the slowest peer's completion count\n"
     "    // at the instant the primary finishes, not a scheduler-granularity\n"
@@ -301,7 +301,7 @@ WINDOWS = {
              "    process_run_guard_discard_unlocked(reverted_guard);\n"),
             ("kernel/process.tkb",
              "status: ProcessEnd) -> ExitSwitch !{changes_witness_ProcessCurrent} {\n",
-             "status: ProcessEnd) -> ExitSwitch !{unsafe, changes_witness_ProcessCurrent} {\n"),
+             "status: ProcessEnd) -> ExitSwitch !{changes_witness_ProcessCurrent} {\n"),
         ],
     },
 }
@@ -392,11 +392,11 @@ WINDOWS["651-no-peer"] = {
   '    };\n'
   '    match chosen_stop {\n'),
  ('kernel/occupancy_drain_evidence.tkb',
-  'fn world_stop_probe() -> bool !{unsafe} {\n',
+  'fn world_stop_probe() -> bool {\n',
   'let mut world_stop_resume_control: AtomicWord;\n'
   'let mut world_stop_resume_control_before: AtomicWord;\n'
   'let mut world_stop_resume_control_observed: AtomicWord;\n'
-  'fn world_stop_probe() -> bool !{unsafe} {\n'
+  'fn world_stop_probe() -> bool {\n'
   '    atomic_word_store(&world_stop_resume_control_before, secondary_tick_value());\n'
   '    if (atomic_word_load(&world_stop_resume_control) == 1) {\n'
   '        while (secondary_tick_value() == atomic_word_load(&world_stop_resume_control_before)) {}\n'
@@ -423,10 +423,10 @@ WINDOWS["651-no-peer"] = {
   '    }\n'),
  ('kernel/signal_contention_evidence.tkb',
   'private fn signal_probe_round(round: usize, locked: bool) -> usize\n'
-  '        !{unsafe} {\n',
+  ' {\n',
   'let mut signal_round_control: AtomicWord;\n'
   'private fn signal_probe_round(round: usize, locked: bool) -> usize\n'
-  '        !{unsafe} {\n'
+  ' {\n'
   '    atomic_word_fetch_add(&signal_round_control, 1);\n'),
  ('init/contention_probes.tkb',
   '        kernel_boot_log("world stop from a peer: failed\\n");\n    }\n}\n',
@@ -700,14 +700,14 @@ let mut race_1481_busy: AtomicWord;
 let mut race_1481_resumed: AtomicWord;
 let mut race_1481_released: AtomicWord;
 
-fn race_1481_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn race_1481_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     #[expect(fixed_core, reason = "an injected race window runs on a named core")]
     return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
 }
 
 // One peer claims the request, holds the connection until the reaper has
 // seen it Busy and about 31 ms more, then releases it.
-fn race_1481_secondary_run(cpu: usize) !{unsafe} {
+fn race_1481_secondary_run(cpu: usize) {
     match atomic_word_compare_swap_acq_rel(&race_1481_state, 1, 2) {
         CasResult::Swapped => {}
         CasResult::Observed(seen) => { return; }
@@ -742,7 +742,7 @@ fn race_1481_secondary_run(cpu: usize) !{unsafe} {
 }
 
 // The reaper asks a peer to hold this connection, once per boot.
-fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
+fn race_1481_hold(slot: usize, generation: usize) {
     if (atomic_word_load(&race_1481_state) != 0) { return; }
     atomic_word_store(&race_1481_slot, slot);
     atomic_word_store(&race_1481_generation, generation);
@@ -756,7 +756,7 @@ fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
     }
 }
 
-fn race_1481_report() !{unsafe} {
+fn race_1481_report() {
     if (atomic_word_load(&race_1481_state) != 3) { return; }
     atomic_word_store(&race_1481_state, 5);
     kernel_boot_log("race-window 1481: selected fatal reap busy=");
@@ -857,14 +857,14 @@ let mut race_1481_refused: AtomicWord;
 let mut race_1481_process: AtomicWord;
 let mut race_1481_fd: AtomicWord;
 
-fn race_1481_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn race_1481_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     #[expect(fixed_core, reason = "an injected race window runs on a named core")]
     return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
 }
 
 // One peer holds the connection until the reaper's registration has been
 // refused (or a second has passed), then releases it for the retry.
-fn race_1481_secondary_run(cpu: usize) !{unsafe} {
+fn race_1481_secondary_run(cpu: usize) {
     match atomic_word_compare_swap_acq_rel(&race_1481_state, 1, 2) {
         CasResult::Swapped => {}
         CasResult::Observed(seen) => { return; }
@@ -884,7 +884,7 @@ fn race_1481_secondary_run(cpu: usize) !{unsafe} {
     }
 }
 
-fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
+fn race_1481_hold(slot: usize, generation: usize) {
     if (atomic_word_load(&race_1481_state) != 0) { return; }
     atomic_word_store(&race_1481_slot, slot);
     atomic_word_store(&race_1481_generation, generation);
@@ -898,14 +898,14 @@ fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
     }
 }
 
-fn race_1481_note(process: usize, fd: usize) !{unsafe} {
+fn race_1481_note(process: usize, fd: usize) {
     if (atomic_word_load(&race_1481_state) != 3) { return; }
     atomic_word_store(&race_1481_process, process);
     atomic_word_store(&race_1481_fd, fd);
 }
 
 // False exactly once, for the held connection's first registration.
-fn race_1481_admit() -> bool !{unsafe} {
+fn race_1481_admit() -> bool {
     if (atomic_word_load(&race_1481_state) != 3) { return true; }
     match atomic_word_compare_swap_acq_rel(&race_1481_refused, 0, 1) {
         CasResult::Swapped => { return false; }
@@ -915,7 +915,7 @@ fn race_1481_admit() -> bool !{unsafe} {
 
 // Runs in the refused arm, after the signal went back and before the
 // frame resumes: take the fatal signal and put it back, and look the fd up.
-fn race_1481_refused_observe() !{unsafe} {
+fn race_1481_refused_observe() {
     if (atomic_word_load(&race_1481_refused) != 1) { return; }
     atomic_word_store(&race_1481_refused, 2);
     let mut pending: usize = 0;
@@ -1061,7 +1061,7 @@ RACE_2181_EXIT = (
     "private fn kernel_syscall_exit_current_process_frame(\n"
     "        frame: borrow FrameRef[process, ExceptionLevel::El0],\n"
     "        current: sink ProcessCurrent[current_process, ProcessState::Running],\n"
-    "        status: ProcessEnd) -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {\n")
+    "        status: ProcessEnd) -> SyscallAction !{may_block, requires_irq_unmasked} {\n")
 RACE_2181_MARK = (
     "        process_family_set_orphaned(guard, &orphan.family_flags, true);\n")
 # The child reads and marks itself with no lock, as the control did before the

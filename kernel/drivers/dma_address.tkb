@@ -45,7 +45,7 @@ struct VirtioDmaLow { private word: u32; }
 struct VirtioDmaHigh { private word: u32; }
 
 // A device span's address, for a queue register or a descriptor.
-fn virtio_span_address(span: borrow DmaDeviceSpan) -> VirtioDmaAddress !{unsafe} {
+fn virtio_span_address(span: borrow DmaDeviceSpan) -> VirtioDmaAddress {
     let mut made: VirtioDmaAddress = { unsafe { dma_span_address(span) } };
     return made;
 }
@@ -84,7 +84,7 @@ must_use variant FirmwareSpanAddress { OutOfReach; Reachable(FirmwareMailboxWord
 // A device span's address and a channel, for the RPi5 firmware's mailbox
 // (GitHub issue #2322).
 fn firmware_span_address(span: borrow DmaDeviceSpan, channel: {0..<16 as u32})
-        -> FirmwareSpanAddress !{unsafe} {
+        -> FirmwareSpanAddress {
     let address: u64 = unsafe { dma_span_address(span) } as u64;
     if ((address >> 32) != 0 || (address & 15) != 0) {
         return FirmwareSpanAddress::OutOfReach;
@@ -102,12 +102,12 @@ inline fn firmware_word_answers(posted: FirmwareMailboxWord, read: u32) -> bool 
 // and then answers into. Such a record is received into, and dma_begin_rx
 // only invalidates. A clean loses no data, whatever range it is given.
 // buildcheck_kernel_asm_invariants.py checks the order in the caller.
-fn firmware_request_clean(request: borrow [u32; 32..]) !{unsafe} {
+fn firmware_request_clean(request: borrow [u32; 32..]) {
     // The range is the borrowed buffer's own 32 words.
     unsafe { dma_prepare_tx(request as *u32, 32 * sizeof(u32)); }
 }
 
 // A device span's CPU physical address, for a CPU-side cache operation on it.
-fn dma_span_cpu_address(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
+fn dma_span_cpu_address(span: borrow DmaDeviceSpan) -> usize {
     return unsafe { dma_span_address(span) };
 }

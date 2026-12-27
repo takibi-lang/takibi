@@ -44,7 +44,7 @@ private fn usage_word(k: {0..<19 as usize}) -> u32 { return atomic_word_load(&us
 private fn page_word(k: {0..<1024 as usize}) -> usize { return atomic_word_load(&page[k]); }
 private fn pipe_end(k: {0..<2 as usize}) -> usize { return atomic_word_load(&ends[k]); }
 
-private fn yield_once() !{unsafe} {
+private fn yield_once() {
     let answer: usize = unsafe { user_syscall(SYS_SCHED_YIELD, 0, 0, 0) };
 }
 
@@ -53,7 +53,7 @@ private fn info_clear() {
     for i: usize in 0..<19 { atomic_word_store(&usage[i], UNTOUCHED as usize); }
 }
 
-private fn wait_for(kind: usize, pid: usize, options: usize) -> usize !{unsafe} {
+private fn wait_for(kind: usize, pid: usize, options: usize) -> usize {
     info_clear();
     return unsafe { user_syscall6(SYS_WAITID, kind, pid, (&info[0]) as usize, options,
                          (&usage[0]) as usize, 0) };
@@ -69,21 +69,21 @@ private fn ended(pid: usize, status: u32) -> bool {
     return info_is(SIGCHLD as u32, CLD_EXITED, pid, status);
 }
 
-private fn pipe_open() -> bool !{unsafe} {
+private fn pipe_open() -> bool {
     return unsafe { user_syscall(SYS_PIPE2, (&ends[0]) as usize, 0, 0) } == 0;
 }
 
-private fn pipe_close() !{unsafe} {
+private fn pipe_close() {
     let first: usize = fd_close(pipe_end(0));
     let second: usize = fd_close(pipe_end(1));
 }
 
 // One byte, which carries nothing but the turn.
-private fn turn_give() -> bool !{unsafe} {
+private fn turn_give() -> bool {
     let mut turn: [u8; 1] = { 0 };
     return fd_write(pipe_end(1), turn as []const u8) == 1;
 }
-private fn turn_take() -> bool !{unsafe} {
+private fn turn_take() -> bool {
     let mut turn: [u8; 1] = { 0 };
     return fd_read(pipe_end(0), turn as []u8) == 1;
 }
@@ -91,7 +91,7 @@ private fn turn_take() -> bool !{unsafe} {
 // The child writes to the page first and must read its own word; then it waits
 // for the parent's write, which it must not see either. Its stack is a copy
 // too: `mine` is in both.
-private fn fork_copies() -> usize !{unsafe} {
+private fn fork_copies() -> usize {
     if (pipe_open() == false) { return 1; }
     atomic_word_store(&page[0], 1);
     atomic_word_store(&page[1023], 1);
@@ -121,7 +121,7 @@ private fn fork_copies() -> usize !{unsafe} {
 }
 
 // What waitid refuses, and that a child is given once.
-private fn wait_refusals() -> usize !{unsafe} {
+private fn wait_refusals() -> usize {
     if (wait_for(P_ALL, 0, WEXITED) != ECHILD) { return 1; }
     if (wait_for(P_ALL, 0, WEXITED | WNOHANG) != ECHILD) { return 2; }
     if (wait_for(P_PID, 12345, WEXITED) != ECHILD) { return 3; }
@@ -146,7 +146,7 @@ private fn wait_refusals() -> usize !{unsafe} {
 
 // The parent sleeps in waitid: no child has ended when it asks. The second of
 // two children ends first.
-private fn wait_sleeps() -> usize !{unsafe} {
+private fn wait_sleeps() -> usize {
     if (pipe_open() == false) { return 1; }
     let slow: usize = fork();
     if (slow == 0) {
@@ -172,7 +172,7 @@ private fn wait_sleeps() -> usize !{unsafe} {
 // More children than the machine has room for at once, so what each took must
 // come back.
 const CHILDREN: usize = 120;
-private fn forks_come_back() -> usize !{unsafe} {
+private fn forks_come_back() -> usize {
     for i: usize in 0..<CHILDREN {
         let pid: usize = fork();
         if (pid == 0) {
@@ -187,7 +187,7 @@ private fn forks_come_back() -> usize !{unsafe} {
 }
 
 // A mapping of the device is the same memory in both.
-private fn fork_shares_device() -> usize !{unsafe} {
+private fn fork_shares_device() -> usize {
     let fd: usize = fb_open();
     if (fd > 100) { return 1; }
     let pixels: usize = fb_map(fd, PAGE_BYTES, PROT_READ_WRITE, 0);
@@ -217,7 +217,7 @@ extern symbol signal_area;
 // is the program's own, and the number's handler is one of family.S.
 extern fn signal_registers(number: usize, pid: usize) -> usize;
 
-private fn signal_registers_self() -> usize !{unsafe} {
+private fn signal_registers_self() -> usize {
     return unsafe { signal_registers(SIGUSR1, me()) };
 }
 
@@ -259,12 +259,12 @@ private fn old_set_word(k: {0..<2 as usize}) -> u32 { return atomic_word_load(&o
 // Only handlers run on it.
 private let mut other_stack: [AtomicWord; 1024] align(16);
 
-private fn area(word: usize) -> u32 !{unsafe} {
+private fn area(word: usize) -> u32 {
     let words: *u32 = words_at(signal_area);
     // A word of the area that this test mapped.
     return unsafe { words[word as isize] };
 }
-private fn area_set(word: usize, value: u32) !{unsafe} {
+private fn area_set(word: usize, value: u32) {
     let words: *u32 = words_at(signal_area);
     unsafe { words[word as isize] = value; }
 }
@@ -272,26 +272,26 @@ private fn area_set(word: usize, value: u32) !{unsafe} {
 private fn signal_bit(number: {1..<32 as usize}) -> u32 { return (1 as u32) << ((number - 1) as u32); }
 
 // The handler of family.S for `number`, with `mask` blocked meanwhile.
-private fn handle(number: usize, flags: u32, mask: u32) -> bool !{unsafe} {
+private fn handle(number: usize, flags: u32, mask: u32) -> bool {
     let mut action: [u32; 4] = { signal_handler as u32, flags, mask, 0 };
     // The handler of family.S saves what it changes, for any signal.
     return unsafe { user_syscall6(SYS_RT_SIGACTION, number, (action as *u32) as usize, 0, 8, 0, 0) } == 0;
 }
 
-private fn mask_change(how: usize, mask: u32) -> bool !{unsafe} {
+private fn mask_change(how: usize, mask: u32) -> bool {
     let mut sigset: [u32; 2] = { mask, 0 };
     return unsafe { user_syscall6(SYS_RT_SIGPROCMASK, how, (sigset as *u32) as usize,
                          (&old_set[0]) as usize, 8, 0, 0) } == 0;
 }
 
-private fn send(pid: usize, number: usize) -> usize !{unsafe} {
+private fn send(pid: usize, number: usize) -> usize {
     return unsafe { user_syscall(SYS_KILL, pid, number, 0) };
 }
 
-private fn me() -> usize !{unsafe} { return unsafe { user_syscall(SYS_GETPID, 0, 0, 0) }; }
+private fn me() -> usize { return unsafe { user_syscall(SYS_GETPID, 0, 0, 0) }; }
 
 // The registers that signal_registers left at `first`, but sp, a0, a1 and a7.
-private fn registers_kept(first: usize) -> bool !{unsafe} {
+private fn registers_kept(first: usize) -> bool {
     for n: usize in 1..<32 {
         if (n != 2 && n != 10 && n != 11 && n != 17 &&
             area(first + n) != 0x5A000000 + (n as u32) * 0x101) {
@@ -304,7 +304,7 @@ private fn registers_kept(first: usize) -> bool !{unsafe} {
 
 // The handler overwrites every register but sp and ra. The frame that it was
 // given holds them all, and so does the program after it.
-private fn handler_returns() -> usize !{unsafe} {
+private fn handler_returns() -> usize {
     if (handle(SIGUSR1, 0, signal_bit(SIGUSR2)) == false) { return 1; }
     if (mask_change(SIG_SETMASK, signal_bit(SIGTERM)) == false) { return 2; }
     let runs: u32 = area(AREA_COUNT);
@@ -350,7 +350,7 @@ private fn handler_returns() -> usize !{unsafe} {
 
 // A child has the parent's handler and the page that it returns to; its runs
 // are its own.
-private fn handler_in_child() -> usize !{unsafe} {
+private fn handler_in_child() -> usize {
     let runs: u32 = area(AREA_COUNT);
     let pid: usize = fork();
     if (pid == 0) {
@@ -364,7 +364,7 @@ private fn handler_in_child() -> usize !{unsafe} {
 }
 
 // On the other stack, with uc_stack as sigaltstack was given it.
-private fn handler_on_other_stack() -> usize !{unsafe} {
+private fn handler_on_other_stack() -> usize {
     let low: usize = (&other_stack[0]) as usize;
     let mut stack_record: [u32; 3] = { low as u32, 0, 4096 };
     // `other_stack` has 4096 bytes that nothing else uses.
@@ -390,7 +390,7 @@ private fn handler_on_other_stack() -> usize !{unsafe} {
 }
 
 // A blocked signal waits, caught or deadly.
-private fn blocked_waits() -> usize !{unsafe} {
+private fn blocked_waits() -> usize {
     if (mask_change(SIG_BLOCK, signal_bit(SIGUSR1)) == false) { return 1; }
     let runs: u32 = area(AREA_COUNT);
     if (send(me(), SIGUSR1) != 0) { return 2; }
@@ -416,7 +416,7 @@ private fn blocked_waits() -> usize !{unsafe} {
 }
 
 // How the child `pid` was killed, by a signal that it did not ask for.
-private fn killed(pid: usize, number: u32) -> bool !{unsafe} {
+private fn killed(pid: usize, number: u32) -> bool {
     return wait_for(P_PID, pid, WEXITED) == 0 &&
            info_is(SIGCHLD as u32, CLD_KILLED, pid, number);
 }
@@ -424,7 +424,7 @@ private fn killed(pid: usize, number: u32) -> bool !{unsafe} {
 // The default action ends a sleeping child, and one that signals itself; a
 // child that writes to the page that handlers return to, or that returns
 // through a frame with a record that no one wrote, has SIGSEGV.
-private fn default_kills() -> usize !{unsafe} {
+private fn default_kills() -> usize {
     if (pipe_open() == false) { return 1; }
     let asleep: usize = fork();
     if (asleep == 0) {
@@ -461,7 +461,7 @@ private fn default_kills() -> usize !{unsafe} {
 // A child signals its parent, which sleeps in waitid: without SA_RESTART the
 // call answers EINTR after the handler, with it the call goes on and answers
 // with the child.
-private fn wait_interrupted() -> usize !{unsafe} {
+private fn wait_interrupted() -> usize {
     let parent: usize = me();
     for round: usize in 0..<2 {
         let mut flags: u32 = 0;
@@ -491,7 +491,7 @@ private fn wait_interrupted() -> usize !{unsafe} {
 
 // SIGCHLD's siginfo names the child, and rt_sigsuspend waits for it with the
 // mask that it is given.
-private fn child_signal() -> usize !{unsafe} {
+private fn child_signal() -> usize {
     if (handle(SIGCHLD, 0, 0) == false) { return 1; }
     if (mask_change(SIG_BLOCK, signal_bit(SIGCHLD)) == false) { return 2; }
     let runs: u32 = area(AREA_COUNT);
@@ -525,7 +525,7 @@ const HART_OFFSET_SHIFT: usize = 16;
 // GitHub issue #2063: a trap is from U whatever sp the program has. The kernel
 // must run on its own stack with its own hart id, in this call and in the next
 // one, and must not leave its stack's address in sp.
-private fn call_with_no_stack() -> usize !{unsafe} {
+private fn call_with_no_stack() -> usize {
     let pid: usize = me();
     let mut seen: [u32; 2] = { 0, 0 };
     for hart: usize in 1..<4 {
@@ -541,7 +541,7 @@ private fn call_with_no_stack() -> usize !{unsafe} {
 
 // GitHub issue #2064: a reservation does not outlive a trap, during which
 // another process may have run and stored to the word.
-private fn reservation_ends() -> usize !{unsafe} {
+private fn reservation_ends() -> usize {
     atomic_word_store(&page[0], 5);
     if (unsafe { reservation_after_call((&page[0]) as usize) } == 0) { return 1; }
     if (page_word(0) != 5) { return 2; }
@@ -550,7 +550,7 @@ private fn reservation_ends() -> usize !{unsafe} {
 
 // GitHub issue #2206: 32 bits of microseconds end after 4294 s. A day until the
 // signal and 5000 s between two are kept as they were given. Nothing waits here.
-private fn long_timer() -> usize !{unsafe} {
+private fn long_timer() -> usize {
     // struct itimerval of rv32: the interval's seconds and microseconds, then the
     // value's.
     let mut timer: [u32; 4] = { 5000, 250000, 86400, 0 };
@@ -584,7 +584,7 @@ private fn odd_around(from: usize, to: usize) -> bool {
 
 // GitHub issue #2531: every record that a call here takes or gives, `skew` bytes
 // after a multiple of 16. The answers are those that a Linux gives the same calls.
-private fn records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+private fn records_at(skew: {1..<4 as usize}) -> usize {
     // Each record fits in the odd buffer behind `skew`.
     // struct itimerval, in and out.
     odd_clear();
@@ -660,7 +660,7 @@ private fn records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
 // and `to` room. The call must not touch the word after a set, which a kernel
 // that counts in 64-bit words would. The read set is at `skew`, the write set
 // at + 16, a timeout of zero at + 32, {sigmask, size} at + 48, the mask at + 64.
-private fn sets_at(skew: {1..<4 as usize}, from: usize, to: usize) -> usize !{unsafe} {
+private fn sets_at(skew: {1..<4 as usize}, from: usize, to: usize) -> usize {
     if (from >= 32 || to >= 32) { return 31; }
     let from_bit: u32 = (1 as u32) << (from as u32);
     let to_bit: u32 = (1 as u32) << (to as u32);
@@ -718,7 +718,7 @@ private fn sets_at(skew: {1..<4 as usize}, from: usize, to: usize) -> usize !{un
 }
 
 // The same for descriptors, waits and clocks.
-private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+private fn more_records_at(skew: {1..<4 as usize}) -> usize {
     // The two descriptors of pipe2, then an array of struct iovec with one byte
     // each, one struct pollfd and a time64 struct timespec.
     // Each record fits in the odd buffer behind `skew`.
@@ -798,7 +798,7 @@ private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
 }
 
 // The framebuffer's struct fb_cmap, with its three arrays at odd addresses.
-private fn colours_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+private fn colours_at(skew: {1..<4 as usize}) -> usize {
     let fd: usize = fb_open();
     if (fd > 100) { return 41; }
     odd_clear();
@@ -811,7 +811,7 @@ private fn colours_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
     return 0;
 }
 
-private fn records_anywhere() -> usize !{unsafe} {
+private fn records_anywhere() -> usize {
     for skew: usize in 1..<4 {
         let first: usize = records_at(skew);
         if (first != 0) { return 100 * skew + first; }
@@ -838,7 +838,7 @@ const MILLISECOND: usize = 1000000;
 const SOON: usize = 60 * MILLISECOND;
 
 // Nanoseconds of the monotonic clock, of which 32 bits are kept: 4 s.
-private fn clock_now() -> usize !{unsafe} {
+private fn clock_now() -> usize {
     let mut clock: [u32; 4] = { 0, 0, 0, 0 };
     if (unsafe { user_syscall(SYS_CLOCK_GETTIME64, CLOCK_MONOTONIC, (clock as *u32) as usize, 0) } != 0) {
         return 0;
@@ -846,7 +846,7 @@ private fn clock_now() -> usize !{unsafe} {
     return (clock[0] as usize) * 1000000000 + (clock[2] as usize);
 }
 
-private fn sleep_for(nanoseconds: usize) -> usize !{unsafe} {
+private fn sleep_for(nanoseconds: usize) -> usize {
     let mut nap: [u32; 4] = { 0, 0, nanoseconds as u32, 0 };
     return unsafe { user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0,
                                   (nap as *u32) as usize, 0, 0, 0) };
@@ -862,7 +862,7 @@ private fn spin() {
 
 // The timer's tick wakes a sleeper, takes the hart from a child that makes no
 // call, and brings that child the signal that ends it.
-private fn tick_switches() -> usize !{unsafe} {
+private fn tick_switches() -> usize {
     let before: usize = clock_now();
     if (sleep_for(40 * MILLISECOND) != 0) { return 1; }
     let slept: usize = clock_now() - before;
@@ -894,7 +894,7 @@ private let mut select_time: [AtomicWord; 4];
 private fn select_set_word(k: {0..<2 as usize}) -> u32 { return atomic_word_load(&select_set[k]) as u32; }
 private fn select_time_word(k: {0..<4 as usize}) -> usize { return atomic_word_load(&select_time[k]); }
 
-private fn select_read(fd: {0..<32 as usize}, nanoseconds: usize, mask: u32) -> usize !{unsafe} {
+private fn select_read(fd: {0..<32 as usize}, nanoseconds: usize, mask: u32) -> usize {
     atomic_word_store(&select_set[0], (1 as usize) << fd);
     atomic_word_store(&select_set[1], UNTOUCHED as usize);
     atomic_word_store(&select_time[0], 0);
@@ -909,14 +909,14 @@ private fn select_read(fd: {0..<32 as usize}, nanoseconds: usize, mask: u32) -> 
 }
 
 // SIGUSR1 alone is blocked, as before the call. Asking changes nothing.
-private fn mask_is_back() -> bool !{unsafe} {
+private fn mask_is_back() -> bool {
     return mask_change(SIG_BLOCK, 0) && old_set_word(0) == signal_bit(SIGUSR1) && old_set_word(1) == 0;
 }
 
 // GitHub issue #1563: pselect6 while nothing is ready. A child's write wakes it,
 // its timeout ends it, and a signal that only the call's own mask lets through
 // ends it. The mask of before is back each time, and the time left is written.
-private fn select_sleeps() -> usize !{unsafe} {
+private fn select_sleeps() -> usize {
     if (pipe_open() == false) { return 1; }
     let from: usize = pipe_end(0);
     if (from >= 32) { return 2; }
@@ -976,7 +976,7 @@ private fn select_sleeps() -> usize !{unsafe} {
     return 0;
 }
 
-fn program_main(stack: *usize) -> usize !{unsafe} {
+fn program_main(stack: *usize) -> usize {
     if (part("family", "fork copies", fork_copies()) == false) { return 1; }
     if (part("family", "wait refusals", wait_refusals()) == false) { return 2; }
     if (part("family", "wait sleeps", wait_sleeps()) == false) { return 3; }

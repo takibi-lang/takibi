@@ -44,7 +44,7 @@ const DEVICE_BLOCK: usize = 0x0060000000000401;
 // low region.
 //
 // Unsafe: as init_root_entry (mmu.tkb), for the root at `l1`.
-private unsafe fn platform_mmu_init_device_blocks(l1: usize) !{unsafe} {
+private unsafe fn platform_mmu_init_device_blocks(l1: usize) {
     static_assert(DEVICE_BLOCK == ((0 << 30) | 0x401 | UXN_BIT | PXN_BIT),
                   "the block at 0 is device memory that nobody executes");
     // The caller's root. The block maps device registers, never RAM.

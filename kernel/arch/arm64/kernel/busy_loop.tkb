@@ -72,7 +72,7 @@ fn busy_loop_b() { busy_loop_run(BUSY_LOOP_TAG_B); }
 /* The placement test's only control: keep CPU 0 busy until the kernel records
  * an unpinned child's peer sample. The bound makes a missing peer selection
  * a test failure rather than an unending shell wait. */
-fn busy_loop_placement_guard() !{unsafe} {
+fn busy_loop_placement_guard() {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = 1;
@@ -116,7 +116,7 @@ private fn busy_loop_clock_monotonic_ns() -> usize  {
 }
 
 /* Report the placement recorded while the foreground pipeline ran. */
-fn busy_loop_placement_report() !{unsafe} {
+fn busy_loop_placement_report() {
     if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL,
                    ORDINARY_PLACEMENT_REPORT_TAG, 0, 0, 0, 0) != 1) {
         svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
@@ -136,7 +136,7 @@ fn busy_loop_placement_report() !{unsafe} {
 /* The peer UART-wake lane needs a second runnable process on CPU 1 while
  * /bin/peer-tty reads there. Neither a sleeping HTTPd nor an unpinned shell
  * job guarantees that placement. This fixture is started only by that lane. */
-fn busy_loop_peer_spin() !{unsafe} {
+fn busy_loop_peer_spin() {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = 2;
@@ -155,7 +155,7 @@ fn busy_loop_peer_spin() !{unsafe} {
  * and timer wake on CPU 1. Tag 6 is a test-only syscall action: its first
  * call names CPU 1, then this process pins itself there before asking to
  * block. */
-fn busy_loop_peer_net_wake() !{unsafe} {
+fn busy_loop_peer_net_wake() {
     let peer_cpu: usize = svc5_plain(
         WORKLOAD_PROGRESS_SYSCALL, PEER_NET_WAKE_TAG, 0, 0, 0, 0);
     if (peer_cpu == 0 || peer_cpu >= 8) {
@@ -196,7 +196,7 @@ fn busy_loop_peer_net_wake() !{unsafe} {
     svc5_plain(WORKLOAD_EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
 
-fn busy_loop_run(tag: usize) !{unsafe} {
+fn busy_loop_run(tag: usize) {
     let mut online_mask: [u8; 8];
     match el0_getaffinity(0, online_mask as []u8) {
         El0AffinityResult::Ready => {}

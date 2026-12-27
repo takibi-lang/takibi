@@ -145,7 +145,6 @@ let signature_demands ~tracked params ret =
 
 let effect_demands effects =
   List.concat_map (fun word -> match Effect_rules.find word with
-    | None when Effect_rules.dropped word -> []
     | None -> [Effect_word (word, "an unknown word")]
     | Some rule ->
         (match rule.Effect_rules.as_value with

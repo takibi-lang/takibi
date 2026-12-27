@@ -23,7 +23,7 @@ use "kernel/mm/user_memory.tkb";
 // second read cannot acquire it. It must return its already copied prefix
 // without installing NetRx as this process's pending wait.
 fn syscall_vectored_prefix_wait_probe(address: usize, slot: usize,
-                                      generation: usize) -> bool !{unsafe} {
+                                      generation: usize) -> bool {
     match tcp_connection_take(slot, generation) {
         TcpConnectionTakeResult::Missing => { return false; }
         TcpConnectionTakeResult::Ready(owner) => {
@@ -74,7 +74,7 @@ fn syscall_vectored_prefix_wait_probe(address: usize, slot: usize,
 // frees its private transport before returning, including on refusals.
 // GitHub issue #835: this was the inetd-mode probe; the mode is gone, and
 // what remains is the connected read it shared with every TCP descriptor.
-fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
+fn syscall_vectored_connected_read_probe(address: usize) -> bool {
     let process: usize = kernel_syscall_process_key();
     // The preceding process-table probe may have released root 0's context.
     match unified_fd_context_ensure(process) {
@@ -203,7 +203,7 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
 // comment here saying it was "outside ... leaf-table indices 500-502" -- both
 // sat inside process_image.tkb's stack-growth region (448..510) in the
 // same root-0 leaf table.
-fn kernel_syscall_subset_probe() -> bool !{unsafe} {
+fn kernel_syscall_subset_probe() -> bool {
     let probe_index: usize = match user_va_find_free_run(1) {
         UserVaRunResult::None => { return false; }
         UserVaRunResult::Found(index) => { index }
@@ -296,7 +296,7 @@ fn kernel_syscall_subset_probe() -> bool !{unsafe} {
 // What the count then does is one path for all of them, which the ext2
 // mutation contention probe exercises. A number missing here and in the gate
 // gets no mount (syscall_filesystem_reading), so its own test fails.
-fn syscall_ext2_reader_gate_probe() -> bool !{unsafe} {
+fn syscall_ext2_reader_gate_probe() -> bool {
     let process: usize = kernel_syscall_process_key();
     match unified_fd_context_ensure(process) {
         ProcessFdContextReady::Missing => { return false; }

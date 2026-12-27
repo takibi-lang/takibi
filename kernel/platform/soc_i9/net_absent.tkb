@@ -165,11 +165,11 @@ fn net_rx_copy_to_user(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
         payload_start: usize, payload_length: usize, offset: usize, count: usize)
-        -> UserWriteResult !{unsafe} {
+        -> UserWriteResult {
     return UserWriteResult::Fault;
 }
 
-fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] !{unsafe} {
+fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] {
     // Never reached: without a network driver there is no reading to restore.
     let mut held: NetRxRetained[pb, po] = unsafe { { reading.unused } };
     return NetRxTicketResult::Unparked(held);

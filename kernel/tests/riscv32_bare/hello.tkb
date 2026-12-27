@@ -21,7 +21,7 @@ fn hello_line() -> []const u8 {
 
 // The platform constant is the external description; this is the one
 // place it becomes a register window.
-fn uart_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+fn uart_attach(phase: borrow BootPhase[boot]) -> bool {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(UART0_BASE, UART0_BYTES) } else {};
     match io_handle_attach(&uart, window) {
         IoAttach::TooSmall => { return false; }

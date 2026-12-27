@@ -46,7 +46,7 @@ use "kernel/kernel/pool_lock_wait.tkb";
 // backstop -- not after a fixed host-time window, which a loaded host can
 // spend before the peer's vCPU runs at all (#851). The turn is taken back
 // after every visit, so a finished peer idles with interrupts open (#853).
-fn peer_console_probe() -> bool !{unsafe} {
+fn peer_console_probe() -> bool {
     let online: usize = kernel_online_core_count();
     let mut all: bool = online >= 2;
     for cpu: usize in 1..<KERNEL_MAX_CORES {
@@ -67,7 +67,7 @@ fn peer_console_probe() -> bool !{unsafe} {
 
 // GitHub issue #953: the deliberate contention fixtures below are not what
 // the pool lock wait counters (kernel/kernel/pool_lock_wait.tkb) measure.
-fn contention_probes() !{unsafe} {
+fn contention_probes() {
     pool_lock_wait_pause(true);
     contention_probes_run();
     pool_lock_wait_pause(false);
@@ -76,7 +76,7 @@ fn contention_probes() !{unsafe} {
     kernel_process_current_read_cost_log();
 }
 
-private fn contention_probes_run() !{unsafe} {
+private fn contention_probes_run() {
     if (peer_console_probe() == false) {
         kernel_boot_log("peer console probe: failed\n");
     }
@@ -253,7 +253,7 @@ private fn contention_probes_run() !{unsafe} {
 // out of kernel/kernel/idle.tkb so that only a test root
 // links them; a production root supplies a kernel_idle_test_probes that does
 // nothing. The probes' order here does not matter: core 0 arms one at a time.
-fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {
     tcp_pool_cost_secondary_poll(core_id);
     // GitHub issue #613 slice 5: every online secondary, not core 1
     // alone -- the point is all CPUs writing the log ring at once.

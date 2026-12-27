@@ -33,11 +33,11 @@ must_use variant ScreenOpen {
     NotMapped;
 }
 
-private fn registers_at(address: usize) -> *io FbRegs !{unsafe} {
+private fn registers_at(address: usize) -> *io FbRegs {
     return unsafe { address as *io FbRegs };
 }
 
-private fn fb0_screen(fd: usize) -> ScreenOpen !{unsafe} {
+private fn fb0_screen(fd: usize) -> ScreenOpen {
     let mut shape: FbShape = match fb_shape(fd) {
         FbShapeResult::NoVariable => { return ScreenOpen::NoShape; }
         FbShapeResult::NoFixed => { return ScreenOpen::NoShape; }
@@ -61,7 +61,7 @@ struct FbRegsSeen {
     size: u32;
 }
 
-private fn mem_screen(fd: usize) -> ScreenOpen !{unsafe} {
+private fn mem_screen(fd: usize) -> ScreenOpen {
     let registers: usize = fb_map(fd, PAGE_BYTES, PROT_READ_WRITE, FB_REGS_BASE / PAGE_BYTES);
     if (registers % PAGE_BYTES != 0) { return ScreenOpen::NotMapped; }
     let device: *io FbRegs = registers_at(registers);
@@ -94,7 +94,7 @@ private fn mem_screen(fd: usize) -> ScreenOpen !{unsafe} {
     return ScreenOpen::Opened(screen);
 }
 
-fn screen_open() -> ScreenOpen !{unsafe} {
+fn screen_open() -> ScreenOpen {
     let fb0: usize = fb_open();
     if (fb0 <= 100) { return fb0_screen(fb0); }
     let memory: usize = file_open("/dev/mem", O_RDWR);
@@ -103,7 +103,7 @@ fn screen_open() -> ScreenOpen !{unsafe} {
 }
 
 // The whole palette, each colour 0x00RRGGBB.
-fn screen_colours_set(screen: Screen, colours: borrow [const u32; 16..]) -> bool !{unsafe} {
+fn screen_colours_set(screen: Screen, colours: borrow [const u32; 16..]) -> bool {
     if (screen.registers == 0) { return fb_colours_set(screen.fd, colours); }
     let device: *io FbRegs = registers_at(screen.registers);
     // mem_screen mapped the contract's registers there and read their id, and the

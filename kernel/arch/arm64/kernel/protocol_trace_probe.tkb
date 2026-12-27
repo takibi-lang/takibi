@@ -87,7 +87,7 @@ const PROTOCOL_TRACE_ENOTTY: usize = 0xFFFFFFFFFFFFFFE7;
 // Every CPU the kernel can have, as an affinity mask.
 const PROTOCOL_TRACE_ANY_CPU: u8 = 0x0F;
 
-private fn protocol_trace_fail(line: borrow []const u8) !{unsafe, noreturn} {
+private fn protocol_trace_fail(line: borrow []const u8) !{noreturn} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -95,7 +95,7 @@ private fn protocol_trace_fail(line: borrow []const u8) !{unsafe, noreturn} {
     while (true) { }
 }
 
-private fn protocol_trace_pin(cpus: u8) -> usize !{unsafe} {
+private fn protocol_trace_pin(cpus: u8) -> usize {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = cpus;
@@ -104,7 +104,7 @@ private fn protocol_trace_pin(cpus: u8) -> usize !{unsafe} {
 
 // A child that naps long enough for its parent to block in wait4 first,
 // then exits; the parent reaps it.
-private fn protocol_trace_lifecycle(child_cpus: u8) !{unsafe} {
+private fn protocol_trace_lifecycle(child_cpus: u8) {
     let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         protocol_trace_pin(child_cpus);
@@ -201,13 +201,13 @@ private fn protocol_trace_el1_preempt() {
 }
 
 // The syscall reads the borrowed constant path during the call.
-private inline fn protocol_trace_open_readonly(path: borrow []const u8) -> usize !{unsafe} {
+private inline fn protocol_trace_open_readonly(path: borrow []const u8) -> usize {
     return el0_openat(AT_FDCWD, path, 0, 0);
 }
 
 // The first bytes of one ext2 file into `buffer`; the count read.
 private fn protocol_trace_read_file(path: borrow []const u8,
-        buffer: borrow uninit []u8) -> usize !{unsafe}
+        buffer: borrow uninit []u8) -> usize
         ensures init(buffer[0..<result]) {
     let fd: usize = protocol_trace_open_readonly(path);
     if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
@@ -230,7 +230,7 @@ private fn protocol_trace_read_file(path: borrow []const u8,
  * same CPU, the kernel's real window lets a tick switch this process at any
  * PC of its own syscalls (count zero), here an ext2 openat/read/close loop.
  * Every read must return the bytes the first one did. One CPU only. */
-private fn protocol_trace_el1_real() !{unsafe} {
+private fn protocol_trace_el1_real() {
     if (protocol_trace_pin(2) != 0) {
         protocol_trace_fail(bs"protocol-trace: cpu 1 alone was refused\n");
     }
@@ -287,7 +287,7 @@ private fn protocol_trace_el1_real() !{unsafe} {
  * spinning children allowed CPUs 0 and 1, until a read preempted on one CPU
  * has resumed on the other. Every read must still return the first's bytes.
  * The calls are the peer-safe openat/read/close the CPU 1 phase made. */
-private fn protocol_trace_el1_real_cross() !{unsafe} {
+private fn protocol_trace_el1_real_cross() {
     if (protocol_trace_pin(3) != 0) {
         protocol_trace_fail(bs"protocol-trace: cpus 0 and 1 were refused\n");
     }
@@ -346,7 +346,7 @@ private fn protocol_trace_el1_real_cross() !{unsafe} {
 // The parent holds the shared open-file position across an EL1 tick. The
 // CPU 1 child takes the real lseek path, which must survive parking before
 // it can read the position written just before the parent released the guard.
-private fn protocol_trace_ext2_position() !{unsafe} {
+private fn protocol_trace_ext2_position() {
     if (protocol_trace_pin(2) != 0 || protocol_trace_reach(1) == false) {
         protocol_trace_fail(bs"protocol-trace: ext2 position: did not reach cpu 1\n");
     }
@@ -392,7 +392,7 @@ private fn protocol_trace_ext2_position() !{unsafe} {
 // CPU 1 until a tick switches it out; the child, on the same CPU, then finds
 // the owner off CPU and parks with wait reason 15, which
 // scripts/validate_protocol_trace.py requires as Nap(TaskMutex).
-private fn protocol_trace_task_mutex() !{unsafe} {
+private fn protocol_trace_task_mutex() {
     if (protocol_trace_pin(2) != 0 || protocol_trace_reach(1) == false) {
         protocol_trace_fail(bs"protocol-trace: task mutex: did not reach cpu 1\n");
     }
@@ -434,7 +434,7 @@ private fn protocol_trace_task_mutex() !{unsafe} {
 // is deferred; this process then naps while idle CPUs drain the retry
 // queue, and asks until it is empty. Without the idle pass nothing drains
 // it, and this fails (race window 1626-no-idle-reclaim).
-private fn protocol_trace_deferred_reclaim() !{unsafe} {
+private fn protocol_trace_deferred_reclaim() {
     let path = bs"/reclaim-probe\0";
     let fd = el0_openat(AT_FDCWD, path, PROTOCOL_TRACE_CREATE_FLAGS, PROTOCOL_TRACE_CREATE_MODE);
     if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
@@ -471,7 +471,7 @@ private fn protocol_trace_deferred_reclaim() !{unsafe} {
 // and the fixture rolls the object back the way openat does. That drop is
 // the inode's last; the rollback used to assert an empty cleanup batch and
 // stopped the kernel. It is deferred now, and an idle pass reclaims it.
-private fn protocol_trace_open_rollback() !{unsafe} {
+private fn protocol_trace_open_rollback() {
     let path = bs"/open-rollback\0";
     let fd = el0_openat(AT_FDCWD, path, PROTOCOL_TRACE_CREATE_FLAGS, PROTOCOL_TRACE_CREATE_MODE);
     if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
@@ -546,28 +546,28 @@ private fn protocol_trace_fd_seek(fd: usize, offset: usize) {
 // The openat and the write that the descriptor cases make, through the slice
 // wrappers of the EL0 fixtures.
 private fn protocol_trace_fd_open(path: borrow []const u8, flags: usize, mode: usize)
-        -> usize !{unsafe} {
+        -> usize {
     return el0_openat(AT_FDCWD, path, flags, mode);
 }
 
-private fn protocol_trace_fd_write(fd: usize, bytes: borrow []const u8) -> usize !{unsafe} {
+private fn protocol_trace_fd_write(fd: usize, bytes: borrow []const u8) -> usize {
     return el0_write(fd, bytes);
 }
 
-private fn protocol_trace_fd_read(fd: usize, out: borrow [u8; 8..], count: usize) -> usize !{unsafe} {
+private fn protocol_trace_fd_read(fd: usize, out: borrow [u8; 8..], count: usize) -> usize {
     return unsafe { svc5(READ_SYSCALL, fd, out as *u8 as usize, count, 0, 0) };
 }
 
-private fn protocol_trace_fd_fstat(fd: usize, status: borrow [u8; 8..]) -> usize !{unsafe} {
+private fn protocol_trace_fd_fstat(fd: usize, status: borrow [u8; 8..]) -> usize {
     return unsafe { svc5(FSTAT_SYSCALL, fd, status as *u8 as usize, 0, 0, 0) };
 }
 
-private fn protocol_trace_fd_readv(fd: usize, iov: borrow [usize; 2..]) -> usize !{unsafe} {
+private fn protocol_trace_fd_readv(fd: usize, iov: borrow [usize; 2..]) -> usize {
     return unsafe { svc5(READV_SYSCALL, fd, iov as *usize as usize, 1, 0, 0) };
 }
 
 private fn protocol_trace_fd_create(path: borrow []const u8, bytes: borrow []const u8)
-        -> usize !{unsafe} {
+        -> usize {
     let fd = protocol_trace_fd_open(path, PROTOCOL_TRACE_CREATE_FLAGS,
                                     PROTOCOL_TRACE_CREATE_MODE);
     if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
@@ -579,21 +579,21 @@ private fn protocol_trace_fd_create(path: borrow []const u8, bytes: borrow []con
     return fd;
 }
 
-private fn protocol_trace_fd_unlink(path: borrow []const u8) !{unsafe} {
+private fn protocol_trace_fd_unlink(path: borrow []const u8) {
     protocol_trace_fd_expect(
         el0_unlinkat(AT_FDCWD, path, 0), 0,
         bs"protocol-trace: fd call: unlink failed\n");
 }
 
 // The first eight bytes of `fd`, by pread.
-private fn protocol_trace_fd_bytes(fd: usize, out: borrow [u8; 8..]) !{unsafe} {
+private fn protocol_trace_fd_bytes(fd: usize, out: borrow [u8; 8..]) {
     for index: usize in 0..<8 { out[index] = 0; }
     protocol_trace_fd_expect(unsafe { svc5(PREAD64_SYSCALL, fd, out as *u8 as usize, 8, 0, 0) }, 8,
         bs"protocol-trace: fd call: pread failed\n");
 }
 
 // A regular ext2 file replaced by another during each call on it.
-private fn protocol_trace_fd_replaced() !{unsafe} {
+private fn protocol_trace_fd_replaced() {
     let fd = protocol_trace_fd_create(bs"/fdcall-a\0", bs"aaaaaaaa");
     let other = protocol_trace_fd_create(bs"/fdcall-b\0", bs"bbbbbbbbbbbb");
     let keep = svc5_plain(DUP_SYSCALL, fd, 0, 0, 0, 0);
@@ -762,7 +762,7 @@ private fn protocol_trace_fd_replaced() !{unsafe} {
 
 // An unlinked file whose only number goes during a read: the call's own end
 // is the last release, also where the process is killed inside the call.
-private fn protocol_trace_fd_last_release() !{unsafe} {
+private fn protocol_trace_fd_last_release() {
     let mut buffer: [u8; 8];
     for index: usize in 0..<8 { buffer[index] = 0; }
     let fd = protocol_trace_fd_create(bs"/fdcall-c\0", bs"cccc");

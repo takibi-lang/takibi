@@ -9,7 +9,7 @@ use "kernel/printk/log.tkb";
 // exception_evidence.tkb's hook: this hart stops for good, so it takes the
 // console as arm64's crash console does. The lock is only tried: the trap may
 // have come from inside it. If it is held, what is queued stays unsent.
-fn riscv_evidence_console() !{unsafe} {
+fn riscv_evidence_console() {
     match kernel_log_tx_stand_down_stopped(KERNEL_CONSOLE_PRIORITY_PANIC) {
         KernelLogTxStandDown::Took(found) => {}
         KernelLogTxStandDown::Outranked => {}

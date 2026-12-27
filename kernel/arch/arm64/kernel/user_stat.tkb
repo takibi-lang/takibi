@@ -37,7 +37,7 @@ struct packed LinuxStat align(8) {
 
 // Write the record for `stat` at the user address `address`.
 inline fn linux_stat_write(current: borrow ProcessCurrent[process, ProcessState::Running],
-        address: usize, stat: borrow &SyscallStat) -> LinuxStatWrite !{unsafe} {
+        address: usize, stat: borrow &SyscallStat) -> LinuxStatWrite {
     static_assert(sizeof(LinuxStat) == 128, "struct stat");
     static_assert(offsetof(LinuxStat, device) == 0, "struct stat device");
     static_assert(offsetof(LinuxStat, inode) == 8, "struct stat inode");

@@ -13,13 +13,13 @@ fn bump_alloc(alloc: &mut BumpAlloc, size: isize) -> *u8 {
     return result;
 }
 
-fn print_text(s: borrow *u8) !{unsafe} {
+fn print_text(s: borrow *u8) {
     let mut i: isize = 0;
     // The callers pass text that ends in a NUL.
     while (unsafe { s[i] } != 0) { uart_putc(unsafe { s[i] }); i = i + 1; }
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     let mut alloc: BumpAlloc;
     zero_fill(&alloc);
     let buf1: *u8 = bump_alloc(&alloc, 4);

@@ -2,12 +2,12 @@ use "kernel/boot/fdt.tkb";
 // kernel/arch/riscv/boot/entry.S: the DTB address the boot ROM passed in a1.
 extern fn boot_dtb_address_read_asm() -> usize;
 // Safe for every caller: it reads one word that the entry code stored.
-inline fn boot_dtb_address_read() -> usize !{unsafe} {
+inline fn boot_dtb_address_read() -> usize {
     return unsafe { boot_dtb_address_read_asm() };
 }
 
 // The boot loader's device tree.
-inline fn boot_dtb() -> FdtBlob !{unsafe} {
+inline fn boot_dtb() -> FdtBlob {
     let address: usize = boot_dtb_address_read();
     // The entry code stored the address that the boot loader passed. The tree
     // lies in RAM that the platform reserves from the page allocator

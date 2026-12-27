@@ -29,7 +29,7 @@ private let mut xhci_irq_turn: AtomicWord;
 // xHCI interrupts each core handled since boot, for the boot report.
 private let mut xhci_irq_taken: [AtomicWord; KERNEL_MAX_CORES];
 
-fn xhci_irq_route(intid: u32) !{unsafe} {
+fn xhci_irq_route(intid: u32) {
     let core: usize = irq_rotation_core(atomic_word_load(&xhci_irq_turn));
     if (core >= 8) { return; }
     gic_intid_target(intid, (1 << core) as u8);
@@ -37,7 +37,7 @@ fn xhci_irq_route(intid: u32) !{unsafe} {
 
 // Called by the RPi5 dispatch on the core that took the xHCI interrupt,
 // after the handler and before the EOI.
-fn xhci_irq_handled(intid: u32) !{unsafe} {
+fn xhci_irq_handled(intid: u32) {
     let raw: usize = cpu_id();
     if (raw < KERNEL_MAX_CORES) {
         let core: {0..<KERNEL_MAX_CORES as usize} = raw;
@@ -48,7 +48,7 @@ fn xhci_irq_handled(intid: u32) !{unsafe} {
 }
 
 // After the boot provisioning's disk I/O, with the secondaries online.
-fn xhci_irq_evidence_report() !{logs, unsafe} {
+fn xhci_irq_evidence_report() !{logs} {
     let mut cores: usize = 0;
     for core: usize in 0..<KERNEL_MAX_CORES {
         if (atomic_word_load(&xhci_irq_taken[core]) > 0) { cores = cores + 1; }

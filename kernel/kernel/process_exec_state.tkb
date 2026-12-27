@@ -73,7 +73,7 @@ struct ProcessIdentityCell {
 inline fn scheduled_process_exec_live_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle)
-        -> &mut ProcessExecPart @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessExecPart @ &scheduled_process_run_lock {
     return &scheduled_process_record_live_locked(guard, handle).exec.part;
 }
 
@@ -81,7 +81,7 @@ inline fn scheduled_process_exec_live_locked(
 inline fn scheduled_process_exec_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
-        -> &mut ProcessExecPart @ &scheduled_process_run_lock !{unsafe} {
+        -> &mut ProcessExecPart @ &scheduled_process_run_lock {
     return &scheduled_process_record_found(found, guard).exec.part;
 }
 
@@ -94,7 +94,7 @@ struct ProcessIds {
 
 inline fn process_ids_of_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> ProcessIds !{unsafe} {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> ProcessIds {
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
     let mut ids: ProcessIds = { process_fixed_pid(&record.fixed), record.exec.part.session_id,
                                 process_fixed_thread(&record.fixed) };
@@ -120,14 +120,14 @@ fn scheduled_process_exec_of_slot(guard: borrow ProcessRunGuard[&scheduled_proce
 
 inline fn scheduled_process_identity_current(
         running: borrow ProcessCurrent[process, phase])
-        -> &mut ProcessIdentityPart @ process !{unsafe} {
+        -> &mut ProcessIdentityPart @ process {
     return &scheduled_process_record_current(running).identity.part;
 }
 
 // Private: an owner does not say that its process runs nowhere.
 private inline fn scheduled_process_identity_owned(
         owner: borrow ScheduledProcessOwner[process])
-        -> &mut ProcessIdentityPart @ process !{unsafe} {
+        -> &mut ProcessIdentityPart @ process {
     return &scheduled_process_record_owned(owner).identity.part;
 }
 
@@ -188,7 +188,7 @@ private fn scheduled_process_diagnostic_record_fill(
 fn scheduled_process_diagnostic_fill_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         slot: ProcessSlot, parent_pid: usize,
-        snapshot: borrow &mut ProcessDiagnosticSnapshot) -> bool !{unsafe} {
+        snapshot: borrow &mut ProcessDiagnosticSnapshot) -> bool {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return false; }
     };
@@ -212,7 +212,7 @@ fn scheduled_process_diagnostic_copy_stopped(
 // Whoever resets the syscall state of every process: no execve is in flight.
 fn process_exec_staging_reset(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        slot: ProcessSlot) !{unsafe} {
+        slot: ProcessSlot) {
     let exec: &mut ProcessExecPart = scheduled_process_exec_of_slot(guard, slot);
     exec.command_line_length = exec.command_line_length & PROCESS_COMMAND_LENGTH_MASK;
     exec.exec_inode = 0;
@@ -225,7 +225,7 @@ fn process_exec_staging_reset(
 fn process_exec_state_inherit(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         parent: borrow ProcessCurrent[from, phase],
-        creating: borrow ScheduledProcessOwner[to]) !{unsafe} {
+        creating: borrow ScheduledProcessOwner[to]) {
     let source: &ProcessExecPart = &scheduled_process_record_current(parent).exec.part;
     let child: &mut ProcessExecPart = &scheduled_process_record_owned(creating).exec.part;
     let length: usize = source.command_line_length & PROCESS_COMMAND_LENGTH_MASK;
@@ -243,7 +243,7 @@ fn process_exec_state_inherit(
 // What only the parent uses, copied before the child is published. Linux:
 // fork and vfork keep the alternate signal stack, and a thread has none.
 fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
-                            creating: borrow ScheduledProcessOwner[to]) !{unsafe} {
+                            creating: borrow ScheduledProcessOwner[to]) {
     let thread: bool = process_fixed_thread(&scheduled_process_record_owned(creating).fixed);
     let source: &ProcessIdentityPart = scheduled_process_identity_current(parent);
     let child: &mut ProcessIdentityPart = scheduled_process_identity_owned(creating);
@@ -260,7 +260,7 @@ fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
 // is ready. The current-process borrow identifies the record being updated.
 fn scheduled_process_publish_executable_path(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        source: borrow init [const u8; 256..]) !{unsafe} {
+        source: borrow init [const u8; 256..]) {
     let identity = scheduled_process_identity_current(current);
     let mut length: {0..<257 as usize} = 0;
     for index: usize in 0..<256 {
@@ -275,7 +275,7 @@ fn scheduled_process_publish_executable_path(
 // The last part of the executable's path, 15 bytes of it at most.
 fn scheduled_process_executable_name(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        name: borrow [u8; 16..]) !{unsafe} {
+        name: borrow [u8; 16..]) {
     let identity = scheduled_process_identity_current(current);
     let mut at: usize = 0;
     for index: usize in 0..<256 {
@@ -293,7 +293,7 @@ fn scheduled_process_executable_name(
 
 fn scheduled_process_copy_executable_path(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        destination: borrow uninit [u8; 256..]) -> usize !{unsafe}
+        destination: borrow uninit [u8; 256..]) -> usize
         ensures init(destination[0..<result]) {
     let identity = scheduled_process_identity_current(current);
     let length = identity.executable_path_length;

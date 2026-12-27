@@ -21,7 +21,7 @@ fn report(flag: bool) {
     if (flag) { uart_println_hex(1); } else { uart_println_hex(0); }
 }
 
-fn app_main() -> i32 !{unsafe} {
+fn app_main() -> i32 {
     let cell: &ClaimCell(Pair) = &cell_root;
     match claim_cell_take(cell) {
         ClaimTake::Busy => { report(false); }

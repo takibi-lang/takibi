@@ -110,7 +110,7 @@ must_use variant Rpi5AvsDtbResult {
 
 // Compares the boot DTB's AVS monitor with the board's address and attaches
 // its window. A refusal is not fatal: the kernel only loses the sensor.
-fn rpi5_avs_verify_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5AvsDtbResult !{unsafe} {
+fn rpi5_avs_verify_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5AvsDtbResult {
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_find_compatible_reg(dtb, bs"brcm,bcm2711-avs-monitor") {
         FdtDeviceRegionResult::Invalid => { return Rpi5AvsDtbResult::Invalid; }
@@ -193,7 +193,7 @@ private let mut rpi5_fan_cell: LockedCell(Rpi5FanControl);
 private let mut rpi5_fan_unprinted: AtomicWord;
 
 // From core 0's timer interrupt, after the shared tick.
-fn rpi5_fan_tick() !{interrupt, unsafe} {
+fn rpi5_fan_tick() !{interrupt} {
     #[expect(fixed_core, reason = "one core checks the fan, so a second holds one check; core 0 is online first (Core roles: Fan check)")]
     if (cpu_id() != 0) { return; }
     if (secondary_tick_value_for(0) % RPI5_FAN_CHECK_TICKS != 0) { return; }

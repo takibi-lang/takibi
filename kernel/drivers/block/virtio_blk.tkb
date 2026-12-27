@@ -201,7 +201,7 @@ fn virtio_blk_used_length_probe() -> bool {
 
 // Queue 0 at its three addresses; false when the device offers fewer than
 // VIRTIO_QNUM entries or a ring is not free.
-private fn virtio_blk_setup_queue(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bool !{unsafe} {
+private fn virtio_blk_setup_queue(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bool {
     if (virtio_transport_select_queue(VirtioDevice::Block, 0) < VIRTIO_QNUM as u32) {
         return false;
     }
@@ -219,7 +219,7 @@ private fn virtio_blk_setup_queue(guard: borrow BlockDeviceGuard[&block_device_l
 }
 
 fn virtio_blk_init(guard: borrow BlockDeviceGuard[&block_device_lock])
-        -> bool !{unsafe} {
+        -> bool {
     let mut status: VirtioBlkStatus = virtio_blk_status(guard);
     if (status.disabled) { return false; }
     if (status.ready) { return true; }
@@ -254,7 +254,7 @@ fn virtio_blk_init(guard: borrow BlockDeviceGuard[&block_device_lock])
 // which dma_device_span proved inside its allocation (GitHub issue #623).
 private fn virtio_blk_describe(queue: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
                                index: {0..<8 as usize}, span: borrow DmaDeviceSpan,
-                               flags: i32, next: u16) -> VirtqHead !{unsafe} {
+                               flags: i32, next: u16) -> VirtqHead {
     let mut desc: VirtqDesc = {
         virtio_span_address(span), dma_span_length(span) as u32, flags as u16, next };
     return virtio_queue_describe(queue, index, desc);
@@ -274,7 +274,7 @@ private linear struct VirtioBlkChainReady[unit: usize] { private head: VirtqHead
 // token stays in the owner slot until the request settles.
 private fn virtio_blk_submit_header(queue: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
                                     request_type: u32,
-                                    sector: u32) -> VirtioBlkChainHead[0] !{unsafe} {
+                                    sector: u32) -> VirtioBlkChainHead[0] {
     match virtio_blk_request_take() {
         VirtioBlkRequestTransmitAuthority::Cpu(cpu) => {
             let header = dma_cpu_slice(cpu, VirtioBlkRequestTransmit);
@@ -303,7 +303,7 @@ private fn virtio_blk_submit_header(queue: borrow VirtioQueueLive[db, dof, dr, a
 private fn virtio_blk_submit_write_data(queue: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
                                         head: sink VirtioBlkChainHead[0],
                                         source: borrow [u8; 1024..])
-        -> VirtioBlkChainBody[0] !{unsafe} {
+        -> VirtioBlkChainBody[0] {
     match virtio_blk_data_take() {
         VirtioBlkDataTransmitAuthority::Cpu(cpu) => {
             slice_copy(dma_cpu_slice(cpu, VirtioBlkDataTransmit),
@@ -337,7 +337,7 @@ private inline fn virtio_blk_submit_data(queue: borrow VirtioQueueLive[db, dof, 
                                   head: sink VirtioBlkChainHead[0], write: bool,
                                   source: borrow [u8; 1024..],
                                   data_span: borrow DmaDeviceSpan)
-        -> VirtioBlkChainBody[0] !{unsafe} {
+        -> VirtioBlkChainBody[0] {
     if (write) { return virtio_blk_submit_write_data(queue, head, source); }
     return virtio_blk_submit_read_data(queue, head, data_span);
 }
@@ -362,7 +362,7 @@ private inline fn virtio_blk_submit_notify(guard: borrow BlockDeviceGuard[&block
 
 // What a timed-out request left. Not inlined: every read of the root file
 // system would have its words on the stack of a kernel that is near its bound.
-private noinline fn virtio_blk_timeout_record(guard: borrow BlockDeviceGuard[&block_device_lock]) !{unsafe} {
+private noinline fn virtio_blk_timeout_record(guard: borrow BlockDeviceGuard[&block_device_lock]) {
     let mut snapshot: VirtioBlkTimeoutSnapshot = {
         virtio_queue_offered(guard, VIRTIO_USED_BLK),
         virtio_blk_used_index(),
@@ -393,7 +393,7 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
                                   buffer: borrow [u8; 1024..],
                                   write: bool,
                                   receive_cpu: sink *VirtioBlkReceiveCpu)
-        -> bool !{unsafe} {
+        -> bool {
     static_assert(sizeof(VirtioBlkReceive) >= 1025,
                   "the protected receive extent covers data and status");
     let sector_buffer = buffer[0..<1024];
@@ -477,7 +477,7 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
 fn virtio_blk_submit(guard: borrow BlockDeviceGuard[&block_device_lock],
                      request_type: u32, sector: u32,
                      buffer: borrow [u8; 1024..],
-                     write: bool) -> bool !{unsafe} {
+                     write: bool) -> bool {
     if (virtio_blk_init(guard) == false) { return false; }
     match virtio_blk_receive_take() {
         VirtioBlkReceiveAuthority::Cpu(receive_cpu) => {
@@ -505,7 +505,7 @@ fn virtio_blk_write_block(guard: borrow BlockDeviceGuard[&block_device_lock],
 }
 
 fn virtio_blk_capacity_sectors(guard: borrow BlockDeviceGuard[&block_device_lock])
-        -> usize !{unsafe} {
+        -> usize {
     if (virtio_blk_init(guard) == false) { return 0; }
     let low: u32 = virtio_transport_config_word(VirtioDevice::Block, 0);
     let high: u32 = virtio_transport_config_word(VirtioDevice::Block, 1);

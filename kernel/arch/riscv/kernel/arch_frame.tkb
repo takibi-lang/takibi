@@ -26,23 +26,23 @@ inline fn frame_saved_state_is_user(state: usize) -> bool {
 }
 
 // The user stack pointer: x2.
-inline fn frame_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
+inline fn frame_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize {
     return frame_user_sp(frame);
 }
 
 // The writes. The saved state keeps the frame at U (frame_sstatus_set).
 inline fn frame_return_address_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                   value: usize) !{unsafe} {
+                                   value: usize) {
     frame_sepc_set(frame, value);
 }
 
 inline fn frame_saved_state_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                value: usize) !{unsafe} {
+                                value: usize) {
     frame_sstatus_set(frame, value);
 }
 
 inline fn frame_user_stack_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                               value: usize) !{unsafe} {
+                               value: usize) {
     frame_user_sp_set(frame, value);
 }
 
@@ -64,7 +64,7 @@ inline fn el0_context_set_thread_pointer(frame: borrow FrameRef[process, Excepti
 
 // The kernel stack pointer, and the user translation root (satp) for a crash
 // snapshot. Safe for every caller: each reads one register.
-inline fn kernel_stack_read_sp() -> usize !{unsafe} {
+inline fn kernel_stack_read_sp() -> usize {
     return unsafe { kernel_stack_read_sp_riscv() };
 }
 

@@ -103,7 +103,7 @@ private fn xhci_dcbaa_take_ready(guard: borrow BlockDeviceGuard[&block_device_lo
 // scratchpad buffer array's. Its address is for DCBAAP. Busy while an earlier
 // session may still read it.
 fn xhci_dcbaa_start(guard: borrow BlockDeviceGuard[&block_device_lock],
-        scratch_array: Rp1DmaAddress) -> XhciBusAddress !{unsafe} {
+        scratch_array: Rp1DmaAddress) -> XhciBusAddress {
     if (xhci_dcbaa_take_ready(guard) == false) { return XhciBusAddress::Busy; }
     let Place::Full(held) = place_take(guard, xhci_dcbaa_slot.held) else {
         Place::Empty => { return XhciBusAddress::Busy; }

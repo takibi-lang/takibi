@@ -7,7 +7,7 @@ must_use variant Rpi5PcieSupportDtbResult {
 }
 
 fn rpi5_pcie_support_apply_boot_dtb(phase: borrow BootPhase[boot])
-        -> Rpi5PcieSupportDtbResult !{unsafe} {
+        -> Rpi5PcieSupportDtbResult {
     let mut dtb: FdtBlob = boot_dtb();
     let mut rescal_base: usize = 0;
     match fdt_find_compatible_reg(

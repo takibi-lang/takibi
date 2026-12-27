@@ -53,7 +53,7 @@ extern fn kernel_boot_publish_secondary_root(handoff: borrow *SecondaryBootstrap
 // Unsafe: the caller shows that these are the tables of root 0, filled, and that
 // its number belongs to it.
 unsafe fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
-                      asid: usize, asid_generation: usize) !{mmu_off, unsafe} {
+                      asid: usize, asid_generation: usize) !{mmu_off} {
     unsafe {
         address_space_backing_root0.secondary.l1_physical = l1_physical;
         address_space_backing_root0.secondary.asid = asid;
@@ -72,14 +72,14 @@ unsafe fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
 
 // A copy. Inline, because the lookup of a root's backing is on the path of a
 // context switch.
-inline fn boot_root_backing() -> BootRootBacking !{unsafe} {
+inline fn boot_root_backing() -> BootRootBacking {
     return unsafe { address_space_backing_root0.backing };
 }
 
 // Called from the secondary's entry assembly, with its MMU off.
 //
 // Unsafe: only that assembly calls it, once on each CPU.
-unsafe fn kernel_mmu_init_secondary() !{mmu_off, unsafe} {
+unsafe fn kernel_mmu_init_secondary() !{mmu_off} {
     unsafe {
         kernel_mmu_activate(address_space_backing_root0.secondary.l1_physical,
                             address_space_backing_root0.secondary.asid);

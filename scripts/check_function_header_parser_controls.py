@@ -37,13 +37,13 @@ def main():
     # GitHub issue #2209: a declaration has no body, so the next function's is
     # not its own.
     for text in ("fn op(a: usize) -> usize;\n",
-                 "fn op(i: {0..<8 as usize}, t: [u8; 4])\n    !{unsafe, logs};\n",
+                 "fn op(i: {0..<8 as usize}, t: [u8; 4])\n    !{logs};\n",
                  "fn op(b: PageOwner[p])\n    requires init(bytes(b)[0..<N]);\n"):
         cases += 1
         found = [m[1] for m in function_header().finditer(text + "fn next() { }\n")]
         expect(f"{text!r} is no header", found == ["next"])
     for text in ("fn op(t: [u8; 4]) { }\n", "fn op() {}\n",
-                 "fn op(i: {0..<8 as usize}) !{unsafe} { return; }\n",
+                 "fn op(i: {0..<8 as usize}) { return; }\n",
                  "fn op() !{}\n{ x[0..<4]; }\n"):
         cases += 1
         found = [m[1] for m in function_header().finditer(text + "fn last();\n")]

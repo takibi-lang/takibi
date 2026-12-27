@@ -27,7 +27,7 @@ struct DiagnosticReservation {
 }
 
 fn diagnostic_begin(ring: borrow &mut DiagnosticRing, cpu: {0..<2 as usize})
-        -> DiagnosticReservation !{unsafe} {
+        -> DiagnosticReservation {
     let sequence: usize = unsafe {
         atomic_fetch_add_relaxed(&ring.next[cpu] as usize, 1)
     } + 1;
@@ -44,8 +44,7 @@ fn diagnostic_begin(ring: borrow &mut DiagnosticRing, cpu: {0..<2 as usize})
 }
 
 fn diagnostic_commit(ring: borrow &mut DiagnosticRing, reservation: DiagnosticReservation,
-                     event: usize, a: usize, b: usize, c: usize, d: usize)
-        !{unsafe} {
+                     event: usize, a: usize, b: usize, c: usize, d: usize) {
     let base: usize = reservation.base;
     if (base <= DIAGNOSTIC_STORAGE_WORDS - DIAGNOSTIC_WORDS) {
         ring.records[base + 1] = reservation.cpu;
@@ -63,13 +62,13 @@ fn diagnostic_commit(ring: borrow &mut DiagnosticRing, reservation: DiagnosticRe
 }
 
 fn diagnostic_record(ring: borrow &mut DiagnosticRing, cpu: {0..<2 as usize},
-                     event: usize, value: usize) !{unsafe} {
+                     event: usize, value: usize) {
     let mut reservation: DiagnosticReservation = diagnostic_begin(ring, cpu);
     diagnostic_commit(ring, reservation, event, value, 0, 0, 0);
 }
 
 fn diagnostic_valid_count(ring: borrow &mut DiagnosticRing,
-                          cpu: {0..<2 as usize}) -> usize !{unsafe} {
+                          cpu: {0..<2 as usize}) -> usize {
     let latest: usize = unsafe {
         atomic_load_acquire(&ring.next[cpu] as usize)
     };
@@ -102,7 +101,7 @@ fn diagnostic_valid_count(ring: borrow &mut DiagnosticRing,
     return valid;
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     let mut diagnostic_test_ring: DiagnosticRing;
     zero_fill(&diagnostic_test_ring);
     // Model ordinary code interrupted between reservation and commit. The

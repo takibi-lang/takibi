@@ -79,7 +79,7 @@ private let mut pool_lock_wait_paused: AtomicWord;
 // Called by a pool's lock wrapper, before it takes the lock, only when
 // region_pool_lock_contended_hint said the lock is held: the uncontended path
 // pays one load of the lock line the compare-exchange fetches anyway.
-fn pool_lock_wait_contended(tag: PoolLockWaitPool) !{unsafe} {
+fn pool_lock_wait_contended(tag: PoolLockWaitPool) {
     if (atomic_word_load(&pool_lock_wait_paused) != 0) { return; }
     let raw: usize = cpu_id();
     if (raw >= KERNEL_MAX_CORES) { return; }
@@ -91,7 +91,7 @@ fn pool_lock_wait_contended(tag: PoolLockWaitPool) !{unsafe} {
 // GitHub issue #993: one RECORDED line, per slot pool, the acquires that found
 // every slot held.
 #[test_only]
-fn slot_pool_wait_log() !{unsafe} {
+fn slot_pool_wait_log() {
     kernel_boot_log("RECORDED slot pool wait: ext2=");
     uart_put_udec(slot_pool_wait_count(SlotPoolWaitPool::Ext2));
     kernel_boot_log(" block=");
@@ -117,7 +117,7 @@ fn pool_lock_wait_pause(paused: bool) {
 // One RECORDED line: per pool, the contended acquires. A cost, not a verdict
 // here; the verdict is scripts/check_parked_triggers.py's.
 #[test_only]
-fn pool_lock_wait_log() !{unsafe} {
+fn pool_lock_wait_log() {
     kernel_boot_log("RECORDED pool lock wait:");
     pool_lock_wait_log_one(" process=", PoolLockWaitPool::Process);
     pool_lock_wait_log_one(" fd_block=", PoolLockWaitPool::FdBlock);

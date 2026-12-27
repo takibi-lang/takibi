@@ -27,7 +27,7 @@ fn platform_boot_source() -> []const u8 {
 // Fill `map` from the DTB: the usable /memory regions with the firmware's
 // reservations taken out, and the live blob reserved.
 fn platform_memory_detect(map: borrow uninit &mut BootMemoryMap)
-        -> BootMemoryResult !{unsafe} {
+        -> BootMemoryResult {
     boot_memory_map_clear(map);
     let mut dtb: FdtBlob = boot_dtb();
     match fdt_detect_memory(dtb) {
@@ -69,7 +69,7 @@ fn platform_memory_detect(map: borrow uninit &mut BootMemoryMap)
 }
 
 // The /chosen rng-seed, else kaslr-seed (GitHub issue #1227).
-fn platform_boot_seed() -> BootSeed !{unsafe} {
+fn platform_boot_seed() -> BootSeed {
     match fdt_find_boot_seed(boot_dtb()) {
         FdtBootSeedResult::Missing => { return BootSeed::Missing; }
         FdtBootSeedResult::Found(seed) => {

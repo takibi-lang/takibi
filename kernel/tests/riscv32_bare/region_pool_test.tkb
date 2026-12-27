@@ -31,7 +31,7 @@ private fn mutex_irq_save() -> usize { return 1; }
 private fn mutex_irq_restore(flags: usize) {}
 
 private fn pool_test_lock(pool: &RegionPool(PoolNode) @ p) -> RegionPoolGuard(PoolNode)[p]
-        !{unsafe, acquires_lock_40_pool_test, single_instance_lock, lock_guard_40_pool_test,
+        !{acquires_lock_40_pool_test, single_instance_lock, lock_guard_40_pool_test,
           irq_masking_guard} {
     return region_pool_lock_saving(pool, mutex_irq_save());
 }
@@ -41,7 +41,7 @@ private fn pool_test_unlock(guard: sink RegionPoolGuard(PoolNode)[p]) {
 }
 
 private fn pool_test_grow(guard: borrow RegionPoolGuard(PoolNode)[p],
-        bytes: sink region(u8)[c, n]) -> bool !{unsafe} {
+        bytes: sink region(u8)[c, n]) -> bool {
     match region_pool_grow(guard, bytes, 256) {
         RegionGrow(PoolNode)::Grown => { return true; }
         RegionGrow(PoolNode)::TooSmall(back) => { region_release(back); return false; }
@@ -52,7 +52,7 @@ private fn pool_test_grow(guard: borrow RegionPoolGuard(PoolNode)[p],
 // A new record, given to the pool. Generation 0 for a refused allocation: the
 // pool never hands it out.
 private fn pool_test_new(guard: borrow RegionPoolGuard(PoolNode)[p], key: usize)
-        -> RegionHandle(PoolNode) !{unsafe} {
+        -> RegionHandle(PoolNode) {
     match region_alloc(guard) {
         RegionPoolAlloc(PoolNode)::Full => { return region_handle_from(guard, 0, 0); }
         RegionPoolAlloc(PoolNode)::Exhausted => { return region_handle_from(guard, 0, 0); }
@@ -67,7 +67,7 @@ private fn pool_test_new(guard: borrow RegionPoolGuard(PoolNode)[p], key: usize)
 // The key of the record that a handle pins, 0 where the pool refuses it. The
 // pin must name the handle's own generation.
 private fn pool_test_key(guard: borrow RegionPoolGuard(PoolNode)[p],
-        handle: RegionHandle(PoolNode)) -> usize !{unsafe} {
+        handle: RegionHandle(PoolNode)) -> usize {
     let RegionPinned(PoolNode)::Pinned(pin) = region_pin(guard, handle) else {
         RegionPinned(PoolNode)::Stale => { return 0; }
     };
@@ -81,7 +81,7 @@ private fn pool_test_key(guard: borrow RegionPoolGuard(PoolNode)[p],
 }
 
 private fn pool_test_free(guard: borrow RegionPoolGuard(PoolNode)[p],
-        handle: RegionHandle(PoolNode)) -> bool !{unsafe} {
+        handle: RegionHandle(PoolNode)) -> bool {
     match region_take(guard, handle) {
         RegionTake(PoolNode)::Stale => { return false; }
         RegionTake(PoolNode)::Taken(slot) => { region_free(guard, slot); return true; }
@@ -90,7 +90,7 @@ private fn pool_test_free(guard: borrow RegionPoolGuard(PoolNode)[p],
 
 // One slot allocated and freed POOL_REUSES times. The first handle and the
 // last one are refused at every later occupant.
-private fn pool_test_reuse(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool !{unsafe} {
+private fn pool_test_reuse(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool {
     let mut first: RegionHandle(PoolNode) = pool_test_new(guard, 1);
     if (region_handle_generation(first) != 1 || pool_test_key(guard, first) != 1 ||
             pool_test_free(guard, first) == false) { return false; }
@@ -109,7 +109,7 @@ private fn pool_test_reuse(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool !
 
 // Every slot of the chunk at once: each keeps its own record, state and
 // generation while its neighbours change.
-private fn pool_test_neighbours(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool !{unsafe} {
+private fn pool_test_neighbours(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool {
     let mut held: [RegionHandle(PoolNode); 8];
     let mut count: usize = 0;
     for i: usize in 0..<8 {
@@ -146,7 +146,7 @@ private fn pool_test_neighbours(guard: borrow RegionPoolGuard(PoolNode)[p]) -> b
 }
 
 // A Held slot by its reference, by its address, and once out again.
-private fn pool_test_held(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool !{unsafe} {
+private fn pool_test_held(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool {
     let RegionPoolAlloc(PoolNode)::Allocated(slot) = region_alloc(guard) else {
         RegionPoolAlloc(PoolNode)::Full => { return false; }
         RegionPoolAlloc(PoolNode)::Exhausted => { return false; }
@@ -171,7 +171,7 @@ private fn pool_test_held(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool !{
 // Every address in and around a chunk of three-word records, against a walk
 // that adds a record's size. (256 - 48) / (12 + 8) slots.
 private fn pool_test_addresses(bytes: sink region(u8)[c, n]) -> bool
-        !{unsafe, acquires_lock_40_pool_test, single_instance_lock} {
+        !{acquires_lock_40_pool_test, single_instance_lock} {
     let low: usize = region_bytes_address(bytes) - 40;
     let guard = region_pool_lock_saving(&pool_triples, mutex_irq_save());
     match region_pool_grow(guard, bytes, 256) {
@@ -203,7 +203,7 @@ private fn pool_test_addresses(bytes: sink region(u8)[c, n]) -> bool
 }
 
 // The last generation is handed out, works, and is the last.
-private fn pool_test_end(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool !{unsafe} {
+private fn pool_test_end(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool {
     let mut last: RegionHandle(PoolNode) = pool_test_new(guard, 7);
     if (region_handle_generation(last) != POOL_LAST_GENERATION ||
             pool_test_key(guard, last) != 7) { return false; }
@@ -218,7 +218,7 @@ private fn pool_test_end(guard: borrow RegionPoolGuard(PoolNode)[p]) -> bool !{u
     return true;
 }
 
-fn region_pool_line() -> []const u8 !{unsafe} {
+fn region_pool_line() -> []const u8 {
     let RegionOf(u8)::Taken(bytes) = region_of(pool_reused_bytes) else {
         RegionOf(u8)::Gone => { return bs"FAIL region_pool bytes\n"; }
     };

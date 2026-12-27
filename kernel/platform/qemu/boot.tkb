@@ -29,7 +29,7 @@ use "kernel/platform/qemu/device_map.tkb";
 // SMCCC argument convention, only the trapping instruction differs
 // (hvc4 vs smc4, both in lib/llvm_gen.ml/type_inf.ml).
 private fn qemu_psci_cpu_on(start: borrow CpuStart[&kernel_world_stop])
-        -> usize !{unsafe} {
+        -> usize {
     let core: usize = cpu_start_core(start);
     let target_affinity: usize = core;
     let entry: usize = kernel_secondary_entry;
@@ -118,14 +118,14 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
 
 // GitHub issue #2692: the platform fills the boot memory map and the kernel
 // applies it. noinline: the map stays off the boot function's frame.
-private noinline fn qemu_boot_memory_apply() !{logs, unsafe} {
+private noinline fn qemu_boot_memory_apply() !{logs} {
     let mut memory: BootMemoryMap;
     let detected: BootMemoryResult = platform_memory_detect(&memory);
     kernel_boot_memory_apply(detected, &memory, platform_boot_source());
 }
 
 // Everything main() did before its first test fixture, for both roots.
-fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
+fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) {
     kernel_boot_prologue(phase);
 
     qemu_boot_memory_apply();

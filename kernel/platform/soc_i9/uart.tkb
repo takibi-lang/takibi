@@ -20,7 +20,7 @@ use "kernel/arch/@/kernel/ipi.tkb";
 const SOC_I9_UART_BASE: usize = 0x10000000;
 const SOC_I9_UART_BYTES: usize = 0x100;
 
-fn platform_init(phase: borrow BootPhase[boot]) !{unsafe} {
+fn platform_init(phase: borrow BootPhase[boot]) {
     // The board's own UART window, attached here only.
     let RegionBytes::Assumed(window) =
         unsafe { region_bytes_assume(SOC_I9_UART_BASE, SOC_I9_UART_BYTES) } else {};
@@ -37,7 +37,7 @@ fn platform_init(phase: borrow BootPhase[boot]) !{unsafe} {
     }
 }
 
-private fn soc_i9_one_hart() -> bool !{unsafe} {
+private fn soc_i9_one_hart() -> bool {
     match fdt_count_harts(boot_dtb()) {
         FdtHartCountResult::Found(harts) => { return harts == 1; }
         FdtHartCountResult::NotFound => { return false; }
@@ -45,7 +45,7 @@ private fn soc_i9_one_hart() -> bool !{unsafe} {
     }
 }
 
-private fn soc_i9_sswi_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+private fn soc_i9_sswi_attach(phase: borrow BootPhase[boot]) -> bool {
     match fdt_find_compatible_reg(boot_dtb(), bs"riscv,aclint-sswi") {
         FdtDeviceRegionResult::Found(region) => {
             // The device tree's window for this device.

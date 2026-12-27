@@ -7,7 +7,7 @@ use "kernel/lib/locked_cell.tkb";
 
 // The record is copied under its IRQ-safe guard; calling it never retains
 // the guard or an alias into the cell.
-struct UartRxHandler { call: fn !{locks, requires_mmu, requires_devices, unsafe}(u8) -> void; }
+struct UartRxHandler { call: fn !{locks, requires_mmu, requires_devices}(u8) -> void; }
 // Input is discarded until the console registers. The value is in the image,
 // so no core sees a null handler, however early it reads the cell.
 private let uart_rx_initial: UartRxHandler = { uart_rx_discard };
@@ -16,12 +16,12 @@ private let mut uart_rx_handler: LockedCell(UartRxHandler) = locked_cell_initial
 // Terminal fail-stop diagnostics run with IRQ delivery masked, so they must
 // consume the platform FIFO by polling rather than through uart_rx_handler.
 // There is no timeout because the kernel is already terminally stopped.
-fn uart_debug_getc() -> u8 !{unsafe} {
+fn uart_debug_getc() -> u8 {
     while (uart_rx_ready() == false) { }
     return uart_isr_getc();
 }
 
-fn uart_set_rx_handler(handler: fn !{locks, requires_mmu, requires_devices, unsafe}(u8) -> void) !{locks} {
+fn uart_set_rx_handler(handler: fn !{locks, requires_mmu, requires_devices}(u8) -> void) !{locks} {
     let guard = locked_cell_take(&uart_rx_handler);
     let mut registration: UartRxHandler = { handler };
     locked_cell_store(guard, &uart_rx_handler, registration);
@@ -40,7 +40,7 @@ fn uart_rx_handler_snapshot() -> UartRxHandler {
 // must remain live. This is no dynamic-context reclamation or code-unload
 // boundary. No callback runs while the registration guard is held, so it may
 // itself register a successor without re-entering that lock.
-fn uart_rx_deliver(received: u8) !{unsafe} {
+fn uart_rx_deliver(received: u8) {
     let mut registration: UartRxHandler = uart_rx_handler_snapshot();
     let handler = registration.call;
     handler(received);

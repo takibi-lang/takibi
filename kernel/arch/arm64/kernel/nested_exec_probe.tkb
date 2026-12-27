@@ -9,7 +9,7 @@ const NESTED_EXEC: usize = 221;
 const NESTED_WRITE: usize = 64;
 const NESTED_EXIT: usize = 93;
 
-private fn nested_fail_line(line: borrow []const u8) !{unsafe} {
+private fn nested_fail_line(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -17,12 +17,12 @@ private fn nested_fail_line(line: borrow []const u8) !{unsafe} {
 }
 
 // GitHub issue #1412: the failing check names itself by its src_loc().
-private fn nested_fail(loc: SrcLoc) !{unsafe} {
+private fn nested_fail(loc: SrcLoc) {
     el0_fail_at(bs"nested: FAIL refused exec result", bs"nested_exec_probe", loc);
 }
 
 // The kernel must return just the bytes requested, without appending NUL.
-private fn nested_check_executable_link(limit: usize) -> bool !{unsafe} {
+private fn nested_check_executable_link(limit: usize) -> bool {
     let expected: []const u8 = bs"/bin/nested-exec";
     let mut output: [u8; 32];
     for index: usize in 0..<32 { output[index] = 0xA5; }
@@ -40,7 +40,7 @@ private fn nested_check_executable_link(limit: usize) -> bool !{unsafe} {
     return true;
 }
 
-private fn nested_check_zero_device(fd: usize) -> bool !{unsafe} {
+private fn nested_check_zero_device(fd: usize) -> bool {
     let mut output: [u8; 16];
     for index: usize in 0..<16 { output[index] = 0xA5; }
     if (unsafe { svc5(63, fd, output as *u8 as usize, 8, 0, 0) } != 8) { return false; }
@@ -52,7 +52,7 @@ private fn nested_check_zero_device(fd: usize) -> bool !{unsafe} {
 
 // GitHub issue #2495: run a program at a fixed address in a child. It exits
 // with the number of the check that failed.
-private fn nested_run_fixed(path: *u8, vector: usize) -> bool !{unsafe} {
+private fn nested_run_fixed(path: *u8, vector: usize) -> bool {
     let child: usize = svc5_plain(220, 17, 0, 0, 0, 0);
     if (child == 0) {
         unsafe { svc5(NESTED_EXEC, path as usize, vector, 0, 0, 0) };
@@ -66,7 +66,7 @@ private fn nested_run_fixed(path: *u8, vector: usize) -> bool !{unsafe} {
         status[0] == 0 && status[1] == 0;
 }
 
-fn nested_exec_probe() !{unsafe} {
+fn nested_exec_probe() {
     let mut args: [usize; 10];
     for index: usize in 0..<10 { args[index] = 0; }
     args[0] = "caller-name-is-replaced" as *u8 as usize;
@@ -196,6 +196,6 @@ fn nested_exec_probe() !{unsafe} {
 }
 
 // /nested/sh: the image an argv[0]-chosen exec would run (#1065).
-fn nested_exec_wrong_image() !{unsafe} {
+fn nested_exec_wrong_image() {
     nested_fail_line(bs"nested: FAIL image chosen by argv[0]\n");
 }

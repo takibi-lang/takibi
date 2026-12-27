@@ -125,7 +125,7 @@ must_use variant PipeAllocResult {
 }
 
 private fn pipe_pool_lock(pool: &RegionPool(PipeRecord) @ pipes)
-        -> RegionPoolGuard(PipeRecord)[pipes] !{unsafe, acquires_lock_40_pipe_pool, single_instance_lock,
+        -> RegionPoolGuard(PipeRecord)[pipes] !{acquires_lock_40_pipe_pool, single_instance_lock,
           lock_guard_40_pipe_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::Pipe); }
@@ -138,8 +138,7 @@ private fn pipe_pool_unlock(guard: sink RegionPoolGuard(PipeRecord)[pipes]) {
 
 // Gives every empty chunk back: a pipe lives for one pipeline, and the
 // `resources` view checks that nothing is held at rest.
-private fn pipe_pool_return_empty(guard: borrow RegionPoolGuard(PipeRecord)[pipes])
-        !{unsafe} {
+private fn pipe_pool_return_empty(guard: borrow RegionPoolGuard(PipeRecord)[pipes]) {
     let mut more: bool = true;
     while (more) {
         match region_pool_shrink(guard) {
@@ -151,7 +150,7 @@ private fn pipe_pool_return_empty(guard: borrow RegionPoolGuard(PipeRecord)[pipe
     }
 }
 
-private fn pipe_slot_free(slot: sink RegionReleaseSlot(PipeRecord)[p, k]) !{unsafe} {
+private fn pipe_slot_free(slot: sink RegionReleaseSlot(PipeRecord)[p, k]) {
     let guard = pipe_pool_lock(&pipe_pool);
     match region_slot_adopt(guard, slot) {
         RegionReleaseAdopt(PipeRecord)::Foreign(stray) => {
@@ -166,7 +165,7 @@ private fn pipe_slot_free(slot: sink RegionReleaseSlot(PipeRecord)[p, k]) !{unsa
     pipe_pool_unlock(guard);
 }
 
-private fn pipe_unpin(pin: sink RegionPin(PipeRecord)[p, k]) !{unsafe} {
+private fn pipe_unpin(pin: sink RegionPin(PipeRecord)[p, k]) {
     match region_unpin(pin) {
         RegionUnpin(PipeRecord)::Unpinned => {}
         RegionUnpin(PipeRecord)::Last(slot) => { pipe_slot_free(slot); }
@@ -174,7 +173,7 @@ private fn pipe_unpin(pin: sink RegionPin(PipeRecord)[p, k]) !{unsafe} {
 }
 
 private fn pipe_pin(pool: &RegionPool(PipeRecord) @ pipes, address: usize,
-                    generation: usize) -> RegionPinned(PipeRecord)[pipes] !{unsafe} {
+                    generation: usize) -> RegionPinned(PipeRecord)[pipes] {
     let guard = pipe_pool_lock(pool);
     let mut handle: RegionHandle(PipeRecord) = region_handle_from(guard, address, generation);
     let pinned = region_pin(guard, handle);
@@ -182,7 +181,7 @@ private fn pipe_pin(pool: &RegionPool(PipeRecord) @ pipes, address: usize,
     return pinned;
 }
 
-private fn pipe_pool_grow(guard: borrow RegionPoolGuard(PipeRecord)[pipes]) -> bool !{unsafe} {
+private fn pipe_pool_grow(guard: borrow RegionPoolGuard(PipeRecord)[pipes]) -> bool {
     match page_alloc_contiguous(PIPE_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {
@@ -205,7 +204,7 @@ private fn pipe_pool_grow(guard: borrow RegionPoolGuard(PipeRecord)[pipes]) -> b
 
 // A new pipe with both ends open and nothing buffered, as its (address,
 // generation). Full when the page allocator has nothing for a chunk.
-fn pipe_alloc() -> PipeAllocResult !{unsafe} {
+fn pipe_alloc() -> PipeAllocResult {
     let guard = pipe_pool_lock(&pipe_pool);
     match region_alloc(guard) {
         RegionPoolAlloc(PipeRecord)::Allocated(slot) => {
@@ -232,7 +231,7 @@ fn pipe_alloc() -> PipeAllocResult !{unsafe} {
 
 private inline fn pipe_publish_slot(opening: borrow RegionPoolGuard(PipeRecord)[p],
                                     slot: sink RegionSlot(PipeRecord)[p, k])
-        -> RegionHandle(PipeRecord) !{unsafe}
+        -> RegionHandle(PipeRecord)
         requires init_fields(region_slot_record(slot)) {
     return region_give(opening, slot);
 }
@@ -241,7 +240,7 @@ private inline fn pipe_publish_slot(opening: borrow RegionPoolGuard(PipeRecord)[
 // TaskMutex is a free one), both ends open, then published.
 private fn pipe_open_slot(pool: &RegionPool(PipeRecord) @ pipes,
                           slot: sink RegionSlot(PipeRecord)[pipes, k])
-        -> PipeAllocResult !{unsafe} {
+        -> PipeAllocResult {
     region_slot_zero(slot);
     let pipe: &mut Pipe = &region_slot_record(slot).pipe;
     pipe.reader_open = true;
@@ -254,7 +253,7 @@ private fn pipe_open_slot(pool: &RegionPool(PipeRecord) @ pipes,
 }
 
 #[test_only]
-fn pipe_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
+fn pipe_pool_space_stats() -> (usize, usize, usize, usize) {
     let guard = pipe_pool_lock(&pipe_pool);
     let sample = region_pool_space_stats(guard);
     pipe_pool_unlock(guard);
@@ -265,7 +264,7 @@ fn pipe_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 // syscall entered with no frame, close and exit. It sleeps like the parked
 // take since #1586 (maintainer D40); a caller with no task spins.
 private inline fn pipe_lock(mutex: &TaskMutex @ id)
-        !{locks, may_block, unsafe, acquires_lock_30_connection, acquires(mutex)} {
+        !{locks, may_block, acquires_lock_30_connection, acquires(mutex)} {
     task_mutex_acquire(mutex);
 }
 
@@ -273,25 +272,25 @@ private inline fn pipe_lock(mutex: &TaskMutex @ id)
 // wait with a frame, reached through syscall_pipe_parked.
 private inline fn pipe_lock_parked(mutex: &TaskMutex @ id,
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
-        !{locks, may_block, requires_irq_unmasked, unsafe, acquires_lock_30_connection,
+        !{locks, may_block, requires_irq_unmasked, acquires_lock_30_connection,
           acquires(mutex)} {
     task_mutex_acquire(mutex);
 }
 
 private inline fn pipe_unlock(mutex: &TaskMutex @ id)
-        !{locks, unsafe, releases(mutex)} {
+        !{locks, releases(mutex)} {
     task_mutex_release(mutex);
 }
 
 private fn pipe_owner_new(pin: sink RegionPin(PipeRecord)[p, k])
-        -> PipeOwner[p, k] !{unsafe, lock_guard_30_connection} {
+        -> PipeOwner[p, k] !{lock_guard_30_connection} {
     // Its callers took the lock of the pipe that they pinned.
     let mut owner: PipeOwner[p, k] = unsafe { { pin } };
     return owner;
 }
 
 private inline fn pipe_owner_release(owner: sink PipeOwner[p, k]) -> RegionPin(PipeRecord)[p, k]
-        !{locks, unsafe} {
+        !{locks} {
     pipe_poll_publish(region_pin_record(owner.pin));
     let pin = owner.pin;
     pipe_unlock(&region_pin_record(pin).lock);
@@ -317,7 +316,7 @@ must_use variant PipePollState {
 // published. The pin keeps the record; the answer may be stale by the time
 // it is used, which a scan tolerates -- not-ready waits only through the
 // locked look (syscall_pipe_poll_wait).
-fn pipe_poll_state(address: usize, generation: usize) -> PipePollState !{unsafe} {
+fn pipe_poll_state(address: usize, generation: usize) -> PipePollState {
     let RegionPinned(PipeRecord)::Pinned(pin) = pipe_pin(&pipe_pool, address, generation) else {
         RegionPinned(PipeRecord)::Stale => { return PipePollState::Missing; }
     };
@@ -332,13 +331,13 @@ fn pipe_poll_writable(state: usize) -> bool { return (state & PIPE_POLL_FULL) ==
 fn pipe_poll_reader_closed(state: usize) -> bool { return (state & PIPE_POLL_READER_CLOSED) != 0; }
 
 // The pipe an owner holds; it dies with the borrow of the owner.
-fn pipe_of(owner: borrow PipeOwner[p, pipe]) -> &mut Pipe @ pipe !{unsafe} {
+fn pipe_of(owner: borrow PipeOwner[p, pipe]) -> &mut Pipe @ pipe {
     return &region_pin_record(owner.pin).pipe;
 }
 
 // A pin and the pipe's lock make an owner. No pool lock is held while the
 // pipe lock is taken: the free holds the pipe lock and then takes the pool's.
-fn pipe_take(address: usize, generation: usize) -> PipeTakeResult !{unsafe} {
+fn pipe_take(address: usize, generation: usize) -> PipeTakeResult {
     let RegionPinned(PipeRecord)::Pinned(pin) = pipe_pin(&pipe_pool, address, generation) else {
         RegionPinned(PipeRecord)::Stale => { return PipeTakeResult::Missing; }
     };
@@ -355,7 +354,7 @@ fn pipe_take(address: usize, generation: usize) -> PipeTakeResult !{unsafe} {
 // a task that is off CPU (kernel/kernel/task_mutex_wait.tkb).
 fn pipe_take_parked(address: usize, generation: usize,
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
-        -> PipeTakeResult !{unsafe, may_block, requires_irq_unmasked} {
+        -> PipeTakeResult !{may_block, requires_irq_unmasked} {
     let RegionPinned(PipeRecord)::Pinned(pin) = pipe_pin(&pipe_pool, address, generation) else {
         RegionPinned(PipeRecord)::Stale => { return PipeTakeResult::Missing; }
     };
@@ -371,7 +370,7 @@ fn pipe_take_parked(address: usize, generation: usize,
 // The release. Linear, so every path that took a pipe reaches exactly one
 // of these or the free. The lock goes first: the pin keeps its memory there.
 // For a look that changed nothing; a change goes through pipe_put_changed.
-fn pipe_put(owner: sink PipeOwner[p, pipe]) !{unsafe} {
+fn pipe_put(owner: sink PipeOwner[p, pipe]) {
     let pin = pipe_owner_release(owner);
     pipe_unpin(pin);
 }
@@ -387,7 +386,7 @@ fn pipe_put(owner: sink PipeOwner[p, pipe]) !{unsafe} {
 // lock, as kernel_process_pipe_wait_prepare's does). A poller that
 // registered before this change is found; one that registers after looks
 // at the pipe under the lock first.
-fn pipe_put_changed(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) !{unsafe} {
+fn pipe_put_changed(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) {
     let changed: bool = change.changed;
     let address: usize = region_pin_address(owner.pin);
     let wake: bool = changed && pipe_of(owner).waiting;
@@ -416,7 +415,7 @@ fn pipe_put_changed(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe
 // (address, generation), by which pipe_poll_unregister takes it again.
 fn pipe_poll_register(owner: borrow PipeOwner[p, pipe], table: sink PollTable[waiter],
         entries: borrow [usize; POLL_TABLE_WORDS..],
-        address: usize, generation: usize) -> PollTable[waiter] !{unsafe} {
+        address: usize, generation: usize) -> PollTable[waiter] {
     let record: &mut Pipe = pipe_of(owner);
     let (added, after) = poll_table_add(table, entries, &record.poll_head,
                                         address, generation);
@@ -429,7 +428,7 @@ fn pipe_poll_register(owner: borrow PipeOwner[p, pipe], table: sink PollTable[wa
 fn pipe_poll_unregister(table: sink PollTable[waiter], entries: borrow [usize; POLL_TABLE_WORDS..],
         index: usize, frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity) -> PollTable[waiter]
-        !{unsafe, may_block, requires_irq_unmasked} {
+        !{may_block, requires_irq_unmasked} {
     let (live, address, generation) = poll_table_key(entries, index);
     if (live == false) { return table; }
     let PipeTakeResult::Ready(owner) = pipe_take_parked(address, generation, frame, original) else {
@@ -445,7 +444,7 @@ fn pipe_poll_unregister(table: sink PollTable[waiter], entries: borrow [usize; P
 // its record while the lock is still held, so any change after the look
 // finds the name (kernel/models/PipeWait.tla). The syscall then blocks on
 // ProcessWaitReason::Pipe.
-fn pipe_put_waiting(owner: sink PipeOwner[p, pipe]) !{unsafe} {
+fn pipe_put_waiting(owner: sink PipeOwner[p, pipe]) {
     pipe_of(owner).waiting = true;
     kernel_process_pipe_wait_prepare(region_pin_address(owner.pin));
     pipe_put(owner);
@@ -456,7 +455,7 @@ fn pipe_put_waiting(owner: sink PipeOwner[p, pipe]) !{unsafe} {
 // true; otherwise it is pipe_put_changed and answers false -- a vector
 // never waits after a partial transfer (maintainer D31).
 fn pipe_put_waiting_unchanged(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe])
-        -> bool !{unsafe} {
+        -> bool {
     if (change.changed) {
         pipe_put_changed(owner, change);
         return false;
@@ -468,12 +467,12 @@ fn pipe_put_waiting_unchanged(owner: sink PipeOwner[p, pipe], change: sink PipeC
 
 // The release after a look that found what a ppoll asked for after all:
 // no name, so the block that follows reruns the ppoll at once.
-fn pipe_put_ready(owner: sink PipeOwner[p, pipe]) !{unsafe} {
+fn pipe_put_ready(owner: sink PipeOwner[p, pipe]) {
     kernel_process_pipe_wait_prepare(0);
     pipe_put(owner);
 }
 
-private fn pipe_free(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) !{unsafe} {
+private fn pipe_free(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) {
     let changed: bool = change.changed;
     pipe_of(owner).retired = true;
     let pin = pipe_owner_release(owner);
@@ -486,7 +485,7 @@ private fn pipe_free(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pip
 // One end's last holder is gone: its SharedObject was freed. The pipe goes
 // back once both ends have, and either way the waiters on it look again --
 // a reader finds end of file, a writer EPIPE.
-fn pipe_end_close(address: usize, generation: usize, reader: bool) !{unsafe} {
+fn pipe_end_close(address: usize, generation: usize, reader: bool) {
     match pipe_take(address, generation) {
         PipeTakeResult::Missing => {
             kernel_boot_log("pipe: an end closed on a pipe already freed\n");
@@ -504,7 +503,7 @@ fn pipe_end_close(address: usize, generation: usize, reader: bool) !{unsafe} {
 }
 
 private fn pipe_end_mark(owner: borrow PipeOwner[p, pipe], reader: bool)
-        -> PipeChange[pipe] !{unsafe} {
+        -> PipeChange[pipe] {
     if (reader) { pipe_of(owner).reader_open = false; } else { pipe_of(owner).writer_open = false; }
     let mut closed: PipeChange[pipe] = { true };
     return closed;
@@ -524,7 +523,7 @@ fn pipe_read_plan(pipe: borrow &mut Pipe, wanted: usize) -> (usize, usize, usize
 }
 
 // The bytes the plan above named were copied out: drop them.
-fn pipe_consume(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[pipe] !{unsafe} {
+fn pipe_consume(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[pipe] {
     let record: &mut Pipe = pipe_of(owner);
     let mut change: PipeChange[pipe] = { amount != 0 };
     let length = record.length;
@@ -572,7 +571,7 @@ fn pipe_write_plan(pipe: borrow &mut Pipe, amount: usize) -> (usize, usize, usiz
 }
 
 // The bytes the plan above named were copied in: keep them.
-fn pipe_produce(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[pipe] !{unsafe} {
+fn pipe_produce(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[pipe] {
     let record: &mut Pipe = pipe_of(owner);
     let mut change: PipeChange[pipe] = { amount != 0 };
     let length = record.length;

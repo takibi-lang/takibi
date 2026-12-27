@@ -30,7 +30,7 @@ private fn stack_run_range_inside(offset: usize, count: usize) -> bool {
 
 // Fill [offset, offset + count) of the run with `poison`; nothing outside.
 fn stack_run_poison_fill(run: borrow StackBacking[r], offset: usize,
-                         count: usize, poison: u8) !{unsafe} {
+                         count: usize, poison: u8) {
     if (stack_run_range_inside(offset, count) == false) { return; }
     let mut pages: StackBackingAddresses = page_stack_backing_addresses(run);
     let end: usize = offset + count;
@@ -49,7 +49,7 @@ fn stack_run_poison_fill(run: borrow StackBacking[r], offset: usize,
 
 // stack_poison_depth over [offset, offset + count) of the run; 0 outside.
 fn stack_run_poison_depth(run: borrow StackBacking[r], offset: usize,
-                          count: usize, poison: u8) -> usize !{unsafe} {
+                          count: usize, poison: u8) -> usize {
     if (stack_run_range_inside(offset, count) == false) { return 0; }
     let mut pages: StackBackingAddresses = page_stack_backing_addresses(run);
     let end: usize = offset + count;
@@ -72,7 +72,7 @@ fn stack_run_poison_depth(run: borrow StackBacking[r], offset: usize,
 //
 // Unsafe: the caller shows that [from, to) is stack memory that holds nothing in
 // use.
-unsafe fn stack_poison_fill(from: usize, to: usize, poison: u8) !{unsafe} {
+unsafe fn stack_poison_fill(from: usize, to: usize, poison: u8) {
     if (from >= to) { return; }
     // The caller's condition.
     unsafe {
@@ -86,7 +86,7 @@ unsafe fn stack_poison_fill(from: usize, to: usize, poison: u8) !{unsafe} {
 // For a stack growing down from base + size this is its deepest use.
 //
 // Unsafe: the caller shows that the range is mapped stack memory.
-unsafe fn stack_poison_depth(base: usize, size: usize, poison: u8) -> usize !{unsafe} {
+unsafe fn stack_poison_depth(base: usize, size: usize, poison: u8) -> usize {
     let bytes: *u8 = unsafe { base as *u8 };
     let count: isize = size as isize;
     for i: isize in 0..<count {
@@ -100,7 +100,7 @@ unsafe fn stack_poison_depth(base: usize, size: usize, poison: u8) -> usize !{un
 // Whether any byte of [base, base + count) is no longer `poison`.
 //
 // Unsafe: as stack_poison_depth.
-unsafe fn stack_poison_disturbed(base: usize, count: usize, poison: u8) -> bool !{unsafe} {
+unsafe fn stack_poison_disturbed(base: usize, count: usize, poison: u8) -> bool {
     // The caller's condition, passed on.
     return unsafe { stack_poison_depth(base, count, poison) } != 0;
 }

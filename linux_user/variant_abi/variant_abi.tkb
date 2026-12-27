@@ -40,7 +40,7 @@ noinline fn wide_code(w: Wide) -> u64 {
     }
 }
 
-noinline fn where_code(w: Where) -> usize !{unsafe} {
+noinline fn where_code(w: Where) -> usize {
     match w {
         Where::Nowhere => { return 0; }
         // The address of the test's own storage.
@@ -57,7 +57,7 @@ noinline fn many(a: End, b: End, c: End, d: End, e: End,
         + wide_code(f) + wide_code(g);
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     uart_puts("direct (exit 3, signal 9, exit 300): ");
     uart_print(end_code(end_exit(3)));
     uart_puts(" ");

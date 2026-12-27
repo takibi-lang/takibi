@@ -51,10 +51,10 @@ fn dma_fixture_register_address(low: u32, high: u32) -> usize {
 
 // A ring as the device finds it, at the address that a driver wrote to its
 // queue registers. The avail ring begins as the used ring does: flags, idx.
-fn dma_fixture_ring(address: usize) -> *io VirtqUsedRing !{unsafe} {
+fn dma_fixture_ring(address: usize) -> *io VirtqUsedRing {
     return unsafe { address as *io VirtqUsedRing };
 }
-fn dma_fixture_ring_idx(address: usize) -> VirtioRingIndex !{unsafe} {
+fn dma_fixture_ring_idx(address: usize) -> VirtioRingIndex {
     // The driver wrote this address to its queue registers.
     return unsafe { dma_fixture_ring(address).idx };
 }
@@ -63,12 +63,12 @@ fn virtio_fixture_note_avail(queue: {0..<2 as usize}) {
     atomic_word_store(&dma_fixture_net_avail[queue], dma_fixture_register_address(
         dma_fixture_net_registers.queue_driver_low, dma_fixture_net_registers.queue_driver_high));
 }
-fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex !{unsafe} {
+fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex {
     return dma_fixture_ring_idx(atomic_word_load(&dma_fixture_net_avail[queue]));
 }
 
 fn dma_fixture_publish_used(used: *io VirtqUsedRing, index: VirtioRingIndex,
-                            written: u32) !{unsafe} {
+                            written: u32) {
     let slot: {0..<8 as usize} = ((index as u16) as usize) % 8;
     // The used ring of a queue that the driver set up; the device side writes it.
     unsafe { used.ring[slot].id = 0; }
@@ -79,7 +79,7 @@ fn dma_fixture_publish_used(used: *io VirtqUsedRing, index: VirtioRingIndex,
 
 // This simulates the device side only, including status publication before
 // used.idx. It never mints, finishes, or exchanges DMA authority.
-fn dma_fixture_notify() !{unsafe} {
+fn dma_fixture_notify() {
     atomic_word_fetch_add(&dma_fixture_submissions, 1);
     let mode: usize = atomic_word_load(&dma_fixture_mode);
     if (mode == 0 || mode == 3 || mode == 4) {
@@ -145,7 +145,7 @@ fn dma_fixture_authority(cpu_expected: bool) {
     dma_fixture_require(data_cpu == cpu_expected, "data authority");
 }
 
-fn dma_fixture_attach_registers(phase: borrow BootPhase[boot]) !{unsafe} {
+fn dma_fixture_attach_registers(phase: borrow BootPhase[boot]) {
     let address: usize = (&dma_fixture_register_file[0]) as usize;
     dma_fixture_require(address < 0x80000000, "register base domain");
     match virtio_mmio_attach(phase, VirtioDevice::Block,
@@ -163,7 +163,7 @@ fn dma_fixture_attach_registers(phase: borrow BootPhase[boot]) !{unsafe} {
 }
 
 // This window is a test device, not a second CPU-side queue owner.
-fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) !{unsafe} {
+fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) {
     // The board's own windows.
     match unsafe { qemu_gic_attach(phase, 0x08000000, 0x10000, 0x08010000, 0x10000) } {
         QemuAttach::Attached => {}
@@ -190,7 +190,7 @@ fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) !{unsafe} {
 
 // Like the existing native oracle, simulate only the device's used entry.
 // The actual driver and actual guard provider own every CPU-side transition.
-fn dma_fixture_net_contention() !{unsafe} {
+fn dma_fixture_net_contention() {
     let ready = match net_init() {
         NetInitResult::Ready(cap) => { cap }
         NetInitResult::Failed => {
@@ -244,7 +244,7 @@ fn dma_fixture_net_contention() !{unsafe} {
     dma_fixture_print("PASS dma: net Busy preserves pending ownership and release drains the same entry\n");
 }
 
-fn dma_fixture_run() !{unsafe} {
+fn dma_fixture_run() {
     disable_irq();
     let mut phase = boot_phase_mint();
     qemu_uart_attach_bootstrap(phase);

@@ -105,7 +105,7 @@ fn xhci_ring_publish(s: borrow XhciRing_InFlight[b, o, 16, r],
 fn xhci_ring_event(s: borrow XhciRing_InFlight[b, o, 16, r], timeout: usize,
                    trb_type: u32, first: usize, last: usize, slot: u32,
                    endpoint: u32, device: borrow BlockDeviceGuard[&block_device_lock])
-        -> XhciRing_xhci_ring_event_Raw !{unsafe} {
+        -> XhciRing_xhci_ring_event_Raw {
     let mut want: XhciEventWant = { trb_type, first, last, slot, endpoint };
     let status: u32 = usb_await_event(device, want, timeout);
     guarded_ref(device, xhci_ring_words.await_status) = status;
@@ -139,7 +139,7 @@ private let mut xhci_ring_slots: [XhciRingSlot; 4];
 private linear struct XhciRingGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
 private fn xhci_ring_lock(lock: &SpinLock @ address) -> XhciRingGuard[address]
-        !{unsafe, no_handler_lock, acquires_lock_30_xhci_ring, lock_guard_30_xhci_ring} {
+        !{no_handler_lock, acquires_lock_30_xhci_ring, lock_guard_30_xhci_ring} {
     let held = spinlock_acquire(lock);
     // The guard of the same lock is inside.
     let mut guard: XhciRingGuard[address] = unsafe { { held } };
@@ -181,14 +181,14 @@ private fn xhci_ring_park(i: usize, held: XhciRingHeld) {
 }
 
 // The ring's bus address, from its own span.
-private fn xhci_ring_base_dma(r: borrow XhciRing_Ready[b, o, 16]) -> Rp1DmaAddress !{unsafe} {
+private fn xhci_ring_base_dma(r: borrow XhciRing_Ready[b, o, 16]) -> Rp1DmaAddress {
     let mut span: DmaDeviceSpan = XhciRing_Ready_span(r);
     return rp1_span_bus_address(span);
 }
 
 // Every TRB zeroed (no stale Cycle bit survives a reset) and the Link TRB
 // pointing back at index 0 with Cycle=1 and Toggle Cycle.
-private fn xhci_ring_format(r: borrow XhciRing_Ready[b, o, 16]) !{unsafe} {
+private fn xhci_ring_format(r: borrow XhciRing_Ready[b, o, 16]) {
     for k: usize in 0..<15 {
         let mut zero: Trb = xhci_trb_plain(0, 0);
         XhciRing_Ready_write(r, k, zero);
@@ -309,7 +309,7 @@ fn xhci_ring_set_cursor(i: usize, enq: usize, cycle: u32) -> bool {
     }
 }
 
-private fn xhci_ring_restart(device: borrow BlockDeviceGuard[&block_device_lock], i: usize) -> bool !{unsafe} {
+private fn xhci_ring_restart(device: borrow BlockDeviceGuard[&block_device_lock], i: usize) -> bool {
     match xhci_ring_take(i) {
         Place::Empty => { return false; }
         Place::Full(held) => {
@@ -342,7 +342,7 @@ private fn xhci_ring_restart(device: borrow BlockDeviceGuard[&block_device_lock]
 }
 
 // All four rings, after a confirmed halt and reset (or at first claim).
-fn xhci_rings_restart(device: borrow BlockDeviceGuard[&block_device_lock]) -> bool !{unsafe} {
+fn xhci_rings_restart(device: borrow BlockDeviceGuard[&block_device_lock]) -> bool {
     if (xhci_rings_claim() == false) { return false; }
     let cmd_ok: bool = xhci_ring_restart(device, XHCI_RING_CMD);
     let ep0_ok: bool = xhci_ring_restart(device, XHCI_RING_EP0);
@@ -360,7 +360,7 @@ must_use variant XhciBusAddress {
 
 // The bus address of TRB `index` of a Ready ring (for CRCR, an endpoint
 // context or a Set TR Dequeue Pointer command).
-fn xhci_ring_dma(i: usize, index: {0..<16 as usize}) -> XhciBusAddress !{unsafe} {
+fn xhci_ring_dma(i: usize, index: {0..<16 as usize}) -> XhciBusAddress {
     match xhci_ring_take(i) {
         Place::Empty => { return XhciBusAddress::Busy; }
         Place::Full(held) => {
@@ -384,7 +384,7 @@ fn xhci_ring_dma(i: usize, index: {0..<16 as usize}) -> XhciBusAddress !{unsafe}
 // usb_xhci.tkb): No-Op TRBs with the current cycle from `from` up to the
 // Link TRB, then the Link TRB republished with the current cycle.
 fn xhci_ring_close(i: usize, from: usize, cycle: u32,
-                   noop_type: u32) -> bool !{unsafe} {
+                   noop_type: u32) -> bool {
     match xhci_ring_take(i) {
         Place::Empty => { return false; }
         Place::Full(held) => {
@@ -424,14 +424,14 @@ fn xhci_ring_close(i: usize, from: usize, cycle: u32,
 // publish.
 fn xhci_ring_submit(device: borrow BlockDeviceGuard[&block_device_lock], i: usize, target: usize, value: u32, first: usize,
                     last: usize, timeout: usize, count: usize,
-                    td: borrow [Trb; 3..]) -> u32 !{unsafe} {
+                    td: borrow [Trb; 3..]) -> u32 {
     return xhci_ring_submit_status(device, i, target, value, first, last,
                                    timeout, count, td) >> 24;
 }
 
 fn xhci_ring_submit_status(device: borrow BlockDeviceGuard[&block_device_lock], i: usize, target: usize, value: u32, first: usize,
                     last: usize, timeout: usize, count: usize,
-                    td: borrow [Trb; 3..]) -> u32 !{unsafe} {
+                    td: borrow [Trb; 3..]) -> u32 {
     match xhci_ring_take(i) {
         Place::Empty => { return 0; }
         Place::Full(held) => {
@@ -701,7 +701,7 @@ private fn xhci_input_park(held: XhciInputHeld) {
 }
 
 // Publish a Ready table and keep its Live owner; answers its bus address.
-private fn xhci_erst_go(r: XhciErst_Ready[b, o, 4]) -> Rp1DmaAddress !{unsafe} {
+private fn xhci_erst_go(r: XhciErst_Ready[b, o, 4]) -> Rp1DmaAddress {
     match XhciErst_xhci_erst_publish(r) {
         XhciErst_xhci_erst_publish_Result::Live(live) => {
             let mut span: DmaDeviceSpan = XhciErst_Live_span(live);
@@ -711,7 +711,7 @@ private fn xhci_erst_go(r: XhciErst_Ready[b, o, 4]) -> Rp1DmaAddress !{unsafe} {
         }
     }
 }
-private fn xhci_scratch_array_go(r: XhciScratchArray_Ready[b, o, 8]) -> Rp1DmaAddress !{unsafe} {
+private fn xhci_scratch_array_go(r: XhciScratchArray_Ready[b, o, 8]) -> Rp1DmaAddress {
     match XhciScratchArray_xhci_scratch_array_publish(r) {
         XhciScratchArray_xhci_scratch_array_publish_Result::Live(live) => {
             let mut span: DmaDeviceSpan = XhciScratchArray_Live_span(live);
@@ -721,7 +721,7 @@ private fn xhci_scratch_array_go(r: XhciScratchArray_Ready[b, o, 8]) -> Rp1DmaAd
         }
     }
 }
-private fn xhci_scratch_buf_go(i: usize, r: XhciScratchBuf_Ready[b, o, 4096]) -> Rp1DmaAddress !{unsafe} {
+private fn xhci_scratch_buf_go(i: usize, r: XhciScratchBuf_Ready[b, o, 4096]) -> Rp1DmaAddress {
     match XhciScratchBuf_xhci_scratch_buf_publish(r) {
         XhciScratchBuf_xhci_scratch_buf_publish_Result::Live(live) => {
             let mut span: DmaDeviceSpan = XhciScratchBuf_Live_span(live);
@@ -732,7 +732,7 @@ private fn xhci_scratch_buf_go(i: usize, r: XhciScratchBuf_Ready[b, o, 4096]) ->
     }
 }
 
-private fn xhci_erst_fill(r: XhciErst_Ready[b, o, 4], evt_ring_dma: Rp1DmaAddress) -> Rp1DmaAddress !{unsafe} {
+private fn xhci_erst_fill(r: XhciErst_Ready[b, o, 4], evt_ring_dma: Rp1DmaAddress) -> Rp1DmaAddress {
     let mut entry: ErstEntry = {
         rp1_dma_low(evt_ring_dma), rp1_dma_high(evt_ring_dma), 16, 0
     };
@@ -740,7 +740,7 @@ private fn xhci_erst_fill(r: XhciErst_Ready[b, o, 4], evt_ring_dma: Rp1DmaAddres
     return xhci_erst_go(r);
 }
 private fn xhci_scratch_array_fill(r: XhciScratchArray_Ready[b, o, 8], buf0: Rp1DmaAddress,
-                                   buf1: Rp1DmaAddress) -> Rp1DmaAddress !{unsafe} {
+                                   buf1: Rp1DmaAddress) -> Rp1DmaAddress {
     let mut first: XhciPtr = xhci_ptr(buf0);
     let mut second: XhciPtr = xhci_ptr(buf1);
     XhciScratchArray_Ready_write(r, 0, first);
@@ -750,7 +750,7 @@ private fn xhci_scratch_array_fill(r: XhciScratchArray_Ready[b, o, 8], buf0: Rp1
 
 // A Live table back to Ready on a confirmed reset, then filled and
 // republished. Busy when the controller may still use it.
-private fn xhci_erst_restart(device: borrow BlockDeviceGuard[&block_device_lock], evt_ring_dma: Rp1DmaAddress) -> XhciBusAddress !{unsafe} {
+private fn xhci_erst_restart(device: borrow BlockDeviceGuard[&block_device_lock], evt_ring_dma: Rp1DmaAddress) -> XhciBusAddress {
     let guard = xhci_ring_lock(&xhci_erst_slot.mutex);
     let taken = place_take(guard, &xhci_erst_slot.mutex, xhci_erst_slot.value);
     xhci_ring_unlock(guard, &xhci_erst_slot.mutex);
@@ -770,7 +770,7 @@ private fn xhci_erst_restart(device: borrow BlockDeviceGuard[&block_device_lock]
         }
     }
 }
-private fn xhci_scratch_array_restart(device: borrow BlockDeviceGuard[&block_device_lock], buf0: Rp1DmaAddress, buf1: Rp1DmaAddress) -> XhciBusAddress !{unsafe} {
+private fn xhci_scratch_array_restart(device: borrow BlockDeviceGuard[&block_device_lock], buf0: Rp1DmaAddress, buf1: Rp1DmaAddress) -> XhciBusAddress {
     let guard = xhci_ring_lock(&xhci_scratch_array_slot.mutex);
     let taken = place_take(guard, &xhci_scratch_array_slot.mutex,
                            xhci_scratch_array_slot.value);
@@ -791,7 +791,7 @@ private fn xhci_scratch_array_restart(device: borrow BlockDeviceGuard[&block_dev
         }
     }
 }
-private fn xhci_scratch_buf_restart(device: borrow BlockDeviceGuard[&block_device_lock], i: usize) -> XhciBusAddress !{unsafe} {
+private fn xhci_scratch_buf_restart(device: borrow BlockDeviceGuard[&block_device_lock], i: usize) -> XhciBusAddress {
     if (i >= 2) { return XhciBusAddress::Busy; }
     let guard = xhci_ring_lock(&xhci_scratch_buf_slots[i].mutex);
     let taken = place_take(guard, &xhci_scratch_buf_slots[i].mutex,
@@ -867,7 +867,7 @@ must_use variant XhciTables {
 
 // The session tables for a new controller session: claimed at the first
 // one, otherwise reclaimed on the confirmed reset; written and published.
-fn xhci_tables_start(device: borrow BlockDeviceGuard[&block_device_lock], evt_ring_dma: Rp1DmaAddress) -> XhciTables !{unsafe} {
+fn xhci_tables_start(device: borrow BlockDeviceGuard[&block_device_lock], evt_ring_dma: Rp1DmaAddress) -> XhciTables {
     let mut first_tables: bool = false;
     match set_once_claim(&xhci_tables_claimed) {
         SetOnceBegin::Taken => {}
@@ -1001,7 +1001,7 @@ fn xhci_input_get(r: borrow XhciInput_Ready[b, o, 528], i: usize @ k) -> u32
 // Publish the input context for the command about to be issued and keep
 // it in its slot; answers its bus address.
 fn xhci_input_submit(device: borrow BlockDeviceGuard[&block_device_lock],
-                     r: XhciInput_Ready[b, o, 528]) -> Rp1DmaAddress !{unsafe} {
+                     r: XhciInput_Ready[b, o, 528]) -> Rp1DmaAddress {
     match XhciInput_xhci_input_publish(r, device) {
         XhciInput_xhci_input_publish_Result::Read(read) => {
             let mut span: DmaDeviceSpan = XhciInput_Read_span(read);
@@ -1073,7 +1073,7 @@ fn xhci_evt_poll(s: borrow XhciEvents_Live[b, o, 16, r], control: u32)
 }
 // Past the entry just copied: the next index (with the cycle toggled at the
 // wrap), and ERDP with EHB written 1 to clear it (GitHub issue #187).
-fn xhci_evt_poll_release(s: borrow mut XhciEvents_Live[b, o, 16, r]) !{unsafe} {
+fn xhci_evt_poll_release(s: borrow mut XhciEvents_Live[b, o, 16, r]) {
     let idx: {0..<16 as usize} = (XhciEvents_Live_idx(s) + 1) % XHCI_RING_TRBS;
     if (idx == 0) {
         let cycle: u32 = 1 - XhciEvents_Live_cycle(s);
@@ -1144,7 +1144,7 @@ private fn xhci_output_park(live: XhciOutput_Live[b, o, 512, r]) {
 
 // Zero every TRB (no stale Cycle bit survives a reset), publish the ring to
 // the controller, keep the Live owner; answers its bus address.
-private fn xhci_events_go(r: XhciEvents_Ready[b, o, 16]) -> Rp1DmaAddress !{unsafe} {
+private fn xhci_events_go(r: XhciEvents_Ready[b, o, 16]) -> Rp1DmaAddress {
     for k: usize in 0..<16 {
         let mut zero: Trb = xhci_trb_plain(0, 0);
         XhciEvents_Ready_write(r, k, zero);
@@ -1162,7 +1162,7 @@ private fn xhci_events_go(r: XhciEvents_Ready[b, o, 16]) -> Rp1DmaAddress !{unsa
 // The event ring for a new controller session: claimed at the first one,
 // otherwise reclaimed on the confirmed reset. Busy while the controller may
 // still write it.
-fn xhci_events_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> XhciBusAddress !{unsafe} {
+fn xhci_events_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> XhciBusAddress {
     let mut first_events: bool = false;
     match set_once_claim(&xhci_events_claimed) {
         SetOnceBegin::Taken => {}
@@ -1239,7 +1239,7 @@ fn xhci_event_next() -> XhciEventPoll {
     }
 }
 
-private fn xhci_output_go(r: XhciOutput_Ready[b, o, 512]) -> Rp1DmaAddress !{unsafe} {
+private fn xhci_output_go(r: XhciOutput_Ready[b, o, 512]) -> Rp1DmaAddress {
     match XhciOutput_xhci_out_publish(r) {
         XhciOutput_xhci_out_publish_Result::Live(live) => {
             let mut span: DmaDeviceSpan = XhciOutput_Live_span(live);
@@ -1252,7 +1252,7 @@ private fn xhci_output_go(r: XhciOutput_Ready[b, o, 512]) -> Rp1DmaAddress !{uns
 
 // The output device context for a new Address Device: published once per
 // controller session; Busy when there is no context to give.
-fn xhci_output_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> XhciBusAddress !{unsafe} {
+fn xhci_output_start(device: borrow BlockDeviceGuard[&block_device_lock]) -> XhciBusAddress {
     let mut first_output: bool = false;
     match set_once_claim(&xhci_output_claimed) {
         SetOnceBegin::Taken => {}

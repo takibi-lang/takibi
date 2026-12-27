@@ -5,7 +5,7 @@ must_use variant El0TermiosResult { Ready; Failed(usize); }
 
 // syscall_ioctl returns zero only after all 36 user_write_byte calls succeed.
 fn el0_tcgets(fd: usize, output: borrow uninit [u8; 36..])
-        -> El0TermiosResult !{unsafe}
+        -> El0TermiosResult
         ensures match result {
             El0TermiosResult::Ready => init(output[0..<36]),
             El0TermiosResult::Failed(code) => true

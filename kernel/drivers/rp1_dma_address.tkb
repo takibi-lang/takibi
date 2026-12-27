@@ -17,7 +17,7 @@ struct Rp1DmaLow { private word: u32; }
 struct Rp1DmaHigh { private word: u32; }
 
 // A device span's RP1 bus address.
-fn rp1_span_bus_address(span: borrow DmaDeviceSpan) -> Rp1DmaAddress !{unsafe} {
+fn rp1_span_bus_address(span: borrow DmaDeviceSpan) -> Rp1DmaAddress {
     let mut made: Rp1DmaAddress = {
         unsafe { dma_span_address(span) } + boot_once_get(&rp1_dma_pci_offset) };
     return made;

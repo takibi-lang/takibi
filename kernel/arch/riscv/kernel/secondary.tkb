@@ -23,7 +23,7 @@ fn kernel_secondary_boot_entry_name() -> []const u8 {
 
 fn secondary_main(hartid: usize) {}
 
-fn kernel_secondary_boot_state_clear() !{unsafe} {
+fn kernel_secondary_boot_state_clear() {
     process_image_pool_init_before_secondary();
     address_space_backing_pool_init_before_secondary();
     kernel_online_cores_reset();

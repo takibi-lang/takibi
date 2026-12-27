@@ -33,7 +33,7 @@ private let mut syscall_unimplemented_first_pid:
 
 // Returns true when the number fits the table (whether or not it was
 // already claimed).
-fn syscall_unimplemented_record(number: usize, pid: usize) -> bool !{unsafe} {
+fn syscall_unimplemented_record(number: usize, pid: usize) -> bool {
     if (number < SYSCALL_UNIMPLEMENTED_MAX) {
         let claimed: bool = atomic_word_compare_exchange(
             &syscall_unimplemented_first_pid[number], 0, pid);
@@ -45,7 +45,7 @@ fn syscall_unimplemented_record(number: usize, pid: usize) -> bool !{unsafe} {
 // The first pid to reach `number`, or 0 when it was not reached. Read by
 // DDB with the world stopped and by nothing on a syscall path.
 fn syscall_unimplemented_first_pid_of(number: {0..<SYSCALL_UNIMPLEMENTED_MAX as usize})
-        -> usize !{unsafe} {
+        -> usize {
     return atomic_word_load(&syscall_unimplemented_first_pid[number]);
 }
 
@@ -53,7 +53,7 @@ fn syscall_unimplemented_first_pid_of(number: {0..<SYSCALL_UNIMPLEMENTED_MAX as 
 // view, so a number reached that a lane has not declared fails the lane).
 // One line per reached number, or the single clean line when none was.
 #[test_only]
-fn syscall_unimplemented_report() !{unsafe} {
+fn syscall_unimplemented_report() {
     let mut reached: usize = 0;
     for number: usize in 0..<SYSCALL_UNIMPLEMENTED_MAX {
         let first: usize = syscall_unimplemented_first_pid_of(number);

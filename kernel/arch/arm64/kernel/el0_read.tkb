@@ -8,7 +8,7 @@ must_use variant El0ReadResult { Read(usize); Failed(usize); }
 
 // read writes exactly the returned prefix on success, including the empty
 // EOF prefix. Error returns and impossible oversized results certify nothing.
-fn el0_read(fd: usize, output: borrow uninit []u8) -> El0ReadResult !{unsafe}
+fn el0_read(fd: usize, output: borrow uninit []u8) -> El0ReadResult
         ensures match result {
             El0ReadResult::Read(count) => init(output[0..<count]),
             El0ReadResult::Failed(code) => true

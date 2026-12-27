@@ -6,8 +6,7 @@ from check_lock_rank_wrappers import kernel_sources, problems
 from pass_line import report_pass
 
 UNRANKED_REGION = '''
-private fn unranked_pool_lock() -> RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]
-        !{unsafe} {
+private fn unranked_pool_lock() -> RegionPoolGuard(ProcessRecord)[&scheduled_process_pool] {
     let flags: usize = mutex_irq_save();
     return region_pool_lock_saving(&scheduled_process_pool, flags);
 }
@@ -24,28 +23,28 @@ fn unranked_mutex_lock(lock: &Mutex @ address) -> SomeGuard[address] {
 # wrapper that saves no mask.
 UNMASKED_NO_MAY_BLOCK = '''
 private fn unmasked_pool_lock() -> RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]
-        !{unsafe, acquires_lock_40_unmasked_pool} {
+        !{acquires_lock_40_unmasked_pool} {
     return region_pool_lock(&scheduled_process_pool);
 }
 '''
 
 SAVING_ZERO = '''
 private fn saving_zero_pool_lock() -> RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]
-        !{unsafe, acquires_lock_40_saving_zero_pool, no_handler_lock} {
+        !{acquires_lock_40_saving_zero_pool, no_handler_lock} {
     return region_pool_lock_saving(&scheduled_process_pool, 0);
 }
 '''
 
 UNMASKED_HIGH_RANK = '''
 private fn unmasked_high_pool_lock() -> RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]
-        !{unsafe, acquires_lock_40_unmasked_pool, no_handler_lock, lock_guard_40_unmasked_pool} {
+        !{acquires_lock_40_unmasked_pool, no_handler_lock, lock_guard_40_unmasked_pool} {
     return region_pool_lock(&scheduled_process_pool);
 }
 '''
 
 MASKED_LOW_RANK = '''
 private fn masked_low_pool_lock() -> RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]
-        !{unsafe, acquires_lock_39_masked_pool, lock_guard_39_masked_pool} {
+        !{acquires_lock_39_masked_pool, lock_guard_39_masked_pool} {
     let flags: usize = mutex_irq_save();
     return region_pool_lock_saving(&scheduled_process_pool, flags);
 }
@@ -54,7 +53,7 @@ private fn masked_low_pool_lock() -> RegionPoolGuard(ProcessRecord)[&scheduled_p
 # GitHub issue #1350: an unmasked lock or release that leaves the count alone.
 UNRAISED_TAKE = '''
 private fn unraised_pool_lock() -> RegionPoolGuard(ProcessRecord)[&scheduled_process_pool]
-        !{unsafe, acquires_lock_39_unraised_pool, no_handler_lock, lock_guard_39_unraised_pool} {
+        !{acquires_lock_39_unraised_pool, no_handler_lock, lock_guard_39_unraised_pool} {
     return region_pool_lock(&scheduled_process_pool);
 }
 '''

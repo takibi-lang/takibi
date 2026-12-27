@@ -12,7 +12,7 @@ use "kernel/kernel/process.tkb";
 private let program_file = embed_file("kernel/build/riscv32_core/program.elf");
 
 #[test_only]
-fn main(hartid: usize, dtb: usize) !{unsafe} {
+fn main(hartid: usize, dtb: usize) {
     soc_i9_start(boot_dtb());
     core_program_start(kernel_process_init_create(), program_file as []const u8, bs"first\0");
     core_program_run();

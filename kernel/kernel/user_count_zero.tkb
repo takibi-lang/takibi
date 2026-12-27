@@ -11,7 +11,7 @@ use "kernel/arch/@/kernel/frame_ref.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 
 inline fn frame_user_count_zero(frame: borrow FrameRef[process, ExceptionLevel::El0])
-        -> PreemptCountZero !{unsafe} {
+        -> PreemptCountZero {
     // The type of the frame says that it returns to the user.
     return unsafe { preempt_count_zero_of_user() };
 }

@@ -90,7 +90,7 @@ private let mut signal_probe_done: PeerTally;
 
 // Armed for `cpu` while it is a peer: the run function holds it until
 // disarmed, so it cannot re-enter an armed probe (GitHub issue #860).
-fn signal_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn signal_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return (atomic_word_load(&signal_probe_gate) & SIGNAL_PROBE_GATE_STATE) == SIGNAL_PROBE_OPEN &&
            peer_tally_is_peer(&signal_probe_done, cpu);
 }
@@ -102,7 +102,7 @@ private fn signal_probe_peer_bit(cpu: {0..<KERNEL_MAX_CORES as usize}) -> u64 {
 }
 
 // Every online peer's bit, the mask a round must keep or lose entirely.
-private fn signal_probe_peer_mask() -> u64 !{unsafe} {
+private fn signal_probe_peer_mask() -> u64 {
     let online: usize = peer_tally_online(&signal_probe_done);
     let mut mask: u64 = 0;
     for cpu: usize in 1..<KERNEL_MAX_CORES {
@@ -140,7 +140,7 @@ private fn signal_probe_leave(visit: sink SignalProbeVisit[&signal_probe_gate]) 
     }
 }
 
-private fn signal_probe_close() -> SignalProbeDrain !{unsafe} {
+private fn signal_probe_close() -> SignalProbeDrain {
     // The primary is the only writer of the two state bits. Open + 1 is
     // closed, with no carry into registrations. An acquire observation of
     // the empty gate then sees the peers' release departures.
@@ -169,7 +169,7 @@ private fn signal_probe_reset(drained: sink SignalProbeDrained[&signal_probe_gat
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn signal_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn signal_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (peer_tally_is_peer(&signal_probe_done, cpu) == false) { return; }
     let SignalProbeAdmission::Entered(visit) = signal_probe_enter(cpu) else {
         SignalProbeAdmission::Closed => { return; }
@@ -199,8 +199,7 @@ fn signal_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsaf
 }
 
 #[expect(wall_clock_hold, reason = "deliberate hold: a short collision hold under the IRQ-masking run lock")]
-private fn signal_probe_hold_locked(round: usize) -> bool
-        !{unsafe} {
+private fn signal_probe_hold_locked(round: usize) -> bool {
     // Deliberate hold: the run lock masks IRQs and prevents peer completion.
     // This measures a short collision opportunity, not an arrival deadline.
     let start: u64 = counter_read();
@@ -214,7 +213,7 @@ private fn signal_probe_hold_locked(round: usize) -> bool
     return false;
 }
 
-private fn signal_probe_wait_done(round: usize) -> bool !{unsafe} {
+private fn signal_probe_wait_done(round: usize) -> bool {
     return peer_tally_peers_reached(&signal_probe_done, round,
                                     PeerTickPolicy::Complete);
 }
@@ -222,8 +221,7 @@ private fn signal_probe_wait_done(round: usize) -> bool !{unsafe} {
 // One round. Returns 1 when every peer's bit was lost, 0 when every one
 // survived, 2 when some peer never raised at all, and 3 when some bits were
 // lost and others survived.
-private fn signal_probe_round(round: usize, locked: bool) -> usize
-        !{unsafe} {
+private fn signal_probe_round(round: usize, locked: bool) -> usize {
     // Unlocked completion uses peer ticks. Under the real lock, only the
     // short deliberate hold is possible; wait for completion after unlock.
     if (locked) {
@@ -263,7 +261,7 @@ private fn signal_probe_round(round: usize, locked: bool) -> usize
 
 // One round of phase 3: 0 when nothing stayed pending, 1 when a send did, 2
 // when some peer never sent.
-private fn signal_probe_action_round(round: usize) -> usize !{unsafe} {
+private fn signal_probe_action_round(round: usize) -> usize {
     if (kernel_process_probe_action_set(0x1000)) { return 1; }
     atomic_word_store(&signal_probe_go, round);
     let at_once: bool = kernel_process_probe_action_set(1);
@@ -273,7 +271,7 @@ private fn signal_probe_action_round(round: usize) -> usize !{unsafe} {
 }
 
 // A phase can reuse the record only after a complete close and drain.
-private fn signal_contention_run_phase(locked: usize) -> SignalProbePhase !{unsafe} {
+private fn signal_contention_run_phase(locked: usize) -> SignalProbePhase {
     let gate: usize = atomic_word_load(&signal_probe_gate);
     if (signal_probe_gate_can_open(gate) == false) { return SignalProbePhase::Failed; }
     atomic_word_store(&signal_probe_phase, locked);
@@ -313,7 +311,7 @@ private fn signal_contention_run_phase(locked: usize) -> SignalProbePhase !{unsa
     return SignalProbePhase::Complete(lost);
 }
 
-fn signal_contention_probe() -> bool !{unsafe} {
+fn signal_contention_probe() -> bool {
     static_assert(KERNEL_ACTIVE_CORES >= 2,
                   "signal contention evidence requires one peer");
     static_assert(KERNEL_MAX_CORES < 64,

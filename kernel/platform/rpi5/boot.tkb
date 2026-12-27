@@ -45,7 +45,7 @@ inline fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} {
 }
 
 private fn rpi5_psci_cpu_on(start: borrow CpuStart[&kernel_world_stop])
-        -> usize !{unsafe} {
+        -> usize {
     let core: usize = cpu_start_core(start);
     let target_affinity: usize = core << 8;
     let entry: usize = kernel_secondary_entry;
@@ -241,14 +241,14 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
 
 // GitHub issue #2692: the platform fills the boot memory map and the kernel
 // applies it. noinline: the map stays off the boot function's frame.
-private noinline fn rpi5_boot_memory_apply() !{logs, unsafe} {
+private noinline fn rpi5_boot_memory_apply() !{logs} {
     let mut memory: BootMemoryMap;
     let detected: BootMemoryResult = platform_memory_detect(&memory);
     kernel_boot_memory_apply(detected, &memory, platform_boot_source());
 }
 
 // Everything main() did before its first test fixture, for both roots.
-fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
+fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) {
     kernel_boot_prologue(phase);
 
     // GitHub issue #2656: the RPi5 clock source is a separate check (#2651),

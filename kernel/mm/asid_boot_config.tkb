@@ -40,7 +40,7 @@ private let mut asid_bits: BootDefaultWord = { 8 };
 private let mut asid_last: BootDefaultWord = { 255 };
 
 private fn boot_default_writer_mint(cell: &BootDefaultWord @ id)
-        -> BootDefaultWriter[id] !{mmu_off, unsafe} {
+        -> BootDefaultWriter[id] !{mmu_off} {
     return view BootDefaultWriter[id];
 }
 
@@ -50,7 +50,7 @@ private fn boot_default_set(cell: &mut BootDefaultWord @ id,
     (*cell).value = value;
 }
 
-fn asid_boot_config_initialize(bits: usize) !{mmu_off, unsafe} {
+fn asid_boot_config_initialize(bits: usize) !{mmu_off} {
     // GitHub issue #1927: AArch64 reports 8 or 16 bits and Sv32 at most 9;
     // a wider report keeps the architectural floor rather than shift by it.
     if (bits > 16) { return; }

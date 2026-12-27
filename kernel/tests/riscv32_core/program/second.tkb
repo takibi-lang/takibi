@@ -16,7 +16,7 @@ const ZEROS: usize = 2500;
 private let mut zeros: [AtomicWord; ZEROS];
 private let mut given: [AtomicWord; 2] = { atomic_word_initial(0x12345678), atomic_word_initial(0x9ABCDEF0) };
 
-private fn same(text: *u8, other: *u8) -> bool !{unsafe} {
+private fn same(text: *u8, other: *u8) -> bool {
     for k: usize in 0..<16 {
         // Neither string is read behind its NUL, where they differ at the latest.
         if (unsafe { text[k as isize] } != unsafe { other[k as isize] }) { return false; }
@@ -25,14 +25,14 @@ private fn same(text: *u8, other: *u8) -> bool !{unsafe} {
     return false;
 }
 
-private fn action_is(number: usize, handler: u32) -> bool !{unsafe} {
+private fn action_is(number: usize, handler: u32) -> bool {
     // struct sigaction has 16 bytes.
     let mut record: [u32; 4] = { 0x55555555, 0, 0, 0 };
     return unsafe { user_syscall6(SYS_RT_SIGACTION, number, 0, (record as *u32) as usize, 8, 0, 0) } == 0 &&
            record[0] == handler;
 }
 
-fn program_main(stack: *usize) -> usize !{unsafe} {
+fn program_main(stack: *usize) -> usize {
     // The kernel leaves argc, the arguments, the environment, a terminator after
     // each, and then more than three words of the auxiliary vector.
     let words: [const usize; 7..] = unsafe { stack[0..<7] };

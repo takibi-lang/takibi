@@ -117,7 +117,7 @@ fn refcount_pool_alloc(pool: &mut RefcountSlotMap(N))
 // live holder would silently orphan them, so it refuses rather than
 // guessing what was intended.
 fn refcount_pool_abandon(pool: &mut RefcountSlotMap(N),
-                         index: usize, generation_value: usize) -> bool !{unsafe} {
+                         index: usize, generation_value: usize) -> bool {
     // GitHub issue #217: wrapping form, see refcount_pool_alloc's own comment.
     if (index < N) {
         if (pool.generation[index] != generation_value ||
@@ -171,7 +171,7 @@ must_use variant RefcountReleaseResult { Invalid; StillHeld; Freed; }
 // time.
 fn refcount_pool_release(pool: &mut RefcountSlotMap(N),
                          index: usize, generation_value: usize)
-        -> RefcountReleaseResult !{unsafe} {
+        -> RefcountReleaseResult {
     // GitHub issue #217: wrapping form, see refcount_pool_alloc's own comment.
     if (index < N) {
         if (pool.generation[index] != generation_value ||

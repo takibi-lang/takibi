@@ -106,7 +106,7 @@ fn terminal_io_edit(settings: borrow &mut TerminalSettings,
         buf: borrow [u8; KERNEL_UART_RX_CAPACITY..],
         marks: borrow [u8; KERNEL_UART_RX_CAPACITY..],
         columns_of: borrow [u8; KERNEL_UART_RX_CAPACITY..],
-        received: u8) -> TerminalIoAfter !{unsafe} {
+        received: u8) -> TerminalIoAfter {
     let mut after: TerminalIoAfter = TerminalIoAfter::Nothing;
     match terminal_input_decode(settings, received) {
         TerminalInput::Byte(value) => { terminal_io_store(settings, rx, buf, marks, columns_of, value, 0); }
@@ -193,7 +193,7 @@ fn terminal_io_edit(settings: borrow &mut TerminalSettings,
 }
 
 fn terminal_io_receive(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                       received: u8) !{unsafe} {
+                       received: u8) {
     let after: TerminalIoAfter = terminal_state_edit(guard, received);
     match after {
         TerminalIoAfter::Nothing => {}

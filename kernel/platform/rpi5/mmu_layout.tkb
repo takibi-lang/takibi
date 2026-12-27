@@ -28,7 +28,7 @@ const KERNEL_IDENTITY_L1_INDEX: usize = 0;
 // drivers/net/rp1_gem.tkb).
 //
 // Unsafe: as init_root_entry (mmu.tkb), for the root at `l1`.
-private unsafe fn platform_mmu_init_device_blocks(l1: usize) !{unsafe} {
+private unsafe fn platform_mmu_init_device_blocks(l1: usize) {
     for i: usize in 64..<66 {
         let devices: usize = (i << 30) | 0x401 | UXN_BIT | PXN_BIT;
         // The caller's root. The block maps device registers, never RAM.

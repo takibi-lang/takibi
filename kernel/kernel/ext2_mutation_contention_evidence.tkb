@@ -97,7 +97,7 @@ must_use variant Ext2ProbeTake {
     Taken(Ext2MutationGuard[&ext2_mutation_lock]);
 }
 
-private fn ext2_mutation_probe_try() -> Ext2ProbeTake !{unsafe} {
+private fn ext2_mutation_probe_try() -> Ext2ProbeTake {
     match ext2_mutation_try_take() {
         Ext2DrainAcquire::Busy => { return Ext2ProbeTake::Retry; }
         Ext2DrainAcquire::Held(drain) => {
@@ -118,7 +118,7 @@ private fn ext2_mutation_probe_try() -> Ext2ProbeTake !{unsafe} {
 // Core 0's takes, retried inline: before the handoff core 0 has nothing
 // else to run. Returns Taken; the trailing Retry is the loop's exit the
 // language asks for, and a caller treats it as a failed probe.
-private fn ext2_mutation_probe_take() -> Ext2ProbeTake !{unsafe} {
+private fn ext2_mutation_probe_take() -> Ext2ProbeTake {
     while (true) {
         match ext2_mutation_probe_try() {
             Ext2ProbeTake::Taken(guard) => { return Ext2ProbeTake::Taken(guard); }
@@ -129,13 +129,13 @@ private fn ext2_mutation_probe_take() -> Ext2ProbeTake !{unsafe} {
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn ext2_mutation_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn ext2_mutation_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&ext2_mutation_probe_armed) == 1 &&
            peer_tally_count(&ext2_mutation_probe_done, cpu) != atomic_word_load(&ext2_mutation_probe_sequence);
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn ext2_mutation_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn ext2_mutation_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (peer_tally_is_peer(&ext2_mutation_probe_done, cpu) == false) { return; }
     let sequence: usize = atomic_word_load(&ext2_mutation_probe_sequence);
     if (peer_tally_count(&ext2_mutation_probe_done, cpu) == sequence) { return; }
@@ -162,7 +162,7 @@ fn ext2_mutation_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) 
 
 // GitHub issue #559: a peer reader that core 0's mutation must wait for.
 #[expect(wall_clock_hold, reason = "deliberate hold: the reader lingers to expose missing reader exclusion")]
-private fn ext2_mutation_probe_reader(cpu: usize) !{unsafe} {
+private fn ext2_mutation_probe_reader(cpu: usize) {
     if (kernel_ext2_read_enter()) {
         peer_tally_set(&ext2_mutation_probe_inside, cpu, 1);
         // Stay inside until core 0 has started taking the lock, then a
@@ -198,7 +198,7 @@ private fn ext2_mutation_probe_reader(cpu: usize) !{unsafe} {
 // GitHub issue #597: a peer mutator against core 0's reader. Every peer
 // tries; the mutation lock serializes them among themselves.
 // False when phase 6's take must be retried.
-private fn ext2_mutation_probe_mutator(phase: usize) -> bool !{unsafe} {
+private fn ext2_mutation_probe_mutator(phase: usize) -> bool {
     atomic_word_store(&ext2_mutation_probe_trying, 1);
     if (phase == 6) {
         match ext2_mutation_probe_try() {
@@ -228,7 +228,7 @@ private fn ext2_mutation_probe_mutator(phase: usize) -> bool !{unsafe} {
 // GitHub issue #993, phase 7: core 0 holds every ext2 slot while every peer
 // acquires one. Each peer finds the pool full, waits, and gets a slot once
 // core 0 lets go; any other count of waits than the peers' number is the failure.
-private fn ext2_slot_pool_probe() -> bool !{unsafe} {
+private fn ext2_slot_pool_probe() -> bool {
     let before: usize = slot_pool_wait_count(SlotPoolWaitPool::Ext2);
     if (ext2_slot_pool_probe_fill() != KERNEL_MAX_CORES) {
         ext2_slot_pool_probe_empty();
@@ -261,7 +261,7 @@ private fn ext2_slot_pool_probe() -> bool !{unsafe} {
 }
 
 // Arm one phase for every online peer.
-private fn ext2_mutation_probe_arm(phase: usize) -> usize !{unsafe} {
+private fn ext2_mutation_probe_arm(phase: usize) -> usize {
     atomic_word_store(&ext2_mutation_probe_phase, phase);
     let sequence: usize = atomic_word_load(&ext2_mutation_probe_sequence) + 1;
     atomic_word_store(&ext2_mutation_probe_sequence, sequence);
@@ -270,7 +270,7 @@ private fn ext2_mutation_probe_arm(phase: usize) -> usize !{unsafe} {
 }
 
 // Every peer finished the phase; disarmed either way.
-private fn ext2_mutation_probe_finish(sequence: usize) -> bool !{unsafe} {
+private fn ext2_mutation_probe_finish(sequence: usize) -> bool {
     let finished: bool = peer_tally_peers_reached(
         &ext2_mutation_probe_done, sequence, PeerTickPolicy::Arrival);
     atomic_word_store(&ext2_mutation_probe_armed, 0);
@@ -281,8 +281,7 @@ private fn ext2_mutation_probe_finish(sequence: usize) -> bool !{unsafe} {
 // when a mutation was taken while core 0 was inside, 0 when none was, and
 // 2 when no peer tried.
 #[expect(wall_clock_hold, reason = "deliberate hold: the reader lingers to expose missing reader exclusion")]
-private fn ext2_mutation_probe_core0_reader(phase: usize) -> usize
-        !{unsafe} {
+private fn ext2_mutation_probe_core0_reader(phase: usize) -> usize {
     atomic_word_store(&ext2_mutation_probe_trying, 0);
     atomic_word_store(&ext2_mutation_probe_taken, 0);
     atomic_word_store(&ext2_mutation_probe_left, 0);
@@ -317,7 +316,7 @@ private fn ext2_mutation_probe_core0_reader(phase: usize) -> usize
 // Phases 3 and 4: every peer reads while core 0 mutates. Returns how many
 // peers saw the mutation taken while still inside, or ~0 when some peer
 // never got inside or never finished.
-private fn ext2_mutation_probe_overlap(phase: usize) -> usize !{unsafe} {
+private fn ext2_mutation_probe_overlap(phase: usize) -> usize {
     let online: usize = peer_tally_online(&ext2_mutation_probe_done);
     peer_tally_reset(&ext2_mutation_probe_inside, online);
     peer_tally_reset(&ext2_mutation_probe_overlapped, online);
@@ -356,7 +355,7 @@ private fn ext2_mutation_probe_overlap(phase: usize) -> usize !{unsafe} {
 }
 
 // Phases 1 and 2: every peer asks once.
-private fn ext2_mutation_probe_run_phase(phase: usize) -> bool !{unsafe} {
+private fn ext2_mutation_probe_run_phase(phase: usize) -> bool {
     let online: usize = peer_tally_online(&ext2_mutation_probe_done);
     peer_tally_reset(&ext2_mutation_probe_seen, online);
     let sequence: usize = ext2_mutation_probe_arm(phase);
@@ -366,7 +365,7 @@ private fn ext2_mutation_probe_run_phase(phase: usize) -> bool !{unsafe} {
 // "every-peer" when `count` is the number of peers, else "<count> of
 // <peers>": these lines are in a view shared by targets whose core counts
 // may differ.
-private fn ext2_mutation_probe_put_peers(count: usize) !{unsafe} {
+private fn ext2_mutation_probe_put_peers(count: usize) {
     let peers: usize = peer_tally_peers(&ext2_mutation_probe_done);
     if (count == peers) {
         kernel_boot_log("every-peer");
@@ -377,8 +376,7 @@ private fn ext2_mutation_probe_put_peers(count: usize) !{unsafe} {
     }
 }
 
-private fn ext2_mutation_probe_report(stage: *u8, clear: usize, held: usize)
-        !{unsafe} {
+private fn ext2_mutation_probe_report(stage: *u8, clear: usize, held: usize) {
     kernel_boot_log("ext2 mutation contention stage: ");
     kernel_boot_log(stage);
     kernel_boot_log("\n");
@@ -396,7 +394,7 @@ private fn ext2_mutation_probe_report(stage: *u8, clear: usize, held: usize)
     kernel_boot_log("\n");
 }
 
-fn ext2_mutation_contention_probe() -> bool !{unsafe} {
+fn ext2_mutation_contention_probe() -> bool {
     static_assert(KERNEL_ACTIVE_CORES >= 2,
                   "ext2 mutation contention evidence requires one peer");
     let online: usize = kernel_online_core_count();

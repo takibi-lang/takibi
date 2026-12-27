@@ -76,14 +76,14 @@ extern symbol kernel_image_start;
 // or clear hardware state and is not an inspection-only operation.
 fn page_ddb_kernel_address_readable(
         stopped: borrow MachineStopped[&kernel_world_stop], address: usize, count: usize)
-        -> bool !{unsafe} {
+        -> bool {
     if (mmu_process_stack_readable(stopped, address, count)) { return true; }
     return page_ddb_identity_address_readable(stopped, address, count);
 }
 
 private fn page_ddb_identity_address_readable(
         stopped: borrow MachineStopped[&kernel_world_stop], address: usize, count: usize)
-        -> bool !{unsafe} {
+        -> bool {
     // The machine is stopped.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
     let pool = memory_map_pool_record_unlocked(unlocked);
@@ -102,7 +102,7 @@ private fn page_ddb_identity_address_readable(
 }
 
 private fn page_ddb_kernel_address_readable_with(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], stopped: borrow MachineStopped[&kernel_world_stop], address: usize, count: usize)
-        -> bool !{unsafe} {
+        -> bool {
     // The token is the exclusion proof. The generic cell cannot import this
     // kernel-specific type, so keep its unsafe escape inside this function;
     // the pointer and every metadata read stay inside the stopped span.
@@ -145,7 +145,7 @@ private fn page_ddb_kernel_address_readable_with(pool: borrow &mut BootPagePool,
 // meaning of an `xp` address.
 fn page_ddb_physical_address_readable(
         stopped: borrow MachineStopped[&kernel_world_stop], address: usize, count: usize)
-        -> bool !{unsafe} {
+        -> bool {
     return page_ddb_identity_address_readable(stopped, address, count);
 }
 
@@ -605,7 +605,7 @@ private fn page_frames_give(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fs
 // be back already, which is refused.
 private unsafe fn page_frames_reclaim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn],
         pool: borrow &mut BootPagePool, extents: borrow region(PageExtent)[eb, en],
-        physical: usize, count: usize) -> bool !{unsafe} {
+        physical: usize, count: usize) -> bool {
     // The caller's condition; page_extent_frames_give refuses pages whose
     // permission is in place.
     match unsafe { memory_map_frames(physical, count) } {
@@ -637,8 +637,7 @@ private fn page_region_aligned_end(region: BootMemoryRange) -> usize {
            (region.base + region.size) % PAGE_SIZE;
 }
 
-private fn page_index_for_physical(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], physical: usize) -> PageIndexResult
-        !{unsafe} {
+private fn page_index_for_physical(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], physical: usize) -> PageIndexResult {
     if (pool.runtime_applied == false) {
         if (physical < usable_ram_start) {
             return PageIndexResult::NotManaged;
@@ -665,8 +664,7 @@ private fn page_index_for_physical(pool: borrow &mut BootPagePool, metas: borrow
     return PageIndexResult::NotManaged;
 }
 
-private fn page_physical_for_index(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], wanted: usize) -> PagePhysicalResult
-        !{unsafe} {
+private fn page_physical_for_index(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], wanted: usize) -> PagePhysicalResult {
     if (pool.runtime_applied == false) {
         if (wanted < BOOTSTRAP_PAGE_COUNT) {
             return PagePhysicalResult::Found(
@@ -684,7 +682,7 @@ private fn page_physical_for_index(pool: borrow &mut BootPagePool, metas: borrow
 // Built once, when the runtime tables are installed; afterwards every
 // change is a push or an unlink (#771: rebuilding per run allocation was
 // most of a ~3 ms IRQ-masked span on the RPi5).
-private fn page_runtime_freelist_rebuild(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en]) !{unsafe} {
+private fn page_runtime_freelist_rebuild(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en]) {
     let capacity: usize = page_capacity(pool, metas, extents);
     pool.runtime_free_head = capacity;
     pool.runtime_free_count = 0;
@@ -747,7 +745,7 @@ private fn page_runtime_unlink(pool: borrow &mut BootPagePool, metas: borrow reg
 }
 
 private fn page_freelist_push(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], index: usize,
-                              generation: usize) !{unsafe} {
+                              generation: usize) {
     if (pool.runtime_applied == false) {
         let core: &mut FreelistCore(BOOTSTRAP_PAGE_COUNT) = &pool.core;
         // The page's owner was consumed by the caller.
@@ -840,12 +838,12 @@ fn page_run_physical_address(owner: borrow PageRunOwner[run]) -> usize {
 // The bytes of the run's page `index`. An index past the run is a broken
 // caller, so it stops.
 fn page_run_page_bytes(owner: borrow PageRunOwner[run], index: usize)
-        -> [u8; PAGE_SIZE..] @ run !{unsafe} {
+        -> [u8; PAGE_SIZE..] @ run {
     return page_frame_bytes_at(owner.frames, index);
 }
 
 private fn page_frame_bytes_at(frames: borrow region(PageFrame)[c, n], index: usize)
-        -> [u8; PAGE_SIZE..] @ c !{unsafe} {
+        -> [u8; PAGE_SIZE..] @ c {
     if (index < region_count(frames)) { return region_at(frames, index).bytes[0..<4096]; }
     kernel_invariant_stop();
 }
@@ -857,7 +855,7 @@ fn page_run_count(owner: borrow PageRunOwner[run]) -> usize {
 // A run's bytes as a byte region, the run's ownership moving into it
 // (#637 step B1): the run's own permission, as bytes (#746). The region's
 // eventual owner gives the pages back with page_run_release_region.
-fn page_run_into_region(owner: sink PageRunOwner[run]) -> RegionBytes !{unsafe} {
+fn page_run_into_region(owner: sink PageRunOwner[run]) -> RegionBytes {
     return region_into_bytes(owner.frames);
 }
 
@@ -902,18 +900,18 @@ private fn page_run_is_free(pool: borrow &mut BootPagePool, metas: borrow region
 // is only contiguous if nothing takes a page out of the middle of it
 // between the scan and the claim.
 fn page_alloc_contiguous(count: usize, owner: PageOwnerTag)
-        -> PageRunAllocResult !{allocates, requires_mmu, unsafe} {
+        -> PageRunAllocResult !{allocates, requires_mmu} {
     return page_alloc_contiguous_with(count, owner, PageDebit::Ordinary);
 }
 
 fn page_alloc_contiguous_with_reservation(count: usize, owner: PageOwnerTag,
         reservation: borrow PageReservation[mode])
-        -> PageRunAllocResult !{allocates, requires_mmu, unsafe} {
+        -> PageRunAllocResult !{allocates, requires_mmu} {
     return page_alloc_contiguous_with(count, owner, page_reservation_debit(reservation));
 }
 
 private fn page_alloc_contiguous_with(count: usize, owner: PageOwnerTag, debit: PageDebit)
-        -> PageRunAllocResult !{allocates, requires_mmu, unsafe} {
+        -> PageRunAllocResult !{allocates, requires_mmu} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let started: u64 = counter_read();
@@ -954,7 +952,7 @@ private fn page_alloc_contiguous_with(count: usize, owner: PageOwnerTag, debit: 
 // reservations and never draws from any of them.
 private fn page_alloc_contiguous_admitted(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], count: usize,
                                           owner: PageOwnerTag, debit: PageDebit)
-        -> PageRunAllocResult !{allocates, requires_mmu, unsafe} {
+        -> PageRunAllocResult !{allocates, requires_mmu} {
     if (page_reserve_admits(pool, count, debit) == false) {
         return PageRunAllocResult::OutOfMemory;
     }
@@ -1051,7 +1049,7 @@ private fn page_reserve_consume(pool: borrow &mut BootPagePool, count: usize, de
 
 // Refused when the free list cannot cover `count` beside every other
 // CPU's reservation, or this CPU already holds one.
-fn page_reserve(count: usize) -> PageReserveResult !{unsafe} {
+fn page_reserve(count: usize) -> PageReserveResult {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let cpu: {0..<KERNEL_MAX_CORES as usize} = page_reserve_cpu();
@@ -1073,7 +1071,7 @@ fn page_reserve(count: usize) -> PageReserveResult !{unsafe} {
 
 // Gives back what is left of a reservation. Returns how many pages the
 // reserving CPU allocated past it (0 when the bound held).
-fn page_reservation_release(reservation: sink PageReservation[0]) -> usize !{unsafe} {
+fn page_reservation_release(reservation: sink PageReservation[0]) -> usize {
     let cpu: {0..<KERNEL_MAX_CORES as usize} = reservation.cpu;
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
@@ -1093,7 +1091,7 @@ fn page_reservation_release(reservation: sink PageReservation[0]) -> usize !{uns
 
 private fn page_alloc_contiguous_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], count: usize,
                                         owner: PageOwnerTag)
-        -> PageRunAllocResult !{allocates, unsafe} {
+        -> PageRunAllocResult !{allocates} {
     if (count < 1) { return PageRunAllocResult::OutOfMemory; }
     // GitHub issue #1241: refused before any candidate is claimed.
     if (pool.run_generation == 0) { return PageRunAllocResult::OutOfMemory; }
@@ -1152,7 +1150,7 @@ private fn page_alloc_contiguous_locked(frames: borrow PageFrameStore[fbc, fbo, 
 // claimed run moves the next-fit cursor past itself (#812).
 private fn page_run_scan(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], count: usize,
                          owner: PageOwnerTag, alignment: usize, low: usize, high: usize)
-        -> PageRunAllocResult !{allocates, unsafe} {
+        -> PageRunAllocResult !{allocates} {
     let mut spans: usize = 1;
     if (pool.runtime_applied) { spans = pool.runtime_extent_count; }
     for span: usize in 0..<spans {
@@ -1217,7 +1215,7 @@ private fn page_run_scan(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, 
 // otherwise, and the caller tries the next candidate.
 private fn page_run_claim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
                           candidate: usize, physical: usize, count: usize, owner: PageOwnerTag)
-        -> PageRunAllocResult !{allocates, unsafe} {
+        -> PageRunAllocResult !{allocates} {
     pool.run_visits = pool.run_visits + 1;
     let capacity: usize = page_capacity(pool, metas, extents);
     if (page_run_is_free(pool, metas, extents, candidate, count) == false) {
@@ -1286,7 +1284,7 @@ private fn page_run_claim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso,
           }
 }
 
-fn page_run_free(owner: sink PageRunOwner[run]) !{unsafe} {
+fn page_run_free(owner: sink PageRunOwner[run]) {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
@@ -1307,7 +1305,7 @@ fn page_run_free(owner: sink PageRunOwner[run]) !{unsafe} {
 }
 
 private fn page_run_free_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
-                                owner: sink PageRunOwner[run]) !{unsafe} {
+                                owner: sink PageRunOwner[run]) {
     let first: usize = owner.first;
     let count: usize = owner.count;
     let physical: usize = owner.physical;
@@ -1323,7 +1321,7 @@ private fn page_run_free_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc
 // Give back the pages that `bytes` covers, whose permission it is: the way
 // back from page_run_into_region. Nothing is left to show: a region that
 // covers no whole managed page gives nothing back.
-fn page_run_release_region(bytes: sink region(u8)[c, n]) !{unsafe} {
+fn page_run_release_region(bytes: sink region(u8)[c, n]) {
     let physical: usize = region_bytes_address(bytes);
     let count: usize = region_count(bytes) / PAGE_SIZE;
     region_release(bytes);
@@ -1342,8 +1340,7 @@ fn page_run_release_region(bytes: sink region(u8)[c, n]) !{unsafe} {
 //
 // Unsafe: the caller shows that it holds the run's pages, all `count` of them, and
 // uses none of them after this.
-unsafe fn page_run_transferred_release_physical(physical: usize, count: usize)
-        !{unsafe} {
+unsafe fn page_run_transferred_release_physical(physical: usize, count: usize) {
     if (physical % PAGE_SIZE != 0) {
         return;
     }
@@ -1380,8 +1377,7 @@ unsafe fn page_run_transferred_release_physical(physical: usize, count: usize)
 // metadata.
 private fn page_run_reclaim_frames(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn],
         pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn],
-        extents: borrow region(PageExtent)[eb, en], first: usize, count: usize)
-        !{unsafe} {
+        extents: borrow region(PageExtent)[eb, en], first: usize, count: usize) {
     let capacity: usize = page_capacity(pool, metas, extents);
     for k: usize in 0..<count {
         let index: usize = first + k;
@@ -1398,7 +1394,7 @@ private fn page_run_reclaim_frames(frames: borrow PageFrameStore[fbc, fbo, fbn, 
 }
 
 private fn page_run_release_indices(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], first: usize,
-                                    count: usize) !{unsafe} {
+                                    count: usize) {
     let capacity: usize = page_capacity(pool, metas, extents);
     for k: usize in 0..<count {
         let index: usize = first + k;
@@ -1434,7 +1430,7 @@ private fn page_run_release_indices(pool: borrow &mut BootPagePool, metas: borro
 // mask already gives; kernel/EXECUTION_MODEL exempts the file for that reason.
 
 // Unsafe: the caller shows that no other CPU has started, and calls it once.
-unsafe fn page_allocator_init() !{unsafe} {
+unsafe fn page_allocator_init() {
     // The allocator is initialized before PSCI starts a peer and while the
     // MMU-off caller cannot use AArch64 exclusives: an unlocked guard, and
     // region claims without the atomic step.
@@ -1470,8 +1466,7 @@ unsafe fn page_allocator_init() !{unsafe} {
 }
 
 // The bootstrap pages' permissions, every one in its place (#746).
-private fn page_allocator_init_frames(g: borrow LockedCellUnlocked[&boot_page_pool_cell])
-        !{unsafe} {
+private fn page_allocator_init_frames(g: borrow LockedCellUnlocked[&boot_page_pool_cell]) {
     // As in page_allocator_init: nothing else runs yet.
     let RegionOf(u8)::Taken(tags) = unsafe { region_of_unlocked(page_bootstrap_frame_tags) } else {
         RegionOf(u8)::Gone => { kernel_invariant_stop(); return; }
@@ -1555,7 +1550,7 @@ must_use variant PageAllocatorMemoryResult {
 // Unsafe: the caller shows that no other CPU has started, and that no page was
 // allocated from the memory that `memory` names.
 unsafe fn page_allocator_apply_memory(memory: borrow &BootMemoryMap)
-        -> PageAllocatorMemoryResult !{unsafe} {
+        -> PageAllocatorMemoryResult {
     // Runtime memory discovery is still single-core boot construction.
     // The caller's condition: no other CPU has started.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
@@ -1861,7 +1856,7 @@ private fn page_allocator_fill_metadata(pool: borrow &mut BootPagePool,
         extents: borrow region(PageExtent)[eb, en],
         memory: borrow &BootMemoryMap, metadata_base: usize,
         metadata_span: usize,
-        total_pages: usize, region_count: usize) -> bool !{unsafe} {
+        total_pages: usize, region_count: usize) -> bool {
 
     pool.runtime_page_count = total_pages;
     pool.runtime_extent_count = 0;
@@ -1956,7 +1951,7 @@ private fn page_allocator_fill_metadata(pool: borrow &mut BootPagePool,
 private fn page_allocator_build_frames(pool: borrow &mut BootPagePool,
         metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
         slots: borrow slots(PageExtentFrames)[sb, sn], tags: sink region(u8)[tb, tn])
-        -> bool !{unsafe} {
+        -> bool {
     let mut rest: exists c: addr. exists c__off: usize. exists n: usize.
                   region(u8)[c, n] = tags;
     let mut built: bool = places_count(slots) >= pool.runtime_extent_count;
@@ -2008,7 +2003,7 @@ private fn page_extent_frames_keep(x: sink PageExtentFrames[c, o, n]) {
 private fn page_extent_frames_install(metas: borrow region(PageMeta)[mb, mn],
         slots: borrow slots(PageExtentFrames)[sb, sn], j: usize @ s,
         start: usize, pages: usize, first_index: usize,
-        tags: sink region(u8)[tb, tn]) -> bool !{unsafe} {
+        tags: sink region(u8)[tb, tn]) -> bool {
     // One extent's pages, once, when its places are built.
     match unsafe { memory_map_frames(start, pages) } {
         RegionTyped(PageFrame)::Misaligned(bytes) => {
@@ -2055,8 +2050,7 @@ private fn page_extent_frames_install(metas: borrow region(PageMeta)[mb, mn],
 // workload cannot cheaply reach: logical indices on both sides round-trip,
 // the hole maps to no index, and every extent contributes exactly its pages
 // to the runtime metadata array.
-fn page_discontiguous_extent_probe() -> PageDiscontiguousProbeResult
-        !{unsafe} {
+fn page_discontiguous_extent_probe() -> PageDiscontiguousProbeResult {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: PageDiscontiguousProbeResult = match place_borrow(guard, page_meta_store.metas) {
@@ -2074,7 +2068,7 @@ fn page_discontiguous_extent_probe() -> PageDiscontiguousProbeResult
 }
 
 private fn page_discontiguous_extent_probe_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en])
-        -> PageDiscontiguousProbeResult !{unsafe} {
+        -> PageDiscontiguousProbeResult {
     if (pool.runtime_applied == false ||
         pool.runtime_extent_count < 2) {
         return PageDiscontiguousProbeResult::NotDiscontiguous;
@@ -2175,7 +2169,7 @@ private fn page_discontiguous_extent_probe_locked(pool: borrow &mut BootPagePool
 const PAGE_TIMING_PAIRS: usize = 1024;
 
 #[test_only]
-fn page_allocator_timing_probe() !{unsafe} {
+fn page_allocator_timing_probe() {
     let start: u64 = counter_read();
     let mut done: usize = 0;
     for i: usize in 0..<PAGE_TIMING_PAIRS {
@@ -2198,7 +2192,7 @@ fn page_allocator_timing_probe() !{unsafe} {
 }
 
 #[test_only]
-fn page_run_probe() -> bool !{unsafe} {
+fn page_run_probe() -> bool {
     let pages_before: usize = page_allocator_live_count();
     let doubles_before: usize = page_allocator_double_free_count();
     let count: usize = 4;
@@ -2354,7 +2348,7 @@ fn page_run_probe() -> bool !{unsafe} {
 // MMU_ROOT_PAGE_COUNT root tables, so it takes a contiguous run (it replaced
 // a one-page page_alloc_boot); the run search is page_alloc_contiguous's.
 fn page_alloc_contiguous_boot(count: usize, owner: PageOwnerTag)
-        -> PageRunAllocResult !{allocates, mmu_off, unsafe} {
+        -> PageRunAllocResult !{allocates, mmu_off} {
     // The MMU is off, so no other CPU has started.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
     let pool = memory_map_pool_record_unlocked(unlocked);
@@ -2492,7 +2486,7 @@ private fn page_alloc_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, f
 private fn page_generation_exhaustion_locked(
         frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool,
         metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en])
-        -> bool !{allocates, requires_mmu, unsafe} {
+        -> bool !{allocates, requires_mmu} {
     if (pool.runtime_applied == false) { return false; }
     let saved_page: usize = pool.runtime_next_generation;
     let saved_run: usize = pool.run_generation;
@@ -2547,7 +2541,7 @@ private fn page_generation_exhaustion_locked(
 }
 
 #[test_only]
-fn page_generation_exhaustion_probe() -> bool !{allocates, requires_mmu, unsafe} {
+fn page_generation_exhaustion_probe() -> bool !{allocates, requires_mmu} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: bool = match place_borrow(guard, page_meta_store.metas) {
@@ -2600,7 +2594,7 @@ private fn page_owner_from_places(frames: borrow PageFrameStore[fbc, fbo, fbn, f
 // as kernel/lib/slotmap.tkb's own slotmap_remove (this function's direct
 // ancestor): a free list is not idempotent, so this counts the event at
 // its source instead of silently corrupting the chain a second time.
-fn page_free(owner: sink PageOwner[page]) !{unsafe} {
+fn page_free(owner: sink PageOwner[page]) {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
@@ -2620,7 +2614,7 @@ fn page_free(owner: sink PageOwner[page]) !{unsafe} {
     locked_cell_give(&boot_page_pool_cell, guard);
 }
 
-private fn page_free_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], owner: sink PageOwner[page]) !{unsafe} {
+private fn page_free_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], owner: sink PageOwner[page]) {
     let index: usize = owner.index;
     let physical: usize = owner.physical;
     let generation: usize = owner.generation;
@@ -2669,7 +2663,7 @@ must_use variant StackBackingAlloc {
     Allocated(exists anchor: usize. StackBacking[anchor]);
 }
 
-fn page_stack_backing_alloc() -> StackBackingAlloc !{allocates, unsafe} {
+fn page_stack_backing_alloc() -> StackBackingAlloc !{allocates} {
     match page_alloc(PageOwnerTag::KernelStack) {
         PageAllocResult::OutOfMemory => { return StackBackingAlloc::OutOfMemory; }
         PageAllocResult::Allocated(first) => { return page_stack_backing_alloc_tail(first); }
@@ -2677,7 +2671,7 @@ fn page_stack_backing_alloc() -> StackBackingAlloc !{allocates, unsafe} {
 }
 
 private fn page_stack_backing_alloc_tail(first: sink PageOwner[anchor])
-        -> StackBackingAlloc !{allocates, unsafe} {
+        -> StackBackingAlloc !{allocates} {
     let second = match page_alloc(PageOwnerTag::KernelStack) {
         PageAllocResult::OutOfMemory => {
             page_free(first);
@@ -2752,7 +2746,7 @@ private fn page_stack_backing_alloc_tail(first: sink PageOwner[anchor])
     return StackBackingAlloc::Allocated(backing);
 }
 
-fn page_stack_backing_free(backing: sink StackBacking[anchor]) !{unsafe} {
+fn page_stack_backing_free(backing: sink StackBacking[anchor]) {
     let slot = field_take(backing.slot);
     stack_slot_free(slot);
     let seventh = field_take(backing.seventh);
@@ -2791,7 +2785,7 @@ fn page_stack_backing_addresses(backing: borrow StackBacking[anchor]) -> StackBa
 }
 
 // The page's bytes, reached through its permission (#746).
-fn page_bytes(owner: borrow PageOwner[page]) -> [u8; PAGE_SIZE..] @ page !{unsafe} {
+fn page_bytes(owner: borrow PageOwner[page]) -> [u8; PAGE_SIZE..] @ page {
     // Bare integer literal: Const_env.bound_value folds only a bare IntLit
     // or a const name. Must stay equal to PAGE_SIZE (4096).
     return region_at(owner.frame, 0).bytes[0..<4096];
@@ -2809,7 +2803,7 @@ private fn page_physical_managed(pool: borrow &mut BootPagePool,
 // Whether `physical` is in a page this allocator hands out. A device frame
 // must not be: its leaf holds no reference, so its page could be given to
 // another owner while a process still reaches it (GitHub issue #1563).
-fn page_physical_is_managed(physical: usize) -> bool !{unsafe} {
+fn page_physical_is_managed(physical: usize) -> bool {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let managed: bool = match place_borrow(guard, page_meta_store.metas) {
@@ -2832,7 +2826,7 @@ fn page_physical_is_managed(physical: usize) -> bool !{unsafe} {
 // PageOwner. The old descriptor is tied to the caller's mapping loan.
 fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, index, pte],
                          descriptor: usize @ pte, destination: borrow PageOwner[page])
-        -> bool !{unsafe} {
+        -> bool {
     let source_physical: usize = user_pte_physical(descriptor);
     if (source_physical % PAGE_SIZE != 0) {
         return false;
@@ -2874,7 +2868,7 @@ fn page_run_owner_transfer(owner: sink PageRunOwner[run]) {
 // successful mapping consumes the linear allocator owner; later COW mappings
 // retain by physical address after validating that this is still a mapped
 // page from this allocator.
-fn page_mapping_install(owner: sink PageOwner[page]) !{unsafe} {
+fn page_mapping_install(owner: sink PageOwner[page]) {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
@@ -2892,7 +2886,7 @@ fn page_mapping_install(owner: sink PageOwner[page]) !{unsafe} {
 }
 
 private fn page_mapping_install_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
-                                       owner: sink PageOwner[page]) !{unsafe} {
+                                       owner: sink PageOwner[page]) {
     let index: usize = owner.index;
     let meta: &mut PageMeta = page_meta_at(metas, index);
     meta.map_refcount = 1;
@@ -2961,7 +2955,7 @@ fn page_mapping_ref_bound_break() {
 // are is not this file's business, the same shape issue #401 gave
 // refcount_pool_retain.
 private fn page_mapping_retain_count(physical: usize, limit: usize)
-        -> PageMappingRetainCount !{unsafe} {
+        -> PageMappingRetainCount {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: PageMappingRetainCount = match place_borrow(guard, page_meta_store.metas) {
@@ -2980,7 +2974,7 @@ private fn page_mapping_retain_count(physical: usize, limit: usize)
 
 private fn page_mapping_retain_physical_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
         physical: usize, limit: usize)
-        -> PageMappingRetainCount !{unsafe} {
+        -> PageMappingRetainCount {
     if (physical % PAGE_SIZE != 0) {
         return PageMappingRetainCount::NotMapped;
     }
@@ -3005,7 +2999,7 @@ private fn page_mapping_retain_physical_locked(pool: borrow &mut BootPagePool, m
 
 // A successful retain gives the prospective mapping its own reference.
 inline fn page_mapping_retain_physical(physical: usize @ frame, limit: usize)
-        -> PageMappingRetainResult[frame] !{unsafe} {
+        -> PageMappingRetainResult[frame] {
     match page_mapping_retain_count(physical, limit) {
         PageMappingRetainCount::NotMapped => { return PageMappingRetainResult::NotMapped; }
         PageMappingRetainCount::RefCeilingReached => {
@@ -3021,7 +3015,7 @@ inline fn page_mapping_retain_physical(physical: usize @ frame, limit: usize)
 inline fn page_mapping_install_retained(retained: sink RetainedUserMapping[frame]) {}
 
 inline fn page_mapping_cancel_retained(physical: usize @ frame,
-        retained: sink RetainedUserMapping[frame]) !{unsafe, changes_witness_CowMappingLoan} {
+        retained: sink RetainedUserMapping[frame]) !{changes_witness_CowMappingLoan} {
     // The reference that `retained` stands for, never used by a mapping.
     unsafe { page_mapping_release_physical(physical); }
 }
@@ -3037,7 +3031,7 @@ inline fn page_mapping_cancel_retained(physical: usize @ frame,
 // and placing a count just below it is the only way to reach a boundary
 // without performing every mapping that would legitimately get there.
 #[test_only]
-fn page_mapping_ref_ceiling_probe() -> bool !{unsafe} {
+fn page_mapping_ref_ceiling_probe() -> bool {
     // GitHub issue #414: this probe needs at least TWO address spaces to
     // have a below-the-ceiling case at all. With one, `bound - 1` is 0,
     // and a page with no mappings answers NotMapped rather than "one
@@ -3125,8 +3119,7 @@ fn page_mapping_ref_ceiling_probe() -> bool !{unsafe} {
 }
 
 #[test_only]
-private fn page_mapping_refcount_set_probe(index: usize, value: usize)
-        !{unsafe} {
+private fn page_mapping_refcount_set_probe(index: usize, value: usize) {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
@@ -3151,11 +3144,11 @@ private fn page_mapping_refcount_set_probe(index: usize, value: usize)
 // The COW fast path counts the frame named by the same loan as the copy path.
 inline fn page_mapping_refcount_cow(
         source: borrow CowMappingLoan[slot, backing, table, index, pte],
-        descriptor: usize @ pte) -> usize !{unsafe} {
+        descriptor: usize @ pte) -> usize {
     return page_mapping_refcount_physical(user_pte_physical(descriptor));
 }
 
-fn page_mapping_refcount_physical(physical: usize) -> usize !{unsafe} {
+fn page_mapping_refcount_physical(physical: usize) -> usize {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: usize = match place_borrow(guard, page_meta_store.metas) {
@@ -3173,7 +3166,7 @@ fn page_mapping_refcount_physical(physical: usize) -> usize !{unsafe} {
 }
 
 private fn page_mapping_refcount_physical_locked(
-        pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], physical: usize) -> usize !{unsafe} {
+        pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], physical: usize) -> usize {
     if (physical % PAGE_SIZE != 0) {
         return 0;
     }
@@ -3189,7 +3182,7 @@ private fn page_mapping_refcount_physical_locked(
 
 // Unsafe: the caller shows that a mapping of this page has just gone, and gives
 // back the reference of that mapping once.
-unsafe fn page_mapping_release_physical(physical: usize) !{unsafe, changes_witness_CowMappingLoan} {
+unsafe fn page_mapping_release_physical(physical: usize) !{changes_witness_CowMappingLoan} {
     if (physical % PAGE_SIZE != 0) {
         return;
     }
@@ -3242,7 +3235,7 @@ unsafe fn page_mapping_release_physical(physical: usize) !{unsafe, changes_witne
 //
 // Unsafe: as page_transferred_release_physical.
 private unsafe fn page_transferred_release_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
-                                           index: usize, physical: usize) !{unsafe} {
+                                           index: usize, physical: usize) {
     if (index >= page_capacity(pool, metas, extents)) { return; }
     let meta: &mut PageMeta = page_meta_at(metas, index);
     if (meta.occupied == false) {
@@ -3263,7 +3256,7 @@ private unsafe fn page_transferred_release_locked(frames: borrow PageFrameStore[
 }
 
 // Unsafe: the caller shows that it holds this page and does not use it after this.
-unsafe fn page_transferred_release_physical(physical: usize) !{unsafe, changes_witness_CowMappingLoan} {
+unsafe fn page_transferred_release_physical(physical: usize) !{changes_witness_CowMappingLoan} {
     if (physical % PAGE_SIZE != 0) {
         return;
     }
@@ -3300,7 +3293,7 @@ unsafe fn page_transferred_release_physical(physical: usize) !{unsafe, changes_w
 // first would put the arithmetic at the call site, where getting it wrong
 // is a wrong answer rather than a compile error.
 #[test_only]
-private fn page_owner_tag_at(address: usize) -> PageOwnerTag !{unsafe} {
+private fn page_owner_tag_at(address: usize) -> PageOwnerTag {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: PageOwnerTag = match place_borrow(guard, page_meta_store.metas) {
@@ -3318,7 +3311,7 @@ private fn page_owner_tag_at(address: usize) -> PageOwnerTag !{unsafe} {
 }
 
 private fn page_owner_tag_at_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
-                                    address: usize) -> PageOwnerTag !{unsafe} {
+                                    address: usize) -> PageOwnerTag {
     match page_index_for_physical(pool, metas, extents, address) {
         PageIndexResult::NotManaged => { return PageOwnerTag::Unowned; }
         PageIndexResult::Found(index) => {
@@ -3337,7 +3330,7 @@ private fn page_owner_tag_at_locked(pool: borrow &mut BootPagePool, metas: borro
 // Unowned" -- the last being an invariant break, since every allocation
 // names an owner, and worth saying out loud rather than rendering as the
 // same word.
-fn page_owner_description(address: usize) -> *u8 !{unsafe} {
+fn page_owner_description(address: usize) -> *u8 {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: *u8 = match place_borrow(guard, page_meta_store.metas) {
@@ -3360,7 +3353,7 @@ fn page_owner_description(address: usize) -> *u8 !{unsafe} {
 // Unsafe: the caller shows that no other CPU changes the pages now, or that it
 // only prints the answer in a kernel that is stopping: the borrow takes the
 // tables out, so a running peer's page_free would lose its page (#2816).
-unsafe fn page_owner_tag_at_reporter(address: usize) -> PageOwnerTag !{unsafe} {
+unsafe fn page_owner_tag_at_reporter(address: usize) -> PageOwnerTag {
     // The caller's condition, passed on.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
     let pool = memory_map_pool_record_unlocked(unlocked);
@@ -3379,7 +3372,7 @@ unsafe fn page_owner_tag_at_reporter(address: usize) -> PageOwnerTag !{unsafe} {
 }
 
 // Unsafe: the caller shows what page_owner_tag_at_reporter's caller shows.
-unsafe fn page_owner_description_reporter(address: usize) -> *u8 !{unsafe} {
+unsafe fn page_owner_description_reporter(address: usize) -> *u8 {
     // The caller's condition, passed on.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
     let pool = memory_map_pool_record_unlocked(unlocked);
@@ -3398,7 +3391,7 @@ unsafe fn page_owner_description_reporter(address: usize) -> *u8 !{unsafe} {
 }
 
 private fn page_owner_description_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
-                                         address: usize) -> *u8 !{unsafe} {
+                                         address: usize) -> *u8 {
     let base: usize = usable_ram_start;
     // Zero is worth its own answer rather than falling into "outside":
     // it is what an exception class with no faulting address reports, and
@@ -3461,7 +3454,7 @@ private fn page_owner_description_locked(pool: borrow &mut BootPagePool, metas: 
 // GitHub issue #900: once the runtime metadata is applied the answer is the
 // count page_allocator_apply_memory recorded, an O(1) hold. Before that only
 // the bootstrap pages exist and the walk is over those.
-fn page_allocator_total_count() -> usize !{unsafe} {
+fn page_allocator_total_count() -> usize {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     if (pool.runtime_applied) {
@@ -3484,7 +3477,7 @@ fn page_allocator_total_count() -> usize !{unsafe} {
 }
 
 private fn page_allocator_total_count_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en])
-        -> usize !{unsafe} {
+        -> usize {
     let mut available: usize = 0;
     let capacity: usize = page_capacity(pool, metas, extents);
     let mut i: usize = 0;
@@ -3508,7 +3501,7 @@ private fn page_allocator_total_count_locked(pool: borrow &mut BootPagePool, met
 // Unsafe: the caller only prints the answer.
 unsafe fn page_allocator_counts_reporter(
         stopped: borrow MachineStopped[&kernel_world_stop])
-        -> (usize, usize) !{unsafe} {
+        -> (usize, usize) {
     // The caller's condition, passed on.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
     let pool = memory_map_pool_record_unlocked(unlocked);
@@ -3536,7 +3529,7 @@ unsafe fn page_allocator_counts_reporter(
 //
 // Unsafe: the caller shows that no other CPU changes the pages now, or that it only
 // prints the answer.
-unsafe fn page_run_stats_reporter() -> (usize, usize, usize, usize) !{unsafe} {
+unsafe fn page_run_stats_reporter() -> (usize, usize, usize, usize) {
     // The caller's condition, passed on.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
     let pool = memory_map_pool_record_unlocked(unlocked);
@@ -3564,7 +3557,7 @@ fn page_run_visits() -> usize {
 // cycle reads as inconsistent rather than hanging. true before the
 // runtime tables exist (the bootstrap list is FreelistCore's).
 #[test_only]
-fn page_free_list_consistent() -> bool !{unsafe} {
+fn page_free_list_consistent() -> bool {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: bool = match place_borrow(guard, page_meta_store.metas) {
@@ -3614,7 +3607,7 @@ private fn page_free_list_consistent_locked(pool: borrow &mut BootPagePool, meta
 
 // The same counters as one RECORDED boot line: a cost, not a verdict.
 #[test_only]
-inline fn page_run_stats_log() !{unsafe} {
+inline fn page_run_stats_log() {
     // Only printed below.
     let (calls, visits, ticks, longest) = unsafe { page_run_stats_reporter() };
     kernel_boot_log("RECORDED page run allocator: calls=");
@@ -3634,7 +3627,7 @@ inline fn page_run_stats_log() !{unsafe} {
 // GitHub issue #900: the recorded total against a fresh walk, and what the
 // one boot walk cost -- the IRQ-masked hold each call paid before the record.
 #[test_only]
-private inline fn page_allocator_total_count_log() !{unsafe} {
+private inline fn page_allocator_total_count_log() {
     let recorded: usize = page_allocator_total_count();
     let (live, walked) = page_allocator_counts_walk();
     // A word that is written once, at boot.
@@ -3666,7 +3659,7 @@ fn page_allocator_page_bytes() -> usize {
 // place_borrow takes its table out of the place until the arm ends, so the
 // walk holds the page lock (GitHub issue #2816).
 // sysinfo and /proc/meminfo read it too (GitHub issue #2394).
-fn page_allocator_counts_walk() -> (usize, usize) !{unsafe} {
+fn page_allocator_counts_walk() -> (usize, usize) {
     let mut live: usize = 0;
     let mut total: usize = 0;
     let guard = locked_cell_take(&boot_page_pool_cell);
@@ -3688,13 +3681,13 @@ fn page_allocator_counts_walk() -> (usize, usize) !{unsafe} {
 }
 
 #[test_only]
-inline fn page_allocator_live_count() -> usize !{unsafe} {
+inline fn page_allocator_live_count() -> usize {
     let (live, total) = page_allocator_counts_walk();
     return live;
 }
 
 private fn page_allocator_live_count_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en])
-        -> usize !{unsafe} {
+        -> usize {
     let mut live: usize = 0;
     let capacity: usize = page_capacity(pool, metas, extents);
     let mut i: usize = 0;

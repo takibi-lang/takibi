@@ -12,7 +12,7 @@ const EXEC_ENOMEM_RESULT: usize = 0xFFFFFFFFFFFFFFF4;
 const EXEC_EIO_RESULT: usize = 0xFFFFFFFFFFFFFFFB;
 const EXEC_ENOMEM_MARKER: usize = 0x700;
 
-private fn exec_enomem_say(line: borrow []const u8) !{unsafe} {
+private fn exec_enomem_say(line: borrow []const u8) {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
     el0_write(1, line);
@@ -24,7 +24,7 @@ private fn exec_enomem_fail(loc: SrcLoc) {
                 bs"exec_enomem_probe", loc);
 }
 
-private fn exec_enomem_run(cpu: {0..<2 as usize}) !{unsafe} {
+private fn exec_enomem_run(cpu: {0..<2 as usize}) {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << cpu) as u8;

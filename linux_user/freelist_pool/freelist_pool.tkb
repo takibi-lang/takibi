@@ -105,7 +105,7 @@ fn check_generation_exhaustion() {
     uart_puts("\n");
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     let mut pool: FreelistCore(POOL_COUNT);
     zero_fill(&pool);
     freelist_core_init(&pool);

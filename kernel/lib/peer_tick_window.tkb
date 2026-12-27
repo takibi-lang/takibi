@@ -40,14 +40,14 @@ linear struct PeerTickWindow[p: usize] {
 }
 
 #[test_only]
-fn peer_tick_window_peer() -> {0..<KERNEL_MAX_CORES as usize} !{unsafe} {
+fn peer_tick_window_peer() -> {0..<KERNEL_MAX_CORES as usize} {
     #[expect(fixed_core, reason = "two-core probe: the peer is the other member of the core 0 / CPU 1 pair")]
     if (cpu_id() == 0) { return 1; }
     return 0;
 }
 #[test_only]
 fn peer_tick_stamp(peer: {0..<KERNEL_MAX_CORES as usize} @ p)
-        -> PeerTickStamp[p] !{unsafe} {
+        -> PeerTickStamp[p] {
     let mut stamp: PeerTickStamp[p] = { kernel_tick_count_of(peer) };
     return stamp;
 }
@@ -58,29 +58,29 @@ fn peer_tick_budget(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
     return budget;
 }
 #[test_only]
-fn wall_tick_stamp() -> WallTickStamp !{unsafe} {
+fn wall_tick_stamp() -> WallTickStamp {
     let mut stamp: WallTickStamp = { counter_read() }; return stamp;
 }
 #[test_only]
-fn wall_stopped_hold_budget() -> WallHoldBudget !{unsafe} {
+fn wall_stopped_hold_budget() -> WallHoldBudget {
     let mut budget: WallHoldBudget = { counter_frequency() >> 4 }; return budget;
 }
 #[test_only]
-private fn wall_emergency_budget() -> WallBackstopBudget !{unsafe} {
+private fn wall_emergency_budget() -> WallBackstopBudget {
     let mut budget: WallBackstopBudget = { counter_frequency() * 10 }; return budget;
 }
 #[test_only]
-fn wall_hold_open(start: WallTickStamp, budget: WallHoldBudget) -> bool !{unsafe} {
+fn wall_hold_open(start: WallTickStamp, budget: WallHoldBudget) -> bool {
     return counter_read() - start.value < budget.cycles;
 }
 #[test_only]
-private fn wall_emergency_open(start: WallTickStamp) -> bool !{unsafe} {
+private fn wall_emergency_open(start: WallTickStamp) -> bool {
     let mut budget: WallBackstopBudget = wall_emergency_budget();
     return counter_read() - start.value < budget.cycles;
 }
 #[test_only]
 fn peer_tick_window_start(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
-                          budget: PeerTickBudget[p]) -> PeerTickWindow[p] !{unsafe} {
+                          budget: PeerTickBudget[p]) -> PeerTickWindow[p] {
     let mut window: PeerTickWindow[p] = {
         peer, peer_tick_stamp(peer), budget, wall_tick_stamp()
     };
@@ -88,13 +88,13 @@ fn peer_tick_window_start(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
 }
 #[test_only]
 fn peer_tick_window_policy(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
-                           policy: PeerTickPolicy) -> PeerTickWindow[p] !{unsafe} {
+                           policy: PeerTickPolicy) -> PeerTickWindow[p] {
     let mut budget: PeerTickBudget[p] = peer_tick_budget(peer, policy);
     return peer_tick_window_start(peer, budget);
 }
 // Wake-and-recheck: the caller still checks its own atomic arrival predicate.
 #[test_only]
-fn peer_tick_window_open(window: borrow PeerTickWindow[p]) -> bool !{unsafe} {
+fn peer_tick_window_open(window: borrow PeerTickWindow[p]) -> bool {
     return kernel_tick_count_of(window.peer) - window.ticks_start.value <
                window.tick_budget.ticks && wall_emergency_open(window.wall_start);
 }

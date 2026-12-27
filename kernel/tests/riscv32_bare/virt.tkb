@@ -25,7 +25,7 @@ let VIRT_TEST_BYTES: usize = 0x1000;
 // the requested shutdown and exited 1 under host load (#1553 addendum).
 let FINISHER_PASS: u32 = 0x5555;
 
-fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+fn finisher_attach(phase: borrow BootPhase[boot]) -> bool {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) } else {};
     match io_handle_attach(&finisher, window) {
         IoAttach::TooSmall => { return false; }
@@ -33,7 +33,7 @@ fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     }
 }
 
-fn main() !{unsafe} {
+fn main() {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase) && finisher_attach(phase);
     boot_phase_end(phase);

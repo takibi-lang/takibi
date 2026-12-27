@@ -22,7 +22,7 @@ private fn replay_region_trim(T: type, guard: borrow RegionPoolGuard(T)[identity
 
 private fn replay_region_allocate(T: type,
         guard: borrow RegionPoolGuard(T)[identity], pages: usize)
-        -> ReplayAllocation !{unsafe} {
+        -> ReplayAllocation {
     let allocated = region_alloc(guard);
     match allocated {
         RegionPoolAlloc(T)::Allocated(slot) => {

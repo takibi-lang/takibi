@@ -24,21 +24,21 @@ fn phase_backing_claim() {
         }
     }
 }
-fn phase_records() -> *PhaseRecords !{unsafe} {
+fn phase_records() -> *PhaseRecords {
     return unsafe { atomic_word_load(&phase_backing_address) as *PhaseRecords };
 }
 private let mut phase_slot: AtomicWord;
 private inline fn phase_running_mint(generation: usize @ g)
-        -> CurrentPhase[g, CurrentPhaseState::Running] !{unsafe} {
+        -> CurrentPhase[g, CurrentPhaseState::Running] {
     // The test names the phase itself.
     return unsafe { view CurrentPhase[g, CurrentPhaseState::Running] };
 }
 private inline fn phase_child_mint(generation: usize @ g)
-        -> CurrentPhase[g, CurrentPhaseState::Constructing] !{unsafe} {
+        -> CurrentPhase[g, CurrentPhaseState::Constructing] {
     // The test names the phase itself.
     return unsafe { view CurrentPhase[g, CurrentPhaseState::Constructing] };
 }
-fn phase_record(current: borrow CurrentPhase[g, state]) -> &PhaseRecord @ g !{unsafe} {
+fn phase_record(current: borrow CurrentPhase[g, state]) -> &PhaseRecord @ g {
     // The claimed records of this single-threaded test.
     return unsafe { &phase_records().slots[atomic_word_load(&phase_slot) % 2] };
 }
@@ -50,7 +50,7 @@ must_use variant PhaseClone {
     Failed(exists g: usize. CurrentPhase[g, CurrentPhaseState::Running]);
     Child(exists g: usize. CurrentPhase[g, CurrentPhaseState::Constructing]);
 }
-fn phase_clone(current: sink CurrentPhase[g, CurrentPhaseState::Running], success: bool) -> PhaseClone !{unsafe, changes_witness_CurrentPhase} {
+fn phase_clone(current: sink CurrentPhase[g, CurrentPhaseState::Running], success: bool) -> PhaseClone !{changes_witness_CurrentPhase} {
     if (success == false) { return PhaseClone::Failed(current); }
     phase_end(current);
     // Raw writes (#2158): the records are globals of this single-threaded test.
@@ -61,7 +61,7 @@ fn phase_clone(current: sink CurrentPhase[g, CurrentPhaseState::Running], succes
 must_use variant PhaseRollback {
     Parent(exists g: usize. CurrentPhase[g, CurrentPhaseState::Running]);
 }
-fn phase_rollback(child: sink CurrentPhase[g, CurrentPhaseState::Constructing]) -> PhaseRollback !{unsafe, changes_witness_CurrentPhase} {
+fn phase_rollback(child: sink CurrentPhase[g, CurrentPhaseState::Constructing]) -> PhaseRollback !{changes_witness_CurrentPhase} {
     phase_end(child);
     unsafe {
         phase_records().slots[1].value = 0;
@@ -75,7 +75,7 @@ must_use variant PhaseInstall {
     Failed(exists g: usize. CurrentPhase[g, CurrentPhaseState::Constructing]);
     Installed(exists g: usize. CurrentPhase[g, CurrentPhaseState::Running]);
 }
-fn phase_install(child: sink CurrentPhase[g, CurrentPhaseState::Constructing], success: bool) -> PhaseInstall !{unsafe, changes_witness_CurrentPhase} {
+fn phase_install(child: sink CurrentPhase[g, CurrentPhaseState::Constructing], success: bool) -> PhaseInstall !{changes_witness_CurrentPhase} {
     if (success == false) { return PhaseInstall::Failed(child); }
     phase_end(child);
     unsafe {
@@ -87,14 +87,14 @@ fn phase_install(child: sink CurrentPhase[g, CurrentPhaseState::Constructing], s
 must_use variant PhaseExit {
     Parent(exists g: usize. CurrentPhase[g, CurrentPhaseState::Running]);
 }
-fn phase_exit(child: sink CurrentPhase[g, CurrentPhaseState::Running]) -> PhaseExit !{unsafe, changes_witness_CurrentPhase} {
+fn phase_exit(child: sink CurrentPhase[g, CurrentPhaseState::Running]) -> PhaseExit !{changes_witness_CurrentPhase} {
     phase_end(child);
     unsafe { phase_records().slots[1].state = PhaseRecordState::Exited; }
     atomic_word_store(&phase_slot, 0);
     unsafe { phase_records().slots[0].state = PhaseRecordState::Running; }
     return PhaseExit::Parent(phase_running_mint(1));
 }
-fn phase_reset() !{unsafe, changes_witness_CurrentPhase} {
+fn phase_reset() !{changes_witness_CurrentPhase} {
     phase_backing_claim();
     atomic_word_store(&phase_slot, 0);
     unsafe {

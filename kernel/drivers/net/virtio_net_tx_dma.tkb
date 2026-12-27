@@ -148,11 +148,11 @@ fn virtio_pkt_recycle(s: borrow VirtioPkt_Filled[b, o, 1]) {}
 
 // The bus address a posted buffer gives its descriptor, from the owner
 // itself (GitHub issue #1159: no global relays it).
-fn virtio_pkt_rx_address(s: borrow VirtioPkt_RxPosted[b, o, 1, r]) -> VirtioDmaAddress !{unsafe} {
+fn virtio_pkt_rx_address(s: borrow VirtioPkt_RxPosted[b, o, 1, r]) -> VirtioDmaAddress {
     let mut span: DmaDeviceSpan = VirtioPkt_RxPosted_span(s);
     return virtio_span_address(span);
 }
-fn virtio_pkt_tx_address(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) -> VirtioDmaAddress !{unsafe} {
+fn virtio_pkt_tx_address(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) -> VirtioDmaAddress {
     let mut span: DmaDeviceSpan = VirtioPkt_TxPosted_span(s);
     return virtio_span_address(span);
 }
@@ -180,7 +180,7 @@ private linear struct VirtioPktGuard[lock: addr] { private held: SpinLockGuard[l
 // under this short guard.
 private fn virtio_pkt_lock(lock: &SpinLock @ address)
         -> VirtioPktGuard[address]
-        !{unsafe, no_handler_lock, acquires_lock_30_virtio_pkt, lock_guard_30_virtio_pkt} {
+        !{no_handler_lock, acquires_lock_30_virtio_pkt, lock_guard_30_virtio_pkt} {
     let held = spinlock_acquire(lock);
     // The guard of the same lock is inside.
     let mut guard: VirtioPktGuard[address] = unsafe { { held } };

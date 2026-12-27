@@ -114,8 +114,7 @@ private let mut schedule_probe_missing: AtomicWord;
 // measuring proves something about the fixture. Ready -> Running ->
 // Ready, so the handle is left as it was found and the next round can
 // race for it again.
-private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock], handle: ProcessHandle)
-        !{unsafe} {
+private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock], handle: ProcessHandle) {
     match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => {
             atomic_word_fetch_add(&schedule_probe_missing, 1);
@@ -139,7 +138,7 @@ private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock], handle: Pro
     }
 }
 
-private fn schedule_probe_cycle(handle: ProcessHandle) !{unsafe} {
+private fn schedule_probe_cycle(handle: ProcessHandle) {
     if (atomic_word_load(&schedule_probe_phase) == 1) {
         let guard = process_run_lock();
         // Recheck the gate while holding the same lock the teardown takes.
@@ -163,7 +162,7 @@ private fn schedule_probe_cycle(handle: ProcessHandle) !{unsafe} {
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn schedule_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
+fn schedule_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     return atomic_word_load(&schedule_probe_armed) == 1 &&
            peer_tally_count(&schedule_probe_tally, cpu) < SCHEDULE_CONTENTION_ROUNDS;
 }
@@ -197,7 +196,7 @@ const SCHEDULE_CONTENTION_ATTEMPT_SECONDS: u64 = 5;
 private let mut schedule_probe_attempts: AtomicWord;
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn schedule_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+fn schedule_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     if (peer_tally_is_peer(&schedule_probe_tally, cpu) == false) { return; }
     // Linear, so leaving is checked on every path out of this function --
     // which is the half of the protocol a bare flag was worst at, and the
@@ -227,7 +226,7 @@ fn schedule_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{uns
     occupancy_leave(visit, &schedule_probe_occupancy);
 }
 
-private fn schedule_contention_report(stage: *u8) !{unsafe} {
+private fn schedule_contention_report(stage: *u8) {
     kernel_boot_log("schedule contention stage: ");
     kernel_boot_log(stage);
     kernel_boot_log("\n");
@@ -250,7 +249,7 @@ private fn schedule_contention_report(stage: *u8) !{unsafe} {
 // because phase 1 may be re-run and one `unlocked` line per attempt would
 // put a variable number of lines into a view that compares exactly.
 private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
-        -> bool !{unsafe} {
+        -> bool {
     atomic_word_store(&schedule_probe_phase, locked);
     peer_tally_reset(&schedule_probe_tally, kernel_online_core_count());
     atomic_word_store(&schedule_probe_duplicates, 0);
@@ -297,12 +296,12 @@ private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
     return true;
 }
 
-fn schedule_contention_duplicate_count() -> usize !{unsafe} {
+fn schedule_contention_duplicate_count() -> usize {
     return atomic_word_load(&schedule_probe_duplicates);
 }
 
 #[expect(wall_clock_hold, reason = "deliberate hold: a whole-phase collision retry budget")]
-fn schedule_contention_probe() -> bool !{unsafe} {
+fn schedule_contention_probe() -> bool {
     // Put the pid counter back at the end. Unlike the other probes here
     // this one really does CREATE a process, so it really is owed the
     // number -- but a pid appears in the process-lifecycle views, in ps
@@ -471,6 +470,6 @@ fn schedule_contention_probe() -> bool !{unsafe} {
 // CANNOT be called without a proof that no other core is inside the loop
 // that was racing for this handle.
 private fn schedule_probe_teardown(proof: borrow Quiesced[region], handle: ProcessHandle)
-        -> bool !{unsafe} {
+        -> bool {
     return scheduled_process_probe_cycle(handle);
 }

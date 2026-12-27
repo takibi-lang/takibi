@@ -34,7 +34,7 @@ protocol Pkt[inst: usize] retains region(u8)[b, PKT] txrx {
 private let mut posted_at: AtomicWord;
 private let mut sent_at: AtomicWord;
 
-fn post_rx(s: borrow Pkt_RxPosted[b, o, 64, r]) !{unsafe} {
+fn post_rx(s: borrow Pkt_RxPosted[b, o, 64, r]) {
     let mut span: DmaDeviceSpan = Pkt_RxPosted_span(s);
     atomic_word_store(&posted_at, unsafe { dma_span_address(span) });
     let frame: *u8 = unsafe { atomic_word_load(&posted_at) as *u8 };
@@ -47,7 +47,7 @@ fn rx_done(s: borrow Pkt_RxPosted[b, o, 64, r]) -> Pkt_rx_done_Raw {
     return Pkt_rx_done_Raw::Received;
 }
 fn fill(s: borrow Pkt_RxPosted[b, o, 64, r]) { uart_puts("filled\n"); }
-fn post_tx(s: borrow Pkt_TxPosted[b, o, 64, r]) !{unsafe} {
+fn post_tx(s: borrow Pkt_TxPosted[b, o, 64, r]) {
     let mut span: DmaDeviceSpan = Pkt_TxPosted_span(s);
     atomic_word_store(&sent_at, unsafe { dma_span_address(span) });
     uart_puts("tx posted\n");
@@ -63,7 +63,7 @@ private region let mut packet: [u8; 64] align(64);
 fn stuck(gone: sink Pkt_Unconfirmed[b, o, 64, r]) { stuck(gone); }
 fn waiting(p: sink Pkt_RxPosted[b, o, 64, r]) { waiting(p); }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     let RegionOf(u8)::Taken(memory) = region_of(packet) else {
         RegionOf(u8)::Gone => { uart_puts("packet: already taken\n"); return; }
     };

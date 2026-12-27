@@ -93,25 +93,25 @@ fn trap_cause_decode(scause: usize) -> TrapCause {
 // caller that shows what it is.
 struct no_copy RiscvTrapFrameRef { private sp: usize; }
 
-private fn trap_frame_word(frame: &RiscvTrapFrameRef, offset: usize) -> usize !{unsafe} {
+private fn trap_frame_word(frame: &RiscvTrapFrameRef, offset: usize) -> usize {
     // The trap frame of this hart, which its handler alone uses.
     return unsafe { *((frame.sp + offset) as *usize) };
 }
 
-private fn trap_frame_word_set(frame: &RiscvTrapFrameRef, offset: usize, value: usize) !{unsafe} {
+private fn trap_frame_word_set(frame: &RiscvTrapFrameRef, offset: usize, value: usize) {
     // The trap frame of this hart, which its handler alone uses.
     unsafe { *((frame.sp + offset) as *usize) = value; }
 }
 
 // Resume after the trapping instruction rather than re-executing it.
-private fn trap_frame_step_over(frame: &RiscvTrapFrameRef) !{unsafe} {
+private fn trap_frame_step_over(frame: &RiscvTrapFrameRef) {
     let sepc: usize = trap_frame_word(frame, offsetof(TrapFrame, sepc));
     trap_frame_word_set(frame, offsetof(TrapFrame, sepc), sepc + RISCV_INSN_BYTES);
 }
 
 // The Linux rv32 syscall convention (D11): number in a7, arguments in
 // a0..a2, result in a0.
-private fn trap_frame_user_syscall(frame: &RiscvTrapFrameRef) !{unsafe} {
+private fn trap_frame_user_syscall(frame: &RiscvTrapFrameRef) {
     let result: usize = riscv_user_syscall(
         trap_frame_word(frame, offsetof(TrapFrame, x17)),
         trap_frame_word(frame, offsetof(TrapFrame, x10)),
@@ -130,7 +130,7 @@ private fn trap_frame_user_syscall(frame: &RiscvTrapFrameRef) !{unsafe} {
 // Unsafe: the caller shows that `stack_top` is the top of a kernel stack that is its
 // own and that nothing runs on.
 unsafe fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize,
-                         user_tp: usize) -> usize !{unsafe} {
+                         user_tp: usize) -> usize {
     let frame_sp: usize = stack_top - RISCV_TRAP_FRAME_BYTES;
     let mut frame: RiscvTrapFrameRef = { frame_sp };
     let mut offset: usize = 0;
@@ -149,7 +149,7 @@ unsafe fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize,
 // frame address in a0, and the entry resumes from the address returned.
 //
 // Unsafe, with the next: only the entry calls them, with the frame that it saved.
-unsafe fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
+unsafe fn riscv_trap_exception(frame_sp: usize) -> usize {
     let mut frame: RiscvTrapFrameRef = { frame_sp };
     let scause: usize = trap_frame_word(&frame, offsetof(TrapFrame, scause));
     let from_user: bool =
@@ -187,7 +187,7 @@ unsafe fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
     return frame_sp;
 }
 
-unsafe fn riscv_trap_interrupt(frame_sp: usize) -> usize !{interrupt, unsafe} {
+unsafe fn riscv_trap_interrupt(frame_sp: usize) -> usize !{interrupt} {
     let mut frame: RiscvTrapFrameRef = { frame_sp };
     let scause: usize = trap_frame_word(&frame, offsetof(TrapFrame, scause));
     if (scause == SCAUSE_S_TIMER) {

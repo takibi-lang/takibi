@@ -18,7 +18,7 @@ use "kernel/lib/atomic_word.tkb";
 private let mut run_lock: AtomicWord;
 linear view RunGuard[lock: addr];
 
-fn run_lock_take() -> RunGuard[&run_lock] !{unsafe} {
+fn run_lock_take() -> RunGuard[&run_lock] {
     // One thread runs, so the lock is only a name.
     return unsafe { view RunGuard[&run_lock] };
 }
@@ -42,7 +42,7 @@ struct ProcessRecord {
 private let mut records: [ProcessRecord; 4];
 
 // The prototype has one process, in slot 1, whose generation names it.
-fn owner_enter(generation: usize @ p) -> Owner[p] !{unsafe} {
+fn owner_enter(generation: usize @ p) -> Owner[p] {
     // The one process of the test enters here.
     let mut owner: Owner[p] = unsafe { { generation } };
     return owner;
@@ -50,7 +50,7 @@ fn owner_enter(generation: usize @ p) -> Owner[p] !{unsafe} {
 
 fn owner_leave(owner: sink Owner[p]) {}
 
-fn record_of(owner: borrow Owner[p]) -> &mut ProcessRecord @ p !{unsafe} {
+fn record_of(owner: borrow Owner[p]) -> &mut ProcessRecord @ p {
     return &records[1];
 }
 
@@ -72,7 +72,7 @@ must_use variant PinResult {
     AlreadyPinned;
 }
 
-fn pin_take(owner: borrow Owner[p], cpu: usize) -> PinResult !{unsafe} {
+fn pin_take(owner: borrow Owner[p], cpu: usize) -> PinResult {
     let guard = run_lock_take();
     let fresh = pin_new(owner);
     let previous = place_put(guard, record_of(owner).pin, fresh);
@@ -103,7 +103,7 @@ must_use variant MigrateResult {
 }
 
 // Every migration -- scheduler, timer, affinity change -- passes here.
-fn migrate(owner: borrow Owner[p], cpu: usize) -> MigrateResult !{unsafe} {
+fn migrate(owner: borrow Owner[p], cpu: usize) -> MigrateResult {
     let guard = run_lock_take();
     let current = place_take(guard, record_of(owner).pin);
     match current {
@@ -134,7 +134,7 @@ fn set_affinity(slot: {0..<4 as usize}, cpu: usize) -> MigrateResult {
 }
 
 // Exit: the pin ends only with the evidence that the stack is gone.
-fn exit_release(owner: sink Owner[p]) -> bool !{unsafe} {
+fn exit_release(owner: sink Owner[p]) -> bool {
     let guard = run_lock_take();
     let current = place_take(guard, record_of(owner).pin);
     run_lock_give(guard);
@@ -154,7 +154,7 @@ fn report(name: *u8, ok: bool) {
     if (ok) { uart_puts(": ok\n"); } else { uart_puts(": WRONG\n"); }
 }
 
-fn app_main() !{unsafe} {
+fn app_main() {
     atomic_word_store(&records[1].generation, 1);
     atomic_word_store(&records[1].cpu, 0);
     // Action 1: the worker pins itself to CPU 2 and returns to user space.

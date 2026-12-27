@@ -202,7 +202,7 @@ fn xhci_transport_store(guard: borrow BlockDeviceGuard[&block_device_lock], v: X
 
 // The Command Ring's cursor after one command at `enq` (GitHub issue
 // #1395: the cursor is the XhciRing owner's own).
-fn xhci_cmd_advance(enq: usize, cycle: u32) !{unsafe} {
+fn xhci_cmd_advance(enq: usize, cycle: u32) {
     let mut next: usize = enq + 1;
     let mut cyc: u32 = cycle;
     let link_idx: usize = CMD_RING_TRBS - 1;
@@ -309,7 +309,7 @@ fn disk_io_ok(r: DiskIoResult) -> bool {
 // set EHB, or one nobody awaited yet (the Port Status Change of #187), left
 // EHB set and the next event silent: the RPi5 boot hung at the first child
 // exec after BusyBox od on 2026-10-20.
-fn xhci_irq_handler() !{interrupt, unsafe} {
+fn xhci_irq_handler() !{interrupt} {
     rp1_xhci_rt.iman = rp1_xhci_rt.iman | 1; // IMAN.IP write-1-to-clear
     rp1_xhci_op.usbsts = 1 << 3; // USBSTS.EINT write-1-to-clear
     interrupt_notify();
@@ -350,7 +350,7 @@ struct XhciEventSeen {
 }
 private let mut xhci_event_seen: XhciEventSeen;
 fn usb_await_event(guard: borrow BlockDeviceGuard[&block_device_lock], want: XhciEventWant,
-                   timeout_ms: usize) -> u32 !{unsafe} {
+                   timeout_ms: usize) -> u32 {
     for scan: usize in 0..<8 {
         let mut seen: bool = false;
         let mut dw0: u32 = 0;
@@ -412,7 +412,7 @@ fn usb_await_event(guard: borrow BlockDeviceGuard[&block_device_lock], want: Xhc
 // whose address and length come from one device span (GitHub issue #623).
 private fn usb_ctrl_xfer(guard: borrow BlockDeviceGuard[&block_device_lock], bm_request_type: u32, b_request: u32, w_value: u32,
                          w_index: u32, w_length: u32, buf_dma: Rp1DmaAddress,
-                         dir_in: bool) -> u32 !{unsafe} {
+                         dir_in: bool) -> u32 {
     let has_data: bool = w_length > 0;
 
     // A control TD is at most 3 TRBs (Setup + Data + Status); reserve
@@ -479,7 +479,7 @@ private fn usb_ctrl_xfer(guard: borrow BlockDeviceGuard[&block_device_lock], bm_
 // transfer outstanding. Returns the Transfer Event's status word.
 // Private for the same reason as usb_ctrl_xfer: an IN transfer is submitted
 // through usb_bulk_in, an OUT one through usb_bulk_out.
-private fn usb_bulk_xfer(guard: borrow BlockDeviceGuard[&block_device_lock], dir_in: bool, buf_dma: Rp1DmaAddress, length: u32) -> u32 !{unsafe} {
+private fn usb_bulk_xfer(guard: borrow BlockDeviceGuard[&block_device_lock], dir_in: bool, buf_dma: Rp1DmaAddress, length: u32) -> u32 {
     let mut ring: usize = XHCI_RING_BULK_OUT;
     let mut dci: usize = guarded_ref(guard, xhci_msc_device.bulk_out_dci);
     if (dir_in) {
@@ -550,7 +550,7 @@ private fn usb_bulk_xfer(guard: borrow BlockDeviceGuard[&block_device_lock], dir
 // `dequeue` is the pointer of a Set TR Dequeue Pointer command and `flags` its
 // Dequeue Cycle State; rp1_dma_none() and 0 for a command without one.
 fn xhci_run_command(guard: borrow BlockDeviceGuard[&block_device_lock], dequeue: Rp1DmaAddress,
-                    flags: {0..<16 as u32}, trb_type: u32, dci: usize) -> u32 !{unsafe} {
+                    flags: {0..<16 as u32}, trb_type: u32, dci: usize) -> u32 {
     let dci_u32: u32 = dci as u32;
     let slot_u32: u32 = guarded_ref(guard, xhci_msc_device.slot_id) as u32;
     let XhciRingCursor::Known(cursor) = xhci_ring_cursor(XHCI_RING_CMD) else {
@@ -577,7 +577,7 @@ fn xhci_run_command(guard: borrow BlockDeviceGuard[&block_device_lock], dequeue:
 // controller where to resume -- the ring's next free producer slot,
 // since this driver has already advanced past the TRB that failed.
 fn xhci_reset_endpoint(guard: borrow BlockDeviceGuard[&block_device_lock], dci: usize, next: Rp1DmaAddress,
-                       next_cycle: u32) !{unsafe} {
+                       next_cycle: u32) {
     xhci_run_command(guard, rp1_dma_none(), 0, 14, dci);
     xhci_run_command(guard, next, next_cycle & 1, 16, dci);
 }
@@ -588,7 +588,7 @@ fn xhci_reset_endpoint(guard: borrow BlockDeviceGuard[&block_device_lock], dci: 
 // split recovery: its Transfer Event handler resets the host endpoint as
 // soon as the STALL arrives; the class driver clears the device-side halt
 // afterward before retrying the transfer.
-fn xhci_recover_bulk_stall(guard: borrow BlockDeviceGuard[&block_device_lock], dir_in: bool, ep_addr: u32, dci: usize) !{unsafe} {
+fn xhci_recover_bulk_stall(guard: borrow BlockDeviceGuard[&block_device_lock], dir_in: bool, ep_addr: u32, dci: usize) {
     let mut ring: usize = XHCI_RING_BULK_OUT;
     if (dir_in) { ring = XHCI_RING_BULK_IN; }
     match xhci_ring_cursor(ring) {
@@ -750,7 +750,7 @@ must_use variant MscDataReceiveResult {
 }
 
 private fn msc_csw_receive_attempt(guard: borrow BlockDeviceGuard[&block_device_lock], remaining_stall_retries: usize, full_read: bool)
-        -> MscCommandResult !{unsafe} {
+        -> MscCommandResult {
     let mut status: u32 = 0;
     match msc_csw_receive_once(guard) {
         MscDataReceiveResult::Completed(word) => { status = word; }
@@ -814,7 +814,7 @@ private fn msc_csw_receive_attempt(guard: borrow BlockDeviceGuard[&block_device_
     }
 }
 
-private fn msc_read_csw(guard: borrow BlockDeviceGuard[&block_device_lock]) -> MscCommandResult !{unsafe} {
+private fn msc_read_csw(guard: borrow BlockDeviceGuard[&block_device_lock]) -> MscCommandResult {
     return msc_csw_receive_attempt(guard, 8, false);
 }
 
@@ -878,7 +878,7 @@ fn msc_run_command(guard: borrow BlockDeviceGuard[&block_device_lock], cbw: sink
 // own proven Steps 5-10 (see that file's header comment for the full
 // investigation history behind every constant/mask below). ------------
 
-fn xhci_halt_and_reset(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bool !{unsafe} {
+fn xhci_halt_and_reset(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bool {
     let usbcmd_before: u32 = rp1_xhci_op.usbcmd;
     rp1_xhci_op.usbcmd = usbcmd_before & 0xFFFFFFFE;
 
@@ -918,7 +918,7 @@ fn xhci_halt_and_reset(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bo
     return hcrst_confirmed;
 }
 
-fn xhci_setup_rings_and_start(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bool !{unsafe} {
+fn xhci_setup_rings_and_start(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bool {
     // RP1 bus masters reach system RAM only at PCI 0x10_00000000 +
     // cpu_phys (BCM2712's own device tree), not raw cpu_phys.
     pcie2_dma_inbound_setup();
@@ -1026,7 +1026,7 @@ private inline fn xhci_dcbaa_enabled(slot: {1..<65 as usize} @ s,
 }
 
 private fn xhci_enable_slot(guard: borrow BlockDeviceGuard[&block_device_lock])
-        -> XhciAddressOutcome !{unsafe} {
+        -> XhciAddressOutcome {
     // Enable Slot, Cycle=1, at the Command Ring's first TRB. Written here
     // with its doorbell (GitHub issue #783), not at controller start: the
     // controller reads a command TRB only after the doorbell.
@@ -1071,7 +1071,7 @@ private fn xhci_dcbaa_abandon_published(published: sink XhciDcbaaPublished[s, g]
 
 private fn xhci_submit_address(guard: borrow BlockDeviceGuard[&block_device_lock],
         slot: {1..<65 as usize} @ s, generation: usize @ g,
-        published: sink XhciDcbaaPublished[s, g], input_ctx_dma: Rp1DmaAddress) -> u32 !{unsafe} {
+        published: sink XhciDcbaaPublished[s, g], input_ctx_dma: Rp1DmaAddress) -> u32 {
     let mut address_device: Trb = xhci_trb_address(
         input_ctx_dma, 0, 0, (1 | (11 << 10) | (slot << 24)) as u32);
     let mut td: [Trb; 3];
@@ -1084,7 +1084,7 @@ private fn xhci_submit_address(guard: borrow BlockDeviceGuard[&block_device_lock
 
 must_use variant XhciPortReset { Failed; Ready(u32); }
 
-private inline fn xhci_address_port_reset() -> XhciPortReset !{unsafe} {
+private inline fn xhci_address_port_reset() -> XhciPortReset {
     // Slot Context: Route String=0 (root-port-attached), Speed = the
     // value PORTSC3 itself reports (bits 13:10), Context Entries=1,
     // Root Hub Port Number=3 (usbhost0 port 3, this project's only ever
@@ -1154,7 +1154,7 @@ private inline fn xhci_address_port_reset() -> XhciPortReset !{unsafe} {
 // device back in the Default state a port reset produces.
 private fn xhci_address_device(guard: borrow BlockDeviceGuard[&block_device_lock],
         slot: {1..<65 as usize} @ s, generation: usize @ g,
-        enabled: sink XhciDcbaaEnabled[s, g]) -> XhciAddressOutcome !{unsafe} {
+        enabled: sink XhciDcbaaEnabled[s, g]) -> XhciAddressOutcome {
     // The output context remains owned by the controller's session, even
     // if this Address command is never submitted or does not complete.
     let XhciBusAddress::Known(device_ctx_dma) = xhci_output_start(guard) else {
@@ -1291,7 +1291,7 @@ fn xhci_configure(guard: borrow BlockDeviceGuard[&block_device_lock]) -> XhciCon
 // rejects out_num*2-1 as a possible underflow.
 fn xhci_configure_endpoint(guard: borrow BlockDeviceGuard[&block_device_lock], in_num: {1..<16 as usize},
                            out_num: {1..<16 as usize})
-        -> XhciConfigureOutcome !{unsafe} {
+        -> XhciConfigureOutcome {
     let in_idx: usize = in_num * 2;
     let out_idx: usize = out_num * 2 - 1;
     let mut max_idx: usize = in_idx;
@@ -1760,24 +1760,24 @@ fn disk_write_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector
 // address and length both come from one span that dma_device_span proved
 // inside its allocation; RP1's bus translation is applied here, once.
 fn usb_ctrl_in(guard: borrow BlockDeviceGuard[&block_device_lock], bm_request_type: u32, b_request: u32, w_value: u32,
-               w_index: u32, span: borrow DmaDeviceSpan) -> u32 !{unsafe} {
+               w_index: u32, span: borrow DmaDeviceSpan) -> u32 {
     let mut bus: Rp1DmaAddress = rp1_span_bus_address(span);
     return usb_ctrl_xfer(guard, bm_request_type, b_request, w_value, w_index,
                          dma_span_length(span) as u32, bus, true);
 }
 
 fn usb_ctrl_no_data(guard: borrow BlockDeviceGuard[&block_device_lock], bm_request_type: u32, b_request: u32, w_value: u32,
-                    w_index: u32) -> u32 !{unsafe} {
+                    w_index: u32) -> u32 {
     return usb_ctrl_xfer(guard, bm_request_type, b_request, w_value, w_index,
                          0, rp1_dma_none(), false);
 }
 
-fn usb_bulk_in(guard: borrow BlockDeviceGuard[&block_device_lock], span: borrow DmaDeviceSpan) -> u32 !{unsafe} {
+fn usb_bulk_in(guard: borrow BlockDeviceGuard[&block_device_lock], span: borrow DmaDeviceSpan) -> u32 {
     let mut bus: Rp1DmaAddress = rp1_span_bus_address(span);
     return usb_bulk_xfer(guard, true, bus, dma_span_length(span) as u32);
 }
 
-fn usb_bulk_out(guard: borrow BlockDeviceGuard[&block_device_lock], span: borrow DmaDeviceSpan) -> u32 !{unsafe} {
+fn usb_bulk_out(guard: borrow BlockDeviceGuard[&block_device_lock], span: borrow DmaDeviceSpan) -> u32 {
     let mut bus: Rp1DmaAddress = rp1_span_bus_address(span);
     return usb_bulk_xfer(guard, false, bus, dma_span_length(span) as u32) >> 24;
 }

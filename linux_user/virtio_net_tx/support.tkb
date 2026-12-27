@@ -14,7 +14,7 @@ use "kernel/drivers/virtio_net_line.tkb";
 struct FakeRegisters { words: [i32; 128]; }
 private region let mut fake_regs: [FakeRegisters; 1];
 let mut fake_regs_address: AtomicWord;
-fn fake_registers() -> *FakeRegisters !{unsafe} {
+fn fake_registers() -> *FakeRegisters {
     return unsafe { atomic_word_load(&fake_regs_address) as *FakeRegisters };
 }
 fn fake_registers_claim() -> usize {
@@ -30,13 +30,13 @@ fn fake_registers_claim() -> usize {
 }
 // The avail ring that queue_driver_low/high (0x90, 0x94) name.
 let mut virtio_fixture_avail: [AtomicWord; 2];
-fn virtio_fixture_note_avail(queue: {0..<2 as usize}) !{unsafe} {
+fn virtio_fixture_note_avail(queue: {0..<2 as usize}) {
     let registers: *FakeRegisters = fake_registers();
     let low: u32 = unsafe { registers.words[36] } as u32;
     let high: u32 = unsafe { registers.words[37] } as u32;
     atomic_word_store(&virtio_fixture_avail[queue], (((high as u64) << 32) | (low as u64)) as usize);
 }
-fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex !{unsafe} {
+fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex {
     let ring: *VirtqAvail = unsafe { atomic_word_load(&virtio_fixture_avail[queue]) as *VirtqAvail };
     return unsafe { ring.idx } as VirtioRingIndex;
 }
@@ -85,7 +85,7 @@ fn check(ok: bool, label: *u8) {
     }
 }
 
-fn tx_used() -> *VirtqUsedRing !{unsafe} {
+fn tx_used() -> *VirtqUsedRing {
     return unsafe { atomic_word_load(&virtio_net_used_addr[1]) as *VirtqUsedRing };
 }
 
@@ -116,7 +116,7 @@ fn packet_tx_used(p: borrow NetPacket[pb, po, net]) -> VirtioRingIndex {
     let mut v: VirtioNetShadows = virtio_net_packet_shadows(p); return v.tx_used_seen;
 }
 
-fn workload_profile_interrupt_wait() !{unsafe, may_block} {
+fn workload_profile_interrupt_wait() !{may_block} {
     check(atomic_word_load(&fixture_preempt_depth) == 0, "completion wait retained preemption span");
     check(task_mutex_is_held(&block_device_lock) == false, "completion wait retained queue guard");
     atomic_word_fetch_add(&waits, 1);
@@ -131,7 +131,7 @@ fn workload_profile_interrupt_wait() !{unsafe, may_block} {
     }
 }
 
-fn reset_clock(completion: i64, step: i64, seen: VirtioRingIndex) !{unsafe} {
+fn reset_clock(completion: i64, step: i64, seen: VirtioRingIndex) {
     atomic_word_store(&fake_now, 0); atomic_word_store(&done_at, completion as usize);
     atomic_word_store(&wake_ticks, step as usize); atomic_word_store(&waits, 0);
     atomic_word_store(&fixture_tx_seen, (seen as u16) as usize);
@@ -152,12 +152,12 @@ fn expect_unconfirmed(seen: VirtioRingIndex) !{may_block} {
     }
 }
 
-fn receive(ready: sink NetRxCanAcquire[net]) -> NetRxAcquire[net] !{unsafe} {
+fn receive(ready: sink NetRxCanAcquire[net]) -> NetRxAcquire[net] {
     return receive_id(ready, 0);
 }
 
 // The device's used entry naming RX descriptor `id`.
-fn receive_id(ready: sink NetRxCanAcquire[net], id: u32) -> NetRxAcquire[net] !{unsafe} {
+fn receive_id(ready: sink NetRxCanAcquire[net], id: u32) -> NetRxAcquire[net] {
     let used: *VirtqUsedRing = unsafe { atomic_word_load(&virtio_net_used_addr[0]) as *VirtqUsedRing };
     let seen: VirtioRingIndex = rx_used(ready);
     let slot: {0..<8 as usize} = (((seen as u16) as usize) % 8) as {0..<8 as usize};
@@ -173,7 +173,7 @@ fn receive_id(ready: sink NetRxCanAcquire[net], id: u32) -> NetRxAcquire[net] !{
 // A real held device guard must cause one-shot RX refusal without
 // changing the capability, pending indication or pool ownership. The same
 // used entry must drain after release, without another device event.
-fn queue_contention_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{unsafe, may_block} {
+fn queue_contention_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{may_block} {
     let mut before: VirtioNetShadows = virtio_net_shadows(ready);
     let free_before: usize = virtio_pkt_free_index();
     let out_before: usize = virtio_pkt_out_count();
@@ -216,7 +216,7 @@ fn queue_contention_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[ne
 // #740: the boundary where the pool is empty at acquire. The fixture takes
 // every Free buffer out of the pool, so the acquire's refill finds none and
 // descriptor 0 stays empty; the release of the packet refills it.
-fn drain_pool_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{unsafe} {
+fn drain_pool_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] {
     let a: usize = virtio_pkt_free_index();
     let Place::Full(held_a) = virtio_pkt_take(a) else {
         Place::Empty => { check(false, "no first Free buffer"); return ready; }
@@ -247,7 +247,7 @@ fn drain_pool_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{u
 
 // Deferred refill can retry after the existing timer-style wake without
 // another device completion. Progress still requires a retry and a free lock.
-fn drain_pool_busy_release_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{unsafe, may_block} {
+fn drain_pool_busy_release_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{may_block} {
     let a: usize = virtio_pkt_free_index();
     let Place::Full(held_a) = virtio_pkt_take(a) else {
         Place::Empty => { check(false, "no first Free buffer"); return ready; }
@@ -304,7 +304,7 @@ fn drain_pool_busy_release_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcq
 // release: the reply's completion (net_tx_complete). net_transmit_ready's
 // refill cannot meet an empty descriptor today: the one RX capability it
 // needs comes back only by a release or reply, and either refills first.
-fn drain_pool_tx_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{unsafe, may_block} {
+fn drain_pool_tx_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{may_block} {
     let a: usize = virtio_pkt_free_index();
     let Place::Full(held_a) = virtio_pkt_take(a) else {
         Place::Empty => { check(false, "no first Free buffer"); return ready; }
@@ -338,7 +338,7 @@ fn drain_pool_tx_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] 
 // kept and a second keep is refused at the reserve and sent as a plain
 // transmit. The kept buffer is resent from its slot and stays Kept; its
 // off-turn free touches no descriptor.
-fn tx_keep_case(ready: sink NetRxCanAcquire[net], packet: borrow &mut Packet) -> NetRxCanAcquire[net] !{unsafe, may_block} {
+fn tx_keep_case(ready: sink NetRxCanAcquire[net], packet: borrow &mut Packet) -> NetRxCanAcquire[net] !{may_block} {
     check(virtio_pkt_out_count() == 0, "nothing kept before the keep case");
     let slot: usize = net_tx_keep_slot();
     check(slot != NET_KEPT_NONE, "the first keep passes the reserve");
@@ -408,7 +408,7 @@ fn send_timeout_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool,
     return net_transmit_ready(ready, packet.bytes as []u8, 64);
 }
 
-fn virtio_fixture_attach_registers(phase: borrow BootPhase[boot], address: usize) !{unsafe} {
+fn virtio_fixture_attach_registers(phase: borrow BootPhase[boot], address: usize) {
     match virtio_mmio_attach(phase, VirtioDevice::Net,
             unsafe { region_bytes_assume(address, 128 * 4) }, address as i32) {
         IoAttach::Attached => {}
@@ -416,7 +416,7 @@ fn virtio_fixture_attach_registers(phase: borrow BootPhase[boot], address: usize
     }
 }
 
-fn run_driver_case(reply_timeout: bool) !{unsafe, may_block} {
+fn run_driver_case(reply_timeout: bool) !{may_block} {
     let address: usize = fake_registers_claim();
     check(address > 0 && address < 0x80000000, "native fake MMIO must fit the legacy i32 base");
     let phase = boot_phase_mint();
@@ -435,7 +435,7 @@ fn run_driver_case(reply_timeout: bool) !{unsafe, may_block} {
     }
 }
 
-fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !{may_block, unsafe} {
+fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !{may_block} {
     let mut packet: Packet;
     zero_fill(&packet);
     let ready = queue_contention_case(ready);
@@ -540,6 +540,6 @@ fn boot_once_unwritten_stop() {
 fn task_mutex_wake(address: usize) {}
 // #1586: the kernel's sleeping acquire; this harness has no task to sleep.
 fn task_mutex_acquire(m: &TaskMutex @ id)
-        !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
+        !{locks, may_block, acquires_lock_30_connection} borrows(m) {
     task_mutex_spin(m, 0);
 }
