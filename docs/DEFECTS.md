@@ -111,9 +111,9 @@ every total and trend below leaves them out.
 | type system | 555 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 853 |
+| build check | 854 |
 | test | 743 |
-| none | 655 |
+| none | 654 |
 
 ## Trends by month (counted rows)
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 289 | 22 | 13 | 303 | 364 | 171 | 1162 |
+| 2026-12 | 289 | 22 | 13 | 304 | 364 | 170 | 1162 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1129,6 +1129,6 @@ every total and trend below leaves them out.
 | D5341 | 2026-12-27 | tooling | the riscv32 lanes' hart dump reads stimecmp by stepping each hart; a hart asleep in wfi never finishes the step, so gdb ran into its 30 s limit and subprocess.run's TimeoutExpired was reported without the registers and globals gdb had printed | test | #2131 |
 | D5342 | 2026-12-27 | worker-slip | a worker booted QEMU for an experiment while its own gate script ran a lane in the same worktree; riscv32-core-qemu refused the second lane chain | build check | #2131 |
 | D5343 | 2026-12-27 | tooling | the sleepers lane types its script only when what it has read ends with the shell prompt; on a loaded host one read held the prompt and the kernel's 'interactive shell: uart blocked' line, the runner never typed, and the lane failed after 60 s of silence | test | #2154 |
-| D5344 | 2026-12-27 | tooling | check_flag_guarded_fields.py and check_slot_pool_entries.py use close to the 2000 ms member CPU budget of langcheck; on a loaded host they exceeded it (2195 ms, 2052 ms) and the lane was red | none | - |
+| D5344 | 2026-12-27 | tooling | check_slot_pool_entries.py and check_flag_guarded_fields.py walked kernel/ through a loop variable and read kernel/build, where the riscv32 controls leave planted copies; in a worktree with that output they exceeded the 2000 ms member CPU budget of langcheck on a loaded host and the lane was red | build check | #1686 |
 | D5345 | 2026-12-27 | other | one control of riscv32-kernel-qemu-controls ('a stack slot with no leaf table') did not exit within 10 s once; the cause is not known, and the hart dump of that run had no answer | none | #2131 |
 | D5346 | 2026-12-27 | tooling | the self-check added to the sleepers runner wrote two kernel lines as one literal, which check_kernel_log_expectations reads as a line that the kernel must emit; langcheck was red | build check | #2154 |
