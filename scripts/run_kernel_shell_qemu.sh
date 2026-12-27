@@ -120,8 +120,12 @@ if [ -n "${TAKIBI_LOAD_BOOT_DIR:-}" ]; then
     . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
     ELF="$(kernel_elf_snapshot_for_load "$ELF" "$TAKIBI_LOAD_BOOT_DIR")"
 fi
+# GitHub issue #2656: a person at this shell, and the canaries that boot
+# through it, get the host's date; scripts/qemu.sh's fixed default is
+# for the lanes that compare output.
 QEMU_COMMAND=(
     "$REPO_ROOT/scripts/qemu.sh" -name debug-threads=on \
+    -rtc base=utc \
     -machine virt -cpu cortex-a76 -smp "$QEMU_SMP" -m 1024 -display none -monitor none \
     -qmp "unix:$QMP_SOCKET,server=on,wait=off" \
     -chardev "socket,id=debug_uart,host=127.0.0.1,port=$QEMU_SERIAL_PORT,server=on,wait=off" \

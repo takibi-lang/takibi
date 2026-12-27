@@ -8,6 +8,7 @@ use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
 use "kernel/init/secondary_boot.tkb";
 use "kernel/kernel/random.tkb";
+use "kernel/lib/wall_clock.tkb";
 
 // GitHub issue #237: QEMU `virt`'s own guest-visible PSCI conduit is HVC,
 // not RPi5's real-firmware SMC -- confirmed by dumping this machine's
@@ -153,6 +154,13 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
             kernel_boot_log(" block_base_bytes=");
             uart_put_udec(virtio_blk_base_get() as usize);
             kernel_boot_log("\n");
+            // GitHub issue #2656: which date this boot starts at, by
+            // source only; the date is the runner's -rtc base.
+            if (wall_clock_epoch_from_rtc()) {
+                kernel_boot_log("rtc: source=dtb\n");
+            } else {
+                kernel_boot_log("rtc: source=fixed\n");
+            }
         }
     }
 

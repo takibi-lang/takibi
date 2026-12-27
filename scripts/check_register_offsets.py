@@ -49,6 +49,9 @@ SOURCES = {
     "gicv2": ("spec", "ARM IHI 0048B, GICv2 Architecture Specification, "
               "4.1.2 (distributor) and 4.1.3 (CPU interface) register maps"),
     "pl011": ("spec", "ARM DDI 0183, PrimeCell UART (PL011) TRM, 3.2 summary"),
+    # GitHub issue #2656: QEMU virt's RTC, read once at boot.
+    "pl031": ("spec", "ARM DDI 0224, PrimeCell Real Time Clock (PL031) TRM, "
+              "register summary (RTCDR 0x00, RTCCR 0x0C)"),
     # GitHub issue #1553: the riscv32 bare-metal hello's two blocks.
     "ns16550": ("spec", "TI PC16550D UART datasheet (SNLS378), Table 2 "
                 "register summary: RBR/THR at 0, IER at 1, IIR at 2, LSR at 5 (byte registers; "
@@ -132,6 +135,9 @@ TABLES = {
     "Pl011Regs": {name: (offset, None, "pl011") for name, offset in {
         "dr": 0x00, "fr": 0x18, "ibrd": 0x24, "fbrd": 0x28, "lcrh": 0x2C,
         "cr": 0x30, "ifls": 0x34, "imsc": 0x38, "mis": 0x40, "icr": 0x44,
+    }.items()},
+    "Pl031Regs": {name: (offset, None, "pl031") for name, offset in {
+        "dr": 0x00, "cr": 0x0C,
     }.items()},
     "Ns16550Regs": {
         "data": (0x00, None, "ns16550"),

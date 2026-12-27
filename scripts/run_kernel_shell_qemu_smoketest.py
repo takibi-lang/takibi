@@ -46,12 +46,20 @@ HTTPD_PROCESS = b"/bin/httpd -f -p 8080 -h"
 # /proc/takibi/fan and /proc/takibi/thermal render "none"; (#1827) nor a
 # tachometer, so /proc/takibi/fan_rpm does too; (#2322) nor a firmware that
 # sets the clock, so /proc/takibi/clock does too.
+# GitHub issue #2656: the same command then asks BusyBox for the date.
+# This runner boots through the interactive shell, which gives the guest
+# the host's date (-rtc base=utc), so the answer is the host's time, not
+# the fixed 1700000000 a lane that compares output keeps.
+DATE_RESULT = b"__KERNELSH_DATE__"
 COMMAND_LINE = (b"x=; ls -1 --color=never /proc/takibi; cat /proc/takibi/security "
                 b"/proc/takibi/fan /proc/takibi/thermal /proc/takibi/fan_rpm "
                 b"/proc/takibi/clock; echo " +
-                typed_marker(COMMAND_RESULT) + b"\n")
+                typed_marker(COMMAND_RESULT) +
+                b"; busybox date +%s; echo " +
+                typed_marker(DATE_RESULT) + b"\n")
 COMMAND_OUTPUT = (b"\nclock\nfan\nfan_rpm\nprofile\nsecurity\nthermal\n" + b"none\n" * 5 + COMMAND_RESULT +
                   b"\n")
+DATE_OUTPUT = re.compile(rb"\n([0-9]{9,11})\n" + DATE_RESULT + rb"\n")
 # The kernel writes its workload evidence to the same UART whenever it is due,
 # so a line of it can land inside a command's output on a slow host (#856).
 WORKLOAD_LINE = re.compile(rb"workload: [^\n]*\n")
@@ -157,6 +165,24 @@ def command_answered(normalized):
     return COMMAND_OUTPUT in WORKLOAD_LINE.sub(b"", normalized)
 
 
+def guest_date_problem(uart, host_now):
+    """Why the guest's date is not the host's, or None (GitHub issue #2656).
+
+    The window is wide on purpose: the guest read the host's date at
+    boot, and this checks after the whole smoke, which a slow host
+    stretches. What it refuses is the fixed epoch and its neighbours,
+    years away from any host this runs on.
+    """
+    match = DATE_OUTPUT.search(WORKLOAD_LINE.sub(b"", uart))
+    if match is None:
+        return "UART transcript missed the guest date"
+    guest = int(match.group(1))
+    if guest < host_now - 3600 or guest > host_now + 300:
+        return (f"guest date {guest} is not the host's "
+                f"({host_now:.0f} at the check)")
+    return None
+
+
 def verify_uart_transcript(pid, terminal_transcript, stop_marker, command):
     path_bytes = TRANSCRIPT_PATH.encode()
     for marker, description in (
@@ -183,6 +209,9 @@ def verify_uart_transcript(pid, terminal_transcript, stop_marker, command):
     )
     if not command_answered(uart):
         fail(pid, terminal_transcript, "UART transcript missed post-resume shell output")
+    problem = guest_date_problem(uart, time.time())
+    if problem is not None:
+        fail(pid, terminal_transcript, problem)
     if command == INIT_EXIT:
         required += ((INIT_RESTART_MARKER, "PID 1 running the exec'd image"),)
     for marker, description in required:

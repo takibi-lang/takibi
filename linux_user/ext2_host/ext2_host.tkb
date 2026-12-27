@@ -774,6 +774,15 @@ private fn host_driver_mount_controls(device: KernelBlockDevice) -> bool !{unsaf
     return ordinary && primed && fallback && faults == 1 && invalid;
 }
 
+// kernel/lib/boot_once.tkb's refusal, reached through wall_clock.tkb's
+// epoch cell (GitHub issue #2656): this program never writes it, and
+// wall_clock_epoch answers the fixed epoch without reading the cell, so
+// reaching here is the same broken invariant the kernel stops on.
+fn boot_once_unwritten_stop() !{unsafe} {
+    uart_puts("ext2-host: boot once read before its boot write\n");
+    linux_exit(86);
+}
+
 fn app_main() !{unsafe} {
     ram_disk_backing_claim();
     host_backing_claim();

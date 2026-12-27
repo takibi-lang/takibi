@@ -430,7 +430,9 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # the block cache, and the address mint drivers/dma_address.tkb, whose RP1
 # functions only RPi5 calls -- are checked on RPi5, and the page allocator's QEMU-only
 # discontiguous probe and virtio block capacity keep page.tkb and
-# virtio_blk.tkb on QEMU's list.
+# virtio_blk.tkb on QEMU's list. lib/wall_clock.tkb is there too: only
+# QEMU's device map sets its epoch from an RTC (#2656), so on RPi5 the
+# setter and the boot log's source question have no caller.
 #
 # KERNEL_UNUSED_EXEMPT, with the reason each is not checked:
 # - arch/arm64/kernel/el0_{getcpu,read,clock,affinity,termios}.tkb: syscall contracts compiled and
@@ -623,7 +625,6 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/pipe.tkb \
 	kernel/kernel/pool_lock_wait.tkb \
 	kernel/lib/slot_pool_wait.tkb \
-	kernel/lib/wall_clock.tkb \
 	kernel/kernel/pool_contention_evidence.tkb \
 	kernel/kernel/pool_walk_contention_evidence.tkb \
 	kernel/kernel/process.tkb \
@@ -717,6 +718,8 @@ KERNEL_UNUSED_CHECKED_QEMU := \
 	kernel/platform/qemu/mmu_layout.tkb \
 	kernel/platform/qemu/timer_irq.tkb \
 	kernel/platform/qemu/device_map.tkb \
+	kernel/drivers/rtc/pl031.tkb \
+	kernel/lib/wall_clock.tkb \
 	kernel/platform/qemu/uart.tkb
 KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/drivers/net/gem_tx_wait.tkb \

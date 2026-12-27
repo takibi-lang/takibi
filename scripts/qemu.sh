@@ -8,14 +8,28 @@
 set -euo pipefail
 
 smp=1
+rtc_given=0
 prev=
 for arg in "$@"; do
     if [ "$prev" = "-smp" ]; then
         smp="${arg%%,*}"
         smp="${smp#cpus=}"
     fi
+    if [ "$arg" = "-rtc" ]; then
+        rtc_given=1
+    fi
     prev="$arg"
 done
+# GitHub issue #2656: the guest reads its date from the machine's RTC at
+# boot, so the date is the runner's to give. The default is the fixed
+# epoch the kernel used before it read an RTC (1700000000), on the
+# virtual clock, so every lane keeps the date its views were written
+# against; a runner that wants another date passes its own -rtc, as the
+# interactive shell does with the host's.
+rtc_args=()
+if [ "$rtc_given" = 0 ]; then
+    rtc_args=(-rtc base=2023-11-14T22:13:20,clock=vm)
+fi
 
 . "$(dirname "$0")/vcpu_lease.sh"
 held="$(resource_lease_vcpu_held)"
@@ -38,8 +52,8 @@ qemu_lane_owner_claim || exit 1
 # a page fault stops a vCPU for hundreds of milliseconds of guest time.
 no_thp="$(dirname "$0")/exec_without_thp.py"
 case "${TAKIBI_QEMU_ARCH:-aarch64}" in
-    aarch64) exec python3 "$no_thp" qemu-system-aarch64 -global virtio-mmio.force-legacy=false "$@" ;;
-    riscv32) exec python3 "$no_thp" qemu-system-riscv32 -global virtio-mmio.force-legacy=false "$@" ;;
+    aarch64) exec python3 "$no_thp" qemu-system-aarch64 -global virtio-mmio.force-legacy=false "${rtc_args[@]}" "$@" ;;
+    riscv32) exec python3 "$no_thp" qemu-system-riscv32 -global virtio-mmio.force-legacy=false "${rtc_args[@]}" "$@" ;;
     *) echo "error: TAKIBI_QEMU_ARCH=${TAKIBI_QEMU_ARCH} is not aarch64 or riscv32" >&2
        exit 2 ;;
 esac

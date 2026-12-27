@@ -5,7 +5,10 @@
 // registers through them; nothing else here is meant to grow.
 
 use "kernel/drivers/serial/pl011.tkb";
+use "kernel/drivers/rtc/pl031.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/lib/wall_clock.tkb";
 use "kernel/platform/qemu/fan_absent.tkb";
 
 // QEMU `virt` puts its PL011 here; the bootstrap console uses it until the
@@ -141,6 +144,61 @@ fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: usize)
     return QemuVirtioDtbResult::Invalid;
 }
 
+must_use variant QemuRtcResult {
+    // A description this kernel does not accept, as for the other devices.
+    Invalid;
+    // No RTC, or a reading before the fixed epoch: the fixed epoch stands
+    // (kernel/lib/wall_clock.tkb), and boot goes on.
+    Absent;
+    Applied;
+}
+
+// GitHub issue #2656: the date at boot. QEMU virt's PL031, found through
+// the device tree as the UART is, read once; the wall clock's epoch is
+// its seconds less the uptime at the read. Written under the BootPhase
+// token, before other CPUs and processes run, so no reader needs a lock.
+fn qemu_rtc_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: usize)
+        -> QemuRtcResult !{unsafe} {
+    match fdt_find_compatible_reg(dtb, bs"arm,pl031") {
+        FdtDeviceRegionResult::Invalid => {
+            return QemuRtcResult::Invalid;
+        }
+        FdtDeviceRegionResult::NotFound => {
+            return QemuRtcResult::Absent;
+        }
+        FdtDeviceRegionResult::Found(region) => {
+            // The window must cover the device's page, as the other
+            // device windows here are whole pages of the machine map.
+            if ((region.base & 0xFFF) != 0 || region.size < 0x1000 ||
+                region.base > ~(0 as usize) - 0xFFF) {
+                return QemuRtcResult::Invalid;
+            }
+            let RegionBytes::Assumed(window) = region_bytes_assume(
+                region.base, region.size) else {};
+            match io_handle_attach(&pl031, window) {
+                IoAttach::TooSmall => {
+                    return QemuRtcResult::Invalid;
+                }
+                IoAttach::Attached => {}
+            }
+            let reading: u64 = pl031_seconds() as u64;
+            if (reading < WALL_CLOCK_EPOCH) {
+                return QemuRtcResult::Absent;
+            }
+            let frequency: u64 = counter_frequency();
+            if (frequency == 0) {
+                return QemuRtcResult::Absent;
+            }
+            let uptime: u64 = counter_read() / frequency;
+            if (reading < uptime) {
+                return QemuRtcResult::Absent;
+            }
+            wall_clock_epoch_set(phase, reading - uptime);
+            return QemuRtcResult::Applied;
+        }
+    }
+}
+
 fn qemu_boot_devices_apply_dtb(phase: borrow BootPhase[boot]) -> QemuBootDevicesResult !{unsafe} {
     let dtb: usize = boot_dtb_address_read();
     match fdt_find_compatible_reg(dtb, bs"arm,pl011") {
@@ -218,6 +276,13 @@ fn qemu_boot_devices_apply_dtb(phase: borrow BootPhase[boot]) -> QemuBootDevices
                                             return QemuBootDevicesResult::Invalid;
                                         }
                                         QemuVirtioDtbResult::Applied => { }
+                                    }
+                                    match qemu_rtc_apply_boot_dtb(phase, dtb) {
+                                        QemuRtcResult::Invalid => {
+                                            return QemuBootDevicesResult::Invalid;
+                                        }
+                                        QemuRtcResult::Absent => { }
+                                        QemuRtcResult::Applied => { }
                                     }
                                     match qemu_uart_attach_window(phase, region.base, region.size) {
                                         QemuAttach::Attached => {}

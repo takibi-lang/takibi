@@ -1,0 +1,41 @@
+// The ARM PrimeCell PL031 real-time clock (GitHub issue #2656), as QEMU's
+// virt machine presents it: one data register of seconds since 1970,
+// read once at boot to set the wall clock's epoch
+// (kernel/lib/wall_clock.tkb). Nothing here sets the clock or takes its
+// interrupt; clock_settime is the second slice of #2656 and needs no
+// register write either. The platform's device map attaches the handle
+// below to the window the boot DTB described, as it does the UART's;
+// turning an address into a device window is that file's mint alone
+// (GitHub issue #637).
+//
+// Current limitations (2026-12-27):
+// - ONE DEVICE, READ ONCE. The handle is a global the device map
+//   attaches during boot, before other CPUs run, and the one read
+//   follows in the same boot step; nothing serialises a later caller,
+//   and there is none. A read before the attach faults on the
+//   unattached handle, as the UART's would.
+// - THE SECONDS ARE THE DEVICE'S WORD. A PL031 counts in 32 bits, so a
+//   date past 2106 wraps; the caller refuses a reading before the fixed
+//   epoch, which is also what a wrapped or never-set clock gives.
+
+// The register block, at the offsets this driver uses (ARM DDI 0224).
+// Reached only through an IoHandle(Pl031Regs): every access is volatile
+// and none is a raw pointer (GitHub issue #637).
+io struct Pl031Regs {
+    dr: u32 at 0x00;
+    cr: u32 at 0x0C;
+}
+
+// The clock's registers, attached by the platform's device map.
+let mut pl031: IoHandle(Pl031Regs);
+
+// Seconds since 1970, as the device counts them. CR bit 0 enables the
+// counter: firmware or the machine may already have set it, and a
+// stopped counter would answer its load value for ever, so set it if it
+// is clear, as Linux's rtc-pl031 probe does.
+fn pl031_seconds() -> u32 {
+    if ((pl031.cr & 1) == 0) {
+        pl031.cr = pl031.cr | 1;
+    }
+    return pl031.dr;
+}
