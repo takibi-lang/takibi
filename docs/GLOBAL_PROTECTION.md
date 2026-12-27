@@ -30,9 +30,10 @@ of `kernel/RAW_MINT_FILES`. The build check fixes what the `unsafe` asserts, on
 every platform: the exact text of the file, its uses, the order of
 the writes around the step that turns the MMU on, the layout of the handoff,
 the callers, and the assembly that publishes it. The riscv32 core runs one
-hart: there `core_start` is the one caller of the initializer, no assembly
-names it or the secondary activation, and the publication is a bare return
-(#2418); a second hart needs a new review of this rule. This does not prove
+hart: there `kernel_platform_boot_start` is the one caller of the
+initializer, no assembly names it or the secondary activation, and the
+publication is a bare return (#2418); a second hart needs a new review of this
+rule. This does not prove
 cache visibility or the physical order of CPU startup.
 
 ## Format, version 4

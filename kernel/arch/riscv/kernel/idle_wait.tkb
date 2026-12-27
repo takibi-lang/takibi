@@ -1,0 +1,19 @@
+use "kernel/printk/log.tkb";
+
+// How an idle hart waits (kernel/kernel/idle.tkb): interrupt_wait, not wfi. An
+// interrupt that lands after the loop's look at the process table and before a
+// plain wfi leaves the hart asleep with work to do, until the next tick. Every
+// trap return sets this hart's event (event_wait.tkb), so the wait returns at
+// once when anything ran since the look.
+inline fn idle_wait() {
+    interrupt_wait();
+}
+
+// What hart 0 does once at the end of its boot, before the idle loop (GitHub
+// issue #2581). From here a logged byte is queued, and the UART's interrupt
+// sends what does not fit at once. Not before: the boot runs with interrupts
+// masked, and the idle loop is what opens them, so a byte queued earlier would
+// wait for the end of the boot, or for ever if the boot stops.
+inline fn idle_boot_end() !{unsafe} {
+    kernel_log_tx_activate();
+}

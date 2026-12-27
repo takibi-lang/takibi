@@ -250,7 +250,7 @@ private fn contention_probes_run() !{unsafe} {
 }
 
 // GitHub issue #1630: what every idle loop polls for the boot probes, moved
-// out of kernel/arch/arm64/kernel/secondary.tkb so that only a test root
+// out of kernel/kernel/idle.tkb so that only a test root
 // links them; a production root supplies a kernel_idle_test_probes that does
 // nothing. The probes' order here does not matter: core 0 arms one at a time.
 fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {

@@ -4,6 +4,7 @@ boundary: bad FPSIMD size refused
 boundary: misaligned signal PC refused
 boundary: signal PSTATE limited to NZCV
 boundary: signal frame overflow refused
+boundary: signal return from an SP not a multiple of 16 refused
 boundary: mmap reuse zero-filled
 boundary: brk mapping collision refused
 boundary: nanosleep interrupted: handler ran, EINTR, time left

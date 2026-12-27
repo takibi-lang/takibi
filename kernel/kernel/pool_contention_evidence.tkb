@@ -216,7 +216,7 @@ fn pool_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe}
     // GitHub issue #510: this is the second half of the start handshake
     // kernel/kernel/fd_table.tkb's probe already had and this one did not.
     // This core is driven from the idle loop in
-    // kernel/arch/arm64/kernel/secondary.tkb, which re-enters an armed
+    // kernel/kernel/idle.tkb, which re-enters an armed
     // probe after every `wfi` wake, so without the wait it can run every
     // round and leave before core 0 gets a slice -- and then `active` is
     // back to 0, core 0's entry poll below reports

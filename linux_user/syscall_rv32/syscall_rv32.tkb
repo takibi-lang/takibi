@@ -54,9 +54,11 @@ fn app_main() {
            maps_to(134, 134) && maps_to(291, 291));
     expect("time64 variants map to the canonical call: ",
            maps_to(403, 113) && maps_to(407, 115) &&
-           maps_to(413, 72) && maps_to(414, 73));
+           maps_to(413, 72) && maps_to(414, 73) && maps_to(421, 137) &&
+           maps_to(422, 98));
     expect("time32 numbers absent on rv32: ", absent(113) && absent(115) &&
-           absent(72) && absent(73) && absent(101) && absent(169));
+           absent(72) && absent(73) && absent(101) && absent(137) && absent(169) &&
+           absent(98));
     expect("no stat or old rlimit on rv32: ", absent(79) && absent(80) &&
            absent(163) && absent(164));
     expect("451-453 absent (Linux's, not Takibi's, on rv32): ",
@@ -64,7 +66,30 @@ fn app_main() {
     expect("register-pair and mmap2 calls served: ", maps_to(45, 45) &&
            maps_to(46, 46) && maps_to(222, 222));
     expect("llseek served at lseek's number: ", maps_to(62, 62));
-    expect("execve served, execveat absent: ", maps_to(221, 221) && absent(281));
+    expect("execve and execveat served: ", maps_to(221, 221) && maps_to(281, 281));
+    // #2578: what AArch64 answered and rv32 did not.
+    expect("fcntl, statfs, ids, sessions and accounting served: ",
+           maps_to(25, 25) && maps_to(43, 43) && maps_to(116, 116) &&
+           maps_to(122, 122) && maps_to(123, 123) && maps_to(143, 143) &&
+           maps_to(144, 144) && maps_to(145, 145) && maps_to(146, 146) &&
+           maps_to(147, 147) && maps_to(148, 148) && maps_to(149, 149) &&
+           maps_to(150, 150) && maps_to(156, 156) && maps_to(157, 157) &&
+           maps_to(158, 158) && maps_to(159, 159) && maps_to(165, 165) &&
+           maps_to(168, 168) && maps_to(179, 179) && maps_to(233, 233));
+    // #2585: those that the dispatcher has as literals.
+    expect("sendfile64, reboot, sockets and faccessat2 served: ",
+           maps_to(71, 71) && maps_to(142, 142) && maps_to(198, 198) &&
+           maps_to(200, 200) && maps_to(201, 201) && maps_to(202, 202) &&
+           maps_to(205, 205) && maps_to(206, 206) && maps_to(208, 208) &&
+           maps_to(210, 210) && maps_to(242, 242) && maps_to(439, 439));
+    // #2373 to #2375: what a program with threads calls beside clone.
+    expect("tkill, tgkill, prctl and membarrier served: ",
+           maps_to(130, 130) && maps_to(131, 131) && maps_to(167, 167) &&
+           maps_to(283, 283));
+    expect("epoll_ctl is not access, and no renameat: ", absent(21) && absent(38));
+    // Not served on any architecture; 58 and 107 are no fork calls (#1725).
+    expect("vhangup, timer_create and clone3 absent: ",
+           absent(58) && absent(107) && absent(435));
     // rv32 has no wait4 (260): its libcs wait with waitid.
     expect("clone and waitid, no wait4: ", maps_to(220, 220) && maps_to(95, 95) &&
            absent(260));

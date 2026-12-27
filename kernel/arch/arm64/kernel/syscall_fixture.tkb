@@ -31,6 +31,11 @@
  * The kernel keeps its own probes for the halves EL0 cannot see (storage
  * identity, rollback, the argv page refusal, the cow page), class (b).
  * A failed check prints a line naming it.
+ *
+ * A second program is linked from this file, /lib/syscall-unlisted
+ * (syscall_unlisted below), for the production fixture disk alone: the kernel
+ * keeps each number that it does not serve in a table, which must stay empty
+ * in the test lanes (kernel/kernel/syscall_unimplemented.tkb).
  */
 
 const WRITE_SYSCALL: usize = 64;
@@ -567,6 +572,50 @@ private fn syscall_fixture_exec_at() -> bool !{unsafe} {
         ok = false;
     }
     return ok;
+}
+
+const GETPID_SYSCALL: usize = 172;
+const VHANGUP_SYSCALL: usize = 58;
+const TIMER_CREATE_SYSCALL: usize = 107;
+const CLONE3_SYSCALL: usize = 435;
+const LINUX_ENOSYS: usize = 0xFFFFFFFFFFFFFFDA;
+// CLONE_ARGS_SIZE_VER0: struct clone_args with exit_signal as its fifth word.
+const CLONE_ARGS_WORDS: usize = 8;
+const CLONE_ARGS_EXIT_SIGNAL: usize = 4;
+
+// One call of a number that the kernel does not serve. It must answer ENOSYS
+// and must not come back in a second process.
+private fn svc5_unlisted(number: usize, a: usize, b: usize, c: usize,
+        name: borrow []const u8) -> bool !{unsafe} {
+    let own: usize = svc5(GETPID_SYSCALL, 0, 0, 0, 0, 0);
+    let answer: usize = svc5(number, a, b, c, 0, 0);
+    if (svc5(GETPID_SYSCALL, 0, 0, 0, 0, 0) != own) {
+        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    if (answer == LINUX_ENOSYS) { return true; }
+    if (answer < LINUX_ERRNO_FLOOR && answer != 0) { syscall_fixture_reap(answer, 0); }
+    syscall_fixture_say(bs"syscall-unlisted: not ENOSYS: ");
+    syscall_fixture_say(name);
+    syscall_fixture_say(bs"\n");
+    return false;
+}
+
+// GitHub issue #1725: 58, 107 and 435 made a process, whatever they were asked.
+fn syscall_unlisted() !{unsafe} {
+    let mut timer: [u8; 24];
+    syscall_fixture_words(timer as []u8, 0x5A5A, 0, 0);
+    let mut arguments: [usize; 8];
+    for k: usize in 0..<CLONE_ARGS_WORDS { arguments[k] = 0; }
+    arguments[CLONE_ARGS_EXIT_SIGNAL] = SIGCHLD;
+    let mut ok: bool = svc5_unlisted(VHANGUP_SYSCALL, 0, 0, 0, bs"vhangup");
+    ok = svc5_unlisted(TIMER_CREATE_SYSCALL, 0, 0, timer as *u8 as usize,
+                       bs"timer_create") && ok;
+    ok = syscall_fixture_get_u64(timer[0..<8]) == 0x5A5A && ok;
+    ok = svc5_unlisted(CLONE3_SYSCALL, 1, 0, 0, bs"clone3 with a bad pointer") && ok;
+    ok = svc5_unlisted(CLONE3_SYSCALL, arguments as *usize as usize,
+                       CLONE_ARGS_WORDS * 8, 0, bs"clone3 that asks for a fork") && ok;
+    if (ok) { svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0); }
+    svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
 fn syscall_fixture() !{unsafe} {

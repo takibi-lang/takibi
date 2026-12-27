@@ -1883,7 +1883,7 @@ struct Ext2Statfs {
     available_blocks: usize;
     inodes: usize;
     free_inodes: usize;
-    fsid: usize;
+    fsid: u64;
 }
 
 must_use variant Ext2StatfsResult { Invalid; Counts(Ext2Statfs); }
@@ -1909,11 +1909,11 @@ private fn ext2_statfs_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount)
     let free_inodes: usize = ext2_u32(slot, superblock, 16) as usize;
     let first_data_block: usize = ext2_u32(slot, superblock, 20) as usize;
     let blocks_per_group: usize = ext2_u32(slot, superblock, 32) as usize;
-    let mut fsid: usize = 0;
+    let mut fsid: u64 = 0;
     for word: usize in 0..<2 {
         let low: u64 = ext2_u32(slot, superblock, 104 + word * 8) as u64;
         let high: u64 = ext2_u32(slot, superblock, 108 + word * 8) as u64;
-        fsid = fsid ^ ((low | (high << 32)) as usize);
+        fsid = fsid ^ (low | (high << 32));
     }
     if (blocks_per_group == 0 || blocks <= first_data_block) {
         return Ext2StatfsResult::Invalid;

@@ -73,6 +73,10 @@ lines are the same; before the first slide it says
 `slides: the screen is mapped through /dev/mem`, and the board check requires
 that line, so that no other kernel's image passes for this one.
 
+On 2026-12-26 both targets ran on the Colorlight i9 with the images of
+e9d92e8d7 and the three test slides, and passed. The HDMI captures of each
+slide are the same bytes on Linux and on Takibi.
+
 `scripts/run_riscv32_linux_slides.py` builds the image with the pinned
 checkout's `sw/linux/build-kernel.sh`: Linux 6.18.59, the checkout's
 configuration and the options in `kernel/tests/riscv32_linux/kernel.config`,
@@ -98,6 +102,21 @@ Takibi's slides image then boots on the same model (#2591), and the lane counts
 the instructions from a key to the next prompt. On 2026-12-26 a slide took
 4.4 to 4.9 million on Takibi and 0.8 million on Linux; more than half of
 Takibi's are in `read`, which returns a file 1 KiB at a time.
+
+On the board (Colorlight i9, 2026-12-26, both kernels from e9d92e8d7, one run
+each), from the key to the line for the finished slide:
+
+| Kernel | Board | Model's estimate |
+|---|---|---|
+| Takibi | 595 ms | 620 ms |
+| Linux 6.18.59 | 107 ms | 108 ms |
+
+Before the repairs of #2591 Takibi took 753 to 803 ms: the script of that run
+read the serial port in steps of 50 ms.
+
+The cheaper record checks of #2593 came after that run. The model counts 21 %
+fewer instructions for a slide on Takibi, 3.9 million for the dearest; that gain
+has not been measured on the board.
 
 ### Showing the slides through a laptop
 
@@ -129,7 +148,7 @@ own camera. The player keeps the 4:3 shape, so a 16:9 screen has a black bar
 on each side. `fpga-i9-hdmi-slides` prints two delays. On 2026-12-23, in three
 runs, a key took 257, 258 and 264 ms to the kernel's line for the drawn slide,
 and a frame with the new slide came out of the dongle 11, 10 and 22 ms after
-that line.
+that line. That script still had the steps of 50 ms.
 The laptop's player and display come on top. This path with a laptop has not
 been tried yet.
 

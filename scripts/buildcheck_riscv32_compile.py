@@ -125,7 +125,9 @@ ENTRIES = {
         "user_abi_elf_program_header_bytes", "user_abi_u64_argument",
         "user_abi_seek_arguments", "user_abi_seek_writes_result",
         "user_abi_file_position",
-        "user_abi_mmap_offset",
+        "user_abi_mmap_offset", "user_abi_sysinfo_bytes", "user_abi_statfs_bytes",
+        "user_abi_statfs_counts_offset", "user_abi_statfs_name_offset",
+        "user_abi_statfs_buffer", "user_abi_open_largefile", "user_abi_fcntl_locks",
     ],
     "kernel/lib/syscall_number_rv32.tkb": ["syscall_number_rv32"],
     "kernel/lib/user_abi_words.tkb": [

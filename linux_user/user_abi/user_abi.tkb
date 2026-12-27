@@ -61,6 +61,13 @@ fn offset_pages(offset: UserAbiMmapOffset, want: usize) -> bool {
     }
 }
 
+fn statfs_buffer_is(buffer: UserAbiStatfsBuffer, address: usize) -> bool {
+    match buffer {
+        UserAbiStatfsBuffer::WrongSize => { return false; }
+        UserAbiStatfsBuffer::At(found) => { return found == address; }
+    }
+}
+
 fn fd_set_is(abi: UserAbi, at_1: usize, at_32: usize, at_33: usize, at_65: usize) -> bool {
     return user_abi_fd_set_bytes(abi, 0) == 0 && user_abi_fd_set_bytes(abi, 1) == at_1 &&
            user_abi_fd_set_bytes(abi, 32) == at_32 && user_abi_fd_set_bytes(abi, 33) == at_33 &&
@@ -119,6 +126,20 @@ fn app_main() {
            user_abi_siginfo_pid_offset(lp) == 16 &&
            user_abi_siginfo_pid_offset(ilp) == 12 &&
            user_abi_rusage_bytes(lp) == 144 && user_abi_rusage_bytes(ilp) == 72);
+    expect("sysinfo and O_LARGEFILE: ",
+           user_abi_sysinfo_bytes(lp) == 112 && user_abi_sysinfo_bytes(ilp) == 64 &&
+           user_abi_open_largefile(lp) == 0x20000 && user_abi_open_largefile(ilp) == 0x8000 &&
+           user_abi_fcntl_locks(lp) && user_abi_fcntl_locks(ilp) == false);
+    // struct statfs of lp64, struct statfs64 of rv32.
+    expect("statfs layouts: ",
+           user_abi_statfs_bytes(lp) == 120 && user_abi_statfs_bytes(ilp) == 88 &&
+           user_abi_statfs_counts_offset(lp) == 16 && user_abi_statfs_counts_offset(ilp) == 8 &&
+           user_abi_statfs_name_offset(lp) == 64 && user_abi_statfs_name_offset(ilp) == 56);
+    // Control: only ilp32 has a size to refuse.
+    expect("statfs arguments: ",
+           statfs_buffer_is(user_abi_statfs_buffer(lp, 7, 88), 7) &&
+           statfs_buffer_is(user_abi_statfs_buffer(ilp, 88, 7), 7) &&
+           statfs_buffer_is(user_abi_statfs_buffer(ilp, 84, 7), 7) == false);
     // Control: only the ABI without wait4 waits by waitid.
     expect("waitid where there is no wait4: ",
            user_abi_waits_by_waitid(ilp) && user_abi_waits_by_waitid(lp) == false);

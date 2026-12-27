@@ -19,8 +19,8 @@ def replace_once(path: Path, before: str, after: str) -> None:
     path.write_text(edited, encoding="ascii")
 
 
-# The two sources the control rewrites; every other input is a symlink.
-OVERLAID = {"arch/arm64/kernel/secondary.tkb", "arch/arm64/kernel/timer.tkb"}
+# The source the control rewrites; every other input is a symlink.
+OVERLAID = {"kernel/tick.tkb"}
 
 
 def main() -> None:
@@ -34,7 +34,7 @@ def main() -> None:
         shutil.rmtree(overlay_kernel)
     overlay_kernel.mkdir(parents=True)
 
-    # Mirror directories and symlink every input except the secondary-tick
+    # Mirror directories and symlink every input except the timer-tick
     # source, whose single intended transformation drops its own wake.
     for current, directories, files in os.walk(source_kernel):
         current_path = Path(current)
@@ -64,7 +64,7 @@ def main() -> None:
     # sleepers of every core -- the old single walker, over the same lists.
     # Since #932 every core's tick runs the one timer_irq_handler body.
     replace_once(
-        overlay_kernel / "arch/arm64/kernel/timer.tkb",
+        overlay_kernel / "kernel/tick.tkb",
         "    kernel_process_tick_wake_if_due();\n",
         # Still referenced, so the unused-function check is not what fails.
         "    if (KERNEL_STALL_PROBES == 2) { kernel_process_tick_wake_if_due(); }\n"

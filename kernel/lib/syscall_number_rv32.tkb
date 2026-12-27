@@ -9,8 +9,9 @@
 // ABIs number from asm-generic/unistd.h, so most entries are the same
 // number; rv32 has only the time64 variants of the time syscalls (403
 // clock_gettime64 for 113, 407 clock_nanosleep_time64 for 115, 413
-// pselect6_time64 for 72, 414 ppoll_time64 for 73), so the time32 numbers are Absent on rv32 even
-// though AArch64 serves them. 451-453 are Linux's cachestat, fchmodat2 and
+// pselect6_time64 for 72, 414 ppoll_time64 for 73, 421 rt_sigtimedwait_time64
+// for 137, 422 futex_time64 for 98), so the time32 numbers are Absent on rv32 even though AArch64
+// serves them. 451-453 are Linux's cachestat, fchmodat2 and
 // map_shadow_stack, which this kernel does not implement: they are Absent,
 // as they now are on AArch64. Takibi's private calls are not in this table:
 // they are numbered from 0x0100_0000 on every architecture
@@ -26,28 +27,50 @@
 // per user_abi_seek_arguments. waitid stands where arm64 has wait4, which rv32
 // Linux lacks, and statx where arm64 has fstat and newfstatat.
 //
-// Current limitations (2026-12-24):
-// - riscv32-core-qemu's programs (kernel/tests/riscv32_core/program/) use the
-//   terminal's, the framebuffer's, pipe2, sched_yield, getpid, clone, waitid and
-//   exit_group, and execve and the calls for files. linux_user/syscall_rv32 checks the table. AArch64's map is the identity
+// Numbers that AArch64 answers here and rv32 does not, with the reason
+// (GitHub issue #2578; the numbers of Linux 6.18's asm/unistd_32.h for riscv):
+// - 38 renameat, 79 newfstatat, 80 fstat, 101 nanosleep, 137 rt_sigtimedwait,
+//   260 wait4: rv32 Linux has none of them. Its libcs call renameat2 (276),
+//   statx, clock_nanosleep_time64, rt_sigtimedwait_time64 and waitid.
+// - 21 is epoll_ctl in both ABIs. AArch64 answers it as access, which is a call
+//   of neither.
+// - 11 to 13 listxattr, 52 fchmod, 53 fchmodat, 67 pread64, 68 pwrite64, 82
+//   fsync and 83 fdatasync: no riscv32 program has tried them yet, and the root
+//   there is read only. 88 utimensat: rv32 Linux lacks it; its number
+//   for utimensat_time64 (412) has no row yet (GitHub issue #2585).
+// scripts/check_guest_syscalls_dispatched.py has the same list, RV32_ABSENT, and
+// refuses a number of the dispatcher that is neither there nor in the table.
+//
+// The socket calls (GitHub issue #2585) are served on a machine without a
+// network device too, as by a Linux with TCP and no device: a socket can be
+// made, bound and set to listen, and accept waits.
+//
+// Current limitations (2026-12-26):
+// - riscv32-core-qemu's programs (kernel/tests/riscv32_core/program/) make the
+//   calls, but not all of them: the ones served before #2578 were not surveyed.
+//   linux_user/syscall_rv32 checks the table. AArch64's map is the identity
 //   (kernel/arch/arm64/kernel/syscall_number.tkb).
 // - The list is hand-maintained against asm-generic/unistd.h; the test
 //   checks that no rv32 or canonical number appears twice and that the
-//   colliding and time32 numbers are Absent, not that the list is complete.
+//   colliding and time32 numbers are Absent.
 //   scripts/check_guest_syscalls_dispatched.py checks that the dispatcher has
-//   an arm for every canonical number here.
+//   an arm for every canonical number here, and the other way round. That a
+//   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 56;
+const SYSCALL_RV32_ENTRIES: usize = 96;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 112] = {
+let SYSCALL_RV32_TABLE: [u16; 192] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
+    25, 25,      // fcntl64: fcntl's commands but the locks, 5 to 7 and
+                 // F_GETLK64 to F_SETLKW64, 12 to 14 (user_abi_fcntl_locks)
     29, 29,      // ioctl (termios and winsize: same layout on both ABIs)
     34, 34,      // mkdirat
     35, 35,      // unlinkat
+    43, 43,      // statfs64 (the record's size, then its address)
     45, 45,      // truncate64 (length as a register pair, #1563 slice 6)
     46, 46,      // ftruncate64
     48, 48,      // faccessat
@@ -61,6 +84,7 @@ let SYSCALL_RV32_TABLE: [u16; 112] = {
     64, 64,      // write
     65, 65,      // readv (iovec per user ABI)
     66, 66,      // writev
+    71, 71,      // sendfile64 (its loff_t: 8 bytes on both ABIs)
     78, 78,      // readlinkat
     93, 93,      // exit
     94, 94,      // exit_group
@@ -68,16 +92,37 @@ let SYSCALL_RV32_TABLE: [u16; 112] = {
     96, 96,      // set_tid_address
     102, 102,    // getitimer (itimerval per user ABI)
     103, 103,    // setitimer
+    116, 116,    // syslog
+    122, 122,    // sched_setaffinity (the mask is an array of user words)
+    123, 123,    // sched_getaffinity
     124, 124,    // sched_yield
     129, 129,    // kill
+    130, 130,    // tkill
+    131, 131,    // tgkill
     132, 132,    // sigaltstack (stack_t per user ABI)
     133, 133,    // rt_sigsuspend (8-byte sigset on both)
     134, 134,    // rt_sigaction (struct sigaction per user ABI)
     135, 135,    // rt_sigprocmask (8-byte sigset on both)
     136, 136,    // rt_sigpending (8-byte sigset on both)
     139, 139,    // rt_sigreturn (the frame per architecture, signal_frame.tkb)
+    142, 142,    // reboot
+    143, 143,    // setregid: uid_t and gid_t are 32 bits on both ABIs
+    144, 144,    // setgid
+    145, 145,    // setreuid
+    146, 146,    // setuid
+    147, 147,    // setresuid
+    148, 148,    // getresuid
+    149, 149,    // setresgid
+    150, 150,    // getresgid
+    156, 156,    // getsid
+    157, 157,    // setsid
+    158, 158,    // getgroups
+    159, 159,    // setgroups
     160, 160,    // uname
+    165, 165,    // getrusage (rusage per user ABI)
     166, 166,    // umask
+    167, 167,    // prctl: a name is 16 bytes on both ABIs
+    168, 168,    // getcpu
     172, 172,    // getpid
     173, 173,    // getppid
     174, 174,    // getuid
@@ -85,6 +130,16 @@ let SYSCALL_RV32_TABLE: [u16; 112] = {
     176, 176,    // getgid
     177, 177,    // getegid
     178, 178,    // gettid
+    179, 179,    // sysinfo (struct sysinfo per user ABI)
+    198, 198,    // socket: sockaddr_in, sockaddr_in6 and socklen_t are the
+                 // same on both ABIs
+    200, 200,    // bind
+    201, 201,    // listen
+    202, 202,    // accept
+    205, 205,    // getpeername
+    206, 206,    // sendto
+    208, 208,    // setsockopt
+    210, 210,    // shutdown
     214, 214,    // brk
     215, 215,    // munmap
     220, 220,    // clone(flags, stack, ptid, tls, ctid)
@@ -92,14 +147,22 @@ let SYSCALL_RV32_TABLE: [u16; 112] = {
     222, 222,    // mmap2: its offset is in pages, not bytes
                  // (user_abi_mmap_offset)
     226, 226,    // mprotect
+    233, 233,    // madvise
+    242, 242,    // accept4
     261, 261,    // prlimit64 (rlimit64: same layout)
     278, 278,    // getrandom
+    281, 281,    // execveat (argv is an array of user words)
+    283, 283,    // membarrier
     291, 291,    // statx
     403, 113,    // clock_gettime64 -> clock_gettime
     407, 115,    // clock_nanosleep_time64 -> clock_nanosleep
     413, 72,     // pselect6_time64 -> pselect6 (sets and the sigmask pair
                  // per user ABI)
-    414, 73      // ppoll_time64 -> ppoll
+    414, 73,     // ppoll_time64 -> ppoll
+    421, 137,    // rt_sigtimedwait_time64 -> rt_sigtimedwait
+    422, 98,     // futex_time64 -> futex (timespec per user ABI; a futex is
+                 // 4 bytes on both)
+    439, 439     // faccessat2
 };
 
 must_use variant SyscallNumber { Canonical(usize); Absent; }

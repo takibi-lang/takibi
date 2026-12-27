@@ -1,0 +1,118 @@
+// Every CPU's idle loop and the places its idle entries land, one body for
+// every architecture (GitHub issue #1841). It was arm64's, in
+// kernel/arch/arm64/kernel/secondary.tkb, and riscv32 had a copy of its own.
+//
+// What an architecture supplies: idle_wait and idle_boot_end
+// (kernel/arch/@/kernel/idle_wait.tkb),
+// and in its user_entry.S the kernel_idle_*_enter leaves, which move sp to
+// this CPU's idle stack and come here.
+//
+// Current limitations (2026-12-25):
+// - On riscv32 hart 0 alone idles here.
+use "kernel/lib/execution_model.tkb";
+use "kernel/arch/@/kernel/idle_wait.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/stall_probe.tkb";
+use "kernel/kernel/syscall.tkb";
+use "kernel/kernel/workload_profile.tkb";
+use "kernel/printk/log.tkb";
+
+// Every core's idle loop (GitHub issue #821; core 0 had its own before).
+// An arm64 secondary reaches it from its PSCI boot; any core reaches it from
+// the reenters below once it has left a process's stack for its idle stack
+// (user_entry.S, .Lidle_stack). It leaves as soon as a process this core may
+// run is Ready: every IRQ still arrives here, and each wake re-asks.
+fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
+    idle_stack_clean_enter(clean);
+    let core_id: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
+    enable_irq();
+    while (true) {
+        // GitHub issue #1630: the boot contention probes, the log storm
+        // and the TCP pool cost probe are the root's to supply. A test root's
+        // kernel_idle_test_probes (kernel/init/contention_probes.tkb)
+        // polls each one; a production root's does nothing.
+        kernel_idle_test_probes(core_id);
+        // The peer log probe (GitHub issue #465), the gated producer of
+        // retained peer text, here because the effect checker refuses to
+        // let an interrupt handler log. Every peer runs it and the peer
+        // console probe, in core order (GitHub issue #848).
+        kernel_log_peer_probe_step();
+        if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_IDLE_PASS); }
+        match kernel_process_secondary_start() {
+            ProcessSecondaryStart::Idle => {}
+            ProcessSecondaryStart::Frame(started) => {
+                let (next, span) = started;
+                if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_RESUME); }
+                preempt_span_resume(span);
+                // The start took this frame's process, made it current with its
+                // root, and the idle stack holds nothing.
+                unsafe { el0_context_resume(next); }
+            }
+            ProcessSecondaryStart::Ordinary(started) => {
+                let (next, span) = started;
+                if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_RESUME); }
+                preempt_span_resume(span);
+                ordinary_resume_from_process(next);
+            }
+        }
+        // GitHub issue #846: an idle CPU retransmits what nobody
+        // reading or closing a connection would; nothing due costs a
+        // load and a branch.
+        kernel_net_retransmit_pass();
+        // GitHub issue #1626: inode reclaim deferred by a retirement
+        // that ran with no task; nothing queued costs one pool lock.
+        kernel_ext2_reclaim_idle_pass();
+        // GitHub issue #2322: a fan change the timer interrupt left to
+        // be logged; nothing left costs a load, and nothing on QEMU.
+        platform_fan_report_pass();
+        kernel_activity_set(KernelActivity::IdleLoop);
+        if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_WFI); }
+        idle_wait();
+    }
+}
+
+// Where user_entry.S's idle enters land, on this CPU's idle stack, after SP
+// has left the process's stack. Each releases what its path still owns,
+// then idles. The same four serve every core (GitHub issue #821).
+
+// GitHub issue #831: core 0's boot work is done and its boot context given
+// back; nothing is left to release.
+fn kernel_idle_boot_reenter() !{unsafe} {
+    idle_boot_end();
+    kernel_idle_loop(preempt_count_idle_reset());
+}
+
+// An EL0 process exited with no other eligible process on this CPU.
+fn kernel_idle_exit_reenter() {
+    kernel_process_stack_idle_complete();
+    kernel_idle_loop(preempt_count_idle_reset());
+}
+
+// GitHub issue #583: a wait was published Blocked with no successor.
+fn kernel_idle_block_reenter() {
+    kernel_process_stack_idle_blocked();
+    kernel_idle_loop(preempt_count_idle_reset());
+}
+
+// GitHub issues #9 and #592: a live process was handed away -- a peer's
+// migration to core 0, or core 0 leaving a process its affinity excludes.
+fn kernel_idle_yield_reenter() {
+    kernel_process_stack_idle_yield();
+    kernel_idle_loop(preempt_count_idle_reset());
+}
+
+// Where the tick's enter (kernel_timer_tick_leave) lands. The process's
+// stack was released at IRQ entry and its state published Ready before the
+// interrupt was acknowledged, so there is nothing left to hand over.
+fn kernel_idle_tick_reenter() {
+    // GitHub issue #638: the idle stack still holds the span the idle loop's
+    // own start raised before it resumed the process (kernel_process_
+    // secondary_start); like every idle entry, reset it, or the next wfi's
+    // blockable check finds it (found in the stage 8 land, alloc-rollback).
+    let clean: IdleStackClean[0] = preempt_count_idle_reset();
+    workload_profile_idle_enter();
+    kernel_idle_loop(clean);
+}

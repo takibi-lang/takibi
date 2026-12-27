@@ -47,6 +47,22 @@ private fn nested_check_zero_device(fd: usize) -> bool !{unsafe} {
     return true;
 }
 
+// GitHub issue #2495: run a program at a fixed address in a child. It exits
+// with the number of the check that failed.
+private fn nested_run_fixed(path: *u8, vector: usize) -> bool !{unsafe} {
+    let child: usize = svc5(220, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        svc5(NESTED_EXEC, path as usize, vector, 0, 0, 0);
+        svc5(NESTED_EXIT, 99, 0, 0, 0, 0);
+        return false;
+    }
+    let mut status: [u8; 4];
+    for index: usize in 0..<4 { status[index] = 0xFF; }
+    return child < 0xFFFFFFFFFFFFF000 &&
+        svc5(260, child, status as *u8 as usize, 0, 0, 0) == child &&
+        status[0] == 0 && status[1] == 0;
+}
+
 fn nested_exec_probe() !{unsafe} {
     let mut args: [usize; 10];
     for index: usize in 0..<10 { args[index] = 0; }
@@ -64,16 +80,27 @@ fn nested_exec_probe() !{unsafe} {
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFFE) { nested_fail(src_loc()); }
     if (svc5(NESTED_EXEC, "/nested/denied.sh" as *u8 as usize,
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF3) { nested_fail(src_loc()); }
-    // GitHub issue #1040: an executable ELF the validator refuses -- an
-    // ET_EXEC image, and a PT_LOAD span over 256 MiB (2 MiB before #1041)
-    // -- is ENOEXEC. Both
-    // differ from /etc/interp-other (ELIBBAD) in that one field, so a
-    // validator that accepted them would answer ELIBBAD; the old kernel
-    // answered by running BusyBox here, and this probe never printed ok.
+    // GitHub issue #1040: an executable ELF the validator refuses is ENOEXEC;
+    // the old kernel ran BusyBox in its place. /nested/et-exec is linked at a
+    // Linux linker's usual address, where this kernel has no user memory
+    // (#2495). /nested/wide-span has a PT_LOAD span over 256 MiB (2 MiB before
+    // #1041), and differs in that one field from /etc/interp-other (ELIBBAD).
     if (svc5(NESTED_EXEC, "/nested/et-exec" as *u8 as usize,
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
     if (svc5(NESTED_EXEC, "/nested/wide-span" as *u8 as usize,
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
+    // GitHub issue #2495: the same program for each of the two user windows,
+    // 0x40000000 on the RPi5 and 0x80000000 on QEMU. The one that is not for
+    // this machine lies in the kernel or past the window.
+    let mut fixed_here: *u8 = "/nested/fixed-1g";
+    let mut fixed_elsewhere: *u8 = "/nested/fixed-2g";
+    if (vector >= 0x80000000) {
+        fixed_here = "/nested/fixed-2g";
+        fixed_elsewhere = "/nested/fixed-1g";
+    }
+    if (svc5(NESTED_EXEC, fixed_elsewhere as usize,
+             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF8) { nested_fail(src_loc()); }
+    if (nested_run_fixed(fixed_here, vector) == false) { nested_fail(src_loc()); }
     // GitHub issue #2382: 527 strings of 241 bytes, with their pointers,
     // are 131223 bytes, past the 131072 that argv and envp may take
     // together. A vector with no NULL before the end of the stack is

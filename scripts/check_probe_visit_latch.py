@@ -3,7 +3,7 @@
 
 GitHub issue #860, two rules over the boot contention probes.
 
-1. Visit latch. Every core's idle loop (kernel/arch/arm64/kernel/secondary.tkb,
+1. Visit latch. Every core's idle loop (kernel/kernel/idle.tkb,
    kernel_idle_loop) asks each probe `<name>_is_armed(core_id)` and enters its
    run function when it says yes. A peer that has already done what the
    arming asks must hear "no": GitHub issue #853 was a peer that kept
@@ -43,7 +43,7 @@ from function_source import function_body, masked_sources
 from pass_line import report_pass
 from source_scan import function_header
 
-IDLE = 'kernel/arch/arm64/kernel/secondary.tkb'
+IDLE = 'kernel/kernel/idle.tkb'
 # GitHub issue #1630: the idle loop asks the boot probes through the test
 # root's kernel_idle_test_probes; its questions are the idle loop's own.
 TEST_IDLE = 'kernel/init/contention_probes.tkb'

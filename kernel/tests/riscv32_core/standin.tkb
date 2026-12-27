@@ -4,8 +4,6 @@ use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
 use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 use "kernel/mm/page.tkb";
-fn uart_irq_hang_active_cpu() -> usize { return 0; }
-fn platform_shutdown() {}
 fn kernel_ext2_reclaim_drained_note() {
 }
 fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {

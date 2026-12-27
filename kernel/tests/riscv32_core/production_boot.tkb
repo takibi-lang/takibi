@@ -1,0 +1,22 @@
+// GitHub issue #1841: the neutral production boot (kernel/init/production.tkb)
+// on riscv32, on the machine of riscv32-core-qemu. What arm64's production
+// image runs, with the platform's own steps from kernel/platform/soc_i9/boot.tkb:
+// it mounts the root file system, starts PID 1 from its /bin/busybox.static by
+// kernel/init/exec.tkb, and hands the hart to the idle loop.
+//
+// Current limitations (2026-12-25):
+// - No BusyBox for riscv32 yet: program/exec.tkb has its place, which forks,
+//   runs second.tkb by path, and waits.
+use "kernel/platform/soc_i9/boot.tkb";
+use "kernel/init/production.tkb";
+use "kernel/drivers/serial/ns16550.tkb";
+use "kernel/drivers/serial/platform_uart_common.tkb";
+
+// Written by the runner before every compile.
+private let root_image = embed_file("kernel/build/riscv32_core/production.ext2");
+
+fn block_memory_image() -> []const u8 { return root_image as []const u8; }
+
+fn main(hartid: usize, dtb: usize) !{unsafe} {
+    kernel_production_main();
+}

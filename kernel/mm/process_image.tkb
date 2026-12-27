@@ -1941,7 +1941,7 @@ fn process_image_prepare_stack(args: borrow ExecArgs[run],
     at = process_stack_auxv(args, at, AT_PHDR, process_image_table_address(plan));
     at = process_stack_auxv(args, at, AT_PHENT,
                             user_abi_elf_program_header_bytes(user_abi_current()));
-    at = process_stack_auxv(args, at, AT_PHNUM, plan.program_count);
+    at = process_stack_auxv(args, at, AT_PHNUM, plan.program_count as usize);
     at = process_stack_auxv(args, at, AT_BASE, 0);
     at = process_stack_auxv(args, at, AT_ENTRY, USER_TEXT_VA + plan.entry);
     at = process_stack_auxv(args, at, AT_RANDOM, process_stack_address(args, head.random));
@@ -1960,7 +1960,7 @@ fn process_dynamic_prepare_stack(args: borrow ExecArgs[run],
     at = process_stack_auxv(args, at, AT_PHDR, process_image_table_address(application));
     at = process_stack_auxv(args, at, AT_PHENT,
                             user_abi_elf_program_header_bytes(user_abi_current()));
-    at = process_stack_auxv(args, at, AT_PHNUM, application.program_count);
+    at = process_stack_auxv(args, at, AT_PHNUM, application.program_count as usize);
     at = process_stack_auxv(args, at, AT_BASE, USER_TEXT_VA + interpreter_bias);
     at = process_stack_auxv(args, at, AT_ENTRY, USER_TEXT_VA + application.entry);
     at = process_stack_auxv(args, at, AT_RANDOM, process_stack_address(args, head.random));
@@ -2078,18 +2078,12 @@ fn process_stack_boot_probe(application: DistroElfLoadPlan, interpreter_bias: us
 }
 
 // AT_PHDR: the program header table in the user's memory, 0 when no segment
-// holds it, as Linux has it (GitHub issue #2495). On lp64 the first segment is
-// taken to start at offset 0 and at the image's start, which holds for a
-// position-independent file as linkers write it.
+// holds it (GitHub issue #2495). Linux gives 0 then too for a file at fixed
+// addresses, and the load address for one without.
 private inline fn process_image_table_address(plan: borrow &DistroElfLoadPlan) -> usize {
-    match user_abi_current() {
-        UserAbi::Lp64 => { return USER_TEXT_VA + plan.program_offset; }
-        UserAbi::Ilp32 => {
-            match distro_elf_plan_table(plan) {
-                DistroElfTablePlace::Unmapped => { return 0; }
-                DistroElfTablePlace::At(offset) => { return USER_TEXT_VA + offset; }
-            }
-        }
+    match distro_elf_plan_table(plan) {
+        DistroElfTablePlace::Unmapped => { return 0; }
+        DistroElfTablePlace::At(offset) => { return USER_TEXT_VA + offset; }
     }
 }
 

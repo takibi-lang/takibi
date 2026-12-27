@@ -22,6 +22,8 @@ use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
 use "kernel/platform/rpi5/usb_provision.tkb";
 use "kernel/init/secondary_boot.tkb";
+use "kernel/kernel/idle.tkb";
+use "kernel/kernel/tick.tkb";
 use "kernel/kernel/random.tkb";
 
 // GitHub issue #445: which core is asking, as a callable function.

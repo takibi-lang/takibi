@@ -9,7 +9,9 @@ The compiler writes the words it allocated on the OCaml heap
 (`--facts allocwords`, Gc.allocated_bytes at exit). Unlike wall or CPU time
 that number does not depend on host load: the same sources and compiler give
 the same count, so the check needs no reference run and costs nothing beyond
-the compile the build already does.
+the compile the build already does. The length of the checkout's path moves
+it by about 0.02% per 60 characters, and a first compile into an empty facts
+directory counts about 0.01% less than a repeat.
 
 A budget is a ceiling with headroom, not an estimate. When ordinary kernel
 growth reaches it, raise it to the new measurement plus about 25% and say so
@@ -62,6 +64,11 @@ from pass_line import report_pass
 # 1,036,601,265 with the threads of #2375, against 1,001,914,852 at d9044accb:
 # the kernel's own growth, 3.5% over the nine changes of #2382, #2370, #2120 and
 # #2372 to #2375, with no jump in one of them.
+# 926,769,165 on 2026-12-25 (#1841), from 1,036,595,562: 51 M went into the
+# canonical path of a source file, computed at each use of a name, which made
+# the count follow the length of the checkout's path (1,065,930,071 with a path
+# of 118 characters, 1,036,785,920 with 59), and 59 M into the names of the
+# interrupt instructions, collected at each call. The budget is unchanged.
 BUDGET_WORDS = {
     "qemu": 1_100_000_000,
 }

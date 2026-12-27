@@ -242,7 +242,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 62 direct edges into
+The normal QEMU and RPi5 call graphs agree on 59 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
@@ -256,14 +256,15 @@ function to the same writer. The kernel build compares this edge count,
 the target agreement and the absence of value references with both
 graphs; it does not check the dispatcher arm tally below. The ordinary dispatcher has four direct
 write calls in three syscall arms: getcwd's `copy_to_user`, getcpu's two
-32-bit stores and sched_getaffinity's 64-bit store. clock_gettime, sysinfo
+32-bit stores and sched_getaffinity's user word (#2578). clock_gettime, sysinfo
 (#2091), rt_sigprocmask (#2561), rt_sigpending (#2604), wait4 and waitid (#1563) write in functions
 of their own.
 GitHub issue #1563: rt_sigaction's old-action copy-out moved into
 `syscall_sigaction_write`, which stores through the user-ABI word writer
 `user_write_word` (itself a `user_write_u32`/`user_write_u64` caller);
 `itimer_write_value` and `syscall_sigaltstack` store through
-`user_write_word` as well. llseek's loff_t result (ilp32) is stored by
+`user_write_word` as well, and so do sysinfo's uptime, getrusage's times and
+statfs's fields that are words. llseek's loff_t result (ilp32) is stored by
 `syscall_seek_result` through `user_write_u64`.
 This source count excludes writers reached through helper calls, including
 delivery to a resumed wait4 caller.

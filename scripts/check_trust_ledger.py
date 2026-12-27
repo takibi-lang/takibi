@@ -165,6 +165,8 @@ RULES = {
     "guarded_ref": "#1159",
     "TestDriverPhase": "#1462",
     "code removed": "dead code deleted with no replacement",
+    "duplicates merged": "#1841: copies of the same code became one; the copy "
+                         "that is left keeps its trusted site",
     "category split": "the sites moved to another category; none left the base",
     "counted again": "#1311: the same files, a count that ignores layout",
 }
@@ -598,7 +600,9 @@ def controls():
 
     good = [base, entry({"raw_mint_files": 15, "per_cpu_stores": 4},
                         {"raw_mint_files": "IoHandle: mmio left the list",
-                         "per_cpu_stores": "per_cpu: #638"})]
+                         "per_cpu_stores": "per_cpu: #638"}),
+            entry({"raw_mint_files": 14, "per_cpu_stores": 4},
+                  {"raw_mint_files": "duplicates merged: two copies became one"})]
     if series_problems(good):
         sys.exit(f"ERROR trust-ledger: control: a good series was refused: "
                  f"{series_problems(good)}")

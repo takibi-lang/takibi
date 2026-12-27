@@ -3774,3 +3774,78 @@ The Makefile changes: the CPython image is built for `kernelcheck-dma-qemu`,
 which runs three commands from it, and its packages come from a release of this
 repository. No kernel or compiler source changes, nor a rule or flag of a kernel
 image, so the figures of the section above stand. Adopted.
+
+## #2495 and #2536, arm64 programs at fixed addresses and rt_sigreturn (linked images)
+
+Against 8bf337484. llvm-size text: QEMU +736 bytes in the test image and +560 in
+production; .text of RPi5 production +512. The compressed USB disk image that the
+RPi5 kernels carry grows by 3121 bytes, since /nested has three more test
+programs. Data and .stack keep their sizes; .bss of RPi5 production is 4096 bytes
+smaller because the data before it now ends in the next page, and every image
+starts its usable RAM where it did. riscv32: the core objects lose 728 bytes of
+text, with the same data and BSS. The load plan is no larger, and the debug
+kernels stay in their stack budgets. The user address layout, the pools and the
+lifetimes are the same. Adopted.
+
+## #1841, #1844 and #1563, the shared tick and idle loop and the production root on riscv32 (linked images)
+
+arm64 against 961621193, whose kernel sources are those of 2bfb1e7a0: llvm-size
+text is QEMU +4 bytes in the test image and -12 in production, RPi5 +68 and +20.
+Data, BSS and every data symbol keep their sizes, and usable RAM starts at the
+same address; the loaded bytes differ, because functions moved between files.
+riscv32 against 2bfb1e7a0: the core image has 4172 bytes more text and 784 more
+BSS, the slides image 4160 and 784, for the tick, the full idle loop and the
+platform's boot file. The new image of the production root has 1291485 bytes of
+text, 16 of data and 1299944 of BSS, with its ext2 image inside. No pool, stack,
+allocation class or lifetime changes. Adopted.
+
+## #2578 and #2573, more system calls on riscv32 (linked images)
+
+Against e9d9b6e60. arm64: llvm-size text of the test and production images is
+QEMU +12 bytes and RPi5 -4; data, BSS, every data symbol and the start of usable
+RAM are the same. riscv32: the slides image has 584 bytes more text, for the
+offsets of the rv32 records and 23 rows of the number table (92 bytes), with the
+same data and BSS. No pool, stack, allocation class or lifetime changes. Adopted.
+
+## #2585, #1725 and #2581, the last system calls of riscv32 and its log queue (linked images)
+
+Against c58b929a8. arm64: llvm-size text of the QEMU images is 252 bytes less
+(test) and 268 less (production), for the arm of the three numbers that made a
+process; data, BSS and every data symbol are the same. On RPi5 the kernel's own
+text is 288 bytes less too, but the provisioning container, which holds the test
+disk's files, has 2110 bytes more in the production image, for the program that
+calls the three numbers. That moves the start of BSS there from 0x600000 to
+0x601000, and the 256 KiB alignment of `rp1_dma_arena` then leaves a larger gap:
+BSS +258048 bytes, and 256 KiB less usable RAM of the board's gigabytes. No symbol
+grew; the next change of a few KiB in either direction moves it again. riscv32:
+text -208 bytes in the slides and production images and +488 in the core image,
+which has the new test; data and BSS the same. No pool, stack, allocation class or
+lifetime changes. Adopted.
+
+## The riscv32 line with the slide viewer's line, on d9044accb (linked images)
+
+| Image | text | data | bss |
+| --- | ---: | ---: | ---: |
+| QEMU test | +168 | +8 | -4096 |
+| QEMU production | +76 | +8 | -4096 |
+| RPi5 test | +6880 | +8 | -4096 |
+| RPi5 production | +6792 | +8 | -4096 |
+| riscv32 slides | +7584 | 0 | +16 |
+| riscv32 core | +4196 | 0 | +16 |
+
+6710 bytes of the RPi5 text are usb_provision_container, the test disk with the
+new test programs. The 256 KiB that #2585's section saw lost on RPi5 production
+are not lost here: they came from BSS moving over 0x600000, and d9044accb's lies
+above that already. The image ends where it did (0x1828000), and so does every
+first allocator page. block_cache_writes (-1536) pays for the riscv32 line's 784
+bytes of BSS. The production image of riscv32 is new: 1310761 bytes of text and
+1308968 of BSS with its file system inside. The deepest paths are 7072 bytes
+(QEMU), 6976 (RPi5) and 8592 (both debug kernels), within their budgets. The join
+adds no pool, allocation class or lifetime. Adopted.
+
+## 2026-12-27 D5200: the park target check in kernelbuild (reuse)
+
+The Makefile adds one line to the QEMU gdb-helper-names rule, which runs
+scripts/buildcheck_gdb_park_target.py on the linked debug kernel. No compile or
+link command changes, so every image is as the record of 772fdd51 measured it.
+

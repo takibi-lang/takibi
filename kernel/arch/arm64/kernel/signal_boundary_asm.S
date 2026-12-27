@@ -254,11 +254,23 @@ signal_boundary_handler:
     str x9, [x1, #568]
 .Lboundary_pstate:
     cmp x19, #4
-    b.ne .Lboundary_handler_done
+    b.ne .Lboundary_move
     // Try EL1h and all DAIF masks. The kernel must retain only NZCV.
     mov x9, #0x3c5
     movk x9, #0xf000, lsl #16
     str x9, [x1, #576]
+.Lboundary_move:
+    cmp x19, #6
+    b.ne .Lboundary_handler_done
+    // Move the whole frame, valid as it is, 8 bytes down, and SP with it.
+    mov x10, x1
+    mov x11, #(BOUNDARY_SIGFRAME_SIZE / 8)
+.Lboundary_move_word:
+    ldr x9, [x10], #8
+    str x9, [x10, #-16]
+    subs x11, x11, #1
+    b.ne .Lboundary_move_word
+    sub sp, sp, #8
 .Lboundary_handler_done:
     movi v0.16b, #0
     movi v1.16b, #0

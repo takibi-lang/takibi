@@ -155,11 +155,6 @@ fn platform_pmu_irq_debug() -> usize {
 // set, otherwise hand the mask to the GIC priority mask for the rest of the
 // handler. The platform's own sources are platform_irq_dispatch_ordinary,
 // defined once in each kernel/platform/<target>/intc.tkb.
-must_use variant IrqResume {
-    Exception(exists process: usize. exists level: ExceptionLevel. FrameRef[process, level]);
-    Ordinary(exists process: usize. ProcessOrdinaryTarget[process]);
-}
-
 fn gic_irq_dispatch(frame: sink FrameRef[process, level])
         -> IrqResume !{interrupt, unsafe} {
     // GitHub issue #632: GICC_IAR is not the interrupt number alone. For an
@@ -210,7 +205,6 @@ fn gic_irq_dispatch(frame: sink FrameRef[process, level])
     irq_nest_close(interrupted);
     return resumed;
 }
-
 
 // The quiescent stop is an ordinary source: taken only where ordinary IRQs
 // were open, so this core holds no masking lock while it waits in the pen.

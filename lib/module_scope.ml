@@ -34,7 +34,14 @@ let private_consts : (string, string) Hashtbl.t = Hashtbl.create 8
 let const_refs : (string * Lexing.position) list ref = ref []
 let pending_grant : (string list * Lexing.position) option ref = ref None
 
+(* The answers of [canonical], for one compilation: visibility asks for two
+   per use of a name, and computing one allocates a list and a string in
+   proportion to the length of the working directory's path (#923). A process
+   that changes its working directory resets the compilation first. *)
+let canonical_paths : (string, string) Hashtbl.t = Hashtbl.create 64
+
 let reset () =
+  Hashtbl.reset canonical_paths;
   Hashtbl.reset roots; Hashtbl.reset decls; Hashtbl.reset files_with_items;
   Hashtbl.reset file_module; Hashtbl.reset grants;
   Hashtbl.reset private_consts; const_refs := []; pending_grant := None
@@ -45,7 +52,7 @@ let fail pos msg = raise (Types.TypeError (pos, msg))
 
 (* An absolute path with "." and ".." segments removed, so a root's
    relative member list and the compile set's spellings compare. *)
-let canonical path =
+let compute_canonical path =
   let abs = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
   let parts = String.split_on_char '/' abs in
   let stack = List.fold_left (fun acc seg -> match seg with
@@ -53,6 +60,14 @@ let canonical path =
     | ".." -> (match acc with _ :: rest -> rest | [] -> [])
     | s -> s :: acc) [] parts in
   "/" ^ String.concat "/" (List.rev stack)
+
+let canonical path =
+  match Hashtbl.find_opt canonical_paths path with
+  | Some known -> known
+  | None ->
+      let known = compute_canonical path in
+      Hashtbl.replace canonical_paths path known;
+      known
 
 let note_item (pos : Lexing.position) =
   if not (Hashtbl.mem files_with_items (file_of pos)) then

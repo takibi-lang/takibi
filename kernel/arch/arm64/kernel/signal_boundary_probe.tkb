@@ -90,7 +90,7 @@ fn signal_boundary_probe() !{unsafe} {
         boundary_fail(bs"boundary: FAIL sigaction\n");
         return;
     }
-    for mode: usize in 0..<6 {
+    for mode: usize in 0..<7 {
         let child: usize = svc5(220, 17, 0, 0, 0, 0);
         if (child == 0) {
             let result: usize = unsafe { signal_boundary_run(mode) };
@@ -118,7 +118,8 @@ fn signal_boundary_probe() !{unsafe} {
             2 => { boundary_line(bs"boundary: bad FPSIMD size refused\n"); }
             3 => { boundary_line(bs"boundary: misaligned signal PC refused\n"); }
             4 => { boundary_line(bs"boundary: signal PSTATE limited to NZCV\n"); }
-            _ => { boundary_line(bs"boundary: signal frame overflow refused\n"); }
+            5 => { boundary_line(bs"boundary: signal frame overflow refused\n"); }
+            _ => { boundary_line(bs"boundary: signal return from an SP not a multiple of 16 refused\n"); }
         }
     }
     boundary_memory();

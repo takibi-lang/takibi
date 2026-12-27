@@ -5,7 +5,8 @@
 //
 // Current limitations (2026-12-24):
 // - Only the simulation has run it, not the board.
-use "kernel/tests/riscv32_core/core_start.tkb";
+use "kernel/platform/soc_i9/boot.tkb";
+use "kernel/kernel/profile_session.tkb";
 use "kernel/init/init_process.tkb";
 use "kernel/drivers/serial/ns16550.tkb";
 use "kernel/drivers/serial/platform_uart_common.tkb";
@@ -17,7 +18,9 @@ fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {}
 #[test_only]
 fn soc_i9_start(dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
-    core_start(phase, dtb);
+    kernel_platform_boot_start(phase);
+    // No report of this root reads the sampler.
+    irqsoff_standing_stop();
     let mut attached: bool = false;
     match fb_attach(phase) {
         FbAttach::Attached => { attached = fbdev_attach(phase); }

@@ -75,8 +75,13 @@ fn app_main() {
     let RegionTake(Node)::Taken(taken) = region_take(reclaim, handle) else {
         RegionTake(Node)::Stale => { region_pool_unlock(reclaim); uart_puts("FAIL take\n"); return; }
     };
-    region_free(reclaim, taken);
     region_pool_unlock(reclaim);
+    // Its generation is still the record's; only the state refuses it.
+    let out_is_stale: bool = expect_stale(address, generation);
+    let give_back = region_pool_lock(&pool);
+    region_free(give_back, taken);
+    region_pool_unlock(give_back);
+    if (out_is_stale == false) { uart_puts("FAIL slot that is out\n"); return; }
     if (expect_stale(address, generation) == false) { uart_puts("FAIL freed handle\n"); return; }
     let shrink = region_pool_lock(&pool);
     match region_pool_shrink(shrink) {
@@ -85,5 +90,5 @@ fn app_main() {
     }
     region_pool_unlock(shrink);
     if (expect_stale(address, generation) == false) { uart_puts("FAIL detached chunk\n"); return; }
-    uart_puts("PASS inspection: value, busy, alignment, generation, membership, free, shrink\n");
+    uart_puts("PASS inspection: value, busy, alignment, generation, membership, out, free, shrink\n");
 }

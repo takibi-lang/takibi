@@ -3,14 +3,7 @@
 module Paths = Set.Make (String)
 
 let normalize file =
-  if file = Ast.builtin_region_file then file else
-  let file = if Filename.is_relative file then Filename.concat (Sys.getcwd ()) file else file in
-  let components = String.split_on_char '/' file in
-  let reversed = List.fold_left (fun parts -> function
-    | "" | "." -> parts
-    | ".." -> (match parts with [] -> [] | _ :: rest -> rest)
-    | part -> part :: parts) [] components in
-  "/" ^ String.concat "/" (List.rev reversed)
+  if file = Ast.builtin_region_file then file else Module_scope.canonical file
 
 (* The `unsafe` scopes that [in_expr] or [in_block] picks by what they hold,
    from the parsed source before monomorphization drops dormant templates. *)

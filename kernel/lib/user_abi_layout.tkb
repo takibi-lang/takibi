@@ -5,9 +5,8 @@
 // (#1563 slice 4: out of line they cost about 830 B of text per kernel).
 //
 // Current limitations (2026-12-11):
-// - timespec, struct sigaction, itimerval and stack_t; the remaining user
-//   structs either share one layout on both ABIs or belong to calls rv32
-//   does not serve yet (kernel/lib/syscall_number_rv32.tkb).
+// - The remaining user structs either share one layout on both ABIs or belong
+//   to calls rv32 does not serve (kernel/lib/syscall_number_rv32.tkb).
 // - Purely arithmetic; no shared state.
 use "kernel/lib/user_abi.tkb";
 
@@ -94,6 +93,69 @@ inline fn user_abi_fd_set_bytes(abi: UserAbi, nfds: usize) -> usize {
 // struct rusage: two timevals and 14 longs.
 inline fn user_abi_rusage_bytes(abi: UserAbi) -> usize {
     return 18 * user_abi_word_bytes(abi);
+}
+
+// struct sysinfo: ten longs, two u16, two longs, a u32 and what the header's
+// 20 - 2 * sizeof(long) - 4 bytes of padding leave.
+inline fn user_abi_sysinfo_bytes(abi: UserAbi) -> usize {
+    match abi {
+        UserAbi::Lp64 => { return 112; }
+        UserAbi::Ilp32 => { return 64; }
+    }
+}
+
+// What statfs fills: struct statfs on lp64, struct statfs64 on ilp32, whose
+// statfs64 is the only one. f_type and f_bsize are words; five u64 counts and
+// the 8 bytes of f_fsid follow, then f_namelen, f_frsize, f_flags and four
+// spare words, all words again.
+inline fn user_abi_statfs_bytes(abi: UserAbi) -> usize {
+    match abi {
+        UserAbi::Lp64 => { return 120; }
+        // The last 4 are padding: the u64 fields align the record to 8.
+        UserAbi::Ilp32 => { return 88; }
+    }
+}
+
+inline fn user_abi_statfs_counts_offset(abi: UserAbi) -> usize {
+    return 2 * user_abi_word_bytes(abi);
+}
+
+inline fn user_abi_statfs_name_offset(abi: UserAbi) -> usize {
+    return user_abi_statfs_counts_offset(abi) + 48;
+}
+
+// The record's address in statfs's arguments. ilp32 passes the record's size
+// before it, and another size than the kernel's is EINVAL.
+must_use variant UserAbiStatfsBuffer { WrongSize; At(usize); }
+
+inline fn user_abi_statfs_buffer(abi: UserAbi, x1: usize, x2: usize) -> UserAbiStatfsBuffer {
+    match abi {
+        UserAbi::Lp64 => { return UserAbiStatfsBuffer::At(x1); }
+        UserAbi::Ilp32 => {
+            if (x1 != user_abi_statfs_bytes(abi)) { return UserAbiStatfsBuffer::WrongSize; }
+            return UserAbiStatfsBuffer::At(x2);
+        }
+    }
+}
+
+// O_LARGEFILE as F_GETFL reports it. arm64 has numbers of its own for the four
+// flags from O_DIRECTORY on; riscv has asm-generic/fcntl.h's.
+inline fn user_abi_open_largefile(abi: UserAbi) -> u32 {
+    match abi {
+        UserAbi::Lp64 => { return 0x20000; }
+        UserAbi::Ilp32 => { return 0x8000; }
+    }
+}
+
+// Whether F_GETLK, F_SETLK and F_SETLKW (5 to 7) name the struct flock with
+// 64-bit offsets, the only one that this kernel reads. On rv32 it belongs to
+// F_GETLK64 to F_SETLKW64 (12 to 14), which are not served, and 5 to 7 name one
+// of 16 bytes with 32-bit offsets.
+inline fn user_abi_fcntl_locks(abi: UserAbi) -> bool {
+    match abi {
+        UserAbi::Lp64 => { return true; }
+        UserAbi::Ilp32 => { return false; }
+    }
 }
 
 // Whether a parent waits with waitid: rv32 has no wait4, whose rusage would

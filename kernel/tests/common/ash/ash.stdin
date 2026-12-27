@@ -34,8 +34,10 @@ read line < /hello.txt; echo "read: $? $line"
 # ash's own ENOEXEC script fallback does not run the binary as a script.
 /bin/busybox printf '\031' | /bin/busybox dd of=/bin/taskset bs=1 seek=152 conv=notrunc 2>/dev/null && /bin/busybox env /bin/taskset -c 0 /bin/echo interp25; echo "interp25: $?"; /bin/busybox printf '\032' | /bin/busybox dd of=/bin/taskset bs=1 seek=152 conv=notrunc 2>/dev/null
 # GitHub issue #1724: a loader file that is no ELF is ELIBBAD at execve,
-# not a fail-stop in the exec prepare. The real loader is put back after.
-mv /lib/ld-musl-aarch64.so.1 /lib/ld-saved && echo x > /lib/ld-musl-aarch64.so.1 && /bin/taskset -c 0 /bin/echo bad-loader; echo "bad-loader: $?"; rm /lib/ld-musl-aarch64.so.1; mv /lib/ld-saved /lib/ld-musl-aarch64.so.1 && /bin/taskset -c 0 /bin/echo loader-restored
+# not a fail-stop in the exec prepare. So is one at a fixed address (#2495);
+# one of the two is an address of this machine's user window. The real loader
+# is put back after.
+mv /lib/ld-musl-aarch64.so.1 /lib/ld-saved && echo x > /lib/ld-musl-aarch64.so.1 && /bin/taskset -c 0 /bin/echo bad-loader; echo "bad-loader: $?"; for window in 1g 2g; do /bin/busybox cat /nested/fixed-$window > /lib/ld-musl-aarch64.so.1; /bin/taskset -c 0 /bin/echo fixed-loader; echo "fixed-loader: $?"; done; rm /lib/ld-musl-aarch64.so.1; mv /lib/ld-saved /lib/ld-musl-aarch64.so.1 && /bin/taskset -c 0 /bin/echo loader-restored
 /bin/sh -c 'exec /bin/echo re-exec-ok'
 # GitHub issue #2091: envp reaches a static image (sh), and through a
 # dynamic one (taskset) its own child. A command's variables are its own.

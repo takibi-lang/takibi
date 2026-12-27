@@ -6,6 +6,9 @@ use "linux_user/common/elf64_validate.tkb";
 use "kernel/fs/elf_plan.tkb";
 use "kernel/fs/elf64.tkb";
 
+// USER_TEXT_VA of kernel/platform/qemu/mmu_layout.tkb.
+const USER_WINDOW: usize = 0x80000000;
+
 struct Image align(8) {
     bytes: [u8; 256];
 }
@@ -105,7 +108,7 @@ fn print_result(image: &mut Image, label: *u8, expected_valid: bool, image_len: 
     let bytes = image_bytes(image);
     if (image_len > bytes.len) { uart_puts("FAIL\n"); return; }
     let checked = bytes[0..<image_len];
-    match distro_elf_validate_with_length(checked, image_len) {
+    match distro_elf_validate_with_length(checked, image_len, USER_WINDOW) {
         DistroElfResult::Invalid => {
             if (expected_valid == false) { uart_puts("PASS\n"); }
             else { uart_puts("FAIL\n"); }
@@ -123,7 +126,7 @@ fn print_result(image: &mut Image, label: *u8, expected_valid: bool, image_len: 
 fn print_kernel_result(image: &mut Image, label: *u8, expected_valid: bool) {
     uart_puts("kernel ");
     uart_puts(label);
-    match distro_elf_validate_with_length(image_bytes(image), 256) {
+    match distro_elf_validate_with_length(image_bytes(image), 256, USER_WINDOW) {
         DistroElfResult::Invalid => {
             if (expected_valid == false) { uart_puts("PASS\n"); }
             else { uart_puts("FAIL\n"); }
@@ -171,6 +174,114 @@ fn kernel_mapper_agreement_probe(image: &mut Image) {
     print_kernel_result(image, "straddling shared page: ", false);
 }
 
+// GitHub issue #2495: a file of `object_type` with one R+X PT_LOAD of the
+// whole file, whose first byte and entry lie at `address`.
+fn fixed_image_init(image: &mut Image, object_type: u16, address: u64) {
+    valid_image_init(image);
+    put_u16(image, 16, object_type);
+    put_u64(image, 24, address);
+    put_u32(image, 68, 5);
+    put_u64(image, 72, 0);
+    put_u64(image, 80, address);
+    put_u64(image, 96, 256);
+    put_u64(image, 104, 256);
+    put_u64(image, 112, 0x1000);
+}
+
+// PASS if the file is refused and `offset` is ~0, or if its entry lies at
+// `offset` in the user window and its program header table 64 bytes on.
+fn check_place(image: &mut Image, label: *u8, offset: usize) {
+    uart_puts(label);
+    let mut found: usize = ~(0 as usize);
+    match distro_elf_validate_with_length(image_bytes(image), 256, USER_WINDOW) {
+        DistroElfResult::Invalid => {}
+        DistroElfResult::Valid(mut plan) => {
+            found = 1;
+            match distro_elf_plan_table(&plan) {
+                DistroElfTablePlace::Unmapped => {}
+                DistroElfTablePlace::At(table) => {
+                    if (table == plan.entry + 64) { found = plan.entry; }
+                }
+            }
+        }
+    }
+    if (found == offset) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+}
+
+// A PT_INTERP string of PATH_MAX bytes, and of one more, in a file whose
+// first 256 bytes are here: Linux refuses the second with ENOEXEC.
+fn kernel_interpreter_length_probe(image: &mut Image) {
+    for longer: usize in 0..<2 {
+        fixed_image_init(image, 3, 0);
+        put_u16(image, 56, 2);
+        put_u32(image, 120, 3);
+        put_u64(image, 152, (4096 + longer) as u64);
+        let mut found: usize = 0;
+        match distro_elf_validate_with_length(image_bytes(image), 8192, USER_WINDOW) {
+            DistroElfResult::Invalid => {}
+            DistroElfResult::Valid(plan) => { found = plan.interpreter_length as usize; }
+        }
+        if (longer == 0) { uart_puts("kernel longest interpreter name: "); }
+        else { uart_puts("kernel interpreter name one byte longer: "); }
+        if (found == 4096 * (1 - longer)) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+    }
+}
+
+// Files at fixed addresses (ET_EXEC), with QEMU's user window, 0x80000000 to
+// 0xC0000000. linux_user/elf32_validate tests the rules that do not depend on
+// the class; these are the ones whose arithmetic or addresses do.
+fn kernel_fixed_address_probe(image: &mut Image) {
+    let refused: usize = ~(0 as usize);
+    fixed_image_init(image, 3, 0x10000);
+    check_place(image, "kernel moving: ", 0x10000);
+    fixed_image_init(image, 2, 0x80010000);
+    check_place(image, "kernel fixed: ", 0x10000);
+    fixed_image_init(image, 2, 0x80000000);
+    check_place(image, "kernel fixed at the window's start: ", 0);
+    fixed_image_init(image, 2, 0x8FFFF000);
+    put_u64(image, 104, 0x1000);
+    check_place(image, "kernel fixed, up to the last byte: ", 0xFFFF000);
+    put_u64(image, 104, 0x1001);
+    check_place(image, "kernel fixed, one byte more: ", refused);
+    fixed_image_init(image, 2, 0x400000);
+    check_place(image, "kernel fixed at GNU ld's address: ", refused);
+    fixed_image_init(image, 2, 0x200000);
+    check_place(image, "kernel fixed at lld's address: ", refused);
+    fixed_image_init(image, 2, 0x40010000);
+    check_place(image, "kernel fixed in the kernel: ", refused);
+    fixed_image_init(image, 2, 0xB0000000);
+    check_place(image, "kernel fixed in the mmap region: ", refused);
+    fixed_image_init(image, 2, 0xBFFFF000);
+    check_place(image, "kernel fixed on the stack: ", refused);
+    fixed_image_init(image, 2, 0xC0000000);
+    check_place(image, "kernel fixed past the window: ", refused);
+    // Its low 32 bits are an address of the window.
+    fixed_image_init(image, 2, 0x180010000);
+    check_place(image, "kernel fixed 4 GiB higher: ", refused);
+    fixed_image_init(image, 2, 0xFFFFFFFFFFFFF000);
+    put_u64(image, 104, 0x1000);
+    check_place(image, "kernel fixed, end past 2^64: ", refused);
+    fixed_image_init(image, 2, 0x80010000);
+    // The end wraps to 0xFFF0 in the window, above this entry.
+    put_u64(image, 24, 0x80000000);
+    put_u64(image, 104, 0xFFFFFFFFFFFFFFF0);
+    check_place(image, "kernel fixed, size past 2^64: ", refused);
+    fixed_image_init(image, 2, 0x80010000);
+    put_u64(image, 24, 0x10000);
+    check_place(image, "kernel fixed, entry below the window: ", refused);
+    fixed_image_init(image, 2, 0x80010000);
+    put_u32(image, 64, 3);
+    put_u16(image, 56, 2);
+    put_u32(image, 120, 1);
+    put_u32(image, 124, 5);
+    put_u64(image, 136, 0x80010000);
+    put_u64(image, 152, 256);
+    put_u64(image, 160, 256);
+    check_place(image, "kernel fixed with an interpreter: ", refused);
+    put_u32(image, 64, 0);
+    check_place(image, "kernel the same without: ", 0x10000);
+}
+
 // GitHub issue #1081: whether plan slot `index` is a PT_LOAD with this
 // access and page span, as the mapper would receive it.
 fn kernel_plan_slot_is(plan: borrow &DistroElfLoadPlan, index: usize, access: usize,
@@ -199,7 +310,7 @@ fn kernel_plan_slot_is(plan: borrow &DistroElfLoadPlan, index: usize, access: us
 fn kernel_plan_segments_probe(image: &mut Image) !{unsafe} {
     second_load_init(image, 0x1080);
     put_u32(image, 68, 5);       // first PT_LOAD: PF_R|PF_X
-    match distro_elf_validate_with_length(image_bytes(image), 256) {
+    match distro_elf_validate_with_length(image_bytes(image), 256, USER_WINDOW) {
         DistroElfResult::Invalid => {
             uart_puts("kernel plan segments: FAIL\n");
         }
@@ -303,4 +414,6 @@ fn app_main() !{unsafe} {
     kernel_header_copy_probe(image);
     kernel_mapper_agreement_probe(image);
     kernel_plan_segments_probe(image);
+    kernel_fixed_address_probe(image);
+    kernel_interpreter_length_probe(image);
 }

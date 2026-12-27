@@ -6,8 +6,7 @@ use "kernel/lib/atomic_word.tkb";
 //
 // Current limitations (2026-12-24):
 // - NOTHING HERE READS THE COUNTER. The word is as late as its last note: at
-//   most a tick on arm64, which notes on every CPU (secondary.tkb), and for
-//   ever 0 on an architecture whose tick does not note.
+//   most a tick, which notes on every CPU (kernel/kernel/tick.tkb).
 // - THE CLOCK CANNOT BE SET. Every boot starts again at the epoch, so a file
 //   written in an earlier boot can carry a later time than now.
 const WALL_CLOCK_EPOCH: u64 = 1700000000;

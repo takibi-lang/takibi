@@ -551,6 +551,9 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/kernel/irq_finish.tkb \
 	kernel/drivers/serial/platform_uart_common.tkb \
 	kernel/arch/arm64/kernel/secondary.tkb \
+	kernel/arch/arm64/kernel/idle_wait.tkb \
+	kernel/kernel/idle.tkb \
+	kernel/kernel/tick.tkb \
 	kernel/arch/arm64/kernel/timer.tkb \
 	kernel/mm/asid.tkb \
 	kernel/mm/asid_boot_config.tkb \
@@ -1230,6 +1233,9 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/ext2_host.py times
 	@python3 scripts/ext2_host.py hostile
 	@python3 scripts/ext2_host.py control
+	@# GitHub issue #2495: static programs at fixed addresses, loaded by the
+	@# host's own kernel (kernel/SYSCALLS.md, execve).
+	@python3 scripts/elf_fixed_linux.py
 	@# GitHub issue #1138: user_payload's sigaltstack probe under host Linux
 	@# (qemu-aarch64 user mode) prints the line the QEMU lane's linux_file
 	@# view expects from the kernel, so each answer it checks is Linux's.
@@ -1554,6 +1560,7 @@ KERNEL_PIPE_PROBE_ELF    := $(KERNEL_BUILD_DIR)/pipe_probe.elf
 KERNEL_SYSCALL_FIXTURE_TKB := $(KERNEL_DIR)/arch/arm64/kernel/syscall_fixture.tkb
 KERNEL_SYSCALL_FIXTURE_O   := $(KERNEL_BUILD_DIR)/syscall_fixture.o
 KERNEL_SYSCALL_FIXTURE_ELF := $(KERNEL_BUILD_DIR)/syscall_fixture.elf
+KERNEL_SYSCALL_UNLISTED_ELF := $(KERNEL_BUILD_DIR)/syscall_unlisted.elf
 KERNEL_PIPE_CLOEXEC_CHECK_ELF := $(KERNEL_BUILD_DIR)/pipe_cloexec_check.elf
 KERNEL_AFFINITY_TKB      := $(KERNEL_DIR)/arch/arm64/kernel/affinity_probe.tkb
 KERNEL_AFFINITY_O        := $(KERNEL_BUILD_DIR)/affinity_probe.o
@@ -1594,6 +1601,13 @@ KERNEL_NESTED_EXEC_TKB   := $(KERNEL_DIR)/arch/arm64/kernel/nested_exec_probe.tk
 KERNEL_NESTED_EXEC_O     := $(KERNEL_BUILD_DIR)/nested_exec_probe.o
 KERNEL_NESTED_EXEC_ELF   := $(KERNEL_BUILD_DIR)/nested_exec.elf
 KERNEL_NESTED_WRONG_IMAGE_ELF := $(KERNEL_BUILD_DIR)/nested_wrong_image.elf
+# GitHub issue #2495: one program linked at an address of each user window and
+# at the usual one of GNU ld, which is refused.
+KERNEL_FIXED_ADDRESS_O   := $(KERNEL_BUILD_DIR)/fixed_address_probe.o
+KERNEL_FIXED_1G_ELF      := $(KERNEL_BUILD_DIR)/fixed_1g.elf
+KERNEL_FIXED_2G_ELF      := $(KERNEL_BUILD_DIR)/fixed_2g.elf
+KERNEL_FIXED_USUAL_ELF   := $(KERNEL_BUILD_DIR)/fixed_usual.elf
+KERNEL_FIXED_ADDRESS_ELFS := $(KERNEL_FIXED_1G_ELF) $(KERNEL_FIXED_2G_ELF) $(KERNEL_FIXED_USUAL_ELF)
 KERNEL_EXEC_ENOMEM_TKB   := $(KERNEL_DIR)/arch/arm64/kernel/exec_enomem_probe.tkb
 KERNEL_EXEC_ENOMEM_O     := $(KERNEL_BUILD_DIR)/exec_enomem_probe.o
 KERNEL_EXEC_ENOMEM_ELFS  := $(KERNEL_BUILD_DIR)/exec_enomem_cpu0.elf $(KERNEL_BUILD_DIR)/exec_enomem_cpu1.elf
@@ -1706,7 +1720,7 @@ KERNEL_EXT2_IMAGES := $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE)
 MAKE_PID := $(shell echo $$PPID)
 $(KERNEL_EXT2_IMAGES): export E2FSPROGS_FAKE_TIME := $(KERNEL_EXT2_FAKE_TIME)
 
-$(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT2_FIXTURE_DIR)/mutable.txt $(KERNEL_EXT2_FIXTURE_DIR)/index.html $(KERNEL_EXT2_FIXTURE_DIR)/about.html $(KERNEL_EXT2_FIXTURE_DIR)/icon.png $(KERNEL_EXT2_FIXTURE_DIR)/init.sh $(KERNEL_EXT2_FIXTURE_DIR)/fixtures.sh $(KERNEL_EXT2_FIXTURE_DIR)/httpd.sh $(KERNEL_EXT2_FIXTURE_DIR)/churn.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-interpreter-argument.sh $(KERNEL_EXT2_FIXTURE_DIR)/not-a-program $(KERNEL_EXT2_FIXTURE_DIR)/bad-interpreter.sh $(KERNEL_EXT2_FIXTURE_DIR)/crlf.sh $(KERNEL_EXT2_FIXTURE_DIR)/no-newline.sh $(KERNEL_EXT2_FIXTURE_DIR)/long-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/inittab $(KERNEL_EXT2_FIXTURE_DIR)/large.txt $(KERNEL_EXT2_EQ_SH) $(KERNEL_USER_PAYLOAD_STRIPPED_ELF) $(KERNEL_BUSY_LOOP_A_ELF) $(KERNEL_BUSY_LOOP_B_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_REPORT_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_GUARD_ELF) $(KERNEL_BUSY_LOOP_PEER_SPIN_ELF) $(KERNEL_BUSY_LOOP_PEER_NET_WAKE_ELF) $(KERNEL_PEER_READ_ELF) $(KERNEL_CORE_READ_ELF) $(KERNEL_PEER_CONSOLE_ELF) $(KERNEL_PEER_TTY_ELF) $(KERNEL_PEER_SETTINGS_ELF) $(KERNEL_CLOEXEC_ELF) $(KERNEL_CLOEXEC_CHECK_ELF) $(KERNEL_PPOLL_PROBE_ELF) $(KERNEL_PIPE_PROBE_ELF) $(KERNEL_PIPE_CLOEXEC_CHECK_ELF) $(KERNEL_SYSCALL_FIXTURE_ELF) $(KERNEL_AFFINITY_ELF) $(KERNEL_SPREAD_ELF) $(KERNEL_MOVECOST_ELF) $(KERNEL_PEER_MUTATE_ELF) $(KERNEL_PROTOCOL_TRACE_ELF) $(KERNEL_PEER_EXEC_ELF) $(KERNEL_PEER_EXEC_IMAGE_ELF) $(KERNEL_PEER_FORK_ELF) $(KERNEL_PEER_SLEEP_ELF) $(KERNEL_SIGNAL_BOUNDARY_ELF) $(KERNEL_SIGNAL_TERMINAL_ELF) $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF) $(KERNEL_NESTED_EXEC_ELF) $(KERNEL_NESTED_WRONG_IMAGE_ELF) $(KERNEL_EXEC_ENOMEM_ELFS) $(KERNEL_SESSION_ELF) $(KERNEL_SESSION_CHECK_ELF) $(KERNEL_TERMINAL_ELF) $(KERNEL_NESTED_FIXTURES) $(KERNEL_BUSYBOX_STATIC) $(KERNEL_HTTPD_ELF_SHAPES_O) scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER) $(KERNEL_TASKSET) $(KERNEL_LOAD_PROGRAMS)/stress-ng $(KERNEL_LOAD_PROGRAMS)/hackbench scripts/make_interp_probe_elf.py scripts/make_wide_span_elf.py | $(KERNEL_USER_BUILD_DIR)
+$(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT2_FIXTURE_DIR)/mutable.txt $(KERNEL_EXT2_FIXTURE_DIR)/index.html $(KERNEL_EXT2_FIXTURE_DIR)/about.html $(KERNEL_EXT2_FIXTURE_DIR)/icon.png $(KERNEL_EXT2_FIXTURE_DIR)/init.sh $(KERNEL_EXT2_FIXTURE_DIR)/fixtures.sh $(KERNEL_EXT2_FIXTURE_DIR)/httpd.sh $(KERNEL_EXT2_FIXTURE_DIR)/churn.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-interpreter-argument.sh $(KERNEL_EXT2_FIXTURE_DIR)/not-a-program $(KERNEL_EXT2_FIXTURE_DIR)/bad-interpreter.sh $(KERNEL_EXT2_FIXTURE_DIR)/crlf.sh $(KERNEL_EXT2_FIXTURE_DIR)/no-newline.sh $(KERNEL_EXT2_FIXTURE_DIR)/long-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/inittab $(KERNEL_EXT2_FIXTURE_DIR)/large.txt $(KERNEL_EXT2_EQ_SH) $(KERNEL_USER_PAYLOAD_STRIPPED_ELF) $(KERNEL_BUSY_LOOP_A_ELF) $(KERNEL_BUSY_LOOP_B_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_REPORT_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_GUARD_ELF) $(KERNEL_BUSY_LOOP_PEER_SPIN_ELF) $(KERNEL_BUSY_LOOP_PEER_NET_WAKE_ELF) $(KERNEL_PEER_READ_ELF) $(KERNEL_CORE_READ_ELF) $(KERNEL_PEER_CONSOLE_ELF) $(KERNEL_PEER_TTY_ELF) $(KERNEL_PEER_SETTINGS_ELF) $(KERNEL_CLOEXEC_ELF) $(KERNEL_CLOEXEC_CHECK_ELF) $(KERNEL_PPOLL_PROBE_ELF) $(KERNEL_PIPE_PROBE_ELF) $(KERNEL_PIPE_CLOEXEC_CHECK_ELF) $(KERNEL_SYSCALL_FIXTURE_ELF) $(KERNEL_AFFINITY_ELF) $(KERNEL_SPREAD_ELF) $(KERNEL_MOVECOST_ELF) $(KERNEL_PEER_MUTATE_ELF) $(KERNEL_PROTOCOL_TRACE_ELF) $(KERNEL_PEER_EXEC_ELF) $(KERNEL_PEER_EXEC_IMAGE_ELF) $(KERNEL_PEER_FORK_ELF) $(KERNEL_PEER_SLEEP_ELF) $(KERNEL_SIGNAL_BOUNDARY_ELF) $(KERNEL_SIGNAL_TERMINAL_ELF) $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF) $(KERNEL_NESTED_EXEC_ELF) $(KERNEL_NESTED_WRONG_IMAGE_ELF) $(KERNEL_FIXED_ADDRESS_ELFS) $(KERNEL_EXEC_ENOMEM_ELFS) $(KERNEL_SESSION_ELF) $(KERNEL_SESSION_CHECK_ELF) $(KERNEL_TERMINAL_ELF) $(KERNEL_NESTED_FIXTURES) $(KERNEL_BUSYBOX_STATIC) $(KERNEL_HTTPD_ELF_SHAPES_O) scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER) $(KERNEL_TASKSET) $(KERNEL_LOAD_PROGRAMS)/stress-ng $(KERNEL_LOAD_PROGRAMS)/hackbench scripts/make_interp_probe_elf.py scripts/make_wide_span_elf.py | $(KERNEL_USER_BUILD_DIR)
 	$(record_inputs)
 	python3 scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_HTTPD_ELF_SHAPES_O) $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER)
 	rm -f $@.$(MAKE_PID).tmp
@@ -1749,7 +1763,6 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	python3 -c 'import struct,sys; b=open(sys.argv[1],"rb").read(); assert b[152:160]==struct.pack("<Q",26) and struct.unpack_from("<I",b,152-0x20)[0]==3, "taskset PT_INTERP p_filesz moved from byte 152"' $(KERNEL_TASKSET)
 	python3 scripts/make_interp_probe_elf.py /lib/ld-none-aarch64.so.1 $@.$(MAKE_PID).interp_absent.tmp
 	python3 scripts/make_interp_probe_elf.py /bin/busybox.static $@.$(MAKE_PID).interp_other.tmp
-	python3 scripts/make_interp_probe_elf.py --et-exec /bin/busybox.static $@.$(MAKE_PID).et_exec.tmp
 	python3 scripts/make_interp_probe_elf.py --span 0x10001000 /bin/busybox.static $@.$(MAKE_PID).wide_span.tmp
 	python3 scripts/make_wide_span_elf.py 0x300000 $@.$(MAKE_PID).wide_run.tmp
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).interp_absent.tmp $@.$(MAKE_PID).tmp:/etc/interp-absent
@@ -1807,13 +1820,15 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	@set -e; for fixture in $(KERNEL_NESTED_FIXTURES); do \
 	    E2FSPROGS_FAKE_TIME=1700000000 e2cp $$fixture $@.$(MAKE_PID).tmp:/nested/$$(basename $$fixture); \
 	done
-	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).et_exec.tmp $@.$(MAKE_PID).tmp:/nested/et-exec
+	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_FIXED_USUAL_ELF) $@.$(MAKE_PID).tmp:/nested/et-exec
+	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_FIXED_1G_ELF) $@.$(MAKE_PID).tmp:/nested/fixed-1g
+	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_FIXED_2G_ELF) $@.$(MAKE_PID).tmp:/nested/fixed-2g
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).wide_span.tmp $@.$(MAKE_PID).tmp:/nested/wide-span
 	# #1065: an image named like a BusyBox applet, which the nested probe
 	# passes as argv[0] while execve's pathname is /bin/sh.
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_NESTED_WRONG_IMAGE_ELF) $@.$(MAKE_PID).tmp:/nested/sh
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).wide_run.tmp $@.$(MAKE_PID).tmp:/nested/wide-run
-	rm -f $@.$(MAKE_PID).et_exec.tmp $@.$(MAKE_PID).wide_span.tmp $@.$(MAKE_PID).wide_run.tmp
+	rm -f $@.$(MAKE_PID).wide_span.tmp $@.$(MAKE_PID).wide_run.tmp
 	@set -e; for fixture in $(KERNEL_NESTED_FIXTURES); do \
 	    debugfs -w -R "set_inode_field /nested/$$(basename $$fixture) mode 0100755" $@.$(MAKE_PID).tmp >/dev/null 2>&1; \
 	done
@@ -1835,15 +1850,17 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	# The 8 MiB extent is one full block group (#1998). /pad holds what the content does not need, because the boot
 	# fixture fills every free block before its ENOSPC checks: it refuses more
 	# than 540, and each one costs boot time. /pad is the room for new
-	# programs: shrink it by the blocks that one takes. Its 2139 data blocks
+	# programs: shrink it by the blocks that one takes. Its 2130 data blocks
 	# need 10 pointer blocks.
-	head -c 2190336 /dev/zero >$@.$(MAKE_PID).pad.tmp
+	head -c 2181120 /dev/zero >$@.$(MAKE_PID).pad.tmp
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).pad.tmp $@.$(MAKE_PID).tmp:/pad
 	rm -f $@.$(MAKE_PID).pad.tmp
 	# Execute-only file for the maintained access/faccessat R_OK and W_OK checks.
 	debugfs -w -R 'set_inode_field /etc/interp-absent mode 0100111' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /etc/interp-other mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /nested/et-exec mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'set_inode_field /nested/fixed-1g mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	debugfs -w -R 'set_inode_field /nested/fixed-2g mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /nested/wide-span mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /nested/sh mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /nested/wide-run mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
@@ -1964,12 +1981,15 @@ $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \
 # kernel-production.elf on it; scripts/production_fixtures_verdict.py reads
 # the runner's lines from the transcript.
 KERNEL_FIXTURES_EXT2_IMAGE := $(KERNEL_USER_BUILD_DIR)/ext2-fixtures.img
-$(KERNEL_FIXTURES_EXT2_IMAGE): $(KERNEL_SHELL_EXT2_IMAGE) \
+$(KERNEL_FIXTURES_EXT2_IMAGE): $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_SYSCALL_UNLISTED_ELF) \
 	$(KERNEL_EXT2_FIXTURE_DIR)/inittab.fixtures
 	cp $(KERNEL_SHELL_EXT2_IMAGE) $@.$(MAKE_PID).tmp
 	debugfs -w -R 'rm /etc/inittab' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	E2FSPROGS_FAKE_TIME=1700000000 \
 		e2cp $(KERNEL_EXT2_FIXTURE_DIR)/inittab.fixtures $@.$(MAKE_PID).tmp:/etc/inittab
+	E2FSPROGS_FAKE_TIME=1700000000 \
+		e2cp $(KERNEL_SYSCALL_UNLISTED_ELF) $@.$(MAKE_PID).tmp:/lib/syscall-unlisted
+	debugfs -w -R 'set_inode_field /lib/syscall-unlisted mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
 	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
 	mv $@.$(MAKE_PID).tmp $@
@@ -2245,12 +2265,19 @@ $(KERNEL_PIPE_CLOEXEC_CHECK_ELF): $(KERNEL_PIPE_PROBE_O)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SYSCALL_FIXTURE_O): $(KERNEL_SYSCALL_FIXTURE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
-	$(call KERNEL_EL0_COMPILE,syscall_fixture)
+	$(call KERNEL_EL0_COMPILE,syscall_fixture syscall_unlisted)
 
 -include $(KERNEL_SYSCALL_FIXTURE_O).facts/deps.d
 
 $(KERNEL_SYSCALL_FIXTURE_ELF): $(KERNEL_SYSCALL_FIXTURE_O)
 	$(LLD) -pie --no-dynamic-linker -e syscall_fixture $< -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+
+# GitHub issue #1725: the numbers that must answer ENOSYS, for the production
+# fixture disk alone.
+$(KERNEL_SYSCALL_UNLISTED_ELF): $(KERNEL_SYSCALL_FIXTURE_O)
+	$(LLD) -pie --no-dynamic-linker -e syscall_unlisted $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
@@ -2358,6 +2385,17 @@ $(KERNEL_NESTED_WRONG_IMAGE_ELF): $(KERNEL_NESTED_EXEC_O)
 	$(LLD) -pie --no-dynamic-linker -e nested_exec_wrong_image $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+
+$(KERNEL_FIXED_ADDRESS_O): $(KERNEL_DIR)/arch/arm64/kernel/fixed_address_probe.S | $(KERNEL_BUILD_DIR)
+	$(LLVM_MC) -triple=$(RPI5_TARGET) -filetype=obj $< -o $@
+	$(record_inputs)
+
+$(KERNEL_FIXED_1G_ELF): FIXED_BASE := 0x40010000
+$(KERNEL_FIXED_2G_ELF): FIXED_BASE := 0x80010000
+$(KERNEL_FIXED_USUAL_ELF): FIXED_BASE := 0x400000
+$(KERNEL_FIXED_ADDRESS_ELFS): $(KERNEL_FIXED_ADDRESS_O)
+	$(LLD) -static -s -z max-page-size=4096 --image-base=$(FIXED_BASE) $< -o $@
+	$(record_inputs)
 
 $(KERNEL_EXEC_ENOMEM_O): $(KERNEL_EXEC_ENOMEM_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
 	$(call KERNEL_EL0_COMPILE,exec_enomem_cpu0 exec_enomem_cpu1)
@@ -2639,7 +2677,7 @@ $(KERNEL_QEMU_MAIN_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(
 
 # Issue #587 negative control: the same QEMU source closure, with only the
 # NetRx scan moved before its process-run lock in the generated overlay.
-$(KERNEL_QEMU_NET_WAKE_CONTROL_O): $(KERNEL_QEMU_MAIN_O) $(KERNEL_PROCESS_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_DIR)/arch/arm64/kernel/secondary.tkb scripts/build_qemu_net_wake_control.py | $(KERNEL_QEMU_BUILD_DIR)
+$(KERNEL_QEMU_NET_WAKE_CONTROL_O): $(KERNEL_QEMU_MAIN_O) $(KERNEL_PROCESS_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_DIR)/kernel/tick.tkb scripts/build_qemu_net_wake_control.py | $(KERNEL_QEMU_BUILD_DIR)
 	python3 scripts/build_qemu_net_wake_control.py . $(KERNEL_QEMU_NET_WAKE_CONTROL_DIR)
 	cd $(KERNEL_QEMU_NET_WAKE_CONTROL_DIR) && $(NICE_HEAVY) $(abspath $(TAKIBI)) kernel/platform/qemu/uart.tkb kernel/platform/rpi5/pcie.tkb kernel/platform/qemu/usb_disk_absent.tkb kernel/platform/qemu/mmu_layout.tkb kernel/boot/fdt.tkb kernel/platform/qemu/memory.tkb kernel/drivers/net/virtio_net.tkb kernel/drivers/block/virtio_blk.tkb kernel/platform/qemu/init.tkb $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_UNUSED_CHECK_QEMU) --facts $(abspath $@).facts -o $(abspath $@)
 
@@ -2766,6 +2804,7 @@ KERNEL_GDB_HELPER_NAMES_STAMP := _build/gdb-helper-names.stamp
 $(KERNEL_GDB_HELPER_NAMES_STAMP): $(KERNEL_QEMU_DEBUG_ELF) $(KERNEL_DEBUG_METADATA) $(wildcard scripts/*.gdb) $(wildcard scripts/*.py) $(wildcard scripts/*.sh)
 	python3 scripts/buildcheck_gdb_helper_names.py $(KERNEL_QEMU_DEBUG_ELF) --metadata $(KERNEL_DEBUG_METADATA)
 	python3 scripts/buildcheck_gdb_helper_names.py $(KERNEL_QEMU_DEBUG_ELF) --metadata $(KERNEL_DEBUG_METADATA) --controls
+	python3 scripts/buildcheck_gdb_park_target.py $(KERNEL_QEMU_DEBUG_ELF)
 	touch $@
 
 .PHONY: _kernelbuild-qemu-debug

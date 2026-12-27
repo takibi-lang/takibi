@@ -2,11 +2,98 @@
 // natively. The permission is parked in the slot (state Held), the owner
 // keeps a RegionHeld reference, a probe answers for it under the pool
 // lock, and region_take_held gives the permission back out once. A walk
-// with no lock visits the slots. What must not compile is in
-// test/test_takibi.ml, "region_hold".
+// with no lock visits the slots. At the end, a slot offered to a pool that
+// is not its own, and which addresses are slots (GitHub issue #2593). What
+// must not compile is in test/test_takibi.ml, "region_hold".
 struct Rec { value: usize; other: usize; }
 private let mut pool: RegionPool(Rec);
 private region let mut bytes: [u8; 1024] align(16);
+// Four times five bytes: neither the power of two nor the odd part is 1.
+struct Mixed { words: [u32; 5]; }
+const SWEEP_BYTES: usize = 600;
+// Short: the sweep asks both ways at each address, and make linuxcheck runs it
+// in the interpreter too.
+const MIXED_BYTES: usize = 180;
+const MIXED_SLOTS: usize = 10;
+private let mut mixed: RegionPool(Mixed);
+private let mut foreign: RegionPool(Rec);
+private region let mut mixed_bytes: [u8; MIXED_BYTES] align(16);
+private region let mut mixed_more: [u8; MIXED_BYTES] align(16);
+private region let mut foreign_bytes: [u8; SWEEP_BYTES] align(16);
+
+// Every address of two chunks and of the 30 bytes on each side of them, asked
+// of the pool and of the walk over its slots, which finds them by adding a
+// slot's size. Each slot is held, and at the end given back by its address.
+fn sweep(first: sink region(u8)[a, n],
+         second: sink region(u8)[c, m]) !{unsafe} {
+    let mut chunks: [usize; 2] = {region_bytes_address(first), region_bytes_address(second)};
+    let guard = region_pool_lock(&mixed);
+    match region_pool_grow(guard, first, MIXED_BYTES) {
+        RegionGrow(Mixed)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Mixed)::Misaligned(back) => { region_release(back); }
+        RegionGrow(Mixed)::Grown => {}
+    }
+    match region_pool_grow(guard, second, MIXED_BYTES) {
+        RegionGrow(Mixed)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Mixed)::Misaligned(back) => { region_release(back); }
+        RegionGrow(Mixed)::Grown => {}
+    }
+    let mut more: bool = true;
+    while (more) {
+        match region_alloc(guard) {
+            RegionPoolAlloc(Mixed)::Full => { more = false; }
+            RegionPoolAlloc(Mixed)::Exhausted => { more = false; }
+            RegionPoolAlloc(Mixed)::Allocated(fresh) => {
+                region_slot_zero(fresh);
+                let mut kept: RegionHeld(Mixed) = region_hold(guard, fresh);
+            }
+        }
+    }
+    let mut walked: [usize; MIXED_SLOTS];
+    let mut slot: usize = region_pool_first_unproven(&mixed);
+    for i: usize in 0..<MIXED_SLOTS {
+        walked[i] = slot;
+        if (slot != 0) {
+            slot = region_pool_next_unproven(&mixed, slot);
+        }
+    }
+    let mut wrong: usize = 0;
+    if (slot != 0) { wrong = 1; }
+    let mut slots: usize = 0;
+    for turn: usize in 0..<2 {
+        let mut at: usize = chunks[turn] - 30;
+        while (at < chunks[turn] + MIXED_BYTES + 30) {
+            let mut is_slot: bool = false;
+            for i: usize in 0..<MIXED_SLOTS {
+                if (walked[i] == at) { is_slot = true; }
+            }
+            if (region_pool_holds_slot(guard, at) != is_slot) { wrong = wrong + 1; }
+            let mut handle: RegionHandle(Mixed) = region_handle_from(guard, at, 0);
+            let mut named: usize = 0;
+            if (is_slot) { named = at; }
+            if (region_handle_address(handle) != named) { wrong = wrong + 1; }
+            let mut kept: RegionHeld(Mixed) = region_held_at(guard, at);
+            if (region_held_address(kept) != named) { wrong = wrong + 1; }
+            at = at + 1;
+        }
+    }
+    for turn: usize in 0..<2 {
+        for i: usize in 0..<MIXED_BYTES {
+            let mut kept: RegionHeld(Mixed) = region_held_at(guard, chunks[turn] + i);
+            match region_take_held(guard, kept) {
+                RegionTake(Mixed)::Stale => {}
+                RegionTake(Mixed)::Taken(back) => { slots = slots + 1; region_free(guard, back); }
+            }
+        }
+    }
+    wrong = wrong + region_pool_live_count(guard);
+    region_pool_unlock(guard);
+    uart_puts("addresses: ");
+    uart_print(slots);
+    uart_puts(" slots, ");
+    uart_print(wrong);
+    uart_puts(" wrong\n");
+}
 
 fn held_value(r: RegionHeld(Rec)) -> usize !{unsafe} {
     let guard = region_pool_lock(&pool);
@@ -114,4 +201,203 @@ fn app_main() !{unsafe} {
     uart_puts("release other: ");
     uart_print(release(other));
     uart_puts("\n");
+    test_held_out();
+    test_held_later();
+    test_foreign();
+    test_old_handles();
+    let RegionOf(u8)::Taken(first) = region_of(mixed_bytes) else {
+        RegionOf(u8)::Gone => { uart_puts("FAIL arena\n"); return; }
+    };
+    let RegionOf(u8)::Taken(more) = region_of(mixed_more) else {
+        RegionOf(u8)::Gone => { region_release(first); uart_puts("FAIL arena\n"); return; }
+    };
+    sweep(first, more);
+}
+
+// While the permission of a held slot is out, its reference has the right
+// generation still, and only the slot's state refuses it.
+fn test_held_out() !{unsafe} {
+    let guard = region_pool_lock(&pool);
+    match region_alloc(guard) {
+        RegionPoolAlloc(Rec)::Full => { uart_puts("FAIL full\n"); }
+        RegionPoolAlloc(Rec)::Exhausted => { uart_puts("FAIL stamps\n"); }
+        RegionPoolAlloc(Rec)::Allocated(slot) => {
+            region_slot_zero(slot);
+            let mut held: RegionHeld(Rec) = region_hold(guard, slot);
+            let at: usize = region_held_address(held);
+            let is_out: bool = region_pool_holds(guard, at);
+            match region_take_held(guard, held) {
+                RegionTake(Rec)::Stale => { uart_puts("FAIL take\n"); }
+                RegionTake(Rec)::Taken(out) => {
+                    uart_puts("probe while out: ");
+                    match region_probe_held(guard, held) {
+                        RegionHeldProbe(Rec)::Stale => { uart_puts("stale\n"); }
+                        RegionHeldProbe(Rec)::Held(wrong) => { uart_puts("HELD\n"); region_held_view_drop(wrong); }
+                    }
+                    uart_puts("take while out: ");
+                    match region_take_held(guard, held) {
+                        RegionTake(Rec)::Stale => { uart_puts("stale\n"); }
+                        RegionTake(Rec)::Taken(twice) => { uart_puts("TAKEN\n"); region_slot_abandon(twice); }
+                    }
+                    uart_puts("held at its address: ");
+                    uart_print(region_held_address(region_held_at(guard, at)));
+                    uart_puts("\nout while held, while out: ");
+                    if (is_out) { uart_puts("yes"); } else { uart_puts("no"); }
+                    if (region_pool_holds(guard, at)) { uart_puts(" yes\n"); } else { uart_puts(" no\n"); }
+                    uart_puts("generation while out: ");
+                    uart_print(region_pool_generation_unproven__Rec(&pool, at));
+                    uart_puts("\n");
+                    region_free(guard, out);
+                }
+            }
+        }
+    }
+    region_pool_unlock(guard);
+}
+
+// A reference to a record whose slot has a later occupant.
+fn test_held_later() !{unsafe} {
+    let mut old: RegionHeld(Rec) = region_held_none__Rec();
+    for turn: usize in 0..<2 {
+        let guard = region_pool_lock(&pool);
+        match region_alloc(guard) {
+            RegionPoolAlloc(Rec)::Full => { uart_puts("FAIL full\n"); }
+            RegionPoolAlloc(Rec)::Exhausted => { uart_puts("FAIL stamps\n"); }
+            RegionPoolAlloc(Rec)::Allocated(slot) => {
+                region_slot_zero(slot);
+                region_slot_record(slot).value = 50 + turn;
+                let mut now: RegionHeld(Rec) = region_hold(guard, slot);
+                region_pool_unlock(guard);
+                if (turn == 1) {
+                    if (region_held_address(now) != region_held_address(old)) { uart_puts("FAIL another slot\n"); }
+                    uart_puts("old reference: probe ");
+                    uart_print(held_value(old));
+                    uart_puts(", take ");
+                    uart_print(release(old));
+                    uart_puts("\n");
+                }
+                let given: usize = release(now);
+                old = now;
+                continue;
+            }
+        }
+        region_pool_unlock(guard);
+    }
+}
+
+// A slot of this pool offered to another one of the same type.
+fn test_foreign() !{unsafe} {
+    let RegionOf(u8)::Taken(chunk) = region_of(foreign_bytes) else {
+        RegionOf(u8)::Gone => { uart_puts("FAIL arena\n"); return; }
+    };
+    let theirs = region_pool_lock(&foreign);
+    match region_pool_grow(theirs, chunk) {
+        RegionGrow(Rec)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Rec)::Misaligned(back) => { region_release(back); }
+        RegionGrow(Rec)::Grown => {}
+    }
+    let guard = region_pool_lock(&pool);
+    uart_puts("foreign slot: ");
+    match region_alloc(guard) {
+        RegionPoolAlloc(Rec)::Full => { uart_puts("full\n"); }
+        RegionPoolAlloc(Rec)::Exhausted => { uart_puts("exhausted\n"); }
+        RegionPoolAlloc(Rec)::Allocated(slot) => {
+            match region_slot_adopt(theirs, slot) {
+                RegionAdopt(Rec)::Adopted(wrong) => { uart_puts("ADOPTED\n"); region_slot_abandon(wrong); }
+                RegionAdopt(Rec)::Foreign(mine) => { uart_puts("refused\n"); region_free(guard, mine); }
+            }
+        }
+    }
+    region_pool_unlock(guard);
+    region_pool_unlock(theirs);
+}
+
+// One word of a chunk, written behind the pool's back: what a chunk that has
+// left the pool can hold, or a pin count that no test reaches by pinning.
+fn plant(word: usize, value: usize) !{unsafe} {
+    unsafe { *(word as *usize) = value; }
+}
+
+fn accepts(guard: borrow RegionPoolGuard(Rec)[&foreign], h: RegionHandle(Rec)) -> bool !{unsafe} {
+    match region_pin(guard, h) {
+        RegionPinned(Rec)::Stale => {}
+        RegionPinned(Rec)::Pinned(pin) => {
+            match region_unpin(pin) {
+                RegionUnpin(Rec)::Unpinned => {}
+                RegionUnpin(Rec)::Last(slot) => { region_slot_abandon(slot); }
+            }
+            return true;
+        }
+    }
+    match region_take(guard, h) {
+        RegionTake(Rec)::Stale => { return false; }
+        RegionTake(Rec)::Taken(slot) => { region_slot_abandon(slot); return true; }
+    }
+}
+
+// A slot's word starts at the fourth word: state 1 is Live, the pins are bits
+// 2 to 17 and the generation is above them.
+const SLOT_WORDS: usize = 24;
+const REC_SLOTS: usize = 23;
+const SMALL_BYTES: usize = 200;
+
+// What region_pin and region_take ask about the chunk of a handle and the
+// number of its slot, and the end of the pin count.
+fn test_old_handles() !{unsafe} {
+    let guard = region_pool_lock(&foreign);
+    let RegionShrink(Rec)::Chunk(whole) = region_pool_shrink(guard) else {
+        RegionShrink(Rec)::Nothing => { region_pool_unlock(guard); uart_puts("FAIL shrink\n"); return; }
+    };
+    let base: usize = region_bytes_address(whole);
+    match region_pool_grow(guard, whole, SWEEP_BYTES) {
+        RegionGrow(Rec)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Rec)::Misaligned(back) => { region_release(back); }
+        RegionGrow(Rec)::Grown => {}
+    }
+    let mut handles: [RegionHandle(Rec); REC_SLOTS];
+    for i: usize in 0..<REC_SLOTS {
+        match region_alloc(guard) {
+            RegionPoolAlloc(Rec)::Full => { handles[i] = region_handle_from(guard, 0, 0); }
+            RegionPoolAlloc(Rec)::Exhausted => { handles[i] = region_handle_from(guard, 0, 0); }
+            RegionPoolAlloc(Rec)::Allocated(slot) => {
+                region_slot_zero(slot);
+                handles[i] = region_give(guard, slot);
+            }
+        }
+    }
+    let live: usize = (region_handle_generation(handles[0]) << 18) | 1;
+    plant(base + SLOT_WORDS, live | 0x3fffc);
+    uart_puts("full pin count: ");
+    if (accepts(guard, handles[0])) { uart_puts("ACCEPTED\n"); } else { uart_puts("refused\n"); }
+    plant(base + SLOT_WORDS, live);
+    for i: usize in 0..<REC_SLOTS {
+        match region_take(guard, handles[i]) {
+            RegionTake(Rec)::Stale => { uart_puts("lost\n"); }
+            RegionTake(Rec)::Taken(slot) => { region_free(guard, slot); }
+        }
+    }
+    let RegionShrink(Rec)::Chunk(gone) = region_pool_shrink(guard) else {
+        RegionShrink(Rec)::Nothing => { region_pool_unlock(guard); uart_puts("FAIL shrink\n"); return; }
+    };
+    plant(base + SLOT_WORDS, live);
+    uart_puts("chunk that left: ");
+    if (accepts(guard, handles[0])) { uart_puts("ACCEPTED\n"); } else { uart_puts("refused\n"); }
+    match region_split(gone, SMALL_BYTES) {
+        RegionSplit(u8)::TooShort(back) => { region_release(back); }
+        RegionSplit(u8)::Split(parts) => {
+            let (small, rest) = parts;
+            region_release(rest);
+            match region_pool_grow(guard, small, SMALL_BYTES) {
+                RegionGrow(Rec)::TooSmall(back) => { region_release(back); }
+                RegionGrow(Rec)::Misaligned(back) => { region_release(back); }
+                RegionGrow(Rec)::Grown => {}
+            }
+        }
+    }
+    let last: usize = REC_SLOTS - 1;
+    plant(base + SLOT_WORDS + last * 8,
+        (region_handle_generation(handles[last]) << 18) | 1);
+    uart_puts("slot past a smaller chunk: ");
+    if (accepts(guard, handles[last])) { uart_puts("ACCEPTED\n"); } else { uart_puts("refused\n"); }
+    region_pool_unlock(guard);
 }

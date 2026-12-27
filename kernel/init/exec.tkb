@@ -186,7 +186,7 @@ fn kernel_exec_resolve_ext2_inode_at(mount: borrow &Ext2Mount, inode: usize,
         Ext2ReadResult::Read(length) => {
             match distro_elf_validate_with_length(
                     exec_metadata_prefix(metadata, length),
-                    file_length) {
+                    file_length, USER_TEXT_VA) {
                 DistroElfResult::Invalid => {
                     return ExecResolveResult::Invalid;
                 }

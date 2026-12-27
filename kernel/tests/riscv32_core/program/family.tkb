@@ -5,9 +5,10 @@
 // prints one line, or the step that failed, and the program ends with 60 when
 // every part passed.
 //
-// Current limitations (2026-12-24):
-// - A test program: one hart, and no timer tick on riscv32, so a process runs
-//   until it waits or yields. The parts say where they rely on that.
+// Current limitations (2026-12-25):
+// - A test program for one hart. The parts that let a child act once the parent
+//   sleeps count on QEMU's clock, which the runner ties to the instructions
+//   that ran, so a slow host cannot reorder them.
 use "kernel/tests/riscv32_core/program/user.tkb";
 
 const SYS_PIPE2: usize = 59;
@@ -775,7 +776,7 @@ private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
         return 28;
     }
     odd_put(skew, 0);
-    // No tick yet, so no sleep: one nanosecond count too large, and none.
+    // One nanosecond count too large, and none; sleeps are the last parts'.
     odd_put(skew + 8, 1000000000);
     let too_large: usize =
         unsafe { user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0, odd_address(skew), 0, 0, 0) };
@@ -829,6 +830,150 @@ private fn records_anywhere() -> usize !{unsafe} {
     return 0;
 }
 
+const SIGALRM: u32 = 14;
+const MILLISECOND: usize = 1000000;
+// An upper bound for "at once" here: two ticks of 1/64 s and some work.
+const SOON: usize = 60 * MILLISECOND;
+
+// Nanoseconds of the monotonic clock, of which 32 bits are kept: 4 s.
+private fn clock_now() -> usize !{unsafe} {
+    let mut clock: [u32; 4] = { 0, 0, 0, 0 };
+    if (unsafe { user_syscall(SYS_CLOCK_GETTIME64, CLOCK_MONOTONIC, (clock as *u32) as usize, 0) } != 0) {
+        return 0;
+    }
+    return (clock[0] as usize) * 1000000000 + (clock[2] as usize);
+}
+
+private fn sleep_for(nanoseconds: usize) -> usize !{unsafe} {
+    let mut nap: [u32; 4] = { 0, 0, nanoseconds as u32, 0 };
+    return unsafe { user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0,
+                                  (nap as *u32) as usize, 0, 0, 0) };
+}
+
+// Too many steps for a child that the tick takes the hart from, but the child
+// still ends, so that a kernel without that tick fails instead of hanging.
+const SPIN_STEPS: usize = 100000000;
+private let mut spun: AtomicWord;
+private fn spin() {
+    for k: usize in 0..<SPIN_STEPS { atomic_word_store(&spun, k); }
+}
+
+// The timer's tick wakes a sleeper, takes the hart from a child that makes no
+// call, and brings that child the signal that ends it.
+private fn tick_switches() -> usize !{unsafe} {
+    let before: usize = clock_now();
+    if (sleep_for(40 * MILLISECOND) != 0) { return 1; }
+    let slept: usize = clock_now() - before;
+    if (slept < 40 * MILLISECOND) { return 2; }
+    if (slept > 40 * MILLISECOND + SOON) { return 3; }
+    let spinner: usize = fork();
+    if (spinner == 0) {
+        spin();
+        leave(101);
+    }
+    if (sleep_for(40 * MILLISECOND) != 0) { return 4; }
+    if (send(spinner, SIGKILL) != 0) { return 5; }
+    if (killed(spinner, SIGKILL as u32) == false) { return 6; }
+    // Alone on the hart: only the interrupt's own return can deliver it.
+    let alone: usize = fork();
+    if (alone == 0) {
+        let mut timer: [u32; 4] = { 0, 0, 0, 40000 };
+        if (unsafe { user_syscall(SYS_SETITIMER, 0, (timer as *u32) as usize, 0) } != 0) { leave(102); }
+        spin();
+        leave(103);
+    }
+    if (killed(alone, SIGALRM) == false) { return 7; }
+    return 0;
+}
+
+// pselect6's read set and the word after it, and its timeout.
+private let mut select_set: [AtomicWord; 2];
+private let mut select_time: [AtomicWord; 4];
+private fn select_set_word(k: {0..<2 as usize}) -> u32 { return atomic_word_load(&select_set[k]) as u32; }
+private fn select_time_word(k: {0..<4 as usize}) -> usize { return atomic_word_load(&select_time[k]); }
+
+private fn select_read(fd: {0..<32 as usize}, nanoseconds: usize, mask: u32) -> usize !{unsafe} {
+    atomic_word_store(&select_set[0], (1 as usize) << fd);
+    atomic_word_store(&select_set[1], UNTOUCHED as usize);
+    atomic_word_store(&select_time[0], 0);
+    atomic_word_store(&select_time[1], 0);
+    atomic_word_store(&select_time[2], nanoseconds);
+    atomic_word_store(&select_time[3], 0);
+    // The mask, and the pair that names it.
+    let mut sigset: [u32; 2] = { mask, 0 };
+    let mut pair: [u32; 2] = { ((sigset as *u32) as usize) as u32, 8 };
+    return unsafe { user_syscall6(SYS_PSELECT6_TIME64, 32, (&select_set[0]) as usize, 0, 0,
+                                  (&select_time[0]) as usize, (pair as *u32) as usize) };
+}
+
+// SIGUSR1 alone is blocked, as before the call. Asking changes nothing.
+private fn mask_is_back() -> bool !{unsafe} {
+    return mask_change(SIG_BLOCK, 0) && old_set_word(0) == signal_bit(SIGUSR1) && old_set_word(1) == 0;
+}
+
+// GitHub issue #1563: pselect6 while nothing is ready. A child's write wakes it,
+// its timeout ends it, and a signal that only the call's own mask lets through
+// ends it. The mask of before is back each time, and the time left is written.
+private fn select_sleeps() -> usize !{unsafe} {
+    if (pipe_open() == false) { return 1; }
+    let from: usize = pipe_end(0);
+    if (from >= 32) { return 2; }
+    let from_bit: u32 = (1 as u32) << (from as u32);
+    // A child's end runs no handler here.
+    let mut action: [u32; 4] = { 0, 0, 0, 0 };
+    if (unsafe { user_syscall6(SYS_RT_SIGACTION, SIGCHLD, (action as *u32) as usize, 0, 8, 0, 0) } != 0) { return 22; }
+    if (handle(SIGUSR1, 0, 0) == false || handle(SIGUSR2, 0, 0) == false ||
+        mask_change(SIG_SETMASK, signal_bit(SIGUSR1)) == false) {
+        return 3;
+    }
+    // Woken: the byte comes after 40 ms of 900.
+    let writer: usize = fork();
+    if (writer == 0) {
+        let slept: usize = sleep_for(40 * MILLISECOND);
+        if (turn_give() == false) { leave(111); }
+        leave(110);
+    }
+    if (select_read(from, 900 * MILLISECOND, signal_bit(SIGUSR2)) != 1) { return 4; }
+    if (select_set_word(0) != from_bit || select_set_word(1) != UNTOUCHED) { return 5; }
+    if (select_time_word(0) != 0 || select_time_word(2) > 860 * MILLISECOND ||
+        select_time_word(2) < 860 * MILLISECOND - SOON) {
+        return 6;
+    }
+    if (mask_is_back() == false) { return 7; }
+    if (turn_take() == false) { return 8; }
+    if (wait_for(P_PID, writer, WEXITED) != 0 || ended(writer, 110) == false) { return 9; }
+    // Timed out: nothing is written.
+    let start: usize = clock_now();
+    if (select_read(from, 100 * MILLISECOND, signal_bit(SIGUSR2)) != 0) { return 10; }
+    let waited: usize = clock_now() - start;
+    if (waited < 100 * MILLISECOND || waited > 100 * MILLISECOND + SOON) { return 11; }
+    if (select_set_word(0) != 0 || select_set_word(1) != UNTOUCHED) { return 12; }
+    if (select_time_word(0) != 0 || select_time_word(2) != 0) { return 13; }
+    if (mask_is_back() == false) { return 14; }
+    // Ended by SIGUSR1. SIGUSR2 comes first and waits until the call is over.
+    let runs: u32 = area(AREA_COUNT);
+    let parent: usize = me();
+    let sender: usize = fork();
+    if (sender == 0) {
+        let first: usize = sleep_for(40 * MILLISECOND);
+        if (send(parent, SIGUSR2) != 0) { leave(121); }
+        let second: usize = sleep_for(80 * MILLISECOND);
+        if (send(parent, SIGUSR1) != 0) { leave(122); }
+        leave(120);
+    }
+    if (select_read(from, 900 * MILLISECOND, signal_bit(SIGUSR2)) != EINTR) { return 15; }
+    if (select_time_word(0) != 0 || select_time_word(2) > 780 * MILLISECOND) { return 16; }
+    if (select_set_word(0) != from_bit) { return 17; }
+    // Both handlers ran. Which came first is not looked at: SIGUSR1's should,
+    // under the call's mask (GitHub issue #2163).
+    if (area(AREA_COUNT) != runs + 2) { return 18; }
+    if (mask_is_back() == false) { return 19; }
+    if (wait_for(P_PID, sender, WEXITED) != 0 || ended(sender, 120) == false) { return 20; }
+    if (mask_change(SIG_SETMASK, 0) == false) { return 21; }
+    pipe_close();
+    return 0;
+}
+
 fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("family", "fork copies", fork_copies()) == false) { return 1; }
     if (part("family", "wait refusals", wait_refusals()) == false) { return 2; }
@@ -846,5 +991,7 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("family", "a call without a stack", call_with_no_stack()) == false) { return 14; }
     if (part("family", "a timer of a day", long_timer()) == false) { return 15; }
     if (part("family", "records at any address", records_anywhere()) == false) { return 16; }
+    if (part("family", "the tick switches", tick_switches()) == false) { return 17; }
+    if (part("family", "pselect6 sleeps", select_sleeps()) == false) { return 18; }
     return 60;
 }

@@ -60,6 +60,12 @@ inline fn signal_context_write(
     return written;
 }
 
+// Whether rt_sigreturn reads a frame at `base`: from any address, as Linux's
+// riscv rt_sigreturn does.
+inline fn signal_frame_address_valid(base: usize) -> bool {
+    return true;
+}
+
 // The one copy of what the check judges and the restore installs.
 struct SignalContext {
     read_ok: bool;

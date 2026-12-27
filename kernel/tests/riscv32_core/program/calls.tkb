@@ -1,0 +1,1047 @@
+// GitHub issues #2578, #2573 and #2585: a riscv32 program that makes the system
+// calls that rv32 answers since then: fcntl64, statfs64, syslog, the affinity
+// calls, the uid and gid calls, sessions, getrusage, getcpu, sysinfo, madvise,
+// execveat, rt_sigtimedwait_time64, sendfile64, faccessat2, the socket calls and
+// reboot; and since #2373 to #2375 clone for a thread, futex_time64, tkill,
+// tgkill, prctl and membarrier. The expected answers are Linux's: the
+// layouts are those of its headers for rv32, and where this kernel has another
+// answer the step says so. The lane riscv32-core-qemu puts this program in the
+// viewer's place. Each part prints one line, or the step that failed, and the
+// program ends by a power-off when every part passed.
+//
+// Current limitations (2026-12-26):
+// - A test program for one hart and QEMU's instruction clock, as family.tkb.
+// - The numbers of the file system are the runner's (root_image).
+// - The machine has no network device, so no connection is made here.
+// - Two threads at most, and one hart: they take turns at ticks and waits.
+use "kernel/tests/riscv32_core/program/user.tkb";
+
+const SYS_FCNTL64: usize = 25;
+const SYS_STATFS64: usize = 43;
+const SYS_PIPE2: usize = 59;
+const SYS_SENDFILE64: usize = 71;
+const SYS_SYSLOG: usize = 116;
+const SYS_SCHED_SETAFFINITY: usize = 122;
+const SYS_SCHED_GETAFFINITY: usize = 123;
+const SYS_KILL: usize = 129;
+const SYS_TKILL: usize = 130;
+const SYS_TGKILL: usize = 131;
+const SYS_RT_SIGACTION: usize = 134;
+const SYS_RT_SIGPROCMASK: usize = 135;
+const SYS_REBOOT: usize = 142;
+const SYS_SETREGID: usize = 143;
+const SYS_SETGID: usize = 144;
+const SYS_SETREUID: usize = 145;
+const SYS_SETUID: usize = 146;
+const SYS_SETRESUID: usize = 147;
+const SYS_GETRESUID: usize = 148;
+const SYS_SETRESGID: usize = 149;
+const SYS_GETRESGID: usize = 150;
+const SYS_GETSID: usize = 156;
+const SYS_SETSID: usize = 157;
+const SYS_GETGROUPS: usize = 158;
+const SYS_SETGROUPS: usize = 159;
+const SYS_GETRUSAGE: usize = 165;
+const SYS_PRCTL: usize = 167;
+const SYS_GETCPU: usize = 168;
+const SYS_GETPID: usize = 172;
+const SYS_SYSINFO: usize = 179;
+const SYS_GETTID: usize = 178;
+const SYS_SOCKET: usize = 198;
+const SYS_BIND: usize = 200;
+const SYS_LISTEN: usize = 201;
+const SYS_ACCEPT: usize = 202;
+const SYS_GETPEERNAME: usize = 205;
+const SYS_SENDTO: usize = 206;
+const SYS_SETSOCKOPT: usize = 208;
+const SYS_SHUTDOWN: usize = 210;
+const SYS_MADVISE: usize = 233;
+const SYS_ACCEPT4: usize = 242;
+const SYS_EXECVEAT: usize = 281;
+const SYS_MEMBARRIER: usize = 283;
+const SYS_CLOCK_GETTIME64: usize = 403;
+const SYS_CLOCK_NANOSLEEP_TIME64: usize = 407;
+const SYS_RT_SIGTIMEDWAIT_TIME64: usize = 421;
+const SYS_FUTEX_TIME64: usize = 422;
+const SYS_FACCESSAT2: usize = 439;
+
+const EPERM: usize = 0xFFFFFFFF;
+const ENOENT: usize = 0xFFFFFFFE;
+const ESRCH: usize = 0xFFFFFFFD;
+const EINTR: usize = 0xFFFFFFFC;
+const EBADF: usize = 0xFFFFFFF7;
+const EAGAIN: usize = 0xFFFFFFF5;
+const ENOMEM: usize = 0xFFFFFFF4;
+const EACCES: usize = 0xFFFFFFF3;
+const EFAULT: usize = 0xFFFFFFF2;
+const ENOTDIR: usize = 0xFFFFFFEC;
+const EINVAL: usize = 0xFFFFFFEA;
+const EROFS: usize = 0xFFFFFFE2;
+const EPIPE: usize = 0xFFFFFFE0;
+const ENOSYS: usize = 0xFFFFFFDA;
+const ETIMEDOUT: usize = 0xFFFFFF92;
+const ENOTSOCK: usize = 0xFFFFFFA8;
+const EAFNOSUPPORT: usize = 0xFFFFFF9F;
+const ENOTCONN: usize = 0xFFFFFF95;
+// -1, which leaves an id as it is.
+const KEEP: usize = 0xFFFFFFFF;
+// The kernel's own memory, which is no place for an answer.
+const KERNEL: usize = 0x80200000;
+const UNTOUCHED: u32 = 0x55555555;
+// Above every descriptor here, so also what an error is told apart by.
+const FD_LIMIT: usize = 100;
+
+const RECORD_WORDS: usize = 40;
+private let mut record: [AtomicWord; RECORD_WORDS];
+// The two ends of a pipe, or a list of one group.
+private let mut list: [AtomicWord; 2];
+// struct timespec64 of the last look at the clock, or of a futex's limit.
+private let mut time: [AtomicWord; 4];
+
+private fn record_address() -> usize { return (&record[0]) as usize; }
+private fn rec(k: {0..<RECORD_WORDS as usize}) -> u32 { return atomic_word_load(&record[k]) as u32; }
+private fn rec_set(k: {0..<RECORD_WORDS as usize}, value: u32) { atomic_word_store(&record[k], value as usize); }
+private fn listed(k: {0..<2 as usize}) -> usize { return atomic_word_load(&list[k]); }
+
+private fn record_clear() { for k: usize in 0..<RECORD_WORDS { rec_set(k, UNTOUCHED); } }
+
+// Whether nothing was written from word `from` on.
+private fn untouched(from: usize) -> bool {
+    for k: usize in 0..<RECORD_WORDS {
+        if (k >= from && rec(k) != UNTOUCHED) { return false; }
+    }
+    return true;
+}
+
+// Each caller passes this program's own records, with room for the answer, or an
+// address where the kernel must refuse to write; the memory that is unmapped or
+// dropped is what the part itself mapped.
+private fn call(number: usize, a: usize, b: usize, c: usize) -> usize !{unsafe} {
+    return unsafe { user_syscall(number, a, b, c) };
+}
+
+private fn call6(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> usize !{unsafe} {
+    return unsafe { user_syscall6(number, a, b, c, d, e, f) };
+}
+
+private fn fcntl(fd: usize, command: usize, argument: usize) -> usize !{unsafe} {
+    return call(SYS_FCNTL64, fd, command, argument);
+}
+
+private fn close(fd: usize) -> bool !{unsafe} { return call(SYS_CLOSE, fd, 0, 0) == 0; }
+
+const F_DUPFD: usize = 0;
+const F_GETFD: usize = 1;
+const F_SETFD: usize = 2;
+const F_GETFL: usize = 3;
+const F_DUPFD_CLOEXEC: usize = 1030;
+// asm-generic/fcntl.h's, which riscv uses and arm64 does not.
+const O_LARGEFILE: usize = 0x8000;
+
+private fn descriptors() -> usize !{unsafe} {
+    let fd: usize = file_open("/data", 0);
+    if (fd >= 20) { return 1; }
+    if (fcntl(fd, F_GETFD, 0) != 0 || fcntl(fd, F_SETFD, 1) != 0 || fcntl(fd, F_GETFD, 0) != 1 ||
+        fcntl(fd, F_SETFD, 0) != 0 || fcntl(fd, F_GETFD, 0) != 0) {
+        return 2;
+    }
+    if (fcntl(fd, F_GETFL, 0) != O_LARGEFILE) { return 3; }
+    let mut text: [u8; 1] = { 0 };
+    // The lowest free one from the argument on, with one position for both.
+    let twin: usize = fcntl(fd, F_DUPFD, 20);
+    let closing: usize = fcntl(fd, F_DUPFD_CLOEXEC, 20);
+    if (twin != 20 || closing != 21) { return 4; }
+    if (fcntl(twin, F_GETFD, 0) != 0 || fcntl(closing, F_GETFD, 0) != 1) { return 5; }
+    if (file_seek(twin, 100, SEEK_SET) != 100 || fd_read(fd, text as []u8) != 1 ||
+        text[0] != 0x23) {
+        return 6;
+    }
+    if (fcntl(fd, F_DUPFD, 0x7FFFFFFF) != EINVAL) { return 7; }
+    // No lock command is served: 5 to 7 must not be taken for arm64's, whose
+    // record is another. Linux takes both sets.
+    record_clear();
+    rec_set(0, 1);
+    for command: usize in 5..<8 {
+        if (fcntl(fd, command, record_address()) != ENOSYS) { return 12; }
+    }
+    for command: usize in 12..<15 {
+        if (fcntl(fd, command, record_address()) != ENOSYS) { return 12; }
+    }
+    if (rec(0) != 1 || untouched(1) == false) { return 13; }
+    if (close(twin) == false || close(closing) == false || close(fd) == false) { return 8; }
+    if (fcntl(fd, F_GETFD, 0) != EBADF || fcntl(fd, F_GETFL, 0) != EBADF ||
+        fcntl(fd, F_SETFD, 0) != EBADF || fcntl(fd, F_DUPFD, 0) != EBADF) {
+        return 9;
+    }
+    // A pipe's ends have no O_LARGEFILE.
+    if (call(SYS_PIPE2, (&list[0]) as usize, 0, 0) != 0) { return 10; }
+    if (fcntl(listed(0), F_GETFL, 0) != 0 || fcntl(listed(1), F_GETFL, 0) != 1 ||
+        close(listed(0)) == false || close(listed(1)) == false) {
+        return 11;
+    }
+    return 0;
+}
+
+// sizeof(struct statfs64) of rv32.
+const STATFS64_BYTES: usize = 88;
+
+private fn statfs(path: *u8, bytes: usize, buffer: usize) -> usize !{unsafe} {
+    record_clear();
+    return call(SYS_STATFS64, path as usize, bytes, buffer);
+}
+
+private fn file_system() -> usize !{unsafe} {
+    if (statfs("/data", STATFS64_BYTES, record_address()) != 0) { return 1; }
+    // f_type, f_bsize, then the high words of five counts of 64 bits.
+    if (rec(0) != 0xEF53 || rec(1) != 1024) { return 2; }
+    if (rec(3) != 0 || rec(5) != 0 || rec(7) != 0 || rec(9) != 0 || rec(11) != 0) {
+        return 3;
+    }
+    // Blocks, free, available (none are reserved), inodes and free inodes.
+    if (rec(2) == 0 || rec(4) > rec(2) || rec(6) != rec(4) || rec(8) < 32 ||
+        rec(10) == 0 || rec(10) >= rec(8)) {
+        return 4;
+    }
+    // f_fsid: the two halves of the image's UUID, which is 0x1563 in its last
+    // two bytes and 0 before them.
+    if (rec(12) != 0 || rec(13) != 0x63150000) { return 5; }
+    // f_namelen, f_frsize, f_flags (ST_VALID; this kernel names no mount flag,
+    // where Linux has ST_RDONLY and more), the spare words and the padding.
+    if (rec(14) != 255 || rec(15) != 1024 || (rec(16) & 0x20) == 0) { return 6; }
+    for k: usize in 17..<22 { if (rec(k) != 0) { return 7; } }
+    if (untouched(22) == false) { return 8; }
+    // A wrong size is refused before the path is looked at.
+    if (statfs("/data", 120, record_address()) != EINVAL || statfs("/none", 84, KERNEL) != EINVAL ||
+        untouched(0) == false) {
+        return 9;
+    }
+    if (statfs("/none", STATFS64_BYTES, record_address()) != ENOENT ||
+        statfs("/data", STATFS64_BYTES, KERNEL) != EFAULT ||
+        call(SYS_STATFS64, KERNEL, STATFS64_BYTES, record_address()) != EFAULT) {
+        return 10;
+    }
+    // At an odd address, with nothing around it touched.
+    if (statfs("/data", STATFS64_BYTES, record_address()) != 0) { return 11; }
+    odd_clear();
+    if (call(SYS_STATFS64, address_of("/data"), STATFS64_BYTES, odd_address(1)) != 0) { return 12; }
+    for k: usize in 0..<22 { if (odd_word(1 + 4 * k) != rec(k)) { return 13; } }
+    if (odd_byte(0) != ODD_UNTOUCHED || odd_byte(1 + STATFS64_BYTES) != ODD_UNTOUCHED) { return 14; }
+    return 0;
+}
+
+private fn ids_are(number: usize, real: u32, effective: u32, saved: u32) -> bool !{unsafe} {
+    record_clear();
+    let at: usize = record_address();
+    return call(number, at, at + 4, at + 8) == 0 && rec(0) == real && rec(1) == effective &&
+           rec(2) == saved && untouched(3);
+}
+
+// In a child, which gives up user 0 on the way. The step that failed, or 90.
+private fn ids_change() -> usize !{unsafe} {
+    if (ids_are(SYS_GETRESUID, 0, 0, 0) == false || ids_are(SYS_GETRESGID, 0, 0, 0) == false) { return 1; }
+    if (call(SYS_GETRESUID, record_address(), KERNEL, record_address()) != EFAULT) { return 2; }
+    if (call(SYS_GETGROUPS, 0, 0, 0) != 0 || call(SYS_GETGROUPS, KEEP, 0, 0) != EINVAL) { return 3; }
+    atomic_word_store(&list[0], 5);
+    if (call(SYS_SETGROUPS, 65537, 0, 0) != EINVAL || call(SYS_SETGROUPS, 1, KERNEL, 0) != EFAULT ||
+        call(SYS_SETGROUPS, 0, 0, 0) != 0) {
+        return 4;
+    }
+    if (call(SYS_SETUID, KEEP, 0, 0) != EINVAL || call(SYS_SETGID, KEEP, 0, 0) != EINVAL) { return 5; }
+    // User 0 may set any id.
+    if (call(SYS_SETGID, 70, 0, 0) != 0 || ids_are(SYS_GETRESGID, 70, 70, 70) == false) { return 6; }
+    if (call(SYS_SETREGID, 71, 72, 0) != 0 || ids_are(SYS_GETRESGID, 71, 72, 72) == false) { return 7; }
+    if (call(SYS_SETRESGID, 10, 11, 12) != 0 || ids_are(SYS_GETRESGID, 10, 11, 12) == false) { return 8; }
+    if (call(SYS_SETREUID, 0, KEEP, 0) != 0 || ids_are(SYS_GETRESUID, 0, 0, 0) == false) { return 9; }
+    if (call(SYS_SETRESUID, 20, 21, 22) != 0 || ids_are(SYS_GETRESUID, 20, 21, 22) == false) { return 10; }
+    // Another user has the choice of its own three.
+    if (call(SYS_SETUID, 99, 0, 0) != EPERM || call(SYS_SETUID, 0, 0, 0) != EPERM ||
+        call(SYS_SETUID, 22, 0, 0) != 0 || ids_are(SYS_GETRESUID, 20, 22, 22) == false) {
+        return 11;
+    }
+    if (call(SYS_SETRESUID, KEEP, 30, KEEP) != EPERM || call(SYS_SETRESUID, KEEP, 20, KEEP) != 0 ||
+        ids_are(SYS_GETRESUID, 20, 20, 22) == false) {
+        return 12;
+    }
+    if (call(SYS_SETREUID, 22, KEEP, 0) != EPERM || call(SYS_SETREUID, KEEP, 22, 0) != 0 ||
+        ids_are(SYS_GETRESUID, 20, 22, 22) == false) {
+        return 13;
+    }
+    if (call(SYS_SETGID, 99, 0, 0) != EPERM || call(SYS_SETGID, 12, 0, 0) != 0 ||
+        ids_are(SYS_GETRESGID, 10, 12, 12) == false) {
+        return 14;
+    }
+    if (call(SYS_SETREGID, 99, KEEP, 0) != EPERM || call(SYS_SETREGID, KEEP, 10, 0) != 0 ||
+        ids_are(SYS_GETRESGID, 10, 10, 12) == false) {
+        return 15;
+    }
+    if (call(SYS_SETRESGID, 1, KEEP, KEEP) != EPERM || call(SYS_SETRESGID, 12, 12, 10) != 0 ||
+        ids_are(SYS_GETRESGID, 12, 12, 10) == false) {
+        return 16;
+    }
+    // The right to set groups is asked before the size and the list.
+    if (call(SYS_SETGROUPS, 1, (&list[0]) as usize, 0) != EPERM ||
+        call(SYS_SETGROUPS, 65537, 0, 0) != EPERM) {
+        return 17;
+    }
+    return 90;
+}
+
+private fn ids() -> usize !{unsafe} {
+    let pid: usize = fork();
+    if (pid == 0) { leave(ids_change()); }
+    let status: usize = child_status(pid);
+    if (status != 90) { return status; }
+    // The child's ids are its own.
+    if (ids_are(SYS_GETRESUID, 0, 0, 0) == false) { return 91; }
+    return 0;
+}
+
+private fn me() -> usize !{unsafe} { return call(SYS_GETPID, 0, 0, 0); }
+
+private fn sessions() -> usize !{unsafe} {
+    // 0 for the first process, until it asks for a session of its own.
+    let own: usize = call(SYS_GETSID, 0, 0, 0);
+    if (own >= 0x80000000 || call(SYS_GETSID, me(), 0, 0) != own) { return 1; }
+    if (call(SYS_GETSID, 99999, 0, 0) != ESRCH || call(SYS_GETSID, KEEP, 0, 0) != ESRCH) { return 2; }
+    let pid: usize = fork();
+    if (pid == 0) {
+        if (call(SYS_GETSID, 0, 0, 0) != own) { leave(1); }
+        if (call(SYS_SETSID, 0, 0, 0) != me() || call(SYS_GETSID, 0, 0, 0) != me()) { leave(2); }
+        // It leads its group now.
+        if (call(SYS_SETSID, 0, 0, 0) != EPERM) { leave(3); }
+        leave(90);
+    }
+    let status: usize = child_status(pid);
+    if (status != 90) { return 10 + status; }
+    if (call(SYS_GETSID, 0, 0, 0) != own) { return 3; }
+    return 0;
+}
+
+const CLOCK_MONOTONIC: usize = 1;
+const MILLISECOND: usize = 1000000;
+// An upper bound for "at once" here: two ticks of 1/64 s and some work.
+const SOON: usize = 60 * MILLISECOND;
+
+private fn clock_seconds() -> usize !{unsafe} {
+    if (call(SYS_CLOCK_GETTIME64, CLOCK_MONOTONIC, (&time[0]) as usize, 0) != 0) { return 0; }
+    return atomic_word_load(&time[0]);
+}
+
+// Nanoseconds of the monotonic clock, of which 32 bits are kept: 4 s.
+private fn clock_now() -> usize !{unsafe} {
+    let seconds: usize = clock_seconds();
+    return seconds * 1000000000 + atomic_word_load(&time[2]);
+}
+
+private fn sleep_for(nanoseconds: usize) -> usize !{unsafe} {
+    let mut nap: [u32; 4] = { 0, 0, nanoseconds as u32, 0 };
+    return call6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0,
+                 (nap as *u32) as usize, 0, 0, 0);
+}
+
+private fn usage_is_sound(who: usize) -> bool !{unsafe} {
+    record_clear();
+    if (call(SYS_GETRUSAGE, who, record_address(), 0) != 0) { return false; }
+    // Two struct timeval of two longs, and 14 longs: 72 bytes.
+    return rec(1) < 1000000 && rec(3) < 1000000 && untouched(18) && rec(17) != UNTOUCHED;
+}
+
+private fn usage() -> usize !{unsafe} {
+    // RUSAGE_THREAD, RUSAGE_CHILDREN, RUSAGE_SELF.
+    if (usage_is_sound(1) == false || usage_is_sound(KEEP) == false) { return 1; }
+    // Work of 100 ms shows in one of the two times, as microseconds: at least
+    // two of the 1/64 s ticks that this kernel samples it at.
+    let start: usize = clock_now();
+    while (clock_now() - start < 100 * MILLISECOND) {}
+    if (usage_is_sound(0) == false) { return 2; }
+    let spent: usize = ((rec(0) as usize) + (rec(2) as usize)) * 1000000 +
+                       (rec(1) as usize) + (rec(3) as usize);
+    if (spent < 31250 || spent > 60000000) { return 3; }
+    if (call(SYS_GETRUSAGE, 2, record_address(), 0) != EINVAL ||
+        call(SYS_GETRUSAGE, 0, KERNEL, 0) != EFAULT) {
+        return 4;
+    }
+    return 0;
+}
+
+private fn uptime() -> usize !{unsafe} {
+    record_clear();
+    let before: usize = clock_seconds();
+    if (call(SYS_SYSINFO, record_address(), 0, 0) != 0) { return 1; }
+    // Seconds; Linux rounds them up and this kernel down. 64 bytes in all.
+    if ((rec(0) as usize) < before || rec(0) as usize > clock_seconds() + 1) { return 2; }
+    if (rec(15) == UNTOUCHED || untouched(16) == false) { return 3; }
+    if (call(SYS_SYSINFO, KERNEL, 0, 0) != EFAULT) { return 4; }
+    return 0;
+}
+
+private fn affinity(number: usize, bytes: usize, mask: u32) -> usize !{unsafe} {
+    record_clear();
+    if (number == SYS_SCHED_SETAFFINITY) { rec_set(0, mask); }
+    return call(number, 0, bytes, record_address());
+}
+
+private fn processors() -> usize !{unsafe} {
+    record_clear();
+    if (call(SYS_GETCPU, record_address(), record_address() + 4, 0) != 0 || rec(0) != 0 ||
+        rec(1) != 0 || untouched(2) == false) {
+        return 1;
+    }
+    if (call(SYS_GETCPU, 0, 0, 0) != 0 || call(SYS_GETCPU, KERNEL, 0, 0) != EFAULT) { return 2; }
+    // A mask is an array of unsigned long, and the kernel's has one: 4 bytes.
+    if (affinity(SYS_SCHED_GETAFFINITY, 4, 0) != 4 || rec(0) != 1 || untouched(1) == false) { return 3; }
+    if (affinity(SYS_SCHED_GETAFFINITY, 128, 0) != 4 || rec(0) != 1 || untouched(1) == false) { return 4; }
+    if (affinity(SYS_SCHED_GETAFFINITY, 0, 0) != EINVAL || affinity(SYS_SCHED_GETAFFINITY, 6, 0) != EINVAL) {
+        return 5;
+    }
+    if (call(SYS_SCHED_GETAFFINITY, 99999, 4, record_address()) != ESRCH ||
+        call(SYS_SCHED_GETAFFINITY, 0, 4, KERNEL) != EFAULT) {
+        return 6;
+    }
+    if (affinity(SYS_SCHED_SETAFFINITY, 4, 1) != 0 || affinity(SYS_SCHED_SETAFFINITY, 4, 3) != 0 ||
+        affinity(SYS_SCHED_GETAFFINITY, 4, 0) != 4 || rec(0) != 1) {
+        return 7;
+    }
+    // No hart of the mask is there.
+    if (affinity(SYS_SCHED_SETAFFINITY, 4, 0) != EINVAL || affinity(SYS_SCHED_SETAFFINITY, 4, 2) != EINVAL) {
+        return 8;
+    }
+    rec_set(0, 1);
+    if (call(SYS_SCHED_SETAFFINITY, 99999, 4, record_address()) != ESRCH ||
+        call(SYS_SCHED_SETAFFINITY, 0, 4, KERNEL) != EFAULT) {
+        return 9;
+    }
+    return 0;
+}
+
+const MAP_PRIVATE_ANONYMOUS: usize = 0x22;
+const MADV_WILLNEED: usize = 3;
+const MADV_DONTNEED: usize = 4;
+const SYS_MUNMAP: usize = 215;
+
+private fn advice() -> usize !{unsafe} {
+    let at: usize = call6(SYS_MMAP2, 0, 3 * PAGE_BYTES, PROT_READ_WRITE,
+                                  MAP_PRIVATE_ANONYMOUS, KEEP, 0);
+    if (at % PAGE_BYTES != 0) { return 1; }
+    let bytes: *u8 = bytes_at(at);
+    // In the first two of the three pages just mapped.
+    unsafe { bytes[0] = 0x21; }
+    unsafe { bytes[4096] = 0x43; }
+    if (call(SYS_MADVISE, at, 2 * PAGE_BYTES, MADV_WILLNEED) != 0 || bytes[0] != 0x21) { return 2; }
+    // The first page is as new, the second keeps its byte.
+    if (call(SYS_MADVISE, at, 1, MADV_DONTNEED) != 0 || bytes[0] != 0 || bytes[4096] != 0x43) { return 3; }
+    if (call(SYS_MADVISE, at + 1, PAGE_BYTES, MADV_DONTNEED) != EINVAL ||
+        call(SYS_MADVISE, at, PAGE_BYTES, 77) != EINVAL ||
+        call(SYS_MADVISE, at, 0xFFFFFFFF, MADV_DONTNEED) != EINVAL ||
+        call(SYS_MADVISE, at, 0, MADV_DONTNEED) != 0) {
+        return 4;
+    }
+    // Past a hole: the pages that are there take the advice.
+    if (call(SYS_MUNMAP, at + 2 * PAGE_BYTES, PAGE_BYTES, 0) != 0 ||
+        call(SYS_MADVISE, at, 3 * PAGE_BYTES, MADV_DONTNEED) != ENOMEM || bytes[4096] != 0) {
+        return 5;
+    }
+    if (call(SYS_MUNMAP, at, 2 * PAGE_BYTES, 0) != 0) { return 6; }
+    return 0;
+}
+
+// SYSLOG_ACTION_READ_ALL and SYSLOG_ACTION_SIZE_BUFFER.
+const LOG_READ_ALL: usize = 3;
+const LOG_SIZE: usize = 10;
+
+private fn kernel_log() -> usize !{unsafe} {
+    let whole: usize = call(SYS_SYSLOG, LOG_SIZE, 0, 0);
+    if (whole < 256 || whole > 0x7FFFFFFF) { return 1; }
+    let mut text: [u8; 256];
+    for k: usize in 0..<256 { text[k] = 0; }
+    let at: usize = (text as *u8) as usize;
+    let got: usize = call(SYS_SYSLOG, LOG_READ_ALL, at, 256);
+    // Records with their times, "[". Linux has the level before it, "<6>[", and
+    // gives the last records that fit, where this kernel has the first (#2220).
+    if (got == 0 || got > 256 || (text[0] != 0x5B && text[0] != 0x3C)) { return 2; }
+    if (call(SYS_SYSLOG, LOG_READ_ALL, at, 0) != 0 || call(SYS_SYSLOG, LOG_READ_ALL, 0, 256) != EINVAL ||
+        call(SYS_SYSLOG, LOG_READ_ALL, at, 0xFFFFFFFF) != EINVAL ||
+        call(SYS_SYSLOG, 99, at, 256) != EINVAL ||
+        call(SYS_SYSLOG, LOG_READ_ALL, KERNEL, 256) != EFAULT) {
+        return 3;
+    }
+    return 0;
+}
+
+private fn execveat(fd: usize, path: *u8, flags: usize) -> usize !{unsafe} {
+    let mut vector: [u32; 2] = { address_of("quick") as u32, 0 };
+    return call6(SYS_EXECVEAT, fd, path as usize, (vector as *u32) as usize, 0, flags, 0);
+}
+
+// second.tkb with one argument ends with 51.
+private fn second_runs(fd: usize, path: *u8) -> bool !{unsafe} {
+    let pid: usize = fork();
+    if (pid == 0) { leave(execveat(fd, path, 0)); }
+    return child_status(pid) == 51;
+}
+
+private fn programs() -> usize !{unsafe} {
+    let bin: usize = file_open("/bin", 0);
+    let file: usize = file_open("/data", 0);
+    if (bin >= FD_LIMIT || file >= FD_LIMIT) { return 1; }
+    if (second_runs(bin, "second") == false) { return 2; }
+    // An absolute path has no use for the descriptor.
+    if (second_runs(AT_FDCWD, "/bin/second") == false || second_runs(99, "/bin/second") == false) { return 3; }
+    if (execveat(bin, "none", 0) != ENOENT || execveat(bin, "", 0) != ENOENT ||
+        execveat(file, "second", 0) != ENOTDIR || execveat(99, "second", 0) != EBADF ||
+        execveat(bin, "second", 0x200) != EINVAL) {
+        return 4;
+    }
+    if (close(bin) == false || close(file) == false) { return 5; }
+    return 0;
+}
+
+// family.S's handler, and the count of its runs.
+extern symbol signal_handler;
+extern symbol signal_area;
+const SIGUSR1: usize = 10;
+const SIGUSR2: usize = 12;
+const SIG_SETMASK: usize = 2;
+const USR1: u32 = 0x200;
+const USR2: u32 = 0x800;
+
+private let mut sigset: [AtomicWord; 2];
+
+private fn mask_set(mask: u32) -> bool !{unsafe} {
+    atomic_word_store(&sigset[0], mask as usize);
+    atomic_word_store(&sigset[1], 0);
+    return call6(SYS_RT_SIGPROCMASK, SIG_SETMASK, (&sigset[0]) as usize, 0, 8, 0, 0) == 0;
+}
+
+// Waits for the signals of `mask`, at most `seconds` and `nanoseconds`. The high
+// word of tv_nsec is what a C library leaves there: nothing it cleared.
+private fn wait_for(mask: u32, seconds: u32, nanoseconds: usize) -> usize !{unsafe} {
+    atomic_word_store(&sigset[0], mask as usize);
+    atomic_word_store(&sigset[1], 0);
+    let mut limit: [u32; 4] = { seconds, 0, nanoseconds as u32, 0xDEADBEEF };
+    if (seconds == 0xFFFFFFFF) { limit[1] = seconds; }
+    return call6(SYS_RT_SIGTIMEDWAIT_TIME64, (&sigset[0]) as usize, 0,
+                         (limit as *u32) as usize, 8, 0, 0);
+}
+
+private fn send_later(pid: usize, number: usize) -> usize !{unsafe} {
+    let child: usize = fork();
+    if (child == 0) {
+        let slept: usize = sleep_for(40 * MILLISECOND);
+        leave(call(SYS_KILL, pid, number, 0));
+    }
+    return child;
+}
+
+private fn signal_waits() -> usize !{unsafe} {
+    let set: usize = (&sigset[0]) as usize;
+    if (mask_set(USR1) == false) { return 1; }
+    // Nothing pending: a poll, and a wait that its timeout ends.
+    if (wait_for(USR1, 0, 0) != EAGAIN) { return 2; }
+    let start: usize = clock_now();
+    if (wait_for(USR1, 0, 100 * MILLISECOND) != EAGAIN) { return 3; }
+    let waited: usize = clock_now() - start;
+    if (waited < 100 * MILLISECOND || waited > 100 * MILLISECOND + SOON) { return 4; }
+    // A pending signal is taken once.
+    if (call(SYS_KILL, me(), SIGUSR1, 0) != 0 || wait_for(USR1, 1, 0) != SIGUSR1 ||
+        wait_for(USR1, 0, 0) != EAGAIN) {
+        return 5;
+    }
+    // One that comes during the sleep, with a timeout and without.
+    let first: usize = send_later(me(), SIGUSR1);
+    if (wait_for(USR1, 30, 0) != SIGUSR1 || child_status(first) != 0) { return 6; }
+    let second: usize = send_later(me(), SIGUSR1);
+    atomic_word_store(&sigset[0], USR1 as usize);
+    if (call6(SYS_RT_SIGTIMEDWAIT_TIME64, set, 0, 0, 8, 0, 0) != SIGUSR1 ||
+        child_status(second) != 0) {
+        return 7;
+    }
+    // Another signal, which has a handler, ends the wait.
+    rec_set(0, signal_handler as u32);
+    rec_set(1, 0);
+    rec_set(2, 0);
+    rec_set(3, 0);
+    if (call6(SYS_RT_SIGACTION, SIGUSR2, record_address(), 0, 8, 0, 0) != 0) { return 8; }
+    let area: *u32 = words_at(signal_area);
+    let runs: u32 = area[0];
+    let third: usize = send_later(me(), SIGUSR2);
+    if (wait_for(USR1, 30, 0) != EINTR || area[0] != runs + 1 || child_status(third) != 0) { return 9; }
+    // No time, sets of another size, and no memory. Nothing is pending: with a
+    // signal pending this kernel does not look at the timeout (#2255).
+    if (wait_for(USR1, 0, 1000000000) != EINVAL || wait_for(USR1, 0xFFFFFFFF, 0) != EINVAL) { return 10; }
+    if (call6(SYS_RT_SIGTIMEDWAIT_TIME64, set, 0, 0, 4, 0, 0) != EINVAL ||
+        call6(SYS_RT_SIGTIMEDWAIT_TIME64, KERNEL, 0, 0, 8, 0, 0) != EFAULT ||
+        call6(SYS_RT_SIGTIMEDWAIT_TIME64, set, 0, KERNEL, 8, 0, 0) != EFAULT) {
+        return 11;
+    }
+    if (mask_set(0) == false) { return 12; }
+    return 0;
+}
+
+private fn send_file(out: usize, file: usize, count: usize) -> usize !{unsafe} {
+    return call6(SYS_SENDFILE64, out, file, 0, count, 0, 0);
+}
+
+// The runner looks for what this puts on the terminal.
+private fn file_sent() -> usize !{unsafe} {
+    let file: usize = file_open("/dir/inner", 0);
+    let null: usize = file_open("/dev/null", 1);
+    if (file >= FD_LIMIT || null >= FD_LIMIT) { return 1; }
+    // Up to the end of the file, whose position moves.
+    if (send_file(1, file, 100) != 6 || send_file(1, file, 100) != 0) { return 2; }
+    if (file_seek(file, 2, SEEK_SET) != 2 || send_file(1, file, 4) != 4 || send_file(1, file, 0) != 0) {
+        return 3;
+    }
+    if (send_file(1, 99, 1) != EBADF || send_file(99, file, 1) != EBADF || send_file(1, null, 1) != EBADF) {
+        return 4;
+    }
+    if (close(file) == false || close(null) == false) { return 5; }
+    return 0;
+}
+
+const AT_EACCESS: usize = 0x200;
+
+private fn access(fd: usize, path: *u8, mode: usize, flags: usize) -> usize !{unsafe} {
+    return call6(SYS_FACCESSAT2, fd, path as usize, mode, flags, 0, 0);
+}
+
+private fn access_by_flags() -> usize !{unsafe} {
+    let directory: usize = file_open("/dir", 0);
+    let file: usize = file_open("/data", 0);
+    if (directory >= FD_LIMIT || file >= FD_LIMIT) { return 1; }
+    if (access(AT_FDCWD, "/data", 0, 0) != 0 || access(AT_FDCWD, "/data", 4, AT_EACCESS) != 0) { return 2; }
+    // No execute bit: not even user 0. The root is read only.
+    if (access(AT_FDCWD, "/data", 1, AT_EACCESS) != EACCES || access(AT_FDCWD, "/data", 2, 0) != EROFS) {
+        return 3;
+    }
+    if (access(directory, "inner", 4, 0) != 0 || access(directory, "none", 0, 0) != ENOENT ||
+        access(file, "inner", 0, 0) != ENOTDIR || access(99, "inner", 0, 0) != EBADF ||
+        access(99, "/data", 0, 0) != 0) {
+        return 4;
+    }
+    if (access(AT_FDCWD, "/data", 8, 0) != EINVAL || access(AT_FDCWD, "/data", 0, 1) != EINVAL ||
+        call(SYS_FACCESSAT2, AT_FDCWD, KERNEL, 0) != EFAULT) {
+        return 5;
+    }
+    if (close(directory) == false || close(file) == false) { return 6; }
+    return 0;
+}
+
+const AF_INET: usize = 2;
+const SOCK_STREAM: usize = 1;
+const SOCK_CLOEXEC: usize = 0x80000;
+const MSG_NOSIGNAL: usize = 0x4000;
+const SIGPIPE: usize = 13;
+// struct sockaddr_in: the family, port 8099 in network order, and any address.
+const ADDRESS_FAMILY_PORT: u32 = 0xA31F0002;
+const ADDRESS_BYTES: usize = 16;
+
+// Every socket call on a descriptor that is none, one after the other.
+private fn socket_calls_answer(fd: usize, answer: usize) -> bool !{unsafe} {
+    let at: usize = record_address();
+    return call(SYS_BIND, fd, at, ADDRESS_BYTES) == answer && call(SYS_LISTEN, fd, 1, 0) == answer &&
+           call(SYS_ACCEPT, fd, 0, 0) == answer &&
+           call6(SYS_ACCEPT4, fd, 0, 0, 0, 0, 0) == answer &&
+           call(SYS_GETPEERNAME, fd, at, at + 16) == answer &&
+           call6(SYS_SENDTO, fd, at, 1, 0, 0, 0) == answer &&
+           call6(SYS_SETSOCKOPT, fd, 1, 2, at, 4, 0) == answer &&
+           call(SYS_SHUTDOWN, fd, 2, 0) == answer;
+}
+
+private fn sockets() -> usize !{unsafe} {
+    let at: usize = record_address();
+    for k: usize in 0..<RECORD_WORDS { rec_set(k, 0); }
+    rec_set(0, ADDRESS_FAMILY_PORT);
+    rec_set(4, ADDRESS_BYTES as u32);
+    let closing: usize = call(SYS_SOCKET, AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    let socket: usize = call(SYS_SOCKET, AF_INET, SOCK_STREAM, 0);
+    if (closing >= FD_LIMIT || socket >= FD_LIMIT) { return 1; }
+    if (fcntl(closing, F_GETFD, 0) != 1 || fcntl(socket, F_GETFD, 0) != 0 || close(closing) == false) {
+        return 2;
+    }
+    if (call(SYS_SOCKET, 99, SOCK_STREAM, 0) != EAFNOSUPPORT || call(SYS_SOCKET, AF_INET, 99, 0) != EINVAL ||
+        call(SYS_SOCKET, AF_INET, SOCK_STREAM | 0x1000000, 0) != EINVAL) {
+        return 3;
+    }
+    if (socket_calls_answer(99, EBADF) == false) { return 4; }
+    let file: usize = file_open("/data", 0);
+    if (socket_calls_answer(file, ENOTSOCK) == false || close(file) == false) { return 5; }
+    // Without a connection.
+    if (call(SYS_GETPEERNAME, socket, at, at + 16) != ENOTCONN || call(SYS_SHUTDOWN, socket, 3, 0) != EINVAL ||
+        call(SYS_SHUTDOWN, socket, 1, 0) != ENOTCONN || call(SYS_ACCEPT, socket, 0, 0) != EINVAL) {
+        return 6;
+    }
+    if (call6(SYS_SENDTO, socket, at, 1, MSG_NOSIGNAL, 0, 0) != EPIPE) { return 7; }
+    let writer: usize = fork();
+    if (writer == 0) { leave(call6(SYS_SENDTO, socket, at, 1, 0, 0, 0)); }
+    if (child_status(writer) != 1000 + SIGPIPE) { return 8; }
+    if (call6(SYS_SETSOCKOPT, socket, 1, 2, at + 16, 4, 0) != 0 ||
+        call6(SYS_SETSOCKOPT, socket, 1, 2, KERNEL, 4, 0) != EFAULT) {
+        return 9;
+    }
+    if (call(SYS_BIND, socket, at, 8) != EINVAL || call(SYS_BIND, socket, KERNEL, ADDRESS_BYTES) != EFAULT ||
+        call(SYS_BIND, socket, at, ADDRESS_BYTES) != 0 || call(SYS_BIND, socket, at, ADDRESS_BYTES) != EINVAL ||
+        call(SYS_LISTEN, socket, 2, 0) != 0) {
+        return 10;
+    }
+    if (call6(SYS_ACCEPT4, socket, 0, 0, 1, 0, 0) != EINVAL ||
+        call(SYS_GETPEERNAME, socket, at, at + 16) != ENOTCONN) {
+        return 11;
+    }
+    // No one connects: each accept sleeps until signal_waits' handler has run.
+    let area: *u32 = words_at(signal_area);
+    let runs: u32 = area[0];
+    let first: usize = send_later(me(), SIGUSR2);
+    if (call(SYS_ACCEPT, socket, at, at + 16) != EINTR || area[0] != runs + 1 || child_status(first) != 0) {
+        return 12;
+    }
+    let second: usize = send_later(me(), SIGUSR2);
+    if (call6(SYS_ACCEPT4, socket, 0, 0, SOCK_CLOEXEC, 0, 0) != EINTR || area[0] != runs + 2 ||
+        child_status(second) != 0) {
+        return 13;
+    }
+    // The end of the listening, which another shutdown finds.
+    if (call(SYS_SHUTDOWN, socket, 1, 0) != 0 || call(SYS_SHUTDOWN, socket, 0, 0) != 0 ||
+        call(SYS_ACCEPT, socket, 0, 0) != EINVAL || call(SYS_SHUTDOWN, socket, 2, 0) != ENOTCONN ||
+        close(socket) == false) {
+        return 14;
+    }
+    return 0;
+}
+
+const REBOOT_MAGIC1: usize = 0xFEE1DEAD;
+const REBOOT_MAGIC2: usize = 672274793;
+const REBOOT_CAD_OFF: usize = 0;
+const REBOOT_CAD_ON: usize = 0x89ABCDEF;
+const REBOOT_POWER_OFF: usize = 0x4321FEDC;
+
+// What must not stop the machine.
+private fn reboot_refusals() -> usize !{unsafe} {
+    if (call(SYS_REBOOT, 0, REBOOT_MAGIC2, REBOOT_POWER_OFF) != EINVAL ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, 0, REBOOT_POWER_OFF) != EINVAL ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, 1) != EINVAL) {
+        return 1;
+    }
+    let child: usize = fork();
+    if (child == 0) {
+        if (call(SYS_SETUID, 20, 0, 0) != 0) { leave(1); }
+        if (call(SYS_REBOOT, 0, 0, 1) != EPERM) { leave(2); }
+        if (call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, REBOOT_POWER_OFF) != EPERM) { leave(3); }
+        leave(90);
+    }
+    let status: usize = child_status(child);
+    if (status != 90) { return 10 + status; }
+    // Ctrl-Alt-Del, by each of the four second numbers.
+    if (call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, REBOOT_CAD_ON) != 0 ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, 85072278, REBOOT_CAD_OFF) != 0 ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, 369367448, REBOOT_CAD_OFF) != 0 ||
+        call(SYS_REBOOT, REBOOT_MAGIC1, 537993216, REBOOT_CAD_OFF) != 0) {
+        return 2;
+    }
+    return 0;
+}
+
+// family.S's: clone(2) for a thread, which then runs thread_run(argument, tp).
+extern fn thread_clone(flags: usize, stack: usize, parent_tid: usize, tls: usize,
+                       child_tid: usize, argument: usize) -> usize;
+
+const THREADS: usize = 2;
+const THREAD_STACK: usize = 2 * PAGE_BYTES;
+// VM, FS, FILES, SIGHAND, THREAD, SYSVSEM, SETTLS, PARENT_SETTID, CHILD_CLEARTID.
+const THREAD_FLAGS: usize = 0x3D0F00;
+const THREAD_TLS: usize = 0x5A5A0000;
+const THREAD_WHO: usize = 1;
+const THREAD_WAIT: usize = 2;
+const THREAD_SIGNAL: usize = 3;
+const THREAD_NAME: usize = 4;
+const THREAD_FOREVER: usize = 5;
+const THREAD_DESCRIPTOR: usize = 40;
+const FUTEX_WAIT: usize = 0;
+const FUTEX_WAIT_PRIVATE: usize = 128;
+const FUTEX_WAKE_PRIVATE: usize = 129;
+const FUTEX_CMP_REQUEUE_PRIVATE: usize = 132;
+const FUTEX_WAIT_BITSET_PRIVATE: usize = 137;
+const FUTEX_WAKE_BITSET_PRIVATE: usize = 138;
+const SI_TKILL: u32 = 0xFFFFFFFA;
+// The word of signal_area where family.S leaves the handler's frame, which
+// begins with the siginfo.
+const SIGNAL_INFO: isize = 40;
+
+private let mut thread_stacks: AtomicWord;
+private let mut thread_operation: AtomicWord;
+private let mut thread_tid: [AtomicWord; THREADS];
+// What a thread leaves for the first one. From word 4 on, a record that it
+// passes to a system call.
+const NOTES: usize = 8;
+private let mut thread_note: [AtomicWord; NOTES];
+// Two words that threads wait for.
+private let mut thread_word: [AtomicWord; 2];
+
+private fn noted(k: {0..<NOTES as usize}) -> usize { return atomic_word_load(&thread_note[k]); }
+private fn note(k: {0..<NOTES as usize}, value: usize) { atomic_word_store(&thread_note[k], value); }
+
+private fn futex(word: usize, operation: usize, value: usize, timeout: usize, other: usize,
+                 last: usize) -> usize !{unsafe} {
+    return call6(SYS_FUTEX_TIME64, word, operation, value, timeout, other, last);
+}
+
+// The thread `index`. The operation is the same for both that may run.
+fn thread_run(index: usize, tls: usize) -> usize !{unsafe} {
+    let operation: usize = atomic_word_load(&thread_operation);
+    let word: usize = (&thread_word[0]) as usize;
+    if (operation == THREAD_WHO) {
+        note(0, call(SYS_GETTID, 0, 0, 0));
+        note(1, me());
+        note(2, tls);
+        // A descriptor of the process.
+        note(3, fcntl(1, F_DUPFD, THREAD_DESCRIPTOR));
+    } else if (operation == THREAD_WAIT) {
+        if (index < 2) { note(index, futex(word, FUTEX_WAIT_PRIVATE, 0, 0, 0, 0)); }
+    } else if (operation == THREAD_SIGNAL) {
+        // SIGUSR1 is blocked here, as in the thread that made this one.
+        note(4, USR1 as usize);
+        note(5, 0);
+        note(0, call6(SYS_RT_SIGTIMEDWAIT_TIME64, (&thread_note[4]) as usize, 0, 0, 8, 0, 0));
+    } else if (operation == THREAD_NAME) {
+        note(0, call(SYS_PRCTL, PR_GET_NAME, (&thread_note[4]) as usize, 0));
+        note(2, call(SYS_PRCTL, PR_SET_NAME, address_of("other"), 0));
+    } else if (operation == THREAD_FOREVER) {
+        while (true) { note(0, futex(word, FUTEX_WAIT_PRIVATE, 0, 0, 0, 0)); }
+    }
+    return 0;
+}
+
+private fn thread_start(k: {0..<THREADS as usize}, operation: usize) -> usize !{unsafe} {
+    let word: usize = (&thread_tid[k]) as usize;
+    atomic_word_store(&thread_operation, operation);
+    // Each thread has a stack of its own in the mapping, and the one that had it
+    // before has ended (thread_join).
+    return unsafe {
+        thread_clone(THREAD_FLAGS, atomic_word_load(&thread_stacks) + (k + 1) * THREAD_STACK,
+                     word, THREAD_TLS + k, word, k) };
+}
+
+// As pthread_join: the kernel clears the word and wakes who waits for it, and
+// it does not use FUTEX_PRIVATE_FLAG.
+private fn thread_join(k: {0..<THREADS as usize}) !{unsafe} {
+    let mut tid: usize = atomic_word_load(&thread_tid[k]);
+    while (tid != 0) {
+        let ended: usize = futex((&thread_tid[k]) as usize, FUTEX_WAIT, tid, 0, 0, 0);
+        tid = atomic_word_load(&thread_tid[k]);
+    }
+}
+
+private fn threads() -> usize !{unsafe} {
+    let stacks: usize = call6(SYS_MMAP2, 0, THREADS * THREAD_STACK, PROT_READ_WRITE,
+                              MAP_PRIVATE_ANONYMOUS, KEEP, 0);
+    if (stacks % PAGE_BYTES != 0) { return 1; }
+    atomic_word_store(&thread_stacks, stacks);
+    let tid: usize = thread_start(0, THREAD_WHO);
+    if (tid == 0 || tid >= 0x80000000 || tid == me()) { return 2; }
+    thread_join(0);
+    if (noted(0) != tid || noted(1) != me() || noted(2) != THREAD_TLS) { return 3; }
+    if (noted(3) != THREAD_DESCRIPTOR || close(THREAD_DESCRIPTOR) == false) { return 4; }
+    // Without a stack, and with a part of what a thread shares only.
+    if (call6(SYS_CLONE, THREAD_FLAGS, 0, 0, 0, 0, 0) != EINVAL ||
+        call6(SYS_CLONE, 0x10000, stacks, 0, 0, 0, 0) != EINVAL) {
+        return 5;
+    }
+    return 0;
+}
+
+// A struct timespec64 whose padding a C library did not clear.
+private fn futex_until(operation: usize, seconds: usize, nanoseconds: usize) -> usize !{unsafe} {
+    atomic_word_store(&time[0], seconds);
+    atomic_word_store(&time[1], 0);
+    atomic_word_store(&time[2], nanoseconds);
+    atomic_word_store(&time[3], 0xDEADBEEF);
+    return futex((&thread_word[0]) as usize, operation, 0, (&time[0]) as usize, 0, KEEP);
+}
+
+// Both threads wait for thread_word[0], or for the other word later.
+private fn thread_waits() -> usize !{unsafe} {
+    let word: usize = (&thread_word[0]) as usize;
+    let other: usize = (&thread_word[1]) as usize;
+    // rv32 Linux has futex_time64 alone, not 98.
+    if (call6(98, word, FUTEX_WAKE_PRIVATE, 1, 0, 0, 0) != ENOSYS) { return 1; }
+    if (futex(word, FUTEX_WAIT_PRIVATE, 1, 0, 0, 0) != EAGAIN) { return 2; }
+    let start: usize = clock_now();
+    if (futex_until(FUTEX_WAIT_PRIVATE, 0, 100 * MILLISECOND) != ETIMEDOUT) { return 3; }
+    let waited: usize = clock_now() - start;
+    if (waited < 100 * MILLISECOND || waited > 100 * MILLISECOND + SOON) { return 4; }
+    // An absolute time, which is gone and which is to come.
+    if (futex_until(FUTEX_WAIT_BITSET_PRIVATE, 0, 1) != ETIMEDOUT) { return 5; }
+    let begin: usize = clock_now();
+    if (futex_until(FUTEX_WAIT_BITSET_PRIVATE, clock_seconds() + 1, 0) != ETIMEDOUT ||
+        clock_now() - begin > 1000 * MILLISECOND + SOON) {
+        return 6;
+    }
+    if (futex_until(FUTEX_WAIT_PRIVATE, 0, 1000000000) != EINVAL ||
+        futex(word + 1, FUTEX_WAIT_PRIVATE, 0, 0, 0, 0) != EINVAL ||
+        futex(word, FUTEX_WAIT_BITSET_PRIVATE, 0, 0, 0, 0) != EINVAL ||
+        futex(KERNEL, FUTEX_WAIT, 0, 0, 0, 0) != EFAULT ||
+        futex(word, FUTEX_WAIT_PRIVATE, 0, KERNEL, 0, 0) != EFAULT) {
+        return 7;
+    }
+    // Two waiters. The fourth argument is a count here and no address, and the
+    // sixth is the value that the word must have.
+    note(0, KEEP);
+    note(1, KEEP);
+    if (thread_start(0, THREAD_WAIT) >= 0x80000000 || thread_start(1, THREAD_WAIT) >= 0x80000000) { return 8; }
+    if (futex(word, FUTEX_CMP_REQUEUE_PRIVATE, 0, 2, other, 1) != EAGAIN) { return 9; }
+    let mut moved: usize = 0;
+    while (moved < 2) {
+        let more: usize = futex(word, FUTEX_CMP_REQUEUE_PRIVATE, 0, 2, other, 0);
+        if (more > 2) { return 10; }
+        moved = moved + more;
+        let slept: usize = sleep_for(MILLISECOND);
+    }
+    // Nobody waits there now, and no bit of 0 matches.
+    if (futex(word, FUTEX_WAKE_PRIVATE, 9, 0, 0, 0) != 0 ||
+        futex(other, FUTEX_WAKE_BITSET_PRIVATE, 9, 0, 0, 0) != EINVAL) {
+        return 11;
+    }
+    if (futex(other, FUTEX_WAKE_PRIVATE, 1, 0, 0, 0) != 1 ||
+        futex(other, FUTEX_WAKE_BITSET_PRIVATE, 9, 0, 0, 4) != 1) {
+        return 12;
+    }
+    thread_join(0);
+    thread_join(1);
+    if (noted(0) != 0 || noted(1) != 0) { return 13; }
+    return 0;
+}
+
+private fn thread_signals() -> usize !{unsafe} {
+    if (mask_set(USR1) == false) { return 1; }
+    let tid: usize = thread_start(0, THREAD_SIGNAL);
+    if (tid >= 0x80000000) { return 2; }
+    if (call(SYS_TGKILL, me(), tid, SIGUSR1) != 0) { return 3; }
+    // It is that thread's: this one, which blocks it too, does not get it.
+    if (wait_for(USR1, 0, 50 * MILLISECOND) != EAGAIN) { return 4; }
+    thread_join(0);
+    if (noted(0) != SIGUSR1) { return 5; }
+    // The thread is gone; a number that is none, and a process that is another.
+    if (call(SYS_TKILL, tid, SIGUSR1, 0) != ESRCH || call(SYS_TGKILL, me(), tid, SIGUSR1) != ESRCH ||
+        call(SYS_TGKILL, me() + 1, me(), 0) != ESRCH) {
+        return 6;
+    }
+    if (call(SYS_TKILL, 0, 0, 0) != EINVAL || call(SYS_TKILL, me(), 65, 0) != EINVAL ||
+        call(SYS_TGKILL, me(), me(), 0) != 0) {
+        return 7;
+    }
+    if (call(SYS_TKILL, me(), SIGUSR1, 0) != 0 || wait_for(USR1, 0, 0) != SIGUSR1) { return 8; }
+    if (mask_set(0) == false) { return 9; }
+    // The handler of SIGUSR2 (signal_waits) runs in the thread that is meant and
+    // ends its wait. Its siginfo has the number, no error, SI_TKILL and the
+    // process that sent it.
+    let area: *u32 = words_at(signal_area);
+    let runs: u32 = area[0];
+    let waiter: usize = thread_start(0, THREAD_WAIT);
+    if (waiter >= 0x80000000) { return 10; }
+    let slept: usize = sleep_for(5 * MILLISECOND);
+    if (call(SYS_TGKILL, me(), waiter, SIGUSR2) != 0) { return 11; }
+    thread_join(0);
+    if (noted(0) != EINTR || area[0] != runs + 1) { return 12; }
+    if (area[SIGNAL_INFO] != 12 || area[SIGNAL_INFO + 1] != 0 || area[SIGNAL_INFO + 2] != SI_TKILL ||
+        area[SIGNAL_INFO + 3] as usize != me()) {
+        return 13;
+    }
+    return 0;
+}
+
+const PR_SET_NAME: usize = 15;
+const PR_GET_NAME: usize = 16;
+
+private fn thread_names() -> usize !{unsafe} {
+    // 15 bytes of it are kept, and a 0.
+    if (call(SYS_PRCTL, PR_SET_NAME, address_of("takibi-thread-names"), 0) != 0) { return 1; }
+    odd_clear();
+    if (call(SYS_PRCTL, PR_GET_NAME, odd_address(1), 0) != 0) { return 2; }
+    // "taki", "bi-t", "hrea", "d-n".
+    if (odd_word(1) != 0x696B6174 || odd_word(5) != 0x742D6962 || odd_word(9) != 0x61657268 ||
+        odd_word(13) != 0x006E2D64 || odd_byte(0) != ODD_UNTOUCHED || odd_byte(17) != ODD_UNTOUCHED) {
+        return 3;
+    }
+    // A thread begins with the name of its maker, and has its own.
+    if (thread_start(0, THREAD_NAME) >= 0x80000000) { return 4; }
+    thread_join(0);
+    if (noted(0) != 0 || noted(4) != 0x696B6174 || noted(2) != 0) { return 5; }
+    odd_clear();
+    if (call(SYS_PRCTL, PR_GET_NAME, odd_address(4), 0) != 0 || odd_word(4) != 0x696B6174) { return 6; }
+    if (call(SYS_PRCTL, PR_SET_NAME, KERNEL, 0) != EFAULT || call(SYS_PRCTL, PR_GET_NAME, KERNEL, 0) != EFAULT) {
+        return 7;
+    }
+    return 0;
+}
+
+private fn barriers() -> usize !{unsafe} {
+    // GLOBAL, PRIVATE_EXPEDITED and its registration.
+    if ((call(SYS_MEMBARRIER, 0, 0, 0) & 25) != 25) { return 1; }
+    if (call(SYS_MEMBARRIER, 16, 0, 0) != 0) { return 2; }
+    // One hart waits for no other: a hundred of them take less than a tick each.
+    let start: usize = clock_now();
+    for k: usize in 0..<100 {
+        if (call(SYS_MEMBARRIER, 8, 0, 0) != 0 || call(SYS_MEMBARRIER, 1, 0, 0) != 0) { return 3; }
+    }
+    if (clock_now() - start > SOON) { return 4; }
+    if (call(SYS_MEMBARRIER, 3, 0, 0) != EINVAL || call(SYS_MEMBARRIER, 0, 9, 0) != EINVAL) { return 5; }
+    return 0;
+}
+
+// In a child: a thread that waits in the kernel ends with the process.
+private fn thread_ends() -> usize !{unsafe} {
+    let child: usize = fork();
+    if (child == 0) {
+        if (thread_start(0, THREAD_FOREVER) >= 0x80000000) { leave(1); }
+        let slept: usize = sleep_for(5 * MILLISECOND);
+        leave(90);
+    }
+    let status: usize = child_status(child);
+    if (status != 90) { return status; }
+    return 0;
+}
+
+// Numbers that arm64 answers and rv32 does not. rv32 Linux has no renameat,
+// newfstatat, fstat, nanosleep, rt_sigtimedwait or wait4.
+private fn absent() -> usize !{unsafe} {
+    if (call(38, 0, 0, 0) != ENOSYS || call(79, 0, 0, 0) != ENOSYS || call(80, 0, 0, 0) != ENOSYS ||
+        call(101, 0, 0, 0) != ENOSYS || call(137, 0, 0, 0) != ENOSYS || call(260, 0, 0, 0) != ENOSYS) {
+        return 1;
+    }
+    // vhangup, timer_create and clone3 have other answers on Linux. Here none
+    // may fork (#1725): a child would end this part with 3.
+    let own: usize = me();
+    let hangup: usize = call(58, 0, 0, 0);
+    let timer: usize = call(107, 0, 0, 0);
+    let clone3: usize = call(435, 0, 0, 0);
+    if (me() != own) { leave(3); }
+    if (hangup != ENOSYS || timer != ENOSYS || clone3 != ENOSYS) { return 2; }
+    return 0;
+}
+
+fn program_main(stack: *usize) -> usize !{unsafe} {
+    if (part("calls", "descriptor flags", descriptors()) == false) { return 1; }
+    if (part("calls", "a file system's status", file_system()) == false) { return 2; }
+    if (part("calls", "user and group ids", ids()) == false) { return 3; }
+    if (part("calls", "sessions", sessions()) == false) { return 4; }
+    if (part("calls", "time that was used", usage()) == false) { return 5; }
+    if (part("calls", "time since the boot", uptime()) == false) { return 6; }
+    if (part("calls", "harts", processors()) == false) { return 7; }
+    if (part("calls", "advice about memory", advice()) == false) { return 8; }
+    if (part("calls", "the kernel's log", kernel_log()) == false) { return 9; }
+    if (part("calls", "a program by a directory", programs()) == false) { return 10; }
+    if (part("calls", "waits for a signal", signal_waits()) == false) { return 11; }
+    if (part("calls", "calls that are not there", absent()) == false) { return 12; }
+    if (part("calls", "a file to the terminal", file_sent()) == false) { return 13; }
+    if (part("calls", "access with flags", access_by_flags()) == false) { return 14; }
+    if (part("calls", "sockets without a network", sockets()) == false) { return 15; }
+    if (part("calls", "a reboot refused", reboot_refusals()) == false) { return 16; }
+    if (part("calls", "a thread", threads()) == false) { return 17; }
+    if (part("calls", "a thread waits for a word", thread_waits()) == false) { return 18; }
+    if (part("calls", "a signal for one thread", thread_signals()) == false) { return 19; }
+    if (part("calls", "names of threads", thread_names()) == false) { return 20; }
+    if (part("calls", "barriers", barriers()) == false) { return 21; }
+    if (part("calls", "a process ends with its threads", thread_ends()) == false) { return 22; }
+    // The runner's end of this program. It does not come back.
+    return 100 + call(SYS_REBOOT, REBOOT_MAGIC1, REBOOT_MAGIC2, REBOOT_POWER_OFF);
+}

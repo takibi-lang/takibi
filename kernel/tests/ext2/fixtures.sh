@@ -250,6 +250,15 @@ fixture_read_directory() {
 fixture_read_directory
 report read-directory $?
 
+# GitHub issue #1725: vhangup, timer_create and clone3 answer ENOSYS; all three
+# made a process. Only the production fixture disk has the program: the kernel
+# notes each number that it does not serve, and the test lanes compare the note.
+# The production verdict wants this line, so a disk without it fails.
+if [ -e /lib/syscall-unlisted ]; then
+    /lib/syscall-unlisted
+    report syscall-unlisted $?
+fi
+
 # A planted failure for the lane's own control (never set on a land).
 if [ -e /etc/fixture-fail ]; then
     false

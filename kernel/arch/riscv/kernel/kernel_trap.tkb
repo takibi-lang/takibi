@@ -17,11 +17,17 @@
 // trap entry, which is what `interrupt` asks of a caller.
 //
 // The frame is on the stack that was interrupted, or at the top of the
-// process's kernel stack for a trap from U. No interrupt switches processes
-// yet, so every return is to the frame that came in.
+// process's kernel stack for a trap from U. The timer interrupt is the
+// scheduler's tick (kernel/kernel/tick.tkb): from U it may choose another
+// process, from S it only asks for that. An interrupt from U leaves through
+// riscv_irq_el0_resume, whose hook delivers a signal to the process that goes
+// on, as el0_irq_entry's does on arm64.
 //
-// Current limitations (2026-12-24):
-// - No tick: the timer interrupt only disarms the timer.
+// Current limitations (2026-12-25):
+// - No interrupt stack: a handler runs on the process's kernel stack, which
+//   stays this hart's until the return moves sp. So the tick cannot give a
+//   process away for its affinity mask alone
+//   (kernel_process_tick_leave_excluded); with one hart no mask asks for it.
 // - No world stop: one hart runs, so a stop reason stops the kernel.
 // - A trap from S that is neither an interrupt nor a user copy's page fault is
 //   fatal and is reported from the stack it was taken on, unless sp is below
@@ -41,6 +47,9 @@ use "kernel/arch/@/kernel/user_entry.tkb";
 use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/platform/soc_i9/intc.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/kernel/syscall.tkb";
+use "kernel/kernel/tick.tkb";
+use "kernel/kernel/workload_profile.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 
 exception_entry riscv_trap_entry {
@@ -94,31 +103,75 @@ fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
     return next;
 }
 
+// The ways out of an interrupt: the hook runs on the stack of the frame that
+// goes on, with interrupts masked.
+extern fn riscv_irq_el0_resume(frame: sink FrameRef[process, ExceptionLevel::El0]) !{noreturn};
+extern fn riscv_irq_el1_resume(frame: sink FrameRef[process, ExceptionLevel::El1]) !{noreturn};
+
+exception_restore riscv_irq_el0_resume {
+    frame: TrapFrame;
+    after_switch: kernel_irq_return_complete;
+}
+
+exception_restore riscv_irq_el1_resume {
+    frame: TrapFrame;
+    after_switch: kernel_irq_el1_return_complete;
+}
+
+// Only an interrupt from S whose frame goes on returns to the entry.
 fn riscv_trap_interrupt(frame_sp: usize) -> usize !{interrupt, unsafe} {
     match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
-        LeveledFrame::El0(frame) => { riscv_trap_interrupt_serve(frame); }
-        LeveledFrame::El1(frame) => { riscv_trap_interrupt_serve(frame); }
+        LeveledFrame::El0(frame) => { riscv_interrupt_leave(riscv_trap_interrupt_serve(frame)); }
+        LeveledFrame::El1(frame) => { riscv_interrupt_leave(riscv_trap_interrupt_serve(frame)); }
     }
-    // Last: whoever waits must look again at what this trap changed.
-    riscv_event_trap_return();
     return frame_sp;
 }
 
-private fn riscv_trap_interrupt_serve(frame: borrow FrameRef[process, level])
-        !{interrupt, unsafe} {
+private fn riscv_interrupt_leave(selected: sink IrqResume) !{interrupt, unsafe} {
+    // Last: whoever waits must look again at what this trap changed.
+    riscv_event_trap_return();
+    match selected {
+        IrqResume::Exception(frame) => {
+            match frame_level(frame) {
+                // The interrupted frame goes on, or one that the tick made
+                // current with its root; it is consumed, and nothing below it
+                // on this stack is used again.
+                LeveledFrame::El0(user_frame) => { unsafe { riscv_irq_el0_resume(user_frame); } }
+                LeveledFrame::El1(kernel_frame) => { unsafe { riscv_irq_el1_resume(kernel_frame); } }
+            }
+        }
+        IrqResume::Ordinary(target) => { ordinary_resume_from_irq(target); }
+    }
+}
+
+// The scheduler's tick, in the order kernel/kernel/tick.tkb asks for. The
+// rearm withdraws the interrupt, so there is no acknowledgement of its own.
+private fn riscv_timer_interrupt(frame: sink FrameRef[process, level])
+        -> IrqResume !{interrupt, unsafe} {
+    let interrupted: usize = irq_nest_open();
+    workload_profile_irq_enter();
+    timer_irq_handler();
+    let switch: TimerSwitch = kernel_tick(frame);
+    workload_profile_irq_exit();
+    irq_nest_close(interrupted);
+    return kernel_timer_tick_leave(switch);
+}
+
+private fn riscv_trap_interrupt_serve(frame: sink FrameRef[process, level])
+        -> IrqResume !{interrupt, unsafe} {
     let scause: usize = frame_scause(frame);
+    if (scause == SCAUSE_S_TIMER_INTERRUPT) { return riscv_timer_interrupt(frame); }
     if (scause == SCAUSE_S_EXTERNAL_INTERRUPT) {
         platform_irq_dispatch();
-        return;
-    }
-    if (scause == SCAUSE_S_TIMER_INTERRUPT) {
-        riscv_timer_disarm();
-        return;
+        return IrqResume::Exception(frame);
     }
     if (scause == SCAUSE_S_SOFTWARE_INTERRUPT) {
         // Clear the interrupt before the look at why (ipi_reason.tkb, ORDER).
         riscv_ipi_acknowledge();
-        if (riscv_ipi_reasons_take(cpu_id(), irq_ordinary_masked()) == 0) { return; }
+        if (riscv_ipi_reasons_take(cpu_id(), irq_ordinary_masked()) == 0) {
+            return IrqResume::Exception(frame);
+        }
     }
     riscv_exception_evidence(scause, frame_sepc(frame), frame_stval(frame));
+    return IrqResume::Exception(frame);
 }

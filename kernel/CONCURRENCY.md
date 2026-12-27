@@ -315,7 +315,9 @@ Symmetric now:
   core-0 tick SEV is gone, a waiter in `interrupt_wait()` wakes on its own
   core's tick, and `usb_xhci.tkb`'s `usb_await_event` bounds its wait by
   elapsed counter time (`timeout_ms` tick periods) rather than by counting
-  wakes. RISC-V harts arm their own Sstc `stimecmp` the same way.
+  wakes. A riscv32 hart arms its own Sstc `stimecmp` and takes the same
+  `timer_irq_handler` and `kernel_tick` (`kernel/kernel/tick.tkb`), but on the
+  interrupted process's kernel stack, since it has no IRQ stack.
 - Deadline and NetRx wakes (#829): a process blocked on a deadline or a
   NetRx retry is queued on a tick-wake queue of the core it blocked on,
   and that core's own tick wakes it (`kernel_process_tick_wake_if_due`
@@ -1321,7 +1323,7 @@ into a private controller to prove it cannot mint a complete token.
 
 A probe lives in `kernel/kernel/*_contention_evidence.tkb`, is armed by the
 platform init, and is driven from every online peer's idle loop in
-`kernel/arch/arm64/kernel/secondary.tkb` (GitHub issue #756; core 1 alone
+`kernel/kernel/idle.tkb` (GitHub issue #756; core 1 alone
 before). Per-core state is one word per core: `PeerRound` for a barrier
 every round, `PeerTally` for counts and inside-the-run levels
 (`kernel/lib/peer_round.tkb`). View lines name "every peer" rather than a
@@ -1428,7 +1430,7 @@ print PASS when a count the verdict rests on is zero, and
 The probe side does not reduce the same way. It would have to decide two
 things a pattern cannot: which of a probe's several `return false` paths is
 the verdict rather than a give-up, and which statics the SECOND core
-increments, which means following `kernel/arch/arm64/kernel/secondary.tkb`
+increments, which means following `kernel/kernel/idle.tkb`
 into each probe's entry point and tracking the atomics it writes across
 files. The shapes in the tree are genuinely different -- a trailing
 `return advanced == calls && overlap > 0`, a chain of guards ending in

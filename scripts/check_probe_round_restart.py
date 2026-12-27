@@ -18,7 +18,7 @@ from function_source import function_body, masked_sources
 from pass_line import report_pass
 from source_scan import function_header
 
-DRIVER = 'kernel/arch/arm64/kernel/secondary.tkb'
+DRIVER = 'kernel/kernel/idle.tkb'
 # GitHub issue #1630: the boot probes' entries are the test root's
 # kernel_idle_test_probes, which the idle loop calls; both files dispatch.
 TEST_DRIVER = 'kernel/init/contention_probes.tkb'

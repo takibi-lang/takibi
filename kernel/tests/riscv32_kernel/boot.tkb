@@ -373,6 +373,9 @@ fn stop() !{noreturn} {
     while (true) {}
 }
 
+// exception_evidence.tkb's hook: no log here, so nothing is queued.
+fn riscv_evidence_console() {}
+
 // The trap path's fail-stop for a cause it does not handle: report and
 // park without the finisher, so the runner sees the line and a timeout.
 // The exception evidence (#1844 slice 3) adds scause, sepc and stval.

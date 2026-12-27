@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2967 | 2026-10-12 .. 2026-12-26 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3005 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 482 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 380 |
+| class `worker-slip` (a slip in a worker's own procedure) | 391 |
 | class `not-a-defect` (the row records no defect) | 83 |
 | `duplicate_of` set (a later copy of an earlier row) | 168 |
 
@@ -79,13 +79,13 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 642 |
-| kernel | 771 |
+| compiler | 645 |
+| kernel | 784 |
 | linux_user | 25 |
 | model | 54 |
-| test | 549 |
-| tooling | 649 |
-| docs | 104 |
+| test | 556 |
+| tooling | 651 |
+| docs | 106 |
 | hardware | 14 |
 | other | 34 |
 | worker-slip | 0 |
@@ -98,22 +98,22 @@ every total and trend below leaves them out.
 | type-error | 74 |
 | compiler-lint | 35 |
 | runtime-check | 11 |
-| test | 842 |
+| test | 853 |
 | qemu | 61 |
 | hardware | 63 |
-| review | 1745 |
+| review | 1761 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 544 |
-| compiler lint | 32 |
+| type system | 545 |
+| compiler lint | 33 |
 | model check | 70 |
-| build check | 839 |
-| test | 710 |
-| none | 647 |
+| build check | 846 |
+| test | 726 |
+| none | 649 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 389 | 222 | 7 | 11 | 148 | 275 | 28 | 6 | 9 | 0 | 0 | 1095 |
+| 2026-12 | 392 | 235 | 7 | 11 | 155 | 277 | 30 | 6 | 9 | 0 | 0 | 1122 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 11 | 19 | 2 | 229 | 16 | 27 | 790 | 1 | 1095 |
+| 2026-12 | 11 | 19 | 2 | 240 | 16 | 27 | 806 | 1 | 1122 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 278 | 21 | 13 | 289 | 331 | 163 | 1095 |
+| 2026-12 | 279 | 22 | 13 | 296 | 347 | 165 | 1122 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1047,3 +1047,41 @@ every total and trend below leaves them out.
 | D5103 | 2026-12-26 | tooling | the CPython canary runner lost 10 s after every command: it looked for the shell's prompt behind the newline that ends the status marker, and the prompt's pattern needs that newline, so the wait always ran into its limit | test | #2367,#1711 |
 | D5104 | 2026-12-26 | tooling | fixture_sources.py collect stopped for every new pin: gitlab.alpinelinux.org answers git with a page for browsers, five APKBUILDs have forms that the script refused, and the URL of one upstream archive is gone | test | #1533,#1711 |
 | D5105 | 2026-12-27 | tooling | the intermittent check read the first 2000 issues of 2660, so the six oldest issues of its table were reported as not returned by GitHub and every land was red | test | #2712 |
+| D5120 | 2026-12-27 | kernel | on arm64 AT_PHDR was the start of the user window plus e_phoff, which is wrong for a program whose first segment does not start there at file offset 0 (the arm64 half of D4305) | test | #2495 |
+| D5121 | 2026-12-27 | kernel | arm64 rt_sigreturn read a signal frame at an SP that is not a multiple of 16 and went on, where Linux ends the program with SIGSEGV | test | #2536 |
+| D5122 | 2026-12-27 | docs | MEMORY_MAP.md gave riscv32 a 16 MiB mmap region and the stack after it; the region has been 64 MiB on every machine since #2371 | none | #2495 |
+| D5123 | 2026-12-27 | worker-slip | one more word in the load plan took the debug kernels over their stack budget, because copies of the plan lie on the deepest path | build check | #2495 |
+| D5124 | 2026-12-27 | worker-slip | elf_plan.tkb named the platform's window constant, which adds an entry to an inventory that may only shrink | build check | #2495 |
+| D5125 | 2026-12-27 | worker-slip | two new lines of elf64_validate were refused by another rule than their names say: an entry outside the segment, and an end that did not wrap | test | #2495 |
+| D5126 | 2026-12-27 | worker-slip | the first form of the work left four reviewed tables behind: the trusted module casts, the trust ledger, the test code ceiling and the model map digest | build check | #2495,#2536 |
+| D5127 | 2026-12-27 | worker-slip | a planted fault did not compile, and the script then ran the lane with the kernel of the build before and reported it green | none | #2495 |
+| D5128 | 2026-12-27 | tooling | the compile allocation count followed the length of the checkout's path: each use of a name made the canonical path of two source files again; the QEMU kernel was over its budget on an untouched base | test | #923,#1841 |
+| D5129 | 2026-12-27 | compiler | the names of the interrupt instructions were collected again at each call, 59 M words in one compile | build check | #923,#1841 |
+| D5130 | 2026-12-27 | worker-slip | the pselect6 test left the SIGCHLD handler of an earlier part in place and failed at its step 18 | test | #1563 |
+| D5131 | 2026-12-27 | worker-slip | the control no-switch expected the test to stop one step later than it does | test | #1841 |
+| D5132 | 2026-12-27 | worker-slip | the use-closure inventory was not updated when the tick and the idle loop moved to shared files | build check | #1841 |
+| D5133 | 2026-12-27 | worker-slip | the control own-mask expected step 15; the call still answers EINTR there, for another signal, and step 16 sees the time left | test | #1563 |
+| D5134 | 2026-12-27 | worker-slip | the control kept-mask planted no fault: the return of a system call puts the mask of before back too, so the kernel stayed right | test | #1563 |
+| D5135 | 2026-12-27 | kernel | the rv32 table lacked 22 numbers that rv32 Linux has and the shared handlers serve; four of the handlers wrote 64-bit records | test | #2578 |
+| D5136 | 2026-12-27 | kernel | the rv32 table lacked rt_sigtimedwait_time64 (421) | test | #2573 |
+| D5137 | 2026-12-27 | kernel | setgroups looked at the size before the privilege, so an unprivileged caller got EINVAL where Linux gives EPERM | test | #2578 |
+| D5138 | 2026-12-27 | kernel | syslog READ_ALL answered EINVAL for a length of 0 and EFAULT for a null buffer; Linux gives 0 and EINVAL | test | #2578 |
+| D5139 | 2026-12-27 | kernel | the id of an ext2 file system was a usize, so a 32-bit kernel lost its upper half | test | #2578 |
+| D5140 | 2026-12-27 | kernel | F_GETFL gave the arm64 value of O_LARGEFILE on riscv32 too | test | #2578 |
+| D5141 | 2026-12-27 | docs | MEMORY_SAFETY_CONTRACT.md counted 13 direct user writes in the dispatcher; there were 9 | none | #2578 |
+| D5142 | 2026-12-27 | kernel | the rv32 table lacked 12 numbers that rv32 Linux has and the shared handlers serve: sendfile64, reboot, the socket calls and faccessat2 | build check | #2585 |
+| D5143 | 2026-12-27 | kernel | the dispatcher took vhangup (58), timer_create (107) and clone3 (435) for a fork and read no argument | build check | #1725 |
+| D5144 | 2026-12-27 | kernel | no boot step of riscv32 armed the console's transmit queue, so every log byte waited for the UART | test | #2581 |
+| D5145 | 2026-12-27 | kernel | the join of record locks (#2377) with fcntl on riscv32 (#2578) let the commands 5 to 7 read and write arm64's struct flock of 32 bytes, where rv32 has one of 16 with 32-bit offsets | test | #2585 |
+| D5146 | 2026-12-27 | test | a control of buildcheck_nmi_entry.py planted the first locking function of the call graph and expected the refusal to name the lock effect alone; with the shared tick the first one allocates too | test | #2560 |
+| D5147 | 2026-12-27 | compiler | two address helpers of every record pool, pool_word and pool_slots_base, were generated without the word inline, so each header word of each record check was a call (263 instructions for one check on riscv32) | compiler lint | #2593,#786 |
+| D5148 | 2026-12-27 | compiler | region_pool_holds compared two bits of a slot's state and a Held slot has both of an Out one, so region_slot_adopt could make a second owner of a held record from its address | test | #2593,#677 |
+| D5149 | 2026-12-27 | test | eleven of the checks of the pool operations could each be taken out and every pool test still passed: among them a full pin count, a chunk that left the pool, a slot past a smaller chunk, the state and the generation of a held reference | test | #2593 |
+| D5150 | 2026-12-27 | test | the limit of a slide's draw on riscv32 stood 9 % above the cost of its day; once a draw got cheaper, a lock sampler left on fitted under it, so its control would have been accepted | test | #2593,#2591 |
+| D5151 | 2026-12-27 | worker-slip | a new compiler module matched every other declaration with a catch-all arm that gave no reason, and the first closing run was red for it | build check | #2593 |
+| D5152 | 2026-12-27 | test | the elf64_validate program did not compile after a join: main made its helpers take a reference to the image, and the branch had added four functions that pass a raw pointer to them | type system | #2495,#2158 |
+| D5153 | 2026-12-27 | test | a control of the riscv32 core lane planted its fault in a whole line of the tick, which the join with the count proof changed, so the lane stopped before it had tried half of its faults | build check | #2182,#1841 |
+| D5154 | 2026-12-27 | test | a new address sweep of the pool test ran more instructions in the interpreter than linuxcheck allows for one program | test | #2593 |
+| D5155 | 2026-12-27 | kernel | after a join rv32 answered none of main's five new system calls for threads (futex, tkill, tgkill, prctl, membarrier): its number table is the branch's and the calls are main's | build check | #2373,#2374,#2375,#2585 |
+| D5156 | 2026-12-27 | test | the test disk had 126 free blocks after a join, under its floor of 128: each side had added programs and shrunk /pad for its own only | build check | #2593,#658 |
+| D5200 | 2026-12-27 | tooling | the debug kernel's idle loop waited through inline fn idle_wait, which a -g build keeps as a function, so takibi-park-threads found no wfi in kernel_idle_loop; gdb -batch went on after the error and concurrent_fault staged with unparked vCPUs, hanging when a frozen one held the run lock | build check | #795,#2593 |

@@ -115,7 +115,8 @@ def controls(rows: list[dict]) -> dict[str, tuple[list[dict], str]]:
         "a function named as a value":
             (planted(rows, DISPATCH, "values", lambda c: c + [locked]), "as a value"),
         "a lock on the way to the dispatch":
-            (planted(rows, AROUND[0], "callees", lambda c: c + [locked]), "and it has locks"),
+            (planted(rows, AROUND[0], "callees", lambda c: c + [locked]),
+             "on the way of a non-maskable interrupt"),
         "a dispatch under another name":
             (planted(rows, DISPATCH, "name", lambda _: "gic_dispatch"), "not defined once"),
         "an ordinary step that is gone":

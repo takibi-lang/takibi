@@ -3,11 +3,12 @@
 // both ELF classes; the packed records are in elf64.tkb and elf32.tkb (GitHub
 // issue #1563).
 //
-// Current limitations (2026-12-24):
-// - An ET_EXEC file is taken where user_fixed_images() says so: on riscv32,
-//   not on arm64 (GitHub issue #2495). Its image lies in the first
-//   DISTRO_ELF_SPAN_MAX bytes of the user window, 0x40000000 to 0x50000000,
-//   so one that a Linux linker places by default, at 0x10000, is refused.
+// Current limitations (2026-12-25):
+// - An ET_EXEC file (GitHub issue #2495) is taken if its image lies in the
+//   first DISTRO_ELF_SPAN_MAX bytes of the user window: from 0x40000000 on
+//   riscv32 and the RPi5, from 0x80000000 on QEMU arm64. One that a Linux
+//   linker places by default (0x10000 on riscv32; 0x200000 or 0x400000 on
+//   arm64) is refused: the kernel and its devices are mapped there.
 // - An ET_EXEC file with an interpreter, and an interpreter that is one, are
 //   refused. Linux takes both.
 use "kernel/fs/elf32.tkb";
@@ -19,6 +20,8 @@ const ELF_ET_EXEC: u16 = 2;
 const ELF_ET_DYN: u16 = 3;
 const ELF_PT_LOAD: u32 = 1;
 const ELF_PT_INTERP: u32 = 3;
+// Linux's PATH_MAX: it answers ENOEXEC for a longer PT_INTERP.
+const ELF_INTERPRETER_MAX: usize = 4096;
 // GitHub issue #1041: the largest PT_LOAD span execve maps, 256 MiB, a
 // quarter of the 1 GiB user space, so a dynamic pair of two such images, the
 // heap end below the mmap region (process_layout_assumption). It was
@@ -79,15 +82,10 @@ private inline fn distro_elf_machine() -> u16 {
 // ET_DYN file's addresses are offsets already, an ET_EXEC file's are not.
 must_use variant DistroElfBase { Refused; At(usize); }
 
-private inline fn distro_elf_base(object_type: u16) -> DistroElfBase {
+private inline fn distro_elf_base(object_type: u16, window: usize) -> DistroElfBase {
     if (object_type == ELF_ET_DYN) { return DistroElfBase::At(0); }
-    match user_fixed_images() {
-        UserFixedImages::Refused => { return DistroElfBase::Refused; }
-        UserFixedImages::From(start) => {
-            if (object_type == ELF_ET_EXEC) { return DistroElfBase::At(start); }
-            return DistroElfBase::Refused;
-        }
-    }
+    if (object_type == ELF_ET_EXEC) { return DistroElfBase::At(window); }
+    return DistroElfBase::Refused;
 }
 
 must_use variant DistroElfHeaderRead { Invalid; Read(DistroElfHeader); }
@@ -197,15 +195,20 @@ struct DistroElfLoadPlan {
     image: []const u8;
     image_length: usize;
     program_offset: usize;
-    program_count: usize;
+    // Narrow, in one word: the copies of a plan lie on the deepest stack path
+    // of the kernel. The counts are at most 16.
+    program_count: u16;
+    load_segments: u16;
+    // The length of the PT_INTERP string (below), at most ELF_INTERPRETER_MAX.
+    interpreter_length: u32;
+    // What the file's addresses count from (DistroElfBase).
+    base: usize;
     // Both count from the start of the user window (DistroElfBase).
     entry: usize;
     extent: usize;
-    load_segments: usize;
     // GitHub issue #591: the PT_INTERP string's file offset and length,
     // including its NUL. Zero length means a static image.
     interpreter_offset: usize;
-    interpreter_length: usize;
 }
 
 must_use variant DistroElfResult { Invalid; Valid(DistroElfLoadPlan); }
@@ -282,28 +285,12 @@ private fn distro_elf_load_accept(item: DistroElfProgramHeader, base: usize,
     return DistroElfLoadAccept::Accepted(segment);
 }
 
-// The base of the file that a plan was made from, read again as its segments
-// are. A kernel that takes one kind of file has nothing to read.
-private inline fn distro_elf_plan_base(plan: borrow &DistroElfLoadPlan) -> DistroElfBase {
-    match user_fixed_images() {
-        UserFixedImages::Refused => { return DistroElfBase::At(0); }
-        UserFixedImages::From(start) => {
-            match distro_elf_header_read(plan.image) {
-                DistroElfHeaderRead::Invalid => { return DistroElfBase::Refused; }
-                DistroElfHeaderRead::Read(header) => {
-                    return distro_elf_base(header.object_type);
-                }
-            }
-        }
-    }
-}
-
 // GitHub issue #1081: program-header slot `index` of a plan, decoded and
 // judged by distro_elf_load_accept. Slots at or past program_count are
 // NotLoad.
 fn distro_elf_plan_segment(plan: borrow &DistroElfLoadPlan,
                            index: usize) -> DistroElfPlanSegment {
-    if (index >= plan.program_count || index >= 16) {
+    if (index >= plan.program_count as usize || index >= 16) {
         return DistroElfPlanSegment::NotLoad;
     }
     let image = plan.image;
@@ -318,11 +305,7 @@ fn distro_elf_plan_segment(plan: borrow &DistroElfLoadPlan,
     if (item.segment_type != ELF_PT_LOAD) {
         return DistroElfPlanSegment::NotLoad;
     }
-    let base: usize = match distro_elf_plan_base(plan) {
-        DistroElfBase::Refused => { return DistroElfPlanSegment::Refused; }
-        DistroElfBase::At(found) => { found }
-    };
-    match distro_elf_load_accept(item, base, plan.image_length) {
+    match distro_elf_load_accept(item, plan.base, plan.image_length) {
         DistroElfLoadAccept::Refused => { return DistroElfPlanSegment::Refused; }
         DistroElfLoadAccept::Accepted(segment) => {
             return DistroElfPlanSegment::Load(segment);
@@ -368,8 +351,9 @@ private fn distro_elf_load_pages_disjoint(plan: DistroElfLoadPlan) -> bool borro
 // The checked summary ties that result to the caller's source lifetime.
 // Stack- and owner-derived inputs are allowed only while their storage is
 // live; the mapper borrows the plan without retaining its metadata.
+// `window` is the start of the user window, USER_TEXT_VA in a kernel.
 fn distro_elf_validate_with_length(image: []const u8,
-                                   logical_length: usize) -> DistroElfResult borrows(image -> image) {
+                                   logical_length: usize, window: usize) -> DistroElfResult borrows(image -> image) {
     // `image` contains the ELF header and program table. A streaming
     // source may keep the rest of the file on ext2, so its logical file
     // length can be larger than this metadata window.
@@ -378,7 +362,7 @@ fn distro_elf_validate_with_length(image: []const u8,
         DistroElfHeaderRead::Invalid => { return DistroElfResult::Invalid; }
         DistroElfHeaderRead::Read(found) => { found }
     };
-    let base: usize = match distro_elf_base(header.object_type) {
+    let base: usize = match distro_elf_base(header.object_type, window) {
         DistroElfBase::Refused => { return DistroElfResult::Invalid; }
         DistroElfBase::At(found) => { found }
     };
@@ -427,6 +411,7 @@ fn distro_elf_validate_with_length(image: []const u8,
             let offset: usize = item.offset;
             let file_size: usize = item.file_size;
             if (base != 0 || interpreter_length != 0 || file_size == 0 ||
+                file_size > ELF_INTERPRETER_MAX ||
                 offset > length || file_size > length - offset) {
                 return DistroElfResult::Invalid;
             }
@@ -439,9 +424,9 @@ fn distro_elf_validate_with_length(image: []const u8,
         return DistroElfResult::Invalid;
     }
     let mut plan: DistroElfLoadPlan = {
-        image, length, program_offset, program_count,
-        entry, maximum, load_count,
-        interpreter_offset, interpreter_length
+        image, length, program_offset,
+        program_count as u16, load_count as u16, interpreter_length as u32,
+        base, entry, maximum, interpreter_offset
     };
     if (distro_elf_load_pages_disjoint(plan) == false) {
         return DistroElfResult::Invalid;
@@ -452,17 +437,12 @@ fn distro_elf_validate_with_length(image: []const u8,
 // GitHub issue #2495: the same for an interpreter, which the pair mapper puts
 // above the program, so a file with a place of its own is Invalid.
 inline fn distro_elf_validate_loader(image: []const u8,
-                                     logical_length: usize) -> DistroElfResult borrows(image -> image) {
-    match distro_elf_validate_with_length(image, logical_length) {
+                                     logical_length: usize, window: usize) -> DistroElfResult borrows(image -> image) {
+    match distro_elf_validate_with_length(image, logical_length, window) {
         DistroElfResult::Invalid => { return DistroElfResult::Invalid; }
-        DistroElfResult::Valid(mut plan) => {
-            match distro_elf_plan_base(&plan) {
-                DistroElfBase::Refused => { return DistroElfResult::Invalid; }
-                DistroElfBase::At(base) => {
-                    if (base != 0) { return DistroElfResult::Invalid; }
-                    return DistroElfResult::Valid(plan);
-                }
-            }
+        DistroElfResult::Valid(plan) => {
+            if (plan.base != 0) { return DistroElfResult::Invalid; }
+            return DistroElfResult::Valid(plan);
         }
     }
 }

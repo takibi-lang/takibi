@@ -80,7 +80,7 @@ MUL_PASS = b"PASS mul_const u64 by 2^32 - 2^k in both halves\n"
 # QEMU only (#2201): the fourth line, fdt_high_test.tkb's.
 FDT_PASS = b"PASS fdt above 4 GiB: ram device reservation seed\n"
 # QEMU only (#2421): the fifth line, region_pool_test.tkb's.
-POOL_PASS = b"PASS region_pool 39999 reuses, neighbours, held, last generation\n"
+POOL_PASS = b"PASS region_pool 39999 reuses, neighbours, held, addresses, last generation\n"
 # The SoC's UART has no line-status source, so its check has no BREAK
 # part (#1942); it prints first there too.
 SOC_CONSOLE_PASS = b"PASS ns16550 iir ier thre\n"
@@ -128,7 +128,7 @@ line:
     .ascii "PASS range_words copy clear overlap u8 u16 u32\\n"
     .ascii "PASS mul_const u64 by 2^32 - 2^k in both halves\\n"
     .ascii "PASS fdt above 4 GiB: ram device reservation seed\\n"
-    .ascii "PASS region_pool 39999 reuses, neighbours, held, last generation\\n"
+    .ascii "PASS region_pool 39999 reuses, neighbours, held, addresses, last generation\\n"
     .ascii "PASS atomic_word load store cas fetch-add\\n"
     .asciz "takibi riscv32 hello\\n"
 """

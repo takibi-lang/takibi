@@ -58,13 +58,13 @@ GUARDED = re.compile(
 ALLOWED = {
     "kernel/arch/arm64/kernel/secondary.tkb": {
         "enable_irq();":
-            "the secondary core's own bring-up and its idle loop. Nothing on "
+            "the secondary core's own bring-up. Nothing on "
             "this core has masked anything yet -- it arrived from PSCI "
             "CPU_ON with a fresh DAIF",
     },
-    "kernel/arch/riscv/kernel/idle.tkb": {
+    "kernel/kernel/idle.tkb": {
         "enable_irq();":
-            "the riscv32 idle loop. It starts on a clean idle stack, whose "
+            "the idle loop. It starts on a clean idle stack, whose "
             "token it has just consumed; the context that masked anything "
             "has departed and restores its own mask when it resumes",
     },

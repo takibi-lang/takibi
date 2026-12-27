@@ -1202,3 +1202,12 @@ condition below applies, and reports the land afterwards.
   before large ext2 files are written (#1099) so that the write path is rebuilt
   once. The Debian root on QEMU stays ext2 with 1 KiB blocks, but new code does
   not assume that size. [active] #2661 #2662 #1099 #2636
+- 2026-12-27 #2662 Linux first (maintainer): follow Linux's behaviour as far
+  as possible, and add a static guarantee where Takibi can hold one. Applied by
+  an agent to ext2 and ext4: writes are in place, a mapped block is checked as
+  Linux checks it, block sizes are 1, 2 and 4 KiB, disk block numbers are 64
+  bits, freed blocks are not zeroed. [active] #2662 #1099 #2691
+- 2026-12-27 #2575 the memory map (maintainer): Linux's on AMD64 as on arm64;
+  programs linked at fixed addresses run. [active] #2575 #51
+- 2026-12-27 #2685 takibi-kernel (maintainer): installing the package leaves
+  Linux as the default boot entry. [active] #2685

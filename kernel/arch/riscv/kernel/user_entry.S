@@ -5,12 +5,12 @@
  * from U means is kernel/arch/riscv/kernel/user_entry.tkb's. Nothing here
  * names a trap frame's layout.
  *
- * Current limitations (2026-12-23). Keep this list current.
+ * Current limitations (2026-12-25). Keep this list current.
  * - user_code_sync reaches this hart alone. Another hart that runs the new
  *   code needs a fence.i of its own (an IPI, as for sfence.vma, D58), so
  *   this kernel runs user programs on one hart until that exists (#1844).
- * - The five idle entries branch to kernel_idle_*_reenter (idle.tkb); no
- *   riscv timer takes the tick's yet (#1844). */
+ * - The five idle entries branch to kernel_idle_*_reenter
+ *   (kernel/kernel/idle.tkb); no tick takes the tick's (kernel_trap.tkb). */
     .section .text, "ax"
 
     .macro LEAF name

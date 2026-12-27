@@ -10,6 +10,8 @@ use "kernel/kernel/pipe.tkb";
 use "kernel/kernel/process_wait.tkb";
 use "kernel/kernel/ext2_file_position.tkb";
 use "kernel/kernel/file_lock.tkb";
+use "kernel/lib/user_abi_layout.tkb";
+use "kernel/arch/@/kernel/user_abi_current.tkb";
 use "kernel/printk/number.tkb";
 
 // Current limitations (2026-08-24, issues #295/#392/#391). Keep this list
@@ -955,9 +957,12 @@ private fn unified_fd_context_release_words(words: ProcessPoolHandleWords) !{uns
 // parallel arrays that had to be indexed in lockstep -- the same
 // consolidation ProcessFdContext above already did for per-process
 // descriptor state (issue #264).
-// Linux AArch64 forces O_LARGEFILE for openat; pipe and socket creation
-// do not set it. FD_CLOEXEC lives on FdEntry, outside these flags.
-const FD_STATUS_LARGEFILE: u32 = 0x20000;
+// Linux forces O_LARGEFILE for openat, on rv32 too (force_o_largefile); pipe
+// and socket creation do not set it. FD_CLOEXEC lives on FdEntry, outside these
+// flags.
+private inline fn fd_status_largefile() -> u32 {
+    return user_abi_open_largefile(user_abi_current());
+}
 const FD_STATUS_WRONLY: u32 = 1;
 const FD_STATUS_RDWR: u32 = 2;
 
@@ -1778,7 +1783,7 @@ fn unified_ext2_file_open(place: sink FdPlace[number], inode: usize,
 
 private fn unified_file_open_with_position(place: sink FdPlace[number], inode: usize,
         readable: bool, writable: bool, ext2: bool, access: u32) -> UnifiedExt2OpenResult {
-    match unified_object_alloc_with_status(UnifiedFdKind::OpenFile, FD_STATUS_LARGEFILE | access) {
+    match unified_object_alloc_with_status(UnifiedFdKind::OpenFile, fd_status_largefile() | access) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedExt2OpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedExt2OpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -1867,7 +1872,7 @@ fn unified_ext2_open_rollback_prepare(process: usize, fd: usize)
     let inode: usize = region_pin_record(source_pin).inode;
     object_unpin(source_pin);
     match unified_object_alloc_with_status(UnifiedFdKind::OpenFile,
-            FD_STATUS_LARGEFILE | FD_STATUS_RDWR) {
+            fd_status_largefile() | FD_STATUS_RDWR) {
         UnifiedObjectResult::Invalid => { return UnifiedObjectResult::Invalid; }
         UnifiedObjectResult::Full => { return UnifiedObjectResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -2049,7 +2054,7 @@ fn unified_terminal_is_open(process: usize, fd: usize) -> bool !{unsafe} {
 fn unified_device_open(place: sink FdPlace[number], kind: UnifiedFdKind, access: u32)
         -> UnifiedOpenResult !{unsafe} {
     match unified_object_alloc_with_status(kind,
-            FD_STATUS_LARGEFILE | access) {
+            fd_status_largefile() | access) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -2117,11 +2122,11 @@ fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult !{unsa
         UnifiedFdKind::Connection => { FD_STATUS_RDWR }
         UnifiedFdKind::PipeWrite => { FD_STATUS_WRONLY }
         UnifiedFdKind::PipeRead => { 0 }
-        UnifiedFdKind::OpenFile => { FD_STATUS_LARGEFILE }
-        UnifiedFdKind::Directory => { FD_STATUS_LARGEFILE }
-        UnifiedFdKind::ZeroDevice => { FD_STATUS_LARGEFILE }
-        UnifiedFdKind::NullDevice => { FD_STATUS_LARGEFILE }
-        UnifiedFdKind::Framebuffer => { FD_STATUS_LARGEFILE }
+        UnifiedFdKind::OpenFile => { fd_status_largefile() }
+        UnifiedFdKind::Directory => { fd_status_largefile() }
+        UnifiedFdKind::ZeroDevice => { fd_status_largefile() }
+        UnifiedFdKind::NullDevice => { fd_status_largefile() }
+        UnifiedFdKind::Framebuffer => { fd_status_largefile() }
         UnifiedFdKind::Empty => { 0 }
     };
     return unified_object_alloc_with_status(kind, flags);

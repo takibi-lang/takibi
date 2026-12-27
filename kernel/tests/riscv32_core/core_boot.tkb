@@ -3,8 +3,10 @@
 // lies in this image as PID 1 (#1563, program/first.tkb) and idles; keys wake
 // it through the PLIC (#1844 slice 27), and the program reads them. Before
 // that the program draws through /dev/fb0 on a framebuffer made of memory.
-// When the DTB asks for it, a kernel stack overflows instead (#2501).
-use "kernel/tests/riscv32_core/core_start.tkb";
+// When the DTB asks for it, a kernel stack overflows instead (#2501), with
+// output still queued, which must be sent before the report (#2581).
+use "kernel/platform/soc_i9/boot.tkb";
+use "kernel/kernel/profile_session.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/tests/riscv32_core/core_program.tkb";
 use "kernel/init/init_process.tkb";
@@ -12,6 +14,9 @@ use "kernel/drivers/serial/ns16550.tkb";
 use "kernel/drivers/serial/platform_uart_common.tkb";
 use "kernel/tests/riscv32_core/fb_standin.tkb";
 use "kernel/drivers/video/fbdev.tkb";
+use "kernel/drivers/serial/terminal_echo.tkb";
+use "kernel/printk/console_lock.tkb";
+use "kernel/printk/log.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 
@@ -29,11 +34,39 @@ let mut core_keys: AtomicWord;
 let mut core_passes: AtomicWord;
 let mut core_keys_seen: AtomicWord;
 
+// GitHub issue #2581. A log line on the queue adds to the bytes and not to those
+// that waited for the UART. QEMU's UART takes every byte at once, so nothing
+// is left for the interrupt: the echo below is, since nobody else sends it.
+#[test_only]
+fn core_log_line_queued() !{unsafe} {
+    let sent: usize = kernel_log_tx_byte_total();
+    let waited: usize = kernel_log_tx_spun_total();
+    kernel_boot_log("core: first key\n");
+    if (kernel_log_tx_byte_total() - sent >= 16 && kernel_log_tx_spun_total() == waited) {
+        kernel_boot_log("PASS riscv32 core: a log line does not wait for the UART\n");
+    } else {
+        kernel_boot_log("FAIL riscv32 core: a log line waited for the UART\n");
+    }
+    core_echo_queue();
+    let guard = console_lock();
+    uart_tx_irq_enable();
+    console_unlock(guard);
+}
+
+// Ten bytes that wait for whoever sends next.
+#[test_only]
+fn core_echo_queue() !{unsafe} {
+    let text: []const u8 = bs"core: echo";
+    for k: usize in 0..<text.len { uart_terminal_echo(TerminalEchoOperation::Byte(text[k])); }
+    uart_terminal_echo(TerminalEchoOperation::Newline);
+}
+
 fn core_key(received: u8) !{unsafe} {
     let before: usize = atomic_word_fetch_add(&core_keys, 1);
     kernel_uart_rx_isr(received);
 }
 
+#[test_only]
 fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     atomic_word_fetch_add(&core_passes, 1);
     let mut seen: usize = atomic_word_load(&core_keys_seen);
@@ -42,10 +75,13 @@ fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     atomic_word_store(&core_keys_seen, seen);
     if (seen == 1) {
         atomic_word_store(&core_passes, 0);
-        kernel_boot_log("core: first key\n");
+        core_log_line_queued();
         return;
     }
     if (seen != 2) { return; }
+    if (uart_terminal_output_pending()) {
+        kernel_boot_log("FAIL riscv32 core: the UART's interrupt did not send the echo\n");
+    }
     if (atomic_word_load(&core_passes) < CORE_SLEEP_PASSES) {
         kernel_boot_log("PASS riscv32 core: a key wakes the sleeping hart\n");
     } else {
@@ -107,6 +143,8 @@ fn stack_overflow_asked() !{unsafe} {
         FdtDeviceRegionResult::NotFound => { return; }
         FdtDeviceRegionResult::Invalid => { return; }
     };
+    kernel_log_tx_activate();
+    core_echo_queue();
     if (node.base == 1) {
         // From its own sp down its own stack: the fault is what is asked for.
         unsafe { core_stack_descend(kernel_stack_read_sp(), boot_stack_run_bottom + PAGE_SIZE / 2); }
@@ -235,7 +273,9 @@ fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool !{unsafe} {
 #[test_only]
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
-    core_start(phase, dtb);
+    kernel_platform_boot_start(phase);
+    // No report of this root reads the sampler.
+    irqsoff_standing_stop();
     if (fb_standin_attach(phase) == false || fbdev_attach(phase) == false) {
         kernel_boot_log("FAIL riscv32 core: no framebuffer\n");
     }

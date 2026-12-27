@@ -1,0 +1,153 @@
+// The timer tick, one body for every CPU and every architecture (GitHub issue
+// #1841). It was arm64's, in kernel/arch/arm64/kernel/secondary.tkb and
+// timer.tkb.
+//
+// What an architecture supplies: timer_tick_rearm, the entry that calls these
+// with interrupts masked in this order -- timer_irq_handler, kernel_tick, the
+// acknowledgement, kernel_timer_tick_leave -- and a return that takes an
+// IrqResume.
+//
+// Current limitations (2026-12-25):
+// - kernel_tick may give an El0 frame's process away. The caller must then
+//   leave the process's kernel stack before it does anything else. arm64 is on
+//   its IRQ stack by then; riscv32 stands on that stack until its return moves
+//   sp, so there a process keeps its CPU when only its affinity mask excludes
+//   it (kernel_process_tick_leave_excluded).
+use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/arch/@/kernel/frame_ref.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+use "kernel/kernel/online_cores.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/profile_session.tkb";
+use "kernel/kernel/stall_probe.tkb";
+use "kernel/kernel/user_count_zero.tkb";
+use "kernel/lib/execution_model.tkb";
+use "kernel/lib/wall_clock.tkb";
+
+// Where an interrupt goes on: a trap frame, or a kernel context that waits in
+// a system call.
+must_use variant IrqResume {
+    Exception(exists process: usize. exists level: ExceptionLevel. FrameRef[process, level]);
+    Ordinary(exists process: usize. ProcessOrdinaryTarget[process]);
+}
+
+// GitHub issue #932: this core's tick, counted from timer_irq_handler on
+// every core, core 0 included.
+fn kernel_tick_note() !{unsafe} {
+    if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_TICK); }
+    let raw_core: usize = cpu_id();
+    if (raw_core >= KERNEL_MAX_CORES) { return; }
+    kernel_tick_note_core(raw_core);
+}
+
+// GitHub issue #932: every core's timer tick, core 0's included, runs this
+// one body; kernel_tick then runs the scheduling half. Rearm, count, wake,
+// profile, busy-worker note: each is this core's own and costs one load or
+// compare when there is nothing to do.
+fn timer_irq_handler() !{interrupt, unsafe} {
+    timer_tick_rearm();
+    kernel_tick_note();
+    // GitHub issue #829: this core's own tick-wake list -- the deadline and
+    // NetRx waiters that blocked here -- on every tick, regardless of which
+    // EL it interrupted: waking is not a scheduling decision and does not
+    // belong behind the EL0-only half. Takes the run lock only when its
+    // list has something due (GitHub issue #587: the lock a waiter
+    // publishes Blocked under; it masks interrupts, so this core cannot
+    // interrupt its own holder).
+    kernel_process_tick_wake_if_due();
+    // GitHub issue #1172: setitimer's ITIMER_REAL, one load while no
+    // timer is due.
+    kernel_process_itimer_fire_if_due();
+    // GitHub issue #497: arm or disarm this core's profile counter.
+    profile_session_sync();
+    // GitHub issue #572: a tick on a CPU where a busy worker waits.
+    workload_busy_note_tick();
+    // GitHub issue #1675: no tick SEV to other cores. A core's own tick
+    // ends its own WFE (the exception return sets its event register), so
+    // an interrupt_wait() caller wakes once per tick of the core it waits
+    // on, and no wait counts wakes as time.
+}
+
+// GitHub issue #2182: the switch away from a kernel path. What it writes cannot
+// change under a preempt_off block, because `proof` says that none was open.
+private fn kernel_tick_switch(frame: borrow FrameRef[process, ExceptionLevel::El1],
+        proof: sink PreemptCountZero) -> FrameSwitch !{interrupt} {
+    preempt_count_zero_end(proof);
+    return kernel_process_schedule(frame, FrameScheduleAdmission::Generic);
+}
+
+// The one timer-tick entry for every core (GitHub issues #447, #775, #932).
+// Each platform rearms the timer before it (irq_timer_clear, GitHub issue
+// #774), acknowledges its own GIC source after this returns and then
+// leaves for idle if the tick said so (kernel_timer_tick_leave).
+//
+// GitHub issue #453: this branch is why most of kernel/ can share mutable
+// state with no lock. Interrupted EL0 -> switch now. Interrupted EL1 --
+// inside a syscall -- only REQUEST a reschedule, so the switch happens on
+// the way out of the syscall and a handler always runs to completion. That
+// is KERNEL_PREEMPTIBLE == 0 in kernel/lib/execution_model.tkb, and the
+// files that depend on it assert it. Changing this line means changing that
+// constant, whose assertions then name every site. The one exception is the
+// window of kernel/kernel/el1_preempt_scenario.tkb (#638 stage 8).
+fn kernel_tick(frame: sink FrameRef[process, level])
+        -> TimerSwitch !{interrupt, unsafe} {
+    // GitHub issue #774: the timer was rearmed by the platform's
+    // irq_timer_clear, which consumed the tick's claim before this call.
+    let frequency: u64 = counter_frequency();
+    if (frequency != 0) { wall_clock_note(counter_read() / frequency); }
+    // GitHub issue #992: the interrupted level is the frame's own, read
+    // from its SPSR, not a flag the entry passed beside it.
+    match frame_level(frame) {
+        LeveledFrame::El0(user_frame) => {
+            kernel_stack_guard_check_interrupt();  // issue #375
+            kernel_process_tick_charge(true);
+            let proof: PreemptCountZero = frame_user_count_zero(user_frame);
+            let switched: TimerSwitch = kernel_process_timer_schedule(user_frame, proof);
+            preempt_count_zero_end(proof);
+            return switched;
+        }
+        LeveledFrame::El1(kernel_frame) => {
+            kernel_process_tick_charge(false);
+            // GitHub issue #638 stage 8: the IRQ-return consult.
+            match kernel_process_el1_preempt_consult(kernel_frame) {
+                PreemptCount::Open => {}
+                PreemptCount::Zero(proof) => {
+                    match kernel_tick_switch(kernel_frame, proof) {
+                        FrameSwitch::Stay => {}
+                        FrameSwitch::Switch(switched) => {
+                            let (next, span) = switched;
+                            el1_preempt_switch_note(frame_ref_address(next));
+                            // Its span ends at this entry's after_switch.
+                            preempt_span_resume(span);
+                            return TimerSwitch::Resume(next);
+                        }
+                        FrameSwitch::Ordinary(switched) => {
+                            let (next, span) = switched;
+                            preempt_span_resume(span);
+                            return TimerSwitch::Ordinary(next);
+                        }
+                    }
+                }
+            }
+            kernel_process_request_reschedule();
+            return TimerSwitch::Resume(kernel_frame);
+        }
+    }
+}
+
+// Called by each platform's timer branch after it has acknowledged the
+// interrupt, with the value kernel_process_timer_schedule returned. The
+// tick gave the process back (GitHub issue #582), so leave the IRQ stack
+// for this CPU's idle loop rather than returning to a frame no longer ours.
+fn kernel_timer_tick_leave(switch: TimerSwitch) -> IrqResume !{interrupt, unsafe} {
+    match switch {
+        TimerSwitch::Resume(frame) => { return IrqResume::Exception(frame); }
+        TimerSwitch::Ordinary(target) => { return IrqResume::Ordinary(target); }
+        TimerSwitch::ToIdle => {
+            // The tick published the process Ready and gave its stack back.
+            unsafe { kernel_idle_tick_enter(); }
+        }
+    }
+}

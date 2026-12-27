@@ -432,20 +432,22 @@ allocations: their pages are mapped on an EL0 translation fault (and, for a
 held mmap page, when a syscall's user range reaches it). Neither is part of
 execve's page reservation (#1079), which counts only what exec maps.
 
-A riscv32 program can be linked at fixed addresses (`ET_EXEC`): Takibi's own
-are, for example with `ld.lld --image-base=0x40010000`. Its addresses are then
-those of this table with `USER_TEXT_VA` = `0x40000000`:
+A static program can be linked at fixed addresses (`ET_EXEC`): Takibi's own
+riscv32 programs are, for example with `ld.lld --image-base=0x40010000`. Its
+addresses are then those of this table:
 
-| Address | What |
-|---|---|
-| below `0x40000000` | not the user's: device mappings of the kernel. A linker's default for riscv32, `0x10000`, lies here and is refused |
-| `0x40000000` to `0x50000000` | the image, `DISTRO_ELF_SPAN_MAX`; one that ends above is refused. The heap follows the image |
-| `0x70000000` to `0x71000000` | the mmap region, with a mapping of `/dev/fb0` |
-| `0x71001000` to `0x80000000` | the stack |
-| from `0x80000000` | the kernel |
+| riscv32 and RPi5 | QEMU arm64 | What |
+|---|---|---|
+| `0x40000000` to `0x50000000` | `0x80000000` to `0x90000000` | the image, `DISTRO_ELF_SPAN_MAX`; one that begins below or ends above is refused. The heap follows the image |
+| `0x70000000` to `0x7E000000` | `0xB0000000` to `0xBE000000` | the mmap region, on riscv32 with a mapping of `/dev/fb0` |
+| `0x7E001000` to `0x80000000` | `0xBE001000` to `0xC0000000` | the stack |
 
-An arm64 program must be position independent (`ET_DYN`), since the window's
-base is not the same on the two machines.
+What a linker takes by default lies below the window and is refused: `0x10000`
+on riscv32, where the kernel's device mappings are; `0x200000` (lld) and
+`0x400000` (GNU ld) on arm64, where the first GiB is the kernel's RAM on the
+RPi5 and the devices on QEMU. The window's base is not the same on the two arm64
+machines, so an arm64 program that is to run on both must be position
+independent (`ET_DYN`), as Takibi's own are.
 
 ## Device MMIO
 
