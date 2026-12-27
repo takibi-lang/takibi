@@ -26932,6 +26932,86 @@ fn hidden_witnessed() -> usize {
             backoff2737();
           }") ());
 
+  (* An extern that says masks_irq is a context switch that resumes under the
+     mask. The walk did not read the word, so a back-off after it was accepted
+     (GitHub issue #2740). A function that departs on one of its paths only
+     hands the mask on in a guard: the walk joins the arms of a `match`, and
+     the guard is followed in the variant case that holds it. *)
+  Alcotest.test_case
+    "issue #2740: an extern that says masks_irq masks"
+    `Quick
+    (fun () ->
+       let base =
+         "extern fn depart2740() -> usize !{masks_irq};
+          extern fn silent2740() -> usize !{};
+          fn backoff2740() !{requires_irq_unmasked} {}
+          linear struct Landing2740[id: usize] { from_irq: usize; }
+          fn leave2740() -> Landing2740[1] !{irq_masking_guard, unsafe} {
+            let from_irq: usize = unsafe { depart2740() };
+            let mut landing: Landing2740[1] = { from_irq };
+            return landing;
+          }
+          must_use variant Park2740 { Retry; Resumed(Landing2740[1]); }
+          fn park2740(stay: bool) -> Park2740 {
+            if (stay) { return Park2740::Retry; }
+            return Park2740::Resumed(leave2740());
+          }
+          fn land2740(landing: sink Landing2740[1]) {}
+          " in
+       expect_type_error "(at the call to 'depart2740')"
+         (base ^
+         "fn direct2740() !{unsafe} {
+            let from_irq: usize = unsafe { depart2740() };
+            backoff2740();
+          }") ();
+       expect_type_error "(at the call to 'helper2740')"
+         (base ^
+         "fn helper2740() !{unsafe} { let from_irq: usize = unsafe { depart2740() }; }
+          fn through2740() {
+            helper2740();
+            backoff2740();
+          }") ();
+       (* Without the guard, the arm that did not depart is refused too. *)
+       expect_type_error "masked them with no guard"
+         (base ^
+         "fn bare2740(stay: bool) !{unsafe} {
+            if (stay == false) { let from_irq: usize = unsafe { depart2740() }; }
+            backoff2740();
+          }") ();
+       expect_type_error "'landing' (Landing2740) is live"
+         (base ^
+         "fn arm2740(stay: bool) {
+            match park2740(stay) {
+              Park2740::Retry => {}
+              Park2740::Resumed(landing) => { backoff2740(); land2740(landing); }
+            }
+          }") ();
+       expect_type_error "'parked' (Landing2740) is live"
+         (base ^
+         "fn unmatched2740(stay: bool) {
+            let parked = park2740(stay);
+            backoff2740();
+            match parked {
+              Park2740::Retry => {}
+              Park2740::Resumed(landing) => { land2740(landing); }
+            }
+          }") ();
+       expect_ok (base ^
+         "fn retries2740(stay: bool) {
+            while (stay) {
+              backoff2740();
+              match park2740(stay) {
+                Park2740::Retry => {}
+                Park2740::Resumed(landing) => { land2740(landing); }
+              }
+            }
+            backoff2740();
+          }
+          fn silent_call2740() !{unsafe} {
+            let answer: usize = unsafe { silent2740() };
+            backoff2740();
+          }") ());
+
   (* The table that scripts/buildcheck_irq_wait.py reads: at each call whether
      interrupts may be masked, however the function was entered (`masked`) and
      when it was entered masked (`entry`). *)

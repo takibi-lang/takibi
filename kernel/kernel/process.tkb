@@ -17179,13 +17179,13 @@ fn kernel_process_selected_close_slot_reserve(
 
 // The architecture borrows the slot until this task resumes. The dispatch
 // record stops naming it before the save call returns. It returns with
-// interrupts masked as the departures above do, and does not say so: only one
-// arm of trial_process_close_park's answer departed, and a mask walk joins
-// the arms, so the word would mask every caller of it (GitHub issue #2737).
+// interrupts masked as the departures above do.
 extern fn close_depart_idle(
         destination: sink ProcessOrdinaryDestination[process],
-        words: borrow [usize; 24..]) -> usize !{may_block};
+        words: borrow [usize; 24..]) -> usize !{may_block, masks_irq};
 
+// The departed arm of a close park. Interrupts are masked while it is live, as
+// under any guard of the mask, until a landing consumes it (GitHub issue #2740).
 private linear struct TrialCloseLanding[process: usize] {
     private original: ProcessWaitIdentity;
     private from_irq: usize;
@@ -17194,6 +17194,19 @@ private linear struct TrialCloseLanding[process: usize] {
 must_use variant TrialClosePark[process: usize] {
     Retry(ProcessCurrent[process, ProcessState::Running]);
     Resumed(TrialCloseLanding[process]);
+}
+
+// The mask walk joins the arms of a `match`, and only one arm of the park's
+// answer departed. So the departure's mask leaves this function in the landing,
+// an interrupt guard, and not in the walk's state (GitHub issue #2740). A -g
+// build keeps this call, and buildcheck_kernel_asm_invariants.py follows it.
+private inline fn trial_process_close_depart(
+        destination: sink ProcessOrdinaryDestination[process],
+        words: borrow [usize; 24..], original: ProcessWaitIdentity)
+        -> TrialCloseLanding[process] !{may_block, irq_masking_guard, unsafe} {
+    let from_irq: usize = unsafe { close_depart_idle(destination, words) };
+    let mut landing: TrialCloseLanding[process] = { original, from_irq };
+    return landing;
 }
 
 private fn trial_process_close_park(
@@ -17220,14 +17233,12 @@ private fn trial_process_close_park(
     }
     let address: usize = region_held_address(task.pool_index) +
         offsetof(ProcessRecord, ordinary_save);
-    let mut destination: ProcessOrdinaryDestination[frame_process] = { address };
+    let mut destination: ProcessOrdinaryDestination[process] = { address };
     preempt_span_resume(span);
     // `reserved` shows that the words lie on this stack below the frame, and the
     // process is published Blocked, so nothing here is used until it resumes.
     let area = (*words).words as [usize; 24..];
-    let from_irq: usize = unsafe { close_depart_idle(destination, area) };
-    let mut landing: TrialCloseLanding[process] = { original, from_irq };
-    return TrialClosePark::Resumed(landing);
+    return TrialClosePark::Resumed(trial_process_close_depart(destination, area, original));
 }
 
 fn trial_process_close_park_busy(
@@ -17289,15 +17300,16 @@ fn trial_process_close_land_limited(
         -> ProcessCurrent[process, ProcessState::Running] !{unsafe} {
     let mut original: ProcessWaitIdentity = landing.original;
     let from_irq: usize = landing.from_irq;
-    trial_process_close_landing_end(landing);
     kernel_process_ordinary_validate(frame, original);
     // As in kernel_process_ordinary_complete.
     unsafe { preempt_count_after_switch(); }
+    trial_process_close_landing_end(landing);
     kernel_process_ext2_drain_land(frame, from_irq);
     // The process runs again on this stack.
     return unsafe { view ProcessCurrent[process, ProcessState::Running] };
 }
 
+// The mask ends here for the checker: call it just before the call that unmasks.
 private inline fn trial_process_close_landing_end(
         landing: sink TrialCloseLanding[process]) {}
 

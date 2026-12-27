@@ -22,9 +22,17 @@
    restore of that value finds its save (#2737). Without this a mask taken
    through `mutex_irq_save` was not seen.
 
+   An extern that says masks_irq returns with interrupts masked, a context
+   switch that resumes under the mask (#2740). The walk joins the arms of a
+   `match`, so a function that departs on one of its paths only hands the mask
+   on in a guard of that path: a function that declares irq_masking_guard
+   leaves the state alone here, and lib/ir_guards.ml follows the guard in the
+   one variant case that holds it.
+
    Every other function is summarized for each entry state. An indirect call
-   or a callee with no body leaves the state alone; a function that may return
-   with interrupts masked is therefore not a value (#2264). *)
+   or a callee with no body and without that word leaves the state alone; a
+   function that may return with interrupts masked is therefore not a value
+   (#2264). *)
 
 open Ir
 
@@ -94,7 +102,7 @@ let apply summaries step s =
 type roles = {
   guards : (string, unit) Hashtbl.t;
   restorers : (string, unit) Hashtbl.t;
-  maskers : (string, unit) Hashtbl.t;     (* declared masks_irq *)
+  maskers : (string, unit) Hashtbl.t;     (* declared masks_irq, externs too *)
   savers : (string, unit) Hashtbl.t;      (* see the head of this file *)
   bodies : (string, unit) Hashtbl.t;      (* the functions that are summarized *)
 }
@@ -126,6 +134,12 @@ let roles (program : Ir.program) =
     if saver then Hashtbl.replace r.savers f.key ();
     if not (guard || restorer || masker || saver) && f.blocks <> [] then
       Hashtbl.replace r.bodies f.key ()) program.functions;
+  (* GitHub issue #2740: an extern has no body to judge, only its word. *)
+  List.iter (function
+    | External_function { name; effects; _ } ->
+        if List.mem Effect_rules.masks_irq_annotation effects then
+          Hashtbl.replace r.maskers name ()
+    | External_symbol _ -> ()) program.externals;
   r
 
 (* What a call of the function or the instruction of this name does. *)
@@ -368,19 +382,9 @@ let errors (program : Ir.program) =
    the facts takes. A body none of whose calls changes the mask is not walked
    again: each of its calls is reached as the function was entered. The
    instances of a generic function share their places, so one that changes the
-   mask makes them all walked.
-
-   An extern that says masks_irq returns with IRQs masked, a context switch
-   that resumes under the mask. The facts read that; [errors] does not, since
-   a walk that joins the arms of a `match` cannot tell the arm that resumed
-   from the one that did not. *)
+   mask makes them all walked. *)
 let record_states (program : Ir.program) =
   let r = roles program in
-  List.iter (function
-    | External_function { name; effects; _ } ->
-        if List.mem Effect_rules.masks_irq_annotation effects then
-          Hashtbl.replace r.maskers name ()
-    | External_symbol _ -> ()) program.externals;
   let bodies = List.filter_map (fun (f : func) ->
     if f.blocks = [] then None else Some (f, body_of ~all:true r f))
       program.functions in

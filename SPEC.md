@@ -3481,11 +3481,7 @@ of physical lock state or arbitrary control-flow reachability.
 `--facts` also writes `DIR/irqmask.tsv` (GitHub issue #2737): at every call whether
 interrupts may be masked there, however the function was entered and when it
 was entered masked, with the mask guards held, and the functions entered from
-outside. It reads the same walk as `requires_irq_unmasked`, and one thing
-more: an `extern fn` that says `masks_irq`, a context switch that resumes
-under the mask, returns masked in this table only. The walk joins the arms of
-a `match`, so it cannot refuse a back-off after such a call without refusing
-the arm that never switched.
+outside. It reads the same walk as `requires_irq_unmasked`.
 
 IRQ restoration under an IRQ-masking guard is checked the same way (GitHub
 issue #528). A function returning the linear token of a guard whose acquire
@@ -3565,8 +3561,34 @@ function with a body declaring `masks_irq` is that store: both this rule and the
 below read every call to it as they read `msr_daifset_irq`, and its body is
 trusted rather than summarised -- in particular a `msr_daifclr_irq` inside
 it, handing the mask from `DAIF.I` to the priority mask, is not a restore.
-`requires_irq_unmasked` does not read the word on an `extern fn`.
-The word is checker-only.
+On an `extern fn` the word says that the call returns with IRQs masked, as a
+context switch does that resumes under the mask, and it is trusted (GitHub
+issue #2740). The word is checker-only.
+
+The `requires_irq_unmasked` walk joins the arms of a `match`, so one mask state
+cannot say that a function returns masked in one variant case only. Give the
+mask to a guard of that case. A function that masks and returns the guard
+declares `irq_masking_guard`, the walk leaves its caller's state alone, and the
+guard rule below follows the guard in the case that holds it:
+
+```takibi
+extern fn depart() -> usize !{masks_irq};
+
+linear struct Landing[id: usize] { from_irq: usize; }
+
+fn leave() -> Landing[1] !{irq_masking_guard, unsafe} {
+    let from_irq: usize = unsafe { depart() };
+    let mut landing: Landing[1] = { from_irq };
+    return landing;                    // interrupts are masked while this lives
+}
+
+must_use variant Park { Retry; Resumed(Landing[1]); }
+```
+
+A `requires_irq_unmasked` call is refused in the `Resumed` arm while the
+landing is live, and between the call that returns `Park` and the `match`. It
+is accepted in the `Retry` arm and after a landing function consumed the
+guard. That the consumer also unmasks is trusted.
 
 A function that must run with IRQs unmasked declares
 `requires_irq_unmasked` (GitHub issue #809). A world-stop

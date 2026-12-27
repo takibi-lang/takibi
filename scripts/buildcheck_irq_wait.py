@@ -26,8 +26,8 @@ interrupts may be masked at a call, from the checker's #809 walk and the held
 mask guards. Both are "may" answers, joined over all paths, so a place can be
 listed that no execution reaches masked. What is not seen: assembly (the mask
 at each entry is the table below), a mask written to the interrupt controller
-with no effect word, the mask after an extern's return for a back-off, whether
-an entry changed from absent to present (x86 needs no flush), and whether
+with no effect word, an extern that returns masked and does not say masks_irq,
+whether an entry changed from absent to present (x86 needs no flush), and whether
 another CPU can be there at all (boot).
 
 Usage: buildcheck_irq_wait.py <main.o.facts dir>...

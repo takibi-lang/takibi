@@ -1230,6 +1230,17 @@ def ordinary_context_leaf_instructions():
 
 CLOSE_SAVE = "close_depart_idle"
 CLOSE_RESUME = "arm64_close_context_resume"
+CLOSE_PARK = "trial_process_close_park"
+# The guard wrapper of the close departure (GitHub issue #2740). An optimized
+# build inlines it into the park. A -g build keeps its call.
+CLOSE_DEPART = "trial_process_close_depart"
+
+
+def close_departure_route(insns):
+    """The functions from the close park to the save leaf, in call order."""
+    if any(fn == CLOSE_DEPART for _, _, fn in insns):
+        return (CLOSE_PARK, CLOSE_DEPART, CLOSE_SAVE)
+    return (CLOSE_PARK, CLOSE_SAVE)
 
 
 def close_context_leaf_instructions():
@@ -1354,7 +1365,9 @@ def check_ordinary_context_predecessors(insns):
     failures = []
     expected_edges = ORDINARY_EDGES.copy()
     if any(fn in (CLOSE_SAVE, CLOSE_RESUME) for _, _, fn in insns):
-        expected_edges[CLOSE_SAVE] = {"trial_process_close_park"}
+        route = close_departure_route(insns)
+        for caller, target in zip(route, route[1:]):
+            expected_edges[target] = {caller}
         expected_edges[CLOSE_RESUME] = set(ORDINARY_LANDINGS)
     for address, text, fn in insns:
         if fn in expected_edges:
@@ -1457,7 +1470,21 @@ def ordinary_context_predecessor_controls():
     close_valid.sort()
     if check_ordinary_context_predecessors(close_valid):
         return ["ordinary context control: complete tagged predecessor set rejected"]
+    # The same route with the wrapper out of line.
+    wrapped = [item for item in close_valid if item[0] != 80] + [
+        (80, f"bl 0x900 <{CLOSE_DEPART}>", CLOSE_PARK),
+        (0x900, f"bl 0x800 <{CLOSE_SAVE}>", CLOSE_DEPART),
+    ]
+    wrapped.sort()
+    if check_ordinary_context_predecessors(wrapped):
+        return ["ordinary context control: out-of-line close departure rejected"]
     cases = (
+        ("unchecked close departure", wrapped + [
+            (92, f"bl 0x900 <{CLOSE_DEPART}>", "unrelated_caller"),
+        ], f"{CLOSE_DEPART} must be reached from"),
+        ("save past the wrapper", wrapped + [
+            (96, f"bl 0x800 <{CLOSE_SAVE}>", CLOSE_PARK),
+        ], f"{CLOSE_SAVE} must be reached from"),
         ("unchecked close save", close_valid + [
             (84, f"bl 0x800 <{CLOSE_SAVE}>", "unrelated_caller"),
         ], f"{CLOSE_SAVE} must be reached from"),
@@ -2209,9 +2236,16 @@ SELECTED_CLOSE_SLOT_CHAIN = (
     ("signal_return_exit_reserved", "kernel_syscall_clone_files_reap_reserved", 1),
     ("kernel_syscall_clone_files_reap_reserved", "tcp_connection_take_parked_reserved", 2),
     ("tcp_connection_take_parked_reserved", "kernel_process_task_mutex_park_reserved", 0),
-    ("kernel_process_task_mutex_park_reserved", "trial_process_close_park", 0),
-    ("trial_process_close_park", CLOSE_SAVE, 1),
+    ("kernel_process_task_mutex_park_reserved", CLOSE_PARK, 0),
 )
+
+
+def selected_close_slot_chain(insns):
+    """The chain with the departure route of this image: the slot is the second
+    argument of each of its calls."""
+    route = close_departure_route(insns)
+    return SELECTED_CLOSE_SLOT_CHAIN + tuple(
+        (caller, target, 1) for caller, target in zip(route, route[1:]))
 
 
 def check_selected_close_slot(insns, takibi_object):
@@ -2225,14 +2259,15 @@ def check_selected_close_slot(insns, takibi_object):
         return ["selected close continuation: missing object frame sizes"]
     try:
         sizes = frames(Path(takibi_object).read_bytes())
-        depth = sizes[SELECTED_HOOK] + sum(sizes[caller] for caller, _, _ in SELECTED_CLOSE_SLOT_CHAIN)
+        chain = selected_close_slot_chain(insns)
+        depth = sizes[SELECTED_HOOK] + sum(sizes[caller] for caller, _, _ in chain)
     except (OSError, ValueError, KeyError) as error:
         return [f"selected close continuation: cannot bind fixed stack frames: {error}"]
     if depth > 15552:
         return ["selected close continuation: direct save chain exceeds canonical frame headroom"]
 
     incoming_register = None
-    for caller, target, outgoing_register in SELECTED_CLOSE_SLOT_CHAIN:
+    for caller, target, outgoing_register in chain:
         body = linked_function_body(insns, caller)
         calls = linked_calls(body, target)
         if len(calls) != 1:
