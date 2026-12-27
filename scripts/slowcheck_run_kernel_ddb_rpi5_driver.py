@@ -220,7 +220,11 @@ def run_case(label, answer_on_attempt, timeout, expect_ok, needles,
             assert all(row["timeout_seconds"] == timeout and
                        row["budget_origin"] == "DDB session start" for row in timing)
             if expect_ok:
-                assert next(row for row in timing if row["await"] == "resume-echoed")["status"] == "arrived"
+                echoed = next(row for row in timing
+                              if row["await"] == "resume-echoed")
+                assert echoed["status"] == "arrived", (
+                    f"{label}: exit {proc.returncode}, attempts {attempts}, "
+                    f"timing {timing}\n{stdout}{stderr}")
     finally:
         os.close(master)
         os.close(slave)
