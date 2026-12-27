@@ -4013,3 +4013,14 @@ kernels), within their budgets. The QEMU compile allocates 1033 million words
 of a 1100 million budget. riscv32 images not measured. No pool, allocation
 class or lifetime changes. The canonical system call record (#2707) is a stack
 object of the dispatcher. Adopted.
+
+## ACPI table reader review (#2672)
+
+Measured 2026-12-27 with `scripts/space_delta.py 9e96367f1`, the base of the
+change. No kernel target compiles `kernel/boot/acpi.tkb` or
+`kernel/lib/boot_hardware.tkb`: text, data, BSS and `usable_ram_start` of
+both linked arm64 test kernels are unchanged, and both production images are
+byte-identical. riscv32 images were not measured; no riscv32 target names
+either file. On the future x86 image the facts are one record of about 1 KiB
+(64 CPU ids, 8 line controllers, 16 legacy routes, 8 PCI windows), which is
+not measured until a kernel holds one.
