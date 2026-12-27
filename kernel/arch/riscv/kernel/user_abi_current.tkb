@@ -5,3 +5,8 @@ use "kernel/lib/user_abi.tkb";
 inline fn user_abi_current() -> UserAbi {
     return UserAbi::Ilp32;
 }
+
+// e_machine of the ELF files this architecture runs: EM_RISCV.
+inline fn user_elf_machine() -> u16 {
+    return 243;
+}

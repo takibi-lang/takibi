@@ -1,5 +1,9 @@
 valid: PASS
 kernel valid: PASS
+EM_RISCV: PASS
+kernel EM_RISCV: PASS
+EM_X86_64: PASS
+kernel EM_X86_64: PASS
 truncated header: PASS
 kernel truncated header: PASS
 empty header: PASS

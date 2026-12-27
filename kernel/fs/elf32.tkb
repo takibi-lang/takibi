@@ -10,8 +10,6 @@
 // Current limitations (2026-12-24):
 // - The caller proves that the bytes of a record are there.
 
-const ELF32_EM_RISCV: u16 = 243;
-
 struct packed KernelElf32Header {
     ident: [u8; 16];
     object_type: u16;

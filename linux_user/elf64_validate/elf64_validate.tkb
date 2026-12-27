@@ -366,6 +366,15 @@ fn app_main() !{unsafe} {
     valid_image_init(image);
     print_result(image, "valid: ", true, 256);
 
+    // GitHub issue #2695: a file for another machine.
+    valid_image_init(image);
+    put_u16(image, 18, 243);     // EM_RISCV
+    print_result(image, "EM_RISCV: ", false, 256);
+
+    valid_image_init(image);
+    put_u16(image, 18, 62);      // EM_X86_64
+    print_result(image, "EM_X86_64: ", false, 256);
+
     valid_image_init(image);
     print_result(image, "truncated header: ", false, 63);
 

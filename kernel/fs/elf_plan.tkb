@@ -53,9 +53,10 @@ struct DistroElfProgramHeader {
     alignment: usize;
 }
 
-// GitHub issue #1563: the ELF class is the user ABI's: ELF64 for AArch64 on
-// lp64, ELF32 for RV32 on ilp32 (user_abi_current). These functions are all
-// that depends on it; they are inline, so a kernel keeps one class only.
+// GitHub issue #1563: the ELF class is the user ABI's: ELF64 on lp64, ELF32 on
+// ilp32 (user_abi_current). These functions are all that depends on it; they
+// are inline, so a kernel keeps one class only. Which machine a file must name
+// is the architecture's, not the ABI's (user_elf_machine, #2695).
 private inline fn distro_elf_header_bytes() -> usize {
     match user_abi_current() {
         UserAbi::Lp64 => { return sizeof(KernelElf64Header); }
@@ -67,13 +68,6 @@ private inline fn distro_elf_program_header_bytes() -> usize {
     match user_abi_current() {
         UserAbi::Lp64 => { return sizeof(KernelElf64ProgramHeader); }
         UserAbi::Ilp32 => { return sizeof(KernelElf32ProgramHeader); }
-    }
-}
-
-private inline fn distro_elf_machine() -> u16 {
-    match user_abi_current() {
-        UserAbi::Lp64 => { return ELF_EM_AARCH64; }
-        UserAbi::Ilp32 => { return ELF32_EM_RISCV; }
     }
 }
 
@@ -366,7 +360,7 @@ fn distro_elf_validate_with_length(image: []const u8,
         DistroElfBase::Refused => { return DistroElfResult::Invalid; }
         DistroElfBase::At(found) => { found }
     };
-    if (header.machine != distro_elf_machine() || header.version != 1 ||
+    if (header.machine != user_elf_machine() || header.version != 1 ||
         header.header_size as usize != distro_elf_header_bytes() ||
         header.program_entry_size as usize != distro_elf_program_header_bytes()) {
         return DistroElfResult::Invalid;

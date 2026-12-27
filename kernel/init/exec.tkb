@@ -210,8 +210,13 @@ fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: borrow &Ext2Moun
     if (exec_interpreter_is_musl(primary.plan) == false) {
         return DynamicExecResolveResult::Invalid;
     }
+    // The architecture's PT_INTERP string names the loader's file, less its
+    // leading slash and its NUL.
+    let interpreter_path: [const u8; EXEC_MUSL_INTERPRETER_LENGTH..] =
+        exec_musl_interpreter();
     match kernel_exec_resolve_ext2_name_at(
-            mount, bs"lib/ld-musl-aarch64.so.1", window) {
+            mount, interpreter_path[1..<EXEC_MUSL_INTERPRETER_LENGTH - 1],
+            window) {
         ExecResolveResult::NotFound => {
             return DynamicExecResolveResult::Invalid;
         }

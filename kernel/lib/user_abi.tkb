@@ -23,7 +23,7 @@
 // standalone: compiles for riscv32 in
 // scripts/buildcheck_riscv32_compile.py, tested in linux_user/user_abi.
 //
-// Current limitations (2026-12-11):
+// Current limitations (2026-12-27):
 // - The kernel follows the ABI in the process stack words
 //   (kernel/mm/process_image.tkb), the iovec reads (user_read_word), and in
 //   kernel/kernel/syscall.tkb the timespec reads, rt_sigaction and
@@ -34,8 +34,6 @@
 //   stack_t (sigaltstack), siginfo, rusage (waitid, getrusage), statfs, sysinfo
 //   and the affinity mask follow the ABI too. Which rv32 numbers are served is
 //   kernel/lib/syscall_number_rv32.tkb's table.
-// - Under Ilp32 rt_sigaction refuses a handler (EINVAL): there is no
-//   sa_restorer and no vDSO sigreturn trampoline yet (#1563).
 // - Nothing ties user_abi_current() to the compile target: the arch tree's
 //   choice is trusted. A RISC-V tree returning Lp64 would build.
 // - Purely arithmetic; no shared state.

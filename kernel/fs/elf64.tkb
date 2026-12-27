@@ -1,10 +1,8 @@
-// The ELF64 records of the AArch64 user ABI. What makes an image acceptable,
+// The ELF64 records of an lp64 user ABI. What makes an image acceptable,
 // and the plan the mapper follows, are kernel/fs/elf_plan.tkb's.
 //
 // Current limitations (2026-12-24):
 // - The caller proves that the bytes of a record are there.
-const ELF_EM_AARCH64: u16 = 183;
-
 struct packed KernelElf64Header {
     ident: [u8; 16];
     object_type: u16;
