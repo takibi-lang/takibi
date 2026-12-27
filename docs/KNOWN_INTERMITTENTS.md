@@ -49,6 +49,7 @@ whether a row has gone quiet or has merely stopped being looked for.
 | `ash command response` | 1 land.sh allcheck on 34044bd5c (host load 42 to 53); a silence of 45 s at an unrecorded step, no capture kept, so not explained. Since then the limit counts the guest's own ticks, the failure names the step, and the archive has `vcpu-schedstat.log` | #2004 | 2026-12-21 |
 | `race had two winners, so` | 1 land.sh allcheck on 1a5242ac (profile #1339 control); 0 of 2 standalone | #1833 | 2026-12-17 |
 | `the guest never announced its HTTP listener` | 1 land allcheck on 7f93e7892 (race-window 1481-selected-busy, silent for 80 s in peer-mutate's truncate race); 0 of the standalone runs of that window that day | #2733 | 2026-12-27 |
+| `core 0 did not reach` | 1 closing run on 2c9bbc547 (the message ended "the first tick wait"; affinity-gdb rollover mode, loaded host); passed on the rerun; base not run | #2752 | 2026-12-27 |
 
 ## Reading a row
 
