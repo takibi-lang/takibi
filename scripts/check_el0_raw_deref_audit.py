@@ -39,7 +39,7 @@ def audit_recipe_problems(text):
         if "KERNEL_RAW_DEREF_DEPS" not in prerequisites:
             problems.append(f"{name} must depend on KERNEL_RAW_DEREF_DEPS")
         # Without the include, a change of a file that the program only
-        # `use`s left the old object in the image (D5065).
+        # `use`s left the old object in the image (D5222).
         if not re.search(rf"^-include \$\({name}\)\.facts/deps\.d$", text, re.M):
             problems.append(f"{name} must include its deps.d")
     dependencies = definitions.get("KERNEL_RAW_DEREF_DEPS", "").split()

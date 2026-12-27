@@ -18,7 +18,7 @@ Guest forms collected (lexical, comments stripped):
   that is neither is refused, so a new form cannot slip past. A wrapper named
   `svcN_NAME(number: usize, ...)` may forward its own `number`; its calls are
   read in the same way as those of `svcN`.
-  An `el0_*.tkb` file holds one `svc5` call (D5066: a rewritten wrapper that
+  An `el0_*.tkb` file holds one `svc5` call (D5223: a rewritten wrapper that
   called itself compiled).
 - `.S` and `.c` under kernel/: `mov x8, #N` immediately before `svc #0`, and
   in a C file that contains `svc #0`, `call(N, ...)` of its raw-ABI wrapper.
