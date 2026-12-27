@@ -1,0 +1,1070 @@
+// GitHub issue #2701: kernel/drivers/pci/pci.tkb and pci_msi.tkb against a
+// fake PCI machine. The logic only reads and writes configuration words and
+// device registers, so the verdict here is the one a PC would give; no x86
+// machine is needed.
+//
+// The fake keeps, for each configuration word, its value and the bits that
+// take a write, which is how a BAR answers its size. The status word clears
+// the bits that a 1 is written to. Device memory is one range above 4 GiB and
+// one above 2 GiB; a map of anything else is refused, and an access outside a
+// mapped range is counted.
+//
+// Expected output (linux_user/pci/pci.expected):
+//   the functions found, then each one's BARs and capabilities
+//   then damaged BARs, capability lists, MSI and MSI-X, one line each
+//   then a sweep that damages every configuration word of one function
+
+use "kernel/drivers/pci/pci.tkb";
+use "kernel/drivers/pci/pci_msi.tkb";
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/boot_hardware.tkb";
+use "linux_user/common/print.tkb";
+use "linux_user/common_linux/print.tkb";
+use "linux_user/common_linux/uart.tkb";
+
+// ---- the fake machine ----
+
+const FAKE_SLOTS: usize = 12;
+const FAKE_WORDS: usize = 64;
+const FAKE_CONFIG: usize = 768;
+const FAKE_WINDOW: u64 = 0xB0000000;
+// Slot flags.
+const FAKE_PRESENT: usize = 1;
+// Answers every function number of its device.
+const FAKE_ALIAS: usize = 2;
+
+// Device memory: [FAKE_HIGH, +FAKE_HIGH_BYTES) and [FAKE_LOW, +0x1000).
+const FAKE_HIGH: u64 = 0x3800000000;
+const FAKE_HIGH_BYTES: u64 = 0x10000;
+const FAKE_HIGH_WORDS: usize = 16384;
+const FAKE_LOW: u64 = 0xF0000000;
+const FAKE_LOW_BYTES: u64 = 0x1000;
+const FAKE_LOW_WORDS: usize = 1024;
+const FAKE_MEMORY_WORDS: usize = 17408;
+// The mapped address of the first byte of the two ranges.
+const FAKE_MAPPED: usize = 0x100000000;
+
+private let mut fake_flags: [AtomicWord; FAKE_SLOTS];
+private let mut fake_bdf: [AtomicWord; FAKE_SLOTS];
+private let mut fake_value: [AtomicWord; FAKE_CONFIG];
+private let mut fake_writable: [AtomicWord; FAKE_CONFIG];
+private let mut fake_memory: [AtomicWord; FAKE_MEMORY_WORDS];
+
+// What a damaged BAR register of slot 0 reads after it is written all ones;
+// register 0 for none.
+private let mut fake_odd_register: AtomicWord;
+private let mut fake_odd_answer: AtomicWord;
+
+// Faults of the code under test, which the good code never makes.
+private let mut fake_stray_access: AtomicWord;
+private let mut fake_sized_while_decoding: AtomicWord;
+private let mut fake_unmasked_early: AtomicWord;
+private let mut fake_wrong_window: AtomicWord;
+
+// The table that the MSI-X capability of slot `fake_msix_slot` states, for
+// the check that every entry is masked before the function mask is cleared.
+private let mut fake_msix_slot: AtomicWord;
+private let mut fake_msix_register: AtomicWord;
+private let mut fake_msix_word: AtomicWord;
+private let mut fake_msix_entries: AtomicWord;
+
+fn count(word: &AtomicWord) {
+    atomic_word_store(word, atomic_word_load(word) + 1);
+}
+
+fn fake_get(slot: {0..<FAKE_SLOTS as usize},
+            register: {0..<FAKE_WORDS as usize}) -> u32 {
+    return atomic_word_load(&fake_value[slot * FAKE_WORDS + register]) as u32;
+}
+
+fn fake_mask(slot: {0..<FAKE_SLOTS as usize},
+             register: {0..<FAKE_WORDS as usize}) -> u32 {
+    return atomic_word_load(&fake_writable[slot * FAKE_WORDS + register])
+        as u32;
+}
+
+fn fake_set(slot: {0..<FAKE_SLOTS as usize},
+            register: {0..<FAKE_WORDS as usize}, value: u32, writable: u32) {
+    atomic_word_store(&fake_value[slot * FAKE_WORDS + register],
+                      value as usize);
+    atomic_word_store(&fake_writable[slot * FAKE_WORDS + register],
+                      writable as usize);
+}
+
+fn fake_store(slot: {0..<FAKE_SLOTS as usize},
+              register: {0..<FAKE_WORDS as usize}, value: u32) {
+    atomic_word_store(&fake_value[slot * FAKE_WORDS + register],
+                      value as usize);
+}
+
+must_use variant FakeSlot {
+    None;
+    At(usize);
+}
+
+fn fake_find(function: &PciFunction) -> FakeSlot {
+    let bdf: usize = (pci_function_bus(function) << 8) |
+        (pci_function_device(function) << 3) |
+        pci_function_number(function);
+    for slot: usize in 0..<FAKE_SLOTS {
+        let flags: usize = atomic_word_load(&fake_flags[slot]);
+        if ((flags & FAKE_PRESENT) != 0) {
+            let at: usize = atomic_word_load(&fake_bdf[slot]);
+            if (at == bdf ||
+                ((flags & FAKE_ALIAS) != 0 && (at >> 3) == (bdf >> 3))) {
+                return FakeSlot::At(slot);
+            }
+        }
+    }
+    return FakeSlot::None;
+}
+
+fn pci_config_read(function: &PciFunction, register: {0..<1024 as usize})
+        -> u32 {
+    if (pci_function_base(function) != FAKE_WINDOW) {
+        count(&fake_wrong_window);
+    }
+    match fake_find(function) {
+        FakeSlot::None => { return 0xFFFFFFFF; }
+        FakeSlot::At(slot) => {
+            if (slot < FAKE_SLOTS && register < FAKE_WORDS) {
+                return fake_get(slot, register);
+            }
+            return 0;
+        }
+    }
+}
+
+// A BAR is being asked its size while the function decodes, although it can
+// stop decoding and is no host bridge.
+fn fake_check_sizing(slot: {0..<FAKE_SLOTS as usize},
+                     register: {0..<FAKE_WORDS as usize}, value: u32) {
+    if (value == 0xFFFFFFFF && register >= 4 && register < 10 &&
+        (fake_get(slot, 1) & 3) != 0 && (fake_mask(slot, 1) & 3) == 3 &&
+        (fake_get(slot, 2) >> 16) != 0x0600) {
+        count(&fake_sized_while_decoding);
+    }
+}
+
+// The function mask of MSI-X is being cleared: every entry must be masked.
+fn fake_check_masked(slot: {0..<FAKE_SLOTS as usize},
+                     register: {0..<FAKE_WORDS as usize}, value: u32) {
+    if (slot != atomic_word_load(&fake_msix_slot) ||
+        register != atomic_word_load(&fake_msix_register) ||
+        (fake_get(slot, register) & 0x40000000) == 0 ||
+        (value & 0x40000000) != 0) {
+        return;
+    }
+    let first: usize = atomic_word_load(&fake_msix_word);
+    let entries: usize = atomic_word_load(&fake_msix_entries);
+    for index: usize in 0..<2048 {
+        let word: usize = first + index * 4 + 3;
+        if (index < entries && word < FAKE_MEMORY_WORDS) {
+            if ((atomic_word_load(&fake_memory[word]) & 1) == 0) {
+                count(&fake_unmasked_early);
+            }
+        }
+    }
+}
+
+fn pci_config_write(function: &PciFunction, register: {0..<1024 as usize},
+                    value: u32) {
+    match fake_find(function) {
+        FakeSlot::None => {}
+        FakeSlot::At(slot) => {
+            if (slot < FAKE_SLOTS && register < FAKE_WORDS) {
+                fake_check_sizing(slot, register, value);
+                fake_check_masked(slot, register, value);
+                let old: u32 = fake_get(slot, register);
+                let mask: u32 = fake_mask(slot, register);
+                let mut next: u32 = (old & ~mask) | (value & mask);
+                if (register == 1) {
+                    next = next & ~(value & 0xF9000000);
+                }
+                if (slot == 0 && value == 0xFFFFFFFF &&
+                    register == atomic_word_load(&fake_odd_register)) {
+                    next = atomic_word_load(&fake_odd_answer) as u32;
+                }
+                fake_store(slot, register, next);
+            }
+        }
+    }
+}
+
+fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
+    if (base >= FAKE_HIGH && bytes <= FAKE_HIGH_BYTES &&
+        base - FAKE_HIGH <= FAKE_HIGH_BYTES - bytes) {
+        return DeviceMapResult::Mapped(FAKE_MAPPED +
+                                       ((base - FAKE_HIGH) as usize));
+    }
+    if (base >= FAKE_LOW && bytes <= FAKE_LOW_BYTES &&
+        base - FAKE_LOW <= FAKE_LOW_BYTES - bytes) {
+        return DeviceMapResult::Mapped(FAKE_MAPPED +
+            (FAKE_HIGH_BYTES as usize) + ((base - FAKE_LOW) as usize));
+    }
+    return DeviceMapResult::Refused;
+}
+
+must_use variant FakeWord {
+    Stray;
+    At(usize);
+}
+
+fn fake_word(address: usize) -> FakeWord {
+    if (address >= FAKE_MAPPED) {
+        let word: usize = (address - FAKE_MAPPED) / 4;
+        if (word < FAKE_MEMORY_WORDS) { return FakeWord::At(word); }
+    }
+    return FakeWord::Stray;
+}
+
+fn platform_device_read32(address: usize) -> u32 {
+    match fake_word(address) {
+        FakeWord::Stray => { count(&fake_stray_access); }
+        FakeWord::At(word) => {
+            if (word < FAKE_MEMORY_WORDS) {
+                return atomic_word_load(&fake_memory[word]) as u32;
+            }
+        }
+    }
+    return 0xFFFFFFFF;
+}
+
+fn platform_device_write32(address: usize, value: u32) {
+    match fake_word(address) {
+        FakeWord::Stray => { count(&fake_stray_access); }
+        FakeWord::At(word) => {
+            if (word < FAKE_MEMORY_WORDS) {
+                atomic_word_store(&fake_memory[word], value as usize);
+            }
+        }
+    }
+}
+
+// ---- building functions ----
+
+fn fake_clear_slot(slot: {0..<FAKE_SLOTS as usize}) {
+    atomic_word_store(&fake_flags[slot], 0);
+    for register: usize in 0..<FAKE_WORDS { fake_set(slot, register, 0, 0); }
+}
+
+fn fake_add(slot: {0..<FAKE_SLOTS as usize}, bus: usize, device: usize,
+            number: usize, id: u32, class_rev: u32, header: u32) {
+    fake_clear_slot(slot);
+    atomic_word_store(&fake_bdf[slot], (bus << 8) | (device << 3) | number);
+    atomic_word_store(&fake_flags[slot], FAKE_PRESENT);
+    fake_set(slot, 0, id, 0);
+    // Memory and I/O decoding and bus mastering as firmware left them; a
+    // parity error is latched, which no access here may clear.
+    fake_set(slot, 1, 0x80000003, 0x407);
+    fake_set(slot, 2, class_rev, 0);
+    fake_set(slot, 3, header << 16, 0);
+}
+
+// A 32-bit memory BAR `n` of `size` bytes (a power of two) at `base`.
+fn fake_bar32(slot: {0..<FAKE_SLOTS as usize}, n: {0..<6 as usize},
+              base: u32, size: u32) {
+    fake_set(slot, 4 + n, base, ~(size - 1) & 0xFFFFFFF0);
+}
+
+fn fake_bar64(slot: {0..<FAKE_SLOTS as usize}, n: {0..<5 as usize},
+              base: u64, size: u64) {
+    let mask: u64 = ~(size - 1);
+    fake_set(slot, 4 + n, ((base & 0xFFFFFFFF) as u32) | 0xC,
+             ((mask & 0xFFFFFFF0) as u32));
+    fake_set(slot, 5 + n, (base >> 32) as u32, (mask >> 32) as u32);
+}
+
+// An I/O BAR whose upper half reads as zero, as a 16-bit device's does.
+fn fake_bar_io(slot: {0..<FAKE_SLOTS as usize}, n: {0..<6 as usize},
+               base: u32, size: u32) {
+    fake_set(slot, 4 + n, base | 1, ~(size - 1) & 0xFFFC);
+}
+
+fn fake_capability_list(slot: {0..<FAKE_SLOTS as usize}, first: u32) {
+    fake_store(slot, 1, fake_get(slot, 1) | 0x00100000);
+    fake_set(slot, 13, first, 0);
+}
+
+// MSI at register `at`, 64-bit and maskable as asked.
+fn fake_msi(slot: {0..<FAKE_SLOTS as usize}, at: {0..<62 as usize},
+            next: u32, wide: bool, maskable: bool) {
+    let mut control: u32 = 0x0006;
+    if (wide) { control = control | 0x80; }
+    if (maskable) { control = control | 0x100; }
+    fake_set(slot, at, 0x05 | (next << 8) | (control << 16), 0x00710000);
+    fake_set(slot, at + 1, 0, 0xFFFFFFFC);
+    let mut data: usize = at + 2;
+    if (wide) {
+        fake_set(slot, at + 2, 0, 0xFFFFFFFF);
+        data = at + 3;
+    }
+    if (data < 64) { fake_set(slot, data, 0, 0xFFFF); }
+    if (maskable && data < 63) { fake_set(slot, data + 1, 0xF, 0xF); }
+}
+
+// MSI-X at register `at`: `entries` entries, `offset` bytes into BAR `bar`.
+fn fake_msix(slot: {0..<FAKE_SLOTS as usize}, at: {0..<62 as usize},
+             next: u32, entries: u32, bar: u32, offset: u32) {
+    fake_set(slot, at, 0x11 | (next << 8) | ((entries - 1) << 16),
+             0xC0000000);
+    fake_set(slot, at + 1, offset | bar, 0);
+    fake_set(slot, at + 2, (offset + entries * 16) | bar, 0);
+}
+
+// Every vector control word starts unmasked, with bits that stay.
+fn fake_table_fresh(first: usize, entries: usize) {
+    for index: usize in 0..<2048 {
+        let word: usize = first + index * 4 + 3;
+        if (index < entries && word < FAKE_MEMORY_WORDS) {
+            atomic_word_store(&fake_memory[word], 0x00AB0000);
+        }
+    }
+}
+
+// The virtio network function at 00:02.0, in slot 1: MSI-X between two
+// vendor capabilities, its table 0x2000 into the BAR above 4 GiB, and MSI.
+const FAKE_NET: usize = 1;
+const FAKE_NET_TABLE_WORD: usize = 2048;
+const FAKE_NET_ENTRIES: usize = 4;
+
+fn fake_net() {
+    fake_add(FAKE_NET, 0, 2, 0, 0x10411AF4, 0x02000001, 0);
+    fake_bar32(FAKE_NET, 1, 0xFEA00000, 0x1000);
+    fake_bar64(FAKE_NET, 4, FAKE_HIGH, 0x4000);
+    fake_capability_list(FAKE_NET, 0x40);
+    fake_set(FAKE_NET, 16, 0x09 | (0x50 << 8), 0);
+    fake_msix(FAKE_NET, 20, 0x60, FAKE_NET_ENTRIES as u32, 4, 0x2000);
+    fake_set(FAKE_NET, 24, 0x09 | (0x70 << 8), 0);
+    fake_msi(FAKE_NET, 28, 0, true, true);
+    fake_table_fresh(FAKE_NET_TABLE_WORD, FAKE_NET_ENTRIES);
+    atomic_word_store(&fake_msix_slot, FAKE_NET);
+    atomic_word_store(&fake_msix_register, 20);
+    atomic_word_store(&fake_msix_word, FAKE_NET_TABLE_WORD);
+    atomic_word_store(&fake_msix_entries, FAKE_NET_ENTRIES);
+}
+
+fn fake_machine() {
+    for slot: usize in 0..<FAKE_SLOTS { fake_clear_slot(slot); }
+    // A host bridge.
+    fake_add(0, 0, 0, 0, 0x29C08086, 0x06000000, 0);
+    fake_net();
+    // A network card with 64-bit, maskable MSI, and an I/O BAR.
+    fake_add(2, 0, 3, 0, 0x10D38086, 0x02000000, 0);
+    fake_bar32(2, 0, 0xFEB00000, 0x20000);
+    fake_bar_io(2, 2, 0xC000, 0x20);
+    fake_capability_list(2, 0x80);
+    fake_set(2, 32, 0x01 | (0x90 << 8), 0);
+    fake_msi(2, 36, 0, true, true);
+    // A bridge to bus 1, and one that names its own bus.
+    fake_add(3, 0, 28, 0, 0x8C108086, 0x060400D5, 1);
+    fake_set(3, 6, 0x00010100, 0xFFFFFF);
+    fake_add(4, 0, 29, 0, 0x8C168086, 0x060400D5, 1);
+    fake_set(4, 6, 0x00000000, 0xFFFFFF);
+    // Three functions of one device.
+    fake_add(5, 0, 31, 0, 0x29188086, 0x06010002, 0x80);
+    fake_add(6, 0, 31, 2, 0x29228086, 0x01060102, 0);
+    fake_bar_io(6, 4, 0xD040, 0x20);
+    fake_bar32(6, 5, 0xFEBD5000, 0x1000);
+    fake_add(7, 0, 31, 3, 0x29308086, 0x0C050002, 0);
+    // A function whose function 0 is absent: never asked for.
+    fake_add(8, 0, 5, 1, 0x11111111, 0x00000000, 0);
+    // A device that is not multifunction and answers every function number.
+    fake_add(9, 0, 6, 0, 0x22222222, 0x00800000, 0);
+    atomic_word_store(&fake_flags[9], FAKE_PRESENT | FAKE_ALIAS);
+    // Behind the bridge, with 32-bit MSI.
+    fake_add(10, 1, 0, 0, 0x81681022, 0x02000015, 0);
+    fake_capability_list(10, 0x50);
+    fake_msi(10, 20, 0, false, false);
+    // Outside the window's buses.
+    fake_add(11, 5, 0, 0, 0x33333333, 0, 0);
+}
+
+// ---- printing ----
+
+fn print_dec(value: usize) { uart_print(value as u64); }
+
+fn print_hex32(value: u32) { uart_print_hex(value as i32); }
+
+fn print_hex64(value: u64) {
+    let high: u32 = (value >> 32) as u32;
+    if (high != 0) {
+        print_hex32(high);
+        uart_puts("_");
+    }
+    print_hex32((value & 0xFFFFFFFF) as u32);
+}
+
+fn print_function(function: &PciFunction) {
+    print_dec(pci_function_bus(function));
+    uart_puts(":");
+    print_dec(pci_function_device(function));
+    uart_puts(".");
+    print_dec(pci_function_number(function));
+    uart_puts(" ");
+    print_hex32(((pci_function_vendor(function) as u32) << 16) |
+                (pci_function_device_id(function) as u32));
+    uart_puts(" class ");
+    print_hex32(pci_function_class(function));
+    uart_puts(" rev ");
+    print_dec(pci_function_revision(function) as usize);
+    match pci_function_header(function) {
+        PciHeader::Device => {}
+        PciHeader::Bridge => { uart_puts(" bridge"); }
+        PciHeader::CardBus => { uart_puts(" cardbus"); }
+        PciHeader::Unknown => { uart_puts(" unknown header"); }
+    }
+    uart_puts("\n");
+}
+
+fn print_range(range: &PciRange) {
+    print_hex64(range.base);
+    uart_puts(" size ");
+    print_hex64(range.bytes);
+    if (range.prefetchable) { uart_puts(" prefetchable"); }
+}
+
+// The BARs that the function implements, on one line each.
+fn print_bars(device: &PciDevice) {
+    for index: usize in 0..<6 {
+        match pci_device_bar(device, index) {
+            PciBar::Absent => {}
+            PciBar::UpperHalf => {}
+            PciBar::Memory(mut range) => {
+                uart_puts("  bar ");
+                print_dec(index);
+                uart_puts(" memory ");
+                print_range(&range);
+                uart_puts("\n");
+            }
+            PciBar::Io(mut range) => {
+                uart_puts("  bar ");
+                print_dec(index);
+                uart_puts(" io ");
+                print_range(&range);
+                uart_puts("\n");
+            }
+            PciBar::Unassigned(bytes) => {
+                uart_puts("  bar ");
+                print_dec(index);
+                uart_puts(" unassigned size ");
+                print_hex64(bytes);
+                uart_puts("\n");
+            }
+            PciBar::Broken => {
+                uart_puts("  bar ");
+                print_dec(index);
+                uart_puts(" broken\n");
+            }
+        }
+    }
+}
+
+fn print_capabilities(device: &PciDevice) {
+    let total: usize = pci_device_capability_count(device);
+    if (total == 0) { return; }
+    uart_puts("  capabilities");
+    for i: usize in 0..<PCI_CAPABILITIES_MAX {
+        match pci_device_capability_at(device, i) {
+            PciCapabilityResult::Missing => {}
+            PciCapabilityResult::Found(capability) => {
+                uart_puts(" ");
+                print_dec(capability.id as usize);
+                uart_puts("@");
+                print_dec(capability.register * 4);
+            }
+        }
+    }
+    uart_puts("\n");
+}
+
+fn print_capabilities_result(result: PciCapabilitiesResult) {
+    match result {
+        PciCapabilitiesResult::Read => {}
+        PciCapabilitiesResult::Broken => {
+            uart_puts("  capability list broken\n");
+        }
+    }
+}
+
+fn hardware_fill(hardware: &mut BootHardware, last_bus: u8) {
+    boot_hardware_clear_pci_windows(hardware);
+    match boot_hardware_add_pci_window(hardware, FAKE_WINDOW, 0, 0,
+                                       last_bus) {
+        BootPciWindowAddResult::Added => {}
+        BootPciWindowAddResult::Overlaps => { uart_puts("overlap\n"); }
+    }
+}
+
+fn scan(hardware: &BootHardware, functions: &mut PciFunctions) {
+    match pci_scan(hardware, functions) {
+        PciScanResult::Complete => {}
+        PciScanResult::Partial => { uart_puts("scan partial\n"); }
+    }
+}
+
+fn print_faults() {
+    uart_puts("faults: stray ");
+    print_dec(atomic_word_load(&fake_stray_access));
+    uart_puts(" sized while decoding ");
+    print_dec(atomic_word_load(&fake_sized_while_decoding));
+    uart_puts(" unmasked early ");
+    print_dec(atomic_word_load(&fake_unmasked_early));
+    uart_puts(" wrong window ");
+    print_dec(atomic_word_load(&fake_wrong_window));
+    uart_puts("\n");
+}
+
+fn list_machine(hardware: &BootHardware, functions: &mut PciFunctions,
+                device: &mut PciDevice) {
+    fake_machine();
+    scan(hardware, functions);
+    uart_puts("functions ");
+    print_dec(pci_functions_count(functions));
+    uart_puts("\n");
+    for i: usize in 0..<PCI_FUNCTIONS_MAX {
+        match pci_functions_at(functions, i) {
+            PciFunctionResult::OutOfRange => {}
+            PciFunctionResult::Found(mut function) => {
+                print_function(&function);
+                print_capabilities_result(pci_device_read(&function, device));
+                print_bars(device);
+                print_capabilities(device);
+            }
+        }
+    }
+    // What the reading left in configuration space.
+    uart_puts("command after ");
+    print_hex32(fake_get(FAKE_NET, 1));
+    uart_puts(" bar4 after ");
+    print_hex32(fake_get(FAKE_NET, 8));
+    uart_puts(" ");
+    print_hex32(fake_get(FAKE_NET, 9));
+    uart_puts("\n");
+}
+
+// Room for more functions than the list keeps, and for a window that does
+// not fit.
+fn crowded(hardware: &mut BootHardware, functions: &mut PciFunctions) {
+    for slot: usize in 0..<FAKE_SLOTS { fake_clear_slot(slot); }
+    // One device that answers all eight functions, at each of the first 12
+    // device numbers: 96 functions.
+    for slot: usize in 0..<FAKE_SLOTS {
+        fake_add(slot, 0, slot, 0, 0x44444444, 0, 0x80);
+        atomic_word_store(&fake_flags[slot], FAKE_PRESENT | FAKE_ALIAS);
+    }
+    match pci_scan(hardware, functions) {
+        PciScanResult::Complete => { uart_puts("crowded: complete"); }
+        PciScanResult::Partial => { uart_puts("crowded: partial"); }
+    }
+    uart_puts(" kept ");
+    print_dec(pci_functions_count(functions));
+    uart_puts(" found ");
+    print_dec(pci_functions_found(functions));
+    uart_puts("\n");
+}
+
+// ---- damaged BARs and capability lists ----
+
+// The function in slot 0, at 00:00.0.
+fn read_slot0(hardware: &BootHardware, functions: &mut PciFunctions,
+              device: &mut PciDevice) {
+    scan(hardware, functions);
+    match pci_functions_at(functions, 0) {
+        PciFunctionResult::OutOfRange => { uart_puts("  gone\n"); }
+        PciFunctionResult::Found(mut function) => {
+            print_capabilities_result(pci_device_read(&function, device));
+        }
+    }
+}
+
+fn lone(header: u32) {
+    for slot: usize in 0..<FAKE_SLOTS { fake_clear_slot(slot); }
+    fake_add(0, 0, 0, 0, 0x55551234, 0x01000000, header);
+}
+
+fn bar_case(name: *u8, hardware: &BootHardware,
+            functions: &mut PciFunctions, device: &mut PciDevice) {
+    uart_puts(name);
+    uart_puts("\n");
+    read_slot0(hardware, functions, device);
+    print_bars(device);
+}
+
+fn bar_cases(hardware: &BootHardware, functions: &mut PciFunctions,
+             device: &mut PciDevice) {
+    lone(0);
+    fake_set(0, 9, 0xFE000004, 0xFFFF0000);
+    bar_case("64-bit in the last register:", hardware, functions, device);
+    lone(0);
+    fake_set(0, 4, 0xFE000006, 0xFFFF0000);
+    bar_case("type 3:", hardware, functions, device);
+    lone(0);
+    fake_set(0, 4, 0xFE001000, 0xFFFF0000);
+    atomic_word_store(&fake_odd_register, 4);
+    atomic_word_store(&fake_odd_answer, 0xFFFF0000);
+    bar_case("a base bit that the size does not have:", hardware, functions,
+             device);
+    atomic_word_store(&fake_odd_register, 0);
+    lone(0);
+    fake_set(0, 4, 0, 0xFFFFFFFF);
+    bar_case("every bit writable:", hardware, functions, device);
+    lone(0);
+    fake_bar32(0, 0, 0, 0x4000);
+    bar_case("no address:", hardware, functions, device);
+    lone(0);
+    fake_bar32(0, 0, 0x80000000, 0x80000000);
+    bar_case("2 GiB at 2 GiB:", hardware, functions, device);
+    lone(0);
+    fake_bar64(0, 0, 0x800000000, 0x200000000);
+    bar_case("8 GiB above 4 GiB:", hardware, functions, device);
+    lone(1);
+    fake_bar32(0, 0, 0xFE000000, 0x1000);
+    fake_bar32(0, 1, 0xFE001000, 0x1000);
+    fake_bar32(0, 2, 0xFE002000, 0x1000);
+    bar_case("a bridge has two:", hardware, functions, device);
+    lone(1);
+    fake_set(0, 5, 0xFE000004, 0xFFFF0000);
+    bar_case("64-bit in a bridge's last:", hardware, functions, device);
+    lone(2);
+    fake_bar32(0, 0, 0xFE000000, 0x1000);
+    bar_case("a CardBus bridge:", hardware, functions, device);
+}
+
+fn capability_case(name: *u8, hardware: &BootHardware,
+                   functions: &mut PciFunctions, device: &mut PciDevice) {
+    uart_puts(name);
+    uart_puts("\n");
+    read_slot0(hardware, functions, device);
+    print_capabilities(device);
+}
+
+fn capability_cases(hardware: &BootHardware, functions: &mut PciFunctions,
+                    device: &mut PciDevice) {
+    lone(0);
+    fake_capability_list(0, 0x40);
+    fake_set(0, 16, 0x09 | (0x40 << 8), 0);
+    capability_case("points at itself:", hardware, functions, device);
+    fake_set(0, 16, 0x09 | (0x48 << 8), 0);
+    fake_set(0, 18, 0x09 | (0x40 << 8), 0);
+    capability_case("two point at each other:", hardware, functions, device);
+    fake_set(0, 18, 0x09 | (0x3C << 8), 0);
+    capability_case("into the header:", hardware, functions, device);
+    fake_set(0, 18, 0xFF, 0);
+    capability_case("id 255:", hardware, functions, device);
+    fake_set(0, 18, 0x09 | (0x03 << 8), 0);
+    fake_set(0, 13, 0x43, 0);
+    capability_case("low bits set in the pointers:", hardware, functions,
+                    device);
+    fake_store(0, 1, 0x80000003);
+    capability_case("the status bit clear:", hardware, functions, device);
+    lone(0);
+    fake_capability_list(0, 0x40);
+    for register: usize in 16..<64 {
+        let next: u32 = (((register + 1) * 4) & 0xFF) as u32;
+        fake_set(0, register, 0x09 | (next << 8), 0);
+    }
+    uart_puts("48 capabilities:\n");
+    read_slot0(hardware, functions, device);
+    uart_puts("  kept ");
+    print_dec(pci_device_capability_count(device));
+    uart_puts("\n");
+}
+
+// ---- MSI and MSI-X ----
+
+fn print_msi_result(result: PciMsiResult) {
+    match result {
+        PciMsiResult::Enabled => { uart_puts("enabled"); }
+        PciMsiResult::Missing => { uart_puts("missing"); }
+        PciMsiResult::Broken => { uart_puts("broken"); }
+        PciMsiResult::Unreachable => { uart_puts("unreachable"); }
+    }
+}
+
+fn print_words(slot: {0..<FAKE_SLOTS as usize},
+               first: {0..<57 as usize}, words: {1..<7 as usize}) {
+    for i: usize in 0..<6 {
+        if (i < words) {
+            uart_puts(" ");
+            print_hex32(fake_get(slot, first + i));
+        }
+    }
+    uart_puts("\n");
+}
+
+fn msi_case(name: *u8, address: u64, data: u32, hardware: &BootHardware,
+            functions: &mut PciFunctions, device: &mut PciDevice) {
+    uart_puts(name);
+    uart_puts(": ");
+    scan(hardware, functions);
+    match pci_functions_at(functions, 0) {
+        PciFunctionResult::OutOfRange => { uart_puts("gone\n"); }
+        PciFunctionResult::Found(mut function) => {
+            print_capabilities_result(pci_device_read(&function, device));
+            let mut message: PciMessage = { address, data };
+            print_msi_result(pci_msi_enable(device, &message));
+            uart_puts("; command ");
+            print_hex32(fake_get(0, 1));
+            uart_puts("\n");
+        }
+    }
+}
+
+fn msi_cases(hardware: &BootHardware, functions: &mut PciFunctions,
+             device: &mut PciDevice) {
+    lone(0);
+    msi_case("msi without one", 0xFEE00000, 0x30, hardware, functions,
+             device);
+    lone(0);
+    fake_capability_list(0, 0x50);
+    fake_msi(0, 20, 0x70, true, true);
+    // MSI-X beside it, left on.
+    fake_msix(0, 28, 0, 1, 0, 0);
+    fake_store(0, 28, fake_get(0, 28) | 0x80000000);
+    msi_case("msi 64-bit maskable", 0x1FEE01000, 0x45, hardware, functions,
+             device);
+    print_words(0, 20, 5);
+    uart_puts("  msix control ");
+    print_hex32(fake_get(0, 28));
+    uart_puts("\n");
+    lone(0);
+    fake_capability_list(0, 0x50);
+    fake_msi(0, 20, 0, false, true);
+    msi_case("msi 32-bit maskable", 0xFEE02000, 0x46, hardware, functions,
+             device);
+    print_words(0, 20, 4);
+    lone(0);
+    fake_capability_list(0, 0x50);
+    fake_msi(0, 20, 0, false, false);
+    msi_case("msi 32-bit, address above 4 GiB", 0x1FEE00000, 0x46, hardware,
+             functions, device);
+    print_words(0, 20, 3);
+    msi_case("msi data above 16 bits", 0xFEE00000, 0x10000, hardware,
+             functions, device);
+    msi_case("msi address unaligned", 0xFEE00002, 0x46, hardware, functions,
+             device);
+    lone(0);
+    fake_capability_list(0, 0xF8);
+    fake_set(0, 62, 0x05, 0);
+    msi_case("msi at the end of the space", 0xFEE00000, 0x46, hardware,
+             functions, device);
+    lone(0);
+    fake_capability_list(0, 0xF4);
+    fake_msi(0, 61, 0, false, false);
+    msi_case("msi in the last three registers", 0xFEE00000, 0x47, hardware,
+             functions, device);
+}
+
+fn print_msix_entry(result: PciMsixEntry) {
+    match result {
+        PciMsixEntry::OutOfRange => { uart_puts("out of range"); }
+        PciMsixEntry::Done => { uart_puts("done"); }
+    }
+}
+
+fn print_entry(first: usize, index: usize) {
+    uart_puts("  entry ");
+    print_dec(index);
+    uart_puts(":");
+    for i: usize in 0..<4 {
+        let word: usize = first + index * 4 + i;
+        if (word < FAKE_MEMORY_WORDS) {
+            uart_puts(" ");
+            print_hex32(atomic_word_load(&fake_memory[word]) as u32);
+        }
+    }
+    uart_puts("\n");
+}
+
+fn print_control() {
+    uart_puts("  command ");
+    print_hex32(fake_get(0, 1));
+    uart_puts(" control ");
+    print_hex32(fake_get(0, 20));
+    uart_puts("\n");
+}
+
+fn use_table(table: &PciMsixTable, first: usize) {
+    let entries: usize = pci_msix_entries(table);
+    uart_puts("opened, entries ");
+    print_dec(entries);
+    uart_puts("\n");
+    let mut message: PciMessage = { 0x1FEE03000, 0x123456 };
+    uart_puts("  set 0 ");
+    print_msix_entry(pci_msix_set(table, 0, &message));
+    uart_puts(", unmask 0 ");
+    print_msix_entry(pci_msix_unmask(table, 0));
+    uart_puts(", set last ");
+    print_msix_entry(pci_msix_set(table, entries - 1, &message));
+    uart_puts("\n  set ");
+    print_dec(entries);
+    uart_puts(" ");
+    print_msix_entry(pci_msix_set(table, entries, &message));
+    uart_puts(", unmask 2^60 ");
+    print_msix_entry(pci_msix_unmask(table, (1 as usize) << 60));
+    uart_puts(", mask entries ");
+    print_msix_entry(pci_msix_mask(table, entries));
+    uart_puts("\n");
+    print_entry(first, 0);
+    print_entry(first, entries - 1);
+    uart_puts("  mask 0 ");
+    print_msix_entry(pci_msix_mask(table, 0));
+    uart_puts("\n");
+    print_entry(first, 0);
+}
+
+// Open the MSI-X table of the function in slot 0, whose table starts at
+// memory word `first`.
+fn msix_case(name: *u8, first: usize, hardware: &BootHardware,
+             functions: &mut PciFunctions, device: &mut PciDevice) {
+    uart_puts(name);
+    uart_puts(": ");
+    scan(hardware, functions);
+    match pci_functions_at(functions, 0) {
+        PciFunctionResult::OutOfRange => { uart_puts("gone\n"); }
+        PciFunctionResult::Found(mut function) => {
+            print_capabilities_result(pci_device_read(&function, device));
+            match pci_msix_open(device) {
+                PciMsixOpen::Missing => { uart_puts("missing\n"); }
+                PciMsixOpen::Broken => { uart_puts("broken\n"); }
+                PciMsixOpen::Refused => { uart_puts("refused\n"); }
+                PciMsixOpen::Opened(mut table) => { use_table(&table, first); }
+            }
+            print_control();
+        }
+    }
+}
+
+// Slot 0 with MSI-X of `entries` entries `offset` bytes into BAR `bar`;
+// command starts with everything off.
+fn msix_lone(entries: u32, bar: u32, offset: u32) {
+    lone(0);
+    fake_set(0, 1, 0x80000000, 0x407);
+    fake_capability_list(0, 0x50);
+    fake_msix(0, 20, 0, entries, bar, offset);
+}
+
+fn msix_watch(first: usize, entries: usize) {
+    for index: usize in 0..<2048 {
+        for i: usize in 0..<4 {
+            let word: usize = first + index * 4 + i;
+            if (index < entries && word < FAKE_MEMORY_WORDS) {
+                atomic_word_store(&fake_memory[word], 0);
+            }
+        }
+    }
+    fake_table_fresh(first, entries);
+    atomic_word_store(&fake_msix_slot, 0);
+    atomic_word_store(&fake_msix_register, 20);
+    atomic_word_store(&fake_msix_word, first);
+    atomic_word_store(&fake_msix_entries, entries);
+}
+
+fn msix_cases(hardware: &BootHardware, functions: &mut PciFunctions,
+              device: &mut PciDevice) {
+    lone(0);
+    msix_case("msix without one", 0, hardware, functions, device);
+    msix_lone(3, 0, 0x100);
+    fake_bar64(0, 0, FAKE_HIGH, 0x4000);
+    msix_watch(64, 3);
+    msix_case("msix above 4 GiB", 64, hardware, functions, device);
+    msix_lone(2, 2, 0x10);
+    fake_bar32(0, 2, 0xF0000000, 0x1000);
+    msix_watch(FAKE_HIGH_WORDS + 4, 2);
+    // MSI beside it, left on.
+    fake_msi(0, 28, 0, false, false);
+    fake_set(0, 20, 0x11 | (0x70 << 8) | (1 << 16), 0xC0000000);
+    fake_store(0, 28, fake_get(0, 28) | 0x00010000);
+    msix_case("msix above 2 GiB", FAKE_HIGH_WORDS + 4, hardware, functions,
+              device);
+    uart_puts("  msi control ");
+    print_hex32(fake_get(0, 28));
+    uart_puts("\n");
+    msix_lone(2048, 0, 0x2000);
+    fake_bar64(0, 0, FAKE_HIGH, 0x10000);
+    msix_watch(2048, 2048);
+    msix_case("msix of 2048 entries", 2048, hardware, functions, device);
+    atomic_word_store(&fake_msix_entries, 0);
+
+    msix_lone(4, 6, 0);
+    fake_bar64(0, 0, FAKE_HIGH, 0x4000);
+    msix_case("msix in register 6", 0, hardware, functions, device);
+    msix_lone(4, 1, 0);
+    fake_bar64(0, 0, FAKE_HIGH, 0x4000);
+    msix_case("msix in an upper half", 0, hardware, functions, device);
+    msix_lone(4, 0, 0);
+    fake_bar_io(0, 0, 0xC000, 0x100);
+    msix_case("msix in an I/O BAR", 0, hardware, functions, device);
+    msix_lone(4, 0, 0);
+    msix_case("msix in no BAR", 0, hardware, functions, device);
+    msix_lone(4, 0, 0);
+    fake_bar32(0, 0, 0, 0x1000);
+    msix_case("msix in a BAR with no address", 0, hardware, functions,
+              device);
+    msix_lone(4, 0, 0x4000);
+    fake_bar64(0, 0, FAKE_HIGH, 0x4000);
+    msix_case("msix at the BAR's end", 0, hardware, functions, device);
+    msix_lone(4, 0, 0x3FF8);
+    fake_bar64(0, 0, FAKE_HIGH, 0x4000);
+    msix_case("msix across the BAR's end", 0, hardware, functions, device);
+    msix_lone(4, 0, 0xFFFFFFF8);
+    fake_bar64(0, 0, FAKE_HIGH, 0x4000);
+    msix_case("msix offset near 4 GiB", 0, hardware, functions, device);
+    msix_lone(4, 0, 0);
+    fake_bar32(0, 0, 0x100000, 0x1000);
+    msix_case("msix in RAM", 0, hardware, functions, device);
+    msix_lone(4, 0, 0);
+    fake_bar64(0, 0, 0xFFFFFFFFFFFFC000, 0x4000);
+    msix_case("msix at the top of memory", 0, hardware, functions, device);
+    lone(0);
+    fake_capability_list(0, 0xF8);
+    fake_set(0, 62, 0x11 | (3 << 16), 0xC0000000);
+    msix_case("msix at the end of the space", 0, hardware, functions, device);
+}
+
+// ---- the sweep ----
+
+struct Sweep {
+    runs: usize;
+    found: usize;
+    broken_lists: usize;
+    opened: usize;
+    enabled: usize;
+    changed: usize;
+}
+
+// Scan, then read and use whatever is at 00:02.0.
+fn sweep_run(hardware: &BootHardware, functions: &mut PciFunctions,
+             device: &mut PciDevice, tally: &mut Sweep) {
+    tally.runs = tally.runs + 1;
+    scan(hardware, functions);
+    for i: usize in 0..<PCI_FUNCTIONS_MAX {
+        match pci_functions_at(functions, i) {
+            PciFunctionResult::OutOfRange => {}
+            PciFunctionResult::Found(mut function) => {
+                if (pci_function_bus(&function) == 0 &&
+                    pci_function_device(&function) == 2 &&
+                    pci_function_number(&function) == 0) {
+                    sweep_use(&function, device, tally);
+                }
+            }
+        }
+    }
+}
+
+fn sweep_use(function: &PciFunction, device: &mut PciDevice,
+             tally: &mut Sweep) {
+    tally.found = tally.found + 1;
+    let command: u32 = fake_get(FAKE_NET, 1);
+    let mut bars: [u32; 6] = { 0, 0, 0, 0, 0, 0 };
+    for i: usize in 0..<6 { bars[i] = fake_get(FAKE_NET, 4 + i); }
+    match pci_device_read(function, device) {
+        PciCapabilitiesResult::Read => {}
+        PciCapabilitiesResult::Broken => {
+            tally.broken_lists = tally.broken_lists + 1;
+        }
+    }
+    // Reading left the function as it was.
+    if ((fake_get(FAKE_NET, 1) & 0xFFFF) != (command & 0xFFFF)) {
+        tally.changed = tally.changed + 1;
+    }
+    for i: usize in 0..<6 {
+        if (fake_get(FAKE_NET, 4 + i) != bars[i]) {
+            tally.changed = tally.changed + 1;
+        }
+    }
+    let mut message: PciMessage = { 0xFEE00000, 0x33 };
+    match pci_msix_open(device) {
+        PciMsixOpen::Missing => {}
+        PciMsixOpen::Broken => {}
+        PciMsixOpen::Refused => {}
+        PciMsixOpen::Opened(mut table) => {
+            tally.opened = tally.opened + 1;
+            let entries: usize = pci_msix_entries(&table);
+            print_nothing(pci_msix_set(&table, 0, &message));
+            print_nothing(pci_msix_unmask(&table, entries - 1));
+            print_nothing(pci_msix_set(&table, entries, &message));
+        }
+    }
+    match pci_msi_enable(device, &message) {
+        PciMsiResult::Enabled => { tally.enabled = tally.enabled + 1; }
+        PciMsiResult::Missing => {}
+        PciMsiResult::Broken => {}
+        PciMsiResult::Unreachable => {}
+    }
+}
+
+fn print_nothing(result: PciMsixEntry) {
+    match result {
+        PciMsixEntry::OutOfRange => {}
+        PciMsixEntry::Done => {}
+    }
+}
+
+// Each configuration word of the network function, damaged in five ways.
+fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
+         device: &mut PciDevice) {
+    fake_machine();
+    // The entry check watches a table of a known size, which the damage moves.
+    atomic_word_store(&fake_msix_entries, 0);
+    let mut tally: Sweep = { 0, 0, 0, 0, 0, 0 };
+    for register: usize in 0..<64 {
+        for way: usize in 0..<5 {
+            fake_net();
+            atomic_word_store(&fake_msix_entries, 0);
+            let value: u32 = fake_get(FAKE_NET, register);
+            let mask: u32 = fake_mask(FAKE_NET, register);
+            if (way == 0) { fake_set(FAKE_NET, register, 0, mask); }
+            if (way == 1) { fake_set(FAKE_NET, register, 0xFFFFFFFF, mask); }
+            if (way == 2) { fake_set(FAKE_NET, register, ~value, mask); }
+            if (way == 3) { fake_set(FAKE_NET, register, value, 0); }
+            if (way == 4) {
+                fake_set(FAKE_NET, register, value, 0xFFFFFFFF);
+            }
+            sweep_run(hardware, functions, device, &tally);
+        }
+    }
+    uart_puts("runs ");
+    print_dec(tally.runs);
+    uart_puts(" found ");
+    print_dec(tally.found);
+    uart_puts(" broken lists ");
+    print_dec(tally.broken_lists);
+    uart_puts(" tables opened ");
+    print_dec(tally.opened);
+    uart_puts(" msi enabled ");
+    print_dec(tally.enabled);
+    uart_puts(" changed by reading ");
+    print_dec(tally.changed);
+    uart_puts("\n");
+}
+
+fn app_main() {
+    let mut hardware: BootHardware;
+    boot_hardware_clear(&hardware);
+    hardware_fill(&hardware, 3);
+    let mut functions: PciFunctions;
+    zero_fill(&functions);
+    let mut device: PciDevice;
+    zero_fill(&device);
+
+    list_machine(&hardware, &functions, &device);
+    print_faults();
+    crowded(&hardware, &functions);
+    uart_puts("-- bars\n");
+    bar_cases(&hardware, &functions, &device);
+    uart_puts("-- capabilities\n");
+    capability_cases(&hardware, &functions, &device);
+    uart_puts("-- msi\n");
+    msi_cases(&hardware, &functions, &device);
+    uart_puts("-- msix\n");
+    msix_cases(&hardware, &functions, &device);
+    print_faults();
+    uart_puts("-- sweep\n");
+    // The function that is damaged is on bus 0.
+    hardware_fill(&hardware, 0);
+    sweep(&hardware, &functions, &device);
+    print_faults();
+    uart_puts("done\n");
+}

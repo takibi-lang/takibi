@@ -1,0 +1,20 @@
+// The message that makes a PCI function raise a vector on one local APIC
+// (GitHub issue #2701): an MSI or MSI-X write of the vector to the APIC's
+// address, fixed delivery, edge triggered.
+//
+// Current limitations (2026-12-27):
+// - No kernel target compiles this file yet (GitHub issue #2671).
+// - One local APIC, by its id below 255; a higher x2APIC id needs interrupt
+//   remapping.
+
+use "kernel/drivers/pci/pci_message.tkb";
+
+const X86_MSI_ADDRESS: u64 = 0xFEE00000;
+
+fn x86_msi_message(apic: {0..<255 as u32}, vector: {32..<255 as u32})
+        -> PciMessage {
+    let mut message: PciMessage = {
+        X86_MSI_ADDRESS | ((apic as u64) << 12), vector
+    };
+    return message;
+}

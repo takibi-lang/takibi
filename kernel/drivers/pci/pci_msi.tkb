@@ -1,0 +1,283 @@
+// MSI and MSI-X (GitHub issue #2701): a function raises an interrupt by
+// writing a word to an address. The interrupt controller composes that
+// message (pci_message.tkb); this file puts it into the function.
+//
+// MSI-X keeps its messages in a table in one of the function's BARs, so the
+// table is reached through a device window. MSI keeps one message in
+// configuration space; only one vector is enabled.
+//
+// Enabling either one turns on bus mastering (the message is a write by the
+// function), turns off the function's interrupt pin, and turns the other one
+// off.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - No kernel target compiles this file yet (the x86 boot path is GitHub
+//   issue #2671). linux_user/pci is the caller, with a fake device.
+// - Nothing takes a lock: one caller at a time for a function and its table.
+// - A message set while its entry is delivering is not ordered against that
+//   delivery.
+// - Nothing keeps two tables apart: a function that lies about its BARs can
+//   put its table where another device's registers are, if the platform maps
+//   the range.
+// - The pending bit array is not read.
+// - pci_msix_open turns memory decoding on for every BAR of the function,
+//   also for one that the firmware left unassigned.
+// - Trusted: the function writes only the message it was given.
+
+use "kernel/drivers/pci/pci.tkb";
+use "kernel/drivers/pci/pci_message.tkb";
+use "kernel/lib/device_mmio.tkb";
+
+const PCI_CAPABILITY_MSI: u8 = 0x05;
+const PCI_CAPABILITY_MSIX: u8 = 0x11;
+
+// Message control, the high half of the capability's first register.
+const PCI_MSI_ENABLE: u32 = 0x1;
+const PCI_MSI_MULTIPLE: u32 = 0x70;
+const PCI_MSI_64BIT: u32 = 0x80;
+const PCI_MSI_MASKABLE: u32 = 0x100;
+const PCI_MSIX_MASK_ALL: u32 = 0x4000;
+const PCI_MSIX_ENABLE: u32 = 0x8000;
+
+const PCI_MSIX_ENTRIES_MAX: usize = 2048;
+// The offsets in one 16-byte table entry.
+const PCI_MSIX_ENTRY_BYTES: usize = 16;
+const PCI_MSIX_VECTOR_MASKED: u32 = 0x1;
+
+must_use variant PciMsiResult {
+    Enabled;
+    Missing;
+    // The capability does not fit in the space it starts in.
+    Broken;
+    // The function cannot write this message.
+    Unreachable;
+}
+
+private fn pci_message_control(function: &PciFunction,
+                               register: {0..<64 as usize}) -> u32 {
+    return pci_config_read(function, register) >> 16;
+}
+
+private fn pci_message_control_set(function: &PciFunction,
+                                   register: {0..<64 as usize},
+                                   control: u32) {
+    let head: u32 = pci_config_read(function, register) & 0xFFFF;
+    pci_config_write(function, register, head | (control << 16));
+}
+
+// Turn off the capability `id`, when the function lists it.
+private fn pci_message_off(function: &PciFunction, device: &PciDevice,
+                           id: u8, bit: u32) {
+    match pci_device_capability_find(device, id) {
+        PciCapabilityResult::Missing => {}
+        PciCapabilityResult::Found(other) => {
+            let control: u32 =
+                pci_message_control(function, other.register);
+            if ((control & bit) != 0) {
+                pci_message_control_set(function, other.register,
+                                        control & ~bit);
+            }
+        }
+    }
+}
+
+private fn pci_msi_setup(function: &PciFunction, device: &PciDevice,
+                         register: {0..<64 as usize}, message: &PciMessage)
+        -> PciMsiResult {
+    let control: u32 = pci_message_control(function, register);
+    let wide: bool = (control & PCI_MSI_64BIT) != 0;
+    let maskable: bool = (control & PCI_MSI_MASKABLE) != 0;
+    // Address, the address's upper half when wide, data, then mask bits.
+    let mut upper_word: {0..<2 as usize} = 0;
+    if (wide) { upper_word = 1; }
+    let mut mask_word: {0..<2 as usize} = 0;
+    if (maskable) { mask_word = 1; }
+    let data_at: usize = register + 2 + upper_word;
+    // The last register that is written.
+    let last: usize = data_at + mask_word;
+    if (last >= 64) { return PciMsiResult::Broken; }
+    if ((message.address >> 32) != 0 && wide == false) {
+        return PciMsiResult::Unreachable;
+    }
+    if (message.data > 0xFFFF || (message.address & 3) != 0) {
+        return PciMsiResult::Unreachable;
+    }
+    pci_message_off(function, device, PCI_CAPABILITY_MSIX,
+                    PCI_MSIX_ENABLE);
+    let off: u32 = control & ~(PCI_MSI_ENABLE | PCI_MSI_MULTIPLE);
+    pci_message_control_set(function, register, off);
+    pci_config_write(function, register + 1,
+                     (message.address & 0xFFFFFFFF) as u32);
+    if (wide) {
+        pci_config_write(function, register + 2,
+                         (message.address >> 32) as u32);
+    }
+    let upper: u32 = pci_config_read(function, data_at) & 0xFFFF0000;
+    pci_config_write(function, data_at, upper | message.data);
+    if (maskable) {
+        let mask: u32 = pci_config_read(function, last);
+        pci_config_write(function, last, mask & ~(1 as u32));
+    }
+    pci_command_change(function, 0,
+                       PCI_COMMAND_MASTER | PCI_COMMAND_INTX_DISABLE);
+    pci_message_control_set(function, register, off | PCI_MSI_ENABLE);
+    return PciMsiResult::Enabled;
+}
+
+// Give the function its one MSI message and turn MSI on.
+fn pci_msi_enable(device: &PciDevice, message: &PciMessage) -> PciMsiResult {
+    let mut function: PciFunction = pci_device_function(device);
+    match pci_device_capability_find(device, PCI_CAPABILITY_MSI) {
+        PciCapabilityResult::Missing => { return PciMsiResult::Missing; }
+        PciCapabilityResult::Found(capability) => {
+            return pci_msi_setup(&function, device, capability.register,
+                                 message);
+        }
+    }
+}
+
+// ---- MSI-X ----
+
+struct PciMsixTable {
+    private window: DeviceWindow;
+    private entries: {0..<2049 as usize};
+}
+
+must_use variant PciMsixOpen {
+    Missing;
+    // The capability or the table it states does not fit.
+    Broken;
+    // The platform does not map the table's range.
+    Refused;
+    Opened(PciMsixTable);
+}
+
+must_use variant PciMsixEntry {
+    OutOfRange;
+    Done;
+}
+
+fn pci_msix_entries(table: &PciMsixTable) -> {0..<2049 as usize} {
+    return table.entries;
+}
+
+// The vector control word of an entry, written with its mask bit as asked.
+// The read that follows sends the write to the device before the return.
+private fn pci_msix_vector_mask(window: &DeviceWindow,
+                                index: {0..<2048 as usize}, masked: bool) {
+    let at: usize = index * PCI_MSIX_ENTRY_BYTES + 12;
+    match device_window_read(window, at) {
+        DeviceWord::Outside => {}
+        DeviceWord::Word(control) => {
+            let mut next: u32 = control & ~PCI_MSIX_VECTOR_MASKED;
+            if (masked) { next = control | PCI_MSIX_VECTOR_MASKED; }
+            device_window_write(window, at, next);
+            match device_window_read(window, at) {
+                DeviceWord::Outside => {}
+                DeviceWord::Word(_) => {}
+            }
+        }
+    }
+}
+
+// The table lies `offset` bytes into BAR `bar`: map it, then turn MSI-X on
+// with every entry masked. A refusal leaves the function as it was.
+private fn pci_msix_setup(function: &PciFunction, device: &PciDevice,
+                          register: {0..<64 as usize},
+                          entries: {1..<2049 as usize}, range: &PciRange,
+                          offset: u64) -> PciMsixOpen {
+    let length: u64 = (entries * PCI_MSIX_ENTRY_BYTES) as u64;
+    if (offset > range.bytes || length > range.bytes - offset) {
+        return PciMsixOpen::Broken;
+    }
+    match device_window_open(range.base + offset, length) {
+        DeviceWindowResult::Refused => { return PciMsixOpen::Refused; }
+        DeviceWindowResult::Opened(mut window) => {
+            pci_message_off(function, device, PCI_CAPABILITY_MSI,
+                            PCI_MSI_ENABLE);
+            pci_command_change(function, 0,
+                               PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER |
+                               PCI_COMMAND_INTX_DISABLE);
+            let control: u32 = pci_message_control(function, register);
+            pci_message_control_set(function, register,
+                                    control | PCI_MSIX_ENABLE |
+                                    PCI_MSIX_MASK_ALL);
+            for index: usize in 0..<2048 {
+                if (index < entries) {
+                    pci_msix_vector_mask(&window, index, true);
+                }
+            }
+            pci_message_control_set(function, register,
+                                    (control | PCI_MSIX_ENABLE) &
+                                    ~PCI_MSIX_MASK_ALL);
+            let mut table: PciMsixTable = { window, entries };
+            return PciMsixOpen::Opened(table);
+        }
+    }
+}
+
+// Map the function's table and turn MSI-X on with every entry masked.
+fn pci_msix_open(device: &PciDevice) -> PciMsixOpen {
+    let mut function: PciFunction = pci_device_function(device);
+    match pci_device_capability_find(device, PCI_CAPABILITY_MSIX) {
+        PciCapabilityResult::Missing => { return PciMsixOpen::Missing; }
+        PciCapabilityResult::Found(capability) => {
+            let register: {0..<64 as usize} = capability.register;
+            // Control, table offset and pending bit offset: three registers.
+            if (register > 61) { return PciMsixOpen::Broken; }
+            let control: u32 = pci_message_control(&function, register);
+            let entries: {1..<2049 as usize} =
+                ((control & 0x7FF) as usize) + 1;
+            let place: u32 = pci_config_read(&function, register + 1);
+            let bar: u32 = place & 7;
+            if (bar >= 6) { return PciMsixOpen::Broken; }
+            let bar_at: {0..<6 as usize} = bar as {0..<6 as usize};
+            match pci_device_bar(device, bar_at) {
+                PciBar::Memory(mut range) => {
+                    return pci_msix_setup(&function, device, register,
+                                          entries, &range,
+                                          (place & 0xFFFFFFF8) as u64);
+                }
+                PciBar::Absent => {}
+                PciBar::UpperHalf => {}
+                PciBar::Io(_) => {}
+                PciBar::Unassigned(_) => {}
+                PciBar::Broken => {}
+            }
+            return PciMsixOpen::Broken;
+        }
+    }
+}
+
+// Put `message` into entry `index` and leave the entry masked.
+fn pci_msix_set(table: &PciMsixTable, index: usize, message: &PciMessage)
+        -> PciMsixEntry {
+    if (index >= table.entries || index >= PCI_MSIX_ENTRIES_MAX) {
+        return PciMsixEntry::OutOfRange;
+    }
+    pci_msix_vector_mask(&table.window, index, true);
+    let at: usize = index * PCI_MSIX_ENTRY_BYTES;
+    device_window_write(&table.window, at,
+                        (message.address & 0xFFFFFFFF) as u32);
+    device_window_write(&table.window, at + 4,
+                        (message.address >> 32) as u32);
+    device_window_write(&table.window, at + 8, message.data);
+    return PciMsixEntry::Done;
+}
+
+fn pci_msix_mask(table: &PciMsixTable, index: usize) -> PciMsixEntry {
+    if (index >= table.entries || index >= PCI_MSIX_ENTRIES_MAX) {
+        return PciMsixEntry::OutOfRange;
+    }
+    pci_msix_vector_mask(&table.window, index, true);
+    return PciMsixEntry::Done;
+}
+
+fn pci_msix_unmask(table: &PciMsixTable, index: usize) -> PciMsixEntry {
+    if (index >= table.entries || index >= PCI_MSIX_ENTRIES_MAX) {
+        return PciMsixEntry::OutOfRange;
+    }
+    pci_msix_vector_mask(&table.window, index, false);
+    return PciMsixEntry::Done;
+}

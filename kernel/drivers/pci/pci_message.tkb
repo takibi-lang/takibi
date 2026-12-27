@@ -1,0 +1,13 @@
+// The message a PCI function writes to raise an MSI or MSI-X interrupt
+// (GitHub issue #2701). The interrupt controller composes it
+// (kernel/arch/amd64/kernel/msi_message.tkb) and pci_msi.tkb puts it into the
+// function; apart from both, so that composing one needs no configuration
+// space.
+//
+// Current limitations (2026-12-27):
+// - No kernel target compiles this file yet (GitHub issue #2671).
+
+struct PciMessage {
+    address: u64;
+    data: u32;
+}

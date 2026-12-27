@@ -1,0 +1,126 @@
+functions 10
+0:0.0 0x808629c0 class 0x00060000 rev 0
+0:2.0 0x1af41041 class 0x00020000 rev 1
+  bar 1 memory 0xfea00000 size 0x00001000
+  bar 4 memory 0x00000038_0x00000000 size 0x00004000 prefetchable
+  capabilities 9@64 17@80 9@96 5@112
+0:3.0 0x808610d3 class 0x00020000 rev 0
+  bar 0 memory 0xfeb00000 size 0x00020000
+  bar 2 io 0x0000c000 size 0x00000020
+  capabilities 1@128 5@144
+0:6.0 0x22222222 class 0x00008000 rev 0
+0:28.0 0x80868c10 class 0x00060400 rev 213 bridge
+0:29.0 0x80868c16 class 0x00060400 rev 213 bridge
+0:31.0 0x80862918 class 0x00060100 rev 2
+0:31.2 0x80862922 class 0x00010601 rev 2
+  bar 4 io 0x0000d040 size 0x00000020
+  bar 5 memory 0xfebd5000 size 0x00001000
+0:31.3 0x80862930 class 0x000c0500 rev 2
+1:0.0 0x10228168 class 0x00020000 rev 21
+  capabilities 5@80
+command after 0x80100003 bar4 after 0x0000000c 0x00000038
+faults: stray 0 sized while decoding 0 unmasked early 0 wrong window 0
+crowded: partial kept 64 found 96
+-- bars
+64-bit in the last register:
+  bar 5 broken
+type 3:
+  bar 0 broken
+a base bit that the size does not have:
+  bar 0 broken
+every bit writable:
+  bar 0 broken
+no address:
+  bar 0 unassigned size 0x00004000
+2 GiB at 2 GiB:
+  bar 0 memory 0x80000000 size 0x80000000
+8 GiB above 4 GiB:
+  bar 0 memory 0x00000008_0x00000000 size 0x00000002_0x00000000 prefetchable
+a bridge has two:
+  bar 0 memory 0xfe000000 size 0x00001000
+  bar 1 memory 0xfe001000 size 0x00001000
+64-bit in a bridge's last:
+  bar 1 broken
+a CardBus bridge:
+-- capabilities
+points at itself:
+  capability list broken
+two point at each other:
+  capability list broken
+into the header:
+  capability list broken
+id 255:
+  capability list broken
+low bits set in the pointers:
+  capabilities 9@64 9@72
+the status bit clear:
+48 capabilities:
+  kept 48
+-- msi
+msi without one: missing; command 0x80000003
+msi 64-bit maskable: enabled; command 0x80100407
+ 0x01877005 0xfee01000 0x00000001 0x00000045 0x0000000e
+  msix control 0x00000011
+msi 32-bit maskable: enabled; command 0x80100407
+ 0x01070005 0xfee02000 0x00000046 0x0000000e
+msi 32-bit, address above 4 GiB: unreachable; command 0x80100003
+ 0x00060005 0x00000000 0x00000000
+msi data above 16 bits: unreachable; command 0x80100003
+msi address unaligned: unreachable; command 0x80100003
+msi at the end of the space: broken; command 0x80100003
+msi in the last three registers: enabled; command 0x80100407
+-- msix
+msix without one: missing
+  command 0x80000003 control 0x00000000
+msix above 4 GiB: opened, entries 3
+  set 0 done, unmask 0 done, set last done
+  set 3 out of range, unmask 2^60 out of range, mask entries out of range
+  entry 0: 0xfee03000 0x00000001 0x00123456 0x00ab0000
+  entry 2: 0xfee03000 0x00000001 0x00123456 0x00ab0001
+  mask 0 done
+  entry 0: 0xfee03000 0x00000001 0x00123456 0x00ab0001
+  command 0x80100406 control 0x80020011
+msix above 2 GiB: opened, entries 2
+  set 0 done, unmask 0 done, set last done
+  set 2 out of range, unmask 2^60 out of range, mask entries out of range
+  entry 0: 0xfee03000 0x00000001 0x00123456 0x00ab0000
+  entry 1: 0xfee03000 0x00000001 0x00123456 0x00ab0001
+  mask 0 done
+  entry 0: 0xfee03000 0x00000001 0x00123456 0x00ab0001
+  command 0x80100406 control 0x80017011
+  msi control 0x00060005
+msix of 2048 entries: opened, entries 2048
+  set 0 done, unmask 0 done, set last done
+  set 2048 out of range, unmask 2^60 out of range, mask entries out of range
+  entry 0: 0xfee03000 0x00000001 0x00123456 0x00ab0000
+  entry 2047: 0xfee03000 0x00000001 0x00123456 0x00ab0001
+  mask 0 done
+  entry 0: 0xfee03000 0x00000001 0x00123456 0x00ab0001
+  command 0x80100406 control 0x87ff0011
+msix in register 6: broken
+  command 0x80100000 control 0x00030011
+msix in an upper half: broken
+  command 0x80100000 control 0x00030011
+msix in an I/O BAR: broken
+  command 0x80100000 control 0x00030011
+msix in no BAR: broken
+  command 0x80100000 control 0x00030011
+msix in a BAR with no address: broken
+  command 0x80100000 control 0x00030011
+msix at the BAR's end: broken
+  command 0x80100000 control 0x00030011
+msix across the BAR's end: broken
+  command 0x80100000 control 0x00030011
+msix offset near 4 GiB: broken
+  command 0x80100000 control 0x00030011
+msix in RAM: refused
+  command 0x80100000 control 0x00030011
+msix at the top of memory: refused
+  command 0x80100000 control 0x00030011
+msix at the end of the space: broken
+  command 0x80100003 control 0x00000000
+faults: stray 0 sized while decoding 0 unmasked early 0 wrong window 0
+-- sweep
+runs 320 found 318 broken lists 4 tables opened 292 msi enabled 298 changed by reading 0
+faults: stray 0 sized while decoding 0 unmasked early 0 wrong window 0
+done

@@ -1,0 +1,29 @@
+open: ready
+controller 0: masked 24
+enable before programming: not programmed; route: not programmed
+legacy 0 is line 2: done; entry 2 0x00000000 0x00010030
+legacy 4 is line 4: done; entry 4 0x00000000 0x00010034
+legacy 9 is line 9: done; entry 9 0x00000000 0x00018039
+legacy 10 is line 10: done; entry 10 0x00000000 0x0001a03a
+enable: done; entry 2 0x00000000 0x00000030
+route to apic 3: done; entry 2 0x03000000 0x00000030
+mask: done; entry 2 0x03000000 0x00010030
+route while masked: done; entry 2 0xfe000000 0x00010030
+line 24: no controller; line 2^32-1: no controller
+two controllers: ready
+controller 1: masked 120
+line 40: done; entry 16 0x07000000 0x00018055
+line 143: done; entry 119 0x07000000 0x00018055
+line 144: no controller
+no controller: ready; line 0: no controller
+version all ones: broken; line 0: no controller
+121 inputs: broken; line 0: no controller
+registers in RAM: refused; line 0: no controller
+lines past 2^32: broken; line 0: no controller
+overlapping lines: overlap; line 0: no controller
+nine controllers: incomplete; line 0: no controller
+msi apic 0 vector 32: 0x00000000 0xfee00000 data 0x00000020
+msi apic 1 vector 65: 0x00000000 0xfee01000 data 0x00000041
+msi apic 254 vector 254: 0x00000000 0xfeefe000 data 0x000000fe
+faults: stray 0 moved while unmasked 0 past the inputs 0
+done

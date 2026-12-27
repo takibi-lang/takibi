@@ -1,0 +1,593 @@
+// PCI configuration space (GitHub issue #2701): which functions there are,
+// and, for one of them (PciDevice), what address ranges its BARs decode and
+// which capabilities it lists. A PciDevice holds its function beside what was
+// read from it, so one function's answers cannot be used on another.
+//
+// The platform reaches configuration space: it implements pci_config_read and
+// pci_config_write, for a PC through the memory-mapped window that ACPI's
+// MCFG table states (BootHardware). Register numbers are those of 32-bit
+// words, so one is the byte offset divided by four.
+//
+// Every answer of a device is untrusted. No walk here follows one without a
+// bound:
+// - The scan visits each bus, device and function of a window once. It does
+//   not follow bridges, so a bridge that names a wrong bus changes nothing.
+// - The capability walk takes at most one step for each of the 48 places a
+//   capability can start at. A list that loops is longer and is refused.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - No kernel target compiles this file yet, and no platform implements the
+//   two accesses (the x86 boot path is GitHub issue #2671). linux_user/pci is
+//   the caller, with a fake device.
+// - Nothing here takes a lock. BAR sizing turns a function's decoding off, so
+//   no other core or handler may use that function meanwhile.
+// - Addresses are taken as firmware assigned them. Nothing assigns a BAR,
+//   programs a bridge, or checks a BAR against the bridge above it.
+// - A function that answers "try again later" (vendor 1, only when the
+//   system asked for that answer) is listed as it answers.
+// - The extended capabilities above 0xFF are not read.
+// - A CardBus bridge has no BAR and no capability list here.
+// - The expansion ROM address register is not read.
+// - At most PCI_FUNCTIONS_MAX functions are kept.
+// - Trusted: the platform's two accesses reach the function they name.
+
+use "kernel/lib/boot_hardware.tkb";
+
+// Configuration space of one function: 4 KiB.
+fn pci_config_read(function: &PciFunction, register: {0..<1024 as usize})
+        -> u32;
+fn pci_config_write(function: &PciFunction, register: {0..<1024 as usize},
+                    value: u32);
+
+const PCI_FUNCTIONS_MAX: usize = 64;
+const PCI_BARS: usize = 6;
+// The places a capability can start: every fourth byte of 0x40..0xFF.
+const PCI_CAPABILITIES_MAX: usize = 48;
+
+const PCI_REGISTER_ID: usize = 0;
+const PCI_REGISTER_COMMAND: usize = 1;
+const PCI_REGISTER_CLASS: usize = 2;
+const PCI_REGISTER_HEADER: usize = 3;
+const PCI_REGISTER_BAR0: usize = 4;
+const PCI_REGISTER_CAPABILITIES: usize = 13;
+
+// The command register, the low half of register 1. The high half is the
+// status register, whose error bits a written 1 clears.
+const PCI_COMMAND_IO: u32 = 0x1;
+const PCI_COMMAND_MEMORY: u32 = 0x2;
+const PCI_COMMAND_MASTER: u32 = 0x4;
+const PCI_COMMAND_INTX_DISABLE: u32 = 0x400;
+const PCI_STATUS_CAPABILITIES: u32 = 0x10;
+
+const PCI_CLASS_HOST_BRIDGE: u32 = 0x0600;
+
+struct PciFunction {
+    private window_base: u64;
+    private segment: u16;
+    private bus: {0..<256 as usize};
+    private device: {0..<32 as usize};
+    private function: {0..<8 as usize};
+    private vendor: u16;
+    private device_id: u16;
+    // Base class, subclass and programming interface.
+    private class_code: u32;
+    private revision: u8;
+    private header: u8;
+}
+
+enum PciHeader: u8 {
+    Device = 0;
+    Bridge = 1;
+    CardBus = 2;
+    Unknown = 3;
+}
+
+struct PciFunctions {
+    private list: [PciFunction; PCI_FUNCTIONS_MAX];
+    private kept: usize;
+    private found: usize;
+}
+
+must_use variant PciFunctionResult {
+    OutOfRange;
+    Found(PciFunction);
+}
+
+must_use variant PciScanResult {
+    // Every function of every window is in the list.
+    Complete;
+    // A window or a function did not fit.
+    Partial;
+}
+
+must_use variant PciProbe {
+    Absent;
+    Present(PciFunction);
+}
+
+fn pci_function_base(function: &PciFunction) -> u64 {
+    return function.window_base;
+}
+
+fn pci_function_segment(function: &PciFunction) -> u16 {
+    return function.segment;
+}
+
+fn pci_function_bus(function: &PciFunction) -> {0..<256 as usize} {
+    return function.bus;
+}
+
+fn pci_function_device(function: &PciFunction) -> {0..<32 as usize} {
+    return function.device;
+}
+
+fn pci_function_number(function: &PciFunction) -> {0..<8 as usize} {
+    return function.function;
+}
+
+fn pci_function_vendor(function: &PciFunction) -> u16 {
+    return function.vendor;
+}
+
+fn pci_function_device_id(function: &PciFunction) -> u16 {
+    return function.device_id;
+}
+
+fn pci_function_class(function: &PciFunction) -> u32 {
+    return function.class_code;
+}
+
+fn pci_function_revision(function: &PciFunction) -> u8 {
+    return function.revision;
+}
+
+fn pci_function_header(function: &PciFunction) -> PciHeader {
+    let kind: u8 = function.header & 0x7F;
+    if (kind == 0) { return PciHeader::Device; }
+    if (kind == 1) { return PciHeader::Bridge; }
+    if (kind == 2) { return PciHeader::CardBus; }
+    return PciHeader::Unknown;
+}
+
+// Clear and set bits of the command register. The status half is written as
+// zero, which leaves its bits as they are.
+fn pci_command_change(function: &PciFunction, clear: u32, set: u32) {
+    let command: u32 = pci_config_read(function, PCI_REGISTER_COMMAND)
+        & 0xFFFF;
+    pci_config_write(function, PCI_REGISTER_COMMAND,
+                     ((command & ~clear) | set) & 0xFFFF);
+}
+
+// ---- the scan ----
+
+private fn pci_probe(window: &BootPciWindow, bus: {0..<256 as usize},
+                     device: {0..<32 as usize}, number: {0..<8 as usize})
+        -> PciProbe {
+    let mut function: PciFunction = {
+        window.base, window.segment, bus, device, number, 0, 0, 0, 0, 0
+    };
+    let id: u32 = pci_config_read(&function, PCI_REGISTER_ID);
+    // What an empty place answers (Linux takes the same four).
+    if (id == 0xFFFFFFFF || id == 0 || id == 0xFFFF || id == 0xFFFF0000) {
+        return PciProbe::Absent;
+    }
+    function.vendor = (id & 0xFFFF) as u16;
+    function.device_id = (id >> 16) as u16;
+    let class_word: u32 = pci_config_read(&function, PCI_REGISTER_CLASS);
+    function.class_code = class_word >> 8;
+    function.revision = (class_word & 0xFF) as u8;
+    let header_word: u32 = pci_config_read(&function, PCI_REGISTER_HEADER);
+    function.header = ((header_word >> 16) & 0xFF) as u8;
+    return PciProbe::Present(function);
+}
+
+private fn pci_functions_add(functions: &mut PciFunctions,
+                             function: &PciFunction) {
+    functions.found = functions.found + 1;
+    let index: usize = functions.kept;
+    if (index < PCI_FUNCTIONS_MAX) {
+        functions.list[index].window_base = function.window_base;
+        functions.list[index].segment = function.segment;
+        functions.list[index].bus = function.bus;
+        functions.list[index].device = function.device;
+        functions.list[index].function = function.function;
+        functions.list[index].vendor = function.vendor;
+        functions.list[index].device_id = function.device_id;
+        functions.list[index].class_code = function.class_code;
+        functions.list[index].revision = function.revision;
+        functions.list[index].header = function.header;
+        functions.kept = index + 1;
+    }
+}
+
+// Function 0 answers for its device: the others exist only when it says so.
+private fn pci_scan_device(window: &BootPciWindow,
+                           functions: &mut PciFunctions,
+                           bus: {0..<256 as usize},
+                           device: {0..<32 as usize}) {
+    match pci_probe(window, bus, device, 0) {
+        PciProbe::Absent => {}
+        PciProbe::Present(mut first) => {
+            pci_functions_add(functions, &first);
+            if ((first.header & 0x80) == 0) { return; }
+            for number: usize in 1..<8 {
+                match pci_probe(window, bus, device, number) {
+                    PciProbe::Absent => {}
+                    PciProbe::Present(mut other) => {
+                        pci_functions_add(functions, &other);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Every function of every configuration window.
+fn pci_scan(hardware: &BootHardware,
+            functions: borrow uninit &mut PciFunctions) -> PciScanResult
+        ensures init_fields(functions) {
+    zero_fill(functions);
+    for i: usize in 0..<BOOT_PCI_WINDOWS_MAX {
+        match boot_hardware_pci_window_at(hardware, i) {
+            BootPciWindowResult::OutOfRange => {}
+            BootPciWindowResult::Found(mut window) => {
+                for bus: usize in 0..<256 {
+                    if (bus >= (window.first_bus as usize) &&
+                        bus <= (window.last_bus as usize)) {
+                        for device: usize in 0..<32 {
+                            pci_scan_device(&window, functions, bus, device);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (functions.found != functions.kept ||
+        boot_hardware_pci_windows_found(hardware) !=
+            boot_hardware_pci_window_count(hardware)) {
+        return PciScanResult::Partial;
+    }
+    return PciScanResult::Complete;
+}
+
+fn pci_functions_count(functions: &PciFunctions) -> usize {
+    return functions.kept;
+}
+
+fn pci_functions_found(functions: &PciFunctions) -> usize {
+    return functions.found;
+}
+
+fn pci_functions_at(functions: &PciFunctions, index: usize)
+        -> PciFunctionResult {
+    if (index < functions.kept && index < PCI_FUNCTIONS_MAX) {
+        let mut function: PciFunction = {
+            functions.list[index].window_base,
+            functions.list[index].segment,
+            functions.list[index].bus,
+            functions.list[index].device,
+            functions.list[index].function,
+            functions.list[index].vendor,
+            functions.list[index].device_id,
+            functions.list[index].class_code,
+            functions.list[index].revision,
+            functions.list[index].header
+        };
+        return PciFunctionResult::Found(function);
+    }
+    return PciFunctionResult::OutOfRange;
+}
+
+// ---- BARs ----
+
+enum PciBarKind: u8 {
+    Absent = 0;
+    Memory = 1;
+    Io = 2;
+    UpperHalf = 3;
+    Unassigned = 4;
+    Broken = 5;
+}
+
+struct PciBarRecord {
+    kind: PciBarKind;
+    prefetchable: bool;
+    base: u64;
+    bytes: u64;
+}
+
+struct PciBars {
+    private records: [PciBarRecord; PCI_BARS];
+}
+
+// A decoded range: `bytes` is a power of two and `base` a multiple of it.
+struct PciRange {
+    base: u64;
+    bytes: u64;
+    prefetchable: bool;
+}
+
+must_use variant PciBar {
+    // The function does not implement this register.
+    Absent;
+    // The upper half of the 64-bit BAR before it.
+    UpperHalf;
+    Memory(PciRange);
+    Io(PciRange);
+    // Implemented, with this many bytes and no address.
+    Unassigned(u64);
+    // An answer that no working device gives.
+    Broken;
+}
+
+struct PciBarAnswer {
+    kept: u32;
+    mask: u32;
+}
+
+// The value of a BAR, and the bits that take a written 1.
+private fn pci_bar_ask(function: &PciFunction,
+                       register: {0..<1024 as usize}) -> PciBarAnswer {
+    let kept: u32 = pci_config_read(function, register);
+    pci_config_write(function, register, 0xFFFFFFFF);
+    let mask: u32 = pci_config_read(function, register);
+    pci_config_write(function, register, kept);
+    let mut answer: PciBarAnswer = { kept, mask };
+    return answer;
+}
+
+private fn pci_bar_record(bars: &mut PciBars, index: {0..<6 as usize},
+                          kind: PciBarKind, base: u64, bytes: u64,
+                          prefetchable: bool) {
+    bars.records[index].kind = kind;
+    bars.records[index].base = base;
+    bars.records[index].bytes = bytes;
+    bars.records[index].prefetchable = prefetchable;
+}
+
+// Record a range from its address and the mask of its writable bits.
+private fn pci_bar_range(bars: &mut PciBars, index: {0..<6 as usize},
+                         kind: PciBarKind, base: u64, mask: u64,
+                         prefetchable: bool) {
+    if (mask == 0) {
+        pci_bar_record(bars, index, PciBarKind::Absent, 0, 0, false);
+        return;
+    }
+    // The lowest writable bit is the size.
+    let bytes: u64 = mask & (~mask + 1);
+    if ((base & (bytes - 1)) != 0) {
+        pci_bar_record(bars, index, PciBarKind::Broken, 0, 0, false);
+    } else if (base == 0) {
+        pci_bar_record(bars, index, PciBarKind::Unassigned, 0, bytes,
+                       prefetchable);
+    } else {
+        pci_bar_record(bars, index, kind, base, bytes, prefetchable);
+    }
+}
+
+// Decode BAR `index` of a header with `limit` of them. Answers whether the
+// register after it is its upper half.
+private fn pci_bar_decode(function: &PciFunction, bars: &mut PciBars,
+                          index: {0..<6 as usize}, limit: usize) -> bool {
+    let register: {4..<10 as usize} = PCI_REGISTER_BAR0 + index;
+    let mut low: PciBarAnswer = pci_bar_ask(function, register);
+    // A missing function answers all ones; a BAR's type bits never all do.
+    if (low.mask == 0xFFFFFFFF) {
+        pci_bar_record(bars, index, PciBarKind::Broken, 0, 0, false);
+        return false;
+    }
+    if ((low.kept & 1) != 0) {
+        pci_bar_range(bars, index, PciBarKind::Io,
+                      (low.kept & 0xFFFFFFFC) as u64,
+                      (low.mask & 0xFFFFFFFC) as u64, false);
+        return false;
+    }
+    let width: u32 = (low.kept >> 1) & 3;
+    let prefetchable: bool = (low.kept & 8) != 0;
+    let mut base: u64 = (low.kept & 0xFFFFFFF0) as u64;
+    let mut mask: u64 = (low.mask & 0xFFFFFFF0) as u64;
+    if (width == 3 || (width == 2 && index + 1 >= limit)) {
+        pci_bar_record(bars, index, PciBarKind::Broken, 0, 0, false);
+        return false;
+    }
+    if (width == 2) {
+        let mut high: PciBarAnswer = pci_bar_ask(function, register + 1);
+        base = base | ((high.kept as u64) << 32);
+        mask = mask | ((high.mask as u64) << 32);
+    }
+    pci_bar_range(bars, index, PciBarKind::Memory, base, mask, prefetchable);
+    return width == 2;
+}
+
+// Ask every BAR of the function its address and size. The function does not
+// decode while it is asked, except a host bridge, which may carry the access
+// that would turn it on again.
+private fn pci_bars_size(function: &PciFunction, bars: &mut PciBars) {
+    let mut limit: usize = 0;
+    let header: PciHeader = pci_function_header(function);
+    if (header == PciHeader::Device) { limit = PCI_BARS; }
+    if (header == PciHeader::Bridge) { limit = 2; }
+    if (limit == 0) { return; }
+    let command: u32 = pci_config_read(function, PCI_REGISTER_COMMAND)
+        & 0xFFFF;
+    if ((function.class_code >> 8) != PCI_CLASS_HOST_BRIDGE) {
+        pci_command_change(function, PCI_COMMAND_IO | PCI_COMMAND_MEMORY, 0);
+    }
+    let mut upper: bool = false;
+    for index: usize in 0..<6 {
+        if (upper) {
+            pci_bar_record(bars, index, PciBarKind::UpperHalf, 0, 0, false);
+            upper = false;
+        } else if (index < limit) {
+            upper = pci_bar_decode(function, bars, index, limit);
+        }
+    }
+    pci_config_write(function, PCI_REGISTER_COMMAND, command);
+}
+
+private fn pci_bar_at(bars: &PciBars, index: {0..<6 as usize}) -> PciBar {
+    let kind: PciBarKind = bars.records[index].kind;
+    let mut range: PciRange = {
+        bars.records[index].base,
+        bars.records[index].bytes,
+        bars.records[index].prefetchable
+    };
+    if (kind == PciBarKind::Memory) { return PciBar::Memory(range); }
+    if (kind == PciBarKind::Io) { return PciBar::Io(range); }
+    if (kind == PciBarKind::UpperHalf) { return PciBar::UpperHalf; }
+    if (kind == PciBarKind::Unassigned) {
+        return PciBar::Unassigned(range.bytes);
+    }
+    if (kind == PciBarKind::Broken) { return PciBar::Broken; }
+    return PciBar::Absent;
+}
+
+// ---- capabilities ----
+
+struct PciCapability {
+    // The register it starts in, its byte offset divided by four.
+    register: {0..<64 as usize};
+    id: u8;
+}
+
+struct PciCapabilities {
+    private list: [PciCapability; PCI_CAPABILITIES_MAX];
+    private count: usize;
+}
+
+must_use variant PciCapabilitiesResult {
+    Read;
+    // The list leaves the 48 places or is longer than them, as a loop is;
+    // none is kept.
+    Broken;
+}
+
+must_use variant PciCapabilityResult {
+    Missing;
+    Found(PciCapability);
+}
+
+private fn pci_capabilities_refuse(capabilities: &mut PciCapabilities)
+        -> PciCapabilitiesResult {
+    capabilities.count = 0;
+    return PciCapabilitiesResult::Broken;
+}
+
+private fn pci_capabilities_read(function: &PciFunction,
+                                 capabilities: &mut PciCapabilities)
+        -> PciCapabilitiesResult {
+    capabilities.count = 0;
+    let header: PciHeader = pci_function_header(function);
+    if (header != PciHeader::Device && header != PciHeader::Bridge) {
+        return PciCapabilitiesResult::Read;
+    }
+    let status: u32 =
+        pci_config_read(function, PCI_REGISTER_COMMAND) >> 16;
+    if ((status & PCI_STATUS_CAPABILITIES) == 0) {
+        return PciCapabilitiesResult::Read;
+    }
+    let mut pointer: u32 =
+        pci_config_read(function, PCI_REGISTER_CAPABILITIES) & 0xFF;
+    for step: usize in 0..<PCI_CAPABILITIES_MAX + 1 {
+        let at: u32 = pointer & 0xFC;
+        if (at == 0) { return PciCapabilitiesResult::Read; }
+        if (at < 0x40) { return pci_capabilities_refuse(capabilities); }
+        let register: {0..<64 as usize} = ((at >> 2) & 63) as usize;
+        let word: u32 = pci_config_read(function, register);
+        let id: u8 = (word & 0xFF) as u8;
+        if (id == 0xFF) { return pci_capabilities_refuse(capabilities); }
+        let index: usize = capabilities.count;
+        if (index >= PCI_CAPABILITIES_MAX) {
+            return pci_capabilities_refuse(capabilities);
+        }
+        capabilities.list[index].register = register;
+        capabilities.list[index].id = id;
+        capabilities.count = index + 1;
+        pointer = (word >> 8) & 0xFF;
+    }
+    return pci_capabilities_refuse(capabilities);
+}
+
+// ---- one function's resources ----
+
+struct PciDevice {
+    private function: PciFunction;
+    private bars: PciBars;
+    private capabilities: PciCapabilities;
+}
+
+// Read the function's BARs and its capability list. Broken leaves the BARs
+// and no capability.
+fn pci_device_read(function: &PciFunction,
+                   device: borrow uninit &mut PciDevice)
+        -> PciCapabilitiesResult
+        ensures init_fields(device) {
+    zero_fill(device);
+    device.function.window_base = function.window_base;
+    device.function.segment = function.segment;
+    device.function.bus = function.bus;
+    device.function.device = function.device;
+    device.function.function = function.function;
+    device.function.vendor = function.vendor;
+    device.function.device_id = function.device_id;
+    device.function.class_code = function.class_code;
+    device.function.revision = function.revision;
+    device.function.header = function.header;
+    pci_bars_size(function, &device.bars);
+    match pci_capabilities_read(function, &device.capabilities) {
+        PciCapabilitiesResult::Read => { return PciCapabilitiesResult::Read; }
+        PciCapabilitiesResult::Broken => {
+            return PciCapabilitiesResult::Broken;
+        }
+    }
+}
+
+fn pci_device_function(device: &PciDevice) -> PciFunction {
+    let mut function: PciFunction = {
+        device.function.window_base,
+        device.function.segment,
+        device.function.bus,
+        device.function.device,
+        device.function.function,
+        device.function.vendor,
+        device.function.device_id,
+        device.function.class_code,
+        device.function.revision,
+        device.function.header
+    };
+    return function;
+}
+
+fn pci_device_bar(device: &PciDevice, index: {0..<6 as usize}) -> PciBar {
+    return pci_bar_at(&device.bars, index);
+}
+
+fn pci_device_capability_count(device: &PciDevice) -> usize {
+    return device.capabilities.count;
+}
+
+// The capability at `index`, in the order of the list.
+fn pci_device_capability_at(device: &PciDevice, index: usize)
+        -> PciCapabilityResult {
+    if (index < device.capabilities.count && index < PCI_CAPABILITIES_MAX) {
+        let mut capability: PciCapability = {
+            device.capabilities.list[index].register,
+            device.capabilities.list[index].id
+        };
+        return PciCapabilityResult::Found(capability);
+    }
+    return PciCapabilityResult::Missing;
+}
+
+// The first capability with this id.
+fn pci_device_capability_find(device: &PciDevice, id: u8)
+        -> PciCapabilityResult {
+    for i: usize in 0..<PCI_CAPABILITIES_MAX {
+        if (i < device.capabilities.count &&
+            device.capabilities.list[i].id == id) {
+            return pci_device_capability_at(device, i);
+        }
+    }
+    return PciCapabilityResult::Missing;
+}

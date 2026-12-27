@@ -24,6 +24,10 @@ ref	_build/virtio-net-native/driver.tkb	workload_profile_interrupt_wait	fn	linux
 ref	_build/virtio-net-native/driver.tkb	workload_profile_note_network_rx	fn	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	workload_profile_note_network_tx	fn	linux_user/virtio_net_tx/support.tkb
 ref	kernel/drivers/block/device_lock.tkb	task_mutex_acquire	fn	linux_user/block_store/block_store.tkb
+ref	kernel/drivers/pci/pci.tkb	pci_config_read	fn	linux_user/pci/pci.tkb
+ref	kernel/drivers/pci/pci.tkb	pci_config_write	fn	linux_user/pci/pci.tkb
+ref	kernel/drivers/pci/pci_msi.tkb	pci_config_read	fn	linux_user/pci/pci.tkb
+ref	kernel/drivers/pci/pci_msi.tkb	pci_config_write	fn	linux_user/pci/pci.tkb
 ref	kernel/drivers/serial/platform_uart_common.tkb	uart_isr_getc	fn	linux_user/pl011_rx/platform.tkb
 ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_discard	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_ready	fn	linux_user/pl011_rx/pl011_rx.tkb
@@ -61,6 +65,12 @@ ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/locked_cell/
 ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/pl011_rx/platform.tkb
 ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/virtio_net_tx/support.tkb
 ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/xhci_regs/xhci_regs.tkb
+ref	kernel/lib/device_mmio.tkb	platform_device_map	fn	linux_user/ioapic/ioapic.tkb
+ref	kernel/lib/device_mmio.tkb	platform_device_map	fn	linux_user/pci/pci.tkb
+ref	kernel/lib/device_mmio.tkb	platform_device_read32	fn	linux_user/ioapic/ioapic.tkb
+ref	kernel/lib/device_mmio.tkb	platform_device_read32	fn	linux_user/pci/pci.tkb
+ref	kernel/lib/device_mmio.tkb	platform_device_write32	fn	linux_user/ioapic/ioapic.tkb
+ref	kernel/lib/device_mmio.tkb	platform_device_write32	fn	linux_user/pci/pci.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	linux_user/intrusive_pool/pool_lock_check.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	linux_user/virtio_net_tx/support.tkb
@@ -184,6 +194,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/int64/int64.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/intrusive_pool/intrusive_pool.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/intrusive_pool_portable/intrusive_pool_portable.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/io_span/io_span.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/ioapic/ioapic.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/ip_parse/ip_parse.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/linear_obligation/linear_obligation.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/linux_hello/linux_hello.tkb
@@ -199,6 +210,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/number/number.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/packed/packed.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/page_pool/page_pool.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/page_run/page_run.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/pci/pci.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/percpu/percpu.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/pin_placement/pin_placement.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/place_array/place_array.tkb

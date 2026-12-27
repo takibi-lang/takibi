@@ -1,0 +1,21 @@
+// The type of a device's interrupt line on AMD64 (GitHub issue #2701), apart
+// from the operations on it (ioapic.tkb), so that a file that only holds a
+// line does not reach the interrupt controller's driver. A line is a global
+// system interrupt: an input of one of the I/O APICs, numbered as ACPI does.
+//
+// Only the platform and kernel/arch make a line (irq_line_from_gsi) and read
+// its number back (irq_line_gsi), as on arm64 with a GICv2 INTID.
+//
+// Current limitations (2026-12-27):
+// - No kernel target compiles this file yet (GitHub issue #2671).
+// - An MSI or MSI-X interrupt is no IrqLine: its message names the local
+//   APIC and the vector (msi_message.tkb).
+
+struct IrqLine { private gsi: u32; }
+
+inline fn irq_line_from_gsi(gsi: u32) -> IrqLine {
+    let mut line: IrqLine = { gsi };
+    return line;
+}
+
+inline fn irq_line_gsi(line: IrqLine) -> u32 { return line.gsi; }

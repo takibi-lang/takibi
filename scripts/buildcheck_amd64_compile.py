@@ -69,11 +69,31 @@ STUBS = {
     "cpu_id": (
         ("kernel/lib/execution_model.tkb",),
         "fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }"),
+    "pci_config_read": (
+        ("kernel/drivers/pci/pci.tkb",),
+        "fn pci_config_read(function: &PciFunction, "
+        "register: {0..<1024 as usize})\n        -> u32 { return 0; }"),
+    "pci_config_write": (
+        ("kernel/drivers/pci/pci.tkb",),
+        "fn pci_config_write(function: &PciFunction, "
+        "register: {0..<1024 as usize},\n"
+        "                    value: u32) {}"),
+    "platform_device_map": (
+        ("kernel/lib/device_mmio.tkb",),
+        "fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {\n"
+        "    return DeviceMapResult::Refused;\n}"),
+    "platform_device_read32": (
+        (), "fn platform_device_read32(address: usize) -> u32 { return 0; }"),
+    "platform_device_write32": (
+        (), "fn platform_device_write32(address: usize, value: u32) {}"),
 }
 
 _LOCKS = ("mutex_irq_save", "mutex_irq_restore")
 _POOL_WAIT = ("slot_pool_wait_arm", "slot_pool_wait_finish",
               "slot_pool_wait_release")
+_PCI_CONFIG = ("pci_config_read", "pci_config_write")
+_DEVICE_MMIO = ("platform_device_map", "platform_device_read32",
+                "platform_device_write32")
 
 # File -> the stubs compiled beside it.
 COVERED = dict.fromkeys("""
@@ -81,6 +101,7 @@ kernel/benchmarks/service_space/fd_layout.tkb
 kernel/boot/acpi.tkb
 kernel/boot/fdt.tkb
 kernel/drivers/dma_fixed.tkb
+kernel/drivers/pci/pci_message.tkb
 kernel/drivers/serial/ns16550.tkb
 kernel/drivers/serial/terminal.tkb
 kernel/drivers/serial/terminal_echo_ring.tkb
@@ -160,6 +181,9 @@ COVERED.update({
     "kernel/lib/task_mutex.tkb": ("task_mutex_wake",),
     "kernel/drivers/block/block_cache.tkb": _POOL_WAIT,
     "kernel/drivers/block/block_slot.tkb": _POOL_WAIT,
+    "kernel/drivers/pci/pci.tkb": _PCI_CONFIG,
+    "kernel/drivers/pci/pci_msi.tkb": _PCI_CONFIG + _DEVICE_MMIO,
+    "kernel/lib/device_mmio.tkb": _DEVICE_MMIO,
     "kernel/drivers/block/device_lock.tkb":
         ("task_mutex_wake", "task_mutex_acquire"),
     "kernel/printk/console_lock.tkb": _LOCKS + ("counter_read", "cpu_id"),

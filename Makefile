@@ -446,6 +446,9 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # - boot/acpi.tkb and lib/boot_hardware.tkb: the #2672 ACPI reader and the
 #   facts it fills, with no kernel caller until the x86 boot (#2671);
 #   linux_user/acpi drives them;
+# - drivers/pci/, lib/device_mmio.tkb and arch/amd64/: the #2701 PCI, MSI and
+#   I/O APIC code, with no kernel caller until the x86 boot (#2671);
+#   linux_user/pci and linux_user/ioapic drive them;
 # - lib/freelist.tkb: generic API the slotmap generics call, driven whole by
 #   linux_user;
 # - lib/task_mutex.tkb: linux_user/spinlock drives init and is_held, which
@@ -502,6 +505,13 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/lib/wait_queue.tkb \
 	kernel/boot/acpi.tkb \
 	kernel/lib/boot_hardware.tkb \
+	kernel/lib/device_mmio.tkb \
+	kernel/drivers/pci/pci.tkb \
+	kernel/drivers/pci/pci_message.tkb \
+	kernel/drivers/pci/pci_msi.tkb \
+	kernel/arch/amd64/kernel/ioapic.tkb \
+	kernel/arch/amd64/kernel/irq_line_id.tkb \
+	kernel/arch/amd64/kernel/msi_message.tkb \
 	kernel/tests/rpi5/gem_tx/fixture.tkb \
 	kernel/tests/rpi5/gem_tx/irq_fixture.tkb \
 	kernel/tests/qemu/invariant_stop/fixture.tkb \
@@ -813,7 +823,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
                              callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice range_words slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
-                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once claim_cell guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot protocol_live region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg aggregate_align struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck amd64_exception_frame acpi
+                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once claim_cell guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot protocol_live region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg aggregate_align struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck amd64_exception_frame acpi pci ioapic
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
 # operations on stdin). It is built with the others, outside the loop below.
@@ -937,6 +947,10 @@ $(LINUX_USER_BUILD_DIR)/acpi_fixture.bin: scripts/make_acpi_fixture.py | $(LINUX
 	python3 scripts/make_acpi_fixture.py $@
 
 $(LINUX_USER_DIR)/acpi/acpi_exe.o: $(LINUX_USER_BUILD_DIR)/acpi_fixture.bin
+
+# GitHub issue #2701: the AMD64 I/O APIC driver, run against fake
+# controllers; a host test of an arch file, built with that arch dir.
+$(LINUX_USER_DIR)/ioapic/ioapic_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
 
 # GitHub issues #1671, #1959: the riscv DTB readers (timebase, harts, PLIC S
 # context). A host test of an arch file builds with that arch dir and `use`s

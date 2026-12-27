@@ -1,0 +1,87 @@
+// Registers that a device put at a physical address: a PCI BAR, the I/O APIC
+// (GitHub issue #2701). A driver opens a window on such a range and reaches
+// only inside it. The platform decides whether the range may be mapped, and
+// implements the three platform_device_* functions below.
+//
+// The range comes from the device or from firmware, so it is untrusted. The
+// window holds the size the driver asked for, and no access goes outside it.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - No kernel target compiles this file yet, and no platform implements the
+//   three functions (the x86 boot path is GitHub issue #2671). linux_user/pci
+//   and linux_user/ioapic are the callers, with fake devices.
+// - Nothing stops another file from calling platform_device_read32 or
+//   platform_device_write32 itself. A kernel link that compiles this file
+//   should list them in scripts/allowed_callers.tsv.
+// - A window is never closed, and two windows may overlap.
+// - Trusted: the platform refuses a range that is not device registers (RAM
+//   above all), and maps what it accepts uncached.
+
+// Map [base, base + bytes) of physical addresses for 32-bit accesses.
+must_use variant DeviceMapResult {
+    Refused;
+    Mapped(usize);
+}
+
+fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult;
+// An access at a mapped address, or at an offset inside what was mapped with
+// it.
+fn platform_device_read32(address: usize) -> u32;
+fn platform_device_write32(address: usize, value: u32);
+
+struct DeviceWindow {
+    private address: usize;
+    private bytes: usize;
+}
+
+must_use variant DeviceWindowResult {
+    Refused;
+    Opened(DeviceWindow);
+}
+
+// An access outside the window is not made.
+must_use variant DeviceWord {
+    Outside;
+    Word(u32);
+}
+
+variant DeviceStore {
+    Outside;
+    Stored;
+}
+
+fn device_window_open(base: u64, bytes: u64) -> DeviceWindowResult {
+    if (base == 0 || bytes == 0 || base > ~(0 as u64) - bytes) {
+        return DeviceWindowResult::Refused;
+    }
+    match platform_device_map(base, bytes) {
+        DeviceMapResult::Refused => { return DeviceWindowResult::Refused; }
+        DeviceMapResult::Mapped(address) => {
+            let mut window: DeviceWindow = { address, bytes as usize };
+            return DeviceWindowResult::Opened(window);
+        }
+    }
+}
+
+// Whether the 32-bit word at `offset` lies in the window, aligned.
+private fn device_window_holds(window: &DeviceWindow, offset: usize) -> bool {
+    return (offset & 3) == 0 && window.bytes >= 4 &&
+        offset <= window.bytes - 4;
+}
+
+fn device_window_read(window: &DeviceWindow, offset: usize) -> DeviceWord {
+    if (device_window_holds(window, offset) == false) {
+        return DeviceWord::Outside;
+    }
+    return DeviceWord::Word(platform_device_read32(window.address + offset));
+}
+
+fn device_window_write(window: &DeviceWindow, offset: usize, value: u32)
+        -> DeviceStore {
+    if (device_window_holds(window, offset) == false) {
+        return DeviceStore::Outside;
+    }
+    platform_device_write32(window.address + offset, value);
+    return DeviceStore::Stored;
+}
