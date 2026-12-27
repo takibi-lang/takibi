@@ -310,6 +310,15 @@ struct TcpConnection {
     // the wrong entry. Every injection resets it, and nothing outside the
     // deliberate-drop tests reads it.
     injected_data_entry: usize;
+}
+
+// The pooled record. GitHub issue #2135: what the connection lock protects
+// (TcpConnection) is apart from the lock and from the words that are used
+// without it, because tcp_connection_of lends `&mut` to the former while
+// other CPUs spin on the lock and read the words. The frame links stay here:
+// a struct that holds a Place cannot be a field of another. Zeroed on
+// allocation.
+struct TcpRecord {
     // Step 5: the frame owners (three until #835 removed the inetd
     // response frame; tx and rx remain), which step 4 had to keep in a
     // separate private array (ConnectionFrames) because a global holding
@@ -346,6 +355,8 @@ struct TcpConnection {
     private tx: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]);
     private rx: Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]);
     private retained_rx: Place(TcpRetainedPacket[0]);
+    // Under `lock`; reached through tcp_connection_of.
+    private conn: TcpConnection;
 }
 
 // Issue #189: TCP connections have dynamic lifetimes. Callers receive a
@@ -369,7 +380,7 @@ struct TcpConnection {
 // is the slot's index in its pool now, `pool` the pool's identity; the
 // generation the fd table keeps is checked when the pin is taken.
 linear struct TcpConnectionOwner[pool: addr, connection: usize] {
-    private pin: RegionPin(TcpConnection)[pool, connection];
+    private pin: RegionPin(TcpRecord)[pool, connection];
 }
 
 must_use variant TcpConnectionAllocResult {
@@ -405,14 +416,14 @@ must_use variant TcpConnectionTryTakeResult {
 // `put` is a drop, `Conflict` is unreachable, and TcpConnectionValue,
 // TcpConnectionStore, TcpConnectionGuard, tcp_connection_lock/_unlock and
 // TcpConnectionPutResult are deleted rather than ported.
-private let mut tcp_connection_pool: RegionPool(TcpConnection);
+private let mut tcp_connection_pool: RegionPool(TcpRecord);
 
 // One page per chunk: a connection is a few hundred bytes.
 const TCP_CONNECTION_CHUNK_PAGES: usize = 1;
 
 private fn tcp_connection_pool_lock(
-        pool: &RegionPool(TcpConnection) @ conns)
-        -> RegionPoolGuard(TcpConnection)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
+        pool: &RegionPool(TcpRecord) @ conns)
+        -> RegionPoolGuard(TcpRecord)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
           lock_guard_40_tcp_connection_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::TcpConnection); }
@@ -420,7 +431,7 @@ private fn tcp_connection_pool_lock(
 }
 
 private fn tcp_connection_pool_unlock(
-        guard: sink RegionPoolGuard(TcpConnection)[conns]) {
+        guard: sink RegionPoolGuard(TcpRecord)[conns]) {
     mutex_irq_restore(region_pool_unlock_saved(guard));
 }
 
@@ -436,7 +447,7 @@ fn kernel_tcp_ddb_connection_pending() -> NetPendingState !{unsafe} {
         return NetPendingState::Unknown;
     }
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
-    let mut cursor: RegionHandle(TcpConnection) =
+    let mut cursor: RegionHandle(TcpRecord) =
         region_handle_from(guard, 0, 0);
     let mut probes: usize = 0;
     let mut busy: bool = false;
@@ -444,14 +455,15 @@ fn kernel_tcp_ddb_connection_pending() -> NetPendingState !{unsafe} {
     let mut found: bool = false;
     while (walking && probes < TCP_DDB_CONNECTION_PROBE_BUDGET) {
         match region_pool_next(guard, cursor) {
-            RegionNext(TcpConnection)::End => { walking = false; }
-            RegionNext(TcpConnection)::Next(handle) => {
+            RegionNext(TcpRecord)::End => { walking = false; }
+            RegionNext(TcpRecord)::Next(handle) => {
                 cursor = handle;
                 match region_pin(guard, handle) {
-                    RegionPinned(TcpConnection)::Stale => {}
-                    RegionPinned(TcpConnection)::Pinned(pin) => {
-                        let conn: &mut TcpConnection = region_pin_record(pin);
-                        if (task_mutex_is_held(&conn.lock)) {
+                    RegionPinned(TcpRecord)::Stale => {}
+                    RegionPinned(TcpRecord)::Pinned(pin) => {
+                        let record: &mut TcpRecord = region_pin_record(pin);
+                        let conn: &TcpConnection = &record.conn;
+                        if (task_mutex_is_held(&record.lock)) {
                             busy = true;
                         } else if (conn.connection_open &&
                                 conn.socket_buffer_offset < conn.socket_buffer_length) {
@@ -461,8 +473,8 @@ fn kernel_tcp_ddb_connection_pending() -> NetPendingState !{unsafe} {
                         // Every core is stopped, so no retire can be in
                         // flight: this is never the last pin.
                         match region_unpin(pin) {
-                            RegionUnpin(TcpConnection)::Unpinned => {}
-                            RegionUnpin(TcpConnection)::Last(slot) => {
+                            RegionUnpin(TcpRecord)::Unpinned => {}
+                            RegionUnpin(TcpRecord)::Last(slot) => {
                                 region_slot_abandon(slot);
                             }
                         }
@@ -890,7 +902,7 @@ private fn tcp_rx_empty(storage: sink RegionSlot(NetFrame)[p, k]) -> TcpRxPacket
     return packet;
 }
 
-fn tcp_connection_frames_acquire(conn: borrow &mut TcpConnection) -> bool !{unsafe} {
+private fn tcp_connection_frames_acquire(conn: borrow &mut TcpRecord) -> bool !{unsafe} {
     task_mutex_init(&conn.frames_mutex);
     let (tx, tx_taken) = tcp_frame_take();
     if (tx_taken == false) {
@@ -939,7 +951,7 @@ fn tcp_frame_release_displaced(link: Place(exists p: addr. exists k: usize. Regi
     }
 }
 
-fn tcp_connection_frames_release(conn: borrow &mut TcpConnection) !{unsafe} {
+private fn tcp_connection_frames_release(conn: borrow &mut TcpRecord) !{unsafe} {
     let tx_guard = tcp_frame_lock(&conn.frames_mutex);
     let held_tx: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) = place_take(
         tx_guard, &conn.frames_mutex, conn.tx);
@@ -962,7 +974,7 @@ fn tcp_connection_frames_release(conn: borrow &mut TcpConnection) !{unsafe} {
 // The connection owner keeps the connection locked across the exchange.
 fn tcp_connection_frame_hold(owner: borrow TcpConnectionOwner[connection_pool, connection])
         -> Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) !{unsafe} {
-    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let held = place_take(guard, &conn.frames_mutex, conn.tx);
     tcp_frame_unlock(guard, &conn.frames_mutex);
@@ -971,7 +983,7 @@ fn tcp_connection_frame_hold(owner: borrow TcpConnectionOwner[connection_pool, c
 
 fn tcp_connection_frame_unhold(owner: borrow TcpConnectionOwner[connection_pool, connection],
                                frame: sink RegionSlot(NetFrame)[p, k]) !{unsafe} {
-    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let displaced = place_put(guard, &conn.frames_mutex, conn.tx, frame);
     tcp_frame_unlock(guard, &conn.frames_mutex);
@@ -990,7 +1002,7 @@ private fn tcp_rx_release(held: Place(exists p: addr. exists k: usize. TcpRxPack
 
 private fn tcp_rx_take(owner: borrow TcpConnectionOwner[connection_pool, connection])
         -> Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]) !{unsafe} {
-    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let held = place_take(guard, &conn.frames_mutex, conn.rx);
     tcp_frame_unlock(guard, &conn.frames_mutex);
@@ -999,14 +1011,14 @@ private fn tcp_rx_take(owner: borrow TcpConnectionOwner[connection_pool, connect
 
 private fn tcp_rx_put(owner: borrow TcpConnectionOwner[connection_pool, connection],
                       packet: sink TcpRxPacket[p, k]) !{unsafe} {
-    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let displaced = place_put(guard, &conn.frames_mutex, conn.rx, packet);
     tcp_frame_unlock(guard, &conn.frames_mutex);
     tcp_rx_release(displaced);
 }
 
-private fn tcp_retained_take(conn: borrow &mut TcpConnection)
+private fn tcp_retained_take(conn: borrow &mut TcpRecord)
         -> Place(TcpRetainedPacket[0]) !{unsafe} {
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let packet = place_take(guard, &conn.frames_mutex, conn.retained_rx);
@@ -1022,7 +1034,7 @@ private fn tcp_retained_discard(packet: sink TcpRetainedPacket[0]) {
     }
 }
 
-private fn tcp_retained_put(conn: borrow &mut TcpConnection, packet: sink TcpRetainedPacket[0])
+private fn tcp_retained_put(conn: borrow &mut TcpRecord, packet: sink TcpRetainedPacket[0])
         !{unsafe} {
     let guard = tcp_frame_lock(&conn.frames_mutex);
     let displaced = place_put(guard, &conn.frames_mutex, conn.retained_rx, packet);
@@ -1076,7 +1088,7 @@ fn tcp_connection_frame_read(
         owner: borrow TcpConnectionOwner[connection_pool, connection],
         range: borrow UserWriteRange[process],
                              offset: usize, count: usize) -> UserWriteResult !{unsafe} {
-    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let conn: &mut TcpRecord = tcp_connection_record(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
     match place_take(guard, &conn.frames_mutex, conn.retained_rx) {
         Place::Empty => {
@@ -1175,7 +1187,7 @@ fn tcp_frame_missing() {
 
 // Unsafe: the caller shows that it has just taken the lock of the connection that
 // `pin` holds, and that no other owner of it lives.
-unsafe fn tcp_connection_owner_new(pin: sink RegionPin(TcpConnection)[p, k])
+unsafe fn tcp_connection_owner_new(pin: sink RegionPin(TcpRecord)[p, k])
         -> TcpConnectionOwner[p, k] !{unsafe, lock_guard_30_connection} {
     // The caller's condition.
     let mut owner: TcpConnectionOwner[p, k] = unsafe { { pin } };
@@ -1186,8 +1198,8 @@ unsafe fn tcp_connection_owner_new(pin: sink RegionPin(TcpConnection)[p, k])
 // the one place that publishes the readiness word: still under the lock,
 // which the caller releases next.
 private fn tcp_connection_owner_release(owner: sink TcpConnectionOwner[p, k])
-        -> RegionPin(TcpConnection)[p, k] !{unsafe} {
-    tcp_connection_ready_publish(tcp_connection_of(owner));
+        -> RegionPin(TcpRecord)[p, k] !{unsafe} {
+    tcp_connection_ready_publish(region_pin_record(owner.pin));
     return owner.pin;
 }
 
@@ -1195,28 +1207,34 @@ private fn tcp_connection_owner_release(owner: sink TcpConnectionOwner[p, k])
 // to find missing, and it dies with the borrow of the owner.
 fn tcp_connection_of(owner: borrow TcpConnectionOwner[p, connection])
         -> &mut TcpConnection @ connection !{unsafe} {
+    return &region_pin_record(owner.pin).conn;
+}
+
+// The record, for the frame links alone: nothing keeps this borrow.
+private fn tcp_connection_record(owner: borrow TcpConnectionOwner[p, connection])
+        -> &mut TcpRecord @ connection !{unsafe} {
     return region_pin_record(owner.pin);
 }
 
 // Give up a pin. The last pin of a freed connection gives its slot back
 // to the pool here.
-private fn tcp_connection_unpin(pin: sink RegionPin(TcpConnection)[p, k])
+private fn tcp_connection_unpin(pin: sink RegionPin(TcpRecord)[p, k])
         !{unsafe} {
     match region_unpin(pin) {
-        RegionUnpin(TcpConnection)::Unpinned => {}
-        RegionUnpin(TcpConnection)::Last(slot) => { tcp_connection_slot_free(slot); }
+        RegionUnpin(TcpRecord)::Unpinned => {}
+        RegionUnpin(TcpRecord)::Last(slot) => { tcp_connection_slot_free(slot); }
     }
 }
 
-private fn tcp_connection_slot_free(slot: sink RegionSlot(TcpConnection)[p, k])
+private fn tcp_connection_slot_free(slot: sink RegionSlot(TcpRecord)[p, k])
         !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     match region_slot_adopt(guard, slot) {
-        RegionAdopt(TcpConnection)::Foreign(stray) => {
+        RegionAdopt(TcpRecord)::Foreign(stray) => {
             kernel_boot_log("tcp: a freed connection is not this pool's\n");
             region_slot_abandon(stray);
         }
-        RegionAdopt(TcpConnection)::Adopted(mine) => {
+        RegionAdopt(TcpRecord)::Adopted(mine) => {
             region_free(guard, mine);
             tcp_connection_pool_return_empty(guard);
         }
@@ -1224,15 +1242,15 @@ private fn tcp_connection_slot_free(slot: sink RegionSlot(TcpConnection)[p, k])
     tcp_connection_pool_unlock(guard);
 }
 
-private fn tcp_connection_slot_free(slot: sink RegionReleaseSlot(TcpConnection)[p, k])
+private fn tcp_connection_slot_free(slot: sink RegionReleaseSlot(TcpRecord)[p, k])
         !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     match region_slot_adopt(guard, slot) {
-        RegionReleaseAdopt(TcpConnection)::Foreign(stray) => {
+        RegionReleaseAdopt(TcpRecord)::Foreign(stray) => {
             kernel_boot_log("tcp: a freed connection is not this pool's\n");
             region_slot_abandon(stray);
         }
-        RegionReleaseAdopt(TcpConnection)::Adopted(mine) => {
+        RegionReleaseAdopt(TcpRecord)::Adopted(mine) => {
             region_free(guard, mine);
             tcp_connection_pool_return_empty(guard);
         }
@@ -1241,12 +1259,12 @@ private fn tcp_connection_slot_free(slot: sink RegionReleaseSlot(TcpConnection)[
 }
 
 private fn tcp_connection_pool_return_empty(
-        guard: borrow RegionPoolGuard(TcpConnection)[conns]) !{unsafe} {
+        guard: borrow RegionPoolGuard(TcpRecord)[conns]) !{unsafe} {
     let mut more: bool = true;
     while (more) {
         match region_pool_shrink(guard) {
-            RegionShrink(TcpConnection)::Nothing => { more = false; }
-            RegionShrink(TcpConnection)::Chunk(bytes) => {
+            RegionShrink(TcpRecord)::Nothing => { more = false; }
+            RegionShrink(TcpRecord)::Chunk(bytes) => {
                 page_run_release_region(bytes);
             }
         }
@@ -1255,11 +1273,11 @@ private fn tcp_connection_pool_return_empty(
 
 // A pin on the connection an (address, generation) pair names, or Stale.
 // The pool lock is held only for the check; the pin outlives it.
-private fn tcp_connection_pin(pool: &RegionPool(TcpConnection) @ conns,
+private fn tcp_connection_pin(pool: &RegionPool(TcpRecord) @ conns,
                               address: usize, generation: usize)
-        -> RegionPinned(TcpConnection)[conns] !{unsafe} {
+        -> RegionPinned(TcpRecord)[conns] !{unsafe} {
     let guard = tcp_connection_pool_lock(pool);
-    let mut handle: RegionHandle(TcpConnection) =
+    let mut handle: RegionHandle(TcpRecord) =
         region_handle_from(guard, address, generation);
     let pinned = region_pin(guard, handle);
     tcp_connection_pool_unlock(guard);
@@ -1306,8 +1324,8 @@ fn tcp_connection_free_first_live(ready: borrow NetRxCanAcquire[net]) -> bool !{
     let first = region_pool_next(guard, region_handle_from(guard, 0, 0));
     tcp_connection_pool_unlock(guard);
     match first {
-        RegionNext(TcpConnection)::End => { return false; }
-        RegionNext(TcpConnection)::Next(handle) => {
+        RegionNext(TcpRecord)::End => { return false; }
+        RegionNext(TcpRecord)::Next(handle) => {
             match tcp_connection_take(region_handle_address(handle),
                                       region_handle_generation(handle)) {
                 // Freed by someone else in between: the next walk moves on.
@@ -1409,7 +1427,8 @@ const TCP_READY_WRITE_MASK: usize = 12;
 // "not ready": the mask always carries it, so a scan for it returns at once
 // and an old word can only leave POLLHUP or POLLERR out of that answer; the
 // write then reports the error.
-private fn tcp_connection_ready_publish(conn: borrow &mut TcpConnection) {
+private fn tcp_connection_ready_publish(record: borrow &mut TcpRecord) {
+    let conn: &mut TcpConnection = &record.conn;
     let mut state: usize = 0;
     match tcp_connection_read_ready(conn) {
         TcpReadReady::Eof => {}
@@ -1422,7 +1441,7 @@ private fn tcp_connection_ready_publish(conn: borrow &mut TcpConnection) {
         TcpWriteReady::Open => { state = state | TCP_READY_WRITE_OPEN; }
         TcpWriteReady::Reset => { state = state | TCP_READY_WRITE_RESET; }
     }
-    atomic_word_store(&conn.ready_state, state);
+    atomic_word_store(&record.ready_state, state);
 }
 
 private fn tcp_ready_state_read(state: usize) -> TcpReadReady {
@@ -1450,10 +1469,10 @@ fn tcp_connection_ready_hint(address: usize, generation: usize)
         -> (TcpReadReady, TcpWriteReady) !{unsafe} {
     let pinned = tcp_connection_pin(&tcp_connection_pool, address, generation);
     match pinned {
-        RegionPinned(TcpConnection)::Stale => {
+        RegionPinned(TcpRecord)::Stale => {
             return (tcp_gone_read_ready(), tcp_gone_write_ready());
         }
-        RegionPinned(TcpConnection)::Pinned(pin) => {
+        RegionPinned(TcpRecord)::Pinned(pin) => {
             let state: usize = atomic_word_load(&region_pin_record(pin).ready_state);
             tcp_connection_unpin(pin);
             return (tcp_ready_state_read(state), tcp_ready_state_write(state));
@@ -1478,21 +1497,21 @@ fn tcp_any_connection_live() -> bool !{unsafe} {
 #[test_only]
 private fn tcp_any_connection_where(open_only: bool) -> bool !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
-    let mut cursor: RegionHandle(TcpConnection) = region_handle_from(guard, 0, 0);
+    let mut cursor: RegionHandle(TcpRecord) = region_handle_from(guard, 0, 0);
     let mut open: bool = false;
     let mut walking: bool = true;
     while (walking) {
         match region_pool_next(guard, cursor) {
-            RegionNext(TcpConnection)::End => { walking = false; }
-            RegionNext(TcpConnection)::Next(handle) => {
+            RegionNext(TcpRecord)::End => { walking = false; }
+            RegionNext(TcpRecord)::Next(handle) => {
                 cursor = handle;
                 match region_pin(guard, handle) {
-                    RegionPinned(TcpConnection)::Stale => {}
-                    RegionPinned(TcpConnection)::Pinned(pin) => {
+                    RegionPinned(TcpRecord)::Stale => {}
+                    RegionPinned(TcpRecord)::Pinned(pin) => {
                         let mut record_live: bool =
-                            region_pin_record(pin).connection_open;
+                            region_pin_record(pin).conn.connection_open;
                         if (open_only == false) {
-                            record_live = region_pin_record(pin).retired == false;
+                            record_live = region_pin_record(pin).conn.retired == false;
                         }
                         if (record_live) {
                             open = true;
@@ -1502,8 +1521,8 @@ private fn tcp_any_connection_where(open_only: bool) -> bool !{unsafe} {
                         // (that takes this lock), but a Last can still
                         // come back: give it up after the lock.
                         match region_unpin(pin) {
-                            RegionUnpin(TcpConnection)::Unpinned => {}
-                            RegionUnpin(TcpConnection)::Last(slot) => {
+                            RegionUnpin(TcpRecord)::Unpinned => {}
+                            RegionUnpin(TcpRecord)::Last(slot) => {
                                 tcp_connection_pool_unlock(guard);
                                 tcp_connection_slot_free(slot);
                                 return open;
@@ -1527,19 +1546,19 @@ fn tcp_connection_drain_all(ready: borrow NetRxCanAcquire[net]) !{unsafe} {
 
 // One page for the pool, or false when the page allocator is empty.
 private fn tcp_connection_pool_grow(
-        guard: borrow RegionPoolGuard(TcpConnection)[conns]) -> bool !{unsafe} {
+        guard: borrow RegionPoolGuard(TcpRecord)[conns]) -> bool !{unsafe} {
     match page_alloc_contiguous(TCP_CONNECTION_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {
             let RegionBytes::Assumed(chunk) =
                 page_run_into_region(run_owner) else {};
             match region_pool_grow(guard, chunk, TCP_CONNECTION_CHUNK_PAGES * PAGE_SIZE) {
-                RegionGrow(TcpConnection)::Grown => { return true; }
-                RegionGrow(TcpConnection)::TooSmall(back) => {
+                RegionGrow(TcpRecord)::Grown => { return true; }
+                RegionGrow(TcpRecord)::TooSmall(back) => {
                     page_run_release_region(back);
                     return false;
                 }
-                RegionGrow(TcpConnection)::Misaligned(back) => {
+                RegionGrow(TcpRecord)::Misaligned(back) => {
                     page_run_release_region(back);
                     return false;
                 }
@@ -1557,21 +1576,21 @@ private fn tcp_connection_pool_grow(
 fn tcp_connection_alloc() -> TcpConnectionAllocResult !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     match region_alloc(guard) {
-        RegionPoolAlloc(TcpConnection)::Allocated(slot) => {
+        RegionPoolAlloc(TcpRecord)::Allocated(slot) => {
             tcp_connection_pool_unlock(guard);
             return tcp_connection_open_slot(&tcp_connection_pool, slot);
         }
-        RegionPoolAlloc(TcpConnection)::Exhausted => { tcp_connection_pool_unlock(guard); return TcpConnectionAllocResult::Full; }
-        RegionPoolAlloc(TcpConnection)::Full => {}
+        RegionPoolAlloc(TcpRecord)::Exhausted => { tcp_connection_pool_unlock(guard); return TcpConnectionAllocResult::Full; }
+        RegionPoolAlloc(TcpRecord)::Full => {}
     }
     if (tcp_connection_pool_grow(guard)) {
         match region_alloc(guard) {
-            RegionPoolAlloc(TcpConnection)::Allocated(slot) => {
+            RegionPoolAlloc(TcpRecord)::Allocated(slot) => {
                 tcp_connection_pool_unlock(guard);
                 return tcp_connection_open_slot(&tcp_connection_pool, slot);
             }
-            RegionPoolAlloc(TcpConnection)::Exhausted => { tcp_connection_pool_unlock(guard); return TcpConnectionAllocResult::Full; }
-            RegionPoolAlloc(TcpConnection)::Full => {}
+            RegionPoolAlloc(TcpRecord)::Exhausted => { tcp_connection_pool_unlock(guard); return TcpConnectionAllocResult::Full; }
+            RegionPoolAlloc(TcpRecord)::Full => {}
         }
     }
     tcp_connection_pool_unlock(guard);
@@ -1582,29 +1601,29 @@ fn tcp_connection_alloc() -> TcpConnectionAllocResult !{unsafe} {
 
 // A fresh slot made into a connection with its frames, published and
 // pinned for its first owner.
-private fn tcp_connection_open_slot(pool: &RegionPool(TcpConnection) @ conns,
-                                    slot: sink RegionSlot(TcpConnection)[conns, k])
+private fn tcp_connection_open_slot(pool: &RegionPool(TcpRecord) @ conns,
+                                    slot: sink RegionSlot(TcpRecord)[conns, k])
         -> TcpConnectionAllocResult !{unsafe} {
     // Zeroed: a recycled slot holds its last occupant, the frame links are
     // stable owner storage whose empty state is a zero tag (#369), and a
     // zero TaskMutex is a free one.
     region_slot_zero(slot);
-    let conn: &mut TcpConnection = region_slot_record(slot);
-    conn.self_address = region_slot_address(slot);
-    conn.state = ConnState::Listen;
-    conn.local_port = TCP_ECHO_PORT;
-    if (tcp_connection_frames_acquire(conn) == false) {
+    let record: &mut TcpRecord = region_slot_record(slot);
+    record.conn.self_address = region_slot_address(slot);
+    record.conn.state = ConnState::Listen;
+    record.conn.local_port = TCP_ECHO_PORT;
+    if (tcp_connection_frames_acquire(record) == false) {
         tcp_connection_slot_free(slot);
         return TcpConnectionAllocResult::Full;
     }
     // Published (Live, with a generation) and pinned for the new owner in
     // one hold of the pool lock: nothing can see the handle in between.
     let opening = tcp_connection_pool_lock(pool);
-    let mut handle: RegionHandle(TcpConnection) = region_give(opening, slot);
+    let mut handle: RegionHandle(TcpRecord) = region_give(opening, slot);
     let pinned = region_pin(opening, handle);
     tcp_connection_pool_unlock(opening);
-    let RegionPinned(TcpConnection)::Pinned(pin) = pinned else {
-        RegionPinned(TcpConnection)::Stale => {
+    let RegionPinned(TcpRecord)::Pinned(pin) = pinned else {
+        RegionPinned(TcpRecord)::Stale => {
             kernel_boot_log("tcp: a new connection could not be pinned\n");
             return TcpConnectionAllocResult::Full;
         }
@@ -1628,7 +1647,7 @@ fn tcp_connection_identity(owner: borrow TcpConnectionOwner[p, connection])
     return region_pin_generation(owner.pin);
 }
 
-private fn tcp_connection_wait_key(pin: borrow RegionPin(TcpConnection)[p, k])
+private fn tcp_connection_wait_key(pin: borrow RegionPin(TcpRecord)[p, k])
         -> TaskMutexWaitKey !{unsafe} {
     let mut key: TaskMutexWaitKey = {
         TaskMutexWaitDomain::TcpConnection, region_pin_address(pin), region_pin_generation(pin)
@@ -1636,7 +1655,7 @@ private fn tcp_connection_wait_key(pin: borrow RegionPin(TcpConnection)[p, k])
     return key;
 }
 
-private fn tcp_connection_unlock(pin: borrow RegionPin(TcpConnection)[p, k]) !{unsafe} {
+private fn tcp_connection_unlock(pin: borrow RegionPin(TcpRecord)[p, k]) !{unsafe} {
     let record = region_pin_record(pin);
     task_mutex_release(&record.lock);
     // The release followed by this acquire load pairs with the waiter's
@@ -1669,14 +1688,14 @@ fn tcp_connection_put(owner: sink TcpConnectionOwner[p, connection])
 // free holds the connection lock and then takes the pool lock.
 fn tcp_connection_take(slot_value: usize, generation: usize)
         -> TcpConnectionTakeResult !{unsafe} {
-    let RegionPinned(TcpConnection)::Pinned(pin) =
+    let RegionPinned(TcpRecord)::Pinned(pin) =
             tcp_connection_pin(&tcp_connection_pool, slot_value, generation) else {
-        RegionPinned(TcpConnection)::Stale => {
+        RegionPinned(TcpRecord)::Stale => {
             return TcpConnectionTakeResult::Missing;
         }
     };
     task_mutex_acquire(&region_pin_record(pin).lock);
-    if (region_pin_record(pin).retired) {
+    if (region_pin_record(pin).conn.retired) {
         tcp_connection_unlock(pin);
         tcp_connection_unpin(pin);
         return TcpConnectionTakeResult::Missing;
@@ -1687,17 +1706,17 @@ fn tcp_connection_take(slot_value: usize, generation: usize)
 
 must_use variant TcpConnectionPinnedTry[pool: addr, connection: usize] {
     Missing;
-    Busy(RegionPin(TcpConnection)[pool, connection]);
+    Busy(RegionPin(TcpRecord)[pool, connection]);
     Ready(TcpConnectionOwner[pool, connection]);
 }
 
 // Busy retains the original generation but no connection lock.
-private fn tcp_connection_try_take_pinned(pin: sink RegionPin(TcpConnection)[p, k])
+private fn tcp_connection_try_take_pinned(pin: sink RegionPin(TcpRecord)[p, k])
         -> TcpConnectionPinnedTry[p, k] !{unsafe} {
     if (task_mutex_trylock(&region_pin_record(pin).lock) == false) {
         return TcpConnectionPinnedTry::Busy(pin);
     }
-    if (region_pin_record(pin).retired) {
+    if (region_pin_record(pin).conn.retired) {
         tcp_connection_unlock(pin);
         tcp_connection_unpin(pin);
         return TcpConnectionPinnedTry::Missing;
@@ -1708,15 +1727,15 @@ private fn tcp_connection_try_take_pinned(pin: sink RegionPin(TcpConnection)[p, 
 
 must_use variant TcpConnectionFirstTry {
     Missing;
-    Busy(exists pool: addr. exists connection: usize. RegionPin(TcpConnection)[pool, connection]);
+    Busy(exists pool: addr. exists connection: usize. RegionPin(TcpRecord)[pool, connection]);
     Ready(exists pool: addr. exists connection: usize. TcpConnectionOwner[pool, connection]);
 }
 
 fn tcp_connection_first_try(slot_value: usize, generation: usize)
         -> TcpConnectionFirstTry !{unsafe} {
-    let RegionPinned(TcpConnection)::Pinned(initial) =
+    let RegionPinned(TcpRecord)::Pinned(initial) =
             tcp_connection_pin(&tcp_connection_pool, slot_value, generation) else {
-        RegionPinned(TcpConnection)::Stale => { return TcpConnectionFirstTry::Missing; }
+        RegionPinned(TcpRecord)::Stale => { return TcpConnectionFirstTry::Missing; }
     };
     match tcp_connection_try_take_pinned(initial) {
         TcpConnectionPinnedTry::Missing => { return TcpConnectionFirstTry::Missing; }
@@ -1725,14 +1744,14 @@ fn tcp_connection_first_try(slot_value: usize, generation: usize)
     }
 }
 
-fn tcp_connection_abandon_wait_pin(pin: sink RegionPin(TcpConnection)[p, k]) !{unsafe} {
+fn tcp_connection_abandon_wait_pin(pin: sink RegionPin(TcpRecord)[p, k]) !{unsafe} {
     tcp_connection_unpin(pin);
 }
 
-fn tcp_connection_take_parked(initial: sink RegionPin(TcpConnection)[p, k],
+fn tcp_connection_take_parked(initial: sink RegionPin(TcpRecord)[p, k],
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
         -> TcpConnectionTakeResult !{unsafe, may_block, requires_irq_unmasked} {
-    let mut pin: RegionPin(TcpConnection)[p, k] = initial;
+    let mut pin: RegionPin(TcpRecord)[p, k] = initial;
     let mut key: TaskMutexWaitKey = tcp_connection_wait_key(pin);
     while (kernel_process_ext2_keyed_wait_prepare(original, key)) {
         atomic_word_store(&region_pin_record(pin).lock_wait_pending, 1);
@@ -1765,12 +1784,12 @@ must_use variant TcpReservedTake {
     RegistrationRefused;
 }
 
-fn tcp_connection_take_parked_reserved(initial: sink RegionPin(TcpConnection)[p, k],
+fn tcp_connection_take_parked_reserved(initial: sink RegionPin(TcpRecord)[p, k],
         reserved: borrow CloseContinuationReserved[process, storage],
         words: borrow &mut CloseContinuationStorage @ storage,
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
         -> TcpReservedTake !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
-    let mut pin: RegionPin(TcpConnection)[p, k] = initial;
+    let mut pin: RegionPin(TcpRecord)[p, k] = initial;
     let mut key: TaskMutexWaitKey = tcp_connection_wait_key(pin);
     while (kernel_process_ext2_keyed_wait_prepare(original, key)) {
         atomic_word_store(&region_pin_record(pin).lock_wait_pending, 1);
@@ -1799,9 +1818,9 @@ fn tcp_connection_take_parked_reserved(initial: sink RegionPin(TcpConnection)[p,
 // entry nonblocking and drop the temporary pin on Busy as before.
 fn tcp_connection_try_take(slot_value: usize, generation: usize)
         -> TcpConnectionTryTakeResult !{unsafe} {
-    let RegionPinned(TcpConnection)::Pinned(pin) =
+    let RegionPinned(TcpRecord)::Pinned(pin) =
             tcp_connection_pin(&tcp_connection_pool, slot_value, generation) else {
-        RegionPinned(TcpConnection)::Stale => {
+        RegionPinned(TcpRecord)::Stale => {
             return TcpConnectionTryTakeResult::Missing;
         }
     };
@@ -1831,8 +1850,8 @@ fn tcp_pin_cost_clock() -> i64 {
 // only so the cost line below can compare the two.
 #[test_only]
 private fn tcp_connection_pool_lock_uncounted(
-        pool: &RegionPool(TcpConnection) @ conns)
-        -> RegionPoolGuard(TcpConnection)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
+        pool: &RegionPool(TcpRecord) @ conns)
+        -> RegionPoolGuard(TcpRecord)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
           lock_guard_40_tcp_connection_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     return region_pool_lock_saving(pool, flags);
@@ -1892,17 +1911,17 @@ fn tcp_connection_pin_cost(owner: borrow TcpConnectionOwner[p, connection])
     let start: i64 = tcp_pin_cost_clock();
     for round: usize in 0..<4096 {
         match region_pin(guard, handle) {
-            RegionPinned(TcpConnection)::Stale => {
+            RegionPinned(TcpRecord)::Stale => {
                 tcp_connection_pool_unlock(guard);
                 return TcpPinCostResult::Stale;
             }
-            RegionPinned(TcpConnection)::Pinned(pin) => {
+            RegionPinned(TcpRecord)::Pinned(pin) => {
                 // Not tcp_connection_unpin: freeing a last pin re-takes the
                 // pool lock this loop holds (#789). The owner makes Last
                 // unreachable; if it ever happens, free after the unlock.
                 match region_unpin(pin) {
-                    RegionUnpin(TcpConnection)::Unpinned => {}
-                    RegionUnpin(TcpConnection)::Last(slot) => {
+                    RegionUnpin(TcpRecord)::Unpinned => {}
+                    RegionUnpin(TcpRecord)::Last(slot) => {
                         tcp_connection_pool_unlock(guard);
                         tcp_connection_slot_free(slot);
                         return TcpPinCostResult::Stale;
@@ -2091,13 +2110,13 @@ fn tcp_connection_free(ready: borrow NetRxCanAcquire[net], owner: sink TcpConnec
     pending_tcp_reset_all(ready, conn);
     conn.state = ConnState::Listen;
     conn.connection_open = false;
-    tcp_connection_frames_release(conn);
     conn.retired = true;
+    tcp_connection_frames_release(tcp_connection_record(owner));
     let pin = tcp_connection_owner_release(owner);
     tcp_connection_unlock(pin);
     match region_retire(pin) {
-        RegionRetire(TcpConnection)::Pending => {}
-        RegionRetire(TcpConnection)::Retired(slot) => { tcp_connection_slot_free(slot); }
+        RegionRetire(TcpRecord)::Pending => {}
+        RegionRetire(TcpRecord)::Retired(slot) => { tcp_connection_slot_free(slot); }
     }
 }
 
@@ -2127,21 +2146,21 @@ fn tcp_connection_live_count() -> usize !{unsafe} {
 #[test_only]
 fn kernel_tcp_clear_injection_markers() !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
-    let mut cursor: RegionHandle(TcpConnection) = region_handle_from(guard, 0, 0);
+    let mut cursor: RegionHandle(TcpRecord) = region_handle_from(guard, 0, 0);
     let mut walking: bool = true;
     while (walking) {
         match region_pool_next(guard, cursor) {
-            RegionNext(TcpConnection)::End => { walking = false; }
-            RegionNext(TcpConnection)::Next(handle) => {
+            RegionNext(TcpRecord)::End => { walking = false; }
+            RegionNext(TcpRecord)::Next(handle) => {
                 cursor = handle;
                 match region_pin(guard, handle) {
-                    RegionPinned(TcpConnection)::Stale => {}
-                    RegionPinned(TcpConnection)::Pinned(pin) => {
-                        let conn: &mut TcpConnection = region_pin_record(pin);
+                    RegionPinned(TcpRecord)::Stale => {}
+                    RegionPinned(TcpRecord)::Pinned(pin) => {
+                        let conn: &mut TcpConnection = &region_pin_record(pin).conn;
                         conn.injected_data_entry = 0;
                         match region_unpin(pin) {
-                            RegionUnpin(TcpConnection)::Unpinned => {}
-                            RegionUnpin(TcpConnection)::Last(slot) => {
+                            RegionUnpin(TcpRecord)::Unpinned => {}
+                            RegionUnpin(TcpRecord)::Last(slot) => {
                                 tcp_connection_pool_unlock(guard);
                                 tcp_connection_slot_free(slot);
                                 return;
@@ -3750,7 +3769,7 @@ fn tcp_tuple_held_elsewhere(current_address: usize, local_port: u16,
                             remote_ip: borrow [u8; 4..], remote_port: u16)
         -> bool !{unsafe} {
     let start = tcp_connection_pool_lock(&tcp_connection_pool);
-    let mut cursor: RegionHandle(TcpConnection) = region_handle_from(start, 0, 0);
+    let mut cursor: RegionHandle(TcpRecord) = region_handle_from(start, 0, 0);
     tcp_connection_pool_unlock(start);
     let mut walking: bool = true;
     while (walking) {
@@ -3758,8 +3777,8 @@ fn tcp_tuple_held_elsewhere(current_address: usize, local_port: u16,
         let next = region_pool_next(step, cursor);
         tcp_connection_pool_unlock(step);
         match next {
-            RegionNext(TcpConnection)::End => { walking = false; }
-            RegionNext(TcpConnection)::Next(handle) => {
+            RegionNext(TcpRecord)::End => { walking = false; }
+            RegionNext(TcpRecord)::Next(handle) => {
                 cursor = handle;
                 let generation: usize = region_handle_generation(handle);
                 let address: usize = region_handle_address(handle);
@@ -3831,7 +3850,7 @@ fn tcp_route_received_segment(current_address: usize,
     // candidate is then pinned and locked by try_take, with no pool lock
     // held (free takes the connection lock before the pool lock).
     let start = tcp_connection_pool_lock(&tcp_connection_pool);
-    let mut cursor: RegionHandle(TcpConnection) = region_handle_from(start, 0, 0);
+    let mut cursor: RegionHandle(TcpRecord) = region_handle_from(start, 0, 0);
     tcp_connection_pool_unlock(start);
     let mut walking: bool = true;
     while (walking) {
@@ -3839,8 +3858,8 @@ fn tcp_route_received_segment(current_address: usize,
         let next = region_pool_next(step, cursor);
         tcp_connection_pool_unlock(step);
         match next {
-            RegionNext(TcpConnection)::End => { walking = false; }
-            RegionNext(TcpConnection)::Next(handle) => {
+            RegionNext(TcpRecord)::End => { walking = false; }
+            RegionNext(TcpRecord)::Next(handle) => {
                 cursor = handle;
                 let generation: usize = region_handle_generation(handle);
                 let address: usize = region_handle_address(handle);
@@ -4001,7 +4020,7 @@ private fn tcp_queue_receive_payload(
             let (held, next) = retained;
             match net_rx_park(held) {
                 NetRxTicketResult::Parked(ticket) => {
-                    let conn: &mut TcpConnection = tcp_connection_of(owner);
+                    let conn: &mut TcpRecord = tcp_connection_record(owner);
                     let mut packet: TcpRetainedPacket[0] = { ticket, 54, length as u16 };
                     tcp_retained_put(conn, packet);
                     return (next, TcpFrameFill::Filled);

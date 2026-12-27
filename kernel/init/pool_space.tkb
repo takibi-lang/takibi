@@ -36,8 +36,8 @@ fn kernel_pool_space_report(phase: *u8) !{unsafe} {
         chunks, capacity, live, bytes);
     {
         let (chunks, capacity, live, bytes) = tcp_connection_pool_space_stats();
-        kernel_pool_space_row("tcp", sizeof(TcpConnection),
-            sizeof(RegionPool(TcpConnection)), sizeof(TcpConnection), TCP_CONNECTION_CHUNK_PAGES * PAGE_SIZE,
+        kernel_pool_space_row("tcp", sizeof(TcpRecord),
+            sizeof(RegionPool(TcpRecord)), sizeof(TcpRecord), TCP_CONNECTION_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
@@ -84,8 +84,8 @@ fn kernel_pool_space_report(phase: *u8) !{unsafe} {
     }
     {
         let (chunks, capacity, live, bytes) = pipe_pool_space_stats();
-        kernel_pool_space_row("pipe", sizeof(Pipe),
-            sizeof(RegionPool(Pipe)), sizeof(Pipe), PIPE_CHUNK_PAGES * PAGE_SIZE,
+        kernel_pool_space_row("pipe", sizeof(PipeRecord),
+            sizeof(RegionPool(PipeRecord)), sizeof(PipeRecord), PIPE_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {

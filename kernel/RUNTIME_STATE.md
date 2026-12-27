@@ -295,7 +295,7 @@ addresses into them (the hazard #257 hit).
 ### Network (`kernel/net/`)
 
 `net/tcp.tkb`'s `tcp_connection_pool` (the built-in
-`RegionPool(TcpConnection)` since #672, private: an owner holds a pin on
+`RegionPool(TcpRecord)` since #672, private: an owner holds a pin on
 its connection, and a freed connection's slot returns to the pool when the
 last pin is given up), `tcp_frame_pool` (the built-in `RegionPool(NetFrame)` since
 #672: it grows by two-page chunks from the page allocator and gives a chunk

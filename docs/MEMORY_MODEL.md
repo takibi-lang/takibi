@@ -617,10 +617,11 @@ This is the one pattern the rules make impossible as the kernel writes it.
 Every pool record function returns `&mut` to the whole record, although
 several holders can have one at once:
 
-- **Pipes** (`pipe.tkb`). `pipe_poll_state` reads the `poll_state` cell through
-  a pin and no lock, while the lock holder has `&mut Pipe` from `pipe_of`.
-  Tasks waiting for the lock also use the record.
-- **Sockets** (`net/tcp.tkb`, `tcp_connection_of`) have the same shape.
+- **Pipes and sockets** (`pipe.tkb`, `net/tcp.tkb`). Split since #2135: the
+  pool record holds the lock, the words read with no lock and, for a socket,
+  the frame links; `pipe_of` and `tcp_connection_of` give `&mut` to the rest.
+  The record functions still return `&mut` to the whole record, so a taker or
+  a reader of a word forms a short one while the holder has its own (S2).
 - **Processes** (`process.tkb`). The running process reaches its record with
   no lock (`scheduled_process_record_current`), while another core holds the
   run lock and `&mut` to the same record.
