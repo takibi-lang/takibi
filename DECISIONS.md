@@ -26,7 +26,7 @@
   #1009. Until then a change of an initialization rule is made in
   lib/init_flow.ml and on the IR, and the same tests check both. Narrowing, the
   form rules of check_affine_func and the walk for masked interrupts stay in
-  #2136. Reason: the claim of #2131 does not need the move. Rejected: keeping
+  #2136 (narrowing and the form rules left it on 2026-12-27). Reason: the claim of #2131 does not need the move. Rejected: keeping
   it as a closing condition, which holds up #2360. [active] #2131 #2136 #2592
 - 2026-12-26 #2131 closes without #2141 (maintainer, option A): #2141 stays
   open in the milestone and goes on beside other work, StackOwnership and
