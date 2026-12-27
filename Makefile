@@ -799,7 +799,7 @@ COMMON_LINUX_PRINT       := $(COMMON_LINUX_DIR)/print.tkb
 # native process starts in a few milliseconds, so batching buys nothing.
 # This split-not-batched shape is the template to follow when adding new
 # linux_user/ tests for a new algorithm or data structure.
-LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32_validate u64_div user_abi syscall_rv32 bump percpu page_pool \
+LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32_validate u64_div user_abi syscall_rv32 syscall_x86_64 bump percpu page_pool \
                              freelist_pool freelist_generic slotmap refcount_slotmap growable_pool \
                              intrusive_pool intrusive_pool_portable pool_container branded_cell page_run tcp_pool_shape \
                              hello print_int print_hex print_ptr mem array struct struct_refined \
@@ -836,6 +836,9 @@ $(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: ARCH_DIR_FLAGS := --arch-
 $(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
 $(LINUX_USER_DIR)/gem_tx_wait/gem_tx_wait_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/net/gem_tx_wait.tkb
 $(LINUX_USER_DIR)/cache_geometry/cache_geometry_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
+# GitHub issue #2709: the x86-64 translation against the tracked copy of
+# Linux's numbers, which the program embeds.
+$(LINUX_USER_DIR)/syscall_x86_64/syscall_x86_64_exe.o: kernel/LINUX_SYSCALL_NUMBERS.tsv
 _build/virtio-net-native/driver.tkb: kernel/drivers/net/virtio_net.tkb scripts/build_virtio_net_native_fixture.py
 	python3 scripts/build_virtio_net_native_fixture.py $< $@
 $(LINUX_USER_DIR)/virtio_net_tx/virtio_net_tx_exe.o $(LINUX_USER_DIR)/virtio_net_reply/virtio_net_reply_exe.o: _build/virtio-net-native/driver.tkb

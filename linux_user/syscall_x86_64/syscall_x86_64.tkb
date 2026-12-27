@@ -1,0 +1,272 @@
+// GitHub issue #2709: kernel/lib/syscall_x86_64.tkb, a Linux x86-64 system
+// call as the kernel's canonical call. The numbers are compared with the
+// tracked copy of Linux's, and each call that only x86-64 has with what it is
+// to become.
+
+use "linux_user/common/print.tkb";
+use "linux_user/common_linux/uart.tkb";
+use "kernel/lib/syscall_x86_64.tkb";
+
+let linux_numbers = embed_file("kernel/LINUX_SYSCALL_NUMBERS.tsv");
+
+// epoll_ctl: the one call that arm64 has and the table withholds (#2589).
+const WITHHELD: usize = 233;
+
+fn expect(label: *u8, ok: bool) {
+    uart_puts(label);
+    if (ok) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+}
+
+// The calls only x86-64 has that the translation answers itself.
+fn is_old_call(number: usize) -> bool {
+    match number {
+        2 | 4 | 6 | 7 | 21 | 22 | 23 | 33 | 34 | 37 | 57 | 58 | 82 | 83 | 84 |
+        85 | 87 | 89 | 90 | 111 | 201 | 235 => { return true; }
+        _ => { return false; }
+    }
+}
+
+fn form_code(form: SyscallX86_64) -> usize {
+    match form {
+        SyscallX86_64::Canonical => { return 0; }
+        SyscallX86_64::Dup2Same => { return 1; }
+        SyscallX86_64::PollTimeout => { return 2; }
+        SyscallX86_64::SelectTimeout => { return 3; }
+        SyscallX86_64::Alarm => { return 4; }
+        SyscallX86_64::Time => { return 5; }
+        SyscallX86_64::UtimesTimes => { return 6; }
+    }
+}
+
+// Whether the call `number` with the arguments a0 to a5 translates to the
+// case `form` and to the canonical call `want` with w0 to w5.
+fn becomes_all(number: usize, a0: usize, a1: usize, a2: usize, a3: usize,
+        a4: usize, a5: usize, form: usize, want: usize, w0: usize, w1: usize,
+        w2: usize, w3: usize, w4: usize, w5: usize) -> bool {
+    let mut call: SyscallCall;
+    let found: usize = form_code(syscall_x86_64_translate(number, a0, a1, a2, a3,
+                                                          a4, a5, &call));
+    return found == form && call.number == want && call.arg0 == w0 &&
+           call.arg1 == w1 && call.arg2 == w2 && call.arg3 == w3 &&
+           call.arg4 == w4 && call.arg5 == w5;
+}
+
+// The same with six arguments that differ from one another, and a canonical
+// call whose last two arguments are 0.
+fn becomes(number: usize, want: usize, w0: usize, w1: usize, w2: usize,
+           w3: usize) -> bool {
+    return becomes_all(number, 11, 22, 33, 44, 55, 66, 0, want, w0, w1, w2, w3,
+                       0, 0);
+}
+
+// The call has a case of its own, `form`: no canonical number, the arguments
+// as they were.
+fn needs_code(number: usize, a0: usize, a1: usize, a2: usize, a4: usize,
+              form: usize) -> bool {
+    return becomes_all(number, a0, a1, a2, 44, a4, 66, form,
+                       SYSCALL_X86_64_ABSENT, a0, a1, a2, 44, a4, 66);
+}
+
+// Whether the table and the translation agree with the copy's row: an x86-64
+// number, and arm64's number of the same name when it has one.
+fn row_agrees(number: usize, has_arm64: bool, arm64: usize) -> bool {
+    let mut want: usize = SYSCALL_X86_64_ABSENT;
+    if (has_arm64 && number != WITHHELD) { want = arm64; }
+    if (syscall_number_x86_64(number) != want) { return false; }
+    if (is_old_call(number)) { return has_arm64 == false; }
+    // clone's fourth and fifth argument change places.
+    if (number == 56) {
+        return becomes_all(number, 11, 22, 33, 44, 55, 66, 0, want,
+                           11, 22, 33, 55, 44, 66);
+    }
+    return becomes_all(number, 11, 22, 33, 44, 55, 66, 0, want,
+                       11, 22, 33, 44, 55, 66);
+}
+
+struct Walk {
+    rows: usize;
+    with_arm64: usize;
+    old_calls: usize;
+    other_x86_only: usize;
+    disagreements: usize;
+    // Canonical numbers that two x86-64 numbers have.
+    duplicates: usize;
+    seen_number: [bool; 512];
+    seen_canonical: [bool; 512];
+}
+
+fn walk_row(walk: borrow &mut Walk, number: usize, has_arm64: bool, arm64: usize) {
+    walk.rows = walk.rows + 1;
+    if (has_arm64) { walk.with_arm64 = walk.with_arm64 + 1; }
+    else if (is_old_call(number)) { walk.old_calls = walk.old_calls + 1; }
+    else { walk.other_x86_only = walk.other_x86_only + 1; }
+    if (row_agrees(number, has_arm64, arm64) == false) {
+        walk.disagreements = walk.disagreements + 1;
+        uart_puts("disagrees: ");
+        uart_print(number);
+        uart_puts("\n");
+    }
+    if (number < 512) { walk.seen_number[number] = true; }
+    let canonical: usize = syscall_number_x86_64(number);
+    if (canonical < 512) {
+        if (walk.seen_canonical[canonical]) {
+            walk.duplicates = walk.duplicates + 1;
+        }
+        walk.seen_canonical[canonical] = true;
+    }
+}
+
+// The copy's rows: `x86-64 <tab> name <tab> arm64 or -`; `#` starts a comment.
+fn walk_copy(walk: borrow &mut Walk) {
+    let text = linux_numbers as []const u8;
+    let mut at_start: bool = true;
+    let mut comment: bool = false;
+    let mut column: usize = 0;
+    let mut number: usize = 0;
+    let mut arm64: usize = 0;
+    let mut has_arm64: bool = true;
+    for i: usize in 0..<text.len {
+        let byte: u8 = text[i];
+        if (at_start) {
+            comment = byte == 35;
+            at_start = false;
+        }
+        if (byte == 10) {
+            if (comment == false) { walk_row(walk, number, has_arm64, arm64); }
+            at_start = true;
+            column = 0;
+            number = 0;
+            arm64 = 0;
+            has_arm64 = true;
+        } else if (comment == false) {
+            if (byte == 9) {
+                column = column + 1;
+            } else if (column == 0) {
+                number = number * 10 + (byte as usize - 48);
+            } else if (column == 2) {
+                if (byte == 45) { has_arm64 = false; }
+                else { arm64 = arm64 * 10 + (byte as usize - 48); }
+            }
+        }
+    }
+}
+
+fn app_main() {
+    let mut walk: Walk;
+    walk.rows = 0;
+    walk.with_arm64 = 0;
+    walk.old_calls = 0;
+    walk.other_x86_only = 0;
+    walk.disagreements = 0;
+    walk.duplicates = 0;
+    for i: usize in 0..<512 {
+        walk.seen_number[i] = false;
+        walk.seen_canonical[i] = false;
+    }
+    walk_copy(&walk);
+    uart_puts("rows of the copy: ");
+    uart_print(walk.rows);
+    uart_puts(", with an arm64 number: ");
+    uart_print(walk.with_arm64);
+    uart_puts(", old calls: ");
+    uart_print(walk.old_calls);
+    uart_puts(", other x86-64 only: ");
+    uart_print(walk.other_x86_only);
+    uart_puts("\n");
+    expect("table and translation agree with every row: ",
+           walk.disagreements == 0);
+    expect("no canonical number twice: ", walk.duplicates == 0);
+
+    // Every number that the copy lacks has no canonical number.
+    let mut extra: usize = 0;
+    for number: usize in 0..<1024 {
+        let mut listed: bool = false;
+        if (number < 512) { listed = walk.seen_number[number]; }
+        if (listed == false && syscall_number_x86_64(number) != SYSCALL_X86_64_ABSENT) {
+            extra = extra + 1;
+        }
+    }
+    expect("absent where the copy has no number: ", extra == 0);
+
+    // Controls: a row with a wrong arm64 number (read as write), a row of an
+    // old call with an arm64 number, and a wrong expected call are seen.
+    expect("control: a wrong row disagrees: ", row_agrees(0, true, 64) == false);
+    expect("control: an old call with an arm64 number disagrees: ",
+           row_agrees(2, true, 56) == false);
+    expect("control: a wrong expected call is seen: ",
+           becomes(4, 79, -100 as usize, 11, 22, 256) == false);
+
+    let cwd: usize = -100 as usize;
+    // openat(dirfd, path, flags, mode)
+    expect("open: ", becomes(2, 56, cwd, 11, 22, 33));
+    expect("creat: ", becomes(85, 56, cwd, 11, 0x241, 22));
+    // newfstatat(dirfd, path, buf, flags)
+    expect("stat: ", becomes(4, 79, cwd, 11, 22, 0));
+    expect("lstat: ", becomes(6, 79, cwd, 11, 22, 0x100));
+    expect("access: ", becomes(21, 48, cwd, 11, 22, 0));
+    expect("pipe: ", becomes(22, 59, 11, 0, 0, 0));
+    expect("dup2: ", becomes(33, 24, 11, 22, 0, 0));
+    expect("rename: ", becomes(82, 38, cwd, 11, cwd, 22));
+    expect("mkdir: ", becomes(83, 34, cwd, 11, 22, 0));
+    expect("rmdir: ", becomes(84, 35, cwd, 11, 0x200, 0));
+    expect("unlink: ", becomes(87, 35, cwd, 11, 0, 0));
+    expect("readlink: ", becomes(89, 78, cwd, 11, 22, 33));
+    expect("chmod: ", becomes(90, 53, cwd, 11, 22, 0));
+    // clone(flags, stack, ptid, tls, ctid)
+    expect("fork: ", becomes(57, 220, 17, 0, 0, 0));
+    expect("vfork: ", becomes(58, 220, 0x4111, 0, 0, 0));
+    expect("pause: ", becomes(34, 73, 0, 0, 0, 0));
+    expect("getpgrp: ", becomes(111, 155, 0, 0, 0, 0));
+
+    // dup2 of a descriptor to itself; an unsigned int, so the upper bits of
+    // the register are not part of it.
+    expect("dup2 of equal descriptors: ", needs_code(33, 7, 7, 33, 55, 1));
+    expect("dup2 compares 32 bits: ",
+           needs_code(33, 7, 0x100000007, 33, 55, 1));
+    // poll: -1 as a 64-bit and as a zero-extended 32-bit int is no limit.
+    expect("poll without a limit: ",
+           becomes_all(7, 11, 22, -1 as usize, 44, 55, 66, 0,
+                       73, 11, 22, 0, 0, 0, 0) &&
+           becomes_all(7, 11, 22, 0xFFFFFFFF, 44, 55, 66, 0,
+                       73, 11, 22, 0, 0, 0, 0));
+    expect("poll with a timeout: ",
+           needs_code(7, 11, 22, 0, 55, 2) && needs_code(7, 11, 22, 1000, 55, 2));
+    expect("select without a timeout: ",
+           becomes_all(23, 11, 22, 33, 44, 0, 66, 0, 72, 11, 22, 33, 44, 0, 0));
+    expect("select with a timeout: ", needs_code(23, 11, 22, 33, 55, 3));
+    expect("alarm: ", needs_code(37, 11, 22, 33, 55, 4));
+    expect("time: ", needs_code(201, 11, 22, 33, 55, 5));
+    expect("utimes to now: ",
+           becomes_all(235, 11, 0, 33, 44, 55, 66, 0, 88, cwd, 11, 0, 0, 0, 0));
+    expect("utimes with times: ", needs_code(235, 11, 22, 33, 55, 6));
+
+    // The 15 numbers that the header names and Linux answers with ENOSYS.
+    expect("the 15 empty slots are absent: ",
+           syscall_number_x86_64(134) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(156) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(174) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(177) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(178) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(181) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(182) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(183) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(184) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(185) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(205) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(211) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(214) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(215) == SYSCALL_X86_64_ABSENT &&
+           syscall_number_x86_64(236) == SYSCALL_X86_64_ABSENT);
+    // Linux takes a 32-bit int: (1 << 32) | 39 is getpid, the x32 bit and a
+    // negative number are not calls.
+    expect("the number is 32 bits: ",
+           becomes_all(0x100000027, 0, 0, 0, 0, 0, 0, 0, 172, 0, 0, 0, 0, 0, 0));
+    expect("x32 and negative numbers are absent: ",
+           becomes_all(0x40000027, 0, 0, 0, 0, 0, 0, 0, SYSCALL_X86_64_ABSENT,
+                       0, 0, 0, 0, 0, 0) &&
+           becomes_all(-1 as usize, 0, 0, 0, 0, 0, 0, 0, SYSCALL_X86_64_ABSENT,
+                       0, 0, 0, 0, 0, 0));
+    expect("Takibi's private numbers are kept: ",
+           becomes_all(TAKIBI_NR_PRIVATE_BASE, 11, 22, 33, 44, 55, 66, 0,
+                       TAKIBI_NR_PRIVATE_BASE, 11, 22, 33, 44, 55, 66));
+}

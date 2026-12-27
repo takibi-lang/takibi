@@ -1,0 +1,38 @@
+rows of the copy: 383, with an arm64 number: 325, old calls: 22, other x86-64 only: 36
+table and translation agree with every row: PASS
+no canonical number twice: PASS
+absent where the copy has no number: PASS
+control: a wrong row disagrees: PASS
+control: an old call with an arm64 number disagrees: PASS
+control: a wrong expected call is seen: PASS
+open: PASS
+creat: PASS
+stat: PASS
+lstat: PASS
+access: PASS
+pipe: PASS
+dup2: PASS
+rename: PASS
+mkdir: PASS
+rmdir: PASS
+unlink: PASS
+readlink: PASS
+chmod: PASS
+fork: PASS
+vfork: PASS
+pause: PASS
+getpgrp: PASS
+dup2 of equal descriptors: PASS
+dup2 compares 32 bits: PASS
+poll without a limit: PASS
+poll with a timeout: PASS
+select without a timeout: PASS
+select with a timeout: PASS
+alarm: PASS
+time: PASS
+utimes to now: PASS
+utimes with times: PASS
+the 15 empty slots are absent: PASS
+the number is 32 bits: PASS
+x32 and negative numbers are absent: PASS
+Takibi's private numbers are kept: PASS

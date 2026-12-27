@@ -243,6 +243,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/struct_array_arg/struct
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/struct_array_result/struct_array_result.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/struct_refined/struct_refined.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/syscall_rv32/syscall_rv32.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/syscall_x86_64/syscall_x86_64.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/tcp_conn_view/tcp_conn_view.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/tcp_parse/tcp_parse.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/tcp_pool_shape/tcp_pool_shape.tkb

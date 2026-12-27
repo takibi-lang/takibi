@@ -1,0 +1,198 @@
+// GitHub issue #2709: a Linux x86-64 system call as the canonical call that
+// kernel/lib/syscall_call.tkb describes. A call that arm64 has too keeps its
+// name and takes arm64's number (kernel/lib/syscall_number_x86_64_table.tkb).
+// A call that only x86-64 has becomes a newer x86-64 call that does its work
+// (open becomes openat), and takes the same way from there.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - No kernel image uses this file: there is no x86-64 entry yet.
+//   linux_user/syscall_x86_64 is its only caller.
+// - A case of SyscallX86_64 other than Canonical names a call that no code
+//   serves yet. Its number is SYSCALL_X86_64_ABSENT, so a caller that ignores
+//   the case answers ENOSYS.
+// - arch_prctl, utime and futimesat answer ENOSYS, as do the calls that wait
+//   for one arm64 lacks too (link, symlink, chown, lchown, mknod,
+//   epoll_create, epoll_wait, inotify_init, signalfd, eventfd) and getdents,
+//   ustat, sysfs, modify_ldt, iopl, ioperm, uretprobe and uprobe.
+// - A handler that is added for arm64 is served on x86-64 by the table without
+//   anyone looking at its layouts or flag values: x86-64 has a 12-byte
+//   epoll_event and its own O_DIRECT, O_DIRECTORY, O_NOFOLLOW and O_LARGEFILE.
+// - The arguments are passed as the 64 bits of their registers. An int that a
+//   program passes with zero upper bits is not sign-extended here.
+use "kernel/lib/syscall_call.tkb";
+use "kernel/lib/syscall_number_x86_64_table.tkb";
+
+// No canonical number: the dispatcher matches nothing and answers ENOSYS.
+const SYSCALL_X86_64_ABSENT: usize = 0xFFFFFFFF;
+
+// What the translation of one call is.
+must_use variant SyscallX86_64 {
+    // `call` is the call to serve.
+    Canonical;
+    // In every other case no canonical call does the call's work: `call`
+    // holds SYSCALL_X86_64_ABSENT and the arguments as the program gave them.
+    // dup2(fd, fd): fd when it is open, else EBADF, and nothing changes.
+    Dup2Same;
+    // poll(fds, nfds, milliseconds) with 0 milliseconds or more.
+    PollTimeout;
+    // select(n, in, out, ex, timeval): read, and written back with what is left.
+    SelectTimeout;
+    // alarm(seconds): ITIMER_REAL; the result is the seconds that were left.
+    Alarm;
+    // time(tloc): CLOCK_REALTIME's seconds, as the result and through tloc.
+    Time;
+    // utimes(path, two timevals).
+    UtimesTimes;
+}
+
+private let SYSCALL_X86_64_AT_FDCWD: usize = 0 - 100;
+private const SYSCALL_X86_64_AT_SYMLINK_NOFOLLOW: usize = 0x100;
+private const SYSCALL_X86_64_AT_REMOVEDIR: usize = 0x200;
+// O_CREAT, O_WRONLY and O_TRUNC, which creat means.
+private const SYSCALL_X86_64_CREAT_FLAGS: usize = 0x241;
+private const SYSCALL_X86_64_SIGCHLD: usize = 17;
+// CLONE_VM, CLONE_VFORK and SIGCHLD.
+private const SYSCALL_X86_64_VFORK_FLAGS: usize = 0x4111;
+private const SYSCALL_X86_64_NR_CLONE: usize = 56;
+
+// The canonical number of the x86-64 call of the same name.
+fn syscall_number_x86_64(number: usize) -> usize {
+    if (number < SYSCALL_X86_64_ENTRIES) {
+        let canonical: usize = SYSCALL_X86_64_TABLE[number] as usize;
+        if (canonical != SYSCALL_X86_64_WITHOUT) { return canonical; }
+    }
+    return SYSCALL_X86_64_ABSENT;
+}
+
+// A call that keeps its name. clone's last two arguments stand the other way
+// round: x86-64 has (flags, stack, ptid, ctid, tls), the canonical order is
+// (flags, stack, ptid, tls, ctid).
+private fn syscall_x86_64_named(number: usize, arg0: usize, arg1: usize, arg2: usize,
+        arg3: usize, arg4: usize, arg5: usize,
+        call: borrow uninit &mut SyscallCall) -> SyscallX86_64 {
+    let mut fourth: usize = arg3;
+    let mut fifth: usize = arg4;
+    if (number == SYSCALL_X86_64_NR_CLONE) {
+        fourth = arg4;
+        fifth = arg3;
+    }
+    syscall_call_set(call, syscall_number_x86_64(number), arg0, arg1, arg2,
+                     fourth, fifth, arg5);
+    return SyscallX86_64::Canonical;
+}
+
+// The call of the registers rax (`number`), rdi, rsi, rdx, r10, r8 and r9.
+// Takibi's private range is the same on every architecture and is kept.
+fn syscall_x86_64_translate(number: usize, arg0: usize, arg1: usize, arg2: usize,
+        arg3: usize, arg4: usize, arg5: usize,
+        call: borrow uninit &mut SyscallCall) -> SyscallX86_64 {
+    // Linux takes the number as a 32-bit int; a number of the x32 ABI is
+    // then past the table.
+    let nr: usize = number & 0xFFFFFFFF;
+    if (takibi_private_syscall(nr)) {
+        syscall_call_set(call, nr, arg0, arg1, arg2, arg3, arg4, arg5);
+        return SyscallX86_64::Canonical;
+    }
+    let cwd: usize = SYSCALL_X86_64_AT_FDCWD;
+    match nr {
+        // open -> openat
+        2 => { return syscall_x86_64_named(257, cwd, arg0, arg1, arg2, 0, 0, call); }
+        // stat -> newfstatat
+        4 => { return syscall_x86_64_named(262, cwd, arg0, arg1, 0, 0, 0, call); }
+        // lstat -> newfstatat
+        6 => {
+            return syscall_x86_64_named(262, cwd, arg0, arg1,
+                SYSCALL_X86_64_AT_SYMLINK_NOFOLLOW, 0, 0, call);
+        }
+        // poll: a negative int of milliseconds is no limit, which is ppoll
+        // with no timeout.
+        7 => {
+            if ((arg2 & 0x80000000) != 0) {
+                return syscall_x86_64_named(271, arg0, arg1, 0, 0, 0, 0, call);
+            }
+            syscall_call_set(call, SYSCALL_X86_64_ABSENT, arg0, arg1, arg2, arg3,
+                             arg4, arg5);
+            return SyscallX86_64::PollTimeout;
+        }
+        // access -> faccessat
+        21 => { return syscall_x86_64_named(269, cwd, arg0, arg1, 0, 0, 0, call); }
+        // pipe -> pipe2
+        22 => { return syscall_x86_64_named(293, arg0, 0, 0, 0, 0, 0, call); }
+        // select: with no timeout, pselect6 with none and no signal mask.
+        23 => {
+            if (arg4 == 0) {
+                return syscall_x86_64_named(270, arg0, arg1, arg2, arg3, 0, 0, call);
+            }
+            syscall_call_set(call, SYSCALL_X86_64_ABSENT, arg0, arg1, arg2, arg3,
+                             arg4, arg5);
+            return SyscallX86_64::SelectTimeout;
+        }
+        // dup2 -> dup3, which refuses equal descriptors. A descriptor is an
+        // unsigned int.
+        33 => {
+            if ((arg0 & 0xFFFFFFFF) != (arg1 & 0xFFFFFFFF)) {
+                return syscall_x86_64_named(292, arg0, arg1, 0, 0, 0, 0, call);
+            }
+            syscall_call_set(call, SYSCALL_X86_64_ABSENT, arg0, arg1, arg2, arg3,
+                             arg4, arg5);
+            return SyscallX86_64::Dup2Same;
+        }
+        // pause -> ppoll with nothing to wait for
+        34 => { return syscall_x86_64_named(271, 0, 0, 0, 0, 0, 0, call); }
+        37 => {
+            syscall_call_set(call, SYSCALL_X86_64_ABSENT, arg0, arg1, arg2, arg3,
+                             arg4, arg5);
+            return SyscallX86_64::Alarm;
+        }
+        // fork -> clone
+        57 => {
+            return syscall_x86_64_named(SYSCALL_X86_64_NR_CLONE,
+                SYSCALL_X86_64_SIGCHLD, 0, 0, 0, 0, 0, call);
+        }
+        // vfork -> clone
+        58 => {
+            return syscall_x86_64_named(SYSCALL_X86_64_NR_CLONE,
+                SYSCALL_X86_64_VFORK_FLAGS, 0, 0, 0, 0, 0, call);
+        }
+        // rename -> renameat
+        82 => { return syscall_x86_64_named(264, cwd, arg0, cwd, arg1, 0, 0, call); }
+        // mkdir -> mkdirat
+        83 => { return syscall_x86_64_named(258, cwd, arg0, arg1, 0, 0, 0, call); }
+        // rmdir -> unlinkat
+        84 => {
+            return syscall_x86_64_named(263, cwd, arg0,
+                SYSCALL_X86_64_AT_REMOVEDIR, 0, 0, 0, call);
+        }
+        // creat -> openat
+        85 => {
+            return syscall_x86_64_named(257, cwd, arg0,
+                SYSCALL_X86_64_CREAT_FLAGS, arg1, 0, 0, call);
+        }
+        // unlink -> unlinkat
+        87 => { return syscall_x86_64_named(263, cwd, arg0, 0, 0, 0, 0, call); }
+        // readlink -> readlinkat
+        89 => { return syscall_x86_64_named(267, cwd, arg0, arg1, arg2, 0, 0, call); }
+        // chmod -> fchmodat
+        90 => { return syscall_x86_64_named(268, cwd, arg0, arg1, 0, 0, 0, call); }
+        // getpgrp -> getpgid of the caller
+        111 => { return syscall_x86_64_named(121, 0, 0, 0, 0, 0, 0, call); }
+        201 => {
+            syscall_call_set(call, SYSCALL_X86_64_ABSENT, arg0, arg1, arg2, arg3,
+                             arg4, arg5);
+            return SyscallX86_64::Time;
+        }
+        // utimes: with no times, utimensat with none.
+        235 => {
+            if (arg1 == 0) {
+                return syscall_x86_64_named(280, cwd, arg0, 0, 0, 0, 0, call);
+            }
+            syscall_call_set(call, SYSCALL_X86_64_ABSENT, arg0, arg1, arg2, arg3,
+                             arg4, arg5);
+            return SyscallX86_64::UtimesTimes;
+        }
+        _ => {
+            return syscall_x86_64_named(nr, arg0, arg1, arg2, arg3, arg4, arg5, call);
+        }
+    }
+}

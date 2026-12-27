@@ -37,6 +37,13 @@ answer as those of a Linux with TCP and no device: a socket can be made, bound
 and set to listen, and `accept` waits until a signal comes. Where rv32 has a record or a number of its own
 the row says so.
 
+x86-64 has no kernel yet. Its translation is `kernel/lib/syscall_x86_64.tkb`:
+an x86-64 number and arguments become the row below, by the name of the call
+(`kernel/LINUX_SYSCALL_NUMBERS.tsv`, the tracked copy of Linux's numbers) or,
+for a call that only x86-64 has, by the newer call that does its work (`open`
+is `openat`). Its header lists what answers `ENOSYS`.
+`linux_user/syscall_x86_64` checks it.
+
 | # | name | status | notes |
 |---|------|--------|-------|
 | 11/12/13 | listxattr/llistxattr/flistxattr | Partial | no file has an extended attribute, so the list of a path or descriptor that exists is empty: 0 (#2433). A missing path is `ENOENT`, a closed descriptor `EBADF` |
