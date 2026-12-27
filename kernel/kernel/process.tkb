@@ -10607,8 +10607,9 @@ fn kernel_process_current_termination_signal_take()
     };
     let guard = process_run_lock();
     let mut handle: ProcessHandle = current_task;
-    let fatal: usize = scheduled_process_run_live_locked(guard, handle).ext2_reader_fatal as usize;
-    let mut run: ProcessRunSeen = process_run_seen(guard, handle);
+    let part: &ProcessRunPart = scheduled_process_run_live_locked(guard, handle);
+    let fatal: usize = part.ext2_reader_fatal as usize;
+    let mut run: ProcessRunSeen = process_run_seen_of(part);
     let signals: &ProcessSignals = thread_group_signals_locked(guard, handle);
     if (fatal >= 1 && fatal <= PROCESS_SIGNAL_ACTIONS) {
         let bit: u64 = kernel_process_signal_bit(fatal - 1);
@@ -17696,10 +17697,12 @@ private fn kernel_process_ext2_reader_wait_mark(
     // If a qualifying signal was pending before admission, commit the
     // same first signal that the existing pending order would select.
     if (run.ext2_reader_fatal == 0) {
-        let mut seen: ProcessRunSeen = process_run_seen(guard, handle);
+        let mut seen: ProcessRunSeen = process_run_seen_of(run);
         let fatal: u8 = process_reader_pending_fatal(
             thread_group_signals_locked(guard, handle), seen);
-        scheduled_process_run_live_locked(guard, handle).ext2_reader_fatal = fatal;
+        if (fatal != 0) {
+            scheduled_process_run_live_locked(guard, handle).ext2_reader_fatal = fatal;
+        }
     }
 }
 

@@ -147,12 +147,16 @@ struct ProcessRunSeen {
     sigwait_suspend: bool;
 }
 
-inline fn process_run_seen(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                           handle: ProcessHandle) -> ProcessRunSeen !{unsafe} {
-    let run: &ProcessRunPart = scheduled_process_run_live_locked(guard, handle);
+// Of a part that the caller has already, so that the record is looked up once.
+inline fn process_run_seen_of(run: borrow &ProcessRunPart) -> ProcessRunSeen {
     let mut seen: ProcessRunSeen = { run.signal_mask, run.own_pending, run.routed,
                                      run.ending, run.sigwait_suspend };
     return seen;
+}
+
+inline fn process_run_seen(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                           handle: ProcessHandle) -> ProcessRunSeen !{unsafe} {
+    return process_run_seen_of(scheduled_process_run_live_locked(guard, handle));
 }
 
 // The mask for the debugger: no CPU runs, so none is in a hold of the run
