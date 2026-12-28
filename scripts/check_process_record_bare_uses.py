@@ -98,12 +98,11 @@ PART_ACCESSORS = {
         "running: borrow ProcessCurrent[process, phase]",
     "scheduled_process_identity_owned":
         "owner: borrow ScheduledProcessOwner[process]",
-    # Any run lock's guard: a probe walks a parent's children with a guard
-    # that it forges, to show what happens without the lock.
-    "scheduled_process_family_live_locked": "guard: borrow ProcessRunGuard[lock]",
+    "scheduled_process_family_live_locked":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_family_found":
-        "found: sink ProcessRecordLockedView[lock, pool], "
-        "guard: borrow ProcessRunGuard[lock]",
+        "found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool], "
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_time_live_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_schedule_found":
@@ -181,7 +180,7 @@ OWNER_WORD_RE = re.compile(
 TYPE_BLOCK_RE = re.compile(r"\b(?:struct|variant)\s+(\w+)[^{;]*\{")
 GLOBAL_RE = re.compile(r"^(?:private\s+)?let\s+(?:mut\s+)?(\w+)\s*:([^;=]*)", re.M)
 EFFECTS_RE = re.compile(r"!\s*\{[^{}]*\}")
-TIE_RE = re.compile(r"@\s*\w+\s*(?:borrows\s*\([^()]*\))?\s*$")
+TIE_RE = re.compile(r"@\s*&?\w+\s*(?:borrows\s*\([^()]*\))?\s*$")
 FN_RE = function_header(suffix=r"\(")
 CONTRACT_RE = function_header(suffix=r"\([\s\S]*?\)\s*(?:->[^{}]+)?!\{([^}]*)\}")
 # GitHub issue #1573: unanchored literal prefixes, so re skips ahead with a

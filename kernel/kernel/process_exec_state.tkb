@@ -8,11 +8,14 @@
 // - ProcessIdentityPart is what only the process itself uses, or whoever
 //   creates it before it is published.
 //
+// ProcessExecPart is `guarded_by` the run lock, so this file too reaches it only
+// with the guard, or with MachineStopped to copy from it.
+//
 // Current limitations, which nothing here enforces:
 //
 // - The compiler keeps other files away from the parts. Inside this file a
-//   function could still name `part` through a record it reached with another
-//   authority; that is checked by reading.
+//   function could still name the identity `part` through a record it reached
+//   with another authority; that is checked by reading.
 // - process_identity_inherit takes any owner of a process. Its one caller,
 //   fork, gives the owner of a child that is not published yet, so no CPU
 //   runs that child.
@@ -48,7 +51,8 @@ struct ProcessExecPart {
 }
 
 struct ProcessExecCell {
-    private part: ProcessExecPart;
+    private part: ProcessExecPart
+        guarded_by(scheduled_process_run_lock);
 }
 
 struct ProcessIdentityPart {
@@ -74,7 +78,7 @@ inline fn scheduled_process_exec_live_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle)
         -> &mut ProcessExecPart @ &scheduled_process_run_lock {
-    return &scheduled_process_record_live_locked(guard, handle).exec.part;
+    return &guarded_ref(guard, scheduled_process_record_live_locked(guard, handle).exec.part);
 }
 
 // The same for a record that a walk over the slots found.
@@ -82,7 +86,7 @@ inline fn scheduled_process_exec_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
         -> &mut ProcessExecPart @ &scheduled_process_run_lock {
-    return &scheduled_process_record_found(found, guard).exec.part;
+    return &guarded_ref(guard, scheduled_process_record_found(found, guard).exec.part);
 }
 
 // The two numbers that a walk over the processes compares.
@@ -96,7 +100,8 @@ inline fn process_ids_of_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> ProcessIds {
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    let mut ids: ProcessIds = { process_fixed_pid(&record.fixed), record.exec.part.session_id,
+    let mut ids: ProcessIds = { process_fixed_pid(&record.fixed),
+                                guarded_ref(guard, record.exec.part).session_id,
                                 process_fixed_thread(&record.fixed) };
     return ids;
 }
@@ -135,29 +140,30 @@ private inline fn scheduled_process_identity_owned(
 fn process_command_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                            cell: borrow &ProcessExecCell) -> ProcessCommandStopped {
     let mut command: ProcessCommandStopped;
-    command.length = cell.part.command_line_length & PROCESS_COMMAND_LENGTH_MASK;
+    command.length = stopped_read(stopped, cell.part.command_line_length) & PROCESS_COMMAND_LENGTH_MASK;
     for index: usize in 0..<DDB_COMMAND_BYTES {
-        command.bytes[index] = cell.part.command_line[index];
+        command.bytes[index] = stopped_read(stopped, cell.part.command_line[index]);
     }
     return command;
 }
 
 fn process_exec_image_live_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                                    cell: borrow &ProcessExecCell) -> bool {
-    return cell.part.exec_image_live;
+    return stopped_read(stopped, cell.part.exec_image_live);
 }
 
 // Fill caller-owned storage: returning another 600-byte snapshot overflowed
 // a debug build's 16 KiB kernel stack. The caller retains its own authority.
+// The session and the command line are left zero: each caller has its own
+// proof for reading them, and fills them after.
 private fn scheduled_process_diagnostic_record_fill(
         record: borrow &ProcessRecord, parent_pid: usize, resident_pages: usize,
         cpu: ProcessCpuTime, cpu_children: ProcessCpuTime,
         snapshot: borrow uninit &mut ProcessDiagnosticSnapshot)
         ensures init_fields(snapshot) {
-    let exec: &ProcessExecPart = &record.exec.part;
     snapshot.threads = 0;
     snapshot.pid = process_fixed_pid(&record.fixed);
-    snapshot.session_id = exec.session_id;
+    snapshot.session_id = 0;
     snapshot.ppid = parent_pid;
     match process_state_kind(&record.state) {
         ProcessSlotState::Free => { snapshot.state = 0x3F; }
@@ -173,14 +179,11 @@ private fn scheduled_process_diagnostic_record_fill(
         process_fixed_start_time(&record.fixed);
     snapshot.cpu = cpu;
     snapshot.cpu_children = cpu_children;
-    snapshot.command_line_length =
-        exec.command_line_length &
-        PROCESS_COMMAND_LENGTH_MASK;
+    snapshot.command_line_length = 0;
     for index: usize in 0..<512 {
-        snapshot.command_line[index] =
-            exec.command_line[index];
+        snapshot.command_line[index] = 0;
     }
- }
+}
 
 // PID-ordered enumeration gives procfs deterministic directory output even
 // though the process pool is address-ordered internally.
@@ -197,6 +200,14 @@ fn scheduled_process_diagnostic_fill_locked(
     let mut cpu: ProcessCpuTime = process_cpu_time_locked(guard, &record.time);
     let mut children: ProcessCpuTime = process_children_cpu_time_locked(guard, &record.time);
     scheduled_process_diagnostic_record_fill(record, parent_pid, 0, cpu, children, snapshot);
+    snapshot.session_id = guarded_ref(guard, record.exec.part).session_id;
+    snapshot.command_line_length =
+        guarded_ref(guard, record.exec.part).command_line_length &
+        PROCESS_COMMAND_LENGTH_MASK;
+    for index: usize in 0..<512 {
+        snapshot.command_line[index] =
+            guarded_ref(guard, record.exec.part).command_line[index];
+    }
     return true;
 }
 
@@ -208,6 +219,14 @@ fn scheduled_process_diagnostic_copy_stopped(
     scheduled_process_diagnostic_record_fill(record, parent_pid, resident_pages,
         process_cpu_time_stopped(stopped, &record.time),
         process_children_cpu_time_stopped(stopped, &record.time), snapshot);
+    snapshot.session_id = stopped_read(stopped, record.exec.part.session_id);
+    snapshot.command_line_length =
+        stopped_read(stopped, record.exec.part.command_line_length) &
+        PROCESS_COMMAND_LENGTH_MASK;
+    for index: usize in 0..<512 {
+        snapshot.command_line[index] =
+            stopped_read(stopped, record.exec.part.command_line[index]);
+    }
 }
 
 // Whoever resets the syscall state of every process: no execve is in flight.
@@ -227,18 +246,30 @@ fn process_exec_state_inherit(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         parent: borrow ProcessCurrent[from, phase],
         creating: borrow ScheduledProcessOwner[to]) {
-    let source: &ProcessExecPart = &scheduled_process_record_current(parent).exec.part;
-    let child: &mut ProcessExecPart = &scheduled_process_record_owned(creating).exec.part;
-    let length: usize = source.command_line_length & PROCESS_COMMAND_LENGTH_MASK;
+    let source: &mut ProcessRecord = scheduled_process_record_current(parent);
+    let child: &mut ProcessRecord = scheduled_process_record_owned(creating);
+    // Element by element: the two records have one guard, and nothing shows
+    // the compiler that they are two, so no slice of one is held while the
+    // other is written.
+    let length: usize = guarded_ref(guard, source.exec.part).command_line_length &
+        PROCESS_COMMAND_LENGTH_MASK;
     // No writer stores more than the array holds.
     if (length <= 512) {
-        let copied: usize = slice_copy(child.command_line[0..<length], source.command_line[0..<length]);
-        child.command_line_length = length;
+        for index: usize in 0..<512 {
+            if (index >= length) { break; }
+            guarded_ref(guard, child.exec.part).command_line[index] =
+                guarded_ref(guard, source.exec.part).command_line[index];
+        }
+        guarded_ref(guard, child.exec.part).command_line_length = length;
     }
-    let named: usize = slice_copy(child.thread_name[0..<16], source.thread_name[0..<16]);
-    child.session_id = source.session_id;
-    let mut credentials: ProcessCredentials = source.credentials;
-    child.credentials = credentials;
+    for index: usize in 0..<16 {
+        guarded_ref(guard, child.exec.part).thread_name[index] =
+            guarded_ref(guard, source.exec.part).thread_name[index];
+    }
+    guarded_ref(guard, child.exec.part).session_id =
+        guarded_ref(guard, source.exec.part).session_id;
+    let mut credentials: ProcessCredentials = guarded_ref(guard, source.exec.part).credentials;
+    guarded_ref(guard, child.exec.part).credentials = credentials;
 }
 
 // What only the parent uses, copied before the child is published. Linux:

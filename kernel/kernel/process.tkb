@@ -2370,7 +2370,7 @@ fn scheduled_process_set_clone_file_state(
 
 // GitHub issue #693 step 5: these per-process syscall flags are read and
 // written under the run guard, which their callers take.
-fn scheduled_process_affinity_mask(guard: borrow ProcessRunGuard[lock],
+fn scheduled_process_affinity_mask(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         slot: ProcessSlot) -> usize {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return 0; }
@@ -4447,9 +4447,9 @@ fn process_run_unlock(guard: sink ProcessRunGuard[&scheduled_process_run_lock]) 
     process_run_guard_release_raw(guard);
 }
 
-fn scheduled_process_ready_take(guard: borrow ProcessRunGuard[lock],
+fn scheduled_process_ready_take(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                 handle: ProcessHandle)
-        -> ScheduledProcessReadyTakeResult @ lock {
+        -> ScheduledProcessReadyTakeResult @ &scheduled_process_run_lock {
     if (scheduled_process_ready_takeable(guard, handle) == false) {
         return ScheduledProcessReadyTakeResult::Missing;
     }
@@ -4460,7 +4460,7 @@ fn scheduled_process_ready_take(guard: borrow ProcessRunGuard[lock],
 }
 
 // Whether a CPU may take this process now: Ready, and on no CPU's stack.
-private fn scheduled_process_ready_takeable(guard: borrow ProcessRunGuard[lock],
+private fn scheduled_process_ready_takeable(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                             handle: ProcessHandle) -> bool {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, handle) else {
         ProcessRecordLookup::Absent => { return false; }
@@ -4597,7 +4597,7 @@ fn kernel_process_init_publish(handle: ProcessHandle, entry: usize,
     return true;
 }
 
-fn scheduled_process_exited_take(guard: borrow ProcessRunGuard[lock],
+fn scheduled_process_exited_take(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                  handle: ProcessHandle)
         -> ScheduledProcessExitedTakeResult {
     if (scheduled_process_state_of_locked(guard, handle) !=
@@ -4664,7 +4664,7 @@ fn scheduled_process_blocked_take(guard: borrow ProcessRunGuard[lock],
 // the stack must be no core's, which is what a woken parent started by
 // another process's exit needs (#609).
 fn scheduled_process_start_check(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Ready])
         -> ScheduledProcessStartCheck[process] {
@@ -4680,7 +4680,7 @@ fn scheduled_process_start_check(
 // The same for a process this CPU itself stands on: a block that would miss
 // restarts the very process that just blocked, in place.
 fn scheduled_process_restart_check(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere,
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Ready])
@@ -4696,7 +4696,7 @@ fn scheduled_process_restart_check(
 }
 
 private inline fn scheduled_process_start_prepare(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Startable])
         -> usize {
@@ -4740,7 +4740,7 @@ private fn scheduled_process_start_stop() !{noreturn} {
 }
 
 private fn scheduled_process_start_on(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Startable],
         cpu: CpuHere) -> (ScheduledProcessState[process, ProcessState::Running], usize) borrows(cpu) {
@@ -4800,7 +4800,7 @@ fn scheduled_process_probe_start(
 // none.
 #[test_only]
 fn scheduled_process_probe_start_and_yield(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Startable])
         -> ScheduledProcessLockedState[process, ProcessState::Ready] {
@@ -7592,7 +7592,7 @@ fn scheduled_process_pool_live_count() -> usize {
 // kernel_process_next_successor it lets the UART receive wake look at every
 // process once, when no waiter is related to the running one. The scheduler
 // does not use either (GitHub issue #2154).
-private fn kernel_process_chain_root(guard: borrow ProcessRunGuard[lock], from: ProcessHandle) -> ProcessHandle {
+private fn kernel_process_chain_root(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], from: ProcessHandle) -> ProcessHandle {
     let mut root: ProcessHandle = from;
     let mut remaining: usize = scheduled_process_pool_live_count() + 1;
     let mut climbing: bool = true;
@@ -7622,7 +7622,7 @@ must_use variant ProcessNextReadyResult { Missing; Next(ProcessHandle); }
 // #437): first child, else next sibling, else the nearest ancestor's next
 // sibling, else back to the root. Each step costs handle checks, so a whole
 // walk costs the square of the live count; no tick may make one (#2154).
-private fn kernel_process_next_successor(guard: borrow ProcessRunGuard[lock], from: ProcessHandle,
+private fn kernel_process_next_successor(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], from: ProcessHandle,
                                          root: ProcessHandle)
         -> ProcessHandle {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, from) else {
@@ -7675,7 +7675,7 @@ fn kernel_process_online_mask() -> usize {
 }
 
 // One affinity placement answer for a real process.
-fn kernel_process_cpu_allows_slot(guard: borrow ProcessRunGuard[lock], cpu: usize, slot: ProcessSlot)
+fn kernel_process_cpu_allows_slot(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], cpu: usize, slot: ProcessSlot)
         -> bool {
     // GitHub issue #831: no slot is special. The boot thread is kept on the
     // CPU that runs boot by its own mask, and PID 1 is placed like every
@@ -7706,7 +7706,7 @@ private fn kernel_process_mask_allows(mask: usize, cpu: usize) -> bool {
 // for the snapshot used at the syscall boundary.
 #[test_only]
 fn kernel_process_current_cpu_allows(
-        guard: borrow ProcessRunGuard[process_run]) -> bool {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return true;
@@ -8509,7 +8509,7 @@ private let mut kernel_idle_starvation_reported: AtomicWord;
 
 // The pid in this slot when it is Ready, may run here and is on no stack;
 // else 0.
-private fn kernel_process_idle_left_at(guard: borrow ProcessRunGuard[process_run],
+private fn kernel_process_idle_left_at(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                        cpu: usize, slot: ProcessSlot) -> usize {
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => { return 0; }
@@ -8525,7 +8525,7 @@ private fn kernel_process_idle_left_at(guard: borrow ProcessRunGuard[process_run
 }
 
 private fn kernel_process_idle_starvation_note(
-        guard: borrow ProcessRunGuard[process_run]) {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
     let raw_cpu: usize = cpu_id();
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return; }
@@ -8953,7 +8953,7 @@ fn kernel_process_activate_stable_owned_root(
 // with -ECHILD immediately, same as always) from "a child exists but
 // hasn't exited yet" (wait4 should block instead).
 // Called inside wait4's decision hold, whose guard it borrows (#693 step 3).
-fn kernel_process_current_has_live_child(guard: borrow ProcessRunGuard[lock], pid: usize)
+fn kernel_process_current_has_live_child(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize)
         -> bool {
     // GitHub issue #437: LIVE, which a zombie is not. This decides
     // -ECHILD versus blocking in wait4, and counting an exited-but-
@@ -15513,7 +15513,7 @@ fn kernel_process_current_ppid(
 // caller compares two fixture children. Unlike parent_is_root(), this keeps
 // a process created by an interactive shell tied to that exact shell.
 fn kernel_process_current_parent_pid(
-        guard: borrow ProcessRunGuard[process_run]) -> usize {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> usize {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return 0;
@@ -15621,7 +15621,7 @@ fn kernel_process_session_create() -> ProcessSessionResult {
 // cross-core placement decision or publish placement evidence.
 #[test_only]
 fn kernel_process_current_affinity_mask(
-        guard: borrow ProcessRunGuard[process_run]) -> usize {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> usize {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return 0;
@@ -16586,7 +16586,7 @@ private fn kernel_process_children_of(guard: borrow ProcessRunGuard[lock], membe
 // and not yet been reaped. Walks the sibling list, so a parent with
 // several children finds whichever one is waitable rather than the one a
 // single field happened to remember.
-private fn kernel_process_first_zombie_of(guard: borrow ProcessRunGuard[lock], parent: ProcessHandle)
+private fn kernel_process_first_zombie_of(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], parent: ProcessHandle)
         -> ProcessNextReadyResult {
     let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, parent) else {
         ProcessRecordLookup::Absent => { return ProcessNextReadyResult::Missing; }
@@ -16651,7 +16651,7 @@ private fn kernel_process_exit_lock_drained(
 // continuation marker while Ready. Its wait cell names the exact zombie
 // whose exit woke it, and whose wait4 result still has to be delivered after
 // that parent's address space is active.
-private fn kernel_process_pending_wait4_child(guard: borrow ProcessRunGuard[lock], parent: ProcessHandle)
+private fn kernel_process_pending_wait4_child(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], parent: ProcessHandle)
         -> ProcessNextReadyResult {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, parent) else {
         ProcessRecordLookup::Absent => { return ProcessNextReadyResult::Missing; }
@@ -16914,7 +16914,7 @@ private fn kernel_process_unlink_child(
 // Does this slot have a child that has not exited? The zombie walk's
 // complement, and what "may I fork" asks now that a link can name a
 // record whose process is already gone.
-private fn kernel_process_has_live_child_of(guard: borrow ProcessRunGuard[lock],
+private fn kernel_process_has_live_child_of(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                          member: ProcessHandle, pid: usize) -> bool {
     let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, member) else {
         ProcessRecordLookup::Absent => { return false; }
@@ -16957,7 +16957,7 @@ fn kernel_process_current_has_child_pid(pid: usize) -> bool {
     return found;
 }
 
-fn kernel_process_current_has_child_pid_locked(guard: borrow ProcessRunGuard[lock],
+fn kernel_process_current_has_child_pid_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                                pid: usize) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return false; }
@@ -16989,7 +16989,7 @@ fn kernel_process_current_has_child_pid_locked(guard: borrow ProcessRunGuard[loc
 // The zombie carrying this pid, if this slot has one. wait4(pid) reaps
 // through here so that a specific child can be collected while its
 // siblings keep running.
-private fn kernel_process_zombie_of_pid(guard: borrow ProcessRunGuard[lock], parent: ProcessHandle, pid: usize)
+private fn kernel_process_zombie_of_pid(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], parent: ProcessHandle, pid: usize)
         -> ProcessNextReadyResult {
     let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, parent) else {
         ProcessRecordLookup::Absent => { return ProcessNextReadyResult::Missing; }
@@ -17034,7 +17034,7 @@ private fn kernel_process_zombie_of_pid(guard: borrow ProcessRunGuard[lock], par
 // CPUs fail-stopped, one with its current record already reset.
 //
 // `pid` is wait4's pid; all ones means any child.
-fn kernel_process_child_zombie_stack_held(guard: borrow ProcessRunGuard[lock], parent: ProcessHandle, pid: usize)
+fn kernel_process_child_zombie_stack_held(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], parent: ProcessHandle, pid: usize)
         -> bool {
     let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, parent) else {
         ProcessRecordLookup::Absent => { return false; }
@@ -17068,7 +17068,7 @@ fn kernel_process_child_zombie_stack_held(guard: borrow ProcessRunGuard[lock], p
 }
 
 // The same question about the current process's children, for wait4.
-fn kernel_process_current_child_zombie_stack_held(guard: borrow ProcessRunGuard[lock], pid: usize) -> bool {
+fn kernel_process_current_child_zombie_stack_held(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return false;
@@ -17079,7 +17079,7 @@ fn kernel_process_current_child_zombie_stack_held(guard: borrow ProcessRunGuard[
 }
 
 // wait4(pid): is THAT child collectable, rather than any of them?
-fn kernel_process_child_waitable_pid(guard: borrow ProcessRunGuard[lock], pid: usize) -> bool {
+fn kernel_process_child_waitable_pid(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return false;
@@ -17182,7 +17182,7 @@ fn kernel_process_current_zombie_pick(selecting: bool, pid: usize)
     return first;
 }
 
-private fn kernel_process_zombie_named(guard: borrow ProcessRunGuard[lock], found: ProcessNextReadyResult)
+private fn kernel_process_zombie_named(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], found: ProcessNextReadyResult)
         -> ProcessChildZombieResult {
     match found {
         ProcessNextReadyResult::Missing => {
@@ -17197,7 +17197,7 @@ private fn kernel_process_zombie_named(guard: borrow ProcessRunGuard[lock], foun
     }
 }
 
-fn kernel_process_child_waitable(guard: borrow ProcessRunGuard[lock]) -> bool {
+fn kernel_process_child_waitable(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return false;
@@ -17228,7 +17228,7 @@ fn kernel_process_child_exit_status_for(slot: ProcessSlot, pid: usize) -> Proces
 }
 
 private fn kernel_process_child_exit_status_for_locked(
-        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot, pid: usize) -> ProcessEnd {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot, pid: usize) -> ProcessEnd {
     let mut parent: ProcessHandle = match scheduled_process_handle_of_slot(guard, slot) {
         ProcessHandleOfSlot::Absent => { return ProcessEnd::Exited(0); }
         ProcessHandleOfSlot::Live(found) => { found }
@@ -17520,7 +17520,7 @@ fn kernel_process_reap_own_zombies() {
 // Answering "itself" makes the unlink in kernel_process_reap_zombie a
 // no-op, which is what a record outside every list needs.
 #[test_only]
-private fn kernel_process_owner_slot_of(guard: borrow ProcessRunGuard[lock],
+private fn kernel_process_owner_slot_of(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                        slot: ProcessSlot) -> ProcessSlot {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return slot; }
@@ -17583,7 +17583,7 @@ fn scheduled_process_pool_space_stats()
 }
 
 #[test_only]
-fn kernel_process_parent_is_root_locked(guard: borrow ProcessRunGuard[lock]) -> bool {
+fn kernel_process_parent_is_root_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> bool {
     let mut slot: ProcessSlot = kernel_process_current_slot();
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return false; }
@@ -17674,7 +17674,7 @@ must_use variant ProcessResumeAdmission[process: usize] {
 }
 
 private fn process_resume_admit(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         running: borrow ScheduledProcessState[process, ProcessState::Running])
         -> ProcessResumeAdmission[process] {

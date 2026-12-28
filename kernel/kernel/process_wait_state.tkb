@@ -22,8 +22,9 @@
 //
 // Current limitations, which nothing here enforces:
 //
-// - Inside this file a function could still name `part` or a cell through a
-//   record it reached with another authority; that is checked by reading.
+// - Inside this file a function could still name a cell through a record it
+//   reached with another authority; that is checked by reading. ProcessWaitPart
+//   is `guarded_by` the run lock and is not reached so.
 // - The guard does not say which record: a function that has it can name any
 //   process. All records are under that one lock, so this is not a race.
 // - A holder of the run lock can write the decision of a process that runs.
@@ -92,7 +93,8 @@ struct ProcessWaitPart {
 }
 
 struct ProcessWaitCell {
-    private part: ProcessWaitPart;
+    private part: ProcessWaitPart
+        guarded_by(scheduled_process_run_lock);
 }
 
 // What the process running a syscall has decided to block on, read back by
@@ -115,7 +117,7 @@ inline fn scheduled_process_wait_live_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle)
         -> &mut ProcessWaitPart @ &scheduled_process_run_lock {
-    return &scheduled_process_record_live_locked(guard, handle).wait.part;
+    return &guarded_ref(guard, scheduled_process_record_live_locked(guard, handle).wait.part);
 }
 
 // The same for a record that a walk over the slots found.
@@ -123,7 +125,7 @@ inline fn scheduled_process_wait_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
         -> &mut ProcessWaitPart @ &scheduled_process_run_lock {
-    return &scheduled_process_record_found(found, guard).wait.part;
+    return &guarded_ref(guard, scheduled_process_record_found(found, guard).wait.part);
 }
 
 // For a record that the caller has already, one field at a time, as the
@@ -132,19 +134,19 @@ inline fn scheduled_process_wait_found(
 inline fn process_wait_status_ptr(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessWaitCell) -> usize {
-    return cell.part.wait4_status_ptr;
+    return guarded_ref(guard, cell.part).wait4_status_ptr;
 }
 
 inline fn process_wait_uart_block_delivery(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessWaitCell) -> UartBlockDelivery {
-    return cell.part.uart_block_delivery;
+    return guarded_ref(guard, cell.part).uart_block_delivery;
 }
 
 inline fn process_wait_ext2_key_registered(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessWaitCell) -> bool {
-    return cell.part.ext2_wait_key.domain != TaskMutexWaitDomain::None;
+    return guarded_ref(guard, cell.part).ext2_wait_key.domain != TaskMutexWaitDomain::None;
 }
 
 // futex_queue and futex_unqueue (futex.tkb), which have the record for the
@@ -152,18 +154,18 @@ inline fn process_wait_ext2_key_registered(
 inline fn process_wait_futex_enqueue(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessWaitCell, key: FutexKey, bitset: u32, order: usize) {
-    cell.part.futex.queued = true;
-    cell.part.futex.key = key;
-    cell.part.futex.bitset = bitset;
-    cell.part.futex.order = order;
+    guarded_ref(guard, cell.part).futex.queued = true;
+    guarded_ref(guard, cell.part).futex.key = key;
+    guarded_ref(guard, cell.part).futex.bitset = bitset;
+    guarded_ref(guard, cell.part).futex.order = order;
 }
 
 // Whether no waker had taken the thread off.
 inline fn process_wait_futex_dequeue(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessWaitCell) -> bool {
-    let queued: bool = cell.part.futex.queued;
-    cell.part.futex.queued = false;
+    let queued: bool = guarded_ref(guard, cell.part).futex.queued;
+    guarded_ref(guard, cell.part).futex.queued = false;
     return queued;
 }
 
@@ -171,42 +173,43 @@ inline fn process_wait_futex_dequeue(
 // again hand on to each other.
 inline fn process_wait_terminal_written_take(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessWaitCell) -> usize {
-    let done: usize = cell.part.terminal_written;
-    cell.part.terminal_written = 0;
+        cell: borrow &ProcessWaitCell) -> usize {
+    let done: usize = guarded_ref(guard, cell.part).terminal_written;
+    guarded_ref(guard, cell.part).terminal_written = 0;
     return done;
 }
 
 inline fn process_wait_terminal_written_add(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessWaitCell, count: usize) {
-    cell.part.terminal_written = cell.part.terminal_written + count;
+        cell: borrow &ProcessWaitCell, count: usize) {
+    let before: usize = guarded_ref(guard, cell.part).terminal_written;
+    guarded_ref(guard, cell.part).terminal_written = before + count;
 }
 
 // What a caught signal that ends a wait takes back of it.
 inline fn process_wait_abandon(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessWaitCell) {
-    cell.part.sigwait_set = 0;
-    cell.part.uart_block_delivery = UartBlockDelivery::Scalar;
+    guarded_ref(guard, cell.part).sigwait_set = 0;
+    guarded_ref(guard, cell.part).uart_block_delivery = UartBlockDelivery::Scalar;
 }
 
 inline fn process_wait_clear_sigwait_set(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessWaitCell) {
-    cell.part.sigwait_set = 0;
+    guarded_ref(guard, cell.part).sigwait_set = 0;
 }
 
 inline fn process_wait_set_poll_triggered(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessWaitCell) {
-    cell.part.poll_triggered = true;
+    guarded_ref(guard, cell.part).poll_triggered = true;
 }
 
 inline fn process_wait_set_poll_walk_woke(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessWaitCell) {
-    cell.part.poll_walk_woke = true;
+    guarded_ref(guard, cell.part).poll_walk_woke = true;
 }
 
 // What a syscall keeps of one process, as a new process has it: for a
@@ -214,10 +217,10 @@ inline fn process_wait_set_poll_walk_woke(
 fn process_wait_reset_syscall_state(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessWaitCell) {
-    cell.part.uart_block_delivery = UartBlockDelivery::Scalar;
+    guarded_ref(guard, cell.part).uart_block_delivery = UartBlockDelivery::Scalar;
     let mut fresh: CloneFileState = { false };
-    cell.part.clone_file_state = fresh;
-    cell.part.init_signal_wait_logged = false;
+    guarded_ref(guard, cell.part).clone_file_state = fresh;
+    guarded_ref(guard, cell.part).init_signal_wait_logged = false;
 }
 
 // The wait and the decision as a zeroed record has them, for a record that is
@@ -229,14 +232,14 @@ fn process_wait_reset(
     process_wait_decision_set_reason_locked(guard, decision, ProcessWaitReason::None);
     atomic_u64_cell_store(&decision.deadline_ticks, 0);
     atomic_word_store(&decision.deadline_result, 0);
-    cell.part.sigwait_set = 0;
-    cell.part.poll_triggered = false;
-    cell.part.poll_walk_woke = false;
-    cell.part.wait4_status_ptr = 0;
-    cell.part.wait4_pid = 0;
-    cell.part.wait4_keeps = false;
-    cell.part.pipe_wait = 0;
-    cell.part.ext2_wait_key.domain = TaskMutexWaitDomain::None;
+    guarded_ref(guard, cell.part).sigwait_set = 0;
+    guarded_ref(guard, cell.part).poll_triggered = false;
+    guarded_ref(guard, cell.part).poll_walk_woke = false;
+    guarded_ref(guard, cell.part).wait4_status_ptr = 0;
+    guarded_ref(guard, cell.part).wait4_pid = 0;
+    guarded_ref(guard, cell.part).wait4_keeps = false;
+    guarded_ref(guard, cell.part).pipe_wait = 0;
+    guarded_ref(guard, cell.part).ext2_wait_key.domain = TaskMutexWaitDomain::None;
     process_wait_reset_syscall_state(guard, cell);
 }
 
@@ -305,5 +308,5 @@ fn process_wait_decision_set_deadline(
 // For the debugger: no CPU runs, so none is in a hold of the run lock.
 fn process_wait_status_ptr_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                                    cell: borrow &ProcessWaitCell) -> usize {
-    return cell.part.wait4_status_ptr;
+    return stopped_read(stopped, cell.part.wait4_status_ptr);
 }

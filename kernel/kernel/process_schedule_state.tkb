@@ -13,10 +13,11 @@
 //   from Takibi takes the guard. A read takes nothing: the process itself, the
 //   reaper of its record and a trace read the word with no lock.
 //
+// The part is `guarded_by` the run lock, so this file too reaches it only with
+// the guard, or with MachineStopped to copy from it.
+//
 // Current limitations, which nothing here enforces:
 //
-// - Inside this file a function could still name `part` through a record it
-//   reached with another authority; that is checked by reading.
 // - The guard does not say which record: a function that has it can name any
 //   process. All records are under that one lock, so this is not a race.
 // - The parked words and the two stack pointers belong to the CPU that stands
@@ -72,7 +73,8 @@ struct ProcessSchedulePart {
 }
 
 struct ProcessScheduleCell {
-    private part: ProcessSchedulePart;
+    private part: ProcessSchedulePart
+        guarded_by(scheduled_process_run_lock);
 }
 
 // The exception frame that a process parked when it last left a CPU, as an
@@ -94,7 +96,7 @@ inline fn scheduled_process_schedule_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
         -> &mut ProcessSchedulePart @ &scheduled_process_run_lock {
-    return &scheduled_process_record_found(found, guard).schedule.part;
+    return &guarded_ref(guard, scheduled_process_record_found(found, guard).schedule.part);
 }
 
 // For a record that the caller has already, one value at a time, as the family
@@ -103,35 +105,35 @@ inline fn scheduled_process_schedule_found(
 // The mask is read under a guard of any lock address, as some readers have
 // (kernel_process_cpu_allows_slot); it is written under the run lock.
 inline fn process_schedule_affinity(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessScheduleCell) -> usize {
-    return cell.part.affinity_mask;
+    return guarded_ref(guard, cell.part).affinity_mask;
 }
 
 inline fn process_schedule_set_affinity(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessScheduleCell, mask: usize) {
-    cell.part.affinity_mask = mask;
+    guarded_ref(guard, cell.part).affinity_mask = mask;
 }
 
 // Which core stands on the record's stack, under a guard of any lock address,
 // as the takes have; it is written under the run lock.
 inline fn process_schedule_stack_owner(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessScheduleCell) -> usize {
-    return cell.part.stack_owner_word ^ PROCESS_STACK_UNOWNED;
+    return guarded_ref(guard, cell.part).stack_owner_word ^ PROCESS_STACK_UNOWNED;
 }
 
 inline fn process_schedule_set_stack_owner(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessScheduleCell, core: usize) {
-    cell.part.stack_owner_word = core ^ PROCESS_STACK_UNOWNED;
+    guarded_ref(guard, cell.part).stack_owner_word = core ^ PROCESS_STACK_UNOWNED;
 }
 
 // The same by handle; a record that is gone stops the machine, as
 // scheduled_process_record_live_locked does.
 inline fn process_schedule_stack_owner_of(
-        guard: borrow ProcessRunGuard[lock], handle: ProcessHandle) -> usize {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], handle: ProcessHandle) -> usize {
     return process_schedule_stack_owner(
         guard, &scheduled_process_record_live_locked(guard, handle).schedule);
 }
@@ -147,13 +149,13 @@ inline fn process_schedule_next(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessScheduleCell,
         lane: {0..<PROCESS_QUEUE_LANES as usize}) -> usize {
-    return cell.part.queue_links[lane].next;
+    return guarded_ref(guard, cell.part).queue_links[lane].next;
 }
 
 inline fn process_schedule_set_ready_stamp(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessScheduleCell, stamp: u64) {
-    cell.part.ready_stamp = stamp;
+    guarded_ref(guard, cell.part).ready_stamp = stamp;
 }
 
 // The CPU that leaves the record's stack keeps what it was doing for whoever
@@ -161,15 +163,15 @@ inline fn process_schedule_set_ready_stamp(
 inline fn process_schedule_park(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessScheduleCell) {
-    cell.part.parked_activity = kernel_activity_here();
-    cell.part.parked_syscall = kernel_activity_syscall_word_here();
+    guarded_ref(guard, cell.part).parked_activity = kernel_activity_here();
+    guarded_ref(guard, cell.part).parked_syscall = kernel_activity_syscall_word_here();
 }
 
 inline fn process_schedule_unpark(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessScheduleCell) {
-    kernel_activity_set(cell.part.parked_activity);
-    kernel_activity_set_syscall_word(cell.part.parked_syscall);
+    kernel_activity_set(guarded_ref(guard, cell.part).parked_activity);
+    kernel_activity_set_syscall_word(guarded_ref(guard, cell.part).parked_syscall);
 }
 
 // For the probe of the activity half of the two above (#1322).
@@ -177,14 +179,14 @@ inline fn process_schedule_unpark(
 inline fn process_schedule_park_activity(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessScheduleCell) {
-    cell.part.parked_activity = kernel_activity_here();
+    guarded_ref(guard, cell.part).parked_activity = kernel_activity_here();
 }
 
 #[test_only]
 inline fn process_schedule_unpark_activity(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &ProcessScheduleCell) {
-    kernel_activity_set(cell.part.parked_activity);
+    kernel_activity_set(guarded_ref(guard, cell.part).parked_activity);
 }
 
 // The values as a zeroed record has them, for a record that is removed in this
@@ -192,27 +194,27 @@ inline fn process_schedule_unpark_activity(
 fn process_schedule_reset(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessScheduleCell) {
-    cell.part.ready_stamp = 0;
-    cell.part.parked_activity = KernelActivity::None;
-    cell.part.parked_syscall = 0;
-    cell.part.stack_owner_word = 0;
+    guarded_ref(guard, cell.part).ready_stamp = 0;
+    guarded_ref(guard, cell.part).parked_activity = KernelActivity::None;
+    guarded_ref(guard, cell.part).parked_syscall = 0;
+    guarded_ref(guard, cell.part).stack_owner_word = 0;
 }
 
 // For the debugger: no CPU runs, so none is in a hold of the run lock.
 fn process_schedule_affinity_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                                      cell: borrow &ProcessScheduleCell) -> usize {
-    return cell.part.affinity_mask;
+    return stopped_read(stopped, cell.part.affinity_mask);
 }
 
 fn process_schedule_queue_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                                   cell: borrow &ProcessScheduleCell,
                                   lane: {0..<PROCESS_QUEUE_LANES as usize}) -> usize {
-    return cell.part.queue_links[lane].queue;
+    return stopped_read(stopped, cell.part.queue_links[lane].queue);
 }
 
 fn process_schedule_stack_owner_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
                                         cell: borrow &ProcessScheduleCell) -> usize {
-    return cell.part.stack_owner_word ^ PROCESS_STACK_UNOWNED;
+    return stopped_read(stopped, cell.part.stack_owner_word) ^ PROCESS_STACK_UNOWNED;
 }
 
 inline fn process_saved_frame_sp(cell: borrow &ProcessSavedFrame) -> usize {

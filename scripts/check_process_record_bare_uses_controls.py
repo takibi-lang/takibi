@@ -45,7 +45,7 @@ def main() -> int:
     assert not part_problems(parts), "the production parts must pass"
     # GitHub issue #2325: a part that another file or a lock-free view reaches.
     part_controls = {
-        "public run part": replace_once(parts, "private part: ProcessRunPart;", "part: ProcessRunPart;"),
+        "public run part": replace_once(parts, "private part: ProcessRunPart\n", "part: ProcessRunPart\n"),
         "public group signals": replace_once(parts, "private signals: ProcessSignals;", "signals: ProcessSignals;"),
         "public group accessor": replace_once(
             parts, "private fn thread_group_locked(", "fn thread_group_locked("),
@@ -59,7 +59,7 @@ def main() -> int:
         "any lock's guard": replace_in_function(
             parts, "fn scheduled_process_run_live_locked(",
             "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
-        "public exec part": replace_once(parts, "private part: ProcessExecPart;", "part: ProcessExecPart;"),
+        "public exec part": replace_once(parts, "private part: ProcessExecPart\n", "part: ProcessExecPart\n"),
         "public identity part": replace_once(parts, "private part: ProcessIdentityPart;", "part: ProcessIdentityPart;"),
         "exec part by any lock's guard": replace_in_function(
             parts, "fn scheduled_process_exec_of_slot(",
@@ -79,11 +79,11 @@ def main() -> int:
             "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
             "        -> &mut ProcessBackingOwnCell @ record { return &record.backing_own; }\n",
         "public family part": replace_once(
-            parts, "private part: ProcessFamilyPart;", "part: ProcessFamilyPart;"),
+            parts, "private part: ProcessFamilyPart\n", "part: ProcessFamilyPart\n"),
         "public time part": replace_once(
-            parts, "private part: ProcessTimePart;", "part: ProcessTimePart;"),
+            parts, "private part: ProcessTimePart\n", "part: ProcessTimePart\n"),
         "public wait part": replace_once(
-            parts, "private part: ProcessWaitPart;", "part: ProcessWaitPart;"),
+            parts, "private part: ProcessWaitPart\n", "part: ProcessWaitPart\n"),
         "public wait reason": replace_once(
             parts, "private reason: Atomic(ProcessWaitReason);",
             "reason: Atomic(ProcessWaitReason);"),
@@ -91,7 +91,7 @@ def main() -> int:
             parts, "fn process_wait_status_ptr(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
         "public schedule part": replace_once(
-            parts, "private part: ProcessSchedulePart;", "part: ProcessSchedulePart;"),
+            parts, "private part: ProcessSchedulePart\n", "part: ProcessSchedulePart\n"),
         "schedule value without the guard": replace_in_function(
             parts, "fn process_schedule_next(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
@@ -108,7 +108,7 @@ def main() -> int:
             parts, "private orphaned: AtomicWord;", "orphaned: AtomicWord;"),
         "family field without the guard": replace_in_function(
             parts, "fn process_family_parent(",
-            "guard: borrow ProcessRunGuard[lock],", ""),
+            "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
         "time field without the guard": replace_in_function(
             parts, "fn process_itimer_real_set_due(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),

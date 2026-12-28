@@ -12,10 +12,11 @@
 //   cell. A write takes the guard, so the flags change only with the links they
 //   describe; a read takes nothing.
 //
+// The part is `guarded_by` the run lock, so this file too reaches it only with
+// the guard, or with MachineStopped to copy from it.
+//
 // Current limitations, which nothing here enforces:
 //
-// - Inside this file a function could still name `part` through a record it
-//   reached with another authority; that is checked by reading.
 // - A reader that takes no lock can see the flags of two different moments.
 //   Whoever needs has_parent and orphaned together takes the run lock
 //   (GitHub issue #2181).
@@ -51,7 +52,8 @@ struct ProcessFamilyPart {
 }
 
 struct ProcessFamilyCell {
-    private part: ProcessFamilyPart;
+    private part: ProcessFamilyPart
+        guarded_by(scheduled_process_run_lock);
 }
 
 struct ProcessFamilyFlags {
@@ -65,67 +67,67 @@ struct ProcessFamilyFlags {
 // The accessors: the only functions that return a part.
 
 inline fn scheduled_process_family_live_locked(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle)
-        -> &mut ProcessFamilyPart @ lock {
-    return &scheduled_process_record_live_locked(guard, handle).family.part;
+        -> &mut ProcessFamilyPart @ &scheduled_process_run_lock {
+    return &guarded_ref(guard, scheduled_process_record_live_locked(guard, handle).family.part);
 }
 
 // The same for a record that a walk over the slots found.
 inline fn scheduled_process_family_found(
-        found: sink ProcessRecordLockedView[lock, pool],
-        guard: borrow ProcessRunGuard[lock])
-        -> &mut ProcessFamilyPart @ lock {
-    return &scheduled_process_record_found(found, guard).family.part;
+        found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
+        -> &mut ProcessFamilyPart @ &scheduled_process_run_lock {
+    return &guarded_ref(guard, scheduled_process_record_found(found, guard).family.part);
 }
 
 // For a record that the caller has already, one field at a time, so that the
 // record is looked up once. These copy: the compiler refuses to return a part
 // that is lent from a record view, because it is tied to that view and not to
 // the guard. However the record was reached, the guard is what these ask for.
-inline fn process_family_parent(guard: borrow ProcessRunGuard[lock],
+inline fn process_family_parent(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                 cell: borrow &ProcessFamilyCell) -> ProcessHandle {
-    let mut parent: ProcessHandle = cell.part.parent;
+    let mut parent: ProcessHandle = guarded_ref(guard, cell.part).parent;
     return parent;
 }
 
-inline fn process_family_first_child(guard: borrow ProcessRunGuard[lock],
+inline fn process_family_first_child(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                      cell: borrow &ProcessFamilyCell) -> ProcessHandle {
-    let mut child: ProcessHandle = cell.part.first_child;
+    let mut child: ProcessHandle = guarded_ref(guard, cell.part).first_child;
     return child;
 }
 
-inline fn process_family_set_first_child(guard: borrow ProcessRunGuard[lock],
+inline fn process_family_set_first_child(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                          cell: borrow &mut ProcessFamilyCell,
                                          child: ProcessHandle) {
-    cell.part.first_child = child;
+    guarded_ref(guard, cell.part).first_child = child;
 }
 
-inline fn process_family_next_sibling(guard: borrow ProcessRunGuard[lock],
+inline fn process_family_next_sibling(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                       cell: borrow &ProcessFamilyCell) -> ProcessHandle {
-    let mut sibling: ProcessHandle = cell.part.next_sibling;
+    let mut sibling: ProcessHandle = guarded_ref(guard, cell.part).next_sibling;
     return sibling;
 }
 
-inline fn process_family_has_next_sibling(guard: borrow ProcessRunGuard[lock],
+inline fn process_family_has_next_sibling(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                           cell: borrow &ProcessFamilyCell) -> bool {
-    return cell.part.has_next_sibling;
+    return guarded_ref(guard, cell.part).has_next_sibling;
 }
 
-inline fn process_family_set_no_next_sibling(guard: borrow ProcessRunGuard[lock],
+inline fn process_family_set_no_next_sibling(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                              cell: borrow &mut ProcessFamilyCell) {
-    cell.part.has_next_sibling = false;
+    guarded_ref(guard, cell.part).has_next_sibling = false;
 }
 
-inline fn process_family_exit_status(guard: borrow ProcessRunGuard[lock],
+inline fn process_family_exit_status(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                      cell: borrow &ProcessFamilyCell) -> ProcessEnd {
-    return cell.part.exit_status;
+    return guarded_ref(guard, cell.part).exit_status;
 }
 
-inline fn process_family_set_exit_status(guard: borrow ProcessRunGuard[lock],
+inline fn process_family_set_exit_status(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                          cell: borrow &mut ProcessFamilyCell,
                                          status: ProcessEnd) {
-    cell.part.exit_status = status;
+    guarded_ref(guard, cell.part).exit_status = status;
 }
 
 inline fn process_family_has_parent(flags: borrow &ProcessFamilyFlags) -> bool {
@@ -141,19 +143,19 @@ inline fn process_family_has_first_child(flags: borrow &ProcessFamilyFlags) -> b
 }
 
 inline fn process_family_set_has_parent(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         flags: borrow &ProcessFamilyFlags, value: bool) {
     atomic_word_store_relaxed(&flags.has_parent, value as usize);
 }
 
 inline fn process_family_set_orphaned(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         flags: borrow &ProcessFamilyFlags, value: bool) {
     atomic_word_store_relaxed(&flags.orphaned, value as usize);
 }
 
 inline fn process_family_set_has_first_child(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         flags: borrow &ProcessFamilyFlags, value: bool) {
     atomic_word_store_relaxed(&flags.has_first_child, value as usize);
 }
@@ -161,19 +163,19 @@ inline fn process_family_set_has_first_child(
 // The fields as a zeroed record has them, for a record that is removed in this
 // hold.
 fn process_family_reset(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cell: borrow &mut ProcessFamilyCell, flags: borrow &ProcessFamilyFlags) {
     process_family_set_has_parent(guard, flags, false);
     process_family_set_orphaned(guard, flags, false);
     process_family_set_has_first_child(guard, flags, false);
-    cell.part.has_next_sibling = false;
-    cell.part.last_reaped_pid = 0;
-    cell.part.exit_status = ProcessEnd::Exited(0);
+    guarded_ref(guard, cell.part).has_next_sibling = false;
+    guarded_ref(guard, cell.part).last_reaped_pid = 0;
+    guarded_ref(guard, cell.part).exit_status = ProcessEnd::Exited(0);
 }
 
 // For the debugger: no CPU runs, so none is in a hold of the run lock.
 fn process_family_stopped_parent(stopped: borrow MachineStopped[&kernel_world_stop],
                                  cell: borrow &ProcessFamilyCell) -> ProcessHandle {
-    let mut parent: ProcessHandle = cell.part.parent;
+    let mut parent: ProcessHandle = stopped_read(stopped, cell.part.parent);
     return parent;
 }
