@@ -15,6 +15,8 @@ import re
 import subprocess
 import sys
 
+from pass_line import report_pass
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATHS = [".agents", ".claude", ".codex", ".opencode", "AGENTS.md",
          "*/AGENTS.md", "CLAUDE.md", "*/CLAUDE.md"]
@@ -53,8 +55,9 @@ def main() -> int:
     for failure in failures:
         print(f"FAIL agent-model-names: {failure}")
     if not failures:
-        print(f"PASS agent-model-names: {len(names)} agent files name no model"
-              " and no effort level")
+        report_pass("agent-model-names",
+                    f"{len(names)} agent files name no model and no effort level",
+                    agent_files=len(names))
     return 1 if failures else 0
 
 

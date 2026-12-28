@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3061 | 2026-10-12 .. 2026-12-27 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3064 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 403 |
+| class `worker-slip` (a slip in a worker's own procedure) | 404 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 168 |
 
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 26 |
 | model | 54 |
 | test | 565 |
-| tooling | 663 |
+| tooling | 665 |
 | docs | 107 |
 | hardware | 14 |
 | other | 35 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 76 |
 | compiler-lint | 36 |
 | runtime-check | 11 |
-| test | 874 |
+| test | 876 |
 | qemu | 64 |
 | hardware | 63 |
 | review | 1780 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 556 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 857 |
+| build check | 859 |
 | test | 744 |
 | none | 655 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 405 | 244 | 8 | 11 | 164 | 289 | 31 | 6 | 10 | 0 | 0 | 1168 |
+| 2026-12 | 405 | 244 | 8 | 11 | 164 | 291 | 31 | 6 | 10 | 0 | 0 | 1170 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 13 | 20 | 2 | 261 | 19 | 27 | 825 | 1 | 1168 |
+| 2026-12 | 13 | 20 | 2 | 263 | 19 | 27 | 825 | 1 | 1170 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 290 | 22 | 13 | 307 | 365 | 171 | 1168 |
+| 2026-12 | 290 | 22 | 13 | 309 | 365 | 171 | 1170 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1144,3 +1144,6 @@ every total and trend below leaves them out.
 | D5702 | 2026-12-27 | worker-slip | a repro loop started on kernel images while the build that writes them was still running; 51 runs failed in 0 s on a missing ext2.img and were discarded | none | #2752 |
 | D5703 | 2026-12-27 | worker-slip | a new script that a cacheable lane runs was committed without the lane's cache key being regenerated, because the commit was made before make langcheck | build check | #2752 |
 | D5840 | 2026-12-27 | tooling | a control of the RPi5 DDB driver found its resume-echoed row not arrived once in a loaded allcheck; the cause is unknown | none | #2777 |
+| D5841 | 2026-12-28 | tooling | scripts/pr_submit.sh piped text into a quiet grep under pipefail, which can let refused text through | build check | #753 |
+| D5842 | 2026-12-28 | tooling | a new check printed its own PASS line with no asserted count | build check | #753 |
+| D5843 | 2026-12-28 | worker-slip | a changed timing control was queued for a land with neither its record beside a CPU hog nor a langcheck run | build check | #2777 |

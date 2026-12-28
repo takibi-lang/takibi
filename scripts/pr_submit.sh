@@ -38,7 +38,11 @@ repo="${path##*/}"; rest="${path%/*}"; owner="${rest##*/}"
 [ "${owner,,}/${repo,,}" != "$UPSTREAM" ] \
     || die "origin is $UPSTREAM itself; fork it first (gh repo fork --remote)"
 
-printf '%s' "$title" | LC_ALL=C grep -qP '[^\x20-\x7E]' && die 'the title must be one line of printable ASCII'
+# Here-strings, not pipes: under pipefail a quiet grep that stops early can fail
+# the pipe and so let the text through.
+if [[ "$title" == *$'\n'* ]] || LC_ALL=C grep -qP '[^\x20-\x7E]' <<<"$title"; then
+    die 'the title must be one line of printable ASCII'
+fi
 LC_ALL=C grep -qP '[^\x00-\x7F]' "$body" && die 'the description must be ASCII'
 # A description is public: refuse what looks like a home path or a GitHub token.
 grep -qE '/home/[A-Za-z0-9_.-]+|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_' "$body" \
@@ -49,8 +53,8 @@ python3 "$here/pr_defect_report.py" "$body" >/dev/null \
 git fetch --quiet "$upstream_url" main
 base="$(git rev-parse FETCH_HEAD)"
 [ -n "$(git rev-list "$base..HEAD")" ] || die "no commit on $branch that upstream main lacks"
-git log --format=%B "$base..HEAD" | LC_ALL=C grep -qP '[^\x00-\x7F]' \
-    && die 'a commit message is not ASCII'
+messages="$(git log --format=%B "$base..HEAD")"
+LC_ALL=C grep -qP '[^\x00-\x7F]' <<<"$messages" && die 'a commit message is not ASCII'
 
 git push origin "refs/heads/$branch:refs/heads/$branch"
 

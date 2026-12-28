@@ -62,6 +62,7 @@ echo two >>file
 refuses 'a dirty tree' 'uncommitted' t "$tmp/body"
 g commit -q -am change
 refuses 'a title outside ASCII' 'title' $'t\303\251' "$tmp/body"
+refuses 'a title of two lines' 'title' $'t\nu' "$tmp/body"
 refuses 'a description outside ASCII' 'must be ASCII' t "$tmp/body-utf8"
 refuses 'a home path' 'home directory path' t "$tmp/body-home"
 refuses 'an unfilled defect section' 'pr_defect_report' t "$tmp/body-empty"
