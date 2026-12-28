@@ -31,13 +31,22 @@ let scalar ty = match strip ty with
   | _ -> false
 (* Read-only here describes the instruction's own memory writes, not the
    stability of shared memory or the effects of evaluating its arguments.
-   Keep traps, interrupt restoration and all modifying atomics unknown. *)
+   Keep traps, interrupt restoration and raw atomics unknown: a raw atomic
+   takes a bare address, which names no storage. *)
 let builtin_has_no_writes name =
   let atomic_name = Option.value ~default:name (Atomic_spec.cell_intrinsic name) in
   match Atomic_spec.find atomic_name, Instr_spec.find name with
   | Some { Atomic_spec.operation = Atomic_spec.Load; _ }, _ -> true
   | _, Some { Instr_spec.shape = Instr_spec.Read; _ } -> true
-  | _ -> name = "slice_eq"
+  | _ -> List.mem name ["slice_eq"; "min"; "max"; "i32_min";
+      "wrapping_mul_u32"; "checked_add_usize"; "checked_mul_usize"; "src_loc"]
+(* GitHub issue #2577: an AtomicWord operation that is not a load writes the
+   cell that it takes first, and nothing else. *)
+let builtin_writes_its_cell name =
+  match Option.bind (Atomic_spec.cell_intrinsic name) Atomic_spec.find with
+  | Some { Atomic_spec.operation = Atomic_spec.(Store | Exchange | Fetch_add
+      | Compare_exchange | Compare_swap); _ } -> true
+  | Some { Atomic_spec.operation = Atomic_spec.Load; _ } | None -> false
 (* After indexing, retain the whole array or slice rather than a field
    path below its leaf. This deliberately overapproximates element writes. *)
 type place = { root : root; path : string list; ty : Ast.type_expr; indexed : bool }
@@ -89,8 +98,10 @@ let infer ?(global_view_origin = fun _ _ _ -> None)
               Some {p with ty; indexed = true}
           | _ -> None)
     (* &p addresses the local reference slot, not the object p refers to.
-       Treating it as p would miss mutations after rebinding that slot. *)
-    | Ast.AddrOf {desc = Ast.Var _; _} -> None
+       Treating it as p would miss mutations after rebinding that slot. A
+       global has no such slot: &g is the storage of g. *)
+    | Ast.AddrOf ({desc = Ast.Var _; _} as v) ->
+        if binding info v = None then place ~seen ctx v else None
     | Ast.AddrOf e | Ast.Unsafe e -> place ~seen ctx e
     | Ast.Deref ({desc = Ast.Var _; _} as e) -> place ~seen ctx e
     | _ -> None in
@@ -110,6 +121,8 @@ let infer ?(global_view_origin = fun _ _ _ -> None)
     | Some key -> function_writes key
     | None -> (match e.Ast.desc with
         | Ast.Call (name, _) when builtin_has_no_writes name -> empty
+        | Ast.Call (name, _) when builtin_writes_its_cell name ->
+            Writes (Paths.singleton (Parameter 0, []))
         | _ -> Unknown)
   and expression ctx (e : Ast.expr) =
     let info = ctx.info in

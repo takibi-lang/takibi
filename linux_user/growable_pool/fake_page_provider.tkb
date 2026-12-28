@@ -3,6 +3,7 @@
 // the allocator operations needed by its host-native consumers. The
 // simulated GrowablePool keeps the index returned by its transfer helper
 // for chunk bookkeeping.
+use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/slotmap.tkb";
 use "kernel/lib/freelist.tkb";
 
@@ -79,9 +80,9 @@ private let mut fake_pages: [u8; PAGE_SIZE * PAGE_COUNT] align(65536);   // 16 p
 // SlotMap's occupant_generation played before this file stopped being
 // able to use it.
 // The bookkeeping is one-CPU `per_cpu` state, which the host process enters
-// with nothing to turn off. It is not atomic: a modifying atomic counts as an
-// unknown write, and GrowablePool keeps its proof about the free chain across
-// `page_alloc`.
+// with nothing to turn off. The generation counter is an atomic, so that
+// `page_alloc` writes an atomic cell below GrowablePool, which keeps its proof
+// about the free chain across the call (GitHub issue #2577).
 struct per_cpu FakePageState {
     generation: [usize; PAGE_COUNT];
 // Nonzero on every page of a multi-page run, holding that run's length,
@@ -93,11 +94,11 @@ struct per_cpu FakePageState {
 // question with the same values, since linux_user/intrusive_pool/intrusive_pool_lib.tkb
 // validates a chunk base through it before dereferencing anything.
     owner: [PageOwnerTag; PAGE_COUNT];
-    // One less than the next generation, so zeroed storage is ready for use.
-    last_generation: usize;
     live: usize;
 }
 private let mut fake_state: [FakePageState; 1];
+// One less than the next generation, so zeroed storage is ready for use.
+private let mut fake_last_generation: AtomicWord;
 
 struct cpu_authority FakeCpu { private id: {0..<1 as usize}; }
 // One thread runs, on CPU 0.
@@ -134,7 +135,7 @@ fn page_allocator_init() {
             fake_state[cpu].run_length[i] = 0;
             fake_state[cpu].owner[i] = PageOwnerTag::Unowned;
         }
-        fake_state[cpu].last_generation = 0;
+        atomic_word_store(&fake_last_generation, 0);
         fake_state[cpu].live = 0;
     }
 }
@@ -143,8 +144,7 @@ private fn fake_page_claim(index: {0..<PAGE_COUNT as usize},
                            owner: PageOwnerTag) -> usize {
     fake_irq_mask();
     preempt_off (cpu) {
-        let generation: usize = fake_state[cpu].last_generation + 1;
-        fake_state[cpu].last_generation = generation;
+        let generation: usize = atomic_word_fetch_add(&fake_last_generation, 1) + 1;
         fake_state[cpu].generation[index] = generation;
         fake_state[cpu].owner[index] = owner;
         fake_state[cpu].live = fake_state[cpu].live + 1;
@@ -363,8 +363,7 @@ private fn fake_page_run_alloc(count: usize, align_pages: usize,
                 // One generation for the whole run: the pages are handed out
                 // and taken back together, so they share one occupant stamp,
                 // and PageRunOwner carries it exactly as PageOwner does.
-                let generation: usize = fake_state[cpu].last_generation + 1;
-                fake_state[cpu].last_generation = generation;
+                let generation: usize = atomic_word_fetch_add(&fake_last_generation, 1) + 1;
                 for i: usize in 0..<PAGE_COUNT {
                     if (i >= start && i < start + count) {
                         fake_state[cpu].generation[i] = generation;

@@ -2273,6 +2273,34 @@ let check
              Option.fold ~none:[] ~some:(stored seen) (variant_payload n case)) cases
          | None, None -> [])
     | _ -> [] in
+  (* A cast of a number, or of a pointer, a reference or a slice that is held
+     in storage, leads where that value says and not to the storage that holds
+     it (GitHub issue #2577). A `borrow uninit` parameter is different: its
+     name stands for what it leads to. *)
+  let cast_of_value (e : Ast.expr) =
+    let rec source (e : Ast.expr) = match e.desc with
+      | Ast.Cast (_, b) | Ast.Unsafe b -> source b
+      | _ [@catch_all "every other form is what is cast"] -> e in
+    let source = source e in
+    let out_parameter () =
+      Option.fold ~none:false ~some:(fun id ->
+          match Hashtbl.find_opt roots ("L" ^ string_of_int id) with
+          | Some r -> r.out_param
+          | None -> false)
+        (Local_bindings.id_for_expr bindings source) in
+    let address = match source.desc with
+      | Ast.AddrOf _ -> true
+      | _ [@catch_all "only & takes an address"] -> false in
+    not address && not (out_parameter ()) &&
+    match Option.map strip (expr_ty source) with
+    | Some ((Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64 | Ast.TypeUsize
+            | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64 | Ast.TypeIsize
+            | Ast.TypePtr _ | Ast.TypeAlignedPtr _ | Ast.TypeRef _ | Ast.TypeRefMut _
+            | Ast.TypeSlice _)
+           [@catch_all "a number or a pointer says where to go, whatever it leads to"]) ->
+        true
+    | _ [@catch_all "a record or an array is the storage that the cast leads to"] ->
+        false in
   (* Storage of a global that is not scratch, reached without a pointer. It
      overlaps no tracked place. *)
   let rec global_storage (e : Ast.expr) = match e.desc with
@@ -2287,8 +2315,15 @@ let check
           | Some t -> pointee t = None
               && (match t with Ast.TypeSlice _ -> false | _ -> true)
           | None -> false)
-    | Ast.AddrOf b | Ast.Cast (_, b) -> global_storage b
+    | Ast.AddrOf b -> global_storage b
+    | Ast.Cast (_, b) -> not (cast_of_value b) && global_storage b
     | _ -> false in
+  (* The global that an expression with [global_storage] is a part of. *)
+  let rec global_name (e : Ast.expr) = match e.desc with
+    | Ast.Var x -> Some x
+    | Ast.FieldGet (b, _) | Ast.Index (b, _) | Ast.SliceOf (b, _, _)
+    | Ast.AddrOf b | Ast.Cast (_, b) -> global_name b
+    | _ [@catch_all "no other form is a part of one global"] -> None in
   let padded_roots () = Hashtbl.fold (fun key r acc ->
     if List.exists (fun (path, _) -> is_pad path) r.leaves then key :: acc else acc) roots [] in
   let forget_roots st keys = List.fold_left (fun st root ->
@@ -2647,6 +2682,7 @@ let check
           | Some p -> descriptor_leaf p || pointer_leaf p | None -> false) in
     if through_descriptor a then `Other else
     match a.desc with
+    | Ast.Cast (_, inner) when cast_of_value inner -> `Other
     | Ast.AddrOf inner | Ast.Cast (_, inner) ->
         (match place inner with
          | Some p when not p.inside -> `Whole (p, inner)
@@ -2926,14 +2962,21 @@ let check
           match write_footprint e with
           | Init_writes.Unknown -> set_links st Init_link.empty
           | Init_writes.Writes paths ->
+              let global_write links name suffix =
+                let key = "G" ^ name in
+                Init_link.invalidate_path
+                  ((Lazy.force link_ops).invalidate_aliases links key) (key, suffix) in
               let links = Init_writes.Paths.fold (fun (root, suffix) links ->
                 match root with
-                | Init_writes.Global name ->
-                    let key = "G" ^ name in
-                    Init_link.invalidate_path
-                      ((Lazy.force link_ops).invalidate_aliases links key) (key, suffix)
+                | Init_writes.Global name -> global_write links name suffix
                 | Init_writes.Parameter i -> match List.nth_opt args i with
                 | None -> Init_link.empty
+                | Some arg when global_storage arg ->
+                    (* GitHub issue #2577: the callee writes through a
+                       reference to a global, such as an atomic cell. *)
+                    Option.fold ~none:Init_link.empty
+                      ~some:(fun name -> global_write links name [])
+                      (global_name arg)
                 | Some arg ->
                     let destination = match fill_target arg with
                       | `Whole (p, _) when not p.inside -> Some (p, suffix)

@@ -1231,8 +1231,15 @@ scalar-only call can mutate globals, so its signature alone proves no frame
 property. Known global writes can preserve fresh local storage, but still
 invalidate potentially aliasing reference parameters. Loading a global pointer
 does not identify the storage it points to. Atomic loads and system-register
-reads have no own memory writes according to the builtin instruction tables;
-argument effects still apply. This does not prove concurrent stability.
+reads have no own memory writes according to the builtin instruction tables,
+and neither have `min`, `max`, `i32_min`, `wrapping_mul_u32`,
+`checked_add_usize`, `checked_mul_usize` and `src_loc`; argument effects still
+apply. Every other `AtomicWord` operation writes the cell that it is given,
+and nothing else: a certificate about other storage survives it, and one about
+that storage does not. A raw atomic takes a bare address, which names no
+storage, so its footprint is unknown. A cast of a number, or of a pointer, a
+reference or a slice that is held in storage, names none of that storage: what
+is written through it is unknown. This does not prove concurrent stability.
 The checker can recover the named global array backing a returned slice when
 all returns identify that same array and the accessor has a body-derived empty
 write footprint. Immutable slice aliases and direct accessor wrappers retain

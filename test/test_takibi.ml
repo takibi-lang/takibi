@@ -46630,6 +46630,18 @@ let origin_fixture =
    fn empty(p: borrow uninit &mut Links) ensures init_links(p.next, p.head) { p.head = 3; }
    fn accept(p: borrow uninit &mut Links) requires init_links(p.next, p.head) {} "
 
+let stored_address_fixture =
+  "struct Address { to_: usize; }
+   fn record(at: borrow uninit &mut Address, to_: usize) ensures init(at) { at.to_ = to_; }
+   "
+
+let atomic_cell_fixture = atomic_word_fixture ^
+  "struct Links { next: [usize; 3]; head: usize; }
+   fn empty(p: borrow uninit &mut Links) ensures init_links(p.next, p.head) { p.head = 3; }
+   fn accept(p: borrow uninit &mut Links) requires init_links(p.next, p.head) {}
+   private let mut ticks: AtomicWord;
+   "
+
 let init_link_tests = [
   Alcotest.test_case "Scratch selectors are not independent named global objects" `Quick
     (expect_type_error "init_links cannot prove"
@@ -46682,6 +46694,93 @@ let init_link_tests = [
     (expect_type_error "init_links cannot prove" (origin_fixture ^
       "extern fn foreign_touch();
        fn wrapper() !{unsafe} { let mut p: Links; empty(&p); unsafe { foreign_touch(); } accept(&p); }"));
+
+  (* GitHub issue #2577. *)
+  Alcotest.test_case "An atomic cell operation keeps proofs about other memory (#2577)" `Quick
+    (expect_codegen_ok (atomic_cell_fixture ^
+      "fn wrapper() {
+         let mut p: Links; empty(&p);
+         atomic_word_store(&ticks, 1);
+         atomic_word_store_relaxed(&ticks, 1);
+         let a: usize = atomic_word_swap(&ticks, 2);
+         let b: usize = atomic_word_fetch_add(&ticks, 1);
+         let c: bool = atomic_word_compare_exchange(&ticks, 0, 1);
+         let d: bool = atomic_word_compare_exchange_acq_rel(&ticks, 1, 0);
+         match atomic_word_compare_swap(&ticks, 0, 1) {
+             CasResult::Swapped => {} CasResult::Observed(seen) => {} }
+         match atomic_word_compare_swap_acq_rel(&ticks, 1, 0) {
+             CasResult::Swapped => {} CasResult::Observed(seen) => {} }
+         accept(&p); }"));
+  Alcotest.test_case "A callee's atomic cell write keeps proofs about other memory (#2577)" `Quick
+    (expect_codegen_ok (atomic_cell_fixture ^
+      "struct Cells { first: AtomicWord; second: AtomicWord; }
+       private let mut cells: Cells;
+       private let mut row: [AtomicWord; 4];
+       fn named() { atomic_word_store(&ticks, 1); }
+       fn given(w: &AtomicWord) { let x: usize = atomic_word_fetch_add(w, 1); }
+       fn relay(w: &AtomicWord) { given(w); }
+       fn field(c: &mut Cells) { atomic_word_store(&c.second, 1); }
+       fn aliased() { let w: &AtomicWord = &ticks; atomic_word_store(w, 1); }
+       fn wrapper() {
+         let mut p: Links; empty(&p);
+         named(); given(&ticks); relay(&ticks); field(&cells); aliased();
+         atomic_word_store(&cells.first, 1); atomic_word_store(&row[1], 1);
+         given(&row[2]); accept(&p); }"));
+  Alcotest.test_case "An atomic cell write ends a proof about that cell (#2577)" `Quick
+    (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^
+      "fn wrapper() !{unsafe} {
+         let mut p: Links; empty(&p);
+         atomic_word_store(unsafe { &p.head as *u8 as usize as *AtomicWord as &AtomicWord }, 0);
+         accept(&p); }"));
+  Alcotest.test_case "A callee's atomic cell write ends a proof about that cell (#2577)" `Quick
+    (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^
+      "fn given(w: &AtomicWord) { atomic_word_store(w, 0); }
+       fn wrapper() !{unsafe} {
+         let mut p: Links; empty(&p);
+         given(unsafe { &p.head as *u8 as usize as *AtomicWord as &AtomicWord });
+         accept(&p); }"));
+  Alcotest.test_case "A raw atomic still writes anything (#2577)" `Quick
+    (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^
+      "fn wrapper(address: usize) !{unsafe} {
+         let mut p: Links; empty(&p);
+         unsafe { atomic_store_release(address, 0); }
+         accept(&p); }"));
+  (* GitHub issue #2577: the number in [at.to_] says where the write goes. *)
+  Alcotest.test_case "An atomic write through a cast of a stored address ends proofs (#2577)" `Quick
+    (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^ stored_address_fixture ^
+      "fn wrapper() !{unsafe} {
+         let mut p: Links; empty(&p);
+         let mut at: Address; record(&at, unsafe { &p.head as *u8 as usize });
+         unsafe { atomic_word_store(at.to_ as *AtomicWord as &AtomicWord, 0); }
+         accept(&p); }"));
+  Alcotest.test_case "A callee's write through a cast of a stored address ends proofs (#2577)" `Quick
+    (expect_type_error "init_links cannot prove" (atomic_cell_fixture ^ stored_address_fixture ^
+      "struct Cell { word: usize; }
+       fn clear(c: &mut Cell) { c.word = 0; }
+       fn wrapper() !{unsafe} {
+         let mut p: Links; empty(&p);
+         let mut at: Address; record(&at, unsafe { &p.head as *u8 as usize });
+         unsafe { clear(at.to_ as *Cell as &mut Cell); }
+         accept(&p); }"));
+  Alcotest.test_case "A store through a cast of a stored address loses padding (#2577)" `Quick
+    (expect_type_error "but the padding of"
+      (stored_address_fixture ^
+       "struct P { a: u8; b: u32; }
+        fn put(p: &mut P) { let mut q: P; q.a = 1; q.b = 2; *p = q; }
+        fn bytes(v: borrow []const u8) -> u8 { if (1 < v.len) { return v[1]; } return 0; }
+        fn f() -> u8 !{unsafe} {
+          let mut v: P; zero_fill(&v as []u8); zero_fill(&v);
+          let mut at: Address; record(&at, &v as usize);
+          unsafe { put(at.to_ as *P as &mut P); }
+          return bytes(&v as []const u8); }"));
+  Alcotest.test_case "A built-in that computes a value writes nothing (#2577)" `Quick
+    (expect_codegen_ok (atomic_cell_fixture ^
+      "fn wrapper(x: usize) {
+         let mut p: Links; empty(&p);
+         let a: usize = min(x, 2);
+         let b: usize = max(x, 2);
+         let c: u32 = wrapping_mul_u32(3, 5);
+         accept(&p); }"));
 
   Alcotest.test_case "Separation discharges distinct inline fields" `Quick
     (expect_codegen_ok (separation_fixture ^
