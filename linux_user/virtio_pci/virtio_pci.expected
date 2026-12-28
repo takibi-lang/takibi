@@ -116,6 +116,8 @@ a core with no APIC, core 4: 0x00000000 0x00010030
 a route to core 1 met another: 0x03000000 0x00000030
 operations left to run: 0
 destinations moved while unmasked: 0
+the I/O APIC was reached: yes
+I/O APIC accesses with interrupts unmasked: 0
 stray 0 wrong width 0 bad queue 0
 sweep: cases 576 usable 439 outside a BAR 0
 status of a gone device: 255

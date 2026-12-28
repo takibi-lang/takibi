@@ -35,6 +35,8 @@ private let mut fake_register: [AtomicWord; FAKE_WORDS];
 private let mut fake_stray_access: AtomicWord;
 private let mut fake_moved_unmasked: AtomicWord;
 private let mut fake_beyond_entries: AtomicWord;
+// The driver's lock lies in IoApics, so it is a global as in irq_line.tkb.
+private let mut test_ioapics: IoApics;
 
 fn count(word: &AtomicWord) {
     atomic_word_store(word, atomic_word_load(word) + 1);
@@ -360,12 +362,9 @@ fn msi_case(apic: {0..<255 as u32}, vector: {32..<255 as u32}) {
 fn app_main() {
     let mut hardware: BootHardware;
     boot_hardware_clear(&hardware);
-    let mut ioapics: IoApics;
-    zero_fill(&ioapics);
-
-    pc_cases(&hardware, &ioapics);
-    two_cases(&hardware, &ioapics);
-    refused_cases(&hardware, &ioapics);
+    pc_cases(&hardware, &test_ioapics);
+    two_cases(&hardware, &test_ioapics);
+    refused_cases(&hardware, &test_ioapics);
     msi_case(0, 32);
     msi_case(1, 0x41);
     msi_case(254, 254);

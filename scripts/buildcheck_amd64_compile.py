@@ -33,7 +33,8 @@ and in a new file, in a tree of symlinks to this checkout, and requires each
 to be refused. It also compiles programs that misuse an interrupt line, and
 requires each to be refused for its reason, beside one that uses it well, and
 changes the line in a copy of the AMD64 tree, which the neutral declarations
-must refuse.
+must refuse. Changes of the I/O APIC driver that reach a register without its
+lock must be refused too.
 """
 import os
 import subprocess
@@ -282,7 +283,9 @@ ARCH = "kernel/arch/amd64"
 LINE = ARCH + "/kernel/irq_line.tkb"
 # The neutral declarations that every architecture's line is held to.
 INTERFACE = "kernel/lib/irq_line_interface.tkb"
-_LINE_STUBS = _PCI_CONFIG + _DEVICE_MMIO + ("boot_once_unwritten_stop",)
+# ioapic.tkb's lock masks interrupts, and AMD64 has no mask functions yet.
+_LINE_STUBS = (_PCI_CONFIG + _DEVICE_MMIO + _LOCKS
+               + ("task_mutex_wake", "boot_once_unwritten_stop"))
 
 # Root compiled with --arch-dir -> the stubs compiled beside it.
 ARCH_COVERED = {
@@ -535,6 +538,14 @@ LINE_PROBES = [
     ("a line written out by hand",
      "fn p() { let mut l: IrqLine = { 0x100000020 }; }",
      "it has private fields"),
+    # The I/O APIC's lock (GitHub issue #2787).
+    ("an nmi function that changes a line",
+     "fn p(line: IrqLine) !{nmi} { irq_line_enable(line); }",
+     "may acquire a lock"),
+    ("the I/O APIC table named outside its file",
+     "fn p(apics: &IoApics) {\n"
+     "    let cell: &LockedCell(IoApicTable) = &apics.table; }",
+     "is private to"),
 ]
 
 
@@ -562,8 +573,51 @@ INTERFACE_PLANTS = [
 ]
 
 
-def judge_interface_plant(takibi, name, file, old, new, want):
-    """The failure for one of INTERFACE_PLANTS, or None."""
+# Changes of ioapic.tkb that reach a register without its lock (GitHub issue
+# #2787): the text of the function that changes a mask, the replacement, and
+# the diagnostic with which the tree must then be refused.
+_TAKEN = ("    let table: &mut IoApicTable = locked_cell_record(g, cell);\n"
+          "    let result: IoApicResult = "
+          "ioapic_table_mask(table, line, masked);\n"
+          "    locked_cell_give(cell, g);\n")
+_MASK_LOOKUP = "    match ioapic_find(table, line) {\n"
+_MASK_HEAD = ("                             masked: bool) -> IoApicResult {\n"
+              + _MASK_LOOKUP)
+
+
+def _in_mask(statement):
+    return (_MASK_HEAD, _MASK_HEAD.replace(
+        _MASK_LOOKUP, "    %s\n%s" % (statement, _MASK_LOOKUP)))
+
+
+LOCK_PLANTS = [
+    ("an I/O APIC access after its lock is given back", "ioapic.tkb",
+     _TAKEN,
+     "    let table: &mut IoApicTable = locked_cell_record(g, cell);\n"
+     "    locked_cell_give(cell, g);\n"
+     "    let result: IoApicResult = "
+     "ioapic_table_mask(table, line, masked);\n",
+     "cannot be used after 'g' is consumed"),
+    ("an I/O APIC table reached without its lock", "ioapic.tkb",
+     _TAKEN,
+     "    let unlocked: usize = cell.value.count;\n" + _TAKEN,
+     "is private to"),
+    ("an I/O APIC window reached beside its register file", "ioapic.tkb",
+     *_in_mask("let w: DeviceWindow = table.controllers[0].registers.window;"),
+     "is private to"),
+    ("a register pair copied out of the table", "ioapic.tkb",
+     *_in_mask("let mut pair: IoApicRegisters = "
+               "table.controllers[0].registers;"),
+     "cannot be copied by value"),
+    ("an I/O APIC table copied out of its lock", "ioapic.tkb",
+     _TAKEN,
+     "    let mut copy: IoApicTable = locked_cell_load(g, cell);\n" + _TAKEN,
+     "cannot be copied by value"),
+]
+
+
+def judge_plant(takibi, root, name, file, old, new, want):
+    """The failure for one of INTERFACE_PLANTS or LOCK_PLANTS, or None."""
     with tempfile.TemporaryDirectory(prefix="amd64-interface-") as tree:
         arch_tree(tree)
         path = os.path.join(tree, ARCH, "kernel", file)
@@ -574,7 +628,7 @@ def judge_interface_plant(takibi, name, file, old, new, want):
         os.remove(path)  # the link, not the checkout's file
         with open(path, "w") as f:
             f.write(text.replace(old, new))
-        status, first, _ = compile_arch(takibi, INTERFACE, _LINE_STUBS, tree)
+        status, first, _ = compile_arch(takibi, root, _LINE_STUBS, tree)
     return judge_probe(name, want, status, first)
 
 
@@ -627,11 +681,12 @@ def controls(takibi):
             if failure:
                 failures.append(failure)
             cases.note()
-    for plant in INTERFACE_PLANTS:
-        failure = judge_interface_plant(takibi, *plant)
-        if failure:
-            failures.append(failure)
-        cases.note()
+    for root, plants in ((INTERFACE, INTERFACE_PLANTS), (LINE, LOCK_PLANTS)):
+        for plant in plants:
+            failure = judge_plant(takibi, root, *plant)
+            if failure:
+                failures.append(failure)
+            cases.note()
     for line in failures:
         print("FAIL amd64-compile-controls: " + line, file=sys.stderr)
     if failures:

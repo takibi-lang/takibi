@@ -29,9 +29,8 @@
 //   (irq_count_fixture.tkb).
 // - A route that meets another route, on another core or interrupted on this
 //   one, does nothing: the other one stands.
-// - Nothing else is locked. For an input, ioapic.tkb's one caller at a time
-//   stands: enable and disable must not run while another core routes one.
-//   A message's disable holds against a route that runs beside it; an enable
+// - An input's operations are one at a time (ioapic.tkb's lock). A message's
+//   are not: its disable holds against a route that runs beside it; an enable
 //   beside a route may unmask an entry while it is written.
 // - A route does not order itself against a delivery in flight.
 // - IRQ_MESSAGE_LINES message lines. MSI without MSI-X has none.
@@ -62,7 +61,9 @@ struct IrqCoreApics {
     plus_one: [u32; KERNEL_MAX_CORES];
 }
 
-private let mut irq_line_ioapics: BootOnce(IoApics);
+// Under its own lock (ioapic.tkb). Before irq_lines_inputs_open it has no
+// controller.
+private let mut irq_line_ioapics: IoApics;
 private let mut irq_message_slot:
     [BootOnce(IrqMessageSlot); IRQ_MESSAGE_LINES];
 // The slot's vector, stored after the slot; 0: the slot is free.
@@ -94,29 +95,16 @@ must_use variant IrqMessageFind {
 }
 
 // Take every I/O APIC and mask every input. Anything but Ready opens none.
+// The phase is asked for so that the open stays a boot step.
 fn irq_lines_inputs_open(phase: borrow BootPhase[boot],
                          hardware: &BootHardware) -> IoApicsResult {
-    let mut ioapics: IoApics;
-    match ioapics_open(hardware, &ioapics) {
-        IoApicsResult::Ready => {
-            boot_once_set(&irq_line_ioapics, phase, ioapics);
-            return IoApicsResult::Ready;
-        }
-        IoApicsResult::Incomplete => { return IoApicsResult::Incomplete; }
-        IoApicsResult::Refused => { return IoApicsResult::Refused; }
-        IoApicsResult::Broken => { return IoApicsResult::Broken; }
-        IoApicsResult::Overlap => { return IoApicsResult::Overlap; }
-    }
+    return ioapics_open(hardware, &irq_line_ioapics);
 }
 
 // Program an input's vector, destination and signalling; it stays masked.
 fn irq_line_input_open(phase: borrow BootPhase[boot], input: IrqInput,
                        route: &IoApicRoute) -> IrqInputOpen {
-    if (boot_once_is_written(&irq_line_ioapics) == false) {
-        return IrqInputOpen::NoController;
-    }
-    let mut ioapics: IoApics = boot_once_get(&irq_line_ioapics);
-    match ioapic_line_program(&ioapics, input, route) {
+    match ioapic_line_program(&irq_line_ioapics, input, route) {
         IoApicResult::Done => {
             return IrqInputOpen::Line(irq_line_from_input(input));
         }
@@ -202,16 +190,14 @@ private fn irq_message_mask(slot: {0..<IRQ_MESSAGE_LINES as usize},
 private fn irq_line_change(line: IrqLine, masked: bool) {
     match irq_line_kind(line) {
         IrqLineKind::Input(input) => {
-            if (boot_once_is_written(&irq_line_ioapics) == false) { return; }
-            let mut ioapics: IoApics = boot_once_get(&irq_line_ioapics);
             if (masked) {
-                match ioapic_line_mask(&ioapics, input) {
+                match ioapic_line_mask(&irq_line_ioapics, input) {
                     IoApicResult::NoController => {}
                     IoApicResult::NotProgrammed => {}
                     IoApicResult::Done => {}
                 }
             } else {
-                match ioapic_line_enable(&ioapics, input) {
+                match ioapic_line_enable(&irq_line_ioapics, input) {
                     IoApicResult::NoController => {}
                     IoApicResult::NotProgrammed => {}
                     IoApicResult::Done => {}
@@ -244,9 +230,7 @@ inline fn irq_line_clear_pending(line: IrqLine) {}
 private fn irq_line_route_apic(line: IrqLine, apic: {0..<255 as u32}) {
     match irq_line_kind(line) {
         IrqLineKind::Input(input) => {
-            if (boot_once_is_written(&irq_line_ioapics) == false) { return; }
-            let mut ioapics: IoApics = boot_once_get(&irq_line_ioapics);
-            match ioapic_line_route(&ioapics, input, apic) {
+            match ioapic_line_route(&irq_line_ioapics, input, apic) {
                 IoApicResult::NoController => {}
                 IoApicResult::NotProgrammed => {}
                 IoApicResult::Done => {}

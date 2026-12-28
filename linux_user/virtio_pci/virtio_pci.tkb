@@ -38,15 +38,30 @@ use "linux_user/common_linux/uart.tkb";
 
 // ---- the kernel names the block driver's files call ----
 
-// One host thread: nothing to mask, to preempt or to wake.
+// One host thread: nothing to preempt or to wake. The mask is a count that the
+// fake I/O APIC reads (GitHub issue #2787): the driver reaches its registers
+// between mutex_irq_save and mutex_irq_restore, or the run says so.
 linear struct PreemptOff[unit: usize] { private held: usize; }
 fn preempt_span_begin() -> PreemptOff[0] {
     let mut span: PreemptOff[0] = { 1 };
     return span;
 }
 fn preempt_span_end(span: sink PreemptOff[0]) {}
-fn mutex_irq_save() -> usize { return 0; }
-fn mutex_irq_restore(flags: usize) {}
+private let mut fake_irq_depth: AtomicWord;
+private let mut seen_ioapic_access: AtomicWord;
+private let mut seen_ioapic_unmasked: AtomicWord;
+fn mutex_irq_save() -> usize {
+    return atomic_word_fetch_add(&fake_irq_depth, 1);
+}
+fn mutex_irq_restore(flags: usize) {
+    atomic_word_store(&fake_irq_depth, flags);
+}
+fn ioapic_access() {
+    count(&seen_ioapic_access);
+    if (atomic_word_load(&fake_irq_depth) == 0) {
+        count(&seen_ioapic_unmasked);
+    }
+}
 fn task_mutex_wake(address: usize) {}
 fn task_mutex_acquire(m: &TaskMutex @ id)
         !{locks, may_block, acquires_lock_30_connection} borrows(m) {
@@ -603,6 +618,7 @@ fn platform_device_read16(address: usize) -> u16 {
 }
 fn platform_device_read32(address: usize) -> u32 {
     if (address == FAKE_MAPPED_IOAPIC + 0x10) {
+        ioapic_access();
         return ioapic_word(atomic_word_load(&ioapic_select));
     }
     return fake_read(address, 4);
@@ -615,8 +631,10 @@ fn platform_device_write16(address: usize, value: u16) {
 }
 fn platform_device_write32(address: usize, value: u32) {
     if (address == FAKE_MAPPED_IOAPIC) {
+        ioapic_access();
         atomic_word_store(&ioapic_select, value as usize);
     } else if (address == FAKE_MAPPED_IOAPIC + 0x10) {
+        ioapic_access();
         ioapic_word_write(value);
     } else {
         fake_write(address, 4, value);
@@ -1403,6 +1421,10 @@ fn input_lines(phase: borrow BootPhase[boot], hardware: &mut BootHardware) {
          atomic_word_load(&knob_meanwhile_input));
     line(bs"destinations moved while unmasked: ",
          atomic_word_load(&seen_moved_unmasked));
+    yes("the I/O APIC was reached: ",
+        atomic_word_load(&seen_ioapic_access) != 0);
+    line("I/O APIC accesses with interrupts unmasked: ",
+         atomic_word_load(&seen_ioapic_unmasked));
     print_faults();
 }
 

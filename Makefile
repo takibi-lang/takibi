@@ -522,6 +522,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/drivers/virtio_pci_transport.tkb \
 	kernel/arch/amd64/kernel/virtio_bus.tkb \
 	kernel/arch/amd64/kernel/ioapic.tkb \
+	kernel/arch/amd64/kernel/ioapic_registers.tkb \
 	kernel/arch/amd64/kernel/irq_line.tkb \
 	kernel/arch/amd64/kernel/irq_line_id.tkb \
 	kernel/arch/amd64/kernel/msi_message.tkb \
@@ -987,6 +988,9 @@ $(LINUX_USER_DIR)/amd64_tables/amd64_tables_exe.o: ARCH_DIR_FLAGS := --arch-dir 
 # GitHub issue #2701: the AMD64 I/O APIC driver, run against fake
 # controllers; a host test of an arch file, built with that arch dir.
 $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
+# GitHub issue #2787: the driver's lock, with the stand-ins that
+# linux_user/locked_cell takes for it.
+$(LINUX_USER_DIR)/ioapic/ioapic_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/spinlock.tkb kernel/lib/mutex.tkb kernel/lib/task_mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
 # GitHub issue #2673: device_mmio.tkb asks for narrow accesses too, which
 # these two programs never make.
 $(LINUX_USER_DIR)/pci/pci_exe.o $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: LINUX_USER_EXTRA_FLAGS := $(foreach f,read8 read16 write8 write16,--external-entry platform_device_$(f))
