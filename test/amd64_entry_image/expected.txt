@@ -4,4 +4,10 @@ trap vector=13 error=256 cs=8
 trap vector=128 error=0 cs=35
 trap vector=128 error=0 cs=35
 trap vector=13 error=0 cs=35
+amd64 entry: syscall 123
+amd64 entry: syscall 8738
+amd64 entry: syscall 158
+amd64 entry: syscall 1000
+amd64 entry: syscall 158
+amd64 entry: syscall 1001
 amd64 entry: PASS

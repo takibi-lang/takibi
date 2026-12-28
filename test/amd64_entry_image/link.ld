@@ -11,3 +11,6 @@ SECTIONS
     .data : { *(.data .data.*) }
     .bss : { *(.bss .bss.*) *(COMMON) }
 }
+
+/* The generated system call entry (GitHub issue #2710), for IA32_LSTAR. */
+syscall_entry_address = syscall_entry;

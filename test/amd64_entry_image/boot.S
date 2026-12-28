@@ -3,7 +3,7 @@
 # 32-bit protected mode without paging. This file enters long mode, maps the
 # first gigabyte one to one, loads a GDT and a TSS, points the 256 IDT gates
 # at the generated stubs, and calls kmain. It also holds the few instructions
-# that the Takibi side cannot write, and the program that runs in ring 3.
+# that the Takibi side cannot write, and the programs that run in ring 3.
 #
 # Test code: every page is open to ring 3, and there is one CPU.
 
@@ -146,7 +146,11 @@ user_stack_address:
 kernel_done_address:
     leaq kernel_done(%rip), %rax
     ret
-# The stack that kernel_done starts on, as after a call.
+    .global syscall_done_address
+syscall_done_address:
+    leaq syscall_done(%rip), %rax
+    ret
+# The stack that kernel_done and syscall_done start on, as after a call.
     .global kernel_done_stack_address
 kernel_done_stack_address:
     leaq boot_stack_top-8(%rip), %rax
@@ -167,8 +171,55 @@ user_program:
     hlt
     jmp user_program
 
+# The second program of ring 3 (GitHub issue #2710): no Takibi function can
+# name a register, so the marks are made here. It sets AC and DF, then has no
+# stack at all, and marks every register that `syscall` keeps.
+    .global syscall_program
+syscall_program:
+    pushq $0x40602              # AC, DF, IF and the fixed bit 1
+    popfq
+    movabsq $0x80000000, %rsp   # no page is mapped there
+    movq $0x5301, %rbx
+    movq $0x5303, %rdx
+    movq $0x5304, %rsi
+    movq $0x5305, %rdi
+    movq $0x5306, %rbp
+    movq $0x5307, %r8
+    movq $0x5308, %r9
+    movq $0x5309, %r10
+    movq $0x530b, %r12
+    movq $0x530c, %r13
+    movq $0x530d, %r14
+    movq $0x530e, %r15
+    movq $123, %rax
+    syscall
+    .global syscall_return_1
+syscall_return_1:
+    syscall                     # rax is the answer of the first
+    .global syscall_return_2
+syscall_return_2:
+    movq $158, %rax             # arch_prctl(ARCH_SET_FS, &user_tls)
+    movq $0x1002, %rdi
+    leaq user_tls(%rip), %rsi
+    syscall
+    movq %rax, %rsi
+    movq %fs:0, %rdi
+    movq $1000, %rax
+    syscall
+    movq $158, %rax             # a base in the kernel half is refused
+    movq $0x1002, %rdi
+    movabsq $0xffffffff80000000, %rsi
+    syscall
+    movq %rax, %rdi
+    movq $1001, %rax
+    syscall
+    ud2
+
     .section .data
     .balign 8
+    .global user_tls
+user_tls:
+    .quad 0x7175f5
 gdt:
     .quad 0
     .quad 0x00af9a000000ffff    # 0x08 ring 0 code
@@ -200,6 +251,7 @@ tss:
     .skip 16384
 boot_stack_top:
     .skip 16384
+    .global trap_stack_top
 trap_stack_top:
     .skip 16384
 frame_stack_top:

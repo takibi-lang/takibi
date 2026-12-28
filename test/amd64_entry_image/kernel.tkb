@@ -2,7 +2,13 @@
 // entry. It traps from ring 0 with and without an error code, goes to ring 3
 // by exception_restore, traps from there twice, and comes back to ring 0 by
 // an iretq of the last trap. swapgs is judged by the GS base in dispatch.
+//
+// GitHub issue #2710: then it sets up `syscall` and runs a second program in
+// ring 3, which calls with its flags and registers marked and with no stack,
+// and sets its FS base by arch_prctl.
 
+use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/syscall.tkb";
 use "kernel/printk/number.tkb";
 
 struct packed TrapFrame {
@@ -19,8 +25,18 @@ extern fn user_code_address() -> usize;
 extern fn user_stack_address() -> usize;
 extern fn kernel_done_address() -> usize;
 extern fn kernel_done_stack_address() -> usize;
+extern fn syscall_done_address() -> usize;
 extern fn first_frame_address() -> usize;
 extern fn resume_frame(frame_sp: usize) !{noreturn};
+// The program in boot.S that makes system calls, where each call returns to,
+// the word at its FS base, and the kernel stack of its traps and calls.
+extern symbol syscall_program;
+extern symbol syscall_return_1;
+extern symbol syscall_return_2;
+extern symbol user_tls;
+extern symbol trap_stack_top;
+// link.ld: the generated system call entry, syscall_entry below.
+extern symbol syscall_entry_address;
 
 const KERNEL_CS: usize = 0x08;
 const KERNEL_SS: usize = 0x10;
@@ -132,10 +148,10 @@ exception_restore resume_frame {
     frame: TrapFrame;
 }
 
-fn enter_user() {
+// Ring 3 at `rip`, on the program's stack.
+fn enter_user(rip: usize) {
     let frame_sp: usize = unsafe { first_frame_address() };
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
-    let rip: usize = unsafe { user_code_address() };
     let rsp: usize = unsafe { user_stack_address() };
     unsafe {
         f.rax = 0; f.rbx = 0; f.rcx = 0; f.rdx = 0; f.rsi = 0; f.rdi = 0;
@@ -150,13 +166,176 @@ fn enter_user() {
     }
 }
 
+// -- GitHub issue #2710: system calls -----------------------------------
+
+// The seven words and 184 bytes from the slot's kernel_rsp to the frame.
+const SYSCALL_FRAME_BELOW_TOP: usize = 240;
+// The rsp of the program while it calls: no page is mapped there.
+const USER_NO_STACK: usize = 0x80000000;
+// The word at `user_tls` in boot.S.
+const USER_TLS_WORD: usize = 0x7175f5;
+// TF is not set by the program.
+const DF_AC_IF: usize = 0x40600;
+const DF_AC: usize = 0x40400;
+const CALL_ANSWER: usize = 0x2222;
+const SYS_ARCH_PRCTL: usize = 158;
+
+// Only the generated entry and these functions touch it.
+let mut syscall_slot: Amd64SyscallSlot;
+let mut calls: usize = 0;
+
+// The registers that the program marked; rax, rcx and r11 are the call's.
+fn check_marked(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    unsafe {
+        check(f.rbx == 0x5301 && f.rdx == 0x5303 && f.rsi == 0x5304 &&
+              f.rdi == 0x5305 && f.rbp == 0x5306, "a register of the caller");
+        check(f.r8 == 0x5307 && f.r9 == 0x5308 && f.r10 == 0x5309,
+              "r8 to r10 of the caller");
+        check(f.r12 == 0x530b && f.r13 == 0x530c && f.r14 == 0x530d &&
+              f.r15 == 0x530e, "r12 to r15 of the caller");
+    }
+}
+
+fn answer_arch_prctl(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let code: usize = unsafe { f.rdi };
+    let address: usize = unsafe { f.rsi };
+    let mut result: usize = 0;
+    match amd64_arch_prctl(code, address) {
+        Amd64ArchPrctl::SetFs(base) => {
+            // The base of the program's own FS accesses: the kernel of this
+            // image makes none.
+            unsafe { wrmsr_fs_base(base); }
+        }
+        Amd64ArchPrctl::SetGs(base) => { fail("a GS base was not asked"); }
+        Amd64ArchPrctl::GetFs(at) => { fail("GET_FS was not asked"); }
+        Amd64ArchPrctl::GetGs(at) => { fail("GET_GS was not asked"); }
+        // -EPERM and -EINVAL.
+        Amd64ArchPrctl::NotPermitted => { result = ~(0 as usize); }
+        Amd64ArchPrctl::Invalid => { result = ~(0 as usize) - 21; }
+    }
+    unsafe { f.rax = result; }
+}
+
+fn syscall_dispatch(frame_sp: usize) -> usize {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let slot_at: usize = unsafe { (&syscall_slot) as usize };
+    let number: usize = unsafe { f.error_code };
+    let call: usize = unsafe { calls } + 1;
+    unsafe { calls = call; }
+    uart_puts("amd64 entry: syscall ");
+    uart_put_udec(number);
+    uart_puts("\r\n");
+    check((read_rflags() & DF_AC_IF) == 0, "DF, AC or IF in a system call");
+    check(rdmsr_gs_base() == slot_at, "no swapgs at the system call");
+    check(rdmsr_kernel_gs_base() == USER_GS, "the user's GS base is lost");
+    check(frame_sp == trap_stack_top - SYSCALL_FRAME_BELOW_TOP,
+          "the frame is not at the top of the kernel stack");
+    check(unsafe { syscall_slot.user_rsp } == USER_NO_STACK,
+          "the slot has not the program's rsp");
+    unsafe {
+        check(f.vector == AMD64_VECTOR_SYSCALL && f.cs == USER_CS &&
+              f.ss == USER_SS && f.rsp == USER_NO_STACK,
+              "the words of the frame");
+        check(f.rcx == f.rip && f.r11 == f.rflags,
+              "rcx and r11 are not those of syscall");
+    }
+    if (call == 1) {
+        check_marked(frame_sp);
+        check(number == 123 && unsafe { f.rax } == 123, "the number");
+        check(unsafe { f.rip } == syscall_return_1, "the return address");
+        check((unsafe { f.rflags } & DF_AC) == DF_AC,
+              "the program's DF and AC are not in the frame");
+        unsafe { f.rax = CALL_ANSWER; }
+        // IF alone from here to the next call: the entry clears DF and AC by
+        // itself.
+        // The next call runs with these flags, which is what is tried.
+        unsafe { wrmsr_sfmask(0x200); }
+    } else if (call == 2) {
+        check_marked(frame_sp);
+        check(number == CALL_ANSWER, "the answer is not in rax");
+        check(unsafe { f.rip } == syscall_return_2, "the second return");
+        check((unsafe { f.rflags } & DF_AC) == DF_AC,
+              "iretq did not give DF and AC back");
+        // Linux's mask again.
+        unsafe { wrmsr_sfmask(AMD64_SYSCALL_FLAG_MASK); }
+    } else if (call == 3) {
+        check(number == SYS_ARCH_PRCTL, "arch_prctl");
+        answer_arch_prctl(frame_sp);
+    } else if (call == 4) {
+        check(number == 1000, "the fourth call");
+        check(unsafe { f.rsi } == 0, "arch_prctl did not answer 0");
+        check(unsafe { f.rdi } == USER_TLS_WORD,
+              "%fs:0 is not the word at the FS base");
+        check(rdmsr_fs_base() == user_tls, "the FS base");
+    } else if (call == 5) {
+        check(number == SYS_ARCH_PRCTL, "arch_prctl of a kernel address");
+        answer_arch_prctl(frame_sp);
+    } else if (call == 6) {
+        check(number == 1001, "the sixth call");
+        check(unsafe { f.rdi } == ~(0 as usize), "no EPERM");
+        check(rdmsr_fs_base() == user_tls, "a refused call moved the FS base");
+        // Back to ring 0 by the restore of this frame.
+        let rip: usize = unsafe { syscall_done_address() };
+        let rsp: usize = unsafe { kernel_done_stack_address() };
+        unsafe {
+            f.rip = rip;
+            f.cs = KERNEL_CS;
+            f.ss = KERNEL_SS;
+            f.rsp = rsp;
+            f.rflags = 2;
+        }
+    } else {
+        fail("a system call too many");
+    }
+    return frame_sp;
+}
+
+exception_entry syscall_entry {
+    frame: TrapFrame;
+    dispatch: syscall_dispatch;
+    syscall_cpu: Amd64SyscallSlot;
+    user_cs: AMD64_USER_CS;
+    user_ss: AMD64_USER_SS;
+}
+
+// Set up `syscall` and enter the program that uses it.
+fn enter_syscall_program() {
+    let slot_at: usize = unsafe { (&syscall_slot) as usize };
+    unsafe { syscall_slot.kernel_rsp = trap_stack_top; }
+    // The slot is the kernel's GS base; the program's stays in the other one.
+    // This image addresses nothing through GS but in the system call entry.
+    unsafe { wrmsr_gs_base(slot_at); }
+    unsafe { wrmsr_kernel_gs_base(USER_GS); }
+    // SCE only, over what boot.S set.
+    unsafe { wrmsr_efer(amd64_efer_for_syscall(rdmsr_efer())); }
+    // The entry, on the kernel stack of the slot above, and the selectors of
+    // the GDT of boot.S.
+    unsafe {
+        wrmsr_star(amd64_star_value());
+        wrmsr_lstar(syscall_entry_address);
+        wrmsr_sfmask(AMD64_SYSCALL_FLAG_MASK);
+    }
+    enter_user(syscall_program);
+}
+
+// Reached by the restore of the last system call.
+fn syscall_done() {
+    let slot_at: usize = unsafe { (&syscall_slot) as usize };
+    check(unsafe { calls } == 6, "the calls ended early");
+    check(rdmsr_gs_base() == slot_at,
+          "the return to ring 0 swapped the GS base");
+    uart_puts("amd64 entry: PASS\r\n");
+    unsafe { exit_qemu(EXIT_PASS); }
+}
+
 // Reached by the iretq of the last trap from ring 3.
 fn kernel_done() {
     check(unsafe { step } == 5, "the run ended early");
     check(rdmsr_gs_base() == KERNEL_GS,
           "the return to ring 0 swapped the GS base");
-    uart_puts("amd64 entry: PASS\r\n");
-    unsafe { exit_qemu(EXIT_PASS); }
+    enter_syscall_program();
 }
 
 fn kmain() {
@@ -172,5 +351,6 @@ fn kmain() {
     check(unsafe { step } == 1, "no return from int3");
     unsafe { trap_bad_selector(); }
     check(unsafe { step } == 2, "no return from the bad selector");
-    enter_user();
+    let first: usize = unsafe { user_code_address() };
+    enter_user(first);
 }

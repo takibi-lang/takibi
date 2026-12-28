@@ -4356,10 +4356,12 @@ amd64-boot-qemu: amd64-boot-image
 
 # -- test/amd64_entry_image: a freestanding AMD64 image (GitHub issue #2698) --
 # The generated exception_entry and exception_restore on a CPU: it traps from
-# ring 0 and ring 3, returns and prints. amd64-entry-image only builds it:
-# every kernelbuild, allcheck, CI (langcheck is in cicheck-lang) and allbuild
-# do. With allbuild alone, an image that did not compile could be published
-# (GitHub issue #2781). amd64-entry-qemu runs it and is in no aggregate.
+# The generated exception_entry and exception_restore on a CPU: it traps from
+# ring 0 and ring 3, returns and prints, then makes system calls (#2710).
+# amd64-entry-image only builds it: every kernelbuild, allcheck, CI (langcheck
+# is in cicheck-lang) and allbuild do. With allbuild alone, an image that did
+# not compile could be published (GitHub issue #2781). amd64-entry-qemu runs
+# it and is in no aggregate.
 AMD64_ENTRY_DIR   := test/amd64_entry_image
 AMD64_ENTRY_BUILD := _build/amd64-entry-image
 AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf
@@ -4367,9 +4369,9 @@ AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf
 # A kernel target, but no kernel compile: it takes no kernel regions, device
 # semantics or AArch64 flags (scripts/check_kernel_compile_flags.py).
 define AMD64_ENTRY_COMPILE
-	$(NICE_HEAVY) $(TAKIBI) $< -o $@ --target x86_64-unknown-none-elf --external-entry kmain --external-entry kernel_done --check-unused-file $< --facts $@.facts
+	$(NICE_HEAVY) $(TAKIBI) $< -o $@ --target x86_64-unknown-none-elf --arch-dir kernel/arch/amd64 --external-entry kmain --external-entry kernel_done --external-entry syscall_done --check-unused-file $< --facts $@.facts
 endef
-$(AMD64_ENTRY_BUILD)/kernel.o: $(AMD64_ENTRY_DIR)/kernel.tkb kernel/printk/number.tkb $(TAKIBI)
+$(AMD64_ENTRY_BUILD)/kernel.o: $(AMD64_ENTRY_DIR)/kernel.tkb kernel/printk/number.tkb kernel/arch/amd64/kernel/descriptors.tkb kernel/arch/amd64/kernel/syscall.tkb $(TAKIBI)
 	@mkdir -p $(AMD64_ENTRY_BUILD)
 	$(AMD64_ENTRY_COMPILE)
 -include $(AMD64_ENTRY_BUILD)/kernel.o.facts/deps.d
