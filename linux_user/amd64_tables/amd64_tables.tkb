@@ -1,6 +1,9 @@
 // GitHub issue #2671: the AMD64 page tables, GDT, TSS, IDT and control
 // register values of kernel/arch/amd64, built in memory and read back. No CPU
-// loads them here.
+// loads them here. GitHub issue #2699: the arithmetic of the timer and clock
+// (clock_math.tkb) too; no counter is read here, the boot path does that
+// (`make amd64-boot-qemu`). Its counter advances are over the PIT's window of
+// 59659 counts at 1193182 Hz, 50 ms.
 //
 // The reader below is written from the Intel SDM, volume 3A, apart from the
 // code under test: it walks the four levels as the CPU does, and takes the
@@ -9,8 +12,11 @@
 // Expected output (linux_user/amd64_tables/amd64_tables.expected):
 //   the mappings of a small image, what each address then reaches, and a
 //   count over every leaf; then the refused mappings; then the descriptor
-//   tables; then the control registers.
+//   tables; then the control registers; then which CPUID answers state an
+//   invariant TSC and the clock each gives, the rates of counter advances,
+//   counter values as nanoseconds, and the timer's count for one tick.
 
+use "kernel/arch/@/kernel/clock_math.tkb";
 use "kernel/arch/@/kernel/cpu_control.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
 use "kernel/arch/@/mm/page_table.tkb";
@@ -407,6 +413,71 @@ fn control_case() {
     newline();
 }
 
+fn print_cpu(name: *u8, extended_highest: usize, power_edx: usize) {
+    let invariant: bool = amd64_invariant_tsc(extended_highest, power_edx);
+    uart_puts(name);
+    if (invariant) {
+        uart_puts(": invariant, clock ");
+    } else {
+        uart_puts(": not invariant, clock ");
+    }
+    match amd64_clock_source(invariant) {
+        Amd64ClockSource::Tsc => { uart_puts("TSC\r\n"); }
+        Amd64ClockSource::Ticks => { uart_puts("ticks\r\n"); }
+    }
+}
+
+fn print_rate(name: *u8, delta: u64) {
+    uart_puts(name);
+    match amd64_rate_from_window(delta) {
+        Amd64Rate::Unusable => { uart_puts(": unusable\r\n"); }
+        Amd64Rate::Hertz(hz) => {
+            uart_puts(": ");
+            uart_print(hz as u64);
+            uart_puts(" Hz, tick count ");
+            uart_println(amd64_timer_tick_count(hz));
+        }
+    }
+}
+
+fn print_ns(cycles: u64, hz: {1000000..<16000000000 as u64}) {
+    uart_print(cycles);
+    uart_puts(" at ");
+    uart_print(hz as u64);
+    uart_puts(" Hz: ");
+    uart_print(amd64_ns_from_cycles(cycles, hz));
+    uart_puts(" ns\r\n");
+}
+
+fn clock_cases() {
+    print_cpu("leaf stated, bit 8 set", 0x80000008, 0x100);
+    print_cpu("leaf stated, bit 8 clear", 0x80000008, 0xFFFFFEFF);
+    print_cpu("leaf 0x80000007 is the highest", 0x80000007, 0x100);
+    print_cpu("leaf past the highest", 0x80000006, 0x100);
+
+    print_rate("nothing counted", 0);
+    print_rate("below 1 MHz", 49999);
+    print_rate("1 MHz", 50000);
+    print_rate("62.5 MHz", 3125000);
+    print_rate("3 GHz", 150000000);
+    print_rate("16 GHz less a little", 799990000);
+    print_rate("16 GHz", 800010000);
+    print_rate("2^40 counts", 0x10000000000);
+    print_rate("the largest count", 0xFFFFFFFFFFFFFFFF);
+
+    print_ns(0, 3000000000);
+    print_ns(2999999999, 3000000000);
+    print_ns(3000000000, 3000000000);
+    // Past 2^64 / 10^9 cycles, where cycles times 10^9 would not fit.
+    print_ns(300000000000000001, 3000000000);
+    print_ns(15999999998, 15999999999);
+    uart_puts("a tick is ");
+    uart_print(AMD64_TICK_NS);
+    uart_puts(" ns, and ");
+    uart_print(AMD64_TICK_HZ * AMD64_TICK_NS);
+    uart_puts(" ns for 64\r\n");
+}
+
 fn app_main() {
     let mut tables: Amd64PageTables;
     // Every word of the pool is POISON, so that a page which the code forgot
@@ -444,5 +515,6 @@ fn app_main() {
     print_hex64(pointer.base);
     newline();
     control_case();
+    clock_cases();
     uart_puts(bs"done\r\n");
 }
