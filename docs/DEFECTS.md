@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3103 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3111 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 421 |
+| class `worker-slip` (a slip in a worker's own procedure) | 424 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 170 |
 
@@ -79,12 +79,12 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 660 |
-| kernel | 794 |
+| compiler | 661 |
+| kernel | 795 |
 | linux_user | 26 |
-| model | 54 |
-| test | 574 |
-| tooling | 671 |
+| model | 55 |
+| test | 575 |
+| tooling | 672 |
 | docs | 108 |
 | hardware | 14 |
 | other | 36 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 77 |
 | compiler-lint | 38 |
 | runtime-check | 11 |
-| test | 887 |
+| test | 891 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1786 |
+| review | 1787 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,9 +111,9 @@ every total and trend below leaves them out.
 | type system | 558 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 864 |
-| test | 748 |
-| none | 664 |
+| build check | 866 |
+| test | 749 |
+| none | 666 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 407 | 245 | 8 | 11 | 173 | 297 | 32 | 6 | 11 | 0 | 0 | 1190 |
+| 2026-12 | 408 | 246 | 8 | 12 | 174 | 298 | 32 | 6 | 11 | 0 | 0 | 1195 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 274 | 19 | 27 | 831 | 1 | 1190 |
+| 2026-12 | 14 | 22 | 2 | 278 | 19 | 27 | 832 | 1 | 1195 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 292 | 22 | 13 | 314 | 369 | 180 | 1190 |
+| 2026-12 | 292 | 22 | 13 | 316 | 370 | 182 | 1195 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1186,3 +1186,11 @@ every total and trend below leaves them out.
 | D5880 | 2026-12-28 | worker-slip | a patch of one hunk that resolved a committed conflict left its closing marker line in test/test_takibi.ml | none | #51 |
 | D5881 | 2026-12-28 | worker-slip | a list of commits in an unquoted shell variable reached a verification script as one argument, because zsh does not split words, and both runs stopped at once | none | #51 |
 | D5882 | 2026-12-28 | tooling | check_process_record_bare_uses_controls.py used about 1.9 s of its 2 s CPU budget: the owner scan blanked and read all 444 kernel files though 14 name an owner type, and comment blanking ran a second regular expression for each comment | none | #2771 |
+| D5883 | 2026-12-28 | test | check_process_record_bare_uses_controls.py overran its check-lane CPU budget (2134 ms of 2000 ms) under host load; it takes about 1.9 s on a quieter host | none | #2135 |
+| D5884 | 2026-12-28 | compiler | the new skeleton writer had catch-all match arms with no stated reason | build check | #2141 |
+| D5885 | 2026-12-28 | worker-slip | the trust ledger had no entry for the new stamped rows of the model tables | build check | #2141 |
+| D5886 | 2026-12-28 | tooling | the model state check kept one message per write site, so its message for a plain store was replaced by the one for a second operation | none | #2141 |
+| D5887 | 2026-12-28 | worker-slip | a removal of a scratch directory was part of a longer command and the permission rules refused the whole command; nothing was removed | none | #2141 |
+| D5888 | 2026-12-28 | kernel | rt_sigtimedwait did not drop SIGKILL and SIGSTOP from its set: a thread waiting on a filled set could take the SIGKILL that exit_group marks it with, or one sent to the process, between the termination check of the syscall entry and the take, and the leader then waits for that thread for ever | test | #2141 |
+| D5889 | 2026-12-28 | model | the Wait4Block row of the model README said the run lock is dropped after Blocked is published; kernel_process_block_current drops it before | build check | #2141 |
+| D5890 | 2026-12-28 | worker-slip | a scripted edit put the state table of ThreadGroupExit into the WorldStopRetry section, because the section it aimed at has no Properties line | build check | #2141 |
