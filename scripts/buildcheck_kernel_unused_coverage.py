@@ -93,17 +93,15 @@ def judge(target: str, units: set[str], lists: dict[str, set[str]],
 def controls(target: str, units: set[str], lists: dict[str, set[str]],
              defining: set[str]) -> int:
     """Each planted error must add its own refusal to the real inputs."""
-    listed = sorted(lists["no_functions"] & units)
-    if not listed:
-        raise SystemExit("FAIL kernel-unused-coverage: no file of "
-                         "KERNEL_UNUSED_NO_FUNCTIONS to plant a function in")
+    path = "kernel/planted.tkb"
+    listed = dict(lists, no_functions=lists["no_functions"] | {path})
     planted = [
         ("a function in a file that is listed as defining none",
-         judge(target, units, lists, defining | {listed[0]}),
-         f"{listed[0]} is in KERNEL_UNUSED_NO_FUNCTIONS and defines a function"),
+         judge(target, units | {path}, listed, defining | {path}),
+         f"{path} is in KERNEL_UNUSED_NO_FUNCTIONS and defines a function"),
         ("a compiled file in no list",
-         judge(target, units | {"kernel/planted.tkb"}, lists, defining),
-         "kernel/planted.tkb is compiled into"),
+         judge(target, units | {path}, lists, defining),
+         f"{path} is compiled into"),
     ]
     for name, problems, expected in planted:
         if not any(problem.startswith(expected) for problem in problems):
