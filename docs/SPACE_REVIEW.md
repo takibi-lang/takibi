@@ -4297,3 +4297,19 @@ arm64 image. riscv32 image sizes were not measured.
 
 Adopted: the growth is what #2612's review adopted, and the other branches
 add no arm64 storage.
+
+## 2026-12-28 #51: the join of nine branches, replayed on the page walk fix (linked images)
+
+The join above, replayed on the branch that holds #2816, #2577 and #2781,
+measured again against that branch's head d9aa64f3 with
+`scripts/space_delta.py`. Production text: QEMU 754,252 to 761,040 bytes
+(+6,788) and RPi5 4,223,364 to 4,233,800 (+10,436). Test text: QEMU 999,732 to
+1,008,080 (+8,348) and RPi5 4,469,740 to 4,481,760 (+12,020). Test data grows
+by 40 bytes on both, production data is the same, QEMU's BSS is the same and
+RPi5's BSS span is 8,192 bytes shorter. usable_ram_start does not move and the
+kernel memory map check passes. Each difference equals the one of the join on
+its earlier base. The deepest static stack path of the test kernel is 7,184
+bytes on QEMU and 7,088 on RPi5, 80 bytes within its budget on each, as
+before. Not run on a board; riscv32 image sizes were not measured.
+
+Adopted: the replay adds no storage and no code of its own.
