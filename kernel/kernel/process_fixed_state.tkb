@@ -12,8 +12,9 @@
 // - An owner does not say that its process is unpublished. That the writers
 //   run only while a process is created is held by the caller lists in
 //   scripts/allowed_callers.tsv, which the compiler checks.
-// - Inside this file a function could still write a field through a record it
-//   reached with another authority; that is checked by reading.
+// - The record accessors give `&ProcessRecord`, so a field is written only
+//   through scheduled_process_fixed_creating, which takes an owner and which
+//   only the setters below may call.
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
 
@@ -91,27 +92,27 @@ inline fn process_fixed_stack_run(cell: borrow &ProcessFixedCell) -> usize {
 inline fn process_fixed_set_pid(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         creating: borrow ScheduledProcessOwner[process], pid: usize) {
-    scheduled_process_record_owned(creating).fixed.pid = pid;
+    scheduled_process_fixed_creating(creating).pid = pid;
 }
 
 inline fn process_fixed_set_start_time(
         creating: borrow ScheduledProcessOwner[process], ticks: u64) {
-    scheduled_process_record_owned(creating).fixed.start_time_ticks = ticks;
+    scheduled_process_fixed_creating(creating).start_time_ticks = ticks;
 }
 
 inline fn process_fixed_set_kernel_thread(
         creating: borrow ScheduledProcessOwner[process]) {
-    scheduled_process_record_owned(creating).fixed.kernel_thread = true;
+    scheduled_process_fixed_creating(creating).kernel_thread = true;
 }
 
 inline fn process_fixed_set_thread(
         creating: borrow ScheduledProcessOwner[process], leader: ProcessHandle) {
-    let cell: &mut ProcessFixedCell = &scheduled_process_record_owned(creating).fixed;
+    let cell: &mut ProcessFixedCell = scheduled_process_fixed_creating(creating);
     cell.thread = true;
     cell.leader = leader;
 }
 
 inline fn process_fixed_set_stack_run(
         creating: borrow ScheduledProcessOwner[process], base: usize) {
-    scheduled_process_record_owned(creating).fixed.stack_run = base;
+    scheduled_process_fixed_creating(creating).stack_run = base;
 }

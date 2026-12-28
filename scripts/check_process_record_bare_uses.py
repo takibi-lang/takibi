@@ -68,7 +68,13 @@ PART_FIELDS = {
 # Only their own file may call them: an owner does not say that its process
 # runs nowhere, and a whole group would show its other fields.
 PRIVATE_ACCESSORS = ("thread_group_locked", "thread_group_of_words", "thread_group_locked_view_record",
-                     "thread_group_transfer_loan", "scheduled_process_identity_owned")
+                     "thread_group_transfer_loan", "scheduled_process_identity_owned",
+                     # GitHub issue #2135: the record as `&mut`, for the
+                     # writers of its state, which has no clause.
+                     "scheduled_process_record_owned_mut",
+                     "scheduled_process_state_record_found",
+                     "scheduled_process_state_record_live_locked",
+                     "scheduled_process_state_record_owned")
 # The only functions that return a part, and the authority each one takes.
 PART_ACCESSORS = {
     "scheduled_process_run_live_locked":
@@ -97,6 +103,10 @@ PART_ACCESSORS = {
     "scheduled_process_identity_current":
         "running: borrow ProcessCurrent[process, phase]",
     "scheduled_process_identity_owned":
+        "owner: borrow ScheduledProcessOwner[process]",
+    # The fields that only a record's creator writes (process.tkb); its
+    # callers are the rows of scripts/allowed_callers.tsv.
+    "scheduled_process_fixed_creating":
         "owner: borrow ScheduledProcessOwner[process]",
     "scheduled_process_family_live_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",

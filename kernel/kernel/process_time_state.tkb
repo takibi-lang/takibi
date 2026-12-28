@@ -96,7 +96,7 @@ inline fn process_itimer_real_interval_ticks(
 // The tick's rearm or disarm.
 inline fn process_itimer_real_set_due(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessTimeCell, due: u64) {
+        cell: borrow &ProcessTimeCell, due: u64) {
     guarded_ref(guard, cell.part).itimer_real_due = due;
 }
 
@@ -132,7 +132,7 @@ private fn process_time_run_of(total: u64, since: u64) -> u64 {
 // The run of a thread on a CPU begins; one that has begun goes on.
 fn process_time_clock_start(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessTimeCell) {
+        cell: borrow &ProcessTimeCell) {
     if (guarded_ref(guard, cell.part).cpu_run_since == 0) {
         guarded_ref(guard, cell.part).cpu_run_since = counter_read();
     }
@@ -140,7 +140,7 @@ fn process_time_clock_start(
 
 fn process_time_clock_stop(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessTimeCell) {
+        cell: borrow &ProcessTimeCell) {
     guarded_ref(guard, cell.part).cpu_run_time = process_time_run_of(
         guarded_ref(guard, cell.part).cpu_run_time,
         guarded_ref(guard, cell.part).cpu_run_since);
@@ -151,7 +151,7 @@ fn process_time_clock_stop(
 // hold.
 fn process_time_reset(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessTimeCell) {
+        cell: borrow &ProcessTimeCell) {
     guarded_ref(guard, cell.part).cpu_user_ticks = 0;
     guarded_ref(guard, cell.part).cpu_system_ticks = 0;
     guarded_ref(guard, cell.part).cpu_children_user_ticks = 0;

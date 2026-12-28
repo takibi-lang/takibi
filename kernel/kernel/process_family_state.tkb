@@ -98,7 +98,7 @@ inline fn process_family_first_child(guard: borrow ProcessRunGuard[&scheduled_pr
 }
 
 inline fn process_family_set_first_child(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                                         cell: borrow &mut ProcessFamilyCell,
+                                         cell: borrow &ProcessFamilyCell,
                                          child: ProcessHandle) {
     guarded_ref(guard, cell.part).first_child = child;
 }
@@ -115,7 +115,7 @@ inline fn process_family_has_next_sibling(guard: borrow ProcessRunGuard[&schedul
 }
 
 inline fn process_family_set_no_next_sibling(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                                             cell: borrow &mut ProcessFamilyCell) {
+                                             cell: borrow &ProcessFamilyCell) {
     guarded_ref(guard, cell.part).has_next_sibling = false;
 }
 
@@ -125,7 +125,7 @@ inline fn process_family_exit_status(guard: borrow ProcessRunGuard[&scheduled_pr
 }
 
 inline fn process_family_set_exit_status(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                                         cell: borrow &mut ProcessFamilyCell,
+                                         cell: borrow &ProcessFamilyCell,
                                          status: ProcessEnd) {
     guarded_ref(guard, cell.part).exit_status = status;
 }
@@ -164,7 +164,7 @@ inline fn process_family_set_has_first_child(
 // hold.
 fn process_family_reset(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessFamilyCell, flags: borrow &ProcessFamilyFlags) {
+        cell: borrow &ProcessFamilyCell, flags: borrow &ProcessFamilyFlags) {
     process_family_set_has_parent(guard, flags, false);
     process_family_set_orphaned(guard, flags, false);
     process_family_set_has_first_child(guard, flags, false);

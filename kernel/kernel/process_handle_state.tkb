@@ -80,7 +80,7 @@ fn process_handle_take(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => {}
         ProcessRecordLookup::Found(found) => {
-            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+            let record: &ProcessRecord = scheduled_process_record_found(found, guard);
             words = guarded_ref(guard, record.handles.words)[which];
             guarded_ref(guard, record.handles.words)[which] = none;
         }

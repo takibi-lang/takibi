@@ -168,9 +168,11 @@ fn scheduled_process_clear_address_space_backing_unowned(
 private fn process_backing_copies_agree(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         record: borrow &ProcessRecord, own: ProcessPoolHandleWords) -> bool {
+    let mut shared: ProcessPoolHandleWords =
+        guarded_ref(guard, record.backing_shared.words);
     return own.address != 0 &&
-        own.address == guarded_ref(guard, record.backing_shared.words).address &&
-        own.generation == guarded_ref(guard, record.backing_shared.words).generation;
+        ((own.address ^ shared.address) |
+         (own.generation ^ shared.generation)) == 0;
 }
 
 #[test_only]
@@ -178,8 +180,8 @@ fn process_backing_copies_agree_owned(
         owner: borrow ScheduledProcessOwner[process]) -> bool {
     let guard = process_run_lock();
     let record: &ProcessRecord = scheduled_process_record_owned(owner);
-    let mut own: ProcessPoolHandleWords = guarded_ref(owner, record.backing_own.words);
-    let agree: bool = process_backing_copies_agree(guard, record, own);
+    let agree: bool = process_backing_copies_agree(guard, record,
+        guarded_ref(owner, record.backing_own.words));
     process_run_unlock(guard);
     return agree;
 }
@@ -189,8 +191,8 @@ fn process_backing_copies_agree_current(
         running: borrow ProcessCurrent[process, phase]) -> bool {
     let guard = process_run_lock();
     let record: &ProcessRecord = scheduled_process_record_current(running);
-    let mut own: ProcessPoolHandleWords = guarded_ref(running, record.backing_own.words);
-    let agree: bool = process_backing_copies_agree(guard, record, own);
+    let agree: bool = process_backing_copies_agree(guard, record,
+        guarded_ref(running, record.backing_own.words));
     process_run_unlock(guard);
     return agree;
 }

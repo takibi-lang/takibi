@@ -1100,14 +1100,29 @@ private inline fn scheduled_process_locked_view_drop(
     region_held_view_drop(source.live);
 }
 
-// The found record's reference, tied to the run guard. The view ends here.
-inline fn scheduled_process_record_found(
+// GitHub issue #2135: the record accessors give `&ProcessRecord`, through
+// which a field is written only under what its declaration names. The state
+// (process_wait.tkb) has no such clause, because the traces and the crash
+// reports read it with no lock. So its writers in this file take the record
+// from the three scheduled_process_state_record_* accessors, which are private
+// and ask for the run guard. scheduled_process_exit and _cancel_clone are the
+// two that take it from scheduled_process_record_owned_mut: their callers hold
+// the run lock, and their signatures do not say so.
+private inline fn scheduled_process_state_record_found(
         found: sink ProcessRecordLockedView[lock, pool],
         guard: borrow ProcessRunGuard[lock])
         -> &mut ProcessRecord @ lock {
     let record = scheduled_process_transfer_locked_loan(found, guard);
     scheduled_process_locked_view_drop(found);
     return record;
+}
+
+// The found record's reference, tied to the run guard. The view ends here.
+inline fn scheduled_process_record_found(
+        found: sink ProcessRecordLockedView[lock, pool],
+        guard: borrow ProcessRunGuard[lock])
+        -> &ProcessRecord @ lock {
+    return scheduled_process_state_record_found(found, guard);
 }
 
 // A handle that no longer names its process is Absent, even when the slot has
@@ -1135,7 +1150,7 @@ private fn scheduled_process_record_gone_stop() !{noreturn} {
 // here, or the record is this CPU's current or stack process, or an owner of
 // it is held. Removal takes the run lock, so it cannot have gone since, and
 // Absent stops (#1289), as the witness forms do.
-fn scheduled_process_record_live_locked(
+private fn scheduled_process_state_record_live_locked(
         guard: borrow ProcessRunGuard[lock],
         handle: ProcessHandle) -> &mut ProcessRecord @ lock {
     match scheduled_process_record_of_locked(guard, handle) {
@@ -1143,9 +1158,15 @@ fn scheduled_process_record_live_locked(
             scheduled_process_record_gone_stop();
         }
         ProcessRecordLookup::Found(found) => {
-            return scheduled_process_record_found(found, guard);
+            return scheduled_process_state_record_found(found, guard);
         }
     }
+}
+
+inline fn scheduled_process_record_live_locked(
+        guard: borrow ProcessRunGuard[lock],
+        handle: ProcessHandle) -> &ProcessRecord @ lock {
+    return scheduled_process_state_record_live_locked(guard, handle);
 }
 
 // The pid in a slot under the run guard; 0, which only the boot thread has,
@@ -1241,14 +1262,14 @@ private inline fn scheduled_process_current_view_new(
 
 private inline fn scheduled_process_current_view_payload(
         source: borrow ProcessRecordCurrentView[process, &scheduled_process_pool])
-        -> &mut ProcessRecord @ process {
+        -> &ProcessRecord @ process {
     return region_held_record(source.live);
 }
 
 private inline fn scheduled_process_transfer_current_loan(
         source: borrow ProcessRecordCurrentView[process, &scheduled_process_pool],
         destination: borrow ProcessCurrent[process, phase])
-        -> &mut ProcessRecord @ process !{loan_transfer} {
+        -> &ProcessRecord @ process !{loan_transfer} {
     return scheduled_process_current_view_payload(source);
 }
 
@@ -1264,7 +1285,7 @@ private inline fn scheduled_process_current_view_drop(
 // is marked changes_witness_ProcessCurrent, so no witness outlives it. Only the
 // boot table reset removes a record otherwise, before dispatch opens.
 fn scheduled_process_record_current(running: borrow ProcessCurrent[process, phase])
-        -> &mut ProcessRecord @ process {
+        -> &ProcessRecord @ process {
     let mut handle: ProcessHandle = process_current_handle(running);
     let pool_guard = process_pool_lock();
     match region_probe_held(pool_guard, handle.pool_index) {
@@ -1701,7 +1722,7 @@ struct ProcessDdbCopyResult {
     truncated: bool;
 }
 
-// `borrow &mut ProcessRecord` retains no record authority beyond the call. The caller reads
+// `borrow &ProcessRecord` retains no record authority beyond the call. The caller reads
 // the record through a live IntrusiveSlotView; a retaining parameter would
 // let this function keep the pointer past the view, which is exactly the
 // escape the view exists to close. It only copies fields out, so borrowing
@@ -1956,7 +1977,7 @@ private fn kernel_process_protocol_observe(guard: borrow ProcessRunGuard[&schedu
         match region_probe_held(pool_guard, held) {
             RegionHeldProbe(ProcessRecord)::Stale => {}
             RegionHeldProbe(ProcessRecord)::Held(slot_view) => {
-                let record: &mut ProcessRecord = region_held_record(slot_view);
+                let record: &ProcessRecord = region_held_record(slot_view);
                 // A record still being constructed is not a process yet.
                 if (process_state_kind(&record.state) != ProcessSlotState::Free) {
                     seen = true;
@@ -2185,7 +2206,7 @@ fn kernel_process_ddb_copy(
                 // The inspection is held across the read and released
                 // after (GitHub issue #488): the payload pointer cannot
                 // outlive the proof that the slot was occupied.
-                let record: &mut ProcessRecord = region_inspection_record(slot_view);
+                let record: &ProcessRecord = region_inspection_record(slot_view);
                 scheduled_process_ddb_copy_one(stopped, output, count,
                     process_slot_from_pool(slot), record);
                 region_inspection_drop(slot_view);
@@ -2248,7 +2269,7 @@ fn scheduled_process_record_state_locked(guard: borrow ProcessRunGuard[lock],
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return ProcessSlotState::Free; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     return process_state_kind(&record.state);
 }
 
@@ -2273,7 +2294,7 @@ fn scheduled_process_state_of_locked(guard: borrow ProcessRunGuard[lock],
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, handle) else {
         ProcessRecordLookup::Absent => { return ProcessSlotState::Free; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     return process_state_kind(&record.state);
 }
 
@@ -2282,7 +2303,7 @@ fn scheduled_process_record_wait_reason_locked(
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return ProcessWaitReason::None; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     return process_wait_reason(&record.state);
 }
 
@@ -2292,7 +2313,7 @@ fn scheduled_process_wait_reason_of_locked(
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, handle) else {
         ProcessRecordLookup::Absent => { return ProcessWaitReason::None; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     return process_wait_reason(&record.state);
 }
 
@@ -2329,7 +2350,7 @@ fn kernel_process_current_terminal_written_take() -> usize {
         ProcessCurrentRead::Idle => { return 0; }
     };
     let guard = process_run_lock();
-    let record: &mut ProcessRecord =
+    let record: &ProcessRecord =
         scheduled_process_record_live_locked(guard, current_task);
     let done: usize = process_wait_terminal_written_take(guard, &record.wait);
     process_run_unlock(guard);
@@ -2341,7 +2362,7 @@ fn kernel_process_current_terminal_written_add(count: usize) {
         ProcessCurrentRead::Idle => { return; }
     };
     let guard = process_run_lock();
-    let record: &mut ProcessRecord =
+    let record: &ProcessRecord =
         scheduled_process_record_live_locked(guard, current_task);
     process_wait_terminal_written_add(guard, &record.wait, count);
     process_run_unlock(guard);
@@ -2375,7 +2396,7 @@ fn scheduled_process_affinity_mask(guard: borrow ProcessRunGuard[&scheduled_proc
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return 0; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     return process_schedule_affinity(guard, &record.schedule);
 }
 
@@ -2391,7 +2412,7 @@ fn scheduled_process_set_affinity_mask(
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return ProcessAffinityWrite::Written; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (place_is_full(guard, record.pin)) {
         return ProcessAffinityWrite::Pinned;
     }
@@ -2449,7 +2470,7 @@ private fn scheduled_process_pin_release(
     match held {
         Place::Empty => {}
         Place::Full(pin) => {
-            let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
+            let record: &ProcessRecord = scheduled_process_record_owned(owner);
             if (process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {
                 kernel_invariant_stop();
             }
@@ -2558,7 +2579,7 @@ fn scheduled_process_reset_syscall_state_everywhere() {
 // which is this state already.
 private fn scheduled_process_record_reset_syscall_state(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        record: borrow &mut ProcessRecord) {
+        record: borrow &ProcessRecord) {
     process_wait_reset_syscall_state(guard, &record.wait);
     // The boot thread's mask is not sched_setaffinity's: it is what keeps
     // the thread on the CPU that runs boot (#831), and a whole-world reset
@@ -2584,7 +2605,7 @@ struct ProcessRecordScalarSnapshot {
     stack_run: usize;
 }
 
-private inline fn scheduled_process_scalar_copy(record: borrow &mut ProcessRecord)
+private inline fn scheduled_process_scalar_copy(record: borrow &ProcessRecord)
         -> ProcessRecordScalarSnapshot {
     let mut snapshot: ProcessRecordScalarSnapshot = {
         process_fixed_pid(&record.fixed), process_state_kind(&record.state), process_wait_reason(&record.state),
@@ -2738,7 +2759,7 @@ fn scheduled_process_diagnostic_snapshot(pid: usize)
             let present: bool = match scheduled_process_record_locked(guard, slot) {
                 ProcessRecordLookup::Absent => { false }
                 ProcessRecordLookup::Found(looked) => {
-                    let record: &mut ProcessRecord =
+                    let record: &ProcessRecord =
                         scheduled_process_record_found(looked, guard);
                     let mut parent_pid: usize = 0;
                     let has_parent: bool = process_family_has_parent(&record.family_flags);
@@ -3017,7 +3038,7 @@ private fn scheduled_process_copy_affinity_mask(parent: borrow ProcessCurrent[p,
         child: borrow ScheduledProcessOwner[c]) {
     // In one hold: sched_setaffinity on another CPU writes the parent's mask.
     let guard = process_run_lock();
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(
+    let record: &ProcessRecord = scheduled_process_record_live_locked(
         guard, kernel_process_handle_of_current(parent));
     let mask: usize = process_schedule_affinity(guard, &record.schedule);
     process_schedule_set_affinity(
@@ -3371,7 +3392,8 @@ private inline fn scheduled_process_transfer_owned_loan(
 // handle to it exists). A take that writes nothing ties its owner to the run
 // guard, so a Ready or Blocked owner ends in the hold that took it, or a start
 // makes it Running first (#2620). See kernel/CONCURRENCY.md.
-fn scheduled_process_record_owned(owner: borrow ScheduledProcessOwner[process])
+private fn scheduled_process_record_owned_mut(
+        owner: borrow ScheduledProcessOwner[process])
         -> &mut ProcessRecord @ process {
     let pool_guard = process_pool_lock();
     match region_probe_held(pool_guard, owner.pool_index) {
@@ -3392,6 +3414,28 @@ fn scheduled_process_record_owned(owner: borrow ScheduledProcessOwner[process])
             return record;
         }
     }
+}
+
+inline fn scheduled_process_record_owned(owner: borrow ScheduledProcessOwner[process])
+        -> &ProcessRecord @ process {
+    return scheduled_process_record_owned_mut(owner);
+}
+
+// The record whose state a writer in this file changes (above,
+// scheduled_process_state_record_found).
+private inline fn scheduled_process_state_record_owned(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owner: borrow ScheduledProcessOwner[process])
+        -> &mut ProcessRecord @ process {
+    return scheduled_process_record_owned_mut(owner);
+}
+
+// What the creator writes once, before anyone else can find the process. Its
+// callers are the setters of process_fixed_state.tkb
+// (scripts/allowed_callers.tsv).
+fn scheduled_process_fixed_creating(owner: borrow ScheduledProcessOwner[process])
+        -> &mut ProcessFixedCell @ process {
+    return &scheduled_process_record_owned_mut(owner).fixed;
 }
 
 // The handle of the process that an owner stands for.
@@ -3520,7 +3564,7 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &mut ProcessRecord = scheduled_process_state_record_found(found, guard);
     process_saved_frame_set(guard, &record.saved_frame, 0);
     process_ordinary_save_clear(guard, &record.ordinary_save);
     process_state_free(&record.state);
@@ -3607,7 +3651,7 @@ private fn scheduled_process_slot_remove(
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     let run_guard = process_pool_lock();
     let run: Place(exists run: usize. StackBacking[run]) = place_take(
         run_guard, record.stack);
@@ -3746,7 +3790,7 @@ private fn scheduled_process_retired_stack_list(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         host: ProcessSlot,
         retired: sink RetiredStack[run_id]) {
-    let record: &mut ProcessRecord = process_queue_record(guard, host.word | 1);
+    let record: &ProcessRecord = process_queue_record(guard, host.word | 1);
     let previous: Place(exists run: usize. RetiredStack[run]) = place_put(
         guard, record.retired, retired);
     process_queue_append(guard, PROCESS_RETIRED_QUEUE, PROCESS_LANE_STATE, host);
@@ -3768,7 +3812,7 @@ private fn scheduled_process_retired_stack_take()
     }
     let mut host: ProcessSlot = process_slot_from_pool(head ^ 1);
     let mut held: RegionHeld(ProcessRecord) = process_pool_held_at(host.word);
-    let record: &mut ProcessRecord = process_queue_record(guard, head);
+    let record: &ProcessRecord = process_queue_record(guard, head);
     let retired: Place(exists run: usize. RetiredStack[run]) = place_take(
         guard, record.retired);
     process_queue_remove(guard, PROCESS_LANE_STATE, host);
@@ -3866,7 +3910,7 @@ private fn scheduled_process_take_spare_stack_run()
 private fn scheduled_process_stack_backed(
         creating: borrow ScheduledProcessOwner[process]) -> bool {
     // The record accessor takes the pool lock itself: called before the hold.
-    let record: &mut ProcessRecord = scheduled_process_record_owned(creating);
+    let record: &ProcessRecord = scheduled_process_record_owned(creating);
     let pool_guard = process_pool_lock();
     let backed: bool = place_is_full(pool_guard, record.stack);
     process_pool_unlock(pool_guard);
@@ -3888,7 +3932,7 @@ private fn scheduled_process_adopt_stack_run(
     process_fixed_set_stack_run(creating, mmu_process_stack_va(run));
     // The record accessor takes the pool lock itself, so it is called
     // before this hold, not inside it.
-    let record: &mut ProcessRecord = scheduled_process_record_owned(creating);
+    let record: &ProcessRecord = scheduled_process_record_owned(creating);
     let pool_guard = process_pool_lock();
     let previous = place_put(pool_guard, record.stack, run);
     process_pool_unlock(pool_guard);
@@ -4024,7 +4068,7 @@ private fn scheduled_process_publish(
     let mut handle: ProcessHandle = { creating.pool_index, creating.generation };
     thread_group_signals_locked(guard, handle).unkillable = pid == 1;
     process_fixed_set_pid(guard, creating, pid);
-    let record: &mut ProcessRecord = scheduled_process_record_owned(creating);
+    let record: &mut ProcessRecord = scheduled_process_state_record_owned(guard, creating);
     process_state_new(&record.state);
 }
 
@@ -4111,7 +4155,7 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult {
             process_schedule_set_affinity(
                 ready_guard, &scheduled_process_record_owned(creating).schedule, 1 << bit);
             process_ready_enqueue(ready_guard, slot, process_state_new_ready(
-                &scheduled_process_record_owned(creating).state));
+                &scheduled_process_state_record_owned(ready_guard, creating).state));
             process_run_unlock(ready_guard);
             let mut handle: ProcessHandle = { address, generation };
             scheduled_process_owner_drop(creating);
@@ -4465,7 +4509,7 @@ private fn scheduled_process_ready_takeable(guard: borrow ProcessRunGuard[&sched
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, handle) else {
         ProcessRecordLookup::Absent => { return false; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_state_kind(&record.state) != ProcessSlotState::Ready ||
         process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {
         return false;
@@ -4515,7 +4559,7 @@ private fn scheduled_process_finish_clone(
     scheduled_process_state_drop(state);
     process_saved_frame_set(guard, &scheduled_process_record_owned(owner).saved_frame,
                             frame_ref_address(frame));
-    process_state_run(&scheduled_process_record_owned(owner).state);
+    process_state_run(&scheduled_process_state_record_owned(guard, owner).state);
     return scheduled_process_running_state(owner);
 }
 
@@ -4524,7 +4568,7 @@ private fn scheduled_process_cancel_clone(
         state: sink ScheduledProcessState[process, ProcessState::Constructing])
         -> ScheduledProcessLockedState[process, ProcessState::Exited] !{changes_witness_ProcessCurrent} {
     scheduled_process_state_drop(state);
-    process_state_exit(&scheduled_process_record_owned(owner).state);
+    process_state_exit(&scheduled_process_record_owned_mut(owner).state);
     return scheduled_process_exited_state(owner);
 }
 
@@ -4589,7 +4633,7 @@ fn kernel_process_init_publish(handle: ProcessHandle, entry: usize,
             // its first exec, so its own exec tears that image down.
             scheduled_process_exec_live_locked(guard, handle).exec_image_live = true;
             process_ready_enqueue(guard, slot, process_state_publish(
-                &scheduled_process_record_owned(owner).state));
+                &scheduled_process_state_record_owned(guard, owner).state));
             scheduled_process_owner_drop(owner);
         }
     }
@@ -4621,7 +4665,7 @@ fn scheduled_process_exited_take(guard: borrow ProcessRunGuard[&scheduled_proces
     // the record could be taken again in that gap, with a second owner, a
     // second teardown, and a removal that re-derives the slot by address and
     // frees whoever occupies it by then.
-    process_state_reap(&scheduled_process_record_live_locked(guard, handle).state);
+    process_state_reap(&scheduled_process_state_record_live_locked(guard, handle).state);
     let owner = scheduled_process_owner_new(handle.pool_index,
                                             handle.generation);
     let state = scheduled_process_reapable_state(owner);
@@ -4668,7 +4712,7 @@ fn scheduled_process_start_check(
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Ready])
         -> ScheduledProcessStartCheck[process] {
-    let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
+    let record: &ProcessRecord = scheduled_process_record_owned(owner);
     if (process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) {
         return ScheduledProcessStartCheck::Standing(state);
     }
@@ -4709,6 +4753,7 @@ private inline fn scheduled_process_start_prepare(
 }
 
 private inline fn scheduled_process_start_publish(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         core: {0..<KERNEL_MAX_CORES as usize})
         -> (ScheduledProcessState[process, ProcessState::Running], usize) {
@@ -4725,7 +4770,7 @@ private inline fn scheduled_process_start_publish(
             CasResult::Observed(current) => { ran_seen = current; }
         }
     }
-    let record = scheduled_process_record_owned(owner);
+    let record = scheduled_process_state_record_owned(guard, owner);
     process_state_start(&record.state);
     let pid: usize = process_fixed_pid(&record.fixed);
     let mut running:
@@ -4755,7 +4800,7 @@ private fn scheduled_process_start_on(
     if (stack_owner != PROCESS_STACK_UNOWNED && stack_owner != core) {
         scheduled_process_start_stop();
     }
-    return scheduled_process_start_publish(owner, core);
+    return scheduled_process_start_publish(guard, owner, core);
 }
 
 // Observe the ordinary scheduler transition under its exact run guard. The
@@ -4808,7 +4853,7 @@ fn scheduled_process_probe_start_and_yield(
         let (running, ignored_pid) = scheduled_process_start_on(guard, owner, state, cpu);
         scheduled_process_state_drop(running);
         process_ready_owed_settle(
-            process_state_yield(&scheduled_process_record_owned(owner).state));
+            process_state_yield(&scheduled_process_state_record_owned(guard, owner).state));
         let mut ready: ScheduledProcessLockedState[process, ProcessState::Ready] =
             { owner.pool_index };
         return ready;
@@ -4826,7 +4871,7 @@ fn scheduled_process_yield(
             process_slot_of(owner.pool_index)), STALL_PROBE_YIELD);
     }
     process_ready_enqueue(guard, process_slot_of(owner.pool_index),
-        process_state_yield(&scheduled_process_record_owned(owner).state));
+        process_state_yield(&scheduled_process_state_record_owned(guard, owner).state));
     let mut ready: ScheduledProcessLockedState[process, ProcessState::Ready] =
         { owner.pool_index };
     return ready;
@@ -4910,7 +4955,7 @@ private fn process_wheel_queue(wheel: {0..<PROCESS_WHEELS as usize},
 // stops, as a stale witness does (#1289).
 private fn process_queue_record(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                 link: usize)
-        -> &mut ProcessRecord @ &scheduled_process_run_lock {
+        -> &ProcessRecord @ &scheduled_process_run_lock {
     match scheduled_process_record_locked(guard, process_slot_from_pool(link ^ 1)) {
         ProcessRecordLookup::Absent => {
             scheduled_process_record_gone_stop();
@@ -5097,7 +5142,7 @@ fn scheduled_process_block(
         stall_probe_event(scheduled_process_pid_of_slot(
             process_slot_of(owner.pool_index)), STALL_PROBE_BLOCK);
     }
-    let record = scheduled_process_record_owned(owner);
+    let record = scheduled_process_state_record_owned(guard, owner);
     process_state_block(&record.state, reason);
     if (reason == ProcessWaitReason::UartRx &&
         process_wait_uart_block_delivery(guard, &record.wait) == UartBlockDelivery::Read) {
@@ -5129,7 +5174,7 @@ fn scheduled_process_wake(
         -> ScheduledProcessLockedState[process, ProcessState::Ready] {
     process_wait_decision_set_reason_locked(
         guard, &scheduled_process_record_owned(owner).decision, ProcessWaitReason::None);
-    let owed = process_state_wake(&scheduled_process_record_owned(owner).state);
+    let owed = process_state_wake(&scheduled_process_state_record_owned(guard, owner).state);
     return scheduled_process_wake_ready(guard, owner, state, owed);
 }
 
@@ -5144,7 +5189,7 @@ fn scheduled_process_wake_keeping_wait4(
         child_pid: usize)
         -> ScheduledProcessLockedState[process, ProcessState::Ready] {
     let owed = process_state_wake_keeping_wait4(
-        &scheduled_process_record_owned(owner).state, child_pid);
+        &scheduled_process_state_record_owned(guard, owner).state, child_pid);
     return scheduled_process_wake_ready(guard, owner, state, owed);
 }
 
@@ -5175,7 +5220,7 @@ fn scheduled_process_exit(
         state: sink ScheduledProcessState[process, ProcessState::Running])
         -> ScheduledProcessLockedState[process, ProcessState::Exited] !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
     scheduled_process_state_drop(state);
-    process_state_exit(&scheduled_process_record_owned(owner).state);
+    process_state_exit(&scheduled_process_record_owned_mut(owner).state);
     let mut exited: ScheduledProcessLockedState[process, ProcessState::Exited] =
         { owner.pool_index };
     return exited;
@@ -5336,7 +5381,7 @@ private fn scheduled_process_probe_publish_ready(handle: ProcessHandle) {
     // GitHub issue #693 step 6: the record is already in the pool, so a
     // peer can see it; written under the run guard. No caller holds it.
     let guard = process_run_lock();
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
+    let record: &mut ProcessRecord = scheduled_process_state_record_live_locked(guard, handle);
     process_schedule_set_affinity(guard, &record.schedule, 1 << KERNEL_MAX_CORES);
     process_state_probe_set(&record.state, ProcessSlotState::Ready);
     // Its mask names no CPU, so it belongs on no Ready queue (#2154).
@@ -6180,7 +6225,7 @@ fn kernel_process_stack_interrupt_depart() {
         let mut physical: ProcessHandle = execution_state[execution_cpu].stack_handle;
         if (scheduled_process_handle_matches(physical) &&
             process_schedule_stack_owner_of(guard, physical) == core) {
-            let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, physical);
+            let parked_record: &ProcessRecord = scheduled_process_record_live_locked(guard, physical);
             process_schedule_park(guard, &parked_record.schedule);
             process_schedule_set_stack_owner(
                 guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
@@ -6278,7 +6323,7 @@ unsafe fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{m
 private fn kernel_activity_handoff_probe(root: ProcessHandle) -> bool {
     let guard = process_run_lock();
     let before: KernelActivity = kernel_activity_enter(KernelActivity::Syscall);
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, root);
+    let record: &ProcessRecord = scheduled_process_record_live_locked(guard, root);
     process_schedule_park_activity(guard, &record.schedule);
     kernel_activity_set(KernelActivity::IdleLoop);
     process_schedule_unpark_activity(guard, &record.schedule);
@@ -6301,7 +6346,7 @@ private fn kernel_activity_handoff_probe(root: ProcessHandle) -> bool {
 private fn kernel_process_parent_cannot_wait(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         process: ProcessHandle) -> bool {
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, process);
+    let record: &ProcessRecord = scheduled_process_record_live_locked(guard, process);
     if (process_family_orphaned(&record.family_flags)) { return true; }
     if (process_family_has_parent(&record.family_flags) == false) { return false; }
     let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
@@ -6356,7 +6401,7 @@ private inline fn kernel_process_stack_switch_claim(frame: borrow FrameRef[proce
                 process_run_unlock(guard);
                 kernel_invariant_stop_with_frame(frame);
             }
-            let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
+            let parked_record: &ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
             process_schedule_park(guard, &parked_record.schedule);
             process_schedule_set_stack_owner(
                 guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
@@ -6383,7 +6428,7 @@ private inline fn kernel_process_stack_switch_claim(frame: borrow FrameRef[proce
             process_run_unlock(guard);
             kernel_invariant_stop_with_frame(frame);
         }
-        let incoming_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, incoming);
+        let incoming_record: &ProcessRecord = scheduled_process_record_live_locked(guard, incoming);
         process_schedule_set_stack_owner(
             guard, &incoming_record.schedule, core);
         process_schedule_unpark(guard, &incoming_record.schedule);
@@ -6452,7 +6497,7 @@ fn kernel_process_stack_idle_complete() {
         // miss faulted fetching its own vector, forever, with IRQs masked:
         // the DDB lane's peer that never answered a world stop.
         address_space_activate_boot_root();
-        let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
+        let parked_record: &ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
         process_schedule_park(guard, &parked_record.schedule);
         process_schedule_set_stack_owner(
             guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
@@ -6500,7 +6545,7 @@ fn kernel_process_stack_idle_yield() {
         }
         // Leave its root before it can run elsewhere, as an exit does.
         address_space_activate_boot_root();
-        let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
+        let parked_record: &ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
         process_schedule_park(guard, &parked_record.schedule);
         process_schedule_set_stack_owner(
             guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
@@ -6540,7 +6585,7 @@ fn kernel_process_stack_idle_blocked() {
             kernel_invariant_stop();
         }
         address_space_activate_boot_root();
-        let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
+        let parked_record: &ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
         process_schedule_park(guard, &parked_record.schedule);
         process_schedule_set_stack_owner(
             guard, &parked_record.schedule, PROCESS_STACK_UNOWNED);
@@ -7601,7 +7646,7 @@ private fn kernel_process_chain_root(guard: borrow ProcessRunGuard[&scheduled_pr
         let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, root) else {
             ProcessRecordLookup::Absent => { return root; }
         };
-        let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+        let record: &ProcessRecord = scheduled_process_record_found(found, guard);
         if (process_family_has_parent(&record.family_flags) == false) {
             climbing = false;
         } else {
@@ -7628,7 +7673,7 @@ private fn kernel_process_next_successor(guard: borrow ProcessRunGuard[&schedule
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, from) else {
         ProcessRecordLookup::Absent => { return root; }
     };
-    let from_record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let from_record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_family_has_first_child(&from_record.family_flags)) {
         let mut child: ProcessHandle =
             process_family_first_child(guard, &from_record.family);
@@ -7645,7 +7690,7 @@ private fn kernel_process_next_successor(guard: borrow ProcessRunGuard[&schedule
         let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, cursor) else {
             ProcessRecordLookup::Absent => { return root; }
         };
-        let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+        let record: &ProcessRecord = scheduled_process_record_found(found, guard);
         if (process_family_has_next_sibling(guard, &record.family)) {
             let mut sibling: ProcessHandle = process_family_next_sibling(guard, &record.family);
             if (scheduled_process_handle_matches(sibling)) { return sibling; }
@@ -8466,7 +8511,7 @@ private fn kernel_process_secondary_start_reserved(
                 let next = scheduled_process_saved_frame(owner);
                 if (scheduled_process_wait_reason_of_locked(guard, to) ==
                         ProcessWaitReason::ChildExit) {
-                    scheduled_process_wait_settle(guard, scheduled_process_record_live_locked(guard, to));
+                    scheduled_process_wait_settle(guard, scheduled_process_state_record_live_locked(guard, to));
                 }
                 scheduled_process_release(owner, running);
                 process_run_unlock(guard);
@@ -8514,7 +8559,7 @@ private fn kernel_process_idle_left_at(guard: borrow ProcessRunGuard[&scheduled_
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => { return 0; }
         ProcessRecordLookup::Found(found) => {
-            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+            let record: &ProcessRecord = scheduled_process_record_found(found, guard);
             if (process_state_kind(&record.state) != ProcessSlotState::Ready ||
                 process_schedule_stack_owner(guard, &record.schedule) != PROCESS_STACK_UNOWNED) { return 0; }
             let pid: usize = process_fixed_pid(&record.fixed);
@@ -8839,7 +8884,7 @@ private fn kernel_process_schedule_reserved(
                 let next = scheduled_process_saved_frame(owner);
                 if (scheduled_process_wait_reason_of_locked(guard, to) ==
                         ProcessWaitReason::ChildExit) {
-                    scheduled_process_wait_settle(guard, scheduled_process_record_live_locked(guard, to));
+                    scheduled_process_wait_settle(guard, scheduled_process_state_record_live_locked(guard, to));
                 }
                 scheduled_process_release(owner, running);
                 process_run_unlock(guard);
@@ -10574,7 +10619,7 @@ private fn kernel_process_block_reserved(
                 let next = scheduled_process_saved_frame(owner);
                 if (scheduled_process_wait_reason_of_locked(guard, to) ==
                         ProcessWaitReason::ChildExit) {
-                    scheduled_process_wait_settle(guard, scheduled_process_record_live_locked(guard, to));
+                    scheduled_process_wait_settle(guard, scheduled_process_state_record_live_locked(guard, to));
                 }
                 scheduled_process_release(owner, running);
                 process_run_unlock(guard);
@@ -11835,7 +11880,7 @@ fn kernel_process_current_signal_interrupt(
     let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
     let mut action: SignalAction = process_signal_action(signals, index);
     let flags: usize = action.flags;
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(
+    let record: &ProcessRecord = scheduled_process_record_live_locked(
         guard, current_task);
     let deadline: u64 = process_wait_decision_deadline_ticks(&record.decision);
     process_wait_decision_set_reason_locked(guard, &record.decision, ProcessWaitReason::None);
@@ -12027,7 +12072,7 @@ private fn kernel_process_signal_wake(
             ScheduledProcessBlockedTakeResult::Missing => {}
             ScheduledProcessBlockedTakeResult::Blocked(resources) => {
                 let (owner, blocked) = resources;
-                let ended: &mut ProcessRecord =
+                let ended: &ProcessRecord =
                     scheduled_process_record_live_locked(guard, target);
                 process_wait_decision_set_deadline_ticks_locked(guard, &ended.decision, 0);
                 process_wait_decision_set_deadline_result_locked(guard, &ended.decision, 0);
@@ -12049,7 +12094,7 @@ private fn kernel_process_signal_wake(
                     // rt_sigsuspend: the frame was rewound, and the rerun
                     // finds the signal still pending and delivers it.
                     waited.sigwait_suspend = false;
-                    let ended: &mut ProcessRecord =
+                    let ended: &ProcessRecord =
                         scheduled_process_record_live_locked(guard, target);
                     process_wait_decision_set_deadline_ticks_locked(guard, &ended.decision, 0);
                     process_wait_decision_set_deadline_result_locked(guard, &ended.decision, 0);
@@ -12063,7 +12108,7 @@ private fn kernel_process_signal_wake(
                     let parked = scheduled_process_parked_frame(owner);
                     el0_context_retry_syscall(parked);
                     let ready = scheduled_process_wake(guard, owner, blocked);
-                    let ended: &mut ProcessRecord =
+                    let ended: &ProcessRecord =
                         scheduled_process_record_live_locked(guard, target);
                     process_wait_decision_set_reason_locked(guard, &ended.decision,
                                                             ProcessWaitReason::Signal);
@@ -12113,7 +12158,7 @@ private fn kernel_process_signal_wake(
                 }
                 if (reason == ProcessWaitReason::Deadline ||
                     reason == ProcessWaitReason::Signal) {
-                    let resumed: &mut ProcessRecord =
+                    let resumed: &ProcessRecord =
                         scheduled_process_record_live_locked(guard, target);
                     process_wait_decision_set_reason_locked(guard, &resumed.decision, reason);
                 }
@@ -12382,7 +12427,7 @@ fn kernel_process_pid_parked_on_signal(
                 let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
                     ProcessRecordLookup::Absent => { cursor = scheduled_process_next_slot(slot); continue; }
                 };
-                let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+                let record: &ProcessRecord = scheduled_process_record_found(found, guard);
                 if (process_fixed_pid(&record.fixed) == pid) {
                     return process_state_kind(&record.state) ==
                             ProcessSlotState::Blocked &&
@@ -12773,7 +12818,7 @@ private fn kernel_process_tick_wake_due_of(
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return 0; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     let reason: ProcessWaitReason = process_wait_reason(&record.state);
     // GitHub issue #1957 slice 2b: ppoll's in-place sleep wakes on every
     // tick (#1970's floor, and its own deadline, which it checks itself).
@@ -13291,7 +13336,7 @@ fn kernel_process_poll_wake(tag: usize) {
         match scheduled_process_record_locked(guard, slot) {
             ProcessRecordLookup::Absent => {}
             ProcessRecordLookup::Found(found) => {
-                let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+                let record: &ProcessRecord = scheduled_process_record_found(found, guard);
                 process_wait_set_poll_triggered(guard, &record.wait);
                 if (state == ProcessSlotState::Blocked &&
                     process_wait_reason(&record.state) ==
@@ -13703,7 +13748,7 @@ fn kernel_process_uart_record_parent_progress(current_authority: borrow ProcessC
             return ProcessUartProgressResult::Invalid;
         }
     };
-    let own: &mut ProcessRecord = scheduled_process_record_current(current_authority);
+    let own: &ProcessRecord = scheduled_process_record_current(current_authority);
     if (process_family_has_first_child(&own.family_flags) == false) {
         return ProcessUartProgressResult::Invalid;
     }
@@ -14017,7 +14062,7 @@ private fn kernel_process_ready_order_probe(oldest: usize, middle: usize, newest
                 process_schedule_set_stack_owner(
                     guard, &scheduled_process_record_owned(owner).schedule, PROCESS_STACK_UNOWNED);
                 process_ready_enqueue(guard, slot, process_state_publish(
-                    &scheduled_process_record_owned(owner).state));
+                    &scheduled_process_state_record_owned(guard, owner).state));
                 scheduled_process_owner_drop(owner);
             }
         }
@@ -14805,7 +14850,7 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
             // A Ready parent that a child's exit woke on a CPU that could not
             // run it: the continuation the probe wants to observe.
             match process_state_probe_ready_wait4(
-                    &scheduled_process_record_live_locked(guard, parent).state,
+                    &scheduled_process_state_record_live_locked(guard, parent).state,
                     child_pid) {
                 ProcessWaitKeep::Kept => {}
                 ProcessWaitKeep::Refused => {
@@ -14893,7 +14938,7 @@ private fn kernel_process_clone_unselectable_probe(
     // Negative control: reproduce the old early-Ready publication under the
     // guard, so no peer can actually restore the intentionally invalid frame.
     process_state_probe_set(
-        &scheduled_process_record_live_locked(guard, kernel_process_current_required()).state,
+        &scheduled_process_state_record_live_locked(guard, kernel_process_current_required()).state,
         ProcessSlotState::Ready);
     let mut early: ProcessSlot = process_slot_of(kernel_process_current_required().pool_index);
     process_ready_place(guard, early, scheduled_process_affinity_mask(guard, early));
@@ -14901,7 +14946,7 @@ private fn kernel_process_clone_unselectable_probe(
         kernel_process_clone_unselectable_locked(guard, parent) == false;
     process_queue_remove(guard, PROCESS_LANE_STATE, early);
     process_state_probe_set(
-        &scheduled_process_record_live_locked(guard, kernel_process_current_required()).state,
+        &scheduled_process_state_record_live_locked(guard, kernel_process_current_required()).state,
         ProcessSlotState::Constructing);
     process_run_unlock(guard);
     // The probe ended this authority above and put the state back.
@@ -15353,7 +15398,7 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
             let mut leader_handle: ProcessHandle = process_fixed_leader(
                 &scheduled_process_record_live_locked(guard, parent_handle).fixed, parent_handle);
             if (process_fixed_thread(&scheduled_process_record_owned(owner).fixed)) {
-                let thread: &mut ProcessRecord = scheduled_process_record_live_locked(guard, child_handle);
+                let thread: &ProcessRecord = scheduled_process_record_live_locked(guard, child_handle);
                 process_family_set_has_parent(guard, &thread.family_flags, false);
                 process_family_set_no_next_sibling(guard, &thread.family);
                 process_family_set_orphaned(guard, &thread.family_flags, true);
@@ -15361,7 +15406,7 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
                 kernel_process_unlink_child(guard, parent_handle, child_handle);
                 // Read by value first: nothing tells the compiler that these
                 // are two records.
-                let leader: &mut ProcessRecord = scheduled_process_record_live_locked(guard, leader_handle);
+                let leader: &ProcessRecord = scheduled_process_record_live_locked(guard, leader_handle);
                 let has_older: bool = process_family_has_first_child(&leader.family_flags);
                 let mut older: ProcessHandle = child_handle;
                 if (has_older) { older = process_family_first_child(guard, &leader.family); }
@@ -15495,7 +15540,7 @@ fn kernel_process_current_ppid(
         -> usize {
     let guard = process_run_lock();
     let mut leader: ProcessHandle = kernel_process_leader_of_current(current_authority);
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, leader);
+    let record: &ProcessRecord = scheduled_process_record_live_locked(guard, leader);
     let mut answer: usize = 0;
     if (process_family_orphaned(&record.family_flags)) {
         answer = 1;
@@ -15520,7 +15565,7 @@ fn kernel_process_current_parent_pid(
         }
     };
     let mut current: ProcessHandle = current_task;
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, current);
+    let record: &ProcessRecord = scheduled_process_record_live_locked(guard, current);
     if (process_family_has_parent(&record.family_flags) == false) { return 0; }
     let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
     if (scheduled_process_handle_matches(parent) == false) { return 0; }
@@ -15982,7 +16027,7 @@ private fn kernel_process_exit_reserved(
             // scheduled_process_ready_take's continuation check.
             if (scheduled_process_wait_reason_of_locked(guard, successor) ==
                     ProcessWaitReason::ChildExit) {
-                scheduled_process_wait_settle(guard, scheduled_process_record_live_locked(guard, successor));
+                scheduled_process_wait_settle(guard, scheduled_process_state_record_live_locked(guard, successor));
             }
             if (deliver_wait4 || auto_reap) {
                 preempt_off (execution_cpu) {
@@ -16036,7 +16081,7 @@ private fn kernel_process_exit_reserved(
 // it used. Its children are the leader's already.
 private fn kernel_process_thread_exit_hand_over(
         current_authority: borrow ProcessCurrent[process, ProcessState::Running]) {
-    let record: &mut ProcessRecord = scheduled_process_record_current(current_authority);
+    let record: &ProcessRecord = scheduled_process_record_current(current_authority);
     if (process_fixed_thread(&record.fixed) == false) { return; }
     let mut thread: ProcessHandle = process_current_handle(current_authority);
     let guard = process_run_lock();
@@ -16358,7 +16403,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
     kernel_process_thread_exit_hand_over(current_authority);
     let exit_guard = kernel_process_exit_lock_drained(current_authority);
     // What wait4 collects, in the hold that makes this process Exited.
-    let own: &mut ProcessRecord = scheduled_process_record_current(current_authority);
+    let own: &ProcessRecord = scheduled_process_record_current(current_authority);
     process_family_set_exit_status(exit_guard, &own.family, status);
     parent = process_family_parent(exit_guard, &own.family);
     // GitHub issue #693 step 3: the parent's disposition is read under the
@@ -16453,8 +16498,8 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                     exit_guard, parent_owner, ready) {
                                 ScheduledProcessStartCheck::Startable(startable) => {
                                     scheduled_process_wait_settle(exit_guard,
-                                        scheduled_process_record_owned(
-                                            parent_owner));
+                                        scheduled_process_state_record_owned(
+                                            exit_guard, parent_owner));
                                     let (started, parent_running) =
                                         scheduled_process_start_observed(
                                             exit_guard, parent_owner, startable,
@@ -16591,7 +16636,7 @@ private fn kernel_process_first_zombie_of(guard: borrow ProcessRunGuard[&schedul
     let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, parent) else {
         ProcessRecordLookup::Absent => { return ProcessNextReadyResult::Missing; }
     };
-    let parent_record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let parent_record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_family_has_first_child(&parent_record.family_flags) == false) {
         return ProcessNextReadyResult::Missing;
     }
@@ -16656,7 +16701,7 @@ private fn kernel_process_pending_wait4_child(guard: borrow ProcessRunGuard[&sch
     let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, parent) else {
         ProcessRecordLookup::Absent => { return ProcessNextReadyResult::Missing; }
     };
-    let parent_record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let parent_record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_family_has_first_child(&parent_record.family_flags) == false) {
         return ProcessNextReadyResult::Missing;
     }
@@ -16828,7 +16873,7 @@ private fn kernel_process_reap_zombie(parent: ProcessHandle, child: ProcessHandl
 private fn kernel_process_orphan_children(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         reaped: ProcessHandle) {
-    let reaped_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, reaped);
+    let reaped_record: &ProcessRecord = scheduled_process_record_live_locked(guard, reaped);
     if (process_family_has_first_child(&reaped_record.family_flags) == false) { return; }
     let mut cursor: ProcessHandle =
         process_family_first_child(guard, &reaped_record.family);
@@ -16836,7 +16881,7 @@ private fn kernel_process_orphan_children(
     let mut remaining: usize = scheduled_process_pool_live_count() + 1;
     while (remaining != 0) {
         remaining = remaining - 1;
-        let orphan: &mut ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
+        let orphan: &ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
         process_family_set_has_parent(guard, &orphan.family_flags, false);
         process_family_set_orphaned(guard, &orphan.family_flags, true);
         if (process_family_has_next_sibling(guard, &orphan.family) == false) { return; }
@@ -16919,7 +16964,7 @@ private fn kernel_process_has_live_child_of(guard: borrow ProcessRunGuard[&sched
     let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, member) else {
         ProcessRecordLookup::Absent => { return false; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_family_has_first_child(&record.family_flags) == false) {
         return false;
     }
@@ -16966,7 +17011,7 @@ fn kernel_process_current_has_child_pid_locked(guard: borrow ProcessRunGuard[&sc
     let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, current_task) else {
         ProcessRecordLookup::Absent => { return false; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_family_has_first_child(&record.family_flags) == false) {
         return false;
     }
@@ -16994,7 +17039,7 @@ private fn kernel_process_zombie_of_pid(guard: borrow ProcessRunGuard[&scheduled
     let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, parent) else {
         ProcessRecordLookup::Absent => { return ProcessNextReadyResult::Missing; }
     };
-    let parent_record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let parent_record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_family_has_first_child(&parent_record.family_flags) == false) {
         return ProcessNextReadyResult::Missing;
     }
@@ -17039,7 +17084,7 @@ fn kernel_process_child_zombie_stack_held(guard: borrow ProcessRunGuard[&schedul
     let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, parent) else {
         ProcessRecordLookup::Absent => { return false; }
     };
-    let parent_record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let parent_record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_family_has_first_child(&parent_record.family_flags) == false) {
         return false;
     }
@@ -17525,7 +17570,7 @@ private fn kernel_process_owner_slot_of(guard: borrow ProcessRunGuard[&scheduled
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return slot; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_family_has_parent(&record.family_flags)) {
         let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
         if (scheduled_process_handle_matches(parent)) {
@@ -17588,7 +17633,7 @@ fn kernel_process_parent_is_root_locked(guard: borrow ProcessRunGuard[&scheduled
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return false; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_family_has_parent(&record.family_flags) == false) { return false; }
     let mut parent: ProcessHandle = process_family_parent(guard, &record.family);
     // GitHub issue #831: the root is the process with no parent, as above.
@@ -17797,7 +17842,7 @@ private fn kernel_process_ext2_drain_land(
     kernel_process_root_authorities_check(reap.incoming, frame);
     let guard = process_run_lock();
     process_state_commit_ext2_limited(
-        &scheduled_process_record_live_locked(guard, reap.incoming).state);
+        &scheduled_process_state_record_live_locked(guard, reap.incoming).state);
     process_run_unlock(guard);
     if (from_irq != 0) { el1_preempt_irq_return_resume_note(); }
     if (reap.live) { kernel_invariant_stop_with_frame(frame); }

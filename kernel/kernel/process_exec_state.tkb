@@ -103,7 +103,7 @@ struct ProcessIds {
 inline fn process_ids_of_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> ProcessIds {
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     let mut ids: ProcessIds = { process_fixed_pid(&record.fixed),
                                 guarded_ref(guard, record.exec.part).session_id,
                                 process_fixed_thread(&record.fixed) };
@@ -202,7 +202,7 @@ fn scheduled_process_diagnostic_fill_locked(
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return false; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
     let mut cpu: ProcessCpuTime = process_cpu_time_locked(guard, &record.time);
     let mut children: ProcessCpuTime = process_children_cpu_time_locked(guard, &record.time);
     scheduled_process_diagnostic_record_fill(record, parent_pid, 0, cpu, children, snapshot);
@@ -252,8 +252,8 @@ fn process_exec_state_inherit(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         parent: borrow ProcessCurrent[from, phase],
         creating: borrow ScheduledProcessOwner[to]) {
-    let source: &mut ProcessRecord = scheduled_process_record_current(parent);
-    let child: &mut ProcessRecord = scheduled_process_record_owned(creating);
+    let source: &ProcessRecord = scheduled_process_record_current(parent);
+    let child: &ProcessRecord = scheduled_process_record_owned(creating);
     // Element by element: the two records have one guard, and nothing shows
     // the compiler that they are two, so no slice of one is held while the
     // other is written.

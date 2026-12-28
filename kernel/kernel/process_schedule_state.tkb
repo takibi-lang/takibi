@@ -112,7 +112,7 @@ inline fn process_schedule_affinity(
 
 inline fn process_schedule_set_affinity(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessScheduleCell, mask: usize) {
+        cell: borrow &ProcessScheduleCell, mask: usize) {
     guarded_ref(guard, cell.part).affinity_mask = mask;
 }
 
@@ -126,7 +126,7 @@ inline fn process_schedule_stack_owner(
 
 inline fn process_schedule_set_stack_owner(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessScheduleCell, core: usize) {
+        cell: borrow &ProcessScheduleCell, core: usize) {
     guarded_ref(guard, cell.part).stack_owner_word = core ^ PROCESS_STACK_UNOWNED;
 }
 
@@ -154,7 +154,7 @@ inline fn process_schedule_next(
 
 inline fn process_schedule_set_ready_stamp(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessScheduleCell, stamp: u64) {
+        cell: borrow &ProcessScheduleCell, stamp: u64) {
     guarded_ref(guard, cell.part).ready_stamp = stamp;
 }
 
@@ -162,7 +162,7 @@ inline fn process_schedule_set_ready_stamp(
 // stands on that stack next.
 inline fn process_schedule_park(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessScheduleCell) {
+        cell: borrow &ProcessScheduleCell) {
     guarded_ref(guard, cell.part).parked_activity = kernel_activity_here();
     guarded_ref(guard, cell.part).parked_syscall = kernel_activity_syscall_word_here();
 }
@@ -178,7 +178,7 @@ inline fn process_schedule_unpark(
 #[test_only]
 inline fn process_schedule_park_activity(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessScheduleCell) {
+        cell: borrow &ProcessScheduleCell) {
     guarded_ref(guard, cell.part).parked_activity = kernel_activity_here();
 }
 
@@ -193,7 +193,7 @@ inline fn process_schedule_unpark_activity(
 // hold. It is off both queues already.
 fn process_schedule_reset(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cell: borrow &mut ProcessScheduleCell) {
+        cell: borrow &ProcessScheduleCell) {
     guarded_ref(guard, cell.part).ready_stamp = 0;
     guarded_ref(guard, cell.part).parked_activity = KernelActivity::None;
     guarded_ref(guard, cell.part).parked_syscall = 0;

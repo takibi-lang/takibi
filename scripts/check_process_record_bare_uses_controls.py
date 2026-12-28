@@ -60,7 +60,8 @@ def main() -> int:
             parts, "fn scheduled_process_run_live_locked(",
             "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
         "public exec part": replace_once(parts, "private part: ProcessExecPart\n", "part: ProcessExecPart\n"),
-        "public identity part": replace_once(parts, "private part: ProcessIdentityPart;", "part: ProcessIdentityPart;"),
+        "public identity part": replace_once(
+            parts, "private part: ProcessIdentityPart\n", "part: ProcessIdentityPart\n"),
         "exec part by any lock's guard": replace_in_function(
             parts, "fn scheduled_process_exec_of_slot(",
             "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
@@ -98,6 +99,9 @@ def main() -> int:
         "stack owner written without the guard": replace_in_function(
             parts, "fn process_schedule_set_stack_owner(",
             "guard: borrow ProcessRunGuard[&scheduled_process_run_lock],", ""),
+        "public record writer": replace_once(
+            parts, "private inline fn scheduled_process_state_record_owned(",
+            "inline fn scheduled_process_state_record_owned("),
         "public saved frame word": replace_once(
             parts, "struct ProcessSavedFrame {\n    private sp: AtomicWord;",
             "struct ProcessSavedFrame {\n    sp: AtomicWord;"),
