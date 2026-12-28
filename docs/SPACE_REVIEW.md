@@ -4769,3 +4769,26 @@ hardware and ACPI facts).
 Assessment: adopted. The frames end with the boot stack. The command line and
 the facts get a home when something takes them, and nothing is returned before
 AMD64 has a page allocator. No arm64 or riscv32 image compiles a changed file.
+
+## 2026-12-28 #51: the join of the AMD64 lines (linked images)
+
+Joined on the line of the nine branches: #2671's running boot image, #2699,
+#2710, #2672 with #2796, #2788, #2787, #2785 and #2772. Linked kernels
+against origin/main de18f04df, `scripts/space_delta.py`; the figures include
+the join of nine reviewed above. Production text: QEMU 754,200 to 761,172
+bytes (+6,972) and RPi5 4,223,328 to 4,233,948 (+10,620). Test text: QEMU
+999,716 to 1,008,296 (+8,580) and RPi5 4,469,692 to 4,481,944 (+12,252).
+Against the join of nine that is +184 production and +232 test bytes on each
+arm64 machine. Production data and QEMU's BSS are the same, RPi5's BSS span
+is 8,192 bytes shorter, and usable_ram_start does not move. The deepest
+static stack path of the arm64 test kernels is 7,184 bytes on QEMU and 7,088
+on RPi5, unchanged. No pool, slot, header or allocation class changes on an
+arm64 image. riscv32 image sizes were not measured.
+
+The AMD64 image does not pass two of its space checks on this line: the frame
+of `amd64_report_command_line` is 2,112 bytes against the ceiling of 2,048,
+and the deepest static stack path is 4,544 bytes against a row of 544, on a
+boot stack of 128 KiB. Both come from #2672's firmware read (D6328).
+
+Adopted for the arm64 images. The AMD64 frame and stack path are not adopted:
+they wait for the maintainer's decision.
