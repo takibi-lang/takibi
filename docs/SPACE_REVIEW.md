@@ -4988,3 +4988,17 @@ one AMD64 entry of the unused-check exemptions.
 
 Assessment: reuse of the arm64 figures; the AMD64 text growth is adopted. The
 stack depth row waits for the maintainer (#2672).
+
+## 2026-12-28 #2812: the AMD64 device mapping's reservations
+
+Against `3d33f0006`, `llvm-size-20 -A` and `llvm-nm-20 -S` of the AMD64 boot
+image's `kernel.elf`. No workload was run. No arm64 or riscv image compiles a
+changed file.
+
+The text, rodata and BSS sections are unchanged (45,056, 8,192 and 716,800
+bytes). The text symbols grow by 599 bytes and the read-only symbols by 24,
+inside the same pages. The device space's one object keeps its 45,056 bytes:
+the reservation list grows from 20 to 23 entries inside its last page. The
+deepest static boot stack path is unchanged (3,216 bytes).
+
+Assessment: adopted. It refuses mappings; nothing new is retained at run time.
