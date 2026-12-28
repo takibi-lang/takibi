@@ -4068,3 +4068,18 @@ Against 0cf7846fa (2026-12-28, `scripts/space_delta.py`), text grows from
 kernels, 72 of which are the boot probe for the sigwait set. Data, BSS and
 usable RAM are unchanged, and the kernel memory map check passes. The change
 adds no record, pool or allocation. It was not run on a board.
+
+## 2026-12-28 #2141, #2740: the join of the two fixes (linked images)
+
+Against origin/main 02ae0ff79, `scripts/space_delta.py`, for the head that
+joins the sigwait set and group status read (#2141) with the mask walk that
+reads `masks_irq` on an extern fn (#2740). Test text grows from 999,524 to
+999,716 bytes (QEMU) and from 4,469,508 to 4,469,692 (RPi5); production text
+from 754,088 to 754,200 and from 4,223,272 to 4,223,328. Data, BSS and
+`usable_ram_start` do not change, no data, BSS or read-only data symbol
+changes size, and the kernel memory map check passes. The deepest paths are
+7104 bytes (QEMU main.o), 7008 (RPi5) and 8768 (RPi5 debug), within their
+budgets. The QEMU compile allocates 1,046,688,494 words against 1,033,292,670
+of the base and a budget of 1,100 million: the compiler now also writes
+`skeleton.tsv`. riscv32 images not measured. No pool, allocation class or
+lifetime changes. It was not run on a board. Adopted.
