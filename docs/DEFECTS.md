@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3122 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3124 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 663 |
+| compiler | 665 |
 | kernel | 796 |
 | linux_user | 26 |
 | model | 55 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 892 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1792 |
+| review | 1794 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 562 |
+| type system | 564 |
 | compiler lint | 33 |
 | model check | 70 |
 | build check | 866 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 410 | 247 | 8 | 12 | 173 | 302 | 32 | 6 | 11 | 0 | 0 | 1201 |
+| 2026-12 | 412 | 247 | 8 | 12 | 173 | 302 | 32 | 6 | 11 | 0 | 0 | 1203 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 279 | 19 | 27 | 837 | 1 | 1201 |
+| 2026-12 | 14 | 22 | 2 | 279 | 19 | 27 | 839 | 1 | 1203 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 296 | 22 | 13 | 316 | 370 | 184 | 1201 |
+| 2026-12 | 298 | 22 | 13 | 316 | 370 | 184 | 1203 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1205,3 +1205,5 @@ every total and trend below leaves them out.
 | D6201 | 2026-12-28 | worker-slip | first versions of temporary probes for the stac window: the unused function check hid every verdict, and a copied boot file named a symbol that the probe kernel did not define (no tree file) | none | #2755 |
 | D6260 | 2026-12-28 | tooling | the changes a received pull request must show the maintainer were a list of directory names, and the OpenCode settings directory was not added to it when OpenCode support was | none | #2404 |
 | D6261 | 2026-12-28 | tooling | the land judged 15612 lane CPU seconds against 15000 on a host loaded by parallel worktrees and refused a stack whose lanes were green; the queue blamed the prose branch of the stack | none | #2802 |
+| D6340 | 2026-12-28 | compiler | A function that returns &guarded_ref(g, r.f) lent only the caller's r.f: another reference to the same struct, or a callee that was lent the guard, reached the field while the result was used, so two writable paths to one place compiled | type system | #2135 |
+| D6341 | 2026-12-28 | compiler | A cast to a slice of an array below a struct beside its lock, guarded_ref(g, r.head).bytes as []u8, was checked only as a value read of the struct, so the slice went to a parameter that is not borrowed and could be stored past the lock | type system | #2135 |
