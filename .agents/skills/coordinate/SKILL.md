@@ -225,9 +225,15 @@ refuses any branch but `main`).
 
 ## Fork checkouts end with pull requests
 
-Decided by the maintainer on 2026-12-28. A checkout whose `origin` is not
-`takibi-lang/takibi` (`git remote get-url origin`) publishes nothing. Its
-coordinator follows this skill with these differences:
+Decided by the maintainer on 2026-12-28, also for anyone else who develops
+with an agent. A session publishes through `land` only when `origin` is
+`takibi-lang/takibi` and the person can write to it (`gh repo view
+takibi-lang/takibi --json viewerPermission -q .viewerPermission` says `ADMIN`,
+`MAINTAIN` or `WRITE`). Every other checkout ends with pull requests: a fork,
+and a direct clone without that permission, which first runs `gh repo fork
+--remote` so that `origin` is the fork.
+
+Such a coordinator follows this skill with these differences:
 
 - Base each new branch on upstream: `git fetch
   https://github.com/takibi-lang/takibi main`, then `git worktree add -b
@@ -237,14 +243,23 @@ coordinator follows this skill with these differences:
   `contribute` skill: no edit of `docs/defects.tsv` or `docs/DEFECTS.md`
   (defects go in the report and the pull request), no target with `rpi5`,
   `allcheck` or `hwcheck` in its name, and `Refs #N`, not a closing keyword.
+- The maintainer's agents commit under their agent identity. Anyone else's
+  agent commits under that person's own identity (`contribute`).
 - There is no land queue and no `scripts/land.sh`, so section 3 ends at the
-  audit gate. The coordinator then writes the pull request text as step 6 of
-  `contribute` says and gives the maintainer the commands to push and to open
-  it. It does not push.
-- Design choices go to the maintainer as usual. An escalated item is stated
-  in the pull request description, where the receiving side decides it.
-- A review comment on an open pull request is worked on the same branch. Do
-  not start an issue that an open pull request already covers.
+  audit gate. When the gate passes and the checks of `contribute` are green on
+  the branch, the coordinator writes the description as step 6 of
+  `contribute` says and runs `scripts/pr_submit.sh` itself, without asking,
+  then reports the URL. Never a bare `git push`.
+- Before a contributor's first pull request, ask them the two questions that
+  nobody can answer for them: whether they agree to `CLA.md`, and whether to
+  be named. The maintainer's own agent commits need neither (`CLA.md`).
+- A maintainer (with the permission above) decides design choices in the
+  conversation as usual. For anyone else, an escalated choice is not theirs or
+  the agent's to settle: put it on the issue and wait for upstream.
+- Speak to the person in their own language.
+- A review comment on an open pull request is worked on the same branch, and
+  `scripts/pr_submit.sh` updates the request. Do not start an issue that an
+  open pull request already covers.
 
 ## 4. Pause and restart (for example a host reboot)
 

@@ -77,8 +77,8 @@ model, so each inherits the model of the coordinator session.
 The `shell` tool stops a foreground command after two minutes unless
 `timeout` says otherwise; `background: true` returns at once and notifies.
 
-`.opencode/opencode.jsonc` denies pushing, publishing and destructive
-commands, and `.opencode/plugins/` runs the two policies of `scripts/hooks/`
+`.opencode/opencode.jsonc` denies a bare push, publishing and destructive
+commands (a pull request goes through `scripts/pr_submit.sh`), and `.opencode/plugins/` runs the two policies of `scripts/hooks/`
 before a shell command. The deny rules match command text only, and OpenCode
 has no classifier that judges what a command does. So before a branch is
 offered, read its diff of `scripts/`, the `Makefile` and the registries for a

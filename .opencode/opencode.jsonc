@@ -1,8 +1,9 @@
 // Permissions for OpenCode in this repository. The deny rules match the text
 // of a command, so they stop slips and not a determined workaround. Policies
 // apply after the rules of an agent, which therefore cannot lift them.
-// Publishing is denied: an OpenCode session ends at a pull request that the
-// maintainer pushes and opens (the coordinate and contribute skills).
+// A bare push and a land are denied: an OpenCode session ends at a pull
+// request, which scripts/pr_submit.sh pushes to the fork and opens (the
+// coordinate and contribute skills).
 {
   "$schema": "https://opencode.ai/config.json",
   "permissions": [

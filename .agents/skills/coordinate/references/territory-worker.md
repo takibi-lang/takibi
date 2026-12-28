@@ -22,7 +22,8 @@ anything: when you need them, stop and report (see "Report").
    fail (2026-10-18, a worker rebased onto an unlanded branch).
    In a fork checkout ("Fork checkouts end with pull requests" in the shared
    procedure), the base your prompt names stands for `origin/main`, and the
-   differences listed there apply to you.
+   differences listed there apply to you. You still push nothing: the
+   coordinator offers the branch.
 
 ## Boundaries
 

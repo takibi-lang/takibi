@@ -8,9 +8,17 @@ goal merely because the maintainer asked to resume a session.
 ## One handoff and one decision record per session
 
 Decided by the maintainer on 2026-12-28. Several containers share
-`~/.takibi-sessions/`, each working other milestones. The session name is
-`$TAKIBI_SESSION` (the devcontainer sets it to the workspace folder name; if
-it is unset, use the checkout directory's name).
+`~/.takibi-sessions/`, each working other milestones. Get the session name by
+running this, never by guessing or by looking at which files exist:
+
+```
+echo "${TAKIBI_SESSION:-$(basename "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")")}"
+```
+
+The devcontainer sets `TAKIBI_SESSION` to the workspace folder name; without
+it, the answer is the folder name of the main checkout, also from a worktree.
+Read and write only the files of that name, and create them when they are
+missing.
 
 - Handoff: `~/.takibi-sessions/handoff/<session>.md`.
 - Decisions: `~/.takibi-sessions/decisions/<session>/`.

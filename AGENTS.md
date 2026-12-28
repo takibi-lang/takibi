@@ -295,6 +295,10 @@ Publishing is gated (maintainer, 2026-09-30): an agent pushes only by running
 rebasing onto origin main. Ready branches land through the land queue
 (`scripts/land_queue.py`, `scripts/land.sh --queue`, #1852): one allcheck per
 stack, and a plain single-branch land refuses while others are queued.
+In a checkout that cannot publish (a fork, or a clone without write
+permission), an agent offers a branch only with `scripts/pr_submit.sh`, which
+pushes it to the fork and opens the pull request (maintainer, 2026-12-28;
+`contribute` skill).
 Never force-push, merge remotely, or push
 anything else; a direct `git push` stays denied in the permission settings.
 When the hardware lanes cannot run because a board is absent, stop and wait

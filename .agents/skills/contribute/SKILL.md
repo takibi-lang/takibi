@@ -12,8 +12,10 @@ goes into a file, a commit or GitHub is English ASCII.
 
 The rules of `AGENTS.md` apply, with these differences:
 
-- The work ends at a pull request. Do not run `land`, and do not push: when
-  everything is ready, the person runs the commands you give them.
+- The work ends at a pull request. Do not run `land` and do not run a bare
+  `git push`: when the checks are green, offer the branch with
+  `scripts/pr_submit.sh`, which pushes to the person's fork and opens the
+  request.
 - Do not run `defect-followup` and do not edit `docs/defects.tsv` or
   `docs/DEFECTS.md`. You report defects; the receiving side designs the
   prevention, adds the ledger row and files the issues.
@@ -113,21 +115,22 @@ section 5 goes under "License agreement", outside the comment and with their
 name, only if they say that they agree. Ask whether
 they want to be named. Do not answer either for them.
 
-Show them the description and the diff. Remove anything private, such as
-names, home directories or tokens in a log. Then give them the commands to
-push the branch to their own fork and to open the pull request:
+Remove anything private from the description, such as names, home directories
+or tokens in a log: it is public. If this is their first pull request, wait for
+their answers about the license and their name. Then run, without asking again:
 
 ```bash
-git push -u <their fork> <branch>
-gh pr create --repo takibi-lang/takibi \
-    --title "<title>" --body-file .contribute/pull-request.txt
+scripts/pr_submit.sh --title "<title>" --body .contribute/pull-request.txt
 ```
 
-If `gh pr create` answers "Resource not accessible by personal access token",
-the push still worked: they open
-`https://github.com/takibi-lang/takibi/compare/main...<owner>:<branch>` in a
-browser and paste the text of `.contribute/pull-request.txt`. A wider token is
-not needed.
+It needs `origin` to be their fork (`gh repo fork --remote` makes it so), and
+running it again after more commits updates the request. Show them the URL and
+what the request says.
+
+If it answers that the branch is pushed but the request was not opened, for
+example with "Resource not accessible by personal access token", they open the
+URL it prints in a browser and paste the text of
+`.contribute/pull-request.txt`. A wider token is not needed.
 
 Tell them what happens next: the hosted checks run, the receiving side tests
 the change on the board, may ask questions, and lands it as a commit that
