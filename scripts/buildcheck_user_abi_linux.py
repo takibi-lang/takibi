@@ -78,7 +78,7 @@ ARM64_PACKAGE = "linux-libc-dev-arm64-cross"
 # Headers that only a tree of arm64's own has (asm/) or that show it is whole.
 ARM64_PROBE = ("asm/fcntl.h", "asm/signal.h", "asm/sigcontext.h",
                "asm/ucontext.h", "asm/unistd.h", "linux/types.h")
-VIEW_OF_ARCH = {"arm64": "arm64", "riscv": "riscv32", "x86_64": "x86_64"}
+VIEW_OF_ARCH = {"arm64": "arm64", "riscv": "riscv32", "amd64": "x86_64"}
 VIEW_OF_ABI = {"lp64": ("arm64", "x86_64"), "ilp32": ("riscv32",)}
 
 # The asm/ headers that the generic view takes from asm-generic/. The others
