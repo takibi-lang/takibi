@@ -1047,6 +1047,12 @@ condition below applies, and reports the land afterwards.
 - 2026-12-24 long runs of workers (maintainer): workers do not wait on long
   runs. The models named for them on that day are replaced by the entry of
   2026-12-28. [active] #2308
+- 2026-12-28 receiving a pull request (maintainer): recurrence prevention
+  starts from the diff and covers every defect it fixes or shows in review,
+  whatever the author reports. A change to any agent or tool setting, wherever
+  it lives (OpenCode's included), or to the trusted lists is shown to the
+  maintainer. For an outside author a second subagent without the context reads
+  the diff. One runtime reviews for now; several may come later. [active] #2404
 - 2026-12-28 pull requests from a direct clone (maintainer): a session that
   cannot land, such as OpenCode's, ends with a pull request in every checkout;
   in a direct clone with write permission `scripts/pr_submit.sh` pushes a

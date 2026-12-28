@@ -1,6 +1,6 @@
 ---
 name: receive-pull-request
-description: Take a pull request from GitHub to a landed commit -- pin the approved head, review it before running it, do the recurrence prevention for the defects it reports, queue it, land it, and confirm that GitHub shows it as merged. Use when the maintainer names a pull request to queue, land, publish or review for landing, for example "land PR #123". Do not use to write a pull request; that is the contribute skill.
+description: Take a pull request from GitHub to a landed commit -- pin the approved head, review it before running it, do the recurrence prevention for every defect it fixes, reports or shows in review, queue it, land it, and confirm that GitHub shows it as merged. Use when the maintainer names a pull request to queue, land, publish or review for landing, for example "land PR #123". Do not use to write a pull request; that is the contribute skill.
 ---
 
 # Receive a pull request
@@ -36,18 +36,28 @@ ask again.
 ## 2. Read it before running it
 
 Fetching runs nothing. Checking out does not build, but the checkout's
-`.githooks/`, agent instructions and Makefile take effect at once, and this
-machine holds credentials and the board. So read all of
+`.githooks/`, agent instructions, agent and tool settings, plugins and Makefile
+take effect at once, and this machine holds credentials and the board. So read all of
 `git diff origin/main...pr-N` first, whoever wrote it.
 
 For an author other than the maintainer or an agent under their direction:
 
 - the hosted run is the isolated first run; do not run the code here before it
   is green;
-- show the maintainer every change to `Makefile`, `scripts/`, `.github/`,
-  `.githooks/`, `.devcontainer/`, `.agents/`, `.claude/`, `.codex/`, `AGENTS.md`,
-  `CLAUDE.md`, a dune file, or a download address or checksum, and wait for
-  their answer;
+- show the maintainer, and wait for their answer, every change to whatever
+  configures an agent or a development tool, **wherever it lives**, or runs or
+  is trusted without being asked. For example: `AGENTS.md` at any depth,
+  `CLAUDE.md`, `.agents/`, `.claude/`, `.codex/`, OpenCode's `.opencode/` and
+  `opencode.json`, `.mcp.json`, `Makefile`, `scripts/`, `.github/`,
+  `.githooks/`, `.devcontainer/`, a dune file, a download address or checksum,
+  the lists of trusted code (`kernel/RAW_MINT_FILES`,
+  `scripts/trusted_modules.tsv`, `docs/TRUST_LEDGER.json`) and
+  `docs/KNOWN_INTERMITTENTS.md`. The examples are not the limit;
+- have a second reader: start a subagent that has none of your context, give it
+  the diff and the repository's rules but not the description or the commit
+  messages, and ask what the change can break or weaken. It reads the diff with
+  git, without checking the branch out, and runs nothing from it. Its report is
+  material to judge, not an approval;
 - check that the sentence of `CLA.md`, section 5, is in this or an earlier
   pull request of the same author. If it is missing, stop and ask for it.
 
@@ -67,13 +77,20 @@ head. The author's commits keep their hashes, which is what lets GitHub show
 the pull request as merged. Never rebase, rewrite or squash them. A conflict is
 resolved in that merge commit; everything else you add is a commit after it.
 
+**The follow-up starts from the diff, not from the report.** `none`, or an
+empty list, is only the author's statement.
+
 1. Read "Defects met on the way" and compare it with the diff and the commit
    messages. A retry, a workaround, an extra condition or a second fix that no
    entry explains is a question to the author, not a reason to refuse.
-2. A defect fixed in this pull request: run `defect-followup` completely, with
-   the author's entry as the evidence, and add the ledger row.
-3. A defect not fixed here: search the open issues, then file one or comment on
-   the one that exists (`github-workflow`), naming the pull request.
+2. Run `defect-followup` completely, and add the ledger row, for every defect
+   fixed by the time it lands: the one the pull request was written for, every
+   other fix in the diff whether reported or not, and every defect that your
+   review or the second reader found and the author then fixed. The author's
+   entry, where there is one, is evidence.
+3. A defect not fixed here, reported or found in review: search the open
+   issues, then file one or comment on the one that exists
+   (`github-workflow`), naming the pull request.
 4. Name the reporter in the row's text or the issue only if "Credit" allows it.
 
 The author is not asked to do any of this. If the change completes an issue,
