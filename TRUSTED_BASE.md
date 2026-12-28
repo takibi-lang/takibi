@@ -1230,6 +1230,13 @@ that may block, or any other call, made while the owner is live. The generated
 AMD64 exception entry clears RFLAGS.AC, and its `iretq` restores the
 interrupted value. No other AMD64 code in the tree clears it.
 
+Which GS base an AMD64 trap from ring 0 starts with is read at run time for
+the seven vectors that can arrive next to a `swapgs` (SPEC.md,
+`exception_entry`). Trusted, and typed by nothing: the kernel's GS base is in
+the kernel half and no program's is (CR4.FSGSBASE clear, `arch_prctl`), those
+vectors that can arrive while `rsp` is the program's have IST stacks, and the
+handlers of the seven resume what the entry's one saved decision fits.
+
 Tests and hardware integration checks provide evidence for these properties;
 they do not convert them into language theorems.
 

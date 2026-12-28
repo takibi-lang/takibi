@@ -81,6 +81,18 @@ validators and executable tests check their narrower numeric claims. The
 mechanism ensures the decision is visible and tied to the code, not that a
 measurement always improves memory use.
 
+## AMD64 ring 0 GS base entry review (2026-12-28)
+
+Against `d3b17f457`: both arm64 `kernel-production.elf` images are byte for
+byte the same, and `kernel.elf` text, data, BSS and usable RAM do not move
+(`scripts/space_delta.py`). On AMD64 each trap `exception_entry` gains a second
+entry body of 382 bytes for seven vectors. The boot image's text reaches one
+more page (36,864 to 40,960 bytes) and its image span grows by the same 4,096
+bytes; BSS does not grow, since the debug and machine check stacks are halves
+of the existing NMI and double fault stacks. The boot image still fails its
+frame ceiling and stack depth row, with the figures of the base. No workload
+was run.
+
 ## Combined settings-wake and reader-drop review
 
 Against the published `f8827dd32` normal links, the settings-wake record
