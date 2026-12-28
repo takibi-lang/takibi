@@ -1345,3 +1345,8 @@ condition below applies, and reports the land afterwards.
   mask the table entry, route rewrites the message. Drivers and arm64 stay.
   Rejected: a message case in `VirtioNetIrq`, and enable and route as
   virtio transport operations. [active] #2763 #2671
+- 2026-12-27 #2519 constants as indices (maintainer): the name of a constant in
+  a static index list means the value of the constant, as in an array size.
+  Replaces the first step of the 2026-12-24 entry, which refused the name. The
+  second step, an index name declared with its type, stays open. Where a
+  declaration binds a static name, a constant's name is still refused. [active] #2519
