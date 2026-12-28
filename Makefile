@@ -352,7 +352,7 @@ defects-md:
 # CHECK_TIMEOUT_SECONDS, which is what makes "the fast gate is for checks
 # that read tracked files" a mechanism instead of a sentence: a member that
 # waits is killed and this lane goes red.
-langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control declaration-rules-control cli-flags-control arch-interface-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control compiler-matches-check riscv32-compile-check amd64-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
+langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control declaration-rules-control cli-flags-control arch-interface-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control compiler-matches-check riscv32-compile-check amd64-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile amd64-entry-image
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
 # Preserve the source scan in this checkout, including its Git metadata.
@@ -3955,14 +3955,15 @@ AWAIT_TIMING_DIR := $(CURDIR)/_build/await-timing
 # check and guest time, and the build shows as the summary's pre-lane time.
 # `build` also builds the test executable (dune's default alias), so the
 # test lane only runs it. The lanes keep their prerequisites, so a lane run
-# alone still builds what it needs.
+# alone still builds what it needs. The AMD64 entry image is here because
+# langcheck builds it (GitHub issue #2781).
 # Read compiler facts after both builds, under the normal facts writer lock.
 EXT2_HOST_SIGNATURE_CHECK = python3 scripts/buildcheck_ext2_host_signatures.py \
 	$(EXT2_HOST_CALLGRAPH) $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv \
 	$(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 
 .PHONY: allcheck-prebuild _allcheck-prebuild-kernel
-allcheck-prebuild: build
+allcheck-prebuild: build amd64-entry-image
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _allcheck-prebuild-kernel
 	@$(LINUX_BUILD_LOCK_RUN) $(MAKE) _linuxbuild
 	@$(KERNEL_BUILD_LOCK_RUN) $(EXT2_HOST_SIGNATURE_CHECK)
@@ -4192,8 +4193,10 @@ endif
 ## considering it done.
 # -- test/amd64_entry_image: a freestanding AMD64 image (GitHub issue #2698) --
 # The generated exception_entry and exception_restore on a CPU: it traps from
-# ring 0 and ring 3, returns and prints. amd64-entry-image only builds it and
-# is part of allbuild; amd64-entry-qemu runs it and is in no aggregate.
+# ring 0 and ring 3, returns and prints. amd64-entry-image only builds it:
+# allcheck, CI (langcheck is in cicheck-lang) and allbuild do. With allbuild
+# alone, an image that did not compile could be published (GitHub issue
+# #2781). amd64-entry-qemu runs it and is in no aggregate.
 AMD64_ENTRY_DIR   := test/amd64_entry_image
 AMD64_ENTRY_BUILD := _build/amd64-entry-image
 AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf

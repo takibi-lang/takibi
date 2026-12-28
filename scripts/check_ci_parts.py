@@ -8,6 +8,10 @@ two parts costs its minutes twice; and a part that sets up a tool none of its
 lanes runs pays for it on every run (the herd7 build cost the lang and QEMU
 parts seven minutes each in run 39108650565). So:
 
+  - every goal `make allbuild` builds is one the land builds too: an allcheck
+    lane, a prerequisite of langcheck (so CI builds it as well), or
+    linuxbuild or kernelbuild, whose targets allcheck-prebuild runs (#2781: a
+    land published an AMD64 entry image that only allbuild compiled);
   - the Makefile defines CICHECK_PART_<NAME> for each part, and cicheck's
     lane list CICHECK_LANES is exactly their concatenation;
   - expanded by make itself, the parts hold every hardware-free lane of
@@ -65,6 +69,19 @@ ALLCHECK = re.compile(
     # #1973: a step after the lanes (the source coverage check).
     r"(?:[^\n']*\|\| exit \$\$\?; \\\n\t+)?"
     r"exit \$\$model_status' \\\n\t+\|\|")
+ALLBUILD = re.compile(
+    r"^allbuild:\n(?:\t.*\n)*?\t@status=0; \$\(MAKE\) ([a-z0-9 -]+?) \\\n", re.M)
+LANGCHECK = re.compile(r"^langcheck: (?!export )(.*)$", re.M)
+# The allbuild goals allcheck builds under another name, and the Makefile text
+# that does it.
+PREBUILD_RECIPE = (
+    "\t@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _allcheck-prebuild-kernel\n"
+    "\t@$(LINUX_BUILD_LOCK_RUN) $(MAKE) _linuxbuild\n")
+BUILT_AS = {
+    "linuxbuild": (PREBUILD_RECIPE,),
+    "kernelbuild": (PREBUILD_RECIPE,
+                    "\n_allcheck-prebuild-kernel: _kernelbuild-images "),
+}
 RUN = "make cicheck-${{ matrix.part }}"
 FIXTURE_STATIC_APK = "make -k -j1 kernel-fixture-static-apk"
 FIXTURE_APKS = "make -k -j1 kernel-fixture-apks"
@@ -240,8 +257,24 @@ def tool_problems(ci, part_lanes):
     return found
 
 
+def allbuild_problems(makefile):
+    allbuild = ALLBUILD.search(makefile)
+    allcheck = ALLCHECK.search(makefile)
+    langcheck = LANGCHECK.findall(makefile)
+    if not allbuild or len(langcheck) != 1 or not allcheck:
+        return [f"{MAKEFILE}: cannot find allbuild's goals, or the allcheck "
+                "lanes and langcheck prerequisites they are held against"]
+    built = set((allcheck.group(1) + " " + allcheck.group(2)).split())
+    built |= set(langcheck[0].split())
+    built |= {goal for goal, texts in BUILT_AS.items()
+              if all(text in makefile for text in texts)}
+    return [f"{MAKEFILE}: allbuild builds {goal}, which allcheck does not: make "
+            "it a langcheck prerequisite, or a land can publish it broken"
+            for goal in allbuild.group(1).split() if goal not in built]
+
+
 def problems(makefile, ci, part_lanes, qemu_lanes):
-    found = []
+    found = allbuild_problems(makefile)
     parts = [p.lower() for p in PART_DEF.findall(makefile)]
     if not parts:
         return [f"{MAKEFILE} defines no CICHECK_PART_<NAME>"]
@@ -368,6 +401,19 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
         "model failure skips remaining lanes": (swap(
             makefile, "modelcheck || model_status=$$?;",
             "modelcheck || exit $$?;"), ci, part_lanes),
+        "an image only allbuild builds": (swap(
+            makefile, "riscv32-roots-compile amd64-entry-image\n",
+            "riscv32-roots-compile\n"), ci, part_lanes),
+        "a new allbuild goal": (swap(
+            makefile, "kernelbuild amd64-entry-image \\\n",
+            "kernelbuild amd64-entry-image other-image \\\n"), ci, part_lanes),
+        "prebuild drops the kernels": (swap(
+            makefile, "\n_allcheck-prebuild-kernel: _kernelbuild-images ",
+            "\n_allcheck-prebuild-kernel: "), ci, part_lanes),
+        "prebuild drops linux_user": (swap(
+            makefile, PREBUILD_RECIPE,
+            "\t@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _allcheck-prebuild-kernel\n"),
+            ci, part_lanes),
         "lane in two parts": (makefile, ci, moved),
         "lane in no part": (makefile, ci, dropped),
         "herd7 built for every part": (makefile, swap(
