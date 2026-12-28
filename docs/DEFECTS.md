@@ -71,7 +71,7 @@ every total and trend below leaves them out.
 | --- | --- |
 | class `worker-slip` (a slip in a worker's own procedure) | 421 |
 | class `not-a-defect` (the row records no defect) | 84 |
-| `duplicate_of` set (a later copy of an earlier row) | 169 |
+| `duplicate_of` set (a later copy of an earlier row) | 170 |
 
 ## Totals
 
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 794 |
 | linux_user | 26 |
 | model | 54 |
-| test | 575 |
+| test | 574 |
 | tooling | 670 |
 | docs | 108 |
 | hardware | 14 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 77 |
 | compiler-lint | 38 |
 | runtime-check | 11 |
-| test | 887 |
+| test | 886 |
 | qemu | 64 |
 | hardware | 63 |
 | review | 1786 |
@@ -113,7 +113,7 @@ every total and trend below leaves them out.
 | model check | 70 |
 | build check | 864 |
 | test | 748 |
-| none | 664 |
+| none | 663 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 407 | 245 | 8 | 11 | 174 | 296 | 32 | 6 | 11 | 0 | 0 | 1190 |
+| 2026-12 | 407 | 245 | 8 | 11 | 173 | 296 | 32 | 6 | 11 | 0 | 0 | 1189 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 274 | 19 | 27 | 831 | 1 | 1190 |
+| 2026-12 | 14 | 22 | 2 | 273 | 19 | 27 | 831 | 1 | 1189 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 292 | 22 | 13 | 314 | 369 | 180 | 1190 |
+| 2026-12 | 292 | 22 | 13 | 314 | 369 | 179 | 1189 |
 
 ## Root cause (rows written from 2026-12-11)
 
