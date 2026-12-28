@@ -1,21 +1,74 @@
 // The type of a device's interrupt line on AMD64 (GitHub issue #2701), apart
-// from the operations on it (ioapic.tkb), so that a file that only holds a
-// line does not reach the interrupt controller's driver. A line is a global
-// system interrupt: an input of one of the I/O APICs, numbered as ACPI does.
+// from the operations on it (irq_line.tkb), so that a file that only holds a
+// line does not reach the interrupt controllers' drivers. A line is one of
+// two kinds (GitHub issue #2763):
+// - an input of one of the I/O APICs, a global system interrupt, numbered as
+//   ACPI does (IrqInput);
+// - a message-signalled interrupt, named by the vector its message raises.
+// The I/O APIC driver (ioapic.tkb) takes an IrqInput, so a message line
+// cannot be handed to it.
 //
-// Only the platform and kernel/arch make a line (irq_line_from_gsi) and read
-// its number back (irq_line_gsi), as on arm64 with a GICv2 INTID.
+// Only the platform and kernel/arch make a line and read what it names, as on
+// arm64 with a GICv2 INTID.
 //
-// Current limitations (2026-12-27):
+// Current limitations (2026-12-28):
 // - No kernel target compiles this file yet (GitHub issue #2671).
-// - An MSI or MSI-X interrupt is no IrqLine: its message names the local
-//   APIC and the vector (msi_message.tkb).
+// - irq_line_from_vector does not ask whether a message raises the vector:
+//   irq_line.tkb answers the line it registered, and its operations do
+//   nothing for another.
 
-struct IrqLine { private gsi: u32; }
+use "kernel/lib/atomic_word.tkb";
 
-inline fn irq_line_from_gsi(gsi: u32) -> IrqLine {
-    let mut line: IrqLine = { gsi };
+struct IrqInput { private gsi: u32; }
+
+// A message line has IRQ_LINE_MESSAGE set and the vector below it, as
+// irq_line_from_vector writes it; any other word is the gsi of an input.
+struct IrqLine { private word: u64; }
+
+const IRQ_LINE_MESSAGE: u64 = 0x100000000;
+
+variant IrqLineKind {
+    Input(IrqInput);
+    Message({32..<255 as u32});
+}
+
+inline fn irq_input_from_gsi(gsi: u32) -> IrqInput {
+    let mut input: IrqInput = { gsi };
+    return input;
+}
+
+inline fn irq_input_gsi(input: IrqInput) -> u32 { return input.gsi; }
+
+inline fn irq_line_from_input(input: IrqInput) -> IrqLine {
+    let mut line: IrqLine = { input.gsi as u64 };
     return line;
 }
 
-inline fn irq_line_gsi(line: IrqLine) -> u32 { return line.gsi; }
+inline fn irq_line_from_vector(vector: {32..<255 as u32}) -> IrqLine {
+    let mut line: IrqLine = { IRQ_LINE_MESSAGE | (vector as u64) };
+    return line;
+}
+
+inline fn irq_line_kind(line: IrqLine) -> IrqLineKind {
+    let number: u32 = (line.word & 0xFFFFFFFF) as u32;
+    if ((line.word & IRQ_LINE_MESSAGE) != 0 && number >= 32 &&
+        number < 255) {
+        return IrqLineKind::Message(number);
+    }
+    return IrqLineKind::Input(irq_input_from_gsi(number));
+}
+
+// A line kept by code that routes it again later (the boot fixture's NIC
+// pin). A cell that was never written holds input 0.
+struct IrqLineCell { private word: AtomicWord; }
+
+#[test_only]
+inline fn irq_line_cell_store(cell: &mut IrqLineCell, line: IrqLine) {
+    atomic_word_store(&(*cell).word, line.word as usize);
+}
+
+#[test_only]
+inline fn irq_line_cell_load(cell: &IrqLineCell) -> IrqLine {
+    let mut line: IrqLine = { atomic_word_load(&(*cell).word) as u64 };
+    return line;
+}

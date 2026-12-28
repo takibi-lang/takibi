@@ -2,10 +2,10 @@
 // the machine's interrupt controller and not to the bus, so every transport
 // (virtio_bus.tkb) comes with this file.
 //
-// Current limitations (2026-12-27):
+// Current limitations (2026-12-28):
 // - One network device.
-// - The line is an IrqLine. A message-signalled interrupt is none, so no
-//   platform can give one for a PCI device yet.
+// - The line is an IrqLine. On AMD64 a message-signalled interrupt is one
+//   (irq_line.tkb, GitHub issue #2763); no platform gives it one yet.
 
 use "kernel/arch/@/kernel/irq_line_id.tkb";
 use "kernel/lib/boot_once.tkb";

@@ -82,6 +82,41 @@ ISR reads for a message: 0
 ISR reads without one: 1
 MAC words: 0x12005452 0x00005634
 stray 0 wrong width 0 bad queue 0
+enable and route before the line is open: 0xfee00000 0x00000041 0xffffffff
+entry 2 of 2: no entry
+entry 0, vector 0x41: line
+vector 0x41 again: taken
+entry 1, vector 0x42: line
+a third line: full
+opened: 0xfee00000 0x00000041 0xffffffff
+enabled and routed to core 1: 0xfee03000 0x00000041 0xfffffffe
+routed to core 0: 0xfee00000 0x00000041 0xfffffffe
+disabled: 0xfee00000 0x00000041 0xffffffff
+routed to core 1 while disabled: 0xfee03000 0x00000041 0xffffffff
+unmasked by that route: 0
+a core with no APIC, core 4, vector 0x43: 0xfee03000 0x00000041 0xffffffff
+the other entry: 0xfee00000 0x00000042 0xffffffff
+a route to core 0 met another: 0xfee00000 0x00000041 0xfffffffe
+a route to core 1 met another: 0xfee03000 0x00000041 0xfffffffe
+a disable during a route: 0xfee00000 0x00000041 0xffffffff
+a disable before a route's unmask: 0xfee03000 0x00000041 0xffffffff
+operations left to run: 0
+writes to an unmasked entry: 0
+input 2 before the controllers: no controller
+enabled and routed before them: 0x00000000 0x00000022
+inputs: ready
+input 24: no controller
+input 2: line of input 2
+opened: 0x00000000 0x00010030
+enabled: 0x00000000 0x00000030
+routed to core 1: 0x03000000 0x00000030
+disabled: 0x03000000 0x00010030
+routed to core 0 while disabled: 0x00000000 0x00010030
+a core with no APIC, core 4: 0x00000000 0x00010030
+a route to core 1 met another: 0x03000000 0x00000030
+operations left to run: 0
+destinations moved while unmasked: 0
+stray 0 wrong width 0 bad queue 0
 sweep: cases 576 usable 439 outside a BAR 0
 status of a gone device: 255
 its queue entries: 0

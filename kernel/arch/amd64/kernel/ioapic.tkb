@@ -1,7 +1,7 @@
 // The I/O APICs (GitHub issue #2701): each input has a redirection entry
 // that says which vector it raises on which local APIC, how the input
-// signals, and whether it is masked. An input is an interrupt line
-// (irq_line_id.tkb).
+// signals, and whether it is masked. An input (IrqInput, irq_line_id.tkb) is
+// one kind of interrupt line; irq_line.tkb drives it as one.
 //
 // ioapics_open takes the controllers that ACPI's MADT lists, asks each how
 // many inputs it has, and masks every one. The vector and the destination are
@@ -13,7 +13,8 @@
 // Current limitations (2026-12-27). Keep this list current as call sites
 // change.
 // - No kernel target compiles this file yet (GitHub issue #2671).
-//   linux_user/ioapic is the caller, with fake controllers.
+//   linux_user/ioapic is the caller, with fake controllers, and
+//   linux_user/virtio_pci through irq_line.tkb.
 // - Nothing takes a lock. The select and window words are one resource per
 //   controller: one caller at a time, interrupts of that core masked.
 // - Delivery is fixed, to one local APIC by its id (below 255). A higher
@@ -220,8 +221,8 @@ fn ioapics_open(hardware: &BootHardware,
 }
 
 // The controller and the entry of a line.
-private fn ioapic_find(ioapics: &IoApics, line: IrqLine) -> IoApicFind {
-    let gsi: u32 = irq_line_gsi(line);
+private fn ioapic_find(ioapics: &IoApics, line: IrqInput) -> IoApicFind {
+    let gsi: u32 = irq_input_gsi(line);
     for i: usize in 0..<BOOT_LINE_CONTROLLERS_MAX {
         if (i < ioapics.count) {
             let first: u32 = ioapics.controllers[i].first_line;
@@ -239,8 +240,8 @@ private fn ioapic_find(ioapics: &IoApics, line: IrqLine) -> IoApicFind {
 }
 
 // Set the line's entry and leave it masked.
-fn ioapic_line_program(ioapics: &IoApics, line: IrqLine, route: &IoApicRoute)
-        -> IoApicResult {
+fn ioapic_line_program(ioapics: &IoApics, line: IrqInput,
+                       route: &IoApicRoute) -> IoApicResult {
     match ioapic_find(ioapics, line) {
         IoApicFind::NoController => { return IoApicResult::NoController; }
         IoApicFind::Input(input) => {
@@ -259,7 +260,7 @@ fn ioapic_line_program(ioapics: &IoApics, line: IrqLine, route: &IoApicRoute)
 }
 
 // Change the mask or the destination of a programmed line.
-private fn ioapic_line_change(ioapics: &IoApics, line: IrqLine,
+private fn ioapic_line_change(ioapics: &IoApics, line: IrqInput,
                               masked: bool) -> IoApicResult {
     match ioapic_find(ioapics, line) {
         IoApicFind::NoController => { return IoApicResult::NoController; }
@@ -279,16 +280,16 @@ private fn ioapic_line_change(ioapics: &IoApics, line: IrqLine,
     }
 }
 
-fn ioapic_line_enable(ioapics: &IoApics, line: IrqLine) -> IoApicResult {
+fn ioapic_line_enable(ioapics: &IoApics, line: IrqInput) -> IoApicResult {
     return ioapic_line_change(ioapics, line, false);
 }
 
-fn ioapic_line_mask(ioapics: &IoApics, line: IrqLine) -> IoApicResult {
+fn ioapic_line_mask(ioapics: &IoApics, line: IrqInput) -> IoApicResult {
     return ioapic_line_change(ioapics, line, true);
 }
 
 // Send the line to another local APIC.
-fn ioapic_line_route(ioapics: &IoApics, line: IrqLine,
+fn ioapic_line_route(ioapics: &IoApics, line: IrqInput,
                      apic: {0..<255 as u32}) -> IoApicResult {
     match ioapic_find(ioapics, line) {
         IoApicFind::NoController => { return IoApicResult::NoController; }
@@ -312,7 +313,7 @@ fn ioapic_line_route(ioapics: &IoApics, line: IrqLine,
 // How the PC's legacy interrupt `source` reaches the I/O APICs: its line and
 // its signalling, as the MADT states them.
 struct IoApicLegacy {
-    line: IrqLine;
+    line: IrqInput;
     active_low: bool;
     level_triggered: bool;
 }
@@ -323,7 +324,7 @@ fn ioapic_legacy_line(hardware: &BootHardware,
     let mut route: BootLineRoute = boot_hardware_legacy_route(hardware,
                                                               source);
     let mut legacy: IoApicLegacy = {
-        irq_line_from_gsi(route.line), route.active_low,
+        irq_input_from_gsi(route.line), route.active_low,
         route.level_triggered
     };
     return legacy;

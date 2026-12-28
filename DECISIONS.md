@@ -1340,3 +1340,8 @@ condition below applies, and reports the land afterwards.
   may come later. [active] #2689 #2672
 - 2026-12-27 #2677 firmware (maintainer): coreboot on the Chromebook; network
   boot from it is wanted if it needs no patching. [active] #2677 #2678
+- 2026-12-27 #2763 MSI as an interrupt line (maintainer, option A): AMD64's
+  `irq_line` operations treat an MSI vector as an `IrqLine`; enable and disable
+  mask the table entry, route rewrites the message. Drivers and arm64 stay.
+  Rejected: a message case in `VirtioNetIrq`, and enable and route as
+  virtio transport operations. [active] #2763 #2671

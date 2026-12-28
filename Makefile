@@ -450,6 +450,8 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # - drivers/pci/, lib/device_mmio.tkb and arch/amd64/: the #2701 PCI, MSI and
 #   I/O APIC code, with no kernel caller until the x86 boot (#2671);
 #   linux_user/pci and linux_user/ioapic drive them;
+# - arch/amd64/kernel/irq_line.tkb: the #2763 line operations, driven by
+#   linux_user/virtio_pci;
 # - drivers/virtio_pci_transport.tkb: the #2673 virtio-pci transport, with no
 #   kernel caller until the x86 boot (#2671); linux_user/virtio_pci drives it
 #   with the block driver;
@@ -517,6 +519,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/drivers/virtio_pci_transport.tkb \
 	kernel/arch/amd64/kernel/virtio_bus.tkb \
 	kernel/arch/amd64/kernel/ioapic.tkb \
+	kernel/arch/amd64/kernel/irq_line.tkb \
 	kernel/arch/amd64/kernel/irq_line_id.tkb \
 	kernel/arch/amd64/kernel/msi_message.tkb \
 	kernel/tests/rpi5/gem_tx/fixture.tkb \

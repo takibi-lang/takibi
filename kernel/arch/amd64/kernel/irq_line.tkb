@@ -1,0 +1,294 @@
+// The operations that neutral code performs on a device's interrupt line
+// (irq_line_id.tkb has the type), on AMD64 (GitHub issues #2693, #2763):
+// those of kernel/arch/arm64/kernel/irq_line.tkb, and irq_line_disable. A
+// line is an I/O APIC input or a message-signalled interrupt, and each
+// operation serves both:
+//
+//                  input                      message
+//   enable         unmask the redirection     unmask the MSI-X table entry
+//   disable        mask it                    mask it
+//   route          rewrite the destination    rewrite the message
+//
+// A platform opens a line during boot: irq_lines_inputs_open and then
+// irq_line_input_open for an input, irq_line_message_open for a message. It
+// states each core's local APIC with irq_line_core_apic. A message entry
+// starts masked, and a route leaves it masked or unmasked as it was.
+//
+// The function writes the message itself, so the platform composes the same
+// one (x86_msi_message) for a transport that sets an entry when it attaches
+// (virtio_pci_attach), and opens the line afterwards, which masks the entry.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - No kernel target compiles this file yet (GitHub issue #2671).
+//   linux_user/virtio_pci is the caller, with fake devices.
+// - Nothing can drop a pending interrupt: irq_line_clear_pending does
+//   nothing, so a message raised while its entry was masked arrives when it
+//   is unmasked. A handler takes one interrupt more than it has work for.
+// - No route_any (uart_irq_affinity.tkb) and no test IPI
+//   (irq_count_fixture.tkb).
+// - A route that meets another route, on another core or interrupted on this
+//   one, does nothing: the other one stands.
+// - Nothing else is locked. For an input, ioapic.tkb's one caller at a time
+//   stands: enable and disable must not run while another core routes one.
+//   A message's disable holds against a route that runs beside it; an enable
+//   beside a route may unmask an entry while it is written.
+// - A route does not order itself against a delivery in flight.
+// - IRQ_MESSAGE_LINES message lines. MSI without MSI-X has none.
+// - A line that was never opened, and a core with no stated APIC, are
+//   answered by doing nothing.
+// - Trusted: the platform opens each table entry once, gives each line its
+//   own vector, states the APIC ids that the cores have, and does not open a
+//   function's table again after a line of it is enabled.
+
+use "kernel/arch/@/kernel/ioapic.tkb";
+use "kernel/arch/@/kernel/irq_line_id.tkb";
+use "kernel/arch/@/kernel/msi_message.tkb";
+use "kernel/drivers/pci/pci_msi.tkb";
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/boot_once.tkb";
+use "kernel/lib/execution_model.tkb";
+
+// One for each device of the virtio-pci transport.
+const IRQ_MESSAGE_LINES: usize = 2;
+
+struct IrqMessageSlot {
+    table: PciMsixTable;
+    entry: {0..<2048 as usize};
+}
+
+// Each core's local APIC id plus one; 0 until the platform states it.
+struct IrqCoreApics {
+    plus_one: [u32; KERNEL_MAX_CORES];
+}
+
+private let mut irq_line_ioapics: BootOnce(IoApics);
+private let mut irq_message_slot:
+    [BootOnce(IrqMessageSlot); IRQ_MESSAGE_LINES];
+// The slot's vector, stored after the slot; 0: the slot is free.
+private let mut irq_message_vector: [AtomicWord; IRQ_MESSAGE_LINES];
+private let mut irq_message_enabled: [AtomicWord; IRQ_MESSAGE_LINES];
+private let mut irq_core_apics: BootOnce(IrqCoreApics);
+// Held by the one route that is writing a controller.
+private let mut irq_route_busy: AtomicWord;
+
+must_use variant IrqInputOpen {
+    Line(IrqLine);
+    // No I/O APIC has this input, or none was opened.
+    NoController;
+}
+
+must_use variant IrqMessageOpen {
+    Line(IrqLine);
+    // The table has no such entry.
+    NoEntry;
+    // Another line has this vector.
+    Taken;
+    // IRQ_MESSAGE_LINES lines are open.
+    Full;
+}
+
+must_use variant IrqMessageFind {
+    Unknown;
+    Slot({0..<IRQ_MESSAGE_LINES as usize});
+}
+
+// Take every I/O APIC and mask every input. Anything but Ready opens none.
+fn irq_lines_inputs_open(phase: borrow BootPhase[boot],
+                         hardware: &BootHardware) -> IoApicsResult {
+    let mut ioapics: IoApics;
+    match ioapics_open(hardware, &ioapics) {
+        IoApicsResult::Ready => {
+            boot_once_set(&irq_line_ioapics, phase, ioapics);
+            return IoApicsResult::Ready;
+        }
+        IoApicsResult::Incomplete => { return IoApicsResult::Incomplete; }
+        IoApicsResult::Refused => { return IoApicsResult::Refused; }
+        IoApicsResult::Broken => { return IoApicsResult::Broken; }
+        IoApicsResult::Overlap => { return IoApicsResult::Overlap; }
+    }
+}
+
+// Program an input's vector, destination and signalling; it stays masked.
+fn irq_line_input_open(phase: borrow BootPhase[boot], input: IrqInput,
+                       route: &IoApicRoute) -> IrqInputOpen {
+    if (boot_once_is_written(&irq_line_ioapics) == false) {
+        return IrqInputOpen::NoController;
+    }
+    let mut ioapics: IoApics = boot_once_get(&irq_line_ioapics);
+    match ioapic_line_program(&ioapics, input, route) {
+        IoApicResult::Done => {
+            return IrqInputOpen::Line(irq_line_from_input(input));
+        }
+        IoApicResult::NoController => { return IrqInputOpen::NoController; }
+        IoApicResult::NotProgrammed => { return IrqInputOpen::NoController; }
+    }
+}
+
+private fn irq_message_find(vector: {32..<255 as u32}) -> IrqMessageFind {
+    for i: usize in 0..<IRQ_MESSAGE_LINES {
+        if (atomic_word_load(&irq_message_vector[i]) == (vector as usize)) {
+            return IrqMessageFind::Slot(i);
+        }
+    }
+    return IrqMessageFind::Unknown;
+}
+
+// Put the message for `vector` on the local APIC `apic` into `entry` of a
+// function's table, and leave it masked.
+fn irq_line_message_open(phase: borrow BootPhase[boot], table: PciMsixTable,
+                         entry: {0..<2048 as usize},
+                         vector: {32..<255 as u32},
+                         apic: {0..<255 as u32}) -> IrqMessageOpen {
+    match irq_message_find(vector) {
+        IrqMessageFind::Slot(_) => { return IrqMessageOpen::Taken; }
+        IrqMessageFind::Unknown => {}
+    }
+    for i: usize in 0..<IRQ_MESSAGE_LINES {
+        if (atomic_word_load(&irq_message_vector[i]) == 0) {
+            let mut message: PciMessage = x86_msi_message(apic, vector);
+            match pci_msix_set(&table, entry, &message) {
+                PciMsixEntry::OutOfRange => { return IrqMessageOpen::NoEntry; }
+                PciMsixEntry::Done => {}
+            }
+            let mut kept: IrqMessageSlot = { table, entry };
+            let cell: &mut BootOnce(IrqMessageSlot) = &irq_message_slot[i];
+            boot_once_set(cell, phase, kept);
+            atomic_word_store(&irq_message_enabled[i], 0);
+            atomic_word_store(&irq_message_vector[i], vector as usize);
+            return IrqMessageOpen::Line(irq_line_from_vector(vector));
+        }
+    }
+    return IrqMessageOpen::Full;
+}
+
+// The local APIC of CPU `core`, where a route to that core sends a line.
+fn irq_line_core_apic(phase: borrow BootPhase[boot],
+                      core: {0..<KERNEL_MAX_CORES as usize},
+                      apic: {0..<255 as u32}) {
+    if (boot_once_is_written(&irq_core_apics) == false) {
+        let mut none: IrqCoreApics;
+        zero_fill(&none);
+        boot_once_set(&irq_core_apics, phase, none);
+    }
+    let mut apics: IrqCoreApics = boot_once_get(&irq_core_apics);
+    apics.plus_one[core] = (apic as u32) + 1;
+    boot_once_set(&irq_core_apics, phase, apics);
+}
+
+// The slot of an open line, which its vector word says was written.
+private fn irq_message_read(slot: {0..<IRQ_MESSAGE_LINES as usize})
+        -> IrqMessageSlot {
+    let cell: &BootOnce(IrqMessageSlot) = &irq_message_slot[slot];
+    return boot_once_get(cell);
+}
+
+private fn irq_message_mask(slot: {0..<IRQ_MESSAGE_LINES as usize},
+                            masked: bool) {
+    let mut message: IrqMessageSlot = irq_message_read(slot);
+    if (masked) {
+        match pci_msix_mask(&message.table, message.entry) {
+            PciMsixEntry::OutOfRange => {}
+            PciMsixEntry::Done => {}
+        }
+    } else {
+        match pci_msix_unmask(&message.table, message.entry) {
+            PciMsixEntry::OutOfRange => {}
+            PciMsixEntry::Done => {}
+        }
+    }
+}
+
+private fn irq_line_change(line: IrqLine, masked: bool) {
+    match irq_line_kind(line) {
+        IrqLineKind::Input(input) => {
+            if (boot_once_is_written(&irq_line_ioapics) == false) { return; }
+            let mut ioapics: IoApics = boot_once_get(&irq_line_ioapics);
+            if (masked) {
+                match ioapic_line_mask(&ioapics, input) {
+                    IoApicResult::NoController => {}
+                    IoApicResult::NotProgrammed => {}
+                    IoApicResult::Done => {}
+                }
+            } else {
+                match ioapic_line_enable(&ioapics, input) {
+                    IoApicResult::NoController => {}
+                    IoApicResult::NotProgrammed => {}
+                    IoApicResult::Done => {}
+                }
+            }
+        }
+        IrqLineKind::Message(vector) => {
+            match irq_message_find(vector) {
+                IrqMessageFind::Unknown => {}
+                IrqMessageFind::Slot(slot) => {
+                    // Before the mask, for a route that runs beside this.
+                    let mut enabled: usize = 1;
+                    if (masked) { enabled = 0; }
+                    atomic_word_store(&irq_message_enabled[slot], enabled);
+                    irq_message_mask(slot, masked);
+                }
+            }
+        }
+    }
+}
+
+fn irq_line_enable(line: IrqLine) { irq_line_change(line, false); }
+
+fn irq_line_disable(line: IrqLine) { irq_line_change(line, true); }
+
+// A local APIC's pending bit cannot be cleared by a write, and neither can a
+// function's (see the limitations).
+inline fn irq_line_clear_pending(line: IrqLine) {}
+
+private fn irq_line_route_apic(line: IrqLine, apic: {0..<255 as u32}) {
+    match irq_line_kind(line) {
+        IrqLineKind::Input(input) => {
+            if (boot_once_is_written(&irq_line_ioapics) == false) { return; }
+            let mut ioapics: IoApics = boot_once_get(&irq_line_ioapics);
+            match ioapic_line_route(&ioapics, input, apic) {
+                IoApicResult::NoController => {}
+                IoApicResult::NotProgrammed => {}
+                IoApicResult::Done => {}
+            }
+        }
+        IrqLineKind::Message(vector) => {
+            match irq_message_find(vector) {
+                IrqMessageFind::Unknown => {}
+                IrqMessageFind::Slot(slot) => {
+                    let mut message: IrqMessageSlot = irq_message_read(slot);
+                    let mut next: PciMessage = x86_msi_message(apic, vector);
+                    // Leaves the entry masked.
+                    match pci_msix_set(&message.table, message.entry, &next) {
+                        PciMsixEntry::OutOfRange => {}
+                        PciMsixEntry::Done => {}
+                    }
+                    if (atomic_word_load(&irq_message_enabled[slot]) != 0) {
+                        irq_message_mask(slot, false);
+                        // A disable may have come between the two.
+                        if (atomic_word_load(
+                                &irq_message_enabled[slot]) == 0) {
+                            irq_message_mask(slot, true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Every interrupt of the line goes to CPU `core`.
+fn irq_line_route(line: IrqLine, core: usize) {
+    if (core >= KERNEL_MAX_CORES) { return; }
+    if (boot_once_is_written(&irq_core_apics) == false) { return; }
+    let mut apics: IrqCoreApics = boot_once_get(&irq_core_apics);
+    let stated: u32 = apics.plus_one[core];
+    if (stated == 0 || stated > 255) { return; }
+    let apic: {0..<255 as u32} = (stated - 1) as u32;
+    // Not waited for: a route runs in an interrupt handler.
+    if (atomic_word_compare_exchange(&irq_route_busy, 0, 1) == false) {
+        return;
+    }
+    irq_line_route_apic(line, apic);
+    atomic_word_store(&irq_route_busy, 0);
+}

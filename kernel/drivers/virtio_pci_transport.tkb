@@ -28,9 +28,9 @@
 //   modern capabilities.
 // - No INTx: a PC states the route of a pin in the DSDT, which nothing reads.
 //   A device has one MSI-X message or is polled.
-// - The message's entry is unmasked at attach. Nothing masks or routes it
-//   afterwards: a message-signalled interrupt is no IrqLine
-//   (virtio_net_line.tkb).
+// - The message's entry is unmasked at attach. This file does not mask or
+//   route it afterwards: AMD64's irq_line.tkb does, once a platform has
+//   opened the entry's line there, which masks it until it is enabled.
 // - No configuration change interrupt, and config_generation is not read, so
 //   the two words of a block device's capacity are not one snapshot (as over
 //   MMIO).

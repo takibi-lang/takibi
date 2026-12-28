@@ -228,7 +228,7 @@ fn legacy_case(source: {0..<BOOT_LEGACY_LINES as usize},
                vector: {32..<255 as u32}, hardware: &BootHardware,
                ioapics: &IoApics) {
     let mut legacy: IoApicLegacy = ioapic_legacy_line(hardware, source);
-    let gsi: u32 = irq_line_gsi(legacy.line);
+    let gsi: u32 = irq_input_gsi(legacy.line);
     uart_puts("legacy ");
     print_dec(source);
     uart_puts(" is line ");
@@ -248,7 +248,7 @@ fn pc_cases(hardware: &mut BootHardware, ioapics: &mut IoApics) {
     print_open(ioapics_open(hardware, ioapics));
     uart_puts("\n");
     print_masked(0);
-    let mut timer: IrqLine = irq_line_from_gsi(2);
+    let mut timer: IrqInput = irq_input_from_gsi(2);
     uart_puts("enable before programming: ");
     print_result(ioapic_line_enable(ioapics, timer));
     uart_puts("; route: ");
@@ -271,9 +271,9 @@ fn pc_cases(hardware: &mut BootHardware, ioapics: &mut IoApics) {
     print_result(ioapic_line_route(ioapics, timer, 254));
     print_entry(0, 2);
     uart_puts("line 24: ");
-    print_result(ioapic_line_enable(ioapics, irq_line_from_gsi(24)));
+    print_result(ioapic_line_enable(ioapics, irq_input_from_gsi(24)));
     uart_puts("; line 2^32-1: ");
-    print_result(ioapic_line_mask(ioapics, irq_line_from_gsi(0xFFFFFFFF)));
+    print_result(ioapic_line_mask(ioapics, irq_input_from_gsi(0xFFFFFFFF)));
     uart_puts("\n");
 }
 
@@ -290,13 +290,13 @@ fn two_cases(hardware: &mut BootHardware, ioapics: &mut IoApics) {
     print_masked(1);
     let mut route: IoApicRoute = { 0x55, 7, false, true };
     uart_puts("line 40: ");
-    print_result(ioapic_line_program(ioapics, irq_line_from_gsi(40), &route));
+    print_result(ioapic_line_program(ioapics, irq_input_from_gsi(40), &route));
     print_entry(1, 16);
     uart_puts("line 143: ");
-    print_result(ioapic_line_program(ioapics, irq_line_from_gsi(143), &route));
+    print_result(ioapic_line_program(ioapics, irq_input_from_gsi(143), &route));
     print_entry(1, 119);
     uart_puts("line 144: ");
-    print_result(ioapic_line_program(ioapics, irq_line_from_gsi(144), &route));
+    print_result(ioapic_line_program(ioapics, irq_input_from_gsi(144), &route));
     uart_puts("\n");
 }
 
@@ -307,7 +307,7 @@ fn refused_case(name: *u8, hardware: &BootHardware, ioapics: &mut IoApics) {
     print_open(ioapics_open(hardware, ioapics));
     uart_puts("; line 0: ");
     let mut route: IoApicRoute = { 0x40, 0, false, false };
-    print_result(ioapic_line_program(ioapics, irq_line_from_gsi(0), &route));
+    print_result(ioapic_line_program(ioapics, irq_input_from_gsi(0), &route));
     uart_puts("\n");
 }
 

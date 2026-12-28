@@ -21,9 +21,12 @@
 //   a device that misbehaves after the attach
 //   the network function attached with an interrupt message, its queues
 //   and its MAC
+//   that message's line, opened and driven (kernel/arch/amd64's irq_line.tkb,
+//   GitHub issue #2763), then an input of a fake I/O APIC as a line
 //   a sweep that damages every configuration word of the block function
 //   a device that is gone
 
+use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/drivers/block/virtio_blk.tkb";
 use "kernel/drivers/pci/pci.tkb";
 use "kernel/drivers/pci/pci_message.tkb";
@@ -139,6 +142,16 @@ private let mut seen_notify_at: AtomicWord;
 private let mut seen_notify_value: AtomicWord;
 private let mut seen_requests: AtomicWord;
 private let mut seen_bad_queue: AtomicWord;
+// Address or data writes to a table entry that is not masked.
+private let mut seen_unmasked_entry: AtomicWord;
+// Writes that unmask entry 0 of the network function's table.
+private let mut seen_unmasks: AtomicWord;
+// An operation that runs once in the middle of a route of vector 0x41: a
+// route to core 0 (1) or a disable (2) at the address write, or a disable (3)
+// before the unmask.
+private let mut knob_meanwhile: AtomicWord;
+// The same for input 2: a route to core 0 at its destination write.
+private let mut knob_meanwhile_input: AtomicWord;
 
 fn count(word: &AtomicWord) {
     atomic_word_store(word, atomic_word_load(word) + 1);
@@ -430,9 +443,55 @@ fn register_write(slot: {0..<SLOTS as usize}, offset: usize, width: usize,
     count(&seen_stray);
 }
 
+// ---- an I/O APIC ----
+
+// A select word and a window word, 24 inputs (linux_user/ioapic has the fuller
+// model). A change of an unmasked entry's destination is counted.
+const FAKE_IOAPIC: u64 = 0xFEC00000;
+const FAKE_MAPPED_IOAPIC: usize = 0x100200000;
+const IOAPIC_FAKE_REGISTERS: usize = 64;
+
+private let mut ioapic_select: AtomicWord;
+private let mut ioapic_register: [AtomicWord; IOAPIC_FAKE_REGISTERS];
+private let mut seen_moved_unmasked: AtomicWord;
+
+fn ioapic_word(register: usize) -> u32 {
+    if (register == 1) { return 0x00170020; }
+    if (register < IOAPIC_FAKE_REGISTERS) {
+        return atomic_word_load(&ioapic_register[register]) as u32;
+    }
+    return 0;
+}
+
+fn ioapic_word_write(value: u32) {
+    let register: usize = atomic_word_load(&ioapic_select);
+    if (register < 0x10 || register >= IOAPIC_FAKE_REGISTERS) {
+        count(&seen_stray);
+        return;
+    }
+    // The destination of input 2 is register 0x15.
+    if (register == 0x15 && atomic_word_load(&knob_meanwhile_input) != 0) {
+        atomic_word_store(&knob_meanwhile_input, 0);
+        irq_line_route(irq_line_from_input(irq_input_from_gsi(2)), 0);
+        // A route that ran has left the select word on another register,
+        // where this write would then land.
+        if (atomic_word_load(&ioapic_select) != register) {
+            count(&seen_stray);
+        }
+    }
+    if ((register & 1) == 1 && register >= 1 && value != ioapic_word(register) &&
+        (ioapic_word(register - 1) & 0x10000) == 0) {
+        count(&seen_moved_unmasked);
+    }
+    atomic_word_store(&ioapic_register[register], value as usize);
+}
+
 // ---- the platform ----
 
 fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
+    if (base == FAKE_IOAPIC && bytes == 0x20) {
+        return DeviceMapResult::Mapped(FAKE_MAPPED_IOAPIC);
+    }
     for slot: usize in 0..<SLOTS {
         let start: u64 = FAKE_BAR + (slot as u64) * FAKE_BAR_STEP;
         if (base >= start && bytes <= FAKE_BAR_BYTES &&
@@ -494,11 +553,38 @@ fn fake_read(address: usize, width: usize) -> u32 {
     return 0xFFFFFFFF;
 }
 
+fn meanwhile(word: {0..<TABLE_WORDS as usize}, value: u32) {
+    let knob: usize = atomic_word_load(&knob_meanwhile);
+    let entry: bool = word == NET * TABLE_SLOT_WORDS;
+    let unmask: bool =
+        word == NET * TABLE_SLOT_WORDS + 3 && (value & 1) == 0;
+    if ((knob == 1 || knob == 2) && entry) {
+        atomic_word_store(&knob_meanwhile, 0);
+        if (knob == 1) {
+            irq_line_route(irq_line_from_vector(0x41), 0);
+        } else {
+            irq_line_disable(irq_line_from_vector(0x41));
+        }
+    } else if (knob == 3 && unmask) {
+        atomic_word_store(&knob_meanwhile, 0);
+        irq_line_disable(irq_line_from_vector(0x41));
+    }
+}
+
 fn fake_write(address: usize, width: usize, value: u32) !{unsafe} {
     match fake_address(address) {
         FakeAddress::Stray => { count(&seen_stray); }
         FakeAddress::Table(word) => {
             if (word < TABLE_WORDS) {
+                let control: usize = (word / 4) * 4 + 3;
+                if ((word & 3) != 3 && control < TABLE_WORDS &&
+                    (atomic_word_load(&fake_table[control]) & 1) == 0) {
+                    count(&seen_unmasked_entry);
+                }
+                meanwhile(word, value);
+                if (word == NET * TABLE_SLOT_WORDS + 3 && (value & 1) == 0) {
+                    count(&seen_unmasks);
+                }
                 atomic_word_store(&fake_table[word], value as usize);
             }
         }
@@ -517,6 +603,9 @@ fn platform_device_read16(address: usize) -> u16 {
     return (fake_read(address, 2) & 0xFFFF) as u16;
 }
 fn platform_device_read32(address: usize) -> u32 {
+    if (address == FAKE_MAPPED_IOAPIC + 0x10) {
+        return ioapic_word(atomic_word_load(&ioapic_select));
+    }
     return fake_read(address, 4);
 }
 fn platform_device_write8(address: usize, value: u8) {
@@ -526,7 +615,13 @@ fn platform_device_write16(address: usize, value: u16) {
     fake_write(address, 2, value as u32);
 }
 fn platform_device_write32(address: usize, value: u32) {
-    fake_write(address, 4, value);
+    if (address == FAKE_MAPPED_IOAPIC) {
+        atomic_word_store(&ioapic_select, value as usize);
+    } else if (address == FAKE_MAPPED_IOAPIC + 0x10) {
+        ioapic_word_write(value);
+    } else {
+        fake_write(address, 4, value);
+    }
 }
 
 // ---- configuration space ----
@@ -1139,6 +1234,179 @@ fn network(phase: borrow BootPhase[boot], hardware: &BootHardware,
     print_faults();
 }
 
+// ---- the message's line ----
+
+// Entry `entry` of the network function's table: where its message goes,
+// what it writes, and its vector control word.
+fn print_message(label: *u8, entry: {0..<2 as usize}) {
+    let at: usize = NET * TABLE_SLOT_WORDS + entry * 4;
+    uart_puts(label);
+    uart_puts(": ");
+    print_hex(atomic_word_load(&fake_table[at]) as u32);
+    uart_puts(" ");
+    print_hex(atomic_word_load(&fake_table[at + 2]) as u32);
+    uart_puts(" ");
+    print_hex(atomic_word_load(&fake_table[at + 3]) as u32);
+    uart_puts("\n");
+}
+
+fn open_case(name: *u8, phase: borrow BootPhase[boot], table: PciMsixTable,
+             entry: {0..<2048 as usize}, vector: {32..<255 as u32}) {
+    uart_puts(name);
+    match irq_line_message_open(phase, table, entry, vector, 0) {
+        IrqMessageOpen::Line(line) => { uart_puts(": line\n"); }
+        IrqMessageOpen::NoEntry => { uart_puts(": no entry\n"); }
+        IrqMessageOpen::Taken => { uart_puts(": taken\n"); }
+        IrqMessageOpen::Full => { uart_puts(": full\n"); }
+    }
+}
+
+// What virtio_net_irq_enable does with the line, where nic_irq_route routes
+// it to `core`.
+fn enable_as_the_driver_does(core: usize) {
+    match virtio_net_irq_line() {
+        VirtioNetIrq::None => { uart_puts("FAIL: no line\n"); }
+        VirtioNetIrq::Line(found) => {
+            irq_line_clear_pending(found);
+            irq_line_enable(found);
+            irq_line_route(found, core);
+        }
+    }
+}
+
+// The platform, after attach: the function's table, the lines of its two
+// entries, and the net driver's line.
+fn lines_on(phase: borrow BootPhase[boot], table: PciMsixTable) {
+    let mut net: IrqLine = irq_line_from_vector(0x41);
+    irq_line_enable(net);
+    irq_line_route(net, 0);
+    print_message("enable and route before the line is open", 0);
+    open_case("entry 2 of 2", phase, table, 2, 0x41);
+    open_case("entry 0, vector 0x41", phase, table, 0, 0x41);
+    open_case("vector 0x41 again", phase, table, 1, 0x41);
+    open_case("entry 1, vector 0x42", phase, table, 1, 0x42);
+    open_case("a third line", phase, table, 1, 0x43);
+    print_message("opened", 0);
+    irq_line_core_apic(phase, 0, 0);
+    irq_line_core_apic(phase, 1, 3);
+    virtio_net_irq_set(phase, net);
+    enable_as_the_driver_does(1);
+    print_message("enabled and routed to core 1", 0);
+    irq_line_route(net, 0);
+    print_message("routed to core 0", 0);
+    irq_line_disable(net);
+    print_message("disabled", 0);
+    let unmasks: usize = atomic_word_load(&seen_unmasks);
+    irq_line_route(net, 1);
+    print_message("routed to core 1 while disabled", 0);
+    line("unmasked by that route: ",
+         atomic_word_load(&seen_unmasks) - unmasks);
+    irq_line_route(net, 2);
+    irq_line_route(net, 4);
+    irq_line_route(irq_line_from_vector(0x43), 0);
+    irq_line_disable(irq_line_from_vector(0x43));
+    print_message("a core with no APIC, core 4, vector 0x43", 0);
+    print_message("the other entry", 1);
+    irq_line_enable(net);
+    atomic_word_store(&knob_meanwhile, 1);
+    irq_line_route(net, 0);
+    print_message("a route to core 0 met another", 0);
+    atomic_word_store(&knob_meanwhile, 1);
+    irq_line_route(net, 1);
+    print_message("a route to core 1 met another", 0);
+    atomic_word_store(&knob_meanwhile, 2);
+    irq_line_route(net, 0);
+    print_message("a disable during a route", 0);
+    irq_line_enable(net);
+    atomic_word_store(&knob_meanwhile, 3);
+    irq_line_route(net, 1);
+    print_message("a disable before a route's unmask", 0);
+    line("operations left to run: ", atomic_word_load(&knob_meanwhile));
+    line("writes to an unmasked entry: ",
+         atomic_word_load(&seen_unmasked_entry));
+}
+
+fn message_lines(phase: borrow BootPhase[boot], device: &PciDevice) {
+    match pci_msix_open(device) {
+        PciMsixOpen::Missing => { uart_puts("FAIL: no table\n"); }
+        PciMsixOpen::Broken => { uart_puts("FAIL: no table\n"); }
+        PciMsixOpen::Refused => { uart_puts("FAIL: no table\n"); }
+        PciMsixOpen::Opened(mut table) => { lines_on(phase, table); }
+    }
+}
+
+// ---- an input as a line ----
+
+// Input 2's entry: its destination word and its low word.
+fn print_input(label: *u8) {
+    uart_puts(label);
+    uart_puts(": ");
+    print_hex(ioapic_word(0x15));
+    uart_puts(" ");
+    print_hex(ioapic_word(0x14));
+    uart_puts("\n");
+}
+
+fn input_open_case(name: *u8, phase: borrow BootPhase[boot], gsi: u32) {
+    uart_puts(name);
+    let mut route: IoApicRoute = { 0x30, 0, false, false };
+    match irq_line_input_open(phase, irq_input_from_gsi(gsi), &route) {
+        IrqInputOpen::Line(opened) => {
+            match irq_line_kind(opened) {
+                IrqLineKind::Input(input) => {
+                    uart_puts(": line of input ");
+                    print_dec(irq_input_gsi(input) as usize);
+                    uart_puts("\n");
+                }
+                IrqLineKind::Message(_) => { uart_puts(": FAIL\n"); }
+            }
+        }
+        IrqInputOpen::NoController => { uart_puts(": no controller\n"); }
+    }
+}
+
+fn input_lines(phase: borrow BootPhase[boot], hardware: &mut BootHardware) {
+    let mut line: IrqLine = irq_line_from_input(irq_input_from_gsi(2));
+    // As firmware might leave it: unmasked, vector 0x22.
+    atomic_word_store(&ioapic_register[0x14], 0x22);
+    input_open_case("input 2 before the controllers", phase, 2);
+    irq_line_enable(line);
+    irq_line_route(line, 1);
+    print_input("enabled and routed before them");
+    boot_hardware_add_line_controller(hardware, 0, FAKE_IOAPIC, 0);
+    match irq_lines_inputs_open(phase, hardware) {
+        IoApicsResult::Ready => { uart_puts("inputs: ready\n"); }
+        IoApicsResult::Incomplete => { uart_puts("FAIL: incomplete\n"); }
+        IoApicsResult::Refused => { uart_puts("FAIL: refused\n"); }
+        IoApicsResult::Broken => { uart_puts("FAIL: broken\n"); }
+        IoApicsResult::Overlap => { uart_puts("FAIL: overlap\n"); }
+    }
+    input_open_case("input 24", phase, 24);
+    input_open_case("input 2", phase, 2);
+    print_input("opened");
+    irq_line_clear_pending(line);
+    irq_line_enable(line);
+    print_input("enabled");
+    irq_line_route(line, 1);
+    print_input("routed to core 1");
+    irq_line_disable(line);
+    print_input("disabled");
+    irq_line_route(line, 0);
+    print_input("routed to core 0 while disabled");
+    irq_line_route(line, 2);
+    irq_line_route(line, 4);
+    print_input("a core with no APIC, core 4");
+    irq_line_enable(line);
+    atomic_word_store(&knob_meanwhile_input, 1);
+    irq_line_route(line, 1);
+    print_input("a route to core 1 met another");
+    line("operations left to run: ",
+         atomic_word_load(&knob_meanwhile_input));
+    line("destinations moved while unmasked: ",
+         atomic_word_load(&seen_moved_unmasked));
+    print_faults();
+}
+
 // Every register answers all ones and takes no write.
 fn gone() !{unsafe} {
     let mut blocks: Blocks;
@@ -1177,6 +1445,8 @@ fn app_main() !{unsafe} {
     refusals(phase, &hardware, &functions, &device);
     driver(phase, &hardware, &functions, &device);
     network(phase, &hardware, &functions, &device);
+    message_lines(phase, &device);
+    input_lines(phase, &hardware);
     sweep(&hardware, &functions, &device);
     gone();
     boot_phase_end(phase);

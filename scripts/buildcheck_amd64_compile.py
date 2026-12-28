@@ -23,9 +23,14 @@ declarations: a platform's boot word, and one fixed DMA record, without which
 a unit has no DmaDeviceSpan type (a whole image declares one with its queues).
 Each is compiled beside the file.
 
+The interrupt line of kernel/arch/amd64 (GitHub issue #2763) is compiled
+too, with --arch-dir, and so is the neutral file that routes a NIC's line,
+against stubs for the architecture files that AMD64 does not have yet.
+
 --controls plants an arm64 instruction and an arm64 `use` in a covered file
 and in a new file, in a tree of symlinks to this checkout, and requires each
-to be refused.
+to be refused. It also compiles programs that misuse an interrupt line, and
+requires each to be refused for its reason, beside one that uses it well.
 """
 import os
 import subprocess
@@ -105,6 +110,8 @@ STUBS = {
         (), "fn platform_device_read16(address: usize) -> u16 { return 0; }"),
     "platform_device_write16": (
         (), "fn platform_device_write16(address: usize, value: u16) {}"),
+    "reverted_control_830_core0": (
+        (), "fn reverted_control_830_core0() -> bool { return false; }"),
 }
 
 _LOCKS = ("mutex_irq_save", "mutex_irq_restore")
@@ -252,6 +259,61 @@ PENDING = {
 DEVICE_SEMANTICS = "kernel/DEVICE_SEMANTICS_FILES"
 
 
+ARCH = "kernel/arch/amd64"
+LINE = ARCH + "/kernel/irq_line.tkb"
+_LINE_STUBS = _PCI_CONFIG + _DEVICE_MMIO + ("boot_once_unwritten_stop",)
+
+# Root compiled with --arch-dir -> the stubs compiled beside it.
+ARCH_COVERED = {
+    LINE: _LINE_STUBS,
+    # Its caller of irq_line_route, and of an IrqLineCell.
+    "kernel/kernel/nic_irq_affinity.tkb":
+        _LINE_STUBS + ("uart_putc", "kernel_boot_log",
+                       "reverted_control_830_core0"),
+}
+
+# What nic_irq_affinity.tkb takes from architecture files that AMD64 lacks.
+# A file that the tree has is used instead.
+ARCH_STUBS = {
+    "boot/cpu.tkb":
+        'use "kernel/lib/execution_model.tkb";\n'
+        "fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }\n",
+    "kernel/secondary.tkb":
+        "const SECONDARY_CORE_ID: usize = 1;\n"
+        "fn kernel_online_core_count() -> usize !{unsafe} { return 1; }\n",
+}
+
+
+def arch_tree(tmp):
+    """This checkout in symlinks, ARCH with ARCH_STUBS where it has no file.
+    --arch-dir takes only a directory under the tree's own kernel/arch."""
+    arch_tree_without(tmp, ARCH)
+    for here, _, names in os.walk(ARCH):
+        into = os.path.join(tmp, here)
+        os.makedirs(into, exist_ok=True)
+        for name in names:
+            os.symlink(os.path.abspath(os.path.join(here, name)),
+                       os.path.join(into, name))
+    for path, text in ARCH_STUBS.items():
+        target = os.path.join(tmp, ARCH, path)
+        if not os.path.exists(target):
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w") as f:
+                f.write(text)
+
+
+def compile_arch(takibi, source, stubs, tree, probe=None):
+    """compile_one in `tree` with --arch-dir; `probe` is one more root."""
+    with tempfile.TemporaryDirectory(prefix="amd64-probe-") as tmp:
+        roots = []
+        if probe is not None:
+            roots.append(os.path.join(tmp, "probe.tkb"))
+            with open(roots[0], "w") as f:
+                f.write(probe)
+        return compile_one(takibi, source, stubs, tree, roots=roots,
+                           flags=["--arch-dir", ARCH])
+
+
 def neutral_files(root="."):
     found = []
     for here, dirs, names in os.walk(os.path.join(root, "kernel")):
@@ -276,17 +338,17 @@ def stub_source(names):
         STUBS[n][1] + "\n" for n in names)
 
 
-def compile_one(takibi, source, stubs, cwd="."):
+def compile_one(takibi, source, stubs, cwd=".", roots=(), flags=()):
     """(exit status, first diagnostic line, why the object is wrong or None)."""
     with tempfile.TemporaryDirectory(prefix="amd64-compile-") as tmp:
-        roots = [source]
+        roots = [source, *roots]
         if stubs:
             roots.append(os.path.join(tmp, "stubs.tkb"))
             with open(roots[-1], "w") as f:
                 f.write(stub_source(stubs))
         out = os.path.join(tmp, "out.o")
         proc = subprocess.run(
-            [takibi] + roots + device_flags(cwd)
+            [takibi] + roots + list(flags) + device_flags(cwd)
             + ["--target", TRIPLE, "--regions", "--internal-allow-unused",
                "-o", out],
             capture_output=True, text=True, cwd=cwd)
@@ -343,6 +405,13 @@ def check(takibi):
     with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
         failures += [line for line in
                      pool.map(lambda name: judge(takibi, name), files) if line]
+    with tempfile.TemporaryDirectory(prefix="amd64-arch-") as tree:
+        arch_tree(tree)
+        for source, stubs in ARCH_COVERED.items():
+            status, first, bad = compile_arch(takibi, source, stubs, tree)
+            if status != 0 or bad:
+                failures.append("%s: does not compile with --arch-dir %s: %s"
+                                % (source, ARCH, bad or first))
     for line in failures:
         print("FAIL amd64-compile: " + line, file=sys.stderr)
     if failures:
@@ -350,8 +419,9 @@ def check(takibi):
     report_pass(
         "amd64-compile",
         "%d of %d neutral kernel files compile for %s to ELF64 x86-64 "
-        "objects, %d pending" % (len(COVERED), len(files), TRIPLE,
-                                 len(PENDING)),
+        "objects, %d pending, and %d with %s" % (
+            len(COVERED), len(files), TRIPLE, len(PENDING),
+            len(ARCH_COVERED), ARCH),
         covered=len(COVERED), neutral=len(files))
     return 0
 
@@ -381,6 +451,82 @@ PLANTS = [
 ]
 
 
+def _opened(entry, vector, apic):
+    return ("fn p(phase: borrow BootPhase[boot], table: PciMsixTable) {\n"
+            "    match irq_line_message_open(phase, table, %s, %s, %s) {\n"
+            "        IrqMessageOpen::Line(line) => {}\n"
+            "        IrqMessageOpen::NoEntry => {}\n"
+            "        IrqMessageOpen::Taken => {}\n"
+            "        IrqMessageOpen::Full => {}\n"
+            "    }\n}" % (entry, vector, apic))
+
+
+def _ioapic(call):
+    return ("fn p(apics: &IoApics, line: IrqLine) {\n    match %s {\n"
+            "        IoApicResult::NoController => {}\n"
+            "        IoApicResult::NotProgrammed => {}\n"
+            "        IoApicResult::Done => {}\n    }\n}" % call)
+
+
+# A program beside irq_line.tkb, and the diagnostic that refuses it; None for
+# the one that must compile, which shows that the others are refused for what
+# they do.
+LINE_PROBES = [
+    ("a message line opened and used",
+     _opened(2047, 254, 254) + "\n"
+     "fn q() { let mut line: IrqLine = irq_line_from_vector(32);\n"
+     "         irq_line_enable(line); irq_line_disable(line);\n"
+     "         irq_line_clear_pending(line); irq_line_route(line, 9); }",
+     None),
+    ("a line of exception vector 31",
+     "fn p() { let mut l: IrqLine = irq_line_from_vector(31); }",
+     "constant value 31 does not fit"),
+    ("a line of the spurious vector",
+     _opened(0, 255, 0), "constant value 255 does not fit"),
+    ("a line of an unchecked vector",
+     "fn p(v: u32) { let mut l: IrqLine = irq_line_from_vector(v); }",
+     "cannot pass unproven u32"),
+    ("a table entry past MSI-X's last",
+     _opened(2048, 64, 0), "constant value 2048 does not fit"),
+    ("a message to every local APIC",
+     _opened(0, 64, 255), "constant value 255 does not fit"),
+    ("an APIC for a core past the last",
+     "fn p(phase: borrow BootPhase[boot]) "
+     "{ irq_line_core_apic(phase, 4, 0); }",
+     "constant value 4 does not fit"),
+    ("masking a line as an I/O APIC input",
+     _ioapic("ioapic_line_mask(apics, line)"),
+     "struct type mismatch: IrqLine vs IrqInput"),
+    ("routing a line as an I/O APIC input",
+     _ioapic("ioapic_line_route(apics, line, 0)"),
+     "struct type mismatch: IrqLine vs IrqInput"),
+    ("disabling an input that is no line",
+     "fn p(input: IrqInput) { irq_line_disable(input); }",
+     "struct type mismatch: IrqInput vs IrqLine"),
+    ("routing an input that is no line",
+     "fn p(input: IrqInput) { irq_line_route(input, 0); }",
+     "struct type mismatch: IrqInput vs IrqLine"),
+    ("masking a line as a table entry",
+     "fn p(line: IrqLine) { match pci_msix_mask(&line, 0) {\n"
+     "    PciMsixEntry::OutOfRange => {} PciMsixEntry::Done => {} } }",
+     "struct type mismatch: IrqLine vs PciMsixTable"),
+    ("a line written out by hand",
+     "fn p() { let mut l: IrqLine = { 0x100000020 }; }",
+     "it has private fields"),
+]
+
+
+def judge_probe(name, want, status, first):
+    """The failure for one program of LINE_PROBES, or None."""
+    if want is None:
+        if status != 0:
+            return "%s was refused: %s" % (name, first)
+    elif status == 0 or want not in first:
+        return ("%s was not refused for %r: exit %d, %s"
+                % (name, want, status, first))
+    return None
+
+
 def controls(takibi):
     cases = CaseCount()
     failures = []
@@ -408,6 +554,17 @@ def controls(takibi):
         if got is None or want not in got:
             failures.append("%s was not refused: %r" % (label, got))
         cases.note()
+    with tempfile.TemporaryDirectory(prefix="amd64-arch-") as tree:
+        arch_tree(tree)
+        for name, program, want in LINE_PROBES:
+            status, first, _ = compile_arch(
+                takibi, LINE, _LINE_STUBS, tree,
+                probe='use "kernel/arch/@/kernel/irq_line.tkb";\n'
+                + program + "\n")
+            failure = judge_probe(name, want, status, first)
+            if failure:
+                failures.append(failure)
+            cases.note()
     for line in failures:
         print("FAIL amd64-compile-controls: " + line, file=sys.stderr)
     if failures:
