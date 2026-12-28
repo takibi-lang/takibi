@@ -2,7 +2,9 @@
 """Controls for scripts/prune_worktrees.py (GitHub issue #1165), in a
 temporary Git repository: a clean landed worktree is removed with its branch;
 one with an unmerged commit, a dirty tracked file, or a live process whose cwd
-is inside it is kept; naming worktrees limits what is considered."""
+is inside it is kept; naming worktrees limits what is considered. With --all,
+an unlanded clean worktree goes and its branch stays; one with an untracked
+file, a commit on no branch, recent work or a name in --keep stays."""
 import os
 import subprocess
 import sys
@@ -99,12 +101,40 @@ def main():
                "unmerged and dirty kept again")
         expect(os.path.isdir(repo), "main worktree never considered")
 
+        notes = add("notes")
+        write(os.path.join(notes, "draft"), "x\n")
+        loose = add("loose")
+        run(loose, "git", "checkout", "-q", "--detach")
+        write(os.path.join(loose, "h"), "h\n")
+        run(loose, "git", "add", "h")
+        run(loose, "git", "commit", "-qm", "loose")
+        held = add("held")
+        out = run(repo, sys.executable, SCRIPT, "--repo", repo, "--all")
+        print(out, end="")
+        expect("KEPT unmerged: worked in" in out and os.path.isdir(unmerged),
+               "--all keeps a tree that was just worked in")
+        out = run(repo, sys.executable, SCRIPT, "--repo", repo, "--all",
+                  "--idle-hours", "0", "--keep", "held")
+        print(out, end="")
+        branches = run(repo, "git", "branch", "--format=%(refname:short)").split()
+        expect("REMOVED unmerged, branch unmerged kept: 1 commit(s)" in out
+               and not os.path.exists(unmerged) and "unmerged" in branches,
+               "--all removes an unlanded tree and keeps its branch")
+        for name, why in (("dirty", "tracked changes in the tree"),
+                          ("notes", "untracked file draft"),
+                          ("loose", "HEAD is on no branch"),
+                          ("held", "named in KEEP")):
+            expect(f"KEPT {name}: {why}" in out
+                   and os.path.isdir(os.path.join(wtroot, name)),
+                   f"--all keeps {name}")
+
     for f in failures:
         print(f"FAIL prune-worktrees control: {f}", file=sys.stderr)
     if failures:
         return 1
     report_pass("prune-worktrees-controls",
-                f"{checked[0]} expectations: landed removed; unmerged, dirty, busy kept",
+                f"{checked[0]} expectations: landed removed; unmerged, dirty, busy kept; "
+                "--all removes unlanded clean trees and keeps their branches",
                 expectations=checked[0])
     return 0
 

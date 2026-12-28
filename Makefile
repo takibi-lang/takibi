@@ -401,9 +401,12 @@ slowcheck:
 ## whose branch is fully in origin/main, whose tree has no tracked changes,
 ## and that no process uses (GitHub issue #1165). Coordinator-run only, after
 ## a worker reports done and its work landed; WORKTREES="a b" limits it.
+## ALL=1, to free disk space, also removes clean worktrees whose work has not
+## landed and keeps their branches; IDLE=<hours> (default 2) and KEEP="a b"
+## keep trees back.
 .PHONY: prune-worktrees
 prune-worktrees:
-	@python3 scripts/prune_worktrees.py $(WORKTREES)
+	@python3 scripts/prune_worktrees.py $(if $(ALL),--all) $(if $(IDLE),--idle-hours $(IDLE)) $(if $(KEEP),--keep "$(KEEP)") $(WORKTREES)
 
 # -- linux_user/ (host-native Linux/AMD64 environment-independent tests) -----
 # See AGENTS.md's "Where Should a New Test Go?": this directory holds

@@ -207,6 +207,9 @@ refuses any branch but `main`).
 6. After a worker reports done and its work landed, run
    `make prune-worktrees WORKTREES=<worktree directory name>` (#1165;
    without `WORKTREES` it considers every worktree under .claude/worktrees).
+   When disk space runs short, `make prune-worktrees ALL=1 KEEP="..."` also
+   removes clean worktrees that have not landed and keeps their branches;
+   name the running workers' worktrees in `KEEP`.
    It unlocks and removes the worktree and deletes its branch only when the
    branch has no patch outside origin/main, the tree has no tracked changes,
    and no process has its cwd or an open file inside it, and prints what it
