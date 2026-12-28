@@ -8145,7 +8145,11 @@ investigations behind any of these, see `HISTORY.md`.
   `--facts useclosure.tsv` lists each such name, and
   `scripts/buildcheck_use_closure.py` holds the kernel's list to the
   shrink-only `scripts/use_closure_inventory.tsv`, so no new one can
-  appear. The compile rejects them once the inventory is empty.
+  appear. The compile rejects them once the inventory is empty. The file
+  that declares a function without a body ("Declarations Without a Body")
+  declares its name for this list, so a call needs a `use` of that file and
+  none of a file that implements it (#2799); the types in the declaration
+  are that file's own references.
 - **`offsetof` and `alignof` cannot appear in an array-size position.**
   `sizeof` can (see "Expressions" above, including the per-instantiation
   `sizeof(T)` form inside a generic). `offsetof` names a specific field

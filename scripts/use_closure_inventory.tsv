@@ -568,10 +568,10 @@ ref	kernel/mm/address_space.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layo
 ref	kernel/mm/address_space.tkb	UserWriteResult	type	kernel/mm/user_memory.tkb
 ref	kernel/mm/address_space.tkb	user_probe_root_read_byte	fn	kernel/mm/user_memory.tkb
 ref	kernel/mm/address_space.tkb	user_probe_root_write_byte	fn	kernel/mm/user_memory.tkb
-ref	kernel/mm/asid.tkb	mmu_asid_bits	fn	kernel/arch/arm64/mm/mmu.tkb
-ref	kernel/mm/asid.tkb	mmu_tlb_invalidate_all	fn	kernel/arch/arm64/mm/mmu.tkb
+ref	kernel/mm/asid.tkb	mmu_asid_bits	fn	kernel/mm/address_space.tkb
+ref	kernel/mm/asid.tkb	mmu_tlb_invalidate_all	fn	kernel/mm/address_space.tkb
 ref	kernel/mm/memory_map.tkb	CowMappingLoan	type	kernel/mm/address_space.tkb
-ref	kernel/mm/memory_map.tkb	user_pte_physical	fn	kernel/arch/arm64/mm/user_pte.tkb
+ref	kernel/mm/memory_map.tkb	user_pte_physical	fn	kernel/mm/address_space.tkb
 ref	kernel/mm/page.tkb	CowMappingLoan	type	kernel/mm/address_space.tkb
 ref	kernel/mm/page.tkb	address_space_live_count	fn	kernel/mm/address_space.tkb
 ref	kernel/mm/page.tkb	address_space_probe_root_acquire	fn	kernel/mm/address_space.tkb
@@ -581,8 +581,8 @@ ref	kernel/mm/page.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/mm/page.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/mm/page.tkb	kernel_boot_log_resource_exhausted	fn	kernel/printk/log.tkb
 ref	kernel/mm/page.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb
-ref	kernel/mm/page.tkb	mmu_process_stack_readable	fn	kernel/arch/arm64/mm/mmu.tkb
-ref	kernel/mm/page.tkb	user_pte_physical	fn	kernel/arch/arm64/mm/user_pte.tkb
+ref	kernel/mm/page.tkb	mmu_process_stack_readable	fn	kernel/mm/address_space.tkb
+ref	kernel/mm/page.tkb	user_pte_physical	fn	kernel/mm/address_space.tkb
 ref	kernel/mm/process_image.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout.tkb
 ref	kernel/mm/process_image.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
 ref	kernel/mm/process_image.tkb	user_range_leaf_table_span	fn	kernel/mm/user_memory.tkb

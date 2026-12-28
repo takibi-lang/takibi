@@ -35526,12 +35526,59 @@ fn location_read_16(p: *LocationCell(u16)) -> u8 { return location_read(p); }
 let use_closure_tests =
   let files pairs = List.map (fun (path, src) -> (path, parse src)) pairs in
   let names ?arch_dir pairs =
-    Use_closure.violations ?arch_dir (files pairs) ~const_refs:[]
+    Use_closure.violations ?arch_dir (files pairs) ~interfaces:[]
+      ~const_refs:[]
     |> List.map (fun (file, n, kind, decl) ->
          Printf.sprintf "%s:%s:%s:%s" (Filename.basename file) n kind
            (Filename.basename decl)) in
   let check msg expected got = Alcotest.(check (list string)) msg expected got in
+  (* GitHub issue #2799: the parser keeps a function without a body outside
+     the items, under the file name of its location, so these files are
+     parsed with their names and into one program. *)
+  let program_names pairs =
+    Compilation_state.reset ();
+    let resolved = List.map (fun (path, src) ->
+      let lexbuf = Lexing.from_string src in
+      Lexing.set_filename lexbuf path;
+      (path, Parser.program Lexer.read lexbuf)) pairs in
+    Interface_decl.check (List.concat_map snd resolved);
+    Use_closure.violations resolved ~interfaces:!Interface_decl.declared
+      ~const_refs:[]
+    |> List.map (fun (file, n, kind, decl) ->
+         Printf.sprintf "%s:%s:%s:%s" (Filename.basename file) n kind
+           (Filename.basename decl)) in
+  let platform = [
+    "types.tkb", "struct Cell { v: usize; }";
+    "iface.tkb", "use \"types.tkb\";\nfn board_op(x: *Cell);\n\
+                  fn shared(x: *Cell) { board_op(x); }";
+    "board.tkb", "use \"types.tkb\";\nfn board_op(x: *Cell) {}\n\
+                  fn board_extra() {}";
+  ] in
   [
+    Alcotest.test_case
+      "a use of the file that states a function without a body satisfies a call (issue #2799)"
+      `Quick (fun () ->
+      check "none" [] (program_names (platform @ [
+        "neutral.tkb", "use \"iface.tkb\";\nfn n_fn(x: *Cell) { board_op(x); }" ])));
+    Alcotest.test_case
+      "a call of such a function without any use is still listed, at the stating file"
+      `Quick (fun () ->
+      check "missing use" [ "neutral.tkb:board_op:fn:iface.tkb" ]
+        (program_names (platform @ [
+          "neutral.tkb", "use \"types.tkb\";\nfn n_fn(x: *Cell) { board_op(x); }" ])));
+    Alcotest.test_case
+      "a function that the interface file does not state is still listed" `Quick (fun () ->
+      check "missing use" [ "neutral.tkb:board_extra:fn:board.tkb" ]
+        (program_names (platform @ [
+          "neutral.tkb", "use \"iface.tkb\";\nfn n_fn() { board_extra(); }" ])));
+    Alcotest.test_case
+      "a type in a declaration without a body is a reference of its file" `Quick (fun () ->
+      check "missing use" [ "iface.tkb:Cell:type:types.tkb" ]
+        (program_names [
+          "types.tkb", "struct Cell { v: usize; }";
+          "iface.tkb", "fn board_op(x: *Cell);";
+          "board.tkb", "use \"types.tkb\";\nfn board_op(x: *Cell) {}";
+        ]));
     Alcotest.test_case "a transitive use satisfies a call and a type" `Quick (fun () ->
       check "none" [] (names [
         "c.tkb", "struct Cell { v: usize; }\nfn c_fn() -> usize { return 1; }";
@@ -35578,7 +35625,7 @@ let use_closure_tests =
       Alcotest.(check int) "p.tkb gains the generated fn" 3
         (List.length (List.assoc "p.tkb" attached));
       check "a.tkb names Gen_fn from p.tkb" [ "a.tkb:Gen_fn:fn:p.tkb" ]
-        (Use_closure.violations attached ~const_refs:[]
+        (Use_closure.violations attached ~interfaces:[] ~const_refs:[]
          |> List.map (fun (file, n, kind, decl) ->
               Printf.sprintf "%s:%s:%s:%s" (Filename.basename file) n kind
                 (Filename.basename decl))));

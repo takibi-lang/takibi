@@ -23,7 +23,12 @@
    - a compile-time constant folded by the parser (Module_scope.const_refs).
 
    A name declared in several files (overloads) is satisfied by any one of
-   them in the closure. A name no file declares (a builtin) is not
+   them in the closure. The file that states a function without a body
+   (GitHub issue #2209) declares that name too: a use of the interface file
+   satisfies a call, without a use of the file that implements it, which is
+   another one for each platform (GitHub issue #2799). The declaration's
+   own types and where clauses are walked as that file's references. A name
+   no file declares (a builtin) is not
    reported. A protocol's generated items (Protocol_decl.lower) count as
    declared by, and referring from, the file that declares the protocol
    ([attach_generated]); the declaration's own types and where clauses are
@@ -215,10 +220,30 @@ let closures uses =
         Hashtbl.replace memo f c; c in
   closure
 
+(* The parser emits no item for a function without a body (Interface_decl),
+   so each one is put back into the file that wrote it, as a function with an
+   empty body: it then declares its name there, and its signature is walked. *)
+let attach_interfaces (interfaces : func list)
+    (resolved : (string * toplevel list) list) =
+  let by_file = List.fold_left (fun m (f : func) ->
+    let file = canonical (source_file_of_loc f.def_loc) in
+    M.add file (FuncDef f :: Option.value ~default:[] (M.find_opt file m)) m)
+    M.empty interfaces in
+  List.map (fun (file, items) ->
+    (file, items @ Option.value ~default:[] (M.find_opt (canonical file) by_file)))
+    resolved
+
 (* The references outside the closure, sorted and without duplicates:
-   (file, name, kind, declaring files). *)
+   (file, name, kind, declaring files). [interfaces] are the program's
+   functions declared without a body. A row for one of those names says the
+   file that states it, not the files that implement it. *)
 let violations ?arch_dir (resolved : (string * toplevel list) list)
+    ~(interfaces : func list)
     ~(const_refs : (string * Lexing.position) list) =
+  let stated = List.fold_left (fun m (f : func) ->
+    M.add f.name (canonical (source_file_of_loc f.def_loc)) m)
+    M.empty interfaces in
+  let resolved = attach_interfaces interfaces resolved in
   let decls = List.fold_left (fun m (file, items) ->
     List.fold_left (fun m item ->
       List.fold_left (fun m (n, kind) ->
@@ -245,7 +270,9 @@ let violations ?arch_dir (resolved : (string * toplevel list) list)
             (kind = "type") = (used_as = "type")) ds in
           if ds <> [] && not (List.exists (fun (d, _) -> S.mem d reach) ds) then
             let kind = snd (List.hd ds) in
-            let files = List.sort_uniq compare (List.map fst ds) in
+            let files = match M.find_opt n stated with
+              | Some file when used_as <> "type" -> [ file ]
+              | _ -> List.sort_uniq compare (List.map fst ds) in
             rows := (file, n, kind, String.concat "," files) :: !rows)
       refs) resolved;
   List.sort_uniq compare !rows
@@ -275,7 +302,7 @@ let attach_generated (resolved : (string * toplevel list) list)
       | _ -> ()) items;
     (file, items @ !extra)) resolved
 
-let write (out : out_channel) ?arch_dir resolved ~const_refs =
+let write (out : out_channel) ?arch_dir resolved ~interfaces ~const_refs =
   let rel = Call_graph.relative in
   output_string out "# uses\nfile\tuse\n";
   List.iter (fun (file, us) ->
@@ -286,4 +313,4 @@ let write (out : out_channel) ?arch_dir resolved ~const_refs =
   List.iter (fun (file, n, kind, decl) ->
     let decl = String.concat "," (List.map rel (String.split_on_char ',' decl)) in
     Printf.fprintf out "%s\t%s\t%s\t%s\n" (rel file) n kind decl)
-    (violations ?arch_dir resolved ~const_refs)
+    (violations ?arch_dir resolved ~interfaces ~const_refs)

@@ -515,6 +515,7 @@ let () =
       Out_channel.with_open_bin (fact "useclosure.tsv") (fun out ->
         Use_closure.write out ?arch_dir:!arch_dir
           (Use_closure.attach_generated resolved prog)
+          ~interfaces:!Interface_decl.declared
           ~const_refs:!Module_scope.const_refs);
     (* GitHub issue #796: the device-semantics list is a ratchet too. *)
     let stale = Raw_authority_policy.stale_list_entries
