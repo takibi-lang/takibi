@@ -12,6 +12,8 @@ ok ... and another ring 0 frame gets the program's GS base back
 ok ... and a ring 3 frame gets the program's, whatever the trap found
 ok ring 3 on such a vector: judged by cs, no rdmsr
 ok ... and after_switch keeps the decision
+ok an IST stack is taken again after its handler returned
+ok a second trap from ring 0 on an IST stack in use is refused
 ok system call: a trap's frame on the slot's stack and the return
 ok system call, another frame: the trap's restore resumes it
 ok syscall5 passes five arguments and gives the result

@@ -8,6 +8,9 @@
 #   ring 0: each faults in user mode, and the SIGSEGV handler does its work
 #   and counts it. The two GS bases are two words here, which swapgs exchanges
 #   and rdmsr reads (#2761),
+# - gives a trap one stack whatever the interrupted code, as the TSS does for
+#   an IST vector, and takes the entry's refusal of a stack in use: the write
+#   of DR7 faults and ud2 raises SIGILL (#2819),
 # - keeps every register that the resumed code finds.
 #
 # The system call entry (#2710) is reached by a jump that sets rcx and r11
@@ -15,7 +18,7 @@
 # entry's slot; the stand-in for swapgs leaves it in place.
 #
 # What this cannot show: the CPU's own delivery through an IDT, the stack
-# switch from the TSS, what `syscall` itself does with the registers and
+# switch from the TSS (harness_ist_trap stands in for it), NMI blocking, what `syscall` itself does with the registers and
 # RFLAGS, the interrupt flag and the CPU's own GS bases.
 
     .set USER_CS, 0x33
@@ -23,11 +26,19 @@
 
     .section .text, "ax"
 
-# void harness_install(void): the SIGSEGV handler.
+# void harness_install(void): the handler of SIGSEGV and SIGILL.
     .global harness_install
 harness_install:
     movq $13, %rax              # rt_sigaction
     movq $11, %rdi              # SIGSEGV
+    leaq harness_action(%rip), %rsi
+    xorq %rdx, %rdx
+    movq $8, %r10
+    syscall
+    testq %rax, %rax
+    jnz harness_die
+    movq $13, %rax
+    movq $4, %rdi               # SIGILL
     leaq harness_action(%rip), %rsi
     xorq %rdx, %rdx
     movq $8, %r10
@@ -69,7 +80,25 @@ harness_fault:
     incq harness_rdmsr_seen(%rip)
     addq $2, 168(%rdx)
     ret
-3:  cmpw $0xcf48, (%rax)        # iretq is 48 cf
+3:  cmpw $0x230f, (%rax)        # mov %rax, %dr7 is 0f 23 f8
+    jne 4f
+    cmpb $0xf8, 2(%rax)
+    jne harness_die
+    movq 144(%rdx), %rcx        # the value written
+    movq %rcx, harness_dr7(%rip)
+    addq $3, 168(%rdx)
+    ret
+4:  cmpw $0x0b0f, (%rax)        # ud2 is 0f 0b
+    jne 5f
+    incq harness_refused(%rip)
+    movq 104(%rdx), %rcx        # rdi and rsi: the second trap's vector and rip
+    movq %rcx, harness_refused_vector(%rip)
+    movq 112(%rdx), %rcx
+    movq %rcx, harness_refused_rip(%rip)
+    leaq harness_abandon(%rip), %rcx
+    movq %rcx, 168(%rdx)
+    ret
+5:  cmpw $0xcf48, (%rax)        # iretq is 48 cf
     jne harness_die
     movq 160(%rdx), %rcx        # the five words at the iretq
     testq $3, 8(%rcx)           # a return to ring 3 does not fault here
@@ -164,6 +193,53 @@ harness_trap:
 3:  pushq harness_rflags(%rip)  # DF and AC as the interrupted code had them
     popfq
     jmpq *harness_stub(%rip)
+
+# void harness_ist_trap(stub: usize, cs: usize, has_error: usize,
+#                       outer: usize)
+# rdi, rsi, rdx, rcx. As the CPU does for an IST vector: rsp is the top of one
+# stack whatever was interrupted, so a second call from the handler of the
+# first pushes over it. With outer != 0 this is the call that a refusal
+# returns from.
+    .global harness_ist_trap
+harness_ist_trap:
+    save_caller
+    testq %rcx, %rcx
+    jz 1f
+    movq %rsp, harness_outer_sp(%rip)
+1:  movq %rdi, harness_stub(%rip)
+    movq %rsi, harness_cs(%rip)
+    movq %rdx, harness_has_error(%rip)
+    leaq harness_kernel_stack_top-40(%rip), %rax
+    movq %rax, harness_interrupted_sp(%rip)
+    leaq harness_ist_stack_top(%rip), %rsp
+    load_registers
+    pushq $USER_SS
+    pushq harness_interrupted_sp(%rip)
+    pushq $2
+    pushq harness_cs(%rip)
+    pushq $harness_resumed
+    cmpq $0, harness_has_error(%rip)
+    je 2f
+    pushq $0xbeef
+2:  jmpq *harness_stub(%rip)
+
+# The handler that the refused trap came from is left for good.
+harness_abandon:
+    movq harness_outer_sp(%rip), %rsp
+    pushq $2                    # DF and AC clear again
+    popfq
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    ret
+
+# void harness_fail(void): exit 99.
+    .global harness_fail
+harness_fail:
+    jmp harness_die
 
 # void harness_syscall(slot: usize, number: usize, rflags: usize,
 #                      which: usize)
@@ -265,6 +341,10 @@ harness_reset:
     movq $0, harness_iret_cs(%rip)
     movq $0, harness_iret_ss(%rip)
     movq $0, harness_rdmsr_seen(%rip)
+    movq $0, harness_refused(%rip)
+    movq $0, harness_refused_vector(%rip)
+    movq $0, harness_refused_rip(%rip)
+    movq $0, harness_dr7(%rip)
     ret
 
 # void harness_set_gs(base: usize, other: usize): IA32_GS_BASE and
@@ -336,6 +416,16 @@ harness_gs_base:
     .skip 8                     # 23
 harness_other_gs_base:
     .skip 8                     # 24
+harness_refused:
+    .skip 8                     # 25
+harness_refused_vector:
+    .skip 8                     # 26
+harness_refused_rip:
+    .skip 8                     # 27
+harness_dr7:
+    .skip 8                     # 28
+harness_outer_sp:
+    .skip 8
 harness_caller_sp:
     .skip 8
 harness_cs:
@@ -363,5 +453,8 @@ harness_other_stack_top:
     .skip 16
     .skip 65536
 harness_user_stack_top:
+    .skip 16
+    .skip 65536
+harness_ist_stack_top:
 
     .section .note.GNU-stack,"",@progbits

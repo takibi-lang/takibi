@@ -7305,14 +7305,15 @@ moved across functions.
     the saved `cs` says ring 0. Interrupts are masked there, so the vectors
     that can arrive are 1 (debug), 2 (NMI), 8 (double fault) and 18 (machine
     check), and 11, 12 and 13 (`#NP`, `#SS`, `#GP`), which the `iretq` itself
-    can raise. The stubs of these seven go to a second entry: from ring 0 it
-    reads `IA32_GS_BASE`, and if bit 63 is clear it runs `swapgs` and keeps
-    that in `rbx` across `dispatch` and the hook. Its return runs `swapgs` if
-    the `cs` returned to is ring 3's or if the entry swapped for ring 0, so a
-    return to ring 0 gives back the GS base that the trap found. This is the
-    rule of Linux's paranoid entry without FSGSBASE. Every other vector, and
+    can raise. The stubs of these seven go to entries of their own: from ring
+    0 they read `IA32_GS_BASE`, and if bit 63 is clear they run `swapgs` and
+    keep that in `rbx` across `dispatch` and the hook. Their return runs
+    `swapgs` if the `cs` returned to is ring 3's or if the entry swapped for
+    ring 0, so a return to ring 0 gives back the GS base that the trap found.
+    This is the rule of Linux's paranoid entry without FSGSBASE. Every other
+    vector, and
     every vector from ring 3, is judged by the saved `cs` and reads no MSR.
-  - **Speculative `swapgs`** (GitHub issue #2820, CVE-2019-1125). Both
+  - **Speculative `swapgs`** (GitHub issue #2820, CVE-2019-1125). The trap
     entries take or skip `swapgs` by a branch, which a CPU may predict wrong
     and follow with `%gs` accesses through the wrong base. The entry runs
     `lfence` where the paths join, so that nothing after them starts before
@@ -7348,9 +7349,31 @@ moved across functions.
     the `dispatch` of one of the seven, taken from ring 0, returns a frame of
     ring 3 or one whose context wants the GS base the trap found, and does not
     resume a ring 0 context by `exception_restore` that wants the other one;
-    no `int3` is put into an entry or a restore; and a second trap on the same
-    IST stack overwrites the first one's frame, so the handler of an NMI, #DB
-    or machine check takes nothing that returns and lets another in.
+    and no `int3` is put into an entry or a restore.
+  - **A second trap on an IST stack** (GitHub issue #2819). The CPU starts a
+    trap of an IST vector at the top of its stack even while a handler is on
+    it, over the first one's frame: an NMI after the `iretq` of an exception
+    inside the NMI handler, a breakpoint inside a #DB handler or inside an
+    NMI handler that interrupted one, a second machine check once
+    `MCG_STATUS.MCIP` is clear. The stubs of vectors 1, 2, 8 and 18 therefore
+    go to a third entry, which is the second one above with 16 bytes more on
+    the stack. The word 72 bytes below the stack's top marks the stack: from
+    ring 0 the entry refuses a marked one, it sets the mark before
+    `dispatch`, and its return clears it. A trap from ring 3 does not read
+    the mark. The refusal turns every breakpoint off (`DR7` = 0x400) and
+    raises `#UD` with the second trap's vector in `rdi` and its `rip` in
+    `rsi`; the handler of that `#UD` must not return to it (the entry halts
+    if it does). The first handler's frame is lost: this is a stop with a report,
+    not nested handling. (Linux runs the NMI handler again after the first
+    one, and keeps breakpoints off while an NMI, #DB or machine check handler
+    runs.) Not refused: a second trap before the entry has set the mark or
+    after its return has cleared it, which for an NMI needs an exception at
+    that instruction.
+  - What the program must hold for the mark, and the compiler does not check:
+    the `dispatch` of vectors 1, 2, 8 and 18 returns or never comes back at
+    all -- if it leaves by `exception_restore`, the mark stays and the next
+    trap from ring 0 on that stack is refused -- and the marked word of a new
+    stack is not 0x49535442, as in a zeroed one.
   - **The system call entry** (#2710). With `syscall_cpu: Slot; user_cs:
     CONST; user_ss: CONST;` -- all three or none -- the declaration defines
     no stubs: `name` is the one entry of the `syscall` instruction, the

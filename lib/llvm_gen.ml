@@ -9817,6 +9817,21 @@ let amd64_stub_words =
    (11), #SS (12) and #GP (13). *)
 let amd64_gs_unknown_vectors = [1; 2; 8; 11; 12; 13; 18]
 
+(* GitHub issue #2819: the vectors that have a stack of their own in the TSS
+   (IST), all of them among those above: debug, NMI, double fault and machine
+   check. The CPU starts such a trap at the top of its stack even while a
+   handler is on it: after an iretq inside an NMI handler, by a breakpoint in
+   a #DB handler, by a second machine check once MCIP is clear. The entry
+   would save its frame over the first one. It marks the stack while a
+   handler is on it, and refuses a trap from ring 0 that finds the mark. *)
+let amd64_ist_vectors = [1; 2; 8; 18]
+
+(* What the word holds while a handler is on the stack ("ISTB"). *)
+let amd64_ist_in_use = 0x49535442
+
+(* DR7 with every breakpoint off: bit 10 is always set. *)
+let amd64_dr7_off = 0x400
+
 (* How an entry learns whose GS base it starts with. *)
 type amd64_entry_gs =
   | Gs_by_cs
@@ -9838,12 +9853,16 @@ let amd64_msr_gs_base = 0xc0000101
    are not zero, and after [Gs_by_base] swapped for ring 0, on the return that
    gives the program's GS base back. The registers are loaded between the test
    and the jump: a mov leaves the flags. *)
-let emit_amd64_exception_restore label off ~swap_in_ebx =
+let emit_amd64_exception_restore ?(leave_ist_stack = false) label off
+    ~swap_in_ebx =
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   List.iteri (fun pushed word -> a "\tpushq %d(%%rsp)\n" (off word + 8 * pushed))
     ["ss"; "rsp"; "rflags"; "cs"; "rip"];
   if swap_in_ebx then
     a "\tmovq 8(%%rsp), %%rax\n\tandl $3, %%eax\n\torl %%ebx, %%eax\n";
+  (* GitHub issue #2819: %r12 has the mark's address since the entry; the
+     loads below give it the frame's value. A mov leaves the flags. *)
+  if leave_ist_stack then a "\tmovq $0, (%%r12)\n";
   List.iter (fun reg -> a "\tmovq %d(%%rsp), %%%s\n" (off reg + 40) reg)
     amd64_general_registers;
   if not swap_in_ebx then a "\ttestb $3, 8(%%rsp)\n";
@@ -9868,9 +9887,19 @@ let emit_amd64_after_switch after_switch =
 
    The stack: rsp was 16-byte aligned before the seven words, so the
    allocation is the frame plus 8 and dispatch is called on an aligned stack
-   with the frame at rsp. *)
-let emit_amd64_entry_body label (off, total) dispatch after_switch ~gs =
-  let allocation = total + 8 in
+   with the frame at rsp.
+
+   GitHub issue #2819: with [ist_stack], 16 bytes more, of which the word
+   above the frame is the mark that a handler is on this stack. It is tested
+   and set after the GS base is the kernel's, so that the refusal is handled
+   like any trap, and not for a trap from ring 3, which leaves no handler
+   behind. The refusal turns the breakpoints off, since one on the path of
+   the report would arrive on this stack again, and raises #UD with the
+   second trap's vector in rdi and its rip in rsi. *)
+let emit_amd64_entry_body ?(ist_stack = false) label (off, total) dispatch
+    after_switch ~gs =
+  let allocation = total + 8 + (if ist_stack then 16 else 0) in
+  let mark = total + 8 in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   (* A trap leaves DF and AC as the interrupted code had them: compiled code
      needs DF clear, and AC opens user pages under SMAP. popfq of 2 clears
@@ -9896,6 +9925,13 @@ let emit_amd64_entry_body label (off, total) dispatch after_switch ~gs =
          amd64_msr_gs_base label;
        a "\tswapgs\n\tmovl $1, %%ebx\n.L%s_gs_done:\n\tlfence\n" label
    | Gs_swapped -> ());
+  if ist_stack then begin
+    a "\ttestb $3, %d(%%rsp)\n\tjnz .L%s_stack_free\n" (pushed "cs") label;
+    a "\tcmpq $0x%x, %d(%%rsp)\n\tje .L%s_stack_in_use\n.L%s_stack_free:\n"
+      amd64_ist_in_use mark label label;
+    a "\tmovq $0x%x, %d(%%rsp)\n\tleaq %d(%%rsp), %%r12\n"
+      amd64_ist_in_use mark mark
+  end;
   List.iter (fun word ->
     a "\tmovq %d(%%rsp), %%rax\n\tmovq %%rax, %d(%%rsp)\n" (pushed word) (off word))
     amd64_stub_words;
@@ -9904,7 +9940,14 @@ let emit_amd64_entry_body label (off, total) dispatch after_switch ~gs =
   a "\txorl %%ebp, %%ebp\n\tmovq %%rsp, %%rdi\n\tcall %s\n\tcli\n\tmovq %%rax, %%rsp\n"
     dispatch;
   emit_amd64_after_switch after_switch;
-  emit_amd64_exception_restore label off ~swap_in_ebx:(gs = Gs_by_base)
+  emit_amd64_exception_restore ~leave_ist_stack:ist_stack label off
+    ~swap_in_ebx:(gs = Gs_by_base);
+  if ist_stack then begin
+    a ".L%s_stack_in_use:\n\tmovq %d(%%rsp), %%rdi\n\tmovq %d(%%rsp), %%rsi\n"
+      label (pushed "vector") (pushed "rip");
+    a "\tmovl $0x%x, %%eax\n\tmovq %%rax, %%dr7\n\tud2\n" amd64_dr7_off;
+    a ".L%s_stack_halt:\n\tcli\n\thlt\n\tjmp .L%s_stack_halt\n" label label
+  end
 
 let gen_amd64_exception_entry name frame dispatch after_switch =
   let layout = exception_frame_offsets "exception_entry" name frame in
@@ -9912,16 +9955,22 @@ let gen_amd64_exception_entry name frame dispatch after_switch =
   a "\t.section .text, \"ax\"\n\t.balign %d\n\t.global %s\n%s:\n"
     amd64_stub_bytes name name;
   let unknown = name ^ "_gs_unknown" in
+  let ist = name ^ "_ist" in
   for vector = 0 to amd64_vector_count - 1 do
     if not (amd64_vector_has_error_code vector) then a "\tpushq $0\n";
     a "\tpushq $%d\n\tjmp .L%s_common\n\t.balign %d, 0xcc\n" vector
-      (if List.mem vector amd64_gs_unknown_vectors then unknown else name)
+      (if List.mem vector amd64_ist_vectors then ist
+       else if List.mem vector amd64_gs_unknown_vectors then unknown
+       else name)
       amd64_stub_bytes
   done;
   a ".L%s_common:\n" name;
   emit_amd64_entry_body name layout dispatch after_switch ~gs:Gs_by_cs;
   a ".L%s_common:\n" unknown;
-  emit_amd64_entry_body unknown layout dispatch after_switch ~gs:Gs_by_base
+  emit_amd64_entry_body unknown layout dispatch after_switch ~gs:Gs_by_base;
+  a ".L%s_common:\n" ist;
+  emit_amd64_entry_body ~ist_stack:true ist layout dispatch after_switch
+    ~gs:Gs_by_base
 
 (* The vector that the frame of a system call holds: no CPU vector. *)
 let amd64_syscall_vector = amd64_vector_count

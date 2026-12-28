@@ -4404,7 +4404,7 @@ AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf
 # A kernel target, but no kernel compile: it takes no kernel regions, device
 # semantics or AArch64 flags (scripts/check_kernel_compile_flags.py).
 define AMD64_ENTRY_COMPILE
-	$(NICE_HEAVY) $(TAKIBI) $< -o $@ --target x86_64-unknown-none-elf --arch-dir kernel/arch/amd64 --external-entry kmain --external-entry kernel_done --external-entry syscall_done --check-unused-file $< --facts $@.facts
+	$(NICE_HEAVY) $(TAKIBI) $< -o $@ --target x86_64-unknown-none-elf --arch-dir kernel/arch/amd64 --external-entry kmain --external-entry kernel_done --external-entry syscall_done --external-entry nest_next --check-unused-file $< --facts $@.facts
 endef
 $(AMD64_ENTRY_BUILD)/kernel.o: $(AMD64_ENTRY_DIR)/kernel.tkb kernel/printk/number.tkb kernel/arch/amd64/kernel/descriptors.tkb kernel/arch/amd64/kernel/syscall.tkb $(TAKIBI)
 	@mkdir -p $(AMD64_ENTRY_BUILD)

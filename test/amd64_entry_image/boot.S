@@ -1,8 +1,8 @@
 # GitHub issue #2698: what a freestanding AMD64 image needs around the
 # generated exception entry. QEMU's -kernel starts it by the PVH note, in
 # 32-bit protected mode without paging. This file enters long mode, maps the
-# first gigabyte one to one, loads a GDT and a TSS, points the 256 IDT gates
-# at the generated stubs, and calls kmain. It also holds the few instructions
+# first gigabyte and the local APIC one to one, loads a GDT and a TSS, points
+# the 256 IDT gates at the generated stubs, and calls kmain. It also holds the few instructions
 # that the Takibi side cannot write, and the programs that run in ring 3.
 #
 # Test code: every page is open to ring 3, and there is one CPU.
@@ -38,6 +38,10 @@ pvh_start:
     incl %ecx
     cmpl $512, %ecx
     jne 1b
+    movl $pd_apic, %eax         # the local APIC at 0xfee00000, 2 MiB, uncached
+    orl $3, %eax
+    movl %eax, pdpt+3*8
+    movl $0xfee0009b, pd_apic+503*8
     movl %cr4, %eax
     orl $0x20, %eax             # PAE
     movl %eax, %cr4
@@ -176,6 +180,30 @@ first_frame_address:
     leaq frame_stack_top-192(%rip), %rax
     ret
 
+# GitHub issue #2819: an NMI from this CPU to itself, by the local APIC's
+# interrupt command register: destination APIC ID 0, delivery mode NMI.
+    .global send_self_nmi
+send_self_nmi:
+    movl $0xfee00300, %eax      # zero-extended into rax
+    movl $0, 0x10(%rax)
+    movl $0x4400, (%rax)
+    ret
+# A trap on the machine check vector, by int: the gate and its IST stack are
+# those of a machine check.
+    .global raise_vector_18
+raise_vector_18:
+    int $18
+    ret
+# The four IST stacks as they were at the start, after a handler on one of
+# them was left for good. Not to be called on one of them.
+    .global reset_ist_stacks
+reset_ist_stacks:
+    leaq user_stack_top(%rip), %rdi
+    xorl %eax, %eax
+    movl $4*8192/8, %ecx
+    rep stosq
+    ret
+
 # GitHub issue #2761: an instruction breakpoint in DR0 raises #DB before the
 # instruction runs, so a trap can be put between swapgs and its neighbours.
     .global set_breakpoint
@@ -294,6 +322,8 @@ pml4:
 pdpt:
     .skip 4096
 pd:
+    .skip 4096
+pd_apic:
     .skip 4096
 idt:
     .skip 256 * 16

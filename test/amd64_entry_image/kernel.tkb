@@ -18,6 +18,12 @@
 // ring 3, after the swapgs of a return, and by a fault of the iretq itself.
 // Instruction breakpoints (#DB) and a bad selector (#GP) put them there; each
 // handler must run with the kernel's GS base and give the program's back.
+//
+// GitHub issue #2819: last, a second trap arrives on an IST stack while a
+// handler is on it: an NMI after an int3 inside the NMI handler, a #DB inside
+// the #DB handler, a #DB from the NMI handler that interrupted the #DB
+// handler, and vector 18 inside its own handler. The entry must not take it
+// over the first one: it reports #UD with the second vector in rdi.
 
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/pool_lock.tkb";
@@ -49,6 +55,9 @@ extern fn first_frame_address() -> usize;
 extern fn resume_frame(frame_sp: usize) !{noreturn};
 extern fn set_breakpoint(address: usize);
 extern fn clear_breakpoint();
+extern fn send_self_nmi();
+extern fn raise_vector_18();
+extern fn reset_ist_stacks();
 extern fn find_iretq(start: usize) -> usize;
 extern fn breakpoint_target();
 extern fn breakpoint_target_address() -> usize;
@@ -59,6 +68,8 @@ extern symbol syscall_return_1;
 extern symbol syscall_return_2;
 extern symbol user_tls;
 extern symbol trap_stack_top;
+// link.ld: nest_next below, for the frame of a #UD.
+extern symbol nest_next_address;
 // link.ld: the generated system call entry, syscall_entry below.
 extern symbol syscall_entry_address;
 extern symbol trap_entry_address;
@@ -78,6 +89,20 @@ const USER_GS: usize = 0x5000;
 const STUB_128: usize = 128 * 16;
 // A selector past the GDT, of ring 3.
 const BAD_SS: usize = 0x103;
+const VECTOR_DEBUG: usize = 1;
+const VECTOR_NMI: usize = 2;
+const VECTOR_UNDEFINED: usize = 6;
+const VECTOR_MACHINE_CHECK: usize = 18;
+// The cases of a second trap on a stack in use (#2819), in order, after one
+// run in which each handler returns before the next trap.
+const NEST_NONE: usize = 0;
+const NEST_RETURNED: usize = 1;
+const NEST_NMI: usize = 2;
+const NEST_DEBUG: usize = 3;
+const NEST_DEBUG_BY_NMI: usize = 4;
+const NEST_MACHINE_CHECK: usize = 5;
+// What a wait for an NMI gives up after.
+const NMI_WAIT: usize = 1000000;
 const EXIT_PASS: usize = 0x10;
 const EXIT_FAIL: usize = 0x11;
 
@@ -91,6 +116,12 @@ let mut break_at: usize = 0;
 let mut debug_traps: usize = 0;
 let mut faulting_iretq: usize = 0;
 let mut iretq_faults: usize = 0;
+
+// The case that runs, the traps its handlers have taken on the case's vector,
+// and the NMIs taken in all.
+let mut nest: usize = 0;
+let mut nest_taken: usize = 0;
+let mut nmis: usize = 0;
 
 fn uart_puts(s: *u8) {
     let mut at: *u8 = s;
@@ -165,6 +196,137 @@ fn iretq_fault(frame_sp: usize) {
     unsafe { iretq_faults = iretq_faults + 1; }
 }
 
+// -- GitHub issue #2819: a second trap on an IST stack that is in use -----
+
+fn second_vector(of: usize) -> usize {
+    if (of == NEST_NMI) { return VECTOR_NMI; }
+    if (of == NEST_MACHINE_CHECK) { return VECTOR_MACHINE_CHECK; }
+    return VECTOR_DEBUG;
+}
+
+// Wait for an NMI: the APIC delivers it a few instructions after the write.
+fn send_nmi_and_wait() {
+    let before: usize = unsafe { nmis };
+    unsafe { send_self_nmi(); }
+    let mut left: usize = NMI_WAIT;
+    while (unsafe { nmis } == before && left != 0) { left = left - 1; }
+    check(unsafe { nmis } != before, "no NMI from this CPU");
+}
+
+// Its frame must be what it was: a second trap taken at the top of the same
+// stack leaves its own words there.
+fn check_frame_kept(frame_sp: usize, rip: usize, rsp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    check(unsafe { f.rip } == rip && unsafe { f.rsp } == rsp,
+          "a second trap overwrote the first one's frame");
+}
+
+fn nested_debug(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let rip: usize = unsafe { f.rip };
+    let rsp: usize = unsafe { f.rsp };
+    unsafe { clear_breakpoint(); }
+    let of: usize = unsafe { nest };
+    let taken: usize = unsafe { nest_taken };
+    unsafe { nest_taken = taken + 1; }
+    if (of == NEST_RETURNED || taken != 0) { return; }
+    if (of == NEST_DEBUG) {
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+    } else if (of == NEST_DEBUG_BY_NMI) {
+        send_nmi_and_wait();
+    } else {
+        fail("a #DB in this case");
+    }
+    check_frame_kept(frame_sp, rip, rsp);
+}
+
+fn nested_nmi(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let rip: usize = unsafe { f.rip };
+    let rsp: usize = unsafe { f.rsp };
+    unsafe { nmis = nmis + 1; }
+    let of: usize = unsafe { nest };
+    if (of == NEST_DEBUG_BY_NMI) {
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+    } else if (of == NEST_NMI) {
+        let taken: usize = unsafe { nest_taken };
+        unsafe { nest_taken = taken + 1; }
+        if (taken != 0) { return; }
+        // The iretq of this trap lets the CPU deliver the next NMI.
+        unsafe { trap_breakpoint(); }
+        send_nmi_and_wait();
+    } else {
+        check(of == NEST_RETURNED, "an NMI in this case");
+    }
+    check_frame_kept(frame_sp, rip, rsp);
+}
+
+fn nested_machine_check(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let rip: usize = unsafe { f.rip };
+    let rsp: usize = unsafe { f.rsp };
+    let taken: usize = unsafe { nest_taken };
+    unsafe { nest_taken = taken + 1; }
+    if (unsafe { nest } == NEST_RETURNED || taken != 0) { return; }
+    unsafe { raise_vector_18(); }
+    check_frame_kept(frame_sp, rip, rsp);
+}
+
+// The #UD by which the entry refuses a second trap. The case's handlers are
+// left for good: the frame goes on with the next case, on the boot stack.
+fn stack_in_use(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let second: usize = unsafe { f.rdi };
+    check(second == second_vector(unsafe { nest }),
+          "#UD for another second vector");
+    uart_puts("amd64 entry: stack in use, second vector ");
+    uart_put_udec(second);
+    uart_puts("\r\n");
+    unsafe { clear_breakpoint(); }
+    let rip: usize = nest_next_address;
+    let rsp: usize = unsafe { kernel_done_stack_address() };
+    unsafe {
+        f.rip = rip;
+        f.rsp = rsp;
+        f.rflags = 2;
+    }
+}
+
+// Reached by syscall_done, then by the iretq of each #UD above.
+fn nest_next() {
+    unsafe { reset_ist_stacks(); }
+    let of: usize = unsafe { nest } + 1;
+    unsafe {
+        nest = of;
+        nest_taken = 0;
+    }
+    if (of == NEST_RETURNED) {
+        // Twice on each stack, and each handler returns: none is refused.
+        send_nmi_and_wait();
+        send_nmi_and_wait();
+        unsafe { raise_vector_18(); }
+        unsafe { raise_vector_18(); }
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+        nest_next();
+    } else if (of == NEST_NMI) {
+        send_nmi_and_wait();
+    } else if (of == NEST_DEBUG || of == NEST_DEBUG_BY_NMI) {
+        break_on(unsafe { breakpoint_target_address() });
+        unsafe { breakpoint_target(); }
+    } else if (of == NEST_MACHINE_CHECK) {
+        unsafe { raise_vector_18(); }
+    } else {
+        uart_puts("amd64 entry: PASS\r\n");
+        unsafe { exit_qemu(EXIT_PASS); }
+    }
+    fail("a second trap was taken on a stack in use");
+}
+
 fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
     report(frame_sp);
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
@@ -172,6 +334,21 @@ fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
     let vector: usize = unsafe { f.vector };
     let error: usize = unsafe { f.error_code };
     let cs: usize = unsafe { f.cs };
+    if (unsafe { nest } != NEST_NONE) {
+        check_gs(false);
+        if (vector == VECTOR_DEBUG) {
+            nested_debug(frame_sp);
+        } else if (vector == VECTOR_NMI) {
+            nested_nmi(frame_sp);
+        } else if (vector == VECTOR_MACHINE_CHECK) {
+            nested_machine_check(frame_sp);
+        } else if (vector == VECTOR_UNDEFINED) {
+            stack_in_use(frame_sp);
+        } else {
+            check(vector == 3, "a trap of no case");
+        }
+        return frame_sp;
+    }
     if (vector == 1) {
         debug_trap(frame_sp);
         return frame_sp;
@@ -422,8 +599,7 @@ fn syscall_done() {
     check(unsafe { debug_traps } == 5, "a #DB of a system call is missing");
     check(rdmsr_gs_base() == slot_at,
           "the return to ring 0 swapped the GS base");
-    uart_puts("amd64 entry: PASS\r\n");
-    unsafe { exit_qemu(EXIT_PASS); }
+    nest_next();
 }
 
 // Reached by the iretq of the last trap from ring 3.

@@ -20931,6 +20931,8 @@ let amd64_instructions dump symbol =
    debug, NMI, double fault, and the #NP, #SS, #GP of an iretq, and machine
    check. *)
 let amd64_gs_unknown_vectors = [1; 2; 8; 11; 12; 13; 18]
+(* GitHub issue #2819: those of them on an IST stack. *)
+let amd64_ist_vectors = [1; 2; 8; 18]
 
 (* The vectors whose stub at [symbol] + 16 * vector is wrong: it must push a
    zero where the CPU pushes no error code, push its vector, and jump to the
@@ -20946,18 +20948,21 @@ let amd64_stub_faults instructions =
     List.filter_map (fun (address, text) ->
       if address >= at && address < at + 16 && text <> "int3" then
         Some (address, text) else None) instructions in
-  let target text =
+  let target vector =
+    let text = snd (List.hd (List.rev (stub_of vector))) in
     match String.split_on_char ' ' text with
     | "jmp" :: hex :: _ -> int_of_string hex
-    | _ -> Alcotest.failf "stub of vector 2 ends in %s" text in
-  let unknown = target (snd (List.hd (List.rev (stub_of 2)))) in
-  if unknown = common then
-    Alcotest.fail "the stub of vector 2 goes to the first body";
+    | _ -> Alcotest.failf "stub of vector %d ends in %s" vector text in
+  let unknown = target 11 and ist = target 2 in
+  if unknown = common || ist = common || ist = unknown then
+    Alcotest.fail "the stubs of vectors 2 and 11 have no bodies of their own";
   List.filter (fun vector ->
     let at = base + 16 * vector in
     let stub = stub_of vector in
     let body =
-      if List.mem vector amd64_gs_unknown_vectors then unknown else common in
+      if List.mem vector amd64_ist_vectors then ist
+      else if List.mem vector amd64_gs_unknown_vectors then unknown
+      else common in
     let pushes =
       (if List.mem vector [8; 10; 11; 12; 13; 14; 17; 21; 29; 30] then []
        else ["pushq $0x0"])
@@ -20974,6 +20979,7 @@ let amd64_stub_faults instructions =
 let amd64_without_targets (_, text) =
   if String.starts_with ~prefix:"je " text then "je"
   else if String.starts_with ~prefix:"js " text then "js"
+  else if String.starts_with ~prefix:"jne " text then "jne"
   else if String.starts_with ~prefix:"jmp " text then "jmp"
   else if String.starts_with ~prefix:"callq " text then "callq"
   else match String.index_opt text ':' with
@@ -21026,24 +21032,56 @@ let amd64_frame_code () =
     ["testb $0x3, " ^ at (allocation + 24); "je"; "swapgs"; "lfence"] in
   (* GitHub issue #2761: from ring 0, IA32_GS_BASE (0xc0000101) says whose
      the GS base is. *)
-  let by_base =
+  let by_base_above allocation =
     ["xorl %ebx, %ebx"; "testb $0x3, " ^ at (allocation + 24); "je";
      "swapgs"; "jmp"; "movl $0xc0000101, %ecx # imm = 0xC0000101"; "rdmsr";
      "testl %edx, %edx"; "js"; "swapgs"; "movl $0x1, %ebx"; "lfence"] in
-  let body =
+  let by_base = by_base_above allocation in
+  let body_above allocation =
     List.concat (List.mapi (fun i word ->
         ["movq " ^ at (allocation + 8 * i) ^ ", %rax";
          "movq %rax, " ^ at (offset word)])
         ["vector"; "error_code"; "rip"; "cs"; "rflags"; "rsp"; "ss"])
     @ ["xorl %ebp, %ebp"; "movq %rsp, %rdi"; "callq";
        "R_X86_64_PLT32 d-0x4"; "cli"; "movq %rax, %rsp"] in
+  let body = body_above allocation in
   let entry = saves @ by_cs @ body @ restore in
   let entry_of_unknown = saves @ by_base @ body @ restore_of_unknown in
+  (* GitHub issue #2819: the third body, of the vectors on an IST stack, has
+     16 bytes more, of which the word above the frame marks the stack in use
+     (0x49535442, "ISTB"). From ring 0 it is tested before it is set, and a
+     marked stack raises #UD with the vector and rip in rdi and rsi, with
+     every breakpoint off (DR7 0x400). The return clears the mark through
+     %r12. *)
+  let ist_allocation = allocation + 16 in
+  let mark = 176 + 8 in
+  let ist_saves =
+    ["pushq $0x2"; "popfq";
+     Printf.sprintf "subq $0x%x, %%rsp" ist_allocation]
+    @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers in
+  let test_of_mark =
+    ["testb $0x3, " ^ at (ist_allocation + 24); "jne";
+     "cmpq $0x49535442, " ^ at mark ^ " # imm = 0x49535442"; "je";
+     "movq $0x49535442, " ^ at mark ^ " # imm = 0x49535442";
+     "leaq " ^ at mark ^ ", %r12"]
+  and restore_of_ist =
+    pushes
+    @ ["movq 0x8(%rsp), %rax"; "andl $0x3, %eax"; "orl %ebx, %eax";
+       "movq $0x0, (%r12)"]
+    @ loads @ ["je"; "swapgs"; "iretq"]
+  and refusal =
+    ["movq " ^ at ist_allocation ^ ", %rdi";
+     "movq " ^ at (ist_allocation + 16) ^ ", %rsi";
+     "movl $0x400, %eax # imm = 0x400"; "movq %rax, %dr7"; "ud2";
+     "cli"; "hlt"; "jmp"] in
+  let entry_of_ist =
+    ist_saves @ by_base_above ist_allocation @ test_of_mark @ body_above ist_allocation
+    @ restore_of_ist @ refusal in
   let resume =
     ["cli"; "movq %rdi, %rsp"; "movq %rsp, %rdi"; "callq";
      "R_X86_64_PLT32 hook-0x4"; "cli"]
     @ restore in
-  entry, entry_of_unknown, resume
+  entry, entry_of_unknown, entry_of_ist, resume
 
 (* GitHub issue #2710: the system call entry. The slot's fields are not in
    the order of the SPEC's text: the offsets come from the declaration. *)
@@ -33658,7 +33696,7 @@ fn check() {
                  when String.starts_with ~prefix:"testb $0x3, 0x" test -> rest
                | first :: rest -> first :: without_test rest
                | [] -> Alcotest.fail "no test of cs in the trap entry" in
-             let entry, _, _ = amd64_frame_code () in
+             let entry, _, _, _ = amd64_frame_code () in
              without_test entry in
            Alcotest.(check (list string)) "the system call entry"
              (["swapgs"; "movq %rsp, %gs:0x0"; "movq %gs:0x8, %rsp";
@@ -33697,8 +33735,11 @@ fn check() {
          planted "no zero for vector 3" "\tpushq $0\n\tpushq $3\n"
            "\tpushq $3\n" [3];
          planted "vector 18 goes to the body that trusts cs"
-           "\tpushq $18\n\tjmp .Le_gs_unknown_common\n"
+           "\tpushq $18\n\tjmp .Le_ist_common\n"
            "\tpushq $18\n\tjmp .Le_common\n" [18];
+         planted "vector 8 goes to the body that does not mark its stack"
+           "\tpushq $8\n\tjmp .Le_ist_common\n"
+           "\tpushq $8\n\tjmp .Le_gs_unknown_common\n" [8];
          planted "vector 32 goes to the body that reads the GS base"
            "\tpushq $32\n\tjmp .Le_common\n"
            "\tpushq $32\n\tjmp .Le_gs_unknown_common\n" [32];
@@ -33712,7 +33753,8 @@ fn check() {
 
   Alcotest.test_case "issue #2698: the AMD64 object saves and restores each frame field at its offset" `Quick
     (fun () ->
-       let entry_code, unknown_code, resume_code = amd64_frame_code () in
+       let entry_code, unknown_code, ist_code, resume_code =
+         amd64_frame_code () in
        amd64_object ~source:amd64_entry_src ~triple:"x86_64-unknown-none-elf"
          ~frame_pointers:true (fun obj ->
            let text = amd64_dump obj in
@@ -33724,8 +33766,8 @@ fn check() {
            let code instructions =
              List.map amd64_without_targets
                (amd64_without_padding instructions) in
-           Alcotest.(check (list string)) "entry" (entry_code @ unknown_code)
-             (code after_stubs);
+           Alcotest.(check (list string)) "entry"
+             (entry_code @ unknown_code @ ist_code) (code after_stubs);
            Alcotest.(check (list string)) "restore" resume_code
              (code (amd64_instructions text "r"))));
 

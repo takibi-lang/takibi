@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the freestanding AMD64 entry image (GitHub issue #2698) under QEMU and
 # judge what it prints: the traps and six system calls in order, the #DB and
-# #GP of the windows around swapgs (#2761) among them, then
+# #GP of the windows around swapgs (#2761) among them, a second trap on each
+# IST stack that is in use (#2819), then
 # PASS, and exit status 33 (isa-debug-exit of 0x10).
 set -euo pipefail
 image=$1

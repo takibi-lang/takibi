@@ -31,6 +31,9 @@ extern fn harness_syscall(slot: usize, number: usize, rflags: usize,
 extern fn harness_user_stack_word() -> usize;
 extern fn harness_set_gs(base: usize, other: usize);
 extern fn harness_kernel_stack_top_address() -> usize;
+extern fn harness_ist_trap(stub: usize, cs: usize, has_error: usize,
+                           outer: usize);
+extern fn harness_fail();
 
 const WORD_RSP: usize = 15;
 const WORD_RFLAGS: usize = 16;
@@ -41,6 +44,10 @@ const WORD_IRET_CS: usize = 20;
 const WORD_IRET_SS: usize = 21;
 const WORD_RDMSR: usize = 22;
 const WORD_GS_BASE: usize = 23;
+const WORD_REFUSED: usize = 25;
+const WORD_REFUSED_VECTOR: usize = 26;
+const WORD_REFUSED_RIP: usize = 27;
+const WORD_DR7: usize = 28;
 
 // A kernel-half address and a program's (#2761).
 const KERNEL_GS: usize = 0xffff800000004000;
@@ -62,6 +69,8 @@ const COMPARED_FLAGS: usize = 0x404c5;
 // What dispatch does with the frame.
 enum Step: usize {
     ModifyUser; SwitchToUser; ModifyKernel; SwitchToKernel; OnlyNumbers;
+    // Take expected.second on the stack that this handler is on (#2819).
+    Nest;
 }
 
 // The slot of the system call entry (#2710), not in the order the SPEC names
@@ -78,6 +87,7 @@ struct Expected {
     dispatched: usize;
     hooked: usize;
     hook_frame: usize;
+    second: usize;
     failures: usize;
 }
 
@@ -174,6 +184,20 @@ fn check_interrupted_frame(frame_sp: usize) {
            INTERRUPTED_RFLAGS & COMPARED_FLAGS);
 }
 
+// The second trap, from ring 0, on the stack that this dispatch runs on
+// (#2819). The entry refuses it and does not come back here.
+fn take_second() {
+    let second: usize = unsafe { expected.second };
+    unsafe {
+        expected.step = Step::OnlyNumbers;
+        expected.vector = second;
+        harness_ist_trap(harness_entry(0) + second * STUB_BYTES, KERNEL_CS,
+                         cpu_pushes_error_code(second), 0);
+    }
+    uart_puts("FAIL a second trap on a stack in use was taken\r\n");
+    unsafe { harness_fail(); }
+}
+
 fn on_trap(frame_sp: usize) -> usize !{exception} {
     let f: *Frame = unsafe { frame_sp as *Frame };
     unsafe { expected.dispatched = expected.dispatched + 1; }
@@ -183,6 +207,10 @@ fn on_trap(frame_sp: usize) -> usize !{exception} {
     let step: Step = unsafe { expected.step };
     match step {
         Step::OnlyNumbers => { return frame_sp; }
+        Step::Nest => {
+            take_second();
+            return frame_sp;
+        }
         Step::ModifyUser => {
             check_interrupted_frame(frame_sp);
             unsafe { set_registers(f, 0x2200); }
@@ -461,6 +489,87 @@ fn test_gs_frames() {
     report("... and after_switch keeps the decision");
 }
 
+// GitHub issue #2819: a second trap on an IST stack that is in use.
+
+// The vectors with such a stack, written here a second time.
+fn on_ist_stack(vector: usize) -> bool {
+    return vector == 1 || vector == 2 || vector == 8 || vector == 18;
+}
+
+// One trap on `vector`, on the one stack of harness_ist_trap.
+fn ist_trap(which: usize, vector: usize, cs: usize, step: Step) {
+    let has_error: usize = cpu_pushes_error_code(vector);
+    let mut error_code: usize = 0;
+    if (has_error != 0) { error_code = 0xbeef; }
+    let mut gs: usize = KERNEL_GS;
+    let mut other: usize = USER_GS;
+    if (cs == USER_CS) { gs = USER_GS; other = KERNEL_GS; }
+    unsafe {
+        expected.step = step;
+        expected.vector = vector;
+        expected.cs = cs;
+        expected.error_code = error_code;
+        expected.dispatched = 0;
+    }
+    unsafe { harness_reset(); harness_set_gs(gs, other); }
+    unsafe {
+        harness_ist_trap(harness_entry(which) + vector * STUB_BYTES, cs,
+                         has_error, 1);
+    }
+    expect("dispatch ran", unsafe { expected.dispatched }, 1);
+}
+
+// A handler on `first` takes `second`: refused, with the second vector in rdi
+// and the breakpoints off.
+fn refused(first: usize, second: usize) {
+    unsafe { expected.second = second; }
+    ist_trap(0, first, KERNEL_CS, Step::Nest);
+    expect("refused", word(WORD_REFUSED), 1);
+    expect("the second vector", word(WORD_REFUSED_VECTOR), second);
+    expect("the second rip", word(WORD_REFUSED_RIP), resumed_address());
+    expect("DR7", word(WORD_DR7), 0x400);
+}
+
+// Taken, and the handler returns.
+fn taken(which: usize, vector: usize, cs: usize) {
+    ist_trap(which, vector, cs, Step::OnlyNumbers);
+    expect("refused", word(WORD_REFUSED), 0);
+    expect("resumed rax", word(0), 0x1100);
+}
+
+fn test_ist_stack() {
+    // No mark is left by a handler that returned.
+    for vector: usize in 0..<256 {
+        if (on_ist_stack(vector)) {
+            taken(0, vector, KERNEL_CS);
+            taken(0, vector, KERNEL_CS);
+            taken(0, vector, USER_CS);
+            taken(1, vector, KERNEL_CS);
+            taken(0, vector, KERNEL_CS);
+        }
+    }
+    report("an IST stack is taken again after its handler returned");
+
+    // Each refusal leaves the handler for good, and its mark with it: a trap
+    // from ring 3 is taken all the same, and clears it.
+    refused(2, 2);
+    taken(0, 2, USER_CS);
+    refused(1, 1);
+    taken(0, 1, USER_CS);
+    refused(18, 18);
+    taken(0, 18, USER_CS);
+    refused(8, 8);
+    taken(0, 8, USER_CS);
+    // Two vectors of one stack.
+    refused(2, 1);
+    // Vectors that have no IST stack do not look at the mark.
+    taken(0, 13, KERNEL_CS);
+    taken(0, 32, KERNEL_CS);
+    taken(0, 2, USER_CS);
+    taken(0, 2, KERNEL_CS);
+    report("a second trap from ring 0 on an IST stack in use is refused");
+}
+
 // GitHub issue #2710: the system call entry. harness.S enters it as
 // `syscall` does, with the number in rax, the return address in rcx and
 // RFLAGS in r11.
@@ -518,6 +627,7 @@ fn on_syscall(frame_sp: usize) -> usize {
     let step: Step = unsafe { expected.step };
     match step {
         Step::SwitchToKernel => { return other_frame(KERNEL_CS, KERNEL_SS); }
+        Step::Nest => { return frame_sp; }
         Step::ModifyUser => {}
         Step::ModifyKernel => {}
         Step::SwitchToUser => {}
@@ -629,6 +739,7 @@ fn app_main() {
     test_restore();
     test_gs_from_ring_0();
     test_gs_frames();
+    test_ist_stack();
     test_system_call();
     test_syscall5();
 }
