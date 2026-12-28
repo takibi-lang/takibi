@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3120 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3122 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 26 |
 | model | 55 |
 | test | 574 |
-| tooling | 674 |
+| tooling | 676 |
 | docs | 108 |
 | hardware | 14 |
 | other | 36 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 77 |
 | compiler-lint | 38 |
 | runtime-check | 11 |
-| test | 891 |
+| test | 892 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1791 |
+| review | 1792 |
 | design | 11 |
 
 ### Prevention rung
@@ -113,7 +113,7 @@ every total and trend below leaves them out.
 | model check | 70 |
 | build check | 866 |
 | test | 749 |
-| none | 666 |
+| none | 668 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 410 | 247 | 8 | 12 | 173 | 300 | 32 | 6 | 11 | 0 | 0 | 1199 |
+| 2026-12 | 410 | 247 | 8 | 12 | 173 | 302 | 32 | 6 | 11 | 0 | 0 | 1201 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 278 | 19 | 27 | 836 | 1 | 1199 |
+| 2026-12 | 14 | 22 | 2 | 279 | 19 | 27 | 837 | 1 | 1201 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 296 | 22 | 13 | 316 | 370 | 182 | 1199 |
+| 2026-12 | 296 | 22 | 13 | 316 | 370 | 184 | 1201 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1203,3 +1203,5 @@ every total and trend below leaves them out.
 | D6062 | 2026-12-28 | tooling | scripts/checkpoint_rebase.py records the model map restamp in one commit after the rebased branch, so an earlier commit that adds rows over functions that upstream changed fails make kernelbuild on its own | none | #833 |
 | D6200 | 2026-12-28 | compiler | the AMD64 row of the stac built-in was safe: any file could open SMAP's window on user pages with no unsafe, and nothing pairs it with clac | type system | #2755 |
 | D6201 | 2026-12-28 | worker-slip | first versions of temporary probes for the stac window: the unused function check hid every verdict, and a copied boot file named a symbol that the probe kernel did not define (no tree file) | none | #2755 |
+| D6260 | 2026-12-28 | tooling | the changes a received pull request must show the maintainer were a list of directory names, and the OpenCode settings directory was not added to it when OpenCode support was | none | #2404 |
+| D6261 | 2026-12-28 | tooling | the land judged 15612 lane CPU seconds against 15000 on a host loaded by parallel worktrees and refused a stack whose lanes were green; the queue blamed the prose branch of the stack | none | #2802 |
