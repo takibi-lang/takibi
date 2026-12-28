@@ -11,11 +11,13 @@ Two kinds of place are listed, each with where the mask starts:
 
   flush  a broadcast TLB invalidation that is reached with interrupts maybe
          masked. The place is the call into kernel/arch/*/mm/ from outside it
-         that leads to a `tlbi ...is`.
+         that leads to a `tlbi ...is`, and also a call inside that directory
+         under a mask that the code there took itself.
   wait   the acquire of a lock below the masking rank (< 40) whose holder may
          be flushing, or waiting for such a lock: the address space's maps
          lock, and the sleeping locks above it. A lock is told from another of
-         its class by the guard type that the acquire hands out.
+         its class by the guard type that the acquire hands out. A wrapper's
+         own acquire is listed where the wrapper masked around it.
 
 The list is scripts/irq_wait_sites.tsv. A place that is not in it is refused,
 and so is a row that no kernel shows any more, so the list only shrinks
@@ -27,7 +29,8 @@ mask guards. Both are "may" answers, joined over all paths, so a place can be
 listed that no execution reaches masked. What is not seen: assembly (the mask
 at each entry is the table below), a mask written to the interrupt controller
 with no effect word, an extern that returns masked and does not say masks_irq,
-whether an entry changed from absent to present (x86 needs no flush), and whether
+a wait that is neither a lock nor a flush (a loop on another CPU's word or
+tick), whether an entry changed from absent to present (x86 needs no flush), and whether
 another CPU can be there at all (boot).
 
 Usage: buildcheck_irq_wait.py <main.o.facts dir>...
@@ -172,9 +175,14 @@ class Program:
         found = []
         for call in self.calls:
             ranks = self.acquired(call["to"])
-            if not ranks or self.acquired(call["from"]):
+            if not ranks or min(rank for rank, _ in ranks) >= MASKING_RANK:
                 continue
-            if min(rank for rank, _ in ranks) >= MASKING_RANK:
+            # A wrapper's own acquire is answered at the calls of the wrapper,
+            # unless the wrapper masked interrupts itself, or its rank is one
+            # whose calls are not looked at.
+            outer = self.acquired(call["from"])
+            if (outer and min(rank for rank, _ in outer) < MASKING_RANK
+                    and "masked" not in words(call["state"])):
                 continue
             lock = self.lock_of(call)
             if not lock or lock & holding:
@@ -236,8 +244,11 @@ class Program:
         def arch(key):
             return bool(ARCH_MM.search(self.path(key)))
 
+        # A call inside kernel/arch/*/mm/ is a place of its own only where that
+        # code masked interrupts: otherwise the calls into it answer.
         places = [("flush", c) for c in self.calls
-                  if c["to"] in flushing and not arch(c["from"])
+                  if c["to"] in flushing
+                  and (not arch(c["from"]) or "masked" in words(c["state"]))
                   and (arch(c["to"]) or c["to"] in flush)]
         places += [("wait", c) for c in self.wait_calls(holding)]
 
@@ -318,6 +329,8 @@ def planted(calls, entries=("root_open_entry",), values=(), held=()):
         function("root_entry"), function("root_open_entry"),
         function("mm_change", path="kernel/arch/arm64/mm/mmu.tkb"),
         function("handler", "interrupt"),
+        function("maps_wrapper", "acquires_lock_30_maps", "Maps"),
+        function("masking_wrapper", "acquires_lock_40_outer", "Run"),
     ]
     rows += [{"kind": "call", "from": a, "to": b, "state": s, "guards": "-",
               "file": "-", "line": "1", "effects": "-"} for a, b, s in calls]
@@ -333,8 +346,9 @@ def controls():
     hold = [("Maps", "30", "flush_user"), ("Run", "40", "flush_user")]
     flush_under_maps = ("flush_user", "mm_change", "entry")
 
-    def found(calls, **kw):
-        rows, problems, _, _ = planted(calls + [change], held=hold, **kw).analyse()
+    def found(calls, change=change, **kw):
+        calls = calls if change is None else calls + [change]
+        rows, problems, _, _ = planted(calls, held=hold, **kw).analyse()
         return {(r[0], r[1].split(":")[-1], r[3].split(":")[-1]) for r in rows}, problems
 
     cases = [
@@ -360,6 +374,22 @@ def controls():
         ("an interrupt function is masked",
          [("handler", "maps_hold", "entry"), flush_under_maps], {},
          {("wait", "handler", "handler")}),
+        ("a mask taken inside arch/mm around its own flush",
+         [("flush_user", "mm_change", "-"),
+          ("mm_change", "tlbi_vae1is", "masked")],
+         {"change": None}, {("flush", "mm_change", "mm_change")}),
+        ("a mask taken inside a wrapper around its acquire",
+         [("maps_wrapper", "maps_hold", "masked"),
+          ("flush_user", "maps_wrapper", "-"), flush_under_maps], {},
+         {("wait", "maps_wrapper", "maps_wrapper")}),
+        ("an open acquire inside a wrapper is answered at the wrapper",
+         [("masker", "maps_wrapper", "masked"),
+          ("maps_wrapper", "maps_hold", "entry"), flush_under_maps], {},
+         {("wait", "masker", "masker")}),
+        ("a wrapper at the masking rank hides no wait below it",
+         [("masker", "masking_wrapper", "masked"),
+          ("masking_wrapper", "maps_hold", "entry"), flush_under_maps], {},
+         {("wait", "masking_wrapper", "masker")}),
     ]
     for label, calls, kw, expected in cases:
         rows, _ = found(calls, **kw)
