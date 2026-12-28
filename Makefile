@@ -460,7 +460,8 @@ LINUX_UNUSED_CHECK       := --external-entry main
 #   comments describe.
 # The invariant-stop fixture has its own --check-unused-file invocation.
 # KERNEL_UNUSED_NO_FUNCTIONS holds files the flag rejects outright, because
-# they define no Takibi function (_extern.tkb files are skipped by name).
+# they define no Takibi function (_extern.tkb files are skipped by name). The
+# same script refuses a listed file that defines one (#2810).
 KERNEL_ASM_ENTRIES := main kernel_secondary_main \
 	el1_exception_evidence_from_frame kernel_invariant_evidence kernel_mmu_init \
 	kernel_mmu_init_secondary kernel_idle_exit_reenter \
@@ -535,23 +536,22 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/drivers/virtio_device.tkb \
 	kernel/drivers/dma_fixed.tkb \
 	kernel/kernel/profile.tkb \
-	kernel/kernel/stack_symbols.tkb \
 	kernel/arch/arm64/arch.tkb \
 	kernel/tests/ext2/httpd_elf_shapes.tkb \
 	kernel/lib/diagnostic_event_ids.tkb \
-	kernel/lib/atomic_word.tkb \
 	kernel/arch/arm64/kernel/exception_frame.tkb \
 	kernel/arch/arm64/kernel/vector_table.tkb \
 	kernel/arch/arm64/kernel/debug_uart.tkb \
 	kernel/arch/arm64/kernel/console.tkb \
-	kernel/lib/execution_model.tkb \
-	kernel/lib/slotmap.tkb \
 	kernel/mm/user_fault_kind.tkb \
 	kernel/mm/user_protection.tkb \
 	kernel/drivers/video/framebuffer_answer.tkb \
-	kernel/arch/arm64/kernel/framebuffer.tkb \
-	kernel/net/netconfig.tkb
+	kernel/arch/arm64/kernel/framebuffer.tkb
 KERNEL_UNUSED_CHECKED := \
+	kernel/kernel/stack_symbols.tkb \
+	kernel/lib/atomic_word.tkb \
+	kernel/lib/execution_model.tkb \
+	kernel/net/netconfig.tkb \
 	kernel/drivers/video/framebuffer_absent.tkb \
 	kernel/arch/arm64/kernel/root_medium.tkb \
 	kernel/arch/arm64/boot/cpu.tkb \

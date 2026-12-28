@@ -16,6 +16,12 @@ KERNEL_UNUSED_NO_FUNCTIONS; `_extern.tkb` files are skipped by name. A listed
 file the target no longer compiles is also refused, so the lists cannot keep
 names that stopped meaning anything.
 
+GitHub issue #2810: a file in KERNEL_UNUSED_NO_FUNCTIONS must define no
+function. The compiler's own list of the functions that the source defines,
+source-signatures.tsv beside the depfile, says which file defines one, so a
+function added to such a file is refused instead of never being checked. The
+controls at the end of each run plant such a function and require the refusal.
+
 Usage: buildcheck_kernel_unused_coverage.py qemu|rpi5 DEPFILE
 """
 
@@ -52,6 +58,59 @@ def compiled(depfile: Path) -> set[str]:
     return result
 
 
+def defining_files(table: Path) -> set[str]:
+    """The files that define a function, from the compiler's source list."""
+    lines = table.read_text(encoding="utf-8").splitlines()
+    if not lines or lines[0].split("\t")[:3] != ["file", "line", "name"]:
+        raise SystemExit(f"FAIL kernel-unused-coverage: {table} has not the "
+                         "columns file, line, name")
+    files = {line.split("\t")[0] for line in lines[1:]}
+    if not files:
+        raise SystemExit(f"FAIL kernel-unused-coverage: {table} names no function")
+    return files
+
+
+def judge(target: str, units: set[str], lists: dict[str, set[str]],
+          defining: set[str]) -> list[str]:
+    checked = lists["checked"]
+    exempt = lists["exempt"]
+    no_functions = lists["no_functions"]
+    problems = []
+    for path in sorted(units - checked - lists["elsewhere"] - exempt - no_functions):
+        problems.append(f"{path} is compiled into the {target} kernel and is in "
+                        "no list: check it, or say in the Makefile why not")
+    for path in sorted(checked - units):
+        problems.append(f"{path} is listed as checked for {target} but that "
+                        "kernel does not compile it")
+    for path in sorted(checked & (exempt | no_functions)):
+        problems.append(f"{path} is both checked and exempt")
+    for path in sorted(no_functions & defining):
+        problems.append(f"{path} is in KERNEL_UNUSED_NO_FUNCTIONS and defines a "
+                        "function: move it to a KERNEL_UNUSED_CHECKED list")
+    return problems
+
+
+def controls(target: str, units: set[str], lists: dict[str, set[str]],
+             defining: set[str]) -> int:
+    """Each planted error must add its own refusal to the real inputs."""
+    listed = sorted(lists["no_functions"] & units)
+    if not listed:
+        raise SystemExit("FAIL kernel-unused-coverage: no file of "
+                         "KERNEL_UNUSED_NO_FUNCTIONS to plant a function in")
+    planted = [
+        ("a function in a file that is listed as defining none",
+         judge(target, units, lists, defining | {listed[0]}),
+         f"{listed[0]} is in KERNEL_UNUSED_NO_FUNCTIONS and defines a function"),
+        ("a compiled file in no list",
+         judge(target, units | {"kernel/planted.tkb"}, lists, defining),
+         "kernel/planted.tkb is compiled into"),
+    ]
+    for name, problems, expected in planted:
+        if not any(problem.startswith(expected) for problem in problems):
+            raise SystemExit(f"FAIL kernel-unused-coverage: control passed: {name}")
+    return len(planted)
+
+
 def main() -> int:
     if len(sys.argv) != 3 or sys.argv[1] not in ("qemu", "rpi5"):
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
@@ -64,28 +123,26 @@ def main() -> int:
     elsewhere = makefile_list(makefile, f"KERNEL_UNUSED_CHECKED_{other.upper()}")
     exempt = makefile_list(makefile, "KERNEL_UNUSED_EXEMPT")
     no_functions = makefile_list(makefile, "KERNEL_UNUSED_NO_FUNCTIONS")
-    units = {path for path in compiled(Path(sys.argv[2]))
+    depfile = Path(sys.argv[2])
+    units = {path for path in compiled(depfile)
              if not path.endswith("_extern.tkb")}
+    defining = defining_files(depfile.parent / "source-signatures.tsv")
+    lists = {"checked": checked, "elsewhere": elsewhere, "exempt": exempt,
+             "no_functions": no_functions}
 
-    problems = []
-    for path in sorted(units - checked - elsewhere - exempt - no_functions):
-        problems.append(f"{path} is compiled into the {target} kernel and is in "
-                        "no list: check it, or say in the Makefile why not")
-    for path in sorted(checked - units):
-        problems.append(f"{path} is listed as checked for {target} but that "
-                        "kernel does not compile it")
-    for path in sorted(checked & (exempt | no_functions)):
-        problems.append(f"{path} is both checked and exempt")
+    problems = judge(target, units, lists, defining)
     if problems:
         for problem in problems:
             print(f"ERROR kernel-unused-coverage: {problem}")
         print(f"FAIL kernel-unused-coverage: {target}")
         return 1
+    refused = controls(target, units, lists, defining)
     report_pass("kernel-unused-coverage",
                 f"{target}: all {len(units)} compiled kernel files are checked "
                 f"for unused functions here ({len(units & checked)}), on the "
                 f"other target ({len(units & elsewhere)}), or exempt for a "
-                "stated reason",
+                f"stated reason; {len(units & no_functions)} define no "
+                f"function; {refused} controls rejected",
                 files=len(units), checked=len(units & checked))
     return 0
 

@@ -17,7 +17,6 @@ use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/diagnostic_ring.tkb";
 use "kernel/lib/tick_wheel.tkb";
-use "kernel/lib/slotmap.tkb";
 use "kernel/lib/freelist.tkb";
 use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/process_test_evidence.tkb";
