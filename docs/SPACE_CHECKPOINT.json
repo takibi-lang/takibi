@@ -2,8 +2,8 @@
   "date": "2026-12-28",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "9517dca4082fba0b792719a3ca6885a4933505a60c7c29754d7135945f20602b",
-  "workload": "Reuse for D6400 (#2135): the only production source change is a refusal of the borrow checker (lib/ir_borrow.ml). The allocated sections of kernel.elf and kernel-production.elf for QEMU are byte-identical to origin/main 68a1ebafb.",
+  "source_sha256": "a118a9a378e26d6b59709b09dd2a6c5db06763bc13330bf7687e04f71e3fe108",
+  "workload": "Reuse for #2810: the only production source change removes an unused `use` in kernel/kernel/process.tkb. The allocated sections of kernel.elf and kernel-production.elf for QEMU are byte-identical to origin/main 42ae67dc7, which the later commit of #2737 (build check only) does not change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],

@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3129 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3130 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 26 |
 | model | 55 |
 | test | 574 |
-| tooling | 679 |
+| tooling | 680 |
 | docs | 108 |
 | hardware | 14 |
 | other | 36 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 893 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1798 |
+| review | 1799 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 566 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 868 |
+| build check | 869 |
 | test | 750 |
 | none | 668 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 414 | 247 | 8 | 12 | 173 | 305 | 32 | 6 | 11 | 0 | 0 | 1208 |
+| 2026-12 | 414 | 247 | 8 | 12 | 173 | 306 | 32 | 6 | 11 | 0 | 0 | 1209 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 280 | 19 | 27 | 843 | 1 | 1208 |
+| 2026-12 | 14 | 22 | 2 | 280 | 19 | 27 | 844 | 1 | 1209 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 300 | 22 | 13 | 318 | 371 | 184 | 1208 |
+| 2026-12 | 300 | 22 | 13 | 319 | 371 | 184 | 1209 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1210,5 +1210,6 @@ every total and trend below leaves them out.
 | D6400 | 2026-12-28 | compiler | The borrow list marked a slice as taken from a global only when the loaded value was a slice itself: a struct that holds a slice, copied from a global or out of a guarded field, gave the slice unmarked, so a write through it compiled beside a borrow of the same memory | type system | #2135 |
 | D6401 | 2026-12-28 | compiler | A value loaded from a guarded field kept 'under a guard' for what its pointer or slice refers to, so a shared borrow of that memory was passed over, though the guard does not protect it | type system | #2135 |
 | D6402 | 2026-12-28 | tooling | check_uart_break_path.py parsed every script and ran at its CPU budget as a fast-gate member, so make allbuild failed once under host load | test | #51 |
+| D6460 | 2026-12-28 | tooling | five kernel files listed in KERNEL_UNUSED_NO_FUNCTIONS defined functions, so the unused-function check never judged them | build check | #2810 |
 | D6480 | 2026-12-28 | tooling | the irq-wait list skipped every call made inside kernel/arch/*/mm/, so a mask that arch/mm took itself around a broadcast TLB invalidation was accepted | build check | #2737 |
 | D6481 | 2026-12-28 | tooling | the irq-wait list skipped the acquire inside a function that declares an acquisition, so a wrapper that masked around the maps lock hid the wait | build check | #2737 |
