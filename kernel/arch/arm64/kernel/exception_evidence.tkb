@@ -3859,8 +3859,9 @@ private fn crash_snapshot_put_page_owner(what: []const u8, address: usize,
     ddb_puts(bs" -> ");
     ddb_put_hex(physical);
     ddb_puts(bs") is ");
+    let mapped: usize = phys_to_kernel(physical as PhysAddr);
     // Only printed.
-    ddb_puts(unsafe { page_owner_description_reporter(phys_to_kernel(physical as PhysAddr)) });
+    ddb_puts(unsafe { page_owner_description_reporter(mapped) });
     ddb_puts(bs"\n");
 }
 

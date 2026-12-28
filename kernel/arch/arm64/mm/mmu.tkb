@@ -64,7 +64,8 @@ private unsafe fn mmu_table_clear(base: usize) {
 // Unsafe: the caller shows that `l3_physical` is a live leaf table.
 unsafe fn mmu_pte_read(l3_physical: PhysAddr, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize {
     // The caller's condition, passed on.
-    return unsafe { mmu_table_entry_read(phys_to_kernel(l3_physical), index) };
+    let l3: usize = phys_to_kernel(l3_physical);
+    return unsafe { mmu_table_entry_read(l3, index) };
 }
 
 private fn mmu_tlb_invalidate(asid: usize, va: usize) {
@@ -122,8 +123,9 @@ inline unsafe fn mmu_pte_update(l3_physical: PhysAddr,
         value: usize @ descriptor, asid: usize,
         permit: sink LeafInstall[root_storage, root_address, root_generation, page, descriptor])
         !{changes_witness_CowMappingLoan} {
+    let l3: usize = phys_to_kernel(l3_physical);
     // The caller's condition, passed on.
-    unsafe { mmu_pte_update_resolved(phys_to_kernel(l3_physical), virtual_page, value, asid); }
+    unsafe { mmu_pte_update_resolved(l3, virtual_page, value, asid); }
 }
 
 // Unsafe: as mmu_pte_update.
@@ -173,14 +175,16 @@ unsafe fn mmu_pte_reprotect(l3_physical: PhysAddr, index: {0..<MMU_TABLE_ENTRY_C
 // Unsafe: the caller shows that `l3_physical` is a live leaf table whose entries
 // are all clear on every core, or whose root no core uses.
 unsafe fn mmu_clear_user_table(l3_physical: PhysAddr) !{changes_witness_CowMappingLoan} {
+    let l3: usize = phys_to_kernel(l3_physical);
     // The caller's condition, passed on.
-    unsafe { mmu_table_clear(phys_to_kernel(l3_physical)); }
+    unsafe { mmu_table_clear(l3); }
 }
 
 // Unsafe: the caller shows that `l2_physical` is the live branch table of a root.
 unsafe fn mmu_user_leaf_physical(l2_physical: PhysAddr, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> PhysAddr {
+    let l2: usize = phys_to_kernel(l2_physical);
     // The caller's condition, passed on.
-    let entry: usize = unsafe { mmu_table_entry_read(phys_to_kernel(l2_physical), l2_index) };
+    let entry: usize = unsafe { mmu_table_entry_read(l2, l2_index) };
     if ((entry & 3) != 3) { return PhysAddr::None; }
     return (entry & 0x0000FFFFFFFFF000) as PhysAddr;
 }
@@ -195,8 +199,9 @@ inline unsafe fn mmu_user_leaf_install(
         l3: borrow PageOwner[page]) -> PhysAddr
         requires init(page_bytes(l3)[0..<PAGE_SIZE]) {
     let l3_physical: PhysAddr = page_physical_address(l3);
+    let l2: usize = phys_to_kernel(l2_physical);
     // The caller's branch table; `l3` is initialized.
-    unsafe { mmu_table_entry_write(phys_to_kernel(l2_physical), l2_index, (l3_physical as usize) | 3); }
+    unsafe { mmu_table_entry_write(l2, l2_index, (l3_physical as usize) | 3); }
     dsb_ishst();
     return l3_physical;
 }
@@ -204,8 +209,9 @@ inline unsafe fn mmu_user_leaf_install(
 // Unsafe: the caller shows that `l2_physical` is the live branch table of a root,
 // and keeps the leaf table until the number of that root is invalidated.
 unsafe fn mmu_user_leaf_remove(l2_physical: PhysAddr, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) !{changes_witness_CowMappingLoan} {
+    let l2: usize = phys_to_kernel(l2_physical);
     // The caller's condition, passed on.
-    unsafe { mmu_table_entry_write(phys_to_kernel(l2_physical), l2_index, 0); }
+    unsafe { mmu_table_entry_write(l2, l2_index, 0); }
     dsb_ishst();
 }
 
@@ -474,8 +480,9 @@ fn mmu_process_stack_release(run: sink StackBacking[run_id]) {
         let l3: usize = unsafe { mmu_process_stack_l3(va) };
         // The table that is linked for the slot, whose stack ends here.
         if (l3 != 0 && unsafe { mmu_process_stack_remove(va, l3) }) {
+            let table: PhysAddr = kernel_to_phys(l3);
             // The table that was just removed, which the arena held.
-            unsafe { page_transferred_release_physical(kernel_to_phys(l3)); }
+            unsafe { page_transferred_release_physical(table); }
         }
     }
     page_stack_backing_free(run);

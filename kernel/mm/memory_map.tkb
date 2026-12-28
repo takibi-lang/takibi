@@ -43,8 +43,9 @@ fn memory_map_pool_record_unlocked(g: borrow LockedCellUnlocked[&boot_page_pool_
 // the live DTB and of the bootstrap pages in use. Minted once, at boot.
 // Unsafe: the caller shows that.
 unsafe fn memory_map_metadata_bytes(base: PhysAddr, span: usize) -> RegionBytes {
+    let address: usize = phys_to_kernel(base);
     // The caller's condition, passed on.
-    return unsafe { region_bytes_assume(phys_to_kernel(base), span) };
+    return unsafe { region_bytes_assume(address, span) };
 }
 
 // No bytes at all, for an empty array (the page allocator's places before
@@ -87,9 +88,9 @@ unsafe fn memory_map_frames(base: PhysAddr, count: usize) -> RegionTyped(PageFra
 unsafe fn memory_map_copy_managed_page(
         source: borrow CowMappingLoan[slot, backing, table, index, pte],
         descriptor: usize @ pte, destination: borrow PageOwner[page]) {
-    let source: usize = phys_to_kernel(user_pte_physical(descriptor));
+    let from: usize = phys_to_kernel(user_pte_physical(descriptor));
     static_assert(PAGE_SIZE == 4096, "the managed copy covers one page");
-    let source_base: *u8 = unsafe { source as *u8 };
+    let source_base: *u8 = unsafe { from as *u8 };
     unsafe {
         slice_copy(page_bytes(destination), source_base[0..<4096]);
     }
