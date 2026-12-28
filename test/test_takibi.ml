@@ -35259,6 +35259,53 @@ fn check() {
           pairg207_combine(&p1, &p2);
         }");
 
+  (* GitHub issue #2128: a local's type ends with its statement list.  Each
+     case has a same-named binding that is out of scope, or hidden, where the
+     generic call takes its type argument. *)
+  Alcotest.test_case
+    "a block's local ends with the block (#2128)" `Quick
+    (fun () ->
+       ignore (infer
+         {|fn gid2128(T: type, x: T) -> T { return x; }
+fn f() -> u64 { let x: u64 = 1; let mut n: u64 = 0;
+  { let x: u8 = 3; n = x as u64; }
+  return gid2128(x) + n; }|}));
+
+  Alcotest.test_case
+    "a branch's local ends with the branch (#2128)" `Quick
+    (fun () ->
+       ignore (infer
+         {|fn gid2128(T: type, x: T) -> T { return x; }
+fn f(x: u64, c: bool) -> u64 {
+  if (c) { let x: u8 = 3; return x as u64; }
+  return gid2128(x); }|}));
+
+  Alcotest.test_case
+    "a loop body's local ends with the body (#2128)" `Quick
+    (fun () ->
+       ignore (infer
+         {|fn gid2128(T: type, x: T) -> T { return x; }
+fn f() -> u64 { let x: u64 = 1;
+  for i: usize in 0..<2 { let x: u8 = 3; }
+  return gid2128(x); }|}));
+
+  Alcotest.test_case
+    "a loop counter has its own type, not an outer one (#2128)" `Quick
+    (fun () ->
+       ignore (infer
+         {|fn gid2128(T: type, x: T) -> T { return x; }
+fn f() -> u8 { let i: u64 = 0; let mut y: u8 = 0;
+  for i: u8 in 0..<2 { y = gid2128(i); }
+  return y; }|}));
+
+  Alcotest.test_case
+    "a tuple name does not take an outer binding's type (#2128)" `Quick
+    (expect_type_error "cannot infer type parameter 'T'"
+       {|fn gid2128(T: type, x: T) -> T { return x; }
+fn pair2128() -> (u8, u8) { return (1, 2); }
+fn f() -> u8 { let a: u64 = 0;
+  { let (a, b) = pair2128(); return gid2128(a); } }|});
+
   (* -- Const generics follow-up to GitHub issue #207: `generic struct
      Name(T: type, N: usize)`, a plain integer VALUE parameter monomorphized
      exactly like a type parameter is. Motivated by
