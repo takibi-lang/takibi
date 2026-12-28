@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3111 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3115 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 424 |
+| class `worker-slip` (a slip in a worker's own procedure) | 426 |
 | class `not-a-defect` (the row records no defect) | 84 |
-| `duplicate_of` set (a later copy of an earlier row) | 170 |
+| `duplicate_of` set (a later copy of an earlier row) | 171 |
 
 ## Totals
 
@@ -79,11 +79,11 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 661 |
-| kernel | 795 |
+| compiler | 662 |
+| kernel | 796 |
 | linux_user | 26 |
 | model | 55 |
-| test | 575 |
+| test | 574 |
 | tooling | 672 |
 | docs | 108 |
 | hardware | 14 |
@@ -98,22 +98,22 @@ every total and trend below leaves them out.
 | type-error | 77 |
 | compiler-lint | 38 |
 | runtime-check | 11 |
-| test | 891 |
+| test | 890 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1787 |
+| review | 1789 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 558 |
+| type system | 561 |
 | compiler lint | 33 |
 | model check | 70 |
 | build check | 866 |
 | test | 749 |
-| none | 666 |
+| none | 664 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 408 | 246 | 8 | 12 | 174 | 298 | 32 | 6 | 11 | 0 | 0 | 1195 |
+| 2026-12 | 409 | 247 | 8 | 12 | 173 | 298 | 32 | 6 | 11 | 0 | 0 | 1196 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 278 | 19 | 27 | 832 | 1 | 1195 |
+| 2026-12 | 14 | 22 | 2 | 277 | 19 | 27 | 834 | 1 | 1196 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 292 | 22 | 13 | 316 | 370 | 182 | 1195 |
+| 2026-12 | 295 | 22 | 13 | 316 | 370 | 180 | 1196 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1153,7 +1153,7 @@ every total and trend below leaves them out.
 | D5847 | 2026-12-28 | test | slowcheck_qemu_vcpu_schedstat.py gives its stand-in process 0.7s of life, and on a loaded host the sampler's first look came at 0.885s, so it took no sample | none | #1946 |
 | D5848 | 2026-12-28 | test | slowcheck_worker_lane_timing.sh holds its planted land lease for 2s and expects a wait of 1s or more, and on a loaded host the waiter started late and waited 0.3s | none | #1879 |
 | D5849 | 2026-12-28 | compiler | requires_irq_unmasked did not see a mask taken through mutex_irq_save: the saved state leaves the mask guard as a plain usize, so the walk recorded no save and no mask, and a back-off under it was accepted | test | #2737 |
-| D5850 | 2026-12-28 | compiler | requires_irq_unmasked does not read masks_irq on an extern fn, against SPEC, so a back-off after a context switch that resumes masked is accepted | none | #2737,#2740 |
+| D5850 | 2026-12-28 | compiler | requires_irq_unmasked does not read masks_irq on an extern fn, against SPEC, so a back-off after a context switch that resumes masked is accepted | type system | #2737,#2740 |
 | D5851 | 2026-12-28 | worker-slip | a bare dune build in a nested worktree took the main checkout as its root and did not know the target | none | #2737 |
 | D5852 | 2026-12-28 | test | the new irqmask.tsv command-line test compiled its AArch64 program for the suite's default target, which the riscv32 rerun of the suite changes | test | #2737 |
 | D5853 | 2026-12-28 | tooling | preflight_kernel_file.py asks a KERNEL_UNUSED_* row of the Makefile for a kernel/lib file that no kernel image compiles, for which buildcheck_kernel_unused_coverage.py would refuse such a row as stale | none | #2709 |
@@ -1194,3 +1194,7 @@ every total and trend below leaves them out.
 | D5888 | 2026-12-28 | kernel | rt_sigtimedwait did not drop SIGKILL and SIGSTOP from its set: a thread waiting on a filled set could take the SIGKILL that exit_group marks it with, or one sent to the process, between the termination check of the syscall entry and the take, and the leader then waits for that thread for ever | test | #2141 |
 | D5889 | 2026-12-28 | model | the Wait4Block row of the model README said the run lock is dropped after Blocked is published; kernel_process_block_current drops it before | build check | #2141 |
 | D5890 | 2026-12-28 | worker-slip | a scripted edit put the state table of ThreadGroupExit into the WorldStopRetry section, because the section it aimed at has no Properties line | build check | #2141 |
+| D5891 | 2026-12-28 | kernel | close_depart_idle returns with IRQs masked and did not say masks_irq, so the mask walk and the irq-wait list did not see the flushes of the close landing | type system | #2740,#2738 |
+| D5892 | 2026-12-28 | worker-slip | an edit script stopped on its own assertion and the commands on the following lines built the partly edited tree | none | #2740 |
+| D5893 | 2026-12-28 | worker-slip | a new inline wrapper around an extern call was taken to be inlined in every build; a -g build keeps its call and the linked asm check refused the debug kernel | build check | #2740 |
+| D5894 | 2026-12-28 | compiler | irq_masking_guard on an extern fn was accepted and ignored, so a back-off while its guard was held compiled | type system | #2740 |
