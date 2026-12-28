@@ -4886,3 +4886,25 @@ The riscv32 images were not built for size again (the #2803 review).
 
 Assessment: adopted, as each branch's review says. The stack row and the
 frame of the command line buffer wait for the maintainer (#2672).
+
+## 2026-12-28 #2672, #2701, #2803, #2711: the items the joined AMD64 line waited for
+
+The command line in pieces, the narrow entry names, `cpu_id` and ring 3's
+selectors, against the second join (1b1bdb0c4). No workload was run.
+
+No arm64 image compiles a changed file: none of the changed `.tkb` files has
+a signature in either kernel's facts.
+
+The AMD64 boot image (`llvm-size-20 -A` and `llvm-nm-20 -S` of its
+`kernel.elf`, both built with the frame and stack checks' failure ignored):
+the text, rodata and BSS sections are unchanged (45,056, 8,192 and 716,800
+bytes), the text symbols grow by 180 bytes, and the GDT by 16 bytes (64 to
+80), inside the same pages. The boot stack no longer holds the 2,048-byte
+command line: the deepest static path is 3,216 bytes, where the join's was
+4,544. `cpu_id`'s 256 bytes of CPU blocks are in the entry test image alone:
+the boot image does not compile `boot/cpu.tkb`.
+
+Assessment: adopted. The stack depth row (288 + 256 bytes) still refuses the
+image: `amd64_boot_main`'s own frame is 2,016 bytes, of which the memory map,
+the hardware description and the platform record are 1,832. It waits for the
+maintainer (#2672).
