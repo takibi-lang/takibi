@@ -37,6 +37,12 @@ fn mmu_process_stack_release(run: sink StackBacking[run_id]);
 
 private let mut kernel_stack_arena: SpinLock;
 
+// Stacks retired, and stacks given back after their flush. Both only grow. A
+// RetiredStack is made and ended only in this file, so the two differ from
+// before one exists until its pages are back.
+private let mut kernel_stack_retired_count: AtomicWord;
+private let mut kernel_stack_flushed_count: AtomicWord;
+
 // A kernel stack that nothing runs on any more, still mapped.
 linear struct RetiredStack[anchor: usize] {
     private backing: StackBacking[anchor];
@@ -57,7 +63,16 @@ fn kernel_stack_arena_unlock(guard: sink SpinLockGuard[&kernel_stack_arena]) {
     spinlock_release(guard, &kernel_stack_arena);
 }
 
+// Whether a retired stack is not yet given back.
+fn kernel_stack_retired_owed() -> bool {
+    return atomic_word_load(&kernel_stack_retired_count) !=
+        atomic_word_load(&kernel_stack_flushed_count);
+}
+
+// Counted here, before the caller can tell anything that would let another
+// CPU believe the stack is given back.
 fn kernel_stack_retire(run: sink StackBacking[anchor]) -> RetiredStack[anchor] {
+    atomic_word_fetch_add(&kernel_stack_retired_count, 1);
     let mut retired: RetiredStack[anchor] = { run };
     return retired;
 }
@@ -68,4 +83,5 @@ fn kernel_stack_retired_flush(
         arena: borrow SpinLockGuard[&kernel_stack_arena]) !{requires_irq_unmasked} {
     let backing = field_take(run.backing);
     mmu_process_stack_release(backing);
+    atomic_word_fetch_add(&kernel_stack_flushed_count, 1);
 }

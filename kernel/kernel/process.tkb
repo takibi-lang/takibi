@@ -427,6 +427,9 @@ struct ProcessRecord {
     // is on the retiring queue until a drain takes it.
     private retired: Place(exists run: usize. RetiredStack[run])
         guarded_by(scheduled_process_run_lock);
+    // Set in the record that was made to hold `retired`, so that a handle of
+    // the removed process does not count that record as a later occupant.
+    private retired_host: bool guarded_by(scheduled_process_pool);
     // GitHub issue #392: this process's fd context, as the pooled slot
     // address and the occupant generation that says the slot is still
     // ours. 0 means none yet.
@@ -510,13 +513,43 @@ private fn process_pool_held_at(slot: usize) -> RegionHeld(ProcessRecord) {
     return held;
 }
 
+// Marks the record that will hold a removed process's stack (#2738). The
+// caller has held the slot under this same hold of the pool lock.
+private fn process_pool_mark_retired_host(
+        guard: borrow RegionPoolGuard(ProcessRecord)[&scheduled_process_pool],
+        held: RegionHeld(ProcessRecord)) {
+    match region_probe_held(guard, held) {
+        RegionHeldProbe(ProcessRecord)::Stale => {}
+        RegionHeldProbe(ProcessRecord)::Held(slot_view) => {
+            guarded_ref(guard, region_held_record(slot_view).retired_host) = true;
+            region_held_view_drop(slot_view);
+        }
+    }
+}
+
+private fn process_pool_is_retired_host(
+        guard: borrow RegionPoolGuard(ProcessRecord)[&scheduled_process_pool],
+        held: RegionHeld(ProcessRecord)) -> bool {
+    let mut host: bool = false;
+    match region_probe_held(guard, held) {
+        RegionHeldProbe(ProcessRecord)::Stale => {}
+        RegionHeldProbe(ProcessRecord)::Held(slot_view) => {
+            host = guarded_ref(guard, region_held_record(slot_view).retired_host);
+            region_held_view_drop(slot_view);
+        }
+    }
+    return host;
+}
+
 // Whether a reference still names the record it was made for. A slot now
-// Held by a later occupant is counted as a recycled read.
+// Held by a later occupant is counted as a recycled read. A record that only
+// holds a removed process's stack is no occupant: the slot reads as free.
 private fn process_pool_matches(held: RegionHeld(ProcessRecord)) -> bool {
     let guard = process_pool_lock();
     let mut now: RegionHeld(ProcessRecord) = region_held_at(guard, region_held_address(held));
     let same: bool = region_held_equal(now, held);
-    if (same == false && region_held_address(now) != 0) {
+    if (same == false && region_held_address(now) != 0 &&
+        process_pool_is_retired_host(guard, now) == false) {
         atomic_word_fetch_add(&scheduled_process_recycled_reads, 1);
     }
     process_pool_unlock(guard);
@@ -3577,6 +3610,7 @@ private fn scheduled_process_slot_remove(
                             region_slot_zero(free_slot);
                             let mut host: RegionHeld(ProcessRecord) =
                                 region_hold(pool_guard, free_slot);
+                            process_pool_mark_retired_host(pool_guard, host);
                             atomic_word_fetch_add(&scheduled_process_retired_hosts, 1);
                             process_pool_unlock(pool_guard);
                             scheduled_process_retired_stack_list(
@@ -3605,6 +3639,10 @@ private fn scheduled_process_retire_displaced(
         -> Place(exists run: usize. RetiredStack[run]) {
     match displaced {
         Place::Empty => { return Place::Empty; }
+        // Retiring counts the stack as owed. The caller does this before it
+        // gives the record back and holds the run lock until the stack is
+        // listed: a drain that follows whoever saw the record gone sees one
+        // owed, and its take waits on that lock for the listing.
         Place::Full(run) => { return Place::Full(kernel_stack_retire(run)); }
     }
 }
@@ -3665,15 +3703,9 @@ private fn scheduled_process_exchange_spare_run(
 // lock, and left out of scheduled_process_pool_live_count.
 private let mut scheduled_process_retired_hosts: AtomicWord;
 
-// Stacks listed, under the run lock, and stacks given back after their flush,
-// under the arena lock. Both only grow; they differ while one is owed.
-private let mut scheduled_process_stacks_listed: AtomicWord;
-private let mut scheduled_process_stacks_flushed: AtomicWord;
-
 // A cheap look for a drain point.
 fn kernel_process_retired_stacks_pending() -> bool {
-    return atomic_word_load(&scheduled_process_stacks_listed) !=
-        atomic_word_load(&scheduled_process_stacks_flushed);
+    return kernel_stack_retired_owed();
 }
 
 private fn scheduled_process_retired_stack_list(
@@ -3684,7 +3716,6 @@ private fn scheduled_process_retired_stack_list(
     let previous: Place(exists run: usize. RetiredStack[run]) = place_put(
         guard, record.retired, retired);
     process_queue_append(guard, PROCESS_RETIRED_QUEUE, PROCESS_LANE_STATE, host);
-    atomic_word_fetch_add(&scheduled_process_stacks_listed, 1);
     match previous {
         Place::Empty => {}
         Place::Full(other) => { kernel_invariant_stop(); }
@@ -3741,7 +3772,6 @@ fn kernel_process_retired_stacks_drain() !{requires_irq_unmasked} {
             Place::Empty => {}
             Place::Full(retired) => {
                 kernel_stack_retired_flush(retired, arena);
-                atomic_word_fetch_add(&scheduled_process_stacks_flushed, 1);
             }
         }
         kernel_stack_arena_unlock(arena);
