@@ -35,6 +35,20 @@
 (*              have this fence.                                           *)
 (*   nopublish  the notifier's event may be seen before its predicate      *)
 (*   setsie     the wait ends with SIE set, whatever it found              *)
+(*                                                                         *)
+(* GitHub issue #2700: the same design on AMD64 (section 3 of the note),   *)
+(* with HLT. SIE stands for IF, "wfi" for the step that sleeps and SSIP    *)
+(* for a fixed-vector IPI. hlt differs from wfi: a pending interrupt does  *)
+(* not end it while IF is clear, so the wait sets IF and halts by the one  *)
+(* pair `sti; hlt`, between which the CPU takes no interrupt. It ends when *)
+(* an interrupt is taken, or for no reason ("Wake"), and the wait clears   *)
+(* IF again ("Remask"). A caller waits with IF set; the compiler refuses   *)
+(* any other (requires_irq_unmasked). The AMD64 kernel has one CPU and     *)
+(* builds only the "local" part: no sleeping word, fence or IPI            *)
+(* (kernel/arch/amd64/kernel/event_wait.tkb); "remote" checks the design   *)
+(* that a second CPU needs.                                                *)
+(*   hltsplit   sti and hlt are two steps: an interrupt taken between them *)
+(*              is over when the CPU halts                                 *)
 (***************************************************************************)
 EXTENDS Integers
 
@@ -52,7 +66,11 @@ CONSTANTS
     \* @type: Bool;
     PUBLISH_FENCE,
     \* @type: Bool;
-    RESTORE
+    RESTORE,
+    \* @type: Bool;
+    HLT,        \* the AMD64 sleep
+    \* @type: Bool;
+    SPLIT       \* its sti and hlt as two steps
 
 VARIABLES
     \* @type: Str -> Int;
@@ -96,6 +114,7 @@ Init ==
     /\ target \in {"local", "remote"}
     /\ pc = "check" /\ hpc = "none" /\ npc = "pred"
     /\ sie \in BOOLEAN /\ entrySie = sie
+    /\ HLT => sie
     /\ ev = 0 /\ ssip = FALSE /\ irq = "no" /\ stops = 0
 
 \* The waiter runs only outside its trap handler.
@@ -139,10 +158,47 @@ Branch ==
 \* A pending interrupt ends wfi whatever SIE says; so may nothing at all.
 \* The invariant looks at the hart while it is still here.
 Wfi ==
+    /\ ~HLT
     /\ hpc = "none" /\ pc = "wfi"
     /\ pc' = "awake"
     /\ UNCHANGED <<mem, wbuf, nbuf, target, hpc, npc, sie, entrySie, ev,
                    ssip, irq, stops>>
+
+\* AMD64. `sti; hlt`: IF is set and the CPU halts in one step.
+StiHlt ==
+    /\ HLT /\ ~SPLIT
+    /\ hpc = "none" /\ pc = "wfi"
+    /\ sie' = TRUE /\ pc' = "halted"
+    /\ UNCHANGED <<mem, wbuf, nbuf, target, hpc, npc, entrySie, ev, ssip,
+                   irq, stops>>
+
+\* hltsplit: two steps.
+Sti ==
+    /\ HLT /\ SPLIT
+    /\ hpc = "none" /\ pc = "wfi"
+    /\ sie' = TRUE /\ pc' = "hlt"
+    /\ UNCHANGED <<mem, wbuf, nbuf, target, hpc, npc, entrySie, ev, ssip,
+                   irq, stops>>
+
+Hlt ==
+    /\ hpc = "none" /\ pc = "hlt"
+    /\ pc' = "halted"
+    /\ UNCHANGED <<mem, wbuf, nbuf, target, hpc, npc, sie, entrySie, ev,
+                   ssip, irq, stops>>
+
+\* The halt ends with no interrupt of this model (an SMI).
+Wake ==
+    /\ hpc = "none" /\ pc = "halted"
+    /\ pc' = "woken"
+    /\ UNCHANGED <<mem, wbuf, nbuf, target, hpc, npc, sie, entrySie, ev,
+                   ssip, irq, stops>>
+
+\* The wait clears IF again before it clears its words.
+Remask ==
+    /\ hpc = "none" /\ pc = "woken"
+    /\ sie' = FALSE /\ pc' = "awake"
+    /\ UNCHANGED <<mem, wbuf, nbuf, target, hpc, npc, entrySie, ev, ssip,
+                   irq, stops>>
 
 ClearSleeping ==
     /\ hpc = "none" /\ pc = "awake"
@@ -181,11 +237,13 @@ TrapSswi ==
     /\ UNCHANGED <<mem, wbuf, nbuf, target, pc, npc, sie, entrySie, ev, irq,
                    stops>>
 
+\* A trap taken in the halt ends it: the return goes on after the hlt.
 TrapReturn ==
     /\ hpc # "none"
     /\ hpc' = "none"
     /\ wbuf' = IF TRAP_SETS THEN [wbuf EXCEPT !["event"] = 1] ELSE wbuf
-    /\ UNCHANGED <<mem, nbuf, target, pc, npc, sie, entrySie, ev, ssip, irq,
+    /\ pc' = IF pc = "halted" THEN "woken" ELSE pc
+    /\ UNCHANGED <<mem, nbuf, target, npc, sie, entrySie, ev, ssip, irq,
                    stops>>
 
 IrqArrives ==
@@ -246,6 +304,7 @@ DrainNotifier(w) ==
 
 Next ==
     \/ Check \/ Mask \/ SetSleeping \/ LoadEvent \/ Branch \/ Wfi
+    \/ StiHlt \/ Sti \/ Hlt \/ Wake \/ Remask
     \/ ClearSleeping \/ ClearEvent \/ Return
     \/ TrapIrq \/ TrapSswi \/ TrapReturn \/ IrqArrives \/ StopRing
     \/ NotifyPred \/ NotifyEvent \/ NotifyLook \/ NotifyRing
@@ -257,16 +316,18 @@ TypeOK ==
     /\ mem \in [Words -> {0, 1}]
     /\ wbuf \in [Words -> {-1, 0, 1}] /\ nbuf \in [Words -> {-1, 0, 1}]
     /\ target \in {"local", "remote"}
-    /\ pc \in {"check", "mask", "sleep", "load", "branch", "wfi", "awake",
-               "clear", "return", "done"}
+    /\ pc \in {"check", "mask", "sleep", "load", "branch", "wfi", "hlt",
+               "halted", "woken", "awake", "clear", "return", "done"}
     /\ hpc \in {"none", "irq", "sswi"}
     /\ npc \in {"pred", "event", "look", "ring", "done"}
     /\ sie \in BOOLEAN /\ entrySie \in BOOLEAN /\ ssip \in BOOLEAN
     /\ ev \in {0, 1} /\ irq \in {"no", "pending", "taken"}
     /\ stops \in 0..MAXSTOP
 
+\* Asleep: at the wfi, or halted. A halted CPU has IF set, so a pending
+\* interrupt is taken and ends the halt.
 NoLostWake ==
-    ~(/\ pc = "wfi" /\ hpc = "none"
+    ~(/\ pc = (IF HLT THEN "halted" ELSE "wfi") /\ hpc = "none"
       /\ mem[target] = 1
       /\ wbuf = Empty /\ nbuf = Empty
       /\ npc \in {"pred", "done"}
@@ -277,29 +338,39 @@ Safety == TypeOK /\ NoLostWake /\ SieKept
 CInitFixed ==
     /\ MAXSTOP = 2
     /\ WAIT_FENCE = TRUE /\ TRAP_SETS = TRUE /\ MASK_FIRST = TRUE
-    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE
+    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE /\ HLT = FALSE /\ SPLIT = FALSE
 CInitNoFence ==
     /\ MAXSTOP = 2
     /\ WAIT_FENCE = FALSE /\ TRAP_SETS = TRUE /\ MASK_FIRST = TRUE
-    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE
+    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE /\ HLT = FALSE /\ SPLIT = FALSE
 CInitNoTrap ==
     /\ MAXSTOP = 2
     /\ WAIT_FENCE = TRUE /\ TRAP_SETS = FALSE /\ MASK_FIRST = TRUE
-    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE
+    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE /\ HLT = FALSE /\ SPLIT = FALSE
 CInitLateMask ==
     /\ MAXSTOP = 2
     /\ WAIT_FENCE = TRUE /\ TRAP_SETS = TRUE /\ MASK_FIRST = FALSE
-    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE
+    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE /\ HLT = FALSE /\ SPLIT = FALSE
 CInitNoClear ==
     /\ MAXSTOP = 2
     /\ WAIT_FENCE = TRUE /\ TRAP_SETS = TRUE /\ MASK_FIRST = TRUE
-    /\ CLEAR_FENCE = FALSE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE
+    /\ CLEAR_FENCE = FALSE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE /\ HLT = FALSE /\ SPLIT = FALSE
 CInitNoPublish ==
     /\ MAXSTOP = 2
     /\ WAIT_FENCE = TRUE /\ TRAP_SETS = TRUE /\ MASK_FIRST = TRUE
-    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = FALSE /\ RESTORE = TRUE
+    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = FALSE /\ RESTORE = TRUE /\ HLT = FALSE /\ SPLIT = FALSE
 CInitSetSie ==
     /\ MAXSTOP = 2
     /\ WAIT_FENCE = TRUE /\ TRAP_SETS = TRUE /\ MASK_FIRST = TRUE
-    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = FALSE
+    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = FALSE /\ HLT = FALSE /\ SPLIT = FALSE
+CInitHltFixed ==
+    /\ MAXSTOP = 2
+    /\ WAIT_FENCE = TRUE /\ TRAP_SETS = TRUE /\ MASK_FIRST = TRUE
+    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE
+    /\ HLT = TRUE /\ SPLIT = FALSE
+CInitHltSplit ==
+    /\ MAXSTOP = 2
+    /\ WAIT_FENCE = TRUE /\ TRAP_SETS = TRUE /\ MASK_FIRST = TRUE
+    /\ CLEAR_FENCE = TRUE /\ PUBLISH_FENCE = TRUE /\ RESTORE = TRUE
+    /\ HLT = TRUE /\ SPLIT = TRUE
 =============================================================================
