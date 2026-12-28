@@ -533,6 +533,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/lib/task_mutex.tkb \
 	kernel/platform/rpi5/usb_xhci.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
+	kernel/arch/arm64/kernel/atomic_u64.tkb \
 	kernel/lib/linux_stat.tkb \
 	kernel/arch/arm64/kernel/block_store_size.tkb \
 	kernel/arch/arm64/kernel/virtio_bus.tkb \
@@ -570,7 +571,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/lib/user_abi_layout.tkb \
 	kernel/lib/syscall_call.tkb \
 	kernel/arch/arm64/kernel/user_stat.tkb \
-	kernel/arch/arm64/kernel/atomic_u64.tkb \
+	kernel/lib/atomic_u64_word.tkb \
 	kernel/arch/arm64/kernel/arch_frame.tkb \
 	kernel/arch/arm64/kernel/frame_record.tkb \
 	kernel/arch/arm64/kernel/barrier.tkb \
@@ -4308,6 +4309,7 @@ KERNEL_UNUSED_CHECKED_AMD64 := \
 	kernel/arch/amd64/boot/clock.tkb \
 	kernel/arch/amd64/boot/firmware.tkb \
 	kernel/arch/amd64/kernel/com1.tkb \
+	kernel/arch/amd64/kernel/halt.tkb \
 	kernel/arch/amd64/kernel/descriptors.tkb \
 	kernel/arch/amd64/kernel/cpu_control.tkb \
 	kernel/arch/amd64/mm/page_table.tkb \

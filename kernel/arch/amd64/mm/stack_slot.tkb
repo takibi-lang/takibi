@@ -1,0 +1,29 @@
+// The address window of the process kernel stacks on AMD64 (GitHub issue
+// #2803): the numbered slots of kernel/lib/stack_window.tkb, as on riscv32,
+// each with its guard page, from AMD64_STACK_WINDOW_BASE.
+//
+// The base is where Linux's x86-64 map has its vmalloc area, in which
+// VMAP_STACK places kernel stacks.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - The addresses alone: no leaf table is made and no page mapped, so
+//   mmu_process_stack_window_init and mmu_process_stack_map are not here and
+//   no slot is open. They write live tables (slice 5 of GitHub issue #2803).
+// - The window needs an entry of the top table that exists before the first
+//   process root copies the kernel half (mm/user_root.tkb seals it).
+
+use "kernel/lib/stack_window.tkb";
+
+const AMD64_STACK_WINDOW_BASE: usize = 0xFFFFC90000000000;
+const AMD64_STACK_WINDOW_BYTES: usize = 0x20000000;
+
+// The slot's lowest address, its guard page. Page p of its seven is at
+// (p + 1) * 4096 above.
+fn stack_slot_va(slot: borrow StackSlot[n]) -> usize {
+    static_assert(STACK_SLOT_MAX * STACK_SLOT_BYTES == AMD64_STACK_WINDOW_BYTES &&
+                  AMD64_STACK_WINDOW_BASE % 0x200000 == 0 &&
+                  (512 / STACK_SLOT_PAGES) * STACK_SLOT_PAGES == 512,
+                  "whole slots fill whole leaf tables and the whole window");
+    return AMD64_STACK_WINDOW_BASE + stack_slot_offset(slot);
+}

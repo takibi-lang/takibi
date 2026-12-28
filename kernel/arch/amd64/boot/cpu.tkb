@@ -1,0 +1,33 @@
+// The interrupt mask of an AMD64 kernel (GitHub issue #2803), under the names
+// of kernel/arch/arm64/boot/cpu.tkb that neutral code takes.
+//
+// The mask is RFLAGS.IF, by `cli` (maintainer decision 2026-12-27, #2703):
+// kernel/lib/pool_lock.tkb's mutex_irq_save, and so every masking lock, rests
+// on irq_save here.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - No kernel links this yet: test/amd64_entry_image runs it.
+// - `cli` does not mask an NMI, and there is no priority mask, so nothing here
+//   opens a handler to a stop (arm64's irq_nest_open).
+// - cpu_id is not here: its definition, and the array of per-CPU blocks that
+//   would give it the CPU, each need a reviewed-list entry (#2803).
+
+private const AMD64_RFLAGS_IF: usize = 0x200;
+
+// What a save records: 1 if interrupts were masked, 0 if they could be taken.
+// They are masked when it returns.
+fn irq_save() -> usize {
+    let flags: usize = read_rflags();
+    cli_irq();
+    if ((flags & AMD64_RFLAGS_IF) == 0) { return 1; }
+    return 0;
+}
+
+fn enable_irq() {
+    sti_irq();
+}
+
+fn disable_irq() !{masks_irq} {
+    cli_irq();
+}

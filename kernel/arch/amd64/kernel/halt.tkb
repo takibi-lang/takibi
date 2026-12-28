@@ -1,0 +1,15 @@
+// The end of an AMD64 CPU that must not run on (GitHub issue #2671): the boot
+// image's report of a trap (boot/fault.tkb) and the kernel's invariant stop
+// (cpu_stop_extern.tkb) both end here.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - `cli` does not mask an NMI: its handler runs, and the halt goes on after
+//   it returns.
+
+fn amd64_halt() !{noreturn, kernel_stop} {
+    while (true) {
+        cli_irq();
+        hlt();
+    }
+}

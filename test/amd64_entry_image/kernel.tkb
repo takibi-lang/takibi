@@ -6,9 +6,21 @@
 // GitHub issue #2710: then it sets up `syscall` and runs a second program in
 // ring 3, which calls with its flags and registers marked and with no stack,
 // and sets its FS base by arch_prctl.
+//
+// GitHub issue #2803: before the traps it runs the leaves that neutral code
+// takes from kernel/arch/amd64: the interrupt mask through the lock's
+// mutex_irq_save, the 64-bit counter, the process stack slots and the barrier.
+// The invariant stop is compiled and not run: it halts.
 
+use "kernel/lib/execution_model.tkb";
+use "kernel/lib/pool_lock.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
 use "kernel/arch/@/kernel/syscall.tkb";
+use "kernel/arch/@/mm/stack_slot.tkb";
 use "kernel/printk/number.tkb";
 
 struct packed TrapFrame {
@@ -52,11 +64,6 @@ const EXIT_FAIL: usize = 0x11;
 
 // How far the run has come: each trap moves it on.
 let mut step: usize = 0;
-
-fn uart_putc(c: u8) {
-    while ((inb_com1_lsr() & 0x20) == 0) {}
-    outb_com1_data(c as usize);
-}
 
 fn uart_puts(s: *u8) {
     let mut at: *u8 = s;
@@ -338,8 +345,105 @@ fn kernel_done() {
     enter_syscall_program();
 }
 
+// -- GitHub issue #2803: the leaves that neutral code takes --------------
+
+// The hooks of the profiler, which this image does not have.
+fn irqsoff_open() {}
+fn irqsoff_close() {}
+
+const RFLAGS_IF: usize = 0x200;
+
+fn interrupts_open() -> bool {
+    return (read_rflags() & RFLAGS_IF) != 0;
+}
+
+// boot.S leaves interrupts masked and both 8259s masked, so nothing is
+// delivered while they are open here.
+fn check_mask() {
+    check(interrupts_open() == false, "the image does not start masked");
+    enable_irq();
+    check(interrupts_open(), "enable_irq left interrupts masked");
+    let outer: usize = mutex_irq_save();
+    check(outer == 0 && interrupts_open() == false,
+          "mutex_irq_save did not mask");
+    let inner: usize = mutex_irq_save();
+    check(inner == 1 && interrupts_open() == false, "a nested save");
+    mutex_irq_restore(inner);
+    check(interrupts_open() == false, "the inner restore unmasked");
+    mutex_irq_restore(outer);
+    check(interrupts_open(), "the outer restore left interrupts masked");
+    disable_irq();
+    check(interrupts_open() == false, "disable_irq left interrupts open");
+}
+
+let mut leaf_counter: AtomicU64;
+let mut leaf_cell: AtomicU64Cell;
+
+fn check_counter() {
+    atomic_u64_init(&leaf_counter, 0xFFFFFFFF);
+    match atomic_u64_advance_acq_rel(&leaf_counter, 0xFFFFFFFF, 1) {
+        CasU64::Swapped => {}
+        CasU64::Observed(now) => { fail("the advance was refused"); }
+    }
+    match atomic_u64_advance_acq_rel(&leaf_counter, 0xFFFFFFFF, 1) {
+        CasU64::Swapped => { fail("a stale advance took"); }
+        CasU64::Observed(now) => {
+            check(now == 0x100000000, "the value of a refused advance");
+        }
+    }
+    check(atomic_u64_load(&leaf_counter) == 0x100000000, "the counter");
+    atomic_u64_cell_store(&leaf_cell, 0x123456789);
+    check(atomic_u64_cell_load(&leaf_cell) == 0x123456789, "the cell");
+}
+
+// Two open slots: their guard pages' addresses, then none left.
+fn check_stack_slots() {
+    stack_window_open(2);
+    match stack_slot_alloc() {
+        StackSlotAlloc::NoneLeft => { fail("no first stack slot"); }
+        StackSlotAlloc::Allocated(first) => {
+            check(stack_slot_va(first) == AMD64_STACK_WINDOW_BASE,
+                  "the first slot's address");
+            match stack_slot_alloc() {
+                StackSlotAlloc::NoneLeft => { fail("no second stack slot"); }
+                StackSlotAlloc::Allocated(second) => {
+                    check(stack_slot_va(second) ==
+                          AMD64_STACK_WINDOW_BASE + 0x8000,
+                          "the second slot's address");
+                    match stack_slot_alloc() {
+                        StackSlotAlloc::NoneLeft => {}
+                        StackSlotAlloc::Allocated(third) => {
+                            fail("a slot past the open ones");
+                            stack_slot_free(third);
+                        }
+                    }
+                    stack_slot_free(second);
+                }
+            }
+            stack_slot_free(first);
+        }
+    }
+    match stack_slot_alloc() {
+        StackSlotAlloc::NoneLeft => { fail("a freed slot is not free"); }
+        StackSlotAlloc::Allocated(again) => {
+            check(stack_slot_va(again) == AMD64_STACK_WINDOW_BASE,
+                  "the lowest slot is not taken first");
+            stack_slot_free(again);
+        }
+    }
+}
+
+fn check_leaves() {
+    check_mask();
+    check_counter();
+    check_stack_slots();
+    memory_barrier_full();
+    uart_puts("amd64 entry: leaves\r\n");
+}
+
 fn kmain() {
     uart_puts("amd64 entry: boot\r\n");
+    check_leaves();
     // A GS base decides what a %gs address names (GitHub issue #2137). No
     // code of this image, the generated entry included, addresses memory
     // through GS: the two values only mark the bases for rdmsr to read back.

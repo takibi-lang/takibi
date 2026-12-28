@@ -1,0 +1,27 @@
+// The invariant stop arch-neutral code names, on AMD64 (GitHub issue #2803;
+// the name of kernel/arch/arm64/kernel/cpu_stop_extern.tkb, whose file holds
+// assembly declarations; here it is Takibi).
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - The report is one line on COM1 with no address: no builtin reads the
+//   return address, and arm64 reports the caller's.
+// - `cli` is a mask to the compiler, which refuses one under an `nmi` root:
+//   a neutral `nmi` function that can reach this stop does not compile for
+//   AMD64.
+// - kernel_cpu_offset and preempt_count_add, _at and _reset are not here: the
+//   preempt word is the current stack's, and no AMD64 builtin reads rsp. So
+//   kernel/kernel/cpu_authority.tkb does not compile for AMD64.
+// - No kernel links this yet: test/amd64_entry_image compiles it and calls
+//   nothing of it.
+
+use "kernel/arch/@/kernel/barrier.tkb";
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/halt.tkb";
+
+// Safe for every caller: it masks interrupts, reports and never returns.
+fn kernel_invariant_stop() !{noreturn, kernel_stop} {
+    cli_irq();
+    com1_print(bs"takibi amd64: kernel invariant stop\r\n");
+    amd64_halt();
+}

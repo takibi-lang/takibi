@@ -23,10 +23,12 @@ declarations: a platform's boot word, and one fixed DMA record, without which
 a unit has no DmaDeviceSpan type (a whole image declares one with its queues).
 Each is compiled beside the file.
 
-The interrupt line of kernel/arch/amd64 (GitHub issue #2763) is compiled
-too, with --arch-dir, and so are the neutral file that states its operations
-(GitHub issue #2788) and the one that routes a NIC's line, against stubs for
-the architecture files that AMD64 does not have yet.
+With --arch-dir, the files of kernel/arch/amd64 that neutral code takes
+(GitHub issue #2803) are compiled too: the barrier, the interrupt mask, the
+invariant stop, the 64-bit counter and the process stack slots. So are the
+interrupt line (GitHub issue #2763), the neutral file that states its
+operations (GitHub issue #2788) and the one that routes a NIC's line, against
+stubs for the architecture files that AMD64 does not have yet.
 
 --controls plants an arm64 instruction and an arm64 `use` in a covered file
 and in a new file, in a tree of symlinks to this checkout, and requires each
@@ -57,6 +59,9 @@ STUBS = {
     "mutex_irq_restore": (
         (), "fn mutex_irq_restore(flags: usize) !{restores_saved_irq} {}"),
     "task_mutex_wake": ((), "fn task_mutex_wake(owner: usize) {}"),
+    "irqsoff_hooks": (
+        ("kernel/lib/pool_lock.tkb",),
+        "fn irqsoff_open() {}\nfn irqsoff_close() {}"),
     "task_mutex_acquire": (
         ("kernel/lib/task_mutex.tkb",),
         "fn task_mutex_acquire(m: &TaskMutex @ id)\n"
@@ -73,6 +78,9 @@ STUBS = {
         ("kernel/lib/slot_pool_wait.tkb",),
         "fn slot_pool_wait_release(pool: SlotPoolWaitPool) {}"),
     "uart_putc": ((), "fn uart_putc(c: u8) !{logs} {}"),
+    "cpu_id": (
+        ("kernel/lib/execution_model.tkb",),
+        "fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }"),
     "kernel_boot_log": ((), "fn kernel_boot_log(message: []const u8) {}"),
     "boot_once_unwritten_stop": (
         (), "fn boot_once_unwritten_stop() {}"),
@@ -135,6 +143,9 @@ _LOCKS = ("mutex_irq_save", "mutex_irq_restore")
 _POOL_WAIT = ("slot_pool_wait_arm", "slot_pool_wait_finish",
               "slot_pool_wait_release")
 _PCI_CONFIG = ("pci_config_read", "pci_config_write")
+# The real mask of kernel/lib/pool_lock.tkb (GitHub issue #2787), with the two
+# hooks of the profiler that no AMD64 unit holds yet.
+_MASK = ("irqsoff_hooks",)
 _DEVICE_MMIO = tuple("platform_device_" + name for name in (
     "map", "read8", "write8", "read16", "write16", "read32", "write32"))
 _SPAN = ("dma_span_record",)
@@ -170,6 +181,7 @@ kernel/kernel/stack_symbols.tkb
 kernel/kernel/task_mutex_spin_evidence.tkb
 kernel/kernel/wait_status.tkb
 kernel/lib/atomic_enum.tkb
+kernel/lib/atomic_u64_word.tkb
 kernel/lib/atomic_word.tkb
 kernel/lib/boot_facts.tkb
 kernel/lib/boot_hardware.tkb
@@ -194,6 +206,7 @@ kernel/lib/slide_deck.tkb
 kernel/lib/slot_pool_wait.tkb
 kernel/lib/slotmap.tkb
 kernel/lib/spinlock.tkb
+kernel/lib/stack_window.tkb
 kernel/lib/syscall_call.tkb
 kernel/lib/syscall_number_rv32.tkb
 kernel/lib/syscall_number_x86_64_table.tkb
@@ -283,8 +296,8 @@ ARCH = "kernel/arch/amd64"
 LINE = ARCH + "/kernel/irq_line.tkb"
 # The neutral declarations that every architecture's line is held to.
 INTERFACE = "kernel/lib/irq_line_interface.tkb"
-# ioapic.tkb's lock masks interrupts, and AMD64 has no mask functions yet.
-_LINE_STUBS = (_PCI_CONFIG + _DEVICE_MMIO + _LOCKS
+# ioapic.tkb's lock masks interrupts: by the mask of arch/amd64/boot/cpu.tkb.
+_LINE_STUBS = (_PCI_CONFIG + _DEVICE_MMIO + _MASK
                + ("task_mutex_wake", "boot_once_unwritten_stop"))
 
 # Root compiled with --arch-dir -> the stubs compiled beside it.
@@ -293,16 +306,19 @@ ARCH_COVERED = {
     INTERFACE: _LINE_STUBS,
     # Its caller of irq_line_route, and of an IrqLineCell.
     "kernel/kernel/nic_irq_affinity.tkb":
-        _LINE_STUBS + ("uart_putc", "kernel_boot_log",
+        _LINE_STUBS + ("uart_putc", "cpu_id", "kernel_boot_log",
                        "reverted_control_830_core0"),
+    # The leaves that neutral code takes (GitHub issue #2803).
+    "kernel/lib/pool_lock.tkb": _MASK + ("task_mutex_wake",),
+    "kernel/kernel/online_cores.tkb": (),
+    ARCH + "/kernel/atomic_u64.tkb": (),
+    ARCH + "/kernel/cpu_stop_extern.tkb": (),
+    ARCH + "/mm/stack_slot.tkb": (),
 }
 
 # What nic_irq_affinity.tkb takes from architecture files that AMD64 lacks.
 # A file that the tree has is used instead.
 ARCH_STUBS = {
-    "boot/cpu.tkb":
-        'use "kernel/lib/execution_model.tkb";\n'
-        "fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }\n",
     "kernel/secondary.tkb":
         "const SECONDARY_CORE_ID: usize = 1;\n"
         "fn kernel_online_core_count() -> usize { return 1; }\n",

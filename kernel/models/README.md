@@ -1066,8 +1066,8 @@ The model assumes no second wrap before the first wrap's hi store
 - `nohi`: the second hi is used without being compared to the first. That
   value can be ahead of the head.
 
-kernel/arch/arm64/kernel/atomic_u64.tkb holds the API, with one native
-64-bit word on AArch64. kernel/arch/riscv/kernel/atomic_u64.tkb is the
+kernel/lib/atomic_u64_word.tkb holds the API, with one native
+64-bit word on AArch64 and AMD64. kernel/arch/riscv/kernel/atomic_u64.tkb is the
 two-word form this model checks (#1601): `atomic_u64_advance_acq_rel` is
 `Reserve` plus `StoreHi`, `atomic_u64_load`/`_load_since` are `LoadHi1`,
 `LoadLo`, `LoadHi2`. It defines no `atomic_u64_store`, which the model does

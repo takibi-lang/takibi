@@ -16,6 +16,7 @@
 
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/halt.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/printk/number.tkb";
 
@@ -24,13 +25,6 @@ struct packed Amd64TrapFrame {
     rbp: usize; r8: usize; r9: usize; r10: usize; r11: usize; r12: usize;
     r13: usize; r14: usize; r15: usize; vector: usize; error_code: usize;
     rip: usize; cs: usize; rflags: usize; rsp: usize; ss: usize;
-}
-
-fn amd64_halt() !{noreturn, kernel_stop} {
-    while (true) {
-        cli_irq();
-        hlt();
-    }
 }
 
 fn amd64_print_word(name: []const u8, value: usize) {
