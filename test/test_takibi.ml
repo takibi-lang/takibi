@@ -21005,6 +21005,22 @@ let amd64_frame_code () =
     @ restore in
   entry, resume
 
+(* GitHub issue #2710: the system call entry. The slot's fields are not in
+   the order of the SPEC's text: the offsets come from the declaration. *)
+let amd64_syscall_declarations ?(slot = "struct packed Slot")
+    ?(fields = "user_rsp: usize; kernel_rsp: usize;") ?(cs = "0x23")
+    ?(ss = "0x1b") () =
+  amd64_frame_src () ^ amd64_entry_functions
+  ^ "const UserCs: usize = " ^ cs ^ ";\nconst UserSs: usize = " ^ ss ^ ";\n"
+  ^ slot ^ " { " ^ fields ^ " }\n"
+
+let amd64_syscall_keys =
+  "syscall_cpu: Slot; user_cs: UserCs; user_ss: UserSs;"
+
+let amd64_syscall_entry ?slot ?fields ?cs ?ss ?(keys = amd64_syscall_keys) () =
+  amd64_syscall_declarations ?slot ?fields ?cs ?ss ()
+  ^ "exception_entry s { frame: AmdFrame; dispatch: d; " ^ keys ^ " }\n"
+
 (* Each instruction of a dump with its function, and None for the start of a
    function. *)
 let amd64_lines text =
@@ -33512,7 +33528,7 @@ fn check() {
          List.iter (fun key ->
            expect_type_error
              (Printf.sprintf
-                "exception_entry 'e' key '%s' has no AMD64 lowering (AMD64 takes only frame, dispatch and after_switch)"
+                "exception_entry 'e' key '%s' has no AMD64 lowering (AMD64 takes only frame, dispatch, after_switch, syscall_cpu, user_cs and user_ss)"
                 key)
              (entry ~keys:(key ^ ": d;") ()) ())
            ["before"; "tail"; "dispatch_stack"; "stack_guard_shift";
@@ -33536,6 +33552,80 @@ fn check() {
              (Printf.sprintf "exception_restore has no lowering for target '%s'" triple)
              (restore ()) ()))
          ["x86_64-pc-linux-gnu"; "x86_64-unknown-linux-gnu"]);
+
+  Alcotest.test_case "issue #2710: an AMD64 system call entry takes a slot and ring 3 selectors" `Quick
+    (fun () ->
+       with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+         ignore (gen_codegen (amd64_syscall_entry ()));
+         List.iter (fun keys ->
+           expect_type_error
+             "exception_entry 's' must give all three of syscall_cpu, user_cs and user_ss, or none of them"
+             (amd64_syscall_entry ~keys ()) ())
+           ["syscall_cpu: Slot; user_cs: UserCs;";
+            "syscall_cpu: Slot; user_ss: UserSs;";
+            "user_cs: UserCs; user_ss: UserSs;"];
+         let slot_error =
+           "exception_entry 's' syscall_cpu 'Slot' must be a packed struct of the usize fields kernel_rsp and user_rsp, and no other" in
+         List.iter (fun (slot, fields) ->
+           expect_type_error slot_error
+             (amd64_syscall_entry ~slot ~fields ()) ())
+           ["struct Slot", "user_rsp: usize; kernel_rsp: usize;";
+            "struct packed Slot", "kernel_rsp: usize;";
+            "struct packed Slot",
+            "user_rsp: usize; kernel_rsp: usize; cpu: usize;";
+            "struct packed Slot", "user_rsp: usize; kernel_rsp: u32;"];
+         expect_type_error "syscall_cpu 'd' must be a packed struct"
+           (amd64_syscall_entry
+              ~keys:"syscall_cpu: d; user_cs: UserCs; user_ss: UserSs;" ()) ();
+         (* Ring 0 selectors would return there on the program's stack. *)
+         expect_type_error
+           "exception_entry 's' user_cs 'UserCs' is 8, which is not a selector of ring 3"
+           (amd64_syscall_entry ~cs:"0x8" ()) ();
+         expect_type_error
+           "exception_entry 's' user_ss 'UserSs' is 16, which is not a selector of ring 3"
+           (amd64_syscall_entry ~ss:"0x10" ()) ();
+         expect_type_error "which is not a selector of ring 3"
+           (amd64_syscall_entry ~cs:"0x10003" ()) ();
+         expect_type_error "user_cs 'd' is not a compile-time integer constant"
+           (amd64_syscall_entry
+              ~keys:"syscall_cpu: Slot; user_cs: d; user_ss: UserSs;" ()) ();
+         expect_type_error "exception_restore 'r' has unknown key 'user_cs'"
+           (amd64_syscall_declarations ()
+            ^ "exception_restore r { frame: AmdFrame; user_cs: UserCs; }") ());
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_type_error
+           "exception_entry 's' key 'syscall_cpu' has no AArch64 lowering"
+           (amd64_syscall_entry ()) ());
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         expect_type_error
+           "exception_entry 's' key 'syscall_cpu' has no riscv32 lowering"
+           (amd64_syscall_entry ()) ()));
+
+  Alcotest.test_case "issue #2710: the AMD64 system call entry switches stacks and builds a trap's frame" `Quick
+    (fun () ->
+       amd64_object ~source:(amd64_syscall_entry ())
+         ~triple:"x86_64-unknown-none-elf" ~frame_pointers:true (fun obj ->
+           let text = amd64_dump obj in
+           let entry =
+             amd64_without_padding (amd64_instructions text "s")
+             |> List.map amd64_without_targets in
+           (* The trap entry from its flags on, without its test of the
+              interrupted cs: this entry has swapped GS already. *)
+           let trap_body =
+             let rec without_test = function
+               | test :: _jump :: _swap :: rest
+                 when String.starts_with ~prefix:"testb $0x3, 0x" test -> rest
+               | first :: rest -> first :: without_test rest
+               | [] -> Alcotest.fail "no test of cs in the trap entry" in
+             without_test (fst (amd64_frame_code ())) in
+           Alcotest.(check (list string)) "the system call entry"
+             (["swapgs"; "movq %rsp, %gs:0x0"; "movq %gs:0x8, %rsp";
+               "pushq $0x1b"; "pushq %gs:0x0"; "pushq %r11"; "pushq $0x23";
+               "pushq %rcx"; "pushq %rax"; "pushq $0x100 # imm = 0x100"]
+              @ trap_body)
+             entry;
+           Alcotest.(check (list string)) "no vector register" []
+             (amd64_vector_or_x87 text)));
 
   Alcotest.test_case "issue #2698: the AMD64 object has a stub for each vector" `Quick
     (fun () ->

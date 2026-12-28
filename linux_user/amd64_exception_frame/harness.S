@@ -8,8 +8,13 @@
 #   user mode, and the SIGSEGV handler does its work and counts it,
 # - keeps every register that the resumed code finds.
 #
+# The system call entry (#2710) is reached by a jump that sets rcx and r11
+# as `syscall` does, with a GS base of this process's own that names the
+# entry's slot; the stand-in for swapgs leaves it in place.
+#
 # What this cannot show: the CPU's own delivery through an IDT, the stack
-# switch from the TSS, the interrupt flag and the GS base.
+# switch from the TSS, what `syscall` itself does with the registers and
+# RFLAGS, the interrupt flag and the swap of the two GS bases.
 
     .set USER_CS, 0x33
     .set USER_SS, 0x2b
@@ -144,6 +149,50 @@ harness_trap:
     popfq
     jmpq *harness_stub(%rip)
 
+# void harness_syscall(slot: usize, number: usize, rflags: usize,
+#                      which: usize)
+# rdi, rsi, rdx, rcx: enter a system call entry as `syscall` in ring 3 does.
+# The kernel stack of the slot is the top of this file's; the program's rsp is
+# not aligned and must be neither read nor written by the entry.
+    .global harness_syscall
+harness_syscall:
+    save_caller
+    movq %rsi, harness_number(%rip)
+    movq %rdx, harness_rflags(%rip)
+    movq %rcx, harness_which(%rip)
+    movq %rdi, %rsi             # arch_prctl(ARCH_SET_GS, slot)
+    movq $0x1001, %rdi
+    movq $158, %rax
+    syscall
+    testq %rax, %rax
+    jnz harness_die
+    leaq harness_user_stack_top-24(%rip), %rax
+    movq %rax, harness_interrupted_sp(%rip)
+    movq %rax, %rsp
+    movq $0x5e41, -56(%rsp)
+    load_registers
+    movq harness_number(%rip), %rax
+    leaq harness_resumed(%rip), %rcx
+    movq harness_rflags(%rip), %r11
+    pushq harness_rflags(%rip)  # DF and AC as the program had them
+    popfq                       # writes below rsp: the program's own
+    cmpq $0, harness_which(%rip)
+    jne 1f
+    jmp amd64_syscall
+1:  jmp amd64_syscall_hooked
+
+# The word below the program's rsp that an entry which used that stack
+# would overwrite, at the depth of the seven words of the frame.
+    .global harness_user_stack_word
+harness_user_stack_word:
+    movq harness_interrupted_sp(%rip), %rax
+    movq -56(%rax), %rax
+    ret
+    .global harness_kernel_stack_top_address
+harness_kernel_stack_top_address:
+    leaq harness_kernel_stack_top(%rip), %rax
+    ret
+
 # void harness_restore(frame: usize): exception_restore, from a kernel stack.
     .global harness_restore
 harness_restore:
@@ -265,6 +314,10 @@ harness_error:
 harness_rflags:
     .skip 8
 harness_has_error:
+    .skip 8
+harness_number:
+    .skip 8
+harness_which:
     .skip 8
 harness_stub:
     .skip 8

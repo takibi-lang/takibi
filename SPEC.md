@@ -7269,7 +7269,8 @@ moved across functions.
   S is tested, before anything is stored: a trap from U starts at the top of
   its kernel stack. The handler runs with `sstatus.SIE` clear.
 - On AMD64 kernel targets (GitHub issue #2698; "AMD64 kernel targets" below)
-  `exception_entry` takes only `frame`, `dispatch` and `after_switch`, and
+  `exception_entry` takes only `frame`, `dispatch`, `after_switch` and the
+  three system call keys `syscall_cpu`, `user_cs` and `user_ss` (below), and
   `exception_restore` takes `frame` and `after_switch`; every other key is a
   type error. There is no stack guard: the CPU pushes its own words before
   any test of `rsp` could run, so an overflow is met by a guard page and a
@@ -7311,6 +7312,33 @@ moved across functions.
     alone, which is wrong for a trap that arrives in ring 0 with the user's
     GS base -- an NMI, debug or machine-check exception between an entry or
     a return and its `swapgs`, and a fault of the `iretq` itself.
+  - **The system call entry** (#2710). With `syscall_cpu: Slot; user_cs:
+    CONST; user_ss: CONST;` -- all three or none -- the declaration defines
+    no stubs: `name` is the one entry of the `syscall` instruction, the
+    address for `IA32_LSTAR`. `Slot` is a `struct packed` of the two `usize`
+    fields `kernel_rsp` and `user_rsp`, in either order, and no other;
+    `user_cs` and `user_ss` are constants that are selectors of ring 3. The
+    entry runs `swapgs`, stores the program's `rsp` at `%gs:user_rsp`, loads
+    `rsp` from `%gs:kernel_rsp`, and pushes the seven words of a trap: `ss`
+    and `cs` are the two constants, `rip` is `rcx`, `rflags` is `r11`, `rsp`
+    is the program's, `vector` is 256 and `error_code` is `rax` as the
+    program left it, the number that a restarted call needs. From there the
+    code is that of the trap entry: `rflags` becomes 2, the frame is saved
+    (`rcx` and `r11` as `syscall` left them) and `dispatch` is called. **The
+    return is that of `exception_restore`, `iretq`, never `sysretq`**, so a
+    frame of either entry is resumed by the same code, and every register and
+    `rflags` come back from the frame. The result of the call is what
+    `dispatch` puts in `rax`. The program's stack is neither read nor written.
+  - What the program must hold for it, and the compiler does not check: the
+    kernel's GS base points at the slot while the CPU is in ring 3 (in
+    `IA32_KERNEL_GS_BASE`); `kernel_rsp` is the 16-byte aligned top of this
+    thread's kernel stack, the same that the TSS names for a trap; `IA32_FMASK`
+    clears `IF` (an interrupt before `rsp` moves would run on the program's
+    stack), `TF`, `DF` and `AC`; `user_cs` and `user_ss` are the selectors
+    that `IA32_STAR` and the GDT name; no user page is mapped at the top of
+    the lower half, so that the `rip` of a `syscall` is canonical; no code in
+    ring 0 executes `syscall`; and an NMI, debug or machine-check exception
+    before the `swapgs` has the stack and the GS base of the program.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding

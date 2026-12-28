@@ -161,23 +161,32 @@ let exception_frame_kind ~what triple =
        restores an AArch64, riscv32 or AMD64 kernel exception frame"
       what triple)
 
+(* GitHub issue #2710: the keys that make an AMD64 `exception_entry` the
+   entry of the `syscall` instruction. *)
+let exception_frame_syscall_keys = ["syscall_cpu"; "user_cs"; "user_ss"]
+
 (* Which declaration keys a frame kind lowers. The type checker refuses
    the others; codegen asserts the same decision. *)
 let exception_frame_key_lowered kind key =
   match kind with
-  | Aarch64_frame -> true
+  | Aarch64_frame -> not (List.mem key exception_frame_syscall_keys)
   | Riscv32_frame ->
       List.mem key ["frame"; "dispatch"; "after_switch"; "stack_guard_shift";
                     "stack_guard_stack"; "stack_guard_handler"]
-  | Amd64_frame -> List.mem key ["frame"; "dispatch"; "after_switch"]
+  | Amd64_frame ->
+      List.mem key ["frame"; "dispatch"; "after_switch"]
+      || List.mem key exception_frame_syscall_keys
 
 (* The refusal of a key that [exception_frame_key_lowered] does not take. *)
 let exception_frame_keys_taken = function
-  | Aarch64_frame -> "AArch64 takes every key"
+  | Aarch64_frame ->
+      "AArch64 takes every key but syscall_cpu, user_cs and user_ss"
   | Riscv32_frame ->
       "riscv32 takes only frame, dispatch, after_switch and the stack_guard \
        keys"
-  | Amd64_frame -> "AMD64 takes only frame, dispatch and after_switch"
+  | Amd64_frame ->
+      "AMD64 takes only frame, dispatch, after_switch, syscall_cpu, user_cs \
+       and user_ss"
 
 let exception_frame_arch_name = function
   | Aarch64_frame -> "AArch64"

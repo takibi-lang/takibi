@@ -26,6 +26,10 @@ extern fn harness_resumed_address() -> usize;
 extern fn harness_interrupted_address() -> usize;
 extern fn harness_other_frame() -> usize;
 extern fn harness_kernel_stack_address() -> usize;
+extern fn harness_syscall(slot: usize, number: usize, rflags: usize,
+                          which: usize);
+extern fn harness_user_stack_word() -> usize;
+extern fn harness_kernel_stack_top_address() -> usize;
 
 const WORD_RSP: usize = 15;
 const WORD_RFLAGS: usize = 16;
@@ -53,7 +57,12 @@ enum Step: usize {
     ModifyUser; SwitchToUser; ModifyKernel; SwitchToKernel; OnlyNumbers;
 }
 
+// The slot of the system call entry (#2710), not in the order the SPEC names
+// its fields: the entry takes each offset from the declaration.
+struct packed SyscallSlot { user_rsp: usize; kernel_rsp: usize; }
+
 struct Expected {
+    slot: SyscallSlot;
     step: Step;
     vector: usize;
     error_code: usize;
@@ -344,6 +353,144 @@ fn test_restore() {
     report(bs"exception_restore resumes a built frame in user and kernel mode");
 }
 
+// GitHub issue #2710: the system call entry. harness.S enters it as
+// `syscall` does, with the number in rax, the return address in rcx and
+// RFLAGS in r11.
+
+// The vector of a system call's frame, and the bytes from a slot's
+// kernel_rsp down to the frame: seven words and 184 bytes.
+const SYSCALL_VECTOR: usize = 256;
+const SYSCALL_FRAME_BELOW_TOP: usize = 240;
+const SYSCALL_NUMBER: usize = 39;
+const SYSCALL_RESULT: usize = 0x7e57;
+// What harness.S leaves below the program's rsp.
+const USER_STACK_WORD: usize = 0x5e41;
+
+fn check_syscall_frame(frame_sp: usize) {
+    let f: *Frame = unsafe { frame_sp as *Frame };
+    let resumed: usize = resumed_address();
+    let top: usize = unsafe { harness_kernel_stack_top_address() };
+    expect("frame at the top of the kernel stack", frame_sp,
+           top - SYSCALL_FRAME_BELOW_TOP);
+    expect("DF and AC in dispatch", read_rflags() & DF_AND_AC, 0);
+    expect("swapgs before dispatch", word(WORD_SWAPGS), 1);
+    expect("the program's rsp in the slot", unsafe { expected.slot.user_rsp },
+           interrupted_address());
+    unsafe {
+        expect("frame vector", f.vector, SYSCALL_VECTOR);
+        expect("frame error_code", f.error_code, SYSCALL_NUMBER);
+        expect("frame rax", f.rax, SYSCALL_NUMBER);
+        expect("frame rbx", f.rbx, 0x1101);
+        expect("frame rcx", f.rcx, resumed);
+        expect("frame rdx", f.rdx, 0x1103);
+        expect("frame rsi", f.rsi, 0x1104);
+        expect("frame rdi", f.rdi, 0x1105);
+        expect("frame rbp", f.rbp, 0x1106);
+        expect("frame r8", f.r8, 0x1107);
+        expect("frame r9", f.r9, 0x1108);
+        expect("frame r10", f.r10, 0x1109);
+        expect("frame r11", f.r11, INTERRUPTED_RFLAGS);
+        expect("frame r12", f.r12, 0x110b);
+        expect("frame r13", f.r13, 0x110c);
+        expect("frame r14", f.r14, 0x110d);
+        expect("frame r15", f.r15, 0x110e);
+        expect("frame rip", f.rip, resumed);
+        expect("frame cs", f.cs, USER_CS);
+        expect("frame ss", f.ss, USER_SS);
+        expect("frame rsp", f.rsp, interrupted_address());
+        expect("frame rflags", f.rflags & COMPARED_FLAGS,
+               INTERRUPTED_RFLAGS & COMPARED_FLAGS);
+    }
+}
+
+fn on_syscall(frame_sp: usize) -> usize {
+    let f: *Frame = unsafe { frame_sp as *Frame };
+    unsafe { expected.dispatched = expected.dispatched + 1; }
+    check_syscall_frame(frame_sp);
+    let step: Step = unsafe { expected.step };
+    match step {
+        Step::SwitchToKernel => { return other_frame(KERNEL_CS, KERNEL_SS); }
+        Step::ModifyUser => {}
+        Step::ModifyKernel => {}
+        Step::SwitchToUser => {}
+        Step::OnlyNumbers => {}
+    }
+    unsafe { f.rax = SYSCALL_RESULT; }
+    return frame_sp;
+}
+
+exception_entry amd64_syscall {
+    frame: Frame;
+    dispatch: on_syscall;
+    syscall_cpu: SyscallSlot;
+    user_cs: USER_CS;
+    user_ss: USER_SS;
+}
+
+exception_entry amd64_syscall_hooked {
+    frame: Frame;
+    dispatch: on_syscall;
+    after_switch: on_switched;
+    syscall_cpu: SyscallSlot;
+    user_cs: USER_CS;
+    user_ss: USER_SS;
+}
+
+fn system_call(which: usize, step: Step) {
+    let top: usize = unsafe { harness_kernel_stack_top_address() };
+    unsafe {
+        expected.slot.kernel_rsp = top;
+        expected.slot.user_rsp = 0;
+        expected.step = step;
+        expected.dispatched = 0;
+        expected.hooked = 0;
+    }
+    // The generated entry writes the slot, through GS.
+    let slot_at: usize = unsafe { (&expected.slot) as usize };
+    unsafe { harness_reset(); }
+    unsafe {
+        harness_syscall(slot_at, SYSCALL_NUMBER, INTERRUPTED_RFLAGS,
+                        which);
+    }
+    expect("dispatch ran", unsafe { expected.dispatched }, 1);
+}
+
+// The registers that the program found after its call: the result in rax,
+// rcx and r11 as `syscall` left them, and the others as they were.
+fn expect_after_call() {
+    expect("result", word(0), SYSCALL_RESULT);
+    expect("rcx", word(2), resumed_address());
+    expect("r11", word(10), INTERRUPTED_RFLAGS);
+    expect("rbx", word(1), 0x1101);
+    expect("r15", word(14), 0x110e);
+    let mut i: usize = 3;
+    while (i < 10) {
+        expect("kept register", word(i), 0x1100 + i);
+        i = i + 1;
+    }
+    expect("r12", word(11), 0x110b);
+    expect("r13", word(12), 0x110c);
+    expect("r14", word(13), 0x110d);
+    expect("rsp", word(WORD_RSP), interrupted_address());
+    expect("flags", word(WORD_RFLAGS) & COMPARED_FLAGS,
+           INTERRUPTED_RFLAGS & COMPARED_FLAGS);
+}
+
+fn test_system_call() {
+    system_call(0, Step::ModifyUser);
+    expect_after_call();
+    expect("the program's stack", unsafe { harness_user_stack_word() },
+           USER_STACK_WORD);
+    expect_counts(1, 2, 0);
+    report("system call: a trap's frame on the slot's stack and the return");
+
+    system_call(1, Step::SwitchToKernel);
+    expect_resumed(0x3300);
+    expect("after_switch ran", unsafe { expected.hooked }, 1);
+    expect_counts(2, 1, 1);
+    report("system call, another frame: the trap's restore resumes it");
+}
+
 // The words of a `struct timespec` of zero seconds, and an empty signal set.
 struct ZeroTime { seconds: usize; nanoseconds: usize; }
 
@@ -372,5 +519,6 @@ fn app_main() {
     test_after_switch();
     test_every_vector();
     test_restore();
+    test_system_call();
     test_syscall5();
 }

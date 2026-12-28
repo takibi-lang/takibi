@@ -9828,24 +9828,21 @@ let emit_amd64_after_switch after_switch =
   Option.iter (fun hook -> Printf.ksprintf (Buffer.add_string raw_asm_buf)
     "\tmovq %%rsp, %%rdi\n\tcall %s\n\tcli\n" hook) after_switch
 
-(* The stack: the CPU aligns rsp to 16 bytes before it pushes, and the stub
-   leaves seven words, so the allocation is the frame plus 8 and dispatch is
-   called on an aligned stack with the frame at rsp. *)
-let gen_amd64_exception_entry name frame dispatch after_switch =
-  let (off, total) = exception_frame_offsets "exception_entry" name frame in
+(* The code after the seven words are on the kernel stack, which a trap and
+   a system call share. A trap swaps GS only when it came from user mode; the
+   system call entry has swapped it already.
+
+   The stack: rsp was 16-byte aligned before the seven words, so the
+   allocation is the frame plus 8 and dispatch is called on an aligned stack
+   with the frame at rsp. *)
+let emit_amd64_entry_body name (off, total) dispatch after_switch ~test_cs =
   let allocation = total + 8 in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
-  a "\t.section .text, \"ax\"\n\t.balign %d\n\t.global %s\n%s:\n"
-    amd64_stub_bytes name name;
-  for vector = 0 to amd64_vector_count - 1 do
-    if not (amd64_vector_has_error_code vector) then a "\tpushq $0\n";
-    a "\tpushq $%d\n\tjmp .L%s_common\n\t.balign %d, 0xcc\n"
-      vector name amd64_stub_bytes
-  done;
   (* A trap leaves DF and AC as the interrupted code had them: compiled code
      needs DF clear, and AC opens user pages under SMAP. popfq of 2 clears
-     both and IF, on a CPU with or without SMAP. *)
-  a ".L%s_common:\n\tpushq $2\n\tpopfq\n\tsubq $%d, %%rsp\n" name allocation;
+     both and IF, on a CPU with or without SMAP. A system call has them as
+     SFMASK left them, and does not rely on it. *)
+  a "\tpushq $2\n\tpopfq\n\tsubq $%d, %%rsp\n" allocation;
   List.iter (fun reg -> a "\tmovq %%%s, %d(%%rsp)\n" reg (off reg))
     amd64_general_registers;
   let pushed word =
@@ -9854,8 +9851,9 @@ let gen_amd64_exception_entry name frame dispatch after_switch =
       | w :: rest -> if w = word then i else index (i + 1) rest in
     allocation + 8 * index 0 amd64_stub_words in
   (* swapgs only when the trap came from user mode. *)
-  a "\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n\tswapgs\n.L%s_from_kernel:\n"
-    (pushed "cs") name name;
+  if test_cs then
+    a "\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n\tswapgs\n.L%s_from_kernel:\n"
+      (pushed "cs") name name;
   List.iter (fun word ->
     a "\tmovq %d(%%rsp), %%rax\n\tmovq %%rax, %d(%%rsp)\n" (pushed word) (off word))
     amd64_stub_words;
@@ -9865,6 +9863,41 @@ let gen_amd64_exception_entry name frame dispatch after_switch =
     dispatch;
   emit_amd64_after_switch after_switch;
   emit_amd64_exception_restore name off
+
+let gen_amd64_exception_entry name frame dispatch after_switch =
+  let layout = exception_frame_offsets "exception_entry" name frame in
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\t.section .text, \"ax\"\n\t.balign %d\n\t.global %s\n%s:\n"
+    amd64_stub_bytes name name;
+  for vector = 0 to amd64_vector_count - 1 do
+    if not (amd64_vector_has_error_code vector) then a "\tpushq $0\n";
+    a "\tpushq $%d\n\tjmp .L%s_common\n\t.balign %d, 0xcc\n"
+      vector name amd64_stub_bytes
+  done;
+  a ".L%s_common:\n" name;
+  emit_amd64_entry_body name layout dispatch after_switch ~test_cs:true
+
+(* The vector that the frame of a system call holds: no CPU vector. *)
+let amd64_syscall_vector = amd64_vector_count
+
+(* GitHub issue #2710: the entry of the `syscall` instruction. The CPU has put
+   the return address in rcx and RFLAGS in r11, and has changed neither rsp
+   nor the GS base: swapgs brings the kernel's, whose first words are the
+   program's struct of kernel_rsp and user_rsp. No register is free until
+   the program's rsp is in user_rsp. The seven words are those of a trap, with
+   the number in the error code, so that one restore serves both and a
+   restarted call finds its number. The program's stack is not touched. *)
+let gen_amd64_syscall_entry name frame dispatch after_switch cpu user_cs user_ss =
+  let layout = exception_frame_offsets "exception_entry" name frame in
+  let (slot, _) = exception_frame_offsets "exception_entry" name cpu in
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\t.section .text, \"ax\"\n\t.balign 16\n\t.global %s\n%s:\n" name name;
+  a "\tswapgs\n\tmovq %%rsp, %%gs:%d\n\tmovq %%gs:%d, %%rsp\n"
+    (slot "user_rsp") (slot "kernel_rsp");
+  a "\tpushq $%d\n\tpushq %%gs:%d\n\tpushq %%r11\n\tpushq $%d\n\tpushq %%rcx\n"
+    user_ss (slot "user_rsp") user_cs;
+  a "\tpushq %%rax\n\tpushq $%d\n" amd64_syscall_vector;
+  emit_amd64_entry_body name layout dispatch after_switch ~test_cs:false
 
 (* Reached by an ordinary call with the frame address in rdi. cli before rsp
    moves to the frame, as on the other targets. *)
@@ -9881,9 +9914,15 @@ let exception_frame_kind what =
   | Ok kind -> kind
   | Error message -> raise (Error message)
 
-let gen_exception_entry name frame dispatch tail before after_switch guard dispatch_stack =
+let gen_exception_entry name frame dispatch tail before after_switch guard dispatch_stack syscall =
   match exception_frame_kind "exception_entry" with
   | Target_info.Aarch64_frame ->
+      if syscall <> None
+         && not (Target_info.exception_frame_key_lowered
+                   Target_info.Aarch64_frame "syscall_cpu") then
+        raise (Error (Printf.sprintf
+          "BUG: exception_entry '%s' is a system call entry on AArch64 \
+           -- type_inf.ml should have already rejected this" name));
       gen_aarch64_exception_entry name frame dispatch tail before after_switch guard dispatch_stack
   | (Target_info.Riscv32_frame | Target_info.Amd64_frame) as kind ->
       let lowered key = Target_info.exception_frame_key_lowered kind key in
@@ -9891,14 +9930,19 @@ let gen_exception_entry name frame dispatch tail before after_switch guard dispa
          || (before <> None && not (lowered "before"))
          || (after_switch <> None && not (lowered "after_switch"))
          || (guard <> None && not (lowered "stack_guard_shift"))
-         || (dispatch_stack <> None && not (lowered "dispatch_stack")) then
+         || (dispatch_stack <> None && not (lowered "dispatch_stack"))
+         || (syscall <> None && not (lowered "syscall_cpu")) then
         raise (Error (Printf.sprintf
           "BUG: exception_entry '%s' uses a key %s has no lowering for \
            -- type_inf.ml should have already rejected this" name
           (Target_info.exception_frame_arch_name kind)));
       if kind = Target_info.Riscv32_frame then
         gen_riscv32_exception_entry name frame dispatch after_switch guard
-      else gen_amd64_exception_entry name frame dispatch after_switch
+      else match syscall with
+        | None -> gen_amd64_exception_entry name frame dispatch after_switch
+        | Some (cpu, user_cs, user_ss) ->
+            gen_amd64_syscall_entry name frame dispatch after_switch cpu
+              user_cs user_ss
 
 let gen_exception_restore name frame after_switch =
   match exception_frame_kind "exception_restore" with
@@ -10386,7 +10430,9 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
         and before = ref None
         and after_switch = ref None in
         let guard_shift = ref None and guard_stack = ref None
-        and guard_handler = ref None and dispatch_stack = ref None in
+        and guard_handler = ref None and dispatch_stack = ref None
+        and syscall_cpu = ref None and user_cs = ref None
+        and user_ss = ref None in
         List.iter (function
           | ("frame", v) -> frame := v
           | ("dispatch", v) -> dispatch := v
@@ -10397,12 +10443,19 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
           | ("stack_guard_shift", v) -> guard_shift := Const_env.find v
           | ("stack_guard_stack", v) -> guard_stack := Some v
           | ("stack_guard_handler", v) -> guard_handler := Some v
+          | ("syscall_cpu", v) -> syscall_cpu := Some v
+          | ("user_cs", v) -> user_cs := Const_env.find v
+          | ("user_ss", v) -> user_ss := Const_env.find v
           | _ -> ()) fields;
         let guard = match (!guard_shift, !guard_stack, !guard_handler) with
           | (Some sh, Some st, Some h) -> Some (sh, st, h)
           | _ -> None
         in
-        gen_exception_entry name !frame !dispatch !tail !before !after_switch guard !dispatch_stack
+        let syscall = match (!syscall_cpu, !user_cs, !user_ss) with
+          | (Some cpu, Some cs, Some ss) -> Some (cpu, cs, ss)
+          | _ -> None
+        in
+        gen_exception_entry name !frame !dispatch !tail !before !after_switch guard !dispatch_stack syscall
     | ExceptionRestoreDef (name, fields, _) ->
         let frame = ref "" and after_switch = ref None in
         List.iter (function

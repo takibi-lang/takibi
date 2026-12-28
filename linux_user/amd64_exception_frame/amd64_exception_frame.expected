@@ -5,4 +5,6 @@ ok user trap, another frame: swapgs on the entry only
 ok after_switch: the hook gets the frame that dispatch returned
 ok all 256 stubs push their vector and an error code
 ok exception_restore resumes a built frame in user and kernel mode
+ok system call: a trap's frame on the slot's stack and the return
+ok system call, another frame: the trap's restore resumes it
 ok syscall5 passes five arguments and gives the result
