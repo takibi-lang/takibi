@@ -14,15 +14,17 @@
 //   4. acpi_table_read on a table's bytes fills BootHardware
 //      (kernel/lib/boot_hardware.tkb) and AcpiPlatform.
 //
+// kernel/boot/acpi_walk.tkb makes these calls in this order.
+//
 // A length, a checksum or a value no caller could use refuses a table, which
 // is stricter than Linux about checksums. What Linux passes over is passed
 // over: a CPU listed twice, a disabled CPU, a reserved polarity or trigger,
 // and an entry of a type that is not read.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - No kernel target compiles this file yet: no platform calls it (the x86
-//   boot path is GitHub issue #2671). linux_user/acpi is its only caller.
+// - Called by kernel/boot/acpi_walk.tkb: in the AMD64 boot image and in
+//   linux_user/acpi.
 // - Only the XSDT is walked. An RSDP of revision 0 or 1, which has an RSDT
 //   only, is refused: the kernel starts from UEFI, whose firmware gives
 //   revision 2.
@@ -235,6 +237,7 @@ enum AcpiRefusal: u8 {
     BadChecksum = 4;
     NoXsdt = 5;
     BadContent = 6;     // a value or an entry no caller could use
+    Unreadable = 7;     // no memory to read at the address (acpi_walk.tkb)
 }
 
 must_use variant AcpiRsdpResult {

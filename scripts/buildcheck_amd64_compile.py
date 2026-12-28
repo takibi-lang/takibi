@@ -112,6 +112,19 @@ STUBS = {
         (), "fn platform_device_write16(address: usize, value: u16) {}"),
     "reverted_control_830_core0": (
         (), "fn reverted_control_830_core0() -> bool { return false; }"),
+    "platform_firmware_bytes": (
+        (), "fn platform_firmware_bytes(address: u64, length: usize) -> "
+        "[]const u8\n        {\n    return bs\"\";\n}"),
+    "platform_acpi_table": (
+        ("kernel/boot/acpi.tkb",),
+        "fn platform_acpi_table(address: u64, header: []const u8,\n"
+        "                       result: AcpiTableResult) {\n"
+        "    match result {\n"
+        "        AcpiTableResult::Refused(why) => {}\n"
+        "        AcpiTableResult::Ignored => {}\n"
+        "        AcpiTableResult::Duplicate => {}\n"
+        "        AcpiTableResult::Read => {}\n"
+        "    }\n}"),
 }
 
 _LOCKS = ("mutex_irq_save", "mutex_irq_restore")
@@ -211,6 +224,8 @@ COVERED.update({
     "kernel/lib/task_mutex.tkb": ("task_mutex_wake",),
     "kernel/drivers/block/block_cache.tkb": _POOL_WAIT,
     "kernel/drivers/block/block_slot.tkb": _POOL_WAIT,
+    "kernel/boot/acpi_walk.tkb":
+        ("platform_firmware_bytes", "platform_acpi_table"),
     "kernel/drivers/pci/pci.tkb": _PCI_CONFIG,
     "kernel/drivers/pci/pci_msi.tkb": _PCI_CONFIG + _DEVICE_MMIO,
     "kernel/lib/device_mmio.tkb": _DEVICE_MMIO,

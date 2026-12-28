@@ -3,8 +3,8 @@ entry 0x7fe00280: read
 entry 0x7fe00500: skipped
 entry 0x7fe00400: read
 entry 0x7fe00480: read
-entry: empty
 entry 0x7fe00280: duplicate
+walked the xsdt at 0x7fe00040
 cpus kept 3 found 3: 0x00000000 0x00000001 0x00000100
 local controller 0xfee10000 legacy yes
 line controllers kept 1 found 1
@@ -131,26 +131,38 @@ hpet at 0: bad content; cpus 0 controllers 0 windows 0
 timer missing
 -- pointers
 wild entry:
-entry 0xffffffff_0xfffffff0: outside memory
+entry 0xffffffff_0xfffffff0: unreadable
 entry 0x7fe00280: read
 entry 0x7fe00500: skipped
 entry 0x7fe00400: read
 entry 0x7fe00480: read
-entry: empty
 entry 0x7fe00280: duplicate
-wild xsdt: xsdt outside memory
+walked the xsdt at 0x7fe00040
+wild xsdt: xsdt: unreadable
+wild rsdp: rsdp: unreadable
+table past the memory:
+entry 0x7fe00100: read
+entry 0x7fe00280: unreadable
+entry 0x7fe00500: skipped
+entry 0x7fe00400: read
+entry 0x7fe00480: read
+entry 0x7fe00280: unreadable
+walked the xsdt at 0x7fe00040
+left; cpus 0 controllers 0 windows 2
+xsdt past the memory: xsdt: unreadable
+xsdt of another kind: xsdt: bad signature
 -- sweep, unsealed
   at 0: all four read 0 refused 36 half facts 0
-  at 64: all four read 0 refused 91 half facts 0
-  at 256: all four read 0 refused 271 half facts 0
-  at 640: all four read 0 refused 211 half facts 0
-  at 1024: all four read 0 refused 71 half facts 0
-  at 1152: all four read 0 refused 51 half facts 0
+  at 64: all four read 0 refused 92 half facts 0
+  at 256: all four read 0 refused 272 half facts 0
+  at 640: all four read 0 refused 212 half facts 0
+  at 1024: all four read 0 refused 72 half facts 0
+  at 1152: all four read 0 refused 52 half facts 0
 -- sweep, sealed
-  at 0: all four read 15 refused 13 half facts 0
-  at 64: all four read 59 refused 7 half facts 0
-  at 256: all four read 267 refused 3 half facts 0
-  at 640: all four read 190 refused 20 half facts 0
-  at 1024: all four read 66 refused 4 half facts 0
-  at 1152: all four read 46 refused 4 half facts 0
+  at 0: all four read 15 refused 20 half facts 0
+  at 64: all four read 59 refused 59 half facts 0
+  at 256: all four read 267 refused 4 half facts 0
+  at 640: all four read 190 refused 21 half facts 0
+  at 1024: all four read 66 refused 5 half facts 0
+  at 1152: all four read 46 refused 5 half facts 0
 done
