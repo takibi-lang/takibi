@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3118 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3120 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 427 |
+| class `worker-slip` (a slip in a worker's own procedure) | 428 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 171 |
 
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 662 |
+| compiler | 663 |
 | kernel | 796 |
 | linux_user | 26 |
 | model | 55 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 891 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1790 |
+| review | 1791 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 561 |
+| type system | 562 |
 | compiler lint | 33 |
 | model check | 70 |
 | build check | 866 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 409 | 247 | 8 | 12 | 173 | 300 | 32 | 6 | 11 | 0 | 0 | 1198 |
+| 2026-12 | 410 | 247 | 8 | 12 | 173 | 300 | 32 | 6 | 11 | 0 | 0 | 1199 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 278 | 19 | 27 | 835 | 1 | 1198 |
+| 2026-12 | 14 | 22 | 2 | 278 | 19 | 27 | 836 | 1 | 1199 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 295 | 22 | 13 | 316 | 370 | 182 | 1198 |
+| 2026-12 | 296 | 22 | 13 | 316 | 370 | 182 | 1199 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1201,3 +1201,5 @@ every total and trend below leaves them out.
 | D6060 | 2026-12-28 | tooling | scripts/defect_rebase.py silently drops a branch's edit of a ledger row whose id upstream had already renumbered, and keeps a duplicate_of that names such an old id: a branch that stands on an earlier form of a published line lost the rung and fix commit of one row in its relog commit | none | #1852 |
 | D6061 | 2026-12-28 | worker-slip | a copy of checkpoint_rebase.py run from outside scripts/ failed on an import after the worker had already detached the worktree at the branch to rebase | none | #51 |
 | D6062 | 2026-12-28 | tooling | scripts/checkpoint_rebase.py records the model map restamp in one commit after the rebased branch, so an earlier commit that adds rows over functions that upstream changed fails make kernelbuild on its own | none | #833 |
+| D6200 | 2026-12-28 | compiler | the AMD64 row of the stac built-in was safe: any file could open SMAP's window on user pages with no unsafe, and nothing pairs it with clac | type system | #2755 |
+| D6201 | 2026-12-28 | worker-slip | first versions of temporary probes for the stac window: the unused function check hid every verdict, and a copied boot file named a symbol that the probe kernel did not define (no tree file) | none | #2755 |
