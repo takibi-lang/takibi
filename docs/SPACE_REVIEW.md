@@ -4742,3 +4742,30 @@ production images, QEMU and RPi5 alike; the production image files grow by 56
 bytes. Data and BSS keep their sizes, no data, BSS or read-only data symbol
 changes size, and usable_ram_start does not move. riscv32 images not measured.
 No pool, stack, allocation class or lifetime changes. Adopted.
+
+## 2026-12-28 #2796, #2672: the AMD64 boot image reads the firmware's data
+
+The entry above named the link of these files as the next measurement.
+`make amd64-boot-image` now links the UEFI reader, the ACPI table walk and
+`arch/amd64/boot/firmware.tkb`. `kernel/build/amd64/takibi.efi` grows from
+24576 to 36864 bytes. `llvm-size` of `kernel.elf`: text 16 to 28 KiB,
+read-only data 4 KiB as before, BSS 648 KiB as before (the 64 KiB memory map
+buffer moved from `efi_entry.S` into a Takibi global). The image range that
+the kernel reserves grows from 672 to 684 KiB.
+
+Read from the running guest after the deliberate fault (QEMU 8.2.2, OVMF,
+`-m 256`, one CPU and four CPUs), by the method of the running boot's review:
+
+| Storage | Reserved | Used before | Used now |
+| --- | --- | --- | --- |
+| kernel page table pool | 64 pages | 4 pages | 4 pages |
+| boot stack | 128 KiB | 2472 bytes | 4432 bytes |
+| NMI stack, one report | 16 KiB | 384 bytes | 384 bytes |
+
+The largest frames are `amd64_report_command_line` (2080 bytes: the 2048-byte
+command line) and `amd64_boot_main` (1848 bytes: the memory map and the
+hardware and ACPI facts).
+
+Assessment: adopted. The frames end with the boot stack. The command line and
+the facts get a home when something takes them, and nothing is returned before
+AMD64 has a page allocator. No arm64 or riscv32 image compiles a changed file.
