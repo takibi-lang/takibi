@@ -11,9 +11,8 @@
 // xmm0 and MXCSR included when both restore. Last, what the kernel here
 // cannot show: XCR0 of Takibi's own, and the placement's edges.
 //
-// Takibi's ring 3 selectors are not Linux's, so the Linux side gets this
-// process's selectors and the Takibi side the same frame with them replaced;
-// a selector that a case damages stays damaged.
+// Takibi's ring 3 selectors are Linux's, so both sides judge the same cs and
+// ss: this process's.
 //
 // Needs a CPU with XSAVE. What a line says does not depend on which other
 // vector state the CPU has.
@@ -136,21 +135,11 @@ fn frame_from_capture(frame: borrow uninit &mut Amd64TrapFrame) {
     frame.ss = word(W_SS);
 }
 
-// The same selector as this process's becomes Takibi's, with its RPL.
-fn takibi_selector(selector: u16, host: usize, ours: u16) -> u16 {
-    if (((selector as usize) | 3) == (host | 3)) {
-        return (ours & ~3) | (selector & 3);
-    }
-    return selector;
-}
-
 fn takibi_copy(context: borrow uninit &mut Amd64Sigcontext,
                source: borrow &Amd64Sigcontext) {
     let from: []const u8 = source as []const u8;
     zero_fill(context);
     let copied: usize = slice_copy(context as []u8, from);
-    context.cs = takibi_selector(source.cs, word(W_CS), AMD64_USER_CS);
-    context.ss = takibi_selector(source.ss, word(W_SS), AMD64_USER_SS);
 }
 
 // ---- the kernel's own frame ----

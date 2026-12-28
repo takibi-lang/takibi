@@ -38,14 +38,16 @@ tables past 52 bits: bad physical address
 gdt 0 0000000000000000
 gdt 1 00af9b000000ffff
 gdt 2 00cf93000000ffff
-gdt 3 00cff3000000ffff
-gdt 4 00affb000000ffff
-gdt 5 800089abcde80067
-gdt 6 00000000ffffffff
+gdt 3 0000000000000000
+gdt 4 0000000000000000
+gdt 5 00cff3000000ffff
+gdt 6 00affb000000ffff
+gdt 7 800089abcde80067
+gdt 8 00000000ffffffff
 kernel code selector 08 access 9b privilege 0 code long
 kernel data selector 10 access 93 privilege 0 data
-user data selector 1b access f3 privilege 3 data
-user code selector 23 access fb privilege 3 code long
+user data selector 2b access f3 privilege 3 data
+user code selector 33 access fb privilege 3 code long
 tss descriptor base ffffffff80abcde8 limit 103 type 9 present 1
 tss rsp0 ffffffff80100000 ist1 ffffffff80104000 ist2 ffffffff80108000 ist3 ffffffff8010c000 ist4 ffffffff80110000 io map at 104 of 104
 gate 0 offset ffffffff80007ff0 selector 08 ist 0 attributes 8e
@@ -82,8 +84,8 @@ the largest count: unusable
 300000000000000001 at 3000000000 Hz: 100000000000000000 ns
 15999999998 at 15999999999 Hz: 999999999 ns
 a tick is 15625000 ns, and 1000000000 ns for 64
-star 0013000800000000
-syscall cs 8 ss 16, sysret cs 35 ss 27
+star 0023000800000000
+syscall cs 8 ss 16, sysret cs 51 ss 43
 flag mask 0000000000257fd5 of the flags 0000000000257fd5
 efer 0000000000000d01
 arch_prctl 0000000000001002 00007fffffffe000: set fs 00007fffffffe000

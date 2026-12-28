@@ -298,7 +298,7 @@ const TSS_ADDRESS: u64 = 0xFFFFFFFF80ABCDE8;
 
 fn print_segment(name: []const u8, gdt: &Amd64Gdt, selector: u16) {
     let index: usize = (selector as usize) / 8;
-    if (index >= 7) { return; }
+    if (index >= AMD64_GDT_WORDS) { return; }
     let word: u64 = gdt.words[index];
     uart_puts(name);
     uart_puts(bs" selector ");
@@ -314,7 +314,7 @@ fn print_segment(name: []const u8, gdt: &Amd64Gdt, selector: u16) {
 }
 
 fn gdt_case(gdt: &Amd64Gdt) {
-    for i: usize in 0..<7 {
+    for i: usize in 0..<AMD64_GDT_WORDS {
         uart_puts(bs"gdt ");
         uart_print(i);
         uart_puts(bs" ");
@@ -325,8 +325,10 @@ fn gdt_case(gdt: &Amd64Gdt) {
     print_segment(bs"kernel data", gdt, AMD64_KERNEL_SS);
     print_segment(bs"user data", gdt, AMD64_USER_SS);
     print_segment(bs"user code", gdt, AMD64_USER_CS);
-    let low: u64 = gdt.words[(AMD64_TSS_SELECTOR as usize) / 8 % 7];
-    let high: u64 = gdt.words[((AMD64_TSS_SELECTOR as usize) / 8 + 1) % 7];
+    let low: u64 =
+        gdt.words[(AMD64_TSS_SELECTOR as usize) / 8 % AMD64_GDT_WORDS];
+    let high: u64 =
+        gdt.words[((AMD64_TSS_SELECTOR as usize) / 8 + 1) % AMD64_GDT_WORDS];
     let base: u64 = ((low >> 16) & 0xFFFFFF) | ((low >> 56) << 24) |
         (high << 32);
     uart_puts(bs"tss descriptor base ");

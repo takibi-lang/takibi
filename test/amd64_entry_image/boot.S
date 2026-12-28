@@ -9,7 +9,7 @@
 
     .set KERNEL_CS, 0x08
     .set KERNEL_DS, 0x10
-    .set TSS_SELECTOR, 0x28
+    .set TSS_SELECTOR, 0x38
 
     .section .note.PVH, "a", @note
     .balign 4
@@ -275,9 +275,10 @@ gdt:
     .quad 0
     .quad 0x00af9a000000ffff    # 0x08 ring 0 code
     .quad 0x00cf92000000ffff    # 0x10 ring 0 data
-    .quad 0x00cff2000000ffff    # 0x18 ring 3 data
-    .quad 0x00affa000000ffff    # 0x20 ring 3 code
-    .quad 0, 0                  # 0x28 TSS
+    .quad 0, 0                  # 0x18, 0x20: empty, as in the kernel's GDT
+    .quad 0x00cff2000000ffff    # 0x28 ring 3 data
+    .quad 0x00affa000000ffff    # 0x30 ring 3 code
+    .quad 0, 0                  # 0x38 TSS
 gdt_end:
 gdt_pointer:
     .word gdt_end - gdt - 1

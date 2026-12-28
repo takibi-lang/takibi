@@ -7,7 +7,9 @@
 // (TSS)", "64-Bit IDT Gate Descriptors" and "Interrupt Stack Table".
 //
 // The selector order is what `syscall` and `sysret` ask for: kernel code and
-// data, then user data and user code. An NMI, a debug exception, a double
+// data, then user data and user code. Ring 3's selectors are Linux x86-64's,
+// cs 0x33 and ss 0x2B, which a program reads in its signal frame, so two
+// slots of the GDT stay empty below them. An NMI, a debug exception, a double
 // fault and a machine check are taken on stacks of their own: the first three
 // and the last can arrive while `rsp` is still the program's, at a `syscall`
 // (GitHub issue #2761), and a kernel stack that ran off its end is still
@@ -25,11 +27,12 @@
 
 const AMD64_KERNEL_CS: u16 = 0x08;
 const AMD64_KERNEL_SS: u16 = 0x10;
-const AMD64_USER_SS: u16 = 0x1B;
-const AMD64_USER_CS: u16 = 0x23;
-const AMD64_TSS_SELECTOR: u16 = 0x28;
-// Null, two kernel segments, two user segments, and the TSS in two.
-const AMD64_GDT_WORDS: usize = 7;
+const AMD64_USER_SS: u16 = 0x2B;
+const AMD64_USER_CS: u16 = 0x33;
+const AMD64_TSS_SELECTOR: u16 = 0x38;
+// Null, two kernel segments, two empty slots, two user segments, and the TSS
+// in two.
+const AMD64_GDT_WORDS: usize = 9;
 const AMD64_IDT_GATES: usize = 256;
 const AMD64_VECTOR_DEBUG: usize = 1;
 const AMD64_VECTOR_NMI: usize = 2;
@@ -122,13 +125,13 @@ fn amd64_gdt_fill(gdt: borrow uninit &mut Amd64Gdt, tss_address: u64) {
     // so that loading a selector writes nothing. 64-bit code has L set.
     gdt.words[1] = 0x00AF9B000000FFFF;
     gdt.words[2] = 0x00CF93000000FFFF;
-    gdt.words[3] = 0x00CFF3000000FFFF;
-    gdt.words[4] = 0x00AFFB000000FFFF;
+    gdt.words[5] = 0x00CFF3000000FFFF;
+    gdt.words[6] = 0x00AFFB000000FFFF;
     // An available 64-bit TSS: limit 103, type 9.
     let limit: u64 = (sizeof(Amd64Tss) - 1) as u64;
-    gdt.words[5] = limit | ((tss_address & 0xFFFFFF) << 16) |
+    gdt.words[7] = limit | ((tss_address & 0xFFFFFF) << 16) |
         ((0x89 as u64) << 40) | (((tss_address >> 24) & 0xFF) << 56);
-    gdt.words[6] = tss_address >> 32;
+    gdt.words[8] = tss_address >> 32;
 }
 
 // Gate n is an interrupt gate at `stubs + 16 * n`, the stubs of an

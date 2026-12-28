@@ -7,8 +7,8 @@
 //
 // The behaviour follows Linux v6.12 (arch/x86/kernel/signal.c, signal_64.c,
 // fpu/signal.c); linux_user/amd64_signal_frame compares it with the kernel of
-// the machine that runs it. Takibi's ring 3 selectors are not Linux's, so the
-// cs and ss that a program reads in its frame are not Linux's either.
+// the machine that runs it. Takibi's ring 3 selectors are Linux's, so a
+// program reads the same cs and ss in its frame.
 //
 // The validated-copy rule: the user stack is memory that another thread can
 // change at any time. Every function here works on the kernel's own copy of

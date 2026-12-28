@@ -65,8 +65,8 @@ extern symbol trap_entry_address;
 
 const KERNEL_CS: usize = 0x08;
 const KERNEL_SS: usize = 0x10;
-const USER_CS: usize = 0x23;
-const USER_SS: usize = 0x1b;
+const USER_CS: usize = 0x33;
+const USER_SS: usize = 0x2b;
 // IF and the fixed bit 1.
 const USER_RFLAGS: usize = 0x202;
 // The two GS bases. The kernel's is in the kernel half, as the generated entry
