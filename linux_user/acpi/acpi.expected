@@ -114,12 +114,90 @@ pm1a control memory 0x00001804
 pm1b control absent
 reset absent
 reset value 15
+fadt memory 2 at 0x00001804 bytes 2
 timer missing
 fadt reset in pci config: read; cpus 0 controllers 0 windows 0
 dsdt 0x00000001_0x7fe00f00
 pm1a control port 0x00001804
 pm1b control port 0x00000608
 reset pci config 0x00000cf9
+reset value 15
+timer missing
+fadt every register in memory: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control memory 0xfed12000
+pm1b control memory 0xfed13000
+reset memory 0xfed1f000
+reset value 15
+fadt memory 0 at 0xfed10000 bytes 8
+fadt memory 1 at 0xfed11000 bytes 8
+fadt memory 2 at 0xfed12000 bytes 4
+fadt memory 3 at 0xfed13000 bytes 4
+fadt memory 4 at 0xfed14000 bytes 1
+fadt memory 5 at 0xfed15000 bytes 4
+fadt memory 6 at 0xfed16000 bytes 16
+fadt memory 7 at 0xfed17000 bytes 32
+fadt memory 8 at 0xfed1f000 bytes 1
+fadt memory 9 at 0xfed18000 bytes 1
+fadt memory 10 at 0xfed19000 bytes 1
+timer missing
+fadt no lengths: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control memory 0xfed12000
+pm1b control memory 0xfed13000
+reset memory 0xfed1f000
+reset value 15
+fadt memory 0 at 0xfed10000 bytes 4
+fadt memory 1 at 0xfed11000 bytes 4
+fadt memory 2 at 0xfed12000 bytes 2
+fadt memory 3 at 0xfed13000 bytes 2
+fadt memory 4 at 0xfed14000 bytes 1
+fadt memory 5 at 0xfed15000 bytes 4
+fadt memory 6 at 0xfed16000 bytes 2
+fadt memory 7 at 0xfed17000 bytes 2
+fadt memory 8 at 0xfed1f000 bytes 1
+fadt memory 9 at 0xfed18000 bytes 1
+fadt memory 10 at 0xfed19000 bytes 1
+timer missing
+fadt cut in the sleep status: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control memory 0xfed12000
+pm1b control memory 0xfed13000
+reset memory 0xfed1f000
+reset value 15
+fadt memory 0 at 0xfed10000 bytes 8
+fadt memory 1 at 0xfed11000 bytes 8
+fadt memory 2 at 0xfed12000 bytes 4
+fadt memory 3 at 0xfed13000 bytes 4
+fadt memory 4 at 0xfed14000 bytes 1
+fadt memory 5 at 0xfed15000 bytes 4
+fadt memory 6 at 0xfed16000 bytes 16
+fadt memory 7 at 0xfed17000 bytes 32
+fadt memory 8 at 0xfed1f000 bytes 1
+fadt memory 9 at 0xfed18000 bytes 1
+timer missing
+fadt in memory, no reset flag: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control memory 0xfed12000
+pm1b control memory 0xfed13000
+reset absent
+reset value 0
+fadt memory 0 at 0xfed10000 bytes 8
+fadt memory 1 at 0xfed11000 bytes 8
+fadt memory 2 at 0xfed12000 bytes 4
+fadt memory 3 at 0xfed13000 bytes 4
+fadt memory 4 at 0xfed14000 bytes 1
+fadt memory 5 at 0xfed15000 bytes 4
+fadt memory 6 at 0xfed16000 bytes 16
+fadt memory 7 at 0xfed17000 bytes 32
+fadt memory 9 at 0xfed18000 bytes 1
+fadt memory 10 at 0xfed19000 bytes 1
+timer missing
+fadt nothing in memory: read; cpus 0 controllers 0 windows 0
+dsdt 0x00000001_0x7fe00f00
+pm1a control port 0xfed12000
+pm1b control pci config 0xfed13000
+reset port 0xfed1f000
 reset value 15
 timer missing
 -- hpet

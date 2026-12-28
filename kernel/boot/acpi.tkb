@@ -29,6 +29,11 @@
 //   only, is refused: the kernel starts from UEFI, whose firmware gives
 //   revision 2.
 // - A table of one of the four kinds longer than ACPI_TABLE_MAX is refused.
+// - Of the FADT, the registers to power off and reset with are given to use,
+//   and every register that it puts in memory is given as a range to keep
+//   mappings off (acpi_fadt_memory). The PM1 event, PM2, PM timer, general
+//   purpose event and sleep registers are not given to use, and no port is
+//   listed.
 // - Little-endian hosts only, as ACPI is.
 // - Trusted: the caller's bytes are the memory at the address asked for, and
 //   the addresses in an accepted table name what the firmware says.
@@ -45,6 +50,10 @@ const ACPI_MADT_ENTRIES_OFFSET: usize = 44;
 const ACPI_MCFG_ENTRIES_OFFSET: usize = 44;
 const ACPI_MCFG_ENTRY_BYTES: usize = 16;
 const ACPI_FADT_V1_BYTES: usize = 116;
+// The registers that a FADT can put in memory: the eight blocks that have an
+// extended address, the reset register and the two sleep registers. The
+// fields of the first revision name ports.
+const ACPI_FADT_MEMORY_MAX: usize = 11;
 const ACPI_HPET_BYTES: usize = 56;
 
 const ACPI_MADT_LOCAL_APIC: u8 = 0;
@@ -298,6 +307,18 @@ must_use variant AcpiTimerResult {
     Found(u64);         // the HPET's registers
 }
 
+// `bytes` bytes of registers at `address` in memory. No registers where
+// `bytes` is 0.
+struct AcpiMemory {
+    address: u64;
+    bytes: u64;
+}
+
+must_use variant AcpiMemoryResult {
+    Absent;             // not in the FADT, or not in memory
+    Found(AcpiMemory);
+}
+
 // What the tables say that only the PC platform reads, and which kinds have
 // been read.
 struct AcpiPlatform {
@@ -307,6 +328,8 @@ struct AcpiPlatform {
     private hpet_read: bool;
     private power: AcpiPower;
     private hpet_base: u64;
+    // One slot for each register that a FADT can put in memory.
+    private fadt_memory: [AcpiMemory; ACPI_FADT_MEMORY_MAX];
 }
 
 enum AcpiKind: u8 {
@@ -331,6 +354,7 @@ fn acpi_platform_clear(platform: borrow uninit &mut AcpiPlatform)
     platform.power.reset = AcpiRegister::Absent;
     platform.power.reset_value = 0;
     platform.hpet_base = 0;
+    zero_fill(&platform.fadt_memory);
 }
 
 fn acpi_checksum_holds(bytes: borrow []const u8) -> bool {
@@ -677,6 +701,62 @@ private fn acpi_register(space: u8, address: u64) -> AcpiRegister {
     return AcpiRegister::Absent;
 }
 
+// The extended address at `offset`, absent when the table ends before it.
+private fn acpi_fadt_extended(table: borrow []const u8, offset: usize)
+        -> AcpiRegister {
+    if (offset > table.len) { return AcpiRegister::Absent; }
+    let rest: []const u8 = table[offset..<table.len];
+    if (rest.len < sizeof(AcpiAddress)) { return AcpiRegister::Absent; }
+    let extended: &AcpiAddress =
+        rest[0..<sizeof(AcpiAddress)] as &AcpiAddress;
+    return acpi_register(extended.space, extended.address);
+}
+
+// Note `register` in `slot` when it is in memory: `stated` bytes, the length
+// the table gives, and never less than `least`, the size ACPI requires.
+private fn acpi_fadt_note(platform: borrow &mut AcpiPlatform,
+                          slot: {0..<ACPI_FADT_MEMORY_MAX as usize},
+                          register: AcpiRegister, stated: u8, least: u64) {
+    let mut bytes: u64 = stated as u64;
+    if (bytes < least) { bytes = least; }
+    match register {
+        AcpiRegister::Memory(address) => {
+            platform.fadt_memory[slot].address = address;
+            platform.fadt_memory[slot].bytes = bytes;
+        }
+        AcpiRegister::Absent => {}
+        AcpiRegister::Port(port) => {}
+        AcpiRegister::PciConfig(place) => {}
+    }
+}
+
+// Every register that the FADT puts in memory, the ones that are not given to
+// use included: whoever maps memory keeps off all of them. `reset` is the
+// reset register where the table says it is supported.
+private fn acpi_fadt_memory_read(table: borrow []const u8,
+                                 fields: &AcpiFadtV1, reset: AcpiRegister,
+                                 platform: borrow &mut AcpiPlatform) {
+    let event: u8 = fields.pm1_event_length;
+    let control: u8 = fields.pm1_control_length;
+    acpi_fadt_note(platform, 0, acpi_fadt_extended(table, 148), event, 4);
+    acpi_fadt_note(platform, 1, acpi_fadt_extended(table, 160), event, 4);
+    acpi_fadt_note(platform, 2, acpi_fadt_extended(table, 172), control, 2);
+    acpi_fadt_note(platform, 3, acpi_fadt_extended(table, 184), control, 2);
+    acpi_fadt_note(platform, 4, acpi_fadt_extended(table, 196),
+                   fields.pm2_control_length, 1);
+    acpi_fadt_note(platform, 5, acpi_fadt_extended(table, 208),
+                   fields.pm_timer_length, 4);
+    // A general purpose event block is a status and an enable half.
+    acpi_fadt_note(platform, 6, acpi_fadt_extended(table, 220),
+                   fields.gpe0_length, 2);
+    acpi_fadt_note(platform, 7, acpi_fadt_extended(table, 232),
+                   fields.gpe1_length, 2);
+    acpi_fadt_note(platform, 8, reset, 1, 1);
+    // Sleep control and sleep status.
+    acpi_fadt_note(platform, 9, acpi_fadt_extended(table, 244), 1, 1);
+    acpi_fadt_note(platform, 10, acpi_fadt_extended(table, 256), 1, 1);
+}
+
 private fn acpi_fadt_read(table: borrow []const u8,
                           platform: borrow &mut AcpiPlatform)
         -> AcpiParse {
@@ -722,6 +802,7 @@ private fn acpi_fadt_read(table: borrow []const u8,
                                              reset.register.address);
         platform.power.reset_value = reset.value;
     }
+    acpi_fadt_memory_read(table, fields, platform.power.reset, platform);
     return AcpiParse::Parsed;
 }
 
@@ -830,4 +911,16 @@ fn acpi_power(platform: borrow &AcpiPlatform) -> AcpiPowerResult {
 fn acpi_timer(platform: borrow &AcpiPlatform) -> AcpiTimerResult {
     if (platform.hpet_read == false) { return AcpiTimerResult::Missing; }
     return AcpiTimerResult::Found(platform.hpet_base);
+}
+
+// The register of the FADT in `slot` that is in memory. A walk over every
+// slot gives them all.
+fn acpi_fadt_memory(platform: borrow &AcpiPlatform,
+                    slot: {0..<ACPI_FADT_MEMORY_MAX as usize}) -> AcpiMemoryResult {
+    let mut found: AcpiMemory = {
+        platform.fadt_memory[slot].address,
+        platform.fadt_memory[slot].bytes
+    };
+    if (found.bytes == 0) { return AcpiMemoryResult::Absent; }
+    return AcpiMemoryResult::Found(found);
 }

@@ -327,6 +327,24 @@ fn print_register(label: []const u8, register: AcpiRegister) {
     }
 }
 
+// The registers that the FADT puts in memory, by slot.
+fn print_fadt_memory(platform: &AcpiPlatform) {
+    for slot: usize in 0..<ACPI_FADT_MEMORY_MAX {
+        match acpi_fadt_memory(platform, slot) {
+            AcpiMemoryResult::Absent => {}
+            AcpiMemoryResult::Found(block) => {
+                uart_puts("fadt memory ");
+                print_dec(slot);
+                uart_puts(" at ");
+                print_hex64(block.address);
+                uart_puts(" bytes ");
+                print_dec(block.bytes as usize);
+                uart_puts("\n");
+            }
+        }
+    }
+}
+
 fn print_platform(platform: &AcpiPlatform) {
     match acpi_power(platform) {
         AcpiPowerResult::Missing => { uart_puts(bs"power missing\n"); }
@@ -342,6 +360,7 @@ fn print_platform(platform: &AcpiPlatform) {
             uart_puts(bs"\n");
         }
     }
+    print_fadt_memory(platform);
     match acpi_timer(platform) {
         AcpiTimerResult::Missing => { uart_puts(bs"timer missing\n"); }
         AcpiTimerResult::Found(base) => {
@@ -646,6 +665,58 @@ fn fadt_cases(image: borrow [u8; IMAGE_BYTES..], hardware: &mut BootHardware,
               platform);
 }
 
+// A generic address: its address space and its address.
+fn poke_address(image: borrow [u8; IMAGE_BYTES..], at: usize, space: u8,
+                address: u64) {
+    poke8(image, at, space);
+    poke(image, at + 4, address, 8);
+}
+
+// Every field of the FADT that can name memory, each with its own address,
+// and the lengths of the blocks (bytes 88 to 93).
+fn fadt_in_memory(image: borrow [u8; IMAGE_BYTES..]) {
+    image_reset(image);
+    poke8(image, FADT_AT + 88, 8);      // PM1 events
+    poke8(image, FADT_AT + 89, 4);      // PM1 control
+    poke8(image, FADT_AT + 90, 1);      // PM2 control
+    poke8(image, FADT_AT + 91, 4);      // PM timer
+    poke8(image, FADT_AT + 92, 16);     // general purpose events 0
+    poke8(image, FADT_AT + 93, 32);     // general purpose events 1
+    poke_address(image, FADT_AT + 116, 0, 0xFED1F000);
+    // The extended addresses, from byte 148, then the two sleep registers.
+    for i: usize in 0..<10 {
+        poke_address(image, FADT_AT + 148 + i * 12, 0,
+                     0xFED10000 + (i as u64) * 0x1000);
+    }
+}
+
+fn fadt_memory_cases(image: borrow [u8; IMAGE_BYTES..],
+                     hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
+    fadt_in_memory(image);
+    fadt_case("fadt every register in memory", image, FADT_BYTES, hardware,
+              platform);
+    // Lengths that the table leaves out: the size ACPI requires.
+    fadt_in_memory(image);
+    poke(image, FADT_AT + 88, 0, 6);
+    fadt_case("fadt no lengths", image, FADT_BYTES, hardware, platform);
+    // A table that ends in the sleep status register.
+    fadt_in_memory(image);
+    poke(image, FADT_AT + 4, 267, 4);
+    fadt_case("fadt cut in the sleep status", image, 267, hardware, platform);
+    // Without the flag the reset register is not the FADT's to name.
+    fadt_in_memory(image);
+    poke(image, FADT_AT + 112, 0, 4);
+    fadt_case("fadt in memory, no reset flag", image, FADT_BYTES, hardware,
+              platform);
+    // Ports and configuration space take no memory.
+    fadt_in_memory(image);
+    for i: usize in 0..<10 {
+        poke8(image, FADT_AT + 148 + i * 12, (1 + i % 2) as u8);
+    }
+    poke8(image, FADT_AT + 116, 1);
+    fadt_case("fadt nothing in memory", image, FADT_BYTES, hardware, platform);
+}
+
 fn hpet_case(name: []const u8, image: borrow [u8; IMAGE_BYTES..], length: usize,
              hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
     seal(image, HPET_AT, length);
@@ -803,6 +874,7 @@ fn app_main() {
     mcfg_cases(image, &hardware, &platform);
     uart_puts(bs"-- fadt\n");
     fadt_cases(image, &hardware, &platform);
+    fadt_memory_cases(image, &hardware, &platform);
     uart_puts(bs"-- hpet\n");
     hpet_cases(image, &hardware, &platform);
     uart_puts(bs"-- pointers\n");

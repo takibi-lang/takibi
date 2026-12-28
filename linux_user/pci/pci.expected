@@ -155,12 +155,23 @@ a damaged map: ram
 the HPET: reserved
 the rest of the HPET's page: reserved
 the page after the HPET: at 0x0, first 0xfed01000 page 0x800000000000011b, last 0xfed01fff page 0x800000000000011b
+the page of PM1a event: reserved
+the page of PM1b event: reserved
 the page of PM1a control: reserved
 the page of PM1b control: reserved
 the page PM1b control runs into: reserved
+the page of PM2 control: reserved
+the page of the PM timer: reserved
+the page of events 0: reserved
+the page of events 1: reserved
+the page events 1 runs into: reserved
+the page of sleep control: reserved
+the page of sleep status: reserved
 the page of the reset register: reserved
-a port's number as an address: at 0x0, first 0x81010000 page 0x800000000000011b, last 0x81010fff page 0x800000000000011b
-a configuration register's place as an address: at 0x1000, first 0x81011000 page 0x800000000000011b, last 0x81011fff page 0x800000000000011b
+a page between two registers: at 0x1000, first 0xfed11000 page 0x800000000000011b, last 0xfed11fff page 0x800000000000011b
+beside a full description: at 0x0, first 0xfed11000 page 0x800000000000011b, last 0xfed11fff page 0x800000000000011b
+a port's number as an address: at 0x0, first 0xfed14000 page 0x800000000000011b, last 0xfed14fff page 0x800000000000011b
+no table: at 0x1000, first 0xfed10000 page 0x800000000000011b, last 0xfed10fff page 0x800000000000011b
 a window with no room: full
 a BAR over that window: reserved
 a BAR beside it: at 0x2000, first 0x140000000 page 0x800000000000011b, last 0x140000fff page 0x800000000000011b

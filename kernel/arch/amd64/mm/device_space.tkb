@@ -23,11 +23,9 @@
 // - Nothing is unmapped, and a range mapped twice takes new addresses each
 //   time.
 // - No lock: one caller at a time changes a space.
-// - Of the FADT's registers, those that kernel/boot/acpi.tkb gives are
-//   reserved: PM1 control and reset. Its event, PM2, PM timer, general purpose
-//   event and sleep registers are not read. Registers that a table which is
-//   not read names (an IOMMU's) or that AML names are not known, and the
-//   firmware's flash, which no table names, is not reserved.
+// - Registers that a table which is not read names (an IOMMU's) or that AML
+//   names are not known, and the firmware's flash, which no table names, is
+//   not reserved.
 // - A table that was refused names nothing, and only the first HPET table is
 //   read.
 // - The HPET's registers are given to nobody: a driver will need an opening
@@ -50,16 +48,14 @@ const AMD64_DEVICE_LEAF_TABLES: usize = 8;
 const AMD64_DEVICE_LEAF_WORDS: usize = 4096;
 // The local APIC (the interrupt message addresses, and where the CPU and the
 // tables say its registers are), the I/O APICs, the configuration windows,
-// the HPET and three registers of the FADT.
+// the HPET and the FADT's registers.
 const AMD64_DEVICE_RESERVED: usize =
-    3 + BOOT_LINE_CONTROLLERS_MAX + BOOT_PCI_WINDOWS_MAX + 1 + 3;
+    3 + BOOT_LINE_CONTROLLERS_MAX + BOOT_PCI_WINDOWS_MAX + 1 +
+    ACPI_FADT_MEMORY_MAX;
 // The registers that an I/O APIC is opened for (ioapic_registers.tkb).
 const AMD64_IOAPIC_BYTES: u64 = 0x20;
 // A block of HPET registers (IA-PC HPET 1.0a).
 private const AMD64_HPET_BYTES: u64 = 0x400;
-// A PM1 control register and the reset register (ACPI).
-private const AMD64_PM1_CONTROL_BYTES: u64 = 2;
-private const AMD64_RESET_REGISTER_BYTES: u64 = 1;
 
 private const AMD64_DEVICE_PAGE: u64 = 0x1000;
 private const AMD64_DEVICE_LARGE: u64 = 0x200000;
@@ -137,42 +133,24 @@ fn amd64_device_space_reserve(space: &mut Amd64DeviceSpace, base: u64,
     space.reserved_count = index + 1;
 }
 
-// A register that is a port or in configuration space takes no memory.
-private fn amd64_device_space_reserve_register(space: &mut Amd64DeviceSpace,
-                                               register: AcpiRegister,
-                                               bytes: u64) {
-    match register {
-        AcpiRegister::Memory(address) => {
-            amd64_device_space_reserve(space, address, bytes,
-                                       Amd64Reserved::Kernel);
-        }
-        AcpiRegister::Absent => {}
-        AcpiRegister::Port(port) => {}
-        AcpiRegister::PciConfig(place) => {}
-    }
-}
-
-// Reserve the HPET's registers and those registers of the FADT that are in
+// Reserve the HPET's registers and the registers of the FADT that are in
 // memory: no code of the kernel maps them, and no device's range may.
 fn amd64_device_space_reserve_acpi(space: &mut Amd64DeviceSpace,
-                                   timer: AcpiTimerResult,
-                                   power: AcpiPowerResult) {
-    match timer {
+                                   platform: borrow &AcpiPlatform) {
+    match acpi_timer(platform) {
         AcpiTimerResult::Missing => {}
         AcpiTimerResult::Found(base) => {
             amd64_device_space_reserve(space, base, AMD64_HPET_BYTES,
                                        Amd64Reserved::Kernel);
         }
     }
-    match power {
-        AcpiPowerResult::Missing => {}
-        AcpiPowerResult::Found(found) => {
-            amd64_device_space_reserve_register(space, found.pm1a_control,
-                                                AMD64_PM1_CONTROL_BYTES);
-            amd64_device_space_reserve_register(space, found.pm1b_control,
-                                                AMD64_PM1_CONTROL_BYTES);
-            amd64_device_space_reserve_register(space, found.reset,
-                                                AMD64_RESET_REGISTER_BYTES);
+    for slot: usize in 0..<ACPI_FADT_MEMORY_MAX {
+        match acpi_fadt_memory(platform, slot) {
+            AcpiMemoryResult::Absent => {}
+            AcpiMemoryResult::Found(block) => {
+                amd64_device_space_reserve(space, block.address, block.bytes,
+                                           Amd64Reserved::Kernel);
+            }
         }
     }
 }

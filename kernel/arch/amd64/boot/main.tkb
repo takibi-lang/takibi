@@ -23,8 +23,9 @@
 // - Nothing is mapped but the image, the local APIC's page, the PCI
 //   configuration windows, the BARs that a driver asks for and the direct map
 //   of RAM, which nothing reads yet.
-// - What firmware.tkb reads stays on this stack: the direct map is made from
-//   the memory map, and no allocator and no driver takes anything else yet.
+// - What firmware.tkb reads stays on this stack, but for the ACPI platform
+//   record (too large for the frame): the direct map is made from the memory
+//   map, and no allocator and no driver takes anything else yet.
 // - The boot CPU only. Interrupts are masked from ExitBootServices on, but
 //   for the second in which the clock is timed and for the event check.
 // - A CPU without NX, SMEP, SMAP or an APIC is refused, and so is one whose
@@ -78,6 +79,7 @@ private region let mut amd64_tss: [Amd64Tss; 1];
 private region let mut amd64_idt: [Amd64Idt; 1];
 private region let mut amd64_gdt_pointer: [Amd64TablePointer; 1];
 private region let mut amd64_idt_pointer: [Amd64TablePointer; 1];
+private region let mut amd64_acpi: [AcpiPlatform; 1];
 
 fn amd64_image_layout(layout: borrow uninit &mut Amd64ImageLayout) {
     layout.image_base = amd64_image_base;
@@ -207,11 +209,14 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
     boot_memory_map_clear(&memory);
     let mut hardware: BootHardware;
     boot_hardware_clear(&hardware);
-    let mut platform: AcpiPlatform;
-    acpi_platform_clear(&platform);
+    let RegionOf(AcpiPlatform)::Taken(acpi) = region_of(amd64_acpi) else {
+        RegionOf(AcpiPlatform)::Gone => { amd64_refuse_claimed(); return; }
+    };
+    let platform: &mut AcpiPlatform = region_at(acpi, 0);
+    acpi_platform_clear(platform);
     match amd64_read_firmware(system_table, load_physical,
                               amd64_image_end - amd64_image_base, &memory,
-                              &hardware, &platform) {
+                              &hardware, platform) {
         Amd64FirmwareResult::Read => {}
         Amd64FirmwareResult::BadMemoryMap => {
             amd64_refuse(bs"no usable memory map");
@@ -245,7 +250,8 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
     let mut phase = boot_phase_mint();
     amd64_attach_lapic(phase);
     amd64_attach_devices(phase);
-    amd64_devices_open(phase, &hardware, &platform, lapic_physical);
+    amd64_devices_open(phase, &hardware, platform, lapic_physical);
+    region_release(acpi);
     boot_phase_end(phase);
     amd64_report_pci_functions(&hardware);
     match amd64_start_clock() {

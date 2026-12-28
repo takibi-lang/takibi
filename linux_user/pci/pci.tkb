@@ -1303,43 +1303,142 @@ fn own_case(space: &mut Amd64DeviceSpace, name: []const u8,
     uart_puts("\n");
 }
 
+// A FADT of revision 5 is the longest table the cases write.
+const FIXED_TABLE_BYTES: usize = 268;
+
+fn table_poke(table: borrow [u8; FIXED_TABLE_BYTES..], at: usize, value: u64,
+              width: {1..<9 as usize}) {
+    for i: usize in 0..<width {
+        let position: usize = at + i;
+        if (position < table.len) {
+            table[position] =
+                (value >> (((i * 8) & 63) as u64)) as u8;
+        }
+    }
+}
+
+// Seal the table of `length` bytes in `table` (its checksum is byte 9) and
+// read it.
+fn table_read(table: borrow [u8; FIXED_TABLE_BYTES..], length: usize,
+              hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
+    table_poke(table, 4, length as u64, 4);
+    table_poke(table, 9, 0, 1);
+    let mut sum: u32 = 0;
+    for i: usize in 0..<length {
+        if (i < table.len) { sum = (sum + (table[i] as u32)) & 0xFF; }
+    }
+    table_poke(table, 9, ((256 - sum) & 0xFF) as u64, 1);
+    let bytes: []const u8 = table as []const u8;
+    match acpi_table_read(bytes, hardware, platform) {
+        AcpiTableResult::Read => {}
+        AcpiTableResult::Refused(why) => { uart_puts("table refused\n"); }
+        AcpiTableResult::Ignored => { uart_puts("table ignored\n"); }
+        AcpiTableResult::Duplicate => { uart_puts("table duplicate\n"); }
+    }
+}
+
+fn table_start(table: borrow [u8; FIXED_TABLE_BYTES..], signature: []const u8) {
+    for i: usize in 0..<FIXED_TABLE_BYTES { table_poke(table, i, 0, 1); }
+    for i: usize in 0..<4 {
+        if (i < signature.len) {
+            table_poke(table, i, signature[i] as u64, 1);
+        }
+    }
+}
+
+// The HPET table, and the FADT with every field that can name memory naming
+// it, each register in a page of its own but for PM1b control, which runs
+// into the next page, and the second general purpose event block, whose
+// length takes it there. `space` is the address space of all of the FADT's.
+fn fixed_tables(table: borrow [u8; FIXED_TABLE_BYTES..], space_id: u8,
+                hardware: &mut BootHardware, platform: &mut AcpiPlatform) {
+    acpi_platform_clear(platform);
+    table_start(table, bs"HPET");
+    table_poke(table, 44, 0xFED00000, 8);
+    table_read(table, 56, hardware, platform);
+
+    table_start(table, bs"FACP");
+    table_poke(table, 40, 0x1000, 4);       // the DSDT
+    table_poke(table, 88, 4, 1);            // PM1 event bytes
+    table_poke(table, 89, 2, 1);            // PM1 control bytes
+    table_poke(table, 90, 1, 1);
+    table_poke(table, 91, 4, 1);
+    table_poke(table, 92, 8, 1);            // general purpose events 0
+    table_poke(table, 93, 8, 1);            // general purpose events 1
+    table_poke(table, 112, 0x400, 4);       // the reset register is there
+    table_poke(table, 116, space_id as u64, 1);
+    table_poke(table, 120, 0xFED30000, 8);
+    // The extended addresses: PM1a and PM1b event, PM1a and PM1b control,
+    // PM2, PM timer, events 0 and 1, then sleep control and sleep status.
+    for i: usize in 0..<10 {
+        table_poke(table, 148 + i * 12, space_id as u64, 1);
+        table_poke(table, 152 + i * 12, 0xFED10000 + (i as u64) * 0x2000, 8);
+    }
+    table_poke(table, 152 + 3 * 12, 0xFED16FFF, 8);
+    table_poke(table, 152 + 7 * 12, 0xFED1EFFC, 8);
+    table_read(table, FIXED_TABLE_BYTES, hardware, platform);
+}
+
 // What the HPET and FADT tables name (GitHub issue #2812), and a window that
 // there is no room to map.
 fn fixed_cases(space: &mut Amd64DeviceSpace,
                image: borrow [u8; MAP_BYTES..]) {
+    let mut storage: [u8; FIXED_TABLE_BYTES];
+    for i: usize in 0..<FIXED_TABLE_BYTES { storage[i] = 0; }
+    let table: [u8; FIXED_TABLE_BYTES..] =
+        storage as [u8; FIXED_TABLE_BYTES..];
+    let mut hardware: BootHardware;
+    boot_hardware_clear(&hardware);
+    let mut platform: AcpiPlatform;
+    acpi_platform_clear(&platform);
+
     memory_map(image);
     start(space);
-    let mut in_memory: AcpiPower = {
-        0x1000, AcpiRegister::Memory(0xFED10804),
-        AcpiRegister::Memory(0xFED30FFF), AcpiRegister::Memory(0xFED20000),
-        0x0F
-    };
-    amd64_device_space_reserve_acpi(space,
-        AcpiTimerResult::Found(0xFED00000),
-        AcpiPowerResult::Found(in_memory));
+    fixed_tables(table, 0, &hardware, &platform);
+    amd64_device_space_reserve_acpi(space, &platform);
     map_case(space, bs"the HPET", image, 0xFED00000, 0x400);
     map_case(space, bs"the rest of the HPET's page", image, 0xFED00800, 0x10);
     map_case(space, bs"the page after the HPET", image, 0xFED01000, 0x1000);
-    map_case(space, bs"the page of PM1a control", image, 0xFED10000, 0x10);
-    map_case(space, bs"the page of PM1b control", image, 0xFED30000, 0x10);
-    map_case(space, bs"the page PM1b control runs into", image, 0xFED31000,
+    map_case(space, bs"the page of PM1a event", image, 0xFED10000, 0x10);
+    map_case(space, bs"the page of PM1b event", image, 0xFED12000, 0x10);
+    map_case(space, bs"the page of PM1a control", image, 0xFED14000, 0x10);
+    map_case(space, bs"the page of PM1b control", image, 0xFED16000, 0x10);
+    map_case(space, bs"the page PM1b control runs into", image, 0xFED17000,
              0x10);
-    map_case(space, bs"the page of the reset register", image, 0xFED20000,
+    map_case(space, bs"the page of PM2 control", image, 0xFED18000, 0x10);
+    map_case(space, bs"the page of the PM timer", image, 0xFED1A000, 0x10);
+    map_case(space, bs"the page of events 0", image, 0xFED1C000, 0x10);
+    map_case(space, bs"the page of events 1", image, 0xFED1E000, 0x10);
+    map_case(space, bs"the page events 1 runs into", image, 0xFED1F000, 0x10);
+    map_case(space, bs"the page of sleep control", image, 0xFED20000, 0x10);
+    map_case(space, bs"the page of sleep status", image, 0xFED22000, 0x10);
+    map_case(space, bs"the page of the reset register", image, 0xFED30000,
              0x10);
-
-    start(space);
-    let mut elsewhere: AcpiPower = {
-        0x1000, AcpiRegister::Port(0x81010000),
-        AcpiRegister::PciConfig(0x81011000), AcpiRegister::Absent, 0
-    };
-    amd64_device_space_reserve_acpi(space, AcpiTimerResult::Missing,
-                                    AcpiPowerResult::Found(elsewhere));
-    amd64_device_space_reserve_acpi(space, AcpiTimerResult::Missing,
-                                    AcpiPowerResult::Missing);
-    map_case(space, bs"a port's number as an address", image, 0x81010000,
+    map_case(space, bs"a page between two registers", image, 0xFED11000,
              0x1000);
-    map_case(space, bs"a configuration register's place as an address", image,
-             0x81011000, 0x1000);
+
+    // The list holds the HPET and the FADT beside all that a full description
+    // reserves: the local APIC's three, every I/O APIC and every window.
+    // start() has reserved two of those.
+    start(space);
+    let others: usize = 1 + BOOT_LINE_CONTROLLERS_MAX + BOOT_PCI_WINDOWS_MAX;
+    for i: usize in 0..<others {
+        amd64_device_space_reserve(space, 0x200000000 + (i as u64) * 0x1000,
+                                   0x1000, Amd64Reserved::Kernel);
+    }
+    fixed_tables(table, 0, &hardware, &platform);
+    amd64_device_space_reserve_acpi(space, &platform);
+    map_case(space, bs"beside a full description", image, 0xFED11000, 0x1000);
+
+    // The same numbers as ports take no memory.
+    start(space);
+    fixed_tables(table, 1, &hardware, &platform);
+    amd64_device_space_reserve_acpi(space, &platform);
+    map_case(space, bs"a port's number as an address", image, 0xFED14000,
+             0x1000);
+    acpi_platform_clear(&platform);
+    amd64_device_space_reserve_acpi(space, &platform);
+    map_case(space, bs"no table", image, 0xFED10000, 0x1000);
 
     // The small BARs above made a leaf table, so 511 entries are left.
     own_case(space, bs"a window with no room", image, 0x100000000,

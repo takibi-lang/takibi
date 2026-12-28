@@ -47,6 +47,9 @@ claim writes each, and that no later code of the program reaches it. It says
 nothing about the CPU, which reads them by address and keeps the address after
 `region_release`: the order of the writes before `lgdt`, `lidt` and the CR3
 write is main.tkb's and is not checked.
+main.tkb's sixth backing holds the ACPI facts that only the PC platform reads
+(`AcpiPlatform`): no CPU reads it by address, and its region is given up when
+the devices are open.
 
 ## Format, version 4
 

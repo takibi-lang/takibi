@@ -180,8 +180,7 @@ fn amd64_devices_open(phase: borrow BootPhase[boot],
                     }
                 }
             }
-            amd64_device_space_reserve_acpi(space, acpi_timer(platform),
-                                            acpi_power(platform));
+            amd64_device_space_reserve_acpi(space, platform);
             for i: usize in 0..<BOOT_PCI_WINDOWS_MAX {
                 match boot_hardware_pci_window_at(hardware, i) {
                     BootPciWindowResult::OutOfRange => {}
