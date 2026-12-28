@@ -2898,6 +2898,8 @@ other address of a guarded field is refused as before.
 The result is an exclusive borrow of `r.f` in the caller. While it is used, a
 second result for the same field, an access to the field by name, and a new
 borrow of the struct are compile errors ([BORROW_LIST.md](docs/BORROW_LIST.md)).
+What a pointer or slice inside a guarded field refers to is not protected by
+the guard: an access through it follows the rules of an access with no guard.
 
 `linux_user/guarded_ref` stores through the place and reads it back under
 a later guard.
@@ -5235,6 +5237,7 @@ fn f() {
 
   A slice taken from a mutable global that holds a slice may be of any
   memory, so it is not used beside another borrow unless both are read-only.
+  The same holds for a slice inside a value that was copied from the global.
   Two calls of `region_at` with different constant keys give two places; other
   keys may be one.
 

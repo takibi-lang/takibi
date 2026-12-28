@@ -32,7 +32,10 @@ type step =
   | At_payload of string
   | At of symbol
   | Range of symbol * symbol
-  | Deref of { slice : bool }   (* what a stored slice or pointer refers to *)
+  | Deref of { slice : bool; copies_slice : bool }
+      (* What a stored slice or pointer refers to. [slice]: what was loaded is a
+         slice. [copies_slice]: it is a value with a slice inside, which takes
+         that slice along (B7). *)
   | Guarded of string
       (* On a guard: the field "S.f" of whichever S the guard protects. An
          access of a guarded field refers to its record and to this, so two
@@ -60,7 +63,10 @@ type overlap = Disjoint | Overlaps | Unproven
 
 (* What a slice that was stored in a global refers to is not known (B7). *)
 let from_global p = match p.base with
-  | Of_global _ -> List.mem (Deref { slice = true }) p.steps | _ -> false
+  | Of_global _ -> List.exists (function
+      | Deref { slice; copies_slice } -> slice || copies_slice
+      | At_field _ | At_payload _ | At _ | Range _ | Guarded _ | Inside _ -> false) p.steps
+  | _ -> false
 
 (* The four forms of B5, and nothing cleverer. *)
 let overlap a b =
@@ -106,8 +112,13 @@ let overlap a b =
       when i <> j && i >= 0L && j >= 0L -> Disjoint
     | Inside x :: a, Inside y :: b -> go (unsure || x.key = Any || x.key <> y.key) a b
     | _ -> Unproven in
+  (* A local's own storage: nothing stored in a global refers to it (F5). *)
+  let own_local p = match p.base with
+    | Of_local _ -> not (leads_on p.steps)
+    | Of_param _ | Of_global _ | Of_result _ -> false in
   if a.base <> b.base then
-    (if from_global a || from_global b then Unproven else Disjoint)
+    (if from_global a && not (own_local b) || from_global b && not (own_local a)
+     then Unproven else Disjoint)
   else match go false a.steps b.steps with
     | Overlaps when not (a.exact && b.exact) -> Unproven
     | found -> found
@@ -335,6 +346,21 @@ let rec has_reference p t = match Ir_lower.shape t with
         | Some fields, _ -> fields | None, Some (_, payloads) -> payloads | _ -> [] in
       List.exists (fun t -> holds p t && has_reference p t) parts
   | _ -> false
+
+(* Whether a value of the type has a slice in it. A pointer's target is not part
+   of the value. *)
+let rec has_slice p t = match Ir_lower.shape t with
+  | (TypeSlice _) [@catch_all "a slice of anything"] -> true
+  | TypeArray (t, _) -> has_slice p t
+  | TypeTuple ts -> List.exists (has_slice p) ts
+  | TypeVariant (_, _, args)
+    when List.exists (has_slice p) args -> true
+  | (TypeNamed name | TypeIndexed (name, _) | TypeVariant (name, _, _)
+    | TypeGenericInst (name, _)) [@catch_all "the parts are those of the declaration"] ->
+      let parts = match Hashtbl.find_opt p.structs name, Hashtbl.find_opt p.variants name with
+        | Some fields, _ -> fields | None, Some (_, payloads) -> payloads | _ -> [] in
+      List.exists (fun t -> holds p t && has_slice p t) parts
+  | _ [@catch_all "no other type has a slice inside it"] -> false
 
 (* Whether a value of the type can have a [kind] in it. *)
 let contains p kind t =
@@ -1012,18 +1038,21 @@ let analyse p (f : func) ~ended ~report =
   let as_number rs = Refs.filter (fun r -> match r.loan with
     | Some id -> (Hashtbl.find loans id).number | None -> false) rs in
 
-  (* What is loaded from these places, when that can hold a reference. *)
+  (* What is loaded from these places, when that can hold a reference. What a
+     pointer or slice in memory refers to is no part of what protects the
+     memory, so it is not reached under the guard of the place. *)
   let content state t places =
-    let deref = Deref { slice = (match Ir_lower.shape t with
-      | TypeSlice _ -> true | _ -> false) } in
+    let slice = match Ir_lower.shape t with TypeSlice _ -> true | _ -> false in
+    let deref = Deref { slice; copies_slice = not slice && has_slice p t } in
     Refs.fold (fun r acc ->
-      let stored = { r with target = extend r.target deref } in
+      let stored = { r with target = extend { r.target with under = Plainly } deref } in
       match r.target.base with
       | Of_local id ->
           (match Int_map.find_opt id state.contents with
            | Some rs when not (Refs.is_empty rs) -> Refs.union rs acc
            | _ when is_param id ->
-               let target = extend { r.target with base = Of_param id } deref in
+               let target =
+                 extend { r.target with base = Of_param id; under = Plainly } deref in
                Refs.add { r with target } acc
            | _ -> acc)
       | Of_param _ | Of_global _ | Of_result _ -> Refs.add stored acc)
@@ -1452,7 +1481,7 @@ let analyse p (f : func) ~ended ~report =
       | (Of_param _ | Of_local _), Deref _ :: rest -> rest | _, steps -> steps in
     let lent = match t.base with
       | Of_param id | Of_local id -> lent_by_caller id | _ -> false in
-    List.exists (function Deref { slice } -> not (slice && lent) | _ -> false) steps in
+    List.exists (function Deref { slice; _ } -> not (slice && lent) | _ -> false) steps in
   let from_authority (t : place) =
     let rec last_inside inside = function
       | [] -> inside
@@ -1644,7 +1673,8 @@ let analyse p (f : func) ~ended ~report =
                            ending = Printf.sprintf "record mutation '%s'"
                              (Ir_ownership.source_name callee) }
                   { loan = None; target = { base = Of_param lent.local_id; exact = true;
-                    steps = [Deref { slice = not (is_raw lent.local_ty) }]; under = Plainly } })
+                    steps = [Deref { slice = not (is_raw lent.local_ty); copies_slice = false }];
+                    under = Plainly } })
                 (next_use ~at_once:true instr keys)
           | _ -> ()) f.locals
     end in

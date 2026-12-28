@@ -5062,6 +5062,57 @@ let own_lock_one_place_tests =
          set(g, c); r.a = 2; give(c, g); }";
   ]
 
+(* A struct that holds a slice and is copied out of guarded storage keeps where
+   the slice came from: a global (B7). What the slice refers to is no part of
+   the field that the guard protects. *)
+let stored_slice_copy_tests =
+  let base = "
+    struct no_copy AtomicWord { private value: usize; }
+    struct no_copy Lock2135 { private word: AtomicWord; }
+    struct Held { s: []u8; }
+    struct Box { private h: Held guarded_by(la); private la: Lock2135; }
+    private linear struct GB[c: addr] guards(Box.la) { private f: usize; }
+    private let mut box2135: Box;
+    fn take(c: &Box @ i) -> GB[i] !{unsafe} { let mut g: GB[i] = unsafe { { 0 } }; return g; }
+    fn give(g: sink GB[i]) {}
+    fn see(v: borrow []const u8) -> u8 { if (v.len > 0) { return v[0]; } return 0; }
+    fn poke(h: &Held) { let w: []u8 = h.s; if (w.len > 0) { w[0] = 1; } }
+    fn poke_copy(h: Held) { let w: []u8 = h.s; if (w.len > 0) { w[0] = 1; } }
+    " in
+  let body lend text =
+    base ^ "fn f(other: []u8) -> u8 { let g = take(&box2135);
+      let seen: " ^ lend ^ " = other;
+      let mut h: Held = guarded_ref(g, box2135.h);
+      " ^ text ^ "
+      give(g); return n; }" in
+  let write = "let w: []u8 = h.s; if (w.len > 0) { w[0] = 1; } let n: u8 = see(seen);" in
+  let bad name lend text = Alcotest.test_case name `Quick
+    (expect_type_error "nothing shows that the two places are apart" (body lend text)) in
+  let ok name lend text = Alcotest.test_case name `Quick
+    (expect_codegen_ok (body lend text)) in
+  [
+    bad "a write through the copy beside a writable slice" "[]u8" write;
+    bad "a write through the copy beside a read-only slice" "[]const u8" write;
+    bad "a callee writes through the copy that it is given" "[]const u8"
+      "poke_copy(h); let n: u8 = see(seen);";
+    bad "a callee writes through a reference to the copy" "[]const u8"
+      "poke(&h); let n: u8 = see(seen);";
+    ok "a write after the last use of the other slice" "[]const u8"
+      "let n: u8 = see(seen); let w: []u8 = h.s; if (w.len > 0) { w[0] = 1; }";
+    Alcotest.test_case "two read-only slices" `Quick (expect_codegen_ok
+      (base ^ "struct Seen { s: []const u8; }
+        struct Box2 { private h: Seen guarded_by(la); private la: Lock2135; }
+        private linear struct GB2[c: addr] guards(Box2.la) { private f: usize; }
+        private let mut read2135: Box2;
+        fn take2(c: &Box2 @ i) -> GB2[i] !{unsafe} {
+          let mut g: GB2[i] = unsafe { { 0 } }; return g; }
+        fn give2(g: sink GB2[i]) {}
+        fn f(other: []const u8) -> u8 { let g = take2(&read2135);
+          let mut h: Seen = guarded_ref(g, read2135.h);
+          let w: []const u8 = h.s; let n: u8 = see(w) + see(other);
+          give2(g); return n; }"));
+  ]
+
 (* GitHub issue #2509: two locks in one struct, each with a guard's type that
    names it and is indexed by the struct's address. *)
 let guards_base = "
@@ -54840,6 +54891,7 @@ let named_groups_unisolated = [
   "locked-cell-record", locked_cell_record_tests;
   "guards-clause", guards_clause_tests;
   "own-lock-one-place", own_lock_one_place_tests;
+  "stored-slice-copy", stored_slice_copy_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
