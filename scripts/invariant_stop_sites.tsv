@@ -153,6 +153,7 @@ kernel/mm/address_space.tkb	address_space_install_here	ladder	1	-	#2373	The call
 kernel/mm/address_space.tkb	address_space_leaf_table_exec_slots_drain	ladder	1	-	#1513	Held slot identity must match its exec reservation chain during rollback or completion
 kernel/mm/address_space.tkb	address_space_leaf_table_head	ladder	1	-	#1513	The admitted root must still own a live backing before reading its sparse index
 kernel/mm/address_space.tkb	address_space_leaf_table_link	ladder	3	-	#1513	The same-root sorted index must have live links and no duplicate branch
+kernel/mm/address_space.tkb	address_space_release_left_mappings	ladder	2	-	#1513	as address_space_release_user_mappings: a linked L3 table without its record, or a record left over after the walk
 kernel/mm/address_space.tkb	address_space_leaf_table_return_detached	ladder	3	-	#1513	After matched batch flush the detached record and its actual owner must remain live
 kernel/mm/address_space.tkb	address_space_leaf_table_set_head	ladder	1	-	#1513	The admitted root must still own a live backing when its sparse index changes
 kernel/mm/address_space.tkb	address_space_leaf_table_slot_for_publication	ladder	1	-	#1513	The preflight must supply a live Held slot for every missing L3 of the admitted exec

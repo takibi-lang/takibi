@@ -30,24 +30,6 @@ wait	kernel/printk/log.tkb:kernel_log_stray_continuation_probe	kernel_log_snapsh
 
 # A dead address space torn down by the reap of an exited process, which runs
 # masked at a switch completion, at idle re-entry and after a park (#2738).
-flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/idle.tkb:kernel_idle_exit_reenter	entry
-flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_ext2_ordinary_park	mask
-flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/idle.tkb:kernel_idle_exit_reenter	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/process.tkb:kernel_process_ext2_ordinary_park	mask
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/idle.tkb:kernel_idle_exit_reenter	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_ext2_ordinary_park	mask
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
 
 # The ASID rollover. It changes no mapping, and x86 without PCID needs no
 # remote flush for it.

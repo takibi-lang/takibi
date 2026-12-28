@@ -1662,8 +1662,15 @@ User L3 retirement keeps detached table pages in a bounded local batch.
 The parent descriptor stores complete before the batch's walk-cache-inclusive
 ASID invalidation, whose completion precedes allocator reuse. The reaper's
 lifecycle handoff excludes ordinary execution and current-root walks. The
-departing CPU installs the boot root before releasing stack ownership, and
+departing CPU installs another root before releasing stack ownership, and
 the reaper exclusively takes that generation from Exited to Reaping.
+A reap runs with interrupts masked, so it does not take that walk (#2738): a
+root that a reaping process left is loaded by no CPU, and
+`RootLeft` in `kernel/mm/address_space.tkb` says so by value. Its number is
+invalidated once, before anything is given back, and a port that flushes
+other CPUs by interrupting them has nothing to send for it. That no other CPU
+kept the root across its own handoff is trusted; `TlbShootdown.tla`'s
+`loadedroot` shows what breaks without it.
 A stopped crash walk runs under complete machine-stop authority. Image
 cleanup and allocating clone rollback retain their own execution or
 construction authority. The invalidation does not drain software readers,

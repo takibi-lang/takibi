@@ -418,6 +418,28 @@ def check_owned_user_l3_retirement_controls():
     ]
     CASES.note()
     assert not checker.check_user_l3_retirement(code)
+
+    # A debug build calls the steps that the two walks share (#2738).
+    branch = "address_space_walk_branch"
+    drop = "address_space_walk_unlink"
+    stepped = [(pc, f"bl 0xc00 <{branch}>" if pc == 0x100 else
+                f"bl 0xd00 <{drop}>" if pc == 0x104 else text, fn)
+               for pc, text, fn in code] + [
+        (0xc00, "bl 0x500 <mmu_user_leaf_physical>", branch),
+        (0xc04, "ret", branch),
+        (0xd00, "bl 0xe00 <mmu_clear_user_table>", drop),
+        (0xd04, f"bl 0x200 <{unlink}>", drop),
+        (0xd08, "ret", drop),
+    ]
+    CASES.note()
+    assert not checker.check_user_l3_retirement(stepped)
+    for site, change in ((0xc00, "nop"), (0xd04, "nop"),
+                         (0xd00, "cbz x0, 0xd08 <address_space_walk_unlink+0x8>")):
+        CASES.note()
+        mutated = [(pc, change if pc == site else text, fn)
+                   for pc, text, fn in stepped]
+        findings = checker.check_user_l3_retirement(mutated)
+        assert any("missing lookup, unlink" in finding for finding in findings), (change, findings)
     debug = [(0x5fc, text, fn) if pc == 0x600 else (pc, text, fn)
              for pc, text, fn in code]
     debug.append((0x600, "str x0, [sp, #0x8]", flush))

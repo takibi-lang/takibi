@@ -1956,6 +1956,23 @@ def check_l3_linked_order(body, before, after, reset):
     return reached == after and before <= reachable
 
 
+def linked_walk_step(insns, body, target, step):
+    """The calls of `body` that reach `target`: its own, or those of the step
+    that the walks of a root's user tables share (#2738), which a debug build
+    keeps as a call. Such a step counts only when it is straight-line code that
+    calls `target` once, so that calling it is calling `target`."""
+    direct = set(linked_calls(body, target))
+    through = set(linked_calls(body, step))
+    if not through:
+        return direct
+    inner = linked_function_body(insns, step)
+    branches = any(linked_transfer(text) and text != "ret"
+                   and not text.startswith("bl ") for text in inner.values())
+    if direct or branches or len(linked_calls(inner, target)) != 1:
+        return set()
+    return through
+
+
 def check_owned_user_l3_retirement(insns, release):
     """Check the scoped batch, architecture guard and physical owner return."""
     complete_name = "address_space_leaf_table_complete_batch"
@@ -1964,8 +1981,10 @@ def check_owned_user_l3_retirement(insns, release):
     complete = linked_function_body(insns, complete_name)
     flush = linked_function_body(insns, flush_name)
     owner_return = linked_function_body(insns, return_name)
-    lookup = set(linked_calls(release, "mmu_user_leaf_physical"))
-    unlink = set(linked_calls(release, "mmu_user_leaf_remove"))
+    lookup = linked_walk_step(insns, release, "mmu_user_leaf_physical",
+                              "address_space_walk_branch")
+    unlink = linked_walk_step(insns, release, "mmu_user_leaf_remove",
+                              "address_space_walk_unlink")
     detached = set(linked_calls(release, "address_space_leaf_table_mark_detached"))
     completed = set(linked_calls(release, complete_name))
     if not (lookup and unlink and detached and completed):

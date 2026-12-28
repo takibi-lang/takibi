@@ -857,7 +857,7 @@ translation hardware and slot reuse are outside its state space.
 | `ParentExit` | `kernel_process_child_exit` | the running parent exits and still owns its stack | parent notifications -- irrelevant to `WalkRootLive`: the model already lets its own parent attempt the reap | `65ece652b38f` |
 | `LeaveExitedStack` | `kernel_process_stack_idle_complete` | departing the exited parent's stack ends its claim | successor selection -- modelled elsewhere: `StackOwnership.IdleEnter` | `ab7f8dc67ea0` |
 | `ReaperTake` | `kernel_syscall_wait4_deliver`, `kernel_process_reap_zombie`, `scheduled_process_exited_take` | ordinary wait4 reaps the selected Exited record with no stack owner | wait4 child selection -- irrelevant to `WalkRootLive`: the model starts with one fixed parent and its own parent as the reaper; competing reapers and record reuse -- modelled elsewhere: `RecordLifetime.ReaperTake` | `4e3443644469` |
-| `RetireParentRoot` | `address_space_release_reapable_root`, `address_space_finish_reapable_root` | the ordinary reaper retires the same root and finishes backing retirement | sparse owner matching, the ASID batch, and intermediate table/backing phases -- irrelevant to `WalkRootLive`: each follows the same already-admitted reaper and no modeled clone start intervenes. The model does not inspect the owner list or hardware walks | `48a50014956e` |
+| `RetireParentRoot` | `address_space_release_reapable_root`, `address_space_finish_reapable_root` | the ordinary reaper retires the same root and finishes backing retirement | sparse owner matching, the ASID invalidation, and intermediate table/backing phases -- irrelevant to `WalkRootLive`: each follows the same already-admitted reaper and no modeled clone start intervenes. The model does not inspect the owner list or hardware walks | `48a50014956e` |
 | `RemoveAfterInstall`, `RemoveAfterEarlyRollback`, `RemoveAfterWalkRollback` | `scheduled_process_reap_remove` | ordinary removal after completed root retirement, with separate coverage by clone outcome | slot reuse -- modelled elsewhere: `RecordLifetime.SlotReuse` | `6fefef023430` |
 
 ## RecordLifetime.tla -- a process record read while another CPU reaps it (#482)
@@ -1738,7 +1738,8 @@ deadlock.
 the growth with no mask of its own, the stack's flush sent with no masking
 lock and with interrupts open, and the stack given back after the answers.
 The reap has two forms: `fixed` sends its flush with interrupts open, and
-`localreap` sends nothing because no CPU has the dead root loaded. Each
+`localreap` sends nothing because no CPU has the dead root loaded. The kernel
+has the second: `RootLeft` in kernel/mm/address_space.tkb is its premise. Each
 control is one step away:
 
 - `maskedfault`: the fault keeps interrupts masked, as arm64's did before
@@ -1777,7 +1778,7 @@ and a mapping that goes from absent to present).
 | `DeliverTake`, `DeliverCopies`, `DeliverDone` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `syscall_signal_frame_write` | the delivery at a return to user takes the maps lock, and a write may copy a page under it | the signal taken and the frame's words -- irrelevant to `TlbOk`: they change no mapping; more than one hold in one delivery -- irrelevant to `TlbOk`: each takes the lock and drops it as this one does | `e7d50fed74b7` |
 | `GrowMask`, `GrowTake`, `GrowDone` | `syscall_signal_frame_write`, `process_image_handle_current_translation_abort` | the stack growth for a signal frame on the system call path, which takes the maps lock with no mask of its own | the pages that the growth installs -- irrelevant to `TlbOk`: absent to present needs no remote flush | `67838cb2a0e5` |
 | `ReleaseUnmap`, `ReleaseFlush`, `ReleaseDone` | `kernel_process_retired_stacks_drain`, `kernel_stack_retired_flush`, `mmu_process_stack_release` | the invalidation is sent with no masking lock and interrupts open, and the stack goes back after it | the listing of a stack under the run lock and the lock of the stack tables, which the invalidation is sent under -- modelled elsewhere: `StackRetire.DrainUnmap`; the cache of spare stacks, which keeps a run mapped -- irrelevant to `StackOk`: a kept run changes no mapping | `085f449b80aa` |
-| `ReapLocal`, `ReapOpen`, `ReapFlush`, `ReapDone` | `kernel_process_stack_switch_take`, `scheduled_process_reap_teardown`, `address_space_release_user_mappings`, `address_space_leaf_table_flush_batch` | the descriptors of a dead address space are cleared and invalidated, and its pages go back after that | the single pages that the teardown gives back after each descriptor's own invalidation -- irrelevant to `RootOk`: each is one such step | `f53469b4454b` |
+| `ReapLocal`, `ReapOpen`, `ReapFlush`, `ReapDone` | `kernel_process_stack_switch_take`, `scheduled_process_reap_teardown`, `address_space_leave_root`, `address_space_flush_left_root`, `address_space_release_left_mappings` | the root of a dead address space is left by the CPU that reaps it, no other CPU is interrupted for it, and its pages go back after that: `ReapLocal`. The open form is the model's other one, which the kernel does not take | the one invalidation that arm64 broadcasts before the walk, and the single pages given back in it -- irrelevant to `RootOk`: no CPU has the root loaded, which `loadedroot` shows is what it rests on | `f53469b4454b` |
 
 ## StackRetire.tla -- a kernel stack flushed after its process is reaped (#2738)
 

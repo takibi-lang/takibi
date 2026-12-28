@@ -212,6 +212,14 @@ fn mmu_tlb_invalidate_asid(asid: usize) {
     isb();
 }
 
+// An address space that no CPU has loaded (#2738): the same broadcast here,
+// and nothing to send on a port that flushes other CPUs by interrupting them.
+// kernel/mm/address_space.tkb's RootLeft holds the premise, and
+// scripts/buildcheck_irq_wait.py takes a call of this name as no wait.
+fn mmu_tlb_invalidate_unloaded_asid(asid: usize) {
+    mmu_tlb_invalidate_asid(asid);
+}
+
 // GitHub issue #402: every entry, whatever it is tagged with. This is what
 // an ASID rollover costs, and the reason a rollover is rare rather than
 // forbidden.
