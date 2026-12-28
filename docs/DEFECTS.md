@@ -1210,6 +1210,6 @@ every total and trend below leaves them out.
 | D6400 | 2026-12-28 | compiler | The borrow list marked a slice as taken from a global only when the loaded value was a slice itself: a struct that holds a slice, copied from a global or out of a guarded field, gave the slice unmarked, so a write through it compiled beside a borrow of the same memory | type system | #2135 |
 | D6401 | 2026-12-28 | compiler | A value loaded from a guarded field kept 'under a guard' for what its pointer or slice refers to, so a shared borrow of that memory was passed over, though the guard does not protect it | type system | #2135 |
 | D6402 | 2026-12-28 | tooling | check_uart_break_path.py parsed every script and ran at its CPU budget as a fast-gate member, so make allbuild failed once under host load | test | #51 |
-| D6460 | 2026-12-28 | tooling | five kernel files listed in KERNEL_UNUSED_NO_FUNCTIONS defined functions, so the unused-function check never judged them | build check | #2810 |
 | D6480 | 2026-12-28 | tooling | the irq-wait list skipped every call made inside kernel/arch/*/mm/, so a mask that arch/mm took itself around a broadcast TLB invalidation was accepted | build check | #2737 |
 | D6481 | 2026-12-28 | tooling | the irq-wait list skipped the acquire inside a function that declares an acquisition, so a wrapper that masked around the maps lock hid the wait | build check | #2737 |
+| D6482 | 2026-12-28 | tooling | five kernel files listed in KERNEL_UNUSED_NO_FUNCTIONS defined functions, so the unused-function check never judged them | build check | #2810 |
