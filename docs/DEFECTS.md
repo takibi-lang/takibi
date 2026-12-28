@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3209 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3210 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 27 |
 | model | 55 |
 | test | 582 |
-| tooling | 690 |
+| tooling | 691 |
 | docs | 114 |
 | hardware | 14 |
 | other | 36 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 78 |
 | compiler-lint | 39 |
 | runtime-check | 11 |
-| test | 903 |
+| test | 904 |
 | qemu | 64 |
 | hardware | 63 |
 | review | 1826 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 570 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 880 |
+| build check | 881 |
 | test | 765 |
 | none | 677 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 256 | 9 | 12 | 181 | 316 | 38 | 6 | 11 | 0 | 0 | 1248 |
+| 2026-12 | 419 | 256 | 9 | 12 | 181 | 317 | 38 | 6 | 11 | 0 | 0 | 1249 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 15 | 23 | 2 | 290 | 19 | 27 | 871 | 1 | 1248 |
+| 2026-12 | 15 | 23 | 2 | 291 | 19 | 27 | 871 | 1 | 1249 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 304 | 22 | 13 | 330 | 386 | 193 | 1248 |
+| 2026-12 | 304 | 22 | 13 | 331 | 386 | 193 | 1249 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1252,6 +1252,7 @@ every total and trend below leaves them out.
 | D6306 | 2026-12-28 | worker-slip | the conflict in trusted_modules.tsv was resolved by taking main's table, which dropped the row that #2612 had for its test probe | build check | #51 |
 | D6307 | 2026-12-28 | worker-slip | a one-off regular expression that added an effect to signatures matched the brace inside an existing effect list and wrote a broken list | none | #51 |
 | D6308 | 2026-12-28 | tooling | scripts/checkpoint_rebase.py stops on docs/SPACE_REVIEW.md when upstream inserted a section in the middle of the file, because it resolves only an appended tail on an unchanged prefix | none | #832 |
+| D6309 | 2026-12-28 | tooling | the user ABI check of #2739 had its x86-64 header view under a directory name x86_64 that does not exist, and refused kernel/arch/amd64 on the joined line, so make linuxbuild failed | build check | #2739,#2671 |
 | D6340 | 2026-12-28 | compiler | A function that returns &guarded_ref(g, r.f) lent only the caller's r.f: another reference to the same struct, or a callee that was lent the guard, reached the field while the result was used, so two writable paths to one place compiled | type system | #2135 |
 | D6341 | 2026-12-28 | compiler | A cast to a slice of an array below a struct beside its lock, guarded_ref(g, r.head).bytes as []u8, was checked only as a value read of the struct, so the slice went to a parameter that is not borrowed and could be stored past the lock | type system | #2135 |
 | D6400 | 2026-12-28 | compiler | The borrow list marked a slice as taken from a global only when the loaded value was a slice itself: a struct that holds a slice, copied from a global or out of a guarded field, gave the slice unmarked, so a write through it compiled beside a borrow of the same memory | type system | #2135 |
