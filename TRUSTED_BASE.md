@@ -317,6 +317,14 @@ block says that the author accepts the missing proof for that local operation.
 It does not make neighboring operations correct and does not weaken ownership
 rules globally.
 
+- A field that authorities protect (`guarded_by(ProcessCurrent[self, phase],
+  ScheduledProcessOwner[self])`, GitHub issue #2135). Trusted: each named
+  authority's mint; the `-> &T @ i` of a function declared in the file of a
+  struct, which says which record the reference reaches; and that no two values
+  of the named types with one index stand for two writers at once. The borrow
+  check keeps one writable view live per authority value, not per index: a
+  `ProcessCurrent` made from an owner, and two owners that two takes of one
+  record made, are not told apart.
 - Raw pointers and casts trust address validity, bounds, alignment, provenance,
   lifetime, and aliasing as applicable. A write and a read through a
   `*T` stand in an `unsafe` block (GitHub issues #2158, #2137); an access

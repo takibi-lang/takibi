@@ -383,7 +383,7 @@ let contains p kind t =
 
 (* The types of the guards of locks: what a `lock_guard_*` function returns,
    what is declared with `guards(S.lock)`, and what some access of guarded
-   storage is made with. *)
+   storage is made with. An authority that a guarded_by names holds no lock. *)
 let lock_guard_types (program : Ir.program) =
   let found = Hashtbl.create 32 in
   let add name = Hashtbl.replace found name () in
@@ -395,8 +395,10 @@ let lock_guard_types (program : Ir.program) =
     | _ [@catch_all "a guard has a type with a name"] -> None) in
   List.iter (fun (f : func) -> List.iter (fun b -> List.iter (fun (i : instr) ->
     List.iter (fun (place : Ir.place) -> List.iter (function
-      | Under (Guard { holder = guard; _ }) -> holder guard
-      | Under (Cpu _ | Stopped _ | Slot_token _) | Field _ | Index _ | Case _ | View_as _ -> ())
+      | Under (Guard { holder = guard; lock = (Global_lock _ | Lock_place _) }) ->
+          holder guard
+      | Under (Guard { lock = Holder; _ } | Cpu _ | Stopped _ | Slot_token _)
+      | Field _ | Index _ | Case _ | View_as _ -> ())
       place.path) (op_places i.op)) b.instrs) f.blocks) program.functions;
   found
 

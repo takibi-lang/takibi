@@ -537,6 +537,7 @@ and field_of st (e : expr) base field ~guard : Ir.place * Ir.access =
     let holder = fst (place_of st guard) in
     let lock = match lock, mutex with
       | Some (Guarded_registry.Own_field l), _ -> `Beside l
+      | Some (Authorities _), _ -> `Lock Ir.Holder
       | Some (Global l), _ -> `Lock (Ir.Global_lock l)
       | None, Some { desc = AddrOf mutex; _ } ->
           `Lock (Ir.Lock_place (fst (place_of st mutex)))

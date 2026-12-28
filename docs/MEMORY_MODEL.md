@@ -127,7 +127,8 @@ atomic operations on it, and a value read from it is not a fact about its next
 value. The other fields of the same struct stay frozen. So an operation on a
 cell takes `&AtomicWord`, not `&mut AtomicWord`. A field declared
 `guarded_by` is no part of what a `&T` freezes: it is reached only through the
-guard of its lock, which may write it (#2135).
+guard of its lock, or an authority that it names, which may write it (#2135). What a pointer or slice inside
+it refers to is not part of the field.
 
 **B3. A borrow lasts from its creation to its last use.** Uses of anything
 derived from it count. A use in a later turn of a loop counts. The end of the
@@ -164,7 +165,8 @@ another borrow is rejected unless both are read-only.
 
 **B8. A shared borrow never becomes a writable one.** A `&T` becomes a `*T`
 only by a cast in `unsafe`, and writing through that pointer violates B2. A
-`guarded_by` field is the exception of B2: under the guard, `guarded_ref` writes
+`guarded_by` field is the exception of B2: under the guard, or under an
+authority that the field names, `guarded_ref` writes
 it and lends it as `&mut`, whatever reference reached the struct. The writable
 use comes from the guard, not from the `&T`.
 
@@ -264,7 +266,8 @@ its guard (#2135). The parts of a process record that the run lock protects are
 `guarded_by(scheduled_process_run_lock)`: they are read and written under a
 guard of that lock, or copied with `stopped_read`. The parts that only the
 running process or the owner of a record uses, the identity and its own backing,
-are not yet declared.
+are `guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self])`:
+reached through one of the two, of the record that the reference names.
 
 ## 6. Per-CPU data
 

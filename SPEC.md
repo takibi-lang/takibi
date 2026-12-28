@@ -2758,7 +2758,8 @@ let displaced = place_put(guard, record_of(owner).pin, pin);
 - `guarded_by(L)` is accepted on a private field of a plain or generic
   struct. `L` is a global, or a field of the same struct (below, for plain
   data only). A plain field has the same rules under both (GitHub issue
-  #2135). A Place field so guarded must hold linear content;
+  #2135). A plain field may name types of authorities instead of a lock
+  ("A field that authorities protect", below). A Place field so guarded must hold linear content;
   a plain field is reached through `guarded_ref` (below). The two-operand forms
   `place_take(guard, r.f)` / `place_put(guard, r.f, v)` require the
   guard's one `addr` index to be `&L`; a guarded field is not accepted in
@@ -2905,6 +2906,48 @@ struct that is another parameter. `guards` is an ordinary name everywhere else.
 - A lock that lies in another struct than the data cannot be named.
 - Trusted: that the function that makes the guard has taken that lock of that
   struct. So the guard's type is `private`.
+
+### A field that authorities protect (GitHub issue #2135)
+
+`guarded_by(...)` may name types of authorities instead of a lock. Each is a
+linear view or a linear struct with indices, one of which is written `self`.
+No lock protects the field; a value of one of these types does:
+
+```takibi
+struct IdentityCell {
+    private part: IdentityPart
+        guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self]);
+}
+
+fn identity_of_current(running: borrow ProcessCurrent[process, phase])
+        -> &mut IdentityPart @ process {
+    let record: &ProcessRecord = scheduled_process_record_current(running);
+    return &guarded_ref(running, record.identity.part);
+}
+```
+
+- The other written names (`phase`) only bind, so none is a constant. The
+  clause stands on a plain field, not on a Place.
+- The field is reached only as `guarded_ref(a, r.path.f)`, where `a` is a bare
+  value of one of the named types and its index at `self` is the index of the
+  reference `r`. The other rules of a guarded field are those of a field under
+  a lock: written through `&S`, copied when its type can be copied, returned as
+  `&guarded_ref(a, r.path.f)` tied to the authority, copied by `stopped_read`.
+- The index of `r`: `r` is an immutable `let` that got its value from a call of
+  a function that is declared in the file of the struct of `r`, returns
+  `&T @ i` or `&mut T @ i`, and borrows an authority with the index `i`. The
+  reference then has that authority's index. A parameter, a `let mut`, a second
+  name of `r` and a call of a function in another file give none. Only struct
+  fields may stand between `r` and `f`: no array element and no pointer.
+- Every type that such a clause names is an authority: making one from nothing
+  needs `unsafe`.
+- A global whose fields are so guarded is not protected by that
+  (GitHub issue #2138): no reference to it has an authority's index.
+- Trusted: each authority's mint; the `@ i` of the functions of the struct's
+  file that find a record; and that no two authorities with one index, of the
+  same or of different named types, stand for two writers at once. The borrow
+  check keeps one writable view of the field live per authority value, not per
+  index: from two values with one index it accepts two.
 
 **The address of a guarded field** may leave a function in one form,
 `return &guarded_ref(g, r.f);`, where `g` is a `borrow` or `borrow mut`

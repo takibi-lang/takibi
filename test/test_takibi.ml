@@ -5128,6 +5128,120 @@ let global_lock_tests =
       "fn f(r: &Far2135) -> usize { return r.n; }";
   ]
 
+(* GitHub issue #2135, slice 2: a field that authorities protect, and no lock.
+   The authority's `self` index is the index of the reference that reaches the
+   struct. *)
+let authority_base = "
+  struct Part2135 { a: usize; b: usize; }
+  struct Cell2135 {
+    private part: Part2135 guarded_by(Cur2135[self, phase], Own2135[self]);
+  }
+  struct Flat2135 { private n: usize guarded_by(Own2135[self]); }
+  struct Wrap2135 { cell: Cell2135; }
+  struct Rec2135 { cell: Cell2135; wrap: Wrap2135; cells: [Cell2135; 2];
+                   flat: Flat2135; plain: usize; }
+  private let mut recs2135: [Rec2135; 2];
+  private linear view Cur2135[p: usize, phase: usize];
+  linear struct Own2135[p: usize] { private generation: usize @ p; }
+  linear struct Other2135[p: usize] { private generation: usize @ p; }
+  fn cur2135(generation: usize @ p) -> Cur2135[p, 0] {
+    return unsafe { view Cur2135[p, 0] }; }
+  fn end2135(c: sink Cur2135[p, phase]) {}
+  fn own2135(generation: usize @ p) -> Own2135[p] {
+    let mut o: Own2135[p] = unsafe { { generation } }; return o; }
+  fn drop2135(o: sink Own2135[p]) {}
+  fn record2135(c: borrow Cur2135[p, phase]) -> &Rec2135 @ p {
+    return unsafe { &recs2135[0] }; }
+  fn owned2135(o: borrow Own2135[p]) -> &Rec2135 @ p {
+    return unsafe { &recs2135[1] }; }
+  "
+
+let authority_tests =
+  let ok name code = Alcotest.test_case name `Quick
+    (expect_codegen_ok (authority_base ^ code)) in
+  let bad name message code = Alcotest.test_case name `Quick
+    (expect_type_error message (authority_base ^ code)) in
+  let path = "starts from a reference that an immutable `let` got" in
+  let wrong = "is not the index of the reference" in
+  [
+    ok "read and write through & under either authority"
+      "fn f(c: borrow Cur2135[p, phase], o: borrow Own2135[q]) -> usize {
+         let r: &Rec2135 = record2135(c); let s = owned2135(o);
+         guarded_ref(c, r.cell.part).a = 1; guarded_ref(o, s.flat.n) = 2;
+         guarded_ref(c, r.wrap.cell.part).b = 3;
+         return guarded_ref(o, s.cell.part).a + guarded_ref(c, r.cell.part).a; }";
+    ok "the accessor lends the field, tied to the authority"
+      "fn part(c: borrow Cur2135[p, phase]) -> &mut Part2135 @ p {
+         let r: &Rec2135 = record2135(c); return &guarded_ref(c, r.cell.part); }
+       fn f(c: borrow Cur2135[p, phase]) { let x = part(c); x.a = 1; x.b = 2; }";
+    bad "no authority" "with an authority of one of these types"
+      "fn f(c: borrow Cur2135[p, phase]) -> usize {
+         let r = record2135(c); return r.cell.part.a; }";
+    bad "a type that the field does not name" "a 'Other2135' does not protect it"
+      "fn f(c: borrow Cur2135[p, phase], x: borrow Other2135[p]) {
+         let r = record2135(c); guarded_ref(x, r.cell.part).a = 1; }";
+    bad "a type that only another field names" "a 'Cur2135' does not protect it"
+      "fn f(c: borrow Cur2135[p, phase]) {
+         let r = record2135(c); guarded_ref(c, r.flat.n) = 1; }";
+    bad "the authority of another record" wrong
+      "fn f(c: borrow Cur2135[p, phase], o: borrow Own2135[q]) {
+         let r = record2135(c); guarded_ref(o, r.cell.part).a = 1; }";
+    bad "a reference parameter has no index" path
+      "fn f(c: borrow Cur2135[p, phase], r: &Rec2135) {
+         guarded_ref(c, r.cell.part).a = 1; }";
+    bad "a reference of a function of another index" wrong
+      "fn f(c: borrow Cur2135[p, phase], d: borrow Cur2135[q, k]) {
+         let r = record2135(d); guarded_ref(c, r.cell.part).a = 1; }";
+    bad "a path through an array element" path
+      "fn f(c: borrow Cur2135[p, phase]) {
+         let r = record2135(c); guarded_ref(c, r.cells[0].part).a = 1; }";
+    bad "a mutable binding" path
+      "fn f(c: borrow Cur2135[p, phase]) {
+         let mut r: &Rec2135 = record2135(c); guarded_ref(c, r.cell.part).a = 1; }";
+    bad "a second name for the reference" path
+      "fn f(c: borrow Cur2135[p, phase]) { let r = record2135(c); let s = r;
+         guarded_ref(c, s.cell.part).a = 1; }";
+    bad "the lent field after its authority" "is derived from"
+      "fn part(c: borrow Cur2135[p, phase]) -> &mut Part2135 @ p {
+         let r: &Rec2135 = record2135(c); return &guarded_ref(c, r.cell.part); }
+       fn f(generation: usize @ p) { let c = cur2135(generation);
+         let x = part(c); end2135(c); x.a = 1; }";
+    bad "two lent fields from one authority" "a borrow lasts until its last use"
+      "fn part(c: borrow Cur2135[p, phase]) -> &mut Part2135 @ p {
+         let r: &Rec2135 = record2135(c); return &guarded_ref(c, r.cell.part); }
+       fn f(c: borrow Cur2135[p, phase]) { let x = part(c); let y = part(c);
+         x.a = 1; y.a = 2; }";
+    bad "a callee writes the field while it is lent" "a borrow lasts until its last use"
+      "fn part(c: borrow Cur2135[p, phase]) -> &mut Part2135 @ p {
+         let r: &Rec2135 = record2135(c); return &guarded_ref(c, r.cell.part); }
+       fn set(c: borrow Cur2135[p, phase]) {
+         let r = record2135(c); guarded_ref(c, r.cell.part).a = 1; }
+       fn f(c: borrow Cur2135[p, phase]) { let x = part(c); set(c); x.a = 2; }";
+    bad "a field that is not guarded needs &mut" "through a shared reference"
+      "fn f(c: borrow Cur2135[p, phase]) {
+         let r = record2135(c); r.plain = 1; }";
+    bad "the self index is named once" "names `self` exactly once"
+      "struct Bad { private n: usize guarded_by(Own2135[p]); }";
+    bad "the number of indices" "has 2 indices, not 1"
+      "struct Bad { private n: usize guarded_by(Cur2135[self]); }";
+    bad "a type that is no authority" "is not a linear view or struct"
+      "struct Bad { private n: usize guarded_by(Part2135[self]); }";
+    bad "a type named twice" "is named twice"
+      "struct Bad { private n: usize guarded_by(Own2135[self], Own2135[self]); }";
+    ok "stopped_read copies the field with no authority"
+      "linear struct MachineStopped[stop: addr] { private owner: usize; }
+       fn f(s: borrow MachineStopped[k], r: &Rec2135) -> usize {
+         return stopped_read(s, r.cell.part.a); }";
+    bad "an authority that the field names is made with unsafe" "needs `unsafe`"
+      "fn forge(generation: usize @ p) -> Own2135[p] {
+         let mut o: Own2135[p] = { generation }; return o; }";
+    bad "the authority after it ended" "was already consumed"
+      "fn f(generation: usize @ p) { let c = cur2135(generation);
+         let r = record2135(c); end2135(c); guarded_ref(c, r.cell.part).a = 1; }";
+    bad "a Place field is moved under a lock" "an authority type protects a plain field"
+      "struct Bad { private n: Place(Own2135[self]) guarded_by(Own2135[self]); }";
+  ]
+
 (* A field beside its lock: the same rule for the field of another struct. *)
 let own_lock_one_place_tests =
   let base = "
@@ -55348,6 +55462,7 @@ let named_groups_unisolated = [
   "guards-clause", guards_clause_tests;
   "global-lock", global_lock_tests;
   "own-lock-one-place", own_lock_one_place_tests;
+  "guarded-by-authority", authority_tests;
   "stored-slice-copy", stored_slice_copy_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
