@@ -22,6 +22,7 @@ import sys
 # What the interpreter cannot run, and the text of its refusal.
 REFUSED = {
     "amd64_exception_frame": "external function 'harness_install'",
+    "amd64_signal_frame": "external function 'h_capture'",
     "byte_slice": "limit of instructions",  # about 4,000,000,000 of them
     "fdt": "limit of instructions",         # runs with --long
     "generic_variant": "a published record",
