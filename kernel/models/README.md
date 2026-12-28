@@ -1720,41 +1720,63 @@ and is made writable in place, which is a change with no new frame.
 ## TlbShootdown.tla -- a TLB flush that other CPUs serve in an interrupt (#2738)
 
 AMD64 masks interrupts with `cli`, and flushes a remote TLB by interrupting
-the other CPU and waiting for its answer. A CPU that waits for a lock with
-interrupts masked never answers, and the lock's holder may be the one waiting.
-arm64 broadcasts the invalidation in hardware, so the model is of a port that
-is not written; its purpose is the rule that the paths must keep.
+the other CPUs and waiting for their answers. A CPU that waits with interrupts
+masked never answers. Two such waits can wait for each other: a lock waiter
+for the holder that flushes, or two senders for each other. arm64 broadcasts
+the invalidation in hardware, so the model is of a port that is not written;
+its purpose is the rule that the paths must keep.
 
-Three CPUs, one operation each: a user fault that copies a page, another taker
-of the maps lock that is entered masked, the release of a kernel stack, or a
-taker of the run lock. `TlbOk` (no TLB names a user frame given back) and
-`StackOk` (none names the stack once it is given back) hold, and TLC finds no
+Three CPUs, one operation each, one for each known place: a user fault that
+copies a page, a signal delivery at a return to user, the stack growth for a
+signal frame on the system call path, the release of a kernel stack, the reap
+of a dead address space, or a taker of the run lock that flushes nothing.
+`TlbOk`, `StackOk` and `RootOk` (no TLB names a user frame, a kernel stack or
+a page of a dead address space that was given back) hold, and TLC finds no
 deadlock.
 
-- `fixed` holds all of that, and two senders wait at once in it.
+`fixed` is the form each place takes: interrupts open before the maps lock,
+the growth with no mask of its own, the stack's flush sent with no masking
+lock and with interrupts open, and the stack given back after the answers.
+The reap has two forms: `fixed` sends its flush with interrupts open, and
+`localreap` sends nothing because no CPU has the dead root loaded. Each
+control is one step away:
+
 - `maskedfault`: the fault keeps interrupts masked, as arm64's did before
   #2738; deadlock.
-- `maskedtaker`: the fault is open and another taker of the maps lock is
-  masked (a signal frame written after a switch is one); deadlock.
+- `maskeddeliver`: the delivery keeps the mask that the return hook is entered
+  with; deadlock.
+- `maskedgrow`: the stack growth masks itself around the maps lock; deadlock.
 - `flushlocked`: the stack's flush is sent under the run lock or the
   spare-stack lock; deadlock.
+- `maskedreleaser`: the flush is sent with no lock, by a caller that is still
+  masked; deadlock, two releasers waiting for each other. Dropping the lock is
+  not enough.
+- `maskedreap`: the reap sends its flush masked; deadlock, two reapers.
 - `lockhandler`: the flush handler takes the maps lock; deadlock.
-- `earlyfree`: the frame is given back before the acknowledgements; violates
-  `TlbOk`.
+- `loadedroot`: the reap sends nothing while another CPU has the dead root
+  loaded, the premise of `localreap` broken; violates `RootOk`.
+- `earlyfree` and `earlystack`: a user frame or a kernel stack is given back
+  before the answers; violates `TlbOk` or `StackOk`. A stack's address is
+  computed from its pages, so `earlystack` is also the address used again too
+  early.
 
-The kernel has only the arm64 shape. `maskedtaker` and `flushlocked` describe
-paths that are masked today; `scripts/irq_wait_sites.tsv` lists them.
+A masked sender deadlocks only with another masked wait, so one masked sender
+alone passes in this model; the two release and reap controls have two.
 
 Left out: the world stop, whose initiator waits masked and must send no flush
 inside its window; a sender that is switched out while it waits; how the
-requests are queued; and the reuse of a stack's address, which has to wait for
-the acknowledgements as the stack's pages do.
+requests are queued; a CPU that has stopped for good with interrupts masked;
+and the flushes that x86 does not send at all (an ASID rollover without PCID,
+and a mapping that goes from absent to present).
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `FaultTake` | `process_image_user_copy_fault`, `address_space_hold` | the fault takes the maps lock, with interrupts as its entry left them | a fault that maps an absent page -- irrelevant to `TlbOk`: absent to present needs no remote flush | `4822dd94328f` |
-| `FaultFlush`, `FaultDone` | `address_space_resolve_cow`, `address_space_pte_write`, `mmu_pte_replace` | break, invalidate everywhere, make, and the old frame goes back after that, all under the maps lock | the frame with one user that is made writable where it is -- irrelevant to `TlbOk`: no frame changes hands | `24316a47ee88` |
-| `ReleaseUnmap`, `ReleaseFlush`, `ReleaseDone` | `scheduled_process_park_stack_run`, `mmu_process_stack_release` | the unmap is under a masking lock, and the stack goes back after the invalidation | the cache of spare stacks, which keeps a run mapped -- irrelevant to `StackOk`: a kept run changes no mapping | `0d24c9440a9b` |
+| `FaultTake` | `process_image_user_copy_fault`, `address_space_hold` | the fault takes the maps lock, with interrupts as its entry left them | a fault that maps an absent page -- irrelevant to `TlbOk`: absent to present needs no remote flush | `baa925d58f97` |
+| `CopyFlush`, `CopyDone` | `address_space_resolve_cow`, `address_space_pte_write`, `mmu_pte_replace` | break, invalidate everywhere, make, and the old frame goes back after that, all under the maps lock | the frame with one user that is made writable where it is -- irrelevant to `TlbOk`: no frame changes hands | `5a29cc87c2bc` |
+| `DeliverTake`, `DeliverCopies`, `DeliverDone` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `syscall_signal_frame_write` | the delivery at a return to user takes the maps lock, and a write may copy a page under it | the signal taken and the frame's words -- irrelevant to `TlbOk`: they change no mapping; more than one hold in one delivery -- irrelevant to `TlbOk`: each takes the lock and drops it as this one does | `e569552f8262` |
+| `GrowMask`, `GrowTake`, `GrowDone` | `syscall_signal_frame_write`, `process_image_handle_current_translation_abort` | the stack growth for a signal frame, under its own mask on the system call path | the pages that the growth installs -- irrelevant to `TlbOk`: absent to present needs no remote flush | `077b9f52c796` |
+| `ReleaseUnmap`, `ReleaseFlush`, `ReleaseDone` | `scheduled_process_park_stack_run`, `mmu_process_stack_release` | the unmap is under a masking lock, and the stack goes back after the invalidation | the cache of spare stacks, which keeps a run mapped -- irrelevant to `StackOk`: a kept run changes no mapping | `085f449b80aa` |
+| `ReapLocal`, `ReapOpen`, `ReapFlush`, `ReapDone` | `kernel_process_stack_switch_take`, `scheduled_process_reap_teardown`, `address_space_release_user_mappings`, `address_space_leaf_table_flush_batch` | the descriptors of a dead address space are cleared and invalidated, and its pages go back after that | the single pages that the teardown gives back after each descriptor's own invalidation -- irrelevant to `RootOk`: each is one such step | `f53469b4454b` |
 
 ## ThreadGroupExit.tla -- how the threads of a process end (#2373)
 
