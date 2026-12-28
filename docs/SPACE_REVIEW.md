@@ -4622,3 +4622,28 @@ was run, no image was booted for measurement, and riscv32 image sizes were not
 measured.
 
 Assessment: adopted. No storage or allocation behavior changes.
+
+## 2026-12-28 #2671: the AMD64 boot image, running
+
+The last review named the first AMD64 boot that runs as a trigger.
+`make amd64-boot-qemu` now runs the image under QEMU 8.2.2 and OVMF
+(`-m 256`, one CPU), and the image is byte-identical to the one reviewed
+above. Read from the guest through the monitor after the deliberate fault and
+after the report of the second trap:
+
+| Storage | Reserved | Used |
+| --- | --- | --- |
+| kernel page table pool | 64 pages | 4 pages |
+| boot stack | 128 KiB | 2472 bytes |
+| NMI stack, one report | 16 KiB | 384 bytes |
+| double fault stack, one report | 16 KiB | 384 bytes |
+
+A stack figure is the distance from the top to the lowest byte that is not
+zero, so it is a lower bound; the boot stack's includes the firmware's
+`GetMemoryMap` and `ExitBootServices`.
+
+Assessment: adopted. The pool and the stacks are far larger than this boot
+needs. Device mappings and a page allocator are not there yet, and both change
+what the pool and the boot stack are for, so no size is changed now. No
+production object changes: the sources differ from the last review in comments
+and in one make target.
