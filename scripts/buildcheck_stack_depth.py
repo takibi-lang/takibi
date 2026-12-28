@@ -48,6 +48,7 @@ from pass_line import report_pass
 # as stale. Every pass prints what is left.
 # The AMD64 boot image: measured 2026-12-28 (#2786), amd64_boot_main down to
 # the page table code. It has one CPU and one image, not yet a debug one.
+# The maintainer decided the row, 288 B plus the 256 B margin, on 2026-12-28.
 MARGIN = 256
 DEBUG_MARGIN = 512
 BUDGET = {
