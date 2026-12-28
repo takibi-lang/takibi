@@ -4573,3 +4573,11 @@ bytes (QEMU main.o), 7008 (RPi5) and 8768 (RPi5 debug). The QEMU compile
 allocates 1,053,564,467 words of a 1,100 million budget. riscv32 images not
 measured. No pool, allocation class or lifetime changes. It was not run on a
 board, and the time of a fork was not measured. Adopted.
+
+## 2026-12-28 #2135: the borrow list marks slices inside values (linked images)
+
+Against bd55ec76c (slice 1), `scripts/space_delta.py`. The borrow check of the
+compiler refuses more programs; it takes no part in code generation. Test and
+production images of QEMU and RPi5 have the same text, data and BSS sizes,
+`usable_ram_start` is unchanged, and both production images are identical byte
+for byte. Not run on a board.
