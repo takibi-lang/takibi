@@ -11,10 +11,10 @@
 // stacks of their own, so that a kernel stack that ran off its end is still
 // reported.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - No running CPU has loaded these tables. linux_user/amd64_tables and the
-//   boot path of GitHub issue #2671, which was never run, are the callers.
+// - Loaded by QEMU's CPU only. linux_user/amd64_tables and the boot path
+//   (`make amd64-boot-qemu`) are the callers.
 // - One CPU: one TSS. A second CPU takes a GDT, a TSS and stacks of its own.
 // - No gate that ring 3 may use by `int`, and no I/O permission map.
 // - A machine check is taken on the current stack.

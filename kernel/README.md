@@ -418,6 +418,8 @@ make kernelcheck-affinity-gdb-qemu  # force exec argv ENOMEM on both CPUs and ve
                                    # world stop is held (#1738, #1737)
 make kernelbuild       # build every maintained kernel target
 make kernelcheck       # build and test every maintained kernel target
+make amd64-boot-qemu   # boot the AMD64 image under OVMF (needs qemu-system-x86_64 and ovmf;
+                       # no aggregate runs it)
 make kernelsh-qemu     # boot QEMU and use the current terminal as the ash UART console
 make kernelsh-rpi5     # load RPi5 over SWD and use the Debug Probe UART as the ash console
 make churn-qemu        # one sample of the process-churn workload (CHURN_ROUNDS=100)
@@ -2261,6 +2263,13 @@ included: it mounts an ext2 image that the kernel image carries, starts PID 1
 from it, and runs processes under the same scheduler, tick and system calls as
 arm64. There is no BusyBox for riscv32, no storage or network device, and no
 second hart yet.
+
+The AMD64 port has a boot image only. `make amd64-boot-image` builds
+`kernel/build/amd64/takibi.efi` from `arch/amd64/`, and `make amd64-boot-qemu`
+starts it from UEFI under OVMF: it loads its GDT, TSS, IDT and page tables,
+writes to a guard page and reports that fault on COM1. The same target boots a
+second guest with a planted stack overflow, which must be reported as a double
+fault. There is no timer, memory map, user mode or second CPU yet.
 
 ## Additional dependencies
 

@@ -2,9 +2,9 @@
 // (GitHub issue #2671). Every vector comes here through the generated
 // exception entry.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - Never run.
+// - Run under QEMU only: a page fault, an NMI and a double fault.
 // - Every trap is fatal, a breakpoint too, and ring 3 is not set up.
 // - The report takes no lock, and a fault inside it reports again on the
 //   same stack.

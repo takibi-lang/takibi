@@ -1,9 +1,9 @@
 // The PC's first serial port, a 16550 at I/O port 0x3F8 (GitHub issue
 // #2671). uart_putc is what kernel/printk/number.tkb writes through.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - Never run.
+// - Run on QEMU's 16550 only.
 // - Output only, by polling, with no lock: the boot CPU alone writes.
 // - A port that never reports its transmitter empty hangs the caller.
 

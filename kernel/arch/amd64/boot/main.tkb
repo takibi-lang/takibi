@@ -1,14 +1,14 @@
 // The AMD64 boot image after efi_entry.S has put it in the kernel half
 // (GitHub issue #2671): leave the firmware, load the GDT, TSS and IDT, build
 // the kernel's page tables and switch to them, then make one page fault on
-// purpose. NEVER RUN: no firmware, emulator or CPU has executed any of it.
+// purpose. `make amd64-boot-qemu` runs it under QEMU and OVMF.
 //
 // The descriptor tables go in while the first mapping is live, so that a
 // fault while the page tables change is still reported.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - Never run. `make amd64-boot-image` builds it and no lane starts it.
+// - Run only under QEMU and OVMF, and no aggregate runs that lane.
 // - The raw sites stand here and in fault.tkb, and not yet in a small
 //   architecture layer with typed interfaces.
 // - No memory map, command line or ACPI root is read, and nothing but the

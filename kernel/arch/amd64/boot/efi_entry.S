@@ -1,7 +1,7 @@
 // The entry of the AMD64 boot image (GitHub issue #2671): the PE entry
 // point, the first mapping of the kernel half, one thunk per UEFI call, and
-// the few instructions that the Takibi side cannot write. NEVER RUN: no
-// firmware, emulator or CPU has executed any of it.
+// the few instructions that the Takibi side cannot write. Run only under
+// QEMU and OVMF (make amd64-boot-qemu), which does not reach `refuse`.
 //
 // Written from the UEFI Specification (the x64 calling convention, the
 // system table and the boot services table) and the Intel SDM, volume 3A.

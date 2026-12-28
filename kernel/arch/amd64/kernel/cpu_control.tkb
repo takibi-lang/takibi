@@ -9,11 +9,12 @@
 // disable bit of a page table entry work. SMEP keeps ring 0 from executing a
 // user page, and SMAP from reading or writing one outside a stac window.
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - No running CPU has had these values written. linux_user/amd64_tables and
-//   the boot path of GitHub issue #2671, which was never run, are the
-//   callers.
+// - Written to QEMU's CPU only. linux_user/amd64_tables and the boot path
+//   (`make amd64-boot-qemu`) are the callers.
+// - Nothing clears RFLAGS.AC: a firmware that left it set would leave SMAP's
+//   window open.
 // - Bits that are not named here keep what the firmware left.
 
 private const AMD64_CR0_NE: usize = 0x20;

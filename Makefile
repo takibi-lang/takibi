@@ -4289,9 +4289,9 @@ endif
 ## considering it done.
 # -- the AMD64 boot image (GitHub issue #2671) --
 # A PE32+ file that UEFI firmware and GRUB can load, from kernel/arch/amd64.
-# Built and judged by every kernelbuild; no lane runs it, since no x86
-# emulator is installed. scripts/check_kernel_compile_flags.py requires
-# confinement and the execution model of this compile.
+# Built and judged by every kernelbuild; amd64-boot-qemu boots it and is in no
+# aggregate. scripts/check_kernel_compile_flags.py requires confinement and the
+# execution model of this compile.
 AMD64_BOOT_DIR := $(KERNEL_DIR)/arch/amd64/boot
 KERNEL_AMD64_BOOT_ENTRY_O := $(KERNEL_AMD64_BUILD_DIR)/efi_entry.o
 KERNEL_AMD64_BOOT_ELF := $(KERNEL_AMD64_BUILD_DIR)/kernel.elf
@@ -4344,6 +4344,11 @@ _amd64-boot-image: $(KERNEL_AMD64_BOOT_EFI)
 ## amd64-boot-image: build the AMD64 UEFI boot image (part of kernelbuild)
 amd64-boot-image: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _amd64-boot-image
+
+.PHONY: amd64-boot-qemu
+## amd64-boot-qemu: boot the AMD64 image under OVMF (needs qemu-system-x86_64 and ovmf)
+amd64-boot-qemu: amd64-boot-image
+	python3 scripts/run_amd64_boot_qemutest.py $(KERNEL_AMD64_BOOT_ELF) $(KERNEL_AMD64_BOOT_EFI)
 
 # -- test/amd64_entry_image: a freestanding AMD64 image (GitHub issue #2698) --
 # The generated exception_entry and exception_restore on a CPU: it traps from

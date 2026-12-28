@@ -11,11 +11,10 @@
 // set when an entry is made, so the CPU has nothing to write back. Writes are
 // refused to ring 0 too only with CR0.WP set (kernel/cpu_control.tkb).
 //
-// Current limitations (2026-12-27). Keep this list current as call sites
+// Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - No running kernel has loaded these tables. linux_user/amd64_tables and
-//   the boot path of GitHub issue #2671, which was never run, are the
-//   callers.
+// - Loaded by QEMU's CPU only. linux_user/amd64_tables and the boot path
+//   (`make amd64-boot-qemu`) are the callers.
 // - Only the canonical upper half, and only 4 KiB pages. There is no unmap.
 // - One thread builds a table set that no CPU uses yet: there is no lock and
 //   no TLB flush.
