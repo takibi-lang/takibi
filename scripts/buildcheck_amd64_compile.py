@@ -128,6 +128,7 @@ COVERED = dict.fromkeys("""
 kernel/benchmarks/service_space/fd_layout.tkb
 kernel/boot/acpi.tkb
 kernel/boot/fdt.tkb
+kernel/boot/uefi.tkb
 kernel/drivers/dma_fixed.tkb
 kernel/drivers/pci/pci_message.tkb
 kernel/drivers/serial/ns16550.tkb

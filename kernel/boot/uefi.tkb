@@ -1,0 +1,435 @@
+// Reader of what UEFI firmware leaves for the kernel: the system table's
+// configuration table (the ACPI root), the memory map, the loaded image's
+// load options (the command line) (GitHub issue #2796).
+//
+// Written from the UEFI Specification: "EFI System Table",
+// "EFI_BOOT_SERVICES.GetMemoryMap()" and "EFI Loaded Image Protocol".
+//
+// The input is an untrusted boot boundary. The reader takes byte slices, so
+// every read is inside the bytes its caller supplies. It makes no address
+// into bytes: the platform does that.
+//
+// A memory map with a descriptor it cannot judge is refused as a whole. As
+// Linux does, only memory with the write-back attribute that is not set
+// apart for a purpose (EFI_MEMORY_SP) is given out, and as after any
+// ExitBootServices the loader's and the boot services' memory is usable:
+// the caller reserves what it still holds there, its own image first.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - The page at physical address 0 is never given out.
+// - Runtime services memory is never given out, and nothing calls a runtime
+//   service.
+// - The system table's CRC is not checked: a signature is.
+// - A command line with a character outside printable ASCII is not taken.
+// - 64-bit firmware only.
+// - Little-endian hosts only, as UEFI is.
+// - Trusted: the caller's bytes are the memory at the address asked for, and
+//   the map is the one of the ExitBootServices call that succeeded.
+
+use "kernel/lib/boot_facts.tkb";
+
+const UEFI_SYSTEM_TABLE_BYTES: usize = 120;
+const UEFI_CONFIG_ENTRY_BYTES: usize = 24;
+// More configuration tables than this are taken for damage.
+const UEFI_CONFIG_ENTRIES_MAX: usize = 1024;
+const UEFI_DESCRIPTOR_BYTES: usize = 40;
+const UEFI_DESCRIPTOR_BYTES_MAX: usize = 4096;
+const UEFI_LOADED_IMAGE_BYTES: usize = 64;
+// The boot protocol's cmdline_size of the image, and one more.
+const UEFI_COMMAND_LINE_MAX: usize = 2048;
+
+private const UEFI_PAGE_BYTES: u64 = 4096;
+// EFI_MEMORY_WB and EFI_MEMORY_SP.
+private const UEFI_WRITE_BACK: u64 = 0x8;
+private const UEFI_SPECIFIC_PURPOSE: u64 = 0x40000;
+
+struct packed UefiSystemTable {
+    signature: u64;
+    revision: u32;
+    header_size: u32;
+    crc: u32;
+    reserved: u32;
+    firmware_vendor: u64;
+    firmware_revision: u32;
+    pad: u32;
+    console_in_handle: u64;
+    console_in: u64;
+    console_out_handle: u64;
+    console_out: u64;
+    error_handle: u64;
+    error_out: u64;
+    runtime_services: u64;
+    boot_services: u64;
+    entries: u64;
+    configuration_table: u64;
+}
+
+struct packed UefiConfigEntry {
+    guid: [u8; 16];
+    table: u64;
+}
+
+struct packed UefiMemoryDescriptor {
+    kind: u32;
+    pad: u32;
+    physical_start: u64;
+    virtual_start: u64;
+    pages: u64;
+    attribute: u64;
+}
+
+struct packed UefiLoadedImage {
+    revision: u32;
+    pad: u32;
+    parent_handle: u64;
+    system_table: u64;
+    device_handle: u64;
+    file_path: u64;
+    reserved: u64;
+    options_size: u32;
+    pad2: u32;
+    options: u64;
+}
+
+// The offsets UEFI gives; the compiler evaluates these although nothing
+// calls the function.
+private fn uefi_layouts() {
+    static_assert(sizeof(UefiSystemTable) == UEFI_SYSTEM_TABLE_BYTES,
+                  "system table");
+    static_assert(offsetof(UefiSystemTable, boot_services) == 96, "boot");
+    static_assert(offsetof(UefiSystemTable, entries) == 104, "entries");
+    static_assert(sizeof(UefiConfigEntry) == UEFI_CONFIG_ENTRY_BYTES,
+                  "configuration entry");
+    static_assert(sizeof(UefiMemoryDescriptor) == UEFI_DESCRIPTOR_BYTES,
+                  "memory descriptor");
+    static_assert(offsetof(UefiLoadedImage, options_size) == 48, "size");
+    static_assert(sizeof(UefiLoadedImage) == UEFI_LOADED_IMAGE_BYTES,
+                  "loaded image");
+}
+
+// The ACPI 2.0 root's configuration table GUID,
+// 8868e871-e4f1-11d3-bc22-0080c73c8881, as it lies in memory.
+private let uefi_acpi_guid: [u8; 16] = {
+    0x71, 0xE8, 0x68, 0x88, 0xF1, 0xE4, 0xD3, 0x11,
+    0xBC, 0x22, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81
+};
+
+// Why bytes were not taken.
+enum UefiRefusal: u8 {
+    Truncated = 1;          // fewer bytes than the structure needs
+    BadSignature = 2;
+    BadDescriptorSize = 3;
+    BadLength = 4;          // a length the structure cannot have
+    BadRange = 5;           // an unaligned or wrapping range of memory
+    Overlap = 6;            // two descriptors name one page
+    NoMemory = 7;           // nothing to give out
+}
+
+must_use variant UefiConfigTable {
+    Refused(UefiRefusal);
+    At(BootMemoryRange);    // the entries: address and bytes
+}
+
+must_use variant UefiAcpiRoot {
+    Missing;
+    Found(u64);             // the RSDP's address
+}
+
+must_use variant UefiMemoryResult {
+    Refused(UefiRefusal);
+    Read;
+}
+
+must_use variant UefiOptions {
+    Refused(UefiRefusal);
+    None;
+    At(BootMemoryRange);    // the load options: address and bytes
+}
+
+must_use variant UefiCommandLine {
+    Missing;
+    NotText;
+    TooLong;
+    Text(usize);            // the bytes written
+}
+
+// Where the configuration table is, from the system table's bytes.
+fn uefi_system_table_read(bytes: borrow []const u8) -> UefiConfigTable {
+    if (bytes.len < UEFI_SYSTEM_TABLE_BYTES) {
+        return UefiConfigTable::Refused(UefiRefusal::Truncated);
+    }
+    let table: &UefiSystemTable =
+        bytes[0..<UEFI_SYSTEM_TABLE_BYTES] as &UefiSystemTable;
+    // "IBI SYST".
+    if (table.signature != 0x5453595320494249) {
+        return UefiConfigTable::Refused(UefiRefusal::BadSignature);
+    }
+    let entries: u64 = table.entries;
+    let address: u64 = table.configuration_table;
+    if (entries > (UEFI_CONFIG_ENTRIES_MAX as u64) ||
+        (entries != 0 && address == 0)) {
+        return UefiConfigTable::Refused(UefiRefusal::BadLength);
+    }
+    let mut range: BootMemoryRange = {
+        address as usize, (entries as usize) * UEFI_CONFIG_ENTRY_BYTES
+    };
+    return UefiConfigTable::At(range);
+}
+
+// The first ACPI 2.0 root of the configuration table's bytes.
+fn uefi_acpi_root(entries: borrow []const u8) -> UefiAcpiRoot {
+    let mut rest: []const u8 = entries;
+    while (rest.len >= UEFI_CONFIG_ENTRY_BYTES) {
+        let left: []const u8 = rest;
+        if (left.len < UEFI_CONFIG_ENTRY_BYTES) {
+            return UefiAcpiRoot::Missing;
+        }
+        if (slice_eq(left[0..<16], uefi_acpi_guid as []const u8)) {
+            let entry: &UefiConfigEntry =
+                left[0..<UEFI_CONFIG_ENTRY_BYTES] as &UefiConfigEntry;
+            let table: u64 = entry.table;
+            if (table != 0) { return UefiAcpiRoot::Found(table); }
+        }
+        rest = left[UEFI_CONFIG_ENTRY_BYTES..<left.len];
+    }
+    return UefiAcpiRoot::Missing;
+}
+
+// Descriptor `index` of a map that uefi_map_shape accepted, or one of no
+// pages past its end.
+private fn uefi_descriptor(map: borrow []const u8, size: usize, index: usize,
+                           out: borrow uninit &mut UefiMemoryDescriptor)
+        ensures init_fields(out) {
+    out.kind = 0;
+    out.pad = 0;
+    out.physical_start = 0;
+    out.virtual_start = 0;
+    out.pages = 0;
+    out.attribute = 0;
+    if (size < UEFI_DESCRIPTOR_BYTES || size > UEFI_DESCRIPTOR_BYTES_MAX ||
+        index >= map.len / size) {
+        return;
+    }
+    let start: usize = index * size;
+    if (start > map.len) { return; }
+    let rest: []const u8 = map[start..<map.len];
+    if (rest.len < UEFI_DESCRIPTOR_BYTES) { return; }
+    let found: &UefiMemoryDescriptor =
+        rest[0..<UEFI_DESCRIPTOR_BYTES] as &UefiMemoryDescriptor;
+    out.kind = found.kind;
+    out.physical_start = found.physical_start;
+    out.virtual_start = found.virtual_start;
+    out.pages = found.pages;
+    out.attribute = found.attribute;
+}
+
+must_use variant UefiShape {
+    Refused(UefiRefusal);
+    Descriptors(usize);
+}
+
+// The count of descriptors, when the lengths are ones a map can have and
+// every range is page aligned and does not wrap.
+private fn uefi_map_shape(map: borrow []const u8, size: usize) -> UefiShape {
+    if (size < UEFI_DESCRIPTOR_BYTES || size > UEFI_DESCRIPTOR_BYTES_MAX ||
+        size % 8 != 0) {
+        return UefiShape::Refused(UefiRefusal::BadDescriptorSize);
+    }
+    if (map.len == 0 || map.len % size != 0) {
+        return UefiShape::Refused(UefiRefusal::BadLength);
+    }
+    let count: usize = map.len / size;
+    let mut at: usize = 0;
+    while (at < count) {
+        let mut entry: UefiMemoryDescriptor;
+        uefi_descriptor(map, size, at, &entry);
+        if (entry.physical_start % UEFI_PAGE_BYTES != 0 ||
+            entry.pages >
+                (~(0 as u64) - entry.physical_start) / UEFI_PAGE_BYTES) {
+            return UefiShape::Refused(UefiRefusal::BadRange);
+        }
+        at = at + 1;
+    }
+    return UefiShape::Descriptors(count);
+}
+
+private fn uefi_usable(entry: borrow &UefiMemoryDescriptor) -> bool {
+    // Loader code and data, boot services code and data, conventional.
+    let kind: u32 = entry.kind;
+    if (kind != 1 && kind != 2 && kind != 3 && kind != 4 && kind != 7) {
+        return false;
+    }
+    return (entry.attribute & UEFI_WRITE_BACK) != 0 &&
+        (entry.attribute & UEFI_SPECIFIC_PURPOSE) == 0;
+}
+
+// Memory that firmware data may lie in and a read of has no effect: every
+// type but unusable (8), the two of memory-mapped I/O (11, 12), PAL code,
+// persistent and unaccepted memory, and the types UEFI does not name.
+private fn uefi_readable(kind: u32) -> bool {
+    return kind <= 7 || kind == 9 || kind == 10;
+}
+
+// Whether [address, address + length) is wholly in memory the map names as
+// readable. What a platform asks before it reads an address that the
+// firmware's tables give.
+fn uefi_memory_covers(map: borrow []const u8, size: usize, address: u64,
+                      length: usize) -> bool {
+    let count: usize = match uefi_map_shape(map, size) {
+        UefiShape::Descriptors(found) => { found }
+        UefiShape::Refused(why) => { return false; }
+    };
+    if (address == 0 || length == 0 ||
+        (length as u64) > ~(0 as u64) - address) {
+        return false;
+    }
+    let end: u64 = address + (length as u64);
+    let mut cursor: u64 = address;
+    // Each round passes one descriptor, so `count` rounds are enough.
+    let mut rounds: usize = 0;
+    while (rounds < count && cursor < end) {
+        let mut at: usize = 0;
+        while (at < count) {
+            let mut entry: UefiMemoryDescriptor;
+            uefi_descriptor(map, size, at, &entry);
+            let start: u64 = entry.physical_start;
+            let past: u64 = start + entry.pages * UEFI_PAGE_BYTES;
+            if (uefi_readable(entry.kind) && start <= cursor &&
+                cursor < past) {
+                cursor = past;
+                break;
+            }
+            at = at + 1;
+        }
+        rounds = rounds + 1;
+    }
+    return cursor >= end;
+}
+
+private fn uefi_add_region(memory: borrow &mut BootMemoryMap, start: u64,
+                           end: u64) {
+    let mut base: u64 = start;
+    if (base == 0) { base = UEFI_PAGE_BYTES; }
+    if (end <= base) { return; }
+    boot_memory_map_add(memory, base as usize, (end - base) as usize);
+}
+
+// The usable regions of the map, sorted and joined. A refused map leaves no
+// region.
+fn uefi_memory_map_read(map: borrow []const u8, size: usize,
+                        memory: borrow &mut BootMemoryMap)
+        -> UefiMemoryResult {
+    boot_memory_map_clear(memory);
+    let count: usize = match uefi_map_shape(map, size) {
+        UefiShape::Descriptors(found) => { found }
+        UefiShape::Refused(why) => { return UefiMemoryResult::Refused(why); }
+    };
+    // The descriptors in the order of (start, index): the firmware's order
+    // need not be sorted.
+    let mut first: bool = true;
+    let mut last_start: u64 = 0;
+    let mut last_index: usize = 0;
+    let mut covered: u64 = 0;       // the end of every descriptor so far
+    let mut open: bool = false;     // a usable region being joined
+    let mut region_start: u64 = 0;
+    let mut region_end: u64 = 0;
+    let mut reserved: usize = 0;
+    let mut rounds: usize = 0;
+    while (rounds < count) {
+        let mut found: bool = false;
+        let mut next_start: u64 = 0;
+        let mut next_index: usize = 0;
+        let mut at: usize = 0;
+        while (at < count) {
+            let mut entry: UefiMemoryDescriptor;
+            uefi_descriptor(map, size, at, &entry);
+            let start: u64 = entry.physical_start;
+            let after: bool = first || start > last_start ||
+                (start == last_start && at > last_index);
+            if (entry.pages != 0 && after &&
+                (found == false || start < next_start)) {
+                found = true;
+                next_start = start;
+                next_index = at;
+            }
+            at = at + 1;
+        }
+        if (found == false) { break; }
+        let mut entry: UefiMemoryDescriptor;
+        uefi_descriptor(map, size, next_index, &entry);
+        let end: u64 = next_start + entry.pages * UEFI_PAGE_BYTES;
+        if (next_start < covered) {
+            boot_memory_map_clear(memory);
+            return UefiMemoryResult::Refused(UefiRefusal::Overlap);
+        }
+        covered = end;
+        if (uefi_usable(&entry)) {
+            if (open && next_start != region_end) {
+                uefi_add_region(memory, region_start, region_end);
+                open = false;
+            }
+            if (open == false) {
+                region_start = next_start;
+                open = true;
+            }
+            region_end = end;
+        } else {
+            reserved = reserved + 1;
+        }
+        first = false;
+        last_start = next_start;
+        last_index = next_index;
+        rounds = rounds + 1;
+    }
+    if (open) { uefi_add_region(memory, region_start, region_end); }
+    boot_memory_map_note_firmware_reservations(memory, reserved);
+    if (boot_memory_map_region_count(memory) == 0) {
+        return UefiMemoryResult::Refused(UefiRefusal::NoMemory);
+    }
+    return UefiMemoryResult::Read;
+}
+
+// Where the load options are, from the loaded image protocol's bytes.
+fn uefi_load_options(bytes: borrow []const u8) -> UefiOptions {
+    if (bytes.len < UEFI_LOADED_IMAGE_BYTES) {
+        return UefiOptions::Refused(UefiRefusal::Truncated);
+    }
+    let image: &UefiLoadedImage =
+        bytes[0..<UEFI_LOADED_IMAGE_BYTES] as &UefiLoadedImage;
+    let size: u32 = image.options_size;
+    let address: u64 = image.options;
+    if (size == 0 || address == 0) { return UefiOptions::None; }
+    let mut range: BootMemoryRange = { address as usize, size as usize };
+    return UefiOptions::At(range);
+}
+
+// The load options as a command line: UCS-2 up to the first NUL, printable
+// ASCII and tabs only. Firmware's boot entries may carry other bytes there,
+// which are not a command line.
+fn uefi_command_line(options: borrow []const u8, out: borrow []u8)
+        -> UefiCommandLine {
+    let mut rest: []const u8 = options;
+    let mut length: usize = 0;
+    while (rest.len >= 2) {
+        let left: []const u8 = rest;
+        if (left.len < 2) { break; }
+        let low: u8 = left[0];
+        let high: u8 = left[1];
+        if (low == 0 && high == 0) { break; }
+        if (high != 0 || (low != 9 && (low < 32 || low > 126))) {
+            return UefiCommandLine::NotText;
+        }
+        if (length < out.len) {
+            out[length] = low;
+            length = length + 1;
+        } else {
+            return UefiCommandLine::TooLong;
+        }
+        rest = left[2..<left.len];
+    }
+    // A last odd byte.
+    if (rest.len == 1) { return UefiCommandLine::NotText; }
+    if (length == 0) { return UefiCommandLine::Missing; }
+    return UefiCommandLine::Text(length);
+}

@@ -1,0 +1,370 @@
+// GitHub issue #2796: kernel/boot/uefi.tkb's reader of the UEFI system table,
+// configuration table, memory map and load options, run on bytes written
+// here at the offsets the UEFI Specification gives, apart from the structs
+// of the code under test. No firmware runs.
+//
+// Expected output (linux_user/uefi/uefi.expected): what each good input
+// gave, then one line per damaged input with what was refused.
+
+use "kernel/boot/uefi.tkb";
+use "linux_user/common/print.tkb";
+use "linux_user/common_linux/print.tkb";
+use "linux_user/common_linux/uart.tkb";
+
+const BYTES: usize = 2048;
+// The descriptor size of the maps written here: larger than the 40 bytes
+// read, as firmware's is.
+const STRIDE: usize = 48;
+
+fn poke8(image: borrow [u8; BYTES..], at: usize, value: u8) {
+    if (at < image.len) { image[at] = value; }
+}
+
+fn poke(image: borrow [u8; BYTES..], at: usize, value: u64,
+        width: {1..<9 as usize}) {
+    for i: usize in 0..<width {
+        poke8(image, at + i, (value >> (((i * 8) & 63) as u64)) as u8);
+    }
+}
+
+fn clear(image: borrow [u8; BYTES..]) { zero_fill(image); }
+
+// The first `length` bytes.
+fn first(image: borrow [const u8; BYTES..], length: usize)
+        -> []const u8 borrows(image -> image) {
+    if (length <= image.len) { return image[0..<length]; }
+    return image[0..<0];
+}
+
+fn print_hex64(value: u64) {
+    let high: u32 = (value >> 32) as u32;
+    if (high != 0) {
+        uart_print_hex(high as i32);
+        uart_puts("_");
+    }
+    uart_print_hex((value & 0xFFFFFFFF) as i32);
+}
+
+fn print_refusal(why: UefiRefusal) {
+    match why {
+        UefiRefusal::Truncated => { uart_puts("truncated"); }
+        UefiRefusal::BadSignature => { uart_puts("bad signature"); }
+        UefiRefusal::BadDescriptorSize => { uart_puts("bad descriptor size"); }
+        UefiRefusal::BadLength => { uart_puts("bad length"); }
+        UefiRefusal::BadRange => { uart_puts("bad range"); }
+        UefiRefusal::Overlap => { uart_puts("overlap"); }
+        UefiRefusal::NoMemory => { uart_puts("no memory"); }
+    }
+}
+
+fn print_range(range: BootMemoryRange) {
+    print_hex64(range.base as u64);
+    uart_puts(" bytes ");
+    print_hex64(range.size as u64);
+}
+
+// ---- system table ----
+
+fn system_case(name: *u8, image: borrow [u8; BYTES..], supplied: usize) {
+    uart_puts(name);
+    uart_puts(": ");
+    match uefi_system_table_read(first(image, supplied)) {
+        UefiConfigTable::Refused(why) => { print_refusal(why); }
+        UefiConfigTable::At(range) => { print_range(range); }
+    }
+    uart_puts("\n");
+}
+
+fn system_table(image: borrow [u8; BYTES..]) {
+    clear(image);
+    poke(image, 0, 0x5453595320494249, 8);   // "IBI SYST"
+    poke(image, 104, 3, 8);                  // NumberOfTableEntries
+    poke(image, 112, 0x7F001000, 8);         // ConfigurationTable
+}
+
+fn system_cases(image: borrow [u8; BYTES..]) {
+    system_table(image);
+    system_case("system table", image, 120);
+    system_case("system table short", image, 119);
+    poke8(image, 0, 0x4A);
+    system_case("system table signature", image, 120);
+    system_table(image);
+    poke(image, 104, 1025, 8);
+    system_case("system table 1025 entries", image, 120);
+    system_table(image);
+    poke(image, 112, 0, 8);
+    system_case("system table entries at 0", image, 120);
+    poke(image, 104, 0, 8);
+    system_case("system table no entries", image, 120);
+}
+
+// ---- configuration table ----
+
+fn root_case(name: *u8, image: borrow [u8; BYTES..], supplied: usize) {
+    uart_puts(name);
+    uart_puts(": ");
+    match uefi_acpi_root(first(image, supplied)) {
+        UefiAcpiRoot::Missing => { uart_puts("missing"); }
+        UefiAcpiRoot::Found(address) => { print_hex64(address); }
+    }
+    uart_puts("\n");
+}
+
+// 8868e871-e4f1-11d3-bc22-0080c73c8881
+fn acpi_guid(image: borrow [u8; BYTES..], at: usize) {
+    poke(image, at, 0x8868E871, 4);
+    poke(image, at + 4, 0xE4F1, 2);
+    poke(image, at + 6, 0x11D3, 2);
+    poke(image, at + 8, 0x81883CC7800022BC, 8);
+}
+
+fn root_cases(image: borrow [u8; BYTES..]) {
+    clear(image);
+    // ACPI 1.0's eb9d2d30-2d88-11d3-9a16-0090273fc14d comes first.
+    poke(image, 0, 0xEB9D2D30, 4);
+    poke(image, 4, 0x2D88, 2);
+    poke(image, 6, 0x11D3, 2);
+    poke(image, 16, 0x1111, 8);
+    acpi_guid(image, 24);
+    poke(image, 40, 0x7F77E014, 8);
+    root_case("acpi root", image, 48);
+    root_case("acpi root, 1.0 only", image, 24);
+    root_case("acpi root cut in the entry", image, 47);
+    poke(image, 40, 0, 8);
+    root_case("acpi root at 0", image, 48);
+    poke8(image, 39, 0x80);
+    root_case("acpi root, one GUID byte wrong", image, 48);
+    root_case("acpi root, no entries", image, 0);
+}
+
+// ---- memory map ----
+
+fn descriptor(image: borrow [u8; BYTES..], index: usize, kind: u32,
+              start: u64, pages: u64, attribute: u64) {
+    let at: usize = index * STRIDE;
+    poke(image, at, kind as u64, 4);
+    poke(image, at + 8, start, 8);
+    poke(image, at + 24, pages, 8);
+    poke(image, at + 32, attribute, 8);
+}
+
+// Out of order, as firmware's need not be sorted.
+fn good_map(image: borrow [u8; BYTES..]) {
+    clear(image);
+    descriptor(image, 0, 7, 0x100000, 0x700, 0xF);       // conventional
+    descriptor(image, 1, 7, 0, 0xA0, 0xF);               // with page 0
+    descriptor(image, 2, 2, 0x800000, 0x10, 0xF);        // loader data
+    descriptor(image, 3, 4, 0x810000, 0x10, 0xF);        // boot data: joined
+    descriptor(image, 4, 9, 0x820000, 0x10, 0xF);        // ACPI reclaim
+    descriptor(image, 5, 3, 0x830000, 0x10, 0xF);        // boot code
+    descriptor(image, 6, 7, 0x900000, 0x10, 0x0);        // not write-back
+    descriptor(image, 7, 7, 0x910000, 0x10, 0x4000F);    // set apart
+    descriptor(image, 8, 6, 0x920000, 0x10, 0x800000000000000F); // runtime
+    descriptor(image, 9, 11, 0xFEC00000, 0x1, 0x8000000000000000); // MMIO
+    descriptor(image, 10, 1, 0x100000000, 0x100, 0xF);   // loader code, high
+    descriptor(image, 11, 7, 0xA00000, 0, 0xF);          // no pages
+}
+
+const GOOD_COUNT: usize = 12;
+
+fn map_case(name: *u8, image: borrow [u8; BYTES..], length: usize,
+            size: usize, memory: &mut BootMemoryMap) {
+    uart_puts(name);
+    uart_puts(": ");
+    match uefi_memory_map_read(first(image, length), size, memory) {
+        UefiMemoryResult::Refused(why) => { print_refusal(why); }
+        UefiMemoryResult::Read => { uart_puts("read"); }
+    }
+    uart_puts("; regions ");
+    uart_print(boot_memory_map_region_count(memory) as u64);
+    uart_puts("\n");
+}
+
+fn print_regions(memory: &BootMemoryMap) {
+    for i: usize in 0..<BOOT_MEMORY_REGIONS_MAX {
+        match boot_memory_map_region_at(memory, i) {
+            BootMemoryRangeResult::OutOfRange => {}
+            BootMemoryRangeResult::Found(range) => {
+                uart_puts("  ");
+                print_range(range);
+                uart_puts("\n");
+            }
+        }
+    }
+    uart_puts("  found ");
+    uart_print(boot_memory_map_found_count(memory) as u64);
+    uart_puts(" bytes ");
+    print_hex64(boot_memory_map_found_bytes(memory) as u64);
+    uart_puts(" other descriptors ");
+    uart_print(boot_memory_map_firmware_reservations(memory) as u64);
+    uart_puts("\n");
+}
+
+fn map_cases(image: borrow [u8; BYTES..], memory: &mut BootMemoryMap) {
+    good_map(image);
+    map_case("memory map", image, GOOD_COUNT * STRIDE, STRIDE, memory);
+    print_regions(memory);
+    map_case("descriptor size 32", image, 384, 32, memory);
+    map_case("descriptor size 44", image, 528, 44, memory);
+    map_case("descriptor size 8192", image, 2048, 8192, memory);
+    map_case("half a descriptor", image, 600, STRIDE, memory);
+    map_case("empty map", image, 0, STRIDE, memory);
+    poke(image, 8, 0x100200, 8);
+    map_case("unaligned start", image, GOOD_COUNT * STRIDE, STRIDE, memory);
+    good_map(image);
+    poke(image, 24, 0x0010000000000000, 8);
+    map_case("pages that wrap", image, GOOD_COUNT * STRIDE, STRIDE, memory);
+    good_map(image);
+    // One page into the range of descriptor 0.
+    descriptor(image, 11, 11, 0x200000, 1, 0);
+    map_case("range inside another", image, GOOD_COUNT * STRIDE, STRIDE,
+             memory);
+    good_map(image);
+    descriptor(image, 11, 7, 0x100000, 1, 0xF);
+    map_case("same start twice", image, GOOD_COUNT * STRIDE, STRIDE, memory);
+    good_map(image);
+    descriptor(image, 11, 9, 0x6000, 1, 0xF);
+    map_case("overlap with page 0's range", image, GOOD_COUNT * STRIDE,
+             STRIDE, memory);
+    clear(image);
+    descriptor(image, 0, 0, 0x100000, 0x10, 0xF);
+    descriptor(image, 1, 7, 0, 1, 0xF);
+    map_case("nothing usable but page 0", image, 2 * STRIDE, STRIDE, memory);
+    clear(image);
+    for i: usize in 0..<33 {
+        descriptor(image, i, 7, ((i as u64) + 1) * 0x10000, 1, 0xF);
+    }
+    map_case("33 regions", image, 33 * STRIDE, STRIDE, memory);
+    uart_puts("  found ");
+    uart_print(boot_memory_map_found_count(memory) as u64);
+    uart_puts("\n");
+}
+
+// ---- covering ----
+
+fn cover_case(name: *u8, image: borrow [u8; BYTES..], size: usize,
+              address: u64, length: usize) {
+    uart_puts(name);
+    if (uefi_memory_covers(first(image, GOOD_COUNT * STRIDE), size, address,
+                           length)) {
+        uart_puts(": readable\n");
+    } else {
+        uart_puts(": not readable\n");
+    }
+}
+
+fn cover_cases(image: borrow [u8; BYTES..]) {
+    good_map(image);
+    cover_case("inside one range", image, STRIDE, 0x820100, 36);
+    cover_case("over two adjacent ranges", image, STRIDE, 0x81FFF0, 0x20);
+    cover_case("to the last byte", image, STRIDE, 0x92FFFF, 1);
+    cover_case("one byte past", image, STRIDE, 0x92FFFF, 2);
+    cover_case("into a gap", image, STRIDE, 0x7FFFFF, 0x100000);
+    cover_case("in a gap", image, STRIDE, 0xB0000, 1);
+    cover_case("memory-mapped I/O", image, STRIDE, 0xFEC00000, 4);
+    cover_case("address 0", image, STRIDE, 0, 4);
+    cover_case("no bytes", image, STRIDE, 0x820000, 0);
+    cover_case("wrap", image, STRIDE, 0xFFFFFFFFFFFFFFF0, 64);
+    cover_case("bad descriptor size", image, 32, 0x820000, 4);
+    descriptor(image, 4, 8, 0x820000, 0x10, 0xF);
+    cover_case("unusable memory", image, STRIDE, 0x820100, 36);
+}
+
+// ---- load options ----
+
+fn options_case(name: *u8, image: borrow [u8; BYTES..], supplied: usize) {
+    uart_puts(name);
+    uart_puts(": ");
+    match uefi_load_options(first(image, supplied)) {
+        UefiOptions::Refused(why) => { print_refusal(why); }
+        UefiOptions::None => { uart_puts("none"); }
+        UefiOptions::At(range) => { print_range(range); }
+    }
+    uart_puts("\n");
+}
+
+fn options_cases(image: borrow [u8; BYTES..]) {
+    clear(image);
+    poke(image, 48, 26, 4);
+    poke(image, 56, 0x7E000018, 8);
+    options_case("load options", image, 64);
+    options_case("loaded image short", image, 63);
+    poke(image, 48, 0, 4);
+    options_case("load options of no bytes", image, 64);
+    poke(image, 48, 26, 4);
+    poke(image, 56, 0, 8);
+    options_case("load options at 0", image, 64);
+}
+
+// ---- command line ----
+
+fn ucs2(image: borrow [u8; BYTES..], text: []const u8) -> usize {
+    clear(image);
+    let mut at: usize = 0;
+    for c in text {
+        poke8(image, at, c);
+        at = at + 2;
+    }
+    return at;
+}
+
+fn line_case(name: *u8, image: borrow [u8; BYTES..], length: usize,
+             out: borrow []u8) {
+    uart_puts(name);
+    uart_puts(": ");
+    match uefi_command_line(first(image, length), out) {
+        UefiCommandLine::Missing => { uart_puts("missing"); }
+        UefiCommandLine::NotText => { uart_puts("not text"); }
+        UefiCommandLine::TooLong => { uart_puts("too long"); }
+        UefiCommandLine::Text(written) => {
+            uart_puts("[");
+            for i: usize in 0..<64 {
+                if (i < written && i < out.len) { uart_putc(out[i]); }
+            }
+            uart_puts("]");
+        }
+    }
+    uart_puts("\n");
+}
+
+fn line_cases(image: borrow [u8; BYTES..]) {
+    let mut storage: [u8; 16];
+    for i: usize in 0..<16 { storage[i] = 0; }
+    let out: []u8 = storage as []u8;
+    let n: usize = ucs2(image, bs"root=/dev/vda");
+    line_case("command line", image, n + 2, out);
+    line_case("command line with no NUL", image, n, out);
+    line_case("command line, odd length", image, n - 1, out);
+    poke8(image, 8, 0);
+    line_case("command line ended by a NUL", image, n, out);
+    let tab: usize = ucs2(image, bs"a\tb");
+    line_case("tab", image, tab, out);
+    let high: usize = ucs2(image, bs"abc");
+    poke8(image, 3, 1);
+    line_case("character above 255", image, high, out);
+    let control: usize = ucs2(image, bs"a\nb");
+    line_case("newline", image, control, out);
+    let full: usize = ucs2(image, bs"0123456789abcdef");
+    line_case("as long as the buffer", image, full, out);
+    let long: usize = ucs2(image, bs"0123456789abcdefg");
+    line_case("one more", image, long, out);
+    line_case("empty", image, 0, out);
+    let one: usize = ucs2(image, bs"");
+    line_case("a NUL alone", image, one + 2, out);
+}
+
+fn app_main() {
+    let mut storage: [u8; BYTES];
+    for i: usize in 0..<BYTES { storage[i] = 0; }
+    let image: [u8; BYTES..] = storage as [u8; BYTES..];
+    let mut memory: BootMemoryMap;
+    boot_memory_map_clear(&memory);
+
+    system_cases(image);
+    root_cases(image);
+    map_cases(image, &memory);
+    cover_cases(image);
+    options_cases(image);
+    line_cases(image);
+    uart_puts("done\n");
+}

@@ -1,0 +1,59 @@
+system table: 0x7f001000 bytes 0x00000048
+system table short: truncated
+system table signature: bad signature
+system table 1025 entries: bad length
+system table entries at 0: bad length
+system table no entries: 0x00000000 bytes 0x00000000
+acpi root: 0x7f77e014
+acpi root, 1.0 only: missing
+acpi root cut in the entry: missing
+acpi root at 0: missing
+acpi root, one GUID byte wrong: missing
+acpi root, no entries: missing
+memory map: read; regions 4
+  0x00001000 bytes 0x0009f000
+  0x00100000 bytes 0x00720000
+  0x00830000 bytes 0x00010000
+  0x00000001_0x00000000 bytes 0x00100000
+  found 4 bytes 0x008cf000 other descriptors 5
+descriptor size 32: bad descriptor size; regions 0
+descriptor size 44: bad descriptor size; regions 0
+descriptor size 8192: bad descriptor size; regions 0
+half a descriptor: bad length; regions 0
+empty map: bad length; regions 0
+unaligned start: bad range; regions 0
+pages that wrap: bad range; regions 0
+range inside another: overlap; regions 0
+same start twice: overlap; regions 0
+overlap with page 0's range: overlap; regions 0
+nothing usable but page 0: no memory; regions 0
+33 regions: read; regions 32
+  found 33
+inside one range: readable
+over two adjacent ranges: readable
+to the last byte: readable
+one byte past: not readable
+into a gap: not readable
+in a gap: not readable
+memory-mapped I/O: not readable
+address 0: not readable
+no bytes: not readable
+wrap: not readable
+bad descriptor size: not readable
+unusable memory: not readable
+load options: 0x7e000018 bytes 0x0000001a
+loaded image short: truncated
+load options of no bytes: none
+load options at 0: none
+command line: [root=/dev/vda]
+command line with no NUL: [root=/dev/vda]
+command line, odd length: not text
+command line ended by a NUL: [root]
+tab: [a	b]
+character above 255: not text
+newline: not text
+as long as the buffer: [0123456789abcdef]
+one more: too long
+empty: missing
+a NUL alone: missing
+done

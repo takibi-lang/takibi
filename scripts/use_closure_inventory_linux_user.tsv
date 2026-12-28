@@ -273,6 +273,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/tick_wheel/tick_wheel.t
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/tuple_pair/tuple_pair.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/u64_div/u64_div.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/uart_rx_ring/uart_rx_ring.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/uefi/uefi.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/usb_config/usb_config.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/usb_init_report/usb_init_report.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/user_abi/user_abi.tkb
