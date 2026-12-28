@@ -76,8 +76,11 @@ def ratchet_cases(makefile, scripts):
         failures.append(f"only {dropped} of {len(ratchets)} rules refused without "
                         "their budget prerequisite")
     # And once through the whole check, so that it stays wired in.
-    first = lines[ratchets[0]][1] if ratchets else ""
-    if not check.problems_in(makefile.replace(first + "\n", "", 1), scripts)[0]:
+    physical = makefile.split("\n")
+    at = next((i for i, line in enumerate(physical)
+               if check.RATCHET_RE.match(line) and " el0 " not in line), None)
+    if at is None or not check.problems_in(
+            "\n".join(physical[:at] + physical[at + 1:]), scripts)[0]:
         failures.append("the check passed without one ratchet line")
     return failures, planted + dropped + 1
 
