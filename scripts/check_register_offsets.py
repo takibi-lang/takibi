@@ -46,6 +46,9 @@ KERNEL = ROOT / "kernel"
 
 LINUX = "raspberrypi/linux bba53a117a4a5c29da892962332ff1605990e17a (rpi-6.6.y)"
 SOURCES = {
+    "xapic": ("spec", "Intel 64 and IA-32 Architectures Software "
+              "Developer's Manual, volume 3A, \"Local APIC\", the table "
+              "\"Local APIC Register Address Map\""),
     "gicv2": ("spec", "ARM IHI 0048B, GICv2 Architecture Specification, "
               "4.1.2 (distributor) and 4.1.3 (CPU interface) register maps"),
     "pl011": ("spec", "ARM DDI 0183, PrimeCell UART (PL011) TRM, 3.2 summary"),
@@ -117,6 +120,11 @@ SOURCES = {
 
 # struct -> {field: (offset, element count or None for a scalar, source)}
 TABLES = {
+    "Amd64LocalApicRegs": {name: (offset, None, "xapic") for name, offset in {
+        "task_priority": 0x80, "end_of_interrupt": 0xB0, "spurious": 0xF0,
+        "lvt_timer": 0x320, "lvt_lint0": 0x350, "initial_count": 0x380,
+        "current_count": 0x390, "divide": 0x3E0,
+    }.items()},
     "GicV2Distributor": {
         "ctlr": (0x000, None, "gicv2"),
         "typer": (0x004, None, "gicv2"),

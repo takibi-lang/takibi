@@ -1,11 +1,13 @@
-// What the AMD64 boot image does with a trap: report it on COM1 and halt
-// (GitHub issue #2671). Every vector comes here through the generated
-// exception entry.
+// What the AMD64 boot image does with a trap (GitHub issue #2671). Every
+// vector comes here through the generated exception entry. The timer's tick
+// is counted and returned from, a spurious interrupt is returned from
+// (#2699), and anything else is reported on COM1 and halts.
 //
 // Current limitations (2026-12-28). Keep this list current as call sites
 // change.
-// - Run under QEMU only: a page fault, an NMI and a double fault.
-// - Every trap is fatal, a breakpoint too, and ring 3 is not set up.
+// - Run under QEMU only: a page fault, an NMI, a double fault and the timer.
+//   No spurious interrupt has been taken.
+// - Every other trap is fatal, a breakpoint too, and ring 3 is not set up.
 // - The report takes no lock, and a fault inside it reports again on the
 //   same stack.
 // - A non-maskable interrupt and a machine check come here too, although
@@ -14,6 +16,7 @@
 
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/printk/number.tkb";
 
 struct packed Amd64TrapFrame {
@@ -35,10 +38,15 @@ fn amd64_print_word(name: []const u8, value: usize) {
     uart_put_hex_digits(value);
 }
 
-fn amd64_trap_dispatch(frame_sp: usize) -> usize !{exception, noreturn} {
+fn amd64_trap_dispatch(frame_sp: usize) -> usize !{exception} {
     // The entry passes the address of the frame it has just saved.
     let frame: &Amd64TrapFrame =
         unsafe { (frame_sp as *Amd64TrapFrame) as &Amd64TrapFrame };
+    if (frame.vector == AMD64_VECTOR_TIMER) {
+        amd64_timer_interrupt();
+        return frame_sp;
+    }
+    if (frame.vector == AMD64_VECTOR_SPURIOUS) { return frame_sp; }
     com1_print(bs"takibi amd64: trap, vector ");
     uart_put_udec(frame.vector);
     amd64_print_word(bs" error ", frame.error_code);

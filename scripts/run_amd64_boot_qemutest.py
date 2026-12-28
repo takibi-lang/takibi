@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Boot the AMD64 image under OVMF and judge how far it gets (GitHub #2671).
+"""Boot the AMD64 image under OVMF and judge how far it gets (GitHub #2671,
+#2699).
 
     run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi>
 
@@ -12,6 +13,14 @@ The first guest must print the lines of judge_boot, the last of them
 "takibi amd64: halted", with the fault at the guard page of the boot stack.
 Then, on the same guest, the page tables and control registers are read back
 through the monitor, and an injected NMI must be reported from its stack.
+
+Of the first guest the runner also judges the clock (judge_clock): 64 ticks
+of the local APIC timer must be one second by the kernel's clock, by the TSC
+and by this runner's monotonic clock. QEMU's TCG states no invariant TSC, so
+the clock is the tick count. Under TCG the guest's PIT and APIC timer run on
+QEMU's virtual clock, which follows the host's, and its TSC is the host's:
+agreement judges the kernel's programming and arithmetic, not a machine's
+clocks.
 
 The second guest runs the image with one instruction replaced: the store to
 the guard page becomes a load of the stack pointer with an address in that
@@ -47,12 +56,29 @@ SETTLE_SECONDS = 0.5
 PAGE = 0x1000
 FIRST_LINE = "takibi amd64: entered"
 LAST_LINE = "takibi amd64: halted"
-BOOT_LINES = [
+TIMING_LINE = "takibi amd64: timing 64 ticks"
+# What the boot prints before the trap report, as patterns.
+BOOT_LINES = [re.compile(pattern) for pattern in (
     FIRST_LINE,
     "takibi amd64: GDT, TSS and IDT loaded",
     "takibi amd64: kernel page tables loaded",
+    "takibi amd64: invariant TSC: no",
+    r"takibi amd64: TSC (\d+) kHz, APIC timer (\d+) kHz, by the PIT",
+    "takibi amd64: clock: timer ticks",
+    TIMING_LINE,
+    r"takibi amd64: (\d+) ticks, clock (\d+) ns, TSC (\d+) ns",
     "takibi amd64: writing to a guard page",
-]
+)]
+TIMING_REPORT = BOOT_LINES[7]
+TICK_NS = 15625000
+# QEMU's local APIC timer counts at 1 GHz, divided by 16.
+APIC_TIMER_KHZ = 62500
+# The TSC and this runner's clock against the kernel's clock over 64 ticks:
+# a lost tick makes the kernel's clock slow, never fast.
+CLOCK_LOW = 0.95
+CLOCK_HIGH = 1.25
+# Where the kernel maps the local APIC's page.
+LAPIC_ADDRESS = 0xFFFFFFFFFEE00000
 REPORT = re.compile(r"takibi amd64: trap, vector (\d+) error ([0-9a-f]{16})"
                     r" rip ([0-9a-f]{16}) rsp ([0-9a-f]{16})"
                     r"(?: address ([0-9a-f]{16}))?")
@@ -104,19 +130,48 @@ def stack_of(sym: dict[str, int], name: str) -> tuple[int, int]:
             sym[f"amd64_{name}_stack_top"])
 
 
+def boot_printed(lines: list[str]) -> bool:
+    """Whether LINES begin with the whole boot."""
+    return len(lines) >= len(BOOT_LINES) and all(
+        pattern.fullmatch(line) for pattern, line in zip(BOOT_LINES, lines))
+
+
 def judge_boot(serial: bytes, sym: dict[str, int]) -> str | None:
     """Why the boot did not reach its end, or None."""
     lines = our_lines(serial)
-    if len(lines) != len(BOOT_LINES) + 2 or lines[:4] != BOOT_LINES \
+    if len(lines) != len(BOOT_LINES) + 2 or not boot_printed(lines) \
             or lines[-1] != LAST_LINE:
         return f"the boot lines are {lines}"
-    return report(lines[4], 14, 2, sym, stack_of(sym, "boot"),
+    return report(lines[len(BOOT_LINES)], 14, 2, sym, stack_of(sym, "boot"),
                   sym["amd64_boot_stack_guard"])
+
+
+def judge_clock(serial: bytes, host_seconds: float) -> str | None:
+    """Why the kernel's clock does not agree with the TSC and with
+    HOST_SECONDS, the time this runner saw between the two timing lines."""
+    lines = our_lines(serial)
+    rates = BOOT_LINES[4].fullmatch(lines[4])
+    timed = TIMING_REPORT.fullmatch(lines[7])
+    assert rates and timed, "judge_boot matched these lines"
+    if not APIC_TIMER_KHZ * 0.95 <= int(rates[2]) <= APIC_TIMER_KHZ * 1.05:
+        return f"the APIC timer is not {APIC_TIMER_KHZ} kHz: {lines[4]!r}"
+    ticks, clock, tsc = (int(timed[n]) for n in (1, 2, 3))
+    if not 64 <= ticks <= 68:
+        return f"not 64 ticks: {lines[7]!r}"
+    # A tick may arrive between the count and either read of the clock.
+    if abs(clock - ticks * TICK_NS) > 2 * TICK_NS:
+        return f"the clock is not the tick count: {lines[7]!r}"
+    if not CLOCK_LOW * clock <= tsc <= CLOCK_HIGH * clock:
+        return f"the TSC disagrees with the clock: {lines[7]!r}"
+    if not CLOCK_LOW * clock <= host_seconds * 1e9 <= CLOCK_HIGH * clock:
+        return (f"this runner saw {host_seconds:.3f} s where the clock says "
+                f"{clock / 1e9:.3f} s")
+    return None
 
 
 def expected_pages(sym: dict[str, int]) -> dict[int, tuple[bool, bool]]:
     """(no-execute, writable) of every page the kernel's tables must map."""
-    pages = {}
+    pages = {LAPIC_ADDRESS: (True, True)}
     guards = {sym[name] for name in GUARDS}
     for page in range(sym["amd64_text_start"], sym["amd64_image_end"], PAGE):
         if page in guards:
@@ -129,7 +184,8 @@ def expected_pages(sym: dict[str, int]) -> dict[int, tuple[bool, bool]]:
 
 
 def check_tables(listing: str, sym: dict[str, int]) -> None:
-    """`info tlb`: exactly the image's pages, W^X, none for ring 3."""
+    """`info tlb`: exactly the image's pages and the local APIC's, W^X, none
+    for ring 3."""
     found = {}
     for line in listing.splitlines():
         match = re.match(r"([0-9a-f]{16}): [0-9a-f]{16} (\S{9})", line)
@@ -177,6 +233,8 @@ class Guest:
     def __init__(self, work: Path, image: bytes, log: Path) -> None:
         boot = work / "disk" / "EFI" / "BOOT"
         boot.mkdir(parents=True)
+        # When this runner first saw each line it is asked to time.
+        self.seen: dict[str, float] = {}
         (boot / "BOOTX64.EFI").write_bytes(image)
         self.log = log
         log.unlink(missing_ok=True)
@@ -202,14 +260,22 @@ class Guest:
         """Wait until the last line stands COUNT times."""
         deadline = time.monotonic() + TIMEOUT_SECONDS
         wanted = (LAST_LINE + "\r\n").encode()
-        while self.serial().count(wanted) < count:
+        while True:
+            serial = self.serial()
+            now = time.monotonic()
+            for name, mark in (("begin", TIMING_LINE + "\r\n"),
+                               ("end", " ns, TSC ")):
+                if name not in self.seen and mark.encode() in serial:
+                    self.seen[name] = now
+            if serial.count(wanted) >= count:
+                break
             if self.process.poll() is not None:
                 raise LaneError("QEMU ended before the last line: "
                                 f"{our_lines(self.serial())}")
             if time.monotonic() > deadline:
                 raise LaneError(f"no {LAST_LINE!r} in {TIMEOUT_SECONDS} s: "
                                 f"{our_lines(self.serial())}")
-            time.sleep(0.1)
+            time.sleep(0.005)
         time.sleep(SETTLE_SECONDS)
 
     def command(self, name: str, **arguments: str) -> object:
@@ -269,16 +335,21 @@ def run_boot(work: Path, image: bytes, sym: dict[str, int],
     guest = Guest(work, image, log)
     try:
         guest.await_reports(1)
-        problem = judge_boot(guest.serial(), sym)
+        problem = judge_boot(guest.serial(), sym) or judge_clock(
+            guest.serial(), guest.seen["end"] - guest.seen["begin"])
         if problem:
             raise LaneError(problem)
+        print(f"amd64-boot-qemu: {our_lines(guest.serial())[4]}")
+        print(f"amd64-boot-qemu: {our_lines(guest.serial())[7]}, runner "
+              f"{guest.seen['end'] - guest.seen['begin']:.3f} s")
         check_control_registers(guest.monitor("info registers"))
         check_tables(guest.monitor("info tlb"), sym)
         guest.command("inject-nmi")
         guest.await_reports(2)
         lines = our_lines(guest.serial())
         problem = (report(lines[-2], 2, 0, sym, stack_of(sym, "boot"))
-                   if len(lines) == 8 else f"after the NMI: {lines}")
+                   if len(lines) == len(BOOT_LINES) + 4
+                   else f"after the NMI: {lines}")
         if problem:
             raise LaneError(problem)
         check_handler_stack(guest.monitor("info registers"), sym, "nmi")
@@ -296,7 +367,8 @@ def run_overflow(work: Path, image: bytes, sym: dict[str, int],
         guard = sym["amd64_boot_stack_guard"]
         lines = our_lines(guest.serial())
         problem = (report(lines[-2], 8, 0, sym, (guard, guard + PAGE - 1))
-                   if len(lines) == 6 and lines[:4] == BOOT_LINES
+                   if len(lines) == len(BOOT_LINES) + 2
+                   and boot_printed(lines)
                    else f"the planted boot printed {lines}")
         if problem:
             raise LaneError(problem)
@@ -330,7 +402,8 @@ def main(argv: list[str]) -> int:
                 print(f"FAIL amd64-boot-qemu: {name} guest: {error} "
                       f"(serial log {log})", file=sys.stderr)
                 return 1
-    print("PASS amd64-boot-qemu: UEFI boot, deliberate fault, page tables and "
+    print("PASS amd64-boot-qemu: UEFI boot, timer ticks and the clock against "
+          "the TSC and the host, deliberate fault, page tables and "
           "control registers, NMI, and a planted stack overflow reported as a "
           "double fault and refused as a boot")
     return 0

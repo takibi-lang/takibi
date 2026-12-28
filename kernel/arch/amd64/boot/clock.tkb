@@ -1,0 +1,126 @@
+// What the AMD64 boot image does with the timer and the clock (GitHub issue
+// #2699): find the local APIC, measure the timers, start the tick and the
+// clock, and time one second of ticks. Nothing here needs raw access: main.tkb
+// maps the APIC's page and attaches the registers between the two calls.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - Run under QEMU's TCG and OVMF only.
+// - Trusted: IA32_APIC_BASE names the local APIC's registers.
+
+use "kernel/arch/@/kernel/clock_math.tkb";
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/printk/number.tkb";
+
+// IA32_APIC_BASE: the APIC is enabled, it is in x2APIC mode, and the frame.
+private const AMD64_APIC_BASE_ENABLE: usize = 0x800;
+private const AMD64_APIC_BASE_X2APIC: usize = 0x400;
+private const AMD64_APIC_BASE_ADDRESS: usize = 0x000FFFFFFFFFF000;
+// The ticks that the boot times its clock over: one second.
+private const AMD64_TIMED_TICKS: u64 = 64;
+
+must_use variant Amd64LapicFrame {
+    NoApic;
+    Disabled;
+    X2apic;
+    Frame(usize);
+}
+
+must_use variant Amd64ClockStart {
+    // The PIT did not count its window.
+    NoReference;
+    // A counter's rate is impossible.
+    Unusable;
+    Timed;
+}
+
+// The local APIC's frame. EDX of CPUID leaf 1 says whether there is one.
+fn amd64_lapic_frame() -> Amd64LapicFrame {
+    if ((cpuid_edx(1, 0) & 0x200) == 0) { return Amd64LapicFrame::NoApic; }
+    let base: usize = rdmsr_apic_base();
+    if ((base & AMD64_APIC_BASE_ENABLE) == 0) {
+        return Amd64LapicFrame::Disabled;
+    }
+    if ((base & AMD64_APIC_BASE_X2APIC) != 0) {
+        return Amd64LapicFrame::X2apic;
+    }
+    return Amd64LapicFrame::Frame(base & AMD64_APIC_BASE_ADDRESS);
+}
+
+private fn amd64_print_number(before: []const u8, value: u64,
+                              after: []const u8) {
+    com1_print(before);
+    uart_put_udec(value as usize);
+    com1_print(after);
+}
+
+// The tick count after the next tick.
+private fn amd64_next_tick() -> u64 {
+    let now: u64 = amd64_timer_ticks();
+    // Masked between the test and the halt, so that no tick is missed.
+    cli_irq();
+    while (amd64_timer_ticks() == now) {
+        sti_hlt();
+        cli_irq();
+    }
+    sti_irq();
+    return amd64_timer_ticks();
+}
+
+// From one tick to the 64th after it, print what the clock and the TSC say.
+// The other side of that second is the reader of the serial port, with a
+// clock of its own. Interrupts are masked on entry and on return, and the
+// tick is stopped.
+private fn amd64_time_ticks() {
+    sti_irq();
+    let first: u64 = amd64_next_tick();
+    let clock_start: u64 = amd64_clock_ns();
+    let tsc_start: u64 = amd64_tsc_ns();
+    com1_print(bs"takibi amd64: timing 64 ticks\r\n");
+    let mut now: u64 = amd64_next_tick();
+    while (now - first < AMD64_TIMED_TICKS) { now = amd64_next_tick(); }
+    let clock_end: u64 = amd64_clock_ns();
+    let tsc_end: u64 = amd64_tsc_ns();
+    cli_irq();
+    amd64_timer_stop();
+    amd64_print_number(bs"takibi amd64: ", now - first, bs" ticks, clock ");
+    amd64_print_number(bs"", clock_end - clock_start, bs" ns, TSC ");
+    amd64_print_number(bs"", tsc_end - tsc_start, bs" ns\r\n");
+}
+
+// Measure the timers, start the tick and the clock, and time one second. The
+// registers are attached and interrupts are masked.
+fn amd64_start_clock() -> Amd64ClockStart {
+    let invariant: bool = amd64_invariant_tsc(cpuid_eax(0x80000000, 0),
+                                              cpuid_edx(0x80000007, 0));
+    if (invariant) {
+        com1_print(bs"takibi amd64: invariant TSC: yes\r\n");
+    } else {
+        com1_print(bs"takibi amd64: invariant TSC: no\r\n");
+    }
+    match amd64_timer_measure() {
+        Amd64TimerMeasure::NoReference => {
+            return Amd64ClockStart::NoReference;
+        }
+        Amd64TimerMeasure::Unusable => { return Amd64ClockStart::Unusable; }
+        Amd64TimerMeasure::Rates(rates) => {
+            amd64_print_number(bs"takibi amd64: TSC ", rates.tsc_hz / 1000,
+                               bs" kHz, APIC timer ");
+            amd64_print_number(bs"", rates.apic_hz / 1000,
+                               bs" kHz, by the PIT\r\n");
+            let source: Amd64ClockSource = amd64_clock_source(invariant);
+            match source {
+                Amd64ClockSource::Tsc => {
+                    com1_print(bs"takibi amd64: clock: TSC\r\n");
+                }
+                Amd64ClockSource::Ticks => {
+                    com1_print(bs"takibi amd64: clock: timer ticks\r\n");
+                }
+            }
+            amd64_timer_start(rates, source);
+        }
+    }
+    amd64_time_ticks();
+    return Amd64ClockStart::Timed;
+}

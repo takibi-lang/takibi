@@ -1,7 +1,8 @@
 // The AMD64 boot image after efi_entry.S has put it in the kernel half
 // (GitHub issue #2671): leave the firmware, load the GDT, TSS and IDT, build
-// the kernel's page tables and switch to them, then make one page fault on
-// purpose. `make amd64-boot-qemu` runs it under QEMU and OVMF.
+// the kernel's page tables and switch to them, measure and start the timer
+// and the clock (#2699), then make one page fault on purpose.
+// `make amd64-boot-qemu` runs it under QEMU and OVMF.
 //
 // The descriptor tables go in while the first mapping is live, so that a
 // fault while the page tables change is still reported.
@@ -12,23 +13,29 @@
 // - The raw sites stand here and in fault.tkb, and not yet in a small
 //   architecture layer with typed interfaces.
 // - No memory map, command line or ACPI root is read, and nothing but the
-//   image and no device is mapped.
-// - The boot CPU only, with interrupts masked from ExitBootServices on. No
-//   timer.
-// - A CPU without NX, SMEP and SMAP is refused.
+//   image and the local APIC's page is mapped.
+// - The boot CPU only. Interrupts are masked from ExitBootServices on, but
+//   for the second in which the clock is timed.
+// - A CPU without NX, SMEP, SMAP or an APIC is refused, and so is one whose
+//   APIC the firmware left in x2APIC mode or disabled.
+// - The timer is stopped before the deliberate fault: the image does not go
+//   on running with a tick.
 // - Until lidt, a fault goes to the firmware's handlers.
 // - The serial port alone reports: there is no console on the screen.
-// - Trusted: load_physical is where the image is, and the linker's symbols
-//   bound its sections in the order of link.ld.
+// - Trusted: load_physical is where the image is, the linker's symbols bound
+//   its sections in the order of link.ld, and the frame that amd64_lapic_frame
+//   (clock.tkb) answers holds the local APIC's registers.
 
 // --require-execution-model asks for its constants in the program; this file
 // is exempt in kernel/EXECUTION_MODEL.
 use "kernel/lib/execution_model.tkb";
 
+use "kernel/arch/@/boot/clock.tkb";
 use "kernel/arch/@/boot/fault.tkb";
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/cpu_control.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/mm/page_table.tkb";
 
 extern fn amd64_efi_get_memory_map(system_table: usize) -> usize;
@@ -50,6 +57,9 @@ extern symbol amd64_nmi_stack_top;
 extern symbol amd64_double_fault_stack_guard;
 extern symbol amd64_double_fault_stack_top;
 extern symbol amd64_trap_stubs;
+
+// Where the local APIC's page is mapped, above the image.
+const AMD64_LAPIC_ADDRESS: usize = 0xFFFFFFFFFEE00000;
 
 // The CPU reads all of these; every use is in `unsafe` for that reason.
 let mut amd64_kernel_tables: Amd64PageTables;
@@ -105,15 +115,13 @@ fn amd64_load_descriptor_tables() {
     }
 }
 
-// Map [start, end) of the image to where it was loaded.
-fn amd64_map_image(start: usize, end: usize, load_physical: usize,
-                   kind: Amd64PageKind) {
-    if (start == end) { return; }
+// Map `bytes` at `start` to the frames at `physical`.
+fn amd64_map(start: usize, physical: usize, bytes: usize,
+             kind: Amd64PageKind) {
     // The boot CPU, before CR3 names these tables.
     let result: Amd64MapResult = unsafe {
-        amd64_pt_map(&amd64_kernel_tables, start as u64,
-            (start - amd64_image_base + load_physical) as u64,
-            (end - start) as u64, kind)
+        amd64_pt_map(&amd64_kernel_tables, start as u64, physical as u64,
+            bytes as u64, kind)
     };
     match result {
         Amd64MapResult::Mapped => {}
@@ -126,8 +134,17 @@ fn amd64_map_image(start: usize, end: usize, load_physical: usize,
     }
 }
 
-// The image and nothing else: W^X, and no mapping of the guard pages.
-fn amd64_build_tables(load_physical: usize) {
+// Map [start, end) of the image to where it was loaded.
+fn amd64_map_image(start: usize, end: usize, load_physical: usize,
+                   kind: Amd64PageKind) {
+    if (start == end) { return; }
+    amd64_map(start, start - amd64_image_base + load_physical, end - start,
+              kind);
+}
+
+// The image, W^X and with no mapping of the guard pages, and the page of the
+// local APIC's registers, uncached.
+fn amd64_build_tables(load_physical: usize, lapic_physical: usize) {
     // The boot CPU, before CR3 names these tables.
     let tables: usize = unsafe { (&amd64_kernel_tables) as usize };
     unsafe {
@@ -147,6 +164,8 @@ fn amd64_build_tables(load_physical: usize) {
                     Amd64PageKind::KernelData);
     amd64_map_image(amd64_double_fault_stack_guard + 4096, amd64_image_end,
                     load_physical, Amd64PageKind::KernelData);
+    amd64_map(AMD64_LAPIC_ADDRESS, lapic_physical, AMD64_LAPIC_BYTES,
+              Amd64PageKind::Device);
 }
 
 fn amd64_use_tables(features: &Amd64CpuFeatures) {
@@ -159,6 +178,18 @@ fn amd64_use_tables(features: &Amd64CpuFeatures) {
         write_cr4(amd64_cr4_before_tables(read_cr4()));
         write_cr3(amd64_pt_root(&amd64_kernel_tables) as usize);
         write_cr4(amd64_cr4_for_kernel(read_cr4(), features));
+    }
+}
+
+fn amd64_attach_lapic(phase: borrow BootPhase[boot]) {
+    // The page that amd64_build_tables mapped uncached at this address, and
+    // that only the timer's handle reaches.
+    let window: RegionBytes = unsafe {
+        region_bytes_assume(AMD64_LAPIC_ADDRESS, AMD64_LAPIC_BYTES)
+    };
+    match amd64_lapic_attach(phase, window) {
+        IoAttach::TooSmall => { amd64_refuse(bs"the APIC window"); }
+        IoAttach::Attached => {}
     }
 }
 
@@ -179,9 +210,34 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
     if (features.no_execute == false) { amd64_refuse(bs"no NX"); }
     if (features.smep == false) { amd64_refuse(bs"no SMEP"); }
     if (features.smap == false) { amd64_refuse(bs"no SMAP"); }
-    amd64_build_tables(load_physical);
+    let mut lapic_physical: usize = 0;
+    match amd64_lapic_frame() {
+        Amd64LapicFrame::NoApic => { amd64_refuse(bs"no APIC"); }
+        Amd64LapicFrame::Disabled => {
+            amd64_refuse(bs"the APIC is disabled");
+        }
+        Amd64LapicFrame::X2apic => {
+            amd64_refuse(bs"the APIC is in x2APIC mode");
+        }
+        Amd64LapicFrame::Frame(frame) => { lapic_physical = frame; }
+    }
+    amd64_build_tables(load_physical, lapic_physical);
     amd64_use_tables(&features);
     com1_print(bs"takibi amd64: kernel page tables loaded\r\n");
+
+    // The one boot phase of this image, on the boot CPU alone.
+    let mut phase = boot_phase_mint();
+    amd64_attach_lapic(phase);
+    boot_phase_end(phase);
+    match amd64_start_clock() {
+        Amd64ClockStart::NoReference => {
+            amd64_refuse(bs"the PIT does not count");
+        }
+        Amd64ClockStart::Unusable => {
+            amd64_refuse(bs"a timer's rate is impossible");
+        }
+        Amd64ClockStart::Timed => {}
+    }
 
     // The deliberate fault: a write to the guard page of the boot stack.
     com1_print(bs"takibi amd64: writing to a guard page\r\n");

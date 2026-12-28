@@ -2267,9 +2267,18 @@ second hart yet.
 The AMD64 port has a boot image only. `make amd64-boot-image` builds
 `kernel/build/amd64/takibi.efi` from `arch/amd64/`, and `make amd64-boot-qemu`
 starts it from UEFI under OVMF: it loads its GDT, TSS, IDT and page tables,
-writes to a guard page and reports that fault on COM1. The same target boots a
-second guest with a planted stack overflow, which must be reported as a double
-fault. There is no timer, memory map, user mode or second CPU yet.
+measures its TSC and local APIC timer against the PIT, counts one second of
+timer ticks, writes to a guard page and reports that fault on COM1. The same
+target boots a second guest with a planted stack overflow, which must be
+reported as a double fault. There is no scheduler tick, memory map, user mode
+or second CPU yet.
+
+The clock is the TSC where the CPU states an invariant one, and the count of
+timer ticks (1/64 s) where it does not; a CPU without one is not refused,
+as Linux does not refuse it. QEMU's TCG states none, so only the tick clock
+has run. Under TCG the guest's PIT and APIC timer follow the host's clock and
+its TSC is the host's, so the lane's agreement judges the kernel's programming
+and arithmetic, not a machine's clocks.
 
 ## Additional dependencies
 
