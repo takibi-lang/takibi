@@ -3185,7 +3185,10 @@ _kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelb
 	python3 scripts/buildcheck_copyout_caller_inventory.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 	python3 scripts/buildcheck_nmi_entry.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 
-kernelbuild: build
+# The AMD64 entry image is named here because langcheck names it too: in one
+# make run of both (allbuild), the image is then one target of that run, and the
+# locked sub-make finds it built instead of compiling it at the same time.
+kernelbuild: build amd64-entry-image
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild
 
 # Every integration lane reads one or more shared kernel/build artifacts.

@@ -401,12 +401,13 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
         "model failure skips remaining lanes": (swap(
             makefile, "modelcheck || model_status=$$?;",
             "modelcheck || exit $$?;"), ci, part_lanes),
-        "an image only allbuild builds": (swap(
+        "an image only allbuild builds": (swap(swap(
             makefile, "riscv32-roots-compile amd64-entry-image\n",
-            "riscv32-roots-compile\n"), ci, part_lanes),
+            "riscv32-roots-compile\n"), "linuxbuild kernelbuild \\\n",
+            "linuxbuild kernelbuild amd64-entry-image \\\n"), ci, part_lanes),
         "a new allbuild goal": (swap(
-            makefile, "kernelbuild amd64-entry-image \\\n",
-            "kernelbuild amd64-entry-image other-image \\\n"), ci, part_lanes),
+            makefile, "linuxbuild kernelbuild \\\n",
+            "linuxbuild kernelbuild other-image \\\n"), ci, part_lanes),
         "prebuild drops the kernels": (swap(
             makefile, "\n_allcheck-prebuild-kernel: _kernelbuild-images ",
             "\n_allcheck-prebuild-kernel: "), ci, part_lanes),
