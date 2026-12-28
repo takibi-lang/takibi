@@ -4947,3 +4947,15 @@ source changes, so every image is the reviewed one, and the previous
 measurement is reused. No workload was run.
 
 Assessment: adopted. No storage, allocation class or image changes.
+
+## 2026-12-28 #2803: physical addresses have a type, PhysAddr
+
+Against `32aae09ba` (`scripts/space_delta.py`): data, BSS and
+`usable_ram_start` of both arm64 kernels do not move, and no data, BSS or
+read-only data symbol changes size. Text of `kernel.elf` changes by +4 bytes
+on QEMU and -4 on RPi5, and of `kernel-production.elf` by -4 and +4; the
+production images are not byte for byte the same (32 bytes differ on QEMU,
+982 on RPi5). The AMD64 boot object keeps text 55,365, data 0 and BSS
+386,140 bytes (`llvm-size` of the object that the compile command of the
+Makefile gives; the image still fails its stack depth row, as at the base).
+No storage, allocation class or feature is added. No workload was run.
