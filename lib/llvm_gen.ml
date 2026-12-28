@@ -9859,6 +9859,13 @@ let emit_amd64_after_switch after_switch =
    a system call share. [gs] says how it finds the kernel's GS base, and
    [label] starts its local labels.
 
+   GitHub issue #2820, CVE-2019-1125: the CPU may run either path of a
+   conditional swapgs before the test is settled, and then reach memory
+   through the wrong GS base. lfence stands where the paths join, before any
+   instruction that could. The restore needs none: only iretq, which
+   serializes, follows its swapgs, and the system call entry's swapgs has no
+   condition.
+
    The stack: rsp was 16-byte aligned before the seven words, so the
    allocation is the frame plus 8 and dispatch is called on an aligned stack
    with the frame at rsp. *)
@@ -9879,7 +9886,7 @@ let emit_amd64_entry_body label (off, total) dispatch after_switch ~gs =
     allocation + 8 * index 0 amd64_stub_words in
   (match gs with
    | Gs_by_cs ->
-       a "\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n\tswapgs\n.L%s_from_kernel:\n"
+       a "\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n\tswapgs\n.L%s_from_kernel:\n\tlfence\n"
          (pushed "cs") label label
    | Gs_by_base ->
        a "\txorl %%ebx, %%ebx\n\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n"
@@ -9887,7 +9894,7 @@ let emit_amd64_entry_body label (off, total) dispatch after_switch ~gs =
        a "\tswapgs\n\tjmp .L%s_gs_done\n.L%s_from_kernel:\n" label label;
        a "\tmovl $0x%x, %%ecx\n\trdmsr\n\ttestl %%edx, %%edx\n\tjs .L%s_gs_done\n"
          amd64_msr_gs_base label;
-       a "\tswapgs\n\tmovl $1, %%ebx\n.L%s_gs_done:\n" label
+       a "\tswapgs\n\tmovl $1, %%ebx\n.L%s_gs_done:\n\tlfence\n" label
    | Gs_swapped -> ());
   List.iter (fun word ->
     a "\tmovq %d(%%rsp), %%rax\n\tmovq %%rax, %d(%%rsp)\n" (pushed word) (off word))

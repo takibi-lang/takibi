@@ -7312,6 +7312,19 @@ moved across functions.
     return to ring 0 gives back the GS base that the trap found. This is the
     rule of Linux's paranoid entry without FSGSBASE. Every other vector, and
     every vector from ring 3, is judged by the saved `cs` and reads no MSR.
+  - **Speculative `swapgs`** (GitHub issue #2820, CVE-2019-1125). Both
+    entries take or skip `swapgs` by a branch, which a CPU may predict wrong
+    and follow with `%gs` accesses through the wrong base. The entry runs
+    `lfence` where the paths join, so that nothing after them starts before
+    the branch is settled. It does so on every CPU. Linux patches its
+    `lfence` in only where it is needed -- where SMAP does not stop a
+    speculative access to a user page (no SMAP, or a CPU with Meltdown) or
+    FSGSBASE is on: on the path that skips `swapgs` for every CPU with
+    Spectre v1, and on the path that takes it only for CPUs that also
+    speculate through `swapgs` (not AMD) and run without page table
+    isolation. The restore's `swapgs` is followed by `iretq` alone, which
+    serializes, and the system call entry's `swapgs` has no condition. Where
+    `lfence` serializes only with `DE_CFG` bit 1 (AMD), the program sets it.
   - The restore pushes `ss`, `rsp`, `rflags`, `cs` and `rip` below the frame,
     reloads the registers, runs `swapgs` if the low two bits of that `cs`
     are not zero (or as the second entry above says), and executes `iretq`. **The 40 bytes below a frame are

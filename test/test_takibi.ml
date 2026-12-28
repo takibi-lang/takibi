@@ -21020,13 +21020,16 @@ let amd64_frame_code () =
   let saves =
     ["pushq $0x2"; "popfq"; Printf.sprintf "subq $0x%x, %%rsp" allocation]
     @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers in
-  let by_cs = ["testb $0x3, " ^ at (allocation + 24); "je"; "swapgs"] in
+  (* GitHub issue #2820: lfence where the paths of the conditional swapgs
+     join (CVE-2019-1125), so no path goes on before the test is settled. *)
+  let by_cs =
+    ["testb $0x3, " ^ at (allocation + 24); "je"; "swapgs"; "lfence"] in
   (* GitHub issue #2761: from ring 0, IA32_GS_BASE (0xc0000101) says whose
      the GS base is. *)
   let by_base =
     ["xorl %ebx, %ebx"; "testb $0x3, " ^ at (allocation + 24); "je";
      "swapgs"; "jmp"; "movl $0xc0000101, %ecx # imm = 0xC0000101"; "rdmsr";
-     "testl %edx, %edx"; "js"; "swapgs"; "movl $0x1, %ebx"] in
+     "testl %edx, %edx"; "js"; "swapgs"; "movl $0x1, %ebx"; "lfence"] in
   let body =
     List.concat (List.mapi (fun i word ->
         ["movq " ^ at (allocation + 8 * i) ^ ", %rax";
@@ -33647,10 +33650,11 @@ fn check() {
              amd64_without_padding (amd64_instructions text "s")
              |> List.map amd64_without_targets in
            (* The trap entry from its flags on, without its test of the
-              interrupted cs: this entry has swapped GS already. *)
+              interrupted cs: this entry has swapped GS already, by no
+              condition, so it has no lfence either (#2820). *)
            let trap_body =
              let rec without_test = function
-               | test :: _jump :: _swap :: rest
+               | test :: _jump :: _swap :: _fence :: rest
                  when String.starts_with ~prefix:"testb $0x3, 0x" test -> rest
                | first :: rest -> first :: without_test rest
                | [] -> Alcotest.fail "no test of cs in the trap entry" in
