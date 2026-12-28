@@ -12745,28 +12745,28 @@
     },
     {
       "date": "2026-12-28",
-      "head": "848822b9b",
+      "head": "f66647e3e",
       "counts": {
         "raw_mint_files": 16,
         "extern_call_files": 16,
         "unsafe_call_files": 42,
         "authority_mint_files": 32,
-        "frame_lines": 14518,
+        "frame_lines": 14491,
         "device_semantics_files": 6,
         "raw_deref_plain": 17,
         "raw_deref_io": 8,
         "raw_deref_builtin_region": 113,
         "raw_deref_generated": 0,
-        "unsafe_blocks": 1253,
+        "unsafe_blocks": 1252,
         "extern_fns": 145,
         "invariant_stop_sites": 176,
         "static_assert_premises": 10,
-        "assembly_lines": 4694,
+        "assembly_lines": 4703,
         "per_cpu_ordinary_arrays": 48,
         "per_cpu_stores": 18,
         "raw_cpu_id_calls": 127,
         "trust_build_checks": 23,
-        "tla_review_stamps": 508,
+        "tla_review_stamps": 511,
         "judge_defects_range": 1,
         "judge_defects_init": 0,
         "judge_defects_region_overlay": 0,
@@ -12774,7 +12774,10 @@
         "frame_api_ratchet": 7
       },
       "changes": {
-        "tla_review_stamps": "#2141: state tables of Wait4Block, TickWake and ThreadGroupExit; each new stamped row is a writer classified against its model and reviewed with its compiled body"
+        "judge_obligations_init": "#2135, #2620: kernel changes of the branch base (0397f69cb..373140220), not of #2141, which changes no kernel source",
+        "judge_obligations_region_overlay": "#2135, #2620: kernel changes of the branch base (0397f69cb..373140220), not of #2141, which changes no kernel source",
+        "range_obligations_qemu": "#2135, #2620: kernel changes of the branch base (0397f69cb..373140220), not of #2141, which changes no kernel source",
+        "tla_review_stamps": "#2141: 39 stamped rows of the new 'Writes with no action' tables, each a reviewed reason why a kernel write of model state needs no action, checked by scripts/buildcheck_model_state.py; #2141: state tables of Wait4Block, TickWake and ThreadGroupExit; each new stamped row is a writer classified against its model and reviewed with its compiled body"
       }
     }
   ]
