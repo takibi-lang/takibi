@@ -21,6 +21,7 @@ error too: LLVM's record leaves out the padding (GitHub issue #2786).
 
 Usage: buildcheck_frame_size.py OBJECT...
 """
+import re
 import struct
 import sys
 from collections import defaultdict
@@ -53,10 +54,14 @@ SHF_EXECINSTR, SHF_LINK_ORDER = 4, 128
 STT_FUNC, STT_SECTION = 2, 3
 
 
+# A word w with w & 0xff80001f == 0x9200001f, as its little-endian bytes.
+AARCH64_AND_SP = re.compile(
+    rb"(?=[\x1f\x3f\x5f\x7f\x9f\xbf\xdf\xff].[\x00-\x7f]\x92)", re.DOTALL)
+
+
 def aarch64_realigns(code):
     """AND (immediate), 64-bit, with SP as the destination."""
-    return any(word & 0xff80001f == 0x9200001f
-               for (word,) in struct.iter_unpack("<I", code[:len(code) & ~3]))
+    return any(found.start() % 4 == 0 for found in AARCH64_AND_SP.finditer(code))
 
 
 def x86_64_realigns(code):
