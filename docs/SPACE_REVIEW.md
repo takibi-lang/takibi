@@ -4792,3 +4792,18 @@ boot stack of 128 KiB. Both come from #2672's firmware read (D6328).
 
 Adopted for the arm64 images. The AMD64 frame and stack path are not adopted:
 they wait for the maintainer's decision.
+
+## 2026-12-28 #2803: the AMD64 leaves that neutral code takes (objects)
+
+The barrier, interrupt mask, invariant stop, 64-bit counter and process stack
+slots of AMD64, with the counter's code shared with AArch64 and the slot
+allocator's with riscv32, against 4a6a44576. AMD64 boot object, `llvm-size`:
+text 37,286 and BSS 336,196 bytes, both unchanged (no AMD64 kernel links the
+new files). The arm64 QEMU kernel object's disassembly is unchanged. riscv32
+core objects: text +76 bytes in each of the kernel, production and slides
+builds, for one out-of-line copy of the inline `stack_slot_offset`; data and
+BSS unchanged. No pool, slot, header or allocation class changes. A linked
+AMD64 kernel that takes the stack slots will add one bit per slot and a count,
+as riscv32 has. No workload was run.
+
+Adopted.
