@@ -2,11 +2,11 @@
   "date": "2026-12-28",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "5d2e7cce16ca36674f3c4ba97d50d407c5a1a79bc70cd598dba3dcfb5aaf7458",
-  "workload": "Reuse for #2755: the only production source change is the safety field of the AMD64 `stac` built-in in lib/instr_spec.ml, which the type checker reads and code generation does not. No Takibi source in the tree calls stac, so no linked kernel can change. The last measurement is the join-fixes one of the same day against origin/main 02ae0ff79.",
+  "source_sha256": "2f86e69d1791894b767bb83c693e49c1d7be12c003bfb4b2fdef2b4a30eb0e10",
+  "workload": "Reuse for D6340 and D6341 (#2135): the only production source changes are refusals of the borrow checker and the type checker (lib/ir_borrow.ml, lib/type_inf.ml). The allocated sections of kernel.elf and kernel-production.elf for QEMU are byte-identical to origin/main de18f04df.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Evidence reused: no storage, allocation class, lifetime or generated instruction changes. No new link or board run.",
+  "assessment": "Evidence reused: no storage, allocation class, lifetime or generated instruction changes. No RPi5 link compared and no board run.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
