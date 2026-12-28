@@ -4819,3 +4819,25 @@ AMD64 kernel that takes the stack slots will add one bit per slot and a count,
 as riscv32 has. No workload was run.
 
 Adopted.
+
+## 2026-12-28 #2700: the AMD64 event wait
+
+The boot image gains `interrupt_wait` and `interrupt_notify` and checks them
+with a one-shot timer. `llvm-size` of `kernel/build/amd64/kernel.elf` against
+the boot image of the last review, and `llvm-nm` for the new objects:
+
+| Storage | Before | Now |
+| --- | --- | --- |
+| text | 20 KiB | 20 KiB |
+| read-only data | 4 KiB | 4 KiB |
+| BSS | 663552 bytes | 663552 bytes |
+| `takibi.efi` | 28672 bytes | 28672 bytes |
+
+Text and BSS are rounded to pages; the new state is two words
+(`amd64_event_pending`, `amd64_tick_count`), and the wait and the notify are 38
+and 21 bytes of text. No page is mapped that was not, so the page table pool
+is unchanged. The stack depths were not read again.
+`scripts/space_delta.py bce6e15cc` finds the arm64 kernels the same size and
+both production images byte-identical.
+
+Assessment: adopted. No size is changed before AMD64 has a page allocator.
