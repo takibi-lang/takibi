@@ -5034,7 +5034,25 @@ let own_lock_one_place_tests =
     " in
   let bad name code = Alcotest.test_case name `Quick
     (expect_type_error "what a guard protects in a field is one place" (base ^ code)) in
+  let slice name body = Alcotest.test_case name `Quick
+    (expect_type_error "a guarded_ref array becomes a slice only as a borrow argument"
+       (base ^ "
+        struct Row { bytes: [u8; 4]; }
+        struct Head { private row: Row guarded_by(la); private la: Lock2135; }
+        struct Keep { s: []u8; }
+        fn keep(s: []u8, k: &mut Keep) { k.s = s; }
+        linear struct GH[l: addr] { private f: usize; }
+        fn takeh(m: &Lock2135 @ l) -> GH[l] !{unsafe} {
+          let mut g: GH[l] = unsafe { { 0 } }; return g; }
+        fn giveh(m: &Lock2135 @ l, g: sink GH[l]) {}
+        " ^ body)) in
   [
+    slice "a slice of an array beside its lock given away"
+      "fn f(h: &Head, k: &mut Keep) { let g = takeh(&h.la);
+         keep(guarded_ref(g, h.row).bytes as []u8, k); giveh(&h.la, g); }";
+    slice "a slice of an array beside its lock bound to a local"
+      "fn f(h: &Head) { let g = takeh(&h.la);
+         let s: []u8 = guarded_ref(g, h.row).bytes as []u8; s[0] = 1; giveh(&h.la, g); }";
     bad "the field of another struct value under the guard"
       "fn f(c: &Two @ i, d: &Two @ i) { let g = take(c); let r: &mut Rec2135 = part(g, c);
          guarded_ref(g, d.x).a = 1; r.a = 2; give(c, g); }";

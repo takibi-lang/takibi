@@ -6607,14 +6607,19 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                      byte_view_cast senv eenv e src_ty tgt el_want want_min
                        want_access
                  | _ ->
+                     (* A guarded array is a slice only where
+                        mark_guarded_slice_arg marked it. The walk below types
+                        the array without reading it as a value, so no other
+                        check sees it. *)
+                     if guarded_ref_rooted e
+                        && not (List.memq e !guarded_ref_bases) then
+                       raise (TypeError (e.loc, guarded_slice_refused));
                      (match e.desc with
                       | Ast.Call ("guarded_ref", [ _; ({ desc = Ast.FieldGet (_, f); _ } as place) ]) ->
                           (* #1159 (2): a guarded array field as a slice,
                              only where mark_guarded_slice_arg allowed it
                              (a borrowed call argument). Its length is the
                              field's declared one. *)
-                          if not (List.memq e !guarded_ref_bases) then
-                            raise (TypeError (e.loc, guarded_slice_refused));
                           guarded_ref_permit := Some f;
                           let place_ty = Fun.protect
                               ~finally:(fun () -> guarded_ref_permit := None)
