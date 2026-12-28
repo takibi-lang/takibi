@@ -286,11 +286,11 @@ after the current audits have been reviewed, when no worker is running.
 
 ## 5. Escalate a stuck worker
 
-Use the runtime adapter for worker replacement and model selection. When a
-worker reports `stuck` (or the maintainer wants a stronger model), preserve
-its WIP commit and issue note, pause and stop the old worker, then start its
-replacement from the saved branch. Select a stronger model only when the
-runtime exposes that choice. Read the partial audit and stuck note first.
+Use the runtime adapter for worker replacement. When a worker reports
+`stuck`, preserve its WIP commit and issue note, pause and stop the old
+worker, then start its replacement from the saved branch. The replacement
+inherits the session's settings; only the maintainer changes those. Read the
+partial audit and stuck note first.
 Check that the new worker does not repeat recorded dead ends; if it does,
 the note was too thin -- tell the maintainer.
 

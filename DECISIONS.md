@@ -1044,11 +1044,13 @@ condition below applies, and reports the land afterwards.
   operations that neutral code calls are declared. Rejected: a build check
   that compares two architectures, which misses an annotation dropped on both.
   [active] #2209
-- 2026-12-24 models and long runs of workers (maintainer): implementation and
-  audits on Opus at low effort; only a gate runner, which edits nothing, on
-  Sonnet at medium effort. Workers do not wait on long runs. Replaces the
-  earlier rule that no worker runs on Sonnet. The trial on issue-2308 reported
-  every result as the logs have it. [active] #2308
+- 2026-12-24 long runs of workers (maintainer): workers do not wait on long
+  runs. The models named for them on that day are replaced by the entry of
+  2026-12-28. [active] #2308
+- 2026-12-28 models of agents (maintainer): no skill, agent definition or
+  agent instruction file in the repository names a model or an effort level.
+  Every subagent inherits both from the session that starts it, so the person
+  chooses them in one place, with any provider. [active] #753
 - 2026-12-24 #2288 #1754 #2336 #2416 padding and byte views (maintainer): the padding of a struct is undefined after a whole-struct assignment, in a call result and in a by-value parameter; the gap and the unused payload bytes of a variant are padding; a byte view of a struct with padding through a reference (`borrow &S`, also `borrow init &S`) is refused. A struct is still sent as bytes after it is cleared, filled field by field and viewed in one function, or when its padding is a named field or it is packed. [active] #2288 #1754 #2336 #2416
 - 2026-12-24 #2493 spelling of a snapshot's read order (agent, on the
   maintainer's rule of the same day): the outcome says `snapshot first <field>`

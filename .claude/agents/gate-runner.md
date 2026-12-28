@@ -1,8 +1,6 @@
 ---
 name: gate-runner
 description: Runs a given list of gates on one fixed commit in an existing worktree and reports each result from its log. Spawned by the coordinate skill when reading the results needs judgment; edits, commits, pushes and lands nothing.
-model: sonnet
-effort: medium
 tools: Bash, Read
 ---
 

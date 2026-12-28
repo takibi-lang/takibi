@@ -94,7 +94,7 @@ anything: when you need them, stop and report (see "Report").
   progress, write a stuck note as a comment on the issue (English ASCII) --
   symptom, everything tried and its result, current hypotheses, the next
   experiment you would run -- and report `stuck`. The note must let a fresh
-  agent, possibly on a stronger model, continue without repeating your dead
+  agent continue without repeating your dead
   ends; that is how the coordinator escalates.
 - **Paused.** If a message tells you to pause: commit the work in progress,
   comment on the issue with progress and the next step, append your audit if
