@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check real AArch64 objects and corruptions of their frame records."""
+"""Check real AArch64 and x86-64 objects and corruptions of their frame records."""
 import struct
 import sys
 from pathlib import Path
@@ -65,7 +65,32 @@ def main():
     unsupported = replaced(exclusive, "<I", reloc.offset + 8, 0)
     unrelocated = replaced(exclusive, "<Q", reloc_at + 32, RELA.size)
 
+    # Takibi's own x86-64 object (#2786). LLVM's records are 2104, 88, 8, 104
+    # and 8 B; each frame also holds the return address that CALL pushed.
+    amd64 = frames(fixture("amd64"))
+    amd64_bytes = fixture("amd64")
+    _, amd64_reloc = section_location(amd64_bytes, ".rela.stack_sizes")
+    # R_AARCH64_ABS64 in an x86-64 object.
+    foreign = replaced(amd64_bytes, "<I", amd64_reloc.offset + 8, 257)
+    other_machine = replaced(amd64_bytes, "<H", 18, 243)
+
     checks = {
+        "x86-64 frames with their return address":
+            amd64 == {"meta_large": 2112, "meta_small": 96, "meta_leaf": 16,
+                      "meta_middle": 112, "meta_chain": 16},
+        "an oversized x86-64 frame is refused":
+            problems(amd64, budget={}) == [
+                "meta_large: frame 2112 B exceeds the 2048 B ceiling "
+                "(a large value passed or held by value? see #1081)"],
+        "another x86-64 relocation":
+            rejected(foreign, "malformed .stack_sizes relocation"),
+        "another machine": rejected(other_machine, "expected an AArch64 or x86-64"),
+        "a realigned x86-64 frame":
+            rejected(fixture("amd64-realigned"), "realigned stack has no static "
+                     "frame size (an over-aligned local?): meta_realigned"),
+        "a realigned AArch64 frame":
+            rejected(fixture("arm64-realigned"), "realigned stack has no static "
+                     "frame size (an over-aligned local?): meta_realigned"),
         "late frame crosses the ceiling":
             late == {"meta_large": 2096}
             and any("frame 2096 B exceeds the 2048 B ceiling" in p

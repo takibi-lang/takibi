@@ -246,8 +246,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_text_search.py` | no `String.sub s i m = x` (or `<>`) at a non-zero offset in lib/ or bin/: a search must use `lib/text_search.ml`, which does not allocate per position (#917) |
 | `check_text_search_controls.py` | each pre-#917 search shape is refused; a prefix test at 0, a value use, a comment and `==` pass |
 | `check_ext2_host_signatures_controls.py` | Host-only controls for ext2 stand-in parameter, return and declared-effect parity, in the compiler's call-graph format |
-| `check_frame_size_controls.py` | Controls for `buildcheck_frame_size.py`: valid static frames and module assembly labels, missing, malformed, duplicate and unknown records, the 2048 B ceiling, and budget growth and staleness |
-| `check_stack_depth_controls.py` | Controls for `buildcheck_stack_depth.py`: a frameless (inlined) hop is walked, a recursive back edge is cut, and a planted deeper frame (named with its size), a stale budget and an image without a budget are refused; two instances of a generic function keep their own frames (#2446), and a symbol that the compiler's table does not name, or that is called and has no frame, is refused |
+| `check_frame_size_controls.py` | Controls for `buildcheck_frame_size.py`: valid static frames and module assembly labels, missing, malformed, duplicate and unknown records, the 2048 B ceiling, and budget growth and staleness; on Takibi's own x86-64 object the return address added to each frame, an oversized frame, another relocation and another machine, and a realigned frame on each architecture (#2786) |
+| `check_stack_depth_controls.py` | Controls for `buildcheck_stack_depth.py`: a frameless (inlined) hop is walked, a recursive back edge is cut, and a planted deeper frame (named with its size), a stale budget, an image without a budget and an x86-64 path over the AMD64 image's row are refused; two instances of a generic function keep their own frames (#2446), and a symbol that the compiler's table does not name, or that is called and has no frame, is refused |
 | `check_obligation_budget_controls.py` | the cold-time budgets of `buildcheck_range_obligations.py`, with a solver stand-in and a cache of its own: inflated cached times are measured again and pass, a real overrun and an obligation that the second run does not prove fail, a measured time past 5 s is a NOTE that names the kernel, and a cache entry without a time is solved (#1182, #1319, #1186, #1999) |
 | `check_compile_alloc_budget_controls.py` | the pre-#917 allocation, one word over each budget, malformed counts and an unknown target are refused by `buildcheck_compile_alloc_budget.py`; each budget and the measurement pass; a Makefile that does not run it for a budgeted target is refused (#923, #2741) |
 | `check_fast_gate_no_spawn.py` | no fast-gate Python member spawns a non-git process (subprocess, os.system, os.exec/spawn) unless reviewed with why it stays fast (#808: a member waiting on children overran the 10 s bound under the parallel allcheck; such members are `slowcheck_*`) |
@@ -522,8 +522,8 @@ run them, and why they sit outside both globs above.
 | `buildcheck_copyout_caller_inventory.py` | The two caller sentences for `copy_to_user` and `copy_to_user_span` in docs/MEMORY_SAFETY_CONTRACT.md match the direct function-level callers in both compiled kernel call graphs, and the dated eight-site tally keeps its date and commit; both graphs also hold the same stated number of deduplicated direct edges into the six scalar writers named in that contract sentence, with no function-value reference to them. The user access window sentences must match as well: the same stated number of direct callers of the open and close entries on both graphs, no value reference, and the named writers among them, each a copy-out entry or a named scalar writer, with the rest counted as readers. A stale outer name, a moved edge, a dropped caller, a changed tally date, an added writer edge, a writer value reference, a target-only edge, a changed edge count, a new or one-sided window caller, a window value reference, a dropped or misnamed window writer and a changed reader count reject. Names and edges only: no branch, site-count, provenance, alias or initialization claim (#1543, #203) |
 | `buildcheck_world_stop_rank.py` | run by each kernel object's rule on the same `--facts callgraph.tsv` table: `world_stop_machine_begin` declares an `acquires_lock_<rank>_world_stop` rank below every other declared lock class, and its unranked body `world_stop_machine_begin_holding_probe` is called only from it or a `*_probe` function (#641). Planted tables with a non-probe caller, a missing rank, a lower class and a renamed stop are refused. Moved off `.tkb` text from `check_world_stop_refusals.py` (#567) |
 | `buildcheck_nmi_entry.py` | Run by `kernelbuild` on both kernels' call graphs: every function that `gic_irq_dispatch` calls before the debug stop is told apart from the ordinary interrupts declares `nmi`, so the compiler holds it to taking no lock and to leaving the interrupt mask alone, and the steps around the dispatch have no effect that `nmi` forbids (#2560). Controls change the handler's word, add a function, a function value or a lock, and rename the dispatch. That the three steps on its list run for ordinary interrupts only is read, not checked. |
-| `buildcheck_frame_size.py` | Run on normal and debug Takibi kernel objects for QEMU and RPi5. Require one valid LLVM `.stack_sizes` record for every defined ELF function. Enforce the 2048 B ceiling and the two recorded exceptions. A present exception within the ceiling is stale. |
-| `buildcheck_stack_depth.py` | Run on normal and debug Takibi kernel objects for QEMU and RPi5 (#1571). Sum `.stack_sizes` frames along the direct calls between the symbols of the compiler's `symbols.tsv`, where each instance of a generic function has its own line (#2446), and refuse a deepest path over the image's budget (measured depth + 256 B, 512 B for the debug images), or more than twice that under it. A pass prints the bytes left, a refusal every frame of the path with its size. A function counts 0 only when the object has no symbol of its name, so every call to it was inlined; a function that the table does not name, or that is called and not defined, is refused. Indirect calls, module assembly and recursion are not measured. |
+| `buildcheck_frame_size.py` | Run on normal and debug Takibi kernel objects for QEMU and RPi5 and on the AMD64 boot image's object. Require one valid LLVM `.stack_sizes` record for every defined ELF function, and no function that realigns the stack for an over-aligned local, whose padding the record leaves out. Enforce the 2048 B ceiling and the recorded exception. A present exception within the ceiling is stale. |
+| `buildcheck_stack_depth.py` | Run on normal and debug Takibi kernel objects for QEMU and RPi5 (#1571) and on the AMD64 boot image's object (#2786). Sum `.stack_sizes` frames along the direct calls between the symbols of the compiler's `symbols.tsv`, where each instance of a generic function has its own line (#2446), and refuse a deepest path over the image's budget (measured depth + 256 B, 512 B for the debug images), or more than twice that under it. A pass prints the bytes left, a refusal every frame of the path with its size. A function counts 0 only when the object has no symbol of its name, so every call to it was inlined; a function that the table does not name, or that is called and not defined, is refused. Indirect calls, module assembly and recursion are not measured. |
 | `buildcheck_test_production_delta.py` | run by `_kernelbuild-test-production-delta` (part of `kernelbuild`, #1801) on each platform's `kernel.elf` and `kernel-production.elf`: the test-only sized text symbols and bytes stay at the ceilings of `scripts/test_production_delta.tsv` (docs/TEST_PRODUCTION_DELTA.md) |
 | `buildcheck_production_image.py` | run by each platform's production-root image rule (`kernel/build/*/main-production.o`, part of `kernelbuild`; maintainer decision D43, #1630) on its depfile: the image links no `kernel/tests/` file and no kernel-test file of `scripts/trust_class.tsv` (#1629 inverted the counter hooks that once reached some). It reads what the image compiles, not what it does: no lane boots the production image per land |
 | `buildcheck_kernel_unused_coverage.py` | every kernel file a target (QEMU, RPi5 or the AMD64 boot image) compiles is checked for unused functions or exempt for a stated reason, and a file listed as defining no function defines none |
@@ -565,6 +565,8 @@ Read on the AMD64 boot image:
 | --- | --- |
 | `buildcheck_kernel_unused_coverage.py amd64` | every compiled kernel file is in `KERNEL_UNUSED_CHECKED_AMD64`, checked on an arm64 target, or exempt |
 | `buildcheck_range_obligations.py` | the derived ranges of that compile |
+| `buildcheck_frame_size.py` | every frame, with the return address, against the arm64 ceiling |
+| `buildcheck_stack_depth.py` | the deepest direct-call path, against its own row. It is far under the 16 KiB stacks of NMI and double fault, so one row bounds all three stacks |
 | `measure_trusted_base.py --check-raw-deref amd64` | the raw dereference budget |
 | `measure_trusted_base.py --check-string-casts amd64` | the image has no test variant, so it is the production one |
 | `measure_trusted_base.py` | its files are in the trust classes of `scripts/trust_class.py` |
@@ -582,7 +584,6 @@ Not read, though the image has what they judge:
 | --- | --- |
 | `buildcheck_global_protection.py` | the six descriptor and page table globals of `kernel/arch/amd64/boot/main.tkb` are in the `unsafe` form. Running it needs six `UNSAFE_FORM` rows, a maintainer decision, or a protection class for each |
 | `buildcheck_use_closure.py` | `kernel/printk/number.tkb` names `uart_putc`, which each platform defines. Running it needs an inventory row for `kernel/arch/amd64/kernel/com1.tkb`, beside the arm64 one; the inventory only shrinks without a decision |
-| `buildcheck_frame_size.py`, `buildcheck_stack_depth.py` | the compiler writes `.stack_sizes` for `aarch64-none-elf` only, and the parser reads AArch64 objects |
 
 Nothing to judge there:
 
@@ -633,15 +634,17 @@ maintained by hand and generated from nothing, which is why
 inventory that nothing enforces is the one that goes stale first.
 
 The stack-frame checker uses LLVM's final static frame size, including
-saved registers and frames allocated after the entry block. It resolves each
-record by relocation to a defined ELF function, and rejects missing records
-(including LLVM's omission of variable-sized frames). Separate handwritten
+saved registers and frames allocated after the entry block, plus on x86-64
+the return address that CALL pushes and LLVM's record leaves out. It
+resolves each record by relocation to a defined ELF function, and rejects
+missing records (including LLVM's omission of variable-sized frames) and
+functions that realign the stack. Separate handwritten
 assembly objects and the module-level exception and vector labels, which
 are emitted as `STT_NOTYPE` rather than `STT_FUNC`, remain within the
 assembly trust boundary. The bound is per function. Inline assembly stack effects, call chains,
 recursion and interrupt nesting remain separate obligations.
-The ceiling is 2048 B, with 3312 B for `kernel_process_scheduler_probe` and
-2640 B for `ext2_update_regular_file`.
+The ceiling is 2048 B; the exceptions and their sizes are `BUDGET` in the
+script.
 
 ## Publication boundary
 

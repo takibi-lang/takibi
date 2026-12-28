@@ -4,7 +4,10 @@
 buildcheck_frame_size.py bounds single frames. It cannot see a path: on
 2026-12-09 inlining moved bytes from callees into callers without making
 any path deeper, while large arrays and by-value records made real paths
-deeper with no single frame over the ceiling. Every kernel stack is 16 KiB.
+deeper with no single frame over the ceiling. Every arm64 kernel stack is
+16 KiB; the AMD64 image has a 128 KiB boot stack and 16 KiB stacks for NMI
+and double fault (#2786). Frames are buildcheck_frame_size.py's, the return
+address included.
 
 For one Takibi kernel object, sum LLVM's .stack_sizes frames along the
 direct-call edges between the compiled symbols (OBJECT.facts/symbols.tsv)
@@ -43,6 +46,8 @@ from pass_line import report_pass
 # together. Lower a budget when its path
 # shrinks: one more than twice its margin above the measured depth is refused
 # as stale. Every pass prints what is left.
+# The AMD64 boot image: measured 2026-12-28 (#2786), amd64_boot_main down to
+# the page table code. It has one CPU and one image, not yet a debug one.
 MARGIN = 256
 DEBUG_MARGIN = 512
 BUDGET = {
@@ -50,6 +55,7 @@ BUDGET = {
     "qemu/main.debug.o": (8704, DEBUG_MARGIN),
     "rpi5/main.o": (6912, MARGIN),
     "rpi5/main.debug.o": (8720, DEBUG_MARGIN),
+    "amd64/main.o": (288, MARGIN),
 }
 
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Controls for buildcheck_stack_depth.py (GitHub issue #1571)."""
 from buildcheck_frame_size import SYMBOL, frames, undefined_symbols
-from buildcheck_stack_depth import MARGIN, deepest, mismatches, problems
+from buildcheck_stack_depth import (BUDGET, MARGIN, deepest, mismatches,
+                                    problems)
 from call_graph_table import TableError, parse_symbols
 from check_frame_size_controls import fixture, replaced, section_location
 from pass_line import CaseCount, report_pass
@@ -75,6 +76,23 @@ def main():
               if SYMBOL.unpack_from(obj, at)[0] == offset)
     assert victim not in undefined_symbols(obj)
     assert victim in undefined_symbols(replaced(obj, "<H", at + 6, 0))
+    # The AMD64 boot image (#2786): frames of Takibi's own x86-64 object,
+    # each with its return address. meta_chain > meta_middle > meta_large.
+    measured = frames(fixture("amd64"))
+    amd64 = calls_of(table([("meta_chain", ["meta_middle", "meta_small"]),
+                            ("meta_middle", ["meta_large"]), ("meta_large", []),
+                            ("meta_small", []), ("meta_leaf", [])]))
+    CASES.note()
+    depth, path = deepest(measured, amd64)
+    assert (depth, path) == (2240, ("meta_chain", "meta_middle", "meta_large")), (depth, path)
+    CASES.note()
+    found = problems("amd64/main.o", depth, path, measured)
+    assert found and "exceeds its budget" in found[0], found
+    # The row itself: its limit passes, one byte more is refused.
+    CASES.note()
+    limit = sum(BUDGET["amd64/main.o"])
+    assert not problems("amd64/main.o", limit, path, measured)
+    assert problems("amd64/main.o", limit + 1, path, measured)
     CASES.note()
     try:
         parse_symbols("symbol\tdefinition\tcallees\nmain\ta@a.tkb:1\t-\nmain\tb@a.tkb:2\t-\n")
@@ -86,7 +104,7 @@ def main():
                 "an inlined-away hop is walked, recursion is cut, a planted "
                 "deeper frame (named with its size) and a stale or missing budget are refused; "
                 "each generic instance has its own frame, and a symbol without a line, or "
-                "called without a frame, is refused",
+                "called without a frame, is refused; an AMD64 path over the image's row is refused",
                 cases=CASES.ran)
     return 0
 

@@ -4252,10 +4252,12 @@ KERNEL_AMD64_UNUSED_CHECK = \
 $(KERNEL_AMD64_BUILD_DIR):
 	mkdir -p $@
 
-$(KERNEL_AMD64_BOOT_O): $(AMD64_BOOT_DIR)/main.tkb $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) kernel/RAW_MINT_FILES kernel/EXECUTION_MODEL | $(KERNEL_AMD64_BUILD_DIR)
+$(KERNEL_AMD64_BOOT_O): $(AMD64_BOOT_DIR)/main.tkb $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) kernel/RAW_MINT_FILES kernel/EXECUTION_MODEL scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/call_graph_table.py | $(KERNEL_AMD64_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_AMD64_UNUSED_CHECK) --facts $@.facts --require-ir -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py amd64 $@.facts/deps.d
+	python3 scripts/buildcheck_frame_size.py $@
+	python3 scripts/buildcheck_stack_depth.py $@
 	$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py $@.facts/rangeobl
 	python3 scripts/measure_trusted_base.py --check-raw-deref amd64 $@.facts/rawderef.tsv $@.facts/deps.d
 	python3 scripts/measure_trusted_base.py --check-string-casts amd64 $@.facts/deps.d

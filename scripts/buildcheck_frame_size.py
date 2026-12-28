@@ -7,11 +7,17 @@ passed by value, and each copy is a stack temporary: frames along the exec
 path grew from under 1 KiB to 3.6-6.5 KiB, and the boot stack overflowed in
 the debug images. No check before QEMU saw it.
 
-Read LLVM .stack_sizes for every defined STT_FUNC in an AArch64 kernel
-object. The compiler's module-level assembly entry labels are STT_NOTYPE
-and stay outside this check, as do the separately assembled objects.
-LLVM's static frame sizes cover single functions, not call paths or stack
-effects of assembly. An ordinary function without a record is an error.
+Read LLVM .stack_sizes for every defined STT_FUNC in an AArch64 or x86-64
+kernel object. The compiler's module-level assembly entry labels are
+STT_NOTYPE and stay outside this check, as do the separately assembled
+objects. LLVM's static frame sizes cover single functions, not call paths or
+stack effects of assembly. An ordinary function without a record is an error.
+
+A frame here is what one activation takes, the return address included. On
+x86-64 LLVM's record leaves out the address that CALL pushes, so 8 bytes are
+added to each; on AArch64 the prologue saves it and the record has it. A
+function that realigns the stack pointer for an over-aligned local is an
+error too: LLVM's record leaves out the padding (GitHub issue #2786).
 
 Usage: buildcheck_frame_size.py OBJECT...
 """
@@ -36,7 +42,8 @@ BUDGET = {
     "ext2_update_regular_file": 2496,
 }
 
-# The object format emitted by LLVM for aarch64-none-elf.
+# The object formats emitted by LLVM for aarch64-none-elf and for the AMD64
+# kernel target.
 ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
 SECTION_HEADER = struct.Struct("<IIQQQQIIQQ")
 SYMBOL = struct.Struct("<IBBHQQ")
@@ -44,7 +51,30 @@ RELA = struct.Struct("<QQq")
 SHT_PROGBITS, SHT_SYMTAB, SHT_STRTAB, SHT_RELA = 1, 2, 3, 4
 SHF_EXECINSTR, SHF_LINK_ORDER = 4, 128
 STT_FUNC, STT_SECTION = 2, 3
-R_AARCH64_ABS64 = 257
+
+
+def aarch64_realigns(code):
+    """AND (immediate), 64-bit, with SP as the destination."""
+    return any(word & 0xff80001f == 0x9200001f
+               for (word,) in struct.iter_unpack("<I", code[:len(code) & ~3]))
+
+
+def x86_64_realigns(code):
+    """AND r/m64 with an immediate, RSP the destination. A search of the
+    bytes: the same bytes inside another instruction are refused too."""
+    return b"\x48\x83\xe4" in code or b"\x48\x81\xe4" in code
+
+
+class Machine(NamedTuple):
+    absolute_64: int        # the relocation of a record's function address
+    return_address: int     # bytes of a frame that the record leaves out
+    realigns: object        # whether a function's code realigns the stack
+
+
+MACHINES = {
+    183: Machine(257, 0, aarch64_realigns),     # R_AARCH64_ABS64
+    62: Machine(1, 8, x86_64_realigns),         # R_X86_64_64
+}
 
 
 class Section(NamedTuple):
@@ -83,7 +113,7 @@ def stack_size(data, offset):
     raise ValueError("malformed .stack_sizes ULEB128")
 
 
-def stack_records(data, relocations, symbols):
+def stack_records(data, relocations, symbols, absolute_64):
     # Each address field is zero before relocation and each record must
     # have exactly one relocation. Also account for bytes after the final
     # relocation, which llvm-readobj's stack-size printer skips.
@@ -92,7 +122,7 @@ def stack_records(data, relocations, symbols):
         if offset != cursor or offset + 8 >= len(data) or any(data[offset:offset + 8]):
             raise ValueError("malformed .stack_sizes record layout")
         index, kind = info >> 32, info & 0xffffffff
-        if kind != R_AARCH64_ABS64 or index >= len(symbols):
+        if kind != absolute_64 or index >= len(symbols):
             raise ValueError("malformed .stack_sizes relocation")
         _, info, _, section, value, _ = symbols[index]
         if info & 15 not in (STT_FUNC, STT_SECTION):
@@ -118,13 +148,15 @@ def undefined_symbols(data):
 
 
 def frames(data):
-    """Map defined function names to LLVM's static frame sizes."""
+    """Map defined function names to their static frame sizes."""
     ident, kind, machine, version, _, _, shoff, _, _, _, _, shsize, count, names = (
         ELF_HEADER.unpack_from(data)
     )
-    if (ident[:7] != b"\x7fELF\x02\x01\x01" or
-            (kind, machine, version) != (1, 183, 1)):
-        raise ValueError("expected an AArch64 ELF64 little-endian relocatable object")
+    if (ident[:7] != b"\x7fELF\x02\x01\x01" or (kind, version) != (1, 1)
+            or machine not in MACHINES):
+        raise ValueError("expected an AArch64 or x86-64 ELF64 little-endian "
+                         "relocatable object")
+    machine = MACHINES[machine]
     if shsize != SECTION_HEADER.size or not 0 < names < count:
         raise ValueError("malformed ELF section table")
     sections = [Section(*SECTION_HEADER.unpack_from(data, shoff + i * shsize))
@@ -155,7 +187,8 @@ def frames(data):
     symbol_names = contents(sections[table.link])
     functions = defaultdict(list)
     names_seen = set()
-    for name_offset, info, _, section, address, _ in symbols:
+    realigned = []
+    for name_offset, info, _, section, address, length in symbols:
         if info & 15 != STT_FUNC or section == 0:
             continue
         name = string_at(symbol_names, name_offset)
@@ -166,6 +199,8 @@ def frames(data):
             raise ValueError(f"{name}: duplicate ELF function name")
         names_seen.add(name)
         functions[section, address].append(name)
+        if machine.realigns(contents(sections[section])[address:address + length]):
+            realigned.append(name)
     if not functions:
         raise ValueError("no ELF functions found")
 
@@ -191,7 +226,7 @@ def frames(data):
         # itself identifies the function, even for that object shape.
         for key, size in stack_records(contents(section),
                                        RELA.iter_unpack(contents(reloc)),
-                                       symbols):
+                                       symbols, machine.absolute_64):
             if key not in functions:
                 target_section, address = key
                 raise ValueError("unknown function address in .stack_sizes "
@@ -199,11 +234,14 @@ def frames(data):
             for name in functions[key]:
                 if name in measured:
                     raise ValueError(f"{name}: duplicate .stack_sizes record")
-                measured[name] = size
+                measured[name] = size + machine.return_address
 
     missing = names_seen - measured.keys()
     if missing:
         raise ValueError("missing .stack_sizes record for " + ", ".join(sorted(missing)))
+    if realigned:
+        raise ValueError("a realigned stack has no static frame size (an "
+                         "over-aligned local?): " + ", ".join(sorted(realigned)))
     return measured
 
 

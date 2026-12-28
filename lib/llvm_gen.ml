@@ -1326,8 +1326,10 @@ let setup_target ?(triple = "") ?(cpu = "") ?(features = "") () =
   configured_features := features;
   let machine = Llvm_target.TargetMachine.create ~triple ~cpu ~features target in
   if kernel then Llvm_ext.set_kernel_code_model machine;
-  (* The maintained AArch64 kernel build checks the final static frame sizes. *)
-  if triple = "aarch64-none-elf" then Llvm_ext.enable_stack_size_section machine;
+  (* The AArch64 and AMD64 kernel builds check the final static frame sizes
+     and the deepest call path (GitHub issues #1081, #1571, #2786). *)
+  if triple = "aarch64-none-elf" || kernel then
+    Llvm_ext.enable_stack_size_section machine;
   (* #2155: LLVM 20's RISC-V back end turns a 32-bit multiplication by
      2^32 - 2^k into a shift by 32 when ConstantHoisting has hidden the
      constant from the folds that run first; a u64 one contains such parts.

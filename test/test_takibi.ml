@@ -32896,6 +32896,22 @@ fn check() {
             Alcotest.(check bool) "planted R_X86_64_32 is refused" true
               (status <> 0 && Takibi.Text_search.contains output "R_X86_64_32 out of range")));
 
+  (* GitHub issue #2786: scripts/buildcheck_frame_size.py and
+     buildcheck_stack_depth.py judge these records. *)
+  Alcotest.test_case "issue #2786: a kernel object for AMD64 or AArch64 records its frame sizes" `Quick
+    (fun () ->
+       List.iter (fun (triple, recorded) ->
+         amd64_object ~source:"fn frame_leaf() {}" ~triple ~frame_pointers:true
+           (fun obj ->
+              let status, text =
+                amd64_run [| "llvm-readobj-20"; "--stack-sizes"; obj |] in
+              Alcotest.(check int) (triple ^ ": llvm-readobj") 0 status;
+              Alcotest.(check bool) triple recorded
+                (Takibi.Text_search.contains text "Functions: [frame_leaf]")))
+         ["x86_64-unknown-none-elf", true; "amd64-unknown-none-elf", true;
+          "x86_64-elf", true; "aarch64-none-elf", true;
+          "x86_64-pc-linux-gnu", false; "riscv32-unknown-none-elf", false]);
+
   Alcotest.test_case "issue #2669: the triple alone selects AMD64 kernel code" `Quick
     (fun () ->
        List.iter (fun (triple, kernel) ->
