@@ -4341,8 +4341,14 @@ KERNEL_UNUSED_CHECKED_AMD64 := \
 # The Takibi functions that the AMD64 kernel assembly names, held to the .S
 # files by scripts/buildcheck_kernel_asm_entries.py.
 KERNEL_AMD64_ASM_ENTRIES := amd64_boot_main
+# The narrow device accesses that kernel/lib/device_mmio.tkb asks every
+# platform for and that nothing in the image calls yet (GitHub issue #2701):
+# they stop the machine (boot/devices.tkb). Not in the list above, since no
+# assembly names them.
+KERNEL_AMD64_NARROW_ENTRIES := platform_device_read8 platform_device_write8 \
+	platform_device_read16 platform_device_write16
 KERNEL_AMD64_UNUSED_CHECK = \
-	$(foreach entry,$(KERNEL_AMD64_ASM_ENTRIES),--external-entry $(entry)) \
+	$(foreach entry,$(KERNEL_AMD64_ASM_ENTRIES) $(KERNEL_AMD64_NARROW_ENTRIES),--external-entry $(entry)) \
 	$(foreach file,$(KERNEL_UNUSED_CHECKED_AMD64),--check-unused-file $(file))
 
 $(KERNEL_AMD64_BUILD_DIR):

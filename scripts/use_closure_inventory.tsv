@@ -492,6 +492,7 @@ ref	kernel/kernel/workload_evidence.tkb	kernel_syscall_process_slot	fn	kernel/ke
 ref	kernel/kernel/workload_evidence.tkb	kernel_workload_console_ddb_hold	fn	kernel/kernel/console_contention_evidence.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
+ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	kernel/arch/amd64/boot/devices.tkb
 ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	kernel/init/boot_prologue.tkb
 ref	kernel/lib/diagnostic_ring.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/lib/diagnostic_ring.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
