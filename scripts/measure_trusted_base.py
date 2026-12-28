@@ -151,9 +151,9 @@ def lower_raw_deref_budget(path: Path, audit: dict[str, list[int]],
 def check_raw_deref_main(args: list[str]) -> int:
     lower = "--lower" in args
     args = [arg for arg in args if arg != "--lower"]
-    if len(args) != 3 or args[0] not in ("qemu", "rpi5", "el0"):
+    if len(args) != 3 or args[0] not in ("qemu", "rpi5", "el0", "amd64"):
         sys.exit("usage: measure_trusted_base.py --check-raw-deref "
-                 "qemu|rpi5|el0 AUDIT DEPFILE [--lower]")
+                 "qemu|rpi5|el0|amd64 AUDIT DEPFILE [--lower]")
     target, audit_path, depfile = args[0], Path(args[1]), Path(args[2])
     audit = read_raw_deref_audit(audit_path)
     budget = read_raw_deref_budget(RAW_DEREF_BUDGET)

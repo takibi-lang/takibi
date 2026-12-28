@@ -1,0 +1,27 @@
+// The PC's first serial port, a 16550 at I/O port 0x3F8 (GitHub issue
+// #2671). uart_putc is what kernel/printk/number.tkb writes through.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - Never run.
+// - Output only, by polling, with no lock: the boot CPU alone writes.
+// - A port that never reports its transmitter empty hangs the caller.
+
+fn com1_init() {
+    outb_com1_ier(0);           // no interrupts
+    outb_com1_lcr(0x80);        // the divisor latch
+    outb_com1_data(1);          // 115200 baud, low byte
+    outb_com1_ier(0);           // and high byte
+    outb_com1_lcr(0x03);        // 8 data bits, no parity, 1 stop bit
+    outb_com1_fcr(0xC7);        // FIFOs on and empty
+    outb_com1_mcr(0x0B);        // DTR, RTS, OUT2
+}
+
+fn uart_putc(c: u8) {
+    while ((inb_com1_lsr() & 0x20) == 0) {}
+    outb_com1_data(c as usize);
+}
+
+fn com1_print(text: []const u8) {
+    for c in text { uart_putc(c); }
+}

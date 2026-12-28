@@ -8,6 +8,12 @@
 # holds a raw site.
 
 # K: mint to keep for now; shrinks with #637 steps C, A, B
+# amd64 boot (reviewed decision on #637, 2026-12-27, for #2671): the entry from
+# UEFI to the kernel's own tables, and the report of a trap. The raw sites are
+# to move later into a small architecture layer with typed interfaces, after
+# which the two files leave the list.
+kernel/arch/amd64/boot/fault.tkb
+kernel/arch/amd64/boot/main.tkb
 # Audited output-only address exports to user_entry.S (10-word resume probe,
 # 4-word crash frame); checked uninit wrappers assert only the written range.
 kernel/arch/arm64/kernel/user_entry_extern.tkb

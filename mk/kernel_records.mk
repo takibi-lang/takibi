@@ -7,7 +7,7 @@
 # reaches it. Forcing it here makes the rebuild write the record.
 # scripts/check_kernel_record_closure_controls.sh includes this file in a
 # fabricated build; the includer defines FORCE.
-KERNEL_RECORD_DIRS ?= kernel/build/qemu kernel/build/rpi5 kernel/build/user
+KERNEL_RECORD_DIRS ?= kernel/build/qemu kernel/build/rpi5 kernel/build/user kernel/build/amd64
 KERNEL_RECORD_DIRS_PRESENT := $(wildcard $(KERNEL_RECORD_DIRS))
 # find with no path would search the current directory.
 KERNEL_UNRECORDED_OUTPUTS := $(if $(KERNEL_RECORD_DIRS_PRESENT),$(shell find $(KERNEL_RECORD_DIRS_PRESENT) -type f \( -name '*.o' -o -name '*.elf' \) 2>/dev/null | while read -r f; do [ -e "$$f.inputs" ] || [ -e "$$f.facts/deps.d" ] || printf '%s\n' "$$f"; done))

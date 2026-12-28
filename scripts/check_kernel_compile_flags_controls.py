@@ -3,8 +3,11 @@
 compile that bypasses KERNEL_COMPILE_FLAGS, one that respells a shared flag
 beside it, a flags variable that respells one, and a kernel-compiling script
 that spells its own flags, and an opt-out of a strict default (#1027) in
-a kernel recipe, flags variable or unlisted script are each refused; the EL0 define and a prerequisite
-line are not invocations; the real Makefile and scripts are accepted."""
+a kernel recipe, flags variable or unlisted script are each refused; an
+x86_64 kernel compile without confinement or without the execution model
+(#2671) is refused, also through a flags variable; the EL0 define and a
+prerequisite line are not invocations; the real Makefile and scripts are
+accepted."""
 
 import sys
 from pathlib import Path
@@ -29,6 +32,11 @@ OPT_OUT = ("\nplanted.o: kernel/kernel/main.tkb\n"
            "\t$(TAKIBI) $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_QEMU_COMPILE_FLAGS) "
            "--allow-trap -o $@\n")
 OPT_OUT_VAR = "\nKERNEL_PLANTED_FLAGS := $(KERNEL_QEMU_COMPILE_FLAGS) --no-frame-pointers\n"
+AMD64 = ("\nplanted.o: kernel/arch/amd64/boot/main.tkb\n"
+         "\t$(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) {} -o $@\n")
+AMD64_VAR = ("\nKERNEL_PLANTED_FLAGS := $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE)\n"
+             "planted.o: kernel/arch/amd64/boot/main.tkb\n"
+             "\t$(TAKIBI) $< $(KERNEL_PLANTED_FLAGS) -o $@\n")
 
 
 def main():
@@ -51,6 +59,14 @@ def main():
         "an opt-out in a kernel compile is refused": (True, makefile + OPT_OUT, scripts),
         "an opt-out in a kernel flags variable is refused": (True, makefile + OPT_OUT_VAR, scripts),
         "an opt-out in an unlisted kernel script is refused": (True, makefile, unlisted),
+        "an x86_64 kernel compile without confinement is refused":
+            (True, makefile + AMD64.format("$(KERNEL_EXECUTION_MODEL)"), scripts),
+        "an x86_64 kernel compile without the execution model is refused":
+            (True, makefile + AMD64.format("$(KERNEL_RAW_CONFINE)"), scripts),
+        "the same through a flags variable is refused": (True, makefile + AMD64_VAR, scripts),
+        "an x86_64 kernel compile with both is accepted":
+            (False, makefile + AMD64.format(
+                "$(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL)"), scripts),
         "the EL0 define is exempt": (False, exempt_el0, scripts),
         "a prerequisite line is not an invocation": (False, makefile + PREREQ, scripts),
         "the real Makefile and scripts are accepted": (False, makefile, scripts),
@@ -70,7 +86,7 @@ def main():
         return 1
     report_pass("kernel-compile-flags-controls",
                 "bypass, respelling, flags-variable, unlisted define, "
-                "script and opt-out cases refused; EL0 define, prerequisites and the real "
+                "script, opt-out and x86_64 cases refused; EL0 define, prerequisites and the real "
                 "tree accepted", cases=len(cases))
     return 0
 

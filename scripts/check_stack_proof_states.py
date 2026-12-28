@@ -129,6 +129,9 @@ FRAME_USIZE_SEAMS = {
     "riscv_trap_exception",
     "riscv_trap_interrupt",
     "context_after_switch",
+    # The AMD64 boot image (#2671): the generated exception entry passes the
+    # address of the frame it has just saved; the dispatch wraps it at once.
+    "amd64_trap_dispatch",
 }
 
 

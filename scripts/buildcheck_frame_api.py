@@ -101,8 +101,9 @@ def controls():
 
 
 def main(argv):
-    if len(argv) != 2:
-        raise ValueError("usage: buildcheck_frame_api.py QEMU_SIGNATURES RPI5_SIGNATURES")
+    if len(argv) != 3:
+        raise ValueError("usage: buildcheck_frame_api.py QEMU_SIGNATURES "
+                         "RPI5_SIGNATURES AMD64_BOOT_SIGNATURES")
     files = set(policy_list(MINT_LIST, ROOT))  # module entries expanded (#1660)
     signatures = set(row for table in argv for row in read_signatures(table))
     failures = problems(sorted(signatures), files, RATCHET)

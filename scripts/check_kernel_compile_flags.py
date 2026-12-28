@@ -4,12 +4,16 @@
 Adding --device-semantics-file (#720) meant touching every kernel compile
 invocation by hand, and #760's DUNE_ROOT showed the same scattering. The
 flags now live once, in KERNEL_COMPILE_FLAGS and its per-platform
-KERNEL_QEMU_COMPILE_FLAGS / KERNEL_RPI5_COMPILE_FLAGS. This check refuses:
+KERNEL_QEMU_COMPILE_FLAGS / KERNEL_RPI5_COMPILE_FLAGS, and for the AMD64
+boot image (#2671) in KERNEL_AMD64_COMPILE_FLAGS. This check refuses:
 
 - a Makefile `$(TAKIBI)` invocation that compiles kernel sources (it names a
   kernel target, a $(KERNEL_*_TKB)/$(KERNEL_*_SRCS) source set or a
-  kernel/*.tkb path) but reaches neither per-platform variable, directly or
+  kernel/*.tkb path) but reaches no per-platform variable, directly or
   through a KERNEL_*_FLAGS variable defined from one;
+- such an invocation for x86_64, once its KERNEL_* variables are expanded,
+  without --confine-raw-authority or --require-execution-model (reviewed
+  decision on #637, 2026-12-27: the AMD64 boot image is built with both);
 - such an invocation that spells one of the shared flags itself, which is
   how a second, drifting copy starts;
 - a script the Makefile runs with $(KERNELBUILD_CHECK_ARGS) (it compiles
@@ -34,7 +38,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pass_line import report_pass  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-PLATFORM_VARS = ("$(KERNEL_QEMU_COMPILE_FLAGS)", "$(KERNEL_RPI5_COMPILE_FLAGS)")
+PLATFORM_VARS = ("$(KERNEL_QEMU_COMPILE_FLAGS)", "$(KERNEL_RPI5_COMPILE_FLAGS)",
+                 "$(KERNEL_AMD64_COMPILE_FLAGS)")
+# What an x86_64 kernel compile must carry, after its variables are expanded.
+AMD64_TARGET_RE = re.compile(r"--target[\s=]+x86_64")
+AMD64_REQUIRED = ("--confine-raw-authority", "--require-execution-model")
 SHARED_FLAGS = ("--target", "--cpu", "--regions", "--device-semantics-file",
                 "$(KERNEL_DEVICE_SEMANTICS)")
 OPT_OUTS = ("--allow-trap", "--no-frame-pointers", "--no-function-sections",
@@ -90,6 +98,36 @@ def flag_vars(lines):
     return found
 
 
+def definitions(lines):
+    """Each KERNEL_* variable of the Makefile and its unexpanded value."""
+    found = {}
+    for _, line in lines:
+        m = re.match(r"(KERNEL_\w+)\s*:?=(.*)", line)
+        if m:
+            found[m.group(1)] = m.group(2)
+    return found
+
+
+def expanded(line, variables):
+    """The line with its KERNEL_* variables replaced, as far as they nest."""
+    for _ in range(8):
+        line = re.sub(r"\$\((KERNEL_\w+)\)",
+                      lambda m: variables.get(m.group(1), m.group(0)), line)
+    return line
+
+
+def required_problems(number, line, variables):
+    text = expanded(line, variables)
+    if not AMD64_TARGET_RE.search(text):
+        return []
+    missing = [f for f in AMD64_REQUIRED
+               if not re.search(re.escape(f) + r"(?=\s|$)", text)]
+    if not missing:
+        return []
+    return [f"Makefile:{number}: x86_64 kernel compile without "
+            f"{' and '.join(missing)}"]
+
+
 def is_invocation(line):
     """A recipe line running the compiler; prerequisite lists only name it."""
     return line.startswith("\t") and "$(TAKIBI)" in line
@@ -98,6 +136,7 @@ def is_invocation(line):
 def makefile_problems(text):
     lines = logical_lines(text)
     shared = set(PLATFORM_VARS) | flag_vars(lines)
+    variables = definitions(lines)
     problems, define, examined = [], None, 0
     for number, line in lines:
         head = line.strip()
@@ -126,7 +165,8 @@ def makefile_problems(text):
         examined += 1
         if not uses:
             problems.append(f"Makefile:{number}: kernel compile without "
-                            "$(KERNEL_QEMU_COMPILE_FLAGS) or $(KERNEL_RPI5_COMPILE_FLAGS)")
+                            f"{' or '.join(PLATFORM_VARS)}")
+        problems += required_problems(number, line, variables)
         problems += respelled_problems(number, line)
         if not any(marker in line for marker in OPT_OUT_EXEMPT):
             problems += opt_out_problems(f"Makefile:{number}", line)

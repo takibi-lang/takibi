@@ -3166,12 +3166,12 @@ ir-coverage-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_ir_coverage.py --control $(TAKIBI)
 
 FRAME_API_STAMP = $(KERNEL_DIR)/build/frame_api.ok
-$(FRAME_API_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_DIR)/RAW_MINT_FILES scripts/buildcheck_frame_api.py
-	python3 scripts/buildcheck_frame_api.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv
+$(FRAME_API_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_DIR)/RAW_MINT_FILES scripts/buildcheck_frame_api.py
+	python3 scripts/buildcheck_frame_api.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv $(KERNEL_AMD64_BOOT_O).facts/source-signatures.tsv
 	@touch $@
 
 .PHONY: _kernelbuild
-_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _kernel-memory-map-check $(MODEL_MAP_STAMP) $(MODEL_STATE_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(IRQ_WAIT_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP) $(USE_CLOSURE_STAMP) $(IR_COVERAGE_STAMP)
+_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _amd64-boot-image _kernel-memory-map-check $(MODEL_MAP_STAMP) $(MODEL_STATE_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(IRQ_WAIT_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP) $(USE_CLOSURE_STAMP) $(IR_COVERAGE_STAMP)
 	python3 scripts/buildcheck_kernel_asm_entries.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv
 	python3 scripts/check_probe_visit_latch.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 	python3 scripts/buildcheck_copyout_caller_inventory.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
@@ -4219,6 +4219,47 @@ endif
 ## change that only ran `make kernelbuild` before landing can still break
 ## `make allcheck` elsewhere. Run this after any lib/*.ml change, before
 ## considering it done.
+# -- the AMD64 boot image (GitHub issue #2671) --
+# A PE32+ file that UEFI firmware and GRUB can load, from kernel/arch/amd64.
+# Built and judged by every kernelbuild; no lane runs it, since no x86
+# emulator is installed. scripts/check_kernel_compile_flags.py requires
+# confinement and the execution model of this compile.
+AMD64_BOOT_DIR := $(KERNEL_DIR)/arch/amd64/boot
+KERNEL_AMD64_BUILD_DIR := $(KERNEL_DIR)/build/amd64
+KERNEL_AMD64_BOOT_O := $(KERNEL_AMD64_BUILD_DIR)/main.o
+KERNEL_AMD64_BOOT_ENTRY_O := $(KERNEL_AMD64_BUILD_DIR)/efi_entry.o
+KERNEL_AMD64_BOOT_ELF := $(KERNEL_AMD64_BUILD_DIR)/kernel.elf
+KERNEL_AMD64_BOOT_EFI := $(KERNEL_AMD64_BUILD_DIR)/takibi.efi
+KERNEL_AMD64_UNUSED_CHECK = $(foreach f,boot/main boot/fault kernel/com1 kernel/descriptors kernel/cpu_control mm/page_table,--check-unused-file $(KERNEL_DIR)/arch/amd64/$(f).tkb)
+
+$(KERNEL_AMD64_BUILD_DIR):
+	mkdir -p $@
+
+$(KERNEL_AMD64_BOOT_O): $(AMD64_BOOT_DIR)/main.tkb $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) kernel/RAW_MINT_FILES kernel/EXECUTION_MODEL | $(KERNEL_AMD64_BUILD_DIR)
+	$(NICE_HEAVY) $(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) --external-entry amd64_boot_main $(KERNEL_AMD64_UNUSED_CHECK) --facts $@.facts --require-ir -o $@
+	$(record_inputs)
+	python3 scripts/measure_trusted_base.py --check-raw-deref amd64 $@.facts/rawderef.tsv $@.facts/deps.d
+-include $(KERNEL_AMD64_BOOT_O).facts/deps.d
+
+$(KERNEL_AMD64_BOOT_ENTRY_O): $(AMD64_BOOT_DIR)/efi_entry.S | $(KERNEL_AMD64_BUILD_DIR)
+	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
+	$(record_inputs)
+
+$(KERNEL_AMD64_BOOT_ELF): $(AMD64_BOOT_DIR)/link.ld $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O)
+	$(LLD) -static -nostdlib -T $< $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) -o $@
+	$(record_inputs)
+
+$(KERNEL_AMD64_BOOT_EFI): $(KERNEL_AMD64_BOOT_ELF) scripts/build_amd64_boot_image.py scripts/buildcheck_amd64_boot_image.py
+	python3 scripts/build_amd64_boot_image.py $< $@.$(MAKE_PID).tmp
+	python3 scripts/buildcheck_amd64_boot_image.py $@.$(MAKE_PID).tmp
+	mv $@.$(MAKE_PID).tmp $@
+
+.PHONY: amd64-boot-image _amd64-boot-image
+_amd64-boot-image: $(KERNEL_AMD64_BOOT_EFI)
+## amd64-boot-image: build the AMD64 UEFI boot image (part of kernelbuild)
+amd64-boot-image: build
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _amd64-boot-image
+
 # -- test/amd64_entry_image: a freestanding AMD64 image (GitHub issue #2698) --
 # The generated exception_entry and exception_restore on a CPU: it traps from
 # ring 0 and ring 3, returns and prints. amd64-entry-image only builds it:
@@ -4370,7 +4411,7 @@ litmuscheck: build
 
 clean:
 	$(NICE_HEAVY) dune clean
-	find kernel/build -type f \( -name '*.o' -o -name '*.elf' -o -name '*.bin' -o -name '*.img' -o -name '*.d' -o -name '*.tmp' \) -delete 2>/dev/null || true
+	find kernel/build -type f \( -name '*.o' -o -name '*.elf' -o -name '*.bin' -o -name '*.img' -o -name '*.efi' -o -name '*.d' -o -name '*.tmp' \) -delete 2>/dev/null || true
 	find kernel/build -type d -name '*.facts' -prune -exec rm -rf {} + 2>/dev/null || true
 	rm -f kernel/arch/arm64/kernel/exception_context_offsets.inc
 	rm -rf $(LINUX_USER_BUILD_DIR)
@@ -4425,6 +4466,9 @@ ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
 KERNEL_COMPILE_FLAGS := $(ARCH_DIR_FLAGS) --regions --internal-kernel-pan-frame $(KERNEL_DEVICE_SEMANTICS) --dma-rx-allowed-callers $(abspath scripts/allowed_callers.tsv)
 KERNEL_QEMU_COMPILE_FLAGS := --target $(QEMU_TARGET) --cpu $(QEMU_CPU) $(KERNEL_COMPILE_FLAGS)
 KERNEL_RPI5_COMPILE_FLAGS := --target $(RPI5_TARGET) --cpu $(RPI5_CPU) $(KERNEL_COMPILE_FLAGS)
+# The AMD64 boot image (GitHub issue #2671). KERNEL_COMPILE_FLAGS is the
+# arm64 kernels' set: it names their architecture tree and PAN frame.
+KERNEL_AMD64_COMPILE_FLAGS := --target x86_64-unknown-none-elf --arch-dir kernel/arch/amd64 --regions
 ## rpi5-jtag-stub: the SD card's kernel_2712.img, a DTB-capturing spin stub
 ## that test kernels are injected over SWD on top of (kernel/README.md,
 ## "One-time SD-card preparation"). Raw binary, not ELF: the firmware loads

@@ -1,0 +1,55 @@
+// What the AMD64 boot image does with a trap: report it on COM1 and halt
+// (GitHub issue #2671). Every vector comes here through the generated
+// exception entry.
+//
+// Current limitations (2026-12-27). Keep this list current as call sites
+// change.
+// - Never run.
+// - Every trap is fatal, a breakpoint too, and ring 3 is not set up.
+// - The report takes no lock, and a fault inside it reports again on the
+//   same stack.
+
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/printk/number.tkb";
+
+struct packed Amd64TrapFrame {
+    rax: usize; rbx: usize; rcx: usize; rdx: usize; rsi: usize; rdi: usize;
+    rbp: usize; r8: usize; r9: usize; r10: usize; r11: usize; r12: usize;
+    r13: usize; r14: usize; r15: usize; vector: usize; error_code: usize;
+    rip: usize; cs: usize; rflags: usize; rsp: usize; ss: usize;
+}
+
+fn amd64_halt() !{noreturn} {
+    while (true) {
+        cli_irq();
+        hlt();
+    }
+}
+
+fn amd64_print_word(name: []const u8, value: usize) {
+    com1_print(name);
+    uart_put_hex_digits(value);
+}
+
+fn amd64_trap_dispatch(frame_sp: usize) -> usize !{unsafe, noreturn} {
+    // The entry passes the address of the frame it has just saved.
+    let frame: &Amd64TrapFrame =
+        unsafe { (frame_sp as *Amd64TrapFrame) as &Amd64TrapFrame };
+    com1_print(bs"takibi amd64: trap, vector ");
+    uart_put_udec(frame.vector);
+    amd64_print_word(bs" error ", frame.error_code);
+    amd64_print_word(bs" rip ", frame.rip);
+    amd64_print_word(bs" rsp ", frame.rsp);
+    if (frame.vector == AMD64_VECTOR_PAGE_FAULT) {
+        // CR2 holds the address of the last page fault.
+        amd64_print_word(bs" address ", read_cr2());
+    }
+    com1_print(bs"\r\ntakibi amd64: halted\r\n");
+    amd64_halt();
+}
+
+exception_entry amd64_trap_entry {
+    frame: Amd64TrapFrame;
+    dispatch: amd64_trap_dispatch;
+}
