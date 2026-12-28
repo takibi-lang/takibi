@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3163 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3209 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 442 |
+| class `worker-slip` (a slip in a worker's own procedure) | 467 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 172 |
 
@@ -79,13 +79,13 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 669 |
-| kernel | 802 |
-| linux_user | 26 |
+| compiler | 672 |
+| kernel | 805 |
+| linux_user | 27 |
 | model | 55 |
-| test | 578 |
-| tooling | 683 |
-| docs | 111 |
+| test | 582 |
+| tooling | 690 |
+| docs | 114 |
 | hardware | 14 |
 | other | 36 |
 | worker-slip | 0 |
@@ -95,25 +95,25 @@ every total and trend below leaves them out.
 
 | found_by | counted rows |
 | --- | --- |
-| type-error | 77 |
-| compiler-lint | 38 |
+| type-error | 78 |
+| compiler-lint | 39 |
 | runtime-check | 11 |
-| test | 897 |
+| test | 903 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1813 |
+| review | 1826 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 569 |
+| type system | 570 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 872 |
-| test | 761 |
-| none | 669 |
+| build check | 880 |
+| test | 765 |
+| none | 677 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 416 | 253 | 8 | 12 | 177 | 309 | 35 | 6 | 11 | 0 | 0 | 1227 |
+| 2026-12 | 419 | 256 | 9 | 12 | 181 | 316 | 38 | 6 | 11 | 0 | 0 | 1248 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 284 | 19 | 27 | 858 | 1 | 1227 |
+| 2026-12 | 15 | 23 | 2 | 290 | 19 | 27 | 871 | 1 | 1248 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 303 | 22 | 13 | 322 | 382 | 185 | 1227 |
+| 2026-12 | 304 | 22 | 13 | 330 | 386 | 193 | 1248 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1085,7 +1085,6 @@ every total and trend below leaves them out.
 | D5155 | 2026-12-27 | kernel | after a join rv32 answered none of main's five new system calls for threads (futex, tkill, tgkill, prctl, membarrier): its number table is the branch's and the calls are main's | build check | #2373,#2374,#2375,#2585 |
 | D5156 | 2026-12-27 | test | the test disk had 126 free blocks after a join, under its floor of 128: each side had added programs and shrunk /pad for its own only | build check | #2593,#658 |
 | D5200 | 2026-12-27 | tooling | the debug kernel's idle loop waited through inline fn idle_wait, which a -g build keeps as a function, so takibi-park-threads found no wfi in kernel_idle_loop; gdb -batch went on after the error and concurrent_fault staged with unparked vCPUs, hanging when a frozen one held the run lock | build check | #795,#2593 |
-| D5201 | 2026-12-27 | kernel | the dispatcher and the handlers asked the shared descriptor table one question at a time, each under its own hold, so a close or dup3 by another thread between two of them made one call answer from two files | type system | #2612 |
 | D5300 | 2026-12-27 | kernel | dup3 answered EINVAL for O_CLOEXEC, a flag that Linux takes, while kernel/SYSCALLS.md called the call Implemented | test | #2706 |
 | D5301 | 2026-12-27 | kernel | rt_sigpending was ENOSYS: CPython signal.sigpending() failed and stress-ng --pthread waited for ever for a pending SIGALRM | test | #2604 |
 | D5302 | 2026-12-27 | tooling | pull request #2715 committed takibi.opam as a newer or older dune wrote it (a lower bound on menhir); the dune of the landing host writes it without, so a build dirties the tree and land.sh would refuse to push | none | #2715 |
@@ -1206,6 +1205,53 @@ every total and trend below leaves them out.
 | D6201 | 2026-12-28 | worker-slip | first versions of temporary probes for the stac window: the unused function check hid every verdict, and a copied boot file named a symbol that the probe kernel did not define (no tree file) | none | #2755 |
 | D6260 | 2026-12-28 | tooling | the changes a received pull request must show the maintainer were a list of directory names, and the OpenCode settings directory was not added to it when OpenCode support was | none | #2404 |
 | D6261 | 2026-12-28 | tooling | the land judged 15612 lane CPU seconds against 15000 on a host loaded by parallel worktrees and refused a stack whose lanes were green; the queue blamed the prose branch of the stack | none | #2802 |
+| D6262 | 2026-12-28 | compiler | the raw translation diagnostic wrote the arm64 MMU file into its format string; the riscv32 and AMD64 rows were added later and reached the same message | test | #2756 |
+| D6263 | 2026-12-28 | worker-slip | the boot source name was first passed as a *u8 parameter of a function that is not unsafe fn, although a slice serves | build check | #2732 |
+| D6264 | 2026-12-28 | kernel | the dispatcher and the handlers asked the shared descriptor table one question at a time, each under its own hold, so a close or dup3 by another thread between two of them made one call answer from two files | type system | #2612 |
+| D6265 | 2026-12-28 | test | slowcheck_qemu_vcpu_schedstat.py took no sample again under host load (load average about 14): its stand-in process ended before the first look; the known failure of #2730 | none | #2730 |
+| D6266 | 2026-12-28 | tooling | the RPi5 kernel compile wrote its allocated words and no check read them; on main the figure was already above the ceiling that holds the QEMU compile | build check | #2741 |
+| D6267 | 2026-12-28 | test | a new control of the allocation budget planted its error with str.replace, not control_patch.replace_once; langcheck was red | build check | #2741 |
+| D6268 | 2026-12-28 | test | a derived control of the signal frame planted the tree's value plus 8, which is the right number when the tree is 8 low, and added a false control-not-refused message | test | #2739 |
+| D6269 | 2026-12-28 | worker-slip | a make run with a header path variable was started before the Makefile defined it, so the check read the default path and failed | none | #2739 |
+| D6270 | 2026-12-28 | docs | after the RP1 DMA address types moved to rp1_dma_address.tkb, a comment of linux_user/xhci_regs still named dma_address.tkb as their only maker | none | #2764 |
+| D6271 | 2026-12-28 | compiler | zero_fill of the 256 KiB AMD64 page table pool lowered to one store for each word: 366072 bytes of code in one function | none | #2671,#2549 |
+| D6272 | 2026-12-28 | kernel | a draft of the AMD64 PE entry changed registers that UEFI firmware expects back before the path that returns to it, and gave boot services pointers outside the identity mapping | none | #2671 |
+| D6273 | 2026-12-28 | worker-slip | a compound command that held an rm -rf, that added rows to kernel/RAW_MINT_FILES without the reviewed decision on #637 and that added the amd64-boot-image target with its EXEMPT_DEFINES entry was refused whole by the permission rules; the refusal gave no reason, and that the delete triggered it is an inference | none | #2671 |
+| D6274 | 2026-12-28 | worker-slip | a command added a kernel build without raw-authority confinement and exempted it from the compile-flags check, without a reviewed decision; auto mode refused it | none | #2671 |
+| D6275 | 2026-12-28 | worker-slip | the host test of the AMD64 page tables ran about 1455000 instructions in the common IR interpreter, over the 1000000 that linuxcheck allows one program, from the commit that poisoned its 32768-word pool in a loop | build check | #2671 |
+| D6276 | 2026-12-28 | worker-slip | the request for the reviewed decision on #637 about the AMD64 entry path named kernel/RAW_MINT_FILES and the execution model only; the path also needs rows of scripts/trusted_modules.tsv and a frame address seam of scripts/check_stack_proof_states.py | build check | #2671,#637 |
+| D6277 | 2026-12-28 | worker-slip | a command that removed a build directory before two gates held an rm -rf, and the permission rules refused all of it | none | #2671 |
+| D6278 | 2026-12-28 | worker-slip | the new recipe of the AMD64 boot image wrote a temporary without the make process id, which two make levels would share | build check | #2671 |
+| D6279 | 2026-12-28 | tooling | only the EL0 compile recipe had a check requiring its raw dereference ratchet line: the two debug images, the two production images and the net wake control compiled with facts and ran no ratchet, and most kernel rules did not depend on the budget file | build check | #2784 |
+| D6280 | 2026-12-28 | tooling | a rule header naming a variable the Makefile defines further down expands to nothing: _kernelbuild-qemu never built the debug object that #1210 added, the frame API stamp did not depend on the AMD64 compile (two new stamp edits repeated it before the commit), and the RPi5 main object did not list virtio_blk.tkb | build check | #2790 |
+| D6281 | 2026-12-28 | docs | the build check table said the AMD64 compile runs no raw dereference ratchet, after its recipe had been given one | none | #2778 |
+| D6282 | 2026-12-28 | worker-slip | a scripted edit added the budget prerequisite to the first of two rules of the RPi5 main object, the one without the recipe | build check | #2784 |
+| D6283 | 2026-12-28 | worker-slip | a new control removed a ratchet line with str.replace of the first occurrence, which two recipes can spell the same | build check | #2784 |
+| D6284 | 2026-12-28 | worker-slip | one command both committed and ran a script that plants faults by editing tracked check inputs, and the permission check refused it; the planted faults were not run | none | #2778 |
+| D6285 | 2026-12-28 | worker-slip | the first edit made kernelbuild build the AMD64 entry image while allbuild still named it, so two make processes could compile into one directory | none | #2781 |
+| D6286 | 2026-12-28 | worker-slip | a probe loop in zsh passed a script and its arguments as one file name, twice, because zsh does not split words | none | #2778 |
+| D6287 | 2026-12-28 | docs | BUILD_CHECKS.md gave two frame ceilings for functions that the frame check no longer budgets at those sizes | none | #2786 |
+| D6288 | 2026-12-28 | tooling | LLVM's .stack_sizes leaves out the padding of a stack that the prologue realigns for an over-aligned local, and the frame check took the record as the frame | build check | #2786 |
+| D6289 | 2026-12-28 | worker-slip | the first form of AMD64's line operations kept each core's local APIC id in a global array sized by the core count, which the per-CPU array check refuses (met before the first commit) | build check | #2763 |
+| D6290 | 2026-12-28 | worker-slip | the first form of the message-line slots read a BootOnce through an array element and then used a plain mutable array, both refused by the compiler (met before the first commit) | type system | #2763 |
+| D6291 | 2026-12-28 | test | the first interleaving test of the route claim restored the I/O APIC select word inside its hook, which hid the fault it planted, and no line observed a transient unmask of a disabled line (both found by mutating the code, before the first commit) | test | #2763 |
+| D6292 | 2026-12-28 | worker-slip | line cases added to linux_user/ioapic needed definitions of platform functions that the use-closure ratchet refuses as new rows (met before the first commit) | build check | #2763 |
+| D6293 | 2026-12-28 | worker-slip | the AMD64 compile check's stand-in architecture tree was first made outside the source tree, which the compiler refuses for --arch-dir (met before the first commit) | type system | #2763 |
+| D6294 | 2026-12-28 | tooling | the list of raw pointer parameters that stay was checked against kernel files only, so about a hundred functions of linux_user that take a raw pointer were neither moved nor listed | build check | #2137 |
+| D6295 | 2026-12-28 | compiler | the list of places that make an authority from nothing held literals only; values that an entry, an extern result, a trusting built-in or a cast brings in were not in it | test | #2137 |
+| D6296 | 2026-12-28 | kernel | the arch interface declarations of unsafe fn and one harness function did not state what the caller must uphold | none | #2137 |
+| D6297 | 2026-12-28 | worker-slip | a shared linux_user file was removed as compiled by nothing while two programs name it in a use declaration | build check | #2137 |
+| D6298 | 2026-12-28 | worker-slip | a staged removal went into a commit of another subject; the worker rebuilt its own unpublished commits | none | #2137 |
+| D6299 | 2026-12-28 | worker-slip | two match arms added on this branch dropped forms of the compiler's own types without a stated reason | build check | #2137,#2450 |
+| D6300 | 2026-12-28 | worker-slip | a script applied one of its patches again on a second run and put a test case twice into the tree | none | #2137 |
+| D6301 | 2026-12-28 | worker-slip | the removal of the effect word took the list of a stand-in function that a linux_user program registers as a handler, so the program no longer compiled | build check | #2137 |
+| D6302 | 2026-12-28 | worker-slip | the counts of unsafe blocks of three trusted modules were not updated with the commit that moved them into wrappers | build check | #2137 |
+| D6303 | 2026-12-28 | kernel | the join of #2612 with rules that main had gained did not compile: the descriptor test called svc5 where it is an unsafe fn, and two linear types whose values stay good after the hold lacked outlives_guard (#2137, #2141) | type system | #2612,#2137 |
+| D6304 | 2026-12-28 | tooling | the run of the effect removal on the joined line left the pinned body digest of syscall_with_position of buildcheck_ext2_reader_self_wait.py stale, because #2612 had changed that body; the script printed that the patch was skipped and ended with success | build check | #2137,#2612 |
+| D6305 | 2026-12-28 | linux_user | 33 raw pointer parameters of linux_user programs that main gained after the #2137 branch was cut were not on the list, which on that branch covers the whole tree | build check | #2137 |
+| D6306 | 2026-12-28 | worker-slip | the conflict in trusted_modules.tsv was resolved by taking main's table, which dropped the row that #2612 had for its test probe | build check | #51 |
+| D6307 | 2026-12-28 | worker-slip | a one-off regular expression that added an effect to signatures matched the brace inside an existing effect list and wrote a broken list | none | #51 |
+| D6308 | 2026-12-28 | tooling | scripts/checkpoint_rebase.py stops on docs/SPACE_REVIEW.md when upstream inserted a section in the middle of the file, because it resolves only an appended tail on an unchanged prefix | none | #832 |
 | D6340 | 2026-12-28 | compiler | A function that returns &guarded_ref(g, r.f) lent only the caller's r.f: another reference to the same struct, or a callee that was lent the guard, reached the field while the result was used, so two writable paths to one place compiled | type system | #2135 |
 | D6341 | 2026-12-28 | compiler | A cast to a slice of an array below a struct beside its lock, guarded_ref(g, r.head).bytes as []u8, was checked only as a value read of the struct, so the slice went to a parameter that is not borrowed and could be stored past the lock | type system | #2135 |
 | D6400 | 2026-12-28 | compiler | The borrow list marked a slice as taken from a global only when the loaded value was a slice itself: a struct that holds a slice, copied from a global or out of a guarded field, gave the slice unmarked, so a write through it compiled beside a borrow of the same memory | type system | #2135 |
