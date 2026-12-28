@@ -4275,3 +4275,25 @@ holds 416 bytes of BSS: 272 for the I/O APICs, which the platform's own
 storage held before, and 144 for two message lines, four cores' APIC ids and
 the route claim. No pool, stack, allocation class or lifetime changes on any
 built image. Adopted.
+
+## 2026-12-28 #51: the join of nine finished branches (linked images)
+
+Joined: #2732 and #2756, #2137, #2612, #2739 and #2741, #2764, #2671, #2778,
+#2786 and #2763. Linked kernels of the join against origin/main 3870fa4f2,
+`scripts/space_delta.py`. Production text: QEMU 754,200 to 760,988 bytes
+(+6,788) and RPi5 4,223,328 to 4,233,764 (+10,436). Test text: QEMU 999,716
+to 1,008,064 (+8,348) and RPi5 4,469,692 to 4,481,712 (+12,020). The growth
+is the handlers of a held file of #2612, whose own review above measured
++6,916 and +8,060 production bytes against an older main; the rest of the
+join is not attributed branch by branch. Test data grows by 40 bytes on both
+for the #2612 fixture's five words. Production data and QEMU's BSS are the
+same. RPi5's BSS span is 8,192 bytes shorter; no data or BSS symbol but the
+fixture's changed size, so it is alignment. RPi5's embedded disk grows with
+`/bin/protocol-trace`. usable_ram_start does not move. The deepest static
+stack path of the test kernel is 7,184 bytes on QEMU and 7,088 on RPi5, 80
+bytes within its budget on each; the debug images have 320 bytes left and the
+AMD64 boot image 256. No pool, slot, header or allocation class changes on an
+arm64 image. riscv32 image sizes were not measured.
+
+Adopted: the growth is what #2612's review adopted, and the other branches
+add no arm64 storage.
