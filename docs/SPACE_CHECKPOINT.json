@@ -1,12 +1,12 @@
 {
   "date": "2026-12-28",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "a23250b855d6dfe5e640514994e852356bf899763c51bd12e02e8f6019710487",
-  "workload": "Reuse for #2799 and #2811: the production source changes are in the writer of the compiler's useclosure.tsv fact file (lib/use_closure.ml) and in one argument that bin/main.ml passes to it. No kernel source changes, and no code generation path reads the changed code.",
+  "decision": "measured",
+  "source_sha256": "11a2441aaa098ee3f986dc259407403d2c371f9744360530bdf137bb98c4724f",
+  "workload": "Linked kernels of #2816 against origin/main a9b7f521b: the end-of-run page total walk takes the page lock and the allocator counts the owners it cannot take back.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Evidence reused: no storage, allocation class, lifetime or generated instruction changes. No kernel image compared and no board run.",
+  "assessment": "Adopted: production text grows 52 bytes on QEMU and 36 on RPi5, data 8 bytes; BSS and usable_ram_start are unchanged and the kernel memory map check passes. Not run on a board.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }

@@ -4083,3 +4083,15 @@ budgets. The QEMU compile allocates 1,046,688,494 words against 1,033,292,670
 of the base and a budget of 1,100 million: the compiler now also writes
 `skeleton.tsv`. riscv32 images not measured. No pool, allocation class or
 lifetime changes. It was not run on a board. Adopted.
+
+## 2026-12-28 #2816: the end-of-run page walk holds the page lock (linked images)
+
+Against origin/main a9b7f521b, `scripts/space_delta.py`. Test text grows from
+999,716 to 999,732 bytes (QEMU) and from 4,469,692 to 4,469,740 (RPi5);
+production text from 754,200 to 754,252 and from 4,223,328 to 4,223,364. Data
+grows by 8 bytes in all four images, the count of pages that the allocator
+could not take back (`page_abandoned`). BSS and usable RAM are unchanged and
+the kernel memory map check passes. No record, pool or allocation class is
+added. Adopted: the count is the only sign of a lost page. Not run on a board.
+#2577 (compiler refusals and facts) and #2781 (the land builds the AMD64 entry
+image), published with it, leave the four images as they are.
