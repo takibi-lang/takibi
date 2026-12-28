@@ -56,11 +56,40 @@ The `.claude/worktrees/` directory is retained as the existing runner and
 not assign ownership to Claude. Do not move existing worktrees for a runtime
 change. Workers use the commit identity of the agent actually running them.
 
+## OpenCode
+
+Written from the OpenCode v2 documentation on 2026-12-28; no session has run
+it yet. Check the live tool schema and report what differs.
+
+The skills under `.agents/skills/` are read as they are, and
+`.opencode/commands/coordinate.md` gives `/coordinate`. Start a worker with
+the `subagent` tool and the agent `territory-worker`
+(`.opencode/agents/`). There is no worktree isolation: create the branch and
+worktree as in the Codex section and require the worker to confirm its cwd
+and branch before editing.
+
+A subagent runs in the background; the call returns a session id, and a
+message arrives when the child goes idle. Pass the same id to send a
+follow-up. No tool stops a child: send a cooperative pause, and ask the
+maintainer to interrupt it if it does not answer. The worker agents name no
+model, so each inherits the model of the coordinator session.
+
+The `shell` tool stops a foreground command after two minutes unless
+`timeout` says otherwise; `background: true` returns at once and notifies.
+
+`.opencode/opencode.jsonc` denies pushing, publishing and destructive
+commands, and `.opencode/plugins/` runs the two policies of `scripts/hooks/`
+before a shell command. The deny rules match command text only, and OpenCode
+has no classifier that judges what a command does. So before a branch is
+offered, read its diff of `scripts/`, the `Makefile` and the registries for a
+check that was weakened or exempted, or a budget that was raised.
+
 ## Wait for a background command
 
 Prefer the runtime's background completion notification or its exact
 execution handle. In Claude Code, use the background Bash task and its
-completion notification. In Codex, poll the exact execution session if the
+completion notification. In OpenCode, use a background `shell` command and
+its notification. In Codex, poll the exact execution session if the
 runtime returns one. Apply the same rule to worker checks. A timeout on an
 observation leaves the recorded job in flight until its status is known.
 

@@ -6,7 +6,7 @@ description: Run Takibi's shared GitHub milestone queue from one coding-agent se
 # Coordinate worktree workers
 
 Decided on GitHub issue #753 (maintainer, 2026-10-11). The coordinator is one
-interactive coding-agent session (Claude Code or Codex). It stays free for the maintainer's own
+interactive coding-agent session (Claude Code, Codex or OpenCode). It stays free for the maintainer's own
 questions; the issue work happens in background subagents. The maintainer
 takes part in options -> discussion -> decision, and in any land that meets
 an escalation condition; since 2026-10-18 the coordinator lands the rest
@@ -21,8 +21,8 @@ English ASCII.
 ## Session lifecycle
 
 Read [the session procedure](references/session.md) on start, resume,
-away/return instructions, and close. It defines the shared handoff and decision
-files. A request to edit this workflow does not start the A/B queues or resume
+away/return instructions, and close. It defines the handoff and decision
+files, which belong to one session each. A request to edit this workflow does not start the A/B queues or resume
 the work recorded in a handoff. Start queue work only when requested.
 
 ## 1. Start a worker
@@ -223,6 +223,29 @@ refuses any branch but `main`).
    reached and the action its description names; the workflow opens the
    reminder issue, this is the same news said at once.
 
+## Fork checkouts end with pull requests
+
+Decided by the maintainer on 2026-12-28. A checkout whose `origin` is not
+`takibi-lang/takibi` (`git remote get-url origin`) publishes nothing. Its
+coordinator follows this skill with these differences:
+
+- Base each new branch on upstream: `git fetch
+  https://github.com/takibi-lang/takibi main`, then `git worktree add -b
+  <branch> <path> FETCH_HEAD`. That commit stands for `origin/main` in the
+  gates and in a later rebase.
+- Workers follow the shared worker contract and, where the two differ, the
+  `contribute` skill: no edit of `docs/defects.tsv` or `docs/DEFECTS.md`
+  (defects go in the report and the pull request), no target with `rpi5`,
+  `allcheck` or `hwcheck` in its name, and `Refs #N`, not a closing keyword.
+- There is no land queue and no `scripts/land.sh`, so section 3 ends at the
+  audit gate. The coordinator then writes the pull request text as step 6 of
+  `contribute` says and gives the maintainer the commands to push and to open
+  it. It does not push.
+- Design choices go to the maintainer as usual. An escalated item is stated
+  in the pull request description, where the receiving side decides it.
+- A review comment on an open pull request is worked on the same branch. Do
+  not start an issue that an open pull request already covers.
+
 ## 4. Pause and restart (for example a host reboot)
 
 Do not rely on workers or conversations surviving a CLI exit. Worktrees,
@@ -233,9 +256,10 @@ commits, audit files and issue comments are the restart evidence.
 2. Let a running land finish rather than killing it. If one must be killed,
    kill its whole process group: a killed `scripts/land.sh` once left its
    `make allcheck` child holding the suite lease.
-3. Write an English handoff note, `~/.takibi-sessions/handoff.md`: issues in
-   progress, worktree paths and branches, branches not yet landed, audit
-   files awaiting review, decisions pending.
+3. Bring this session's English handoff note up to date
+   (`~/.takibi-sessions/handoff/<session>.md`, see the session procedure):
+   issues in progress, worktree paths and branches, branches not yet landed,
+   audit files awaiting review, decisions pending.
 4. Exit. A new coordinator reads the handoff note and audit files, checks
    `git worktree list`, classifies slices as eligible, decision-blocked or complete, and starts
    fresh workers only for eligible slices, at most two active at once. Use
@@ -267,8 +291,9 @@ the note was too thin -- tell the maintainer.
   standing (2026-12-12), so do not ask per push.
 - Paraphrase an escalated audit item instead of quoting it, or hide a
   default you applied.
-- Touch `~/.takibi-sessions` beyond the audit and decisions directories,
-  the handoff note and releasing a removed worktree's port block. When revising `DECISIONS.md`
+- Touch `~/.takibi-sessions` beyond the audit directory, this session's
+  decision directory and handoff note, and releasing a removed worktree's
+  port block. When revising `DECISIONS.md`
   defaults or this skill, read past maintainer conversations in
   `~/.takibi-sessions/transcripts/` as evidence of decision tendencies
   (read-only; never commit or quote them into the repo; cite issues instead).

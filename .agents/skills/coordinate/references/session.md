@@ -1,9 +1,31 @@
 # Shared session procedure
 
-This is the same workflow for Claude Code and Codex. Natural-language requests
+This is the same workflow for Claude Code, Codex and OpenCode. Natural-language requests
 express the work; a client command such as `/goal` is only a runtime wrapper.
 Use it only when available and explicitly requested. Never create a persistent
 goal merely because the maintainer asked to resume a session.
+
+## One handoff and one decision record per session
+
+Decided by the maintainer on 2026-12-28. Several containers share
+`~/.takibi-sessions/`, each working other milestones. The session name is
+`$TAKIBI_SESSION` (the devcontainer sets it to the workspace folder name; if
+it is unset, use the checkout directory's name).
+
+- Handoff: `~/.takibi-sessions/handoff/<session>.md`.
+- Decisions: `~/.takibi-sessions/decisions/<session>/`.
+- Audits, evidence, caches and leases stay shared.
+
+Another session's handoff and decision files are read-only background for
+what it learned. Never resume its worker, branch or issue, never answer or
+close its pending decision, and do not take an issue from a milestone that
+its handoff lists. The old `handoff.md` and the files directly in
+`decisions/` are history.
+
+Keep the handoff current: rewrite it when a worker starts or ends, a branch
+is queued or published, or a decision is asked or answered. A session can
+end without warning, for example when its tokens run out, and the handoff is
+then all that the next one has. It names the milestones this session works.
 
 ## Usual session flow
 
@@ -33,7 +55,7 @@ Decided by the maintainer on 2026-12-09. A session normally runs:
 
 ## Start and resume
 
-Before scheduling work, read `~/.takibi-sessions/handoff.md`, the current GitHub milestone and its prerequisite issues,
+Before scheduling work, read `~/.takibi-sessions/handoff/<session>.md`, the current GitHub milestone and its prerequisite issues,
 `DECISIONS.md`, and the audit and decision files named by the handoff. If no
 handoff exists, say so and reconstruct from Git and issue comments. Verify
 `git status`, `git log`, `git worktree list --porcelain`, and the relevant
@@ -67,7 +89,7 @@ in the decision file and present them together at the next status check
 (decided 2026-12-10, #753).
 
 Consolidate newly needed decisions into one English Markdown file for the
-away period, `~/.takibi-sessions/decisions/<YYYY-MM-DD>.md`. Reuse that file
+away period, `~/.takibi-sessions/decisions/<session>/<YYYY-MM-DD>.md`. Reuse that file
 for the period; if the date's existing file belongs to another period or
 session, choose a unique suffix. Preserve prior contents. Record for each:
 
@@ -100,8 +122,9 @@ Pause workers cooperatively. At each worker sub-session boundary require the
 shared contract's audit and recurrence-prevention review, even for a partial
 slice. Let any land finish; do not write tracked files during it.
 
-On an explicit close/handoff request, write an English
-`~/.takibi-sessions/handoff.md` after reconciling the actual Git state. Include:
+On an explicit close/handoff request, reconcile the actual Git state and
+bring the English `~/.takibi-sessions/handoff/<session>.md` up to date.
+Include:
 
 - Timestamp, checkout, agent runtime, main and origin/main hashes.
 - Worker, issue, absolute worktree, branch and HEAD for every active or

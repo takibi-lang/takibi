@@ -307,6 +307,7 @@ Use the identity of the agent making the commit, applied only to the individual
 - Codex: `OpenAI Codex <codex-agent@takibi.invalid>`
 - Claude Code: `Anthropic Claude Code <claude-code-agent@takibi.invalid>`
 - GitHub Copilot CLI: `GitHub Copilot CLI <copilot-cli-agent@takibi.invalid>`
+- OpenCode: `OpenCode <opencode-agent@takibi.invalid>`
 
 Every GitHub issue has a `Found-by:` field. A commit that closes an issue has a
 `Found-by:` trailer and a `Protocol:` trailer (`no`, or `yes -- <broken
