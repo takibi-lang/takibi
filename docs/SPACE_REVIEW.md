@@ -81,13 +81,15 @@ validators and executable tests check their narrower numeric claims. The
 mechanism ensures the decision is visible and tied to the code, not that a
 measurement always improves memory use.
 
-## AMD64 preempt word instructions and the stop under nmi (2026-12-28)
+## AMD64 preempt word leaves and the stop under nmi (2026-12-28)
 
 Reused evidence, no new measurement, against the record of the joined AMD64
-line (`32aae09ba`). The compiler gains three AMD64 instruction rows, which no
-kernel file calls, and the `nmi` mask rule stops counting a `kernel_stop`
-function: a check of effects, with `lib/llvm_gen.ml` unchanged. The two kernel
-files change only comments. So no image of the kernel gains code or storage.
+line (`32aae09ba`). No kernel image links the new `cpu_stop.S`, `cpu.tkb` or
+`cpu_stop_extern.tkb`, only `test/amd64_entry_image`, and the Makefile change
+is that image's. The `nmi` mask rule is a check of effects, with
+`lib/llvm_gen.ml` unchanged. So no image of the kernel gains code or storage.
+When a kernel links them: the leaves are 58 bytes of text, and the CPU block
+keeps its 64 bytes with a third word in its padding.
 
 ## AMD64 ring 0 GS base entry review (2026-12-28)
 
