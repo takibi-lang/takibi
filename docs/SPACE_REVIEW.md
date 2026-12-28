@@ -5002,3 +5002,21 @@ the reservation list grows from 20 to 23 entries inside its last page. The
 deepest static boot stack path is unchanged (3,216 bytes).
 
 Assessment: adopted. It refuses mappings; nothing new is retained at run time.
+
+## 2026-12-28 #2835: every FADT register in memory is reserved
+
+Against `1b69fcd74`, `llvm-size-20 -A` and `llvm-nm-20 -S` of the AMD64 boot
+image's `kernel.elf`, both built by the same compiler. No workload was run. No
+arm64 or riscv image compiles a changed file.
+
+The text, rodata and BSS sections are unchanged (45,056, 8,192 and 716,800
+bytes). Inside the same pages the text symbols grow by 797 bytes, the
+read-only symbols by 80 and the BSS symbols by 312: the ACPI platform record
+leaves the boot stack for a 304-byte region backing and its 8-byte claim word.
+The device space's one object keeps its 45,056 bytes: the reservation list
+grows from 23 to 31 entries inside its last page. `amd64_boot_main`'s frame
+goes from 2,016 to 1,872 bytes and the deepest static boot stack path from
+3,216 to 3,072 bytes.
+
+Assessment: adopted. The record does not fit the frame (32 bytes were left).
+It stays allocated after boot, as the rest of the image does.
