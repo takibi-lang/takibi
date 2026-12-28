@@ -23,6 +23,10 @@ REFUSED = {"send_break", "tcsendbreak"}
 @per_file
 def problems_in(source, name):
     """Each refused call in one module's source, as a message."""
+    # A call names its method in the source, so only such a file is parsed:
+    # parsing every script took the member to its CPU budget.
+    if not any(word in source for word in REFUSED):
+        return ()
     found = []
     for node in ast.walk(ast.parse(source)):
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
