@@ -317,6 +317,8 @@ inline fn process_slot_same(a: ProcessSlot, b: ProcessSlot) -> bool {
 }
 
 const PROCESS_SIGKILL_BIT: u64 = 256; // 1 << (SIGKILL - 1)
+// SIGKILL and SIGSTOP: no mask holds them and no wait takes them.
+const PROCESS_UNMASKABLE_SIGNALS: u64 = 262400; // (1 << 8) | (1 << 18)
 // Signal `index + 1`'s bit in a signal set: u64 on every target, so all 64
 // signals have a bit at any usize width (#1931).
 inline fn kernel_process_signal_bit(index: {0..<64 as usize}) -> u64 {
@@ -10339,11 +10341,10 @@ fn kernel_process_current_set_signal_mask(mask: u64) {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
-            // SIGKILL (9) and SIGSTOP (19) cannot be blocked.
-            let unmaskable: u64 = (1 << 8) | (1 << 18);
             scheduled_process_run_live_locked(guard, current_task)
-                .signal_mask = mask & ~unmaskable;
-            kernel_process_signals_reroute(guard, current_task, mask & ~unmaskable);
+                .signal_mask = mask & ~PROCESS_UNMASKABLE_SIGNALS;
+            kernel_process_signals_reroute(
+                guard, current_task, mask & ~PROCESS_UNMASKABLE_SIGNALS);
         }
     }
     process_run_unlock(guard);
@@ -10511,7 +10512,8 @@ fn kernel_process_current_signal_take(wait_set: u64)
     let mut handle: ProcessHandle = current_task;
     let mut run: ProcessRunSeen = process_run_seen(guard, handle);
     let available: u64 =
-        process_signals_pending(thread_group_signals_locked(guard, handle), run) & wait_set;
+        process_signals_pending(thread_group_signals_locked(guard, handle), run) &
+        wait_set & ~PROCESS_UNMASKABLE_SIGNALS;
     for bit: usize in 0..<64 {
         let bit_mask: u64 = kernel_process_signal_bit(bit);
         if ((available & bit_mask) != 0) {
@@ -10573,7 +10575,9 @@ fn kernel_process_current_prepare_signal_wait(current_authority: borrow ProcessC
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
             let guard = process_run_lock();
-            scheduled_process_wait_live_locked(guard, current_task).sigwait_set = wait_set;
+            // As Linux: no wait takes SIGKILL or SIGSTOP.
+            scheduled_process_wait_live_locked(guard, current_task).sigwait_set =
+                wait_set & ~PROCESS_UNMASKABLE_SIGNALS;
             process_run_unlock(guard);
             kernel_process_current_set_pending_block(current_authority,
                 ProcessWaitReason::Signal);
@@ -10634,10 +10638,9 @@ fn kernel_process_current_suspend_mask_install(mask: u64) {
         ProcessCurrentRead::Running(current_task) => {
             let run: &mut ProcessRunPart =
                 scheduled_process_run_live_locked(guard, current_task);
-            let unmaskable: u64 = (1 << 8) | (1 << 18);
             run.sigsuspend_saved_mask = run.signal_mask;
             run.sigsuspend_mask_saved = true;
-            run.signal_mask = mask & ~unmaskable;
+            run.signal_mask = mask & ~PROCESS_UNMASKABLE_SIGNALS;
             kernel_process_signals_reroute(guard, current_task, run.signal_mask);
         }
     }
@@ -13414,8 +13417,8 @@ private fn kernel_process_fork_signal_probe() -> bool
         !{changes_witness_ProcessCurrent, unsafe} {
     let mut parent: ProcessHandle = kernel_process_current_required();
     let live: usize = scheduled_process_pool_live_count();
-    // Ctrl-C would end the parent: no child is created, and the signal stays.
-    if (kernel_process_probe_signal(parent, 2) == false) { return false; }
+    // A signal would end the parent: no child is created, and it stays.
+    if (kernel_process_probe_signal(parent, 9) == false) { return false; }
     let ProcessRunningHere::Running(first) = process_running_here() else {
         ProcessRunningHere::Idle => { return false; }
     };
@@ -13427,10 +13430,16 @@ private fn kernel_process_fork_signal_probe() -> bool
         ProcessCloneResult::ChildConstructing(child) => { process_current_end(child); }
     }
     if (restarted == false || scheduled_process_pool_live_count() != live) { return false; }
+    // SIGKILL is exit_group's mark: a sigwait that names it takes nothing,
+    // so the take that ends the process still finds it.
+    match kernel_process_current_signal_take(256) {
+        ProcessSignalPendingResult::Missing => {}
+        ProcessSignalPendingResult::Pending(taken) => { taken_signal_delivered(taken); }
+    }
     match kernel_process_current_termination_signal_take() {
         ProcessSignalPendingResult::Missing => { return false; }
         ProcessSignalPendingResult::Pending(taken) => {
-            if (taken_signal_delivered(taken) != 2) { return false; }
+            if (taken_signal_delivered(taken) != 9) { return false; }
         }
     }
     // A blocked one counts as sent before the fork: the parent keeps it and
