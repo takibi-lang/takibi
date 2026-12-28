@@ -168,6 +168,7 @@ A call of a builtin with a condition needs `unsafe`, as a call of an `unsafe fn`
 | `smc4` | instruction | the call that the firmware makes of these numbers touches no memory that this program relies on, and starts a CPU only at an entry made for it |
 | `hvc4` | instruction | the call that the firmware makes of these numbers touches no memory that this program relies on, and starts a CPU only at an entry made for it |
 | `svc5` | instruction | every address among the arguments is one that the kernel may read or write for this call, and no mapping in use goes away |
+| `syscall5` | instruction | every address among the arguments is one that the kernel may read or write for this call, and no mapping in use goes away |
 | `fence` | instruction | - |
 | `fence_i` | instruction | - |
 | `sfence_vma` | instruction | - |

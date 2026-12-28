@@ -19,7 +19,7 @@ type shape =
   | Bare          (* f() -> void *)
   | Write1        (* f(v) -> void: the value through one "r" input *)
   | Trap4         (* f(x0, x1, x2, x3) -> usize, fixed registers (SMCCC) *)
-  | Trap6         (* f(nr, x0, ..., x4) -> usize, fixed registers (Linux) *)
+  | Trap6         (* f(nr, a0, ..., a4) -> usize, fixed registers (Linux) *)
 
 (* The checker rules that recognize a row. *)
 type role =
@@ -234,6 +234,13 @@ let all = [
   { name = "svc5"; shape = Trap6; lowerings = [Aarch64, "svc #0"];
     constraints = "={x0},{x8},{x0},{x1},{x2},{x3},{x4},~{memory}";
     role = Plain; raw_site = false; safety = system_call };
+  (* GitHub issue #2710: the Linux/x86-64 system call, rax = number, rdi, rsi,
+     rdx, r10 and r8 the arguments, rax the result; the CPU overwrites rcx and
+     r11. The `svc5` of x86-64. *)
+  { name = "syscall5"; shape = Trap6; lowerings = [X86_64, "syscall"];
+    constraints =
+      "={ax},{ax},{di},{si},{dx},{r10},{r8},~{cx},~{r11},~{flags},~{memory}";
+    role = Plain; raw_site = false; safety = system_call };
   (* GitHub issue #1548: RISC-V fences. `fence` is the full iorw,iorw
      barrier; `fence_i` orders instruction fetch after earlier stores
      (Zifencei); `sfence_vma` with no operand flushes every translation and,
@@ -394,7 +401,7 @@ let arity_message spec =
   | Read2 -> Printf.sprintf "%s expects two arguments: %s(a, b)" f f
   | Trap4 -> Printf.sprintf "%s expects four arguments: %s(x0, x1, x2, x3)" f f
   | Trap6 ->
-      Printf.sprintf "%s expects six arguments: %s(nr, x0, x1, x2, x3, x4)" f f
+      Printf.sprintf "%s expects six arguments: %s(nr, a0, a1, a2, a3, a4)" f f
 
 (* The asm for a target triple, or the reason the row has none there. *)
 let lowers triple (arch, _) = match arch with

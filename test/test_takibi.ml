@@ -30084,6 +30084,29 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        expect_type_error "compiler builtin"
          "fn svc5(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize { return 0; }" ());
 
+  Alcotest.test_case "issue #2710: syscall5 pins the Linux/x86-64 syscall registers" `Quick
+    (fun () ->
+       let source =
+         "fn codegen_issue2710(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize)
+               -> usize {
+            return unsafe { syscall5(nr, a, b, c, d, e) };
+          }" in
+       List.iter (fun triple ->
+         with_codegen_target triple (fun () ->
+           ignore (gen_codegen source);
+           let fn = match Hashtbl.find_opt Llvm_gen.functions "codegen_issue2710" with
+             | Some (_, fn) -> fn
+             | None -> Alcotest.fail "codegen_issue2710 was not emitted" in
+           let ir = Llvm.string_of_llvalue fn in
+           List.iter (fun part ->
+             Alcotest.(check bool) (triple ^ " " ^ part) true
+               (contains_substring ir part))
+             ["\"syscall\""; "={ax},{ax},{di},{si},{dx},{r10},{r8}";
+              "~{cx},~{r11}"]))
+         ["x86_64-pc-linux-gnu"; "x86_64-unknown-none-elf"];
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_type_error "syscall5 is an x86-64 instruction" source ()));
+
   Alcotest.test_case "issue #228: svc5 pins the real Linux/AArch64 syscall x8/x0-x4/x0 ABI"
     `Quick
     (fun () ->
@@ -39882,7 +39905,7 @@ let unsafe_fn_tests =
             "lgdt(n)"; "lidt(n)"; "ltr(n)"; "wrmsr_efer(n)"; "wrmsr_pat(n)";
             "wrmsr_apic_base(n)"; "wrmsr_fs_base(n)"; "wrmsr_gs_base(n)";
             "wrmsr_kernel_gs_base(n)"; "wrmsr_star(n)"; "wrmsr_lstar(n)";
-            "wrmsr_sfmask(n)"; "stac()" ] ] in
+            "wrmsr_sfmask(n)"; "stac()"; "syscall5(n, n, n, n, n, n)" ] ] in
         List.iter (fun (target, bodies) ->
           with_codegen_target (Option.get target) (fun () ->
             List.iter (fun call ->

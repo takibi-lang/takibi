@@ -5598,6 +5598,14 @@ the register chosen by LLVM's allocator rather than by the caller:
 lower on x86-64 (`mfence`, for host-native kernel code) and `wfi` also on
 RV32.
 
+**`syscall5(nr, a0, a1, a2, a3, a4) -> usize`** (#2710) is the x86-64
+counterpart of `svc5`: the `syscall` instruction with the number in `rax` and
+the arguments in `rdi`, `rsi`, `rdx`, `r10` and `r8`; `rcx`, `r11` and the
+flags are clobbered. It lowers on an x86-64 triple spelled `x86_64`, hosted or
+kernel. It is what a program in ring 3 executes: the AMD64 kernel's own code
+never does, since its system call entry (below) takes the GS base as the
+user's.
+
 **RISC-V (RV32) instruction builtins**, the same shape: `fence` (the full
 `fence iorw, iorw`), `fence_i` (Zifencei), `sfence_vma` (no operand: every
 translation), `sfence_vma_asid(asid)` (one address space's non-global
@@ -7978,7 +7986,7 @@ say counts as an
 show. These are the writes of translation and trap registers (`msr_sctlr_el1`,
 `msr_mair_el1`, `msr_tcr_el1`, `msr_ttbr0_el1`, `csrw_satp`, `csrw_stvec`,
 `csrw_sscratch`, `csrw_sepc`, `csrw_sstatus`), the calls into other software
-(`smc4`, `hvc4`, `svc5`), cache work on a range (`dma_prepare_tx`,
+(`smc4`, `hvc4`, `svc5`, `syscall5`), cache work on a range (`dma_prepare_tx`,
 `dma_prepare_rx`, `dma_finish_rx`), `dma_span_address`, `assume_init`, the
 `atomic_*` operations on an address, `io_readv` and `io_writev`. So do the
 region operations `region_bytes_assume`, `region_of_unlocked` and those whose

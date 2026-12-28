@@ -344,10 +344,33 @@ fn test_restore() {
     report(bs"exception_restore resumes a built frame in user and kernel mode");
 }
 
+// The words of a `struct timespec` of zero seconds, and an empty signal set.
+struct ZeroTime { seconds: usize; nanoseconds: usize; }
+
+// GitHub issue #2710: `syscall5` against the host's kernel. ppoll (271) of
+// nothing with a zero timeout takes the signal set as its fourth argument and
+// the set's size as its fifth, and refuses a size that is not 8.
+fn test_syscall5() {
+    let mut wait: ZeroTime = { 0, 0 };
+    let mut mask: usize = 0;
+    let time_at: usize = (&wait) as usize;
+    let mask_at: usize = (&mask) as usize;
+    // The kernel reads these two, and may write the time left; no mapping
+    // changes.
+    let ok: usize = unsafe { syscall5(271, 0, 0, time_at, mask_at, 8) };
+    expect("ppoll", ok, 0);
+    // The same words.
+    let bad: usize = unsafe { syscall5(271, 0, 0, time_at, mask_at, 7) };
+    // -EINVAL
+    expect("ppoll with a set of 7 bytes", bad, ~(0 as usize) - 21);
+    report("syscall5 passes five arguments and gives the result");
+}
+
 fn app_main() {
     unsafe { harness_install(); }
     test_returns();
     test_after_switch();
     test_every_vector();
     test_restore();
+    test_syscall5();
 }
