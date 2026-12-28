@@ -17,8 +17,11 @@ echo "${TAKIBI_SESSION:-$(basename "$(dirname "$(git rev-parse --path-format=abs
 
 The devcontainer sets `TAKIBI_SESSION` to the workspace folder name; without
 it, the answer is the folder name of the main checkout, also from a worktree.
-Read and write only the files of that name, and create them when they are
-missing.
+Write only the files of that name, and create them when they are missing.
+Another session's handoff and decision record may be read for what it learned,
+but its open tasks, questions and approvals are not yours: do not take one over
+unless the maintainer asks, and an approval recorded there approves nothing
+here.
 
 - Handoff: `~/.takibi-sessions/handoff/<session>.md`.
 - Decisions: `~/.takibi-sessions/decisions/<session>/`.
