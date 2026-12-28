@@ -1,12 +1,12 @@
 {
   "date": "2026-12-28",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "11a2441aaa098ee3f986dc259407403d2c371f9744360530bdf137bb98c4724f",
-  "workload": "Linked kernels of #2816 against origin/main a9b7f521b: the end-of-run page total walk takes the page lock and the allocator counts the owners it cannot take back.",
+  "decision": "reuse",
+  "source_sha256": "3169609914b22aed5889cfaaf98bdc6b485d276b06a2c56509d634760f9c7724",
+  "workload": "The page walk fix of #2816 with the dispatch role rule of #2808 on top: the rule is a compiler check; the QEMU and RPi5 ordinary and production kernels built from d9aa64f35 and from 0e98e0993 have the same allocated ELF sections.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted: production text grows 52 bytes on QEMU and 36 on RPi5, data 8 bytes; BSS and usable_ram_start are unchanged and the kernel memory map check passes. Not run on a board.",
+  "assessment": "Reused: the measured figures of the #2816 entry stand. No section of the four linked kernels differs.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
