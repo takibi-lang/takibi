@@ -52,6 +52,7 @@ LISTED = {
 # function, so a new call in an already reviewed file is refused rather
 # than absorbed by the file's label.
 REVIEWED_SITES = {
+    "kernel/arch/amd64/boot/cpu.tkb::cpu_id": (1, "#2803: the definition of cpu_id for AMD64, which reads the CPU's GS base; its callers are the sites this check counts"),
     "kernel/fs/ext2/mutation_lock.tkb::ext2_mutation_guard_mint_cpu": (1, "#638: the blocking and try-acquire paths sample the CPU when minting the private guard after taking the mutex. The drain transition copies it; no indexing, admission decision, or unlock reads it. A resumed waiter may run on another CPU; both release paths name the same mutex"),
     "kernel/fs/ext2/mutation_lock.tkb::ext2_mutation_take_without_readers_unchecked": (1, "#638: only the two contention control paths call this after taking the mutex. The sample initializes the same unused guard field; neither control nor release uses it to select a CPU or authority"),
     "kernel/mm/page.tkb::page_reserve_cpu": (1, "#638: the sole caller samples and publishes the issuer under the IRQ-masking page-pool Mutex. The selected slot travels in the linear PageReservation for later debit and release across migration"),

@@ -78,9 +78,6 @@ STUBS = {
         ("kernel/lib/slot_pool_wait.tkb",),
         "fn slot_pool_wait_release(pool: SlotPoolWaitPool) {}"),
     "uart_putc": ((), "fn uart_putc(c: u8) !{logs} {}"),
-    "cpu_id": (
-        ("kernel/lib/execution_model.tkb",),
-        "fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }"),
     "kernel_boot_log": ((), "fn kernel_boot_log(message: []const u8) {}"),
     "boot_once_unwritten_stop": (
         (), "fn boot_once_unwritten_stop() {}"),
@@ -306,8 +303,7 @@ ARCH_COVERED = {
     INTERFACE: _LINE_STUBS,
     # Its caller of irq_line_route, and of an IrqLineCell.
     "kernel/kernel/nic_irq_affinity.tkb":
-        _LINE_STUBS + ("uart_putc", "cpu_id", "kernel_boot_log",
-                       "reverted_control_830_core0"),
+        _LINE_STUBS + ("kernel_boot_log", "reverted_control_830_core0"),
     # The leaves that neutral code takes (GitHub issue #2803).
     "kernel/lib/pool_lock.tkb": _MASK + ("task_mutex_wake",),
     "kernel/kernel/online_cores.tkb": (),

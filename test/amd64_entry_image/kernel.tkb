@@ -9,8 +9,9 @@
 //
 // GitHub issue #2803: before the traps it runs the leaves that neutral code
 // takes from kernel/arch/amd64: the interrupt mask through the lock's
-// mutex_irq_save, the 64-bit counter, the process stack slots and the barrier.
-// The invariant stop is compiled and not run: it halts.
+// mutex_irq_save, the CPU index, the 64-bit counter, the process stack slots
+// and the barrier. The invariant stop is compiled and not run: it halts. So
+// is cpu_id's stop on a GS base of no block.
 //
 // GitHub issue #2761: traps also arrive in ring 0 while the GS base is the
 // program's -- before the swapgs of the system call entry and of a trap from
@@ -464,6 +465,14 @@ fn check_mask() {
     check(interrupts_open() == false, "disable_irq left interrupts open");
 }
 
+fn check_cpu_index() {
+    for cpu: usize in 0..<KERNEL_MAX_CORES {
+        // No code of this image addresses memory through GS here.
+        unsafe { wrmsr_gs_base(amd64_cpu_block_address(cpu)); }
+        check(cpu_id() == cpu, "cpu_id of a CPU's block");
+    }
+}
+
 let mut leaf_counter: AtomicU64;
 let mut leaf_cell: AtomicU64Cell;
 
@@ -523,6 +532,7 @@ fn check_stack_slots() {
 
 fn check_leaves() {
     check_mask();
+    check_cpu_index();
     check_counter();
     check_stack_slots();
     memory_barrier_full();
