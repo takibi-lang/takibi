@@ -13,6 +13,10 @@
 # to move later into a small architecture layer with typed interfaces, after
 # which the two files leave the list.
 kernel/arch/amd64/boot/fault.tkb
+# amd64 firmware data (maintainer approved, 2026-12-28, for #2796 and #2672):
+# the UEFI calls, and the one place that turns an address the firmware gave
+# into bytes, after its memory map names it.
+kernel/arch/amd64/boot/firmware.tkb
 kernel/arch/amd64/boot/main.tkb
 # Audited output-only address exports to user_entry.S (10-word resume probe,
 # 4-word crash frame); checked uninit wrappers assert only the written range.

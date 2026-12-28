@@ -1,0 +1,474 @@
+// What the AMD64 boot image takes from the firmware (GitHub issues #2796 and
+// #2672): leave the boot services with their memory map, then read the map,
+// the command line and the ACPI tables, and report them on COM1. The reading
+// is kernel/boot/uefi.tkb and kernel/boot/acpi_walk.tkb; this file makes the
+// calls, turns addresses into bytes and prints.
+//
+// Every byte is read through the firmware's identity mapping, so all of it
+// happens before the kernel's page tables are loaded.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - Run under QEMU and OVMF only.
+// - platform_firmware_bytes must not be called once CR3 names the kernel's
+//   tables: the identity mapping is gone then. amd64_read_firmware is its
+//   only way in, and no type says so.
+// - The command line is reported and not kept.
+// - A firmware that gives no loaded image protocol is reported as a
+//   truncated loaded image.
+// - The load options are read after ExitBootServices, from memory that
+//   nothing has written since: there is no allocator.
+// - The boot CPU alone, with interrupts masked.
+// - Trusted: the firmware's memory map names what is at its addresses, and
+//   the firmware maps all of that memory to the same address.
+
+// --require-execution-model asks for this file's constant.
+use "kernel/lib/execution_model.tkb";
+
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/boot/acpi_walk.tkb";
+use "kernel/boot/uefi.tkb";
+use "kernel/lib/boot_facts.tkb";
+use "kernel/lib/boot_hardware.tkb";
+use "kernel/printk/number.tkb";
+
+extern fn amd64_efi_get_memory_map(system_table: usize,
+                                   handover: usize) -> usize;
+extern fn amd64_efi_exit_boot_services(system_table: usize,
+                                       image_handle: usize,
+                                       map_key: usize) -> usize;
+extern fn amd64_efi_loaded_image(system_table: usize, image_handle: usize,
+                                 interface: usize) -> usize;
+
+const AMD64_EFI_MAP_BYTES: usize = 65536;
+
+// What the thunks of efi_entry.S write, at the offsets they use.
+struct Amd64EfiHandover align(8) {
+    map: [u8; AMD64_EFI_MAP_BYTES];
+    map_size: usize;
+    map_key: usize;
+    descriptor_size: usize;
+    descriptor_version: usize;
+    loaded_image: usize;
+}
+
+// The firmware writes it, and no type protects it: every use is in `unsafe`.
+private let mut amd64_efi: Amd64EfiHandover;
+
+must_use variant Amd64LeaveResult {
+    Left;
+    NoMemoryMap;
+    StillThere;
+}
+
+// The firmware asks for the memory map's key, and may have changed the map
+// between the two calls: then both are made once more.
+fn amd64_leave_firmware(system_table: usize, image_handle: usize)
+        -> Amd64LeaveResult {
+    // One CPU, and nothing preempts the boot path.
+    static_assert(KERNEL_PREEMPTIBLE == 0, "the boot handover has no lock");
+    static_assert(offsetof(Amd64EfiHandover, map) == 0, "efi_entry.S");
+    static_assert(offsetof(Amd64EfiHandover, map_size) == 65536,
+                  "efi_entry.S");
+    static_assert(offsetof(Amd64EfiHandover, map_key) == 65544,
+                  "efi_entry.S");
+    static_assert(offsetof(Amd64EfiHandover, descriptor_size) == 65552,
+                  "efi_entry.S");
+    static_assert(offsetof(Amd64EfiHandover, descriptor_version) == 65560,
+                  "efi_entry.S");
+    static_assert(offsetof(Amd64EfiHandover, loaded_image) == 65568,
+                  "efi_entry.S");
+    // The address the thunks write through.
+    let handover: usize = unsafe { (&amd64_efi) as usize };
+    // Before the memory map: a call of the firmware may change it. A failure
+    // leaves no command line. The thunks of efi_entry.S run under the first
+    // mapping, which keeps the firmware's addresses.
+    unsafe {
+        if (amd64_efi_loaded_image(system_table, image_handle,
+                handover + offsetof(Amd64EfiHandover, loaded_image)) != 0) {
+            amd64_efi.loaded_image = 0;
+        }
+    }
+    for attempt: usize in 0..<2 {
+        // The same thunks: the key is the one of the map just taken.
+        let taken: usize =
+            unsafe { amd64_efi_get_memory_map(system_table, handover) };
+        if (taken != 0) { return Amd64LeaveResult::NoMemoryMap; }
+        let left: usize = unsafe {
+            amd64_efi_exit_boot_services(system_table, image_handle,
+                                         amd64_efi.map_key)
+        };
+        if (left == 0) { return Amd64LeaveResult::Left; }
+    }
+    return Amd64LeaveResult::StillThere;
+}
+
+// The memory map, and no bytes when the firmware stated more than the buffer
+// holds.
+private fn amd64_efi_memory_map() -> []const u8 {
+    // Written by the firmware before ExitBootServices, and by nothing after.
+    let size: usize = unsafe { amd64_efi.map_size };
+    let map: []const u8 = unsafe { amd64_efi.map as []const u8 };
+    if (size <= map.len) { return map[0..<size]; }
+    return map[0..<0];
+}
+
+private fn amd64_efi_descriptor_size() -> usize {
+    // Written with the map.
+    return unsafe { amd64_efi.descriptor_size };
+}
+
+// The one place where a number that the firmware gave becomes bytes: only
+// memory that its map names is read.
+fn platform_firmware_bytes(address: u64, length: usize) -> []const u8
+        {
+    let map: []const u8 = amd64_efi_memory_map();
+    if (uefi_memory_covers(map, amd64_efi_descriptor_size(), address,
+                           length)) {
+        // The firmware's identity mapping, live until the kernel's tables
+        // are loaded.
+        unsafe {
+            let memory: *u8 = address as *u8;
+            return memory[0..<(length as isize)];
+        }
+    }
+    return map[0..<0];
+}
+
+private fn amd64_print_number(name: []const u8, value: usize) {
+    com1_print(name);
+    uart_put_udec(value);
+}
+
+private fn amd64_print_address(name: []const u8, value: u64) {
+    com1_print(name);
+    uart_put_hex_digits(value as usize);
+}
+
+private fn amd64_end_line() { com1_print(bs"\r\n"); }
+
+private fn amd64_print_acpi_refusal(why: AcpiRefusal) {
+    match why {
+        AcpiRefusal::Truncated => { com1_print(bs"truncated"); }
+        AcpiRefusal::BadSignature => { com1_print(bs"bad signature"); }
+        AcpiRefusal::BadLength => { com1_print(bs"bad length"); }
+        AcpiRefusal::BadChecksum => { com1_print(bs"bad checksum"); }
+        AcpiRefusal::NoXsdt => { com1_print(bs"no xsdt"); }
+        AcpiRefusal::BadContent => { com1_print(bs"bad content"); }
+        AcpiRefusal::Unreadable => { com1_print(bs"unreadable"); }
+    }
+}
+
+private fn amd64_print_uefi_refusal(why: UefiRefusal) {
+    match why {
+        UefiRefusal::Truncated => { com1_print(bs"truncated"); }
+        UefiRefusal::BadSignature => { com1_print(bs"bad signature"); }
+        UefiRefusal::BadDescriptorSize => {
+            com1_print(bs"bad descriptor size");
+        }
+        UefiRefusal::BadLength => { com1_print(bs"bad length"); }
+        UefiRefusal::BadRange => { com1_print(bs"bad range"); }
+        UefiRefusal::Overlap => { com1_print(bs"overlap"); }
+        UefiRefusal::NoMemory => { com1_print(bs"no memory"); }
+    }
+}
+
+// The four bytes a table names itself with, as far as they can be printed.
+private fn amd64_print_signature(header: []const u8) {
+    for i: usize in 0..<4 {
+        let mut c: u8 = 63;         // '?'
+        if (i < header.len) {
+            let found: u8 = header[i];
+            if (found > 32 && found < 127) { c = found; }
+        }
+        uart_putc(c);
+    }
+}
+
+fn platform_acpi_table(address: u64, header: []const u8,
+                       result: AcpiTableResult) {
+    com1_print(bs"takibi amd64: acpi ");
+    amd64_print_signature(header);
+    amd64_print_address(bs" at ", address);
+    match result {
+        AcpiTableResult::Refused(why) => {
+            com1_print(bs" refused: ");
+            amd64_print_acpi_refusal(why);
+        }
+        AcpiTableResult::Ignored => { com1_print(bs" skipped"); }
+        AcpiTableResult::Duplicate => { com1_print(bs" duplicate"); }
+        AcpiTableResult::Read => { com1_print(bs" read"); }
+    }
+    amd64_end_line();
+}
+
+private fn amd64_print_memory(memory: borrow &BootMemoryMap) {
+    for i: usize in 0..<BOOT_MEMORY_REGIONS_MAX {
+        match boot_memory_map_region_at(memory, i) {
+            BootMemoryRangeResult::OutOfRange => {}
+            BootMemoryRangeResult::Found(range) => {
+                amd64_print_address(bs"takibi amd64: memory ",
+                                    range.base as u64);
+                amd64_print_address(bs" bytes ", range.size as u64);
+                amd64_end_line();
+            }
+        }
+    }
+    amd64_print_number(bs"takibi amd64: memory regions ",
+                       boot_memory_map_region_count(memory));
+    amd64_print_number(bs" of ", boot_memory_map_found_count(memory));
+    amd64_print_number(bs", bytes ", boot_memory_map_found_bytes(memory));
+    amd64_print_number(bs", other descriptors ",
+                       boot_memory_map_firmware_reservations(memory));
+    amd64_end_line();
+}
+
+private fn amd64_report_command_line() {
+    // Written by the thunk before ExitBootServices.
+    let loaded: usize = unsafe { amd64_efi.loaded_image };
+    let bytes: []const u8 =
+        platform_firmware_bytes(loaded as u64, UEFI_LOADED_IMAGE_BYTES);
+    match uefi_load_options(bytes) {
+        UefiOptions::Refused(why) => {
+            com1_print(bs"takibi amd64: no loaded image: ");
+            amd64_print_uefi_refusal(why);
+        }
+        UefiOptions::None => { com1_print(bs"takibi amd64: no command line"); }
+        UefiOptions::At(range) => {
+            let options: []const u8 =
+                platform_firmware_bytes(range.base as u64, range.size);
+            let mut storage: [u8; UEFI_COMMAND_LINE_MAX];
+            zero_fill(storage as []u8);
+            let line: []u8 = storage as []u8;
+            match uefi_command_line(options, line) {
+                UefiCommandLine::Missing => {
+                    com1_print(bs"takibi amd64: no command line");
+                }
+                UefiCommandLine::NotText => {
+                    com1_print(bs"takibi amd64: load options are not text");
+                }
+                UefiCommandLine::TooLong => {
+                    com1_print(bs"takibi amd64: command line too long");
+                }
+                UefiCommandLine::Text(length) => {
+                    com1_print(bs"takibi amd64: command line: ");
+                    if (length <= line.len) { com1_print(line[0..<length]); }
+                }
+            }
+        }
+    }
+    amd64_end_line();
+}
+
+private fn amd64_report_register(name: []const u8, register: AcpiRegister) {
+    com1_print(bs"takibi amd64: ");
+    com1_print(name);
+    match register {
+        AcpiRegister::Absent => { com1_print(bs" absent"); }
+        AcpiRegister::Memory(address) => {
+            amd64_print_address(bs" memory ", address);
+        }
+        AcpiRegister::Port(address) => {
+            amd64_print_address(bs" port ", address);
+        }
+        AcpiRegister::PciConfig(address) => {
+            amd64_print_address(bs" pci config ", address);
+        }
+    }
+    amd64_end_line();
+}
+
+private fn amd64_report_cpus(hardware: borrow &BootHardware) {
+    for i: usize in 0..<BOOT_CPUS_MAX {
+        match boot_hardware_cpu_at(hardware, i) {
+            BootCpuResult::OutOfRange => {}
+            BootCpuResult::Found(id) => {
+                amd64_print_number(bs"takibi amd64: cpu apic id ",
+                                   id as usize);
+                amd64_end_line();
+            }
+        }
+    }
+    amd64_print_number(bs"takibi amd64: cpus ",
+                       boot_hardware_cpu_count(hardware));
+    amd64_print_number(bs" of ", boot_hardware_cpus_found(hardware));
+    amd64_end_line();
+}
+
+private fn amd64_report_interrupts(hardware: borrow &BootHardware) {
+    amd64_print_address(bs"takibi amd64: local apic at ",
+                        boot_hardware_local_controller_base(hardware));
+    if (boot_hardware_has_legacy_controllers(hardware)) {
+        com1_print(bs", 8259 present");
+    }
+    amd64_end_line();
+    for i: usize in 0..<BOOT_LINE_CONTROLLERS_MAX {
+        match boot_hardware_line_controller_at(hardware, i) {
+            BootLineControllerResult::OutOfRange => {}
+            BootLineControllerResult::Found(controller) => {
+                amd64_print_number(bs"takibi amd64: io apic id ",
+                                   controller.hardware_id as usize);
+                amd64_print_address(bs" at ", controller.base);
+                amd64_print_number(bs" first line ",
+                                   controller.first_line as usize);
+                amd64_end_line();
+            }
+        }
+    }
+    amd64_print_number(bs"takibi amd64: io apics ",
+                       boot_hardware_line_controller_count(hardware));
+    amd64_print_number(bs" of ",
+                       boot_hardware_line_controllers_found(hardware));
+    amd64_end_line();
+    // The legacy lines that do not arrive as ISA's do.
+    for source: usize in 0..<BOOT_LEGACY_LINES {
+        let mut route: BootLineRoute =
+            boot_hardware_legacy_route(hardware, source);
+        if ((route.line as usize) != source || route.active_low ||
+            route.level_triggered) {
+            amd64_print_number(bs"takibi amd64: irq ", source);
+            amd64_print_number(bs" to line ", route.line as usize);
+            if (route.active_low) {
+                com1_print(bs" low");
+            } else {
+                com1_print(bs" high");
+            }
+            if (route.level_triggered) {
+                com1_print(bs" level");
+            } else {
+                com1_print(bs" edge");
+            }
+            amd64_end_line();
+        }
+    }
+}
+
+private fn amd64_report_pci(hardware: borrow &BootHardware) {
+    for i: usize in 0..<BOOT_PCI_WINDOWS_MAX {
+        match boot_hardware_pci_window_at(hardware, i) {
+            BootPciWindowResult::OutOfRange => {}
+            BootPciWindowResult::Found(window) => {
+                amd64_print_number(bs"takibi amd64: pci segment ",
+                                   window.segment as usize);
+                amd64_print_number(bs" buses ", window.first_bus as usize);
+                amd64_print_number(bs" to ", window.last_bus as usize);
+                amd64_print_address(bs" at ", window.base);
+                amd64_end_line();
+            }
+        }
+    }
+    amd64_print_number(bs"takibi amd64: pci windows ",
+                       boot_hardware_pci_window_count(hardware));
+    amd64_print_number(bs" of ", boot_hardware_pci_windows_found(hardware));
+    amd64_end_line();
+}
+
+private fn amd64_report_platform(platform: borrow &AcpiPlatform) {
+    match acpi_power(platform) {
+        AcpiPowerResult::Missing => {
+            com1_print(bs"takibi amd64: no fadt\r\n");
+        }
+        AcpiPowerResult::Found(power) => {
+            amd64_print_address(bs"takibi amd64: dsdt at ", power.dsdt);
+            amd64_end_line();
+            amd64_report_register(bs"pm1a control", power.pm1a_control);
+            amd64_report_register(bs"pm1b control", power.pm1b_control);
+            amd64_report_register(bs"reset", power.reset);
+            amd64_print_number(bs"takibi amd64: reset value ",
+                               power.reset_value as usize);
+            amd64_end_line();
+        }
+    }
+    match acpi_timer(platform) {
+        AcpiTimerResult::Missing => {
+            com1_print(bs"takibi amd64: no hpet\r\n");
+        }
+        AcpiTimerResult::Found(base) => {
+            amd64_print_address(bs"takibi amd64: hpet at ", base);
+            amd64_end_line();
+        }
+    }
+}
+
+must_use variant Amd64FirmwareResult {
+    Read;
+    BadMemoryMap;
+}
+
+// Fill `memory`, `hardware` and `platform` from what the firmware left, and
+// report them. The image, loaded at `load_physical`, is reserved. Missing or
+// refused ACPI tables are reported and leave no facts; a memory map that
+// cannot be judged is the caller's to stop on.
+fn amd64_read_firmware(system_table: usize, load_physical: usize,
+                       image_bytes: usize,
+                       memory: borrow &mut BootMemoryMap,
+                       hardware: borrow &mut BootHardware,
+                       platform: borrow &mut AcpiPlatform)
+        -> Amd64FirmwareResult {
+    match uefi_memory_map_read(amd64_efi_memory_map(),
+                               amd64_efi_descriptor_size(), memory) {
+        UefiMemoryResult::Refused(why) => {
+            com1_print(bs"takibi amd64: memory map refused: ");
+            amd64_print_uefi_refusal(why);
+            amd64_end_line();
+            return Amd64FirmwareResult::BadMemoryMap;
+        }
+        UefiMemoryResult::Read => {}
+    }
+    match boot_memory_map_reserve(memory, load_physical, image_bytes) {
+        BootReserveResult::Reserved => {}
+        BootReserveResult::Full => {
+            return Amd64FirmwareResult::BadMemoryMap;
+        }
+    }
+    amd64_print_memory(memory);
+    amd64_print_address(bs"takibi amd64: image ", load_physical as u64);
+    amd64_print_address(bs" bytes ", image_bytes as u64);
+    com1_print(bs" reserved\r\n");
+    amd64_report_command_line();
+
+    let table_bytes: []const u8 =
+        platform_firmware_bytes(system_table as u64, UEFI_SYSTEM_TABLE_BYTES);
+    match uefi_system_table_read(table_bytes) {
+        UefiConfigTable::Refused(why) => {
+            com1_print(bs"takibi amd64: no system table: ");
+            amd64_print_uefi_refusal(why);
+            amd64_end_line();
+        }
+        UefiConfigTable::At(range) => {
+            let entries: []const u8 =
+                platform_firmware_bytes(range.base as u64, range.size);
+            match uefi_acpi_root(entries) {
+                UefiAcpiRoot::Missing => {
+                    com1_print(bs"takibi amd64: no acpi root\r\n");
+                }
+                UefiAcpiRoot::Found(rsdp) => {
+                    amd64_print_address(bs"takibi amd64: acpi rsdp at ", rsdp);
+                    amd64_end_line();
+                    match acpi_walk(rsdp, hardware, platform) {
+                        AcpiWalkResult::RsdpRefused(why) => {
+                            com1_print(bs"takibi amd64: rsdp refused: ");
+                            amd64_print_acpi_refusal(why);
+                            amd64_end_line();
+                        }
+                        AcpiWalkResult::XsdtRefused(why) => {
+                            com1_print(bs"takibi amd64: xsdt refused: ");
+                            amd64_print_acpi_refusal(why);
+                            amd64_end_line();
+                        }
+                        AcpiWalkResult::Walked(xsdt) => {
+                            amd64_print_address(
+                                bs"takibi amd64: walked the xsdt at ", xsdt);
+                            amd64_end_line();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    amd64_report_cpus(hardware);
+    amd64_report_interrupts(hardware);
+    amd64_report_pci(hardware);
+    amd64_report_platform(platform);
+    return Amd64FirmwareResult::Read;
+}

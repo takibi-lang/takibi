@@ -26,12 +26,18 @@
 
     // EFI_STATUS with the error bit.
     .set EFI_UNSUPPORTED, 0x8000000000000003
-    // EFI_SYSTEM_TABLE.BootServices, and in EFI_BOOT_SERVICES the two calls.
+    // EFI_SYSTEM_TABLE.BootServices, and in EFI_BOOT_SERVICES the calls.
     .set SYSTEM_TABLE_BOOT_SERVICES, 0x60
     .set BOOT_GET_MEMORY_MAP, 0x38
+    .set BOOT_HANDLE_PROTOCOL, 0x98
     .set BOOT_EXIT_BOOT_SERVICES, 0xE8
-    // The memory map is not read yet; only its key is used.
+    // Amd64EfiHandover of firmware.tkb, which asserts these offsets: the
+    // memory map at 0, then what GetMemoryMap answers about it.
     .set MEMORY_MAP_BYTES, 0x10000
+    .set HANDOVER_MAP_SIZE, 0x10000
+    .set HANDOVER_MAP_KEY, 0x10008
+    .set HANDOVER_DESCRIPTOR_SIZE, 0x10010
+    .set HANDOVER_DESCRIPTOR_VERSION, 0x10018
 
     .set KERNEL_CS, 0x08
     .set KERNEL_SS, 0x10
@@ -114,43 +120,55 @@ refuse:
     ret
 
     .text
-// usize amd64_efi_get_memory_map(system_table)
-// GetMemoryMap(&size, map, &key, &descriptor_size, &descriptor_version);
-// the key is kept for amd64_efi_exit_boot_services. A Microsoft x64 call:
-// four registers, 32 bytes of shadow space, the fifth argument after it, and
-// RSP a multiple of 16.
+// usize amd64_efi_get_memory_map(system_table, handover)
+// GetMemoryMap(&size, map, &key, &descriptor_size, &descriptor_version). A
+// Microsoft x64 call: four registers, 32 bytes of shadow space, the fifth
+// argument after it, and RSP a multiple of 16.
     .global amd64_efi_get_memory_map
 amd64_efi_get_memory_map:
     movq efi_delta(%rip), %r11
     subq %r11, %rsp                 // the same stack, identity mapped
     subq $40, %rsp
     movq SYSTEM_TABLE_BOOT_SERVICES(%rdi), %rax
-    movq $MEMORY_MAP_BYTES, efi_map_size(%rip)
-    leaq efi_map_size(%rip), %rcx
-    subq %r11, %rcx
-    leaq efi_map(%rip), %rdx
-    subq %r11, %rdx
-    leaq efi_map_key(%rip), %r8
-    subq %r11, %r8
-    leaq efi_descriptor_size(%rip), %r9
-    subq %r11, %r9
-    leaq efi_descriptor_version(%rip), %r10
-    subq %r11, %r10
+    subq %r11, %rsi                 // the handover, identity mapped
+    movq $MEMORY_MAP_BYTES, HANDOVER_MAP_SIZE(%rsi)
+    leaq HANDOVER_MAP_SIZE(%rsi), %rcx
+    movq %rsi, %rdx
+    leaq HANDOVER_MAP_KEY(%rsi), %r8
+    leaq HANDOVER_DESCRIPTOR_SIZE(%rsi), %r9
+    leaq HANDOVER_DESCRIPTOR_VERSION(%rsi), %r10
     movq %r10, 32(%rsp)
     call *BOOT_GET_MEMORY_MAP(%rax)
     addq $40, %rsp
     addq efi_delta(%rip), %rsp
     ret
 
-// usize amd64_efi_exit_boot_services(system_table, image_handle)
+// usize amd64_efi_loaded_image(system_table, image_handle, &interface)
+// HandleProtocol(image_handle, &EFI_LOADED_IMAGE_PROTOCOL, &interface).
+    .global amd64_efi_loaded_image
+amd64_efi_loaded_image:
+    movq efi_delta(%rip), %r11
+    subq %r11, %rsp
+    subq $40, %rsp
+    movq SYSTEM_TABLE_BOOT_SERVICES(%rdi), %rax
+    movq %rsi, %rcx
+    movq %rdx, %r8
+    subq %r11, %r8
+    leaq efi_loaded_image_guid(%rip), %rdx
+    subq %r11, %rdx
+    call *BOOT_HANDLE_PROTOCOL(%rax)
+    addq $40, %rsp
+    addq efi_delta(%rip), %rsp
+    ret
+
+// usize amd64_efi_exit_boot_services(system_table, image_handle, map_key)
     .global amd64_efi_exit_boot_services
 amd64_efi_exit_boot_services:
     subq efi_delta(%rip), %rsp
     subq $40, %rsp
     movq SYSTEM_TABLE_BOOT_SERVICES(%rdi), %rax
     movq %rsi, %rcx
-    movq efi_map_key(%rip), %rdx
-    call *BOOT_EXIT_BOOT_SERVICES(%rax)
+    call *BOOT_EXIT_BOOT_SERVICES(%rax)     // the key is in RDX
     addq $40, %rsp
     addq efi_delta(%rip), %rsp
     ret
@@ -172,22 +190,20 @@ amd64_load_segments:
     movw %ax, %gs
     ret
 
+    .section .rodata
+    .balign 8
+// EFI_LOADED_IMAGE_PROTOCOL_GUID, 5b1b31a1-9562-11d2-8e3f-00a0c969723b.
+efi_loaded_image_guid:
+    .long 0x5B1B31A1
+    .word 0x9562, 0x11D2
+    .byte 0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
+
     .section .bss
     .balign PAGE
 // The top table, the second and third, and the tables of leaves.
 boot_tables:
     .skip (3 + BOOT_LEAF_TABLES) * PAGE
-efi_map:
-    .skip MEMORY_MAP_BYTES
 efi_delta:
-    .skip 8
-efi_map_size:
-    .skip 8
-efi_map_key:
-    .skip 8
-efi_descriptor_size:
-    .skip 8
-efi_descriptor_version:
     .skip 8
 
 // The stacks, each above a page that the kernel's tables leave unmapped.

@@ -447,9 +447,6 @@ LINUX_UNUSED_CHECK       := --external-entry main
 #   linux_user/lz4 drives the encoder (#1218);
 # - lib/wait_queue.tkb: the #1957 wait-queue primitive, with no kernel
 #   caller until a wake source adopts it; linux_user/wait_queue drives it;
-# - boot/acpi.tkb and lib/boot_hardware.tkb: the #2672 ACPI reader and the
-#   facts it fills, with no kernel caller until the x86 boot (#2671);
-#   linux_user/acpi drives them;
 # - drivers/pci/, lib/device_mmio.tkb and arch/amd64/: the #2701 PCI, MSI and
 #   I/O APIC code, with no kernel caller until the x86 boot (#2671);
 #   linux_user/pci and linux_user/ioapic drive them;
@@ -513,8 +510,6 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/arch/arm64/kernel/el0_read.tkb \
 	kernel/lib/lz4.tkb \
 	kernel/lib/wait_queue.tkb \
-	kernel/boot/acpi.tkb \
-	kernel/lib/boot_hardware.tkb \
 	kernel/lib/device_mmio.tkb \
 	kernel/drivers/pci/pci.tkb \
 	kernel/drivers/pci/pci_message.tkb \
@@ -4311,13 +4306,18 @@ KERNEL_UNUSED_CHECKED_AMD64 := \
 	kernel/arch/amd64/boot/fault.tkb \
 	kernel/arch/amd64/boot/tables.tkb \
 	kernel/arch/amd64/boot/clock.tkb \
+	kernel/arch/amd64/boot/firmware.tkb \
 	kernel/arch/amd64/kernel/com1.tkb \
 	kernel/arch/amd64/kernel/descriptors.tkb \
 	kernel/arch/amd64/kernel/cpu_control.tkb \
 	kernel/arch/amd64/mm/page_table.tkb \
 	kernel/arch/amd64/kernel/clock_math.tkb \
 	kernel/arch/amd64/kernel/pit.tkb \
-	kernel/arch/amd64/kernel/timer.tkb
+	kernel/arch/amd64/kernel/timer.tkb \
+	kernel/boot/acpi.tkb \
+	kernel/boot/acpi_walk.tkb \
+	kernel/boot/uefi.tkb \
+	kernel/lib/boot_hardware.tkb
 # The Takibi functions that the AMD64 kernel assembly names, held to the .S
 # files by scripts/buildcheck_kernel_asm_entries.py.
 KERNEL_AMD64_ASM_ENTRIES := amd64_boot_main

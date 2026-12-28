@@ -1,7 +1,8 @@
 // The AMD64 boot image after efi_entry.S has put it in the kernel half
-// (GitHub issue #2671): leave the firmware, load the GDT, TSS and IDT, build
-// the kernel's page tables and switch to them, measure and start the timer
-// and the clock (#2699), then make one page fault on purpose.
+// (GitHub issue #2671): leave the firmware, load the GDT, TSS and IDT, read
+// what the firmware left (firmware.tkb), build the kernel's page tables and
+// switch to them, measure and start the timer and the clock (#2699), then
+// make one page fault on purpose.
 // `make amd64-boot-qemu` runs it under QEMU and OVMF.
 //
 // The descriptor tables go in while the first mapping is live, so that a
@@ -18,8 +19,9 @@
 //   architecture layer with typed interfaces.
 // - Nothing can change a table after it is loaded. A later mapping or a
 //   second CPU needs an owner that is kept, not released.
-// - No memory map, command line or ACPI root is read, and nothing but the
-//   image and the local APIC's page is mapped.
+// - Nothing is mapped but the image and the local APIC's page.
+// - What firmware.tkb reads stays on this stack: no allocator and no driver
+//   takes it yet.
 // - The boot CPU only. Interrupts are masked from ExitBootServices on, but
 //   for the second in which the clock is timed.
 // - A CPU without NX, SMEP, SMAP or an APIC is refused, and so is one whose
@@ -38,14 +40,12 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/arch/@/boot/clock.tkb";
 use "kernel/arch/@/boot/fault.tkb";
 use "kernel/arch/@/boot/tables.tkb";
+use "kernel/arch/@/boot/firmware.tkb";
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/cpu_control.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 
-extern fn amd64_efi_get_memory_map(system_table: usize) -> usize;
-extern fn amd64_efi_exit_boot_services(system_table: usize,
-                                       image_handle: usize) -> usize;
 extern fn amd64_load_segments();
 
 extern symbol amd64_image_base;
@@ -71,23 +71,6 @@ private region let mut amd64_tss: [Amd64Tss; 1];
 private region let mut amd64_idt: [Amd64Idt; 1];
 private region let mut amd64_gdt_pointer: [Amd64TablePointer; 1];
 private region let mut amd64_idt_pointer: [Amd64TablePointer; 1];
-
-// The firmware asks for the memory map's key, and may have changed the map
-// between the two calls: then both are made once more.
-fn amd64_leave_firmware(system_table: usize, image_handle: usize) {
-    for attempt: usize in 0..<2 {
-        // The thunks of efi_entry.S, under the first mapping, which keeps
-        // the firmware's addresses.
-        let map_status: usize =
-            unsafe { amd64_efi_get_memory_map(system_table) };
-        if (map_status != 0) { amd64_refuse(bs"GetMemoryMap failed"); }
-        let exit_status: usize = unsafe {
-            amd64_efi_exit_boot_services(system_table, image_handle)
-        };
-        if (exit_status == 0) { return; }
-    }
-    amd64_refuse(bs"ExitBootServices failed");
-}
 
 fn amd64_image_layout(layout: borrow uninit &mut Amd64ImageLayout) {
     layout.image_base = amd64_image_base;
@@ -184,12 +167,36 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
                    load_physical: usize) !{noreturn} {
     com1_init();
     com1_print(bs"takibi amd64: entered\r\n");
-    amd64_leave_firmware(system_table, image_handle);
+    match amd64_leave_firmware(system_table, image_handle) {
+        Amd64LeaveResult::Left => {}
+        Amd64LeaveResult::NoMemoryMap => {
+            amd64_refuse(bs"GetMemoryMap failed");
+        }
+        Amd64LeaveResult::StillThere => {
+            amd64_refuse(bs"ExitBootServices failed");
+        }
+    }
     cli_irq();
     let mut layout: Amd64ImageLayout;
     amd64_image_layout(&layout);
     amd64_load_descriptor_tables(&layout);
     com1_print(bs"takibi amd64: GDT, TSS and IDT loaded\r\n");
+
+    // Under the first mapping, which keeps the firmware's addresses.
+    let mut memory: BootMemoryMap;
+    boot_memory_map_clear(&memory);
+    let mut hardware: BootHardware;
+    boot_hardware_clear(&hardware);
+    let mut platform: AcpiPlatform;
+    acpi_platform_clear(&platform);
+    match amd64_read_firmware(system_table, load_physical,
+                              amd64_image_end - amd64_image_base, &memory,
+                              &hardware, &platform) {
+        Amd64FirmwareResult::Read => {}
+        Amd64FirmwareResult::BadMemoryMap => {
+            amd64_refuse(bs"no usable memory map");
+        }
+    }
 
     let mut features: Amd64CpuFeatures =
         amd64_cpu_features(cpuid_eax(0, 0), cpuid_ebx(7, 0),

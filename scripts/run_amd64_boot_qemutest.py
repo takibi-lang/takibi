@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
+# qemu-tick-window: parallel its clock verdict compares 64 guest ticks and the TSC with this runner's clock, which -icount would cut apart; it is sensitive to host load (0.95 to 1.25) (#2699, #2672)
 """Boot the AMD64 image under OVMF and judge how far it gets (GitHub #2671,
-#2699).
+#2699) and what it reads of the firmware's data (#2796, #2672).
 
     run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi>
 
@@ -22,10 +23,18 @@ QEMU's virtual clock, which follows the host's, and its TSC is the host's:
 agreement judges the kernel's programming and arithmetic, not a machine's
 clocks.
 
+The firmware's data is judged by parse_firmware: the devices are those of
+QEMU's q35, and the addresses, which are the firmware's to choose, are
+followed in the guest's physical memory through the monitor
+(check_firmware_memory). Changed copies of the report must be refused.
+
 The second guest runs the image with one instruction replaced: the store to
 the guard page becomes a load of the stack pointer with an address in that
 page, so the next call overflows the stack. judge_boot must refuse that
 serial output, and the guest must report a double fault from its own stack.
+
+The third guest is started by QEMU with four CPUs and a command line, which
+the kernel must report. (The first guest's firmware gives none.)
 
 A guest that does not print its line within TIMEOUT_SECONDS, or that QEMU
 ends (-no-reboot: a triple fault), fails the lane.
@@ -42,6 +51,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from qemu_vcpu_lease import QEMU, lease
@@ -79,6 +89,21 @@ CLOCK_LOW = 0.95
 CLOCK_HIGH = 1.25
 # Where the kernel maps the local APIC's page.
 LAPIC_ADDRESS = 0xFFFFFFFFFEE00000
+MEMORY_MIB = 256
+# What the firmware keeps of the guest's memory is less than this.
+FIRMWARE_MIB = 32
+COMMAND_LINE_CPUS = 4
+COMMAND_LINE = "takibi.test=1 console=ttyS0,115200"
+HEX = "([0-9a-f]{16})"
+MEMORY_LINE = re.compile(f"takibi amd64: memory {HEX} bytes {HEX}")
+REGIONS_LINE = re.compile(r"takibi amd64: memory regions (\d+) of (\d+), bytes "
+                          r"(\d+), other descriptors \d+")
+IMAGE_LINE = re.compile(f"takibi amd64: image {HEX} bytes {HEX} reserved")
+RSDP_LINE = re.compile(f"takibi amd64: acpi rsdp at {HEX}")
+TABLE_LINE = re.compile(f"takibi amd64: acpi (.{{4}}) at {HEX} (read|skipped)")
+XSDT_LINE = re.compile(f"takibi amd64: walked the xsdt at {HEX}")
+DSDT_LINE = re.compile(f"takibi amd64: dsdt at {HEX}")
+TABLES_READ = ["APIC", "FACP", "HPET", "MCFG"]
 REPORT = re.compile(r"takibi amd64: trap, vector (\d+) error ([0-9a-f]{16})"
                     r" rip ([0-9a-f]{16}) rsp ([0-9a-f]{16})"
                     r"(?: address ([0-9a-f]{16}))?")
@@ -130,18 +155,137 @@ def stack_of(sym: dict[str, int], name: str) -> tuple[int, int]:
             sym[f"amd64_{name}_stack_top"])
 
 
+def split_firmware(lines: list[str]) -> tuple[list[str], list[str]]:
+    """LINES without the report of the firmware's data, and that report: it
+    stands between the second and third of BOOT_LINES."""
+    first = [pattern.pattern for pattern in BOOT_LINES[:3]]
+    if lines[:2] != first[:2] or first[2] not in lines:
+        return lines, []
+    end = lines.index(first[2])
+    return lines[:2] + lines[end:], lines[2:end]
+
+
+@dataclass
+class Firmware:
+    """The addresses the kernel reported of the firmware's data."""
+    regions: list[tuple[int, int]]
+    image: tuple[int, int]
+    rsdp: int
+    tables: list[tuple[str, int]]
+    xsdt: int
+    dsdt: int
+
+
+def machine_lines(cpus: int) -> list[str]:
+    """What the ACPI tables of QEMU's q35 under OVMF say, before the DSDT."""
+    return [f"takibi amd64: {line}" for line in (
+        *(f"cpu apic id {n}" for n in range(cpus)),
+        f"cpus {cpus} of {cpus}",
+        "local apic at 00000000fee00000, 8259 present",
+        "io apic id 0 at 00000000fec00000 first line 0",
+        "io apics 1 of 1",
+        "irq 0 to line 2 high edge",
+        "irq 5 to line 5 high level",
+        "irq 9 to line 9 high level",
+        "irq 10 to line 10 high level",
+        "irq 11 to line 11 high level",
+        "pci segment 0 buses 0 to 255 at 00000000e0000000",
+        "pci windows 1 of 1")]
+
+
+REGISTER_LINES = [f"takibi amd64: {line}" for line in (
+    "pm1a control port 0000000000000604",
+    "pm1b control absent",
+    "reset port 0000000000000cf9",
+    "reset value 15",
+    "hpet at 00000000fed00000")]
+
+
+def parse_firmware(lines: list[str], cpus: int,
+                   command_line: str | None) -> Firmware:
+    """The report of the firmware's data, or LaneError."""
+    rest = list(lines)
+
+    def take(pattern: re.Pattern[str], what: str) -> re.Match[str]:
+        match = pattern.fullmatch(rest[0]) if rest else None
+        if not match:
+            raise LaneError(f"no {what}: {rest[:1]}")
+        del rest[0]
+        return match
+
+    def expect(wanted: list[str]) -> None:
+        if rest[:len(wanted)] != wanted:
+            raise LaneError(f"not {wanted}: {rest[:len(wanted)]}")
+        del rest[:len(wanted)]
+
+    regions = []
+    while rest and MEMORY_LINE.fullmatch(rest[0]):
+        match = take(MEMORY_LINE, "memory region")
+        regions.append((int(match[1], 16), int(match[2], 16)))
+    stated = take(REGIONS_LINE, "region count")
+    total = sum(size for _, size in regions)
+    if (int(stated[1]), int(stated[2]), int(stated[3])) != (
+            len(regions), len(regions), total):
+        raise LaneError(f"{len(regions)} regions of {total} bytes, but "
+                        f"{stated[0]!r}")
+    past = PAGE
+    for base, size in regions:
+        if base % PAGE or size % PAGE or not size or base < past:
+            raise LaneError(f"a bad or unsorted region {base:#x}+{size:#x}")
+        past = base + size
+    if past > MEMORY_MIB << 20 or total < (MEMORY_MIB - FIRMWARE_MIB) << 20:
+        raise LaneError(f"{total} bytes up to {past:#x} of a guest of "
+                        f"{MEMORY_MIB} MiB")
+
+    def usable(address: int) -> bool:
+        return any(base <= address < base + size for base, size in regions)
+
+    match = take(IMAGE_LINE, "image range")
+    image = (int(match[1], 16), int(match[2], 16))
+    if not any(base <= image[0] and image[0] + image[1] <= base + size
+               for base, size in regions):
+        raise LaneError(f"the image is in no usable region: {match[0]!r}")
+    expect([f"takibi amd64: command line: {command_line}"
+            if command_line is not None
+            else "takibi amd64: no command line"])
+    rsdp = int(take(RSDP_LINE, "RSDP")[1], 16)
+    tables, read = [], []
+    while rest and TABLE_LINE.fullmatch(rest[0]):
+        match = take(TABLE_LINE, "table")
+        tables.append((match[1], int(match[2], 16)))
+        if match[3] == "read":
+            read.append(match[1])
+    if sorted(read) != TABLES_READ:
+        raise LaneError(f"the tables read are {read}, not {TABLES_READ}")
+    xsdt = int(take(XSDT_LINE, "walked XSDT")[1], 16)
+    expect(machine_lines(cpus))
+    dsdt = int(take(DSDT_LINE, "DSDT")[1], 16)
+    expect(REGISTER_LINES)
+    if rest:
+        raise LaneError(f"unexpected lines {rest}")
+    for address in (rsdp, xsdt, dsdt, *(address for _, address in tables)):
+        if usable(address):
+            raise LaneError(f"ACPI data at {address:#x}, in usable memory")
+    return Firmware(regions, image, rsdp, tables, xsdt, dsdt)
+
+
 def boot_printed(lines: list[str]) -> bool:
     """Whether LINES begin with the whole boot."""
     return len(lines) >= len(BOOT_LINES) and all(
         pattern.fullmatch(line) for pattern, line in zip(BOOT_LINES, lines))
 
 
-def judge_boot(serial: bytes, sym: dict[str, int]) -> str | None:
+def judge_boot(serial: bytes, sym: dict[str, int], cpus: int = 1,
+               command_line: str | None = None) -> str | None:
     """Why the boot did not reach its end, or None."""
-    lines = our_lines(serial)
+    lines, firmware = split_firmware(our_lines(serial))
     if len(lines) != len(BOOT_LINES) + 2 or not boot_printed(lines) \
             or lines[-1] != LAST_LINE:
         return f"the boot lines are {lines}"
+    try:
+        parse_firmware(firmware, cpus, command_line)
+    except LaneError as error:
+        return f"the firmware's data: {error}"
     return report(lines[len(BOOT_LINES)], 14, 2, sym, stack_of(sym, "boot"),
                   sym["amd64_boot_stack_guard"])
 
@@ -149,7 +293,7 @@ def judge_boot(serial: bytes, sym: dict[str, int]) -> str | None:
 def judge_clock(serial: bytes, host_seconds: float) -> str | None:
     """Why the kernel's clock does not agree with the TSC and with
     HOST_SECONDS, the time this runner saw between the two timing lines."""
-    lines = our_lines(serial)
+    lines = split_firmware(our_lines(serial))[0]
     rates = BOOT_LINES[4].fullmatch(lines[4])
     timed = TIMING_REPORT.fullmatch(lines[7])
     assert rates and timed, "judge_boot matched these lines"
@@ -167,6 +311,94 @@ def judge_clock(serial: bytes, host_seconds: float) -> str | None:
         return (f"this runner saw {host_seconds:.3f} s where the clock says "
                 f"{clock / 1e9:.3f} s")
     return None
+
+
+def check_firmware_controls(serial: bytes, sym: dict[str, int], cpus: int,
+                            command_line: str | None) -> None:
+    """judge_boot refuses these changes of a report it took."""
+    text = serial.decode("latin-1")
+    first = MEMORY_LINE.search(text)
+    assert first, "judge_boot matched a memory line"
+    changes = {
+        "a region listed twice": (first[0], f"{first[0]}\r\n{first[0]}"),
+        "a CPU missing": ("takibi amd64: cpu apic id 0\r\n", ""),
+        "a table not read": (" read\r\n", " skipped\r\n"),
+        "another command line": (
+            ("command line: " + command_line, "command line: x")
+            if command_line is not None
+            else ("no command line", "command line: x")),
+    }
+    for name, (old, new) in changes.items():
+        if old not in text:
+            raise LaneError(f"control {name!r}: nothing to change")
+        changed = text.replace(old, new, 1).encode("latin-1")
+        if judge_boot(changed, sym, cpus, command_line) is None:
+            raise LaneError(f"the boot judge passed {name}")
+
+
+def physical_bytes(guest: "Guest", address: int, count: int) -> bytes:
+    """COUNT bytes of the guest's physical memory."""
+    listing = guest.monitor(f"xp /{count}bx {address:#x}")
+    found = bytes(int(value, 16) for line in listing.splitlines()
+                  for value in re.findall(r"0x([0-9a-f]{2})\b",
+                                          line.partition(":")[2]))
+    if len(found) != count:
+        raise LaneError(f"`xp` answered {listing!r}")
+    return found
+
+
+def check_table_addresses(guest: "Guest", firmware: Firmware) -> None:
+    """The guest's memory holds at the reported addresses what they were
+    reported as, and the XSDT names the reported tables and no other."""
+    rsdp = physical_bytes(guest, firmware.rsdp, 36)
+    if rsdp[:8] != b"RSD PTR ":
+        raise LaneError(f"no RSDP at {firmware.rsdp:#x}: {rsdp[:8]!r}")
+    if struct.unpack_from("<Q", rsdp, 24)[0] != firmware.xsdt:
+        raise LaneError(f"the RSDP does not name the XSDT {firmware.xsdt:#x}")
+    header = physical_bytes(guest, firmware.xsdt, 36)
+    length = struct.unpack_from("<I", header, 4)[0]
+    if header[:4] != b"XSDT" or not 36 < length <= PAGE:
+        raise LaneError(f"no XSDT at {firmware.xsdt:#x}: {header[:8]!r}")
+    body = physical_bytes(guest, firmware.xsdt + 36, length - 36)
+    named = [value for value, in struct.iter_unpack("<Q", body)]
+    if named != [address for _, address in firmware.tables]:
+        raise LaneError(f"the XSDT names {[hex(a) for a in named]}, the "
+                        f"kernel reported {firmware.tables}")
+    for signature, address in (*firmware.tables, ("DSDT", firmware.dsdt)):
+        found = physical_bytes(guest, address, 4)
+        if found != signature.encode("latin-1"):
+            raise LaneError(f"{found!r} at {address:#x}, not {signature}")
+
+
+def check_image_range(listing: str, firmware: Firmware,
+                      sym: dict[str, int]) -> None:
+    """The reserved range is where the image's pages are."""
+    base = sym["amd64_image_base"]
+    text = sym["amd64_text_start"]
+    match = re.search(f"^{text:016x}: {HEX} ", listing, re.MULTILINE)
+    if not match:
+        raise LaneError("`info tlb` does not list the first page of text")
+    found = (int(match[1], 16) - (text - base), sym["amd64_image_end"] - base)
+    if firmware.image != found:
+        raise LaneError(f"the image is at {found[0]:#x}+{found[1]:#x}, the "
+                        f"kernel reserved {firmware.image[0]:#x}+"
+                        f"{firmware.image[1]:#x}")
+
+
+def check_firmware_memory(guest: "Guest", serial: bytes, listing: str,
+                          sym: dict[str, int], cpus: int,
+                          command_line: str | None) -> None:
+    firmware = parse_firmware(split_firmware(our_lines(serial))[1], cpus,
+                              command_line)
+    check_image_range(listing, firmware, sym)
+    check_table_addresses(guest, firmware)
+    # The reading of the memory refuses a wrong address.
+    wrong = replace(firmware, dsdt=firmware.dsdt + 8)
+    try:
+        check_table_addresses(guest, wrong)
+    except LaneError:
+        return
+    raise LaneError("a wrong DSDT address passed the memory check")
 
 
 def expected_pages(sym: dict[str, int]) -> dict[int, tuple[bool, bool]]:
@@ -233,24 +465,36 @@ def check_handler_stack(registers: str, sym: dict[str, int],
 
 
 class Guest:
-    def __init__(self, work: Path, image: bytes, log: Path) -> None:
-        boot = work / "disk" / "EFI" / "BOOT"
-        boot.mkdir(parents=True)
+    """The image on a disk the firmware boots, or with COMMAND_LINE handed to
+    it by QEMU."""
+
+    def __init__(self, work: Path, image: bytes, log: Path, cpus: int = 1,
+                 command_line: str | None = None) -> None:
         # When this runner first saw each line it is asked to time.
         self.seen: dict[str, float] = {}
-        (boot / "BOOTX64.EFI").write_bytes(image)
+        if command_line is None:
+            boot = work / "disk" / "EFI" / "BOOT"
+            boot.mkdir(parents=True)
+            (boot / "BOOTX64.EFI").write_bytes(image)
+            source = ["-drive",
+                      f"if=none,id=disk,format=raw,readonly=on,file=fat:{work}/disk",
+                      "-device", "virtio-blk-pci,drive=disk"]
+        else:
+            (work / "takibi.efi").write_bytes(image)
+            source = ["-kernel", str(work / "takibi.efi"),
+                      "-append", command_line]
         self.log = log
         log.unlink(missing_ok=True)
         monitor = str(work / "qmp")
         self.process = subprocess.Popen(
             [QEMU, "-machine", "q35", "-cpu", "qemu64,+smep,+smap",
-             "-m", "256", "-display", "none", "-monitor", "none",
+             "-smp", str(cpus),
+             "-m", str(MEMORY_MIB), "-display", "none", "-monitor", "none",
              "-nic", "none", "-no-reboot", "-serial", f"file:{log}",
              "-qmp", f"unix:{monitor},server,nowait",
              "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={FIRMWARE}",
              "-drive", f"if=pflash,format=raw,unit=1,readonly=on,file={VARIABLES}",
-             "-drive", f"if=none,id=disk,format=raw,readonly=on,file=fat:{work}/disk",
-             "-device", "virtio-blk-pci,drive=disk"],
+             *source],
             stdin=subprocess.DEVNULL,
             env={**os.environ, "TAKIBI_QEMU_ARCH": "x86_64"})
         self.monitor_path = monitor
@@ -342,14 +586,18 @@ def run_boot(work: Path, image: bytes, sym: dict[str, int],
             guest.serial(), guest.seen["end"] - guest.seen["begin"])
         if problem:
             raise LaneError(problem)
-        print(f"amd64-boot-qemu: {our_lines(guest.serial())[4]}")
-        print(f"amd64-boot-qemu: {our_lines(guest.serial())[7]}, runner "
+        lines = split_firmware(our_lines(guest.serial()))[0]
+        print(f"amd64-boot-qemu: {lines[4]}")
+        print(f"amd64-boot-qemu: {lines[7]}, runner "
               f"{guest.seen['end'] - guest.seen['begin']:.3f} s")
+        check_firmware_controls(guest.serial(), sym, 1, None)
         check_control_registers(guest.monitor("info registers"))
-        check_tables(guest.monitor("info tlb"), sym)
+        listing = guest.monitor("info tlb")
+        check_tables(listing, sym)
+        check_firmware_memory(guest, guest.serial(), listing, sym, 1, None)
         guest.command("inject-nmi")
         guest.await_reports(2)
-        lines = our_lines(guest.serial())
+        lines = split_firmware(our_lines(guest.serial()))[0]
         problem = (report(lines[-2], 2, 0, sym, stack_of(sym, "boot"))
                    if len(lines) == len(BOOT_LINES) + 4
                    else f"after the NMI: {lines}")
@@ -368,7 +616,7 @@ def run_overflow(work: Path, image: bytes, sym: dict[str, int],
         if judge_boot(guest.serial(), sym) is None:
             raise LaneError("the boot judge passed the planted stack overflow")
         guard = sym["amd64_boot_stack_guard"]
-        lines = our_lines(guest.serial())
+        lines = split_firmware(our_lines(guest.serial()))[0]
         problem = (report(lines[-2], 8, 0, sym, (guard, guard + PAGE - 1))
                    if len(lines) == len(BOOT_LINES) + 2
                    and boot_printed(lines)
@@ -381,12 +629,30 @@ def run_overflow(work: Path, image: bytes, sym: dict[str, int],
         guest.stop()
 
 
+def run_command_line(work: Path, image: bytes, sym: dict[str, int],
+                     log: Path) -> None:
+    guest = Guest(work, image, log, COMMAND_LINE_CPUS, COMMAND_LINE)
+    try:
+        guest.await_reports(1)
+        problem = judge_boot(guest.serial(), sym, COMMAND_LINE_CPUS,
+                             COMMAND_LINE)
+        if problem:
+            raise LaneError(problem)
+        check_firmware_controls(guest.serial(), sym, COMMAND_LINE_CPUS,
+                                COMMAND_LINE)
+        check_firmware_memory(guest, guest.serial(),
+                              guest.monitor("info tlb"), sym,
+                              COMMAND_LINE_CPUS, COMMAND_LINE)
+    finally:
+        guest.stop()
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print("usage: run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi>",
               file=sys.stderr)
         return 2
-    lease(1)
+    lease(COMMAND_LINE_CPUS)
     missing = [str(path) for path in (FIRMWARE, VARIABLES)
                if not path.is_file()]
     if missing:
@@ -396,7 +662,8 @@ def main(argv: list[str]) -> int:
     sym = symbols(argv[1])
     image = Path(argv[2]).read_bytes()
     logs = Path(argv[2]).parent
-    for name, run in (("boot", run_boot), ("overflow", run_overflow)):
+    for name, run in (("boot", run_boot), ("overflow", run_overflow),
+                      ("command-line", run_command_line)):
         log = logs / f"qemu-{name}.serial.log"
         with tempfile.TemporaryDirectory(prefix="takibi-amd64-") as work:
             try:
@@ -405,7 +672,8 @@ def main(argv: list[str]) -> int:
                 print(f"FAIL amd64-boot-qemu: {name} guest: {error} "
                       f"(serial log {log})", file=sys.stderr)
                 return 1
-    print("PASS amd64-boot-qemu: UEFI boot, timer ticks and the clock against "
+    print("PASS amd64-boot-qemu: UEFI boot, memory map, command line and ACPI "
+          "tables of q35 with 1 and 4 CPUs, timer ticks and the clock against "
           "the TSC and the host, deliberate fault, page tables and "
           "control registers, NMI, and a planted stack overflow reported as a "
           "double fault and refused as a boot")
