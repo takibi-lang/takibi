@@ -322,12 +322,12 @@ IMAGE_OBJECTS = ("main.o.facts", "main.debug.o.facts", "main-production.o.facts"
 def build_depfiles(build: Path = KERNEL_DIR / "build") -> tuple[list[Path], list[Path]]:
     """(kernel image depfiles, every other kernel object's depfile)."""
     for required in ("rpi5/main.o.facts", "qemu/main.o.facts",
-                     "rpi5/user_payload_tkb.o.facts"):
+                     "amd64/main.o.facts", "rpi5/user_payload_tkb.o.facts"):
         if not (build / required / "deps.d").exists():
             sys.exit(f"error: {build / required}/deps.d does not exist -- "
                      "run `make kernelbuild` first")
     images, others = [], []
-    for platform in ("rpi5", "qemu"):
+    for platform in ("rpi5", "qemu", "amd64"):
         for depfile in sorted((build / platform).glob("*.o.facts/deps.d")):
             kind = images if depfile.parent.name in IMAGE_OBJECTS else others
             kind.append(depfile)
@@ -396,9 +396,9 @@ def string_casts(text: str) -> list[int]:
 
 
 def check_string_casts_main(args: list[str]) -> int:
-    if len(args) != 2 or args[0] not in ("qemu", "rpi5"):
-        sys.exit("usage: measure_trusted_base.py --check-string-casts qemu|rpi5 "
-                 "PRODUCTION_DEPFILE")
+    if len(args) != 2 or args[0] not in ("qemu", "rpi5", "amd64"):
+        sys.exit("usage: measure_trusted_base.py --check-string-casts "
+                 "qemu|rpi5|amd64 PRODUCTION_DEPFILE")
     target, depfile = args[0], Path(args[1])
     compiled = sorted(
         Path(name).relative_to(REPO_ROOT).as_posix()

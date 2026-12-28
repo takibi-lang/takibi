@@ -22,7 +22,11 @@ source-signatures.tsv beside the depfile, says which file defines one, so a
 function added to such a file is refused instead of never being checked. The
 controls at the end of each run plant such a function and require the refusal.
 
-Usage: buildcheck_kernel_unused_coverage.py qemu|rpi5 DEPFILE
+The AMD64 boot image (#2778) is a third target: its own list is
+KERNEL_UNUSED_CHECKED_AMD64, and a file it shares with the arm64 kernels
+(kernel/printk/number.tkb) is checked there.
+
+Usage: buildcheck_kernel_unused_coverage.py qemu|rpi5|amd64 DEPFILE
 """
 
 import re
@@ -32,6 +36,8 @@ from pathlib import Path
 from pass_line import report_pass
 
 ROOT = Path(__file__).resolve().parent.parent
+# target -> the other targets whose own list may check a file it compiles.
+OTHERS = {"qemu": ("rpi5",), "rpi5": ("qemu",), "amd64": ("qemu", "rpi5")}
 
 
 def makefile_list(makefile: str, name: str) -> set[str]:
@@ -110,15 +116,21 @@ def controls(target: str, units: set[str], lists: dict[str, set[str]],
 
 
 def main() -> int:
-    if len(sys.argv) != 3 or sys.argv[1] not in ("qemu", "rpi5"):
+    if len(sys.argv) != 3 or sys.argv[1] not in OTHERS:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
     target = sys.argv[1]
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-    other = "rpi5" if target == "qemu" else "qemu"
-    checked = (makefile_list(makefile, "KERNEL_UNUSED_CHECKED") |
-               makefile_list(makefile, f"KERNEL_UNUSED_CHECKED_{target.upper()}"))
-    elsewhere = makefile_list(makefile, f"KERNEL_UNUSED_CHECKED_{other.upper()}")
+    checked = makefile_list(makefile, f"KERNEL_UNUSED_CHECKED_{target.upper()}")
+    elsewhere = set()
+    for other in OTHERS[target]:
+        elsewhere |= makefile_list(makefile, f"KERNEL_UNUSED_CHECKED_{other.upper()}")
+    shared = makefile_list(makefile, "KERNEL_UNUSED_CHECKED")
+    # KERNEL_UNUSED_CHECKED is passed to both arm64 compiles, not to AMD64's.
+    if target == "amd64":
+        elsewhere |= shared
+    else:
+        checked |= shared
     exempt = makefile_list(makefile, "KERNEL_UNUSED_EXEMPT")
     no_functions = makefile_list(makefile, "KERNEL_UNUSED_NO_FUNCTIONS")
     depfile = Path(sys.argv[2])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controls for check_lane_kernel_prereqs.py (#645's land failure, #788)."""
+"""Controls for check_lane_kernel_prereqs.py (#645's land failure, #788, #2790)."""
 
 from check_lane_kernel_prereqs import MAKEFILE, problems
 from pass_line import CaseCount, report_pass
@@ -21,6 +21,10 @@ def main() -> int:
         # The #1343 shapes.
         "lane on a private build target": ".PHONY: zzcheck\nzzcheck: _kernelbuild-qemu\n\ttrue\n",
         "shared recipe temporary": "zz.o:\n\ttouch $@.tmp\n",
+        # The #2790 shapes: empty when make reads the rule.
+        "late prerequisite": "zz.o: $(ZZ_LATE)\n\ttrue\nZZ_LATE := x\n",
+        "late continued prerequisite": "zz.o: a \\\n\t$(ZZ_LATE)\nZZ_LATE = x\n",
+        "late target": "$(ZZ_LATE): a\n\ttrue\nZZ_LATE := x\n",
     }
     for name, rule in failing.items():
         cases.note()
@@ -29,6 +33,8 @@ def main() -> int:
         "private inner target": ".PHONY: _zzbuild\n_zzbuild: $(KERNEL_RPI5_MAIN_O)\n",
         "per-process temporary": "zz.o:\n\ttouch $@.$(MAKE_PID).tmp\n",
         "file rule": "zz.o: $(KERNEL_RPI5_MAIN_O)\n\ttrue\n",
+        "variable defined first": "ZZ_EARLY := x\nzz.o: $(ZZ_EARLY)\n\ttrue\n",
+        "late variable in a recipe": "zz.o:\n\techo $(ZZ_LATE)\nZZ_LATE := x\n",
         "order-only prerequisite": ".PHONY: zzcheck\nzzcheck: build | $(KERNEL_BUILD_DIR)\n\ttrue\n",
     }
     for name, rule in passing.items():

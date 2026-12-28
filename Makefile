@@ -450,9 +450,6 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # - drivers/pci/, lib/device_mmio.tkb and arch/amd64/: the #2701 PCI, MSI and
 #   I/O APIC code, with no kernel caller until the x86 boot (#2671);
 #   linux_user/pci and linux_user/ioapic drive them;
-# - arch/amd64/kernel/descriptors.tkb, cpu_control.tkb and mm/page_table.tkb:
-#   the #2671 tables, with no kernel caller in a kernel this list checks;
-#   linux_user/amd64_tables drives them;
 # - drivers/virtio_pci_transport.tkb: the #2673 virtio-pci transport, with no
 #   kernel caller until the x86 boot (#2671); linux_user/virtio_pci drives it
 #   with the block driver;
@@ -522,9 +519,6 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/arch/amd64/kernel/ioapic.tkb \
 	kernel/arch/amd64/kernel/irq_line_id.tkb \
 	kernel/arch/amd64/kernel/msi_message.tkb \
-	kernel/arch/amd64/kernel/descriptors.tkb \
-	kernel/arch/amd64/kernel/cpu_control.tkb \
-	kernel/arch/amd64/mm/page_table.tkb \
 	kernel/tests/rpi5/gem_tx/fixture.tkb \
 	kernel/tests/rpi5/gem_tx/irq_fixture.tkb \
 	kernel/tests/qemu/invariant_stop/fixture.tkb \
@@ -1463,6 +1457,10 @@ RPI5_CPU    := cortex-a76
 KERNEL_DIR              := kernel
 KERNEL_FDT_TKB          := $(KERNEL_DIR)/boot/fdt.tkb
 KERNEL_FDT_BOOT_TKB     := $(KERNEL_DIR)/platform/fdt_boot.tkb
+# The AMD64 boot image's compile. Named here, before the rules that depend
+# on it: a rule header expands where it is read (#2790).
+KERNEL_AMD64_BUILD_DIR := $(KERNEL_DIR)/build/amd64
+KERNEL_AMD64_BOOT_O := $(KERNEL_AMD64_BUILD_DIR)/main.o
 KERNEL_BUILD_DIR        := $(KERNEL_DIR)/build/rpi5
 KERNEL_RPI5_ENTRY_S     := $(KERNEL_DIR)/arch/arm64/boot/entry.S
 KERNEL_RPI5_ENTRY_O     := $(KERNEL_BUILD_DIR)/entry.o
@@ -2565,8 +2563,10 @@ $(KERNEL_HANG_CORE_ELF): $(KERNEL_HANG_CORE_O)
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
+KERNEL_VIRTIO_BLK_TKB     := $(KERNEL_DIR)/drivers/block/virtio_blk.tkb
+
 $(KERNEL_RPI5_MAIN_O): $(KERNEL_RPI5_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(KERNEL_FREELIST_TKB) $(KERNEL_SLOTMAP_TKB) $(KERNEL_REFCOUNT_SLOTMAP_TKB) $(KERNEL_PAGE_TKB) $(KERNEL_ADDRESS_SPACE_TKB) $(KERNEL_USER_MEMORY_TKB) $(KERNEL_PROCESS_IMAGE_TKB) $(KERNEL_PROCESS_TKB) $(KERNEL_SYSCALL_TKB) $(KERNEL_ELF64_TKB) $(KERNEL_MEMORY_BLOCK_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_EXT2_TKB) $(KERNEL_EXT2_MUTATION_LOCK_TKB) $(KERNEL_EXT2_MUTATION_PROBE_TKB) $(KERNEL_LOG_TKB) $(KERNEL_RPI5_MMU_TKB) $(KERNEL_RPI5_ASID_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_USER_EXTERN) $(KERNEL_RPI5_BOOT_EXTERN) $(KERNEL_RPI5_FPSIMD_EXTERN) $(KERNEL_PMU_EXTERN) $(KERNEL_CACHE_GEOMETRY_EXTERN) $(KERNEL_EXT2_TKZ) $(KERNEL_LZ4_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_USB_XHCI_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_NETCONFIG_TKB) $(KERNEL_ARP_TKB) $(KERNEL_CHECKSUM_TKB) $(KERNEL_ICMP_TKB) $(KERNEL_WIRE_TKB) $(KERNEL_TCP_TKB) $(KERNEL_SOCKET_CAP_TKB) $(KERNEL_FDT_BOOT_TKB) $(KERNEL_FDT_TKB) \
-    $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_INTC_TKB) $(KERNEL_RPI5_TIMER_IRQ_TKB) $(KERNEL_RPI5_TIMER_TKB) $(KERNEL_RPI5_EXC_EVIDENCE_TKB) $(KERNEL_RPI5_VECTOR_TABLE_TKB) $(KERNEL_RPI5_EXC_FRAME_TKB) $(TAKIBI) Makefile scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/allowed_callers.tsv scripts/call_graph_table.py | $(KERNEL_BUILD_DIR)
+    $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_INTC_TKB) $(KERNEL_RPI5_TIMER_IRQ_TKB) $(KERNEL_RPI5_TIMER_TKB) $(KERNEL_RPI5_EXC_EVIDENCE_TKB) $(KERNEL_RPI5_VECTOR_TABLE_TKB) $(KERNEL_RPI5_EXC_FRAME_TKB) $(TAKIBI) Makefile scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/allowed_callers.tsv scripts/call_graph_table.py $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $< $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_UNUSED_CHECK_RPI5) $(DIAGNOSTIC_EVENT_IDS_POLICY) --kernel-allowed-callers scripts/allowed_callers.tsv --check-ext2-release-log --facts $@.facts --require-ir -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py rpi5 $@.facts/deps.d
@@ -2628,12 +2628,13 @@ $(KERNEL_RPI5_PRODUCTION_SHELL_ELF): $(KERNEL_RPI5_PRODUCTION_ELF) $(KERNEL_EXT2
 # External RPi5 inspection uses the same code and load addresses as the
 # ordinary image, with DWARF added only to the host ELF. Depending on main.o
 # gives this second compile its complete depfile-backed source boundary.
-$(KERNEL_RPI5_MAIN_DEBUG_O): $(KERNEL_RPI5_MAIN_O) scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/call_graph_table.py
+$(KERNEL_RPI5_MAIN_DEBUG_O): $(KERNEL_RPI5_MAIN_O) scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/call_graph_table.py $(KERNEL_RAW_DEREF_DEPS)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $(KERNEL_RPI5_MAIN_TKB) $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_UNUSED_CHECK_RPI5) $(DIAGNOSTIC_EVENT_IDS_POLICY) -g --facts $@.facts -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py rpi5 $@.facts/deps.d
 	python3 scripts/buildcheck_frame_size.py $@
 	python3 scripts/buildcheck_stack_depth.py $@
+	python3 scripts/measure_trusted_base.py --check-raw-deref rpi5 $@.facts/rawderef.tsv $@.facts/deps.d
 
 -include $(KERNEL_RPI5_MAIN_DEBUG_O).facts/deps.d
 
@@ -2701,7 +2702,6 @@ KERNEL_QEMU_INTC_TKB     := $(KERNEL_DIR)/platform/qemu/intc.tkb
 KERNEL_QEMU_TIMER_IRQ_TKB := $(KERNEL_DIR)/platform/qemu/timer_irq.tkb
 KERNEL_QEMU_MMU_LAYOUT_TKB := $(KERNEL_DIR)/platform/qemu/mmu_layout.tkb
 KERNEL_QEMU_VIRTIO_NET_TKB := $(KERNEL_DIR)/drivers/net/virtio_net.tkb
-KERNEL_VIRTIO_BLK_TKB     := $(KERNEL_DIR)/drivers/block/virtio_blk.tkb
 # GitHub issue #561: where every lane writes its capture. One name, so a
 # caller that must keep several runs apart -- scripts/repeat_kernel_lane.sh,
 # which takes an arbitrary command and cannot know which lanes it will reach
@@ -2764,7 +2764,7 @@ $(KERNEL_QEMU_CACHE_GEOMETRY_O): $(KERNEL_CACHE_GEOMETRY_S) | $(KERNEL_QEMU_BUIL
 # platform_* name kernel/platform/qemu/'s own files already define, and a
 # duplicate top-level definition is a compile error by design.
 $(KERNEL_QEMU_MAIN_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(KERNEL_FREELIST_TKB) $(KERNEL_SLOTMAP_TKB) $(KERNEL_REFCOUNT_SLOTMAP_TKB) $(KERNEL_PAGE_TKB) $(KERNEL_ADDRESS_SPACE_TKB) $(KERNEL_USER_MEMORY_TKB) $(KERNEL_PROCESS_IMAGE_TKB) $(KERNEL_PROCESS_TKB) $(KERNEL_SYSCALL_TKB) $(KERNEL_ELF64_TKB) $(KERNEL_MEMORY_BLOCK_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_EXT2_TKB) $(KERNEL_EXT2_MUTATION_LOCK_TKB) $(KERNEL_EXT2_MUTATION_PROBE_TKB) $(KERNEL_LOG_TKB) $(KERNEL_RPI5_MMU_TKB) $(KERNEL_RPI5_ASID_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_RPI5_USER_EXTERN) $(KERNEL_RPI5_BOOT_EXTERN) $(KERNEL_RPI5_FPSIMD_EXTERN) $(KERNEL_PMU_EXTERN) $(KERNEL_CACHE_GEOMETRY_EXTERN) $(KERNEL_EXT2_IMAGE) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_NETCONFIG_TKB) $(KERNEL_ARP_TKB) $(KERNEL_CHECKSUM_TKB) $(KERNEL_ICMP_TKB) $(KERNEL_WIRE_TKB) $(KERNEL_TCP_TKB) $(KERNEL_SOCKET_CAP_TKB) $(KERNEL_FDT_BOOT_TKB) $(KERNEL_FDT_TKB) \
-    $(KERNEL_QEMU_UART_TKB) $(KERNEL_QEMU_INTC_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_RPI5_TIMER_TKB) $(KERNEL_RPI5_EXC_EVIDENCE_TKB) $(KERNEL_RPI5_VECTOR_TABLE_TKB) $(KERNEL_RPI5_EXC_FRAME_TKB) $(TAKIBI) Makefile scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/allowed_callers.tsv scripts/call_graph_table.py | $(KERNEL_QEMU_BUILD_DIR)
+    $(KERNEL_QEMU_UART_TKB) $(KERNEL_QEMU_INTC_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_RPI5_TIMER_TKB) $(KERNEL_RPI5_EXC_EVIDENCE_TKB) $(KERNEL_RPI5_VECTOR_TABLE_TKB) $(KERNEL_RPI5_EXC_FRAME_TKB) $(TAKIBI) Makefile scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/allowed_callers.tsv scripts/call_graph_table.py $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_QEMU_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_FDT_BOOT_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $< $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_UNUSED_CHECK_QEMU) $(DIAGNOSTIC_EVENT_IDS_POLICY) --kernel-allowed-callers scripts/allowed_callers.tsv --check-ext2-release-log --facts $@.facts --require-ir -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py qemu $@.facts/deps.d
@@ -2779,9 +2779,10 @@ $(KERNEL_QEMU_MAIN_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(
 
 # Issue #587 negative control: the same QEMU source closure, with only the
 # NetRx scan moved before its process-run lock in the generated overlay.
-$(KERNEL_QEMU_NET_WAKE_CONTROL_O): $(KERNEL_QEMU_MAIN_O) $(KERNEL_PROCESS_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_DIR)/kernel/tick.tkb scripts/build_qemu_net_wake_control.py | $(KERNEL_QEMU_BUILD_DIR)
+$(KERNEL_QEMU_NET_WAKE_CONTROL_O): $(KERNEL_QEMU_MAIN_O) $(KERNEL_PROCESS_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_DIR)/kernel/tick.tkb scripts/build_qemu_net_wake_control.py $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_QEMU_BUILD_DIR)
 	python3 scripts/build_qemu_net_wake_control.py . $(KERNEL_QEMU_NET_WAKE_CONTROL_DIR)
 	cd $(KERNEL_QEMU_NET_WAKE_CONTROL_DIR) && $(NICE_HEAVY) $(abspath $(TAKIBI)) kernel/platform/qemu/uart.tkb kernel/platform/rpi5/pcie.tkb kernel/platform/qemu/usb_disk_absent.tkb kernel/platform/qemu/mmu_layout.tkb kernel/boot/fdt.tkb kernel/platform/fdt_boot.tkb kernel/drivers/net/virtio_net.tkb kernel/drivers/block/virtio_blk.tkb kernel/platform/qemu/init.tkb $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_UNUSED_CHECK_QEMU) --facts $(abspath $@).facts -o $(abspath $@)
+	python3 scripts/measure_trusted_base.py --check-raw-deref qemu $@.facts/rawderef.tsv $@.facts/deps.d
 
 # GitHub issue #1802 (slice 4): one armed overlay for the windows in
 # scripts/build_qemu_race_window.py's SHARED_ARMED; a lane selects its window
@@ -2836,6 +2837,8 @@ $(KERNEL_QEMU_ELF): $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_
 	python3 scripts/buildcheck_kernel_same_operand_csel.py $@ 6
 	python3 scripts/buildcheck_kernel_byte_copy.py $@ 0
 
+KERNEL_QEMU_MAIN_DEBUG_O := $(KERNEL_QEMU_BUILD_DIR)/main.debug.o
+
 .PHONY: _kernelbuild-qemu
 # GitHub issue #1210: the debug objects too, so a frame that only the -g
 # build pushes past its budget (#1087, ext2_update_regular_file) fails here
@@ -2876,16 +2879,16 @@ $(KERNEL_DEBUG_METADATA): $(KERNEL_QEMU_MAIN_O)
 # kernelcheck-qemu-debug exercises the same QEMU integration coverage with
 # DWARF enabled. Distinct TCP/UDP ports and artifact directories let both
 # lanes run concurrently under the default parallel make configuration.
-KERNEL_QEMU_MAIN_DEBUG_O := $(KERNEL_QEMU_BUILD_DIR)/main.debug.o
 KERNEL_QEMU_DEBUG_ELF    := $(KERNEL_QEMU_BUILD_DIR)/kernel-debug.elf
 
 $(KERNEL_QEMU_MAIN_DEBUG_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(KERNEL_FREELIST_TKB) $(KERNEL_SLOTMAP_TKB) $(KERNEL_REFCOUNT_SLOTMAP_TKB) $(KERNEL_PAGE_TKB) $(KERNEL_ADDRESS_SPACE_TKB) $(KERNEL_USER_MEMORY_TKB) $(KERNEL_PROCESS_IMAGE_TKB) $(KERNEL_PROCESS_TKB) $(KERNEL_SYSCALL_TKB) $(KERNEL_ELF64_TKB) $(KERNEL_MEMORY_BLOCK_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_EXT2_TKB) $(KERNEL_EXT2_MUTATION_LOCK_TKB) $(KERNEL_EXT2_MUTATION_PROBE_TKB) $(KERNEL_LOG_TKB) $(KERNEL_RPI5_MMU_TKB) $(KERNEL_RPI5_ASID_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_RPI5_USER_EXTERN) $(KERNEL_RPI5_BOOT_EXTERN) $(KERNEL_RPI5_FPSIMD_EXTERN) $(KERNEL_PMU_EXTERN) $(KERNEL_CACHE_GEOMETRY_EXTERN) $(KERNEL_EXT2_IMAGE) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_NETCONFIG_TKB) $(KERNEL_ARP_TKB) $(KERNEL_CHECKSUM_TKB) $(KERNEL_ICMP_TKB) $(KERNEL_WIRE_TKB) $(KERNEL_TCP_TKB) $(KERNEL_SOCKET_CAP_TKB) $(KERNEL_FDT_BOOT_TKB) $(KERNEL_FDT_TKB) \
-    $(KERNEL_QEMU_UART_TKB) $(KERNEL_QEMU_INTC_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_RPI5_TIMER_TKB) $(KERNEL_RPI5_EXC_EVIDENCE_TKB) $(KERNEL_RPI5_VECTOR_TABLE_TKB) $(KERNEL_RPI5_EXC_FRAME_TKB) $(TAKIBI) Makefile scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/call_graph_table.py | $(KERNEL_QEMU_BUILD_DIR)
+    $(KERNEL_QEMU_UART_TKB) $(KERNEL_QEMU_INTC_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_RPI5_TIMER_TKB) $(KERNEL_RPI5_EXC_EVIDENCE_TKB) $(KERNEL_RPI5_VECTOR_TABLE_TKB) $(KERNEL_RPI5_EXC_FRAME_TKB) $(TAKIBI) Makefile scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/call_graph_table.py $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_QEMU_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_FDT_BOOT_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $< $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_UNUSED_CHECK_QEMU) $(DIAGNOSTIC_EVENT_IDS_POLICY) -g --facts $@.facts -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py qemu $@.facts/deps.d
 	python3 scripts/buildcheck_frame_size.py $@
 	python3 scripts/buildcheck_stack_depth.py $@
+	python3 scripts/measure_trusted_base.py --check-raw-deref qemu $@.facts/rawderef.tsv $@.facts/deps.d
 
 # GitHub issue #306: same depfile fix as $(KERNEL_QEMU_MAIN_O)'s own, for
 # this target's own hand-written prerequisite list above.
@@ -3095,12 +3098,14 @@ $(RISCV32_FACTS_STAMP): $(TAKIBI) $(wildcard scripts/run_riscv32_*_qemutest.py) 
 
 ## What the compiler does not judge about the kernels' globals, from their
 ## globals.tsv facts (GitHub issues #1012, #2138, docs/GLOBAL_PROTECTION.md):
-## which one may exist only inside `unsafe`, and that one's boundary.
+## which one may exist only inside `unsafe`, and that one's boundary. The unread
+## globals are judged on the AMD64 boot image too; docs/BUILD_CHECKS.md, "The
+## AMD64 boot image", says why the other script is not.
 GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv $(RISCV32_GLOBAL_TABLES)
 GLOBAL_PROTECTION_STAMP  = $(KERNEL_DIR)/build/global_protection.ok
-$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(RISCV32_FACTS_STAMP) $(wildcard kernel/arch/riscv/*/*.S kernel/tests/riscv32_core/*.S) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
+$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_AMD64_BOOT_O) $(RISCV32_FACTS_STAMP) $(wildcard kernel/arch/riscv/*/*.S kernel/tests/riscv32_core/*.S) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
 	python3 scripts/buildcheck_global_protection.py $(GLOBAL_PROTECTION_TABLES)
-	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES)
+	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES) $(KERNEL_AMD64_BOOT_O).facts/globals.tsv
 	@touch $@
 
 .PHONY: _model-map-restamp model-map-restamp
@@ -3145,12 +3150,12 @@ $(USE_CLOSURE_STAMP): $(USE_CLOSURE_OBJS) scripts/buildcheck_use_closure.py scri
 	@touch $@
 
 ## GitHub issue #2133: every function of both kernels, of their production
-## images and of the EL0 programs lowers to the common IR. The compiles refuse one that does not
+## images, of the EL0 programs and of the AMD64 boot image lowers to the common IR. The compiles refuse one that does not
 ## (--require-ir); this refuses a table that is missing, stale or incomplete.
 ## The production images are checked where they are compiled.
 IR_COVERAGE_STAMP = $(KERNEL_DIR)/build/ir_coverage.ok
-$(IR_COVERAGE_STAMP): $(USE_CLOSURE_OBJS) scripts/buildcheck_ir_coverage.py
-	python3 scripts/buildcheck_ir_coverage.py $(addsuffix .facts,$(USE_CLOSURE_OBJS))
+$(IR_COVERAGE_STAMP): $(USE_CLOSURE_OBJS) $(KERNEL_AMD64_BOOT_O) scripts/buildcheck_ir_coverage.py
+	python3 scripts/buildcheck_ir_coverage.py $(addsuffix .facts,$(USE_CLOSURE_OBJS) $(KERNEL_AMD64_BOOT_O))
 	@touch $@
 
 ## ir-interp-check: every linux_user program in the reference interpreter of the
@@ -3171,8 +3176,8 @@ $(FRAME_API_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_AMD64_B
 	@touch $@
 
 .PHONY: _kernelbuild
-_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _amd64-boot-image _kernel-memory-map-check $(MODEL_MAP_STAMP) $(MODEL_STATE_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(IRQ_WAIT_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP) $(USE_CLOSURE_STAMP) $(IR_COVERAGE_STAMP)
-	python3 scripts/buildcheck_kernel_asm_entries.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv
+_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _amd64-boot-image amd64-entry-image _kernel-memory-map-check $(MODEL_MAP_STAMP) $(MODEL_STATE_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(IRQ_WAIT_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP) $(USE_CLOSURE_STAMP) $(IR_COVERAGE_STAMP)
+	python3 scripts/buildcheck_kernel_asm_entries.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv $(KERNEL_AMD64_BOOT_O).facts/source-signatures.tsv
 	python3 scripts/check_probe_visit_latch.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 	python3 scripts/buildcheck_copyout_caller_inventory.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 	python3 scripts/buildcheck_nmi_entry.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
@@ -4225,20 +4230,35 @@ endif
 # emulator is installed. scripts/check_kernel_compile_flags.py requires
 # confinement and the execution model of this compile.
 AMD64_BOOT_DIR := $(KERNEL_DIR)/arch/amd64/boot
-KERNEL_AMD64_BUILD_DIR := $(KERNEL_DIR)/build/amd64
-KERNEL_AMD64_BOOT_O := $(KERNEL_AMD64_BUILD_DIR)/main.o
 KERNEL_AMD64_BOOT_ENTRY_O := $(KERNEL_AMD64_BUILD_DIR)/efi_entry.o
 KERNEL_AMD64_BOOT_ELF := $(KERNEL_AMD64_BUILD_DIR)/kernel.elf
 KERNEL_AMD64_BOOT_EFI := $(KERNEL_AMD64_BUILD_DIR)/takibi.efi
-KERNEL_AMD64_UNUSED_CHECK = $(foreach f,boot/main boot/fault kernel/com1 kernel/descriptors kernel/cpu_control mm/page_table,--check-unused-file $(KERNEL_DIR)/arch/amd64/$(f).tkb)
+# The files that only this image compiles, checked for unused functions here;
+# scripts/buildcheck_kernel_unused_coverage.py holds the list complete.
+KERNEL_UNUSED_CHECKED_AMD64 := \
+	kernel/arch/amd64/boot/main.tkb \
+	kernel/arch/amd64/boot/fault.tkb \
+	kernel/arch/amd64/kernel/com1.tkb \
+	kernel/arch/amd64/kernel/descriptors.tkb \
+	kernel/arch/amd64/kernel/cpu_control.tkb \
+	kernel/arch/amd64/mm/page_table.tkb
+# The Takibi functions that the AMD64 kernel assembly names, held to the .S
+# files by scripts/buildcheck_kernel_asm_entries.py.
+KERNEL_AMD64_ASM_ENTRIES := amd64_boot_main
+KERNEL_AMD64_UNUSED_CHECK = \
+	$(foreach entry,$(KERNEL_AMD64_ASM_ENTRIES),--external-entry $(entry)) \
+	$(foreach file,$(KERNEL_UNUSED_CHECKED_AMD64),--check-unused-file $(file))
 
 $(KERNEL_AMD64_BUILD_DIR):
 	mkdir -p $@
 
 $(KERNEL_AMD64_BOOT_O): $(AMD64_BOOT_DIR)/main.tkb $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) kernel/RAW_MINT_FILES kernel/EXECUTION_MODEL | $(KERNEL_AMD64_BUILD_DIR)
-	$(NICE_HEAVY) $(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) --external-entry amd64_boot_main $(KERNEL_AMD64_UNUSED_CHECK) --facts $@.facts --require-ir -o $@
+	$(NICE_HEAVY) $(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_AMD64_UNUSED_CHECK) --facts $@.facts --require-ir -o $@
 	$(record_inputs)
+	python3 scripts/buildcheck_kernel_unused_coverage.py amd64 $@.facts/deps.d
+	$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py $@.facts/rangeobl
 	python3 scripts/measure_trusted_base.py --check-raw-deref amd64 $@.facts/rawderef.tsv $@.facts/deps.d
+	python3 scripts/measure_trusted_base.py --check-string-casts amd64 $@.facts/deps.d
 -include $(KERNEL_AMD64_BOOT_O).facts/deps.d
 
 $(KERNEL_AMD64_BOOT_ENTRY_O): $(AMD64_BOOT_DIR)/efi_entry.S | $(KERNEL_AMD64_BUILD_DIR)
@@ -4263,9 +4283,9 @@ amd64-boot-image: build
 # -- test/amd64_entry_image: a freestanding AMD64 image (GitHub issue #2698) --
 # The generated exception_entry and exception_restore on a CPU: it traps from
 # ring 0 and ring 3, returns and prints. amd64-entry-image only builds it:
-# allcheck, CI (langcheck is in cicheck-lang) and allbuild do. With allbuild
-# alone, an image that did not compile could be published (GitHub issue
-# #2781). amd64-entry-qemu runs it and is in no aggregate.
+# every kernelbuild, allcheck, CI (langcheck is in cicheck-lang) and allbuild
+# do. With allbuild alone, an image that did not compile could be published
+# (GitHub issue #2781). amd64-entry-qemu runs it and is in no aggregate.
 AMD64_ENTRY_DIR   := test/amd64_entry_image
 AMD64_ENTRY_BUILD := _build/amd64-entry-image
 AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf
@@ -4273,11 +4293,12 @@ AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf
 # A kernel target, but no kernel compile: it takes no kernel regions, device
 # semantics or AArch64 flags (scripts/check_kernel_compile_flags.py).
 define AMD64_ENTRY_COMPILE
-	$(NICE_HEAVY) $(TAKIBI) $< -o $@ --target x86_64-unknown-none-elf --external-entry kmain --external-entry kernel_done --check-unused-file $<
+	$(NICE_HEAVY) $(TAKIBI) $< -o $@ --target x86_64-unknown-none-elf --external-entry kmain --external-entry kernel_done --check-unused-file $< --facts $@.facts
 endef
 $(AMD64_ENTRY_BUILD)/kernel.o: $(AMD64_ENTRY_DIR)/kernel.tkb kernel/printk/number.tkb $(TAKIBI)
 	@mkdir -p $(AMD64_ENTRY_BUILD)
 	$(AMD64_ENTRY_COMPILE)
+-include $(AMD64_ENTRY_BUILD)/kernel.o.facts/deps.d
 $(AMD64_ENTRY_BUILD)/boot.o: $(AMD64_ENTRY_DIR)/boot.S
 	@mkdir -p $(AMD64_ENTRY_BUILD)
 	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
@@ -4301,7 +4322,7 @@ allbuild:
 	@# gone with the wall clock it was cut for: db9ecb8 drives that control's
 	@# state machine in process against a fake clock, 13.4s -> 0.06s, and a
 	@# check with no clock cannot be starved by a build.
-	@status=0; $(MAKE) langcheck slowcheck test linuxbuild kernelbuild amd64-entry-image \
+	@status=0; $(MAKE) langcheck slowcheck test linuxbuild kernelbuild \
 		|| status=$$?; \
 	if [ $$status -eq 0 ]; then \
 		$(KERNEL_BUILD_LOCK_RUN) $(EXT2_HOST_SIGNATURE_CHECK) || exit $$?; \
@@ -4492,7 +4513,7 @@ KERNEL_DMA_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-dma-fixture-positive.elf
 .PHONY: _kernelbuild-dma-qemu kernelbuild-dma-qemu kernelcheck-dma-qemu
 # Positive has no planted mutation; the four named controls change one real
 # ownership/state branch each. They are available on demand, outside allbuild.
-$(KERNEL_QEMU_BUILD_DIR)/dma-fixture-%.o: $(KERNEL_QEMU_MAIN_O) scripts/build_qemu_dma_fixture.py scripts/build_virtio_net_native_fixture.py kernel/tests/qemu/dma/virtio_blk_fixture.tkb Makefile
+$(KERNEL_QEMU_BUILD_DIR)/dma-fixture-%.o: $(KERNEL_QEMU_MAIN_O) scripts/build_qemu_dma_fixture.py scripts/build_virtio_net_native_fixture.py kernel/tests/qemu/dma/virtio_blk_fixture.tkb Makefile $(KERNEL_RAW_DEREF_DEPS)
 	python3 scripts/build_qemu_dma_fixture.py . _build/qemu-dma-fixture-$* $(if $(filter positive,$*),,$*)
 	cd _build/qemu-dma-fixture-$* && $(NICE_HEAVY) $(abspath $(TAKIBI)) $(KERNEL_DMA_SRCS) $(KERNEL_DMA_FLAGS) --facts $(abspath $@).facts -o $(abspath $@)
 	python3 scripts/buildcheck_kernel_unused_coverage.py qemu $@.facts/deps.d
@@ -4528,7 +4549,7 @@ _kernelcheck-dma-qemu:
 # An isolated ordinary call validates explicit provenance without a frame.
 KERNEL_INVARIANT_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-invariant-fixture.elf
 .PHONY: kernelbuild-invariant-qemu _kernelbuild-invariant-qemu kernelcheck-invariant-qemu
-$(KERNEL_QEMU_BUILD_DIR)/invariant-fixture.o: $(KERNEL_QEMU_MAIN_O) scripts/build_qemu_invariant_fixture.py scripts/build_qemu_dma_fixture.py kernel/tests/qemu/invariant_stop/fixture.tkb Makefile
+$(KERNEL_QEMU_BUILD_DIR)/invariant-fixture.o: $(KERNEL_QEMU_MAIN_O) scripts/build_qemu_invariant_fixture.py scripts/build_qemu_dma_fixture.py kernel/tests/qemu/invariant_stop/fixture.tkb Makefile $(KERNEL_RAW_DEREF_DEPS)
 	python3 scripts/build_qemu_invariant_fixture.py . _build/qemu-invariant-fixture
 	cd _build/qemu-invariant-fixture && $(NICE_HEAVY) $(abspath $(TAKIBI)) $(KERNEL_DMA_SRCS) $(KERNEL_QEMU_COMPILE_FLAGS) --external-entry main --check-unused-file kernel/tests/qemu/invariant_stop/fixture.tkb --facts $(abspath $@).facts -o $(abspath $@)
 	python3 scripts/buildcheck_kernel_unused_coverage.py qemu $@.facts/deps.d
@@ -4566,19 +4587,21 @@ KERNEL_PRODUCTION_UNUSED_CHECK_QEMU := $(KERNEL_PRODUCTION_ENTRIES) \
 	$(foreach file,$(filter-out $(KERNEL_TEST_CLASS_TKB),$(KERNEL_UNUSED_CHECKED) $(KERNEL_UNUSED_CHECKED_QEMU)),--check-unused-file $(file))
 KERNEL_PRODUCTION_UNUSED_CHECK_RPI5 := $(KERNEL_PRODUCTION_ENTRIES) $(KERNEL_PCI_DMA_ENTRIES) \
 	$(foreach file,$(filter-out $(KERNEL_TEST_CLASS_TKB),$(KERNEL_UNUSED_CHECKED) $(KERNEL_UNUSED_CHECKED_RPI5)),--check-unused-file $(file))
-$(KERNEL_QEMU_PRODUCTION_O): $(KERNEL_QEMU_PRODUCTION_TKB) $(KERNEL_EXT2_IMAGE) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv scripts/measure_trusted_base.py | $(KERNEL_QEMU_BUILD_DIR)
+$(KERNEL_QEMU_PRODUCTION_O): $(KERNEL_QEMU_PRODUCTION_TKB) $(KERNEL_EXT2_IMAGE) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv scripts/measure_trusted_base.py $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_QEMU_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_FDT_BOOT_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $< $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_PRODUCTION_UNUSED_CHECK_QEMU) --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts --require-ir -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_ir_coverage.py $@.facts
 	python3 scripts/buildcheck_production_image.py $@.facts/deps.d
 	python3 scripts/measure_trusted_base.py --check-string-casts qemu $@.facts/deps.d
+	python3 scripts/measure_trusted_base.py --check-raw-deref qemu $@.facts/rawderef.tsv $@.facts/deps.d
 -include $(KERNEL_QEMU_PRODUCTION_O).facts/deps.d
-$(KERNEL_RPI5_PRODUCTION_O): $(KERNEL_RPI5_PRODUCTION_TKB) $(KERNEL_EXT2_TKZ) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv scripts/measure_trusted_base.py | $(KERNEL_BUILD_DIR)
+$(KERNEL_RPI5_PRODUCTION_O): $(KERNEL_RPI5_PRODUCTION_TKB) $(KERNEL_EXT2_TKZ) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv scripts/measure_trusted_base.py $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $< $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_PRODUCTION_UNUSED_CHECK_RPI5) --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts --require-ir -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_ir_coverage.py $@.facts
 	python3 scripts/buildcheck_production_image.py $@.facts/deps.d
 	python3 scripts/measure_trusted_base.py --check-string-casts rpi5 $@.facts/deps.d
+	python3 scripts/measure_trusted_base.py --check-raw-deref rpi5 $@.facts/rawderef.tsv $@.facts/deps.d
 -include $(KERNEL_RPI5_PRODUCTION_O).facts/deps.d
 $(KERNEL_QEMU_PRODUCTION_ELF): $(KERNEL_QEMU_PRODUCTION_O) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_LINK_LD) scripts/buildcheck_production_image.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $< -o $@
@@ -4677,7 +4700,7 @@ KERNEL_GEM_TX_SRCS := $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_R
 KERNEL_GEM_TX_FLAGS := $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) --external-entry main
 KERNEL_GEM_TX_ELFS := $(foreach mode,$(KERNEL_GEM_TX_MODES),$(KERNEL_BUILD_DIR)/kernel-gem-tx-fixture-$(mode).elf)
 .PHONY: _kernelbuild-gem-tx-rpi5 kernelbuild-gem-tx-rpi5
-$(KERNEL_BUILD_DIR)/gem-tx-fixture-%.o: $(KERNEL_RPI5_MAIN_O) scripts/build_rpi5_gem_tx_fixture.py kernel/tests/rpi5/gem_tx/fixture.tkb kernel/tests/rpi5/gem_tx/irq_fixture.tkb Makefile
+$(KERNEL_BUILD_DIR)/gem-tx-fixture-%.o: $(KERNEL_RPI5_MAIN_O) scripts/build_rpi5_gem_tx_fixture.py kernel/tests/rpi5/gem_tx/fixture.tkb kernel/tests/rpi5/gem_tx/irq_fixture.tkb Makefile $(KERNEL_RAW_DEREF_DEPS)
 	python3 scripts/build_rpi5_gem_tx_fixture.py . _build/rpi5-gem-tx-$* $*
 	cd _build/rpi5-gem-tx-$* && $(NICE_HEAVY) $(abspath $(TAKIBI)) $(KERNEL_GEM_TX_SRCS) $(KERNEL_GEM_TX_FLAGS) --check-unused-file $(if $(filter irq-%,$*),kernel/tests/rpi5/gem_tx/irq_fixture.tkb,kernel/tests/rpi5/gem_tx/fixture.tkb) --facts $(abspath $@).facts -o $(abspath $@)
 	python3 scripts/buildcheck_kernel_unused_coverage.py rpi5 $@.facts/deps.d

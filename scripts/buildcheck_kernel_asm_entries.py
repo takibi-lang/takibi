@@ -8,7 +8,10 @@ Makefile declares it with `--external-entry`. A hand-written list drifts both
 ways. A new branch target missing from it makes the whole call tree below it
 look dead. A name left behind after the assembly stops calling it keeps a dead
 function alive. This derives the set from the `.S` files and compares it with
-the Makefile's KERNEL_ASM_ENTRIES.
+the Makefile's KERNEL_ASM_ENTRIES, and for the AMD64 assembly (#2778), which
+only that image links, with KERNEL_AMD64_ASM_ENTRIES.
+
+Usage: buildcheck_kernel_asm_entries.py [QEMU_SIGNATURES RPI5_SIGNATURES AMD64_SIGNATURES]
 """
 
 import re
@@ -27,8 +30,20 @@ ROOT = Path(__file__).resolve().parent.parent
 OPERAND = re.compile(
     r"^\s*(?:bl|b|adr|adrp|ldr)\s+(?:x[0-9]+,\s*)?=?([A-Za-z_][A-Za-z0-9_]*)",
     re.M)
+# The same for AT&T x86-64: a call or jump, an address in an immediate, a
+# RIP-relative operand or a data word.
+AMD64_OPERAND = re.compile(
+    r"^\s*(?:\d+:\s*)?(?:(?:call|jmp|j[a-z]{1,3})q?\s+|(?:mov|movabs|push)[lq]?\s+\$"
+    r"|lea[lq]?\s+|\.quad\s+)([A-Za-z_][A-Za-z0-9_]*)",
+    re.M)
+AMD64_ASSEMBLY = Path("kernel/arch/amd64")
 FUNCTION = function_header()
-ENTRIES = re.compile(r"^KERNEL_ASM_ENTRIES\s*:=((?:.*\\\n)*.*)$", re.M)
+VARIABLE = "KERNEL_ASM_ENTRIES"
+AMD64_VARIABLE = "KERNEL_AMD64_ASM_ENTRIES"
+
+
+def entries_pattern(variable: str) -> re.Pattern:
+    return re.compile(rf"^{variable}\s*:=((?:.*\\\n)*.*)$", re.M)
 
 
 # A standalone QEMU fixture with its own entry and link (GitHub issue #713);
@@ -61,33 +76,54 @@ def takibi_functions(root: Path, signatures) -> set[str]:
     return functions
 
 
-def assembly_targets(texts: list[str], functions: set[str]) -> set[str]:
-    return {name for text in texts for name in OPERAND.findall(text)
+def assembly_targets(texts: list[str], functions: set[str],
+                     operand: re.Pattern = OPERAND) -> set[str]:
+    return {name for text in texts for name in operand.findall(text)
             if name in functions}
 
 
-def makefile_entries(makefile: str) -> set[str] | None:
-    match = ENTRIES.search(makefile)
+def makefile_entries(makefile: str, variable: str = VARIABLE) -> set[str] | None:
+    match = entries_pattern(variable).search(makefile)
     if match is None:
         return None
     return set(match.group(1).replace("\\\n", " ").split())
 
 
-def problems(makefile: str, functions: set[str], asm: list[str]) -> list[str]:
-    declared = makefile_entries(makefile)
+def problems(makefile: str, functions: set[str], asm: list[str],
+             variable: str = VARIABLE, operand: re.Pattern = OPERAND) -> list[str]:
+    declared = makefile_entries(makefile, variable)
     if declared is None:
-        return ["Makefile no longer defines KERNEL_ASM_ENTRIES"]
-    targets = assembly_targets(asm, functions)
+        return [f"Makefile no longer defines {variable}"]
+    targets = assembly_targets(asm, functions, operand)
     result = []
     for name in sorted(targets - declared):
         result.append(f"kernel assembly calls {name} by name, and "
-                      "KERNEL_ASM_ENTRIES does not declare it, so everything "
+                      f"{variable} does not declare it, so everything "
                       "only it reaches would be reported unused")
     for name in sorted(declared - targets):
-        result.append(f"KERNEL_ASM_ENTRIES declares {name}, and no kernel "
+        result.append(f"{variable} declares {name}, and no kernel "
                       "assembly names it, so it could keep a dead function "
                       "alive")
     return result
+
+
+def direction_controls(makefile: str, functions: set[str], asm: list[str],
+                       variable: str, operand: re.Pattern) -> str | None:
+    """The comparison has to notice both directions."""
+    declared = sorted(makefile_entries(makefile, variable) or ())
+    if not declared:
+        return f"{variable} is empty"
+    block = entries_pattern(variable).search(makefile).group(0)
+    name, _, value = block.partition(":=")
+    dropped = makefile.replace(
+        block, name + ":=" + re.sub(rf"\b{re.escape(declared[0])}\b", "", value, count=1), 1)
+    if not problems(dropped, functions, asm, variable, operand):
+        return f"dropping a declared entry of {variable} passed"
+    added = makefile.replace(f"\n{variable} :=",
+                             f"\n{variable} := no_such_takibi_entry", 1)
+    if not problems(added, functions, asm, variable, operand):
+        return f"a stale declared entry of {variable} passed"
+    return None
 
 
 def inventory_controls():
@@ -112,8 +148,9 @@ def inventory_controls():
 
 
 def main(argv) -> int:
-    if len(argv) not in (0, 2):
-        sys.exit("usage: buildcheck_kernel_asm_entries.py [QEMU_SIGNATURES RPI5_SIGNATURES]")
+    if len(argv) not in (0, 3):
+        sys.exit("usage: buildcheck_kernel_asm_entries.py "
+                 "[QEMU_SIGNATURES RPI5_SIGNATURES AMD64_SIGNATURES]")
     signatures = []
     for path in argv:
         rows = list(read_signatures(path))
@@ -123,39 +160,37 @@ def main(argv) -> int:
 
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     functions = takibi_functions(ROOT, signatures)
-    asm = [path.read_text(errors="replace") for path in sources(ROOT, ".S")]
-    found = problems(makefile, functions, asm)
-    if found:
-        for problem in found:
-            print(f"ERROR kernel-asm-entries: {problem}")
-        return 1
-
-    # Negative controls: the comparison has to notice both directions.
-    declared = sorted(makefile_entries(makefile) or ())
-    if not declared:
-        print("ERROR kernel-asm-entries: KERNEL_ASM_ENTRIES is empty")
-        return 1
-    block = ENTRIES.search(makefile).group(0)
-    dropped = makefile.replace(
-        block, re.sub(rf"\b{re.escape(declared[0])}\b", "", block, count=1), 1)
-    if not problems(dropped, functions, asm):
-        print("ERROR kernel-asm-entries: dropping a declared entry passed")
-        return 1
-    added = makefile.replace("KERNEL_ASM_ENTRIES :=",
-                             "KERNEL_ASM_ENTRIES := no_such_takibi_entry", 1)
-    if not problems(added, functions, asm):
-        print("ERROR kernel-asm-entries: a stale declared entry passed")
-        return 1
+    amd64 = [path for path in sources(ROOT, ".S")
+             if path.relative_to(ROOT).is_relative_to(AMD64_ASSEMBLY)]
+    sets = [
+        (VARIABLE, OPERAND, functions,
+         [path for path in sources(ROOT, ".S") if path not in amd64]),
+        (AMD64_VARIABLE, AMD64_OPERAND, functions, amd64),
+    ]
+    declared = files = 0
+    for variable, operand, names, paths in sets:
+        asm = [path.read_text(errors="replace") for path in paths]
+        found = problems(makefile, names, asm, variable, operand)
+        if found:
+            for problem in found:
+                print(f"ERROR kernel-asm-entries: {problem}")
+            return 1
+        failed = direction_controls(makefile, names, asm, variable, operand)
+        if failed:
+            print(f"ERROR kernel-asm-entries: {failed}")
+            return 1
+        declared += len(makefile_entries(makefile, variable))
+        files += len(paths)
 
     if not inventory_controls():
         print("ERROR kernel-asm-entries: source inventory controls failed")
         return 1
 
     report_pass("kernel-asm-entries",
-                f"{len(declared)} Takibi functions named by kernel assembly "
+                f"{declared} Takibi functions named by kernel assembly "
                 "are exactly the Makefile's declared entries; "
                 "entry and inventory controls passed",
-                entries=len(declared), assembly_files=len(asm))
+                entries=declared, assembly_files=files)
     return 0
 
 

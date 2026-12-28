@@ -122,6 +122,8 @@ CATEGORIES = {
     "raw_sites_rpi5": (TRUST, "--facts rawsites.tsv total, RPi5 main.o"),
     "raw_sites_production_qemu": (TRUST, "the same, without *_evidence.tkb: the production image apart from the probe-linked one (from the facts, #986 slice 6 owns a real image)"),
     "raw_sites_production_rpi5": (TRUST, "the same, RPi5"),
+    "raw_sites_amd64": (TRUST, "--facts rawsites.tsv total, AMD64 boot image main.o (#2778)"),
+    "raw_sites_production_amd64": (TRUST, "the same, without *_evidence.tkb"),
     "range_obligations_qemu": (JUDGE, "z3 range obligations emitted, QEMU main.o (#952)"),
     "judge_obligations_range": (JUDGE, "z3 over ranges: obligations checked, QEMU main.o (#952)"),
     "judge_obligations_init": (JUDGE, "z3 over init intervals: obligations checked, QEMU main.o (#954)"),
@@ -139,7 +141,10 @@ BUILD_ROWS_COMPARED_FROM = 46
 # Rows that add up to the ledger's total: discrete premises, not lines of code
 # (the frame's and the assembly's lines) and not what the judges check.
 NOT_IN_TOTAL = {"frame_lines", "assembly_lines", "raw_sites_qemu", "raw_sites_rpi5",
-                "raw_sites_production_qemu", "raw_sites_production_rpi5"}
+                "raw_sites_amd64", "raw_sites_production_qemu",
+                "raw_sites_production_rpi5", "raw_sites_production_amd64"}
+# The kernel images whose raw sites a build counts.
+RAW_SITE_TARGETS = ("qemu", "rpi5", "amd64")
 
 # The rules a fallen trust count may be attributed to (#986 comment of
 # 2026-10-25). A new rule is added here with the issue that introduced it.
@@ -325,7 +330,7 @@ def measure_tree():
 def measure_raw_sites(build_dir, *, required):
     counts = {}
     mints = set(mint_list(KERNEL / "RAW_MINT_FILES"))
-    for target in ("qemu", "rpi5"):
+    for target in RAW_SITE_TARGETS:
         tsv = build_dir / target / "main.o.facts" / "rawsites.tsv"
         try:
             text = tsv.read_text()
@@ -408,7 +413,13 @@ def mint_digests():
 
 
 def has_raw_sites(counts):
+    """A recorded entry with raw-site rows. Entries before #2778 have none of
+    AMD64."""
     return "raw_sites_qemu" in counts and "raw_sites_rpi5" in counts
+
+
+def measured_every_image(counts):
+    return all(f"raw_sites_{target}" in counts for target in RAW_SITE_TARGETS)
 
 
 def files_changed_since(head):
@@ -423,7 +434,7 @@ def unbuilt_mint_problems(series, counts, digests, changed_since=files_changed_s
     and only a build counts them. Without this the first check to see it was
     the land's --check-raw-sites. An entry before #2409 has no digests, so its
     commit answers; a commit that a rebase replaced leaves every file open."""
-    if has_raw_sites(counts):
+    if measured_every_image(counts):
         return []
     last = next((e for e in reversed(series) if has_raw_sites(e["counts"])), None)
     if last is None:
@@ -445,7 +456,7 @@ def stale_raw_site_problems(build_dir, paths):
     """Facts older than a mint file that the kernel compiles measure the file
     as it was."""
     problems = []
-    for target in ("qemu", "rpi5"):
+    for target in RAW_SITE_TARGETS:
         tsv = build_dir / target / "main.o.facts" / "rawsites.tsv"
         if not tsv.exists():
             problems.append(f"{tsv} is missing; run `make kernelbuild`")
@@ -692,12 +703,14 @@ def controls():
         sys.exit("ERROR trust-ledger: control: raw growth missed across a source-only row")
     # #2409: a changed mint file, with and without a build.
     mint = "kernel/mm/memory_map.tkb"
-    built = {"raw_sites_qemu": 9, "raw_sites_rpi5": 10}
+    built = {"raw_sites_qemu": 9, "raw_sites_rpi5": 10, "raw_sites_amd64": 4}
     old = [entry(built, {}), entry({"per_cpu_stores": 3}, {})]
     new = [dict(old[0], mint_files={mint: "1"}), old[1]]
     for label, series, counts, digest, names, refused in (
             ("changed, no build", new, {}, "2", None, True),
             ("changed, one kernel built", new, {"raw_sites_qemu": 9}, "2", None, True),
+            ("changed, AMD64 not built", new,
+             {"raw_sites_qemu": 9, "raw_sites_rpi5": 10}, "2", None, True),
             ("changed, built", new, built, "2", None, False),
             ("unchanged, no build", new, {}, "1", None, False),
             ("changed since the commit, no build", old, {}, "2", {mint}, True),
@@ -784,7 +797,8 @@ def main(argv):
                 print(f"ERROR trust-ledger raw sites: {problem}", file=sys.stderr)
             sys.exit(1)
         report_pass("trust-ledger-raw-sites",
-                    "both normal kernels fit the recorded raw-site budgets",
+                    "both normal kernels and the AMD64 boot image fit the recorded "
+                    "raw-site budgets",
                     categories=len(counts))
         return
     # GitHub issue #1702: the bare run is langcheck's, and is as strict as

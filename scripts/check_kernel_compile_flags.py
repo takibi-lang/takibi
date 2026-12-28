@@ -23,7 +23,14 @@ boot image (#2671) in KERNEL_AMD64_COMPILE_FLAGS. This check refuses:
   kernel compile, a KERNEL_*_FLAGS variable or a kernel-compiling script.
   The defaults are what the kernel always passed, so an opt-out there is
   a loosened kernel. OPT_OUT_EXEMPT names the compiles that are not the
-  production kernel and loosen on purpose, each with its reason.
+  production kernel and loosen on purpose, each with its reason;
+- GitHub issue #2784: a kernel compile that writes facts (--facts, or
+  --require-ir) whose recipe does not then run the raw-dereference ratchet
+  (measure_trusted_base.py --check-raw-deref) on those facts, as a command
+  of its own, or whose rule does not depend on $(KERNEL_RAW_DEREF_DEPS).
+  Without the line a new raw dereference passes; without the prerequisite
+  an up-to-date object hides a change of the budget. The EL0 programs' one
+  recipe is check_el0_raw_deref_audit.py's.
 
 EXEMPT_DEFINES names each invocation that compiles for a kernel target
 but is not a kernel compile, and why.
@@ -66,6 +73,11 @@ EXEMPT_DEFINES = {
     # small kernel for another architecture, with no kernel flag set yet.
     "AMD64_ENTRY_COMPILE",
 }
+# The whole recipe line: nothing may follow it, so no `|| true`.
+RATCHET_RE = re.compile(
+    r"^\t@?python3 scripts/measure_trusted_base\.py --check-raw-deref "
+    r"(?:qemu|rpi5|amd64) (\S+)\.facts/rawderef\.tsv (\S+)\.facts/deps\.d\s*$")
+RATCHET_DEPS = "$(KERNEL_RAW_DEREF_DEPS)"
 KERNEL_MARK = re.compile(r"\$\((QEMU|RPI5)_TARGET\)|\$\(KERNEL_\w+_(TKB|SRCS)\)"
                          r"|\$<|(^|[\s/])kernel/\S+\.tkb")
 SCRIPT_FORBIDDEN = ('"--regions"', "'--regions'",
@@ -173,6 +185,53 @@ def makefile_problems(text):
     return problems, examined
 
 
+def rules(lines):
+    """(header, recipe lines) of each rule outside a define."""
+    header, recipe, define = None, [], False
+    for number, line in lines:
+        if line.startswith("define "):
+            define = True
+        if define:
+            define = line.strip() != "endef"
+            continue
+        if line.startswith("\t"):
+            recipe.append((number, line))
+            continue
+        if not line.strip() or line.startswith("#"):
+            continue
+        if header is not None:
+            yield header, recipe
+        header = line if re.match(r"[^\s=#][^=]*:(?!=)", line) else None
+        recipe = []
+    if header is not None:
+        yield header, recipe
+
+
+def ratchet_problems(lines, shared):
+    """The problems, and how many compiles owe the ratchet."""
+    problems, owing = [], 0
+    for header, recipe in rules(lines):
+        for index, (number, line) in enumerate(recipe):
+            line = line.replace("$(abspath $@)", "$@")
+            if (not is_invocation(line) or "$(LINUX_" in line or
+                    not (any(v in line for v in shared) or KERNEL_MARK.search(line))):
+                continue
+            facts = re.search(r"--facts[\s=]+(\S+)\.facts(?=\s|$)", line)
+            if not facts and not re.search(r"--(facts|require-ir)(?=[\s=]|$)", line):
+                continue
+            owing += 1
+            stem = facts.group(1) if facts else None
+            after = (RATCHET_RE.match(text) for _, text in recipe[index + 1:])
+            if not any(m and m.group(1) == stem and m.group(2) == stem for m in after):
+                problems.append(f"Makefile:{number}: kernel compile whose recipe "
+                                "does not run measure_trusted_base.py "
+                                "--check-raw-deref on its facts afterwards")
+            if RATCHET_DEPS not in header:
+                problems.append(f"Makefile:{number}: the rule of this kernel "
+                                f"compile does not depend on {RATCHET_DEPS}")
+    return problems, owing
+
+
 def opt_out_problems(where, line):
     found = [f for f in OPT_OUTS if re.search(re.escape(f) + r"(?=[\s'\",]|$)", line)]
     if not found:
@@ -208,6 +267,12 @@ def script_problems(name, text):
 
 def problems_in(makefile, scripts):
     problems, examined = makefile_problems(makefile)
+    lines = logical_lines(makefile)
+    found, owing = ratchet_problems(lines, set(PLATFORM_VARS) | flag_vars(lines))
+    problems += found
+    if not owing:
+        problems.append("Makefile: no kernel compile owes the raw-dereference "
+                        "ratchet, so the rule examined nothing")
     for name, text in scripts.items():
         problems += script_problems(name, text)
     return problems, examined

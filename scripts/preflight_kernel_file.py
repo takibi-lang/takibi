@@ -47,7 +47,8 @@ RUNNER_CHECKS = ("check_lane_artifact_root.py", "check_qemu_lane_ports.py")
 CHECKS_BY_KIND = dict(tkb=TKB_CHECKS, asm=ASM_CHECKS, runner=RUNNER_CHECKS)
 
 UNUSED_LISTS = ("KERNEL_UNUSED_CHECKED", "KERNEL_UNUSED_CHECKED_QEMU",
-                "KERNEL_UNUSED_CHECKED_RPI5", "KERNEL_UNUSED_EXEMPT",
+                "KERNEL_UNUSED_CHECKED_RPI5", "KERNEL_UNUSED_CHECKED_AMD64",
+                "KERNEL_UNUSED_EXEMPT",
                 "KERNEL_UNUSED_NO_FUNCTIONS")
 
 # Tracked files whose mention of an old path is history, not a registry row.
@@ -154,8 +155,9 @@ def report_path(root: Path, path: str, old: str | None,
         else:
             out.append("MISSING  Makefile: in no KERNEL_UNUSED_* list; "
                        "buildcheck_kernel_unused_coverage.py refuses it after "
-                       "build (CHECKED for both targets, _QEMU or _RPI5 for "
-                       "the one that uses it, or EXEMPT with a reason)")
+                       "build (CHECKED for both arm64 targets, _QEMU, _RPI5 or "
+                       "_AMD64 for the one that uses it, or EXEMPT with a "
+                       "reason)")
     if kind == "tkb":
         budget = read_raw_deref_budget(SCRIPTS / "raw_deref_budget.tsv"
                                        if root == SCRIPTS.parent

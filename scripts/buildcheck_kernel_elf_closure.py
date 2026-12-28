@@ -10,7 +10,8 @@ every lane on that kernel. Timestamps are not checked here: that is the
 freshness guard's job at lane time.
 
 Usage: buildcheck_kernel_elf_closure.py <repo-root> [<elf>...]
-With no ELF, checks kernel/build/{qemu,rpi5}/kernel*.elf.
+With no ELF, checks kernel/build/{qemu,rpi5,amd64}/kernel*.elf, and refuses
+a directory of these with none.
 """
 
 import glob
@@ -25,13 +26,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def main(argv):
     root = os.path.abspath(argv[1])
-    elfs = argv[2:] or sorted(
-        os.path.relpath(p, root)
-        for d in ("kernel/build/qemu", "kernel/build/rpi5")
-        for p in glob.glob(os.path.join(root, d, "kernel*.elf")))
+    elfs = argv[2:]
     if not elfs:
-        print("FAIL kernel-elf-closure: no kernel ELF found", file=sys.stderr)
-        return 1
+        for d in ("kernel/build/qemu", "kernel/build/rpi5", "kernel/build/amd64"):
+            found = sorted(os.path.relpath(p, root) for p in
+                           glob.glob(os.path.join(root, d, "kernel*.elf")))
+            if not found:
+                print(f"FAIL kernel-elf-closure: no kernel ELF in {d}",
+                      file=sys.stderr)
+                return 1
+            elfs += found
     bad = []
     for elf in elfs:
         proc = subprocess.run(
