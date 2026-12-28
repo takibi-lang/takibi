@@ -10,10 +10,11 @@
 // window. Then the HCSPARAMS1/HCCPARAMS1 fields the driver uses.
 //
 // GitHub issue #2494: last, the address words. The registers and TRB dwords
-// that take a DMA address have types that only kernel/drivers/dma_address.tkb
-// makes, so the test writes them the way the driver does, through a handle
-// to a block in RAM, and reads the words back as numbers: which half goes
-// where, the bus offset, and the flags in the low bits.
+// that take a DMA address have types that only
+// kernel/drivers/rp1_dma_address.tkb makes, so the test writes them the way
+// the driver does, through a handle to a block in RAM, and reads the words
+// back as numbers: which half goes where, the bus offset, and the flags in
+// the low bits.
 
 use "linux_user/common_linux/uart.tkb";
 use "kernel/lib/atomic_word.tkb";
