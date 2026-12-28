@@ -71,8 +71,14 @@ One borrow often gives several rows. Count distinct pairs of `function` and
   use of `a` is an error, which names the line of `b` and the line of `a`. The
   forms are "call conflict", "local reborrow", "subslice overlap", "place used
   by name" and "callee uses the place". The result of a function that returns
-  `&guarded_ref(g, r.f)` is a borrow of the caller's `r.f` (#2509). For one borrow the first conflict is
-  reported.
+  `&guarded_ref(g, r.f)` is a borrow of the caller's `r.f` (#2509), and also of
+  the place `guarded(g, S.f)`, the field `f` of whichever `S` the guard is used
+  on: two references may be of one record. So a second such result, `q.f`
+  through another `q`, and a callee that accesses the field of a record are
+  conflicts while the result is used; another field is apart, and so is the
+  field of another struct. A call records that its function accesses
+  `guarded(g, S.f)` of a guard that it was lent (#2135). For one borrow the
+  first conflict is reported.
 - **A borrow outlives its place** (#2085, #2143, #2245, #2277, #2413): it is
   returned, or stored outside the function, or kept by a callee, and what it
   refers to is a local or something that a `borrow` parameter or an authority

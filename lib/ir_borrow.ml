@@ -33,6 +33,10 @@ type step =
   | At of symbol
   | Range of symbol * symbol
   | Deref of { slice : bool }   (* what a stored slice or pointer refers to *)
+  | Guarded of string
+      (* On a guard: the field "S.f" of whichever S the guard protects. An
+         access of a guarded field refers to its record and to this, so two
+         records that may be one are not two places (GitHub issue #2135). *)
   | Inside of { pool : bool; key : symbol }
       (* The memory an authority gives. [key] is what selects the element. *)
 
@@ -60,7 +64,8 @@ let from_global p = match p.base with
 
 (* The four forms of B5, and nothing cleverer. *)
 let overlap a b =
-  let leads_on = List.exists (function Deref _ | Inside _ -> true | _ -> false) in
+  let leads_on = List.exists (function
+    | Deref _ | Inside _ | Guarded _ -> true | _ -> false) in
   let whole_a = not a.exact && a.steps = [] and whole_b = not b.exact && b.steps = [] in
   let rec go unsure a b = match a, b with
     (* A pointer or an authority is not the memory it leads to. A place that
@@ -94,6 +99,9 @@ let overlap a b =
          | _ when lo = lo' && hi = hi' && lo <> Any && hi <> Any -> go unsure a b
          | _ -> go (unsure || lo <> lo' || lo = Any || a <> [] || b <> []) a b)
     | Deref _ :: a, Deref _ :: b -> go unsure a b
+    | Guarded f :: a, Guarded g :: b -> if f = g then go unsure a b else Disjoint
+    (* It is compared with another access of a guarded field only. *)
+    | Guarded _ :: _, _ | _, Guarded _ :: _ -> Disjoint
     | Inside { key = Number i; _ } :: _, Inside { key = Number j; _ } :: _
       when i <> j && i >= 0L && j >= 0L -> Disjoint
     | Inside x :: a, Inside y :: b -> go (unsure || x.key = Any || x.key <> y.key) a b
@@ -113,14 +121,14 @@ let map_symbols forget place =
   { place with steps = List.map (function
       | At s -> At (forget s) | Range (a, b) -> Range (forget a, forget b)
       | Inside x -> Inside { x with key = forget x.key }
-      | (At_field _ | At_payload _ | Deref _) as step -> step) place.steps }
+      | (At_field _ | At_payload _ | Deref _ | Guarded _) as step -> step) place.steps }
 
 let rec has_symbol test = function
   | [] -> false
   | At s :: rest -> test s || has_symbol test rest
   | Range (a, b) :: rest -> test a || test b || has_symbol test rest
   | Inside x :: rest -> test x.key || has_symbol test rest
-  | (At_field _ | At_payload _ | Deref _) :: rest -> has_symbol test rest
+  | (At_field _ | At_payload _ | Deref _ | Guarded _) :: rest -> has_symbol test rest
 
 let is_argument = function Argument _ -> true | _ -> false
 let of_function = function Number _ | Any -> false | _ -> true
@@ -128,7 +136,8 @@ let of_function = function Number _ | Any -> false | _ -> true
 let max_steps = 12
 
 let extend place step =
-  let into_memory = match step with Deref _ | Inside _ -> true | _ -> false in
+  let into_memory = match step with
+    | Deref _ | Inside _ | Guarded _ -> true | _ -> false in
   if not place.exact && not into_memory then place
   else if List.length place.steps >= max_steps then { place with exact = false }
   else
@@ -962,7 +971,7 @@ let analyse p (f : func) ~ended ~report =
             | Value id -> whole (Of_result id)
             | Const _ -> Refs.empty in
     let each f rs = Refs.map (fun r -> { r with target = f r.target }) rs in
-    List.fold_left (fun (rs, holders) step -> match step with
+    let follow (rs, holders, before) step = match step with
       | Field { field; _ } -> (each (fun t -> extend t (At_field field)) rs, holders)
       | Case { case; _ } -> (each (fun t -> extend t (At_payload case)) rs, holders)
       | Index { index; _ } -> (each (fun t -> extend t (At (symbol index))) rs, holders)
@@ -981,8 +990,23 @@ let analyse p (f : func) ~ended ~report =
             | Cpu { holder; _ } | Stopped { holder } | Slot_token { holder } ->
                 (holder, Token_held) in
           let holder, more = resolve holder in
-          (each (fun t -> { t with under }) rs, holder :: more @ holders))
-      (start, []) place.path in
+          let rs = each (fun t -> { t with under }) rs in
+          (* What guarded_ref reaches is also "this field under this guard": a
+             second reference to the record is no second place (#2135). A
+             Place has its content moved by place_take and place_put. *)
+          let guarded = match authority, before with
+            | Guard _, Some (Field { owner; field })
+              when not (Type_inf.is_stable_owner_field owner field) ->
+                let part = Guarded (owner ^ "." ^ field) in
+                Refs.map (fun h -> { h with target =
+                  { (extend h.target part) with under } }) holder
+            | _ [@catch_all "no field under a guard"] -> Refs.empty in
+          (Refs.union rs guarded, holder :: more @ holders)
+    in
+    let rs, holders, _ = List.fold_left (fun (rs, holders, before) step ->
+      let rs, holders = follow (rs, holders, before) step in
+      (rs, holders, Some step)) (start, [], None) place.path in
+    (rs, holders) in
 
   (* Of a number, only what the address may not outlive. *)
   let as_number rs = Refs.filter (fun r -> match r.loan with
@@ -1095,9 +1119,12 @@ let analyse p (f : func) ~ended ~report =
   let loaded_from_lent place =
     List.exists (function Deref _ -> true | _ -> false)
       (match place.steps with Deref _ :: rest -> rest | steps -> steps) in
+  let under_guard_field place =
+    List.exists (function Guarded _ -> true | _ -> false) place.steps in
   let touch place written = match place.base with
     | Of_global _ -> note_touch touched (seen_outside place) written
-    | Of_local id | Of_param id when reaches_in place || loaded_from_lent place ->
+    | Of_local id | Of_param id
+      when reaches_in place || loaded_from_lent place || under_guard_field place ->
         Option.iter (fun n ->
           note_touch touched (seen_outside { place with base = Of_param n }) written)
           (position id)
@@ -1160,6 +1187,7 @@ let analyse p (f : func) ~ended ~report =
       | At s -> acc ^ "[" ^ sym s ^ "]"
       | Range (a, b) -> acc ^ "[" ^ sym a ^ "..<" ^ sym b ^ "]"
       | Deref _ -> "(*" ^ acc ^ ")"
+      | Guarded f -> "guarded(" ^ acc ^ ", " ^ f ^ ")"
       | Inside { key = Any | Number (-1L); _ } -> "inside(" ^ acc ^ ")"
       | Inside { key; _ } -> "inside(" ^ acc ^ ", " ^ sym key ^ ")") base t.steps
     ^ if t.exact then "" else "~" in
@@ -1179,6 +1207,7 @@ let analyse p (f : func) ~ended ~report =
       | At s -> acc ^ "[" ^ sym s ^ "]"
       | Range (a, b) -> acc ^ "[" ^ sym a ^ "..<" ^ sym b ^ "]"
       | At_payload _ | Deref _ -> acc
+      | Guarded f -> "guarded_ref(" ^ acc ^ ", " ^ f ^ ")"
       | Inside _ -> "(memory of " ^ acc ^ ")")
       (match t.base with
        | Of_local id | Of_param id -> name id
@@ -1844,7 +1873,7 @@ let analyse p (f : func) ~ended ~report =
       let of_steps = List.iter (function
         | At s -> symbol s | Range (a, b) -> symbol a; symbol b
         | Inside { key; _ } -> symbol key
-        | At_field _ | At_payload _ | Deref _ -> ()) in
+        | At_field _ | At_payload _ | Deref _ | Guarded _ -> ()) in
       Option.iter (fun { part; _ } -> of_steps part) l.spelled;
       Refs.iter (fun r ->
         Option.iter (fun parent -> mention (value_key parent)) r.loan;
@@ -2333,6 +2362,10 @@ let program_of ~changes (program : Ir.program) =
     | Enum _ | View _ | Opaque _ -> ()) program.declarations;
   p
 
+(* The row is about a field as its guard has it ([Guarded]), not about a place
+   of one record. When both say the same conflict, the record is named. *)
+let of_guard_field x = Text_search.contains x.text "guarded("
+
 let findings ~changes (program : Ir.program) =
   let p = program_of ~changes program in
   (* Callees first. The second round is for recursion. *)
@@ -2345,13 +2378,15 @@ let findings ~changes (program : Ir.program) =
   let order = List.rev !order in
   let guard_types = guard_types program in
   let found = Hashtbl.create 256 in
+  let better x old = x.certain && not old.certain
+    || x.certain = old.certain && of_guard_field old && not (of_guard_field x) in
   let note x =
     (* Two arguments of one call are one conflict, whichever is seen first. *)
     let first, second = if x.form = "call conflict"
       then (min x.loc x.made, max x.loc x.made) else (x.loc, x.made) in
     let key = (x.func, first, second, x.rule, x.form) in
     match Hashtbl.find_opt found key with
-    | Some old when old.certain || not x.certain -> ()
+    | Some old when not (better x old) -> ()
     | _ -> Hashtbl.replace found key x in
   let judge (f : func) report =
     let ended = ref [] in
@@ -2455,7 +2490,10 @@ let error_text x =
       | Share -> "is borrowed here" | _ -> "is borrowed exclusively here" in
     Printf.sprintf
       "'%s' %s while the %s of '%s' made at %s is still in use%s" first use borrow second made
-      (if x.certain then ": a borrow lasts until its last use" else undecided)
+      (if of_guard_field x then
+         ". Two references may be of one record, so what a guard protects in a \
+          field is one place: use the first borrow for the last time before this"
+       else if x.certain then ": a borrow lasts until its last use" else undecided)
 
 (* One borrow that is used too late conflicts with every access before that
    use, and two operands of a call with each other. One of them is reported. *)
@@ -2464,7 +2502,8 @@ let errors ~changes program =
       (findings ~changes program) in
   let reported = Hashtbl.create 8 in
   let first key = not (Hashtbl.mem reported key) && (Hashtbl.replace reported key (); true) in
-  let in_order = List.sort (fun a b -> compare (a.func, a.loc) (b.func, b.loc)) in
+  let in_order = List.sort (fun a b ->
+    compare (a.func, a.loc, of_guard_field a) (b.func, b.loc, of_guard_field b)) in
   let ended = List.filter_map (fun x ->
     if first (x.func, "", x.made.pos_cnum) then Option.map (later_error x) x.later
     else None) (in_order ends) in

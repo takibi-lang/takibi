@@ -5021,6 +5021,29 @@ let own_cell_base = own_lock_base ^ "
     guarded_ref(g, c.value) = v; give2135(&c.lock, g); }
   "
 
+(* A field beside its lock: the same rule for the field of another struct. *)
+let own_lock_one_place_tests =
+  let base = "
+    struct no_copy Lock2135 { private word: usize; }
+    struct Rec2135 { a: usize; }
+    struct Two { private x: Rec2135 guarded_by(la); private la: Lock2135; }
+    private linear struct GA[c: addr] guards(Two.la) { private f: usize; }
+    fn take(c: &Two @ i) -> GA[i] !{unsafe} { let mut g: GA[i] = unsafe { { 0 } }; return g; }
+    fn give(c: &Two @ i, g: sink GA[i]) {}
+    fn part(g: borrow GA[i], c: &Two @ i) -> &mut Rec2135 @ i { return &guarded_ref(g, c.x); }
+    " in
+  let bad name code = Alcotest.test_case name `Quick
+    (expect_type_error "what a guard protects in a field is one place" (base ^ code)) in
+  [
+    bad "the field of another struct value under the guard"
+      "fn f(c: &Two @ i, d: &Two @ i) { let g = take(c); let r: &mut Rec2135 = part(g, c);
+         guarded_ref(g, d.x).a = 1; r.a = 2; give(c, g); }";
+    bad "a callee that writes the field of the record itself"
+      "fn set(g: borrow GA[i], c: &Two @ i) { guarded_ref(g, c.x).a = 1; }
+       fn f(c: &Two @ i) { let g = take(c); let r: &mut Rec2135 = part(g, c);
+         set(g, c); r.a = 2; give(c, g); }";
+  ]
+
 (* GitHub issue #2509: two locks in one struct, each with a guard's type that
    names it and is indexed by the struct's address. *)
 let guards_base = "
@@ -54798,6 +54821,7 @@ let named_groups_unisolated = [
   "unlocked-cell-guard", unlocked_cell_guard_tests;
   "locked-cell-record", locked_cell_record_tests;
   "guards-clause", guards_clause_tests;
+  "own-lock-one-place", own_lock_one_place_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
