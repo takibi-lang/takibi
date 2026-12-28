@@ -85,7 +85,9 @@ fn expect(what: *u8, got: usize, want: usize) {
     }
 }
 
-fn expect_interrupted_registers(f: *Frame) {
+// The caller shows that `f` is a whole frame that stays on a stack of this
+// program for the call.
+unsafe fn expect_interrupted_registers(f: *Frame) {
     unsafe {
         expect("frame rax", f.rax, 0x1100);
         expect("frame rbx", f.rbx, 0x1101);
@@ -105,7 +107,9 @@ fn expect_interrupted_registers(f: *Frame) {
     }
 }
 
-fn set_registers(f: *Frame, base: usize) {
+// The caller shows that `f` is a whole frame that stays on a stack of this
+// program for the call.
+unsafe fn set_registers(f: *Frame, base: usize) {
     unsafe {
         f.rax = base; f.rbx = base + 1; f.rcx = base + 2; f.rdx = base + 3;
         f.rsi = base + 4; f.rdi = base + 5; f.rbp = base + 6;
@@ -115,7 +119,9 @@ fn set_registers(f: *Frame, base: usize) {
     }
 }
 
-fn set_return(f: *Frame, cs: usize, ss: usize) {
+// The caller shows that `f` is a whole frame that stays on a stack of this
+// program for the call.
+unsafe fn set_return(f: *Frame, cs: usize, ss: usize) {
     let rip: usize = resumed_address();
     let rsp: usize = interrupted_address() - 64;
     unsafe {
@@ -131,8 +137,8 @@ fn set_return(f: *Frame, cs: usize, ss: usize) {
 fn other_frame(cs: usize, ss: usize) -> usize {
     let other_sp: usize = other_stack_frame();
     let other: *Frame = unsafe { other_sp as *Frame };
-    set_registers(other, 0x3300);
-    set_return(other, cs, ss);
+    unsafe { set_registers(other, 0x3300); }
+    unsafe { set_return(other, cs, ss); }
     return other_sp;
 }
 
@@ -143,7 +149,7 @@ fn check_interrupted_frame(frame_sp: usize) {
     expect("DF and AC in dispatch", read_rflags() & DF_AND_AC, 0);
     expect("swapgs before dispatch", word(WORD_SWAPGS),
            unsafe { expected.swapgs_at_dispatch });
-    expect_interrupted_registers(f);
+    unsafe { expect_interrupted_registers(f); }
     expect("frame rip", unsafe { f.rip }, resumed_address());
     expect("frame cs", unsafe { f.cs }, cs);
     expect("frame ss", unsafe { f.ss }, USER_SS);
@@ -163,14 +169,14 @@ fn on_trap(frame_sp: usize) -> usize !{exception} {
         Step::OnlyNumbers => { return frame_sp; }
         Step::ModifyUser => {
             check_interrupted_frame(frame_sp);
-            set_registers(f, 0x2200);
+            unsafe { set_registers(f, 0x2200); }
             unsafe { f.rflags = RETURNED_RFLAGS; }
             return frame_sp;
         }
         Step::ModifyKernel => {
             check_interrupted_frame(frame_sp);
-            set_registers(f, 0x2200);
-            set_return(f, KERNEL_CS, KERNEL_SS);
+            unsafe { set_registers(f, 0x2200); }
+            unsafe { set_return(f, KERNEL_CS, KERNEL_SS); }
             return frame_sp;
         }
         Step::SwitchToUser => {
@@ -319,8 +325,8 @@ fn test_every_vector() {
 fn resume_built_frame(cs: usize, ss: usize) {
     let frame_sp: usize = other_stack_frame();
     let f: *Frame = unsafe { frame_sp as *Frame };
-    set_registers(f, 0x4400);
-    set_return(f, cs, ss);
+    unsafe { set_registers(f, 0x4400); }
+    unsafe { set_return(f, cs, ss); }
     unsafe {
         f.vector = 0;
         f.error_code = 0;
