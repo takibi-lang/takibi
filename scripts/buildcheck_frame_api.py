@@ -46,7 +46,9 @@ RATCHET = {
 ADDRESS_NAME = re.compile(
     r"address|physical|phys|_base\b|_base_|_ptr\b|pointer|_pa\b|_sp\b")
 RAW_POINTER = re.compile(r"(?:^|[\s(,\[<])\*")
-USIZE = re.compile(r"\busize\b")
+# A PhysAddr (kernel/lib/phys_addr.tkb) is still an address: any file makes it
+# the kernel's with phys_to_kernel (GitHub issue #2803).
+ADDRESS_TYPE = re.compile(r"\b(?:usize|PhysAddr)\b")
 
 COLUMNS = ["file", "line", "name", "private", "returns"]
 
@@ -72,7 +74,7 @@ def problems(signatures, files, ratchet):
         covered.add(path)
         if private:
             continue
-        if RAW_POINTER.search(returned) or (USIZE.search(returned) and ADDRESS_NAME.search(name)):
+        if RAW_POINTER.search(returned) or (ADDRESS_TYPE.search(returned) and ADDRESS_NAME.search(name)):
             raw.add((path, name))
             if (path, name) not in ratchet:
                 failures.append(f"{path}: public fn {name} returns raw authority: {returned}")
@@ -92,6 +94,7 @@ def controls():
     for name, ty in [("unwrap", "*u8"), ("unwrap", "*io u32"),
                      ("unwrap", "(bool,*u8)"), ("unwrap", "*align(8)u64"),
                      ("physical_address", "{0..<8 as usize}"),
+                     ("table_physical", "PhysAddr"),
                      ("generic_buffer_address", "*T")]:
         assert problems(good + [(path, name, False, ty)], files, ratchet), (name, ty)
     assert not problems(good + [(path, "private_pointer", True, "*u8"),

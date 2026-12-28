@@ -550,6 +550,7 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/arch/arm64/kernel/debug_uart.tkb \
 	kernel/arch/arm64/kernel/console.tkb \
 	kernel/mm/user_fault_kind.tkb \
+	kernel/lib/phys_addr.tkb \
 	kernel/mm/user_protection.tkb \
 	kernel/drivers/video/framebuffer_answer.tkb \
 	kernel/arch/arm64/kernel/framebuffer.tkb
@@ -595,6 +596,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/mm/user_sigreturn.tkb \
 	kernel/arch/arm64/mm/user_fault.tkb \
 	kernel/arch/arm64/mm/stack_slot.tkb \
+	kernel/arch/arm64/mm/phys_map.tkb \
 	kernel/arch/arm64/mm/mmu.tkb \
 	kernel/drivers/virtio_ring.tkb \
 	kernel/drivers/virtio_used.tkb \

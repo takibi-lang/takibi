@@ -29,6 +29,7 @@
 // - The word travels through kernel/mm as a usize.
 
 use "kernel/mm/user_protection.tkb";
+use "kernel/lib/phys_addr.tkb";
 
 private const AMD64_UPTE_PRESENT: usize = 0x1;
 private const AMD64_UPTE_WRITABLE: usize = 0x2;
@@ -96,20 +97,21 @@ inline fn user_pte_none_flags() -> usize {
     return AMD64_UPTE_PROTNONE;
 }
 
-// The frame a user leaf names, 0 for an empty one.
-inline fn user_pte_physical(pte: usize) -> usize {
-    if (pte == 0) { return 0; }
-    if ((pte & AMD64_UPTE_PRESENT) != 0) { return pte & AMD64_UPTE_FRAME; }
-    return ~pte & AMD64_UPTE_FRAME;
+// The frame a user leaf names, PhysAddr::None for an empty one.
+inline fn user_pte_physical(pte: usize) -> PhysAddr {
+    if (pte == 0) { return PhysAddr::None; }
+    if ((pte & AMD64_UPTE_PRESENT) != 0) { return (pte & AMD64_UPTE_FRAME) as PhysAddr; }
+    return (~pte & AMD64_UPTE_FRAME) as PhysAddr;
 }
 
 // The leaf for a frame with an attribute word.
-inline fn user_pte_compose(physical: usize, flags: usize) -> usize {
+inline fn user_pte_compose(physical: PhysAddr, flags: usize) -> usize {
+    let frame: usize = physical as usize;
     let attributes: usize = flags & ~(AMD64_UPTE_FRAME as usize);
     if ((flags & AMD64_UPTE_PRESENT) != 0) {
-        return (physical & AMD64_UPTE_FRAME) | attributes;
+        return (frame & AMD64_UPTE_FRAME) | attributes;
     }
-    return (~physical & AMD64_UPTE_FRAME) | attributes;
+    return (~frame & AMD64_UPTE_FRAME) | attributes;
 }
 
 inline fn user_pte_is_cow(pte: usize) -> bool {

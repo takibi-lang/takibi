@@ -25,7 +25,8 @@ Each is compiled beside the file.
 
 With --arch-dir, the files of kernel/arch/amd64 that neutral code takes
 (GitHub issue #2803) are compiled too: the barrier, the interrupt mask, the
-invariant stop, the 64-bit counter and the process stack slots. So are the
+invariant stop, the 64-bit counter, the process stack slots and the
+conversions between a physical address and the kernel's. So are the
 interrupt line (GitHub issue #2763), the neutral file that states its
 operations (GitHub issue #2788) and the one that routes a NIC's line, against
 stubs for the architecture files that AMD64 does not have yet.
@@ -35,7 +36,8 @@ and in a new file, in a tree of symlinks to this checkout, and requires each
 to be refused. It also compiles programs that misuse an interrupt line, and
 requires each to be refused for its reason, beside one that uses it well, and
 changes the line in a copy of the AMD64 tree, which the neutral declarations
-must refuse. Changes of the I/O APIC driver that reach a register without its
+must refuse. Programs that mix a physical address with a number or a kernel
+address must be refused. Changes of the I/O APIC driver that reach a register without its
 lock must be refused too.
 """
 import os
@@ -194,6 +196,7 @@ kernel/lib/freelist.tkb
 kernel/lib/linux_stat.tkb
 kernel/lib/lz4.tkb
 kernel/lib/lz4_image.tkb
+kernel/lib/phys_addr.tkb
 kernel/lib/private_syscall.tkb
 kernel/lib/refcount_slotmap.tkb
 kernel/lib/set_once.tkb
@@ -293,6 +296,9 @@ ARCH = "kernel/arch/amd64"
 LINE = ARCH + "/kernel/irq_line.tkb"
 # The neutral declarations that every architecture's line is held to.
 INTERFACE = "kernel/lib/irq_line_interface.tkb"
+# The conversions between a physical address and the kernel's (GitHub issue
+# #2803).
+PHYS_MAP = ARCH + "/mm/phys_map.tkb"
 # ioapic.tkb's lock masks interrupts: by the mask of arch/amd64/boot/cpu.tkb.
 _LINE_STUBS = (_PCI_CONFIG + _DEVICE_MMIO + _MASK
                + ("task_mutex_wake", "boot_once_unwritten_stop"))
@@ -312,6 +318,7 @@ ARCH_COVERED = {
     # With kernel/kernel/cpu_authority.tkb, which it uses.
     ARCH + "/boot/cpu.tkb": (),
     ARCH + "/mm/stack_slot.tkb": (),
+    PHYS_MAP: (),
 }
 
 # What nic_irq_affinity.tkb takes from architecture files that AMD64 lacks.
@@ -563,6 +570,28 @@ LINE_PROBES = [
 ]
 
 
+# A program beside PHYS_MAP that keeps physical and kernel addresses apart or
+# mixes them, as LINE_PROBES.
+PHYS_PROBES = [
+    ("a physical address reached through the kernel's map",
+     "fn p(a: PhysAddr) -> usize { return phys_to_kernel(a); }\n"
+     "fn q(v: usize) -> PhysAddr { return kernel_to_phys(v); }",
+     None),
+    ("a physical address dereferenced",
+     "fn p(a: PhysAddr) -> u8 { return unsafe { *(a as *u8) }; }",
+     "cast to 'usize' first"),
+    ("a number taken as a physical address",
+     "fn p(n: usize) -> usize { return phys_to_kernel(n); }",
+     "cannot unify"),
+    ("a physical address taken as a kernel address",
+     "fn p(a: PhysAddr) -> PhysAddr { return kernel_to_phys(a); }",
+     "cannot unify"),
+    ("a physical address with an offset added",
+     "fn p(a: PhysAddr) -> usize { return a + 8; }",
+     "operator + is not defined on enum values"),
+]
+
+
 # The file of ARCH/kernel that is changed, its text, the replacement, and the
 # diagnostic with which INTERFACE must then refuse the tree.
 INTERFACE_PLANTS = [
@@ -690,6 +719,15 @@ def controls(takibi):
             status, first, _ = compile_arch(
                 takibi, LINE, _LINE_STUBS, tree,
                 probe='use "kernel/arch/@/kernel/irq_line.tkb";\n'
+                + program + "\n")
+            failure = judge_probe(name, want, status, first)
+            if failure:
+                failures.append(failure)
+            cases.note()
+        for name, program, want in PHYS_PROBES:
+            status, first, _ = compile_arch(
+                takibi, PHYS_MAP, (), tree,
+                probe='use "kernel/arch/@/mm/phys_map.tkb";\n'
                 + program + "\n")
             failure = judge_probe(name, want, status, first)
             if failure:

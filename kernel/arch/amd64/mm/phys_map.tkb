@@ -1,0 +1,23 @@
+// Where the AMD64 kernel reaches physical memory (GitHub issue #2803, decision
+// D1): through a direct map of RAM in the kernel half, at the base that Linux
+// uses with four levels (page_offset_base).
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - No kernel builds the direct map yet: the memory set-up of an AMD64
+//   platform does, and it must not leave the image's text writable there.
+// - kernel_to_phys takes an address of the direct map only. An address of the
+//   image, a static buffer among these, is not one: for it the answer names no
+//   RAM, and the platform that runs the page allocator has to add that case.
+
+use "kernel/lib/phys_addr.tkb";
+
+const AMD64_DIRECT_MAP_BASE: usize = 0xFFFF888000000000;
+
+inline fn phys_to_kernel(physical: PhysAddr) -> usize {
+    return AMD64_DIRECT_MAP_BASE + (physical as usize);
+}
+
+inline fn kernel_to_phys(address: usize) -> PhysAddr {
+    return (address - AMD64_DIRECT_MAP_BASE) as PhysAddr;
+}

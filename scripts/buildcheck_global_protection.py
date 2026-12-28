@@ -196,7 +196,10 @@ def boot_root_problems(row, origin, text):
             (path, "write", "boot_root_activate"): 7,
             (path, "address", "boot_root_activate"): 1,
             (path, "read", "boot_root_backing"): 1,
-            (path, "load", secondary): 2,
+            # The ASID, and the PhysAddr of the L1: the facts call a read of
+            # an enum value "read", not "load" (GitHub issue #2803).
+            (path, "load", secondary): 1,
+            (path, "read", secondary): 1,
         })
         facts = pathlib.Path(origin)
         table = call_graph_table.read(facts.with_name("callgraph.tsv"))

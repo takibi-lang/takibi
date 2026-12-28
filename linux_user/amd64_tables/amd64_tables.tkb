@@ -29,6 +29,7 @@ use "kernel/arch/@/kernel/cpu_control.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
 use "kernel/arch/@/kernel/syscall.tkb";
 use "kernel/arch/@/mm/page_table.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
 use "kernel/arch/@/mm/user_fault.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
 use "kernel/arch/@/mm/user_root.tkb";
@@ -596,7 +597,7 @@ fn print_user_pte(name: []const u8, pte: usize) {
     uart_puts(" ");
     print_protection(user_pte_protection(pte));
     uart_puts(" frame ");
-    print_hex64(user_pte_physical(pte) as u64);
+    print_hex64((user_pte_physical(pte) as usize) as u64);
     if (user_pte_is_cow(pte)) { uart_puts(" cow"); }
     if (user_pte_is_shared(pte)) { uart_puts(" shared"); }
     if (user_pte_is_device(pte)) { uart_puts(" device"); }
@@ -604,13 +605,13 @@ fn print_user_pte(name: []const u8, pte: usize) {
 }
 
 fn user_pte_cases() {
-    let rx: usize = user_pte_compose(USER_FRAME,
+    let rx: usize = user_pte_compose(USER_FRAME as PhysAddr,
         user_protection_pte_flags(UserProtection::Rx));
-    let r: usize = user_pte_compose(USER_FRAME,
+    let r: usize = user_pte_compose(USER_FRAME as PhysAddr,
         user_protection_pte_flags(UserProtection::R));
-    let rw: usize = user_pte_compose(USER_FRAME,
+    let rw: usize = user_pte_compose(USER_FRAME as PhysAddr,
         user_protection_pte_flags(UserProtection::RwXn));
-    let none: usize = user_pte_compose(USER_FRAME, user_pte_none_flags());
+    let none: usize = user_pte_compose(USER_FRAME as PhysAddr, user_pte_none_flags());
     print_user_pte(bs"text", rx);
     print_user_pte(bs"rodata", r);
     print_user_pte(bs"data", rw);
@@ -628,9 +629,9 @@ fn user_pte_cases() {
                    rw & ~(0x60 as usize));
     print_user_pte(bs"read-only and dirty", r | 0x40);
     print_user_pte(bs"empty", 0);
-    print_user_pte(bs"a frame of no bits", user_pte_compose(0,
+    print_user_pte(bs"a frame of no bits", user_pte_compose(PhysAddr::None,
         user_pte_none_flags()));
-    print_user_pte(bs"a frame not on a page", user_pte_compose(USER_FRAME + 8,
+    print_user_pte(bs"a frame not on a page", user_pte_compose((USER_FRAME + 8) as PhysAddr,
         user_protection_pte_flags(UserProtection::R)));
     // Entries that no function here makes.
     print_user_pte(bs"supervisor", rw & ~(0x4 as usize));
@@ -640,6 +641,14 @@ fn user_pte_cases() {
     print_user_pte(bs"large", rw | 0x80);
     print_user_pte(bs"global", rw | 0x100);
     print_user_pte(bs"protection key", rw | 0x0800000000000000);
+    // The direct map that no kernel builds yet (GitHub issue #2803): the
+    // kernel address of a frame, and the frame of that address.
+    let kernel: usize = phys_to_kernel(USER_FRAME as PhysAddr);
+    uart_puts("direct map: ");
+    print_hex64(kernel as u64);
+    uart_puts(" frame ");
+    print_hex64((kernel_to_phys(kernel) as usize) as u64);
+    newline();
     match user_device_pte_flags(true) {
         UserDevicePteFlags::NoMemoryType => {
             uart_puts("device: no memory type\r\n");
@@ -887,11 +896,11 @@ fn process_cases(tables: &mut Amd64PageTables) {
 
     // A static program's text at 0x400000, its data and a PROT_NONE page.
     root.branch[2] = amd64_user_table_entry(LEAF_PHYSICAL);
-    leaf.words[0] = user_pte_compose(USER_FRAME,
+    leaf.words[0] = user_pte_compose(USER_FRAME as PhysAddr,
         user_protection_pte_flags(UserProtection::Rx)) as u64;
-    leaf.words[1] = user_pte_compose(USER_FRAME + 0x1000,
+    leaf.words[1] = user_pte_compose((USER_FRAME + 0x1000) as PhysAddr,
         user_protection_pte_flags(UserProtection::RwXn)) as u64;
-    leaf.words[2] = user_pte_compose(USER_FRAME + 0x2000,
+    leaf.words[2] = user_pte_compose((USER_FRAME + 0x2000) as PhysAddr,
         user_pte_none_flags()) as u64;
     translate_process(&root, &leaf, tables, 0x400010);
     translate_process(&root, &leaf, tables, 0x401000);
