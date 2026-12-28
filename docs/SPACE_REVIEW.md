@@ -4719,3 +4719,16 @@ and test images, their debug forms and the race-window images among them:
 declarations without a body generate no code. riscv32 images were not measured;
 no riscv32 target names these files. No pool, stack, allocation class or
 lifetime changes. Adopted.
+
+## AMD64 I/O APIC lock review (#2787)
+
+Measured 2026-12-28 against the base c38fbf3e1: every arm64 kernel image built
+at the base and at the change in the same worktree path (kernelbuild-images,
+kernelbuild-dma-qemu, kernelbuild-invariant-qemu), and every object and image
+under `kernel/build` compared by sha256. All 202 are identical: no arm64 root
+names the changed files. No AMD64 kernel image exists. In the AMD64 object of
+the virtio-pci host program, `irq_line_ioapics` holds 272 bytes of BSS: the
+table of up to eight controllers and the 8-byte lock, the size of the
+once-written cell that it replaces (the #2763 review). riscv32 images were not
+measured; no riscv32 target names these files. No pool, stack, allocation class
+or lifetime changes. Adopted.
