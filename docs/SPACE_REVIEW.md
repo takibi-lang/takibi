@@ -4059,3 +4059,12 @@ symbols and usable_ram_start do not change. Stack depths are those of stage A.
 The QEMU compile allocates 1033 million words of a 1100 million budget. The new
 kernel files have no kernel target yet. riscv32 images not measured. No pool,
 stack, allocation class or lifetime changes. Adopted.
+
+## The sigwait set and the group status read (#2141)
+
+Against 0cf7846fa (2026-12-28, `scripts/space_delta.py`), text grows from
+753,148 to 753,260 bytes in the QEMU production kernel and from 4,222,208 to
+4,222,264 bytes in the RPi5 one, and by 192 and 184 bytes in the test
+kernels, 72 of which are the boot probe for the sigwait set. Data, BSS and
+usable RAM are unchanged, and the kernel memory map check passes. The change
+adds no record, pool or allocation. It was not run on a board.
