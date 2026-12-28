@@ -18,6 +18,8 @@
 //   0x00000005   ... and the cell beside it has its own value
 //   0x0000002a   a global lock: a write through `&` to a record of a pool
 //   0x0000002b   ... and through the address that an accessor returns
+//   0x00000051   an authority in place of a lock: a write through `&` by the
+//                owner of a record, read back through the address it lends
 
 use "kernel/lib/atomic_word.tkb";
 
@@ -151,6 +153,45 @@ fn demo_records() {
     demo_give(guard);
 }
 
+// #2135: no lock: the field names the authority that protects it, and `self`
+// says of which record.
+struct DemoSlot { private row: DemoRow guarded_by(DemoOwner[self]); }
+private let mut demo_slots: [DemoSlot; 2];
+linear struct DemoOwner[p: usize] { private generation: usize @ p; }
+
+fn demo_own(generation: usize @ p) -> DemoOwner[p] {
+    // One owner is made here, so it is the only one of its index.
+    let mut owner: DemoOwner[p] = unsafe { { generation } };
+    return owner;
+}
+
+fn demo_owner_drop(owner: sink DemoOwner[p]) {
+    let generation: usize = owner.generation;
+}
+
+fn demo_slot_of(owner: borrow DemoOwner[p]) -> &DemoSlot @ p {
+    // The one owner of this program has the second slot.
+    return unsafe { &demo_slots[1] };
+}
+
+fn demo_slot_row(owner: borrow DemoOwner[p]) -> &mut DemoRow @ p {
+    let slot: &DemoSlot = demo_slot_of(owner);
+    return &guarded_ref(owner, slot.row);
+}
+
+fn demo_owned() {
+    let generation: usize = 1;
+    let owner = demo_own(generation);
+    let slot: &DemoSlot = demo_slot_of(owner);
+    guarded_ref(owner, slot.row).block = 0x50;
+    // `slot` is used no more: the accessor finds the record again.
+    let row: &mut DemoRow = demo_slot_row(owner);
+    row.block = row.block + 1;
+    let again: &DemoSlot = demo_slot_of(owner);
+    uart_println_hex(guarded_ref(owner, again.row).block as i32);
+    demo_owner_drop(owner);
+}
+
 fn app_main() -> i32 {
     let first = demo_take();
     uart_println_hex(demo_count(first) as i32);
@@ -177,5 +218,6 @@ fn app_main() -> i32 {
     demo_give(fourth);
     demo_cells();
     demo_records();
+    demo_owned();
     return 0;
 }
