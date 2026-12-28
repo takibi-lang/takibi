@@ -4841,3 +4841,27 @@ is unchanged. The stack depths were not read again.
 both production images byte-identical.
 
 Assessment: adopted. No size is changed before AMD64 has a page allocator.
+
+## 2026-12-28 #2701: PCI configuration space, BARs and MSI-X in the AMD64 image
+
+The AMD64 boot image against its base d3b17f457 (llvm-size-20 of
+`kernel/build/amd64/kernel.elf`): text 36,864 to 49,152 bytes (+12,288), data
+0, BSS 663,552 to 716,800 (+53,248); `takibi.efi` 40,960 to 53,248 bytes. Of
+the BSS, the device space is 45,056 bytes (one page directory and 8 leaf
+tables, 16 MiB of BARs in 4 KiB pages), the scan's list 3,600 bytes (48 functions), one function's
+resources 976 bytes and the configuration windows 256. Mapping the q35
+window takes 128 of the directory's 512 entries and no leaf table.
+
+The deepest static stack path through the new code is `amd64_boot_main` with
+the PCI report, 3,216 bytes on the 128 KiB boot stack. The image's deepest
+path is still the base's command line path (4,544 bytes), which fails the
+image's frame and stack depth checks on the base and here; without it the
+base is 2,624 bytes deep against a row of 544, so this growth does not fit
+the row either.
+
+No arm64 image compiles a changed file (no symbol of one in either
+`main.o.facts`), and riscv32 compiles none.
+
+Assessment: the static storage is adopted: nothing is returned to a page
+allocator before AMD64 has one, and the image has none. The stack row and the
+base's frame wait for the maintainer.
