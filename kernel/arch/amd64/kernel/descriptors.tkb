@@ -1,5 +1,5 @@
 // The descriptor tables of an AMD64 CPU: GDT, TSS and IDT (GitHub issue
-// #2671).
+// #2671), and the frame that a trap through them saves.
 //
 // Written from the Intel 64 and IA-32 Architectures Software Developer's
 // Manual, volume 3A: "Segment Descriptors", "Code-Segment Descriptor in
@@ -80,6 +80,17 @@ struct packed Amd64Gate {
 
 struct Amd64Idt align(16) {
     gates: [Amd64Gate; AMD64_IDT_GATES];
+}
+
+// The frame that `exception_entry` saves and `exception_restore` reloads
+// (SPEC.md, "exception_entry"; GitHub issues #2698 and #2710): every `usize`
+// field that the compiler asks for, 176 bytes. A trap pushes the last five
+// words itself, and a system call entry writes the same seven.
+struct packed Amd64TrapFrame {
+    rax: usize; rbx: usize; rcx: usize; rdx: usize; rsi: usize; rdi: usize;
+    rbp: usize; r8: usize; r9: usize; r10: usize; r11: usize; r12: usize;
+    r13: usize; r14: usize; r15: usize; vector: usize; error_code: usize;
+    rip: usize; cs: usize; rflags: usize; rsp: usize; ss: usize;
 }
 
 // What lgdt and lidt read.

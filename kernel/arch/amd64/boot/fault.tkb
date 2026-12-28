@@ -20,13 +20,6 @@ use "kernel/arch/@/kernel/halt.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/printk/number.tkb";
 
-struct packed Amd64TrapFrame {
-    rax: usize; rbx: usize; rcx: usize; rdx: usize; rsi: usize; rdi: usize;
-    rbp: usize; r8: usize; r9: usize; r10: usize; r11: usize; r12: usize;
-    r13: usize; r14: usize; r15: usize; vector: usize; error_code: usize;
-    rip: usize; cs: usize; rflags: usize; rsp: usize; ss: usize;
-}
-
 fn amd64_print_word(name: []const u8, value: usize) {
     com1_print(name);
     uart_put_hex_digits(value);

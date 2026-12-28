@@ -156,6 +156,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/aggregate_align/aggrega
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/align/align.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/align_ptr_proof/align_ptr_proof.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/amd64_exception_frame/amd64_exception_frame.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/amd64_signal_frame/amd64_signal_frame.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/amd64_tables/amd64_tables.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/array/array.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/atomic/atomic.tkb
