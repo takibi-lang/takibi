@@ -4708,3 +4708,14 @@ reviews above (sha256 b9ba63f17fec...), and no arm64 or riscv32 image
 compiles a changed file. No storage, allocation class or workload changed.
 The next review with a measurement is the one that links these files into the
 AMD64 image.
+
+## AMD64 interrupt line declarations review (#2788)
+
+Measured 2026-12-28 against the base f68202d8a: every arm64 kernel image built
+at the base and at the change in the same worktree path (kernelbuild-images,
+kernelbuild-dma-qemu, kernelbuild-invariant-qemu), and every object and image
+under `kernel/build` compared by sha256. All 202 are identical, the production
+and test images, their debug forms and the race-window images among them:
+declarations without a body generate no code. riscv32 images were not measured;
+no riscv32 target names these files. No pool, stack, allocation class or
+lifetime changes. Adopted.
