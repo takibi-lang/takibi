@@ -4556,3 +4556,20 @@ byte-identical to the base's, and `kernel.elf` text, data, BSS and
 measurement, and riscv32 image sizes were not measured.
 
 Assessment: adopted. No storage or allocation behavior changes.
+
+## 2026-12-28 #2135 slice 1: the process parts under the run lock (linked images)
+
+Against df1579157 (the m2-2135-form head), `scripts/space_delta.py`. The run
+lock parts of a process record are `guarded_by` it, and their readers for the
+debugger copy with `stopped_read`. A guard is erased, and no record changes.
+Production text grows from 757,516 to 757,644 bytes (QEMU) and from 4,227,180
+to 4,227,332 (RPi5); test text from 1,008,140 to 1,008,268 and from 4,478,596
+to 4,478,756. The diagnostic record now zeroes the command line before the
+caller copies it, and fork copies the line, the name and the session element by
+element under the lock, where it copied two slices. Data, BSS and
+`usable_ram_start` do not change, no data, BSS or read-only data symbol changes
+size, and the kernel memory map check passes. The deepest paths stay at 7104
+bytes (QEMU main.o), 7008 (RPi5) and 8768 (RPi5 debug). The QEMU compile
+allocates 1,053,564,467 words of a 1,100 million budget. riscv32 images not
+measured. No pool, allocation class or lifetime changes. It was not run on a
+board, and the time of a fork was not measured. Adopted.
