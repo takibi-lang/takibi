@@ -406,7 +406,8 @@ let rec lent = function
   | Ast.TypeBorrow t | TypeBorrowMut t | TypeSink t | TypeRef t | TypeRefMut t -> lent t
   | t -> t
 
-(* Whether a value of the type is the guard of a lock, or stores one. *)
+(* Whether a value of the type is the guard of a lock, or stores one, a case
+   of a variant included. *)
 let has_guard p t =
   let t = lent t in
   match Hashtbl.find_opt p.lends_guard t with
@@ -419,7 +420,15 @@ let has_guard p t =
             || not (List.mem name seen) && List.exists (visit (name :: seen))
                  (Option.value (Hashtbl.find_opt p.structs name) ~default:[])
         | TypeTuple ts -> List.exists (visit seen) ts
-        | _ [@catch_all "a guard is lent as itself, in a struct or in a tuple"] -> false in
+        | TypeVariant (name, _, args) | TypeGenericInst (name, args) ->
+            not (List.mem name seen)
+            && (match Hashtbl.find_opt p.variants name with
+              | Some (types, payloads) when List.compare_lengths types args = 0 ->
+                  List.exists (fun payload -> visit (name :: seen)
+                    (Generic_variant.substitute (List.combine types args) payload)) payloads
+              | Some (_, payloads) -> List.exists (visit (name :: seen)) payloads
+              | None -> List.exists (visit (name :: seen)) args)
+        | _ [@catch_all "a guard is lent as itself or in a struct, tuple or variant"] -> false in
       let known = visit [] t in
       Hashtbl.replace p.lends_guard t known; known
 

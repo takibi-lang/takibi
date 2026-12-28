@@ -4860,7 +4860,8 @@ tables and pins have it; `RegionHeldView` does not.
 
 - A guard is the result of a `lock_guard_*` function, a type declared with
   `guards(S.lock)`, or a type that some access of guarded storage is made with.
-  A guard is not itself such a result.
+  A guard is not itself such a result. A struct, tuple or variant that holds a
+  guard is lent as the guard is.
 - An owner taken out of a tuple, struct or variant is judged by its own type. A
   number beside a witness is a copy and free.
 - A function that takes a tied value and returns a linear or affine value whose

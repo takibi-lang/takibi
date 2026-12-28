@@ -16490,6 +16490,10 @@ fn drop_kept2140(k: sink Kept2140[s]) {}|}
     if (slot == 3) { let mut k: Kept2140[s] = { slot }; return Maybe2140::Some(k); }
     return Maybe2140::None;
 }|} tie
+  and held = {|variant Held2140 { Yes(G2140[&lock2140]); No; }
+fn check2140(h: borrow Held2140, slot: usize @ s) -> W2140[s] { return view W2140[s]; }
+fn drop_held2140(h: Held2140) { match h { Held2140::Yes(g) => { give2140(g); } Held2140::No => {} } }
+fn peek2140(w: borrow W2140[s]) {}|}
   and in_match between = Printf.sprintf {|
     match check2140(g, slot) {
         Maybe2140::Some(w) => { %s use2140(g, w, slot); }
@@ -16550,6 +16554,15 @@ fn finish2140(g: sink G2140[&lock2140], w: sink W2140[s]) { give2140(g); }|}) ~u
     bad "in a tuple, the owner whose type does not"
       (program ~decl:own ~make:pair ~use:""
          ("let (k, w) = check2140(g, slot); " ^ again ^ " drop_kept2140(k); drop2140(w);"));
+    ok "a witness from a variant that holds the guard, under that hold"
+      (program ~make:held ~use:""
+         "let h = Held2140::Yes(g); let w = check2140(h, slot); peek2140(w); \
+          drop_held2140(h); g = take2140();");
+    bad ~fragment:"cannot be used after 'h' is consumed"
+      "a witness from a variant that holds the guard, after the variant gave it up"
+      (program ~make:held ~use:""
+         "let h = Held2140::Yes(g); let w = check2140(h, slot); \
+          drop_held2140(h); peek2140(w); g = take2140();");
     ok "a number beside a witness"
       (program ~decl:own ~use:"" ~make:{|fn check2140(g: borrow G2140[l], slot: usize @ s) -> (usize, W2140[s]) {
     let mut w: W2140[s] = { slot };
