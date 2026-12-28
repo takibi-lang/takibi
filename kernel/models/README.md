@@ -780,7 +780,7 @@ is a restart that leaves the signal pending, so the rerun restarts again
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Send` | `kernel_process_signal_deliver_to` | a signal becomes pending, and a process asleep in the call is woken to rerun it | which signal, its sender and siginfo -- irrelevant to `NeverLost`: only whether a caught or a terminating signal is pending decides delivery; the run-lock re-check of a signal raised between the decision and the Blocked publication -- modelled elsewhere: `Wait4Block.Wait4Block` | `11681c8d0368` |
-| `Call` | `syscall_block_interrupt`, `syscall_signal_resume`, `signal_deliver`, `syscall_never_restarts` | the call's entry selects process termination for a terminating signal; its Block return sleeps, or with a caught signal pending rewinds it under `SA_RESTART` or answers EINTR, the handler entered first | nanosleep's remaining-time write and its EFAULT -- irrelevant to `HandlerBeforeEintr`: it changes the value the call answers, not when the handler runs; descriptor teardown after selecting termination -- irrelevant to `HandlerBeforeEintr`: that branch returns no EINTR to EL0 | `671cfe86cee6` |
+| `Call` | `syscall_block_interrupt`, `syscall_signal_resume_interrupted`, `syscall_signal_resume`, `signal_deliver`, `syscall_never_restarts` | the call's entry selects process termination for a terminating signal; its Block return sleeps, or with a caught signal pending rewinds it under `SA_RESTART` or answers EINTR, the handler entered first | nanosleep's remaining-time write and its EFAULT -- irrelevant to `HandlerBeforeEintr`: it changes the value the call answers, not when the handler runs; descriptor teardown after selecting termination -- irrelevant to `HandlerBeforeEintr`: that branch returns no EINTR to EL0 | `671cfe86cee6` |
 | `Complete` | `syscall_signal_deliver_into`, `signal_deliver` | the wait ends of its own accord, and the syscall's return takes a caught signal pending by then or ends rt_sigsuspend's mask swap | what ended the wait -- irrelevant to `NeverLost`: any end returns through the same function | `c909487be524` |
 | `HandlerReturn` | `syscall_signal_return_into` | rt_sigreturn puts the frame and the mask back; a call interrupted without a restart now shows its EINTR | the frame checks that end the process by SIGSEGV -- irrelevant to `NeverLost`: the signal was already taken by the handler entry | `3b4e44ae1104` |
 | `Tick` | `kernel_signal_return_deliver`, `signal_deliver`, `signal_resumes_at_svc` | a return to EL0 while the process computes ends it for a terminating signal and enters the handler for a caught one | a frame resuming at an SVC, which leaves a caught signal pending -- modelled elsewhere: `Wait4Block.TickDeliver` | `f1583a6f4ec9` |
@@ -1744,7 +1744,7 @@ control is one step away:
 - `maskedfault`: the fault keeps interrupts masked, as arm64's did before
   #2738; deadlock.
 - `maskeddeliver`: the delivery keeps the mask that the return hook is entered
-  with; deadlock.
+  with, as it did before #2738; deadlock.
 - `maskedgrow`: the stack growth masks itself around the maps lock, as it did
   before #2738; deadlock.
 - `flushlocked`: the stack's flush is sent under the run lock or the

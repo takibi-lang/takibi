@@ -9,24 +9,6 @@
 # how: the mask guard held, `mask` for a mask with no guard, `entry` for the
 # mask that the function is entered with.
 
-# The address space's maps lock. A holder may be flushing, so x86 cannot wait
-# for it masked. These are GitHub issue #2738's first three places.
-wait	kernel/mm/process_image.tkb:mmap_region_page_touch	address_space_hold	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-wait	kernel/mm/process_image.tkb:mmap_region_page_touch	address_space_hold	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-wait	kernel/mm/process_image.tkb:mmap_region_page_touch	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-wait	kernel/mm/process_image.tkb:mmap_region_page_touch	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
-wait	kernel/mm/process_image.tkb:process_image_handle_translation_abort	address_space_hold	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-wait	kernel/mm/process_image.tkb:process_image_handle_translation_abort	address_space_hold	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-wait	kernel/mm/process_image.tkb:process_image_handle_translation_abort	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-wait	kernel/mm/process_image.tkb:process_image_handle_translation_abort	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
-wait	kernel/mm/process_image.tkb:process_image_user_copy_fault	address_space_hold	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-wait	kernel/mm/process_image.tkb:process_image_user_copy_fault	address_space_hold	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-wait	kernel/mm/process_image.tkb:process_image_user_copy_fault	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-wait	kernel/mm/process_image.tkb:process_image_user_copy_fault	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
-wait	kernel/mm/user_memory.tkb:user_current_span_ok	address_space_hold	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-wait	kernel/mm/user_memory.tkb:user_current_span_ok	address_space_hold	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-wait	kernel/mm/user_memory.tkb:user_current_span_ok	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-wait	kernel/mm/user_memory.tkb:user_current_span_ok	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
 
 # The boot log snapshot probes: the lock is taken before the other CPUs start,
 # which the check does not see.
@@ -68,18 +50,14 @@ flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_sta
 flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
 flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
 
-# A user mapping changed or an address space torn down. The fault and signal
-# paths are #2738's; the reap at a switch completion is not named there.
+# A dead address space torn down by the reap of an exited process, which runs
+# masked at a switch completion, at idle re-entry and after a park (#2738).
 flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/idle.tkb:kernel_idle_exit_reenter	entry
 flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_ext2_ordinary_park	mask
 flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
 flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
 flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
 flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_pte_write	mmu_pte_update	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_pte_write	mmu_pte_update	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_pte_write	mmu_pte_update	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_pte_write	mmu_pte_update	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
 flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/idle.tkb:kernel_idle_exit_reenter	entry
 flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/process.tkb:kernel_process_ext2_ordinary_park	mask
 flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
@@ -92,10 +70,6 @@ flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_in
 flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
 flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
 flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_reprotect_leaf	mmu_pte_reprotect	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_reprotect_leaf	mmu_pte_reprotect	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_reprotect_leaf	mmu_pte_reprotect	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_reprotect_leaf	mmu_pte_reprotect	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
 
 # The ASID rollover. It changes no mapping, and x86 without PCID needs no
 # remote flush for it.

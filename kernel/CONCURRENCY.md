@@ -1080,8 +1080,10 @@ too. No constant bounds a hold, only the pages of a range. So a waiter is not
 to have interrupts masked: an AMD64 holder also waits for every CPU to take
 its TLB flush, and a masked waiter never does
 (`kernel/models/TlbShootdown.tla`). The arm64 user fault runs with IRQs open
-for this (`.Ldata_abort`) and leaves as a syscall does. The places that still
-wait masked are the rows of `scripts/irq_wait_sites.tsv`.
+for this (`.Ldata_abort`) and leaves as a syscall does. A caught signal that a
+return hook delivers unmasks in `signal_deliver`, and the hook masks again
+before the restore. The places that still wait masked are the rows of
+`scripts/irq_wait_sites.tsv`.
 `kernel/models/SharedAddressSpace.tla` is the model.
 Not enforced: exec, exit and the boot probes change descriptors without the
 hold, because nobody else has the address space then, and the functions that

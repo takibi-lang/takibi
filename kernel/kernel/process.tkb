@@ -5828,6 +5828,9 @@ unsafe fn kernel_process_stack_switch_complete(frame_sp: usize) {
             // GitHub issue #628: on the way back to EL0, a pending caught
             // signal's handler, whatever path reached this return.
             kernel_signal_return_deliver(frame);
+            // GitHub issue #2738: a delivery unmasks IRQs, and the restore
+            // that follows this hook needs DAIF.I set.
+            irq_cpu_mask();
             // Back to EL0: the kernel is doing nothing on this CPU's behalf.
             kernel_activity_set(KernelActivity::None);
             // GitHub issue #920: and EL0 runs with the priority mask
@@ -5871,6 +5874,8 @@ unsafe fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{m
     kernel_process_stack_switch_take(frame);
     kernel_signal_return_deliver_selected(
         frame, process_running_new(generation), process_selected_el0_stack(generation));
+    // As in kernel_process_stack_switch_complete (GitHub issue #2738).
+    irq_cpu_mask();
     kernel_activity_set(KernelActivity::None);
     irq_mask_reset_user();
 }

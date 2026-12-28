@@ -705,6 +705,11 @@ def main():
          "el1_current_irq_entry"),
         (0x3000, "bl 0x3800 <kernel_signal_return_deliver>",
          "kernel_process_stack_switch_complete"),
+        (0x3004, "mov w0, wzr", "kernel_process_stack_switch_complete"),
+        (0x3008, "msr DAIFSet, #0x2",
+         "kernel_process_stack_switch_complete"),
+        (0x300C, "bl 0x3900 <kernel_activity_set>",
+         "kernel_process_stack_switch_complete"),
         (0x3400, "stp x29, x30, [sp, #-16]!", "kernel_irq_return_complete"),
         (0x3404, "bl 0x3000 <kernel_process_stack_switch_complete>",
          "kernel_irq_return_complete"),
@@ -748,6 +753,24 @@ def main():
     if len(failures) != 1 or "kernel_irq_return_complete must" not in failures[0]:
         print("FAIL kernel-asm-alignment control: a wrapper without the "
               "pass passed")
+        return 1
+
+    # GitHub issue #2738: a delivery may unmask, so its hook masks again.
+    CASES.note()
+    delivery_open = [item for item in handoff_ok if item[0] != 0x3008]
+    failures = checker.check_process_stack_handoff_hook(delivery_open)
+    if len(failures) != 1 or "#2738 regression" not in failures[0]:
+        print("FAIL kernel-asm-alignment control: a hook returning with the "
+              "delivery's unmask passed")
+        return 1
+
+    CASES.note()
+    delivery_inlined = [item for item in handoff_ok if item[0] != 0x3000]
+    failures = checker.check_process_stack_handoff_hook(delivery_inlined)
+    if not any("does not call kernel_signal_return_deliver" in failure
+               for failure in failures):
+        print("FAIL kernel-asm-alignment control: a hook with no delivery "
+              "call to read passed")
         return 1
 
     CASES.note()

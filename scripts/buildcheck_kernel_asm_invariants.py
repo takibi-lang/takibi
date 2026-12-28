@@ -1193,6 +1193,43 @@ def check_process_stack_handoff_hook(insns):
                 "could acquire the process stack before this CPU leaves it"
                 % (fn, hook))
     failures += check_retransmit_pass_placement(expand_arch_wrappers(insns))
+    failures += check_signal_delivery_remask(expand_arch_wrappers(insns))
+    return failures
+
+
+# GitHub issue #2738: a signal delivery at a return to EL0 unmasks IRQs
+# before it takes the address space's maps lock. The restore that follows a
+# return hook writes ELR_EL1 with no DAIFSet of its own, so each hook sets
+# DAIF.I again after the delivery returns, before it calls or branches
+# anywhere. (The hook, then its delivery.)
+SIGNAL_DELIVERY_HOOKS = (
+    (STACK_SWITCH_HOOK, "kernel_signal_return_deliver"),
+    ("kernel_process_selected_el0_stack_switch_complete",
+     "kernel_signal_return_deliver_selected"),
+)
+
+
+def check_signal_delivery_remask(insns):
+    failures = []
+    mask = re.compile(r"^msr\s+DAIFSet,\s*#0x[2-9a-f]$", re.I)
+    leaves = re.compile(r"^(?:bl|blr|br|b|b\.\w+|cbn?z|tbn?z|ret|eret)\b", re.I)
+    for hook, delivery in SIGNAL_DELIVERY_HOOKS:
+        body = [text for _, text, fn in insns if fn == hook]
+        call = re.compile(r"^bl\s+.*<%s>$" % delivery)
+        calls = [index for index, text in enumerate(body) if call.match(text)]
+        # A hook that is in the image and calls no delivery has it inlined,
+        # or has lost it: either way this rule would read nothing.
+        if body and not calls:
+            failures.append(
+                "issue #2738 regression: %s does not call %s, so the mask "
+                "after its delivery cannot be read" % (hook, delivery))
+        for index in calls:
+            following = next((text for text in body[index + 1:]
+                              if mask.match(text) or leaves.match(text)), "")
+            if not mask.match(following):
+                failures.append(
+                    "issue #2738 regression: %s does not set DAIF.I again "
+                    "after %s, which may unmask IRQs" % (hook, delivery))
     return failures
 
 
