@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3132 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3137 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 428 |
+| class `worker-slip` (a slip in a worker's own procedure) | 431 |
 | class `not-a-defect` (the row records no defect) | 84 |
-| `duplicate_of` set (a later copy of an earlier row) | 171 |
+| `duplicate_of` set (a later copy of an earlier row) | 172 |
 
 ## Totals
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 667 |
-| kernel | 796 |
+| kernel | 797 |
 | linux_user | 26 |
 | model | 55 |
 | test | 574 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 77 |
 | compiler-lint | 38 |
 | runtime-check | 11 |
-| test | 893 |
+| test | 894 |
 | qemu | 64 |
 | hardware | 63 |
 | review | 1801 |
@@ -108,7 +108,7 @@ every total and trend below leaves them out.
 
 | rung | counted rows |
 | --- | --- |
-| type system | 566 |
+| type system | 567 |
 | compiler lint | 33 |
 | model check | 70 |
 | build check | 869 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 414 | 247 | 8 | 12 | 173 | 308 | 32 | 6 | 11 | 0 | 0 | 1211 |
+| 2026-12 | 414 | 248 | 8 | 12 | 173 | 308 | 32 | 6 | 11 | 0 | 0 | 1212 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 280 | 19 | 27 | 846 | 1 | 1211 |
+| 2026-12 | 14 | 22 | 2 | 281 | 19 | 27 | 846 | 1 | 1212 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 300 | 22 | 13 | 319 | 373 | 184 | 1211 |
+| 2026-12 | 301 | 22 | 13 | 319 | 373 | 184 | 1212 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1203,6 +1203,7 @@ every total and trend below leaves them out.
 | D6062 | 2026-12-28 | tooling | scripts/checkpoint_rebase.py records the model map restamp in one commit after the rebased branch, so an earlier commit that adds rows over functions that upstream changed fails make kernelbuild on its own | none | #833 |
 | D6200 | 2026-12-28 | compiler | the AMD64 row of the stac built-in was safe: any file could open SMAP's window on user pages with no unsafe, and nothing pairs it with clac | type system | #2755 |
 | D6201 | 2026-12-28 | worker-slip | first versions of temporary probes for the stac window: the unused function check hid every verdict, and a copied boot file named a symbol that the probe kernel did not define (no tree file) | none | #2755 |
+| D6226 | 2026-12-28 | kernel | a page walk in a running kernel lent the allocator tables with place_borrow under a guard taken without the lock; a place_borrow takes the table out of its place, so a page_free on another CPU found none and dropped the page, and some boots ended one kernel stack run short | type system | #2816 |
 | D6260 | 2026-12-28 | tooling | the changes a received pull request must show the maintainer were a list of directory names, and the OpenCode settings directory was not added to it when OpenCode support was | none | #2404 |
 | D6261 | 2026-12-28 | tooling | the land judged 15612 lane CPU seconds against 15000 on a host loaded by parallel worktrees and refused a stack whose lanes were green; the queue blamed the prose branch of the stack | none | #2802 |
 | D6340 | 2026-12-28 | compiler | A function that returns &guarded_ref(g, r.f) lent only the caller's r.f: another reference to the same struct, or a callee that was lent the guard, reached the field while the result was used, so two writable paths to one place compiled | type system | #2135 |
@@ -1213,5 +1214,9 @@ every total and trend below leaves them out.
 | D6480 | 2026-12-28 | tooling | the irq-wait list skipped every call made inside kernel/arch/*/mm/, so a mask that arch/mm took itself around a broadcast TLB invalidation was accepted | build check | #2737 |
 | D6481 | 2026-12-28 | tooling | the irq-wait list skipped the acquire inside a function that declares an acquisition, so a wrapper that masked around the maps lock hid the wait | build check | #2737 |
 | D6482 | 2026-12-28 | tooling | five kernel files listed in KERNEL_UNUSED_NO_FUNCTIONS defined functions, so the unused-function check never judged them | build check | #2810 |
+| D6520 | 2026-12-28 | worker-slip | a boot loop copied the capture of the previous boot when its run never booted, so a run without a boot read as a passing one | none | #2816 |
+| D6521 | 2026-12-28 | worker-slip | the first fix was committed before kernelbuild ran, and its test was over the test-only text ceiling | build check | #2816 |
+| D6522 | 2026-12-28 | worker-slip | a negative control was built from a diff that left out two files that a checkout of a commit had staged, so it ran the old probe | none | #2816 |
+| D6523 | 2026-12-28 | tooling | check_process_record_bare_uses_controls.py used 2148 ms of CPU in one langcheck under host load, over its member budget and over the reference ratio | none | #2816 |
 | D6580 | 2026-12-28 | tooling | the use-closure facts took no notice of a function declared without a body, so a call of it was reported as a missing use of each file that implements it, and each platform needed its own inventory row | test | #2799,#2811 |
 | D6581 | 2026-12-28 | tooling | the use-closure facts did not read the signature of a function declared without a body, so a type that it named from outside the closure of its file was not listed | test | #2799,#2811 |
