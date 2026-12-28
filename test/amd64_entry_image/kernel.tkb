@@ -235,7 +235,7 @@ fn syscall_dispatch(frame_sp: usize) -> usize {
     check(unsafe { syscall_slot.user_rsp } == USER_NO_STACK,
           "the slot has not the program's rsp");
     unsafe {
-        check(f.vector == AMD64_VECTOR_SYSCALL && f.cs == USER_CS &&
+        check(f.vector == AMD64_SYSCALL_VECTOR && f.cs == USER_CS &&
               f.ss == USER_SS && f.rsp == USER_NO_STACK,
               "the words of the frame");
         check(f.rcx == f.rip && f.r11 == f.rflags,

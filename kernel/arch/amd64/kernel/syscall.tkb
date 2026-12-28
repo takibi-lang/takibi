@@ -32,7 +32,7 @@ struct packed Amd64SyscallSlot {
 
 // The vector that the frame of a system call holds; the compiler writes it
 // (SPEC.md, the system call entry). The CPU's vectors are 0 to 255.
-const AMD64_VECTOR_SYSCALL: usize = 256;
+const AMD64_SYSCALL_VECTOR: usize = 256;
 
 // EFER.SCE: `syscall` and `sysret` are #UD without it.
 private const AMD64_EFER_SCE: usize = 0x1;
