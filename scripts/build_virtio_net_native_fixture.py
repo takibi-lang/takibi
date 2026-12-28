@@ -86,7 +86,7 @@ def main():
             raise SystemExit(f"virtio-net native fixture: expected exactly one import of {name}") from None
     try:
         source = layout_replace_once(
-            source, 'use "kernel/arch/@/kernel/irq_line.tkb";\n',
+            source, 'use "kernel/lib/irq_line_interface.tkb";\n',
             'use "linux_user/virtio_net_tx/irq_line_stub.tkb";\n')
     except AnchorCountError:
         raise SystemExit("virtio-net native fixture: expected exactly one interrupt line import") from None

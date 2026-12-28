@@ -1,8 +1,8 @@
 // The operations that neutral code performs on a device's interrupt line
-// (irq_line_id.tkb has the type), on AMD64 (GitHub issues #2693, #2763):
-// those of kernel/arch/arm64/kernel/irq_line.tkb, and irq_line_disable. A
-// line is an I/O APIC input or a message-signalled interrupt, and each
-// operation serves both:
+// (irq_line_id.tkb has the type), on AMD64 (GitHub issues #2693, #2763).
+// kernel/lib/irq_line_interface.tkb states those that each architecture has
+// (GitHub issue #2788); irq_line_disable is on AMD64 only. A line is an I/O
+// APIC input or a message-signalled interrupt, and each operation serves both:
 //
 //                  input                      message
 //   enable         unmask the redirection     unmask the MSI-X table entry

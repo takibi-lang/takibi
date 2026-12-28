@@ -546,6 +546,7 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/arch/arm64/arch.tkb \
 	kernel/tests/ext2/httpd_elf_shapes.tkb \
 	kernel/lib/diagnostic_event_ids.tkb \
+	kernel/lib/irq_line_interface.tkb \
 	kernel/arch/arm64/kernel/exception_frame.tkb \
 	kernel/arch/arm64/kernel/vector_table.tkb \
 	kernel/arch/arm64/kernel/debug_uart.tkb \

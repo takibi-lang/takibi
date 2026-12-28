@@ -24,13 +24,16 @@ a unit has no DmaDeviceSpan type (a whole image declares one with its queues).
 Each is compiled beside the file.
 
 The interrupt line of kernel/arch/amd64 (GitHub issue #2763) is compiled
-too, with --arch-dir, and so is the neutral file that routes a NIC's line,
-against stubs for the architecture files that AMD64 does not have yet.
+too, with --arch-dir, and so are the neutral file that states its operations
+(GitHub issue #2788) and the one that routes a NIC's line, against stubs for
+the architecture files that AMD64 does not have yet.
 
 --controls plants an arm64 instruction and an arm64 `use` in a covered file
 and in a new file, in a tree of symlinks to this checkout, and requires each
 to be refused. It also compiles programs that misuse an interrupt line, and
-requires each to be refused for its reason, beside one that uses it well.
+requires each to be refused for its reason, beside one that uses it well, and
+changes the line in a copy of the AMD64 tree, which the neutral declarations
+must refuse.
 """
 import os
 import subprocess
@@ -277,11 +280,14 @@ DEVICE_SEMANTICS = "kernel/DEVICE_SEMANTICS_FILES"
 
 ARCH = "kernel/arch/amd64"
 LINE = ARCH + "/kernel/irq_line.tkb"
+# The neutral declarations that every architecture's line is held to.
+INTERFACE = "kernel/lib/irq_line_interface.tkb"
 _LINE_STUBS = _PCI_CONFIG + _DEVICE_MMIO + ("boot_once_unwritten_stop",)
 
 # Root compiled with --arch-dir -> the stubs compiled beside it.
 ARCH_COVERED = {
     LINE: _LINE_STUBS,
+    INTERFACE: _LINE_STUBS,
     # Its caller of irq_line_route, and of an IrqLineCell.
     "kernel/kernel/nic_irq_affinity.tkb":
         _LINE_STUBS + ("uart_putc", "kernel_boot_log",
@@ -532,6 +538,46 @@ LINE_PROBES = [
 ]
 
 
+# The file of ARCH/kernel that is changed, its text, the replacement, and the
+# diagnostic with which INTERFACE must then refuse the tree.
+INTERFACE_PLANTS = [
+    ("an architecture that lacks an operation", "irq_line.tkb",
+     "inline fn irq_line_clear_pending(line: IrqLine) {}\n", "",
+     "function 'irq_line_clear_pending' is declared here, but nothing"),
+    ("an operation with another parameter", "irq_line.tkb",
+     "fn irq_line_route(line: IrqLine, core: usize) {",
+     "fn irq_line_route(line: IrqLine, core: usize, apic: u32) {",
+     "'irq_line_route' does not state the interface declared at"),
+    ("an operation with another effect", "irq_line.tkb",
+     "fn irq_line_enable(line: IrqLine) {",
+     "fn irq_line_enable(line: IrqLine) !{unsafe} {",
+     "'irq_line_enable' does not state the interface declared at"),
+    ("a line cell with another result", "irq_line_id.tkb",
+     "fn irq_line_cell_load(cell: &IrqLineCell) -> IrqLine {\n"
+     "    let mut line: IrqLine = { atomic_word_load(&(*cell).word) as u64 };\n"
+     "    return line;\n}\n",
+     "fn irq_line_cell_load(cell: &IrqLineCell) -> u64 {\n"
+     "    return atomic_word_load(&(*cell).word) as u64;\n}\n",
+     "'irq_line_cell_load' does not state the interface declared at"),
+]
+
+
+def judge_interface_plant(takibi, name, file, old, new, want):
+    """The failure for one of INTERFACE_PLANTS, or None."""
+    with tempfile.TemporaryDirectory(prefix="amd64-interface-") as tree:
+        arch_tree(tree)
+        path = os.path.join(tree, ARCH, "kernel", file)
+        with open(path) as f:
+            text = f.read()
+        if text.count(old) != 1:
+            return "%s: the planted text is not once in %s" % (name, file)
+        os.remove(path)  # the link, not the checkout's file
+        with open(path, "w") as f:
+            f.write(text.replace(old, new))
+        status, first, _ = compile_arch(takibi, INTERFACE, _LINE_STUBS, tree)
+    return judge_probe(name, want, status, first)
+
+
 def judge_probe(name, want, status, first):
     """The failure for one program of LINE_PROBES, or None."""
     if want is None:
@@ -581,6 +627,11 @@ def controls(takibi):
             if failure:
                 failures.append(failure)
             cases.note()
+    for plant in INTERFACE_PLANTS:
+        failure = judge_interface_plant(takibi, *plant)
+        if failure:
+            failures.append(failure)
+        cases.note()
     for line in failures:
         print("FAIL amd64-compile-controls: " + line, file=sys.stderr)
     if failures:
