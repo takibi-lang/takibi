@@ -289,6 +289,7 @@ PREEMPTIBLE_ASSERT = re.compile(r"\bstatic_assert\s*\(\s*KERNEL_PREEMPTIBLE\b")
 PREEMPTIBLE_SITES = {
     "kernel/lib/execution_model.tkb": (2, 0, DEFINE, "the constant and its own static_assert; the flip sets it to 1 (#1626 S7)"),
     "kernel/fs/ext2/mutation_lock.tkb": (1, 1, ASSERT, "a mutator waiting on its own CPU's reader cannot happen while a reader runs to completion"),
+    "kernel/arch/amd64/boot/firmware.tkb": (1, 0, ASSERT, "the buffer that the firmware writes has no lock: the AMD64 boot path runs on one CPU, before any task exists"),
     "kernel/arch/amd64/kernel/timer.tkb": (1, 0, ASSERT, "the AMD64 tick handler only counts and returns to what it interrupted: no task is switched on it"),
     "kernel/arch/amd64/kernel/event_wait.tkb": (1, 0, ASSERT, "one event word, consumed by whoever waits on the CPU: a task switched in between a waiter's look at its predicate and its wait could take another's event; the flip decides with the riscv32 and arm64 waits"),
     "kernel/kernel/el1_preempt_scenario.tkb": (1, 2, ASSERT, "the stage 8 EL1 window is the one place a tick at EL1 switches; elsewhere a handler runs to completion"),

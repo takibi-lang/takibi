@@ -11,8 +11,9 @@ the `--facts globals.tsv` tables of both arm64 kernels, every riscv32 root
   is inside `unsafe`, and that is not in UNSAFE_FORM below. The compiler takes
   that form in every file that may hold `unsafe`; that a global needs it is a
   reviewed decision. A row that names no such global is refused too;
-- a changed boundary of the one global that is there: root 0's record, whose
-  readers and writers, callers, layout and entry assembly are fixed;
+- a changed boundary of root 0's record, one of the two rows: its readers and
+  writers, callers, layout and entry assembly are fixed. The other row, the
+  AMD64 image's firmware buffer, has no such check;
 - a use of the process run lock outside its two raw wrappers.
 
 A kernel from a compiler that lost the rule fails here as well: an unprotected
@@ -43,7 +44,13 @@ UNSAFE_FORM = {
     # written on both sides of the step that turns the MMU on (maintainer
     # decision, 2026-12-24). boot_root_problems holds its boundary.
     ("kernel/mm/boot_root_storage.tkb", "address_space_backing_root0"),
+    # The AMD64 buffer that UEFI and the thunks of efi_entry.S write by its
+    # address: the boot CPU alone, before any task, reads it (maintainer
+    # decision, 2026-12-28). Nothing holds its boundary but its `private`.
+    ("kernel/arch/amd64/boot/firmware.tkb", "amd64_efi"),
 }
+# The row whose boundary boot_root_problems holds.
+BOOT_ROOT = ("kernel/mm/boot_root_storage.tkb", "address_space_backing_root0")
 AMD64_BOOT = "kernel/arch/amd64/boot/"
 FORMAT = 4
 USES_MARK = "# uses"
@@ -351,7 +358,7 @@ def main(argv):
             rows = parse_table(text, origin)
             errors += process_run_lock_errors(rows, parse_use_rows(text, origin), origin)
             for row in rows:
-                if (row["file"], row["name"]) in UNSAFE_FORM:
+                if (row["file"], row["name"]) == BOOT_ROOT:
                     errors += boot_root_problems(row, origin, text)
     except (TableError, OSError) as error:
         print(f"global-protection: {error}", file=sys.stderr)
@@ -362,7 +369,7 @@ def main(argv):
         return 1
     report_pass("global-protection",
                 f"{len(found)} production globals; {len(UNSAFE_FORM)} reached only inside "
-                f"unsafe, its boundary unchanged ({summary(found)})",
+                f"unsafe, root 0's boundary unchanged ({summary(found)})",
                 globals=len(found))
     return 0
 

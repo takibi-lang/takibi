@@ -46,6 +46,7 @@ loaded image short: truncated
 load options of no bytes: none
 load options at 0: none
 command line: [root=/dev/vda]
+command line in pieces: [root][=/de][v/vd][a][] past the options: 0
 command line with no NUL: [root=/dev/vda]
 command line, odd length: not text
 command line ended by a NUL: [root]

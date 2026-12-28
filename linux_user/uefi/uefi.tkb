@@ -312,18 +312,44 @@ fn line_case(name: []const u8, image: borrow [u8; BYTES..], length: usize,
              out: borrow []u8) {
     uart_put_text(name);
     uart_puts(": ");
-    match uefi_command_line(first(image, length), out) {
+    match uefi_command_line(first(image, length), out.len) {
         UefiCommandLine::Missing => { uart_puts("missing"); }
         UefiCommandLine::NotText => { uart_puts("not text"); }
         UefiCommandLine::TooLong => { uart_puts("too long"); }
         UefiCommandLine::Text(written) => {
+            let taken: usize =
+                uefi_command_line_read(first(image, length), 0, out);
             uart_puts("[");
             for i: usize in 0..<64 {
-                if (i < written && i < out.len) { uart_putc(out[i]); }
+                if (i < written && i < taken && i < out.len) {
+                    uart_putc(out[i]);
+                }
             }
             uart_puts("]");
         }
     }
+    uart_puts("\n");
+}
+
+// The line read in pieces of the size of `out`, from each piece's start, and
+// once past its end.
+fn pieces_case(image: borrow [u8; BYTES..], length: usize,
+               out: borrow []u8) {
+    uart_puts("command line in pieces: ");
+    let mut at: usize = 0;
+    for piece: usize in 0..<5 {
+        let taken: usize =
+            uefi_command_line_read(first(image, length), at, out);
+        uart_puts("[");
+        for i: usize in 0..<16 {
+            if (i < taken && i < out.len) { uart_putc(out[i]); }
+        }
+        uart_puts("]");
+        at = at + taken;
+    }
+    let past: usize = uefi_command_line_read(first(image, length), BYTES, out);
+    uart_puts(" past the options: ");
+    uart_print(past);
     uart_puts("\n");
 }
 
@@ -333,6 +359,9 @@ fn line_cases(image: borrow [u8; BYTES..]) {
     let out: []u8 = storage as []u8;
     let n: usize = ucs2(image, bs"root=/dev/vda");
     line_case(bs"command line", image, n + 2, out);
+    let mut small: [u8; 4];
+    zero_fill(small as []u8);
+    pieces_case(image, n + 2, small as []u8);
     line_case(bs"command line with no NUL", image, n, out);
     line_case(bs"command line, odd length", image, n - 1, out);
     poke8(image, 8, 0);

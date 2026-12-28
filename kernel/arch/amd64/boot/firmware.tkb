@@ -223,6 +223,23 @@ private fn amd64_print_memory(memory: borrow &BootMemoryMap) {
     amd64_end_line();
 }
 
+// The line is checked as a whole and then printed piece by piece: a buffer
+// for all of UEFI_COMMAND_LINE_MAX does not belong on the boot stack.
+private const AMD64_COMMAND_LINE_PIECE: usize = 64;
+
+private fn amd64_print_command_line(options: borrow []const u8) {
+    let mut storage: [u8; AMD64_COMMAND_LINE_PIECE];
+    zero_fill(storage as []u8);
+    let piece: []u8 = storage as []u8;
+    let mut at: usize = 0;
+    while (at < UEFI_COMMAND_LINE_MAX) {
+        let taken: usize = uefi_command_line_read(options, at, piece);
+        if (taken == 0 || taken > piece.len) { return; }
+        com1_print(piece[0..<taken]);
+        at = at + taken;
+    }
+}
+
 private fn amd64_report_command_line() {
     // Written by the thunk before ExitBootServices.
     let loaded: usize = unsafe { amd64_efi.loaded_image };
@@ -237,10 +254,7 @@ private fn amd64_report_command_line() {
         UefiOptions::At(range) => {
             let options: []const u8 =
                 platform_firmware_bytes(range.base as u64, range.size);
-            let mut storage: [u8; UEFI_COMMAND_LINE_MAX];
-            zero_fill(storage as []u8);
-            let line: []u8 = storage as []u8;
-            match uefi_command_line(options, line) {
+            match uefi_command_line(options, UEFI_COMMAND_LINE_MAX) {
                 UefiCommandLine::Missing => {
                     com1_print(bs"takibi amd64: no command line");
                 }
@@ -252,7 +266,7 @@ private fn amd64_report_command_line() {
                 }
                 UefiCommandLine::Text(length) => {
                     com1_print(bs"takibi amd64: command line: ");
-                    if (length <= line.len) { com1_print(line[0..<length]); }
+                    amd64_print_command_line(options);
                 }
             }
         }

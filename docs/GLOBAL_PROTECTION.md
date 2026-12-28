@@ -24,7 +24,11 @@ source-use facts for each target. Handwritten assembly, debugger
 observations and the behavior of the reviewed wrappers have separate
 premises.
 
-One production global has no class: `address_space_backing_root0`, alone in
+Two production globals have no class. One is `amd64_efi`, the AMD64 boot
+image's buffer that UEFI and its call thunks write by address
+(kernel/arch/amd64/boot/firmware.tkb, private there): the boot CPU alone reads
+it, before any task exists, and no check holds that. The other is
+`address_space_backing_root0`, alone in
 `kernel/mm/boot_root_storage.tkb` with its three accessors. The compiler takes
 it because every use is inside `unsafe`, and `unsafe` is confined to the files
 of `kernel/RAW_MINT_FILES`. The build check fixes what the `unsafe` asserts, on

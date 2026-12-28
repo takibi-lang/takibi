@@ -149,7 +149,10 @@ MEMORY_MIB = 256
 # What the firmware keeps of the guest's memory is less than this.
 FIRMWARE_MIB = 32
 COMMAND_LINE_CPUS = 4
-COMMAND_LINE = "takibi.test=1 console=ttyS0,115200"
+# Longer than two of the pieces that the image prints it in (64 characters).
+COMMAND_LINE = ("takibi.test=1 console=ttyS0,115200 takibi.pieces="
+                "0123456789abcdefghijklmnopqrstuvwxyz"
+                "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
 HEX = "([0-9a-f]{16})"
 MEMORY_LINE = re.compile(f"takibi amd64: memory {HEX} bytes {HEX}")
 REGIONS_LINE = re.compile(r"takibi amd64: memory regions (\d+) of (\d+), bytes "

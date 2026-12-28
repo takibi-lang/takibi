@@ -151,7 +151,7 @@ must_use variant UefiCommandLine {
     Missing;
     NotText;
     TooLong;
-    Text(usize);            // the bytes written
+    Text(usize);            // the characters
 }
 
 // Where the configuration table is, from the system table's bytes.
@@ -433,10 +433,11 @@ fn uefi_load_options(bytes: borrow []const u8) -> UefiOptions {
     return UefiOptions::At(range);
 }
 
-// The load options as a command line: UCS-2 up to the first NUL, printable
-// ASCII and tabs only. Firmware's boot entries may carry other bytes there,
-// which are not a command line.
-fn uefi_command_line(options: borrow []const u8, out: borrow []u8)
+// Whether the load options are a command line: UCS-2 up to the first NUL,
+// printable ASCII and tabs only, at most `max` characters. Firmware's boot
+// entries may carry other bytes there, which are not a command line. It copies
+// nothing: uefi_command_line_read does, in as many pieces as the caller likes.
+fn uefi_command_line(options: borrow []const u8, max: usize)
         -> UefiCommandLine {
     let mut rest: []const u8 = options;
     let mut length: usize = 0;
@@ -449,8 +450,7 @@ fn uefi_command_line(options: borrow []const u8, out: borrow []u8)
         if (high != 0 || (low != 9 && (low < 32 || low > 126))) {
             return UefiCommandLine::NotText;
         }
-        if (length < out.len) {
-            out[length] = low;
+        if (length < max) {
             length = length + 1;
         } else {
             return UefiCommandLine::TooLong;
@@ -461,4 +461,27 @@ fn uefi_command_line(options: borrow []const u8, out: borrow []u8)
     if (rest.len == 1) { return UefiCommandLine::NotText; }
     if (length == 0) { return UefiCommandLine::Missing; }
     return UefiCommandLine::Text(length);
+}
+
+// The characters of load options that uefi_command_line took, from character
+// `from`, as many as `out` holds: the count written, 0 at the end.
+fn uefi_command_line_read(options: borrow []const u8, from: usize,
+                          out: borrow []u8) -> usize {
+    if (from > options.len / 2) { return 0; }
+    let start: usize = from * 2;
+    if (start > options.len) { return 0; }
+    let mut rest: []const u8 = options[start..<options.len];
+    let mut length: usize = 0;
+    while (rest.len >= 2 && length < out.len) {
+        let left: []const u8 = rest;
+        if (left.len < 2) { break; }
+        let low: u8 = left[0];
+        if (low == 0 && left[1] == 0) { break; }
+        if (length < out.len) {
+            out[length] = low;
+            length = length + 1;
+        }
+        rest = left[2..<left.len];
+    }
+    return length;
 }
