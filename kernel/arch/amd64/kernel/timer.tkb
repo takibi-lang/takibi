@@ -12,7 +12,8 @@
 // Current limitations (2026-12-28). Keep this list current as call sites
 // change.
 // - Run under QEMU's TCG and OVMF only (`make amd64-boot-qemu`), which
-//   states no invariant TSC: the TSC as the clock has never run.
+//   states no invariant TSC: the TSC as the clock has run only once, by hand
+//   on 2026-12-28, with that judgement planted true.
 // - The boot CPU only. The registers are the xAPIC's; a CPU left in x2APIC
 //   mode is refused by the boot.
 // - One measurement at boot; nothing watches a counter afterwards.
