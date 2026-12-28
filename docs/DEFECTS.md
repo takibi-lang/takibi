@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3064 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3102 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 404 |
+| class `worker-slip` (a slip in a worker's own procedure) | 421 |
 | class `not-a-defect` (the row records no defect) | 84 |
-| `duplicate_of` set (a later copy of an earlier row) | 168 |
+| `duplicate_of` set (a later copy of an earlier row) | 169 |
 
 ## Totals
 
@@ -79,15 +79,15 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 658 |
-| kernel | 793 |
+| compiler | 660 |
+| kernel | 794 |
 | linux_user | 26 |
 | model | 54 |
-| test | 565 |
-| tooling | 665 |
-| docs | 107 |
+| test | 575 |
+| tooling | 670 |
+| docs | 108 |
 | hardware | 14 |
-| other | 35 |
+| other | 36 |
 | worker-slip | 0 |
 | not-a-defect | 0 |
 
@@ -95,25 +95,25 @@ every total and trend below leaves them out.
 
 | found_by | counted rows |
 | --- | --- |
-| type-error | 76 |
-| compiler-lint | 36 |
+| type-error | 77 |
+| compiler-lint | 38 |
 | runtime-check | 11 |
-| test | 876 |
+| test | 887 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1780 |
+| review | 1786 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 556 |
+| type system | 558 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 859 |
-| test | 744 |
-| none | 655 |
+| build check | 864 |
+| test | 748 |
+| none | 664 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 405 | 244 | 8 | 11 | 164 | 291 | 31 | 6 | 10 | 0 | 0 | 1170 |
+| 2026-12 | 407 | 245 | 8 | 11 | 174 | 296 | 32 | 6 | 11 | 0 | 0 | 1190 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 13 | 20 | 2 | 263 | 19 | 27 | 825 | 1 | 1170 |
+| 2026-12 | 14 | 22 | 2 | 274 | 19 | 27 | 831 | 1 | 1190 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 290 | 22 | 13 | 309 | 365 | 171 | 1170 |
+| 2026-12 | 292 | 22 | 13 | 314 | 369 | 180 | 1190 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1147,3 +1147,41 @@ every total and trend below leaves them out.
 | D5841 | 2026-12-28 | tooling | scripts/pr_submit.sh piped text into a quiet grep under pipefail, which can let refused text through | build check | #753 |
 | D5842 | 2026-12-28 | tooling | a new check printed its own PASS line with no asserted count | build check | #753 |
 | D5843 | 2026-12-28 | worker-slip | a changed timing control was queued for a land with neither its record beside a CPU hog nor a langcheck run | build check | #2777 |
+| D5844 | 2026-12-28 | tooling | kernel-same-operand-csel refused the RPi5 build: it takes a mov xN, xzr before a bl for a copy that still holds at a csel after the call, though xN is the callee's result there | none | #2692,#893 |
+| D5845 | 2026-12-28 | tooling | the new check of the Device Tree's place walked kernel/build and counted each identifier's line from the start of its file, so it took 30s on a built tree | build check | #2692,#1686 |
+| D5846 | 2026-12-28 | test | the production machine boundary test builds its program from named declarations of occupancy.tkb and the platform boot files, and did not take the new CpuStartAnswer and psci_cpu_on_answer, so 32 cases failed to type check | test | #2694,#2461 |
+| D5847 | 2026-12-28 | test | slowcheck_qemu_vcpu_schedstat.py gives its stand-in process 0.7s of life, and on a loaded host the sampler's first look came at 0.885s, so it took no sample | none | #1946 |
+| D5848 | 2026-12-28 | test | slowcheck_worker_lane_timing.sh holds its planted land lease for 2s and expects a wait of 1s or more, and on a loaded host the waiter started late and waited 0.3s | none | #1879 |
+| D5849 | 2026-12-28 | compiler | requires_irq_unmasked did not see a mask taken through mutex_irq_save: the saved state leaves the mask guard as a plain usize, so the walk recorded no save and no mask, and a back-off under it was accepted | test | #2737 |
+| D5850 | 2026-12-28 | compiler | requires_irq_unmasked does not read masks_irq on an extern fn, against SPEC, so a back-off after a context switch that resumes masked is accepted | none | #2737,#2740 |
+| D5851 | 2026-12-28 | worker-slip | a bare dune build in a nested worktree took the main checkout as its root and did not know the target | none | #2737 |
+| D5852 | 2026-12-28 | test | the new irqmask.tsv command-line test compiled its AArch64 program for the suite's default target, which the riscv32 rerun of the suite changes | test | #2737 |
+| D5853 | 2026-12-28 | tooling | preflight_kernel_file.py asks a KERNEL_UNUSED_* row of the Makefile for a kernel/lib file that no kernel image compiles, for which buildcheck_kernel_unused_coverage.py would refuse such a row as stale | none | #2709 |
+| D5854 | 2026-12-28 | other | llvm.20-static OCaml binding: the CodeModel type lacks Tiny, so TargetMachine.create ~code_model:Kernel passes the C API's Small and an address in an AMD64 kernel object is taken zero-extended (met before the first commit) | build check | #2669 |
+| D5855 | 2026-12-28 | test | the red-zone reader of the new AMD64 test took the comment that llvm-objdump writes after a large immediate as an operand, ended the prologue there and reported accesses of a large frame as below rsp (met before the first commit) | test | #2669 |
+| D5856 | 2026-12-28 | worker-slip | the cleanup of the new link test removed an output file that a refused link never made, so the refusal showed as a cleanup error | test | #2669 |
+| D5857 | 2026-12-28 | test | the RPi5 DDB driver control "missing wake event" reached its 12 s bound on a loaded host and failed with another message than the one it asks for (a red slowcheck; the member passed alone) | none | - |
+| D5858 | 2026-12-28 | kernel | the arm64 user data-abort path took the address space's maps lock with IRQs masked since the exception entry, and its comment said the work does not block; with AMD64's interrupt-served TLB flush that shape deadlocks | build check | #2735,#2738 |
+| D5859 | 2026-12-28 | tooling | the irq-wait check took entries from el0_sync_body as open on a table of claims about assembly that nothing checked, so removing a DAIFClr would have passed | build check | #2737,#2738 |
+| D5860 | 2026-12-28 | worker-slip | the linked asm check first imported the irq-wait check, which put the list it reads into the input keys of three cacheable lanes | none | #2738 |
+| D5861 | 2026-12-28 | test | the affinity-gdb rollover check failed once under host load with core 0 did not reach the first tick wait: its breakpoint on core 1's first-tick read never stopped core 0, while the guest booted to its shell; the cause is not established, and the next run of the same head passed | none | #2738,#2752 |
+| D5862 | 2026-12-28 | docs | docs/BUILD_CHECKS.md and the Makefile comment of decision D20 say that riscv32-compile-check runs in kernelbuild-check and not in langcheck, but the langcheck prerequisite list still names it, so it runs in both | none | #2754 |
+| D5863 | 2026-12-28 | worker-slip | a scratch probe of the AMD64 compile guessed the compiler binary name and a flag name, and a cleanup of trial files used a recursive delete that the session refuses | none | - |
+| D5864 | 2026-12-28 | worker-slip | the first names of the two AMD64 interrupt flag rows, cli and sti, met a string literal "cli" in bin/main.ml, which the instruction name check refuses (met before the first commit) | build check | #2697 |
+| D5865 | 2026-12-28 | worker-slip | a new linux_user example was built without the two lists that it must join: the use-closure inventory and the programs that the reference interpreter refuses (met before the first commit) | build check | #2698 |
+| D5866 | 2026-12-28 | worker-slip | the codegen assertion for an AMD64 key without a lowering was written as a separate raise that no type-check decision backed (met before the first commit) | build check | #2698 |
+| D5867 | 2026-12-28 | worker-slip | the compile line of the AMD64 entry image named a kernel target without the kernel flag set and was not listed as exempt (met before the first commit) | build check | #2698 |
+| D5868 | 2026-12-28 | worker-slip | first versions of the new harness and tests used an enum value list and an effect position that the grammar does not have, wrong unsafe extents, a library that the test does not link and a wrong expectation for one planted stub fault (all met before the first commit) | test | #2698 |
+| D5869 | 2026-12-28 | worker-slip | a command that rebuilt the AMD64 entry image began by deleting its build directory recursively, which the session refuses; the rest was run without the deletion | none | #2698 |
+| D5870 | 2026-12-28 | test | the IRQ count fixture raised SGI 2 on core 1 as an interrupt with no handler, and #920 later gave SGI 2 to the debug stop: each test boot ran the debug stop's handler eight times on core 1, and the DDB capture's exact count of 8 held only while no stop escalated to that core | type system | #2693,#920 |
+| D5871 | 2026-12-28 | worker-slip | a unit test reads kernel/drivers/virtio_transport.tkb, a new file that was not added to the dependencies in test/dune, so the build sandbox did not hold it and 8 dma-address cases failed | test | #2702 |
+| D5872 | 2026-12-28 | worker-slip | the native virtio-net fixture dropped the import of the interrupt line operations and left their stubs in a support file outside the use closure of the generated driver | build check | #2693 |
+| D5873 | 2026-12-28 | worker-slip | a gate script named the riscv32 QEMU lanes beside riscvcheck, which runs them itself; make ran both at once in one build directory and one compile lost its IR coverage file | none | #51 |
+| D5874 | 2026-12-28 | worker-slip | a script that resolved a conflict in test/test_takibi.ml stopped on its own assertion, and the git add and commit on the next lines ran anyway, so a picked commit holds the conflict markers | none | #51 |
+| D5875 | 2026-12-28 | test | the known intermittent row of #2752 named a message that the rollover gdb check composes at run time, so check_known_intermittents.py refused the branch that added it | build check | #2752,#51 |
+| D5876 | 2026-12-28 | test | the rollover gdb check failed twice more on a loaded host, at the disable_irq breakpoint: core 0 was not stopped there while the guest booted to its shell; the cause is not established | none | #2752,#51 |
+| D5877 | 2026-12-28 | tooling | the joined AMD64 line restamped the model map only in its stage A records commit, so earlier commits that change mapped functions did not build the kernels on the M2 base | none | #51 |
+| D5878 | 2026-12-28 | worker-slip | the join completed the AMD64 compile lists in later join commits, so amd64-compile-check failed from the commit that added the check, and from each commit that added neutral files, until them | none | #51 |
+| D5879 | 2026-12-28 | test | the join chose the unsafe conditions of the AMD64 instruction rows, and the two GS base writes of the AMD64 entry image were not marked, so make allbuild failed from the commit that added the image | type system | #2698,#51 |
+| D5880 | 2026-12-28 | worker-slip | a patch of one hunk that resolved a committed conflict left its closing marker line in test/test_takibi.ml | none | #51 |
+| D5881 | 2026-12-28 | worker-slip | a list of commits in an unquoted shell variable reached a verification script as one argument, because zsh does not split words, and both runs stopped at once | none | #51 |
