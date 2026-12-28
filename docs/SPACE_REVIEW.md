@@ -4865,3 +4865,24 @@ No arm64 image compiles a changed file (no symbol of one in either
 Assessment: the static storage is adopted: nothing is returned to a page
 allocator before AMD64 has one, and the image has none. The stack row and the
 base's frame wait for the maintainer.
+
+## 2026-12-28 the second join of the AMD64 branches
+
+The branches of #2803, #2761, #2711, #2700 and #2701 on one line, against
+their common base d3b17f457. No workload was run.
+
+`scripts/space_delta.py d3b17f457`: text, data, BSS and `usable_ram_start` of
+both arm64 kernels are unchanged, no data, BSS or read-only data symbol
+changes size, and both production images are byte-identical.
+
+The AMD64 boot image (`llvm-size-20` of its `kernel.elf`): text 36,864 to
+53,248 bytes, data 0, BSS 663,552 to 716,800, and `takibi.efi` 40,960 to
+57,344 bytes. The base figures are the #2701 review's. All of the BSS is that
+review's; its 12,288 bytes of text are part of the 16,384, and the event wait
+and the exception entry take the other page. The image compiles only with the
+two items of #2701 that wait for the maintainer, given on the make command
+line. Its frame ceiling and stack depth checks fail with the base's figures.
+The riscv32 images were not built for size again (the #2803 review).
+
+Assessment: adopted, as each branch's review says. The stack row and the
+frame of the command line buffer wait for the maintainer (#2672).
