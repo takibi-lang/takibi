@@ -19,8 +19,9 @@ The rules an edit must keep:
 - A change to a function a row maps fails the same check until the row is
   re-read against the model and restamped with `make model-map-restamp`. Say in the
   commit what was reviewed.
-- StackOwnership and LogRing also map each variable to kernel state
-  (docs/MODEL_STATE_CHECK.md). A function that writes that state goes in an
+- LogRing, StackOwnership, ThreadGroupExit, TickWake and Wait4Block also map
+  each variable to kernel state (docs/MODEL_STATE_CHECK.md). A function that
+  writes that state goes in an
   action row, in the "Writes with no action" table with the reason, or in the
   accessor table. Keep a model's state table when you add a variable.
 - A passing variant takes every action of its spec; `make modelcheck` fails

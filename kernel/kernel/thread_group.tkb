@@ -423,6 +423,12 @@ fn thread_group_exit_begin(guard: borrow ProcessRunGuard[&scheduled_process_run_
     return group.exit_status;
 }
 
+// The status an ending group ends with.
+fn thread_group_exit_status(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                            member: ProcessHandle) -> ProcessEnd !{unsafe} {
+    return thread_group_locked(guard, member).exit_status;
+}
+
 fn thread_group_is_exiting(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                            member: ProcessHandle) -> bool !{unsafe} {
     return thread_group_locked(guard, member).exiting;

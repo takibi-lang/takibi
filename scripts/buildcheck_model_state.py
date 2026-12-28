@@ -32,7 +32,8 @@ from buildcheck_model_function_map import (
 from pass_line import report_pass
 
 # Removing one of these models' state tables must not pass.
-REQUIRED = ("LogRing", "StackOwnership")
+REQUIRED = ("LogRing", "StackOwnership", "ThreadGroupExit", "TickWake",
+            "Wait4Block")
 
 FORMAT = "# takibi skeleton, format 1; see docs/MODEL_STATE_CHECK.md"
 STATE_HEADER = "Variable"
@@ -275,13 +276,18 @@ class Writes:
         self.as_value = set()
         upward = collections.defaultdict(set)
         todo = []
+        matched = {}
 
         def add(key, site, place, how, types):
-            found = [loc for loc in locations
-                     if matches(skeleton, loc, place, types)]
+            # Few places, written at many sites.
+            found = matched.get((place, types))
+            if found is None:
+                found = matched[place, types] = tuple(
+                    loc for loc in locations
+                    if matches(skeleton, loc, place, types))
             if not (found or place.startswith("p:")):
                 return
-            entry = (tuple(found), how, place, types)
+            entry = (found, how, place, types)
             if entry in self.at[key][site]:
                 return
             self.at[key][site].add(entry)
@@ -342,7 +348,9 @@ class Writes:
 
 
 def writer_errors(model: Model, variables: list, skeleton: Skeleton,
-                  writes: Writes, seen_writers: dict) -> list[str]:
+                  writes: Writes, seen_writers: dict,
+                  checked: set | None = None) -> list[str]:
+    """`checked`, when given, names the only functions to judge."""
     errors = []
     # One location may hold two variables: a state and its payload.
     holders = collections.defaultdict(set)
@@ -354,7 +362,9 @@ def writer_errors(model: Model, variables: list, skeleton: Skeleton,
     no_action = {row[0].strip("`"): row for row in model.no_action
                  if len(row) == 4}
     definitions = tla_definitions(model.tla)
-    for key, function in sorted(skeleton.functions.items()):
+    for key, function in sorted(
+            (key, function) for key, function in skeleton.functions.items()
+            if checked is None or function.name in checked):
         written = {loc for _, found, _ in writes.own(key) for loc in found}
         name = function.name
         # An accessor's writes are its callers'.
@@ -751,11 +761,11 @@ def controls(models: dict, skeletons: list, tla_defs: dict) -> list[str]:
     """Each planted divergence that the check did not refuse."""
     missed = []
 
-    def refused(changed_models, changed_skeletons, what):
-        if not check_model(changed_models, changed_skeletons):
+    def refused(changed_models, changed_skeletons, what, checked=None):
+        if not check_model(changed_models, changed_skeletons, checked):
             missed.append(what)
 
-    def check_model(chosen, programs):
+    def check_model(chosen, programs, checked):
         errors = []
         for model in chosen.values():
             errors += table_errors(model)
@@ -767,7 +777,7 @@ def controls(models: dict, skeletons: list, tla_defs: dict) -> list[str]:
                 if writes is None:
                     writes = Writes(skeleton, accessors, locations)
                 errors += writer_errors(model, variables, skeleton, writes,
-                                        collections.defaultdict(set))
+                                        collections.defaultdict(set), checked)
             errors += found
         return errors
 
@@ -784,14 +794,17 @@ def controls(models: dict, skeletons: list, tla_defs: dict) -> list[str]:
         writers = seen[name] - accessors
         if not writers:
             missed.append(f"{name}: no writer was found at all")
-        # Removing any one writer from the tables.
+        # Removing any one writer from the tables. The check above passed, and
+        # a removal changes the verdict on that function only, so only it is
+        # judged again.
         for writer in sorted(writers):
             rows = [(actions, [n for n in names if n != writer])
                     for actions, names in model.rows]
             others = [row for row in model.no_action
                       if row[0].strip("`") != writer]
             refused(only(models, name, rows=rows, no_action=others), skeletons,
-                    f"{name}: {writer} removed from the tables was accepted")
+                    f"{name}: {writer} removed from the tables was accepted",
+                    {writer})
         # Removing the mapping of a variable.
         refused(only(models, name, variables=model.variables[1:]), skeletons,
                 f"{name}: a variable with no state row was accepted")

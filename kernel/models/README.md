@@ -114,13 +114,137 @@ Since #628 a handler also runs at the return to EL0 from a timer interrupt
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Wait4Decide` | `syscall_wait_child` | the zombie check and the decision to block, under one hold of the run lock (#571) | the pid, the status copy, the rusage zero-fill before the decision (#1314) and ECHILD -- irrelevant to `NoLostWakeup`: none of them changes which process is Blocked or Exited; ext2 reader admission -- irrelevant to `NoLostWakeup`: `syscall_wait_child` does not take that wait | `d2be5623bb54` |
-| `Wait4Block` | `kernel_process_block_current`, `kernel_process_block_reserved` | successor choice and the Blocked publication in one critical section; `RECHECK` is the zombie re-check there | activation preparation and the lock drop around it -- irrelevant to `NoLostWakeup`: the drop comes after Blocked is published and re-checked, and the successor it crosses with is already reserved Running | `5282597d6145` |
+| `Wait4Block` | `kernel_process_block_to_idle`, `kernel_process_block_reserved` | the Blocked publication, with the switch to the reserved successor or to idle, in one critical section; `RECHECK` is the zombie re-check there | the successor's reservation, an earlier critical section of `kernel_process_block_current` -- irrelevant to `NoLostWakeup`: it marks a Ready record Running, which no other core takes, and the zombie re-check runs after it, in the hold that publishes Blocked; activation preparation, between the two holds -- irrelevant to `NoLostWakeup`: it changes no process state | `577cc7128533` |
 | `ChildExit` | `kernel_process_child_exit` | a child becomes a zombie and wakes the parent only if the parent is Blocked in ChildExit and, with `PIDGUARD`, waits for that child or for any (#1352, #1370) | zombie draining -- irrelevant to `NoLostWakeup`: it reaps the exiting child's own children, never this parent or this child; SIGCHLD -- irrelevant to `NoLostWakeup`: it makes no process Blocked or Exited, and only such a step can break the property; CPU-time accounting (#1309) -- irrelevant to `NoLostWakeup`: it adds to counters under the run lock and changes no state; a process asleep in the kernel is not taken as the successor (#1768) -- irrelevant to `NoLostWakeup`: it only changes placement after the parent wake; the direct parent start -- modelled elsewhere: `StackOwnership.ChildExitStart` | `65ece652b38f` |
 | `Wait4Resume` | `kernel_syscall_wait4_deliver` | the woken parent reaps the child whose exit woke it | the user-memory status write -- irrelevant to `NoLostWakeup`: it runs after the reap, when the child is no longer Exited | `2973e09cc28d` |
-| `SendSignal` | `kernel_process_signal_deliver_to` | a caught, unmasked signal becomes pending, and a parent Blocked in wait4 is woken in the same critical section to rerun the call | which signal, the sender, siginfo and SA_RESTART -- irrelevant to `NoSleepWithSignal`: only whether a caught signal is pending, and whether the parent is Blocked, decide it; terminating signals -- modelled elsewhere: `TickWake.SignalWake` | `966be5f882ef` |
-| `TickDeliver` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `signal_deliver`, `signal_resumes_at_svc` | a return to EL0 (signal_deliver's ReturnToUser entry, #1000) takes a pending caught signal and enters its handler, unless the parent resumes at its wait4 SVC | a frame that cannot be written and a pending terminating signal, which end the process there instead (#949) -- modelled elsewhere: `StackOwnership.ChildExit`; a refused reserved TCP wait registration in the selected terminating reap, which puts the fatal signal back pending and resumes the unchanged frame (#1481, D1) -- irrelevant to `SignalWakeEndsWait`: the process resumes as if no signal had been taken, and its next return to EL0 takes it again; returns through `el0_context_resume` from a syscall -- irrelevant to `SignalWakeEndsWait`: they resume after the SVC, at "done", or at it, where the rule is the same | `f3b4e8f56589` |
-| `Preempt` | `kernel_process_timer_schedule` | the timer takes a process off its core, never inside the parent's wait4 syscall while `KERNEL_PREEMPTIBLE` is 0; with `PREEMPTIBLE` (the #638 flip) also between the decision and the Blocked publication, and the `preemptible` variant passes | the test-only spread rendezvous -- irrelevant to `NoLostWakeup`: it changes affinity before scheduling and observes an existing leave, without changing a wait or wake | `5c75218ce2f9` |
-| `Dispatch` | `kernel_process_secondary_start`, `kernel_process_schedule` | an idle core takes a Ready process | affinity -- irrelevant to `NoLostWakeup`: it only forbids some dispatches, and the model already allows each one it forbids; the debugger-armed starvation injection of the busy-pair control -- irrelevant to `NoLostWakeup`: like affinity it only forbids some dispatches; the boot gate that lets only the boot core take the first process after main() hands off (#831) -- irrelevant to `NoLostWakeup`: like affinity it only forbids some dispatches; stack ownership -- modelled elsewhere: `StackOwnership.Reserve` | `853e21ae106f` |
+| `SendSignal` | `kernel_process_signal_deliver_to`, `kernel_process_signal_deliver_traced`, `kernel_process_signal_deliver_thread`, `kernel_process_signal_wake` | a caught, unmasked signal becomes pending, and a parent Blocked in wait4 is woken in the same critical section to rerun the call | which signal, the sender, siginfo and SA_RESTART -- irrelevant to `NoSleepWithSignal`: only whether a caught signal is pending, and whether the parent is Blocked, decide it; terminating signals -- modelled elsewhere: `TickWake.SignalWake`; a signal sent to one thread, and the choice of the thread that takes one -- irrelevant to `NoSleepWithSignal`: the model's parent has one thread; a sigwait's take, and the waits a signal does not end -- irrelevant to `NoSleepWithSignal`: the model's parent sleeps in wait4, which a signal ends | `f5011b1e1d7c` |
+| `TickDeliver` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `signal_deliver`, `signal_resumes_at_svc`, `kernel_process_current_caught_signal_take` | a return to EL0 (signal_deliver's ReturnToUser entry, #1000) takes a pending caught signal and enters its handler, unless the parent resumes at its wait4 SVC | a frame that cannot be written and a pending terminating signal, which end the process there instead (#949) -- modelled elsewhere: `StackOwnership.ChildExit`; a refused reserved TCP wait registration in the selected terminating reap, which puts the fatal signal back pending and resumes the unchanged frame (#1481, D1) -- irrelevant to `SignalWakeEndsWait`: the process resumes as if no signal had been taken, and its next return to EL0 takes it again; returns through `el0_context_resume` from a syscall -- irrelevant to `SignalWakeEndsWait`: they resume after the SVC, at "done", or at it, where the rule is the same; the take at the return of rt_sigsuspend -- irrelevant to `SignalWakeEndsWait`: the process is in another call than wait4 | `c52302cc713f` |
+| `Preempt` | `kernel_process_timer_schedule`, `kernel_process_schedule_reserved`, `kernel_process_tick_leave_excluded` | the timer takes a process off its core (`kernel_process_schedule_reserved` also makes the reserved successor current in the same hold, a `Dispatch`), never inside the parent's wait4 syscall while `KERNEL_PREEMPTIBLE` is 0; with `PREEMPTIBLE` (the #638 flip) also between the decision and the Blocked publication, and the `preemptible` variant passes | the test-only spread rendezvous -- irrelevant to `NoLostWakeup`: it changes affinity before scheduling and observes an existing leave, without changing a wait or wake; the reservation that `kernel_process_schedule_reserved` commits or gives back, and the affinity of the process it excludes -- irrelevant to `NoLostWakeup`: neither changes which process is Blocked or Exited | `6ebd75a12b97` |
+| `Dispatch` | `kernel_process_secondary_start`, `kernel_process_schedule`, `kernel_process_block_current` | an idle core takes a Ready process (`kernel_process_block_current` reserves a blocking process's successor the same way) | the commit, a later critical section than the reservation these three make -- irrelevant to `NoLostWakeup`: between the two the record reads Running with no core current, so `RunningMatchesCores` is stated over the pair, and no core takes it, no wake is lost on it; affinity -- irrelevant to `NoLostWakeup`: it only forbids some dispatches, and the model already allows each one it forbids; the debugger-armed starvation injection of the busy-pair control -- irrelevant to `NoLostWakeup`: like affinity it only forbids some dispatches; the boot gate that lets only the boot core take the first process after main() hands off (#831) -- irrelevant to `NoLostWakeup`: like affinity it only forbids some dispatches; stack ownership -- modelled elsewhere: `StackOwnership.Reserve` | `7f42750f6ed8` |
+
+The kernel state behind the model, checked against the compiled kernels
+(`docs/MODEL_STATE_CHECK.md`, #2141):
+
+| Variable | Kernel state | Changed in |
+| --- | --- | --- |
+| `state` | `ProcessStateCell.value` | hold of `ProcessRunGuard` |
+| `current` | `ExecutionState.current_handle`, `ExecutionState.current_live` | hold of `ProcessRunGuard` |
+| `wait` | `ProcessWaitDecision.reason` | hold of `ProcessRunGuard` |
+| `sig` | `ProcessSignals.pending_signals`, `ProcessRunPart.own_pending`, `ProcessRunPart.signal_mask` | hold of `ProcessRunGuard` |
+| `woke` | none: ghost, for `SignalWakeEndsWait` | - |
+| `target` | `ProcessWaitPart.wait4_pid` | hold of `ProcessRunGuard` |
+| `waker` | `ProcessStateCell.value` | hold of `ProcessRunGuard` |
+| `answer` | none: ghost, for `WakeAnswersTarget` | - |
+
+| Accessor | Why its callers are the writers |
+| --- | --- |
+| `execution_current_set_handle` | the one store of the current handle; the caller decides which process is current |
+| `execution_current_set_live` | the one store of the current live bit; the caller decides whether the core has a current process |
+| `execution_current_set_live_here` | takes the run lock around the one store; the caller decides |
+| `scheduled_process_block` | a transition on a `Running` token; the caller decides to block |
+| `scheduled_process_yield` | a transition on a `Running` token; the caller decides to give the process up |
+| `scheduled_process_wake` | a transition on a `Blocked` token; the caller decides what woke it |
+| `scheduled_process_wake_keeping_wait4` | a transition on a `Blocked` token, keeping the wait4 continuation |
+| `scheduled_process_exit` | a transition on a `Running` token; the caller decides to exit |
+| `scheduled_process_exited_take` | takes an `Exited` record for one reaper; the caller decides to reap |
+| `scheduled_process_cancel_clone` | a transition on a `Constructing` token; the caller decides the clone failed |
+| `scheduled_process_finish_clone` | a transition on a `Constructing` token; the caller installs the child's frame |
+| `scheduled_process_publish` | the new record becomes `Constructing`; the caller is creating it |
+| `scheduled_process_start_publish` | a transition on a `Ready` token; the caller decides to start it |
+| `scheduled_process_start_on` | a transition on a `Ready` token; the caller decides to start it |
+| `scheduled_process_start_observed` | the same start with its queue removal and note; the caller decides to start it |
+| `scheduled_process_probe_start` | the same start for a probe's own process; the probe decides |
+| `kernel_process_yield_handle` | yields the process a handle names; the caller decides which one |
+| `scheduled_process_record_reset` | writes a record free before its removal; the caller decides to remove |
+| `scheduled_process_slot_remove` | zeroes and frees a record; the caller decides to remove |
+| `process_pool_alloc_held` | zeroes a new slot that nothing names yet; the caller is creating a record |
+| `process_wait_decision_set_reason` | the running process's unlocked store of its own pending reason; the caller decides the reason |
+| `taken_signal_take_own` | the take of a signal sent to one thread; the caller decides which signal it takes |
+
+| Writes with no action | Variables | Why it needs none | Reviewed |
+| --- | --- | --- | --- |
+| `kernel_process_exit_waiter_probe` | `state`, `wait` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `b158df60a977` |
+| `fd_refcount_contention_probe` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `f775e8c91d93` |
+| `kernel_process_clone_unselectable_probe` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `b6dc450ec7c9` |
+| `kernel_process_probe_run_to_exit_locked` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `aec3dba5ecf1` |
+| `kernel_process_ready_order_probe` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `30e9c425a569` |
+| `scheduled_process_probe_cycle` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `cefee0c77e4c` |
+| `scheduled_process_probe_cycle_locked` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `17137a86e9af` |
+| `scheduled_process_probe_publish_ready` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `2e191e21f4f1` |
+| `scheduled_process_probe_root_acquire` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `c2e072e6876b` |
+| `scheduled_process_probe_root_release` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `6649aa3ae1ed` |
+| `scheduled_process_probe_second_reaper` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `a91086102ece` |
+| `scheduled_process_probe_start_and_yield` | `state` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `28111f5ad97d` |
+| `kernel_process_exit_continuation_probe` | `state`, `current` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `bee246ed2659` |
+| `kernel_process_fanout_probe` | `current` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `9f1552b219a5` |
+| `kernel_process_scheduler_probe` | `current` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `1b104ffcfcf5` |
+| `kernel_process_execution_observation_probe_held` | `current` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `0bbd5f9803eb` |
+| `scheduled_process_probe_slot_release` | `state`, `sig`, `wait`, `target` | irrelevant to `NoLostWakeup`: a boot probe or contention fixture on records it made itself, which stand for no model process | `f89d9f702dc4` |
+| `kernel_process_boot_handoff` | `state`, `current`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `aafc8eeecec8` |
+| `kernel_process_execution_reset` | `current` | irrelevant to `NoLostWakeup`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `cebf5ff911a3` |
+| `kernel_process_init_publish` | `state` | irrelevant to `NoLostWakeup`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `d1c7a0423644` |
+| `kernel_process_start_handle` | `state` | irrelevant to `NoLostWakeup`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `81faf44f5733` |
+| `scheduled_process_alloc_boot_thread` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `c726f5182c87` |
+| `scheduled_process_release_every_process` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `de448b480cc4` |
+| `scheduled_process_alloc_pending` | `state` | irrelevant to `NoLostWakeup`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `7cbc1485c16f` |
+| `scheduled_process_alloc_abandon` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `ae54a4c41035` |
+| `scheduled_process_alloc_finish` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `608b6ed043a1` |
+| `scheduled_process_alloc_unpublished` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `1384554bfbb2` |
+| `scheduled_process_reap_remove_record` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `d2f0a829cfef` |
+| `process_signal_state_reset` | `sig` | irrelevant to `NoSleepWithSignal`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `ddb26449bdbb` |
+| `thread_group_hold` | `sig` | irrelevant to `NoSleepWithSignal`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `38f421d9df11` |
+| `kernel_process_clone_begin` | `state`, `current`, `sig` | irrelevant to `NoLostWakeup`: it creates a child outside the processes `Init` starts with and hands it the core, from a caller in its clone syscall and not in wait4 | `0d171c03f4eb` |
+| `kernel_process_clone_context_install` | `state` | irrelevant to `NoLostWakeup`: the clone's parent gives the core to its child, from its clone syscall and not from wait4, as `Preempt` and `Dispatch` would | `2d82a4df5d64` |
+| `kernel_process_clone_rollback` | `state`, `current` | irrelevant to `NoLostWakeup`: a clone that fails gives the parent back as current and removes the child, the state before the clone | `1838105ef733` |
+| `kernel_process_secondary_start_reserved` | `state`, `current`, `wait` | modelled elsewhere: `Dispatch` | `863e058125cb` |
+| `kernel_process_schedule_reserved` | `wait` | irrelevant to `NoLostWakeup`: it settles the wait record of the successor, which a wake had already made Ready | `9653a79b6d14` |
+| `kernel_process_schedule_cancel_reserved` | `state` | irrelevant to `NoLostWakeup`: it gives back a successor reservation that never ran, to `Ready`, where `Dispatch` found it | `b0fff4ba3d9f` |
+| `kernel_process_exit_reserved` | `state`, `current`, `wait` | modelled elsewhere: `Dispatch` | `0968a31ec168` |
+| `kernel_process_ext2_drain_land` | `state` | irrelevant to `NoLostWakeup`: a resuming record becomes plainly Running, the same model state | `e99baa2f6d46` |
+| `kernel_process_migrate_current` | `current` | modelled elsewhere: `Preempt` | `b91a7b47786e` |
+| `kernel_process_core0_leave_excluded` | `current` | modelled elsewhere: `Preempt` | `af76efc3e33f` |
+| `kernel_process_stack_idle_yield` | `state` | modelled elsewhere: `Preempt` | `f311721cbab1` |
+| `kernel_process_current_set_pending_block` | `wait` | modelled elsewhere: `Wait4Decide` | `36df101d9802` |
+| `kernel_process_current_set_pending_block_locked` | `wait` | modelled elsewhere: `Wait4Decide` | `46a28c18afeb` |
+| `kernel_process_current_prepare_child_wait` | `wait`, `target` | modelled elsewhere: `Wait4Decide` | `0137a5902013` |
+| `kernel_process_current_signal_interrupt` | `wait` | modelled elsewhere: `Wait4Decide` | `685cb4d46d5d` |
+| `kernel_process_current_clear_deadline` | `wait` | irrelevant to `NoLostWakeup`: the running process clears its own reason after a sleep that was not wait4, and a Running process is never woken | `a6303bebcffd` |
+| `kernel_process_ext2_keyed_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `5e2efc2e9d43` |
+| `kernel_process_ext2_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `30a53dc07ba7` |
+| `kernel_process_futex_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `23aed0a8211d` |
+| `kernel_process_keyed_wake_one` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `8b81313a572a` |
+| `kernel_process_pipe_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `70ea309fd201` |
+| `kernel_process_poll_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `930d4d64f4ec` |
+| `kernel_process_terminal_settings_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `243b451cf1b5` |
+| `kernel_process_uart_tx_wake_all` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `d2307a24c468` |
+| `kernel_process_uart_wake` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes only a process Blocked on the device, lock or key it serves, and the model's parent blocks only in wait4 | `52330b28e04a` |
+| `kernel_process_tick_wake_one` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes a record on a tick wake list, which a parent Blocked in wait4 is never on | `ba1cdb856512` |
+| `kernel_process_wait4_wake_threads` | `state`, `wait` | irrelevant to `NoLostWakeup`: it wakes the other threads of the parent's group, and the model's parent has one thread | `fb253fadd495` |
+| `kernel_process_reap_claim` | `state` | modelled elsewhere: `Wait4Decide` | `a9ba0ba29698` |
+| `kernel_process_current_set_signal_mask` | `sig` | irrelevant to `NoSleepWithSignal`: a process changes only its own mask, so never while it sleeps in wait4, and a pending signal it unmasks is that signal arriving at a Running process | `52dabf0f7e38` |
+| `kernel_process_current_suspend_mask_install` | `sig` | irrelevant to `NoSleepWithSignal`: it swaps the running process's own mask around a suspend or a poll, never around wait4 | `51df403fa1ac` |
+| `kernel_process_current_suspend_mask_restore` | `sig` | irrelevant to `NoSleepWithSignal`: it swaps the running process's own mask around a suspend or a poll, never around wait4 | `a52a30ba5578` |
+| `kernel_process_current_set_signal_action` | `sig` | irrelevant to `NoSleepWithSignal`: it drops a pending signal whose action is now to ignore it, and the model's signal is caught | `2649e22b0c29` |
+| `kernel_process_signal_forget` | `sig` | irrelevant to `NoSleepWithSignal`: it drops a pending signal whose action is now to ignore it, and the model's signal is caught | `23a03816753c` |
+| `kernel_process_current_signal_take` | `sig` | irrelevant to `NoSleepWithSignal`: sigwait consumes a signal for the running process, which only shrinks what is pending | `e6c0c82b57c5` |
+| `kernel_process_current_termination_signal_take` | `sig` | irrelevant to `NoSleepWithSignal`: it consumes a terminating signal for the running process, which then exits, so what is pending only shrinks | `a8a52ebcedec` |
+| `taken_signal_restore` | `sig` | irrelevant to `SignalWakeEndsWait`: it puts back a signal the running process took and could not deliver, and that process is not asleep and takes it again | `b5715ebb8b5b` |
+| `kernel_process_thread_kill` | `sig` | irrelevant to `NoSleepWithSignal`: it raises SIGKILL for a sibling thread, which no handler catches | `d1160f45de68` |
+
+What the writes modelled elsewhere are:
+
+- `Dispatch` is two critical sections in the kernel. `kernel_process_block_current`,
+  `kernel_process_schedule` and `kernel_process_secondary_start` reserve a
+  Ready record by marking it `Running`; `kernel_process_block_reserved`,
+  `kernel_process_schedule_reserved`, `kernel_process_secondary_start_reserved`
+  and `kernel_process_exit_reserved` later make it current, or give it back.
+- `Preempt` of a process its affinity excludes is two critical sections:
+  `kernel_process_migrate_current` or `kernel_process_core0_leave_excluded`
+  drops it from the core, and `kernel_process_stack_idle_yield` marks it Ready.
+- `Wait4Decide` covers the running parent recording the reason it is about to
+  block on and the pid it names, and the Block return that withdraws it for a
+  signal. `kernel_process_reap_claim` is the reap that `Wait4Decide` and
+  `Wait4Resume` take in one step, claimed in a later critical section.
 
 Properties:
 
@@ -484,13 +608,101 @@ interleaving: `linux_user/tick_wheel` compares it with a plain search.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Block` | `scheduled_process_block`, `kernel_process_tick_wake_enqueue`, `process_wheel_insert` | Blocked is published and the record queued on this core's list in one critical section | the successor choice and the switch -- modelled elsewhere: `Wait4Block.Wait4Block`; waits a tick does not end -- irrelevant to `ListsMatchBlocked`: they are never queued, and the model's processes stand for the queued ones | `3d3455eb80cc` |
+| `Block` | `scheduled_process_block`, `kernel_process_tick_wake_enqueue`, `process_wheel_insert`, `process_queue_append` | Blocked is published and the record queued on this core's list in one critical section | the successor choice and the switch -- modelled elsewhere: `Wait4Block.Wait4Block`; waits a tick does not end -- irrelevant to `ListsMatchBlocked`: they are never queued, and the model's processes stand for the queued ones; the ready queues and ITIMER_REAL lists that `process_queue_append` also serves -- irrelevant to `ListsMatchBlocked`: they are not tick wake lists | `5ef572b26a82` |
 | `Expire` | `kernel_process_tick_wake_due_of` | a queued wait becomes due (a NetRx retry, or a deadline rerun on every tick for ppoll's socket wait (#1951), is due at once) | the deadline's value -- irrelevant to `PeerSleeperWakes`: only whether it has passed decides a wake | `ac8fe51ba8a7` |
-| `Tick` | `timer_irq_handler`, `kernel_process_tick_wake_if_due`, `kernel_process_tick_wake_scan` | a core's tick, core 0's included through the same entry since #932, wakes every due record on its own list, and no other list | the unlocked due-word skip -- irrelevant to `PeerSleeperWakes`: the word is never above the earliest due entry, so a skipped tick had nothing due; the buckets a tick passes over -- irrelevant to `PeerSleeperWakes`: they hold no due entry (`linux_user/tick_wheel`, #2154); the frame result write, the per-core tick times and the watched pid's wake record (#863) -- irrelevant to `ListsMatchBlocked`: they change no state or list | `db3126d2f6f7` |
-| `SignalWake` | `scheduled_process_wake_ready`, `process_ready_enqueue`, `process_queue_remove`, `kernel_process_signal_deliver_to` | a wake that is not the tick makes the record Ready and, with `UNLINK`, takes it off its list | which signal and its pending bits -- irrelevant to `ListsMatchBlocked`: only the state and list change matters | `4c9239b4d48d` |
-| `Run` | `kernel_process_schedule` | a Ready process runs again on the core its mask allows | stack ownership -- modelled elsewhere: `StackOwnership.Reserve` | `ff9ded1ba008` |
-| `SetAffinity` | `kernel_process_affinity_set` | the mask changes, and a queued sleeper stays on its list | the pin and the migration of a running process -- irrelevant to `PeerSleeperWakes`: neither touches a list; the caller's right to place the process and the empty mask (#2151) -- irrelevant to `PeerSleeperWakes`: a refusal changes no mask | `30a218751d9a` |
+| `Tick` | `timer_irq_handler`, `kernel_process_tick_wake_if_due`, `kernel_process_tick_wake_scan`, `kernel_process_tick_wake_one` | a core's tick, core 0's included through the same entry since #932, wakes every due record on its own list, and no other list | the unlocked due-word skip -- irrelevant to `PeerSleeperWakes`: the word is never above the earliest due entry, so a skipped tick had nothing due; the buckets a tick passes over -- irrelevant to `PeerSleeperWakes`: they hold no due entry (`linux_user/tick_wheel`, #2154); the frame result write, the per-core tick times and the watched pid's wake record (#863) -- irrelevant to `ListsMatchBlocked`: they change no state or list | `f964c1fcdde0` |
+| `SignalWake` | `scheduled_process_wake_ready`, `process_ready_enqueue`, `process_queue_remove`, `kernel_process_signal_deliver_to`, `kernel_process_signal_wake`, `kernel_process_futex_wake`, `kernel_process_poll_wake` | a wake that is not the tick makes the record Ready and, with `UNLINK`, takes it off its list | which signal and its pending bits -- irrelevant to `ListsMatchBlocked`: only the state and list change matters; what else ends a wait, a futex wake or a ready descriptor -- irrelevant to `ListsMatchBlocked`: it changes the state and the list as a signal does | `2faf4b015089` |
+| `Run` | `kernel_process_schedule`, `kernel_process_secondary_start`, `kernel_process_block_current` | a Ready process runs again on the core its mask allows | stack ownership -- modelled elsewhere: `StackOwnership.Reserve`; the commit of the reservation, a later critical section -- irrelevant to `ListsMatchBlocked`: the record is off every list from the reservation on | `c2e087d1d167` |
+| `SetAffinity` | `kernel_process_affinity_set`, `scheduled_process_set_affinity_mask` | the mask changes, and a queued sleeper stays on its list | the pin and the migration of a running process -- irrelevant to `PeerSleeperWakes`: neither touches a list; the caller's right to place the process and the empty mask (#2151) -- irrelevant to `PeerSleeperWakes`: a refusal changes no mask | `7c74a027a360` |
 | `Mask` | `workload_peer_sleep_progress` | core 0 masks its interrupts and takes no tick | how long -- irrelevant to `PeerSleeperWakes`: the model masks for good, the worst case; the wake record it reads (#863) -- irrelevant to `PeerSleeperWakes`: watching changes no state or list | `196f3c720dc8` |
+
+The kernel state behind the model, checked against the compiled kernels
+(`docs/MODEL_STATE_CHECK.md`, #2141):
+
+| Variable | Kernel state | Changed in |
+| --- | --- | --- |
+| `state` | `ProcessStateCell.value` | hold of `ProcessRunGuard` |
+| `home` | `ProcessSchedulePart.affinity_mask` | hold of `ProcessRunGuard` |
+| `blockedOn` | none: ghost, for `PeerSleeperWakes` | - |
+| `due` | `ProcessWaitDecision.deadline_ticks` | hold of `ProcessRunGuard` |
+| `list` | `ProcessSchedulePart.queue_links`, `ProcessQueues.heads` | hold of `ProcessRunGuard` |
+| `masked` | none: core 0's interrupt mask, a CPU register | - |
+
+| Accessor | Why its callers are the writers |
+| --- | --- |
+| `scheduled_process_yield` | a transition on a `Running` token; the caller decides to give the process up |
+| `scheduled_process_wake` | a transition on a `Blocked` token; the caller decides what woke it |
+| `scheduled_process_wake_keeping_wait4` | a transition on a `Blocked` token, keeping the wait4 continuation |
+| `scheduled_process_exit` | a transition on a `Running` token; the caller decides to exit |
+| `scheduled_process_exited_take` | takes an `Exited` record for one reaper; the caller decides to reap |
+| `scheduled_process_cancel_clone` | a transition on a `Constructing` token; the caller decides the clone failed |
+| `scheduled_process_finish_clone` | a transition on a `Constructing` token; the caller installs the child's frame |
+| `scheduled_process_publish` | the new record becomes `Constructing`; the caller is creating it |
+| `scheduled_process_start_publish` | a transition on a `Ready` token; the caller decides to start it |
+| `scheduled_process_start_on` | a transition on a `Ready` token; the caller decides to start it |
+| `scheduled_process_start_observed` | the same start with its queue removal and note; the caller decides to start it |
+| `scheduled_process_probe_start` | the same start for a probe's own process; the probe decides |
+| `kernel_process_yield_handle` | yields the process a handle names; the caller decides which one |
+| `scheduled_process_record_reset` | writes a record free before its removal; the caller decides to remove |
+| `scheduled_process_slot_remove` | zeroes and frees a record; the caller decides to remove |
+| `process_pool_alloc_held` | zeroes a new slot that nothing names yet; the caller is creating a record |
+
+| Writes with no action | Variables | Why it needs none | Reviewed |
+| --- | --- | --- | --- |
+| `fd_refcount_contention_probe` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `f775e8c91d93` |
+| `kernel_process_clone_unselectable_probe` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `b6dc450ec7c9` |
+| `kernel_process_exit_continuation_probe` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `bee246ed2659` |
+| `kernel_process_exit_waiter_probe` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `b158df60a977` |
+| `kernel_process_probe_run_to_exit_locked` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `aec3dba5ecf1` |
+| `kernel_process_ready_order_probe` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `30e9c425a569` |
+| `scheduled_process_probe_cycle` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `cefee0c77e4c` |
+| `scheduled_process_probe_cycle_locked` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `17137a86e9af` |
+| `scheduled_process_probe_root_acquire` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `c2e072e6876b` |
+| `scheduled_process_probe_root_release` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `6649aa3ae1ed` |
+| `scheduled_process_probe_second_reaper` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `a91086102ece` |
+| `scheduled_process_probe_start_and_yield` | `state` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `28111f5ad97d` |
+| `scheduled_process_probe_slot_release` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `f89d9f702dc4` |
+| `scheduled_process_probe_publish_ready` | `state`, `home` | irrelevant to `ListsMatchBlocked`: a boot probe or contention fixture on records it made itself, which stand for no model process | `2e191e21f4f1` |
+| `kernel_process_pin_current_locked` | `home` | irrelevant to `PeerSleeperWakes`: it pins the running process, which is on no list | `7b553a047b24` |
+| `scheduled_process_copy_affinity_mask` | `home` | irrelevant to `PeerSleeperWakes`: it gives a new record its parent's mask, outside the processes `Init` starts with | `0223bbbd3b01` |
+| `scheduled_process_reset_syscall_state_everywhere` | `home` | irrelevant to `PeerSleeperWakes`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `ad07ec0902c3` |
+| `kernel_process_boot_handoff` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `aafc8eeecec8` |
+| `kernel_process_init_publish` | `state` | irrelevant to `ListsMatchBlocked`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `d1c7a0423644` |
+| `kernel_process_start_handle` | `state` | irrelevant to `ListsMatchBlocked`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `81faf44f5733` |
+| `scheduled_process_alloc_boot_thread` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `c726f5182c87` |
+| `scheduled_process_release_every_process` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `de448b480cc4` |
+| `scheduled_process_alloc_pending` | `state` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `7cbc1485c16f` |
+| `kernel_process_clone_begin` | `state` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `0d171c03f4eb` |
+| `kernel_process_clone_context_install` | `state` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `2d82a4df5d64` |
+| `kernel_process_clone_rollback` | `state` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `1838105ef733` |
+| `scheduled_process_alloc_abandon` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `ae54a4c41035` |
+| `scheduled_process_alloc_finish` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `608b6ed043a1` |
+| `scheduled_process_alloc_unpublished` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `1384554bfbb2` |
+| `scheduled_process_reap_remove_record` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `d2f0a829cfef` |
+| `kernel_process_reap_claim` | `state` | irrelevant to `ListsMatchBlocked`: it takes an exited record, which is on no list | `a9ba0ba29698` |
+| `kernel_process_child_exit` | `state` | irrelevant to `ListsMatchBlocked`: the exiting process and a parent Blocked in wait4 are on no list | `65ece652b38f` |
+| `kernel_process_schedule_reserved` | `state` | irrelevant to `ListsMatchBlocked`: it moves a process between Running and Ready, neither of which is on a list | `9653a79b6d14` |
+| `kernel_process_schedule_cancel_reserved` | `state` | irrelevant to `ListsMatchBlocked`: it moves a process between Running and Ready, neither of which is on a list | `b0fff4ba3d9f` |
+| `kernel_process_secondary_start_reserved` | `state` | irrelevant to `ListsMatchBlocked`: it moves a process between Running and Ready, neither of which is on a list | `863e058125cb` |
+| `kernel_process_exit_reserved` | `state` | irrelevant to `ListsMatchBlocked`: it moves a process between Running and Ready, neither of which is on a list | `0968a31ec168` |
+| `kernel_process_tick_leave_excluded` | `state` | irrelevant to `ListsMatchBlocked`: it moves a process between Running and Ready, neither of which is on a list | `7b2a3a2377bb` |
+| `kernel_process_stack_idle_yield` | `state` | irrelevant to `ListsMatchBlocked`: it moves a process between Running and Ready, neither of which is on a list | `f311721cbab1` |
+| `kernel_process_block_reserved` | `state` | irrelevant to `ListsMatchBlocked`: it moves a process between Running and Ready, neither of which is on a list | `3dbdebb7031c` |
+| `kernel_process_ext2_drain_land` | `state` | irrelevant to `ListsMatchBlocked`: a resuming record becomes plainly Running, the same model state | `e99baa2f6d46` |
+| `kernel_process_ext2_keyed_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `5e2efc2e9d43` |
+| `kernel_process_ext2_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `30a53dc07ba7` |
+| `kernel_process_keyed_wake_one` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `8b81313a572a` |
+| `kernel_process_pipe_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `70ea309fd201` |
+| `kernel_process_terminal_settings_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `243b451cf1b5` |
+| `kernel_process_uart_tx_wake_all` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `d2307a24c468` |
+| `kernel_process_uart_wake` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `52330b28e04a` |
+| `kernel_process_wait4_wake_threads` | `state` | irrelevant to `ListsMatchBlocked`: it wakes waits no tick ends, whose records are on no list, and the model's processes stand for the queued ones | `fb253fadd495` |
+| `process_wait_decision_set_deadline` | `due` | modelled elsewhere: `Block` | `dff2f624de02` |
+| `futex_queue` | `due` | modelled elsewhere: `Block` | `3780ef25edac` |
+| `futex_unqueue` | `due` | irrelevant to `PeerSleeperWakes`: the running process disarms its own deadline once its wait has ended | `f8a755f6b54d` |
+| `kernel_process_current_signal_interrupt` | `due` | irrelevant to `PeerSleeperWakes`: the running process disarms its own deadline once its wait has ended | `685cb4d46d5d` |
+| `kernel_process_tick_wake_one` | `due` | irrelevant to `PeerSleeperWakes`: it disarms the deadline of the record it wakes, which the next `Block` arms again | `ba1cdb856512` |
+| `kernel_process_signal_wake` | `due` | irrelevant to `PeerSleeperWakes`: it disarms the deadline of the record it wakes, which the next `Block` arms again | `cebab58463a8` |
 
 Properties:
 
@@ -1401,8 +1613,8 @@ together. Three things keep them in step:
    whose digest moved, old and new (#1029). The
    stamp says only "look again", not what is wrong, and it fires whether or
    not any test exercises the change.
-4. **Writers and steps, for a model with a state table** (StackOwnership and
-   LogRing, #2141). The build compares the table with what every compiled
+4. **Writers and steps, for a model with a state table** (LogRing,
+   StackOwnership, ThreadGroupExit, TickWake and Wait4Block, #2141). The build compares the table with what every compiled
    function writes: a function that writes the state and is in no table
    fails, and so does a step that writes in two lock holds.
    docs/MODEL_STATE_CHECK.md has the rules and their limits.
@@ -1562,10 +1774,124 @@ that a process that ends gives everything back.
 | --- | --- | --- | --- | --- |
 | `CloneJoin` | `thread_group_join` | the record is counted and on the list in one hold | the rest of the record's making -- irrelevant to `MarkedOk`: the walk marks a record that is not published too | `933a5b3566d1` |
 | `ClonePublish`, `CloneTakeBack` | `kernel_process_clone_begin`, `scheduled_process_alloc_abandon` | the maker's signals are looked at in the hold that publishes the thread; a pending one takes the record back | a signal that is not the group's end, which makes the clone start again in the same way -- irrelevant to `Alone`: it makes fewer threads | `aaea56fd4810` |
-| `ExitOne`, `ExitAll` | `kernel_process_exit_settle`, `kernel_process_other_threads_kill`, `kernel_process_thread_kill`, `thread_group_exit_begin` | one hold marks the group and every thread on the list | the status, of which the first counts -- irrelevant to `Ends`: every status ends the process; the routing of signals to a thread that is left -- irrelevant to `MarkedOk`: a mark is the thread's own signal | `45c18bf6d6a5` |
-| `Reap` | `thread_group_leave`, `thread_group_unlink` | the record leaves the list and the count in one hold, which wakes the leader when it is alone | which CPU reaps -- irrelevant to `Alone`: the count falls with the record | `77d527737173` |
+| `ExitOne`, `ExitAll` | `kernel_process_exit_settle`, `kernel_process_other_threads_kill`, `kernel_process_thread_kill`, `thread_group_exit_begin` | one hold marks the group and every thread on the list | the status, of which the first counts -- irrelevant to `Ends`: every status ends the process; the routing of signals to a thread that is left -- irrelevant to `MarkedOk`: a mark is the thread's own signal | `d6bda526dc87` |
+| `Reap` | `thread_group_leave`, `thread_group_unlink`, `kernel_process_keyed_wake_one` | the record leaves the list and the count in one hold, which wakes the leader when it is alone | which CPU reaps -- irrelevant to `Alone`: the count falls with the record; the file-lock waiters that `kernel_process_keyed_wake_one` also wakes -- irrelevant to `WakeOk`: they are not the leader's wait for its threads | `f8398775db6c` |
 | `Execve` | `kernel_process_exec_alone` | the marks, and the wait; the process goes on only when nobody ended it meanwhile | the new image -- irrelevant to `Alone`: it is made after the wait | `631d020b044b` |
 | `LeaderAsk`, `LeaderRegister`, `LeaderAgain`, `LeaderPark` | `thread_group_wait_alone` | register, ask again, park | the switch to another process while the leader sleeps -- modelled elsewhere: `StackOwnership.Nap` | `8edb678f064d` |
+
+The kernel state behind the model, checked against the compiled kernels
+(`docs/MODEL_STATE_CHECK.md`, #2141):
+
+| Variable | Kernel state | Changed in |
+| --- | --- | --- |
+| `st` | `ProcessStateCell.value` | hold of `ProcessRunGuard` |
+| `maker` | none: the cloning thread's own local, and no stored word | - |
+| `marked` | `ProcessRunPart.own_pending` | hold of `ProcessRunGuard` |
+| `members` | `ThreadGroup.members` | hold of `ProcessRunGuard` |
+| `ending` | `ThreadGroup.exiting` | hold of `ProcessRunGuard` |
+| `execing` | none: the leader's own control flow in `kernel_process_exec_alone` | - |
+| `execs` | none: the model's bound on `execve` | - |
+| `woken` | `ProcessWaitPart.ext2_wait_key` | hold of `ProcessRunGuard` |
+
+| Accessor | Why its callers are the writers |
+| --- | --- |
+| `scheduled_process_block` | a transition on a `Running` token; the caller decides to block |
+| `scheduled_process_yield` | a transition on a `Running` token; the caller decides to give the process up |
+| `scheduled_process_wake` | a transition on a `Blocked` token; the caller decides what woke it |
+| `scheduled_process_wake_keeping_wait4` | a transition on a `Blocked` token, keeping the wait4 continuation |
+| `scheduled_process_exit` | a transition on a `Running` token; the caller decides to exit |
+| `scheduled_process_exited_take` | takes an `Exited` record for one reaper; the caller decides to reap |
+| `scheduled_process_cancel_clone` | a transition on a `Constructing` token; the caller decides the clone failed |
+| `scheduled_process_finish_clone` | a transition on a `Constructing` token; the caller installs the child's frame |
+| `scheduled_process_publish` | the new record becomes `Constructing`; the caller is creating it |
+| `scheduled_process_start_publish` | a transition on a `Ready` token; the caller decides to start it |
+| `scheduled_process_start_on` | a transition on a `Ready` token; the caller decides to start it |
+| `scheduled_process_start_observed` | the same start with its queue removal and note; the caller decides to start it |
+| `scheduled_process_probe_start` | the same start for a probe's own process; the probe decides |
+| `kernel_process_yield_handle` | yields the process a handle names; the caller decides which one |
+| `scheduled_process_record_reset` | writes a record free before its removal; the caller decides to remove |
+| `scheduled_process_slot_remove` | zeroes and frees a record; the caller decides to remove |
+| `process_pool_alloc_held` | zeroes a new slot that nothing names yet; the caller is creating a record |
+| `taken_signal_take_own` | the take of a signal sent to one thread; the caller decides which signal it takes |
+
+| Writes with no action | Variables | Why it needs none | Reviewed |
+| --- | --- | --- | --- |
+| `fd_refcount_contention_probe` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `f775e8c91d93` |
+| `kernel_process_clone_unselectable_probe` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `b6dc450ec7c9` |
+| `kernel_process_exit_continuation_probe` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `bee246ed2659` |
+| `kernel_process_exit_waiter_probe` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `b158df60a977` |
+| `kernel_process_probe_run_to_exit_locked` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `aec3dba5ecf1` |
+| `kernel_process_ready_order_probe` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `30e9c425a569` |
+| `scheduled_process_probe_cycle` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `cefee0c77e4c` |
+| `scheduled_process_probe_cycle_locked` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `17137a86e9af` |
+| `scheduled_process_probe_publish_ready` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `2e191e21f4f1` |
+| `scheduled_process_probe_root_acquire` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `c2e072e6876b` |
+| `scheduled_process_probe_root_release` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `6649aa3ae1ed` |
+| `scheduled_process_probe_second_reaper` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `a91086102ece` |
+| `scheduled_process_probe_start_and_yield` | `st` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `28111f5ad97d` |
+| `scheduled_process_probe_slot_release` | `st`, `marked`, `woken` | irrelevant to `Alone`: a boot probe or contention fixture on records it made itself, which stand for no model process | `f89d9f702dc4` |
+| `kernel_process_boot_handoff` | `st`, `marked`, `woken` | irrelevant to `Alone`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `aafc8eeecec8` |
+| `kernel_process_init_publish` | `st` | irrelevant to `Alone`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `d1c7a0423644` |
+| `kernel_process_start_handle` | `st` | irrelevant to `Alone`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `81faf44f5733` |
+| `scheduled_process_alloc_boot_thread` | `st`, `marked`, `woken` | irrelevant to `Alone`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `c726f5182c87` |
+| `scheduled_process_release_every_process` | `st`, `marked`, `woken` | irrelevant to `Alone`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `de448b480cc4` |
+| `scheduled_process_alloc_pending` | `st` | irrelevant to `Alone`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `7cbc1485c16f` |
+| `scheduled_process_alloc_finish` | `st`, `marked`, `woken` | irrelevant to `Alone`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `608b6ed043a1` |
+| `scheduled_process_alloc_unpublished` | `st`, `marked`, `woken` | irrelevant to `Alone`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `1384554bfbb2` |
+| `scheduled_process_reap_remove_record` | `st`, `marked`, `woken` | irrelevant to `Alone`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `d2f0a829cfef` |
+| `process_signal_state_reset` | `marked` | irrelevant to `MarkedOk`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `ddb26449bdbb` |
+| `thread_group_hold` | `members`, `ending` | irrelevant to `Alone`: it sets up the group of a process that has one thread, before any other names it | `38f421d9df11` |
+| `kernel_process_block_current` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `dec7046a3f5e` |
+| `kernel_process_schedule` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `ff9ded1ba008` |
+| `kernel_process_secondary_start` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `62abdf692cdd` |
+| `kernel_process_schedule_reserved` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `9653a79b6d14` |
+| `kernel_process_schedule_cancel_reserved` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `b0fff4ba3d9f` |
+| `kernel_process_secondary_start_reserved` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `863e058125cb` |
+| `kernel_process_exit_reserved` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `0968a31ec168` |
+| `kernel_process_stack_idle_yield` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `f311721cbab1` |
+| `kernel_process_tick_leave_excluded` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `7b2a3a2377bb` |
+| `kernel_process_ext2_drain_land` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `e99baa2f6d46` |
+| `kernel_process_ext2_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `30a53dc07ba7` |
+| `kernel_process_futex_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `23aed0a8211d` |
+| `kernel_process_pipe_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `70ea309fd201` |
+| `kernel_process_poll_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `930d4d64f4ec` |
+| `kernel_process_terminal_settings_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `243b451cf1b5` |
+| `kernel_process_uart_tx_wake_all` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `d2307a24c468` |
+| `kernel_process_uart_wake` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `52330b28e04a` |
+| `kernel_process_tick_wake_one` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `ba1cdb856512` |
+| `kernel_process_wait4_wake_threads` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `fb253fadd495` |
+| `kernel_process_clone_context_install` | `st` | modelled elsewhere: `ClonePublish` | `2d82a4df5d64` |
+| `kernel_process_ext2_keyed_wake` | `st`, `woken` | irrelevant to `WakeOk`: it notifies the keys of file-system waits, and a wake the leader did not need only makes it ask again | `5e2efc2e9d43` |
+| `kernel_process_block_to_idle` | `st` | modelled elsewhere: `LeaderPark` | `b1d46bbab9a4` |
+| `kernel_process_block_reserved` | `st` | modelled elsewhere: `LeaderPark` | `3dbdebb7031c` |
+| `kernel_process_ext2_keyed_wait_prepare` | `woken` | modelled elsewhere: `LeaderRegister` | `7ba2eca04375` |
+| `kernel_process_ext2_keyed_wait_clear` | `woken` | modelled elsewhere: `LeaderAgain` | `9f12e5c5e898` |
+| `kernel_process_child_exit` | `st` | modelled elsewhere: `ExitOne` | `65ece652b38f` |
+| `kernel_process_clone_rollback` | `st` | modelled elsewhere: `CloneTakeBack` | `1838105ef733` |
+| `kernel_process_reap_claim` | `st` | modelled elsewhere: `Reap` | `a9ba0ba29698` |
+| `kernel_process_current_termination_signal_take` | `marked` | modelled elsewhere: `ExitOne` | `a8a52ebcedec` |
+| `kernel_process_current_caught_signal_take` | `marked` | irrelevant to `MarkedOk`: the mark is SIGKILL, which has no handler and which sigwait drops from its set | `f04cc9656e36` |
+| `kernel_process_current_signal_take` | `marked` | irrelevant to `MarkedOk`: the mark is SIGKILL, which has no handler and which sigwait drops from its set | `e6c0c82b57c5` |
+| `kernel_process_signal_wake` | `st`, `marked` | irrelevant to `MarkedOk`: it takes from a waiter only a signal in its sigwait set, which SIGKILL never is, and waking moves a live thread within one model state | `cebab58463a8` |
+| `kernel_process_signal_forget` | `marked` | irrelevant to `MarkedOk`: it drops a signal whose action is to ignore it or that moves to the group, and SIGKILL's action cannot be set | `23a03816753c` |
+| `kernel_process_signal_deliver_thread` | `marked` | irrelevant to `MarkedOk`: a signal sent to one thread adds a pending bit and removes none, so a mark stays | `40d01e88651f` |
+| `taken_signal_restore` | `marked` | irrelevant to `MarkedOk`: it puts a taken signal back, so a mark stays | `b5715ebb8b5b` |
+
+What the writes modelled elsewhere are:
+
+- `kernel_process_clone_context_install` lets the new thread run, after
+  `kernel_process_clone_begin` looked at the maker's signals (`ClonePublish`);
+  the thread has been on the list since `CloneJoin`, so a mark made in between
+  reaches it.
+- The ending thread becomes `Exited` in `kernel_process_child_exit`, a later
+  critical section than the marks of `ExitOne` and `ExitAll`. It stays counted
+  until `Reap`, which is what `Alone` needs.
+- The leader parks by blocking, in `kernel_process_block_reserved` or
+  `kernel_process_block_to_idle` (`LeaderPark`).
+- `kernel_process_reap_claim` takes an exited thread; its record leaves the
+  group at its removal, which is `Reap`.
+- A marked thread ends where `kernel_process_current_termination_signal_take`
+  takes its SIGKILL.
 
 ## Futex.tla -- a futex wait and its wake (#2374)
 

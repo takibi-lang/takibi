@@ -10,8 +10,23 @@ still exists and that it did not change since review. It cannot see a
 function that no row names. This check starts from the other side, from the
 state.
 
-It covers `StackOwnership.tla` and `LogRing.tla`. The other models have no
-state table yet (#2141 is open).
+It covers `LogRing.tla`, `StackOwnership.tla`, `ThreadGroupExit.tla`,
+`TickWake.tla` and `Wait4Block.tla`. The other models have no state table
+yet (#2141 is open). The order follows how many functions write the state
+behind each model: after the first two, `Wait4Block`, `TickWake` and
+`ThreadGroupExit` had the most writers that a table can say something about.
+
+`TaskMutexAdaptive.tla` has more, and is left out: its state is one private
+word, `TaskMutex.word`, and its writers are the lock and unlock functions'
+callers, so a table would list every user of a file lock and say nothing
+about the protocol.
+
+## The same function in several models
+
+`ProcessStateCell.value` and the other words of a process record are behind
+several models. Each covered model classifies every writer of its own, so a
+probe, a boot function or a record removal has a row, and a review stamp, in
+each of them. A change to one is reviewed against each model.
 
 ## The tables
 
@@ -89,6 +104,11 @@ counts as a write.
   pointer is not found.
 - Only writes are checked. A step that reads in one hold and writes in
   another is not found.
+- A write counts whether or not its condition can be true at that call. A
+  function that writes only to initialise has to be read through one that
+  does not write.
+- Writes are told apart by field, not by record. A function that writes the
+  state of two processes in one step looks like one that writes one.
 - The same instruction after a release counts as the next turn of a loop, so
   a loop that writes one state in two holds by one instruction is not found.
 - A call is followed for its holds only when the callee is in a row of the
@@ -106,4 +126,5 @@ check reads compiler output only and adds nothing to a kernel.
 
 Writing `skeleton.tsv` raises the compile's allocation for the QEMU
 `main.o` from 1,014,155,556 to 1,027,245,032 words (1.3%, 93% of its
-budget). The check itself runs about 4 s on both skeletons.
+budget). The check itself runs about 4 s on both skeletons with two models,
+and about 8 s with five (measured on 2026-12-27, one host).

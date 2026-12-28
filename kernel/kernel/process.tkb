@@ -15407,7 +15407,7 @@ fn kernel_process_exit_settle(
     let last = process_run_lock();
     let mut end: ProcessEnd = status;
     if (thread_group_is_exiting(last, own)) {
-        end = thread_group_exit_begin(last, own, status);
+        end = thread_group_exit_status(last, own);
     }
     process_run_unlock(last);
     return end;
