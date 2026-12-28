@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Run the freestanding AMD64 entry image (GitHub issue #2698) under QEMU and
 # judge what it prints: the five traps and six system calls in order, then
-# PASS, and exit status
-# 33 (isa-debug-exit of 0x10).
+# PASS, and exit status 33 (isa-debug-exit of 0x10).
 set -euo pipefail
 image=$1
 dir=$(cd "$(dirname "$0")" && pwd)
