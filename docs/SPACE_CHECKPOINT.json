@@ -1,12 +1,12 @@
 {
   "date": "2026-12-28",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "3d50a744f32fb3ba08dd942b6c85a415b56fde265becdf0b6b2944b5118d0a33",
-  "workload": "Linked kernels of the join-fixes head (#2141: rt_sigtimedwait drops SIGKILL and SIGSTOP, the model state check and one read in thread_group.tkb; #2740: the mask walk reads masks_irq on an extern fn) against origin/main 02ae0ff79, scripts/space_delta.py.",
+  "decision": "reuse",
+  "source_sha256": "5d2e7cce16ca36674f3c4ba97d50d407c5a1a79bc70cd598dba3dcfb5aaf7458",
+  "workload": "Reuse for #2755: the only production source change is the safety field of the AMD64 `stac` built-in in lib/instr_spec.ml, which the type checker reads and code generation does not. No Takibi source in the tree calls stac, so no linked kernel can change. The last measurement is the join-fixes one of the same day against origin/main 02ae0ff79.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted: test text grows 192 bytes on QEMU and 184 on RPi5, production text 112 and 56 bytes; data, BSS and usable_ram_start are unchanged and the kernel memory map check passes. Stack depths are within budget and the QEMU compile allocates 1,046,688,494 words of a 1,100 million budget (base 1,033,292,670). riscv32 images not measured. No pool, allocation class or lifetime changes. Not run on a board.",
+  "assessment": "Evidence reused: no storage, allocation class, lifetime or generated instruction changes. No new link or board run.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
