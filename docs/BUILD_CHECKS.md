@@ -71,8 +71,16 @@ suffix is description; dispatch reads only the prefix.
 | `check_security_report_order.py` | the boot reports the /proc security list once, in kernel_test_main after boot_phase_end and before contention_probes, and security_floor_degrade borrows BootPhase so no degrade compiles after the report (#1849) |
 | `check_security_report_order_controls.py` | a degrade without the phase token and a report before boot_phase_end, after contention_probes, dropped, doubled or commented out are each refused |
 | `check_assume_init_sites.py` | every function in maintained kernel/ and linux_user/ Takibi code that calls `assume_init` (comments blanked) is listed in TRUSTED_BASE.md as `path:function`, and every listed site still calls it (#764) |
+<<<<<<< ours
 | `check_kernel_compile_flags.py` | every Makefile kernel compile recipe takes `$(KERNEL_QEMU_COMPILE_FLAGS)`, `$(KERNEL_RPI5_COMPILE_FLAGS)` or `$(KERNEL_AMD64_COMPILE_FLAGS)` (directly or through a `KERNEL_*_FLAGS` variable) without respelling a shared flag, an x86_64 one, with its `KERNEL_*` variables expanded, carries `--confine-raw-authority` and `--require-execution-model` (reviewed decision on #637, 2026-12-27), and every script run with `$(KERNELBUILD_CHECK_ARGS)` takes its flags from `scripts/kernel_compile_flags.py`; the EL0 payload define is the one exemption (#781). No kernel compile, `KERNEL_*_FLAGS` variable or kernel-compiling script opts out of a strict default (`--allow-trap`, `--no-frame-pointers`, `--no-function-sections`, `--internal-allow-unused`) except the `OPT_OUT_EXEMPT` entries, each with its reason: the EL0 payloads, the race-window overlays and the overlay buildchecks (#1027); and every one that writes facts runs the raw-dereference ratchet on them afterwards, as a command of its own, with `$(KERNEL_RAW_DEREF_DEPS)` among the rule's prerequisites (#2784; the EL0 programs' recipe is `check_el0_raw_deref_audit.py`'s) |
 | `check_kernel_compile_flags_controls.py` | a bypassing recipe, a `kernel/*.tkb` path compile, a respelled flag, a respelling flags variable, an unlisted define, a script spelling its own flags, and an opt-out in a kernel recipe, a flags variable or an unlisted script are refused; the EL0 define, a prerequisite line and the real tree are accepted; each ratchet line of the real Makefile removed, made harmless or pointed at other facts, and each rule without its budget prerequisite, is refused |
+||||||| base
+| `check_kernel_compile_flags.py` | every Makefile kernel compile recipe takes `$(KERNEL_QEMU_COMPILE_FLAGS)`, `$(KERNEL_RPI5_COMPILE_FLAGS)` or `$(KERNEL_AMD64_COMPILE_FLAGS)` (directly or through a `KERNEL_*_FLAGS` variable) without respelling a shared flag, an x86_64 one, with its `KERNEL_*` variables expanded, carries `--confine-raw-authority` and `--require-execution-model` (reviewed decision on #637, 2026-12-27), and every script run with `$(KERNELBUILD_CHECK_ARGS)` takes its flags from `scripts/kernel_compile_flags.py`; the EL0 payload define is the one exemption (#781). No kernel compile, `KERNEL_*_FLAGS` variable or kernel-compiling script opts out of a strict default (`--allow-trap`, `--no-frame-pointers`, `--no-function-sections`, `--internal-allow-unused`) except the `OPT_OUT_EXEMPT` entries, each with its reason: the EL0 payloads, the race-window overlays and the three overlay buildchecks (#1027); and every one that writes facts runs the raw-dereference ratchet on them afterwards, as a command of its own, with `$(KERNEL_RAW_DEREF_DEPS)` among the rule's prerequisites (#2784; the EL0 programs' recipe is `check_el0_raw_deref_audit.py`'s) |
+| `check_kernel_compile_flags_controls.py` | a bypassing recipe, a `kernel/*.tkb` path compile, a respelled flag, a respelling flags variable, an unlisted define, a script spelling its own flags, and an opt-out in a kernel recipe, a flags variable or an unlisted script are refused; the EL0 define, a prerequisite line and the real tree are accepted; each ratchet line of the real Makefile removed, made harmless or pointed at other facts, and each rule without its budget prerequisite, is refused |
+=======
+| `check_kernel_compile_flags.py` | every Makefile kernel compile recipe takes `$(KERNEL_QEMU_COMPILE_FLAGS)`, `$(KERNEL_RPI5_COMPILE_FLAGS)` or `$(KERNEL_AMD64_COMPILE_FLAGS)` (directly or through a `KERNEL_*_FLAGS` variable) without respelling a shared flag, an x86_64 one, with its `KERNEL_*` variables expanded, carries `--confine-raw-authority` and `--require-execution-model` (reviewed decision on #637, 2026-12-27), and every script run with `$(KERNELBUILD_CHECK_ARGS)` takes its flags from `scripts/kernel_compile_flags.py`; the EL0 payload define is the one exemption (#781). No kernel compile, `KERNEL_*_FLAGS` variable or kernel-compiling script opts out of a strict default (`--allow-trap`, `--no-frame-pointers`, `--no-function-sections`, `--internal-allow-unused`) except the `OPT_OUT_EXEMPT` entries, each with its reason: the EL0 payloads, the race-window overlays and the three overlay buildchecks (#1027); and every one that writes facts runs the raw-dereference ratchet on them afterwards, as a command of its own, with `$(KERNEL_RAW_DEREF_DEPS)` among the rule's prerequisites (#2784; the EL0 programs' recipe is `check_el0_raw_deref_audit.py`'s). A check that a recipe runs on what an arm64 kernel compile wrote is named in "The AMD64 boot image" below (#2778; names only) |
+| `check_kernel_compile_flags_controls.py` | a bypassing recipe, a `kernel/*.tkb` path compile, a respelled flag, a respelling flags variable, an unlisted define, a script spelling its own flags, and an opt-out in a kernel recipe, a flags variable or an unlisted script are refused; the EL0 define, a prerequisite line and the real tree are accepted; each ratchet line of the real Makefile removed, made harmless or pointed at other facts, and each rule without its budget prerequisite, is refused; a check of an arm64 kernel's output that the AMD64 section does not name is refused |
+>>>>>>> theirs
 | `check_kernel_trace_from_boot_controls.py` | the trace-from-boot verify verdict (#965) refuses a missing state line, either trace switch off, and an empty ring, and accepts an on trace with events; the boot-level control is `make kernelcheck-trace-from-boot-control` |
 | `check_assume_init_sites_controls.py` | an unlisted `assume_init` site and a stale TRUSTED_BASE.md listing are refused; a comment-only mention is ignored; the real tree (no site since #974) and a planted listed site are accepted |
 | `check_invariant_stop_sites.py` | every function in maintained kernel/ Takibi code (kernel/tests excluded, comments blanked) that calls `kernel_invariant_stop` or `_with_frame` has rows in `scripts/invariant_stop_sites.tsv` classing its stops `frame`, `unmodelled` or `ladder` (a ladder row names its issue), and the rows' counts equal the calls: a new, grown or retired-but-listed stop fails (#1031) |
@@ -562,7 +570,10 @@ The checks that judge what a kernel compile wrote, its `--facts` tables, its
 object or its ELF, were written for the arm64 kernels. `kernelbuild` (and so
 every land) builds `kernel/build/amd64/` too. This is which of them read it
 (#2778). A check that starts to have something to look at there, such as the
-first AMD64 lock or the first AMD64 file system, moves to the first list.
+first AMD64 lock or the first AMD64 file system, moves to the first list;
+nothing notices that moment. `check_kernel_compile_flags.py` refuses a check
+that a Makefile recipe runs on an arm64 kernel and that this section does not
+name.
 
 Read on the AMD64 boot image:
 
@@ -589,21 +600,24 @@ Not read, though the image has what they judge:
 
 | Check | Why not |
 | --- | --- |
+| `buildcheck_kernel_byte_copy.py` | it reads AArch64 store instructions. The lowering that it guards is the same code for every target, and the arm64 kernels hold it |
 
 Nothing to judge there:
 
 | Check | Why not |
 | --- | --- |
-| `buildcheck_ext2_mutation_guard.py`, `buildcheck_ext2_reader_self_wait.py` | no ext2 is compiled; they name its functions and fail on a graph without them |
+| `buildcheck_ext2_mutation_guard.py`, `buildcheck_ext2_reader_self_wait.py`, `buildcheck_ext2_host_signatures.py` | no ext2 is compiled; they name its functions and fail on a graph without them |
 | `buildcheck_world_stop_rank.py`, `buildcheck_nmi_entry.py` | no world stop and no debug stop. The AMD64 NMI ends in the fatal report, which takes no lock and does not return |
 | `buildcheck_sleep_held_guards.py` | no sleep in place |
 | `buildcheck_irq_wait.py` | one CPU and no lock. It finds the places for AMD64 in the arm64 facts, by design |
 | `check_fallback_counters.py`, `check_probe_visit_latch.py`, `buildcheck_copyout_caller_inventory.py` | no dead-slot accessor, no probe and no user copy |
-| `buildcheck_model_function_map.py` | no model row names an AMD64 function; a row that does fails until its facts are passed |
+| `buildcheck_model_function_map.py`, `buildcheck_model_state.py` | no model row names a function or a state of the image. A row whose name only AMD64 declares fails until its facts are passed; one whose name the arm64 kernels declare too would not |
 | `buildcheck_production_image.py`, `buildcheck_test_production_delta.py` | there is one image and no test root |
 | `buildcheck_compile_alloc_budget.py` | it measures the compiler, on one large compile |
 | `buildcheck_kernel_reproducible.sh` | it protects the arm64 objects that `scripts/space_delta.py` compares |
-| `buildcheck_kernel_asm_invariants.py`, `buildcheck_asid_boot_config.py`, the other linked-kernel checks | AArch64 instructions, ASIDs, GIC, RPi5 devices and the debugger's symbols |
+| `buildcheck_kernel_asm_invariants.py`, `buildcheck_asid_boot_config.py`, `buildcheck_kernel_same_operand_csel.py` | AArch64 instructions and ASIDs |
+| `buildcheck_rp1_dma_arena.py`, `buildcheck_elf_symbol_alignment.py` | an RPi5 device window and the boot page pool, which the image does not have |
+| the other linked-kernel checks | GIC, RPi5 devices and the debugger's symbols |
 
 ## Compiler policies -- checks folded into the compiler
 

@@ -8,8 +8,9 @@ x86_64 kernel compile without confinement or without the execution model
 (#2671) is refused, also through a flags variable; the EL0 define and a
 prerequisite line are not invocations; each raw-dereference ratchet line of
 the real Makefile removed, made harmless or pointed at another object, and
-each of its prerequisites removed, is refused (#2784); the real Makefile and
-scripts are accepted."""
+each of its prerequisites removed, is refused (#2784); a check run on an
+arm64 kernel's output that the AMD64 section of docs/BUILD_CHECKS.md does not
+name is refused (#2778); the real Makefile and scripts are accepted."""
 
 import sys
 from pathlib import Path
@@ -85,6 +86,39 @@ def ratchet_cases(makefile, scripts):
     return failures, planted + dropped + 1
 
 
+def record_cases(makefile):
+    """A check of an arm64 kernel's output without its AMD64 record (#2778);
+    returns (failures, number of cases)."""
+    doc = (check.ROOT / "docs" / "BUILD_CHECKS.md").read_text(encoding="ascii")
+    command = "\tpython3 scripts/buildcheck_planted.py {}\n"
+    rule = "\nplanted.ok: planted.tkb\n" + command
+    variable = "\nPLANTED_FACTS = $(KERNEL_RPI5_MAIN_O).facts/x.tsv\n"
+    built = "\n$(KERNEL_QEMU_ELF): planted.ld\n" + command.format("$@")
+    named = doc.replace(check.AMD64_SECTION,
+                        check.AMD64_SECTION + "\n\n`buildcheck_planted.py`")
+    cases = {
+        "a check on the facts is refused": (True, makefile + rule.format(
+            "$(KERNEL_QEMU_MAIN_O).facts/x.tsv"), doc),
+        "the same through a variable is refused": (True, makefile + variable
+            + rule.format("$(PLANTED_FACTS)"), doc),
+        "a check in the rule of a kernel is refused": (True, makefile + built, doc),
+        "a name in the section is accepted": (False, makefile + built, named),
+        "a name outside the section does not count": (True, makefile + built,
+            "`buildcheck_planted.py`\n" + doc),
+        "a check of another object is accepted": (False, makefile + rule.format(
+            "$(KERNEL_AMD64_BOOT_O)"), doc),
+        "a document without the section is refused": (True, makefile,
+            doc.replace(check.AMD64_SECTION, "## Elsewhere")),
+        "the real Makefile and document are accepted": (False, makefile, doc),
+    }
+    failures = []
+    for label, (refuse, mk, text) in cases.items():
+        problems, _ = check.amd64_record_problems(mk, text)
+        if bool(problems) != refuse:
+            failures.append(f"{label}: got {problems}")
+    return failures, len(cases)
+
+
 def main():
     makefile = (check.ROOT / "Makefile").read_text(encoding="ascii")
     names = check.kernel_scripts(makefile)
@@ -124,6 +158,8 @@ def main():
             failures.append(f"{label}: got {problems}")
     ratchet_failures, ratchet_count = ratchet_cases(makefile, scripts)
     failures += ratchet_failures
+    record_failures, record_count = record_cases(makefile)
+    failures += record_failures
     if len(names) < 3:
         failures.append(f"only {len(names)} kernel-compiling scripts found; "
                         "the script controls examined too little")
@@ -135,8 +171,10 @@ def main():
     report_pass("kernel-compile-flags-controls",
                 "bypass, respelling, flags-variable, unlisted define, "
                 "script, opt-out and x86_64 cases refused; "
-                f"{ratchet_count} planted ratchet faults refused; EL0 define, prerequisites "
-                "and the real tree accepted", cases=len(cases) + ratchet_count)
+                f"{ratchet_count} planted ratchet faults refused; {record_count} AMD64 "
+                "record cases judged; EL0 define, prerequisites "
+                "and the real tree accepted",
+                cases=len(cases) + ratchet_count + record_count)
     return 0
 
 
