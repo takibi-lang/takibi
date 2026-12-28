@@ -4697,3 +4697,14 @@ starts on.
 Assessment: nothing to adopt. A kernel that takes system calls will add the
 slot, one entry of code and a kernel stack for each thread; that is measured
 when AMD64 has a context switch.
+
+## 2026-12-28 #2796, #2672: the UEFI reader and the ACPI table walk
+
+Reused evidence. `kernel/boot/uefi.tkb` and `kernel/boot/acpi_walk.tkb` are
+new neutral files that only `linux_user` compiles: no kernel image links them,
+and `kernel/boot/acpi.tkb`, which gained one refusal value, is in none either.
+`kernel/build/amd64/takibi.efi` is byte-identical to the image of the two
+reviews above (sha256 b9ba63f17fec...), and no arm64 or riscv32 image
+compiles a changed file. No storage, allocation class or workload changed.
+The next review with a measurement is the one that links these files into the
+AMD64 image.
