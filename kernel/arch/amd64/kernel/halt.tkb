@@ -8,8 +8,6 @@
 //   it returns.
 
 fn amd64_halt() !{noreturn, kernel_stop} {
-    while (true) {
-        cli_irq();
-        hlt();
-    }
+    // Again after an NMI, which ends the halt.
+    while (true) { cli_hlt(); }
 }

@@ -27162,7 +27162,7 @@ fn hidden_witnessed() -> usize {
                  || has ", %cr8")) in
        let writers = List.filter (fun spec -> List.exists writes spec.lowerings) all in
        Alcotest.(check (list string)) "the rows"
-         ["cli_irq"; "csrci_sstatus_sie"; "csrsi_sstatus_sie"; "csrw_sie";
+         ["cli_hlt"; "cli_irq"; "csrci_sstatus_sie"; "csrsi_sstatus_sie"; "csrw_sie";
           "csrw_sstatus"; "msr_daifclr_irq"; "msr_daifset_irq"; "sti_hlt";
           "sti_irq"; "write_cr8"; "write_rflags"]
          (List.sort compare (List.map (fun spec -> spec.name) writers));
@@ -33845,7 +33845,7 @@ fn check() {
          "read_cr4", ["movq\t%cr4, %rax"]; "write_cr4", ["movq\t%rdi, %cr4"];
          "read_cr8", ["movq\t%cr8, %rax"]; "write_cr8", ["movq\t%rdi, %cr8"];
          "cli_irq", ["cli"]; "sti_irq", ["sti"]; "sti_hlt", ["sti"; "hlt"];
-         "hlt", ["hlt"]; "stac", ["stac"]; "clac", ["clac"];
+         "cli_hlt", ["cli"; "hlt"]; "stac", ["stac"]; "clac", ["clac"];
          "read_rflags", ["pushfq"; "popq\t%rax"];
          "write_rflags", ["pushq\t%rdi"; "popfq"];
          "invlpg", ["invlpg\t(%rdi)"]; "lgdt", ["lgdtq\t(%rdi)"];
@@ -33959,10 +33959,12 @@ fn check() {
        expect_type_error "reaches sti_irq (on2697 -> sti_irq)"
          ("fn on2697() { sti_irq(); }" ^ under "on2697();") ();
        (* Neither masks nor unmasks. *)
-       expect_ok (under "hlt(); let c = read_cr8(); let s = read_rflags(); mask2697();") ();
+       expect_ok (under "let c = read_cr8(); let s = read_rflags(); mask2697();") ();
        (* Masks. *)
        expect_type_error "masked them with no guard"
          (base ^ "fn f() { cli_irq(); backoff2697(); }") ();
+       expect_type_error "masked them with no guard"
+         (base ^ "fn f() { cli_hlt(); backoff2697(); }") ();
        expect_ok (base ^ "fn f() { cli_irq(); sti_irq(); backoff2697(); }") ();
        expect_ok (base ^ "fn f() { cli_irq(); sti_hlt(); backoff2697(); }") ();
        (* Saves: a restore puts back what read_rflags found. *)
@@ -34190,6 +34192,46 @@ fn check() {
                Alcotest.failf "%s: expected %S in:\n%s" triple insn ir)
              ["\"wfe\""; "\"sev\""]))
          ["aarch64-none-elf"; "thumbv7em-none-eabi"]);
+
+  (* GitHub issue #2700: on an AMD64 kernel target the two builtins are calls
+     too. The wait there unmasks interrupts, so its function must refuse a
+     masked caller. No row is `hlt` alone, so no source can halt after a
+     separate `sti`. *)
+  Alcotest.test_case "issue #2700: interrupt event builtins are calls on an AMD64 kernel target" `Quick
+    (fun () ->
+       let amd64 = "x86_64-unknown-none-elf" in
+       let wait = "fn arch_event_wait() !{may_block, requires_irq_unmasked} {
+                     cli_irq(); sti_hlt(); }
+                   " in
+       let functions = wait ^ "fn arch_event_notify() {}
+         " in
+       with_codegen_target amd64 (fun () ->
+         ignore (gen_codegen
+           (functions ^ "fn f() { interrupt_wait(); interrupt_notify(); }"));
+         let text = Llvm.string_of_llvalue
+             (snd (Hashtbl.find Llvm_gen.functions "f")) in
+         Alcotest.(check (list int)) "calls" [1; 1]
+           (List.map (count_substring text)
+              ["@arch_event_wait("; "@arch_event_notify("]);
+         expect_type_error
+           ("interrupt_wait has no lowering for target '" ^ amd64 ^ "' in this \
+             program: it is a call of arch_event_wait there, which the \
+             program does not define; arch_event_wait and arch_event_notify \
+             are in kernel/arch/amd64/kernel/event_wait.tkb")
+           "fn f() { interrupt_wait(); }" ();
+         expect_type_error "must declare !{requires_irq_unmasked}"
+           "fn arch_event_wait() !{may_block} {}
+            fn f() { interrupt_wait(); }" ();
+         expect_type_error "masked them with no guard"
+           (functions ^ "fn f() { cli_irq(); interrupt_wait(); }") ();
+         expect_type_error "may block via trap -> arch_event_wait"
+           (functions ^ "fn trap() !{exception} { interrupt_wait(); }") ();
+         expect_type_error "hlt"
+           "fn f() { cli_irq(); sti_irq(); hlt(); }" ());
+       with_codegen_target "x86_64-unknown-linux-gnu" (fun () ->
+         expect_type_error
+           "needs a retained event (ARM wfe/sev), and WFI is not a substitute"
+           (functions ^ "fn f() { interrupt_wait(); }") ()));
 
   (* GitHub issue #85: on riscv32 the two builtins are calls of the program's
      arch_event_wait and arch_event_notify, wherever they stand, and the
@@ -40016,7 +40058,7 @@ let unsafe_fn_tests =
           [ "msr_daifclr_irq"; "msr_daifset_irq"; "tlbi_vmalle1";
             "tlbi_vmalle1is"; "dsb_ish"; "dsb_ishst"; "isb"; "wfi"; "fence";
             "fence_i"; "sfence_vma"; "csrsi_sstatus_sie"; "csrci_sstatus_sie";
-            "cli_irq"; "sti_irq"; "sti_hlt"; "hlt"; "clac" ] in
+            "cli_irq"; "sti_irq"; "sti_hlt"; "cli_hlt"; "clac" ] in
         let safe = List.filter_map (fun (spec : Takibi.Instr_spec.t) ->
           if spec.shape = Takibi.Instr_spec.Bare
              && spec.safety = Takibi.Builtin_safety.Safe

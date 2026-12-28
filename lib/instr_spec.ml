@@ -301,14 +301,16 @@ let all = [
   { (amd64_write "write_cr8" "movq $0, %cr8" Safe) with role = Irq_write };
   (* The interrupt flag. `sti; hlt` is one row: an interrupt is not taken
      between sti and the next instruction, so a wakeup that arrives before
-     the hlt ends it, and two rows could be moved apart. *)
+     the hlt ends it, and two rows could be moved apart. No row is hlt alone
+     (#2700): no source can halt after a separate sti. The other row with
+     hlt masks first, for a CPU that stops. *)
   { (amd64_bare "cli_irq" "cli") with role = Irq_mask };
   { (amd64_bare "sti_irq" "sti") with role = Irq_unmask };
   { (amd64_bare "sti_hlt" "sti; hlt") with role = Irq_unmask };
   { (amd64_read "read_rflags" "pushfq; popq $0") with role = Irq_save };
   { (amd64 "write_rflags" Write1 "r,~{dirflag},~{flags},~{memory}"
        "pushq $0; popfq") with role = Irq_write; safety = flags_state };
-  amd64_bare "hlt" "hlt";
+  { (amd64_bare "cli_hlt" "cli; hlt") with role = Irq_mask };
   (* One page's translation by address, and the descriptor tables: lgdt and
      lidt take the address of the 10-byte limit and base, ltr a selector. *)
   { (amd64_write "invlpg" "invlpg ($0)" Safe) with raw_site = true };

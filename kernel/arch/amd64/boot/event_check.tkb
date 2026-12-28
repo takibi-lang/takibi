@@ -1,0 +1,76 @@
+// What the AMD64 boot image checks of interrupt_wait and interrupt_notify
+// (GitHub issue #2700), as kernel/tests/riscv32_kernel/boot.tkb does on
+// riscv32. Each case arms a timer that fires once, long after the wait
+// should have returned; the count of ticks then says whether the wait lasted
+// until that interrupt.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - One CPU: riscv32's cases with a notify or a stop from another hart need a
+//   second CPU, which AMD64 does not start (#2674).
+// - A notify from a handler is no case of its own: the handler's return sets
+//   the event too.
+// - A wait that never returns, and a pending interrupt that sti_hlt lets pass,
+//   hang the image: the runner's timeout reports that.
+// - Run under QEMU's TCG and OVMF only.
+
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/event_wait.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+
+// The one-shot of a case that must not reach it: 1 s.
+private const AMD64_EVENT_WATCHDOG: usize = 64;
+
+private fn amd64_event_report(name: []const u8, passed: bool) {
+    if (passed) {
+        com1_print(bs"takibi amd64: PASS event wait: ");
+    } else {
+        com1_print(bs"takibi amd64: FAIL event wait: ");
+    }
+    com1_print(name);
+    com1_print(bs"\r\n");
+}
+
+// The timer is stopped. Interrupts are unmasked on entry and on return.
+fn amd64_event_check() !{may_block, requires_irq_unmasked} {
+    // Every tick so far set the event. Consume it, or the first case would
+    // pass with a notify that does nothing.
+    amd64_timer_once(AMD64_EVENT_WATCHDOG);
+    interrupt_wait();
+
+    // A notify before the wait: the wait returns at once.
+    amd64_timer_once(AMD64_EVENT_WATCHDOG);
+    let notified_at: u64 = amd64_timer_ticks();
+    interrupt_notify();
+    interrupt_wait();
+    amd64_event_report(bs"notified before",
+                       amd64_timer_ticks() == notified_at);
+
+    // That wait consumed the event: this one sleeps until the interrupt.
+    amd64_timer_once(AMD64_EVENT_WATCHDOG);
+    let asleep_at: u64 = amd64_timer_ticks();
+    interrupt_wait();
+    amd64_event_report(bs"asleep until an interrupt",
+                       amd64_timer_ticks() == asleep_at + 1);
+
+    // An interrupt before the wait, with no notify: its return set the event.
+    let before_it: u64 = amd64_timer_ticks();
+    amd64_timer_once(1);
+    while (amd64_timer_ticks() == before_it) {}
+    amd64_timer_once(AMD64_EVENT_WATCHDOG);
+    let interrupted_at: u64 = amd64_timer_ticks();
+    interrupt_wait();
+    amd64_event_report(bs"interrupted before",
+                       amd64_timer_ticks() == interrupted_at);
+
+    // An interrupt that is pending when the CPU halts, as one that arrives
+    // after the wait's look at the event: sti_hlt takes it once halted.
+    cli_irq();
+    let pending_at: u64 = amd64_timer_ticks();
+    amd64_timer_once(1);
+    while (amd64_timer_pending() == false) {}
+    sti_hlt();
+    amd64_event_report(bs"pending at sti_hlt",
+                       amd64_timer_ticks() == pending_at + 1);
+    amd64_timer_stop();
+}

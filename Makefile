@@ -4315,9 +4315,11 @@ KERNEL_UNUSED_CHECKED_AMD64 := \
 	kernel/arch/amd64/boot/fault.tkb \
 	kernel/arch/amd64/boot/tables.tkb \
 	kernel/arch/amd64/boot/clock.tkb \
+	kernel/arch/amd64/boot/event_check.tkb \
 	kernel/arch/amd64/boot/firmware.tkb \
 	kernel/arch/amd64/kernel/com1.tkb \
 	kernel/arch/amd64/kernel/halt.tkb \
+	kernel/arch/amd64/kernel/event_wait.tkb \
 	kernel/arch/amd64/kernel/descriptors.tkb \
 	kernel/arch/amd64/kernel/cpu_control.tkb \
 	kernel/arch/amd64/mm/page_table.tkb \

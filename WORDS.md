@@ -212,7 +212,7 @@ A call of a builtin with a condition needs `unsafe`, as a call of an `unsafe fn`
 | `sti_hlt` | instruction | - |
 | `read_rflags` | instruction | - |
 | `write_rflags` | instruction | the value keeps DF and AC as the code that runs next relies on |
-| `hlt` | instruction | - |
+| `cli_hlt` | instruction | - |
 | `invlpg` | instruction | - |
 | `lgdt` | instruction | the next trap entry or return finds a valid address or stack there |
 | `lidt` | instruction | the next trap entry or return finds a valid address or stack there |

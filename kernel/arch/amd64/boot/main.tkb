@@ -1,8 +1,8 @@
 // The AMD64 boot image after efi_entry.S has put it in the kernel half
 // (GitHub issue #2671): leave the firmware, load the GDT, TSS and IDT, read
 // what the firmware left (firmware.tkb), build the kernel's page tables and
-// switch to them, measure and start the timer and the clock (#2699), then
-// make one page fault on purpose.
+// switch to them, measure and start the timer and the clock (#2699), check
+// the event wait (#2700), then make one page fault on purpose.
 // `make amd64-boot-qemu` runs it under QEMU and OVMF.
 //
 // The descriptor tables go in while the first mapping is live, so that a
@@ -23,7 +23,7 @@
 // - What firmware.tkb reads stays on this stack: no allocator and no driver
 //   takes it yet.
 // - The boot CPU only. Interrupts are masked from ExitBootServices on, but
-//   for the second in which the clock is timed.
+//   for the second in which the clock is timed and for the event check.
 // - A CPU without NX, SMEP, SMAP or an APIC is refused, and so is one whose
 //   APIC the firmware left in x2APIC mode or disabled.
 // - The timer is stopped before the deliberate fault: the image does not go
@@ -38,6 +38,7 @@
 use "kernel/lib/execution_model.tkb";
 
 use "kernel/arch/@/boot/clock.tkb";
+use "kernel/arch/@/boot/event_check.tkb";
 use "kernel/arch/@/boot/fault.tkb";
 use "kernel/arch/@/boot/tables.tkb";
 use "kernel/arch/@/boot/firmware.tkb";
@@ -234,6 +235,9 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
         }
         Amd64ClockStart::Timed => {}
     }
+    sti_irq();
+    amd64_event_check();
+    cli_irq();
 
     // The deliberate fault: a write to the guard page of the boot stack.
     com1_print(bs"takibi amd64: writing to a guard page\r\n");

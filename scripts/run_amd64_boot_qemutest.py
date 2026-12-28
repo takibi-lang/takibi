@@ -28,6 +28,10 @@ QEMU's q35, and the addresses, which are the firmware's to choose, are
 followed in the guest's physical memory through the monitor
 (check_firmware_memory). Changed copies of the report must be refused.
 
+The first guest also checks interrupt_wait and interrupt_notify (GitHub
+#2700, boot/event_check.tkb): judge_boot wants the PASS line of each case, and
+a wait that loses the pending interrupt hangs until TIMEOUT_SECONDS.
+
 The second guest runs the image with one instruction replaced: the store to
 the guard page becomes a load of the stack pointer with an address in that
 page, so the next call overflows the stack. judge_boot must refuse that
@@ -77,6 +81,11 @@ BOOT_LINES = [re.compile(pattern) for pattern in (
     "takibi amd64: clock: timer ticks",
     TIMING_LINE,
     r"takibi amd64: (\d+) ticks, clock (\d+) ns, TSC (\d+) ns",
+    # The event wait (#2700), one line for each case of boot/event_check.tkb.
+    "takibi amd64: PASS event wait: notified before",
+    "takibi amd64: PASS event wait: asleep until an interrupt",
+    "takibi amd64: PASS event wait: interrupted before",
+    "takibi amd64: PASS event wait: pending at sti_hlt",
     "takibi amd64: writing to a guard page",
 )]
 TIMING_REPORT = BOOT_LINES[7]

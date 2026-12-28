@@ -5704,7 +5704,7 @@ let check_builtin_not_shadowed tyenv (e : Ast.expr) =
                     || String.starts_with ~prefix:"<" e.loc.pos_fname ->
       ()  (* written with the prefix, or the compiler's own source *)
   | Ast.Call _ when Hashtbl.mem Event_call.sites e.loc ->
-      check (Hashtbl.find Event_call.sites e.loc)  (* on riscv32, likewise *)
+      check (Hashtbl.find Event_call.sites e.loc)  (* a call of Event_call's *)
   | Ast.Call _ when Hashtbl.mem Generic_variant.place_borrow_sites e.loc ->
       check "place_borrow"  (* rewritten to a place_take; judge what was written *)
   | Ast.Call _ when Generic_variant.is_proven_empty_put e -> ()  (* inserted *)

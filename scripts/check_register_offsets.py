@@ -122,7 +122,7 @@ SOURCES = {
 TABLES = {
     "Amd64LocalApicRegs": {name: (offset, None, "xapic") for name, offset in {
         "task_priority": 0x80, "end_of_interrupt": 0xB0, "spurious": 0xF0,
-        "lvt_timer": 0x320, "lvt_lint0": 0x350, "initial_count": 0x380,
+        "irr7": 0x270, "lvt_timer": 0x320, "lvt_lint0": 0x350, "initial_count": 0x380,
         "current_count": 0x390, "divide": 0x3E0,
     }.items()},
     "GicV2Distributor": {

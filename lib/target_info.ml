@@ -109,16 +109,29 @@ let amd64_kernel_refused_features features =
    event (wfe/sev) only on ARM.  One function decides it for both the type
    checker (which rejects the builtin on a configured target without one)
    and codegen, so the two stages cannot disagree.  WFI is deliberately not
-   a substitute: it does not retain a notification (#85).  On riscv32 the
-   pair are two functions of the program instead, and Event_call has turned
-   the calls into theirs before the type checker asks here; a builtin that is
-   left is in a program without the function. *)
+   a substitute: it does not retain a notification (#85).  On riscv32 and on
+   an AMD64 kernel target (#2700) the pair are two functions of the program
+   instead, and Event_call has turned the calls into theirs before the type
+   checker asks here; a builtin that is left is in a program without the
+   function. *)
+let interrupt_event_file triple =
+  if starts_with triple "riscv32" then
+    Some "kernel/arch/riscv/kernel/event_wait.tkb"
+  else if amd64_kernel_codegen triple then
+    Some "kernel/arch/amd64/kernel/event_wait.tkb"
+  else None
+
+(* On AMD64 the wait halts by `sti; hlt`, so it sets IF whatever it found:
+   its function has to refuse a masked caller. *)
+let interrupt_wait_sets_irq () =
+  match !configured with
+  | Some triple -> amd64_kernel_codegen triple
+  | None -> false
+
 let interrupt_event_function builtin =
-  match !configured, builtin with
-  | Some triple, "interrupt_wait" when starts_with triple "riscv32" ->
-      Some "arch_event_wait"
-  | Some triple, "interrupt_notify" when starts_with triple "riscv32" ->
-      Some "arch_event_notify"
+  match Option.bind !configured interrupt_event_file, builtin with
+  | Some _, "interrupt_wait" -> Some "arch_event_wait"
+  | Some _, "interrupt_notify" -> Some "arch_event_notify"
   | _ -> None
 
 let interrupt_event_asm ~notify triple =
@@ -126,18 +139,19 @@ let interrupt_event_asm ~notify triple =
   if starts_with triple "aarch64" || starts_with triple "arm"
      || starts_with triple "thumb" then
     Ok (if notify then "sev" else "wfe")
-  else if starts_with triple "riscv32" then
-    Error (Printf.sprintf
-      "%s has no lowering for target '%s' in this program: it is a call of \
-       %s there, which the program does not define; arch_event_wait and \
-       arch_event_notify are in kernel/arch/riscv/kernel/event_wait.tkb"
-      builtin triple
-      (if notify then "arch_event_notify" else "arch_event_wait"))
-  else
-    Error (Printf.sprintf
-      "%s has no lowering for target '%s': interrupt event wait/notify needs \
-       a retained event (ARM wfe/sev), and WFI is not a substitute"
-      builtin triple)
+  else match interrupt_event_file triple with
+    | Some file ->
+        Error (Printf.sprintf
+          "%s has no lowering for target '%s' in this program: it is a call \
+           of %s there, which the program does not define; arch_event_wait \
+           and arch_event_notify are in %s"
+          builtin triple
+          (if notify then "arch_event_notify" else "arch_event_wait") file)
+    | None ->
+        Error (Printf.sprintf
+          "%s has no lowering for target '%s': interrupt event wait/notify \
+           needs a retained event (ARM wfe/sev), and WFI is not a substitute"
+          builtin triple)
 (* GitHub issue #1578: exception_entry / exception_restore emit a
    target-specific save/restore sequence, so only a triple with a frame
    kind has a lowering.  Like [interrupt_event_asm], one function decides

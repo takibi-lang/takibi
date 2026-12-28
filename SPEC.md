@@ -3423,8 +3423,8 @@ Two more things are refused in that graph (GitHub issue #1937). One is a
 function that declares `acquires_lock_<rank>_<name>`, whether or not it also
 says `locks`. The other is a call that may mask interrupts: `msr_daifset_irq`,
 `csrci_sstatus_sie`, a write of the RISC-V `sstatus` or `sie` register, the
-AMD64 `cli_irq`, `write_rflags` or `write_cr8`, or a function that declares
-`masks_irq`. The save under a masking lock is such a call, so a lock that
+AMD64 `cli_irq`, `cli_hlt`, `write_rflags` or `write_cr8`, or a function that
+declares `masks_irq`. The save under a masking lock is such a call, so a lock that
 only tries and never waits is refused too. No function type says whether a
 function masks, so every call through a function value counts as one that may,
 whatever its effect row says. So does a call of an `extern fn` without an
@@ -3578,7 +3578,7 @@ the guard. On riscv32 the same holds for `csrsi_sstatus_sie`, which sets
 so a function that only masks with one declares `masks_irq`.
 `csrci_sstatus_sie`, which clears `sstatus.SIE`, only masks. On an AMD64 kernel
 target the unmasking instructions are `sti_irq`, `sti_hlt`, `write_rflags` and
-`write_cr8`, and `cli_irq` only masks (#2697). So is calling one of
+`write_cr8`, and `cli_irq` and `cli_hlt` only mask (#2697). So is calling one of
 these unmasking instructions directly or calling through a
 function pointer whose target may be unknown. This also applies when a direct
 callee contains an indirect call. A guard passed to the
@@ -5563,15 +5563,19 @@ remain available for legacy allocations but do not carry this guarantee.
 a compiler-only ISR/normal-context memory boundary (side-effecting empty
 inline asm with a memory clobber, no hardware barrier instruction).
 `interrupt_wait()` / `interrupt_notify()` are a race-free event-wait pair
-on ARM/AArch64 (`wfe`/`sev`). On riscv32, which has no retained event, they
-are calls of two functions the program must define, `arch_event_wait()`
-(declared `!{may_block}`) and `arch_event_notify()`, whose effects count as
-in any call; the kernel's are in `kernel/arch/riscv/kernel/event_wait.tkb`
-(#85). No parameter, local or payload of a program that defines one may have
-its name there, so the call always means the function, and neither builtin
-may stand in a global's initializer. A riscv32 program without the function, and any other configured
-target (riscv64, x86), is a type error rather than a silent lowering to a
-racy `wfi` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
+on ARM/AArch64 (`wfe`/`sev`). On riscv32 and on an AMD64 kernel target, which
+have no retained event, they are calls of two functions the program must
+define, `arch_event_wait()` (declared `!{may_block}`) and
+`arch_event_notify()`, whose effects count as in any call; the kernel's are in
+`kernel/arch/riscv/kernel/event_wait.tkb` (#85) and
+`kernel/arch/amd64/kernel/event_wait.tkb` (#2700). On AMD64 the wait sets IF,
+so `arch_event_wait` must also declare `requires_irq_unmasked`, and a masked
+caller of `interrupt_wait()` is refused there. No parameter, local or payload
+of a program that defines one may have its name there, so the call always
+means the function, and neither builtin may stand in a global's initializer. A
+program of those targets without the function, and any other configured target
+(riscv64, hosted x86), is a type error rather than a silent lowering to a racy
+`wfi` or `hlt` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
 likewise rejected at type check on a target with no DMA cache-maintenance
 contract, which includes riscv64; so are a device protocol's generated
 cache steps and a `dma_fixed` record's allocation. The same rule covers
@@ -5630,8 +5634,9 @@ targets"): a hosted program cannot execute them.
   `write_cr8`.
 - The interrupt flag: `cli_irq` and `sti_irq` (no argument); `sti_hlt`, the one
   instruction pair `sti; hlt`, so that no interrupt is taken between them;
-  `read_rflags` (`pushfq` and a pop) and `write_rflags` (a push and `popfq`);
-  `hlt`. In the interrupt mask rules `read_rflags` is the save that `mrs_daif`
+  `cli_hlt`, the pair `cli; hlt`, for a CPU that stops; `read_rflags`
+  (`pushfq` and a pop) and `write_rflags` (a push and `popfq`). There is no
+  `hlt` alone, so no source can halt after a separate `sti` (#2700). In the interrupt mask rules `read_rflags` is the save that `mrs_daif`
   is on AArch64, and `write_cr8` is judged as a write of `sie` is.
 - `invlpg(va)`, `lgdt(address)` and `lidt(address)` (the address of the limit
   and base in memory), `ltr(selector)`, `stac`, `clac`. `stac` counts as an
