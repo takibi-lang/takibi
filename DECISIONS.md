@@ -1387,3 +1387,9 @@ condition below applies, and reports the land afterwards.
   correctly behind a call, or its cost as a call is a measured problem; and
   never if it would put a layout or convention of this kernel into the
   compiler. Rejected: built-ins for the preempt word. [active] #2803 #759 #811
+- 2026-12-28 #2838 the same rule and the primitives there already (maintainer):
+  confining a raw site to the mint files counts as "the compiler refuses more",
+  and the rule is for primitives added from now on. The 16 AMD64 rows that
+  nothing used are deleted and no used row moves to assembly. Rejected: moving
+  the 28 used rows that meet neither condition to .S helpers. [active] #2838
+  #2803

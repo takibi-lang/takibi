@@ -3423,7 +3423,7 @@ Two more things are refused in that graph (GitHub issue #1937). One is a
 function that declares `acquires_lock_<rank>_<name>`, whether or not it also
 says `locks`. The other is a call that may mask interrupts: `msr_daifset_irq`,
 `csrci_sstatus_sie`, a write of the RISC-V `sstatus` or `sie` register, the
-AMD64 `cli_irq`, `cli_hlt`, `write_rflags` or `write_cr8`, or a function that
+AMD64 `cli_irq` or `cli_hlt`, or a function that
 declares `masks_irq`. The save under a masking lock is such a call, so a lock that
 only tries and never waits is refused too. No function type says whether a
 function masks, so every call through a function value counts as one that may,
@@ -3439,8 +3439,8 @@ return and does not declare `kernel_stop` is counted as any other.
 
 Nor may the graph contain a call that may unmask interrupts, on the way to a
 `kernel_stop` function too (GitHub issue #2560): `msr_daifclr_irq`, `csrsi_sstatus_sie`, a whole write of the RISC-V
-`sstatus` or `sie`, the AMD64 `sti_irq`, `sti_hlt`, `write_rflags` or
-`write_cr8`, or a function that declares `restores_saved_irq`. An
+`sstatus` or `sie`, the AMD64 `sti_irq` or `sti_hlt`, or a function that
+declares `restores_saved_irq`. An
 ordinary interrupt would run on top of the section that the handler
 interrupted. No function type says `nmi`, so the compiler does not know which
 function a non-maskable interrupt enters; in the kernel
@@ -3583,8 +3583,8 @@ the guard. On riscv32 the same holds for `csrsi_sstatus_sie`, which sets
 (#2228): one write masks or unmasks as its value says, which is not judged,
 so a function that only masks with one declares `masks_irq`.
 `csrci_sstatus_sie`, which clears `sstatus.SIE`, only masks. On an AMD64 kernel
-target the unmasking instructions are `sti_irq`, `sti_hlt`, `write_rflags` and
-`write_cr8`, and `cli_irq` and `cli_hlt` only mask (#2697). So is calling one of
+target the unmasking instructions are `sti_irq` and `sti_hlt`, and `cli_irq`
+and `cli_hlt` only mask (#2697). So is calling one of
 these unmasking instructions directly or calling through a
 function pointer whose target may be unknown. This also applies when a direct
 callee contains an indirect call. A guard passed to the
@@ -5635,41 +5635,37 @@ not `interrupt_wait()` either (#85).
 They lower only on an AMD64 kernel target spelled `x86_64` (see "AMD64 kernel
 targets"): a hosted program cannot execute them.
 
-- Control registers: `read_cr0`, `read_cr2`, `read_cr3`, `read_cr4`,
-  `read_cr8` and `write_cr0`, `write_cr2`, `write_cr3`, `write_cr4`,
-  `write_cr8`.
+- Control registers: `read_cr0`, `read_cr2`, `read_cr4` and `write_cr0`,
+  `write_cr3`, `write_cr4`.
 - The interrupt flag: `cli_irq` and `sti_irq` (no argument); `sti_hlt`, the one
   instruction pair `sti; hlt`, so that no interrupt is taken between them;
-  `cli_hlt`, the pair `cli; hlt`, for a CPU that stops; `read_rflags`
-  (`pushfq` and a pop) and `write_rflags` (a push and `popfq`). There is no
-  `hlt` alone, so no source can halt after a separate `sti` (#2700). In the interrupt mask rules `read_rflags` is the save that `mrs_daif`
-  is on AArch64, and `write_cr8` is judged as a write of `sie` is.
-- `invlpg(va)`, `lgdt(address)` and `lidt(address)` (the address of the limit
-  and base in memory), `ltr(selector)`, `stac`, `clac`. `stac` counts as an
-  `unsafe fn`: until a `clac`, ring 0 may read and write user pages under SMAP.
-  The compiler does not pair the two; a module does that with a `linear` owner
-  that its own functions make at the `stac` and end at the `clac`, as
-  `kernel/mm/user_access.tkb` does with its window.
+  `cli_hlt`, the pair `cli; hlt`, for a CPU that stops; and `read_rflags`
+  (`pushfq` and a pop). There is no `hlt` alone, so no source can halt after a
+  separate `sti` (#2700). In the interrupt mask rules `read_rflags` is the save
+  that `mrs_daif` is on AArch64. No row writes RFLAGS or CR8.
+- `lgdt(address)` and `lidt(address)` (the address of the limit and base in
+  memory) and `ltr(selector)`.
 - One row per model-specific register, never one chosen by an operand:
-  `rdmsr_<msr>() -> usize` and `wrmsr_<msr>(v: usize)` for `efer`, `pat`,
-  `apic_base`, `fs_base`, `gs_base` and `kernel_gs_base`; `wrmsr_star`,
-  `wrmsr_lstar`, `wrmsr_sfmask` and `wrmsr_tsc_deadline`.
-- `rdtsc() -> usize`, and `cpuid_eax`, `cpuid_ebx`, `cpuid_ecx` and
+  `rdmsr_<msr>() -> usize` and `wrmsr_<msr>(v: usize)` for `efer`,
+  `fs_base`, `gs_base` and `kernel_gs_base`; `rdmsr_apic_base`; `wrmsr_star`,
+  `wrmsr_lstar` and `wrmsr_sfmask`.
+- `rdtsc() -> usize`, and `cpuid_eax`, `cpuid_ebx` and
   `cpuid_edx`, each `(leaf: usize, subleaf: usize) -> usize`: one register of
   the answer, from the low 32 bits of each operand.
 - The serial port at COM1, one row per port and direction:
-  `inb_com1_data`, `inb_com1_ier`, `inb_com1_iir`, `inb_com1_lsr` (each
-  `() -> usize`) and `outb_com1_data`, `outb_com1_ier`, `outb_com1_fcr`,
+  `inb_com1_lsr() -> usize` and `outb_com1_data`, `outb_com1_ier`, `outb_com1_fcr`,
   `outb_com1_lcr`, `outb_com1_mcr` (each `(v: usize)`, the low byte).
 - The PIT, against which a kernel measures its timers: `outb_pit_control`
   (port 0x43) and `outb_pit_channel2` (0x42), each `(v: usize)`; port 0x61,
   which gates channel 2 and reads its output: `inb_pit_port_b() -> usize`
   and `outb_pit_port_b(v: usize)`.
 
-`write_cr0`, `write_cr3`, `write_cr4`, `invlpg`, `lgdt`, `lidt` and the
-`wrmsr_` rows of `efer`, `pat`, `apic_base` and the three segment bases are
-counted raw sites. There is no row for `xsave`, `xrstor`, `swapgs` or a port
-other than COM1's and the PIT's.
+`write_cr0`, `write_cr3`, `write_cr4`, `lgdt`, `lidt` and the `wrmsr_` rows of
+`efer` and the three segment bases are counted raw sites. There is no row for
+`invlpg`, `stac`, `clac`, `xsave`, `xrstor`, `swapgs` or a port other than
+COM1's and the PIT's. A row is there for an instruction that a source uses
+(#2838); a new one has to meet the condition of DECISIONS.md (2026-12-28,
+#2803).
 
 Each instruction builtin lowers only on the targets its row in
 `lib/instr_spec.ml` lists (AArch64, x86-64, AMD64 kernel, or `riscv32*`). Once a target
@@ -8120,8 +8116,7 @@ show. These are the writes of translation and trap registers (`msr_sctlr_el1`,
 `dma_prepare_rx`, `dma_finish_rx`), `dma_span_address`, `assume_init`, the
 `atomic_*` operations on an address, `io_readv` and `io_writev`. So do the
 region operations `region_bytes_assume`, `region_of_unlocked` and those whose
-name says `unproven`. So does `stac`, which takes no argument. A built-in is not
-a function value.
+name says `unproven`. A built-in is not a function value.
 
 ### unsafe { stmt* } -- block form
 

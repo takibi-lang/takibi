@@ -29,8 +29,8 @@ type role =
   | Irq_mask      (* msr DAIFSet, csrci sstatus.SIE, cli: its mask *)
   | Irq_save      (* mrs DAIF, csrr sstatus, pushfq: the saved mask a
                      restore puts back *)
-  | Irq_write     (* csrw sstatus, csrw sie, popfq, mov to cr8: masks or
-                     unmasks, as the value says (#2228) *)
+  | Irq_write     (* csrw sstatus, csrw sie: masks or unmasks, as the value
+                     says (#2228) *)
 
 (* GitHub issue #1548: the architectures a row can lower on. A triple
    outside these, or an architecture the row lists no asm for, rejects the
@@ -81,9 +81,9 @@ type t = {
   raw_site : bool;
   (* GitHub issue #2137: whether an operand can break a memory rule. An
      instruction without operands is safe when it orders, flushes or masks:
-     each of these has a rule of its own or asks nothing. `stac` does none of
-     the three and is not safe (#2755). So is TLB
-     maintenance: a flushed translation is only read again, and one that was
+     each of these has a rule of its own or asks nothing. One that does none
+     of the three, as `stac`, is not safe (#2755). TLB
+     maintenance is safe: a flushed translation is only read again, and one that was
      not flushed is the fault of the change of the table, not of this call. *)
   safety : Builtin_safety.t;
 }
@@ -140,14 +140,6 @@ let amd64_bare name asm = amd64 name Bare "~{memory}" asm
 (* The operand is why each of these rows states its safety, as write1 does. *)
 let amd64_write name asm safety =
   { (amd64 name Write1 "r,~{memory}" asm) with safety }
-let user_window = Builtin_safety.Needs
-  "every path from here reaches a clac, and only the access that is meant for \
-   user pages runs before it"
-(* RFLAGS holds more than IF: DF, which compiled code takes to be clear, and
-   AC, which opens SMAP's window on user pages. *)
-let flags_state = Builtin_safety.Needs
-  "the value keeps DF and AC as the code that runs next relies on"
-
 (* rdmsr gives the value in edx:eax and takes the MSR's number in ecx; both
    upper halves of rax and rdx are cleared. *)
 let amd64_rdmsr name msr =
@@ -168,8 +160,8 @@ let amd64_cpuid name register =
     ("movl ${1:k}, %eax; movl ${2:k}, %ecx; cpuid" ^
      (if register = "eax" then "" else "; movl %" ^ register ^ ", %eax"))
 
-(* I/O ports, one row per register and direction: the 16550 at COM1, 0x3F8 to
-   0x3FD, and the PIT. *)
+(* I/O ports, one row per register and direction that is used: the 16550 at
+   COM1, 0x3F8 to 0x3FD, and the PIT. *)
 let amd64_inb name port =
   amd64 name Read "={ax},~{dx},~{flags},~{memory}"
     (Printf.sprintf "movl $$%d, %%edx; xorl %%eax, %%eax; inb %%dx, %%al" port)
@@ -285,20 +277,15 @@ let all = [
   csrr "time"; csrr "timeh";
   csrw "stimecmp" Safe; csrw "stimecmph" Safe;
   (* GitHub issue #2697: AMD64 control registers. A write of CR0, CR3 or CR4
-     changes what every address means: a raw site, like msr_sctlr_el1. CR8 is
-     the APIC's task priority, which holds back interrupts by class: its
-     write is judged as csrw_sie is. The kernel's mask is IF (cli), not CR8
-     (maintainer, #2703). *)
+     changes what every address means: a raw site, like msr_sctlr_el1. There
+     is no CR8 row: the kernel's mask is IF (cli), not CR8 (maintainer,
+     #2703). *)
   amd64_read "read_cr0" "movq %cr0, $0";
   { (amd64_write "write_cr0" "movq $0, %cr0" translation) with raw_site = true };
   amd64_read "read_cr2" "movq %cr2, $0";
-  amd64_write "write_cr2" "movq $0, %cr2" Safe;
-  amd64_read "read_cr3" "movq %cr3, $0";
   { (amd64_write "write_cr3" "movq $0, %cr3" translation) with raw_site = true };
   amd64_read "read_cr4" "movq %cr4, $0";
   { (amd64_write "write_cr4" "movq $0, %cr4" translation) with raw_site = true };
-  amd64_read "read_cr8" "movq %cr8, $0";
-  { (amd64_write "write_cr8" "movq $0, %cr8" Safe) with role = Irq_write };
   (* The interrupt flag. `sti; hlt` is one row: an interrupt is not taken
      between sti and the next instruction, so a wakeup that arrives before
      the hlt ends it, and two rows could be moved apart. No row is hlt alone
@@ -308,30 +295,19 @@ let all = [
   { (amd64_bare "sti_irq" "sti") with role = Irq_unmask };
   { (amd64_bare "sti_hlt" "sti; hlt") with role = Irq_unmask };
   { (amd64_read "read_rflags" "pushfq; popq $0") with role = Irq_save };
-  { (amd64 "write_rflags" Write1 "r,~{dirflag},~{flags},~{memory}"
-       "pushq $0; popfq") with role = Irq_write; safety = flags_state };
   { (amd64_bare "cli_hlt" "cli; hlt") with role = Irq_mask };
-  (* One page's translation by address, and the descriptor tables: lgdt and
-     lidt take the address of the 10-byte limit and base, ltr a selector. *)
-  { (amd64_write "invlpg" "invlpg ($0)" Safe) with raw_site = true };
+  (* The descriptor tables: lgdt and lidt take the address of the 10-byte
+     limit and base, ltr a selector. *)
   { (amd64_write "lgdt" "lgdtq ($0)" trap_state) with raw_site = true };
   { (amd64_write "lidt" "lidtq ($0)" trap_state) with raw_site = true };
   amd64_write "ltr" "ltr ${0:w}" trap_state;
-  (* SMAP's window on user pages. `stac` takes the protection away until a
-     `clac`, and nothing pairs the two, so its caller states that it does
-     (#2755). `clac` can only make a later access fault. *)
-  { (amd64_bare "stac" "stac") with safety = user_window };
-  amd64_bare "clac" "clac";
-  (* MSRs. A raw site changes what an address means: EFER (NX, long mode),
-     PAT (memory types), the APIC's window and the segment bases, among them
-     the per-CPU base. STAR, LSTAR and SFMASK set the system call entry, as
-     stvec does on RISC-V, and are not counted. *)
+  (* MSRs. A raw site changes what an address means: EFER (NX, long mode)
+     and the segment bases, among them the per-CPU base. STAR, LSTAR and
+     SFMASK set the system call entry, as stvec does on RISC-V, and are not
+     counted. *)
   amd64_rdmsr "rdmsr_efer" "0xC0000080";
   { (amd64_wrmsr "wrmsr_efer" "0xC0000080" translation) with raw_site = true };
-  amd64_rdmsr "rdmsr_pat" "0x277";
-  { (amd64_wrmsr "wrmsr_pat" "0x277" translation) with raw_site = true };
   amd64_rdmsr "rdmsr_apic_base" "0x1B";
-  { (amd64_wrmsr "wrmsr_apic_base" "0x1B" translation) with raw_site = true };
   amd64_rdmsr "rdmsr_fs_base" "0xC0000100";
   { (amd64_wrmsr "wrmsr_fs_base" "0xC0000100" translation) with raw_site = true };
   amd64_rdmsr "rdmsr_gs_base" "0xC0000101";
@@ -341,18 +317,13 @@ let all = [
   amd64_wrmsr "wrmsr_star" "0xC0000081" trap_state;
   amd64_wrmsr "wrmsr_lstar" "0xC0000082" trap_state;
   amd64_wrmsr "wrmsr_sfmask" "0xC0000084" trap_state;
-  amd64_wrmsr "wrmsr_tsc_deadline" "0x6E0" Safe;
   amd64 "rdtsc" Read "={ax},~{dx},~{flags},~{memory}"
     "rdtsc; shlq $$32, %rdx; orq %rdx, %rax";
   amd64_cpuid "cpuid_eax" "eax";
   amd64_cpuid "cpuid_ebx" "ebx";
-  amd64_cpuid "cpuid_ecx" "ecx";
   amd64_cpuid "cpuid_edx" "edx";
-  amd64_inb "inb_com1_data" 0x3F8;
   amd64_outb "outb_com1_data" 0x3F8;
-  amd64_inb "inb_com1_ier" 0x3F9;
   amd64_outb "outb_com1_ier" 0x3F9;
-  amd64_inb "inb_com1_iir" 0x3FA;
   amd64_outb "outb_com1_fcr" 0x3FA;
   amd64_outb "outb_com1_lcr" 0x3FB;
   amd64_outb "outb_com1_mcr" 0x3FC;

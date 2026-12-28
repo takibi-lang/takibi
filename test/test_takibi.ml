@@ -27248,7 +27248,8 @@ fn hidden_witnessed() -> usize {
        let writes (arch, asm) =
          let has = contains_substring asm in
          (* x86: cli, sti, popfq and a move into cr8. Whole words: csrw
-            stimecmp has "sti" in it. *)
+            stimecmp has "sti" in it. No row has popfq or writes cr8; the
+            two stay so that a new one needs a role. *)
          let words = String.split_on_char ' '
              (String.map (function ';' | ',' -> ' ' | c -> c) asm) in
          (has "msr" && not (has "mrs") && has "DAIF" || has "msr daif")
@@ -27260,7 +27261,7 @@ fn hidden_witnessed() -> usize {
        Alcotest.(check (list string)) "the rows"
          ["cli_hlt"; "cli_irq"; "csrci_sstatus_sie"; "csrsi_sstatus_sie"; "csrw_sie";
           "csrw_sstatus"; "msr_daifclr_irq"; "msr_daifset_irq"; "sti_hlt";
-          "sti_irq"; "write_cr8"; "write_rflags"]
+          "sti_irq"]
          (List.sort compare (List.map (fun spec -> spec.name) writers));
        List.iter (fun spec -> Alcotest.(check bool) spec.name true
          (is_irq_mask spec.name || may_unmask spec.name)) writers);
@@ -33979,19 +33980,16 @@ fn check() {
                          "outb\t%al, %dx" ] in
        let expected = [
          "read_cr0", ["movq\t%cr0, %rax"]; "write_cr0", ["movq\t%rdi, %cr0"];
-         "read_cr2", ["movq\t%cr2, %rax"]; "write_cr2", ["movq\t%rdi, %cr2"];
-         "read_cr3", ["movq\t%cr3, %rax"]; "write_cr3", ["movq\t%rdi, %cr3"];
+         "read_cr2", ["movq\t%cr2, %rax"];
+         "write_cr3", ["movq\t%rdi, %cr3"];
          "read_cr4", ["movq\t%cr4, %rax"]; "write_cr4", ["movq\t%rdi, %cr4"];
-         "read_cr8", ["movq\t%cr8, %rax"]; "write_cr8", ["movq\t%rdi, %cr8"];
          "cli_irq", ["cli"]; "sti_irq", ["sti"]; "sti_hlt", ["sti"; "hlt"];
-         "cli_hlt", ["cli"; "hlt"]; "stac", ["stac"]; "clac", ["clac"];
+         "cli_hlt", ["cli"; "hlt"];
          "read_rflags", ["pushfq"; "popq\t%rax"];
-         "write_rflags", ["pushq\t%rdi"; "popfq"];
-         "invlpg", ["invlpg\t(%rdi)"]; "lgdt", ["lgdtq\t(%rdi)"];
+         "lgdt", ["lgdtq\t(%rdi)"];
          "lidt", ["lidtq\t(%rdi)"]; "ltr", ["ltrw\t%di"];
          "rdmsr_efer", rdmsr "0xc0000080"; "wrmsr_efer", wrmsr "0xc0000080";
-         "rdmsr_pat", rdmsr "0x277"; "wrmsr_pat", wrmsr "0x277";
-         "rdmsr_apic_base", rdmsr "0x1b"; "wrmsr_apic_base", wrmsr "0x1b";
+         "rdmsr_apic_base", rdmsr "0x1b";
          "rdmsr_fs_base", rdmsr "0xc0000100";
          "wrmsr_fs_base", wrmsr "0xc0000100";
          "rdmsr_gs_base", rdmsr "0xc0000101";
@@ -34000,15 +33998,13 @@ fn check() {
          "wrmsr_kernel_gs_base", wrmsr "0xc0000102";
          "wrmsr_star", wrmsr "0xc0000081"; "wrmsr_lstar", wrmsr "0xc0000082";
          "wrmsr_sfmask", wrmsr "0xc0000084";
-         "wrmsr_tsc_deadline", wrmsr "0x6e0";
          "rdtsc", ["rdtsc"; "shlq\t$0x20, %rdx"; "orq\t%rdx, %rax"];
          "cpuid_eax", cpuid [];
          "cpuid_ebx", cpuid ["movl\t%ebx, %eax"];
-         "cpuid_ecx", cpuid ["movl\t%ecx, %eax"];
          "cpuid_edx", cpuid ["movl\t%edx, %eax"];
-         "inb_com1_data", inb "0x3f8"; "outb_com1_data", outb "0x3f8";
-         "inb_com1_ier", inb "0x3f9"; "outb_com1_ier", outb "0x3f9";
-         "inb_com1_iir", inb "0x3fa"; "outb_com1_fcr", outb "0x3fa";
+         "outb_com1_data", outb "0x3f8";
+         "outb_com1_ier", outb "0x3f9";
+         "outb_com1_fcr", outb "0x3fa";
          "outb_com1_lcr", outb "0x3fb"; "outb_com1_mcr", outb "0x3fc";
          "inb_com1_lsr", inb "0x3fd";
          "outb_pit_control", outb "0x43";
@@ -34038,28 +34034,6 @@ fn check() {
            Alcotest.failf "%s: expected %s in:\n%s" name
              (String.concat " / " insns) dis) expected);
 
-  Alcotest.test_case "issue #2755: stac is an unsafe fn, and a linear window pairs it with clac" `Quick
-    (fun () -> with_codegen_target "x86_64-unknown-none-elf" (fun () ->
-       expect_type_error "the built-in 'stac' counts as an `unsafe fn`"
-         "fn open2755() { stac(); }" ();
-       expect_ok "fn close2755() { clac(); }" ();
-       let window =
-         "linear struct W2755[w: usize] { private open: usize; }
-          fn open2755() -> W2755[0] {
-              unsafe { stac(); }
-              let mut w: W2755[0] = { 1 };
-              return w;
-          }
-          fn close2755(w: sink W2755[0]) { clac(); }
-          " in
-       expect_ok (window ^ "fn f(c: bool) {
-                              let w: W2755[0] = open2755(); close2755(w); }") ();
-       expect_type_error "linear value 'w' is still pending at this return"
-         (window ^ "fn f(c: bool) {
-                      let w: W2755[0] = open2755();
-                      if (c) { return; }
-                      close2755(w); }") ()));
-
   Alcotest.test_case "issue #2697: other targets refuse the AMD64 kernel rows" `Quick
     (fun () ->
        (* A hosted x86-64 program is refused too: it cannot execute them. *)
@@ -34081,7 +34055,9 @@ fn check() {
        let base =
          "linear view G2697[id: usize];
           fn mask2697() !{masks_irq} { cli_irq(); }
-          fn restore2697(old: usize) !{restores_saved_irq} { unsafe { write_rflags(old); } }
+          fn restore2697(old: usize) !{restores_saved_irq} {
+              if ((old & 512) != 0) { sti_irq(); }
+          }
           fn take2697() -> G2697[1] !{irq_masking_guard} { mask2697(); return view G2697[1]; }
           fn put2697(g: sink G2697[1]) { restore2697(2); }
           fn backoff2697() !{requires_irq_unmasked} {}
@@ -34093,12 +34069,11 @@ fn check() {
        List.iter (fun (name, call) ->
          expect_type_error (Printf.sprintf "'%s' reaches %s" name name)
            (under call) ())
-         ["sti_irq", "sti_irq();"; "sti_hlt", "sti_hlt();";
-          "write_rflags", "unsafe { write_rflags(512); }"; "write_cr8", "write_cr8(0);"];
+         ["sti_irq", "sti_irq();"; "sti_hlt", "sti_hlt();"];
        expect_type_error "reaches sti_irq (on2697 -> sti_irq)"
          ("fn on2697() { sti_irq(); }" ^ under "on2697();") ();
        (* Neither masks nor unmasks. *)
-       expect_ok (under "let c = read_cr8(); let s = read_rflags(); mask2697();") ();
+       expect_ok (under "let s = read_rflags(); mask2697();") ();
        (* Masks. *)
        expect_type_error "masked them with no guard"
          (base ^ "fn f() { cli_irq(); backoff2697(); }") ();
@@ -34112,11 +34087,6 @@ fn check() {
        expect_type_error "masked them with no guard"
          (base ^ "fn f() { cli_irq(); let s = read_rflags(); cli_irq();
                   restore2697(s); backoff2697(); }") ();
-       (* The read inside a write is no save. *)
-       expect_ok (base ^ "fn f() !{} { let s = read_rflags(); cli_irq();
-                          unsafe { write_rflags(read_rflags() | 1024); }
-                          restore2697(s);
-                          backoff2697(); }") ();
        (* #2472: a state from before the guard is not given back under it. *)
        expect_type_error "gives back a saved interrupt mask that no guard holds"
          (base ^ "fn f() { let s = read_rflags(); let g = take2697(); restore2697(s); put2697(g); }") ();
@@ -34129,9 +34099,9 @@ fn check() {
   Alcotest.test_case "issue #2697: AMD64 rows that change addresses are raw sites" `Quick
     (fun () -> with_codegen_target "x86_64-unknown-none-elf" (fun () ->
        Alcotest.(check (list string)) "the raw AMD64 rows"
-         ["invlpg"; "lgdt"; "lidt"; "write_cr0"; "write_cr3"; "write_cr4";
-          "wrmsr_apic_base"; "wrmsr_efer"; "wrmsr_fs_base"; "wrmsr_gs_base";
-          "wrmsr_kernel_gs_base"; "wrmsr_pat"]
+         ["lgdt"; "lidt"; "write_cr0"; "write_cr3"; "write_cr4";
+          "wrmsr_efer"; "wrmsr_fs_base"; "wrmsr_gs_base";
+          "wrmsr_kernel_gs_base"]
          (List.sort compare (List.filter (fun name ->
             List.mem name Takibi.Instr_spec.raw_site_names)
             (List.map (fun (spec : Takibi.Instr_spec.t) -> spec.name)
@@ -40191,13 +40161,14 @@ let unsafe_fn_tests =
     Alcotest.test_case "an instruction with no operand is safe only when listed here" `Quick
       (fun () ->
         (* GitHub issue #2755: the row constructors make such a row safe. Each
-           of these orders, flushes, masks or waits, or closes what another row
-           opens; a new row belongs here only if it does. `stac` does not. *)
+           of these orders, flushes, masks or waits; a new row belongs here
+           only if it does, or closes what another row opens. `stac`, which
+           was a row until #2838, does neither. *)
         let listed =
           [ "msr_daifclr_irq"; "msr_daifset_irq"; "tlbi_vmalle1";
             "tlbi_vmalle1is"; "dsb_ish"; "dsb_ishst"; "isb"; "wfi"; "fence";
             "fence_i"; "sfence_vma"; "csrsi_sstatus_sie"; "csrci_sstatus_sie";
-            "cli_irq"; "sti_irq"; "sti_hlt"; "cli_hlt"; "clac" ] in
+            "cli_irq"; "sti_irq"; "sti_hlt"; "cli_hlt" ] in
         let safe = List.filter_map (fun (spec : Takibi.Instr_spec.t) ->
           if spec.shape = Takibi.Instr_spec.Bare
              && spec.safety = Takibi.Builtin_safety.Safe
@@ -40217,11 +40188,11 @@ let unsafe_fn_tests =
           [ "csrw_satp(n)"; "csrw_stvec(n)"; "csrw_sscratch(n)"; "csrw_sepc(n)";
             "csrw_sstatus(n)" ];
           Some "x86_64-unknown-none-elf",
-          [ "write_cr0(n)"; "write_cr3(n)"; "write_cr4(n)"; "write_rflags(n)";
-            "lgdt(n)"; "lidt(n)"; "ltr(n)"; "wrmsr_efer(n)"; "wrmsr_pat(n)";
-            "wrmsr_apic_base(n)"; "wrmsr_fs_base(n)"; "wrmsr_gs_base(n)";
+          [ "write_cr0(n)"; "write_cr3(n)"; "write_cr4(n)";
+            "lgdt(n)"; "lidt(n)"; "ltr(n)"; "wrmsr_efer(n)";
+            "wrmsr_fs_base(n)"; "wrmsr_gs_base(n)";
             "wrmsr_kernel_gs_base(n)"; "wrmsr_star(n)"; "wrmsr_lstar(n)";
-            "wrmsr_sfmask(n)"; "stac()"; "syscall5(n, n, n, n, n, n)" ] ] in
+            "wrmsr_sfmask(n)"; "syscall5(n, n, n, n, n, n)" ] ] in
         List.iter (fun (target, bodies) ->
           with_codegen_target (Option.get target) (fun () ->
             List.iter (fun call ->

@@ -200,31 +200,20 @@ A call of a builtin with a condition needs `unsafe`, as a call of an `unsafe fn`
 | `read_cr0` | instruction | - |
 | `write_cr0` | instruction | the new translation keeps every live address mapped as its type says |
 | `read_cr2` | instruction | - |
-| `write_cr2` | instruction | - |
-| `read_cr3` | instruction | - |
 | `write_cr3` | instruction | the new translation keeps every live address mapped as its type says |
 | `read_cr4` | instruction | - |
 | `write_cr4` | instruction | the new translation keeps every live address mapped as its type says |
-| `read_cr8` | instruction | - |
-| `write_cr8` | instruction | - |
 | `cli_irq` | instruction | - |
 | `sti_irq` | instruction | - |
 | `sti_hlt` | instruction | - |
 | `read_rflags` | instruction | - |
-| `write_rflags` | instruction | the value keeps DF and AC as the code that runs next relies on |
 | `cli_hlt` | instruction | - |
-| `invlpg` | instruction | - |
 | `lgdt` | instruction | the next trap entry or return finds a valid address or stack there |
 | `lidt` | instruction | the next trap entry or return finds a valid address or stack there |
 | `ltr` | instruction | the next trap entry or return finds a valid address or stack there |
-| `stac` | instruction | every path from here reaches a clac, and only the access that is meant for user pages runs before it |
-| `clac` | instruction | - |
 | `rdmsr_efer` | instruction | - |
 | `wrmsr_efer` | instruction | the new translation keeps every live address mapped as its type says |
-| `rdmsr_pat` | instruction | - |
-| `wrmsr_pat` | instruction | the new translation keeps every live address mapped as its type says |
 | `rdmsr_apic_base` | instruction | - |
-| `wrmsr_apic_base` | instruction | the new translation keeps every live address mapped as its type says |
 | `rdmsr_fs_base` | instruction | - |
 | `wrmsr_fs_base` | instruction | the new translation keeps every live address mapped as its type says |
 | `rdmsr_gs_base` | instruction | - |
@@ -234,17 +223,12 @@ A call of a builtin with a condition needs `unsafe`, as a call of an `unsafe fn`
 | `wrmsr_star` | instruction | the next trap entry or return finds a valid address or stack there |
 | `wrmsr_lstar` | instruction | the next trap entry or return finds a valid address or stack there |
 | `wrmsr_sfmask` | instruction | the next trap entry or return finds a valid address or stack there |
-| `wrmsr_tsc_deadline` | instruction | - |
 | `rdtsc` | instruction | - |
 | `cpuid_eax` | instruction | - |
 | `cpuid_ebx` | instruction | - |
-| `cpuid_ecx` | instruction | - |
 | `cpuid_edx` | instruction | - |
-| `inb_com1_data` | instruction | - |
 | `outb_com1_data` | instruction | - |
-| `inb_com1_ier` | instruction | - |
 | `outb_com1_ier` | instruction | - |
-| `inb_com1_iir` | instruction | - |
 | `outb_com1_fcr` | instruction | - |
 | `outb_com1_lcr` | instruction | - |
 | `outb_com1_mcr` | instruction | - |

@@ -1222,13 +1222,10 @@ Hardware PAN prevents a raw kernel dereference outside a window from
 accessing EL0 pages. Kernel addresses are not one interval on RPi5
 (#1184).
 
-On AMD64, where no user page is mapped, SMAP's window opens with the `stac`
-built-in. It counts as an `unsafe fn`, so in a kernel build only a file listed
-in `kernel/RAW_MINT_FILES` can write it. The compiler does not pair it with
-`clac`: that is the linear owner of the listed file, and no type sees a call
-that may block, or any other call, made while the owner is live. The generated
-AMD64 exception entry clears RFLAGS.AC, and its `iretq` restores the
-interrupted value. No other AMD64 code in the tree clears it.
+On AMD64 nothing in the tree opens SMAP's window: the compiler has no `stac`
+or `clac` built-in (#2838). The generated AMD64 exception entry clears
+RFLAGS.AC, and its `iretq` restores the interrupted value. No other AMD64 code
+in the tree clears it.
 
 Which GS base an AMD64 trap from ring 0 starts with is read at run time for
 the seven vectors that can arrive next to a `swapgs` (SPEC.md,
