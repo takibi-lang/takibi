@@ -897,7 +897,7 @@ Six variants:
 | `ReaperTake`, `ReaperMiss`, `SecondReaperTake`, `SecondReaperMiss` | `scheduled_process_exited_take`, `kernel_process_reap_zombie` | the take under the run lock, moving the record to Reaping since #1294, with the unlink in the same hold; a reaper whose take finds no Exited record does nothing | the search that found the zombie, in an earlier hold -- irrelevant to `TeardownOnce`: both reapers are modelled as already holding its handle, which is the worst case; the stack-owner fail-stop in the take -- modelled elsewhere: `StackOwnership.Wait4Reap` | `03f6ae49da1d` |
 | `SlotReuse` | `scheduled_process_alloc` | the pool hands the freed slot to a new process, with a new generation | everything else of allocation -- irrelevant to `FreesOnlyItsOwn`: only that the slot has a new occupant matters | `59f1b0dbeaa6` |
 | `ReaperTeardown`, `SecondReaperTeardown` | `scheduled_process_reap_teardown` | frees what only the exited process owned before taking the run lock; the consumed Reapable state names the same record generation as the owner; ordinary success carries completed root retirement to removal | the destructive loan effect -- irrelevant to `RecordInvariants`: it rejects stale derived references at compile time; the root phase and legacy no-root outcome -- irrelevant to `RecordInvariants`: the abstraction tracks the record generation, not page-table contents | `86c1b66ffeee` |
-| `ReaperRemove`, `SecondReaperRemove` | `scheduled_process_reap_remove`, `scheduled_process_reap_remove_legacy`, `scheduled_process_reap_remove_record`, `scheduled_process_slot_remove` | resets and removes the record, under the run-lock guard since #482; since #745 the removal takes the record's Held permission back out of its RegionPool slot (once; a second removal finds it not Held), scrubs and frees it | releasing the placement pin (#686), and (#672) taking the stack backing bundle out of the record's `stack` place under the pool lock before the record goes -- irrelevant to `RecordInvariants`: both end a token held in the live record and read or free no other record | `694d6e01daf1` |
+| `ReaperRemove`, `SecondReaperRemove` | `scheduled_process_reap_remove`, `scheduled_process_reap_remove_legacy`, `scheduled_process_reap_remove_record`, `scheduled_process_slot_remove` | resets and removes the record, under the run-lock guard since #482; since #745 the removal takes the record's Held permission back out of its RegionPool slot (once; a second removal finds it not Held), scrubs and frees it | releasing the placement pin (#686), and (#672) taking the stack backing bundle out of the record's `stack` place under the pool lock before the record goes -- irrelevant to `RecordInvariants`: both end a token held in the live record and read or free no other record; the record made from a free slot, under the same holds, for a stack that waits for its flush (#2738) -- irrelevant to `RecordInvariants`: it is a new generation of the slot, as `SlotReuse` is, and holds no process state | `694d6e01daf1` |
 | `Exit` | `kernel_process_child_exit` | the process becomes a zombie | the rest of exit -- irrelevant to `ReadsOnlyLiveRecords`: only the zombie state lets a reaper start, and nothing else in exit frees the record | `65ece652b38f` |
 | `ExecWrite`, `ExecWriteEnd` | `syscall_execve_current_with`, `scheduled_process_set_command_line` | the live process's command line is replaced in one critical section under the run lock; `ExecWriteEnd` is the second half only the unfixed variant takes | the inode and pending flag written in the same hold -- irrelevant to `NoTornRead`: no reader copies them; copying and validating argv in the exec's own pages and private syscall scratch before the hold -- irrelevant to `NoTornRead`: it does not write the shared process record | `bffc5ed10806` |
 
@@ -1776,8 +1776,48 @@ and a mapping that goes from absent to present).
 | `CopyFlush`, `CopyDone` | `address_space_resolve_cow`, `address_space_pte_write`, `mmu_pte_replace` | break, invalidate everywhere, make, and the old frame goes back after that, all under the maps lock | the frame with one user that is made writable where it is -- irrelevant to `TlbOk`: no frame changes hands | `5a29cc87c2bc` |
 | `DeliverTake`, `DeliverCopies`, `DeliverDone` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `syscall_signal_frame_write` | the delivery at a return to user takes the maps lock, and a write may copy a page under it | the signal taken and the frame's words -- irrelevant to `TlbOk`: they change no mapping; more than one hold in one delivery -- irrelevant to `TlbOk`: each takes the lock and drops it as this one does | `e7d50fed74b7` |
 | `GrowMask`, `GrowTake`, `GrowDone` | `syscall_signal_frame_write`, `process_image_handle_current_translation_abort` | the stack growth for a signal frame on the system call path, which takes the maps lock with no mask of its own | the pages that the growth installs -- irrelevant to `TlbOk`: absent to present needs no remote flush | `67838cb2a0e5` |
-| `ReleaseUnmap`, `ReleaseFlush`, `ReleaseDone` | `scheduled_process_park_stack_run`, `mmu_process_stack_release` | the unmap is under a masking lock, and the stack goes back after the invalidation | the cache of spare stacks, which keeps a run mapped -- irrelevant to `StackOk`: a kept run changes no mapping | `085f449b80aa` |
+| `ReleaseUnmap`, `ReleaseFlush`, `ReleaseDone` | `kernel_process_retired_stacks_drain`, `kernel_stack_retired_flush`, `mmu_process_stack_release` | the invalidation is sent with no masking lock and interrupts open, and the stack goes back after it | the listing of a stack under the run lock and the lock of the stack tables, which the invalidation is sent under -- modelled elsewhere: `StackRetire.DrainUnmap`; the cache of spare stacks, which keeps a run mapped -- irrelevant to `StackOk`: a kept run changes no mapping | `085f449b80aa` |
 | `ReapLocal`, `ReapOpen`, `ReapFlush`, `ReapDone` | `kernel_process_stack_switch_take`, `scheduled_process_reap_teardown`, `address_space_release_user_mappings`, `address_space_leaf_table_flush_batch` | the descriptors of a dead address space are cleared and invalidated, and its pages go back after that | the single pages that the teardown gives back after each descriptor's own invalidation -- irrelevant to `RootOk`: each is one such step | `f53469b4454b` |
+
+## StackRetire.tla -- a kernel stack flushed after its process is reaped (#2738)
+
+A reap runs under the process-run lock, which masks interrupts, and an AMD64
+TLB flush is served by interrupt (TlbShootdown.tla). So the reap only lists
+the stack, and a later drain, with interrupts open, unmaps it, flushes it and
+gives its pages back. A new stack can be made at an address as soon as the
+old one there is given back, so an early give back is the address used again
+under a stale TLB: the model has that case from the start.
+
+Two CPUs, two stack addresses, up to two more stacks made at them. `NoStale`
+(no TLB names pages that were given back) and `ReuseOk` (no TLB names an
+earlier stack at an address that has a new one) hold, TLC finds no deadlock,
+and under TLC `RetiredIsFlushed` holds: a listed stack is given back in the
+end. That last property is what no type says. Its fairness is that a listed
+stack is taken, which the drain points give: the idle loop, the return to EL0
+from an interrupt, and the making of a process.
+
+- `fixed` holds all of them.
+- `earlyreuse` and `earlyfree`: pages are given back before the answers;
+  violate `ReuseOk` and `NoStale`.
+- `maskeddrain`: the drain sends its flush masked; deadlock.
+- `drainlocked`: the drain holds the run lock across its flush; deadlock with
+  a reap, which waits for that lock masked.
+- `maskedmapper`: the maker of a stack waits for the lock of the stack tables
+  with interrupts masked; deadlock.
+- `nodrain`: no drain point is reached; violates `RetiredIsFlushed`.
+
+Left out: the leaf table that a few stacks share, which is detached and
+flushed under the same lock of the stack tables; the cache of one spare stack,
+which keeps its mapping while it is used again; the record that holds a listed
+stack, which is made under the run lock from a slot just freed, so that
+listing never fails.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `MapWant`, `MapDo` | `scheduled_process_alloc_finish`, `kernel_stack_arena_lock`, `mmu_process_stack_map` | the descriptors of a new stack are written under the lock of the stack tables, which masks nothing | the invalidation after the write -- irrelevant to `NoStale`: an address goes from absent to present, and the flush that ended the earlier stack there is the drain's | `d8981e2bcab0` |
+| `RetireEnter`, `RetireList` | `scheduled_process_slot_remove`, `scheduled_process_exchange_spare_run`, `scheduled_process_retire_displaced`, `kernel_stack_retire`, `scheduled_process_retired_stack_list` | a removed process's stack, or the spare that it displaces, is listed under the run lock and no more | the run that stays as the spare -- irrelevant to `ReuseOk`: it keeps its mapping and its pages | `3b4797130e60` |
+| `DrainWant`, `DrainTake` | `kernel_process_retired_stacks_drain`, `scheduled_process_retired_stack_take`, `kernel_idle_loop`, `kernel_irq_return_complete` | the lock of the stack tables, then one hold of the run lock that takes a listed stack; the drain points are the fairness | which drain point runs -- irrelevant to `RetiredIsFlushed`: each takes the oldest listed stack | `934f866d56a0` |
+| `DrainUnmap`, `DrainGive` | `kernel_stack_retired_flush`, `mmu_process_stack_release` | under the lock of the stack tables: unlink, invalidate on every CPU, then give the pages back | the single descriptors and the shared leaf table -- irrelevant to `NoStale`: they end with the same invalidation, before the same give back | `0a5edc0755c6` |
 
 ## ThreadGroupExit.tla -- how the threads of a process end (#2373)
 

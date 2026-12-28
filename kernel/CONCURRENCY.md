@@ -50,12 +50,25 @@ state in this kernel is safe *because of* them:
   state #1048 relies on, which the flip must keep reachable.
 
 Process stack aliases share kernel-only L2/L3 tables across all roots.
-The spare-stack guard serializes their edits. A cache miss publishes the
-initialized leaf descriptors and, if needed, the parent link before a
+The stack arena lock (`kernel/kernel/stack_arena.tkb`), a rank-30
+`SpinLock` that masks nothing, serializes their edits. A cache miss publishes
+the initialized leaf descriptors and, if needed, the parent link before a
 stack becomes reachable through a process record. Eviction clears the
 leaf descriptors and detaches an empty L3 table, completes a broadcast
 inner-shareable invalidation, and only then returns either the table or
-the stack run. A cache hit edits neither table. Reaping first takes the
+the stack run. A cache hit edits neither table.
+
+A stack is not evicted where it is given up (#2738). The removal of a record
+runs under the run lock, which masks, and a flush that other CPUs serve in an
+interrupt cannot be sent or awaited there. The removal parks the run as the
+spare and lists the one that parking displaces, as a linear `RetiredStack`
+in a record made from the slot just freed, so listing never fails. A drain
+(`kernel_process_retired_stacks_drain`), with interrupts open, takes one off
+the list under the arena lock, unmaps it, flushes, and gives the pages back.
+The drain points are the idle loop, the return to EL0 from an interrupt and
+the allocation of a new stack. A drain that returns has given back every
+stack listed before it was called. `kernel/models/StackRetire.tla` is the
+model; that a listed stack is taken at all is its fairness and not a type. Reaping first takes the
 generation's exclusive Reapable state under the run lock after the
 hardware stack-owner record has reached Unowned. The physical handoff,
 on the incoming or IRQ stack, publishes that change. A stale local SP

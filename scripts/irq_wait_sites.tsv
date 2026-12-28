@@ -27,28 +27,6 @@ wait	kernel/printk/log.tkb:kernel_log_stray_continuation_probe	kernel_log_snapsh
 
 # A kernel stack unmapped under the spare-stack lock or the run lock (#2738's
 # fourth place). The maps of an absent page need no flush on x86.
-flush	kernel/kernel/process.tkb:process_stack_fragmented_pair	mmu_process_stack_map	kernel/kernel/process.tkb:process_stack_fragmented_pair	SpareStackRunGuard
-flush	kernel/kernel/process.tkb:process_stack_fragmented_pair	mmu_process_stack_release	kernel/kernel/process.tkb:process_stack_fragmented_pair	SpareStackRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_adopt_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_adopt_stack_run	SpareStackRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_alloc_finish	mmu_process_stack_map	kernel/kernel/process.tkb:scheduled_process_alloc_finish	SpareStackRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/idle.tkb:kernel_idle_exit_reenter	entry
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:kernel_process_boot_handoff	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:kernel_process_ext2_ordinary_park	mask
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_alloc_abandon	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_alloc_boot_thread	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_alloc_finish	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_park_stack_run	SpareStackRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_probe_slot_release	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_reap_remove	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_reap_remove_legacy	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_reap_remove_record	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_reap_teardown	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_release_every_process	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:scheduled_process_slot_remove	ProcessRunGuard
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
 
 # A dead address space torn down by the reap of an exited process, which runs
 # masked at a switch completion, at idle re-entry and after a park (#2738).

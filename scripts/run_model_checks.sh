@@ -496,6 +496,20 @@ check_model TlbShootdown Safety 3 \
     earlyfree:CInitEarlyFrame:TlbOk:violated:4 \
     earlystack:CInitEarlyStack:StackOk:violated
 
+# GitHub issue #2738: a reaped process's kernel stack is listed where
+# interrupts are masked and flushed where they are open. The stack's address
+# is used again, so an early give back is a reuse under a stale TLB. The
+# early variants are 5 and 7 steps deep; nodrain's liveness violation and the
+# deadlocks are TLC's to find.
+check_model StackRetire Safety 3 \
+    fixed:CInitFixed:pass:ok \
+    earlyreuse:CInitEarlyReuse:ReuseOk:violated:8 \
+    earlyfree:CInitEarlyReuse:NoStale:violated:8 \
+    maskeddrain:CInitMaskedDrain:deadlock:ok \
+    drainlocked:CInitDrainLocked:deadlock:ok \
+    maskedmapper:CInitMaskedMapper:deadlock:ok \
+    nodrain:CInitNoDrain:temporal:ok
+
 # GitHub issues #2373 and #2374: how the threads of a process end, and futex
 # waits. The bounds are the lengths of TLC's traces.
 check_model ThreadGroupExit Safety 6 \

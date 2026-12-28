@@ -2931,7 +2931,6 @@ fn mmu_process_stack_window_init();
 fn mmu_process_stack_va(run: borrow StackBacking[run_id]) -> usize;
 fn mmu_process_stack_map(run: borrow StackBacking[run_id])
         -> ProcessStackMapResult;
-fn mmu_process_stack_release(run: sink StackBacking[run_id]);
 fn mmu_process_stack_readable(stopped: borrow MachineStopped[&kernel_world_stop],
         va: usize, count: usize) -> bool;
 fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize;

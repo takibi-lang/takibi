@@ -70,6 +70,10 @@ kernel/kernel/process.tkb	scheduled_process_record_current	ladder	1	-	#1289	the 
 kernel/kernel/process.tkb	scheduled_process_record_owned	ladder	1	-	#1289	an owner's record left the pool: reserved Running, exclusive Reapable and unpublished creating owners exclude any other remover; the audit is on #1289
 kernel/kernel/process.tkb	scheduled_process_exited_take	ladder	1	-	#652	a reap of a zombie whose stack a CPU still stands on (#609): StackOwnership.tla states the rule
 kernel/kernel/process.tkb	scheduled_process_start_stop	ladder	1	-	#652	a start on a stack another CPU owns (#609): StackOwnership.tla states the rule
+kernel/kernel/process.tkb	scheduled_process_slot_remove	unmodelled	3	-	#2738	a listed stack's host (#2738): a record that is already gone displaced a parked run, or the record pool refuses the slot freed in the same hold; a pool premise no type states
+kernel/kernel/process.tkb	scheduled_process_retired_stack_list	unmodelled	1	-	#2738	the new host record already holds a listed stack: the record was zeroed in the hold that allocated it
+kernel/kernel/process.tkb	scheduled_process_retired_stack_take	unmodelled	2	-	#2738	a host in the retired queue has no record or no stack: only the listing puts one there, under the run lock
+kernel/kernel/process.tkb	scheduled_process_adopt_stack_run	unmodelled	1	-	#2738	a record being made already holds a stack run: a second adoption, whose release would need a flush that this path cannot send
 kernel/kernel/process.tkb	kernel_process_root_authorities_check	frame	1	-	#1017	the root authorities disagree with TTBR0 at EL0 return: checked at the frame, the saved frame is the report
 kernel/kernel/process.tkb	kernel_process_current_required	unmodelled	1	-	#1321	the caller holds a witness or a fixture's script that a process runs here, and the CPU runs none
 kernel/kernel/process.tkb	kernel_process_stack_switch_claim	frame	3	-	#1017	the physical stack handoff called from assembly (through kernel_process_stack_switch_complete, split by level in #992): outgoing ownership, running current task, or incoming stack and frame are inconsistent
