@@ -14,11 +14,13 @@
 //   count over every leaf; then the refused mappings; then the descriptor
 //   tables; then the control registers; then which CPUID answers state an
 //   invariant TSC and the clock each gives, the rates of counter advances,
-//   counter values as nanoseconds, and the timer's count for one tick.
+//   counter values as nanoseconds, and the timer's count for one tick; then
+//   the register values for `syscall` (#2710) and what arch_prctl asks.
 
 use "kernel/arch/@/kernel/clock_math.tkb";
 use "kernel/arch/@/kernel/cpu_control.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/syscall.tkb";
 use "kernel/arch/@/mm/page_table.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/print.tkb";
@@ -478,6 +480,77 @@ fn clock_cases() {
     uart_puts(" ns for 64\r\n");
 }
 
+fn print_prctl(code: usize, address: usize) {
+    uart_puts("arch_prctl ");
+    print_hex64(code as u64);
+    uart_puts(" ");
+    print_hex64(address as u64);
+    uart_puts(": ");
+    match amd64_arch_prctl(code, address) {
+        Amd64ArchPrctl::SetFs(base) => {
+            uart_puts("set fs ");
+            print_hex64(base as u64);
+        }
+        Amd64ArchPrctl::SetGs(base) => {
+            uart_puts("set gs ");
+            print_hex64(base as u64);
+        }
+        Amd64ArchPrctl::GetFs(at) => {
+            uart_puts("get fs into ");
+            print_hex64(at as u64);
+        }
+        Amd64ArchPrctl::GetGs(at) => {
+            uart_puts("get gs into ");
+            print_hex64(at as u64);
+        }
+        Amd64ArchPrctl::NotPermitted => { uart_puts("not permitted"); }
+        Amd64ArchPrctl::Invalid => { uart_puts("invalid"); }
+    }
+    newline();
+}
+
+// GitHub issue #2710. The selectors that `syscall` and `sysret` would take
+// from STAR are compared with the GDT that amd64_gdt_fill builds.
+fn system_call_cases() {
+    let star: usize = amd64_star_value();
+    let syscall_cs: usize = (star >> 32) & 0xffff;
+    let sysret_base: usize = star >> 48;
+    uart_puts("star ");
+    print_hex64(star as u64);
+    newline();
+    uart_puts("syscall cs ");
+    uart_print(syscall_cs);
+    uart_puts(" ss ");
+    uart_print(syscall_cs + 8);
+    uart_puts(", sysret cs ");
+    uart_print(sysret_base + 16);
+    uart_puts(" ss ");
+    uart_print(sysret_base + 8);
+    newline();
+    // CF, PF, AF, ZF, SF, TF, IF, DF, OF, IOPL (two bits), NT, RF, AC, ID.
+    let bits: usize = 0x1 | 0x4 | 0x10 | 0x40 | 0x80 | 0x100 | 0x200 |
+        0x400 | 0x800 | 0x3000 | 0x4000 | 0x10000 | 0x40000 | 0x200000;
+    uart_puts("flag mask ");
+    print_hex64(AMD64_SYSCALL_FLAG_MASK as u64);
+    uart_puts(" of the flags ");
+    print_hex64(bits as u64);
+    newline();
+    uart_puts("efer ");
+    print_hex64(amd64_efer_for_syscall(0xd00) as u64);
+    newline();
+    print_prctl(0x1002, 0x7fffffffe000);
+    print_prctl(0x1002, 0x00007FFFFFFFF000);
+    print_prctl(0x1002, 0xFFFFFFFF80000000);
+    print_prctl(0x1001, 0x1000);
+    print_prctl(0x1001, 0x800000000000);
+    print_prctl(0x1003, 0x2000);
+    print_prctl(0x1004, 0x3000);
+    // The code is an int: the upper half of the register is not part of it.
+    print_prctl(0x100001002, 0x4000);
+    print_prctl(0x1005, 0);
+    print_prctl(0, 0);
+}
+
 fn app_main() {
     let mut tables: Amd64PageTables;
     // Every word of the pool is POISON, so that a page which the code forgot
@@ -516,5 +589,6 @@ fn app_main() {
     newline();
     control_case();
     clock_cases();
+    system_call_cases();
     uart_puts(bs"done\r\n");
 }
