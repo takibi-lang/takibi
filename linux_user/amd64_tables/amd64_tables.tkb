@@ -223,12 +223,17 @@ fn refused_cases(tables: &mut Amd64PageTables) {
     tables.words[root_slot] = 0;
 }
 
-// Each entry of the top table takes three more tables, so the pool of 64
-// ends after 21.
+// A present entry to nowhere: a page which the code forgot to clear is seen.
+const POISON: u64 = 0xDEAD0007;
+
+// Each entry of the top table takes three more tables. The pool is taken up
+// to page 49 by hand, so that it ends after 5: the interpreter's limit of
+// instructions does not allow the clearing of all 64 pages a second time.
 fn exhaustion(tables: &mut Amd64PageTables) {
     amd64_pt_init(tables, POOL_PHYSICAL);
+    tables.used = 49;
     let mut mapped: usize = 0;
-    for i: usize in 0..<22 {
+    for i: usize in 0..<6 {
         match amd64_pt_map(tables, 0xFFFF800000000000 +
                            (i as u64) * 0x8000000000, IMAGE_PA, 0x1000,
                            Amd64PageKind::KernelData) {
@@ -404,9 +409,16 @@ fn control_case() {
 
 fn app_main() {
     let mut tables: Amd64PageTables;
-    // Not zeroes, so that a page which the code forgot to clear is seen: a
-    // present entry to nowhere in every word.
-    for i: usize in 0..<32768 { tables.words[i] = 0xDEAD0007; }
+    // Every word of the pool is POISON, so that a page which the code forgot
+    // to clear is seen. One page is written and then doubled: a loop over the
+    // whole pool is over the interpreter's limit of instructions.
+    for i: usize in 0..<512 { tables.words[i] = POISON; }
+    let p1: usize = slice_copy(tables.words[512..<1024], tables.words[0..<512]);
+    let p2: usize = slice_copy(tables.words[1024..<2048], tables.words[0..<1024]);
+    let p4: usize = slice_copy(tables.words[2048..<4096], tables.words[0..<2048]);
+    let p8: usize = slice_copy(tables.words[4096..<8192], tables.words[0..<4096]);
+    let p16: usize = slice_copy(tables.words[8192..<16384], tables.words[0..<8192]);
+    let p32: usize = slice_copy(tables.words[16384..<32768], tables.words[0..<16384]);
     tables.physical = 0;
     tables.used = 0;
     amd64_pt_init(&tables, POOL_PHYSICAL);

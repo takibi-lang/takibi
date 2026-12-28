@@ -31,8 +31,8 @@ last page: mapped
 ffffffffffffffff -> 0000000001234fff rw- global A D
 foreign entry: foreign table
 entry naming the top table: foreign table
-out of tables at mapping 21
-mapped 21, table pages 64
+out of tables at mapping 5
+mapped 5, table pages 64
 tables not on a page: unaligned
 tables past 52 bits: bad physical address
 gdt 0 0000000000000000
