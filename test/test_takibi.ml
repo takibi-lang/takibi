@@ -33244,10 +33244,10 @@ fn check() {
           }
           fn close2755(w: sink W2755[0]) { clac(); }
           " in
-       expect_ok (window ^ "fn f(c: bool) !{} {
+       expect_ok (window ^ "fn f(c: bool) {
                               let w: W2755[0] = open2755(); close2755(w); }") ();
        expect_type_error "linear value 'w' is still pending at this return"
-         (window ^ "fn f(c: bool) !{} {
+         (window ^ "fn f(c: bool) {
                       let w: W2755[0] = open2755();
                       if (c) { return; }
                       close2755(w); }") ()));
