@@ -31,6 +31,7 @@ use "kernel/arch/@/boot/firmware.tkb";
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/ecam.tkb";
 use "kernel/arch/@/mm/device_space.tkb";
+use "kernel/boot/acpi.tkb";
 use "kernel/drivers/pci/pci.tkb";
 use "kernel/lib/boot_hardware.tkb";
 use "kernel/lib/boot_once.tkb";
@@ -94,12 +95,9 @@ private fn amd64_device_word_write(offset: usize, value: u32) {
     amd64_device_registers.words[index] = value;
 }
 
-// The address of a mapping of [base, base + bytes), and a report where there
-// is none.
-private fn amd64_device_map(space: &mut Amd64DeviceSpace, base: u64,
-                            bytes: u64) -> DeviceMapResult {
-    match amd64_device_space_map(space, amd64_efi_memory_map(),
-                                 amd64_efi_descriptor_size(), base, bytes) {
+// The address of a mapping that was made, and a report where there is none.
+private fn amd64_device_report(mapped: Amd64DeviceMapping) -> DeviceMapResult {
+    match mapped {
         Amd64DeviceMapping::Mapped(offset) => {
             return DeviceMapResult::Mapped(
                 (AMD64_DEVICE_SPACE as usize) + offset);
@@ -120,6 +118,13 @@ private fn amd64_device_map(space: &mut Amd64DeviceSpace, base: u64,
     return DeviceMapResult::Refused;
 }
 
+// Map [base, base + bytes).
+private fn amd64_device_map(space: &mut Amd64DeviceSpace, base: u64,
+                            bytes: u64) -> DeviceMapResult {
+    return amd64_device_report(amd64_device_space_map(space,
+        amd64_efi_memory_map(), amd64_efi_descriptor_size(), base, bytes));
+}
+
 // Map `window` and keep where it is as window `slot`.
 private fn amd64_open_window(phase: borrow BootPhase[boot],
                              space: &mut Amd64DeviceSpace,
@@ -130,7 +135,10 @@ private fn amd64_open_window(phase: borrow BootPhase[boot],
             com1_print(bs"takibi amd64: a bad pci window\r\n");
         }
         Amd64EcamRange::Buses(range) => {
-            match amd64_device_map(space, range.start, range.bytes) {
+            // Configuration space is reached by the accesses below alone.
+            match amd64_device_report(amd64_device_space_map_own(space,
+                    amd64_efi_memory_map(), amd64_efi_descriptor_size(),
+                    range.start, range.bytes)) {
                 DeviceMapResult::Refused => {}
                 DeviceMapResult::Mapped(address) => {
                     let mut kept: Amd64EcamWindow;
@@ -139,21 +147,18 @@ private fn amd64_open_window(phase: borrow BootPhase[boot],
                     let cell: &mut BootOnce(Amd64EcamWindow) =
                         &amd64_ecam[slot];
                     boot_once_set(cell, phase, kept);
-                    // Configuration space is reached by the accesses below
-                    // alone.
-                    amd64_device_space_reserve(space, range.start,
-                        range.bytes, Amd64Reserved::Kernel);
                 }
             }
         }
     }
 }
 
-// Reserve the ranges of the kernel's own registers and map the PCI
+// Reserve the ranges that no device's range may reach and map the PCI
 // configuration windows. Once, before a device range is mapped.
 // `lapic_physical` is the page that IA32_APIC_BASE names.
 fn amd64_devices_open(phase: borrow BootPhase[boot],
-                      hardware: &BootHardware, lapic_physical: usize) {
+                      hardware: &BootHardware, platform: &AcpiPlatform,
+                      lapic_physical: usize) {
     match claim_cell_take(&amd64_device_space) {
         ClaimTake::Busy => {}
         ClaimTake::Taken(held) => {
@@ -175,6 +180,8 @@ fn amd64_devices_open(phase: borrow BootPhase[boot],
                     }
                 }
             }
+            amd64_device_space_reserve_acpi(space, acpi_timer(platform),
+                                            acpi_power(platform));
             for i: usize in 0..<BOOT_PCI_WINDOWS_MAX {
                 match boot_hardware_pci_window_at(hardware, i) {
                     BootPciWindowResult::OutOfRange => {}
@@ -183,6 +190,7 @@ fn amd64_devices_open(phase: borrow BootPhase[boot],
                     }
                 }
             }
+            amd64_device_space_close_if_dropped(space, hardware);
             claim_cell_give(&amd64_device_space, held);
         }
     }

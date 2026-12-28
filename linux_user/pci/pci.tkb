@@ -20,6 +20,7 @@
 
 use "kernel/arch/@/kernel/ecam.tkb";
 use "kernel/arch/@/mm/device_space.tkb";
+use "kernel/boot/acpi.tkb";
 use "kernel/drivers/pci/pci.tkb";
 use "kernel/drivers/pci/pci_msi.tkb";
 use "kernel/lib/atomic_word.tkb";
@@ -1287,6 +1288,90 @@ fn fill_cases(space: &mut Amd64DeviceSpace,
     uart_puts("\n");
 }
 
+fn own_case(space: &mut Amd64DeviceSpace, name: []const u8,
+            image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64) {
+    uart_put_text(name);
+    uart_puts(": ");
+    let map: []const u8 = image as []const u8;
+    match amd64_device_space_map_own(space, map, STRIDE, base, bytes) {
+        Amd64DeviceMapping::Mapped(offset) => { uart_puts("mapped"); }
+        Amd64DeviceMapping::BadRange => { uart_puts("bad range"); }
+        Amd64DeviceMapping::Ram => { uart_puts("ram"); }
+        Amd64DeviceMapping::Reserved => { uart_puts("reserved"); }
+        Amd64DeviceMapping::Full => { uart_puts("full"); }
+    }
+    uart_puts("\n");
+}
+
+// What the HPET and FADT tables name (GitHub issue #2812), and a window that
+// there is no room to map.
+fn fixed_cases(space: &mut Amd64DeviceSpace,
+               image: borrow [u8; MAP_BYTES..]) {
+    memory_map(image);
+    start(space);
+    let mut in_memory: AcpiPower = {
+        0x1000, AcpiRegister::Memory(0xFED10804),
+        AcpiRegister::Memory(0xFED30FFF), AcpiRegister::Memory(0xFED20000),
+        0x0F
+    };
+    amd64_device_space_reserve_acpi(space,
+        AcpiTimerResult::Found(0xFED00000),
+        AcpiPowerResult::Found(in_memory));
+    map_case(space, bs"the HPET", image, 0xFED00000, 0x400);
+    map_case(space, bs"the rest of the HPET's page", image, 0xFED00800, 0x10);
+    map_case(space, bs"the page after the HPET", image, 0xFED01000, 0x1000);
+    map_case(space, bs"the page of PM1a control", image, 0xFED10000, 0x10);
+    map_case(space, bs"the page of PM1b control", image, 0xFED30000, 0x10);
+    map_case(space, bs"the page PM1b control runs into", image, 0xFED31000,
+             0x10);
+    map_case(space, bs"the page of the reset register", image, 0xFED20000,
+             0x10);
+
+    start(space);
+    let mut elsewhere: AcpiPower = {
+        0x1000, AcpiRegister::Port(0x81010000),
+        AcpiRegister::PciConfig(0x81011000), AcpiRegister::Absent, 0
+    };
+    amd64_device_space_reserve_acpi(space, AcpiTimerResult::Missing,
+                                    AcpiPowerResult::Found(elsewhere));
+    amd64_device_space_reserve_acpi(space, AcpiTimerResult::Missing,
+                                    AcpiPowerResult::Missing);
+    map_case(space, bs"a port's number as an address", image, 0x81010000,
+             0x1000);
+    map_case(space, bs"a configuration register's place as an address", image,
+             0x81011000, 0x1000);
+
+    // The small BARs above made a leaf table, so 511 entries are left.
+    own_case(space, bs"a window with no room", image, 0x100000000,
+             0x40000000);
+    map_case(space, bs"a BAR over that window", image, 0x100200000, 0x1000);
+    map_case(space, bs"a BAR beside it", image, 0x140000000, 0x1000);
+}
+
+// A description that dropped a controller or a window closes the space: the
+// dropped one's range is not known.
+fn dropped_case(space: &mut Amd64DeviceSpace,
+                image: borrow [u8; MAP_BYTES..], name: []const u8,
+                controllers: usize, windows: usize) {
+    memory_map(image);
+    start(space);
+    let mut hardware: BootHardware;
+    boot_hardware_clear(&hardware);
+    for i: usize in 0..<controllers {
+        boot_hardware_add_line_controller(&hardware, i as u32,
+                                          0xFEC00000, 0);
+    }
+    for i: usize in 0..<windows {
+        match boot_hardware_add_pci_window(&hardware, 0xE0000000, i as u16,
+                                           0, 0) {
+            BootPciWindowAddResult::Added => {}
+            BootPciWindowAddResult::Overlaps => { uart_puts("overlap\n"); }
+        }
+    }
+    amd64_device_space_close_if_dropped(space, &hardware);
+    map_case(space, name, image, 0x81010000, 0x1000);
+}
+
 // A reservation that does not fit closes the space.
 fn closed_case(space: &mut Amd64DeviceSpace,
                image: borrow [u8; MAP_BYTES..]) {
@@ -1358,6 +1443,10 @@ fn device_cases() {
     let mut space: Amd64DeviceSpace;
     zero_fill(&space);
     mapping_cases(&space, image);
+    fixed_cases(&space, image);
+    dropped_case(&space, image, bs"every controller and window kept", 8, 8);
+    dropped_case(&space, image, bs"a controller dropped", 9, 0);
+    dropped_case(&space, image, bs"a window dropped", 0, 9);
     fill_cases(&space, image);
     closed_case(&space, image);
     ecam_cases();

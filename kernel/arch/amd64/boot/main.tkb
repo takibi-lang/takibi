@@ -245,7 +245,7 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
     let mut phase = boot_phase_mint();
     amd64_attach_lapic(phase);
     amd64_attach_devices(phase);
-    amd64_devices_open(phase, &hardware, lapic_physical);
+    amd64_devices_open(phase, &hardware, &platform, lapic_physical);
     boot_phase_end(phase);
     amd64_report_pci_functions(&hardware);
     match amd64_start_clock() {

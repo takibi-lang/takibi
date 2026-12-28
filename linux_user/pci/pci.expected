@@ -152,6 +152,21 @@ the I/O APIC: at 0x1000a000, first 0xfec00000 page 0x800000000000011b, last 0xfe
 the I/O APIC again: reserved
 a 2 MiB range over the local APIC: reserved
 a damaged map: ram
+the HPET: reserved
+the rest of the HPET's page: reserved
+the page after the HPET: at 0x0, first 0xfed01000 page 0x800000000000011b, last 0xfed01fff page 0x800000000000011b
+the page of PM1a control: reserved
+the page of PM1b control: reserved
+the page PM1b control runs into: reserved
+the page of the reset register: reserved
+a port's number as an address: at 0x0, first 0x81010000 page 0x800000000000011b, last 0x81010fff page 0x800000000000011b
+a configuration register's place as an address: at 0x1000, first 0x81011000 page 0x800000000000011b, last 0x81011fff page 0x800000000000011b
+a window with no room: full
+a BAR over that window: reserved
+a BAR beside it: at 0x2000, first 0x140000000 page 0x800000000000011b, last 0x140000fff page 0x800000000000011b
+every controller and window kept: at 0x0, first 0x81010000 page 0x800000000000011b, last 0x81010fff page 0x800000000000011b
+a controller dropped: reserved
+a window dropped: reserved
 pages 4089, large 504, leaf tables 8, entries 512
 after too many reservations: reserved
 a whole segment: 0xe0000000 bytes 0x10000000

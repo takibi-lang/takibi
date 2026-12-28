@@ -9,9 +9,11 @@
 // mapped, over the whole pages that the mapping reaches:
 // - no page that the firmware's memory map names as anything but device
 //   registers (RAM above all);
-// - no page of a range reserved for the kernel: the local APIC, the I/O APICs
-//   and the configuration windows, which only their own accesses reach. The
-//   registers of an I/O APIC are given out once.
+// - no page of a range reserved for the kernel: the local APIC, the I/O APICs,
+//   the configuration windows, which only their own accesses reach, and the
+//   registers that the HPET and FADT tables put in memory
+//   (amd64_device_space_reserve_acpi). The registers of an I/O APIC are given
+//   out once. A range that cannot be reserved stops all later mappings.
 //
 // An entry goes from not present to present and never back, so no TLB flush
 // is needed: the CPU keeps no translation of a page that was not present.
@@ -21,7 +23,15 @@
 // - Nothing is unmapped, and a range mapped twice takes new addresses each
 //   time.
 // - No lock: one caller at a time changes a space.
-// - The HPET's registers and the firmware's flash are not reserved.
+// - Of the FADT's registers, those that kernel/boot/acpi.tkb gives are
+//   reserved: PM1 control and reset. Its event, PM2, PM timer, general purpose
+//   event and sleep registers are not read. Registers that a table which is
+//   not read names (an IOMMU's) or that AML names are not known, and the
+//   firmware's flash, which no table names, is not reserved.
+// - A table that was refused names nothing, and only the first HPET table is
+//   read.
+// - The HPET's registers are given to nobody: a driver will need an opening
+//   like the I/O APIC's.
 // - Two devices whose ranges share a page are both reached through a mapping
 //   of either.
 // - Trusted: `physical` is where the space really is in physical memory, the
@@ -29,17 +39,27 @@
 //   stated before anything is mapped.
 
 use "kernel/arch/@/mm/page_table.tkb";
+use "kernel/boot/acpi.tkb";
 use "kernel/boot/uefi.tkb";
+use "kernel/lib/boot_hardware.tkb";
 
 const AMD64_DEVICE_SPACE: u64 = 0xFFFFFFFF40000000;
 const AMD64_DEVICE_SPACE_BYTES: usize = 0x40000000;
 // 8 leaf tables: 16 MiB of small ranges.
 const AMD64_DEVICE_LEAF_TABLES: usize = 8;
 const AMD64_DEVICE_LEAF_WORDS: usize = 4096;
-// The local APIC, up to 8 I/O APICs and up to 8 configuration windows.
-const AMD64_DEVICE_RESERVED: usize = 20;
+// The local APIC (the interrupt message addresses, and where the CPU and the
+// tables say its registers are), the I/O APICs, the configuration windows,
+// the HPET and three registers of the FADT.
+const AMD64_DEVICE_RESERVED: usize =
+    3 + BOOT_LINE_CONTROLLERS_MAX + BOOT_PCI_WINDOWS_MAX + 1 + 3;
 // The registers that an I/O APIC is opened for (ioapic_registers.tkb).
 const AMD64_IOAPIC_BYTES: u64 = 0x20;
+// A block of HPET registers (IA-PC HPET 1.0a).
+private const AMD64_HPET_BYTES: u64 = 0x400;
+// A PM1 control register and the reset register (ACPI).
+private const AMD64_PM1_CONTROL_BYTES: u64 = 2;
+private const AMD64_RESET_REGISTER_BYTES: u64 = 1;
 
 private const AMD64_DEVICE_PAGE: u64 = 0x1000;
 private const AMD64_DEVICE_LARGE: u64 = 0x200000;
@@ -76,7 +96,7 @@ struct Amd64DeviceSpace align(4096) {
     last_entry: usize;
     reserved: [Amd64ReservedRange; AMD64_DEVICE_RESERVED];
     reserved_count: usize;
-    // A reservation did not fit: nothing more is mapped.
+    // A range could not be reserved: nothing more is mapped.
     closed: bool;
 }
 
@@ -115,6 +135,58 @@ fn amd64_device_space_reserve(space: &mut Amd64DeviceSpace, base: u64,
     space.reserved[index].bytes = bytes;
     space.reserved[index].kind = kind;
     space.reserved_count = index + 1;
+}
+
+// A register that is a port or in configuration space takes no memory.
+private fn amd64_device_space_reserve_register(space: &mut Amd64DeviceSpace,
+                                               register: AcpiRegister,
+                                               bytes: u64) {
+    match register {
+        AcpiRegister::Memory(address) => {
+            amd64_device_space_reserve(space, address, bytes,
+                                       Amd64Reserved::Kernel);
+        }
+        AcpiRegister::Absent => {}
+        AcpiRegister::Port(port) => {}
+        AcpiRegister::PciConfig(place) => {}
+    }
+}
+
+// Reserve the HPET's registers and those registers of the FADT that are in
+// memory: no code of the kernel maps them, and no device's range may.
+fn amd64_device_space_reserve_acpi(space: &mut Amd64DeviceSpace,
+                                   timer: AcpiTimerResult,
+                                   power: AcpiPowerResult) {
+    match timer {
+        AcpiTimerResult::Missing => {}
+        AcpiTimerResult::Found(base) => {
+            amd64_device_space_reserve(space, base, AMD64_HPET_BYTES,
+                                       Amd64Reserved::Kernel);
+        }
+    }
+    match power {
+        AcpiPowerResult::Missing => {}
+        AcpiPowerResult::Found(found) => {
+            amd64_device_space_reserve_register(space, found.pm1a_control,
+                                                AMD64_PM1_CONTROL_BYTES);
+            amd64_device_space_reserve_register(space, found.pm1b_control,
+                                                AMD64_PM1_CONTROL_BYTES);
+            amd64_device_space_reserve_register(space, found.reset,
+                                                AMD64_RESET_REGISTER_BYTES);
+        }
+    }
+}
+
+// A controller or a window that the description counts and does not keep is
+// a range that cannot be reserved. After the kept windows are mapped.
+fn amd64_device_space_close_if_dropped(space: &mut Amd64DeviceSpace,
+                                       hardware: borrow &BootHardware) {
+    if (boot_hardware_line_controllers_found(hardware) >
+            boot_hardware_line_controller_count(hardware) ||
+        boot_hardware_pci_windows_found(hardware) >
+            boot_hardware_pci_window_count(hardware)) {
+        space.closed = true;
+    }
 }
 
 // Whether the reserved ranges let [start, end) be mapped for a request of
@@ -234,4 +306,16 @@ fn amd64_device_space_map(space: &mut Amd64DeviceSpace,
         return amd64_device_map_large(space, start, end, base);
     }
     return amd64_device_map_small(space, start, end, base);
+}
+
+// Map a range that only the kernel's own accesses reach, a configuration
+// window, and reserve it from then on, whether or not there was room to map
+// it.
+fn amd64_device_space_map_own(space: &mut Amd64DeviceSpace,
+                              map: borrow []const u8, descriptor_size: usize,
+                              base: u64, bytes: u64) -> Amd64DeviceMapping {
+    let mapped = amd64_device_space_map(space, map, descriptor_size, base,
+                                        bytes);
+    amd64_device_space_reserve(space, base, bytes, Amd64Reserved::Kernel);
+    return mapped;
 }
