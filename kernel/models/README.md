@@ -1745,7 +1745,8 @@ control is one step away:
   #2738; deadlock.
 - `maskeddeliver`: the delivery keeps the mask that the return hook is entered
   with; deadlock.
-- `maskedgrow`: the stack growth masks itself around the maps lock; deadlock.
+- `maskedgrow`: the stack growth masks itself around the maps lock, as it did
+  before #2738; deadlock.
 - `flushlocked`: the stack's flush is sent under the run lock or the
   spare-stack lock; deadlock.
 - `maskedreleaser`: the flush is sent with no lock, by a caller that is still
@@ -1773,8 +1774,8 @@ and a mapping that goes from absent to present).
 | --- | --- | --- | --- | --- |
 | `FaultTake` | `process_image_user_copy_fault`, `address_space_hold` | the fault takes the maps lock, with interrupts as its entry left them | a fault that maps an absent page -- irrelevant to `TlbOk`: absent to present needs no remote flush | `baa925d58f97` |
 | `CopyFlush`, `CopyDone` | `address_space_resolve_cow`, `address_space_pte_write`, `mmu_pte_replace` | break, invalidate everywhere, make, and the old frame goes back after that, all under the maps lock | the frame with one user that is made writable where it is -- irrelevant to `TlbOk`: no frame changes hands | `5a29cc87c2bc` |
-| `DeliverTake`, `DeliverCopies`, `DeliverDone` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `syscall_signal_frame_write` | the delivery at a return to user takes the maps lock, and a write may copy a page under it | the signal taken and the frame's words -- irrelevant to `TlbOk`: they change no mapping; more than one hold in one delivery -- irrelevant to `TlbOk`: each takes the lock and drops it as this one does | `e569552f8262` |
-| `GrowMask`, `GrowTake`, `GrowDone` | `syscall_signal_frame_write`, `process_image_handle_current_translation_abort` | the stack growth for a signal frame, under its own mask on the system call path | the pages that the growth installs -- irrelevant to `TlbOk`: absent to present needs no remote flush | `077b9f52c796` |
+| `DeliverTake`, `DeliverCopies`, `DeliverDone` | `kernel_signal_return_deliver`, `kernel_signal_return_deliver_selected`, `syscall_signal_frame_write` | the delivery at a return to user takes the maps lock, and a write may copy a page under it | the signal taken and the frame's words -- irrelevant to `TlbOk`: they change no mapping; more than one hold in one delivery -- irrelevant to `TlbOk`: each takes the lock and drops it as this one does | `e7d50fed74b7` |
+| `GrowMask`, `GrowTake`, `GrowDone` | `syscall_signal_frame_write`, `process_image_handle_current_translation_abort` | the stack growth for a signal frame on the system call path, which takes the maps lock with no mask of its own | the pages that the growth installs -- irrelevant to `TlbOk`: absent to present needs no remote flush | `67838cb2a0e5` |
 | `ReleaseUnmap`, `ReleaseFlush`, `ReleaseDone` | `scheduled_process_park_stack_run`, `mmu_process_stack_release` | the unmap is under a masking lock, and the stack goes back after the invalidation | the cache of spare stacks, which keeps a run mapped -- irrelevant to `StackOk`: a kept run changes no mapping | `085f449b80aa` |
 | `ReapLocal`, `ReapOpen`, `ReapFlush`, `ReapDone` | `kernel_process_stack_switch_take`, `scheduled_process_reap_teardown`, `address_space_release_user_mappings`, `address_space_leaf_table_flush_batch` | the descriptors of a dead address space are cleared and invalidated, and its pages go back after that | the single pages that the teardown gives back after each descriptor's own invalidation -- irrelevant to `RootOk`: each is one such step | `f53469b4454b` |
 

@@ -10128,12 +10128,11 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
     // The stack below SP may not be populated yet: EL0 grows it by
     // faulting, and this write is the kernel's. Ask the same growth path a
     // translation fault on the frame's lowest byte would, with interrupts
-    // masked as they are on that path. Memory already there answers false,
-    // and the range check below is what decides.
-    let irq_flags: usize = mutex_irq_save();
+    // open as on that path (the maps lock, GitHub issue #2738). Memory
+    // already there answers false, and the range check below is what
+    // decides.
     let grown: bool = process_image_handle_current_translation_abort(
         current_authority, UserFaultKind::MissingLeaf, base);
-    mutex_irq_restore(irq_flags);
     match user_range_check_write(current_authority, base,
                                  SIGFRAME_SIZE) {
         UserWriteRangeResult::Fault => { return (false, 0); }

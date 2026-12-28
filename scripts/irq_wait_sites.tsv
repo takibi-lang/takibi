@@ -19,7 +19,6 @@ wait	kernel/mm/process_image.tkb:process_image_handle_translation_abort	address_
 wait	kernel/mm/process_image.tkb:process_image_handle_translation_abort	address_space_hold	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
 wait	kernel/mm/process_image.tkb:process_image_handle_translation_abort	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
 wait	kernel/mm/process_image.tkb:process_image_handle_translation_abort	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
-wait	kernel/mm/process_image.tkb:process_image_handle_translation_abort	address_space_hold	kernel/kernel/syscall.tkb:syscall_signal_frame_write	mask
 wait	kernel/mm/process_image.tkb:process_image_user_copy_fault	address_space_hold	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
 wait	kernel/mm/process_image.tkb:process_image_user_copy_fault	address_space_hold	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
 wait	kernel/mm/process_image.tkb:process_image_user_copy_fault	address_space_hold	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
@@ -81,7 +80,6 @@ flush	kernel/mm/address_space.tkb:address_space_pte_write	mmu_pte_update	kernel/
 flush	kernel/mm/address_space.tkb:address_space_pte_write	mmu_pte_update	kernel/kernel/process.tkb:kernel_process_stack_switch_complete	entry
 flush	kernel/mm/address_space.tkb:address_space_pte_write	mmu_pte_update	kernel/kernel/syscall.tkb:kernel_irq_el1_return_complete	entry
 flush	kernel/mm/address_space.tkb:address_space_pte_write	mmu_pte_update	kernel/kernel/syscall.tkb:kernel_irq_return_complete	entry
-flush	kernel/mm/address_space.tkb:address_space_pte_write	mmu_pte_update	kernel/kernel/syscall.tkb:syscall_signal_frame_write	mask
 flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/idle.tkb:kernel_idle_exit_reenter	entry
 flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/process.tkb:kernel_process_ext2_ordinary_park	mask
 flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/process.tkb:kernel_process_selected_el0_stack_switch_complete	entry
