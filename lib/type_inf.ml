@@ -5503,18 +5503,19 @@ let check_guarded_plain_access (loc : Ast.loc) sname fname =
            guarded_ref(guard, r.%s), with a guard whose index is &%s"
           sname fname lock fname address))
 
-(* The root of a place chain is a guarded_ref call. *)
 (* The current guarded_ref has opened [fname] of the struct [ty] refers to,
-   and its guard holds a lock of that struct. The guard then gives exclusive
-   use of the field, whatever reference the struct was reached through. *)
-let own_lock_held ty fname =
+   so its guard holds the lock that the field names. The guard then gives the
+   use of the field that a write needs, whatever reference the struct was
+   reached through (GitHub issue #2135): every access of the field needs that
+   guard, and the borrow check (lib/ir_borrow.ml) lets one writable view of it
+   be live under a guard. *)
+let guard_opens ty fname =
   !guarded_ref_permit = Some fname
   && match struct_instance (repr ty) with
-     | Some (sname, _) ->
-         (match Guarded_registry.lock_of sname fname with
-          | Some (Guarded_registry.Own_field _) -> true | _ -> false)
+     | Some (sname, _) -> Guarded_registry.lock_of sname fname <> None
      | None -> false
 
+(* The root of a place chain is a guarded_ref call. *)
 let rec guarded_ref_rooted (e : Ast.expr) = match e.desc with
   | Ast.Call ("guarded_ref", _) -> true
   | Ast.Index (b, _) | Ast.FieldGet (b, _) -> guarded_ref_rooted b
@@ -5768,7 +5769,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       guarded_ref_values := e :: !guarded_ref_values;
       mark_guarded_ref_bases e;
       let t = infer_expr senv eenv tyenv fenv e in
-      require_guarded_ref_scalar eenv e t;
+      require_guarded_ref_value senv eenv e t;
       t
   | IntLit k ->
       (* polymorphic: unifies with any integer type via context *)
@@ -8460,15 +8461,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       let fe = open_guarded_ref senv eenv tyenv fenv e args in
       let t = Fun.protect ~finally:(fun () -> guarded_ref_permit := None)
           (fun () -> infer_expr senv eenv tyenv fenv fe) in
-      let whole_struct = match fe.desc, repr t with
-        | FieldGet (base, fname), (TStruct _ | TIndexedStruct _) ->
-            guarded_ref_permit := Some fname;
-            let own = own_lock_held (infer_expr senv eenv tyenv fenv base) fname in
-            guarded_ref_permit := None;
-            own
-        | _ -> false in
-      if not (whole_struct || List.memq e !guarded_ref_bases) then
-        require_guarded_ref_scalar eenv e t;
+      if not (List.memq e !guarded_ref_bases) then
+        require_guarded_ref_value senv eenv e t;
       t
   | Call ("stopped_read" as fname, args) ->
       (* GitHub issue #1159 rule 1: a stopped-world read of any CPU's
@@ -8495,32 +8489,58 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                when Hashtbl.mem Per_cpu_registry.globals g -> Some idx
              | Index (b, _) -> root b
              | _ -> None in
-           (match root place with
+           (* GitHub issue #2135: or a field path through a `guarded_by`
+              field. With every other CPU stopped the value does not change,
+              so no lock is asked. The CPU that stopped them may hold the lock
+              and have changed a part: the reader sees what is there. *)
+           let rec guarded (p : Ast.expr) = match p.desc with
+             | FieldGet (b, f) ->
+                 (match guarded b with
+                  | Some _ as inner -> inner
+                  | None ->
+                      (match struct_instance (repr (strip_singleton
+                               (infer_expr senv eenv tyenv fenv b))) with
+                       | Some (sname, _) when is_guarded_plain_field sname f -> Some f
+                       | Some _ | None -> None))
+             | Index (b, _) -> guarded b
+             | _ [@catch_all "a place path is fields and elements"] -> None in
+           let opened = match root place with
             | Some idx ->
                 Hashtbl.replace stopped_read_indices
-                  (Per_cpu_registry.loc_key idx.loc) ()
+                  (Per_cpu_registry.loc_key idx.loc) ();
+                None
             | None ->
-                raise (TypeError (place.loc, Printf.sprintf
-                  "%s reads `store[i]` or a field path below it, with store \
-                   a per_cpu global" fname)));
+                match guarded place with
+                | Some _ as field -> field
+                | None ->
+                    raise (TypeError (place.loc, Printf.sprintf
+                      "%s reads `store[i]` with store a per_cpu global, or a \
+                       guarded_by field, or a field path below one of them" fname)) in
+           let open_permit () = guarded_ref_permit := opened in
+           Fun.protect ~finally:(fun () -> guarded_ref_permit := None) @@ fun () ->
+           open_permit ();
            let t = infer_expr senv eenv tyenv fenv place in
            (* An array has become a pointer to its first element in [t]; the
               place is still the array (GitHub issue #2339). *)
            let t = match repr t, place.desc with
              | (TPtr _ | TAlignedPtr _), FieldGet _ ->
+                 open_permit ();
                  place_undecayed_type senv eenv tyenv fenv place
              | (TPtr _ | TAlignedPtr _), Index (base, _) ->
+                 open_permit ();
                  (match repr (place_undecayed_type senv eenv tyenv fenv base) with
                   | TArray (element, _) -> element | _ -> t)
              | _ -> t in
            let is_enum n = StringMap.mem n eenv in
-           (match repr t, non_scalar_kind ~is_enum t with
-            | (TRef _ | TRefMut _), _ | _, Some _ ->
+           (match opened, repr t, non_scalar_kind ~is_enum t with
+            (* A guarded field is copied as guarded_ref copies it. *)
+            | Some _, _, _ -> require_guarded_ref_value senv eenv place t
+            | None, (TRef _ | TRefMut _), _ | None, _, Some _ ->
                 raise (TypeError (place.loc, Printf.sprintf
                   "%s copies a scalar or enum out of the element; this \
                    place is %s, read a scalar field below it"
                   fname (Types.to_string t)))
-            | _ -> ());
+            | None, _, None -> ());
            t
        | _ -> raise (TypeError (e.loc, Printf.sprintf
            "%s expects a bare stop authority and a place: \
@@ -9349,8 +9369,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            TVoid
        | FieldGet (base_expr, fname) ->
            let bt = infer_expr senv eenv tyenv fenv base_expr in
-           let own_lock = own_lock_held bt fname in
-           if not own_lock then
+           let under_lock = guard_opens bt fname in
+           if not under_lock then
              check_place_writable senv eenv tyenv fenv base_expr;
            check_no_temporary_field_place ~operation:"assign to"
              senv eenv tyenv fenv base_expr bt;
@@ -9362,7 +9382,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  | _ ->
                      raise (TypeError (base_expr.loc,
                        "field assignment on an indexed owner requires a mutable local or parameter")))
-            | TRef _ when own_lock -> ()
+            | TRef _ when under_lock -> ()
             | TRef _ ->
                 (* GitHub issue #314/#319: shared &T grants read-only field
                    access; only &mut T may write. Unlike TPtr (which has
@@ -9848,7 +9868,7 @@ and infer_lent_address senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
                          && immutable_global_array tyenv inner = None -> ()
    | `RefMut when (match inner.desc with
          | FieldGet (base, fname) ->
-             own_lock_held (infer_expr senv eenv tyenv fenv base) fname
+             guard_opens (infer_expr senv eenv tyenv fenv base) fname
          | _ -> false) -> ()
    | `Ptr | `RefMut -> check_place_writable senv eenv tyenv fenv inner);
   let check_raw_lend () =
@@ -10037,7 +10057,7 @@ and infer_field_access ?(slice_source = false) ~decay senv eenv tyenv fenv
     (loc : Ast.loc)
     (base_expr : Ast.expr) (fname : string) : ty =
   let bt = infer_expr senv eenv tyenv fenv base_expr in
-  let own_lock = own_lock_held bt fname in
+  let under_lock = guard_opens bt fname in
   record_raw_deref loc "field" bt;
   match repr bt, fname with
   | TSlice _, "len" -> TUsize  (* s.len -- the slice's runtime length *)
@@ -10116,7 +10136,7 @@ and infer_field_access ?(slice_source = false) ~decay senv eenv tyenv fenv
                  (* GitHub issue #724: a bare *elem is a writable alias, so
                     shared storage decays only as a slice cast's source,
                     which then makes the slice readonly. *)
-                 if not slice_source && not own_lock then
+                 if not slice_source && not under_lock then
                    Option.iter (fun (_, what, _) -> raise (TypeError (loc, Printf.sprintf
                      "array field '%s.%s' is reached through %s; read it \
                       element by element or as `... as []const T`, not as a \
@@ -10339,15 +10359,29 @@ and open_guarded_ref senv eenv tyenv fenv (e : Ast.expr) args : Ast.expr =
       "guarded_ref expects a bare guard binding and a field: \
        guarded_ref(guard, r.field)"))
 
-and require_guarded_ref_scalar eenv (e : Ast.expr) t =
+(* A guarded_ref place read as a value: a copy, which holds no reference to
+   the field. A pointer would (an array decays to one), and a value that owns
+   something or claims a permission is not copied. *)
+and require_guarded_ref_value senv eenv (e : Ast.expr) t =
   let is_enum n = StringMap.mem n eenv in
-  match repr t, non_scalar_kind ~is_enum t with
-  | (TRef _ | TRefMut _ | TPtr _ | TAlignedPtr _), _ | _, Some _ ->
-      raise (TypeError (e.loc, Printf.sprintf
-        "a guarded_ref place is read as a scalar or enum only (this one is \
-         %s): index it or select a field below it, inside the guard"
-        (Types.to_string t)))
-  | _ -> ()
+  let copied = match repr t, non_scalar_kind ~is_enum t with
+    (* A pointer is what a guard does not let out, so it comes first. *)
+    | (TRef _ | TRefMut _ | TPtr _ | TAlignedPtr _), _ -> false
+    | _, None -> true
+    | (TStruct _ | TIndexedStruct _ | TVariant _ | TTuple _)
+      [@catch_all "the form is asked here, its parts by the tests below"], Some _ ->
+        let ty = to_ast t in
+        not (is_linear_type ty || is_affine_type ty || is_indexed_owner_ty t
+             || contains_view_ty t || contains_stable_owner_value_ty t
+             || contains_publish_value_ty senv t)
+        && (reject_no_copy_value senv e.loc t; true)
+    | _, Some _ -> false in
+  if not copied then
+    raise (TypeError (e.loc, Printf.sprintf
+      "a guarded_ref place is read as a value only when the value can be \
+       copied, and an array, a slice or a reference is not copied out (this \
+       one is %s): index it or select a field below it, inside the guard"
+      (Types.to_string t)))
 
 (* -- Checking mode --------------------------------------------------------- *)
 (* check_expr pushes the expected type inward (bidirectional checking).

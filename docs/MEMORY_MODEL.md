@@ -125,7 +125,9 @@ every access to the place goes through it or through something derived from it.
 The only exception is a field of a cell type: any holder of `&T` may use
 atomic operations on it, and a value read from it is not a fact about its next
 value. The other fields of the same struct stay frozen. So an operation on a
-cell takes `&AtomicWord`, not `&mut AtomicWord`.
+cell takes `&AtomicWord`, not `&mut AtomicWord`. A field declared
+`guarded_by` is no part of what a `&T` freezes: it is reached only through the
+guard of its lock, which may write it (#2135).
 
 **B3. A borrow lasts from its creation to its last use.** Uses of anything
 derived from it count. A use in a later turn of a loop counts. The end of the
@@ -161,7 +163,10 @@ slice loaded from a global has unknown origin, so using it together with
 another borrow is rejected unless both are read-only.
 
 **B8. A shared borrow never becomes a writable one.** A `&T` becomes a `*T`
-only by a cast in `unsafe`, and writing through that pointer violates B2.
+only by a cast in `unsafe`, and writing through that pointer violates B2. A
+`guarded_by` field is the exception of B2: under the guard, `guarded_ref` writes
+it and lends it as `&mut`, whatever reference reached the struct. The writable
+use comes from the guard, not from the `&T`.
 
 **B9. Borrowing the inside of an authority uses the authority.** `region_at`,
 `guarded_ref` and the pool record functions follow B1 to B6 like any other
@@ -255,7 +260,11 @@ consuming it needs no mark when types check that they match.
 is declared with what protects it. A pipe or a socket is split into one part
 that its lock's owner uses and one part that a pin may use. For the first,
 `guarded_by(lock)` names a lock in the same record, and `guarded_ref` asks for
-its guard (#2135).
+its guard (#2135). The parts of a process record that the run lock protects are
+`guarded_by(scheduled_process_run_lock)`: they are read and written under a
+guard of that lock, or copied with `stopped_read`. The parts that only the
+running process or the owner of a record uses, the identity and its own backing,
+are not yet declared.
 
 ## 6. Per-CPU data
 
@@ -521,7 +530,7 @@ and "goal" is the rule.
 | `view V[...]`; literal of a linear, affine or `cpu_authority` type | the writer shows that no other exists | nothing | now yes, goal yes if it gives access to memory (section 5, S2); else no |
 | consume an authority (`sink`, release, transition) | the authority; no live borrow from it | every fact and borrow derived from it | no |
 | `guarded_ref(g, p)` | `g` holds the lock of `p` | as the borrow it makes; F3 | no |
-| `stopped_read`, `stopped_store` | `MachineStopped` | facts about the target of a store | no |
+| `stopped_read`, `stopped_store` | `MachineStopped`. For a `guarded_by` field no guard is asked, and the value may be of an update that the stopping CPU had begun | facts about the target of a store | no |
 | `preempt_off (c) { }` | none; gives a CPU authority for the block | at the end, borrows from `c` | no |
 | `store[c].f` on per-CPU data | `CpuHere`; section 6 | facts about the field on a write | no |
 | `place_take`, `place_put`, `field_take`, `field_put` | exclusive on the place (its guard) | facts about the place; `take` leaves it empty | no |

@@ -16,6 +16,8 @@
 //   0x00000009   a borrowed sub-slice written by a callee lands too
 //   0x0000000c   a lock beside the data (#2135): two users of one cell add up
 //   0x00000005   ... and the cell beside it has its own value
+//   0x0000002a   a global lock: a write through `&` to a record of a pool
+//   0x0000002b   ... and through the address that an accessor returns
 
 use "kernel/lib/atomic_word.tkb";
 
@@ -117,6 +119,38 @@ fn demo_cells() {
     uart_println_hex(demo_cell_load(&demo_cell_b) as i32);
 }
 
+// #2135: a global lock and records of a pool. `&` to a record is enough to
+// change the guarded field, and one accessor lends its address for as long
+// as the guard.
+struct DemoRecord { private row: DemoRow guarded_by(demo_lock); }
+private let mut demo_pool: [DemoRecord; 2];
+
+fn demo_record(guard: borrow DemoGuard[&demo_lock], i: {0..<2 as usize})
+        -> &DemoRecord @ &demo_lock {
+    return &demo_pool[i];
+}
+
+fn demo_row_of(guard: borrow DemoGuard[&demo_lock], i: {0..<2 as usize})
+        -> &mut DemoRow @ &demo_lock {
+    return &guarded_ref(guard, demo_record(guard, i).row);
+}
+
+fn demo_record_set(guard: borrow DemoGuard[&demo_lock], record: &DemoRecord,
+                   block: usize) {
+    guarded_ref(guard, record.row).block = block;
+}
+
+fn demo_records() {
+    let guard = demo_take();
+    demo_record_set(guard, &demo_pool[1], 42);
+    uart_println_hex(guarded_ref(guard, demo_pool[1].row).block as i32);
+    let row: &mut DemoRow = demo_row_of(guard, 1);
+    row.block = row.block + 1;
+    let mut copy: DemoRow = guarded_ref(guard, demo_pool[1].row);
+    uart_println_hex(copy.block as i32);
+    demo_give(guard);
+}
+
 fn app_main() -> i32 {
     let first = demo_take();
     uart_println_hex(demo_count(first) as i32);
@@ -142,5 +176,6 @@ fn app_main() -> i32 {
     uart_println_hex(guarded_ref(fourth, demo_state.expanded)[5] as i32);
     demo_give(fourth);
     demo_cells();
+    demo_records();
     return 0;
 }
