@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3137 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3141 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 431 |
+| class `worker-slip` (a slip in a worker's own procedure) | 433 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 172 |
 
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 667 |
+| compiler | 669 |
 | kernel | 797 |
 | linux_user | 26 |
 | model | 55 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 894 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1801 |
+| review | 1803 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 33 |
 | model check | 70 |
 | build check | 869 |
-| test | 752 |
+| test | 754 |
 | none | 668 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 414 | 248 | 8 | 12 | 173 | 308 | 32 | 6 | 11 | 0 | 0 | 1212 |
+| 2026-12 | 416 | 248 | 8 | 12 | 173 | 308 | 32 | 6 | 11 | 0 | 0 | 1214 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 281 | 19 | 27 | 846 | 1 | 1212 |
+| 2026-12 | 14 | 22 | 2 | 281 | 19 | 27 | 848 | 1 | 1214 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 301 | 22 | 13 | 319 | 373 | 184 | 1212 |
+| 2026-12 | 301 | 22 | 13 | 319 | 375 | 184 | 1214 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1220,3 +1220,7 @@ every total and trend below leaves them out.
 | D6523 | 2026-12-28 | tooling | check_process_record_bare_uses_controls.py used 2148 ms of CPU in one langcheck under host load, over its member budget and over the reference ratio | none | #2816 |
 | D6580 | 2026-12-28 | tooling | the use-closure facts took no notice of a function declared without a body, so a call of it was reported as a missing use of each file that implements it, and each platform needed its own inventory row | test | #2799,#2811 |
 | D6581 | 2026-12-28 | tooling | the use-closure facts did not read the signature of a function declared without a body, so a type that it named from outside the closure of its file was not listed | test | #2799,#2811 |
+| D6620 | 2026-12-28 | compiler | the initialization analysis counted every modifying AtomicWord operation, and the built-ins that only compute a value, as a write to anything, so a call with one dropped link certificates about memory it does not touch | test | #2577 |
+| D6621 | 2026-12-28 | compiler | the initialization analysis took a cast of a stored number or pointer as naming the field that holds it, so a write through the cast kept link certificates and padding facts about the storage that it reaches | test | #2577 |
+| D6622 | 2026-12-28 | worker-slip | a new compiler test reused a fixture that has a plain mutable global, which only the older listed tests may have | build check | #2577 |
+| D6623 | 2026-12-28 | worker-slip | new match arms of the compiler answered for forms that they did not name, so compiler-matches refused the counts | build check | #2577 |
