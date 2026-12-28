@@ -33097,6 +33097,28 @@ fn check() {
            Alcotest.failf "%s: expected %s in:\n%s" name
              (String.concat " / " insns) dis) expected);
 
+  Alcotest.test_case "issue #2755: stac is an unsafe fn, and a linear window pairs it with clac" `Quick
+    (fun () -> with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+       expect_type_error "the built-in 'stac' counts as an `unsafe fn`"
+         "fn open2755() { stac(); }" ();
+       expect_ok "fn close2755() { clac(); }" ();
+       let window =
+         "linear struct W2755[w: usize] { private open: usize; }
+          fn open2755() -> W2755[0] !{unsafe} {
+              unsafe { stac(); }
+              let mut w: W2755[0] = { 1 };
+              return w;
+          }
+          fn close2755(w: sink W2755[0]) { clac(); }
+          " in
+       expect_ok (window ^ "fn f(c: bool) !{unsafe} {
+                              let w: W2755[0] = open2755(); close2755(w); }") ();
+       expect_type_error "linear value 'w' is still pending at this return"
+         (window ^ "fn f(c: bool) !{unsafe} {
+                      let w: W2755[0] = open2755();
+                      if (c) { return; }
+                      close2755(w); }") ()));
+
   Alcotest.test_case "issue #2697: other targets refuse the AMD64 kernel rows" `Quick
     (fun () ->
        (* A hosted x86-64 program is refused too: it cannot execute them. *)
@@ -39053,6 +39075,22 @@ let unsafe_fn_tests =
       expect_ok "unsafe fn a(); unsafe fn a() {} fn f() !{unsafe} { unsafe { a(); } }" ();
       expect_ok "unsafe fn a(); extern fn a(); fn f() !{unsafe} { unsafe { a(); } }" ();
       expect_ok "fn a(); extern fn a(); fn f() !{unsafe} { unsafe { a(); } }" ());
+    Alcotest.test_case "an instruction with no operand is safe only when listed here" `Quick
+      (fun () ->
+        (* GitHub issue #2755: the row constructors make such a row safe. Each
+           of these orders, flushes, masks or waits, or closes what another row
+           opens; a new row belongs here only if it does. `stac` does not. *)
+        let listed =
+          [ "msr_daifclr_irq"; "msr_daifset_irq"; "tlbi_vmalle1";
+            "tlbi_vmalle1is"; "dsb_ish"; "dsb_ishst"; "isb"; "wfi"; "fence";
+            "fence_i"; "sfence_vma"; "csrsi_sstatus_sie"; "csrci_sstatus_sie";
+            "cli_irq"; "sti_irq"; "sti_hlt"; "hlt"; "clac" ] in
+        let safe = List.filter_map (fun (spec : Takibi.Instr_spec.t) ->
+          if spec.shape = Takibi.Instr_spec.Bare
+             && spec.safety = Takibi.Builtin_safety.Safe
+          then Some spec.name else None) Takibi.Instr_spec.all in
+        Alcotest.(check (list string)) "safe rows with no operand"
+          (List.sort compare listed) (List.sort compare safe));
     Alcotest.test_case "every built-in with a condition is refused bare and accepted marked"
       `Quick (fun () ->
         let word = "fn f(n: usize, p: *align(64) u8) !{unsafe} { " in
@@ -39070,7 +39108,7 @@ let unsafe_fn_tests =
             "lgdt(n)"; "lidt(n)"; "ltr(n)"; "wrmsr_efer(n)"; "wrmsr_pat(n)";
             "wrmsr_apic_base(n)"; "wrmsr_fs_base(n)"; "wrmsr_gs_base(n)";
             "wrmsr_kernel_gs_base(n)"; "wrmsr_star(n)"; "wrmsr_lstar(n)";
-            "wrmsr_sfmask(n)" ] ] in
+            "wrmsr_sfmask(n)"; "stac()" ] ] in
         List.iter (fun (target, bodies) ->
           with_codegen_target (Option.get target) (fun () ->
             List.iter (fun call ->

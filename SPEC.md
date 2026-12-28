@@ -5514,7 +5514,11 @@ targets"): a hosted program cannot execute them.
   `hlt`. In the interrupt mask rules `read_rflags` is the save that `mrs_daif`
   is on AArch64, and `write_cr8` is judged as a write of `sie` is.
 - `invlpg(va)`, `lgdt(address)` and `lidt(address)` (the address of the limit
-  and base in memory), `ltr(selector)`, `stac`, `clac`.
+  and base in memory), `ltr(selector)`, `stac`, `clac`. `stac` counts as an
+  `unsafe fn`: until a `clac`, ring 0 may read and write user pages under SMAP.
+  The compiler does not pair the two; a module does that with a `linear` owner
+  that its own functions make at the `stac` and end at the `clac`, as
+  `kernel/mm/user_access.tkb` does with its window.
 - One row per model-specific register, never one chosen by an operand:
   `rdmsr_<msr>() -> usize` and `wrmsr_<msr>(v: usize)` for `efer`, `pat`,
   `apic_base`, `fs_base`, `gs_base` and `kernel_gs_base`; `wrmsr_star`,
@@ -7832,7 +7836,8 @@ fn boot_word() -> u32 !{unsafe} {
 - `--external-entry` and an entry of a `vector_table` may name an `unsafe fn`.
   The assembly that enters it upholds the condition.
 
-A compiler built-in whose safety depends on its arguments counts as an
+A compiler built-in whose safety depends on something that its types do not
+say counts as an
 `unsafe fn`: [WORDS.md](WORDS.md) says for each built-in what its caller must
 show. These are the writes of translation and trap registers (`msr_sctlr_el1`,
 `msr_mair_el1`, `msr_tcr_el1`, `msr_ttbr0_el1`, `csrw_satp`, `csrw_stvec`,
@@ -7841,7 +7846,8 @@ show. These are the writes of translation and trap registers (`msr_sctlr_el1`,
 `dma_prepare_rx`, `dma_finish_rx`), `dma_span_address`, `assume_init`, the
 `atomic_*` operations on an address, `io_readv` and `io_writev`. So do the
 region operations `region_bytes_assume`, `region_of_unlocked` and those whose
-name says `unproven`. A built-in is not a function value.
+name says `unproven`. So does `stac`, which takes no argument. A built-in is not
+a function value.
 
 ### unsafe { stmt* } -- block form
 

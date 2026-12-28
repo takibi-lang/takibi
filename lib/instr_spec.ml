@@ -74,8 +74,9 @@ type t = {
      means (translation registers, TLB maintenance by VA or ASID). *)
   raw_site : bool;
   (* GitHub issue #2137: whether an operand can break a memory rule. An
-     instruction without operands is safe: it can order, flush or mask, and
-     each of these has a rule of its own or asks nothing. So is TLB
+     instruction without operands is safe when it orders, flushes or masks:
+     each of these has a rule of its own or asks nothing. `stac` does none of
+     the three and is not safe (#2755). So is TLB
      maintenance: a flushed translation is only read again, and one that was
      not flushed is the fault of the change of the table, not of this call. *)
   safety : Builtin_safety.t;
@@ -133,6 +134,9 @@ let amd64_bare name asm = amd64 name Bare "~{memory}" asm
 (* The operand is why each of these rows states its safety, as write1 does. *)
 let amd64_write name asm safety =
   { (amd64 name Write1 "r,~{memory}" asm) with safety }
+let user_window = Builtin_safety.Needs
+  "every path from here reaches a clac, and only the access that is meant for \
+   user pages runs before it"
 (* RFLAGS holds more than IF: DF, which compiled code takes to be clear, and
    AC, which opens SMAP's window on user pages. *)
 let flags_state = Builtin_safety.Needs
@@ -297,8 +301,10 @@ let all = [
   { (amd64_write "lgdt" "lgdtq ($0)" trap_state) with raw_site = true };
   { (amd64_write "lidt" "lidtq ($0)" trap_state) with raw_site = true };
   amd64_write "ltr" "ltr ${0:w}" trap_state;
-  (* SMAP's window on user pages. *)
-  amd64_bare "stac" "stac";
+  (* SMAP's window on user pages. `stac` takes the protection away until a
+     `clac`, and nothing pairs the two, so its caller states that it does
+     (#2755). `clac` can only make a later access fault. *)
+  { (amd64_bare "stac" "stac") with safety = user_window };
   amd64_bare "clac" "clac";
   (* MSRs. A raw site changes what an address means: EFER (NX, long mode),
      PAT (memory types), the APIC's window and the segment bases, among them

@@ -216,7 +216,7 @@ A call of a builtin with a condition needs `unsafe`, as a call of an `unsafe fn`
 | `lgdt` | instruction | the next trap entry or return finds a valid address or stack there |
 | `lidt` | instruction | the next trap entry or return finds a valid address or stack there |
 | `ltr` | instruction | the next trap entry or return finds a valid address or stack there |
-| `stac` | instruction | - |
+| `stac` | instruction | every path from here reaches a clac, and only the access that is meant for user pages runs before it |
 | `clac` | instruction | - |
 | `rdmsr_efer` | instruction | - |
 | `wrmsr_efer` | instruction | the new translation keeps every live address mapped as its type says |
