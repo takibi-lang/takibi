@@ -2,8 +2,8 @@
   "date": "2026-12-28",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "2f86e69d1791894b767bb83c693e49c1d7be12c003bfb4b2fdef2b4a30eb0e10",
-  "workload": "Reuse for D6340 and D6341 (#2135): the only production source changes are refusals of the borrow checker and the type checker (lib/ir_borrow.ml, lib/type_inf.ml). The allocated sections of kernel.elf and kernel-production.elf for QEMU are byte-identical to origin/main de18f04df.",
+  "source_sha256": "9517dca4082fba0b792719a3ca6885a4933505a60c7c29754d7135945f20602b",
+  "workload": "Reuse for D6400 (#2135): the only production source change is a refusal of the borrow checker (lib/ir_borrow.ml). The allocated sections of kernel.elf and kernel-production.elf for QEMU are byte-identical to origin/main 68a1ebafb.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
