@@ -4647,3 +4647,33 @@ needs. Device mappings and a page allocator are not there yet, and both change
 what the pool and the boot stack are for, so no size is changed now. No
 production object changes: the sources differ from the last review in comments
 and in one make target.
+
+## 2026-12-28 #2699: the AMD64 timer and clock
+
+The last review named the first AMD64 device mapping or timer interrupt as a
+trigger; this is both. The boot image now maps the local APIC's page, measures
+the TSC and the APIC timer against the PIT, and counts one second of ticks.
+`llvm-size` of `kernel/build/amd64/kernel.elf` against the boot image of the
+last review, and a read of the running guest through the monitor (QEMU 8.2.2
+TCG, OVMF, `-m 256`, one CPU) after the deliberate fault and an injected NMI:
+
+| Storage | Before | Now |
+| --- | --- | --- |
+| text | 16 KiB | 20 KiB |
+| read-only data | 4 KiB | 4 KiB |
+| BSS | 663552 bytes | 663552 bytes |
+| `takibi.efi` | 24576 bytes | 28672 bytes |
+| kernel page table pool, of 64 pages | 4 pages | 6 pages |
+| boot stack used, of 128 KiB | 2472 bytes | 2472 bytes |
+| NMI stack used, of 16 KiB | 384 bytes | 384 bytes |
+
+The two pages of page tables are the directory and the table for the APIC's
+address, which shares only the two upper levels with the image. The timer
+interrupt is taken on the boot stack and does not deepen its high-water mark,
+which the firmware calls still set. The double fault stack was not measured
+again.
+
+Assessment: adopted. The APIC's page is at the address a PC gives it, so the
+two table pages are the price of one far mapping; the next device mappings
+can share the directory. No size is changed before AMD64 has a page
+allocator. No arm64 or riscv source changes.
