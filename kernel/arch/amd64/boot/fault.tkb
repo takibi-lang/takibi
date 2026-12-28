@@ -26,7 +26,7 @@ struct packed Amd64TrapFrame {
     rip: usize; cs: usize; rflags: usize; rsp: usize; ss: usize;
 }
 
-fn amd64_halt() !{noreturn} {
+fn amd64_halt() !{noreturn, kernel_stop} {
     while (true) {
         cli_irq();
         hlt();

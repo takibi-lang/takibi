@@ -1,0 +1,174 @@
+// What the AMD64 boot image writes into the tables that the CPU reads, and the
+// page tables it builds from the image's sections (GitHub issues #2671,
+// #2785).
+//
+// Nothing here is `unsafe`: main.tkb claims the descriptor tables and loads
+// them.
+//
+// The compiler lets the address of a region be stored only by a function that
+// takes the region and gives it back. Each table whose address the CPU keeps
+// goes through such a function here.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - Run only under QEMU and OVMF, as main.tkb says.
+// - Trusted: load_physical is where the image is, and the layout's numbers are
+//   the linker's symbols, which bound the sections in the order of link.ld.
+// - That a region is given back says nothing about the CPU: it keeps the
+//   address after region_release, and only the second claim's refusal keeps
+//   the program off the table.
+
+use "kernel/arch/@/boot/fault.tkb";
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/descriptors.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/mm/page_table.tkb";
+
+// Where the local APIC's page is mapped, above the image.
+const AMD64_LAPIC_ADDRESS: usize = 0xFFFFFFFFFEE00000;
+
+// Where the image's parts are, from the linker script's symbols. main.tkb
+// reads them; here they are numbers.
+struct Amd64ImageLayout {
+    image_base: usize;
+    text_start: usize;
+    text_end: usize;
+    rodata_start: usize;
+    rodata_end: usize;
+    data_start: usize;
+    image_end: usize;
+    boot_stack_guard: usize;
+    boot_stack_top: usize;
+    nmi_stack_guard: usize;
+    nmi_stack_top: usize;
+    double_fault_stack_guard: usize;
+    double_fault_stack_top: usize;
+    trap_stubs: usize;
+}
+
+private region let mut amd64_kernel_tables: [Amd64PageTables; 1];
+
+fn amd64_refuse(why: []const u8) !{noreturn, kernel_stop} {
+    com1_print(bs"takibi amd64: cannot boot: ");
+    com1_print(why);
+    com1_print(bs"\r\n");
+    amd64_halt();
+}
+
+// A second claim of a boot table: the boot path ran twice.
+fn amd64_refuse_claimed() !{noreturn, kernel_stop} {
+    amd64_refuse(bs"a boot table was claimed twice");
+}
+
+// The GDT's TSS descriptor keeps the TSS's address.
+fn amd64_describe_tss(gdt: borrow region(Amd64Gdt)[g, 1],
+                      tss: sink region(Amd64Tss)[t, 1],
+                      layout: &Amd64ImageLayout)
+        -> region(Amd64Tss)[t, 1] {
+    let task: &mut Amd64Tss = region_at(tss, 0);
+    amd64_tss_fill(task, layout.boot_stack_top as u64,
+                   layout.nmi_stack_top as u64,
+                   layout.double_fault_stack_top as u64);
+    amd64_gdt_fill(region_at(gdt, 0), (task as usize) as u64);
+    return tss;
+}
+
+// What lgdt reads keeps the GDT's address.
+fn amd64_point_at_gdt(pointer: borrow region(Amd64TablePointer)[p, 1],
+                      gdt: sink region(Amd64Gdt)[g, 1])
+        -> region(Amd64Gdt)[g, 1] {
+    amd64_table_pointer_fill(region_at(pointer, 0),
+        ((region_at(gdt, 0)) as usize) as u64,
+        (AMD64_GDT_WORDS * 8 - 1) as u16);
+    return gdt;
+}
+
+// What lidt reads keeps the IDT's address.
+fn amd64_point_at_idt(pointer: borrow region(Amd64TablePointer)[p, 1],
+                      idt: sink region(Amd64Idt)[i, 1],
+                      layout: &Amd64ImageLayout)
+        -> region(Amd64Idt)[i, 1] {
+    amd64_idt_fill(region_at(idt, 0), layout.trap_stubs as u64);
+    amd64_table_pointer_fill(region_at(pointer, 0),
+        ((region_at(idt, 0)) as usize) as u64,
+        (AMD64_IDT_GATES * 16 - 1) as u16);
+    return idt;
+}
+
+// Map `bytes` at `start` to the frames at `physical`.
+fn amd64_map(tables: &mut Amd64PageTables, start: usize, physical: usize,
+             bytes: usize, kind: Amd64PageKind) {
+    let result: Amd64MapResult = amd64_pt_map(tables, start as u64,
+        physical as u64, bytes as u64, kind);
+    match result {
+        Amd64MapResult::Mapped => {}
+        Amd64MapResult::Unaligned => { amd64_refuse(bs"unaligned"); }
+        Amd64MapResult::OutsideKernel => { amd64_refuse(bs"outside"); }
+        Amd64MapResult::BadPhysical => { amd64_refuse(bs"bad frame"); }
+        Amd64MapResult::AlreadyMapped => { amd64_refuse(bs"mapped twice"); }
+        Amd64MapResult::OutOfTables => { amd64_refuse(bs"out of tables"); }
+        Amd64MapResult::ForeignTable => { amd64_refuse(bs"foreign table"); }
+    }
+}
+
+// Map [start, end) of the image to where it was loaded.
+fn amd64_map_image(tables: &mut Amd64PageTables, start: usize, end: usize,
+                   image_base: usize, load_physical: usize,
+                   kind: Amd64PageKind) {
+    if (start == end) { return; }
+    amd64_map(tables, start, start - image_base + load_physical, end - start,
+              kind);
+}
+
+// The image, W^X and with no mapping of the guard pages, and the page of the
+// local APIC's registers, uncached. The tables keep their own physical
+// address, so the region goes through.
+fn amd64_build_tables(memory: sink region(Amd64PageTables)[b, 1],
+                      layout: &Amd64ImageLayout, load_physical: usize,
+                      lapic_physical: usize)
+        -> region(Amd64PageTables)[b, 1] {
+    let tables: &mut Amd64PageTables = region_at(memory, 0);
+    let physical: u64 =
+        ((tables as usize) - layout.image_base + load_physical) as u64;
+    amd64_pt_init(tables, physical);
+    let base: usize = layout.image_base;
+    amd64_map_image(tables, layout.text_start,
+                    layout.text_end, base, load_physical,
+                    Amd64PageKind::KernelText);
+    amd64_map_image(tables, layout.rodata_start,
+                    layout.rodata_end, base, load_physical,
+                    Amd64PageKind::KernelRodata);
+    amd64_map_image(tables, layout.data_start,
+                    layout.boot_stack_guard, base, load_physical,
+                    Amd64PageKind::KernelData);
+    amd64_map_image(tables, layout.boot_stack_guard + 4096,
+                    layout.nmi_stack_guard, base, load_physical,
+                    Amd64PageKind::KernelData);
+    amd64_map_image(tables, layout.nmi_stack_guard + 4096,
+                    layout.double_fault_stack_guard, base, load_physical,
+                    Amd64PageKind::KernelData);
+    amd64_map_image(tables, layout.double_fault_stack_guard + 4096,
+                    layout.image_end, base, load_physical,
+                    Amd64PageKind::KernelData);
+    amd64_map(tables, AMD64_LAPIC_ADDRESS, lapic_physical, AMD64_LAPIC_BYTES,
+              Amd64PageKind::Device);
+    return memory;
+}
+
+// The boot CPU, once, before CR3 names the tables. Returns what CR3 takes.
+fn amd64_make_tables(layout: &Amd64ImageLayout, load_physical: usize,
+                     lapic_physical: usize) -> u64 {
+    let RegionOf(Amd64PageTables)::Taken(memory) =
+        region_of(amd64_kernel_tables)
+    else {
+        RegionOf(Amd64PageTables)::Gone => {
+            amd64_refuse_claimed();
+            return 0;
+        }
+    };
+    let built =
+        amd64_build_tables(memory, layout, load_physical, lapic_physical);
+    let root: u64 = amd64_pt_root(region_at(built, 0));
+    region_release(built);
+    return root;
+}

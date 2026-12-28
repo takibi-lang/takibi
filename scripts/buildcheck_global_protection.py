@@ -4,8 +4,8 @@
 
 The compiler itself refuses a `let mut` global whose type shows no protection,
 and a `scratch` one without `owned_by` (docs/GLOBAL_PROTECTION.md). This check reads
-the `--facts globals.tsv` tables of both arm64 kernels and every riscv32 root
-(#2418) and refuses what is left:
+the `--facts globals.tsv` tables of both arm64 kernels, every riscv32 root
+(#2418) and the AMD64 boot image (#2785) and refuses what is left:
 
 - a production global that the compiler accepted only because every use of it
   is inside `unsafe`, and that is not in UNSAFE_FORM below. The compiler takes
@@ -24,6 +24,8 @@ trust-ledger category `unprotected_globals` (scripts/check_trust_ledger.py).
 
   buildcheck_global_protection.py TABLE...   (GLOBAL_PROTECTION_TABLES, Makefile)
   buildcheck_global_protection.py --summary TABLE...   counts per class
+  buildcheck_global_protection.py --control-amd64 TABLE...
+      a boot global of the AMD64 image with its class taken away is refused
 """
 
 import collections
@@ -42,6 +44,7 @@ UNSAFE_FORM = {
     # decision, 2026-12-24). boot_root_problems holds its boundary.
     ("kernel/mm/boot_root_storage.tkb", "address_space_backing_root0"),
 }
+AMD64_BOOT = "kernel/arch/amd64/boot/"
 FORMAT = 4
 USES_MARK = "# uses"
 USE_COLUMNS = ("file", "line", "name", "kind", "function")
@@ -292,14 +295,53 @@ def summary(found):
     return ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
 
 
+def amd64_control(tables):
+    """(refusals seen, why a boot global of the AMD64 image without a class passes)
+
+    TABLES are the check's own inputs, as (origin, text): a build that no
+    longer hands it the boot image's table fails here (GitHub issue #2785).
+    The plant takes the class from one of that image's boot globals.
+    """
+    boot = [(index, row) for index, (origin, text) in enumerate(tables)
+            for row in parse_table(text, origin)
+            if row["file"].startswith(AMD64_BOOT) and not unprotected(row)]
+    if not boot:
+        return 0, ["no protected global of the AMD64 boot image among the inputs"]
+    index, row = boot[0]
+    origin, text = tables[index]
+    cells = [row[column] for column in COLUMNS]
+    old = "\t".join(cells) + "\n"
+    new = "\t".join(cells[:-1] + ["none"]) + "\n"
+    planted = list(tables)
+    planted[index] = (origin, text.replace(old, new, 1))
+    added = set(check(globals_of(planted))) - set(check(globals_of(tables)))
+    seen = [error for error in added if f"global '{row['name']}: " in error
+            and "states no protection" in error]
+    if len(added) == 1 and len(seen) == 1:
+        return len(seen), []
+    return 0, [f"{row['name']} without its class gave {sorted(added)}"]
+
+
 def main(argv):
     show = "--summary" in argv
+    plant = argv[:1] == ["--control-amd64"]
+    if plant:
+        argv = argv[1:]
     paths = [arg for arg in argv if arg != "--summary"]
     if not paths or any(path.startswith("--") for path in paths):
         print(__doc__, file=sys.stderr)
         return 2
     try:
         tables = [(p, pathlib.Path(p).read_text(encoding="utf-8")) for p in paths]
+        if plant:
+            refusals, problems = amd64_control(tables)
+            for problem in problems:
+                print(f"FAIL global-protection-control-amd64: {problem}", file=sys.stderr)
+            if not problems:
+                report_pass("global-protection-control-amd64",
+                            "an AMD64 boot global without its class is refused",
+                            refused=refusals)
+            return 1 if problems else 0
         found = globals_of(tables)
         if show:
             print(summary(found))

@@ -3159,14 +3159,15 @@ $(RISCV32_FACTS_STAMP): $(TAKIBI) $(wildcard scripts/run_riscv32_*_qemutest.py) 
 
 ## What the compiler does not judge about the kernels' globals, from their
 ## globals.tsv facts (GitHub issues #1012, #2138, docs/GLOBAL_PROTECTION.md):
-## which one may exist only inside `unsafe`, and that one's boundary. The unread
-## globals are judged on the AMD64 boot image too; docs/BUILD_CHECKS.md, "The
-## AMD64 boot image", says why the other script is not.
-GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv $(RISCV32_GLOBAL_TABLES)
+## which one may exist only inside `unsafe`, and that one's boundary. The AMD64
+## boot image is one of the tables (#2785); the control takes a class from one
+## of its globals.
+GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv $(KERNEL_AMD64_BOOT_O).facts/globals.tsv $(RISCV32_GLOBAL_TABLES)
 GLOBAL_PROTECTION_STAMP  = $(KERNEL_DIR)/build/global_protection.ok
 $(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_AMD64_BOOT_O) $(RISCV32_FACTS_STAMP) $(wildcard kernel/arch/riscv/*/*.S kernel/tests/riscv32_core/*.S) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
+	python3 scripts/buildcheck_global_protection.py --control-amd64 $(GLOBAL_PROTECTION_TABLES)
 	python3 scripts/buildcheck_global_protection.py $(GLOBAL_PROTECTION_TABLES)
-	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES) $(KERNEL_AMD64_BOOT_O).facts/globals.tsv
+	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES)
 	@touch $@
 
 .PHONY: _model-map-restamp model-map-restamp
@@ -3177,8 +3178,8 @@ model-map-restamp: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _model-map-restamp
 
 ## GitHub issue #1860 (decision B, stage 1): every name a kernel file uses
-## from outside its transitive `use` closure, from both kernels'
-## useclosure.tsv facts, against the shrink-only
+## from outside its transitive `use` closure, from both kernels' and the AMD64
+## boot image's useclosure.tsv facts (#2785), against the shrink-only
 ## scripts/use_closure_inventory.tsv.
 ## Stage 2 adds the EL0 test payloads (their own `use` closures).
 USE_CLOSURE_OBJS = $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) \
@@ -3207,9 +3208,11 @@ USE_CLOSURE_OBJS = $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) \
 	$(KERNEL_TERMINAL_O) \
 	$(KERNEL_SESSION_O)
 USE_CLOSURE_STAMP = $(KERNEL_DIR)/build/use_closure.ok
-$(USE_CLOSURE_STAMP): $(USE_CLOSURE_OBJS) scripts/buildcheck_use_closure.py scripts/use_closure_inventory.tsv
+USE_CLOSURE_TABLES = $(addsuffix .facts/useclosure.tsv,$(USE_CLOSURE_OBJS) $(KERNEL_AMD64_BOOT_O))
+$(USE_CLOSURE_STAMP): $(USE_CLOSURE_OBJS) $(KERNEL_AMD64_BOOT_O) scripts/buildcheck_use_closure.py scripts/use_closure_inventory.tsv
 	python3 scripts/buildcheck_use_closure.py --control
-	python3 scripts/buildcheck_use_closure.py $(addsuffix .facts/useclosure.tsv,$(USE_CLOSURE_OBJS))
+	python3 scripts/buildcheck_use_closure.py --control-amd64 $(USE_CLOSURE_TABLES)
+	python3 scripts/buildcheck_use_closure.py $(USE_CLOSURE_TABLES)
 	@touch $@
 
 ## GitHub issue #2133: every function of both kernels, of their production
@@ -4306,6 +4309,7 @@ KERNEL_AMD64_BOOT_EFI := $(KERNEL_AMD64_BUILD_DIR)/takibi.efi
 KERNEL_UNUSED_CHECKED_AMD64 := \
 	kernel/arch/amd64/boot/main.tkb \
 	kernel/arch/amd64/boot/fault.tkb \
+	kernel/arch/amd64/boot/tables.tkb \
 	kernel/arch/amd64/boot/clock.tkb \
 	kernel/arch/amd64/kernel/com1.tkb \
 	kernel/arch/amd64/kernel/descriptors.tkb \
