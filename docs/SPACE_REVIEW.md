@@ -4234,3 +4234,30 @@ expressions (the ucontext, the FPSIMD record's size, FPSR, FPCR and vector
 words), so that the user ABI check compares them. Linked on QEMU and RPi5,
 `kernel.elf` and `kernel-production.elf` are byte-identical to the images of
 the commit before. Nothing else in the change is in a kernel image.
+
+## 2026-12-28 #2671: the first linked AMD64 boot image
+
+This is the measurement that the last review asked for. `make
+amd64-boot-image` links `kernel/build/amd64/takibi.efi`, 24576 bytes, which
+has never run. `llvm-size` of its `kernel.elf`: text 16 KiB, read-only data
+4 KiB, data 0, BSS 648 KiB. The BSS, from `llvm-nm`:
+
+| Storage | KiB | Needed after the boot |
+| --- | --- | --- |
+| kernel page tables (`amd64_kernel_tables`, 64 pages and the count) | 260 | yes |
+| first mapping's tables (`efi_entry.S`) | 140 | no |
+| boot stack and its guard page | 132 | yes, until a task stack replaces it |
+| firmware memory map buffer | 64 | until a page allocator has read it |
+| NMI and double fault stacks with their guard pages | 40 | yes |
+| GDT, TSS, IDT and their pointers | 8 | yes |
+| firmware call variables | 4 | no |
+
+Assessment: adopted. Page tables are 400 KiB of the 648. The first mapping's
+tables and the firmware call variables (144 KiB) are dead once the kernel's
+tables are loaded, and the memory map buffer (64 KiB) after a page allocator
+has read it. Returning them needs that allocator, which AMD64 does not have,
+so nothing is built now. Against join-final (7ddb0adf2),
+`scripts/space_delta.py`: text, data, BSS and `usable_ram_start` of both
+linked arm64 test kernels are unchanged, and both production images are
+byte-identical. riscv32 images not measured; no riscv32 target names these
+files.
