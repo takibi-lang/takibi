@@ -4677,3 +4677,23 @@ Assessment: adopted. The APIC's page is at the address a PC gives it, so the
 two table pages are the price of one far mapping; the next device mappings
 can share the directory. No size is changed before AMD64 has a page
 allocator. No arm64 or riscv source changes.
+
+## 2026-12-28 #2710: the AMD64 system call entry (reuse)
+
+Evidence is reused from the reviews of #2699 and before: the issue adds no
+storage and no allocation. It was checked against `bce6e15cc`, the commit it
+starts on.
+
+- `python3 scripts/space_delta.py bce6e15cc`: both arm64 production images
+  (`kernel-production.elf`, QEMU and RPi5) are byte-identical, and text, data,
+  BSS and `usable_ram_start` of both `kernel.elf` are unchanged.
+- The loaded bytes of the AMD64 boot image (`llvm-objcopy -O binary` of
+  `kernel/build/amd64/kernel.elf`) are identical: 24576 bytes of text and
+  663552 bytes of BSS on both sides, although the compiler's AMD64 exception
+  entry lowering was split in two functions.
+- `kernel/arch/amd64/kernel/syscall.tkb` is linked by no kernel. Its slot is
+  two words for each CPU when a kernel declares one.
+
+Assessment: nothing to adopt. A kernel that takes system calls will add the
+slot, one entry of code and a kernel stack for each thread; that is measured
+when AMD64 has a context switch.
