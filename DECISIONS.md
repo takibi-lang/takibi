@@ -1375,3 +1375,9 @@ condition below applies, and reports the land afterwards.
   stays unchecked, and its `unsafe` asserts that the bytes were written.
   Rejected: naming slices and arrays as unchecked (B), and waiting for #2363
   (C). [active] #2564 #2363
+- 2026-12-28 #2803 the preempt word and the stop on AMD64 (maintainer, option A
+  for both): an instruction built-in does each whole step from rsp to the
+  stack's preempt word, as `sti_hlt` is one row, and the `nmi` mask rule skips
+  a function that declares `kernel_stop`, while an unmask stays refused.
+  Rejected: a `read_rsp` built-in with a raw access of the word, an assembly
+  leaf, and a trusted declaration for the stop. [active] #2803 #2703

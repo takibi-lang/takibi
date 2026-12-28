@@ -3431,8 +3431,14 @@ whatever its effect row says. So does a call of an `extern fn` without an
 effect row; a row, `!{}` included, is trusted. A function value that the
 handler only stores or passes on is not a call.
 
-Nor may the graph contain a call that may unmask interrupts (GitHub issue
-#2560): `msr_daifclr_irq`, `csrsi_sstatus_sie`, a whole write of the RISC-V
+A function that declares `kernel_stop` is not counted, nor is a mask that the
+graph reaches only through it (GitHub issue #2803): the machine does nothing
+after the call, so no code sees that mask. This is what lets an `nmi` handler
+reach an invariant stop that masks before it halts. A function that does not
+return and does not declare `kernel_stop` is counted as any other.
+
+Nor may the graph contain a call that may unmask interrupts, on the way to a
+`kernel_stop` function too (GitHub issue #2560): `msr_daifclr_irq`, `csrsi_sstatus_sie`, a whole write of the RISC-V
 `sstatus` or `sie`, the AMD64 `sti_irq`, `sti_hlt`, `write_rflags` or
 `write_cr8`, or a function that declares `restores_saved_irq`. An
 ordinary interrupt would run on top of the section that the handler

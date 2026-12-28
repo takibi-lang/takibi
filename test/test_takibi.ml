@@ -27402,6 +27402,40 @@ fn hidden_witnessed() -> usize {
           "unsafe { back2560(1); }", "back2560"];
        expect_ok (program "nmi" "") ()));
 
+  (* GitHub issue #2803: a stop of the kernel may mask under an nmi root,
+     since nothing goes on after it. *)
+  Alcotest.test_case "issue #2803: a mask on the way to a kernel_stop is allowed under nmi" `Quick
+    (fun () -> with_codegen_target "x86_64-unknown-none-elf" (fun () ->
+       let base =
+         "fn halt2803() !{noreturn, kernel_stop} { while (true) { cli_hlt(); } }
+          fn stop2803() !{noreturn, kernel_stop} { cli_irq(); halt2803(); }
+          extern fn asm2803() !{noreturn, kernel_stop, masks_irq};
+          fn mask2803() { cli_irq(); }
+          fn leave2803() !{noreturn} { cli_irq(); while (true) {} }
+          fn wake2803() !{noreturn, kernel_stop} {
+            while (true) { sti_hlt(); } }
+          " in
+       let program body = base ^ "fn helper2803(c: bool) { " ^ body ^ " }
+                                  fn root2803() !{nmi} { helper2803(true); }" in
+       List.iter (fun body -> expect_ok (program body) ())
+         ["if (c) { stop2803(); }"; "if (c) { halt2803(); }";
+          "if (c) { unsafe { asm2803(); } }"];
+       (* The handler may be the stop itself. *)
+       expect_ok (base ^ "fn root2803() !{nmi, noreturn, kernel_stop} {
+                            cli_irq(); halt2803(); }") ();
+       (* A mask beside the stop is still refused, and the path names it. *)
+       expect_type_error
+         "may mask interrupts via root2803 -> helper2803 -> mask2803 -> cli_irq"
+         (program "if (c) { stop2803(); } mask2803();") ();
+       (* So is one in a function that does not return and is no stop. *)
+       expect_type_error
+         "may mask interrupts via root2803 -> helper2803 -> leave2803 -> cli_irq"
+         (program "if (c) { leave2803(); }") ();
+       (* An unmask on the way to a stop is still refused. *)
+       expect_type_error
+         "may unmask interrupts via root2803 -> helper2803 -> wake2803 -> sti_hlt"
+         (program "if (c) { wake2803(); }") ()));
+
   (* A whole write may do either; the mask is named first. *)
   Alcotest.test_case "issues #2228, #2560: the RISC-V mask instructions in an nmi root" `Quick
     (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->

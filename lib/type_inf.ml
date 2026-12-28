@@ -19257,14 +19257,17 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         StringSet.add key found
     | _ -> found
   ) declared_effects StringSet.empty in
-  let close_property seed direct_property =
+  (* [cut]: functions that the closure never adds. *)
+  let close_property ?(cut = StringSet.empty) seed direct_property =
     let rec loop current =
       let next = StringMap.fold
         (fun caller (callees, direct_effects, _, indirect_effects,
                      direct_unsafe, unknown_indirect) acc ->
-        if direct_property direct_effects indirect_effects direct_unsafe
-             unknown_indirect
-           || StringSet.exists (fun callee -> StringSet.mem callee acc) callees
+        if not (StringSet.mem caller cut)
+           && (direct_property direct_effects indirect_effects direct_unsafe
+                 unknown_indirect
+               || StringSet.exists (fun callee -> StringSet.mem callee acc)
+                    callees)
         then StringSet.add caller acc
         else acc
       ) effect_summaries current in
@@ -19279,8 +19282,24 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       (fun direct indirect _ _ ->
         StringSet.mem eff direct || StringSet.mem eff indirect))
   ) (compositional_effects
-     @ [Effect_rules.any_lock_class; Effect_rules.masks_irq_annotation;
-        Effect_rules.may_unmask]) in
+     @ [Effect_rules.any_lock_class; Effect_rules.may_unmask]) in
+  (* GitHub issue #2803 (maintainer): a mask on the way to a stop of the
+     kernel is seen by nothing, since no flow goes on after it. So a
+     `kernel_stop` function never counts as one that may mask, and neither
+     does a caller only through it. An unmask on the way still counts: an
+     interrupt would run on the section that the caller was on. *)
+  let stops = StringMap.fold (fun key effects stops ->
+    match effects with
+    | Some effects when List.mem "kernel_stop" effects -> StringSet.add key stops
+    | _ -> stops
+  ) declared_effects StringSet.empty in
+  let masks =
+    let word = Effect_rules.masks_irq_annotation in
+    close_property ~cut:stops (StringSet.diff (explicit_effect word) stops)
+      (fun direct indirect _ _ ->
+        StringSet.mem word direct || StringSet.mem word indirect) in
+  let closed_effects =
+    (Effect_rules.masks_irq_annotation, masks) :: closed_effects in
   let closed_effect eff = List.assoc eff closed_effects in
   (* GitHub issue #2137: the functions that reach unsafe code, derived from
      the bodies. A call through a value counts once any function that is used

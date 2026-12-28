@@ -67,9 +67,8 @@ fn amd64_cpu_block_address(cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     return amd64_cpu_blocks_address() + cpu * AMD64_CPU_BLOCK_BYTES;
 }
 
-// Not by the invariant stop: that one masks, and the compiler refuses a mask
-// under an `nmi` root, which may ask cpu_id. A CPU that cannot be named spins:
-// every AMD64 halt instruction masks or unmasks.
+// A CPU that cannot be named spins: this stop changes no mask and halts no
+// CPU.
 private fn amd64_cpu_unknown() !{noreturn, kernel_stop} {
     com1_print(bs"takibi amd64: the GS base names no CPU block\r\n");
     while (true) {}
