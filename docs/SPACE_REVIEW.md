@@ -4261,3 +4261,17 @@ so nothing is built now. Against join-final (7ddb0adf2),
 linked arm64 test kernels are unchanged, and both production images are
 byte-identical. riscv32 images not measured; no riscv32 target names these
 files.
+
+## AMD64 interrupt line review (#2763)
+
+Measured 2026-12-28 against the base 7ddb0adf2: both arm64 kernels built at
+the base and at the change in the same worktree path, and every linked image
+and object under `kernel/build/qemu` and `kernel/build/rpi5` compared by
+sha256. All 101 are identical, with `main.o` and the kernels rebuilt: text,
+data, BSS, stack depths and `usable_ram_start` do not change. riscv32 images
+were not measured; no riscv32 target names these files. No kernel target
+compiles `kernel/arch/amd64/kernel/irq_line.tkb`. Compiled alone for x86-64 it
+holds 416 bytes of BSS: 272 for the I/O APICs, which the platform's own
+storage held before, and 144 for two message lines, four cores' APIC ids and
+the route claim. No pool, stack, allocation class or lifetime changes on any
+built image. Adopted.
