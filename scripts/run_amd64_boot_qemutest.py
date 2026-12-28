@@ -4,7 +4,7 @@
 #2699), what it reads of the firmware's data (#2796, #2672) and which PCI
 functions it finds (#2701).
 
-    run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi>
+    run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi> -- <compiler> ...
 
 The image is EFI/BOOT/BOOTX64.EFI on a FAT disk that QEMU makes from a
 directory, so the firmware starts it as it would from a removable medium.
@@ -31,7 +31,11 @@ followed in the guest's physical memory through the monitor
 
 The first guest also checks interrupt_wait and interrupt_notify (GitHub
 #2700, boot/event_check.tkb): judge_boot wants the PASS line of each case, and
-a wait that loses the pending interrupt hangs until TIMEOUT_SECONDS.
+a wait that loses the pending interrupt hangs until TIMEOUT_SECONDS. That each
+case can fail is shown by one more guest for each plant of amd64_boot_plants
+(#2809), built with the command after "--", the image's compile command by an
+absolute path: the planted image's case prints FAIL, or the CPU stays halted
+in it.
 
 The second guest runs the image with one instruction replaced: the store to
 the guard page becomes a load of the stack pointer with an address in that
@@ -67,8 +71,10 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
+import amd64_boot_plants
 from qemu_vcpu_lease import QEMU, lease
 from qmp_wire import qmp_reply
 
@@ -78,6 +84,9 @@ VARIABLES = Path("/usr/share/OVMF/OVMF_VARS_4M.fd")
 TIMEOUT_SECONDS = 60
 # What a second report after "halted" would take to appear.
 SETTLE_SECONDS = 0.5
+# After the last line before a planted hang. The case that follows it takes one
+# tick (16 ms) when it does not hang.
+HANG_SECONDS = 3
 PAGE = 0x1000
 FIRST_LINE = "takibi amd64: entered"
 LAST_LINE = "takibi amd64: halted"
@@ -95,12 +104,11 @@ BOOT_LINES = [re.compile(pattern) for pattern in (
     TIMING_LINE,
     r"takibi amd64: (\d+) ticks, clock (\d+) ns, TSC (\d+) ns",
     # The event wait (#2700), one line for each case of boot/event_check.tkb.
-    "takibi amd64: PASS event wait: notified before",
-    "takibi amd64: PASS event wait: asleep until an interrupt",
-    "takibi amd64: PASS event wait: interrupted before",
-    "takibi amd64: PASS event wait: pending at sti_hlt",
+    *(f"takibi amd64: PASS event wait: {case}"
+      for case in amd64_boot_plants.CASES),
     "takibi amd64: writing to a guard page",
 )]
+EVENT_LINE = "takibi amd64: PASS event wait: "
 TIMING_REPORT = BOOT_LINES[7]
 TICK_NS = 15625000
 # QEMU's local APIC timer counts at 1 GHz, divided by 16.
@@ -866,6 +874,13 @@ class Guest:
             time.sleep(0.005)
         time.sleep(SETTLE_SECONDS)
 
+    def await_line(self, line: str) -> None:
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        while (line + "\r\n").encode() not in self.serial():
+            if self.process.poll() is not None or time.monotonic() > deadline:
+                raise LaneError(f"no {line!r}: {our_lines(self.serial())}")
+            time.sleep(0.005)
+
     def command(self, name: str, **arguments: str) -> object:
         if self.stream is None:
             connection = socket.socket(socket.AF_UNIX)
@@ -991,11 +1006,71 @@ def run_command_line(work: Path, image: bytes, sym: dict[str, int],
         guest.stop()
 
 
+def event_results(lines: list[str]) -> list[str]:
+    """The lines of the event wait cases among LINES."""
+    return [line for line in lines
+            if re.fullmatch("takibi amd64: (PASS|FAIL) event wait: .*", line)]
+
+
+def judge_planted_hang(guest: "Guest", plant: amd64_boot_plants.Plant,
+                       sym: dict[str, int]) -> None:
+    """The cases before PLANT's passed, and the CPU is halted, with
+    interrupts unmasked, in the check."""
+    wanted = [EVENT_LINE + case for case in amd64_boot_plants.CASES[
+        :amd64_boot_plants.CASES.index(plant.case)]]
+    guest.await_line(wanted[-1])
+    time.sleep(HANG_SECONDS)
+    lines = our_lines(guest.serial())
+    if event_results(lines) != wanted or lines[-1] != wanted[-1]:
+        raise LaneError(f"the planted image did not stop in "
+                        f"{plant.case!r}: {lines}")
+    registers = guest.monitor("info registers")
+    low = sym["amd64_event_check"]
+    high = min(value for value in sym.values() if value > low)
+    if register(registers, "HLT") != 1 or not register(registers, "RFL") \
+            & 0x200 or not low <= register(registers, "RIP") < high:
+        raise LaneError(f"the planted image is not halted in "
+                        f"amd64_event_check: {registers}")
+
+
+def judge_planted_failure(guest: "Guest", plant: amd64_boot_plants.Plant,
+                          sym: dict[str, int]) -> None:
+    """The boot ends, PLANT's case and no other printed FAIL, and judge_boot
+    refuses that."""
+    guest.await_reports(1)
+    wanted = [EVENT_LINE + case if case != plant.case
+              else f"takibi amd64: FAIL event wait: {case}"
+              for case in amd64_boot_plants.CASES]
+    found = event_results(our_lines(guest.serial()))
+    if found != wanted:
+        raise LaneError(f"the planted image printed {found}, not {wanted}")
+    if judge_boot(guest.serial(), sym) is None:
+        raise LaneError("the boot judge passed a failed case")
+
+
+def run_plant(work: Path, plant: amd64_boot_plants.Plant, entry_object: Path,
+              compiler: list[str], log: Path) -> None:
+    try:
+        elf, efi = amd64_boot_plants.build(plant, work, entry_object, compiler)
+    except ValueError as error:
+        raise LaneError(str(error)) from error
+    sym = symbols(str(elf))
+    guest = Guest(work, efi.read_bytes(), log)
+    try:
+        judge = judge_planted_hang if plant.hangs else judge_planted_failure
+        judge(guest, plant, sym)
+    finally:
+        guest.stop()
+    print(f"amd64-boot-qemu: plant {plant.name} refused by the case "
+          f"{plant.case!r}")
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print("usage: run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi>",
-              file=sys.stderr)
+    if len(argv) < 5 or argv[3] != "--":
+        print("usage: run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi> "
+              "-- <compiler> ...", file=sys.stderr)
         return 2
+    compiler = argv[4:]
     lease(COMMAND_LINE_CPUS)
     missing = [str(path) for path in (FIRMWARE, VARIABLES)
                if not path.is_file()]
@@ -1006,12 +1081,19 @@ def main(argv: list[str]) -> int:
     sym = symbols(argv[1])
     image = Path(argv[2]).read_bytes()
     logs = Path(argv[2]).parent
-    for name, run in (("boot", run_boot), ("overflow", run_overflow),
-                      ("command-line", run_command_line)):
+    guests = [(name, partial(run, image=image, sym=sym))
+              for name, run in (("boot", run_boot), ("overflow", run_overflow),
+                                ("command-line", run_command_line))]
+    guests += [(f"plant-{plant.name}",
+                partial(run_plant, plant=plant,
+                        entry_object=(logs / "efi_entry.o").resolve(),
+                        compiler=compiler))
+               for plant in amd64_boot_plants.PLANTS]
+    for name, run in guests:
         log = logs / f"qemu-{name}.serial.log"
         with tempfile.TemporaryDirectory(prefix="takibi-amd64-") as work:
             try:
-                run(Path(work), image, sym, log)
+                run(Path(work), log=log)
             except (LaneError, OSError) as error:
                 print(f"FAIL amd64-boot-qemu: {name} guest: {error} "
                       f"(serial log {log})", file=sys.stderr)
@@ -1020,8 +1102,9 @@ def main(argv: list[str]) -> int:
           "tables of q35 with 1 and 4 CPUs, the PCI functions and BARs against "
           "QEMU's list with MSI-X set in virtio ones, timer ticks and the "
           "clock against the TSC and the host, deliberate fault, page tables and "
-          "control registers, NMI, and a planted stack overflow reported as a "
-          "double fault and refused as a boot")
+          "control registers, NMI, a planted stack overflow reported as a "
+          "double fault and refused as a boot, and each event wait case "
+          "refusing its planted defect")
     return 0
 
 

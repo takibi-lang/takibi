@@ -150,7 +150,8 @@ of 2.2, not a replacement: harts without it use 2.2 unchanged.
 event word, set by a notify and by every trap return. The sleeping mask, its
 fences and the IPI are for a second CPU, which AMD64 does not start yet; the
 model's "remote" runs cover them. The AMD64 boot image checks the wait
-(`make amd64-boot-qemu`).
+(`make amd64-boot-qemu`), and the same target shows that each of its cases
+refuses a planted defect.
 
 ## 4. What the RISC-V arch layer must provide
 
