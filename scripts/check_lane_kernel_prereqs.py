@@ -29,9 +29,9 @@ $(MAKE_PID), so an unlocked file goal still cannot share one with a lane.
 
 GitHub issue #2790: make expands a rule's targets and prerequisites when it
 reads the rule, so a variable the Makefile defines further down is empty there
-and the prerequisite is silently missing. The AMD64 object of the frame API,
-IR coverage and unread global stamps, and the debug object that #1210 added to
-_kernelbuild-qemu, were missing that way. No rule names such a variable.
+and the prerequisite is silently missing. The AMD64 object of the frame API
+stamp, and the debug object that #1210 added to _kernelbuild-qemu, were
+missing that way. No rule names such a variable.
 
 Exit code only (0 = pass, 1 = fail).
 """
