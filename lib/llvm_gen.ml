@@ -9808,19 +9808,46 @@ let amd64_general_registers =
 let amd64_stub_words =
   ["vector"; "error_code"; "rip"; "cs"; "rflags"; "rsp"; "ss"]
 
+(* GitHub issue #2761: the vectors that can arrive in ring 0 while the GS base
+   is the program's, where the saved cs does not tell whose it is. That state
+   lasts from `syscall`, or from a trap out of ring 3, to the entry's swapgs,
+   and from the restore's swapgs to its iretq. Interrupts are masked in both,
+   so what arrives is what IF does not mask -- debug (1), NMI (2), machine
+   check (18) and a double fault (8) -- and what the iretq itself raises: #NP
+   (11), #SS (12) and #GP (13). *)
+let amd64_gs_unknown_vectors = [1; 2; 8; 11; 12; 13; 18]
+
+(* How an entry learns whose GS base it starts with. *)
+type amd64_entry_gs =
+  | Gs_by_cs
+      (* Ring 3 has the program's and ring 0 the kernel's. *)
+  | Gs_by_base
+      (* In ring 0 the GS base itself is read, as Linux's paranoid entry does
+         without FSGSBASE: the kernel's is in the kernel half (bit 63 set) and
+         a program's never is. %ebx, which dispatch and the hook preserve,
+         keeps whether this swapped, for the return to ring 0. *)
+  | Gs_swapped
+      (* The system call entry has swapped it already. *)
+
+let amd64_msr_gs_base = 0xc0000101
+
 (* Restore from the frame at rsp, with the interrupt flag clear. The CPU reads
    its five words from a place of its own, so they are pushed below the frame
    in iretq's order; every later offset moves by the 40 bytes pushed. swapgs
-   runs on a return to user mode only: the low two bits of the cs returned to
-   are not zero there. *)
-let emit_amd64_exception_restore name off =
+   runs on a return to user mode, where the low two bits of the cs returned to
+   are not zero, and after [Gs_by_base] swapped for ring 0, on the return that
+   gives the program's GS base back. The registers are loaded between the test
+   and the jump: a mov leaves the flags. *)
+let emit_amd64_exception_restore label off ~swap_in_ebx =
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   List.iteri (fun pushed word -> a "\tpushq %d(%%rsp)\n" (off word + 8 * pushed))
     ["ss"; "rsp"; "rflags"; "cs"; "rip"];
+  if swap_in_ebx then
+    a "\tmovq 8(%%rsp), %%rax\n\tandl $3, %%eax\n\torl %%ebx, %%eax\n";
   List.iter (fun reg -> a "\tmovq %d(%%rsp), %%%s\n" (off reg + 40) reg)
     amd64_general_registers;
-  a "\ttestb $3, 8(%%rsp)\n\tjz .L%s_to_kernel\n\tswapgs\n.L%s_to_kernel:\n\tiretq\n"
-    name name
+  if not swap_in_ebx then a "\ttestb $3, 8(%%rsp)\n";
+  a "\tjz .L%s_to_kernel\n\tswapgs\n.L%s_to_kernel:\n\tiretq\n" label label
 
 (* The after_switch hook, with rsp at the frame about to be restored. cli
    again: the restore's mask does not depend on what the hook reaches. *)
@@ -9829,13 +9856,13 @@ let emit_amd64_after_switch after_switch =
     "\tmovq %%rsp, %%rdi\n\tcall %s\n\tcli\n" hook) after_switch
 
 (* The code after the seven words are on the kernel stack, which a trap and
-   a system call share. A trap swaps GS only when it came from user mode; the
-   system call entry has swapped it already.
+   a system call share. [gs] says how it finds the kernel's GS base, and
+   [label] starts its local labels.
 
    The stack: rsp was 16-byte aligned before the seven words, so the
    allocation is the frame plus 8 and dispatch is called on an aligned stack
    with the frame at rsp. *)
-let emit_amd64_entry_body name (off, total) dispatch after_switch ~test_cs =
+let emit_amd64_entry_body label (off, total) dispatch after_switch ~gs =
   let allocation = total + 8 in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   (* A trap leaves DF and AC as the interrupted code had them: compiled code
@@ -9850,10 +9877,18 @@ let emit_amd64_entry_body name (off, total) dispatch after_switch ~test_cs =
       | [] -> raise (Error (Printf.sprintf "BUG: '%s' is no stub word" word))
       | w :: rest -> if w = word then i else index (i + 1) rest in
     allocation + 8 * index 0 amd64_stub_words in
-  (* swapgs only when the trap came from user mode. *)
-  if test_cs then
-    a "\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n\tswapgs\n.L%s_from_kernel:\n"
-      (pushed "cs") name name;
+  (match gs with
+   | Gs_by_cs ->
+       a "\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n\tswapgs\n.L%s_from_kernel:\n"
+         (pushed "cs") label label
+   | Gs_by_base ->
+       a "\txorl %%ebx, %%ebx\n\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n"
+         (pushed "cs") label;
+       a "\tswapgs\n\tjmp .L%s_gs_done\n.L%s_from_kernel:\n" label label;
+       a "\tmovl $0x%x, %%ecx\n\trdmsr\n\ttestl %%edx, %%edx\n\tjs .L%s_gs_done\n"
+         amd64_msr_gs_base label;
+       a "\tswapgs\n\tmovl $1, %%ebx\n.L%s_gs_done:\n" label
+   | Gs_swapped -> ());
   List.iter (fun word ->
     a "\tmovq %d(%%rsp), %%rax\n\tmovq %%rax, %d(%%rsp)\n" (pushed word) (off word))
     amd64_stub_words;
@@ -9862,20 +9897,24 @@ let emit_amd64_entry_body name (off, total) dispatch after_switch ~test_cs =
   a "\txorl %%ebp, %%ebp\n\tmovq %%rsp, %%rdi\n\tcall %s\n\tcli\n\tmovq %%rax, %%rsp\n"
     dispatch;
   emit_amd64_after_switch after_switch;
-  emit_amd64_exception_restore name off
+  emit_amd64_exception_restore label off ~swap_in_ebx:(gs = Gs_by_base)
 
 let gen_amd64_exception_entry name frame dispatch after_switch =
   let layout = exception_frame_offsets "exception_entry" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\t.section .text, \"ax\"\n\t.balign %d\n\t.global %s\n%s:\n"
     amd64_stub_bytes name name;
+  let unknown = name ^ "_gs_unknown" in
   for vector = 0 to amd64_vector_count - 1 do
     if not (amd64_vector_has_error_code vector) then a "\tpushq $0\n";
-    a "\tpushq $%d\n\tjmp .L%s_common\n\t.balign %d, 0xcc\n"
-      vector name amd64_stub_bytes
+    a "\tpushq $%d\n\tjmp .L%s_common\n\t.balign %d, 0xcc\n" vector
+      (if List.mem vector amd64_gs_unknown_vectors then unknown else name)
+      amd64_stub_bytes
   done;
   a ".L%s_common:\n" name;
-  emit_amd64_entry_body name layout dispatch after_switch ~test_cs:true
+  emit_amd64_entry_body name layout dispatch after_switch ~gs:Gs_by_cs;
+  a ".L%s_common:\n" unknown;
+  emit_amd64_entry_body unknown layout dispatch after_switch ~gs:Gs_by_base
 
 (* The vector that the frame of a system call holds: no CPU vector. *)
 let amd64_syscall_vector = amd64_vector_count
@@ -9897,7 +9936,7 @@ let gen_amd64_syscall_entry name frame dispatch after_switch cpu user_cs user_ss
   a "\tpushq $%d\n\tpushq %%gs:%d\n\tpushq %%r11\n\tpushq $%d\n\tpushq %%rcx\n"
     user_ss (slot "user_rsp") user_cs;
   a "\tpushq %%rax\n\tpushq $%d\n" amd64_syscall_vector;
-  emit_amd64_entry_body name layout dispatch after_switch ~test_cs:false
+  emit_amd64_entry_body name layout dispatch after_switch ~gs:Gs_swapped
 
 (* Reached by an ordinary call with the frame address in rdi. cli before rsp
    moves to the frame, as on the other targets. *)
@@ -9907,7 +9946,7 @@ let gen_amd64_exception_restore name frame after_switch =
   a "\t.section .text, \"ax\"\n\t.global %s\n%s:\n\tcli\n\tmovq %%rdi, %%rsp\n"
     name name;
   emit_amd64_after_switch after_switch;
-  emit_amd64_exception_restore name off
+  emit_amd64_exception_restore name off ~swap_in_ebx:false
 
 let exception_frame_kind what =
   match Target_info.exception_frame_kind ~what (target_triple !the_module) with

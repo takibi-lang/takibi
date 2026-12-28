@@ -20927,19 +20927,37 @@ let amd64_instructions dump symbol =
              else take ((address, text) :: acc) rest) in
   take [] (skip (String.split_on_char '\n' dump))
 
+(* The vectors that can arrive in ring 0 with the program's GS base (#2761):
+   debug, NMI, double fault, and the #NP, #SS, #GP of an iretq, and machine
+   check. *)
+let amd64_gs_unknown_vectors = [1; 2; 8; 11; 12; 13; 18]
+
 (* The vectors whose stub at [symbol] + 16 * vector is wrong: it must push a
    zero where the CPU pushes no error code, push its vector, and jump to the
-   code after the last stub. The list of vectors with an error code is the
-   CPU's (Intel SDM volume 3; AMD APM volume 2 for 29 and 30). *)
+   code after the last stub -- the vectors above to a second body, which the
+   stub of vector 2 names, and the others to the first. The list of vectors
+   with an error code is the CPU's (Intel SDM volume 3; AMD APM volume 2 for
+   29 and 30). *)
 let amd64_stub_faults instructions =
   let base = fst (List.hd instructions) in
   let common = base + 256 * 16 in
+  let stub_of vector =
+    let at = base + 16 * vector in
+    List.filter_map (fun (address, text) ->
+      if address >= at && address < at + 16 && text <> "int3" then
+        Some (address, text) else None) instructions in
+  let target text =
+    match String.split_on_char ' ' text with
+    | "jmp" :: hex :: _ -> int_of_string hex
+    | _ -> Alcotest.failf "stub of vector 2 ends in %s" text in
+  let unknown = target (snd (List.hd (List.rev (stub_of 2)))) in
+  if unknown = common then
+    Alcotest.fail "the stub of vector 2 goes to the first body";
   List.filter (fun vector ->
     let at = base + 16 * vector in
-    let stub =
-      List.filter_map (fun (address, text) ->
-        if address >= at && address < at + 16 && text <> "int3" then
-          Some (address, text) else None) instructions in
+    let stub = stub_of vector in
+    let body =
+      if List.mem vector amd64_gs_unknown_vectors then unknown else common in
     let pushes =
       (if List.mem vector [8; 10; 11; 12; 13; 14; 17; 21; 29; 30] then []
        else ["pushq $0x0"])
@@ -20949,12 +20967,14 @@ let amd64_stub_faults instructions =
         first <> at
         || List.map snd stub <> pushes @ [jump]
         || not (String.starts_with
-                  ~prefix:(Printf.sprintf "jmp 0x%x " common) jump)
+                  ~prefix:(Printf.sprintf "jmp 0x%x " body) jump)
     | _ -> true) (List.init 256 Fun.id)
 
 (* Jump and call targets depend on where a function lands. *)
 let amd64_without_targets (_, text) =
   if String.starts_with ~prefix:"je " text then "je"
+  else if String.starts_with ~prefix:"js " text then "js"
+  else if String.starts_with ~prefix:"jmp " text then "jmp"
   else if String.starts_with ~prefix:"callq " text then "callq"
   else match String.index_opt text ':' with
     | Some i when String.ends_with ~suffix:"-0x4" text ->
@@ -20969,7 +20989,8 @@ let amd64_without_padding instructions =
        | rest -> rest in
      drop (List.rev instructions))
 
-(* The code after the stubs and the restore, as the frame's offsets say. *)
+(* The two bodies after the stubs and the restore of exception_restore, as
+   the frame's offsets say. *)
 let amd64_frame_code () =
   let offset field =
     let rec index i = function
@@ -20983,27 +21004,43 @@ let amd64_frame_code () =
   (* 22 fields are 176 bytes; 8 more keep the stack aligned after the seven
      words of the CPU and the stub. *)
   let allocation = 184 in
-  let restore =
+  let pushes =
     List.mapi (fun i word -> "pushq " ^ at (offset word + 8 * i))
       ["ss"; "rsp"; "rflags"; "cs"; "rip"]
-    @ List.map (fun r -> "movq " ^ at (offset r + 40) ^ ", %" ^ r) registers
-    @ ["testb $0x3, 0x8(%rsp)"; "je"; "swapgs"; "iretq"] in
-  let entry =
+  and loads =
+    List.map (fun r -> "movq " ^ at (offset r + 40) ^ ", %" ^ r) registers in
+  let restore =
+    pushes @ loads @ ["testb $0x3, 0x8(%rsp)"; "je"; "swapgs"; "iretq"] in
+  (* The second body returns by the cs it goes to or by %ebx, tested before
+     the loads that overwrite %ebx. *)
+  let restore_of_unknown =
+    pushes
+    @ ["movq 0x8(%rsp), %rax"; "andl $0x3, %eax"; "orl %ebx, %eax"]
+    @ loads @ ["je"; "swapgs"; "iretq"] in
+  let saves =
     ["pushq $0x2"; "popfq"; Printf.sprintf "subq $0x%x, %%rsp" allocation]
-    @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers
-    @ ["testb $0x3, " ^ at (allocation + 24); "je"; "swapgs"]
-    @ List.concat (List.mapi (fun i word ->
+    @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers in
+  let by_cs = ["testb $0x3, " ^ at (allocation + 24); "je"; "swapgs"] in
+  (* GitHub issue #2761: from ring 0, IA32_GS_BASE (0xc0000101) says whose
+     the GS base is. *)
+  let by_base =
+    ["xorl %ebx, %ebx"; "testb $0x3, " ^ at (allocation + 24); "je";
+     "swapgs"; "jmp"; "movl $0xc0000101, %ecx # imm = 0xC0000101"; "rdmsr";
+     "testl %edx, %edx"; "js"; "swapgs"; "movl $0x1, %ebx"] in
+  let body =
+    List.concat (List.mapi (fun i word ->
         ["movq " ^ at (allocation + 8 * i) ^ ", %rax";
          "movq %rax, " ^ at (offset word)])
         ["vector"; "error_code"; "rip"; "cs"; "rflags"; "rsp"; "ss"])
     @ ["xorl %ebp, %ebp"; "movq %rsp, %rdi"; "callq";
-       "R_X86_64_PLT32 d-0x4"; "cli"; "movq %rax, %rsp"]
-    @ restore in
+       "R_X86_64_PLT32 d-0x4"; "cli"; "movq %rax, %rsp"] in
+  let entry = saves @ by_cs @ body @ restore in
+  let entry_of_unknown = saves @ by_base @ body @ restore_of_unknown in
   let resume =
     ["cli"; "movq %rdi, %rsp"; "movq %rsp, %rdi"; "callq";
      "R_X86_64_PLT32 hook-0x4"; "cli"]
     @ restore in
-  entry, resume
+  entry, entry_of_unknown, resume
 
 (* GitHub issue #2710: the system call entry. The slot's fields are not in
    the order of the SPEC's text: the offsets come from the declaration. *)
@@ -33617,7 +33654,8 @@ fn check() {
                  when String.starts_with ~prefix:"testb $0x3, 0x" test -> rest
                | first :: rest -> first :: without_test rest
                | [] -> Alcotest.fail "no test of cs in the trap entry" in
-             without_test (fst (amd64_frame_code ())) in
+             let entry, _, _ = amd64_frame_code () in
+             without_test entry in
            Alcotest.(check (list string)) "the system call entry"
              (["swapgs"; "movq %rsp, %gs:0x0"; "movq %gs:0x8, %rsp";
                "pushq $0x1b"; "pushq %gs:0x0"; "pushq %r11"; "pushq $0x23";
@@ -33654,6 +33692,12 @@ fn check() {
                (List.filteri (fun i _ -> i < List.length expected) faults)) in
          planted "no zero for vector 3" "\tpushq $0\n\tpushq $3\n"
            "\tpushq $3\n" [3];
+         planted "vector 18 goes to the body that trusts cs"
+           "\tpushq $18\n\tjmp .Le_gs_unknown_common\n"
+           "\tpushq $18\n\tjmp .Le_common\n" [18];
+         planted "vector 32 goes to the body that reads the GS base"
+           "\tpushq $32\n\tjmp .Le_common\n"
+           "\tpushq $32\n\tjmp .Le_gs_unknown_common\n" [32];
          planted "a zero over the error code of vector 14" "\tpushq $14\n"
            "\tpushq $0\n\tpushq $14\n" [14];
          planted "vector 200 pushes another number" "\tpushq $200\n"
@@ -33664,7 +33708,7 @@ fn check() {
 
   Alcotest.test_case "issue #2698: the AMD64 object saves and restores each frame field at its offset" `Quick
     (fun () ->
-       let entry_code, resume_code = amd64_frame_code () in
+       let entry_code, unknown_code, resume_code = amd64_frame_code () in
        amd64_object ~source:amd64_entry_src ~triple:"x86_64-unknown-none-elf"
          ~frame_pointers:true (fun obj ->
            let text = amd64_dump obj in
@@ -33676,7 +33720,8 @@ fn check() {
            let code instructions =
              List.map amd64_without_targets
                (amd64_without_padding instructions) in
-           Alcotest.(check (list string)) "entry" entry_code (code after_stubs);
+           Alcotest.(check (list string)) "entry" (entry_code @ unknown_code)
+             (code after_stubs);
            Alcotest.(check (list string)) "restore" resume_code
              (code (amd64_instructions text "r"))));
 

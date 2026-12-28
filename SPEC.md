@@ -7294,9 +7294,22 @@ moved across functions.
     aligned to 16 bytes. After `dispatch` it runs `cli` before `rsp` moves
     to the returned frame. With `after_switch`, it calls the hook with the
     new `rsp` and runs `cli` again.
+  - **The GS base of a trap from ring 0** (GitHub issue #2761). Ring 0 has
+    the program's GS base from `syscall`, or from a trap out of ring 3, to the
+    entry's `swapgs`, and from the restore's `swapgs` to its `iretq`, where
+    the saved `cs` says ring 0. Interrupts are masked there, so the vectors
+    that can arrive are 1 (debug), 2 (NMI), 8 (double fault) and 18 (machine
+    check), and 11, 12 and 13 (`#NP`, `#SS`, `#GP`), which the `iretq` itself
+    can raise. The stubs of these seven go to a second entry: from ring 0 it
+    reads `IA32_GS_BASE`, and if bit 63 is clear it runs `swapgs` and keeps
+    that in `rbx` across `dispatch` and the hook. Its return runs `swapgs` if
+    the `cs` returned to is ring 3's or if the entry swapped for ring 0, so a
+    return to ring 0 gives back the GS base that the trap found. This is the
+    rule of Linux's paranoid entry without FSGSBASE. Every other vector, and
+    every vector from ring 3, is judged by the saved `cs` and reads no MSR.
   - The restore pushes `ss`, `rsp`, `rflags`, `cs` and `rip` below the frame,
     reloads the registers, runs `swapgs` if the low two bits of that `cs`
-    are not zero, and executes `iretq`. **The 40 bytes below a frame are
+    are not zero (or as the second entry above says), and executes `iretq`. **The 40 bytes below a frame are
     therefore overwritten** (and, with `after_switch`, the stack of the
     hook): a frame that is resumed, one that `dispatch` returns or that
     `exception_restore` is given, sits on a kernel stack with that room
@@ -7304,14 +7317,22 @@ moved across functions.
     `rsp` at the frame.
   - `exception_restore` takes the frame address in `rdi`, runs `cli` before
     `rsp` moves, calls its `after_switch` the same way, and runs the same
-    restore.
+    restore, judged by the frame's `cs` alone.
   - What the program must hold, and the compiler does not check: the gates
     are interrupt gates; a gate that ring 3 may use by `int` is not one of a
     vector with an error code, since `int` pushes none; no external
-    interrupt is delivered on such a vector; `swapgs` is judged by `cs`
-    alone, which is wrong for a trap that arrives in ring 0 with the user's
-    GS base -- an NMI, debug or machine-check exception between an entry or
-    a return and its `swapgs`, and a fault of the `iretq` itself.
+    interrupt is delivered on such a vector.
+  - What it must also hold for the GS base: the kernel's GS base is an address
+    of the kernel half (bit 63 set) wherever a handler reaches memory through
+    GS or ring 3 can run, and a program's never is -- `CR4.FSGSBASE` is clear
+    and `arch_prctl` refuses such a base; vectors 1, 2, 8 and 18 have stacks
+    of their own in the TSS (IST), since `rsp` may still be the program's;
+    the `dispatch` of one of the seven, taken from ring 0, returns a frame of
+    ring 3 or one whose context wants the GS base the trap found, and does not
+    resume a ring 0 context by `exception_restore` that wants the other one;
+    no `int3` is put into an entry or a restore; and a second trap on the same
+    IST stack overwrites the first one's frame, so the handler of an NMI, #DB
+    or machine check takes nothing that returns and lets another in.
   - **The system call entry** (#2710). With `syscall_cpu: Slot; user_cs:
     CONST; user_ss: CONST;` -- all three or none -- the declaration defines
     no stubs: `name` is the one entry of the `syscall` instruction, the
@@ -7336,9 +7357,10 @@ moved across functions.
     clears `IF` (an interrupt before `rsp` moves would run on the program's
     stack), `TF`, `DF` and `AC`; `user_cs` and `user_ss` are the selectors
     that `IA32_STAR` and the GDT name; no user page is mapped at the top of
-    the lower half, so that the `rip` of a `syscall` is canonical; no code in
-    ring 0 executes `syscall`; and an NMI, debug or machine-check exception
-    before the `swapgs` has the stack and the GS base of the program.
+    the lower half, so that the `rip` of a `syscall` is canonical; and no code
+    in ring 0 executes `syscall`. An NMI, debug or machine-check exception
+    before the `swapgs` or before `rsp` moves is met by the rules above: its
+    stack is from the TSS and its GS base is read.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding

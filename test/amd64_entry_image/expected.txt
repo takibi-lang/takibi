@@ -2,12 +2,18 @@ amd64 entry: boot
 amd64 entry: leaves
 trap vector=3 error=0 cs=8
 trap vector=13 error=256 cs=8
+trap vector=1 error=0 cs=8
 trap vector=128 error=0 cs=35
+trap vector=1 error=0 cs=8
 trap vector=128 error=0 cs=35
+trap vector=1 error=0 cs=8
+trap vector=13 error=256 cs=8
 trap vector=13 error=0 cs=35
+trap vector=1 error=0 cs=8
 amd64 entry: syscall 123
 amd64 entry: syscall 8738
 amd64 entry: syscall 158
+trap vector=1 error=0 cs=8
 amd64 entry: syscall 1000
 amd64 entry: syscall 158
 amd64 entry: syscall 1001

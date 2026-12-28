@@ -14,3 +14,5 @@ SECTIONS
 
 /* The generated system call entry (GitHub issue #2710), for IA32_LSTAR. */
 syscall_entry_address = syscall_entry;
+/* Stub n of the trap entry is here plus 16 * n. */
+trap_entry_address = trap_entry;

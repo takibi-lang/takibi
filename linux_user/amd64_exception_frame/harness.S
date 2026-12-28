@@ -4,8 +4,10 @@
 #
 # - pushes what the CPU pushes on a trap and jumps to a stub, with known
 #   values in every register,
-# - stands in for `cli`, `swapgs` and an `iretq` to ring 0: each faults in
-#   user mode, and the SIGSEGV handler does its work and counts it,
+# - stands in for `cli`, `swapgs`, `rdmsr` of IA32_GS_BASE and an `iretq` to
+#   ring 0: each faults in user mode, and the SIGSEGV handler does its work
+#   and counts it. The two GS bases are two words here, which swapgs exchanges
+#   and rdmsr reads (#2761),
 # - keeps every register that the resumed code finds.
 #
 # The system call entry (#2710) is reached by a jump that sets rcx and r11
@@ -14,7 +16,7 @@
 #
 # What this cannot show: the CPU's own delivery through an IDT, the stack
 # switch from the TSS, what `syscall` itself does with the registers and
-# RFLAGS, the interrupt flag and the swap of the two GS bases.
+# RFLAGS, the interrupt flag and the CPU's own GS bases.
 
     .set USER_CS, 0x33
     .set USER_SS, 0x2b
@@ -51,9 +53,23 @@ harness_fault:
     cmpb $0xf8, 2(%rax)
     jne 2f
     incq harness_swapgs_seen(%rip)
+    movq harness_gs_base(%rip), %rcx
+    xchgq %rcx, harness_other_gs_base(%rip)
+    movq %rcx, harness_gs_base(%rip)
     addq $3, 168(%rdx)
     ret
-2:  cmpw $0xcf48, (%rax)        # iretq is 48 cf
+2:  cmpw $0x320f, (%rax)        # rdmsr is 0f 32
+    jne 3f
+    cmpl $0xc0000101, 152(%rdx) # ecx: IA32_GS_BASE alone
+    jne harness_die
+    movl harness_gs_base(%rip), %ecx
+    movq %rcx, 144(%rdx)        # rax
+    movl harness_gs_base+4(%rip), %ecx
+    movq %rcx, 136(%rdx)        # rdx
+    incq harness_rdmsr_seen(%rip)
+    addq $2, 168(%rdx)
+    ret
+3:  cmpw $0xcf48, (%rax)        # iretq is 48 cf
     jne harness_die
     movq 160(%rdx), %rcx        # the five words at the iretq
     testq $3, 8(%rcx)           # a return to ring 3 does not fault here
@@ -248,6 +264,15 @@ harness_reset:
     movq $0, harness_iret_seen(%rip)
     movq $0, harness_iret_cs(%rip)
     movq $0, harness_iret_ss(%rip)
+    movq $0, harness_rdmsr_seen(%rip)
+    ret
+
+# void harness_set_gs(base: usize, other: usize): IA32_GS_BASE and
+# IA32_KERNEL_GS_BASE as the stand-ins see them.
+    .global harness_set_gs
+harness_set_gs:
+    movq %rdi, harness_gs_base(%rip)
+    movq %rsi, harness_other_gs_base(%rip)
     ret
 
 # The first stub of one of the two entries.
@@ -305,6 +330,12 @@ harness_iret_cs:
     .skip 8                     # 20
 harness_iret_ss:
     .skip 8                     # 21
+harness_rdmsr_seen:
+    .skip 8                     # 22
+harness_gs_base:
+    .skip 8                     # 23
+harness_other_gs_base:
+    .skip 8                     # 24
 harness_caller_sp:
     .skip 8
 harness_cs:

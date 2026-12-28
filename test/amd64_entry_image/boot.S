@@ -26,6 +26,7 @@ pvh_start:
     movl $pdpt, %eax            # present, writable, user
     orl $7, %eax
     movl %eax, pml4
+    movl %eax, pml4+256*8       # the same memory at 0xffff800000000000
     movl $pd, %eax
     orl $7, %eax
     movl %eax, pdpt
@@ -79,6 +80,14 @@ long_start:
     leaq trap_stack_top(%rip), %rax
     movq %rax, tss+4(%rip)      # RSP0: the stack of a trap from ring 3
     movw $104, tss+102(%rip)    # no I/O permission map
+    leaq nmi_stack_top(%rip), %rax
+    movq %rax, tss+36(%rip)     # IST1
+    leaq double_fault_stack_top(%rip), %rax
+    movq %rax, tss+44(%rip)     # IST2
+    leaq debug_stack_top(%rip), %rax
+    movq %rax, tss+52(%rip)     # IST3
+    leaq machine_check_stack_top(%rip), %rax
+    movq %rax, tss+60(%rip)     # IST4
     movw $TSS_SELECTOR, %ax
     ltr %ax
 
@@ -103,6 +112,12 @@ long_start:
     cmpl $256, %ecx
     jne 2b
     movb $0xee, idt+128*16+5(%rip)  # ring 3 may use int $0x80
+    # NMI, double fault, debug and machine check on stacks of their own: they
+    # can arrive while rsp is the program's.
+    movb $3, idt+1*16+4(%rip)
+    movb $1, idt+2*16+4(%rip)
+    movb $2, idt+8*16+4(%rip)
+    movb $4, idt+18*16+4(%rip)
     lidt idt_pointer(%rip)
 
     movb $0xff, %al             # both 8259s masked
@@ -159,6 +174,42 @@ kernel_done_stack_address:
     .global first_frame_address
 first_frame_address:
     leaq frame_stack_top-192(%rip), %rax
+    ret
+
+# GitHub issue #2761: an instruction breakpoint in DR0 raises #DB before the
+# instruction runs, so a trap can be put between swapgs and its neighbours.
+    .global set_breakpoint
+set_breakpoint:
+    movq %rdi, %dr0
+    movl $0x401, %eax           # DR0, on execution
+    movq %rax, %dr7
+    ret
+    .global clear_breakpoint
+clear_breakpoint:
+    movl $0x400, %eax
+    movq %rax, %dr7
+    ret
+# The first `swapgs; iretq` (0f 01 f8 48 cf) from an address: the address of
+# that iretq, in a restore to ring 3.
+    .global find_iretq
+find_iretq:
+    leaq 3(%rdi), %rax
+1:  cmpw $0xcf48, (%rax)
+    jne 2f
+    cmpw $0x010f, -3(%rax)
+    jne 2f
+    cmpb $0xf8, -1(%rax)
+    je 3f
+2:  incq %rax
+    jmp 1b
+3:  ret
+# A kernel function to stop at, outside every window.
+    .global breakpoint_target
+breakpoint_target:
+    ret
+    .global breakpoint_target_address
+breakpoint_target_address:
+    leaq breakpoint_target(%rip), %rax
     ret
 
 # Ring 3. rbx and rax pass values to the kernel, and the kernel's answer
@@ -257,5 +308,13 @@ trap_stack_top:
 frame_stack_top:
     .skip 16384
 user_stack_top:
+    .skip 8192
+nmi_stack_top:
+    .skip 8192
+double_fault_stack_top:
+    .skip 8192
+debug_stack_top:
+    .skip 8192
+machine_check_stack_top:
 
     .section .note.GNU-stack,"",@progbits

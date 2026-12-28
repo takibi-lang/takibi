@@ -11,6 +11,12 @@
 // takes from kernel/arch/amd64: the interrupt mask through the lock's
 // mutex_irq_save, the 64-bit counter, the process stack slots and the barrier.
 // The invariant stop is compiled and not run: it halts.
+//
+// GitHub issue #2761: traps also arrive in ring 0 while the GS base is the
+// program's -- before the swapgs of the system call entry and of a trap from
+// ring 3, after the swapgs of a return, and by a fault of the iretq itself.
+// Instruction breakpoints (#DB) and a bad selector (#GP) put them there; each
+// handler must run with the kernel's GS base and give the program's back.
 
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/pool_lock.tkb";
@@ -40,6 +46,11 @@ extern fn kernel_done_stack_address() -> usize;
 extern fn syscall_done_address() -> usize;
 extern fn first_frame_address() -> usize;
 extern fn resume_frame(frame_sp: usize) !{noreturn};
+extern fn set_breakpoint(address: usize);
+extern fn clear_breakpoint();
+extern fn find_iretq(start: usize) -> usize;
+extern fn breakpoint_target();
+extern fn breakpoint_target_address() -> usize;
 // The program in boot.S that makes system calls, where each call returns to,
 // the word at its FS base, and the kernel stack of its traps and calls.
 extern symbol syscall_program;
@@ -49,6 +60,7 @@ extern symbol user_tls;
 extern symbol trap_stack_top;
 // link.ld: the generated system call entry, syscall_entry below.
 extern symbol syscall_entry_address;
+extern symbol trap_entry_address;
 
 const KERNEL_CS: usize = 0x08;
 const KERNEL_SS: usize = 0x10;
@@ -56,14 +68,28 @@ const USER_CS: usize = 0x23;
 const USER_SS: usize = 0x1b;
 // IF and the fixed bit 1.
 const USER_RFLAGS: usize = 0x202;
-// The two GS bases, told apart by their values.
-const KERNEL_GS: usize = 0x4000;
+// The two GS bases. The kernel's is in the kernel half, as the generated entry
+// asks (SPEC.md): the image maps its memory there a second time.
+const KERNEL_HALF: usize = 0xffff800000000000;
+const KERNEL_GS: usize = 0xffff800000004000;
 const USER_GS: usize = 0x5000;
+// The stub of int 0x80, 16 bytes each.
+const STUB_128: usize = 128 * 16;
+// A selector past the GDT, of ring 3.
+const BAD_SS: usize = 0x103;
 const EXIT_PASS: usize = 0x10;
 const EXIT_FAIL: usize = 0x11;
 
 // How far the run has come: each trap moves it on.
 let mut step: usize = 0;
+// What the kernel's GS base is now: the marker, and then the system call slot.
+let mut kernel_gs: usize = 0;
+// Where the armed breakpoint stands, how many were met, and the iretq that
+// faults once.
+let mut break_at: usize = 0;
+let mut debug_traps: usize = 0;
+let mut faulting_iretq: usize = 0;
+let mut iretq_faults: usize = 0;
 
 fn uart_puts(s: *u8) {
     let mut at: *u8 = s;
@@ -98,11 +124,44 @@ fn report(frame_sp: usize) {
 // Every trap runs with the kernel's GS base, from either ring.
 fn check_gs(from_user: bool) {
     let base: usize = rdmsr_gs_base();
-    check(base == KERNEL_GS, "the GS base in a trap is not the kernel's");
+    check(base == unsafe { kernel_gs },
+          "the GS base in a trap is not the kernel's");
     if (from_user) {
         let other: usize = rdmsr_kernel_gs_base();
         check(other == USER_GS, "swapgs did not keep the user's GS base");
     }
+}
+
+fn break_on(address: usize) {
+    unsafe {
+        break_at = address;
+        set_breakpoint(address);
+    }
+}
+
+// The #DB of an armed breakpoint. In ring 0 the other GS base is the
+// program's, whether the breakpoint stood in a window or not.
+fn debug_trap(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    unsafe { clear_breakpoint(); }
+    check(unsafe { f.cs } == KERNEL_CS, "a breakpoint outside ring 0");
+    check(unsafe { f.rip } == unsafe { break_at }, "#DB at another address");
+    check_gs(true);
+    unsafe { debug_traps = debug_traps + 1; }
+}
+
+// The #GP of the iretq that returns to a bad stack selector. Its rsp names the
+// five words that the iretq reads; ss is the last.
+fn iretq_fault(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    check(unsafe { f.error_code } == (BAD_SS & ~(3 as usize)),
+          "the #GP of the iretq");
+    check_gs(true);
+    let words: usize = unsafe { f.rsp };
+    let ss_at: *usize = unsafe { (words + 32) as *usize };
+    check(unsafe { *ss_at } == BAD_SS, "not the words of the iretq");
+    unsafe { *ss_at = USER_SS; }
+    unsafe { iretq_faults = iretq_faults + 1; }
 }
 
 fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
@@ -112,6 +171,14 @@ fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
     let vector: usize = unsafe { f.vector };
     let error: usize = unsafe { f.error_code };
     let cs: usize = unsafe { f.cs };
+    if (vector == 1) {
+        debug_trap(frame_sp);
+        return frame_sp;
+    }
+    if (cs == KERNEL_CS && unsafe { f.rip } == unsafe { faulting_iretq }) {
+        iretq_fault(frame_sp);
+        return frame_sp;
+    }
     check_gs(cs == USER_CS);
     if (at == 0) {
         check(vector == 3 && error == 0 && cs == KERNEL_CS, "int3 in ring 0");
@@ -124,11 +191,25 @@ fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
         check(unsafe { f.rbx } == 0x1111, "rbx from ring 3");
         check(unsafe { f.ss } == USER_SS, "ss from ring 3");
         unsafe { f.rax = 0x2222; }
+        // The next int 0x80 stops at its stub, before its swapgs.
+        break_on(trap_entry_address + STUB_128);
     } else if (at == 3) {
         check(vector == 128 && cs == USER_CS, "second int 0x80");
         check(unsafe { f.rcx } == 0x2222, "the answer in ring 3");
+        check(unsafe { debug_traps } == 2, "no #DB before the swapgs");
+        // This return stops after its swapgs, and then faults on a bad
+        // selector.
+        let at_iretq: usize = unsafe { find_iretq(trap_entry_address) };
+        unsafe {
+            faulting_iretq = at_iretq;
+            f.ss = BAD_SS;
+        }
+        break_on(at_iretq);
     } else if (at == 4) {
         check(vector == 13 && error == 0 && cs == USER_CS, "hlt in ring 3");
+        check(unsafe { debug_traps } == 3, "no #DB after the swapgs");
+        check(unsafe { iretq_faults } == 1, "no #GP of the iretq");
+        unsafe { faulting_iretq = 0; }
         // Out of ring 3 by the iretq of this trap: no swapgs may run.
         let rip: usize = unsafe { kernel_done_address() };
         let rsp: usize = unsafe { kernel_done_stack_address() };
@@ -227,7 +308,7 @@ fn answer_arch_prctl(frame_sp: usize) {
 
 fn syscall_dispatch(frame_sp: usize) -> usize {
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
-    let slot_at: usize = unsafe { (&syscall_slot) as usize };
+    let slot_at: usize = unsafe { (&syscall_slot) as usize } + KERNEL_HALF;
     let number: usize = unsafe { f.error_code };
     let call: usize = unsafe { calls } + 1;
     unsafe { calls = call; }
@@ -270,6 +351,8 @@ fn syscall_dispatch(frame_sp: usize) -> usize {
     } else if (call == 3) {
         check(number == SYS_ARCH_PRCTL, "arch_prctl");
         answer_arch_prctl(frame_sp);
+        // The return of this call stops after its swapgs.
+        break_on(unsafe { find_iretq(syscall_entry_address) });
     } else if (call == 4) {
         check(number == 1000, "the fourth call");
         check(unsafe { f.rsi } == 0, "arch_prctl did not answer 0");
@@ -309,11 +392,12 @@ exception_entry syscall_entry {
 
 // Set up `syscall` and enter the program that uses it.
 fn enter_syscall_program() {
-    let slot_at: usize = unsafe { (&syscall_slot) as usize };
+    let slot_at: usize = unsafe { (&syscall_slot) as usize } + KERNEL_HALF;
     unsafe { syscall_slot.kernel_rsp = trap_stack_top; }
     // The slot is the kernel's GS base; the program's stays in the other one.
     // This image addresses nothing through GS but in the system call entry.
     unsafe { wrmsr_gs_base(slot_at); }
+    unsafe { kernel_gs = slot_at; }
     unsafe { wrmsr_kernel_gs_base(USER_GS); }
     // SCE only, over what boot.S set.
     unsafe { wrmsr_efer(amd64_efer_for_syscall(rdmsr_efer())); }
@@ -324,13 +408,17 @@ fn enter_syscall_program() {
         wrmsr_lstar(syscall_entry_address);
         wrmsr_sfmask(AMD64_SYSCALL_FLAG_MASK);
     }
+    // The first call stops before the swapgs of the entry, on the program's
+    // stack pointer.
+    break_on(syscall_entry_address);
     enter_user(syscall_program);
 }
 
 // Reached by the restore of the last system call.
 fn syscall_done() {
-    let slot_at: usize = unsafe { (&syscall_slot) as usize };
+    let slot_at: usize = unsafe { (&syscall_slot) as usize } + KERNEL_HALF;
     check(unsafe { calls } == 6, "the calls ended early");
+    check(unsafe { debug_traps } == 5, "a #DB of a system call is missing");
     check(rdmsr_gs_base() == slot_at,
           "the return to ring 0 swapped the GS base");
     uart_puts("amd64 entry: PASS\r\n");
@@ -448,6 +536,7 @@ fn kmain() {
     // code of this image, the generated entry included, addresses memory
     // through GS: the two values only mark the bases for rdmsr to read back.
     unsafe { wrmsr_gs_base(KERNEL_GS); }
+    unsafe { kernel_gs = KERNEL_GS; }
     // The base that swapgs brings in: no %gs access runs on either side of
     // it, so no live address moves.
     unsafe { wrmsr_kernel_gs_base(USER_GS); }
@@ -455,6 +544,11 @@ fn kmain() {
     check(unsafe { step } == 1, "no return from int3");
     unsafe { trap_bad_selector(); }
     check(unsafe { step } == 2, "no return from the bad selector");
+    // A #DB of ring 0 outside every window: no swapgs.
+    break_on(unsafe { breakpoint_target_address() });
+    unsafe { breakpoint_target(); }
+    check(unsafe { debug_traps } == 1, "no #DB in ring 0");
+    check_gs(true);
     let first: usize = unsafe { user_code_address() };
     enter_user(first);
 }

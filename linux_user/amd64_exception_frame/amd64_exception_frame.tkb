@@ -29,6 +29,7 @@ extern fn harness_kernel_stack_address() -> usize;
 extern fn harness_syscall(slot: usize, number: usize, rflags: usize,
                           which: usize);
 extern fn harness_user_stack_word() -> usize;
+extern fn harness_set_gs(base: usize, other: usize);
 extern fn harness_kernel_stack_top_address() -> usize;
 
 const WORD_RSP: usize = 15;
@@ -38,6 +39,12 @@ const WORD_SWAPGS: usize = 18;
 const WORD_IRET: usize = 19;
 const WORD_IRET_CS: usize = 20;
 const WORD_IRET_SS: usize = 21;
+const WORD_RDMSR: usize = 22;
+const WORD_GS_BASE: usize = 23;
+
+// A kernel-half address and a program's (#2761).
+const KERNEL_GS: usize = 0xffff800000004000;
+const USER_GS: usize = 0x5000;
 
 const STUB_BYTES: usize = 16;
 const USER_CS: usize = 0x33;
@@ -257,7 +264,11 @@ fn trap(which: usize, vector: usize, cs: usize, has_error: usize,
         expected.dispatched = 0;
         expected.hooked = 0;
     }
-    unsafe { harness_reset(); }
+    // Ring 0 has the kernel's GS base here, ring 3 the program's (#2761).
+    let mut gs: usize = KERNEL_GS;
+    let mut other: usize = USER_GS;
+    if (cs == USER_CS) { gs = USER_GS; other = KERNEL_GS; }
+    unsafe { harness_reset(); harness_set_gs(gs, other); }
     unsafe {
         harness_trap(harness_entry(which) + vector * STUB_BYTES, cs, 0xbeef,
                      INTERRUPTED_RFLAGS, has_error);
@@ -351,6 +362,103 @@ fn test_restore() {
     resume_built_frame(KERNEL_CS, KERNEL_SS);
     expect_counts(1, 0, 1);
     report(bs"exception_restore resumes a built frame in user and kernel mode");
+}
+
+// GitHub issue #2761: a trap that can arrive in ring 0 with the program's GS
+// base takes it from the base itself, not from the saved cs.
+
+// The vectors that can, written here a second time: debug, NMI, double fault,
+// #NP, #SS, #GP and machine check.
+fn gs_unknown(vector: usize) -> bool {
+    return vector == 1 || vector == 2 || vector == 8 || vector == 11
+        || vector == 12 || vector == 13 || vector == 18;
+}
+
+// One trap on `vector`, with `gs` as the GS base of the interrupted code and
+// the other base in the other register.
+fn gs_trap(which: usize, vector: usize, cs: usize, gs: usize, step: Step,
+           swaps_at_dispatch: usize) {
+    let has_error: usize = cpu_pushes_error_code(vector);
+    let mut error_code: usize = 0;
+    if (has_error != 0) { error_code = 0xbeef; }
+    let mut other: usize = USER_GS;
+    if (gs == USER_GS) { other = KERNEL_GS; }
+    unsafe {
+        expected.step = step;
+        expected.vector = vector;
+        expected.cs = cs;
+        expected.error_code = error_code;
+        expected.swapgs_at_dispatch = swaps_at_dispatch;
+        expected.dispatched = 0;
+        expected.hooked = 0;
+    }
+    unsafe { harness_reset(); harness_set_gs(gs, other); }
+    unsafe {
+        harness_trap(harness_entry(which) + vector * STUB_BYTES, cs, 0xbeef,
+                     INTERRUPTED_RFLAGS, has_error);
+    }
+    expect("dispatch ran", unsafe { expected.dispatched }, 1);
+}
+
+// The swapgs of a whole trap, and the GS base that the resumed code has.
+fn expect_gs(swapgs: usize, gs: usize) {
+    expect("swapgs", word(WORD_SWAPGS), swapgs);
+    expect("the resumed GS base", word(WORD_GS_BASE), gs);
+}
+
+fn test_gs_from_ring_0() {
+    for vector: usize in 0..<256 {
+        let unknown: bool = gs_unknown(vector);
+        let mut swaps: usize = 0;
+        if (unknown) { swaps = 1; }
+        gs_trap(0, vector, KERNEL_CS, USER_GS, Step::OnlyNumbers, swaps);
+        expect_gs(swaps * 2, USER_GS);
+        expect("rdmsr", word(WORD_RDMSR), swaps);
+    }
+    report("ring 0 with the program's GS base: swapgs on the seven vectors only, and back");
+
+    for vector: usize in 0..<256 {
+        gs_trap(0, vector, KERNEL_CS, KERNEL_GS, Step::OnlyNumbers, 0);
+        expect_gs(0, KERNEL_GS);
+        expect("resumed rax", word(0), 0x1100);
+        expect("resumed r15", word(14), 0x110e);
+    }
+    report("ring 0 with the kernel's GS base: no swapgs on any vector");
+}
+
+fn test_gs_frames() {
+    gs_trap(0, 2, KERNEL_CS, USER_GS, Step::ModifyKernel, 1);
+    expect_resumed(0x2200);
+    expect_gs(2, USER_GS);
+    report("a ring 0 trap with the program's GS base: registers and both bases");
+
+    gs_trap(0, 2, KERNEL_CS, USER_GS, Step::SwitchToKernel, 1);
+    expect_resumed(0x3300);
+    expect_gs(2, USER_GS);
+    report("... and another ring 0 frame gets the program's GS base back");
+
+    gs_trap(0, 1, KERNEL_CS, USER_GS, Step::SwitchToUser, 1);
+    expect_resumed(0x3300);
+    expect_gs(2, USER_GS);
+    gs_trap(0, 1, KERNEL_CS, KERNEL_GS, Step::SwitchToUser, 0);
+    expect_resumed(0x3300);
+    expect_gs(1, USER_GS);
+    report("... and a ring 3 frame gets the program's, whatever the trap found");
+
+    gs_trap(0, 2, USER_CS, USER_GS, Step::ModifyUser, 1);
+    expect_resumed(0x2200);
+    expect_gs(2, USER_GS);
+    expect("rdmsr from ring 3", word(WORD_RDMSR), 0);
+    gs_trap(0, 2, USER_CS, USER_GS, Step::SwitchToKernel, 1);
+    expect_resumed(0x3300);
+    expect_gs(1, KERNEL_GS);
+    report("ring 3 on such a vector: judged by cs, no rdmsr");
+
+    gs_trap(1, 13, KERNEL_CS, USER_GS, Step::ModifyKernel, 1);
+    expect_resumed(0x2200);
+    expect("after_switch ran", unsafe { expected.hooked }, 1);
+    expect_gs(2, USER_GS);
+    report("... and after_switch keeps the decision");
 }
 
 // GitHub issue #2710: the system call entry. harness.S enters it as
@@ -519,6 +627,8 @@ fn app_main() {
     test_after_switch();
     test_every_vector();
     test_restore();
+    test_gs_from_ring_0();
+    test_gs_frames();
     test_system_call();
     test_syscall5();
 }
