@@ -518,7 +518,7 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     // in. Printed here because this point is reached after the interactive
     // shell has exited, so a fixture that pinned itself to a core during the
     // session is already counted.
-    kernel_boot_log(bs"smp bringup: an EL0 process ran on cpus=");
+    kernel_boot_log("smp bringup: a user process ran on cpus=");
     let mut ran: usize = kernel_process_cpus_that_ran_value();
     let mut listed: bool = false;
     for cpu: usize in 0..<KERNEL_MAX_CORES {
@@ -864,7 +864,7 @@ fn kernel_test_common_probes() {
     let block_wake_ok: bool = kernel_process_trace_block_wake_probe();
     if (scheduler_ok && block_wake_ok) {
         kernel_boot_log(bs"scheduler: rr immediate=2 deferred=1 staged\n");
-        kernel_boot_log(bs"scheduler: el1 frame resumed by a real eret: pc, stack, level, registers as saved\n");
+        kernel_boot_log("scheduler: kernel frame resumed by a real exception return: pc, stack, level, registers as saved\n");
     } else {
         kernel_boot_log(bs"scheduler: failed\n");
     }

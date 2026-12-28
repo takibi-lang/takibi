@@ -294,7 +294,7 @@ private fn ext2_exhaustion_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lo
         Ext2FreeCountsResult::Counts(counts) => {
             let (blocks, inodes) = counts;
             if (ext2_write_exhaustion_check(guard, mount)) {
-                kernel_boot_log(bs"ext2 exhaustion: indirect NoSpace rollback, EL0 fillers ready\n");
+                kernel_boot_log("ext2 exhaustion: indirect NoSpace rollback, user fillers ready\n");
                 return true;
             }
             if (ext2_exhaustion_restore(guard, mount, blocks, inodes)) {
@@ -1592,7 +1592,7 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
     // the fillers it would grow the file and fail later checks under other
     // names. Stop here, with the cause as the last line.
     if (exhausted == false) {
-        kernel_boot_log(bs"ext2 exhaustion: EL0 ENOSPC fixture cannot run; halting\n");
+        kernel_boot_log("ext2 exhaustion: user ENOSPC fixture cannot run; halting\n");
         while (true) { }
     }
 

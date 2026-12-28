@@ -11,6 +11,10 @@ extern fn user_access_pan_enable_asm() -> usize;
 inline fn user_access_pan_enable() -> usize {
     return unsafe { user_access_pan_enable_asm() };
 }
+// What the boot refusal says is missing (kernel/init/boot_prologue.tkb).
+fn user_access_pan_absent_name() -> []const u8 {
+    return bs"FEAT_PAN absent (ID_AA64MMFR1_EL1.PAN == 0)";
+}
 extern fn user_access_open();
 extern fn user_access_close();
 extern fn user_copy(destination: borrow *u8, source: borrow *u8, length: usize) -> usize !{};

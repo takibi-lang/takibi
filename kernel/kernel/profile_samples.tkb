@@ -211,8 +211,8 @@ fn profile_sample_irq(frame: borrow FrameRef[process, level]) !{interrupt} {
 #[test_only]
 private fn profile_sample_put_level(level: ProfileSampleLevel) {
     match level {
-        ProfileSampleLevel::El0 => { kernel_boot_log(bs"el0"); }
-        ProfileSampleLevel::El1 => { kernel_boot_log(bs"el1"); }
+        ProfileSampleLevel::El0 => { kernel_boot_log("user"); }
+        ProfileSampleLevel::El1 => { kernel_boot_log("kernel"); }
     }
 }
 

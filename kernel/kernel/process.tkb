@@ -2096,9 +2096,9 @@ fn kernel_process_protocol_trace_close() -> ProtocolTraceCloseResult {
     // #638 stage 8: the switches themselves, which the trace's labels cannot
     // tell from a syscall return's (the replay accepts either as PreemptEL1).
     if (el1_preempt_spin_switches_read() == 2 && el1_preempt_irq_return_resumes_read() >= 1) {
-        kernel_boot_log(bs"scheduler: el1 preempt: 2 real switches, resumed through the el0 irq return and taken on another cpu\n");
+        kernel_boot_log("scheduler: kernel preempt: 2 real switches, resumed through the user irq return and taken on another cpu\n");
     } else {
-        kernel_boot_log(bs"scheduler: el1 preempt: failed\n");
+        kernel_boot_log("scheduler: kernel preempt: failed\n");
     }
     let done_guard = process_run_lock();
     protocol_trace_end_report(done_guard);
@@ -6334,7 +6334,7 @@ private fn kernel_process_root_authorities_check(incoming: ProcessHandle,
         scheduled_process_address_space_root_lookup(slot));
     let hardware_l1: usize = mmu_root_table_of(crash_snapshot_read_user_root());
     if (record_l1 == hardware_l1) { return; }
-    kernel_boot_log(bs"oops: root authorities disagree at EL0 return: pid=");
+    kernel_boot_log("oops: root authorities disagree at user return: pid=");
     uart_put_udec(scheduled_process_pid_of_handle(incoming));
     kernel_boot_log(bs" slot=");
     uart_put_udec(slot.word);
@@ -10123,7 +10123,7 @@ fn kernel_process_el1_preempt_real_open() -> usize {
 fn kernel_process_el1_preempt_real_close(answers_ok: usize) -> usize {
     let switches: usize = el1_preempt_real_close();
     if (switches != 0 && answers_ok == 1) {
-        kernel_boot_log(bs"scheduler: el1 preempt real: an ext2 read syscall preempted at EL1 and resumed, every answer intact\n");
+        kernel_boot_log("scheduler: kernel preempt real: an ext2 read syscall preempted in the kernel and resumed, every answer intact\n");
     }
     return switches;
 }
@@ -10135,7 +10135,7 @@ fn kernel_process_el1_preempt_real_close_cross(answers_ok: usize) -> usize {
     let cross: usize = el1_preempt_real_cross_read();
     let switches: usize = el1_preempt_real_close();
     if (switches != 0 && cross != 0 && answers_ok == 1) {
-        kernel_boot_log(bs"scheduler: el1 preempt real: an ext2 read syscall preempted on one CPU and resumed on another, every answer intact\n");
+        kernel_boot_log("scheduler: kernel preempt real: an ext2 read syscall preempted on one CPU and resumed on another, every answer intact\n");
     }
     return cross;
 }

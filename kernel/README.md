@@ -1001,8 +1001,8 @@ preserve the bounded retained boot log.
 QEMU integration runners also save `busy-pair-profile.json`. It records the
 explicit post-warm-up interval, target, active kernel CPU count, Git commit,
 input size, completed iterations, PIDs, elapsed counter cycles, and xorshift
-correctness checksums. Each CPU record partitions wall time into EL0, EL1, IRQ,
-and idle cycles and includes context switches, blocks, wakeups, syscalls, and
+correctness checksums. Each CPU record partitions wall time into user, kernel,
+IRQ, and idle cycles and includes context switches, blocks, wakeups, syscalls, and
 logical block/network byte volumes. The host rejects an artifact unless every
 CPU's four time classes sum exactly to its wall cycles, then reports whether
 running or idle time dominates in aggregate. RPi5 is the performance authority;
@@ -1074,8 +1074,9 @@ be re-audited when ordinary processes can run on more than one core.
 The host-side contract for those dumps is implemented by
 `scripts/profile_kernel_samples.py`. Its input record contract preserves
 sequence, timestamp, PC, CPU, PID, execution level, and
-sample period, followed by explicit stored, lost, and attempted totals. EL1 and
-IRQ addresses are resolved only against `--kernel-elf`; each EL0 PID requires
+sample period, followed by explicit stored, lost, and attempted totals.
+`kernel` and `irq` addresses are resolved only against `--kernel-elf`; each
+`user` PID requires
 its own `--pid-elf PID=PATH` mapping. The JSON artifact records the SHA-256 of
 every ELF it actually used, and leaves unknown PIDs or addresses unresolved
 rather than guessing a symbol. Duplicate PID mappings are rejected, and a

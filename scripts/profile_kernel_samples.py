@@ -11,7 +11,7 @@ import subprocess
 
 
 RECORD_RE = re.compile(r"^profile: (begin|end|sample|sample-summary) (.+)$")
-LEVELS = {"el0", "el1", "irq"}
+LEVELS = {"user", "kernel", "irq"}
 
 
 def fields(text):
@@ -172,7 +172,7 @@ def collect(args):
         mappings[pid] = elf
     groups = {}
     for index, sample in enumerate(parsed):
-        elf = args.kernel_elf if sample["level"] != "el0" else mappings.get(sample["pid"])
+        elf = args.kernel_elf if sample["level"] != "user" else mappings.get(sample["pid"])
         if elf is None:
             sample["symbol"] = {"function": None, "file": None, "line": None}
             sample["elf"] = None
@@ -197,7 +197,7 @@ def collect(args):
                                    "line": key[4], "samples": 0, "period": 0})
         row["samples"] += 1
         row["period"] += sample["period"]
-    artifact = {"schema": "takibi.kernel.flat-pc/v1", "workload": args.name,
+    artifact = {"schema": "takibi.kernel.flat-pc/v2", "workload": args.name,
                 "environment": {"target": args.target, "commit": args.commit,
                                 "cpu_count": cpu_count},
                 "loss": {"stored": stored, "lost": lost,
