@@ -355,10 +355,10 @@ fn user_probe_boot_read_matches(address: usize, expected: borrow [const u8; 8..]
 #[test_only]
 fn user_probe_root_write_byte(
         owner: borrow ScheduledProcessOwner[source],
-        running: borrow ScheduledProcessState[source, ProcessState::Running],
+        reserved: borrow ProcessReserved[source, ProcessState::Running],
         address: usize, value: u8)
         -> UserWriteResult {
-    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner, reserved);
     if (user_range_span_ok(address_space_walk_of(root), address, 1, UserAccessMode::Write) == false) {
         return UserWriteResult::Fault;
     }
@@ -366,7 +366,7 @@ fn user_probe_root_write_byte(
     // names root 0, so a switch between the activation and the access would
     // resume it on root 0. The span keeps the two on one root.
     let span = preempt_span_begin();
-    address_space_activate_owned_root(owner, running);
+    address_space_activate_owned_root(owner, reserved);
     match user_range_base(address, 1) {
         UserRangeBase::Refused => {
             preempt_span_end(span);
@@ -386,16 +386,16 @@ fn user_probe_root_write_byte(
 #[test_only]
 fn user_probe_root_read_byte(
         owner: borrow ScheduledProcessOwner[source],
-        running: borrow ScheduledProcessState[source, ProcessState::Running],
+        reserved: borrow ProcessReserved[source, ProcessState::Running],
         address: usize)
         -> (bool, u8) {
-    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner, reserved);
     if (user_range_span_ok(address_space_walk_of(root), address, 1, UserAccessMode::Read) == false) {
         return (false, 0);
     }
     // The same span as user_probe_root_write_byte's (#638 stage 9).
     let span = preempt_span_begin();
-    address_space_activate_owned_root(owner, running);
+    address_space_activate_owned_root(owner, reserved);
     match user_range_base(address, 1) {
         UserRangeBase::Refused => {
             preempt_span_end(span);

@@ -65,10 +65,10 @@ PART_FIELDS = {
     # Atomic cells that the running process writes with no lock.
     "ProcessWaitDecision": ("reason", "deadline_ticks", "deadline_result"),
 }
-# Only their own file may call them: an owner does not say that its process
-# runs nowhere, and a whole group would show its other fields.
+# Only their own file may call them: a whole group would show its other
+# fields, and the identity part is written through its file's functions.
 PRIVATE_ACCESSORS = ("thread_group_locked", "thread_group_of_words", "thread_group_locked_view_record",
-                     "thread_group_transfer_loan", "scheduled_process_identity_owned",
+                     "thread_group_transfer_loan", "scheduled_process_identity_reserved",
                      # GitHub issue #2135: the record as `&mut`, for the
                      # writers of its state, which has no clause.
                      "scheduled_process_record_owned_mut",
@@ -102,12 +102,14 @@ PART_ACCESSORS = {
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_identity_current":
         "running: borrow ProcessCurrent[process, phase]",
-    "scheduled_process_identity_owned":
-        "owner: borrow ScheduledProcessOwner[process]",
+    "scheduled_process_identity_reserved":
+        "owner: borrow ScheduledProcessOwner[process], "
+        "reserved: borrow ProcessReserved[process, held]",
     # The fields that only a record's creator writes (process.tkb); its
     # callers are the rows of scripts/allowed_callers.tsv.
     "scheduled_process_fixed_creating":
-        "owner: borrow ScheduledProcessOwner[process]",
+        "owner: borrow ScheduledProcessOwner[process], "
+        "reserved: borrow ProcessReserved[process, ProcessState::Constructing]",
     "scheduled_process_family_live_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_family_found":
@@ -161,6 +163,8 @@ CONTRACTS = {
 }
 PRIVATE = (
     "scheduled_process_owner_new", "process_running_new",
+    # GitHub issues #2135, #2620: the mint of a reservation.
+    "process_reserved_new",
     "scheduled_process_transfer_owned_loan",
     "scheduled_process_transfer_locked_loan",
     "scheduled_process_transfer_current_loan",
@@ -175,7 +179,8 @@ PRIVATE = (
 OWNER_PREFIX = "ScheduledProcess"
 OWNER_VARIANTS = frozenset(OWNER_PREFIX + name for name in (
     "AllocResult", "ReadyTakeResult", "ConstructingTakeResult",
-    "ExitedTakeResult", "RunningTakeResult", "BlockedTakeResult"))
+    "ExitedTakeResult", "RunningTakeResult", "BlockedTakeResult",
+    "ProbeRootResult"))
 LASTING_OWNER_RESULTS = frozenset((
     "scheduled_process_owner_new",
     "scheduled_process_alloc_finish",
@@ -253,6 +258,10 @@ def problems(text: str) -> list[str]:
                       "reviewed allocation/state-transfer bodies")
     if "\nprivate linear view ProcessCurrent[" not in "\n" + text:
         result.append("ProcessCurrent must remain a private view mint")
+    if not re.search(r"\nlinear struct ProcessReserved\[[^{]*\{\s*private none:",
+                     "\n" + text):
+        result.append("ProcessReserved must keep its field private, so only "
+                      "this file makes one")
     for name in PRIVATE:
         if name not in private:
             result.append(f"{name} must remain private to its mint module")

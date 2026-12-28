@@ -2916,7 +2916,7 @@ No lock protects the field; a value of one of these types does:
 ```takibi
 struct IdentityCell {
     private part: IdentityPart
-        guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self]);
+        guarded_by(ProcessCurrent[self, phase], ProcessReserved[self, held]);
 }
 
 fn identity_of_current(running: borrow ProcessCurrent[process, phase])

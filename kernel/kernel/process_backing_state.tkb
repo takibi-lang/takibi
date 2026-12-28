@@ -5,20 +5,18 @@
 //   a slot or a pid reads it under that lock.
 // - ProcessBackingOwnCell is the process's own: it reads its root on every
 //   page fault and system call that touches user memory, without the lock,
-//   and whoever creates or reaps the process reads it through its owner. It is
-//   `guarded_by` those two authorities.
+//   and whoever creates, starts or reaps the process reads it with its
+//   reservation. It is `guarded_by` those two authorities.
 //
 // Both are written in one hold of the run lock, by a function that has the
-// owner too. So neither copy has an access without what protects it, and the
+// reservation too. So neither copy has an access without what protects it, and the
 // two agree for whoever holds the lock and the owner. No part leaves this
 // file: the functions below return an AddressSpaceRoot or a copy.
 //
 // Current limitations, which nothing here enforces:
 //
 // - That the run guard is held while the own copy is written is checked by
-//   reading: its clause asks for the owner only.
-// - An owner does not say that its process runs nowhere. The two writers with
-//   an owner run before the process is published and after its last run.
+//   reading: its clause asks for the reservation only.
 // - scheduled_process_clear_address_space_backing_unowned leaves the own copy.
 //   Its callers remove the record next (process.tkb,
 //   scheduled_process_release_slot_resources_unowned), and the handle's
@@ -37,7 +35,7 @@ struct ProcessBackingSharedCell {
 
 struct ProcessBackingOwnCell {
     private words: ProcessPoolHandleWords
-        guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self]);
+        guarded_by(ProcessCurrent[self, phase], ProcessReserved[self, held]);
 }
 
 // GitHub issue #693 step 5: a process's address-space root, with its
@@ -45,11 +43,12 @@ struct ProcessBackingOwnCell {
 // address_space_boot_root and the running and stopped readers in process.tkb
 // are the makers scripts/allowed_callers.tsv allows.
 fn scheduled_process_address_space_root_owned(
-        owner: borrow ScheduledProcessOwner[process]) -> AddressSpaceRoot {
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, held]) -> AddressSpaceRoot {
     let record: &ProcessRecord = scheduled_process_record_owned(owner);
     // The boot thread runs on the kernel's own root (#831).
     if (process_fixed_kernel_thread(&record.fixed)) { return address_space_boot_root(); }
-    let mut words: ProcessPoolHandleWords = guarded_ref(owner, record.backing_own.words);
+    let mut words: ProcessPoolHandleWords = guarded_ref(reserved, record.backing_own.words);
     return address_space_root_mint(words);
 }
 
@@ -92,11 +91,12 @@ fn process_backing_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
 // The owner determines the record and the root derived from it.
 fn scheduled_process_set_address_space_backing_owned(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, held],
         backing: ProcessPoolHandleWords) -> AddressSpaceRoot {
     let guard = process_run_lock();
     let record: &ProcessRecord = scheduled_process_record_owned(owner);
     guarded_ref(guard, record.backing_shared.words) = backing;
-    guarded_ref(owner, record.backing_own.words) = backing;
+    guarded_ref(reserved, record.backing_own.words) = backing;
     let mut root = address_space_root_mint(backing);
     process_run_unlock(guard);
     return root;
@@ -105,24 +105,26 @@ fn scheduled_process_set_address_space_backing_owned(
 // GitHub issue #2373: a thread runs in its group's address space and owns
 // none of it. The record of the thread that made it names the backing.
 fn scheduled_process_share_address_space(
-        creating: borrow ScheduledProcessOwner[process], source: ProcessHandle) {
+        creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing], source: ProcessHandle) {
     let guard = process_run_lock();
     let mut words: ProcessPoolHandleWords = guarded_ref(guard,
         scheduled_process_record_live_locked(guard, source).backing_shared.words);
     let record: &ProcessRecord = scheduled_process_record_owned(creating);
     guarded_ref(guard, record.backing_shared.words) = words;
-    guarded_ref(creating, record.backing_own.words) = words;
+    guarded_ref(reserved, record.backing_own.words) = words;
     process_run_unlock(guard);
 }
 
 // The end of it, before the record is reaped as one with no address space.
 fn scheduled_process_unshare_address_space(
-        owner: borrow ScheduledProcessOwner[process]) {
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, held]) {
     let mut none: ProcessPoolHandleWords = { 0, 0 };
     let guard = process_run_lock();
     let record: &ProcessRecord = scheduled_process_record_owned(owner);
     guarded_ref(guard, record.backing_shared.words) = none;
-    guarded_ref(owner, record.backing_own.words) = none;
+    guarded_ref(reserved, record.backing_own.words) = none;
     process_run_unlock(guard);
 }
 
@@ -130,14 +132,15 @@ fn scheduled_process_unshare_address_space(
 // the association only if it still names that backing.
 fn scheduled_process_clear_address_space_backing(
         owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, held],
         backing: ProcessPoolHandleWords) {
     let mut none: ProcessPoolHandleWords = { 0, 0 };
     let guard = process_run_lock();
     let record: &ProcessRecord = scheduled_process_record_owned(owner);
-    if (guarded_ref(owner, record.backing_own.words).address == backing.address &&
-        guarded_ref(owner, record.backing_own.words).generation == backing.generation) {
+    if (guarded_ref(reserved, record.backing_own.words).address == backing.address &&
+        guarded_ref(reserved, record.backing_own.words).generation == backing.generation) {
         guarded_ref(guard, record.backing_shared.words) = none;
-        guarded_ref(owner, record.backing_own.words) = none;
+        guarded_ref(reserved, record.backing_own.words) = none;
     }
     process_run_unlock(guard);
 }
@@ -163,7 +166,7 @@ fn scheduled_process_clear_address_space_backing_unowned(
 }
 
 // For the tests: do the two copies name one backing? Whoever asks has both
-// protectors, the run lock and the owner or the running process.
+// protectors, the run lock and the reservation or the running process.
 #[test_only]
 private fn process_backing_copies_agree(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
@@ -177,11 +180,12 @@ private fn process_backing_copies_agree(
 
 #[test_only]
 fn process_backing_copies_agree_owned(
-        owner: borrow ScheduledProcessOwner[process]) -> bool {
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, held]) -> bool {
     let guard = process_run_lock();
     let record: &ProcessRecord = scheduled_process_record_owned(owner);
     let agree: bool = process_backing_copies_agree(guard, record,
-        guarded_ref(owner, record.backing_own.words));
+        guarded_ref(reserved, record.backing_own.words));
     process_run_unlock(guard);
     return agree;
 }

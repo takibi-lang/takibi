@@ -56,10 +56,8 @@ def main() -> int:
         "reap teardown takes an Exited token again",
         replace_once(
             source,
-            "        reaping: sink ScheduledProcessState[process, ProcessState::Reapable])\n"
-            "        -> ProcessRunGuard[&scheduled_process_run_lock]\n",
-            "        reaping: sink ScheduledProcessLockedState[process, ProcessState::Exited])\n"
-            "        -> ProcessRunGuard[&scheduled_process_run_lock]\n"),
+            "        reaping: sink ScheduledProcessState[process, ProcessState::Reapable],\n",
+            "        reaping: sink ScheduledProcessLockedState[process, ProcessState::Exited],\n"),
         "scheduled_process_reap_teardown must take a ProcessState::Reapable")
     failures += case(
         "a function that is not a mint builds a Startable token",

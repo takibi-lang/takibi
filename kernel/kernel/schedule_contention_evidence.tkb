@@ -112,9 +112,13 @@ private let mut schedule_probe_missing: AtomicWord;
 // scheduled_process_ready_take is the function the scheduler calls, not a
 // copy of its shape -- a fixture that reimplements the thing it is
 // measuring proves something about the fixture. Ready -> Running ->
-// Ready, so the handle is left as it was found and the next round can
-// race for it again.
-private fn schedule_probe_claim(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], handle: ProcessHandle) {
+// Ready (in the locked phase), so the handle is left as it was found and
+// the next round can race for it again.
+// `starts` is false under the forged guard. GitHub issue #2620: a start stops
+// the kernel unless the record is still Ready, and the unlocked phase lets two
+// cores hold one record, so that phase claims and releases without starting.
+private fn schedule_probe_claim(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], handle: ProcessHandle,
+                                starts: bool) {
     match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => {
             atomic_word_fetch_add(&schedule_probe_missing, 1);
@@ -131,8 +135,15 @@ private fn schedule_probe_claim(guard: borrow ProcessRunGuard[&scheduled_process
                     &schedule_probe_duplicates, 1);
             }
             let (owner, ready) = resources;
-            let back = scheduled_process_probe_start_and_yield(guard, owner, ready);
-            scheduled_process_release_locked(owner, back);
+            if (starts) {
+                let back = scheduled_process_probe_start_and_yield(guard, owner, ready);
+                scheduled_process_release_locked(owner, back);
+            } else {
+                // Held as long as a round's outside work, so that the
+                // other cores have a window to claim it too.
+                for spin: usize in 0..<SCHEDULE_CONTENTION_OUTSIDE_WORK { }
+                scheduled_process_release_locked(owner, ready);
+            }
             atomic_word_store(&schedule_probe_held, 0);
         }
     }
@@ -149,13 +160,13 @@ private fn schedule_probe_cycle(handle: ProcessHandle) {
         // 0 stores armed=0, either this section finishes before teardown, or
         // it enters afterwards and refuses to touch the handle.
         if (atomic_word_load(&schedule_probe_armed) == 1) {
-            schedule_probe_claim(guard, handle);
+            schedule_probe_claim(guard, handle, true);
         }
         process_run_unlock(guard);
     } else {
         // Not true: this phase shows what happens without the lock.
         let forged = unsafe { process_run_guard_forge_unlocked() };
-        schedule_probe_claim(forged, handle);
+        schedule_probe_claim(forged, handle, false);
         process_run_guard_discard_unlocked(forged);
     }
     for spin: usize in 0..<SCHEDULE_CONTENTION_OUTSIDE_WORK { }

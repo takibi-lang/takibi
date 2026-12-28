@@ -70,6 +70,7 @@ kernel/kernel/process.tkb	scheduled_process_record_current	ladder	1	-	#1289	the 
 kernel/kernel/process.tkb	scheduled_process_record_owned_mut	ladder	1	-	#1289	an owner's record left the pool: reserved Running, exclusive Reapable and unpublished creating owners exclude any other remover; the audit is on #1289
 kernel/kernel/process.tkb	scheduled_process_exited_take	ladder	1	-	#652	a reap of a zombie whose stack a CPU still stands on (#609): StackOwnership.tla states the rule
 kernel/kernel/process.tkb	scheduled_process_start_stop	ladder	1	-	#652	a start on a stack another CPU owns (#609): StackOwnership.tla states the rule
+kernel/kernel/process.tkb	scheduled_process_start_unready_stop	ladder	1	-	#2135	a start of a record that is no longer Ready (#2620): two Ready takes in one hold give two Startable tokens; a state clause or a per-record writer token would make it a type rule
 kernel/kernel/process.tkb	scheduled_process_slot_remove	unmodelled	3	-	#2738	a listed stack's host (#2738): a record that is already gone displaced a parked run, or the record pool refuses the slot freed in the same hold; a pool premise no type states
 kernel/kernel/process.tkb	scheduled_process_retired_stack_list	unmodelled	1	-	#2738	the new host record already holds a listed stack: the record was zeroed in the hold that allocated it
 kernel/kernel/process.tkb	scheduled_process_retired_stack_take	unmodelled	2	-	#2738	a host in the retired queue has no record or no stack: only the listing puts one there, under the run lock

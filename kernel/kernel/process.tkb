@@ -230,6 +230,10 @@ const PROCESS_STACK_UNOWNED: usize = KERNEL_MAX_CORES;
 // tokens of those states, and the one of a record not yet published
 // (Constructing), stay true without the lock.
 //
+// GitHub issues #2135, #2620: an owner opens no field of its record. What does
+// is ProcessReserved, the right to a record that no CPU runs, which is made
+// for a new record, by a start and by the exited take.
+//
 // GitHub issue #2620: the takes that write nothing into the record -- Ready,
 // Constructing, Running and Blocked -- tie their result to the run guard
 // (`@ lock`), so neither the owner nor its token can be used after the hold,
@@ -238,9 +242,10 @@ const PROCESS_STACK_UNOWNED: usize = KERNEL_MAX_CORES;
 // other code has; the exited take's, whose Reaping refuses every take; and
 // the one that a start hands back, whose Running refuses every take but the
 // running take, whose owner ends with its hold. Within one hold two takes of
-// a record both succeed: nothing counts them. The tie does not follow an
-// owner through a function that hands it back, so every such function is one
-// of these claims (scripts/check_process_record_bare_uses.py lists them).
+// a record both succeed: nothing counts them, and neither owner writes a
+// field. The tie does not follow an owner through a function that hands it
+// back, so every such function is one of these claims
+// (scripts/check_process_record_bare_uses.py lists them).
 // scheduled_process_running_take is only for a process that this CPU runs,
 // which its callers ask for and no type says.
 linear struct ScheduledProcessOwner[process: usize] outlives_guard {
@@ -1213,12 +1218,49 @@ private inline fn process_running_new(generation: usize @ process)
 // so the wait4 status write before its frame is resumed runs as that
 // process (GitHub issue #202).
 private inline fn process_resuming_new(
-        owner: borrow ScheduledProcessOwner[process],
-        running: borrow ScheduledProcessState[process, ProcessState::Running])
+        reserved: sink ProcessReserved[process, ProcessState::Running])
         -> ProcessCurrent[process, ProcessState::Running] {
-    // The owner is Running, and the caller resumes it here.
+    process_reserved_end(reserved);
+    // The start wrote Running for this CPU, and the caller resumes the
+    // process here. The reservation ends where the current one begins.
     return unsafe { view ProcessCurrent[process, ProcessState::Running] };
 }
+
+// GitHub issues #2135, #2620: the right to a record that no CPU runs. It opens
+// what the process's ProcessCurrent opens (process_exec_state.tkb,
+// process_backing_state.tkb), and its creator writes the fields of
+// process_fixed_state.tkb with it. A take that writes nothing into the record
+// gives none, so taking a record twice gives no second writer. There is one
+// for each of these, and it ends before another CPU can have the process:
+// - a new record, until scheduled_process_publish, or for a kernel thread
+//   until it is put on a Ready queue;
+// - a start, which wrote Running over Ready. It stands for the Running state
+//   that the start wrote, until the process resumes (process_resuming_new) or
+//   the reservation gives back the Running token of a transition
+//   (scheduled_process_reserved_running);
+// - the exited take, which wrote Reaping over Exited.
+// Not a view: it travels beside its owner in one result.
+// The state is the one of the token it was made beside: Constructing for a new
+// record, Running for a start, Reapable for the exited take. Its one field
+// holds nothing and is private, so only this file makes one, and it costs no
+// register.
+struct ProcessReservedNothing {}
+
+linear struct ProcessReserved[process: usize, state: ProcessState] outlives_guard {
+    private none: ProcessReservedNothing;
+}
+
+private inline fn process_reserved_new(
+        token: borrow ScheduledProcessState[process, state])
+        -> ProcessReserved[process, state] {
+    // Each caller's record has no other writer: it is new, or this hold wrote
+    // Running over its Ready, or Reaping over its Exited.
+    let mut nothing: ProcessReservedNothing = {};
+    let mut reserved: ProcessReserved[process, state] = unsafe { { nothing } };
+    return reserved;
+}
+
+private fn process_reserved_end(reserved: sink ProcessReserved[process, held]) {}
 
 private inline fn process_constructing_new(generation: usize @ process)
         -> ProcessCurrent[process, ProcessState::Constructing] {
@@ -1414,6 +1456,8 @@ enum KernelActivity: u8 {
     // ProcessCurrent or a ScheduledProcessOwner stands for has left the pool
     // (#1289), which those witnesses exclude.
     WitnessRecordStale;
+    // A start of a record that is not Ready (scheduled_process_start_publish).
+    StartNotReady;
 }
 
 fn kernel_activity_name(activity: KernelActivity) -> []const u8 {
@@ -1435,6 +1479,9 @@ fn kernel_activity_name(activity: KernelActivity) -> []const u8 {
         }
         KernelActivity::WitnessRecordStale => {
             return bs"witness-record-stale";
+        }
+        KernelActivity::StartNotReady => {
+            return bs"start-not-ready";
         }
     }
 }
@@ -1574,6 +1621,7 @@ fn kernel_activity_name_for_code(code: usize) -> []const u8 {
         KernelActivity::StartOnOwnedStack => { return kernel_activity_name(KernelActivity::StartOnOwnedStack); }
         KernelActivity::ReapOnOwnedStack => { return kernel_activity_name(KernelActivity::ReapOnOwnedStack); }
         KernelActivity::WitnessRecordStale => { return kernel_activity_name(KernelActivity::WitnessRecordStale); }
+        KernelActivity::StartNotReady => { return kernel_activity_name(KernelActivity::StartNotReady); }
         miss => { return bs"unknown"; }
     }
     return bs"unknown";
@@ -3222,7 +3270,8 @@ private fn kernel_stack_bottom(slot: ProcessSlot)
 // back (scheduled_process_alloc_abandon).
 must_use variant ScheduledProcessAllocResult {
     Full;
-    Unpublished(exists process: usize. ScheduledProcessOwner[process]);
+    Unpublished(exists process: usize.
+        (ScheduledProcessOwner[process], ProcessReserved[process, ProcessState::Constructing]));
 }
 
 // GitHub issue #1229: the run lock, held, and a pid that no live or zombie
@@ -3274,7 +3323,15 @@ must_use variant ScheduledProcessExitedTakeResult {
     Missing;
     Exited(exists process: usize.
            (ScheduledProcessOwner[process],
-            ScheduledProcessState[process, ProcessState::Reapable]));
+            ScheduledProcessState[process, ProcessState::Reapable],
+            ProcessReserved[process, ProcessState::Reapable]));
+}
+
+// A probe's record, started on no CPU, and its reservation.
+must_use variant ScheduledProcessProbeRootResult {
+    Missing;
+    Reserved(exists process: usize.
+             (ScheduledProcessOwner[process], ProcessReserved[process, ProcessState::Running]));
 }
 
 must_use variant ScheduledProcessRunningTakeResult {
@@ -3298,6 +3355,8 @@ private fn scheduled_process_owner_new(
     // other code. The exited take writes Reaping first, which refuses every
     // take. The other takes write nothing, and `@ lock` ends their owner with
     // the hold; a start writes Running before it hands the owner back (#2620).
+    // Within one hold two takes do succeed; an owner opens no field, and the
+    // right to write is ProcessReserved (#2135).
     let mut owner: ScheduledProcessOwner[process] = unsafe { { slot, generation } };
     return owner;
 }
@@ -3433,7 +3492,9 @@ private inline fn scheduled_process_state_record_owned(
 // What the creator writes once, before anyone else can find the process. Its
 // callers are the setters of process_fixed_state.tkb
 // (scripts/allowed_callers.tsv).
-fn scheduled_process_fixed_creating(owner: borrow ScheduledProcessOwner[process])
+fn scheduled_process_fixed_creating(
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing])
         -> &mut ProcessFixedCell @ process {
     return &scheduled_process_record_owned_mut(owner).fixed;
 }
@@ -3922,6 +3983,7 @@ private fn scheduled_process_stack_backed(
 // for stack comparisons.
 private fn scheduled_process_adopt_stack_run(
         creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing],
         run: sink StackBacking[r]) {
     stack_run_poison_fill(run, 0, KERNEL_STACK_RUN_BYTES - KERNEL_STACK_GUARD_BYTES,
                           KERNEL_STACK_POISON);
@@ -3929,7 +3991,7 @@ private fn scheduled_process_adopt_stack_run(
     stack_run_poison_fill(run, KERNEL_STACK_RUN_BYTES - KERNEL_STACK_TOP_RESERVE
                           - KERNEL_STACK_GUARD_BYTES,
                           KERNEL_STACK_TOP_RESERVE, 0);
-    process_fixed_set_stack_run(creating, mmu_process_stack_va(run));
+    process_fixed_set_stack_run(creating, reserved, mmu_process_stack_va(run));
     // The record accessor takes the pool lock itself, so it is called
     // before this hold, not inside it.
     let record: &ProcessRecord = scheduled_process_record_owned(creating);
@@ -3998,15 +4060,16 @@ private fn scheduled_process_alloc_pending()
         ScheduledProcessAllocResult::Full => {
             return ScheduledPooledProcessAllocResult::Full;
         }
-        ScheduledProcessAllocResult::Unpublished(creating) => {
+        ScheduledProcessAllocResult::Unpublished(resources) => {
+            let (creating, reserved) = resources;
             match scheduled_process_publish_begin() {
                 ProcessPublishHold::NoPid => {
-                    scheduled_process_alloc_abandon(creating);
+                    scheduled_process_alloc_abandon(creating, reserved);
                     return ScheduledPooledProcessAllocResult::Full;
                 }
                 ProcessPublishHold::Held(hold) => {
                     let (guard, pid) = hold;
-                    scheduled_process_publish(guard, creating, pid);
+                    scheduled_process_publish(guard, creating, pid, reserved);
                     process_run_unlock(guard);
                 }
             }
@@ -4064,33 +4127,40 @@ private fn scheduled_process_publish_begin() -> ProcessPublishHold {
 // yet, and any CPU may run a Ready one.
 private fn scheduled_process_publish(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        creating: borrow ScheduledProcessOwner[process], pid: usize) {
+        creating: borrow ScheduledProcessOwner[process], pid: usize,
+        reserved: sink ProcessReserved[process, ProcessState::Constructing]) {
     let mut handle: ProcessHandle = { creating.pool_index, creating.generation };
     thread_group_signals_locked(guard, handle).unkillable = pid == 1;
-    process_fixed_set_pid(guard, creating, pid);
+    process_fixed_set_pid(guard, creating, reserved, pid);
     let record: &mut ProcessRecord = scheduled_process_state_record_owned(guard, creating);
     process_state_new(&record.state);
+    // Found from here on: nothing writes its own fields with this any more.
+    process_reserved_end(reserved);
 }
 
 // GitHub issue #2373: what a thread's record names is its leader's, so the
 // thread's end gives none of it back.
-private fn scheduled_process_thread_detach(owner: borrow ScheduledProcessOwner[process]) {
-    scheduled_process_unshare_address_space(owner);
+private fn scheduled_process_thread_detach(owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, held]) {
+    scheduled_process_unshare_address_space(owner, reserved);
     let mut left: ProcessPoolHandleWords = scheduled_process_take_fd_context_owned(owner);
 }
 
 // Gives back a process that was never published, with everything
 // scheduled_process_alloc_finish gave it.
 private fn scheduled_process_alloc_abandon(
-        creating: sink ScheduledProcessOwner[process]) {
+        creating: sink ScheduledProcessOwner[process],
+        reserved: sink ProcessReserved[process, ProcessState::Constructing]) {
     let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
     if (process_fixed_thread(&scheduled_process_record_owned(creating).fixed)) {
-        scheduled_process_thread_detach(creating);
+        scheduled_process_thread_detach(creating, reserved);
     } else {
         unified_fd_context_release(process_slot_address(slot));
-        process_image_record_release(scheduled_process_address_space_root_owned(creating));
-        address_space_release_allocating_root(creating);
+        process_image_record_release(
+            scheduled_process_address_space_root_owned(creating, reserved));
+        address_space_release_allocating_root(creating, reserved);
     }
+    process_reserved_end(reserved);
     let guard = process_run_lock();
     scheduled_process_slot_remove(guard, slot);
     process_run_unlock(guard);
@@ -4127,13 +4197,17 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult {
             let generation: usize = region_held_generation(address);
             let mut slot: ProcessSlot = process_slot_of(address);
             let creating = scheduled_process_owner_new(address, generation);
-            process_fixed_set_kernel_thread(creating);
+            let constructing = scheduled_process_constructing_state(creating);
+            let reserved = process_reserved_new(constructing);
+            scheduled_process_state_drop(constructing);
+            process_fixed_set_kernel_thread(creating, reserved);
             match thread_group_create(creating) {
                 ThreadGroupCreated::Created => {}
                 ThreadGroupCreated::OutOfMemory => {
                     let rollback_guard = process_run_lock();
                     scheduled_process_slot_remove(rollback_guard, slot);
                     process_run_unlock(rollback_guard);
+                    process_reserved_end(reserved);
                     scheduled_process_owner_drop(creating);
                     return ScheduledPooledProcessAllocResult::Full;
                 }
@@ -4147,10 +4221,12 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult {
                     let rollback_guard = process_run_lock();
                     scheduled_process_slot_remove(rollback_guard, slot);
                     process_run_unlock(rollback_guard);
+                    process_reserved_end(reserved);
                     scheduled_process_owner_drop(creating);
                     return ScheduledPooledProcessAllocResult::Full;
                 }
             }
+            process_reserved_end(reserved);
             let ready_guard = process_run_lock();
             process_schedule_set_affinity(
                 ready_guard, &scheduled_process_record_owned(creating).schedule, 1 << bit);
@@ -4197,14 +4273,16 @@ must_use variant ProcessFdAcquired[process: usize] {
 }
 
 // The root, or nothing: a refusal gives back what it had taken.
-private inline fn process_root_acquire(creating: borrow ScheduledProcessOwner[process])
+private inline fn process_root_acquire(creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing])
         -> ProcessRootAcquired[process] {
-    match address_space_ensure_root_owned(creating) {
+    match address_space_ensure_root_owned(creating, reserved) {
         AddressSpaceEnsureResult::Ok => {
             return ProcessRootAcquired::Owed(view ProcessRootOwed[process]);
         }
         AddressSpaceEnsureResult::InvalidRoot => {
-            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+            address_space_backing_release(creating, reserved,
+                scheduled_process_address_space_root_owned(creating, reserved));
             return ProcessRootAcquired::OutOfMemory;
         }
         AddressSpaceEnsureResult::OutOfMemory => {
@@ -4218,22 +4296,25 @@ private inline fn process_root_acquire(creating: borrow ScheduledProcessOwner[pr
             // refused allocation that costs nothing and one that costs a
             // pool slot per attempt. It must come before the process
             // record goes, because the handle naming it lives there.
-            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+            address_space_backing_release(creating, reserved,
+                scheduled_process_address_space_root_owned(creating, reserved));
             return ProcessRootAcquired::OutOfMemory;
         }
     }
 }
 
 private inline fn process_root_release(creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing],
                                        root: sink ProcessRootOwed[process]) {
-    address_space_release_allocating_root(creating);
+    address_space_release_allocating_root(creating, reserved);
 }
 
 // The image record's handle is in the root, so the root is held first.
 private inline fn process_image_acquire(creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing],
                                         root: borrow ProcessRootOwed[process])
         -> ProcessImageAcquired[process] {
-    match process_image_record_ensure(scheduled_process_address_space_root_owned(creating)) {
+    match process_image_record_ensure(scheduled_process_address_space_root_owned(creating, reserved)) {
         ProcessImageRecordReady::Ready(evidence) => {
             return ProcessImageAcquired::Owed(view ProcessImageOwed[process]);
         }
@@ -4247,8 +4328,9 @@ private inline fn process_image_acquire(creating: borrow ScheduledProcessOwner[p
 }
 
 private inline fn process_image_release(creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing],
                                         image: sink ProcessImageOwed[process]) {
-    process_image_record_release(scheduled_process_address_space_root_owned(creating));
+    process_image_record_release(scheduled_process_address_space_root_owned(creating, reserved));
 }
 
 // GitHub issue #392: the fd context is a per-process resource like the stack
@@ -4282,13 +4364,14 @@ must_use variant ProcessResources { Ready; OutOfMemory; }
 // On OutOfMemory it has neither. Not inlined: the linked image is checked for
 // the stack that is there before this (check_process_stack_cache_dispatch).
 private noinline fn scheduled_process_alloc_resources(creating: borrow ScheduledProcessOwner[process],
+                                             reserved: borrow ProcessReserved[process, ProcessState::Constructing],
                                              sharing: ProcessSharing)
         -> ProcessResources {
     let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
     match sharing {
         ProcessSharing::Own => {}
         ProcessSharing::Thread(source) => {
-            scheduled_process_share_address_space(creating, source);
+            scheduled_process_share_address_space(creating, reserved, source);
             let guard = process_run_lock();
             let shared: ProcessHandleStore = process_handle_store(guard, slot,
                 PROCESS_HANDLE_FD_CONTEXT,
@@ -4302,19 +4385,19 @@ private noinline fn scheduled_process_alloc_resources(creating: borrow Scheduled
     }
     // From here the root, the image record and the fd context are owed: see
     // above.
-    let ProcessRootAcquired::Owed(root) = process_root_acquire(creating) else {
+    let ProcessRootAcquired::Owed(root) = process_root_acquire(creating, reserved) else {
         ProcessRootAcquired::OutOfMemory => { return ProcessResources::OutOfMemory; }
     };
-    let ProcessImageAcquired::Owed(image) = process_image_acquire(creating, root) else {
+    let ProcessImageAcquired::Owed(image) = process_image_acquire(creating, reserved, root) else {
         ProcessImageAcquired::OutOfMemory => {
-            process_root_release(creating, root);
+            process_root_release(creating, reserved, root);
             return ProcessResources::OutOfMemory;
         }
     };
     let ProcessFdAcquired::Owed(fd) = process_fd_acquire(creating) else {
         ProcessFdAcquired::OutOfMemory => {
-            process_image_release(creating, image);
-            process_root_release(creating, root);
+            process_image_release(creating, reserved, image);
+            process_root_release(creating, reserved, root);
             return ProcessResources::OutOfMemory;
         }
     };
@@ -4333,6 +4416,9 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
     // through that ownership.
     let mut slot: ProcessSlot = process_slot_of(address);
     let creating = scheduled_process_owner_new(address, generation);
+    let constructing = scheduled_process_constructing_state(creating);
+    let reserved = process_reserved_new(constructing);
+    scheduled_process_state_drop(constructing);
     let mut grouped: bool = true;
     match sharing {
         ProcessSharing::Own => {
@@ -4343,7 +4429,8 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         }
         ProcessSharing::Thread(source) => {
             let guard = process_run_lock();
-            process_fixed_set_thread(creating, thread_group_leader(guard, source));
+            process_fixed_set_thread(creating, reserved,
+                thread_group_leader(guard, source));
             process_run_unlock(guard);
             thread_group_join(creating, source);
         }
@@ -4352,6 +4439,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         let rollback_guard = process_run_lock();
         scheduled_process_slot_remove(rollback_guard, slot);
         process_run_unlock(rollback_guard);
+        process_reserved_end(reserved);
         scheduled_process_owner_drop(creating);
         return ScheduledProcessAllocResult::Full;
     }
@@ -4367,7 +4455,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
     } else {
     match scheduled_process_take_spare_stack_run() {
         Place::Full(spare) => {
-            scheduled_process_adopt_stack_run(creating, spare);
+            scheduled_process_adopt_stack_run(creating, reserved, spare);
         }
         Place::Empty => {
             // Not for want of the pages that a listed stack holds (#2738).
@@ -4380,7 +4468,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                     let rollback_guard = process_run_lock();
                     scheduled_process_slot_remove(rollback_guard, slot);
                     process_run_unlock(rollback_guard);
-                    { let mut __creating_result: ScheduledProcessAllocResult = ScheduledProcessAllocResult::Full; scheduled_process_owner_drop(creating); return __creating_result; }
+                    { let mut __creating_result: ScheduledProcessAllocResult = ScheduledProcessAllocResult::Full; process_reserved_end(reserved); scheduled_process_owner_drop(creating); return __creating_result; }
                 }
                 StackBackingAlloc::Allocated(run) => {
                     let arena = kernel_stack_arena_lock();
@@ -4388,7 +4476,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                     kernel_stack_arena_unlock(arena);
                     match mapping {
                         ProcessStackMapResult::Mapped => {
-                            scheduled_process_adopt_stack_run(creating, run);
+                            scheduled_process_adopt_stack_run(creating, reserved, run);
                         }
                         ProcessStackMapResult::Unavailable => {
                             page_stack_backing_free(run);
@@ -4397,6 +4485,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                             let rollback_guard = process_run_lock();
                             scheduled_process_slot_remove(rollback_guard, slot);
                             process_run_unlock(rollback_guard);
+                            process_reserved_end(reserved);
                             scheduled_process_owner_drop(creating);
                             return ScheduledProcessAllocResult::Full;
                         }
@@ -4406,12 +4495,13 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         }
     }
     }
-    match scheduled_process_alloc_resources(creating, sharing) {
+    match scheduled_process_alloc_resources(creating, reserved, sharing) {
         ProcessResources::Ready => {}
         ProcessResources::OutOfMemory => {
             let rollback_guard = process_run_lock();
             scheduled_process_slot_remove(rollback_guard, slot);
             process_run_unlock(rollback_guard);
+            process_reserved_end(reserved);
             scheduled_process_owner_drop(creating);
             return ScheduledProcessAllocResult::Full;
         }
@@ -4422,16 +4512,17 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
     // ones that must never be handed 0, so the guarantee is checked where
     // it is used rather than argued from ten lines away.
     if (bottom == 0) {
-        scheduled_process_alloc_abandon(creating);
+        scheduled_process_alloc_abandon(creating, reserved);
         return ScheduledProcessAllocResult::Full;
     }
     process_saved_frame_set_initial(
         creating, bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE);
     let tick_divisor: u64 = counter_frequency() / 100;
     if (tick_divisor != 0) {
-        process_fixed_set_start_time(creating, counter_read() / tick_divisor);
+        process_fixed_set_start_time(creating, reserved,
+            counter_read() / tick_divisor);
     }
-    return ScheduledProcessAllocResult::Unpublished(creating);
+    return ScheduledProcessAllocResult::Unpublished((creating, reserved));
 }
 
 // GitHub issue #479 Group B: the scheduler's lock. Linux calls it
@@ -4564,11 +4655,12 @@ private fn scheduled_process_finish_clone(
 }
 
 private fn scheduled_process_cancel_clone(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Constructing])
         -> ScheduledProcessLockedState[process, ProcessState::Exited] !{changes_witness_ProcessCurrent} {
     scheduled_process_state_drop(state);
-    process_state_exit(&scheduled_process_record_owned_mut(owner).state);
+    process_state_exit(&scheduled_process_state_record_owned(guard, owner).state);
     return scheduled_process_exited_state(owner);
 }
 
@@ -4669,7 +4761,8 @@ fn scheduled_process_exited_take(guard: borrow ProcessRunGuard[&scheduled_proces
     let owner = scheduled_process_owner_new(handle.pool_index,
                                             handle.generation);
     let state = scheduled_process_reapable_state(owner);
-    return ScheduledProcessExitedTakeResult::Exited((owner, state));
+    let reserved = process_reserved_new(state);
+    return ScheduledProcessExitedTakeResult::Exited((owner, state, reserved));
 }
 
 fn scheduled_process_running_take(guard: borrow ProcessRunGuard[lock],
@@ -4771,12 +4864,23 @@ private inline fn scheduled_process_start_publish(
         }
     }
     let record = scheduled_process_state_record_owned(guard, owner);
+    // GitHub issues #2135, #2620: the caller makes a reservation for this
+    // start. Two Ready takes of one record in one hold give two Startable
+    // tokens, and nothing but this keeps the second from starting it again.
+    if (process_state_kind(&record.state) != ProcessSlotState::Ready) {
+        scheduled_process_start_unready_stop();
+    }
     process_state_start(&record.state);
     let pid: usize = process_fixed_pid(&record.fixed);
     let mut running:
         ScheduledProcessState[process, ProcessState::Running] =
         { owner.pool_index };
     return (running, pid);
+}
+
+private fn scheduled_process_start_unready_stop() !{noreturn} {
+    kernel_activity_set(KernelActivity::StartNotReady);
+    kernel_invariant_stop();
 }
 
 private fn scheduled_process_start_stop() !{noreturn} {
@@ -4815,12 +4919,30 @@ private inline fn scheduled_process_start_observed(
         owner: sink ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Startable],
         cpu: CpuHere)
-        -> (ScheduledProcessOwner[process],
-            ScheduledProcessState[process, ProcessState::Running]) borrows(cpu) {
+        -> (ScheduledProcessOwner[process], ProcessReserved[process, ProcessState::Running]) borrows(cpu) {
     process_queue_remove(guard, PROCESS_LANE_STATE, process_slot_of(owner.pool_index));
     let (running, pid) = scheduled_process_start_on(guard, owner, state, cpu);
+    let reserved = process_reserved_new(running);
+    scheduled_process_state_drop(running);
     workload_settings_wake_note_running(guard, pid);
-    return (owner, running);
+    return (owner, reserved);
+}
+
+// A start's Running state, given back for a transition: the reservation ends
+// here, before the record can be anyone else's.
+fn scheduled_process_reserved_running(
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: sink ProcessReserved[process, ProcessState::Running])
+        -> ScheduledProcessState[process, ProcessState::Running] {
+    process_reserved_end(reserved);
+    return scheduled_process_running_state(owner);
+}
+
+fn scheduled_process_release_reserved(
+        owner: sink ScheduledProcessOwner[process],
+        reserved: sink ProcessReserved[process, held]) {
+    process_reserved_end(reserved);
+    scheduled_process_owner_drop(owner);
 }
 
 // Boot fixtures already hold the run lock. Use the same CPU witness as
@@ -4830,12 +4952,13 @@ fn scheduled_process_probe_start(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: sink ScheduledProcessOwner[process],
         state: sink ScheduledProcessLockedState[process, ProcessState::Startable])
-        -> (ScheduledProcessOwner[process],
-            ScheduledProcessState[process, ProcessState::Running]) {
+        -> (ScheduledProcessOwner[process], ProcessReserved[process, ProcessState::Running]) {
     process_queue_remove(guard, PROCESS_LANE_STATE, process_slot_of(owner.pool_index));
     preempt_off (cpu) {
         let (running, ignored_pid) = scheduled_process_start_on(guard, owner, state, cpu);
-        return (owner, running);
+        let reserved = process_reserved_new(running);
+        scheduled_process_state_drop(running);
+        return (owner, reserved);
     }
 }
 
@@ -5216,11 +5339,12 @@ private fn scheduled_process_wake_ready(
 }
 
 fn scheduled_process_exit(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Running])
         -> ScheduledProcessLockedState[process, ProcessState::Exited] !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
     scheduled_process_state_drop(state);
-    process_state_exit(&scheduled_process_record_owned_mut(owner).state);
+    process_state_exit(&scheduled_process_state_record_owned(guard, owner).state);
     let mut exited: ScheduledProcessLockedState[process, ProcessState::Exited] =
         { owner.pool_index };
     return exited;
@@ -5252,7 +5376,8 @@ fn scheduled_process_exit(
 // removal and lets each caller finish its existing locked bookkeeping.
 fn scheduled_process_reap_teardown(
         owner: sink ScheduledProcessOwner[process],
-        reaping: sink ScheduledProcessState[process, ProcessState::Reapable])
+        reaping: sink ScheduledProcessState[process, ProcessState::Reapable],
+        reserved: sink ProcessReserved[process, ProcessState::Reapable])
         -> ProcessRunGuard[&scheduled_process_run_lock]
         !{invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
     // GitHub issue #488: see scheduled_process_reaped_current_count.
@@ -5269,26 +5394,29 @@ fn scheduled_process_reap_teardown(
         owner.generation, 0, 0, 4, 0, region_held_address(owner.pool_index),
         process_saved_frame_sp(&scheduled_process_record_owned(owner).saved_frame), 0);
     if (process_fixed_thread(&scheduled_process_record_owned(owner).fixed)) {
-        scheduled_process_thread_detach(owner);
+        scheduled_process_thread_detach(owner, reserved);
         scheduled_process_reap_measure_stack(owner);
+        process_reserved_end(reserved);
         let guard = process_run_lock();
         scheduled_process_reap_remove_legacy(guard, owner, reaping);
         return guard;
     }
     unified_fd_context_release_owned(owner);
-    match address_space_release_reapable_root(owner, reaping) {
+    match address_space_release_reapable_root(owner, reserved, reaping) {
         OrdinaryRootTeardown::TablesGone(retired) => {
             process_image_reap_teardown(retired);
-            let complete = address_space_finish_reapable_root(owner, retired);
+            let complete = address_space_finish_reapable_root(owner, reserved, retired);
             scheduled_process_reap_measure_stack(owner);
+            process_reserved_end(reserved);
             let guard = process_run_lock();
             scheduled_process_reap_remove(guard, owner, complete);
             return guard;
         }
         OrdinaryRootTeardown::Legacy(recovery) => {
-            process_image_reap_legacy_teardown(owner, recovery);
-            address_space_finish_legacy_reap(owner, recovery);
+            process_image_reap_legacy_teardown(owner, reserved, recovery);
+            address_space_finish_legacy_reap(owner, reserved, recovery);
             scheduled_process_reap_measure_stack(owner);
+            process_reserved_end(reserved);
             let guard = process_run_lock();
             scheduled_process_reap_remove_legacy(guard, owner, recovery);
             return guard;
@@ -5422,10 +5550,10 @@ fn scheduled_process_probe_slot_acquire() -> ProcessSlot {
 // probes below. Retain the actual owner and a Running reservation instead of
 // keeping only a reusable slot word. No current/CPU witness is fabricated.
 #[test_only]
-fn scheduled_process_probe_root_acquire() -> ScheduledProcessRunningTakeResult {
+fn scheduled_process_probe_root_acquire() -> ScheduledProcessProbeRootResult {
     let handle = match scheduled_process_alloc() {
         ScheduledPooledProcessAllocResult::Full => {
-            return ScheduledProcessRunningTakeResult::Missing;
+            return ScheduledProcessProbeRootResult::Missing;
         }
         ScheduledPooledProcessAllocResult::Allocated(pooled) => {
             scheduled_pooled_process_handle(pooled)
@@ -5435,14 +5563,14 @@ fn scheduled_process_probe_root_acquire() -> ScheduledProcessRunningTakeResult {
     match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => {
             process_run_unlock(guard);
-            return ScheduledProcessRunningTakeResult::Missing;
+            return ScheduledProcessProbeRootResult::Missing;
         }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let (started, running) = scheduled_process_probe_start(guard, owner, ready);
+            let (started, reserved) = scheduled_process_probe_start(guard, owner, ready);
             process_run_unlock(guard);
-            address_space_release_uninstalled_probe_root(started, running);
-            return ScheduledProcessRunningTakeResult::Running((started, running));
+            address_space_release_uninstalled_probe_root(started, reserved);
+            return ScheduledProcessProbeRootResult::Reserved((started, reserved));
         }
     }
 }
@@ -5454,11 +5582,12 @@ fn scheduled_process_probe_root_slot(owner: borrow ScheduledProcessOwner[source]
 #[test_only]
 fn scheduled_process_probe_root_release(
         owner: sink ScheduledProcessOwner[source],
-        running: sink ScheduledProcessState[source, ProcessState::Running])
+        reserved: sink ProcessReserved[source, ProcessState::Running])
         !{changes_witness_ProcessCurrent} {
     let mut slot: ProcessSlot = process_slot_of(owner.pool_index);
     let guard = process_run_lock();
-    let exited = scheduled_process_exit(owner, running);
+    let running = scheduled_process_reserved_running(owner, reserved);
+    let exited = scheduled_process_exit(guard, owner, running);
     scheduled_process_release_locked(owner, exited);
     process_run_unlock(guard);
     scheduled_process_probe_slot_release(slot);
@@ -5519,10 +5648,10 @@ fn scheduled_process_probe_cycle(handle: ProcessHandle) -> bool {
             return false;
         }
         ScheduledProcessExitedTakeResult::Exited(resources) => {
-            let (owner, exited) = resources;
+            let (owner, exited, reserved) = resources;
             process_run_unlock(guard);
             scheduled_process_probe_second_reaper(handle);
-            let remove_guard = scheduled_process_reap_teardown(owner, exited);
+            let remove_guard = scheduled_process_reap_teardown(owner, exited, reserved);
             process_run_unlock(remove_guard);
             return true;
         }
@@ -5560,10 +5689,10 @@ private fn scheduled_process_probe_second_reaper(handle: ProcessHandle) {
             atomic_word_fetch_add(&scheduled_process_second_reaper_refused, 1);
         }
         ScheduledProcessExitedTakeResult::Exited(minted) => {
-            let (owner, state) = minted;
+            let (owner, state, reserved) = minted;
             atomic_word_fetch_add(&scheduled_process_second_reaper_minted, 1);
             scheduled_process_state_drop(state);
-            scheduled_process_owner_drop(owner);
+            scheduled_process_release_reserved(owner, reserved);
         }
     }
     process_run_unlock(guard);
@@ -5577,8 +5706,9 @@ private fn scheduled_process_probe_cycle_locked(
         ScheduledProcessReadyTakeResult::Missing => { return false; }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let (started, running) = scheduled_process_probe_start(guard, owner, ready);
-            let ready_again = scheduled_process_yield(guard, started, running);
+            let (started, reserved) = scheduled_process_probe_start(guard, owner, ready);
+            let ready_again = scheduled_process_yield(guard, started,
+                scheduled_process_reserved_running(started, reserved));
             scheduled_process_release_locked(started, ready_again);
         }
     }
@@ -5586,8 +5716,9 @@ private fn scheduled_process_probe_cycle_locked(
         ScheduledProcessReadyTakeResult::Missing => { return false; }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let (started, running) = scheduled_process_probe_start(guard, owner, ready);
-            let exited = scheduled_process_exit(started, running);
+            let (started, reserved) = scheduled_process_probe_start(guard, owner, ready);
+            let exited = scheduled_process_exit(guard, started,
+                scheduled_process_reserved_running(started, reserved));
             scheduled_process_release_locked(started, exited);
         }
     }
@@ -7427,12 +7558,12 @@ fn kernel_process_start_handle(guard: borrow ProcessRunGuard[&scheduled_process_
         ScheduledProcessReadyTakeResult::Missing => { return false; }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let (started, running) =
+            let (started, reserved) =
                 scheduled_process_start_observed(guard, owner, ready, cpu);
             process_schedule_set_stack_owner_of(guard, handle, cpu_here_index(cpu));
             execution_stack_set_handle(guard, cpu, handle);
             execution_stack_set_live(guard, cpu, true);
-            scheduled_process_release(started, running);
+            scheduled_process_release_reserved(started, reserved);
             return true;
         }
     }
@@ -8409,13 +8540,13 @@ fn kernel_process_schedule(current: borrow FrameRef[process, level],
                 ScheduledProcessReadyTakeResult::Ready(resources) => {
                     let (owner, ready) = resources;
                     preempt_off (cpu) {
-                        let (started, running) =
+                        let (started, reserved) =
                             scheduled_process_start_observed(guard, owner, ready, cpu);
                         let claim = kernel_process_claim_begin(
                             cpu, process_fixed_pid(&scheduled_process_record_owned(started).fixed));
                         process_run_unlock(guard);
                         let decision: FrameSwitch = kernel_process_schedule_reserved(
-                            from, started, running, current, span, admission);
+                            from, started, reserved, current, span, admission);
                         kernel_process_claim_end(cpu, claim);
                         return decision;
                     }
@@ -8436,15 +8567,16 @@ must_use variant ProcessSecondaryStart {
 
 private fn kernel_process_secondary_start_reserved(
         owner: sink ScheduledProcessOwner[process],
-        running: sink ScheduledProcessState[process, ProcessState::Running],
+        reserved: sink ProcessReserved[process, ProcessState::Running],
         span: sink PreemptOff[0])
         -> ProcessSecondaryStart !{changes_witness_ProcessCurrent} {
     preempt_off (execution_cpu) {
-        match process_image_prepare_activation(owner, running) {
+        match process_image_prepare_activation(owner, reserved) {
             AddressSpaceActivationPrepareResult::Invalid => {
                 atomic_word_fetch_add(&kernel_process_start_refused_invalid, 1);
                 let guard = process_run_lock();
-                let ready = scheduled_process_yield(guard, owner, running);
+                let ready = scheduled_process_yield(guard, owner,
+                    scheduled_process_reserved_running(owner, reserved));
                 scheduled_process_release_locked(owner, ready);
                 process_run_unlock(guard);
                 preempt_span_end(span);
@@ -8459,17 +8591,19 @@ private fn kernel_process_secondary_start_reserved(
                     scheduled_process_handle_matches(to) == false ||
                     scheduled_process_state_of_locked(guard, to) != ProcessSlotState::Running) {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(guard, owner, running);
+                    let ready = scheduled_process_yield(guard, owner,
+                        scheduled_process_reserved_running(owner, reserved));
                     scheduled_process_release_locked(owner, ready);
                     process_run_unlock(guard);
                     preempt_span_end(span);
                     return ProcessSecondaryStart::Idle;
                 }
                 let admitted: ProcessResumePrepared[process] =
-                        match process_resume_admit(guard, owner, running) {
+                        match process_resume_admit(guard, owner, reserved) {
                     ProcessResumeAdmission::Refused => {
                         process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(guard, owner, running);
+                        let ready = scheduled_process_yield(guard, owner,
+                            scheduled_process_reserved_running(owner, reserved));
                         scheduled_process_release_locked(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -8480,10 +8614,11 @@ private fn kernel_process_secondary_start_reserved(
                         ProcessResumePrepared::Ordinary(permit)
                     }
                 };
-                match process_image_commit_activation(owner, running, prepared) {
+                match process_image_commit_activation(owner, reserved, prepared) {
                     AddressSpaceActivationCommitResult::Invalid => {
                         process_resume_discard(admitted);
-                        let ready = scheduled_process_yield(guard, owner, running);
+                        let ready = scheduled_process_yield(guard, owner,
+                            scheduled_process_reserved_running(owner, reserved));
                         scheduled_process_release_locked(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -8503,7 +8638,7 @@ private fn kernel_process_secondary_start_reserved(
                     ProcessResumePrepared::Legacy => {}
                     ProcessResumePrepared::Ordinary(permit) => {
                         let selected = process_resume_commit(guard, owner, permit);
-                        scheduled_process_release(owner, running);
+                        scheduled_process_release_reserved(owner, reserved);
                         process_run_unlock(guard);
                         return ProcessSecondaryStart::Ordinary((selected, span));
                     }
@@ -8513,7 +8648,7 @@ private fn kernel_process_secondary_start_reserved(
                         ProcessWaitReason::ChildExit) {
                     scheduled_process_wait_settle(guard, scheduled_process_state_record_live_locked(guard, to));
                 }
-                scheduled_process_release(owner, running);
+                scheduled_process_release_reserved(owner, reserved);
                 process_run_unlock(guard);
                 match next {
                     LeveledFrame::El0(low) => { return ProcessSecondaryStart::Frame((low, span)); }
@@ -8741,21 +8876,21 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
                     // ends at the resume (#1323).
                     let span = preempt_span_begin();
                     preempt_off (cpu) {
-                        let (reserved, running) =
+                        let (started, reserved) =
                             scheduled_process_start_observed(guard, owner, ready, cpu);
                         process_idle_leave(guard, core);
                         if (first_start) {
                             atomic_word_store(&scheduled_process_peer_dispatch_enabled, 1);
                         }
                         let claim = kernel_process_claim_begin(
-                            cpu, process_fixed_pid(&scheduled_process_record_owned(reserved).fixed));
+                            cpu, process_fixed_pid(&scheduled_process_record_owned(started).fixed));
                         kernel_activity_leave(activity_before);
                         process_run_unlock(guard);
-                        let started: ProcessSecondaryStart =
+                        let result: ProcessSecondaryStart =
                             kernel_process_secondary_start_reserved(
-                                reserved, running, span);
+                                started, reserved, span);
                         kernel_process_claim_end(cpu, claim);
-                        return started;
+                        return result;
                     }
                 }
             }
@@ -8769,9 +8904,10 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
 
 private fn kernel_process_schedule_cancel_reserved(
         owner: sink ScheduledProcessOwner[process],
-        running: sink ScheduledProcessState[process, ProcessState::Running]) {
+        reserved: sink ProcessReserved[process, ProcessState::Running]) {
     let guard = process_run_lock();
-    let ready = scheduled_process_yield(guard, owner, running);
+    let ready = scheduled_process_yield(guard, owner,
+        scheduled_process_reserved_running(owner, reserved));
     scheduled_process_release_locked(owner, ready);
     process_run_unlock(guard);
 }
@@ -8779,14 +8915,14 @@ private fn kernel_process_schedule_cancel_reserved(
 private fn kernel_process_schedule_reserved(
         from: ProcessHandle,
         owner: sink ScheduledProcessOwner[process],
-        running: sink ScheduledProcessState[process, ProcessState::Running],
+        reserved: sink ProcessReserved[process, ProcessState::Running],
         current: borrow FrameRef[from_process, level],
         span: sink PreemptOff[0],
         admission: FrameScheduleAdmission) -> FrameSwitch !{changes_witness_ProcessCurrent} {
     preempt_off (execution_cpu) {
-        match process_image_prepare_activation(owner, running) {
+        match process_image_prepare_activation(owner, reserved) {
             AddressSpaceActivationPrepareResult::Invalid => {
-                kernel_process_schedule_cancel_reserved(owner, running);
+                kernel_process_schedule_cancel_reserved(owner, reserved);
                 preempt_span_end(span);
                 return FrameSwitch::Stay;
             }
@@ -8806,17 +8942,19 @@ private fn kernel_process_schedule_reserved(
                     scheduled_process_handle_matches(to) == false ||
                     scheduled_process_state_of_locked(guard, to) != ProcessSlotState::Running) {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(guard, owner, running);
+                    let ready = scheduled_process_yield(guard, owner,
+                        scheduled_process_reserved_running(owner, reserved));
                     scheduled_process_release_locked(owner, ready);
                     process_run_unlock(guard);
                     preempt_span_end(span);
                     return FrameSwitch::Stay;
                 }
                 let admitted: ProcessResumePrepared[process] =
-                        match process_resume_admit_scheduled(guard, owner, running, admission) {
+                        match process_resume_admit_scheduled(guard, owner, reserved, admission) {
                     ProcessResumeAdmission::Refused => {
                         process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(guard, owner, running);
+                        let ready = scheduled_process_yield(guard, owner,
+                            scheduled_process_reserved_running(owner, reserved));
                         scheduled_process_release_locked(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -8832,7 +8970,8 @@ private fn kernel_process_schedule_reserved(
                     ScheduledProcessRunningTakeResult::Missing => {
                         process_resume_discard(admitted);
                         process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(guard, owner, running);
+                        let ready = scheduled_process_yield(guard, owner,
+                            scheduled_process_reserved_running(owner, reserved));
                         scheduled_process_release_locked(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -8845,11 +8984,12 @@ private fn kernel_process_schedule_reserved(
                         // refused commit then has nothing to undo: this CPU
                         // stands on the outgoing process's stack, where
                         // scheduled_process_ready_take refuses to restart it.
-                        match process_image_commit_activation(owner, running, prepared) {
+                        match process_image_commit_activation(owner, reserved, prepared) {
                             AddressSpaceActivationCommitResult::Invalid => {
                                 scheduled_process_release(from_owner, from_running);
                                 process_resume_discard(admitted);
-                                let ready = scheduled_process_yield(guard, owner, running);
+                                let ready = scheduled_process_yield(guard, owner,
+                                    scheduled_process_reserved_running(owner, reserved));
                                 scheduled_process_release_locked(owner, ready);
                                 process_run_unlock(guard);
                                 preempt_span_end(span);
@@ -8876,7 +9016,7 @@ private fn kernel_process_schedule_reserved(
                     ProcessResumePrepared::Legacy => {}
                     ProcessResumePrepared::Ordinary(permit) => {
                         let selected = process_resume_commit(guard, owner, permit);
-                        scheduled_process_release(owner, running);
+                        scheduled_process_release_reserved(owner, reserved);
                         process_run_unlock(guard);
                         return FrameSwitch::Ordinary((selected, span));
                     }
@@ -8886,7 +9026,7 @@ private fn kernel_process_schedule_reserved(
                         ProcessWaitReason::ChildExit) {
                     scheduled_process_wait_settle(guard, scheduled_process_state_record_live_locked(guard, to));
                 }
-                scheduled_process_release(owner, running);
+                scheduled_process_release_reserved(owner, reserved);
                 process_run_unlock(guard);
                 match next {
                     LeveledFrame::El0(low) => { return FrameSwitch::Switch((low, span)); }
@@ -8980,13 +9120,13 @@ fn kernel_process_activate_stable_root(
 #[test_only]
 fn kernel_process_activate_stable_owned_root(
         owner: borrow ScheduledProcessOwner[source],
-        running: borrow ScheduledProcessState[source, ProcessState::Running]) {
-    match process_image_prepare_activation(owner, running) {
+        reserved: borrow ProcessReserved[source, ProcessState::Running]) {
+    match process_image_prepare_activation(owner, reserved) {
         AddressSpaceActivationPrepareResult::Invalid => {
             kernel_invariant_stop();
         }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
-            match process_image_commit_activation(owner, running, prepared) {
+            match process_image_commit_activation(owner, reserved, prepared) {
                 AddressSpaceActivationCommitResult::Invalid => { kernel_invariant_stop(); }
                 AddressSpaceActivationCommitResult::Activated(_) => {}
             }
@@ -10464,13 +10604,13 @@ private fn kernel_process_block_current(current: borrow FrameRef[process, level]
                 ScheduledProcessReadyTakeResult::Ready(resources) => {
                     let (owner, ready) = resources;
                     preempt_off (cpu) {
-                        let (started, running) =
+                        let (started, reserved) =
                             scheduled_process_start_observed(guard, owner, ready, cpu);
                         let claim = kernel_process_claim_begin(
                             cpu, process_fixed_pid(&scheduled_process_record_owned(started).fixed));
                         process_run_unlock(guard);
                         let decision: BlockSwitch = kernel_process_block_reserved(
-                            from, started, running, current, reason, trace_aux, span);
+                            from, started, reserved, current, reason, trace_aux, span);
                         kernel_process_claim_end(cpu, claim);
                         return decision;
                     }
@@ -10483,13 +10623,13 @@ private fn kernel_process_block_current(current: borrow FrameRef[process, level]
 private fn kernel_process_block_reserved(
         from: ProcessHandle,
         owner: sink ScheduledProcessOwner[process],
-        running: sink ScheduledProcessState[process, ProcessState::Running],
+        reserved: sink ProcessReserved[process, ProcessState::Running],
         current: borrow FrameRef[from_process, level], reason: ProcessWaitReason,
         trace_aux: usize, span: sink PreemptOff[0]) -> BlockSwitch !{changes_witness_ProcessCurrent} {
     preempt_off (execution_cpu) {
-        match process_image_prepare_activation(owner, running) {
+        match process_image_prepare_activation(owner, reserved) {
             AddressSpaceActivationPrepareResult::Invalid => {
-                kernel_process_schedule_cancel_reserved(owner, running);
+                kernel_process_schedule_cancel_reserved(owner, reserved);
                 preempt_span_end(span);
                 return BlockSwitch::Retry;
             }
@@ -10509,7 +10649,8 @@ private fn kernel_process_block_reserved(
                     scheduled_process_handle_matches(to) == false ||
                     scheduled_process_state_of_locked(guard, to) != ProcessSlotState::Running) {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(guard, owner, running);
+                    let ready = scheduled_process_yield(guard, owner,
+                        scheduled_process_reserved_running(owner, reserved));
                     scheduled_process_release_locked(owner, ready);
                     process_run_unlock(guard);
                     preempt_span_end(span);
@@ -10524,17 +10665,19 @@ private fn kernel_process_block_reserved(
                 // which a local interrupt mask cannot promise.
                 if (kernel_process_block_would_miss(guard, from, reason)) {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(guard, owner, running);
+                    let ready = scheduled_process_yield(guard, owner,
+                        scheduled_process_reserved_running(owner, reserved));
                     scheduled_process_release_locked(owner, ready);
                     process_run_unlock(guard);
                     preempt_span_end(span);
                     return BlockSwitch::Retry;
                 }
                 let admitted: ProcessResumePrepared[process] =
-                        match process_resume_admit(guard, owner, running) {
+                        match process_resume_admit(guard, owner, reserved) {
                     ProcessResumeAdmission::Refused => {
                         process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(guard, owner, running);
+                        let ready = scheduled_process_yield(guard, owner,
+                            scheduled_process_reserved_running(owner, reserved));
                         scheduled_process_release_locked(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -10550,7 +10693,8 @@ private fn kernel_process_block_reserved(
                     ScheduledProcessRunningTakeResult::Missing => {
                         process_resume_discard(admitted);
                         process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(guard, owner, running);
+                        let ready = scheduled_process_yield(guard, owner,
+                            scheduled_process_reserved_running(owner, reserved));
                         scheduled_process_release_locked(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -10565,7 +10709,7 @@ private fn kernel_process_block_reserved(
                 }
                 kernel_process_trace_handle(
                     ProcessTraceBlock, from, to, trace_aux);
-                match process_image_commit_activation(owner, running, prepared) {
+                match process_image_commit_activation(owner, reserved, prepared) {
                     AddressSpaceActivationCommitResult::Invalid => {
                         process_resume_discard(admitted);
                         match scheduled_process_blocked_take(guard, from) {
@@ -10576,10 +10720,11 @@ private fn kernel_process_block_reserved(
                                 match scheduled_process_restart_check(
                                         guard, execution_cpu, from_owner, ready) {
                                     ScheduledProcessStartCheck::Startable(startable) => {
-                                        let (restarted, from_running) =
+                                        let (restarted, restarted_reserved) =
                                             scheduled_process_start_observed(
                                                 guard, from_owner, startable, execution_cpu);
-                                        scheduled_process_release(restarted, from_running);
+                                        scheduled_process_release_reserved(
+                                            restarted, restarted_reserved);
                                     }
                                     // Another core stands on the stack this CPU
                                     // just blocked on: the same stop
@@ -10593,7 +10738,8 @@ private fn kernel_process_block_reserved(
                                 }
                             }
                         }
-                        let ready = scheduled_process_yield(guard, owner, running);
+                        let ready = scheduled_process_yield(guard, owner,
+                            scheduled_process_reserved_running(owner, reserved));
                         scheduled_process_release_locked(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -10611,7 +10757,7 @@ private fn kernel_process_block_reserved(
                     ProcessResumePrepared::Legacy => {}
                     ProcessResumePrepared::Ordinary(permit) => {
                         let selected = process_resume_commit(guard, owner, permit);
-                        scheduled_process_release(owner, running);
+                        scheduled_process_release_reserved(owner, reserved);
                         process_run_unlock(guard);
                         return BlockSwitch::Ordinary((selected, span));
                     }
@@ -10621,7 +10767,7 @@ private fn kernel_process_block_reserved(
                         ProcessWaitReason::ChildExit) {
                     scheduled_process_wait_settle(guard, scheduled_process_state_record_live_locked(guard, to));
                 }
-                scheduled_process_release(owner, running);
+                scheduled_process_release_reserved(owner, reserved);
                 process_run_unlock(guard);
                 match next {
                     LeveledFrame::El0(low) => { return BlockSwitch::Switch((low, span)); }
@@ -13995,8 +14141,9 @@ private fn kernel_process_probe_run_to_exit_locked(
                 ScheduledProcessReadyTakeResult::Missing => { return false; }
                 ScheduledProcessReadyTakeResult::Ready(resources) => {
                     let (owner, ready) = resources;
-                    let (started, running) = scheduled_process_probe_start(guard, owner, ready);
-                    let exited = scheduled_process_exit(started, running);
+                    let (started, reserved) = scheduled_process_probe_start(guard, owner, ready);
+                    let exited = scheduled_process_exit(guard, started,
+                scheduled_process_reserved_running(started, reserved));
                     scheduled_process_release_locked(started, exited);
                 }
             }
@@ -14006,7 +14153,7 @@ private fn kernel_process_probe_run_to_exit_locked(
             // The fan-out fixture exercises exited-child collection without
             // installing or restoring a frame. Its reserved stack top is not
             // a saved exception frame.
-            let exited = scheduled_process_cancel_clone(owner, constructing);
+            let exited = scheduled_process_cancel_clone(guard, owner, constructing);
             scheduled_process_release_locked(owner, exited);
         }
     }
@@ -14085,9 +14232,10 @@ private fn kernel_process_ready_order_probe(oldest: usize, middle: usize, newest
                     ScheduledProcessReadyTakeResult::Missing => { ok = false; }
                     ScheduledProcessReadyTakeResult::Ready(resources) => {
                         let (owner, ready) = resources;
-                        let (started, running) =
+                        let (started, reserved) =
                             scheduled_process_probe_start(guard, owner, ready);
-                        let again = scheduled_process_yield(guard, started, running);
+                        let again = scheduled_process_yield(guard, started,
+                scheduled_process_reserved_running(started, reserved));
                         scheduled_process_release_locked(started, again);
                     }
                 }
@@ -14403,9 +14551,9 @@ private fn kernel_process_exit_waiter_probe(parent: ProcessHandle) -> bool {
         ScheduledProcessReadyTakeResult::Missing => {}
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let (started, running) = scheduled_process_probe_start(guard, owner, ready);
+            let (started, reserved) = scheduled_process_probe_start(guard, owner, ready);
             let blocked = scheduled_process_block(
-                guard, started, running, ProcessWaitReason::ChildExit);
+                guard, started, scheduled_process_reserved_running(started, reserved), ProcessWaitReason::ChildExit);
             scheduled_process_release_locked(started, blocked);
             arranged = true;
         }
@@ -14834,8 +14982,9 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
         }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let (started, running) = scheduled_process_probe_start(guard, owner, ready);
-            let exited = scheduled_process_exit(started, running);
+            let (started, reserved) = scheduled_process_probe_start(guard, owner, ready);
+            let exited = scheduled_process_exit(guard, started,
+                scheduled_process_reserved_running(started, reserved));
             scheduled_process_release_locked(started, exited);
         }
     }
@@ -14870,12 +15019,12 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
         }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let (started, running) = scheduled_process_probe_start(guard, owner, ready);
+            let (started, reserved) = scheduled_process_probe_start(guard, owner, ready);
             process_run_unlock(guard);
             // The frame address the probe's exit resumed, 0 for none.
             let span = preempt_span_begin();
             let exited: ExitSwitch = kernel_process_exit_reserved(
-                child, parent, started, running, false, false, span);
+                child, parent, started, reserved, false, false, span);
             let address: usize = match exited {
                 ExitSwitch::Idle(ended) => { preempt_span_end(ended); 0 }
                 ExitSwitch::Resume(switched) => {
@@ -14906,9 +15055,9 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
                 ScheduledProcessReadyTakeResult::Missing => {}
                 ScheduledProcessReadyTakeResult::Ready(taken) => {
                     let (next_owner, next_ready) = taken;
-                    let (next_started, next_running) =
+                    let (next_started, next_reserved) =
                         scheduled_process_probe_start(select_guard, next_owner, next_ready);
-                    scheduled_process_release(next_started, next_running);
+                    scheduled_process_release_reserved(next_started, next_reserved);
                     selectable = true;
                 }
             }
@@ -15097,18 +15246,19 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
         ScheduledProcessAllocResult::Full => {
             return ProcessCloneResult::ResourceExhausted(current_authority);
         }
-        ScheduledProcessAllocResult::Unpublished(child_owner) => {
+        ScheduledProcessAllocResult::Unpublished(resources) => {
+            let (child_owner, child_reserved) = resources;
             let mut child: ProcessHandle =
                 { child_owner.pool_index, child_owner.generation };
             // GitHub issue #693 steps 2/4: the parent is the process running
             // here, and the child is not visible to anyone else until the
             // publish below, so this path owns it.
-            process_identity_inherit(current_authority, child_owner);
+            process_identity_inherit(current_authority, child_owner, child_reserved);
             scheduled_process_copy_affinity_mask(current_authority, child_owner);
             let ProcessPublishHold::Held(hold) =
                     scheduled_process_publish_begin() else {
                 ProcessPublishHold::NoPid => {
-                    scheduled_process_alloc_abandon(child_owner);
+                    scheduled_process_alloc_abandon(child_owner, child_reserved);
                     return ProcessCloneResult::ResourceExhausted(current_authority);
                 }
             };
@@ -15123,10 +15273,11 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
             if (process_poll_signal_of(
                     thread_group_signals_locked(publish_guard, parent), parent_run)) {
                 process_run_unlock(publish_guard);
-                scheduled_process_alloc_abandon(child_owner);
+                scheduled_process_alloc_abandon(child_owner, child_reserved);
                 return ProcessCloneResult::Restart(current_authority);
             }
-            scheduled_process_publish(publish_guard, child_owner, child_pid);
+            scheduled_process_publish(publish_guard, child_owner, child_pid,
+                child_reserved);
             // Linux: a forked child has its parent's actions, umask and mask,
             // and a thread is refused once the group ends.
             if (thread == false) { thread_group_inherit(publish_guard, parent, child); }
@@ -15311,7 +15462,7 @@ fn kernel_process_clone_rollback(current_authority: ProcessCurrent[process, Proc
             // current before releasing any of the failed child's resources.
             process_current_end(current_authority);
             preempt_off (cpu) { execution_current_set_handle(guard, cpu, parent); }
-            let exited = scheduled_process_cancel_clone(owner, constructing);
+            let exited = scheduled_process_cancel_clone(guard, owner, constructing);
             scheduled_process_release_locked(owner, exited);
             // The reap's two steps, as every other reaper takes them: the
             // teardown outside the run lock, the removal under it.
@@ -15321,9 +15472,10 @@ fn kernel_process_clone_rollback(current_authority: ProcessCurrent[process, Proc
                     process_run_unlock(guard);
                 }
                 ScheduledProcessExitedTakeResult::Exited(done) => {
-                    let (exited_owner, exited_state) = done;
+                    let (exited_owner, exited_state, exited_reserved) = done;
                     process_run_unlock(guard);
-                    let remove_guard = scheduled_process_reap_teardown(exited_owner, exited_state);
+                    let remove_guard = scheduled_process_reap_teardown(
+                        exited_owner, exited_state, exited_reserved);
                     process_test_evidence_release_clone();
                     process_run_unlock(remove_guard);
                     parent = kernel_process_current_required();
@@ -15928,11 +16080,11 @@ must_use variant ExitSwitch {
 // outgoing task still current. Clear before commit, cancellation or retry.
 private fn kernel_process_exit_prepare_claimed(
         owner: borrow ScheduledProcessOwner[process],
-        running: borrow ScheduledProcessState[process, ProcessState::Running])
+        reserved: borrow ProcessReserved[process, ProcessState::Running])
         -> AddressSpaceActivationPrepareResult[process] {
     preempt_off (cpu) {
         let claim = kernel_process_claim_begin(cpu, process_fixed_pid(&scheduled_process_record_owned(owner).fixed));
-        let result = process_image_prepare_activation(owner, running);
+        let result = process_image_prepare_activation(owner, reserved);
         kernel_process_claim_end(cpu, claim);
         return result;
     }
@@ -15955,11 +16107,11 @@ private fn kernel_process_exit_reserved(
         child: ProcessHandle,
         parent: ProcessHandle,
         owner: sink ScheduledProcessOwner[process],
-        running: sink ScheduledProcessState[process, ProcessState::Running],
+        reserved: sink ProcessReserved[process, ProcessState::Running],
         deliver_wait4: bool, auto_reap: bool, span: sink PreemptOff[0]) -> ExitSwitch !{changes_witness_ProcessCurrent} {
-    match kernel_process_exit_prepare_claimed(owner, running) {
+    match kernel_process_exit_prepare_claimed(owner, reserved) {
         AddressSpaceActivationPrepareResult::Invalid => {
-            kernel_process_schedule_cancel_reserved(owner, running);
+            kernel_process_schedule_cancel_reserved(owner, reserved);
             return ExitSwitch::Idle(span);
         }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
@@ -15981,15 +16133,17 @@ private fn kernel_process_exit_reserved(
                 scheduled_process_state_of_locked(guard, successor) !=
                     ProcessSlotState::Running) {
                 process_image_cancel_activation(prepared);
-                let ready = scheduled_process_yield(guard, owner, running);
+                let ready = scheduled_process_yield(guard, owner,
+                    scheduled_process_reserved_running(owner, reserved));
                 scheduled_process_release_locked(owner, ready);
                 process_run_unlock(guard);
                 return ExitSwitch::Idle(span);
             }
-            match process_resume_admit(guard, owner, running) {
+            match process_resume_admit(guard, owner, reserved) {
                 ProcessResumeAdmission::Refused => {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(guard, owner, running);
+                    let ready = scheduled_process_yield(guard, owner,
+                        scheduled_process_reserved_running(owner, reserved));
                     scheduled_process_release_locked(owner, ready);
                     process_run_unlock(guard);
                     return ExitSwitch::Idle(span);
@@ -16007,9 +16161,10 @@ private fn kernel_process_exit_reserved(
                     kernel_invariant_stop();
                 }
             }
-            match process_image_commit_activation(owner, running, prepared) {
+            match process_image_commit_activation(owner, reserved, prepared) {
                 AddressSpaceActivationCommitResult::Invalid => {
-                    let ready = scheduled_process_yield(guard, owner, running);
+                    let ready = scheduled_process_yield(guard, owner,
+                        scheduled_process_reserved_running(owner, reserved));
                     scheduled_process_release_locked(owner, ready);
                     process_run_unlock(guard);
                     return ExitSwitch::Idle(span);
@@ -16054,20 +16209,23 @@ private fn kernel_process_exit_reserved(
                 scheduled_process_pid_of_handle(successor));
             kernel_process_trace_handle(
                 ProcessTraceResume, successor, child, 0);
-            // The owner and its Running token are held across the delivery,
-            // which is what lets it name the parent whose frame it writes.
-            // Releasing them is a drop with no run-time effect, so it moved
-            // here from before the unlock.
+            // The owner is held across the delivery, which is what lets it
+            // name the parent whose frame it writes. The reservation becomes
+            // the parent's current authority (#2135), or ends.
+            // Releasing the owner is a drop with no run-time effect, so it
+            // moved here from before the unlock.
             if (deliver_wait4) {
-                let resuming = process_resuming_new(owner, running);
+                let resuming = process_resuming_new(reserved);
                 // GitHub issue #992: the parent parked in wait4, so its
                 // frame is EL0; the delivery takes only that form.
                 let parked = scheduled_process_parked_frame(owner);
                 kernel_syscall_wait4_deliver(
                     owner, resuming, parked, reaped_pid, wait4_status_ptr);
                 process_current_end(resuming);
+            } else {
+                process_reserved_end(reserved);
             }
-            scheduled_process_release(owner, running);
+            scheduled_process_owner_drop(owner);
             match successor_frame {
                 LeveledFrame::El0(low) => { return ExitSwitch::Resume((low, span)); }
                 LeveledFrame::El1(high) => { return ExitSwitch::Resume((high, span)); }
@@ -16456,7 +16614,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
         ScheduledProcessRunningTakeResult::Running(resources) => {
             let (owner, running) = resources;
             process_current_end(current_authority);
-            let exited = scheduled_process_exit(owner, running);
+            let exited = scheduled_process_exit(exit_guard, owner, running);
             scheduled_process_release_locked(owner, exited);
             if (parent_linked) {
                 kernel_process_wait4_wake_threads(exit_guard, parent,
@@ -16500,7 +16658,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                     scheduled_process_wait_settle(exit_guard,
                                         scheduled_process_state_record_owned(
                                             exit_guard, parent_owner));
-                                    let (started, parent_running) =
+                                    let (started, parent_reserved) =
                                         scheduled_process_start_observed(
                                             exit_guard, parent_owner, startable,
                                             preempt_span_start_cpu(span));
@@ -16508,7 +16666,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                     // model action: `StackOwnership.ChildExitStart`
                                     { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                         child, parent, started,
-                                        parent_running, true, false, preempt_span_for_resume(span)); return __running_result; }
+                                        parent_reserved, true, false, preempt_span_for_resume(span)); return __running_result; }
                                 }
                                 ScheduledProcessStartCheck::Standing(standing) => {
                                     kernel_process_leave_parent_ready(
@@ -16533,14 +16691,14 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                             scheduled_process_release_locked(parent_owner, parent_ready);
                             idle_before_drain = true;
                         } else {
-                            let (started, parent_running) =
+                            let (started, parent_reserved) =
                                 scheduled_process_start_observed(
                                     exit_guard, parent_owner, parent_ready,
                                     preempt_span_start_cpu(span));
                             process_run_unlock(exit_guard);
                             // model action: `StackOwnership.ChildExitHandoff`
                             { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
-                                child, parent, started, parent_running, false,
+                                child, parent, started, parent_reserved, false,
                                 auto_reap, preempt_span_for_resume(span)); return __running_result; }
                         }
                     }
@@ -16561,7 +16719,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                 if (scheduled_process_sleeps_in_kernel(exit_guard, successor)) {
                                     scheduled_process_release_locked(successor_owner, successor_ready);
                                 } else {
-                                    let (started, successor_running) =
+                                    let (started, successor_reserved) =
                                         scheduled_process_start_observed(
                                             exit_guard, successor_owner, successor_ready,
                                             preempt_span_start_cpu(span));
@@ -16569,7 +16727,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                     // model action: `StackOwnership.ChildExitHandoff`
                                     { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                         child, parent, started,
-                                        successor_running, false, auto_reap, preempt_span_for_resume(span)); return __running_result; }
+                                        successor_reserved, false, auto_reap, preempt_span_for_resume(span)); return __running_result; }
                                 }
                             }
                         }
@@ -16803,7 +16961,7 @@ private fn kernel_process_reap_claim(parent: ProcessHandle,
             return ProcessReap::Lost;
         }
         ScheduledProcessExitedTakeResult::Exited(done) => {
-            let (exited_owner, exited_state) = done;
+            let (exited_owner, exited_state, exited_reserved) = done;
             let status: ProcessEnd = process_family_exit_status(unlink_guard,
                 &scheduled_process_record_owned(exited_owner).family);
             let pid: usize = scheduled_process_pid_of_handle(child);
@@ -16836,7 +16994,8 @@ private fn kernel_process_reap_claim(parent: ProcessHandle,
             workload_peer_read_reaped(pid);
             // The teardown outside the lock, as before; the removal under
             // it (#482, see scheduled_process_reap_teardown).
-            let removal_guard = scheduled_process_reap_teardown(exited_owner, exited_state);
+            let removal_guard = scheduled_process_reap_teardown(
+                exited_owner, exited_state, exited_reserved);
             process_run_unlock(removal_guard);
             parent = process_handle_new(parent_slot, parent_generation);
             // A deferred reap's parent may have been reaped since the child's
@@ -17721,7 +17880,7 @@ must_use variant ProcessResumeAdmission[process: usize] {
 private fn process_resume_admit(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
-        running: borrow ScheduledProcessState[process, ProcessState::Running])
+        reserved: borrow ProcessReserved[process, ProcessState::Running])
         -> ProcessResumeAdmission[process] {
     let mut handle: ProcessHandle = { owner.pool_index, owner.generation };
     if (scheduled_process_handle_matches(handle) == false ||
@@ -17757,12 +17916,12 @@ private fn process_resume_admit(
 private inline fn process_resume_admit_scheduled(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
-        running: borrow ScheduledProcessState[process, ProcessState::Running],
+        reserved: borrow ProcessReserved[process, ProcessState::Running],
         admission: FrameScheduleAdmission) -> ProcessResumeAdmission[process] {
     if (admission == FrameScheduleAdmission::Generic) {
-        return process_resume_admit(guard, owner, running);
+        return process_resume_admit(guard, owner, reserved);
     }
-    match process_resume_admit(guard, owner, running) {
+    match process_resume_admit(guard, owner, reserved) {
         ProcessResumeAdmission::Ordinary(permit) => {
             return ProcessResumeAdmission::Ordinary(permit);
         }

@@ -318,13 +318,18 @@ It does not make neighboring operations correct and does not weaken ownership
 rules globally.
 
 - A field that authorities protect (`guarded_by(ProcessCurrent[self, phase],
-  ScheduledProcessOwner[self])`, GitHub issue #2135). Trusted: each named
+  ProcessReserved[self, held])`, GitHub issues #2135, #2620). Trusted: each named
   authority's mint; the `-> &T @ i` of a function declared in the file of a
   struct, which says which record the reference reaches; and that no two values
   of the named types with one index stand for two writers at once. The borrow
-  check keeps one writable view live per authority value, not per index: a
-  `ProcessCurrent` made from an owner, and two owners that two takes of one
-  record made, are not told apart.
+  check keeps one writable view live per authority value, not per index. For a
+  process record (kernel/CONCURRENCY.md) the last one rests on these: the
+  state written in the record, which a start checks at run time before it
+  makes a reservation and which no type ties to the reservations that exist;
+  that one process does not run on two CPUs at once; that
+  `scheduled_process_running_take` is given only a process that this CPU
+  runs; and that the several `ProcessCurrent` values one CPU makes are used
+  one at a time.
 - Raw pointers and casts trust address validity, bounds, alignment, provenance,
   lifetime, and aliasing as applicable. A write and a read through a
   `*T` stand in an `unsafe` block (GitHub issues #2158, #2137); an access

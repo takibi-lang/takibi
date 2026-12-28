@@ -6,22 +6,16 @@
 // - ProcessExecPart is what the run lock protects: procfs and the terminal
 //   read it from other CPUs. Every view of it takes the guard of that lock.
 // - ProcessIdentityPart is what only the process itself uses, or whoever
-//   creates it before it is published.
+//   holds its reservation (ProcessReserved, process.tkb): its creator before
+//   it is published.
 //
 // ProcessExecPart is `guarded_by` the run lock, so this file too reaches it only
 // with the guard, or with MachineStopped to copy from it. ProcessIdentityPart is
-// `guarded_by` the process's ProcessCurrent or ScheduledProcessOwner, so this
-// file too reaches it only with one of the two, of that process.
+// `guarded_by` the process's ProcessCurrent or ProcessReserved, so this file
+// too reaches it only with one of the two, of that process.
 //
 // Current limitations, which nothing here enforces:
 //
-// - An owner opens the identity part as the running process's authority does,
-//   and it does not say that its process runs nowhere. So
-//   scheduled_process_identity_owned is private here, and that no owner and
-//   running process of one process write it at once is checked by reading.
-// - process_identity_inherit takes any owner of a process. Its one caller,
-//   fork, gives the owner of a child that is not published yet, so no CPU
-//   runs that child.
 // - The readers for the debugger trust MachineStopped: a CPU that did not
 //   stop may be writing.
 use "kernel/kernel/process_run_guard.tkb";
@@ -73,7 +67,7 @@ struct ProcessIdentityPart {
 
 struct ProcessIdentityCell {
     private part: ProcessIdentityPart
-        guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self]);
+        guarded_by(ProcessCurrent[self, phase], ProcessReserved[self, held]);
 }
 
 // The accessors: the only functions that return a part.
@@ -134,12 +128,12 @@ inline fn scheduled_process_identity_current(
     return &guarded_ref(running, record.identity.part);
 }
 
-// Private: an owner does not say that its process runs nowhere.
-private inline fn scheduled_process_identity_owned(
-        owner: borrow ScheduledProcessOwner[process])
+private inline fn scheduled_process_identity_reserved(
+        owner: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, held])
         -> &mut ProcessIdentityPart @ process {
     let record: &ProcessRecord = scheduled_process_record_owned(owner);
-    return &guarded_ref(owner, record.identity.part);
+    return &guarded_ref(reserved, record.identity.part);
 }
 
 // Values for the debugger: no CPU runs, so none is in a hold of the run lock.
@@ -281,10 +275,12 @@ fn process_exec_state_inherit(
 // What only the parent uses, copied before the child is published. Linux:
 // fork and vfork keep the alternate signal stack, and a thread has none.
 fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
-                            creating: borrow ScheduledProcessOwner[to]) {
+                            creating: borrow ScheduledProcessOwner[to],
+                            reserved: borrow ProcessReserved[to, ProcessState::Constructing]) {
     let thread: bool = process_fixed_thread(&scheduled_process_record_owned(creating).fixed);
     let source: &ProcessIdentityPart = scheduled_process_identity_current(parent);
-    let child: &mut ProcessIdentityPart = scheduled_process_identity_owned(creating);
+    let child: &mut ProcessIdentityPart =
+        scheduled_process_identity_reserved(creating, reserved);
     let length = source.executable_path_length;
     let copied: usize = slice_copy(child.executable_path[0..<length],
                                    source.executable_path[0..<length]);

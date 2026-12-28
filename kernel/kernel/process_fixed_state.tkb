@@ -91,28 +91,33 @@ inline fn process_fixed_stack_run(cell: borrow &ProcessFixedCell) -> usize {
 // In the hold that publishes the process.
 inline fn process_fixed_set_pid(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        creating: borrow ScheduledProcessOwner[process], pid: usize) {
-    scheduled_process_fixed_creating(creating).pid = pid;
+        creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing], pid: usize) {
+    scheduled_process_fixed_creating(creating, reserved).pid = pid;
 }
 
 inline fn process_fixed_set_start_time(
-        creating: borrow ScheduledProcessOwner[process], ticks: u64) {
-    scheduled_process_fixed_creating(creating).start_time_ticks = ticks;
+        creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing], ticks: u64) {
+    scheduled_process_fixed_creating(creating, reserved).start_time_ticks = ticks;
 }
 
 inline fn process_fixed_set_kernel_thread(
-        creating: borrow ScheduledProcessOwner[process]) {
-    scheduled_process_fixed_creating(creating).kernel_thread = true;
+        creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing]) {
+    scheduled_process_fixed_creating(creating, reserved).kernel_thread = true;
 }
 
 inline fn process_fixed_set_thread(
-        creating: borrow ScheduledProcessOwner[process], leader: ProcessHandle) {
-    let cell: &mut ProcessFixedCell = scheduled_process_fixed_creating(creating);
+        creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing], leader: ProcessHandle) {
+    let cell: &mut ProcessFixedCell = scheduled_process_fixed_creating(creating, reserved);
     cell.thread = true;
     cell.leader = leader;
 }
 
 inline fn process_fixed_set_stack_run(
-        creating: borrow ScheduledProcessOwner[process], base: usize) {
-    scheduled_process_fixed_creating(creating).stack_run = base;
+        creating: borrow ScheduledProcessOwner[process],
+        reserved: borrow ProcessReserved[process, ProcessState::Constructing], base: usize) {
+    scheduled_process_fixed_creating(creating, reserved).stack_run = base;
 }

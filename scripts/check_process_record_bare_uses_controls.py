@@ -14,6 +14,11 @@ def main() -> int:
     assert not problems(inline_lookup), "an inline accessor must retain its body identity"
     controls = {
         "public view mint": replace_once(source, "private linear view ProcessCurrent[", "linear view ProcessCurrent["),
+        # GitHub issues #2135, #2620: only process.tkb makes a reservation.
+        "public reservation field": replace_in_function(
+            source, "linear struct ProcessReserved[", "private none:", "none:"),
+        "public reservation mint": replace_once(
+            source, "private inline fn process_reserved_new(", "inline fn process_reserved_new("),
         "owner lookup restores raw escape": replace_once(source, "let record = scheduled_process_transfer_owned_loan(source, owner);", "let record = scheduled_process_record_at(owner.pool_index);"),
         # GitHub issue #845: the owned transfer's own marker. The bare
         # marker repeats, and its first copy was the locked transfer's.
@@ -66,8 +71,8 @@ def main() -> int:
             parts, "fn scheduled_process_exec_of_slot(",
             "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
         "public owner accessor": replace_once(
-            parts, "private inline fn scheduled_process_identity_owned(",
-            "inline fn scheduled_process_identity_owned("),
+            parts, "private inline fn scheduled_process_identity_reserved(",
+            "inline fn scheduled_process_identity_reserved("),
         "public shared backing": replace_in_function(
             parts, "struct ProcessBackingSharedCell {", "private words:", "words:"),
         "public own backing": replace_in_function(
