@@ -192,7 +192,7 @@ GLOBAL_RE = re.compile(r"^(?:private\s+)?let\s+(?:mut\s+)?(\w+)\s*:([^;=]*)", re
 EFFECTS_RE = re.compile(r"!\s*\{[^{}]*\}")
 # GitHub issue #2135: a clause names the types of the authorities that protect
 # a field; the field holds none of them.
-GUARD_CLAUSE_RE = re.compile(r"\bguarded_by\s*\([^()]*\)")
+GUARD_CLAUSE_RE = re.compile(r"guarded_by\s*\([^()]*\)")
 TIE_RE = re.compile(r"@\s*&?\w+\s*(?:borrows\s*\([^()]*\))?\s*$")
 FN_RE = function_header(suffix=r"\(")
 CONTRACT_RE = function_header(suffix=r"\([\s\S]*?\)\s*(?:->[^{}]+)?!\{([^}]*)\}")
@@ -357,6 +357,13 @@ def signatures_of(code: str) -> tuple:
     return returns, tuple(bare)
 
 
+@per_file
+def privacy_of(code: str) -> tuple:
+    """(name, whether private) for each function header of one file: a search
+    of the joined text for each name costs more than this check may (#51)."""
+    return tuple((match[1], header_is_private(match)) for match in headers_of(code))
+
+
 def part_problems(text: str) -> list[str]:
     files = tuple(map(code_only_of_file, text.split(FILE_BREAK)))
     text = FILE_BREAK.join(files)
@@ -377,9 +384,12 @@ def part_problems(text: str) -> list[str]:
     for code in files:
         for name in signatures_of(code)[1]:
             result.append(f"{name} must take the guard of the run lock or MachineStopped")
+    privacy: dict = {}
+    for code in files:
+        for name, private in privacy_of(code):
+            privacy.setdefault(name, private)
     for name in PRIVATE_ACCESSORS:
-        header = function_header(name, suffix=r"\b").search(text)
-        if header is None or not header_is_private(header):
+        if not privacy.get(name):
             result.append(f"{name} must stay private to its file")
     return result
 
