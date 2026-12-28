@@ -6,12 +6,11 @@
 // change.
 // - The report is one line on COM1 with no address: no builtin reads the
 //   return address, and arm64 reports the caller's.
-// - `cli` is a mask to the compiler, which refuses one under an `nmi` root:
-//   a neutral `nmi` function that can reach this stop does not compile for
-//   AMD64.
-// - kernel_cpu_offset and preempt_count_add, _at and _reset are not here: the
-//   preempt word is the current stack's, and no AMD64 builtin reads rsp. So
-//   kernel/kernel/cpu_authority.tkb does not compile for AMD64.
+// - kernel_cpu_offset and preempt_count_add, _at and _reset are not declared
+//   here, so kernel/kernel/cpu_authority.tkb does not compile for AMD64. The
+//   compiler's preempt_word_add, _at and _reset reach the word, and each takes
+//   an `unsafe` block (SPEC.md).
+// - No kernel stack of AMD64 is laid out with a preempt word.
 // - No kernel links this yet: test/amd64_entry_image compiles it and calls
 //   nothing of it.
 

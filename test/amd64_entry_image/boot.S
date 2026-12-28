@@ -344,9 +344,14 @@ idt:
     .skip 256 * 16
 tss:
     .skip 104
-    .balign 16
-    .skip 16384
+    # The boot stack fills a 32 KiB aligned run but for its last 16 bytes,
+    # where the preempt word of a kernel stack is (kernel.tkb).
+    .balign 32768
+    .skip 32768 - 16
 boot_stack_top:
+    .global boot_preempt_word
+boot_preempt_word:
+    .skip 16
     .skip 16384
     .global trap_stack_top
 trap_stack_top:

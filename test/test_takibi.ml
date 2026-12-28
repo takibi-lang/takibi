@@ -398,6 +398,9 @@ let row_use (spec : Takibi.Instr_spec.t) =
   | Takibi.Instr_spec.Write1 ->
       Printf.sprintf "fn row(v: usize)%s { %s }" effects
         (marked (spec.name ^ "(v);"))
+  | Takibi.Instr_spec.Read1 ->
+      Printf.sprintf "fn row(v: usize) -> usize%s { return %s; }" effects
+        (marked (spec.name ^ "(v)"))
   | Takibi.Instr_spec.Read2 ->
       Printf.sprintf "fn row(a: usize, b: usize) -> usize%s { return %s; }"
         effects (marked (spec.name ^ "(a, b)"))
@@ -33987,6 +33990,15 @@ fn check() {
          "cli_hlt", ["cli"; "hlt"]; "stac", ["stac"]; "clac", ["clac"];
          "read_rflags", ["pushfq"; "popq\t%rax"];
          "write_rflags", ["pushq\t%rdi"; "popfq"];
+         (* The word 16 bytes below the end of the 32 KiB run of rsp, or of
+            the address that is given. *)
+         "preempt_word_add", ["movq\t%rsp, %rcx"; "orq\t$0x7fff, %rcx";
+                              "movq\t%rdi, %rax";
+                              "xaddq\t%rax, -0xf(%rcx)"];
+         "preempt_word_at", ["movq\t%rdi, %rax"; "orq\t$0x7fff, %rax";
+                             "movq\t-0xf(%rax), %rax"];
+         "preempt_word_reset", ["movq\t%rsp, %rax"; "orq\t$0x7fff, %rax";
+                                "movq\t$0x0, -0xf(%rax)"];
          "invlpg", ["invlpg\t(%rdi)"]; "lgdt", ["lgdtq\t(%rdi)"];
          "lidt", ["lidtq\t(%rdi)"]; "ltr", ["ltrw\t%di"];
          "rdmsr_efer", rdmsr "0xc0000080"; "wrmsr_efer", wrmsr "0xc0000080";
@@ -40221,7 +40233,9 @@ let unsafe_fn_tests =
             "lgdt(n)"; "lidt(n)"; "ltr(n)"; "wrmsr_efer(n)"; "wrmsr_pat(n)";
             "wrmsr_apic_base(n)"; "wrmsr_fs_base(n)"; "wrmsr_gs_base(n)";
             "wrmsr_kernel_gs_base(n)"; "wrmsr_star(n)"; "wrmsr_lstar(n)";
-            "wrmsr_sfmask(n)"; "stac()"; "syscall5(n, n, n, n, n, n)" ] ] in
+            "wrmsr_sfmask(n)"; "stac()"; "syscall5(n, n, n, n, n, n)";
+            "preempt_word_add(n)"; "preempt_word_at(n)";
+            "preempt_word_reset()" ] ] in
         List.iter (fun (target, bodies) ->
           with_codegen_target (Option.get target) (fun () ->
             List.iter (fun call ->
