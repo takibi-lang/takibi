@@ -152,7 +152,7 @@ fn check_interrupted_frame(frame_sp: usize) !{unsafe} {
            INTERRUPTED_RFLAGS & COMPARED_FLAGS);
 }
 
-fn on_trap(frame_sp: usize) -> usize !{unsafe} {
+fn on_trap(frame_sp: usize) -> usize !{exception, unsafe} {
     let f: *Frame = unsafe { frame_sp as *Frame };
     unsafe { expected.dispatched = expected.dispatched + 1; }
     expect("vector", unsafe { f.vector }, unsafe { expected.vector });

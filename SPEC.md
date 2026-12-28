@@ -7018,6 +7018,11 @@ moved across functions.
   resume from (unchanged from the hand-written convention it replaces).
   `before` is optional; both `dispatch` and `before` are checked against
   their real signature (`fn(usize) -> usize` / `fn()`), not just existence.
+  A `dispatch` function with a body declares `!{interrupt}` or
+  `!{exception}`, or `!{nmi}` for a non-maskable interrupt, so that what it
+  reaches as a handler is checked (GitHub issue #2808). An `extern fn` as
+  `dispatch` cannot declare a role: it and the functions that it goes on to
+  are not asked for one.
   `exception_entry` only covers the uniform save -> dispatch -> restore ->
   `eret` shape when `dispatch` is present. A terminal exception with a
   hand-written body may use `tail: extern_symbol;` in place of `dispatch`.

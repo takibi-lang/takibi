@@ -20434,7 +20434,7 @@ let amd64_frame_src ?(fields = amd64_frame_fields) ?(packed = "packed ") () =
   "struct " ^ packed ^ "AmdFrame { "
   ^ String.concat " " (List.map (fun f -> f ^ ": usize;") fields) ^ " }\n"
 
-let amd64_entry_functions = "fn d(sp: usize) -> usize { return sp; }
+let amd64_entry_functions = "fn d(sp: usize) -> usize !{exception} { return sp; }
   fn hook(sp: usize) {}\n"
 
 let amd64_entry_src = amd64_frame_src () ^ amd64_entry_functions
@@ -25631,7 +25631,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        ignore (gen_codegen
          (exc_frame_src ^
-          "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+          "fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            fn my_before() {}
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
@@ -25659,7 +25659,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
          (exc_frame_src ^
           "const STACK_SHIFT: usize = 14;
            extern symbol guard_stack_top;
-           fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+           fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            fn my_overflow(sp: usize) {}
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
@@ -25737,7 +25737,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
               (exc_frame_src ^
                "const STACK_SHIFT: usize = 14;
                 extern symbol guard_stack_top;
-                fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+                fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
                 fn my_overflow(sp: usize) {}
                 exception_entry el1_current_irq_entry {
                   frame: ExcFrame;
@@ -25759,7 +25759,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
           "extern symbol my_irq_stack_top;
            extern symbol guard_stack_top;
            const STACK_SHIFT: usize = 14;
-           fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+           fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            fn my_before() {}
            fn my_overflow(sp: usize) {}
            exception_entry el1_current_irq_entry {
@@ -25813,7 +25813,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        expect_type_error "dispatch_stack requires a stack guard"
          (exc_frame_src ^
           "extern symbol my_irq_stack_top;
-           fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+           fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
              dispatch: my_dispatch;
@@ -25826,7 +25826,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        ignore (gen_codegen
          (exc_frame_src ^
-          "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+          "fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
              dispatch: my_dispatch;
@@ -25843,7 +25843,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        ignore (gen_codegen
          (exc_frame_src ^
-          "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+          "fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            fn my_after(frame_sp: usize) {}
            exception_entry el0_irq_entry {
              frame: ExcFrame;
@@ -25863,7 +25863,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
          (exc_frame_src ^
           "extern symbol guard_stack_top;
            const STACK_SHIFT: usize = 14;
-           fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+           fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            fn my_overflow(sp: usize) {}
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
@@ -25880,7 +25880,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        ignore (gen_codegen
          (exc_frame_src ^
-          "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+          "fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
              dispatch: my_dispatch;
@@ -25895,7 +25895,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        expect_type_error "all three of stack_guard_shift"
          (exc_frame_src ^
           "const STACK_SHIFT: usize = 14;
-           fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+           fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
              dispatch: my_dispatch;
@@ -25910,7 +25910,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
          (exc_frame_src ^
           "let stack_shift: usize = 14;
            extern symbol guard_stack_top;
-           fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+           fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            fn my_overflow(sp: usize) {}
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
@@ -25928,7 +25928,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
          (exc_frame_src ^
           "const STACK_SHIFT: usize = 14;
            extern symbol guard_stack_top;
-           fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+           fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            fn bad_overflow() {}
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
@@ -25945,7 +25945,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        expect_type_error "not an extern symbol"
          (exc_frame_src ^
           "const STACK_SHIFT: usize = 14;
-           fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+           fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            fn my_overflow(sp: usize) {}
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
@@ -25968,12 +25968,34 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
            }") ();
        Target_info.reset ());
 
+  (* GitHub issue #2808: what a handler reaches is checked only for a
+     function that declares its role. *)
+  Alcotest.test_case "issue #2808: exception_entry refuses a dispatch with no interrupt or exception role" `Quick
+    (fun () ->
+       Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+       let program dispatch =
+         exc_frame_src ^ dispatch ^ "
+           exception_entry e { frame: ExcFrame; dispatch: my_dispatch; }" in
+       List.iter (fun row ->
+         expect_type_error
+           "exception_entry 'e' dispatch target 'my_dispatch' declares neither interrupt nor exception"
+           (program (Printf.sprintf
+              "fn my_dispatch(frame_sp: usize) -> usize%s { return frame_sp; }"
+              row)) ()) [""; " !{}"; " !{may_block}"];
+       List.iter (fun role ->
+         ignore (infer (program (Printf.sprintf
+           "fn my_dispatch(frame_sp: usize) -> usize !{%s} { return frame_sp; }"
+           role)))) ["interrupt"; "exception"; "nmi"];
+       (* Assembly has no body and cannot declare one. *)
+       ignore (infer (program "extern fn my_dispatch(frame_sp: usize) -> usize;"));
+       Target_info.reset ());
+
   Alcotest.test_case "exception_entry rejects a before target with the wrong signature" `Quick
     (fun () ->
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        expect_type_error "wrong signature"
          (exc_frame_src ^
-          "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+          "fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            fn bad_before() -> usize { return 0; }
            exception_entry el1_current_irq_entry {
              frame: ExcFrame;
@@ -25987,7 +26009,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        expect_type_error "missing register field"
          "struct packed IncompleteFrame { x0: usize; }
-          fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+          fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
           exception_entry el1_current_irq_entry {
             frame: IncompleteFrame;
             dispatch: my_dispatch;
@@ -26000,7 +26022,7 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        expect_type_error "not an AArch64 exception-frame register name"
          (exc_frame_src ^
           "struct packed BadFrame { x0: usize; extra: usize; }
-           fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+           fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
            exception_entry el1_current_irq_entry {
              frame: BadFrame;
              dispatch: my_dispatch;
@@ -33627,7 +33649,7 @@ fn check() {
   Alcotest.test_case "issue #1671: exception_entry on riscv32 refuses AArch64 keys and frames" `Quick
     (fun () ->
        let src = exc_frame_src ^
-         "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+         "fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
           fn my_before() {}
           exception_entry el1_current_irq_entry {
             frame: ExcFrame;
@@ -33641,7 +33663,7 @@ fn check() {
          expect_type_error
            "frame 'ExcFrame' has field 'x0', which is not a riscv32 exception-frame register name"
            (exc_frame_src ^
-            "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+            "fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
              exception_entry e { frame: ExcFrame; dispatch: my_dispatch; }") ());
        with_codegen_target "riscv64-unknown-none-elf" (fun () ->
          expect_type_error
@@ -33668,7 +33690,7 @@ fn check() {
   Alcotest.test_case "issue #1671: riscv32 exception_entry/exception_restore lower to an sret frame" `Quick
     (fun () ->
        let text = riscv32_disassemble (rv_frame_src ^
-         "fn rv_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+         "fn rv_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
           exception_entry rv_trap_entry { frame: RvFrame; dispatch: rv_dispatch; }
           exception_restore rv_trap_resume { frame: RvFrame; }") in
        let lines = String.split_on_char '\n' text
@@ -33721,7 +33743,7 @@ fn check() {
        let entry ?(shift = 12) keys = Printf.sprintf
          "%s const SHIFT: usize = %d;
           extern symbol spare_top;
-          fn d(frame_sp: usize) -> usize { return frame_sp; }
+          fn d(frame_sp: usize) -> usize !{exception} { return frame_sp; }
           fn over(sp: usize) {}
           exception_entry e { frame: RvFrame; dispatch: d; %s }"
          rv_frame_src shift keys in
@@ -33753,7 +33775,7 @@ fn check() {
     (fun () ->
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->
          ignore (gen_codegen (rv_frame_src ^
-           "fn d(frame_sp: usize) -> usize { return frame_sp; }
+           "fn d(frame_sp: usize) -> usize !{exception} { return frame_sp; }
             fn hook(frame_sp: usize) {}
             exception_entry e { frame: RvFrame; dispatch: d; after_switch: hook; }
             exception_entry plain { frame: RvFrame; dispatch: d; }
@@ -48482,7 +48504,7 @@ fn run(h: fn(usize) -> usize) -> usize { return h(3); }
         ("fn h(a: usize @ k, b: usize @ m) where k < m { while (true) { interrupt_wait(); } } vector_table {"
          ^ String.concat "" (List.init 16 (Printf.sprintf "%d=>h;")) ^ "}");
       bad "an exception_entry target that must run unshared" "" 
-        (exc_frame_src ^ "fn d(sp: usize @ 4096) -> usize { return sp; } exception_entry e { frame: ExcFrame; dispatch: d; }");
+        (exc_frame_src ^ "fn d(sp: usize @ 4096) -> usize !{exception} { return sp; } exception_entry e { frame: ExcFrame; dispatch: d; }");
       Alcotest.test_case "--external-entry learns which contracts it would lose" `Quick (fun () ->
         ignore (infer (init ^ "fn plain(x: usize) {} fn rel(a: usize @ k, b: usize @ m) where k < m {} fn tick() !{interrupt} {}"));
         let lost name = Hashtbl.fold (fun key what found ->
@@ -50545,16 +50567,16 @@ fn both() { poke(3 as u8); poke(3 as u16); }
     machine "the dispatch of exception_entry" "on_entry"
       "exception_entry entry { frame: ExcFrame; dispatch: on_entry; }";
     machine "the before of exception_entry" "hook"
-      "fn mine(f: usize) -> usize { return f; }\n\
+      "fn mine(f: usize) -> usize !{exception} { return f; }\n\
        exception_entry entry { frame: ExcFrame; dispatch: mine; before: hook; }";
     machine "the after_switch of exception_restore" "hook"
       "exception_restore resume { frame: ExcFrame; after_switch: hook; }";
     machine "the stack_guard_handler of exception_entry" "stop"
-      ("fn mine(f: usize) -> usize { return f; }\nextern symbol top;\n"
+      ("fn mine(f: usize) -> usize !{exception} { return f; }\nextern symbol top;\n"
        ^ guard ^ "SIZE; stack_guard_stack: top; stack_guard_handler: stop; }");
     Alcotest.test_case "#2202: public names in the same places" `Quick (on_aarch64 (fun () ->
       ignore (infer_files [secret; "other.tkb", exc_frame_src
-        ^ "fn mine(f: usize) -> usize { return f; }\nfn ready() { }\n\
+        ^ "fn mine(f: usize) -> usize !{exception} { return f; }\nfn ready() { }\n\
            exception_entry entry { frame: ExcFrame; dispatch: mine; before: ready; }"
         ^ table "entry"])));
 

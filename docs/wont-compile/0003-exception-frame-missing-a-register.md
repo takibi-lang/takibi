@@ -80,7 +80,7 @@ through the wrong prototype.
 
 ```takibi
 struct packed IncompleteFrame { x0: usize; }
-fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
 exception_entry el1_current_irq_entry {
   frame: IncompleteFrame;
   dispatch: my_dispatch;
@@ -116,7 +116,7 @@ struct packed ExcFrame {
     fpsr: usize; fpcr: usize; tpidr_el0: usize;
 }
 
-fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+fn my_dispatch(frame_sp: usize) -> usize !{exception} { return frame_sp; }
 
 exception_entry el1_current_irq_entry {
     frame: ExcFrame;

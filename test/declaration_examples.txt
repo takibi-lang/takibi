@@ -21,7 +21,7 @@ struct packed Frame { x0: usize; x1: usize; x2: usize; x3: usize; x4: usize; x5:
     [u8; 16]; q27: [u8; 16]; q28: [u8; 16]; q29: [u8; 16]; q30: [u8; 16]; q31: [u8; 16]; fpsr:
     usize; fpcr: usize; tpidr_el0: usize; }
 fn a(f: usize) -> usize { return f; }
-fn b(f: usize) -> usize { return f; }
+fn b(f: usize) -> usize !{exception} { return f; }
 fn save() {}
 fn mask() {}
 fn ha(f: usize) {}
@@ -39,7 +39,7 @@ struct packed Frame { x0: usize; x1: usize; x2: usize; x3: usize; x4: usize; x5:
     q25: [u8; 16]; q26: [u8; 16]; q27: [u8; 16]; q28: [u8; 16]; q29: [u8; 16]; q30: [u8; 16];
     q31: [u8; 16]; fpsr: usize; fpcr: usize; }
 fn a(f: usize) -> usize { return f; }
-fn b(f: usize) -> usize { return f; }
+fn b(f: usize) -> usize !{exception} { return f; }
 fn save() {}
 fn mask() {}
 fn ha(f: usize) {}

@@ -15403,12 +15403,30 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         "%s '%s' %s target '%s' is overloaded, which a raw branch cannot resolve"
         construct entry_name key target))
   in
+  (* GitHub issue #2808: what a handler may reach is checked only for a
+     function that declares its role, and `dispatch` is a handler. A function
+     without a body cannot declare one, so assembly as `dispatch` is trusted,
+     as `tail` is. *)
+  let check_dispatch_role loc entry_name target =
+    List.iter (function
+      | Ast.FuncDef f when f.name = target ->
+          let declared = Option.value f.effects ~default:[] in
+          if not (List.exists (fun role -> List.mem role declared)
+                    ["interrupt"; "exception"; "nmi"]) then
+            raise (TypeError (loc, Printf.sprintf
+              "exception_entry '%s' dispatch target '%s' declares neither \
+               interrupt nor exception (nor nmi), so what it reaches as a \
+               handler is not checked"
+              entry_name target))
+      | _ [@catch_all "only a function with a body declares a role"] -> ()) prog
+  in
   List.iter (function
     | Ast.ExceptionEntryDef (entry_name, fields, loc) ->
         List.iter (fun (key, target) -> match key with
           | "dispatch" ->
               check_exception_target_signature "exception_entry" loc entry_name "dispatch" target
-                ~want_params:[TUsize] ~want_ret:TUsize
+                ~want_params:[TUsize] ~want_ret:TUsize;
+              check_dispatch_role loc entry_name target
           | "before" ->
               check_exception_target_signature "exception_entry" loc entry_name "before" target
                 ~want_params:[] ~want_ret:TVoid

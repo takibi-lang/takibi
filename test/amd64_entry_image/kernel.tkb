@@ -82,7 +82,7 @@ fn check_gs(from_user: bool) !{unsafe} {
     }
 }
 
-fn trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
+fn trap_dispatch(frame_sp: usize) -> usize !{exception, unsafe} {
     report(frame_sp);
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
     let at: usize = unsafe { step };
