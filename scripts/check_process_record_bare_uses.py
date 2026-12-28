@@ -180,6 +180,9 @@ OWNER_WORD_RE = re.compile(
 TYPE_BLOCK_RE = re.compile(r"\b(?:struct|variant)\s+(\w+)[^{;]*\{")
 GLOBAL_RE = re.compile(r"^(?:private\s+)?let\s+(?:mut\s+)?(\w+)\s*:([^;=]*)", re.M)
 EFFECTS_RE = re.compile(r"!\s*\{[^{}]*\}")
+# GitHub issue #2135: a clause names the types of the authorities that protect
+# a field; the field holds none of them.
+GUARD_CLAUSE_RE = re.compile(r"\bguarded_by\s*\([^()]*\)")
 TIE_RE = re.compile(r"@\s*&?\w+\s*(?:borrows\s*\([^()]*\))?\s*$")
 FN_RE = function_header(suffix=r"\(")
 CONTRACT_RE = function_header(suffix=r"\([\s\S]*?\)\s*(?:->[^{}]+)?!\{([^}]*)\}")
@@ -257,6 +260,7 @@ def owner_results(code: str) -> tuple:
     """(the types and globals of one file that carry an owner; its functions
     whose result carries one, each with whether that result spells a tie)."""
     code = EFFECTS_RE.sub("", BOUNDED_TYPE_RE.sub("Bounded", code))
+    code = GUARD_CLAUSE_RE.sub("", code)
     types = []
     for match in TYPE_BLOCK_RE.finditer(code):
         depth = 1

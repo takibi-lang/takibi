@@ -145,6 +145,9 @@ def main() -> int:
             "        -> ScheduledProcessOwner[process] { return owner; }\n",
         "unreviewed carrier": source +
             "\nvariant Unreviewed { Kept(exists p: usize. ScheduledProcessOwner[p]); }\n",
+        "unreviewed field beside a clause": source +
+            "\nstruct Unreviewed { private kept: Place(exists p: usize. ScheduledProcessOwner[p])"
+            " guarded_by(scheduled_process_run_lock); }\n",
         "unreviewed global": source +
             "\nprivate let mut unreviewed: Place(exists p: usize. ScheduledProcessOwner[p]);\n",
     }

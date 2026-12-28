@@ -9,13 +9,16 @@
 //   creates it before it is published.
 //
 // ProcessExecPart is `guarded_by` the run lock, so this file too reaches it only
-// with the guard, or with MachineStopped to copy from it.
+// with the guard, or with MachineStopped to copy from it. ProcessIdentityPart is
+// `guarded_by` the process's ProcessCurrent or ScheduledProcessOwner, so this
+// file too reaches it only with one of the two, of that process.
 //
 // Current limitations, which nothing here enforces:
 //
-// - The compiler keeps other files away from the parts. Inside this file a
-//   function could still name the identity `part` through a record it reached
-//   with another authority; that is checked by reading.
+// - An owner opens the identity part as the running process's authority does,
+//   and it does not say that its process runs nowhere. So
+//   scheduled_process_identity_owned is private here, and that no owner and
+//   running process of one process write it at once is checked by reading.
 // - process_identity_inherit takes any owner of a process. Its one caller,
 //   fork, gives the owner of a child that is not published yet, so no CPU
 //   runs that child.
@@ -69,7 +72,8 @@ struct ProcessIdentityPart {
 }
 
 struct ProcessIdentityCell {
-    private part: ProcessIdentityPart;
+    private part: ProcessIdentityPart
+        guarded_by(ProcessCurrent[self, phase], ScheduledProcessOwner[self]);
 }
 
 // The accessors: the only functions that return a part.
@@ -126,14 +130,16 @@ fn scheduled_process_exec_of_slot(guard: borrow ProcessRunGuard[&scheduled_proce
 inline fn scheduled_process_identity_current(
         running: borrow ProcessCurrent[process, phase])
         -> &mut ProcessIdentityPart @ process {
-    return &scheduled_process_record_current(running).identity.part;
+    let record: &ProcessRecord = scheduled_process_record_current(running);
+    return &guarded_ref(running, record.identity.part);
 }
 
 // Private: an owner does not say that its process runs nowhere.
 private inline fn scheduled_process_identity_owned(
         owner: borrow ScheduledProcessOwner[process])
         -> &mut ProcessIdentityPart @ process {
-    return &scheduled_process_record_owned(owner).identity.part;
+    let record: &ProcessRecord = scheduled_process_record_owned(owner);
+    return &guarded_ref(owner, record.identity.part);
 }
 
 // Values for the debugger: no CPU runs, so none is in a hold of the run lock.
