@@ -168,7 +168,9 @@ private linear struct LockedCellUnlocked[cell: addr] guards(LockedCell.lock) {
 
 // Unsafe: the caller shows that no other CPU or handler uses the cell while the
 // guard lives, or that it only reads values that it prints, in a kernel that is
-// stopping.
+// stopping. A place_borrow under this guard is not such a read: it takes the
+// value out of its place until the arm ends, and a running peer that holds the
+// lock finds the place empty (GitHub issue #2816).
 inline unsafe fn locked_cell_take_unlocked(T: type, cell: &LockedCell(T) @ id)
         -> LockedCellUnlocked[id] !{unsafe} {
     // The caller excludes every other user of the cell; see above.

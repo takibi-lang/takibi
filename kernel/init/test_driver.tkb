@@ -564,6 +564,8 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
         uart_put_udec(fd_block_pages);
         kernel_boot_log(" baseline=");
         uart_put_udec(baseline_pages);
+        kernel_boot_log(" abandoned=");
+        uart_put_udec(page_allocator_abandoned_count());
         kernel_boot_log("\n");
     }
     kernel_pool_space_report("bounded_end");

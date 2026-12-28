@@ -46,6 +46,9 @@ private let mut page_probe_overlap: AtomicWord;
 private fn page_probe_cycle() -> bool !{allocates, unsafe} {
     match page_alloc(PageOwnerTag::UserPage) {
         PageAllocResult::OutOfMemory => {
+            // Memory is plentiful, so a refusal fails the probe: disarmed,
+            // the peers stop short of their rounds (GitHub issue #2816).
+            atomic_word_store(&page_probe_armed, 0);
             return false;
         }
         PageAllocResult::Allocated(owner) => {
@@ -132,6 +135,10 @@ fn page_contention_probe() -> bool !{allocates, unsafe} {
     }
 
     for round: usize in 0..<PAGE_CONTENTION_ROUNDS {
+        // GitHub issue #2816: count the pages while the peers, started by the
+        // first round, allocate and free. A walk that left the page lock
+        // refused them and lost the pages that they freed.
+        if (round == 1) { let live: usize = page_allocator_live_count(); }
         if (page_probe_cycle()) { peer_tally_add(&page_probe_tally, 0); }
     }
 

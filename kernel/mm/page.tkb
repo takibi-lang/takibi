@@ -779,11 +779,22 @@ private fn page_owner_new(frame: sink region(PageFrame)[c, 1], index: usize, phy
     return owner;
 }
 
+// Owners that the allocator could not take back.
+private let mut page_abandoned: AtomicWord;
+
+#[test_only]
+inline fn page_allocator_abandoned_count() -> usize {
+    return atomic_word_load(&page_abandoned);
+}
+
 // An owner the allocator cannot take back (its tables are not in place,
 // which an initialized allocator never sees): the permission is dropped
-// and the page stays out, a bounded leak rather than a guess.
+// and the page stays out, a bounded leak rather than a guess. Counted,
+// because a reader without the page lock makes this happen and nothing
+// else said so (GitHub issue #2816).
 private fn page_owner_abandon(owner: sink PageOwner[page]) {
     region_release(owner.frame);
+    atomic_word_fetch_add(&page_abandoned, 1);
 }
 
 // GitHub issue #380: a run of `count` CONTIGUOUS pages, aligned to
@@ -3346,8 +3357,9 @@ fn page_owner_description(address: usize) -> *u8 !{unsafe} {
 // Terminal reports must not wait for a page lock held by the failed CPU.
 // These answers are diagnostic only and may span concurrent mutations.
 //
-// Unsafe: the caller shows that no other CPU changes the pages now, or that it only
-// prints the answer.
+// Unsafe: the caller shows that no other CPU changes the pages now, or that it
+// only prints the answer in a kernel that is stopping: the borrow takes the
+// tables out, so a running peer's page_free would lose its page (#2816).
 unsafe fn page_owner_tag_at_reporter(address: usize) -> PageOwnerTag !{unsafe} {
     // The caller's condition, passed on.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
@@ -3366,8 +3378,7 @@ unsafe fn page_owner_tag_at_reporter(address: usize) -> PageOwnerTag !{unsafe} {
     return tag;
 }
 
-// Unsafe: the caller shows that no other CPU changes the pages now, or that it only
-// prints the answer.
+// Unsafe: the caller shows what page_owner_tag_at_reporter's caller shows.
 unsafe fn page_owner_description_reporter(address: usize) -> *u8 !{unsafe} {
     // The caller's condition, passed on.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
@@ -3488,11 +3499,16 @@ private fn page_allocator_total_count_locked(pool: borrow &mut BootPagePool, met
 }
 
 // DDB's `vm`: pages in use and pages the allocator owns, without the page
-// lock. Two walks, so they may span concurrent mutations.
+// lock. A place_borrow takes its table out of the place until the arm ends,
+// so this is not a read that a running peer may pass: a peer that freed a
+// page meanwhile would find no table and lose the page (GitHub issue #2816).
+// Hence the stopped world. The boot suite, which runs, walks under the lock
+// (page_allocator_counts_walk).
 //
-// Unsafe: the caller shows that no other CPU changes the pages now, or that it only
-// prints the answer.
-unsafe fn page_allocator_counts_reporter() -> (usize, usize) !{unsafe} {
+// Unsafe: the caller only prints the answer.
+unsafe fn page_allocator_counts_reporter(
+        stopped: borrow MachineStopped[&kernel_world_stop])
+        -> (usize, usize) !{unsafe} {
     // The caller's condition, passed on.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
     let pool = memory_map_pool_record_unlocked(unlocked);
@@ -3598,7 +3614,7 @@ private fn page_free_list_consistent_locked(pool: borrow &mut BootPagePool, meta
 
 // The same counters as one RECORDED boot line: a cost, not a verdict.
 #[test_only]
-fn page_run_stats_log() !{unsafe} {
+inline fn page_run_stats_log() !{unsafe} {
     // Only printed below.
     let (calls, visits, ticks, longest) = unsafe { page_run_stats_reporter() };
     kernel_boot_log("RECORDED page run allocator: calls=");
@@ -3615,14 +3631,12 @@ fn page_run_stats_log() !{unsafe} {
     page_allocator_total_count_log();
 }
 
-// GitHub issue #900: the recorded total against a fresh walk (without the
-// lock: Unavailable marks never change after boot), and what the one boot
-// walk cost -- the IRQ-masked hold each call paid before the record.
+// GitHub issue #900: the recorded total against a fresh walk, and what the
+// one boot walk cost -- the IRQ-masked hold each call paid before the record.
 #[test_only]
-private fn page_allocator_total_count_log() !{unsafe} {
+private inline fn page_allocator_total_count_log() !{unsafe} {
     let recorded: usize = page_allocator_total_count();
-    // Marks that never change after boot; the other answer is not used.
-    let (live, walked) = unsafe { page_allocator_counts_reporter() };
+    let (live, walked) = page_allocator_counts_walk();
     // A word that is written once, at boot.
     let unlocked = unsafe { locked_cell_take_unlocked(&boot_page_pool_cell) };
     let pool = memory_map_pool_record_unlocked(unlocked);
@@ -3648,22 +3662,35 @@ fn page_allocator_page_bytes() -> usize {
     return PAGE_SIZE;
 }
 
+// Pages in use and pages the allocator owns, walked in a running kernel. A
+// place_borrow takes its table out of the place until the arm ends, so the
+// walk holds the page lock (GitHub issue #2816).
 #[test_only]
-fn page_allocator_live_count() -> usize !{unsafe} {
+fn page_allocator_counts_walk() -> (usize, usize) !{unsafe} {
+    let mut live: usize = 0;
+    let mut total: usize = 0;
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
-    let result: usize = match place_borrow(guard, page_meta_store.metas) {
-        Place::Empty => { 0 }
+    match place_borrow(guard, page_meta_store.metas) {
+        Place::Empty => {}
         Place::Full(metas) => {
-            let inner: usize = match place_borrow(guard, page_meta_store.extents) {
-                Place::Empty => { 0 }
-                Place::Full(extents) => { page_allocator_live_count_locked(pool, metas, extents) }
-            };
-            inner
+            match place_borrow(guard, page_meta_store.extents) {
+                Place::Empty => {}
+                Place::Full(extents) => {
+                    live = page_allocator_live_count_locked(pool, metas, extents);
+                    total = page_allocator_total_count_locked(pool, metas, extents);
+                }
+            }
         }
-    };
+    }
     locked_cell_give(&boot_page_pool_cell, guard);
-    return result;
+    return (live, total);
+}
+
+#[test_only]
+inline fn page_allocator_live_count() -> usize !{unsafe} {
+    let (live, total) = page_allocator_counts_walk();
+    return live;
 }
 
 private fn page_allocator_live_count_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en])

@@ -1994,7 +1994,7 @@ private fn ddb_render_vm(stopped: borrow MachineStopped[&kernel_world_stop]) !{u
     // Only printed below.
     let (generation, next, rollovers) = unsafe { asid_reporter_state() };
     // Only printed below.
-    let (pages_live, pages_total) = unsafe { page_allocator_counts_reporter() };
+    let (pages_live, pages_total) = unsafe { page_allocator_counts_reporter(stopped) };
     ddb_puts("ddb: vm-global asid-width="); ddb_put_udec(asid_width_bits());
     ddb_puts(" asid-generation="); ddb_put_udec(generation);
     ddb_puts(" asid-next="); ddb_put_udec(next);
