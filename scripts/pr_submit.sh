@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Offer the current branch to takibi-lang/takibi as a pull request: push it to
-# the fork and open the request. This is the only way an agent pushes from a
-# fork (the coordinate and contribute skills); a bare `git push` stays denied.
+# origin and open the request. origin is the person's fork, or, in a direct
+# clone that may write, takibi-lang/takibi itself (maintainer, 2026-12-28).
+# This is the only way an agent pushes without landing (the coordinate and
+# contribute skills); a bare `git push` stays denied.
 #
 #   scripts/pr_submit.sh --title "..." --body .contribute/pull-request.txt
 #
-# It never forces, never pushes `main`, and never pushes to takibi-lang/takibi.
+# It never forces and never pushes `main`.
 # Running it again after new commits updates the open request. It does not run
 # the tests: the caller does that first.
 set -euo pipefail
@@ -35,8 +37,9 @@ branch="$(git symbolic-ref --quiet --short HEAD)" || die 'HEAD is detached; swit
 url="$(git remote get-url --push origin)" || die 'no origin remote'
 path="${url%/}"; path="${path%.git}"; path="${path//:/\/}"
 repo="${path##*/}"; rest="${path%/*}"; owner="${rest##*/}"
-[ "${owner,,}/${repo,,}" != "$UPSTREAM" ] \
-    || die "origin is $UPSTREAM itself; fork it first (gh repo fork --remote)"
+# A request from a branch of the upstream repository names the branch alone.
+head="$owner:$branch"
+[ "${owner,,}/${repo,,}" != "$UPSTREAM" ] || head="$branch"
 
 # Here-strings, not pipes: under pipefail a quiet grep that stops early can fail
 # the pipe and so let the text through.
@@ -65,6 +68,6 @@ if [ -n "$open" ]; then
     echo "pr_submit: updated $open"
     exit 0
 fi
-gh pr create --repo "$UPSTREAM" --base main --head "$owner:$branch" \
+gh pr create --repo "$UPSTREAM" --base main --head "$head" \
     --title "$title" --body-file "$body" \
-    || die "the branch is pushed but the request was not opened; open https://github.com/$UPSTREAM/compare/main...$owner:$branch and paste $body"
+    || die "the branch is pushed but the request was not opened; open https://github.com/$UPSTREAM/compare/main...$head and paste $body"

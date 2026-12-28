@@ -14,7 +14,8 @@ The rules of `AGENTS.md` apply, with these differences:
 
 - The work ends at a pull request. Do not run `land` and do not run a bare
   `git push`: when the checks are green, offer the branch with
-  `scripts/pr_submit.sh`, which pushes to the person's fork and opens the
+  `scripts/pr_submit.sh`, which pushes it to `origin` (the person's fork, or
+  a branch of upstream in a direct clone that may write) and opens the
   request.
 - Do not run `defect-followup` and do not edit `docs/defects.tsv` or
   `docs/DEFECTS.md`. You report defects; the receiving side designs the
@@ -123,8 +124,8 @@ their answers about the license and their name. Then run, without asking again:
 scripts/pr_submit.sh --title "<title>" --body .contribute/pull-request.txt
 ```
 
-It needs `origin` to be their fork (`gh repo fork --remote` makes it so), and
-running it again after more commits updates the request. Show them the URL and
+Without write permission upstream it needs `origin` to be their fork (`gh repo
+fork --remote` makes it so). Running it again after more commits updates the request. Show them the URL and
 what the request says.
 
 If it answers that the branch is pushed but the request was not opened, for

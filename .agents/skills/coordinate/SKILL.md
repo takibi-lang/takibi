@@ -223,19 +223,29 @@ refuses any branch but `main`).
    reached and the action its description names; the workflow opens the
    reminder issue, this is the same news said at once.
 
-## Fork checkouts end with pull requests
+## Checkouts that end with pull requests
 
 Decided by the maintainer on 2026-12-28, also for anyone else who develops
-with an agent. A session publishes through `land` only when `origin` is
-`takibi-lang/takibi` and the person can write to it (`gh repo view
+with an agent. A session publishes through `land` only when all three hold:
+`origin` is `takibi-lang/takibi`; the person can write to it (`gh repo view
 takibi-lang/takibi --json viewerPermission -q .viewerPermission` says `ADMIN`,
-`MAINTAIN` or `WRITE`). Every other checkout ends with pull requests: a fork,
-and a direct clone without that permission, which first runs `gh repo fork
---remote` so that `origin` is the fork.
+`MAINTAIN` or `WRITE`); and the runtime's settings allow `scripts/land.sh`.
+OpenCode's deny it (`.opencode/opencode.jsonc`), so an OpenCode session ends
+with pull requests in every checkout. So does every other case:
+
+- a fork;
+- a direct clone without the permission, which first runs `gh repo fork
+  --remote` so that `origin` is the fork;
+- a direct clone with the permission in a runtime that cannot land: there
+  `scripts/pr_submit.sh` pushes the work branch to `takibi-lang/takibi` and
+  opens the request from it. Branch from `origin/main` as usual.
+
+No name of a clone's directory matters to this.
 
 Such a coordinator follows this skill with these differences:
 
-- Base each new branch on upstream: `git fetch
+- In a fork or a clone without the permission, base each new branch on
+  upstream: `git fetch
   https://github.com/takibi-lang/takibi main`, then `git worktree add -b
   <branch> <path> FETCH_HEAD`. That commit stands for `origin/main` in the
   gates and in a later rebase.

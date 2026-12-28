@@ -1047,6 +1047,11 @@ condition below applies, and reports the land afterwards.
 - 2026-12-24 long runs of workers (maintainer): workers do not wait on long
   runs. The models named for them on that day are replaced by the entry of
   2026-12-28. [active] #2308
+- 2026-12-28 pull requests from a direct clone (maintainer): a session that
+  cannot land, such as OpenCode's, ends with a pull request in every checkout;
+  in a direct clone with write permission `scripts/pr_submit.sh` pushes a
+  work branch to takibi-lang/takibi, never `main` and never forced. OpenCode
+  may be let publish directly later. [active] #753
 - 2026-12-28 models of agents (maintainer): no skill, agent definition or
   agent instruction file in the repository names a model or an effort level.
   Every subagent inherits both from the session that starts it, so the person

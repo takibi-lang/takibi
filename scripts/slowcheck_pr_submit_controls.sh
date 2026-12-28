@@ -2,11 +2,13 @@
 # Controls for scripts/pr_submit.sh (GitHub issue #753), against local bare
 # repositories and a stand-in `gh` only: never a real remote.
 #
-# Refusals: a detached HEAD, main, a dirty tree, origin being upstream itself,
-# a title or description or commit message outside ASCII, a home path in the
-# description, an unfilled defect section, no new commit, a rewritten branch.
-# A green run pushes exactly HEAD to the fork and nothing to upstream; a second
-# run updates the open request without opening another.
+# Refusals: a detached HEAD, main, a dirty tree, a title or description or
+# commit message outside ASCII, a home path in the description, an unfilled
+# defect section, no new commit, a rewritten branch.
+# A green run from a fork pushes exactly HEAD to the fork and nothing to
+# upstream; a second run updates the open request without opening another. A
+# green run from a direct clone pushes only its own branch to upstream, leaves
+# main alone, and neither main nor a rewrite goes through.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -66,9 +68,6 @@ refuses 'a title of two lines' 'title' $'t\nu' "$tmp/body"
 refuses 'a description outside ASCII' 'must be ASCII' t "$tmp/body-utf8"
 refuses 'a home path' 'home directory path' t "$tmp/body-home"
 refuses 'an unfilled defect section' 'pr_defect_report' t "$tmp/body-empty"
-git remote set-url origin "$upstream"
-refuses 'origin being upstream' 'fork it first' t "$tmp/body"
-git remote set-url origin "$fork"
 git checkout -q --detach
 refuses 'a detached HEAD' 'detached' t "$tmp/body"
 g switch -q topic
@@ -98,4 +97,26 @@ g commit -q --amend -m rewritten
 [ "$(git -C "$fork" rev-parse topic)" = "$pushed" ] || fail 'the rewrite reached the fork'
 cases=$((cases + 1))
 
-echo "PASS pr-submit controls: $cases cases; pushes only a new branch state to a fork, never forces, never upstream or main"
+# A direct clone: origin is upstream itself.
+git remote set-url origin "$upstream"
+g switch -q -c direct
+rm -f "$GH_OPEN"; : >"$GH_LOG"
+"$submit" --title t --body "$tmp/body" >/dev/null 2>&1 || fail 'the direct run was refused'
+[ "$(git -C "$upstream" rev-parse direct)" = "$(git rev-parse HEAD)" ] || fail 'upstream did not get the branch'
+[ "$(git -C "$upstream" rev-parse main)" = "$upstream_head" ] || fail 'the direct run changed main'
+grep -q -- 'pr create .*--head direct ' "$GH_LOG" || fail 'no request was opened for the upstream branch'
+cases=$((cases + 1))
+
+pushed="$(git -C "$upstream" rev-parse direct)"
+g commit -q --amend -m rewritten-again
+"$submit" --title t --body "$tmp/body" >/dev/null 2>&1 && fail 'a rewritten branch was pushed to upstream'
+[ "$(git -C "$upstream" rev-parse direct)" = "$pushed" ] || fail 'the rewrite reached upstream'
+cases=$((cases + 1))
+
+g switch -q main
+g commit -q --allow-empty -m 'on main'
+if "$submit" --title t --body "$tmp/body" >/dev/null 2>&1; then fail 'main was offered to upstream'; fi
+[ "$(git -C "$upstream" rev-parse main)" = "$upstream_head" ] || fail 'main reached upstream'
+cases=$((cases + 1))
+
+echo "PASS pr-submit controls: $cases cases; pushes only a new branch state, never forces, never main"
