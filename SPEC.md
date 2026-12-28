@@ -5642,11 +5642,15 @@ targets"): a hosted program cannot execute them.
   `inb_com1_data`, `inb_com1_ier`, `inb_com1_iir`, `inb_com1_lsr` (each
   `() -> usize`) and `outb_com1_data`, `outb_com1_ier`, `outb_com1_fcr`,
   `outb_com1_lcr`, `outb_com1_mcr` (each `(v: usize)`, the low byte).
+- The PIT, against which a kernel measures its timers: `outb_pit_control`
+  (port 0x43) and `outb_pit_channel2` (0x42), each `(v: usize)`; port 0x61,
+  which gates channel 2 and reads its output: `inb_pit_port_b() -> usize`
+  and `outb_pit_port_b(v: usize)`.
 
 `write_cr0`, `write_cr3`, `write_cr4`, `invlpg`, `lgdt`, `lidt` and the
 `wrmsr_` rows of `efer`, `pat`, `apic_base` and the three segment bases are
 counted raw sites. There is no row for `xsave`, `xrstor`, `swapgs` or a port
-other than COM1's.
+other than COM1's and the PIT's.
 
 Each instruction builtin lowers only on the targets its row in
 `lib/instr_spec.ml` lists (AArch64, x86-64, AMD64 kernel, or `riscv32*`). Once a target

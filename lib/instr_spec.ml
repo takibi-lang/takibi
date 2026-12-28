@@ -168,7 +168,8 @@ let amd64_cpuid name register =
     ("movl ${1:k}, %eax; movl ${2:k}, %ecx; cpuid" ^
      (if register = "eax" then "" else "; movl %" ^ register ^ ", %eax"))
 
-(* The 16550 at COM1, 0x3F8 to 0x3FD: one row per register and direction. *)
+(* I/O ports, one row per register and direction: the 16550 at COM1, 0x3F8 to
+   0x3FD, and the PIT. *)
 let amd64_inb name port =
   amd64 name Read "={ax},~{dx},~{flags},~{memory}"
     (Printf.sprintf "movl $$%d, %%edx; xorl %%eax, %%eax; inb %%dx, %%al" port)
@@ -347,6 +348,13 @@ let all = [
   amd64_outb "outb_com1_lcr" 0x3FB;
   amd64_outb "outb_com1_mcr" 0x3FC;
   amd64_inb "inb_com1_lsr" 0x3FD;
+  (* The PIT that a kernel measures its timers against (GitHub issue #2699):
+     the control word, channel 2's count, and port 0x61, which gates channel
+     2 and reads its output. *)
+  amd64_outb "outb_pit_control" 0x43;
+  amd64_outb "outb_pit_channel2" 0x42;
+  amd64_inb "inb_pit_port_b" 0x61;
+  amd64_outb "outb_pit_port_b" 0x61;
 ]
 
 module StringMap = Map.Make (String)

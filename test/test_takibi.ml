@@ -33714,6 +33714,10 @@ fn check() {
          "inb_com1_iir", inb "0x3fa"; "outb_com1_fcr", outb "0x3fa";
          "outb_com1_lcr", outb "0x3fb"; "outb_com1_mcr", outb "0x3fc";
          "inb_com1_lsr", inb "0x3fd";
+         "outb_pit_control", outb "0x43";
+         "outb_pit_channel2", outb "0x42";
+         "inb_pit_port_b", inb "0x61";
+         "outb_pit_port_b", outb "0x61";
        ] in
        Alcotest.(check (list string)) "every AMD64 kernel row has an expectation"
          (List.sort compare (List.map (fun (spec : Takibi.Instr_spec.t) ->

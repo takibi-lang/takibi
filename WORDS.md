@@ -248,6 +248,10 @@ A call of a builtin with a condition needs `unsafe`, as a call of an `unsafe fn`
 | `outb_com1_lcr` | instruction | - |
 | `outb_com1_mcr` | instruction | - |
 | `inb_com1_lsr` | instruction | - |
+| `outb_pit_control` | instruction | - |
+| `outb_pit_channel2` | instruction | - |
+| `inb_pit_port_b` | instruction | - |
+| `outb_pit_port_b` | instruction | - |
 | `atomic_load_acquire` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
 | `atomic_store_release` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
 | `atomic_load_relaxed` | atomic (atomic_spec.ml) | the address is a live, aligned word that is accessed only in this way, and the memory order is the one that the protocol needs |
