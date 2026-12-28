@@ -4732,3 +4732,13 @@ table of up to eight controllers and the 8-byte lock, the size of the
 once-written cell that it replaces (the #2763 review). riscv32 images were not
 measured; no riscv32 target names these files. No pool, stack, allocation class
 or lifetime changes. Adopted.
+
+## 2026-12-28 #2772: neutral messages without arm64 words (linked images)
+
+Against 7c0c1cf3d, scripts/space_delta.py. Neutral lines say `user` and
+`kernel`, and the architecture supplies the two register names of the boot
+refusals. Text grows by 232 bytes in the test images and 184 bytes in the
+production images, QEMU and RPi5 alike; the production image files grow by 56
+bytes. Data and BSS keep their sizes, no data, BSS or read-only data symbol
+changes size, and usable_ram_start does not move. riscv32 images not measured.
+No pool, stack, allocation class or lifetime changes. Adopted.
