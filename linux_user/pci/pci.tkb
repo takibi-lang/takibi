@@ -13,7 +13,13 @@
 //   the functions found, then each one's BARs and capabilities
 //   then damaged BARs, capability lists, MSI and MSI-X, one line each
 //   then a sweep that damages every configuration word of one function
+//   then, for each device range asked of the AMD64 device space, what was
+//   answered and what the first and last byte of a mapping reach, and the
+//   configuration offsets of functions of two windows and of windows that
+//   cannot be
 
+use "kernel/arch/@/kernel/ecam.tkb";
+use "kernel/arch/@/mm/device_space.tkb";
 use "kernel/drivers/pci/pci.tkb";
 use "kernel/drivers/pci/pci_msi.tkb";
 use "kernel/lib/atomic_word.tkb";
@@ -1056,6 +1062,307 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
     uart_puts(bs"\n");
 }
 
+// ---- where the AMD64 kernel maps device registers (GitHub issue #2701) ----
+//
+// kernel/arch/amd64/mm/device_space.tkb and kernel/ecam.tkb, on a memory map
+// written here: what that platform does with a window or a BAR before the
+// files above can reach it. The walk below reads the directory and the leaf
+// tables as the CPU does, written from the Intel SDM, volume 3A, apart from
+// the code under test. No CPU loads the tables; `make amd64-boot-qemu` does
+// that.
+
+// Where the pretend space is in physical memory.
+const SPACE_PHYSICAL: u64 = 0x300000;
+const STRIDE: usize = 48;
+const DESCRIPTORS: usize = 4;
+const MAP_BYTES: usize = 192;
+
+fn poke(image: borrow [u8; MAP_BYTES..], at: usize, value: u64,
+        width: {1..<9 as usize}) {
+    for i: usize in 0..<width {
+        let slot: usize = at + i;
+        if (slot < MAP_BYTES) {
+            image[slot] = (value >> (((i * 8) & 63) as u64)) as u8;
+        }
+    }
+}
+
+fn descriptor(image: borrow [u8; MAP_BYTES..], index: usize, kind: u32,
+              base: u64, pages: u64, attribute: u64) {
+    let at: usize = index * STRIDE;
+    poke(image, at, kind as u64, 4);
+    poke(image, at + 8, base, 8);
+    poke(image, at + 24, pages, 8);
+    poke(image, at + 32, attribute, 8);
+}
+
+// The attributes: uncached (UC) and write-back (WB).
+const UC: u64 = 0x1;
+const WB: u64 = 0xF;
+
+// RAM from 1 MiB up to 255 MiB, reserved memory that can be cached, a
+// configuration window as OVMF states it (reserved and uncached only), and a
+// flash as memory-mapped I/O.
+fn memory_map(image: borrow [u8; MAP_BYTES..]) {
+    zero_fill(image);
+    descriptor(image, 0, 7, 0x100000, 0xFE00, WB);       // conventional
+    descriptor(image, 1, 0, 0x90000000, 16, WB);         // reserved
+    descriptor(image, 2, 0, 0xE0000000, 0x10000, UC);    // reserved
+    descriptor(image, 3, 11, 0xFFC00000, 0x400, UC);     // MMIO
+}
+
+fn print_hex(value: u64) {
+    uart_puts("0x");
+    let mut shift: u64 = 60;
+    let mut printed: bool = false;
+    for i: usize in 0..<16 {
+        let nibble: u64 = (value >> (shift & 63)) & 15;
+        if (nibble != 0 || printed || i == 15) {
+            printed = true;
+            if (nibble < 10) {
+                uart_putc((48 + nibble) as u8);
+            } else {
+                uart_putc((87 + nibble) as u8);
+            }
+        }
+        shift = shift - 4;
+    }
+}
+
+// The physical address and the leaf's low bits that `offset` of the space
+// reaches, or that nothing is mapped there.
+fn print_reach(space: &Amd64DeviceSpace, offset: usize) {
+    let entry: u64 = space.directory[(offset / 0x200000) % 512];
+    if ((entry & 1) == 0) {
+        uart_puts("nothing");
+        return;
+    }
+    if ((entry & 0x80) != 0) {
+        print_hex((entry & 0x000FFFFFFFE00000) + ((offset % 0x200000) as u64));
+        uart_puts(" large ");
+        print_hex(entry & 0x800000000000019F);
+        return;
+    }
+    let table: u64 =
+        ((entry & 0x000FFFFFFFFFF000) - SPACE_PHYSICAL - 4096) / 4096;
+    let word: usize =
+        (table as usize) * 512 + (offset % 0x200000) / 4096;
+    if (word >= AMD64_DEVICE_LEAF_WORDS) {
+        uart_puts("outside the leaf tables");
+        return;
+    }
+    let leaf: u64 = space.leaves[word];
+    if ((leaf & 1) == 0) {
+        uart_puts("nothing");
+        return;
+    }
+    print_hex((leaf & 0x000FFFFFFFFFF000) + ((offset % 4096) as u64));
+    uart_puts(" page ");
+    print_hex(leaf & 0x800000000000019F);
+}
+
+fn map_case(space: &mut Amd64DeviceSpace, name: []const u8,
+            image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64) {
+    uart_put_text(name);
+    uart_puts(": ");
+    let map: []const u8 = image as []const u8;
+    match amd64_device_space_map(space, map, STRIDE, base, bytes) {
+        Amd64DeviceMapping::Mapped(offset) => {
+            uart_puts("at ");
+            print_hex(offset as u64);
+            uart_puts(", first ");
+            print_reach(space, offset);
+            uart_puts(", last ");
+            print_reach(space, offset + (bytes as usize) - 1);
+        }
+        Amd64DeviceMapping::BadRange => { uart_puts("bad range"); }
+        Amd64DeviceMapping::Ram => { uart_puts("ram"); }
+        Amd64DeviceMapping::Reserved => { uart_puts("reserved"); }
+        Amd64DeviceMapping::Full => { uart_puts("full"); }
+    }
+    uart_puts("\n");
+}
+
+fn start(space: &mut Amd64DeviceSpace) {
+    amd64_device_space_init(space);
+    space.physical = SPACE_PHYSICAL;
+    amd64_device_space_reserve(space, 0xFEE00000, 0x100000,
+                               Amd64Reserved::Kernel);
+    amd64_device_space_reserve(space, 0xFEC00000, 0x1000,
+                               Amd64Reserved::IoApic);
+}
+
+fn mapping_cases(space: &mut Amd64DeviceSpace,
+                 image: borrow [u8; MAP_BYTES..]) {
+    memory_map(image);
+    start(space);
+    map_case(space, bs"a configuration window", image, 0xE0000000, 0x10000000);
+    amd64_device_space_reserve(space, 0xE0000000, 0x10000000,
+                               Amd64Reserved::Kernel);
+    map_case(space, bs"a small BAR", image, 0x81010000, 0x1000);
+    map_case(space, bs"a BAR inside a page", image, 0x81011800, 0x100);
+    map_case(space, bs"a BAR over a page end", image, 0x81012F00, 0x200);
+    map_case(space, bs"a BAR above 4 GiB", image, 0x3800000000, 0x4000);
+    map_case(space, bs"a BAR of 16 MiB", image, 0x80000000, 0x1000000);
+    map_case(space, bs"nothing", image, 0x81010000, 0);
+    map_case(space, bs"address zero", image, 0, 0x1000);
+    map_case(space, bs"past the physical addresses", image, 0xFFFFFFFFFF000, 0x2000);
+    map_case(space, bs"a wrapping range", image, 0xFFFFFFFFFFFFF000, 0x2000);
+    map_case(space, bs"more than the space", image, 0x100000000, 0x40001000);
+    map_case(space, bs"RAM", image, 0x200000, 0x1000);
+    map_case(space, bs"the last page of RAM", image, 0xFEFF000, 0x1000);
+    map_case(space, bs"over the start of RAM", image, 0xFF000, 0x2000);
+    map_case(space, bs"reserved memory that can be cached", image, 0x9000F000,
+             0x1000);
+    map_case(space, bs"the page after RAM", image, 0xFF00000, 0x1000);
+    // Not in RAM itself, but the 2 MiB pages that would map it are.
+    map_case(space, bs"large pages that reach RAM", image, 0xFF00000,
+             0x200000);
+    map_case(space, bs"memory-mapped I/O of the map", image, 0xFFC00000, 0x1000);
+    map_case(space, bs"the local APIC", image, 0xFEE00000, 0x1000);
+    map_case(space, bs"the MSI addresses", image, 0xFEEFF000, 0x10);
+    map_case(space, bs"the configuration window again", image, 0xE0000000, 0x1000);
+    map_case(space, bs"a range that ends in the I/O APIC", image, 0xFEBFF000, 0x1001);
+    map_case(space, bs"the page of the I/O APIC", image, 0xFEC00800, 0x10);
+    map_case(space, bs"the I/O APIC with another size", image, 0xFEC00000, 0x40);
+    map_case(space, bs"the I/O APIC", image, 0xFEC00000, 0x20);
+    map_case(space, bs"the I/O APIC again", image, 0xFEC00000, 0x20);
+    map_case(space, bs"a 2 MiB range over the local APIC", image, 0xFEE00000,
+             0x200000);
+    // A map that cannot be read names nothing as device registers.
+    uart_puts("a damaged map: ");
+    let map: []const u8 = image as []const u8;
+    match amd64_device_space_map(space, map, 39, 0x81010000, 0x1000) {
+        Amd64DeviceMapping::Mapped(offset) => { uart_puts("mapped"); }
+        Amd64DeviceMapping::BadRange => { uart_puts("bad range"); }
+        Amd64DeviceMapping::Ram => { uart_puts("ram"); }
+        Amd64DeviceMapping::Reserved => { uart_puts("reserved"); }
+        Amd64DeviceMapping::Full => { uart_puts("full"); }
+    }
+    uart_puts("\n");
+}
+
+// Ask for `count` ranges of `bytes`, `bytes` apart from `base`, and answer
+// how many were mapped.
+fn fill(space: &mut Amd64DeviceSpace, map: []const u8, base: u64, bytes: u64,
+        count: usize) -> usize {
+    let mut mapped: usize = 0;
+    for i: usize in 0..<count {
+        match amd64_device_space_map(space, map, STRIDE,
+                                     base + (i as u64) * bytes, bytes) {
+            Amd64DeviceMapping::Mapped(offset) => { mapped = mapped + 1; }
+            Amd64DeviceMapping::BadRange => {}
+            Amd64DeviceMapping::Ram => {}
+            Amd64DeviceMapping::Reserved => {}
+            Amd64DeviceMapping::Full => {}
+        }
+    }
+    return mapped;
+}
+
+// Use the leaf tables up and then the directory: most of each in ranges of
+// many entries, and the rest one entry at a time, past the end. A range of
+// pages stays in one leaf table, so 511 of each take one and leave a page.
+fn fill_cases(space: &mut Amd64DeviceSpace,
+              image: borrow [u8; MAP_BYTES..]) {
+    memory_map(image);
+    start(space);
+    let map: []const u8 = image as []const u8;
+    // Ranges under 2 MiB are mapped with pages: 511 in each.
+    let pages: usize =
+        fill(space, map, 0x100000000, 0x1FF000, 8) * 511 +
+        fill(space, map, 0x200000000, 0x1000, 10);
+    // 16 large pages in each, then one in each.
+    let large: usize =
+        fill(space, map, 0x300000000, 0x2000000, 31) * 16 +
+        fill(space, map, 0x400000000, 0x200000, 10);
+    uart_puts("pages ");
+    uart_print(pages);
+    uart_puts(", large ");
+    uart_print(large);
+    uart_puts(", leaf tables ");
+    uart_print(space.tables);
+    uart_puts(", entries ");
+    uart_print(space.entries);
+    uart_puts("\n");
+}
+
+// A reservation that does not fit closes the space.
+fn closed_case(space: &mut Amd64DeviceSpace,
+               image: borrow [u8; MAP_BYTES..]) {
+    memory_map(image);
+    start(space);
+    for i: usize in 0..<AMD64_DEVICE_RESERVED {
+        amd64_device_space_reserve(space, 0x200000000 + (i as u64) * 0x1000,
+                                   0x1000, Amd64Reserved::Kernel);
+    }
+    map_case(space, bs"after too many reservations", image, 0x81010000, 0x1000);
+}
+
+fn ecam_case(window: &Amd64EcamWindow, name: []const u8, base: u64,
+             segment: u16, bus: {0..<256 as usize},
+             device: {0..<32 as usize}, function: {0..<8 as usize},
+             register: {0..<1024 as usize}) {
+    uart_put_text(name);
+    uart_puts(": ");
+    match amd64_ecam_offset(window, base, segment, bus, device, function,
+                            register) {
+        Amd64EcamOffset::Absent => { uart_puts("absent"); }
+        Amd64EcamOffset::At(offset) => { print_hex(offset as u64); }
+    }
+    uart_puts("\n");
+}
+
+fn ecam_range_case(name: []const u8, base: u64, first_bus: u8, last_bus: u8) {
+    uart_put_text(name);
+    uart_puts(": ");
+    let mut window: BootPciWindow = { base, 0, first_bus, last_bus };
+    match amd64_ecam_range(&window) {
+        Amd64EcamRange::Bad => { uart_puts("bad"); }
+        Amd64EcamRange::Buses(range) => {
+            print_hex(range.start);
+            uart_puts(" bytes ");
+            print_hex(range.bytes);
+        }
+    }
+    uart_puts("\n");
+}
+
+fn ecam_cases() {
+    ecam_range_case(bs"a whole segment", 0xE0000000, 0, 255);
+    ecam_range_case(bs"buses 64 to 65", 0xE0000000, 64, 65);
+    ecam_range_case(bs"last bus before the first", 0xE0000000, 2, 1);
+    ecam_range_case(bs"a base inside a bus", 0xE0000800, 0, 1);
+    ecam_range_case(bs"a base past the physical addresses",
+                    0xFFFFFFFFFFF00000, 0, 255);
+    let mut first: BootPciWindow = { 0xE0000000, 0, 0, 255 };
+    let mut second: BootPciWindow = { 0xC0000000, 1, 64, 65 };
+    let mut a: Amd64EcamWindow;
+    amd64_ecam_window(&first, 0, &a);
+    let mut b: Amd64EcamWindow;
+    amd64_ecam_window(&second, 0x10000000, &b);
+    ecam_case(&a, bs"00:00.0 register 0", 0xE0000000, 0, 0, 0, 0, 0);
+    ecam_case(&a, bs"00:1f.3 register 4", 0xE0000000, 0, 0, 31, 3, 4);
+    ecam_case(&a, bs"ff:1f.7 register 1023", 0xE0000000, 0, 255, 31, 7, 1023);
+    ecam_case(&b, bs"segment 1 bus 65", 0xC0000000, 1, 65, 2, 1, 1);
+    ecam_case(&b, bs"segment 1 bus 63", 0xC0000000, 1, 63, 0, 0, 0);
+    ecam_case(&b, bs"segment 1 bus 66", 0xC0000000, 1, 66, 0, 0, 0);
+    ecam_case(&a, bs"another base", 0xF0000000, 0, 0, 0, 0, 0);
+    ecam_case(&a, bs"another segment", 0xE0000000, 2, 0, 0, 0, 0);
+}
+
+fn device_cases() {
+    let mut storage: [u8; MAP_BYTES];
+    for i: usize in 0..<MAP_BYTES { storage[i] = 0; }
+    let image: [u8; MAP_BYTES..] = storage as [u8; MAP_BYTES..];
+    let mut space: Amd64DeviceSpace;
+    zero_fill(&space);
+    mapping_cases(&space, image);
+    fill_cases(&space, image);
+    closed_case(&space, image);
+    ecam_cases();
+}
+
 fn app_main() {
     let mut hardware: BootHardware;
     boot_hardware_clear(&hardware);
@@ -1082,5 +1389,7 @@ fn app_main() {
     hardware_fill(&hardware, 0);
     sweep(&hardware, &functions, &device);
     print_faults();
+    uart_puts("-- amd64 device space\n");
+    device_cases();
     uart_puts(bs"done\n");
 }

@@ -105,7 +105,7 @@ fn amd64_leave_firmware(system_table: usize, image_handle: usize)
 
 // The memory map, and no bytes when the firmware stated more than the buffer
 // holds.
-private fn amd64_efi_memory_map() -> []const u8 {
+fn amd64_efi_memory_map() -> []const u8 {
     // Written by the firmware before ExitBootServices, and by nothing after.
     let size: usize = unsafe { amd64_efi.map_size };
     let map: []const u8 = unsafe { amd64_efi.map as []const u8 };
@@ -113,7 +113,7 @@ private fn amd64_efi_memory_map() -> []const u8 {
     return map[0..<0];
 }
 
-private fn amd64_efi_descriptor_size() -> usize {
+fn amd64_efi_descriptor_size() -> usize {
     // Written with the map.
     return unsafe { amd64_efi.descriptor_size };
 }

@@ -46,6 +46,12 @@ KERNEL = ROOT / "kernel"
 
 LINUX = "raspberrypi/linux bba53a117a4a5c29da892962332ff1605990e17a (rpi-6.6.y)"
 SOURCES = {
+    # GitHub issue #2701: one window of 32-bit words over 1 GiB of mapped
+    # device registers, not a block of named registers.
+    "pci-ecam": ("spec", "PCI Express Base Specification, Enhanced "
+                 "Configuration Access Mechanism: a function's registers are "
+                 "32-bit words at an offset that the caller computes; BARs "
+                 "mapped into the same window have the device's own layout"),
     "xapic": ("spec", "Intel 64 and IA-32 Architectures Software "
               "Developer's Manual, volume 3A, \"Local APIC\", the table "
               "\"Local APIC Register Address Map\""),
@@ -268,6 +274,7 @@ TABLES = {
     "Rp1GpioPadsRegs": {"gpio29": (0x4008, None, "rp1-gpio"),
                         "gpio32": (0x4014, None, "rp1-gpio"),
                         "gpio45": (0x8030, None, "rp1-gpio")},
+    "Amd64DeviceRegisters": {"words": (0x0, 0x10000000, "pci-ecam")},
 }
 
 # Checked against the xHCI specification by check_xhci_register_offsets.py.

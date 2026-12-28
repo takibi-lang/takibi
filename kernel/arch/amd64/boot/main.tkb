@@ -17,9 +17,11 @@
 // - Run only under QEMU and OVMF, and no aggregate runs that lane.
 // - The raw sites stand here and in fault.tkb, and not yet in a small
 //   architecture layer with typed interfaces.
-// - Nothing can change a table after it is loaded. A later mapping or a
-//   second CPU needs an owner that is kept, not released.
-// - Nothing is mapped but the image and the local APIC's page.
+// - Nothing can change a table after it is loaded, but for the device space,
+//   whose directory the tables name (mm/device_space.tkb). A second CPU
+//   needs an owner that is kept, not released.
+// - Nothing is mapped but the image, the local APIC's page, the PCI
+//   configuration windows and the BARs that a driver asks for.
 // - What firmware.tkb reads stays on this stack: no allocator and no driver
 //   takes it yet.
 // - The boot CPU only. Interrupts are masked from ExitBootServices on, but
@@ -38,14 +40,17 @@
 use "kernel/lib/execution_model.tkb";
 
 use "kernel/arch/@/boot/clock.tkb";
+use "kernel/arch/@/boot/devices.tkb";
 use "kernel/arch/@/boot/event_check.tkb";
 use "kernel/arch/@/boot/fault.tkb";
 use "kernel/arch/@/boot/tables.tkb";
 use "kernel/arch/@/boot/firmware.tkb";
+use "kernel/arch/@/boot/pci_report.tkb";
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/cpu_control.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/mm/device_space.tkb";
 
 extern fn amd64_load_segments();
 
@@ -163,6 +168,19 @@ fn amd64_attach_lapic(phase: borrow BootPhase[boot]) {
     }
 }
 
+fn amd64_attach_devices(phase: borrow BootPhase[boot]) {
+    // The device space, which amd64_build_tables linked and where only
+    // device registers are mapped.
+    let window: RegionBytes = unsafe {
+        region_bytes_assume(AMD64_DEVICE_SPACE as usize,
+                            AMD64_DEVICE_SPACE_BYTES)
+    };
+    match amd64_devices_attach(phase, window) {
+        IoAttach::TooSmall => { amd64_refuse(bs"the device space"); }
+        IoAttach::Attached => {}
+    }
+}
+
 // Entered from efi_entry.S on the boot stack.
 fn amd64_boot_main(image_handle: usize, system_table: usize,
                    load_physical: usize) !{noreturn} {
@@ -225,7 +243,10 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
     // The one boot phase of this image, on the boot CPU alone.
     let mut phase = boot_phase_mint();
     amd64_attach_lapic(phase);
+    amd64_attach_devices(phase);
+    amd64_devices_open(phase, &hardware, lapic_physical);
     boot_phase_end(phase);
+    amd64_report_pci_functions(&hardware);
     match amd64_start_clock() {
         Amd64ClockStart::NoReference => {
             amd64_refuse(bs"the PIT does not count");

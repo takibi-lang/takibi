@@ -448,8 +448,9 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # - lib/wait_queue.tkb: the #1957 wait-queue primitive, with no kernel
 #   caller until a wake source adopts it; linux_user/wait_queue drives it;
 # - drivers/pci/, lib/device_mmio.tkb and arch/amd64/: the #2701 PCI, MSI and
-#   I/O APIC code, with no kernel caller until the x86 boot (#2671);
-#   linux_user/pci and linux_user/ioapic drive them;
+#   I/O APIC code. The AMD64 boot image calls part of the PCI files and none of
+#   the I/O APIC or interrupt line ones; linux_user/pci and linux_user/ioapic
+#   drive the whole;
 # - arch/amd64/kernel/irq_line.tkb: the #2763 line operations, driven by
 #   linux_user/virtio_pci;
 # - drivers/virtio_pci_transport.tkb: the #2673 virtio-pci transport, with no
@@ -987,6 +988,9 @@ $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/
 # GitHub issue #2787: the driver's lock, with the stand-ins that
 # linux_user/locked_cell takes for it.
 $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/spinlock.tkb kernel/lib/mutex.tkb kernel/lib/task_mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
+# GitHub issue #2701: the PCI test also runs where the AMD64 kernel maps
+# device registers and configuration space.
+$(LINUX_USER_DIR)/pci/pci_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
 # GitHub issue #2673: device_mmio.tkb asks for narrow accesses too, which
 # these two programs never make.
 $(LINUX_USER_DIR)/pci/pci_exe.o $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: LINUX_USER_EXTRA_FLAGS := $(foreach f,read8 read16 write8 write16,--external-entry platform_device_$(f))
@@ -4317,6 +4321,10 @@ KERNEL_UNUSED_CHECKED_AMD64 := \
 	kernel/arch/amd64/boot/clock.tkb \
 	kernel/arch/amd64/boot/event_check.tkb \
 	kernel/arch/amd64/boot/firmware.tkb \
+	kernel/arch/amd64/boot/devices.tkb \
+	kernel/arch/amd64/boot/pci_report.tkb \
+	kernel/arch/amd64/mm/device_space.tkb \
+	kernel/arch/amd64/kernel/ecam.tkb \
 	kernel/arch/amd64/kernel/com1.tkb \
 	kernel/arch/amd64/kernel/halt.tkb \
 	kernel/arch/amd64/kernel/event_wait.tkb \

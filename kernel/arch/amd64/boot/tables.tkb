@@ -18,10 +18,12 @@
 //   address after region_release, and only the second claim's refusal keeps
 //   the program off the table.
 
+use "kernel/arch/@/boot/devices.tkb";
 use "kernel/arch/@/boot/fault.tkb";
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/mm/device_space.tkb";
 use "kernel/arch/@/mm/page_table.tkb";
 
 // Where the local APIC's page is mapped, above the image.
@@ -109,11 +111,8 @@ fn amd64_point_at_idt(pointer: borrow region(Amd64TablePointer)[p, 1],
     return idt;
 }
 
-// Map `bytes` at `start` to the frames at `physical`.
-fn amd64_map(tables: &mut Amd64PageTables, start: usize, physical: usize,
-             bytes: usize, kind: Amd64PageKind) {
-    let result: Amd64MapResult = amd64_pt_map(tables, start as u64,
-        physical as u64, bytes as u64, kind);
+// Stop the boot on a mapping that was refused.
+fn amd64_check_mapping(result: Amd64MapResult) {
     match result {
         Amd64MapResult::Mapped => {}
         Amd64MapResult::Unaligned => { amd64_refuse(bs"unaligned"); }
@@ -126,6 +125,13 @@ fn amd64_map(tables: &mut Amd64PageTables, start: usize, physical: usize,
             amd64_refuse(bs"the kernel half is sealed");
         }
     }
+}
+
+// Map `bytes` at `start` to the frames at `physical`.
+fn amd64_map(tables: &mut Amd64PageTables, start: usize, physical: usize,
+             bytes: usize, kind: Amd64PageKind) {
+    amd64_check_mapping(amd64_pt_map(tables, start as u64, physical as u64,
+                                     bytes as u64, kind));
 }
 
 // Map [start, end) of the image to where it was loaded.
@@ -169,6 +175,9 @@ fn amd64_build_tables(memory: sink region(Amd64PageTables)[b, 1],
                     Amd64PageKind::KernelData);
     amd64_map(tables, AMD64_LAPIC_ADDRESS, lapic_physical, AMD64_LAPIC_BYTES,
               Amd64PageKind::Device);
+    // Where device registers are mapped later, by their own directory.
+    amd64_check_mapping(amd64_pt_link_directory(tables, AMD64_DEVICE_SPACE,
+        amd64_device_directory(layout.image_base, load_physical)));
     return memory;
 }
 

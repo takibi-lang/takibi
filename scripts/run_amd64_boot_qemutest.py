@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # qemu-tick-window: parallel its clock verdict compares 64 guest ticks and the TSC with this runner's clock, which -icount would cut apart; it is sensitive to host load (0.95 to 1.25) (#2699, #2672)
 """Boot the AMD64 image under OVMF and judge how far it gets (GitHub #2671,
-#2699) and what it reads of the firmware's data (#2796, #2672).
+#2699), what it reads of the firmware's data (#2796, #2672) and which PCI
+functions it finds (#2701).
 
     run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi>
 
@@ -37,8 +38,18 @@ the guard page becomes a load of the stack pointer with an address in that
 page, so the next call overflows the stack. judge_boot must refuse that
 serial output, and the guest must report a double fault from its own stack.
 
-The third guest is started by QEMU with four CPUs and a command line, which
-the kernel must report. (The first guest's firmware gives none.)
+The third guest is started by QEMU with four CPUs, a command line, which the
+kernel must report (the first guest's firmware gives none), and PCI_DEVICES:
+a function behind a PCI Express root port, a device of two functions and a
+64-bit BAR among them.
+
+The PCI report of the first and third guests is judged by check_pci against
+QEMU's own list of its functions and BARs (`query-pci`), which the kernel has
+no part in. For each virtio function, configuration space and the MSI-X table
+are read in the guest's physical memory: MSI-X is on, entry 0 holds the
+message the kernel gave, and every entry is masked. Changed copies of the
+report must be refused. The page tables of the device space are judged by
+check_device_pages.
 
 A guest that does not print its line within TIMEOUT_SECONDS, or that QEMU
 ends (-no-reboot: a triple fault), fails the lane.
@@ -71,12 +82,14 @@ PAGE = 0x1000
 FIRST_LINE = "takibi amd64: entered"
 LAST_LINE = "takibi amd64: halted"
 TIMING_LINE = "takibi amd64: timing 64 ticks"
+TABLES_LINE = "takibi amd64: kernel page tables loaded"
+TSC_LINE = "takibi amd64: invariant TSC: no"
 # What the boot prints before the trap report, as patterns.
 BOOT_LINES = [re.compile(pattern) for pattern in (
     FIRST_LINE,
     "takibi amd64: GDT, TSS and IDT loaded",
-    "takibi amd64: kernel page tables loaded",
-    "takibi amd64: invariant TSC: no",
+    TABLES_LINE,
+    TSC_LINE,
     r"takibi amd64: TSC (\d+) kHz, APIC timer (\d+) kHz, by the PIT",
     "takibi amd64: clock: timer ticks",
     TIMING_LINE,
@@ -98,6 +111,40 @@ CLOCK_LOW = 0.95
 CLOCK_HIGH = 1.25
 # Where the kernel maps the local APIC's page.
 LAPIC_ADDRESS = 0xFFFFFFFFFEE00000
+# Where the kernel maps device registers (mm/device_space.tkb).
+DEVICE_SPACE = 0xFFFFFFFF40000000
+DEVICE_SPACE_BYTES = 0x40000000
+LARGE_PAGE = 0x200000
+# Where OVMF puts q35's configuration window, 1 MiB for each of 256 buses.
+ECAM = 0xE0000000
+ECAM_BYTES = 256 << 20
+# The message of the kernel's MSI-X entry 0: vector 0x40 on APIC 0, masked.
+MSIX_ENTRY_0 = (0xFEE00000, 0, 0x40, 1)
+# The vendor of virtio functions. ivshmem has it too, and virtio-balloon has
+# no MSI-X, so the functions that are to have it are read from the guest.
+VIRTIO_VENDOR = 0x1AF4
+PCI_DEVICES = [
+    "-drive", "if=none,id=d0,driver=null-co,size=64M",
+    "-device", "virtio-blk-pci,drive=d0",
+    "-netdev", "hubport,hubid=0,id=n0",
+    "-device", "virtio-net-pci,netdev=n0",
+    "-device", "pcie-root-port,id=rp1,chassis=1,slot=1",
+    "-netdev", "hubport,hubid=1,id=n1",
+    "-device", "virtio-net-pci,netdev=n1,bus=rp1",
+    "-device", "virtio-balloon-pci,addr=05.0,multifunction=on",
+    "-device", "virtio-rng-pci,addr=05.1",
+    "-object", "memory-backend-ram,id=shm,size=8M",
+    "-device", "ivshmem-plain,memdev=shm",
+]
+PCI_NAME = r"takibi amd64: pci 0000:([0-9a-f]{2}):([0-9a-f]{2})\.([0-7]): "
+PCI_FUNCTION = re.compile(PCI_NAME + r"\[([0-9a-f]{4}):([0-9a-f]{4})\] type "
+                          r"(0[012]) class 0x([0-9a-f]{6})")
+PCI_BAR = re.compile(PCI_NAME + r"BAR ([0-5]) \[(mem|io ) 0x([0-9a-f]+)-"
+                     r"0x([0-9a-f]+)( 64bit)?( pref)?\]")
+PCI_MSIX = re.compile(PCI_NAME + r"MSI-X entries 0x([0-9a-f]+), entry 0 set "
+                      r"and masked")
+PCI_TOTAL = re.compile(r"takibi amd64: pci functions 0x([0-9a-f]+) of "
+                       r"0x([0-9a-f]+), complete")
 MEMORY_MIB = 256
 # What the firmware keeps of the guest's memory is less than this.
 FIRMWARE_MIB = 32
@@ -172,6 +219,275 @@ def split_firmware(lines: list[str]) -> tuple[list[str], list[str]]:
         return lines, []
     end = lines.index(first[2])
     return lines[:2] + lines[end:], lines[2:end]
+
+
+def split_pci(lines: list[str]) -> tuple[list[str], list[str]]:
+    """LINES without the report of the PCI functions, and that report: it
+    stands between the page tables' line and the TSC's."""
+    if TABLES_LINE not in lines or TSC_LINE not in lines:
+        return lines, []
+    start, end = lines.index(TABLES_LINE) + 1, lines.index(TSC_LINE)
+    return lines[:start] + lines[end:], lines[start:end]
+
+
+def split_reports(serial: bytes) -> tuple[list[str], list[str], list[str]]:
+    """The boot lines, the firmware's report and the PCI report."""
+    lines, firmware = split_firmware(our_lines(serial))
+    lines, pci = split_pci(lines)
+    return lines, firmware, pci
+
+
+@dataclass(frozen=True)
+class Bar:
+    number: int
+    memory: bool
+    address: int
+    size: int
+    wide: bool
+    prefetchable: bool
+
+
+@dataclass
+class Function:
+    vendor: int
+    device: int
+    header: int
+    # Base class and subclass, as QEMU's list gives them.
+    kind: int
+    bars: list[Bar]
+    msix: int | None = None
+
+
+Functions = dict[tuple[int, int, int], Function]
+
+
+def parse_pci(lines: list[str]) -> Functions:
+    """The kernel's report of the PCI functions, or LaneError."""
+    found: Functions = {}
+
+    def at(match: re.Match[str]) -> tuple[int, int, int]:
+        return (int(match[1], 16), int(match[2], 16), int(match[3], 16))
+
+    def known(match: re.Match[str]) -> Function:
+        if at(match) not in found or at(match) != next(reversed(found)):
+            raise LaneError(f"a line of no function: {match[0]!r}")
+        return found[at(match)]
+
+    if not lines or not PCI_TOTAL.fullmatch(lines[-1]):
+        raise LaneError(f"no complete PCI report: {lines[-1:]}")
+    for line in lines[:-1]:
+        if match := PCI_FUNCTION.fullmatch(line):
+            if at(match) in found:
+                raise LaneError(f"a function listed twice: {line!r}")
+            found[at(match)] = Function(
+                int(match[4], 16), int(match[5], 16), int(match[6]),
+                int(match[7], 16) >> 8, [])
+        elif match := PCI_BAR.fullmatch(line):
+            first, last = int(match[6], 16), int(match[7], 16)
+            known(match).bars.append(Bar(
+                int(match[4]), match[5] == "mem", first, last - first + 1,
+                bool(match[8]), bool(match[9])))
+        elif match := PCI_MSIX.fullmatch(line):
+            known(match).msix = int(match[4], 16)
+        else:
+            raise LaneError(f"unknown PCI line {line!r}")
+    total = PCI_TOTAL.fullmatch(lines[-1])
+    assert total
+    if not int(total[1], 16) == int(total[2], 16) == len(found):
+        raise LaneError(f"{len(found)} functions, but {lines[-1]!r}")
+    return found
+
+
+def qemu_functions(answer: object) -> Functions:
+    """What `query-pci` lists, the expansion ROMs left out."""
+    found: Functions = {}
+
+    def walk(devices: list[dict]) -> None:
+        for device in devices:
+            bars = [Bar(region["bar"], region["type"] == "memory",
+                        region["address"], region["size"],
+                        region.get("mem_type_64", False),
+                        region.get("prefetch", False))
+                    for region in device["regions"]
+                    if region["bar"] < 6 and region["address"] >= 0]
+            bridge = device.get("pci_bridge")
+            found[(device["bus"], device["slot"], device["function"])] = \
+                Function(device["id"]["vendor"], device["id"]["device"],
+                         0 if bridge is None else 1,
+                         device["class_info"]["class"],
+                         sorted(bars, key=lambda bar: bar.number))
+            if bridge:
+                walk(bridge.get("devices", []))
+
+    for bus in answer:  # type: ignore[attr-defined]
+        walk(bus["devices"])
+    return found
+
+
+def judge_pci(found: Functions, listed: Functions,
+              capable: set[tuple[int, int, int]]) -> str | None:
+    """Why the kernel's list is not QEMU's, or None. CAPABLE are the
+    functions whose MSI-X table the kernel was to open."""
+    if found.keys() != listed.keys():
+        return (f"the functions are {sorted(found)}, QEMU has "
+                f"{sorted(listed)}")
+    for where, function in sorted(found.items()):
+        other = replace(listed[where], msix=function.msix)
+        if function != other:
+            return f"{where}: the kernel says {function}, QEMU {other}"
+        if (function.msix is not None) != (where in capable):
+            return f"{where}: MSI-X entries {function.msix}"
+    return None
+
+
+def config_space(guest: "Guest", where: tuple[int, int, int]) -> bytes:
+    """The first 256 bytes of a function's configuration space, from the
+    guest's physical memory."""
+    bus, slot, number = where
+    return physical_bytes(
+        guest, ECAM + (bus << 20) + (slot << 15) + (number << 12), 256)
+
+
+def msix_capability(space: bytes) -> int | None:
+    at, seen = space[0x34], 0
+    while at >= 0x40 and space[at] != 0x11 and seen < 48:
+        at, seen = space[at + 1], seen + 1
+    return at if at >= 0x40 and space[at] == 0x11 else None
+
+
+def check_pci_controls(lines: list[str], listed: Functions,
+                       capable: set[tuple[int, int, int]]) -> None:
+    """judge_pci refuses these changes of a report it took."""
+    bar = next(line for line in lines if PCI_BAR.fullmatch(line))
+    msix = next(line for line in lines if PCI_MSIX.fullmatch(line))
+    functions = [n for n, line in enumerate(lines)
+                 if PCI_FUNCTION.fullmatch(line)]
+    count = f"takibi amd64: pci functions {len(functions) - 1:#x} of " \
+        f"{len(functions) - 1:#x}, complete"
+    changes = {
+        # The first function of QEMU's q35, the host bridge, has no BAR.
+        "a function missing": lines[:functions[0]]
+        + lines[functions[0] + 1:-1] + [count],
+        "a BAR missing": [line for line in lines if line != bar],
+        "a BAR elsewhere": [line.replace("-0x", "0-0x", 1)
+                            if line == bar else line for line in lines],
+        "no MSI-X": [line for line in lines if line != msix],
+    }
+    for name, changed in changes.items():
+        try:
+            problem = judge_pci(parse_pci(changed), listed, capable)
+        except LaneError:
+            continue
+        if problem is None:
+            raise LaneError(f"the PCI judge passed {name}")
+
+
+def check_msix(guest: "Guest", function: Function,
+               where: tuple[int, int, int]) -> None:
+    """Configuration space and the MSI-X table in the guest's memory."""
+    space = config_space(guest, where)
+    at = msix_capability(space)
+    assert at is not None
+    control, place = struct.unpack_from("<HI", space, at + 2)
+    entries = (control & 0x7FF) + 1
+    if control & 0xC000 != 0x8000 or entries != function.msix:
+        raise LaneError(f"{where}: MSI-X control {control:#x}, the kernel "
+                        f"said {function.msix} entries")
+    bar = next((bar for bar in function.bars if bar.number == place & 7), None)
+    if bar is None:
+        raise LaneError(f"{where}: the table is in no BAR")
+    table = physical_bytes(guest, bar.address + (place & ~7), entries * 16)
+    found = list(struct.iter_unpack("<IIII", table))
+    if found[0] != MSIX_ENTRY_0:
+        raise LaneError(f"{where}: MSI-X entry 0 is {found[0]}")
+    unmasked = [n for n, entry in enumerate(found) if not entry[3] & 1]
+    if unmasked:
+        raise LaneError(f"{where}: unmasked MSI-X entries {unmasked}")
+
+
+def check_device_pages(listing: str, listed: Functions) -> None:
+    """`info tlb`, the device space: uncached, not executable, not for ring 3,
+    the whole configuration window and otherwise only pages of memory BARs."""
+    bars = [(bar.address & ~(PAGE - 1), bar.address + bar.size)
+            for function in listed.values() for bar in function.bars
+            if bar.memory]
+    window: set[int] = set()
+    tables = 0
+    for line in listing.splitlines():
+        match = re.match(r"([0-9a-f]{16}): ([0-9a-f]{16}) (\S{9})", line)
+        if not match:
+            raise LaneError(f"unknown `info tlb` line {line!r}")
+        virtual, physical, flags = int(match[1], 16), int(match[2], 16), \
+            match[3]
+        if not DEVICE_SPACE <= virtual < DEVICE_SPACE + DEVICE_SPACE_BYTES:
+            continue
+        if flags[0] != "X" or flags[7] == "U" or flags[5:7] != "CT" \
+                or flags[8] != "W":
+            raise LaneError(f"a device page with these flags: {line!r}")
+        if flags[2] == "P":
+            if not ECAM <= physical < ECAM + ECAM_BYTES:
+                raise LaneError(f"a large page outside the window: {line!r}")
+            window.add(physical)
+        elif any(first <= physical < end for first, end in bars):
+            tables += 1
+        else:
+            raise LaneError(f"a device page in no BAR: {line!r}")
+    if window != set(range(ECAM, ECAM + ECAM_BYTES, LARGE_PAGE)):
+        raise LaneError(f"{len(window)} large pages of the window are mapped")
+    if not tables:
+        raise LaneError("no MSI-X table is mapped")
+
+
+def check_device_controls(guest: "Guest", function: Function,
+                          where: tuple[int, int, int], listing: str,
+                          listed: Functions) -> None:
+    """check_device_pages and check_msix refuse these changes of what they
+    took."""
+    lines = listing.splitlines()
+    first = next(n for n, line in enumerate(lines)
+                 if line.startswith(f"{DEVICE_SPACE:016x}: "))
+    changes = {
+        "a page of the window missing": lines[:first] + lines[first + 1:],
+        "a cached device page": lines[:first]
+        + [lines[first].replace("CT", "--")] + lines[first + 1:],
+        "a device page over RAM": lines
+        + [f"{DEVICE_SPACE + LARGE_PAGE - PAGE:016x}: {0x100000:016x} "
+           "X---ACT-W"],
+    }
+    for name, changed in changes.items():
+        try:
+            check_device_pages("\n".join(changed), listed)
+        except LaneError:
+            continue
+        raise LaneError(f"the page judge passed {name}")
+    try:
+        check_msix(guest, replace(function, msix=(function.msix or 0) + 1),
+                   where)
+    except LaneError:
+        return
+    raise LaneError("the MSI-X judge passed another table size")
+
+
+def check_pci(guest: "Guest", serial: bytes, listing: str) -> None:
+    lines = split_reports(serial)[2]
+    listed = qemu_functions(guest.command("query-pci"))
+    found = parse_pci(lines)
+    capable = {where for where, function in listed.items()
+               if function.vendor == VIRTIO_VENDOR
+               and msix_capability(config_space(guest, where)) is not None}
+    if not capable:
+        raise LaneError("no virtio function with MSI-X")
+    problem = judge_pci(found, listed, capable)
+    if problem:
+        raise LaneError(f"the PCI report: {problem}")
+    check_pci_controls(lines, listed, capable)
+    for where in capable:
+        check_msix(guest, found[where], where)
+    check_device_pages(listing, listed)
+    where = min(capable)
+    check_device_controls(guest, found[where], where, listing, listed)
+    print(f"amd64-boot-qemu: {len(found)} PCI functions equal QEMU's list, "
+          f"{sum(f.msix is not None for f in found.values())} with MSI-X set")
 
 
 @dataclass
@@ -287,7 +603,11 @@ def boot_printed(lines: list[str]) -> bool:
 def judge_boot(serial: bytes, sym: dict[str, int], cpus: int = 1,
                command_line: str | None = None) -> str | None:
     """Why the boot did not reach its end, or None."""
-    lines, firmware = split_firmware(our_lines(serial))
+    lines, firmware, pci = split_reports(serial)
+    try:
+        parse_pci(pci)
+    except LaneError as error:
+        return f"the PCI report: {error}"
     if len(lines) != len(BOOT_LINES) + 2 or not boot_printed(lines) \
             or lines[-1] != LAST_LINE:
         return f"the boot lines are {lines}"
@@ -302,7 +622,7 @@ def judge_boot(serial: bytes, sym: dict[str, int], cpus: int = 1,
 def judge_clock(serial: bytes, host_seconds: float) -> str | None:
     """Why the kernel's clock does not agree with the TSC and with
     HOST_SECONDS, the time this runner saw between the two timing lines."""
-    lines = split_firmware(our_lines(serial))[0]
+    lines = split_reports(serial)[0]
     rates = BOOT_LINES[4].fullmatch(lines[4])
     timed = TIMING_REPORT.fullmatch(lines[7])
     assert rates and timed, "judge_boot matched these lines"
@@ -425,14 +745,18 @@ def expected_pages(sym: dict[str, int]) -> dict[int, tuple[bool, bool]]:
 
 
 def check_tables(listing: str, sym: dict[str, int]) -> None:
-    """`info tlb`: exactly the image's pages and the local APIC's, W^X, none
-    for ring 3, and the APIC's uncached."""
+    """`info tlb` outside the device space, which check_device_pages judges:
+    exactly the image's pages and the local APIC's, W^X, none for ring 3, and
+    the APIC's uncached."""
     found = {}
     for line in listing.splitlines():
         match = re.match(r"([0-9a-f]{16}): [0-9a-f]{16} (\S{9})", line)
         if not match:
             raise LaneError(f"unknown `info tlb` line {line!r}")
         flags = match[2]
+        if DEVICE_SPACE <= int(match[1], 16) < \
+                DEVICE_SPACE + DEVICE_SPACE_BYTES:
+            continue
         if flags[7] == "U":
             raise LaneError(f"a page of ring 3: {line!r}")
         # PCD and PWT: PAT entry 3, uncached.
@@ -482,7 +806,8 @@ class Guest:
     it by QEMU."""
 
     def __init__(self, work: Path, image: bytes, log: Path, cpus: int = 1,
-                 command_line: str | None = None) -> None:
+                 command_line: str | None = None,
+                 devices: list[str] | None = None) -> None:
         # When this runner first saw each line it is asked to time.
         self.seen: dict[str, float] = {}
         if command_line is None:
@@ -507,7 +832,7 @@ class Guest:
              "-qmp", f"unix:{monitor},server,nowait",
              "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={FIRMWARE}",
              "-drive", f"if=pflash,format=raw,unit=1,readonly=on,file={VARIABLES}",
-             *source],
+             *source, *(devices or [])],
             stdin=subprocess.DEVNULL,
             env={**os.environ, "TAKIBI_QEMU_ARCH": "x86_64"})
         self.monitor_path = monitor
@@ -599,7 +924,7 @@ def run_boot(work: Path, image: bytes, sym: dict[str, int],
             guest.serial(), guest.seen["end"] - guest.seen["begin"])
         if problem:
             raise LaneError(problem)
-        lines = split_firmware(our_lines(guest.serial()))[0]
+        lines = split_reports(guest.serial())[0]
         print(f"amd64-boot-qemu: {lines[4]}")
         print(f"amd64-boot-qemu: {lines[7]}, runner "
               f"{guest.seen['end'] - guest.seen['begin']:.3f} s")
@@ -608,9 +933,10 @@ def run_boot(work: Path, image: bytes, sym: dict[str, int],
         listing = guest.monitor("info tlb")
         check_tables(listing, sym)
         check_firmware_memory(guest, guest.serial(), listing, sym, 1, None)
+        check_pci(guest, guest.serial(), listing)
         guest.command("inject-nmi")
         guest.await_reports(2)
-        lines = split_firmware(our_lines(guest.serial()))[0]
+        lines = split_reports(guest.serial())[0]
         problem = (report(lines[-2], 2, 0, sym, stack_of(sym, "boot"))
                    if len(lines) == len(BOOT_LINES) + 4
                    else f"after the NMI: {lines}")
@@ -629,7 +955,7 @@ def run_overflow(work: Path, image: bytes, sym: dict[str, int],
         if judge_boot(guest.serial(), sym) is None:
             raise LaneError("the boot judge passed the planted stack overflow")
         guard = sym["amd64_boot_stack_guard"]
-        lines = split_firmware(our_lines(guest.serial()))[0]
+        lines = split_reports(guest.serial())[0]
         problem = (report(lines[-2], 8, 0, sym, (guard, guard + PAGE - 1))
                    if len(lines) == len(BOOT_LINES) + 2
                    and boot_printed(lines)
@@ -644,7 +970,8 @@ def run_overflow(work: Path, image: bytes, sym: dict[str, int],
 
 def run_command_line(work: Path, image: bytes, sym: dict[str, int],
                      log: Path) -> None:
-    guest = Guest(work, image, log, COMMAND_LINE_CPUS, COMMAND_LINE)
+    guest = Guest(work, image, log, COMMAND_LINE_CPUS, COMMAND_LINE,
+                  PCI_DEVICES)
     try:
         guest.await_reports(1)
         problem = judge_boot(guest.serial(), sym, COMMAND_LINE_CPUS,
@@ -653,9 +980,10 @@ def run_command_line(work: Path, image: bytes, sym: dict[str, int],
             raise LaneError(problem)
         check_firmware_controls(guest.serial(), sym, COMMAND_LINE_CPUS,
                                 COMMAND_LINE)
-        check_firmware_memory(guest, guest.serial(),
-                              guest.monitor("info tlb"), sym,
+        listing = guest.monitor("info tlb")
+        check_firmware_memory(guest, guest.serial(), listing, sym,
                               COMMAND_LINE_CPUS, COMMAND_LINE)
+        check_pci(guest, guest.serial(), listing)
     finally:
         guest.stop()
 
@@ -686,8 +1014,9 @@ def main(argv: list[str]) -> int:
                       f"(serial log {log})", file=sys.stderr)
                 return 1
     print("PASS amd64-boot-qemu: UEFI boot, memory map, command line and ACPI "
-          "tables of q35 with 1 and 4 CPUs, timer ticks and the clock against "
-          "the TSC and the host, deliberate fault, page tables and "
+          "tables of q35 with 1 and 4 CPUs, the PCI functions and BARs against "
+          "QEMU's list with MSI-X set in virtio ones, timer ticks and the "
+          "clock against the TSC and the host, deliberate fault, page tables and "
           "control registers, NMI, and a planted stack overflow reported as a "
           "double fault and refused as a boot")
     return 0

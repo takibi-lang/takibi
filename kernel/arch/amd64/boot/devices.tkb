@@ -1,0 +1,291 @@
+// What the AMD64 kernel image reaches devices through (GitHub issue #2701):
+// the functions that neutral code declares for the platform, PCI
+// configuration space (kernel/drivers/pci/pci.tkb) and device memory
+// (kernel/lib/device_mmio.tkb).
+//
+// Both go through one set of addresses, the device space (mm/device_space.tkb),
+// where nothing but device registers is mapped: main.tkb makes one byte
+// window of all of it, the only trusted step, and an access here is a
+// register of that window, so no address a caller passes can reach other
+// memory.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - Run under QEMU and OVMF only (`make amd64-boot-qemu`).
+// - 32-bit accesses only. The narrow ones, which virtio over PCI needs, stop
+//   the machine: no file of this image calls them, and device_mmio.tkb asks
+//   every platform that compiles it to define them. A driver that needs them
+//   needs views of the space in bytes and half-words (GitHub issue #2673).
+// - A range is mapped during boot by the boot CPU. A second caller that meets
+//   one in progress is refused.
+// - A configuration access to a function of no mapped window answers all
+//   ones and writes nothing.
+// - Trusted: the firmware's tables name the devices they say they do, and the
+//   space's addresses hold no other mapping.
+
+// --require-execution-model asks for this file's constants.
+use "kernel/lib/execution_model.tkb";
+
+use "kernel/arch/@/boot/fault.tkb";
+use "kernel/arch/@/boot/firmware.tkb";
+use "kernel/arch/@/kernel/com1.tkb";
+use "kernel/arch/@/kernel/ecam.tkb";
+use "kernel/arch/@/mm/device_space.tkb";
+use "kernel/drivers/pci/pci.tkb";
+use "kernel/lib/boot_hardware.tkb";
+use "kernel/lib/boot_once.tkb";
+use "kernel/lib/claim_cell.tkb";
+use "kernel/lib/device_mmio.tkb";
+
+// The whole device space as 32-bit registers.
+const AMD64_DEVICE_WORDS: usize = 268435456;
+// The local APIC's registers and the addresses that a message-signalled
+// interrupt is written to.
+private const AMD64_APIC_RANGE: u64 = 0xFEE00000;
+private const AMD64_APIC_RANGE_BYTES: u64 = 0x100000;
+
+io struct Amd64DeviceRegisters {
+    words: [u32; 268435456] at 0;
+}
+
+private let mut amd64_device_registers: IoHandle(Amd64DeviceRegisters);
+private let mut amd64_device_space: ClaimCell(Amd64DeviceSpace);
+// One for each window that was mapped, in the order of the description.
+private let mut amd64_ecam: [BootOnce(Amd64EcamWindow); BOOT_PCI_WINDOWS_MAX];
+
+// The physical address of the device space's page directory, which the
+// kernel's tables are to name. Before anything else of this file, once. The
+// image is linked at `image_base` and loaded at `load_physical`.
+fn amd64_device_directory(image_base: usize, load_physical: usize) -> u64 {
+    // The directory is the value's first field and the value the cell's.
+    let physical: u64 =
+        (((&amd64_device_space) as usize) - image_base +
+         load_physical) as u64;
+    match claim_cell_take(&amd64_device_space) {
+        ClaimTake::Busy => { return 0; }
+        ClaimTake::Taken(held) => {
+            let space: &mut Amd64DeviceSpace =
+                claim_cell_record(held, &amd64_device_space);
+            amd64_device_space_init(space);
+            space.physical = physical;
+            claim_cell_give(&amd64_device_space, held);
+            return physical;
+        }
+    }
+}
+
+fn amd64_devices_attach(phase: borrow BootPhase[boot],
+                        bytes: sink RegionBytes) -> IoAttach {
+    let RegionBytes::Assumed(window) = bytes else {};
+    return io_handle_attach(&amd64_device_registers, window);
+}
+
+private fn amd64_device_word_read(offset: usize) -> u32 {
+    let index: usize = offset / 4;
+    if ((offset & 3) != 0 || index >= AMD64_DEVICE_WORDS) {
+        return 0xFFFFFFFF;
+    }
+    return amd64_device_registers.words[index];
+}
+
+private fn amd64_device_word_write(offset: usize, value: u32) {
+    let index: usize = offset / 4;
+    if ((offset & 3) != 0 || index >= AMD64_DEVICE_WORDS) { return; }
+    amd64_device_registers.words[index] = value;
+}
+
+// The address of a mapping of [base, base + bytes), and a report where there
+// is none.
+private fn amd64_device_map(space: &mut Amd64DeviceSpace, base: u64,
+                            bytes: u64) -> DeviceMapResult {
+    match amd64_device_space_map(space, amd64_efi_memory_map(),
+                                 amd64_efi_descriptor_size(), base, bytes) {
+        Amd64DeviceMapping::Mapped(offset) => {
+            return DeviceMapResult::Mapped(
+                (AMD64_DEVICE_SPACE as usize) + offset);
+        }
+        Amd64DeviceMapping::BadRange => {
+            com1_print(bs"takibi amd64: device map refused: bad range\r\n");
+        }
+        Amd64DeviceMapping::Ram => {
+            com1_print(bs"takibi amd64: device map refused: ram\r\n");
+        }
+        Amd64DeviceMapping::Reserved => {
+            com1_print(bs"takibi amd64: device map refused: reserved\r\n");
+        }
+        Amd64DeviceMapping::Full => {
+            com1_print(bs"takibi amd64: device map refused: no room\r\n");
+        }
+    }
+    return DeviceMapResult::Refused;
+}
+
+// Map `window` and keep where it is as window `slot`.
+private fn amd64_open_window(phase: borrow BootPhase[boot],
+                             space: &mut Amd64DeviceSpace,
+                             window: &BootPciWindow,
+                             slot: {0..<BOOT_PCI_WINDOWS_MAX as usize}) {
+    match amd64_ecam_range(window) {
+        Amd64EcamRange::Bad => {
+            com1_print(bs"takibi amd64: a bad pci window\r\n");
+        }
+        Amd64EcamRange::Buses(range) => {
+            match amd64_device_map(space, range.start, range.bytes) {
+                DeviceMapResult::Refused => {}
+                DeviceMapResult::Mapped(address) => {
+                    let mut kept: Amd64EcamWindow;
+                    amd64_ecam_window(window,
+                        address - (AMD64_DEVICE_SPACE as usize), &kept);
+                    let cell: &mut BootOnce(Amd64EcamWindow) =
+                        &amd64_ecam[slot];
+                    boot_once_set(cell, phase, kept);
+                    // Configuration space is reached by the accesses below
+                    // alone.
+                    amd64_device_space_reserve(space, range.start,
+                        range.bytes, Amd64Reserved::Kernel);
+                }
+            }
+        }
+    }
+}
+
+// Reserve the ranges of the kernel's own registers and map the PCI
+// configuration windows. Once, before a device range is mapped.
+// `lapic_physical` is the page that IA32_APIC_BASE names.
+fn amd64_devices_open(phase: borrow BootPhase[boot],
+                      hardware: &BootHardware, lapic_physical: usize) {
+    match claim_cell_take(&amd64_device_space) {
+        ClaimTake::Busy => {}
+        ClaimTake::Taken(held) => {
+            let space: &mut Amd64DeviceSpace =
+                claim_cell_record(held, &amd64_device_space);
+            amd64_device_space_reserve(space, AMD64_APIC_RANGE,
+                AMD64_APIC_RANGE_BYTES, Amd64Reserved::Kernel);
+            amd64_device_space_reserve(space, lapic_physical as u64, 0x1000,
+                                       Amd64Reserved::Kernel);
+            amd64_device_space_reserve(space,
+                boot_hardware_local_controller_base(hardware), 0x1000,
+                Amd64Reserved::Kernel);
+            for i: usize in 0..<BOOT_LINE_CONTROLLERS_MAX {
+                match boot_hardware_line_controller_at(hardware, i) {
+                    BootLineControllerResult::OutOfRange => {}
+                    BootLineControllerResult::Found(controller) => {
+                        amd64_device_space_reserve(space, controller.base,
+                            AMD64_IOAPIC_BYTES, Amd64Reserved::IoApic);
+                    }
+                }
+            }
+            for i: usize in 0..<BOOT_PCI_WINDOWS_MAX {
+                match boot_hardware_pci_window_at(hardware, i) {
+                    BootPciWindowResult::OutOfRange => {}
+                    BootPciWindowResult::Found(mut window) => {
+                        amd64_open_window(phase, space, &window, i);
+                    }
+                }
+            }
+            claim_cell_give(&amd64_device_space, held);
+        }
+    }
+}
+
+// ---- what neutral code asks of the platform ----
+
+// A BootOnce read before its write: a boot ordering error.
+fn boot_once_unwritten_stop() {
+    com1_print(bs"takibi amd64: cannot boot: a value read before boot\r\n");
+    amd64_halt();
+}
+
+// Where register `register` of the function is in the device space.
+private fn amd64_config_offset(function: &PciFunction,
+                               register: {0..<1024 as usize})
+        -> Amd64EcamOffset {
+    for i: usize in 0..<BOOT_PCI_WINDOWS_MAX {
+        let cell: &BootOnce(Amd64EcamWindow) = &amd64_ecam[i];
+        if (boot_once_is_written(cell)) {
+            let mut window: Amd64EcamWindow = boot_once_get(cell);
+            match amd64_ecam_offset(&window, pci_function_base(function),
+                                    pci_function_segment(function),
+                                    pci_function_bus(function),
+                                    pci_function_device(function),
+                                    pci_function_number(function),
+                                    register) {
+                Amd64EcamOffset::Absent => {}
+                Amd64EcamOffset::At(offset) => {
+                    return Amd64EcamOffset::At(offset);
+                }
+            }
+        }
+    }
+    return Amd64EcamOffset::Absent;
+}
+
+fn pci_config_read(function: &PciFunction, register: {0..<1024 as usize})
+        -> u32 {
+    match amd64_config_offset(function, register) {
+        Amd64EcamOffset::Absent => { return 0xFFFFFFFF; }
+        Amd64EcamOffset::At(offset) => {
+            return amd64_device_word_read(offset);
+        }
+    }
+}
+
+fn pci_config_write(function: &PciFunction, register: {0..<1024 as usize},
+                    value: u32) {
+    match amd64_config_offset(function, register) {
+        Amd64EcamOffset::Absent => {}
+        Amd64EcamOffset::At(offset) => {
+            amd64_device_word_write(offset, value);
+        }
+    }
+}
+
+fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
+    match claim_cell_take(&amd64_device_space) {
+        ClaimTake::Busy => {
+            return DeviceMapResult::Refused;
+        }
+        ClaimTake::Taken(held) => {
+            let space: &mut Amd64DeviceSpace =
+                claim_cell_record(held, &amd64_device_space);
+            let mapped = amd64_device_map(space, base, bytes);
+            claim_cell_give(&amd64_device_space, held);
+            return mapped;
+        }
+    }
+}
+
+fn platform_device_read32(address: usize) -> u32 {
+    if (address < (AMD64_DEVICE_SPACE as usize)) { return 0xFFFFFFFF; }
+    return amd64_device_word_read(address - (AMD64_DEVICE_SPACE as usize));
+}
+
+fn platform_device_write32(address: usize, value: u32) {
+    if (address < (AMD64_DEVICE_SPACE as usize)) { return; }
+    amd64_device_word_write(address - (AMD64_DEVICE_SPACE as usize), value);
+}
+
+// The narrow accesses that device_mmio.tkb declares. Delete these four, and
+// their --external-entry, with the driver that gives them real ones.
+private fn amd64_refuse_narrow() {
+    com1_print(bs"takibi amd64: cannot do a narrow device access\r\n");
+    amd64_halt();
+}
+
+fn platform_device_read8(address: usize) -> u8 {
+    amd64_refuse_narrow();
+    return 0xFF;
+}
+
+fn platform_device_write8(address: usize, value: u8) {
+    amd64_refuse_narrow();
+}
+
+fn platform_device_read16(address: usize) -> u16 {
+    amd64_refuse_narrow();
+    return 0xFFFF;
+}
+
+fn platform_device_write16(address: usize, value: u16) {
+    amd64_refuse_narrow();
+}

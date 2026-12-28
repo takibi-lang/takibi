@@ -233,3 +233,40 @@ fn amd64_pt_map(tables: &mut Amd64PageTables, address: u64, physical: u64,
     }
     return Amd64MapResult::Mapped;
 }
+
+// The leaf entry that maps the frame at `physical` as Device, for a table that
+// its owner fills (mm/device_space.tkb).
+fn amd64_pt_device_entry(physical: u64) -> u64 {
+    return physical | amd64_pt_leaf_flags(Amd64PageKind::Device);
+}
+
+// Send the 1 GiB at `address` through the page directory at `physical`, which
+// the caller owns and fills. amd64_pt_map refuses to walk into it
+// (ForeignTable).
+fn amd64_pt_link_directory(tables: &mut Amd64PageTables, address: u64,
+                           physical: u64) -> Amd64MapResult {
+    if ((address & 0x3FFFFFFF) != 0 || (physical & 0xFFF) != 0) {
+        return Amd64MapResult::Unaligned;
+    }
+    if (address < AMD64_KERNEL_HALF) { return Amd64MapResult::OutsideKernel; }
+    if (physical >= AMD64_PHYSICAL_END) { return Amd64MapResult::BadPhysical; }
+    // Bits 47:39 pick the top table's entry, bits 38:30 the one below.
+    let top: usize = ((address >> 39) as usize) % 512;
+    match amd64_pt_child(tables, top) {
+        Amd64TableStep::Table(page) => {
+            let slot: usize = ((address >> 30) as usize) % 512;
+            let word: usize = page * 512 + slot;
+            if ((tables.words[word] & AMD64_PTE_PRESENT) != 0) {
+                return Amd64MapResult::AlreadyMapped;
+            }
+            tables.words[word] = physical | AMD64_PTE_PRESENT |
+                AMD64_PTE_WRITABLE | AMD64_PTE_ACCESSED;
+            return Amd64MapResult::Mapped;
+        }
+        Amd64TableStep::OutOfTables => { return Amd64MapResult::OutOfTables; }
+        Amd64TableStep::ForeignTable => { return Amd64MapResult::ForeignTable; }
+        Amd64TableStep::KernelHalfSealed => {
+            return Amd64MapResult::KernelHalfSealed;
+        }
+    }
+}

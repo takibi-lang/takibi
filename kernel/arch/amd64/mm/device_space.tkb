@@ -1,0 +1,237 @@
+// Where the AMD64 kernel maps device registers (GitHub issue #2701): the
+// 1 GiB of addresses at AMD64_DEVICE_SPACE, through one page directory that
+// the kernel's tables name once, at boot (amd64_pt_link_directory). A range
+// of 2 MiB or more, a PCI configuration window, takes entries of the
+// directory; a smaller one, a BAR, takes 4 KiB entries of leaf tables. Every
+// mapping is uncached, writable, not executable and not for ring 3.
+//
+// The range comes from a device or from firmware, so it is judged before it is
+// mapped, over the whole pages that the mapping reaches:
+// - no page that the firmware's memory map names as anything but device
+//   registers (RAM above all);
+// - no page of a range reserved for the kernel: the local APIC, the I/O APICs
+//   and the configuration windows, which only their own accesses reach. The
+//   registers of an I/O APIC are given out once.
+//
+// An entry goes from not present to present and never back, so no TLB flush
+// is needed: the CPU keeps no translation of a page that was not present.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - Nothing is unmapped, and a range mapped twice takes new addresses each
+//   time.
+// - No lock: one caller at a time changes a space.
+// - The HPET's registers and the firmware's flash are not reserved.
+// - Two devices whose ranges share a page are both reached through a mapping
+//   of either.
+// - Trusted: `physical` is where the space really is in physical memory, the
+//   map bytes are the firmware's memory map, and the reserved ranges are
+//   stated before anything is mapped.
+
+use "kernel/arch/@/mm/page_table.tkb";
+use "kernel/boot/uefi.tkb";
+
+const AMD64_DEVICE_SPACE: u64 = 0xFFFFFFFF40000000;
+const AMD64_DEVICE_SPACE_BYTES: usize = 0x40000000;
+// 8 leaf tables: 16 MiB of small ranges.
+const AMD64_DEVICE_LEAF_TABLES: usize = 8;
+const AMD64_DEVICE_LEAF_WORDS: usize = 4096;
+// The local APIC, up to 8 I/O APICs and up to 8 configuration windows.
+const AMD64_DEVICE_RESERVED: usize = 20;
+// The registers that an I/O APIC is opened for (ioapic_registers.tkb).
+const AMD64_IOAPIC_BYTES: u64 = 0x20;
+
+private const AMD64_DEVICE_PAGE: u64 = 0x1000;
+private const AMD64_DEVICE_LARGE: u64 = 0x200000;
+// The page size bit of a directory entry.
+private const AMD64_PDE_LARGE: u64 = 0x80;
+// Physical addresses have at most 52 bits.
+private const AMD64_DEVICE_PHYSICAL_END: u64 = 0x10000000000000;
+
+enum Amd64Reserved: u8 {
+    Kernel = 0;
+    IoApic = 1;             // mapped once, for exactly its registers
+    IoApicTaken = 2;
+}
+
+struct Amd64ReservedRange {
+    base: u64;
+    bytes: u64;
+    kind: Amd64Reserved;
+}
+
+struct Amd64DeviceSpace align(4096) {
+    // The page directory, then the leaf tables. First, so that the struct's
+    // alignment is theirs.
+    directory: [u64; 512];
+    leaves: [u64; AMD64_DEVICE_LEAF_WORDS];
+    // Where the directory is in physical memory.
+    physical: u64;
+    // Directory entries handed out.
+    entries: usize;
+    // Leaf tables handed out, and the next free entry of the last one.
+    tables: usize;
+    next: usize;
+    // The directory entry that names the last leaf table.
+    last_entry: usize;
+    reserved: [Amd64ReservedRange; AMD64_DEVICE_RESERVED];
+    reserved_count: usize;
+    // A reservation did not fit: nothing more is mapped.
+    closed: bool;
+}
+
+must_use variant Amd64DeviceMapping {
+    // The offset of `base` from AMD64_DEVICE_SPACE.
+    Mapped(usize);
+    // Empty, or past the end of physical addresses.
+    BadRange;
+    // The firmware's memory map says, or cannot say, that it is not.
+    Ram;
+    Reserved;
+    Full;
+}
+
+// Everything but `physical`, which the caller then sets.
+fn amd64_device_space_init(space: &mut Amd64DeviceSpace) {
+    for i: usize in 0..<512 { space.directory[i] = 0; }
+    for i: usize in 0..<AMD64_DEVICE_LEAF_WORDS { space.leaves[i] = 0; }
+    space.physical = 0;
+    space.entries = 0;
+    space.tables = 0;
+    space.next = 512;
+    space.last_entry = 0;
+    space.reserved_count = 0;
+    space.closed = false;
+}
+
+fn amd64_device_space_reserve(space: &mut Amd64DeviceSpace, base: u64,
+                              bytes: u64, kind: Amd64Reserved) {
+    let index: usize = space.reserved_count;
+    if (index >= AMD64_DEVICE_RESERVED) {
+        space.closed = true;
+        return;
+    }
+    space.reserved[index].base = base;
+    space.reserved[index].bytes = bytes;
+    space.reserved[index].kind = kind;
+    space.reserved_count = index + 1;
+}
+
+// Whether the reserved ranges let [start, end) be mapped for a request of
+// `bytes` bytes at `base`. Takes the one opening of an I/O APIC.
+private fn amd64_device_allowed(space: &mut Amd64DeviceSpace, start: u64,
+                                end: u64, base: u64, bytes: u64) -> bool {
+    let mut opened: usize = AMD64_DEVICE_RESERVED;
+    for i: usize in 0..<AMD64_DEVICE_RESERVED {
+        if (i < space.reserved_count) {
+            let from: u64 = space.reserved[i].base;
+            let length: u64 = space.reserved[i].bytes;
+            // Written without from + length, which a table could wrap.
+            if (from < end && (from >= start || length > start - from)) {
+                if (space.reserved[i].kind == Amd64Reserved::IoApic &&
+                    base == from && bytes == AMD64_IOAPIC_BYTES) {
+                    opened = i;
+                } else {
+                    return false;
+                }
+            }
+        }
+    }
+    if (opened < AMD64_DEVICE_RESERVED) {
+        space.reserved[opened].kind = Amd64Reserved::IoApicTaken;
+    }
+    return true;
+}
+
+private fn amd64_device_map_large(space: &mut Amd64DeviceSpace, start: u64,
+                                  end: u64, base: u64) -> Amd64DeviceMapping {
+    let count: u64 = (end - start) / AMD64_DEVICE_LARGE;
+    let first: usize = space.entries;
+    if (first >= 512 || count > ((512 - first) as u64)) {
+        return Amd64DeviceMapping::Full;
+    }
+    let wanted: usize = count as usize;
+    for i: usize in 0..<512 {
+        let slot: usize = first + i;
+        if (i < wanted && slot < 512) {
+            space.directory[slot] = amd64_pt_device_entry(
+                start + (i as u64) * AMD64_DEVICE_LARGE) | AMD64_PDE_LARGE;
+        }
+    }
+    space.entries = first + wanted;
+    return Amd64DeviceMapping::Mapped(
+        first * (AMD64_DEVICE_LARGE as usize) + ((base - start) as usize));
+}
+
+private fn amd64_device_map_small(space: &mut Amd64DeviceSpace, start: u64,
+                                  end: u64, base: u64) -> Amd64DeviceMapping {
+    // Under 2 MiB, so under 512 pages.
+    let pages: usize = ((end - start) / AMD64_DEVICE_PAGE) as usize;
+    if (space.next > 512 || pages > 512 - space.next) {
+        let table: usize = space.tables;
+        let entry: usize = space.entries;
+        if (table >= AMD64_DEVICE_LEAF_TABLES || entry >= 512) {
+            return Amd64DeviceMapping::Full;
+        }
+        // The directory entry names the leaf table: present and writable,
+        // the leaf decides the rest.
+        space.directory[entry] =
+            (space.physical + 4096 + (table as u64) * 4096) | 0x23;
+        space.entries = entry + 1;
+        space.tables = table + 1;
+        space.next = 0;
+        space.last_entry = entry;
+    }
+    let table: usize = space.tables;
+    let next: usize = space.next;
+    if (table == 0 || table > AMD64_DEVICE_LEAF_TABLES || next >= 512) {
+        return Amd64DeviceMapping::Full;
+    }
+    for i: usize in 0..<512 {
+        let slot: usize = (table - 1) * 512 + next + i;
+        if (i < pages && next + i < 512 && slot < AMD64_DEVICE_LEAF_WORDS) {
+            space.leaves[slot] = amd64_pt_device_entry(
+                start + (i as u64) * AMD64_DEVICE_PAGE);
+        }
+    }
+    space.next = next + pages;
+    return Amd64DeviceMapping::Mapped(
+        space.last_entry * (AMD64_DEVICE_LARGE as usize) +
+        next * (AMD64_DEVICE_PAGE as usize) + ((base - start) as usize));
+}
+
+// Map [base, base + bytes) of physical addresses, `map` being the firmware's
+// memory map with descriptors of `descriptor_size` bytes.
+fn amd64_device_space_map(space: &mut Amd64DeviceSpace,
+                          map: borrow []const u8, descriptor_size: usize,
+                          base: u64, bytes: u64) -> Amd64DeviceMapping {
+    static_assert(offsetof(Amd64DeviceSpace, leaves) == 4096,
+                  "the leaf tables follow the directory");
+    if (base == 0 || bytes == 0 || base >= AMD64_DEVICE_PHYSICAL_END ||
+        bytes > AMD64_DEVICE_PHYSICAL_END - base ||
+        bytes > (AMD64_DEVICE_SPACE_BYTES as u64)) {
+        return Amd64DeviceMapping::BadRange;
+    }
+    // The whole pages that the mapping reaches, which are what is judged.
+    let mut unit: u64 = AMD64_DEVICE_PAGE;
+    let mut start: u64 = base & ~(AMD64_DEVICE_PAGE - 1);
+    let mut end: u64 = (base + bytes + AMD64_DEVICE_PAGE - 1) &
+        ~(AMD64_DEVICE_PAGE - 1);
+    if (end - start >= AMD64_DEVICE_LARGE) {
+        unit = AMD64_DEVICE_LARGE;
+        start = base & ~(AMD64_DEVICE_LARGE - 1);
+        end = (base + bytes + AMD64_DEVICE_LARGE - 1) &
+            ~(AMD64_DEVICE_LARGE - 1);
+    }
+    if (uefi_memory_may_be_ram(map, descriptor_size, start, end - start)) {
+        return Amd64DeviceMapping::Ram;
+    }
+    if (space.closed ||
+        amd64_device_allowed(space, start, end, base, bytes) == false) {
+        return Amd64DeviceMapping::Reserved;
+    }
+    if (unit == AMD64_DEVICE_LARGE) {
+        return amd64_device_map_large(space, start, end, base);
+    }
+    return amd64_device_map_small(space, start, end, base);
+}

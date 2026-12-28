@@ -2270,12 +2270,15 @@ The AMD64 port has a boot image only. `make amd64-boot-image` builds
 starts it from UEFI under OVMF: it loads its GDT, TSS and IDT, reports the
 UEFI memory map, the command line and what the static ACPI tables say about
 CPUs, interrupt controllers, PCI windows, power registers and the HPET, loads
-its page tables, measures its TSC and local APIC timer against the PIT,
-counts one second of timer ticks, writes to a guard page and reports that
-fault on COM1. The same target boots a second guest with a planted stack
-overflow, which must be reported as a double fault, and a third that QEMU
-gives four CPUs and a command line. There is no scheduler tick, page
-allocator, user mode or second CPU yet.
+its page tables, lists the PCI functions and their BARs through the ECAM
+windows and sets one masked MSI-X entry in each virtio function, measures its
+TSC and local APIC timer against the PIT, counts one second of timer ticks,
+writes to a guard page and reports that fault on COM1. The same target boots a
+second guest with a planted stack overflow, which must be reported as a double
+fault, and a third that QEMU gives four CPUs, a command line and more PCI
+devices; the PCI report is compared with QEMU's own `query-pci`. There is no
+scheduler tick, page allocator, user mode, second CPU or PCI driver yet, and
+no interrupt of a device has been delivered.
 
 The clock is the TSC where the CPU states an invariant one, and the count of
 timer ticks (1/64 s) where it does not; a CPU without one is not refused,

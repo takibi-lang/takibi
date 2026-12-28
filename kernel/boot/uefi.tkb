@@ -307,6 +307,35 @@ fn uefi_memory_covers(map: borrow []const u8, size: usize, address: u64,
     return cursor >= end;
 }
 
+// Whether the pages of [address, address + length) may be anything but device
+// registers: true when a descriptor names one of them that is neither
+// memory-mapped I/O (11), port space (12), nor reserved memory (0) that
+// cannot be cached write-back, which is how OVMF states the PCI
+// configuration window; and when the map or the range cannot be judged. What
+// a platform asks before it maps a range that a device or a table gave.
+fn uefi_memory_may_be_ram(map: borrow []const u8, size: usize, address: u64,
+                          length: u64) -> bool {
+    let count: usize = match uefi_map_shape(map, size) {
+        UefiShape::Descriptors(found) => { found }
+        UefiShape::Refused(why) => { return true; }
+    };
+    if (length == 0 || length > ~(0 as u64) - address) { return true; }
+    let end: u64 = address + length;
+    let mut at: usize = 0;
+    while (at < count) {
+        let mut entry: UefiMemoryDescriptor;
+        uefi_descriptor(map, size, at, &entry);
+        let start: u64 = entry.physical_start;
+        let past: u64 = start + entry.pages * UEFI_PAGE_BYTES;
+        let kind: u32 = entry.kind;
+        let device: bool = kind == 11 || kind == 12 ||
+            (kind == 0 && (entry.attribute & UEFI_WRITE_BACK) == 0);
+        if (device == false && start < end && address < past) { return true; }
+        at = at + 1;
+    }
+    return false;
+}
+
 private fn uefi_add_region(memory: borrow &mut BootMemoryMap, start: u64,
                            end: u64) {
     let mut base: u64 = start;
