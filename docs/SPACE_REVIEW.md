@@ -4937,3 +4937,13 @@ declaration, and on this base it compiles only with the items that wait for
 the maintainer.
 
 Assessment: adopted, as the cost of not losing or nesting an NMI.
+
+## 2026-12-28 #2809: planted controls of the AMD64 event wait cases
+
+The one production source that changes is the Makefile: the recipe of
+`amd64-boot-qemu` passes the image's compile command to the runner, which
+builds its planted images in a temporary directory. No kernel or compiler
+source changes, so every image is the reviewed one, and the previous
+measurement is reused. No workload was run.
+
+Assessment: adopted. No storage, allocation class or image changes.
