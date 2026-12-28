@@ -415,9 +415,9 @@ fn control_case() {
     newline();
 }
 
-fn print_cpu(name: *u8, extended_highest: usize, power_edx: usize) {
+fn print_cpu(name: []const u8, extended_highest: usize, power_edx: usize) {
     let invariant: bool = amd64_invariant_tsc(extended_highest, power_edx);
-    uart_puts(name);
+    uart_put_text(name);
     if (invariant) {
         uart_puts(": invariant, clock ");
     } else {
@@ -429,8 +429,8 @@ fn print_cpu(name: *u8, extended_highest: usize, power_edx: usize) {
     }
 }
 
-fn print_rate(name: *u8, delta: u64) {
-    uart_puts(name);
+fn print_rate(name: []const u8, delta: u64) {
+    uart_put_text(name);
     match amd64_rate_from_window(delta) {
         Amd64Rate::Unusable => { uart_puts(": unusable\r\n"); }
         Amd64Rate::Hertz(hz) => {
@@ -452,20 +452,20 @@ fn print_ns(cycles: u64, hz: {1000000..<16000000000 as u64}) {
 }
 
 fn clock_cases() {
-    print_cpu("leaf stated, bit 8 set", 0x80000008, 0x100);
-    print_cpu("leaf stated, bit 8 clear", 0x80000008, 0xFFFFFEFF);
-    print_cpu("leaf 0x80000007 is the highest", 0x80000007, 0x100);
-    print_cpu("leaf past the highest", 0x80000006, 0x100);
+    print_cpu(bs"leaf stated, bit 8 set", 0x80000008, 0x100);
+    print_cpu(bs"leaf stated, bit 8 clear", 0x80000008, 0xFFFFFEFF);
+    print_cpu(bs"leaf 0x80000007 is the highest", 0x80000007, 0x100);
+    print_cpu(bs"leaf past the highest", 0x80000006, 0x100);
 
-    print_rate("nothing counted", 0);
-    print_rate("below 1 MHz", 49999);
-    print_rate("1 MHz", 50000);
-    print_rate("62.5 MHz", 3125000);
-    print_rate("3 GHz", 150000000);
-    print_rate("16 GHz less a little", 799990000);
-    print_rate("16 GHz", 800010000);
-    print_rate("2^40 counts", 0x10000000000);
-    print_rate("the largest count", 0xFFFFFFFFFFFFFFFF);
+    print_rate(bs"nothing counted", 0);
+    print_rate(bs"below 1 MHz", 49999);
+    print_rate(bs"1 MHz", 50000);
+    print_rate(bs"62.5 MHz", 3125000);
+    print_rate(bs"3 GHz", 150000000);
+    print_rate(bs"16 GHz less a little", 799990000);
+    print_rate(bs"16 GHz", 800010000);
+    print_rate(bs"2^40 counts", 0x10000000000);
+    print_rate(bs"the largest count", 0xFFFFFFFFFFFFFFFF);
 
     print_ns(0, 3000000000);
     print_ns(2999999999, 3000000000);

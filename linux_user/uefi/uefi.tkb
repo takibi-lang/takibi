@@ -65,8 +65,8 @@ fn print_range(range: BootMemoryRange) {
 
 // ---- system table ----
 
-fn system_case(name: *u8, image: borrow [u8; BYTES..], supplied: usize) {
-    uart_puts(name);
+fn system_case(name: []const u8, image: borrow [u8; BYTES..], supplied: usize) {
+    uart_put_text(name);
     uart_puts(": ");
     match uefi_system_table_read(first(image, supplied)) {
         UefiConfigTable::Refused(why) => { print_refusal(why); }
@@ -84,24 +84,24 @@ fn system_table(image: borrow [u8; BYTES..]) {
 
 fn system_cases(image: borrow [u8; BYTES..]) {
     system_table(image);
-    system_case("system table", image, 120);
-    system_case("system table short", image, 119);
+    system_case(bs"system table", image, 120);
+    system_case(bs"system table short", image, 119);
     poke8(image, 0, 0x4A);
-    system_case("system table signature", image, 120);
+    system_case(bs"system table signature", image, 120);
     system_table(image);
     poke(image, 104, 1025, 8);
-    system_case("system table 1025 entries", image, 120);
+    system_case(bs"system table 1025 entries", image, 120);
     system_table(image);
     poke(image, 112, 0, 8);
-    system_case("system table entries at 0", image, 120);
+    system_case(bs"system table entries at 0", image, 120);
     poke(image, 104, 0, 8);
-    system_case("system table no entries", image, 120);
+    system_case(bs"system table no entries", image, 120);
 }
 
 // ---- configuration table ----
 
-fn root_case(name: *u8, image: borrow [u8; BYTES..], supplied: usize) {
-    uart_puts(name);
+fn root_case(name: []const u8, image: borrow [u8; BYTES..], supplied: usize) {
+    uart_put_text(name);
     uart_puts(": ");
     match uefi_acpi_root(first(image, supplied)) {
         UefiAcpiRoot::Missing => { uart_puts("missing"); }
@@ -127,14 +127,14 @@ fn root_cases(image: borrow [u8; BYTES..]) {
     poke(image, 16, 0x1111, 8);
     acpi_guid(image, 24);
     poke(image, 40, 0x7F77E014, 8);
-    root_case("acpi root", image, 48);
-    root_case("acpi root, 1.0 only", image, 24);
-    root_case("acpi root cut in the entry", image, 47);
+    root_case(bs"acpi root", image, 48);
+    root_case(bs"acpi root, 1.0 only", image, 24);
+    root_case(bs"acpi root cut in the entry", image, 47);
     poke(image, 40, 0, 8);
-    root_case("acpi root at 0", image, 48);
+    root_case(bs"acpi root at 0", image, 48);
     poke8(image, 39, 0x80);
-    root_case("acpi root, one GUID byte wrong", image, 48);
-    root_case("acpi root, no entries", image, 0);
+    root_case(bs"acpi root, one GUID byte wrong", image, 48);
+    root_case(bs"acpi root, no entries", image, 0);
 }
 
 // ---- memory map ----
@@ -167,9 +167,9 @@ fn good_map(image: borrow [u8; BYTES..]) {
 
 const GOOD_COUNT: usize = 12;
 
-fn map_case(name: *u8, image: borrow [u8; BYTES..], length: usize,
+fn map_case(name: []const u8, image: borrow [u8; BYTES..], length: usize,
             size: usize, memory: &mut BootMemoryMap) {
-    uart_puts(name);
+    uart_put_text(name);
     uart_puts(": ");
     match uefi_memory_map_read(first(image, length), size, memory) {
         UefiMemoryResult::Refused(why) => { print_refusal(why); }
@@ -202,39 +202,39 @@ fn print_regions(memory: &BootMemoryMap) {
 
 fn map_cases(image: borrow [u8; BYTES..], memory: &mut BootMemoryMap) {
     good_map(image);
-    map_case("memory map", image, GOOD_COUNT * STRIDE, STRIDE, memory);
+    map_case(bs"memory map", image, GOOD_COUNT * STRIDE, STRIDE, memory);
     print_regions(memory);
-    map_case("descriptor size 32", image, 384, 32, memory);
-    map_case("descriptor size 44", image, 528, 44, memory);
-    map_case("descriptor size 8192", image, 2048, 8192, memory);
-    map_case("half a descriptor", image, 600, STRIDE, memory);
-    map_case("empty map", image, 0, STRIDE, memory);
+    map_case(bs"descriptor size 32", image, 384, 32, memory);
+    map_case(bs"descriptor size 44", image, 528, 44, memory);
+    map_case(bs"descriptor size 8192", image, 2048, 8192, memory);
+    map_case(bs"half a descriptor", image, 600, STRIDE, memory);
+    map_case(bs"empty map", image, 0, STRIDE, memory);
     poke(image, 8, 0x100200, 8);
-    map_case("unaligned start", image, GOOD_COUNT * STRIDE, STRIDE, memory);
+    map_case(bs"unaligned start", image, GOOD_COUNT * STRIDE, STRIDE, memory);
     good_map(image);
     poke(image, 24, 0x0010000000000000, 8);
-    map_case("pages that wrap", image, GOOD_COUNT * STRIDE, STRIDE, memory);
+    map_case(bs"pages that wrap", image, GOOD_COUNT * STRIDE, STRIDE, memory);
     good_map(image);
     // One page into the range of descriptor 0.
     descriptor(image, 11, 11, 0x200000, 1, 0);
-    map_case("range inside another", image, GOOD_COUNT * STRIDE, STRIDE,
+    map_case(bs"range inside another", image, GOOD_COUNT * STRIDE, STRIDE,
              memory);
     good_map(image);
     descriptor(image, 11, 7, 0x100000, 1, 0xF);
-    map_case("same start twice", image, GOOD_COUNT * STRIDE, STRIDE, memory);
+    map_case(bs"same start twice", image, GOOD_COUNT * STRIDE, STRIDE, memory);
     good_map(image);
     descriptor(image, 11, 9, 0x6000, 1, 0xF);
-    map_case("overlap with page 0's range", image, GOOD_COUNT * STRIDE,
+    map_case(bs"overlap with page 0's range", image, GOOD_COUNT * STRIDE,
              STRIDE, memory);
     clear(image);
     descriptor(image, 0, 0, 0x100000, 0x10, 0xF);
     descriptor(image, 1, 7, 0, 1, 0xF);
-    map_case("nothing usable but page 0", image, 2 * STRIDE, STRIDE, memory);
+    map_case(bs"nothing usable but page 0", image, 2 * STRIDE, STRIDE, memory);
     clear(image);
     for i: usize in 0..<33 {
         descriptor(image, i, 7, ((i as u64) + 1) * 0x10000, 1, 0xF);
     }
-    map_case("33 regions", image, 33 * STRIDE, STRIDE, memory);
+    map_case(bs"33 regions", image, 33 * STRIDE, STRIDE, memory);
     uart_puts("  found ");
     uart_print(boot_memory_map_found_count(memory) as u64);
     uart_puts("\n");
@@ -242,9 +242,9 @@ fn map_cases(image: borrow [u8; BYTES..], memory: &mut BootMemoryMap) {
 
 // ---- covering ----
 
-fn cover_case(name: *u8, image: borrow [u8; BYTES..], size: usize,
+fn cover_case(name: []const u8, image: borrow [u8; BYTES..], size: usize,
               address: u64, length: usize) {
-    uart_puts(name);
+    uart_put_text(name);
     if (uefi_memory_covers(first(image, GOOD_COUNT * STRIDE), size, address,
                            length)) {
         uart_puts(": readable\n");
@@ -255,25 +255,25 @@ fn cover_case(name: *u8, image: borrow [u8; BYTES..], size: usize,
 
 fn cover_cases(image: borrow [u8; BYTES..]) {
     good_map(image);
-    cover_case("inside one range", image, STRIDE, 0x820100, 36);
-    cover_case("over two adjacent ranges", image, STRIDE, 0x81FFF0, 0x20);
-    cover_case("to the last byte", image, STRIDE, 0x92FFFF, 1);
-    cover_case("one byte past", image, STRIDE, 0x92FFFF, 2);
-    cover_case("into a gap", image, STRIDE, 0x7FFFFF, 0x100000);
-    cover_case("in a gap", image, STRIDE, 0xB0000, 1);
-    cover_case("memory-mapped I/O", image, STRIDE, 0xFEC00000, 4);
-    cover_case("address 0", image, STRIDE, 0, 4);
-    cover_case("no bytes", image, STRIDE, 0x820000, 0);
-    cover_case("wrap", image, STRIDE, 0xFFFFFFFFFFFFFFF0, 64);
-    cover_case("bad descriptor size", image, 32, 0x820000, 4);
+    cover_case(bs"inside one range", image, STRIDE, 0x820100, 36);
+    cover_case(bs"over two adjacent ranges", image, STRIDE, 0x81FFF0, 0x20);
+    cover_case(bs"to the last byte", image, STRIDE, 0x92FFFF, 1);
+    cover_case(bs"one byte past", image, STRIDE, 0x92FFFF, 2);
+    cover_case(bs"into a gap", image, STRIDE, 0x7FFFFF, 0x100000);
+    cover_case(bs"in a gap", image, STRIDE, 0xB0000, 1);
+    cover_case(bs"memory-mapped I/O", image, STRIDE, 0xFEC00000, 4);
+    cover_case(bs"address 0", image, STRIDE, 0, 4);
+    cover_case(bs"no bytes", image, STRIDE, 0x820000, 0);
+    cover_case(bs"wrap", image, STRIDE, 0xFFFFFFFFFFFFFFF0, 64);
+    cover_case(bs"bad descriptor size", image, 32, 0x820000, 4);
     descriptor(image, 4, 8, 0x820000, 0x10, 0xF);
-    cover_case("unusable memory", image, STRIDE, 0x820100, 36);
+    cover_case(bs"unusable memory", image, STRIDE, 0x820100, 36);
 }
 
 // ---- load options ----
 
-fn options_case(name: *u8, image: borrow [u8; BYTES..], supplied: usize) {
-    uart_puts(name);
+fn options_case(name: []const u8, image: borrow [u8; BYTES..], supplied: usize) {
+    uart_put_text(name);
     uart_puts(": ");
     match uefi_load_options(first(image, supplied)) {
         UefiOptions::Refused(why) => { print_refusal(why); }
@@ -287,13 +287,13 @@ fn options_cases(image: borrow [u8; BYTES..]) {
     clear(image);
     poke(image, 48, 26, 4);
     poke(image, 56, 0x7E000018, 8);
-    options_case("load options", image, 64);
-    options_case("loaded image short", image, 63);
+    options_case(bs"load options", image, 64);
+    options_case(bs"loaded image short", image, 63);
     poke(image, 48, 0, 4);
-    options_case("load options of no bytes", image, 64);
+    options_case(bs"load options of no bytes", image, 64);
     poke(image, 48, 26, 4);
     poke(image, 56, 0, 8);
-    options_case("load options at 0", image, 64);
+    options_case(bs"load options at 0", image, 64);
 }
 
 // ---- command line ----
@@ -308,9 +308,9 @@ fn ucs2(image: borrow [u8; BYTES..], text: []const u8) -> usize {
     return at;
 }
 
-fn line_case(name: *u8, image: borrow [u8; BYTES..], length: usize,
+fn line_case(name: []const u8, image: borrow [u8; BYTES..], length: usize,
              out: borrow []u8) {
-    uart_puts(name);
+    uart_put_text(name);
     uart_puts(": ");
     match uefi_command_line(first(image, length), out) {
         UefiCommandLine::Missing => { uart_puts("missing"); }
@@ -332,25 +332,25 @@ fn line_cases(image: borrow [u8; BYTES..]) {
     for i: usize in 0..<16 { storage[i] = 0; }
     let out: []u8 = storage as []u8;
     let n: usize = ucs2(image, bs"root=/dev/vda");
-    line_case("command line", image, n + 2, out);
-    line_case("command line with no NUL", image, n, out);
-    line_case("command line, odd length", image, n - 1, out);
+    line_case(bs"command line", image, n + 2, out);
+    line_case(bs"command line with no NUL", image, n, out);
+    line_case(bs"command line, odd length", image, n - 1, out);
     poke8(image, 8, 0);
-    line_case("command line ended by a NUL", image, n, out);
+    line_case(bs"command line ended by a NUL", image, n, out);
     let tab: usize = ucs2(image, bs"a\tb");
-    line_case("tab", image, tab, out);
+    line_case(bs"tab", image, tab, out);
     let high: usize = ucs2(image, bs"abc");
     poke8(image, 3, 1);
-    line_case("character above 255", image, high, out);
+    line_case(bs"character above 255", image, high, out);
     let control: usize = ucs2(image, bs"a\nb");
-    line_case("newline", image, control, out);
+    line_case(bs"newline", image, control, out);
     let full: usize = ucs2(image, bs"0123456789abcdef");
-    line_case("as long as the buffer", image, full, out);
+    line_case(bs"as long as the buffer", image, full, out);
     let long: usize = ucs2(image, bs"0123456789abcdefg");
-    line_case("one more", image, long, out);
-    line_case("empty", image, 0, out);
+    line_case(bs"one more", image, long, out);
+    line_case(bs"empty", image, 0, out);
     let one: usize = ucs2(image, bs"");
-    line_case("a NUL alone", image, one + 2, out);
+    line_case(bs"a NUL alone", image, one + 2, out);
 }
 
 fn app_main() {
