@@ -47,14 +47,16 @@ kernel data selector 10 access 93 privilege 0 data
 user data selector 1b access f3 privilege 3 data
 user code selector 23 access fb privilege 3 code long
 tss descriptor base ffffffff80abcde8 limit 103 type 9 present 1
-tss rsp0 ffffffff80100000 ist1 ffffffff80104000 ist2 ffffffff80108000 ist3 0000000000000000 io map at 104 of 104
+tss rsp0 ffffffff80100000 ist1 ffffffff80104000 ist2 ffffffff80108000 ist3 ffffffff8010c000 ist4 ffffffff80110000 io map at 104 of 104
 gate 0 offset ffffffff80007ff0 selector 08 ist 0 attributes 8e
+gate 1 offset ffffffff80008000 selector 08 ist 3 attributes 8e
 gate 2 offset ffffffff80008010 selector 08 ist 1 attributes 8e
 gate 3 offset ffffffff80008020 selector 08 ist 0 attributes 8e
 gate 8 offset ffffffff80008070 selector 08 ist 2 attributes 8e
 gate 14 offset ffffffff800080d0 selector 08 ist 0 attributes 8e
+gate 18 offset ffffffff80008110 selector 08 ist 4 attributes 8e
 gate 255 offset ffffffff80008fe0 selector 08 ist 0 attributes 8e
-gates to their stub 256, on a stack of their own 2
+gates to their stub 256, on a stack of their own 4
 idt pointer limit 4095 base ffffffff80200000
 all: nx true smep true smap true cr4 00000000003000a0
 none: nx false smep false smap false cr4 00000000000000a0

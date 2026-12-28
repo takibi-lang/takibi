@@ -7,8 +7,10 @@
 // (TSS)", "64-Bit IDT Gate Descriptors" and "Interrupt Stack Table".
 //
 // The selector order is what `syscall` and `sysret` ask for: kernel code and
-// data, then user data and user code. An NMI and a double fault are taken on
-// stacks of their own, so that a kernel stack that ran off its end is still
+// data, then user data and user code. An NMI, a debug exception, a double
+// fault and a machine check are taken on stacks of their own: the first three
+// and the last can arrive while `rsp` is still the program's, at a `syscall`
+// (GitHub issue #2761), and a kernel stack that ran off its end is still
 // reported.
 //
 // Current limitations (2026-12-28). Keep this list current as call sites
@@ -17,7 +19,9 @@
 //   (`make amd64-boot-qemu`) are the callers.
 // - One CPU: one TSS. A second CPU takes a GDT, a TSS and stacks of its own.
 // - No gate that ring 3 may use by `int`, and no I/O permission map.
-// - A machine check is taken on the current stack.
+// - A second NMI, #DB or machine check on a stack that one is being handled
+//   on overwrites its frame. A handler that returns must take no trap on the
+//   way that lets the next one in.
 
 const AMD64_KERNEL_CS: u16 = 0x08;
 const AMD64_KERNEL_SS: u16 = 0x10;
@@ -27,12 +31,16 @@ const AMD64_TSS_SELECTOR: u16 = 0x28;
 // Null, two kernel segments, two user segments, and the TSS in two.
 const AMD64_GDT_WORDS: usize = 7;
 const AMD64_IDT_GATES: usize = 256;
+const AMD64_VECTOR_DEBUG: usize = 1;
 const AMD64_VECTOR_NMI: usize = 2;
 const AMD64_VECTOR_BREAKPOINT: usize = 3;
 const AMD64_VECTOR_DOUBLE_FAULT: usize = 8;
 const AMD64_VECTOR_PAGE_FAULT: usize = 14;
+const AMD64_VECTOR_MACHINE_CHECK: usize = 18;
 const AMD64_IST_NMI: u8 = 1;
 const AMD64_IST_DOUBLE_FAULT: u8 = 2;
+const AMD64_IST_DEBUG: u8 = 3;
+const AMD64_IST_MACHINE_CHECK: u8 = 4;
 // exception_entry's stubs are this far apart (SPEC.md, "exception_entry").
 const AMD64_STUB_BYTES: u64 = 16;
 
@@ -82,7 +90,8 @@ struct packed Amd64TablePointer {
 
 // Each stack is the address just past its memory, 16-byte aligned.
 fn amd64_tss_fill(tss: borrow uninit &mut Amd64Tss, kernel_stack: u64,
-                  nmi_stack: u64, double_fault_stack: u64) {
+                  nmi_stack: u64, double_fault_stack: u64, debug_stack: u64,
+                  machine_check_stack: u64) {
     static_assert(sizeof(Amd64Tss) == 104 && offsetof(Amd64Tss, ist1) == 36 &&
                   offsetof(Amd64Tss, io_map_base) == 102,
                   "the 64-bit TSS is 104 bytes with IST1 at 36");
@@ -90,6 +99,8 @@ fn amd64_tss_fill(tss: borrow uninit &mut Amd64Tss, kernel_stack: u64,
     tss.rsp0 = kernel_stack;
     tss.ist1 = nmi_stack;
     tss.ist2 = double_fault_stack;
+    tss.ist3 = debug_stack;
+    tss.ist4 = machine_check_stack;
     tss.io_map_base = sizeof(Amd64Tss) as u16;
 }
 
@@ -121,6 +132,10 @@ fn amd64_idt_fill(idt: borrow uninit &mut Amd64Idt, stubs: u64) {
         if (vector == AMD64_VECTOR_NMI) { ist = AMD64_IST_NMI; }
         if (vector == AMD64_VECTOR_DOUBLE_FAULT) {
             ist = AMD64_IST_DOUBLE_FAULT;
+        }
+        if (vector == AMD64_VECTOR_DEBUG) { ist = AMD64_IST_DEBUG; }
+        if (vector == AMD64_VECTOR_MACHINE_CHECK) {
+            ist = AMD64_IST_MACHINE_CHECK;
         }
         idt.gates[vector].offset_low = (target & 0xFFFF) as u16;
         idt.gates[vector].selector = AMD64_KERNEL_CS;

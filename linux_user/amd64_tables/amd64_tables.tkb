@@ -349,6 +349,8 @@ fn tss_case(tss: &Amd64Tss) {
     print_hex64(tss.ist2);
     uart_puts(bs" ist3 ");
     print_hex64(tss.ist3);
+    uart_puts(" ist4 ");
+    print_hex64(tss.ist4);
     uart_puts(bs" io map at ");
     uart_print(tss.io_map_base as usize);
     uart_puts(bs" of ");
@@ -377,10 +379,12 @@ fn print_gate(idt: &Amd64Idt, vector: {0..<256 as usize}) {
 
 fn idt_case(idt: &Amd64Idt) {
     print_gate(idt, 0);
+    print_gate(idt, AMD64_VECTOR_DEBUG);
     print_gate(idt, AMD64_VECTOR_NMI);
     print_gate(idt, AMD64_VECTOR_BREAKPOINT);
     print_gate(idt, AMD64_VECTOR_DOUBLE_FAULT);
     print_gate(idt, AMD64_VECTOR_PAGE_FAULT);
+    print_gate(idt, AMD64_VECTOR_MACHINE_CHECK);
     print_gate(idt, 255);
     let mut as_stated: usize = 0;
     let mut with_stack: usize = 0;
@@ -416,8 +420,8 @@ fn features_case(name: []const u8, basic: usize, leaf7: usize, extended: usize,
     uart_puts(bs" smap ");
     uart_print(features.smap);
     uart_puts(bs" cr4 ");
-    // PAE off and PGE on, as a firmware might leave them.
-    print_hex64(amd64_cr4_for_kernel(0x80, &features) as u64);
+    // PAE off, PGE and FSGSBASE on, as a firmware might leave them.
+    print_hex64(amd64_cr4_for_kernel(0x10080, &features) as u64);
     newline();
 }
 
@@ -940,7 +944,8 @@ fn app_main() {
     gdt_case(&gdt);
     let mut tss: Amd64Tss;
     amd64_tss_fill(&tss, 0xFFFFFFFF80100000, 0xFFFFFFFF80104000,
-                   0xFFFFFFFF80108000);
+                   0xFFFFFFFF80108000, 0xFFFFFFFF8010C000,
+                   0xFFFFFFFF80110000);
     tss_case(&tss);
     let mut idt: Amd64Idt;
     amd64_idt_fill(&idt, STUBS);

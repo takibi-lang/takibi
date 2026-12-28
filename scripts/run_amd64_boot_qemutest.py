@@ -453,6 +453,10 @@ def check_control_registers(registers: str) -> None:
         for bit in bits:
             if not value >> bit & 1:
                 raise LaneError(f"{name} is {value:#x}: bit {bit} is clear")
+    # FSGSBASE: a program could write a kernel-half GS base (#2761).
+    value = register(registers, "CR4")
+    if value >> 16 & 1:
+        raise LaneError(f"CR4 is {value:#x}: bit 16 is set")
 
 
 def check_handler_stack(registers: str, sym: dict[str, int],

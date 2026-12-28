@@ -60,15 +60,29 @@ fn amd64_refuse_claimed() !{noreturn, kernel_stop} {
     amd64_refuse(bs"a boot table was claimed twice");
 }
 
+// The top of the lower half of the stack between `guard`'s page and `top`.
+// The NMI and double fault stacks each give that half to a second vector: a
+// debug exception and a machine check have no guarded stack of their own.
+fn amd64_lower_half_top(guard: usize, top: usize) -> usize {
+    let bottom: usize = guard + 4096;
+    return bottom + (top - bottom) / 2;
+}
+
 // The GDT's TSS descriptor keeps the TSS's address.
 fn amd64_describe_tss(gdt: borrow region(Amd64Gdt)[g, 1],
                       tss: sink region(Amd64Tss)[t, 1],
                       layout: &Amd64ImageLayout)
         -> region(Amd64Tss)[t, 1] {
     let task: &mut Amd64Tss = region_at(tss, 0);
+    let debug_stack: usize = amd64_lower_half_top(layout.nmi_stack_guard,
+                                                  layout.nmi_stack_top);
+    let machine_check_stack: usize =
+        amd64_lower_half_top(layout.double_fault_stack_guard,
+                             layout.double_fault_stack_top);
     amd64_tss_fill(task, layout.boot_stack_top as u64,
                    layout.nmi_stack_top as u64,
-                   layout.double_fault_stack_top as u64);
+                   layout.double_fault_stack_top as u64, debug_stack as u64,
+                   machine_check_stack as u64);
     amd64_gdt_fill(region_at(gdt, 0), (task as usize) as u64);
     return tss;
 }
