@@ -94,4 +94,69 @@ arch_prctl 0000000000001004 0000000000003000: get gs into 0000000000003000
 arch_prctl 0000000100001002 0000000000004000: set fs 0000000000004000
 arch_prctl 0000000000001005 0000000000000000: invalid
 arch_prctl 0000000000000000 0000000000000000: invalid
+text: 0000000005432025 rx frame 0000000005432000
+rodata: 8000000005432025 r frame 0000000005432000
+data: 8000000005432067 rw frame 0000000005432000
+none: 000ffffffabcd100 invalid frame 0000000005432000
+copy on write: 8000000005432225 r frame 0000000005432000 cow
+shared: 8000000005432467 rw frame 0000000005432000 shared
+none made writable: 8000000005432067 rw frame 0000000005432000
+writable made none: 000ffffffabcd100 invalid frame 0000000005432000
+accessed and dirty clear: 8000000005432007 rw frame 0000000005432000
+read-only and dirty: 8000000005432065 r frame 0000000005432000
+empty: 0000000000000000 invalid frame 0000000000000000
+a frame of no bits: 000ffffffffff100 invalid frame 0000000000000000
+a frame not on a page: 8000000005432025 r frame 0000000005432000
+supervisor: 8000000005432063 invalid frame 0000000005432000
+writable and executed: 0000000005432027 invalid frame 0000000005432000
+write through: 800000000543206f invalid frame 0000000005432000
+uncached: 8000000005432077 invalid frame 0000000005432000
+large: 80000000054320e7 invalid frame 0000000005432000
+global: 8000000005432167 invalid frame 0000000005432000
+protection key: 8800000005432067 invalid frame 0000000005432000
+device: no memory type
+signal return: the program's restorer
+fault vector 14 error 0004 leaf table there: missing leaf
+fault vector 14 error 0004 no leaf table: missing branch
+fault vector 14 error 0006 leaf table there: missing leaf
+fault vector 14 error 0006 no leaf table: missing branch
+fault vector 14 error 0014 leaf table there: other
+fault vector 14 error 0007 leaf table there: write protect
+fault vector 14 error 0005 leaf table there: other
+fault vector 14 error 0003 leaf table there: other
+fault vector 14 error 000f leaf table there: other
+fault vector 14 error 0027 leaf table there: other
+fault vector 14 error 0046 leaf table there: other
+fault vector 14 error 8004 leaf table there: other
+fault vector 13 error 0004 leaf table there: other
+of 256 page faults: missing leaf 2, missing branch 2, write protect 2, other 250
+kernel text: mapped
+kernel data: mapped
+run not on a page: unaligned
+window not on 1 GiB: unaligned
+window in the kernel half: outside the user half
+window at the end of the user half: outside the user half
+run past 52 bits: bad physical address
+a top entry of the kernel for ring 3: ring 3 in the kernel half
+words written by the refusals 0
+new top entry before any process: mapped
+run below 52 bits: built
+highest window: built
+top 255 0000000000301027, pointer 510 0000000000302027, others 0
+process: built
+top 0 0000000000301027, pointer 0 0000000000302027, others 0
+kernel entries that differ 0
+0000000000400010 -> 0000000005432010 r-x user A
+0000000000401000 -> 0000000005433000 rw- user A D
+0000000000402000 -> unmapped
+0000000000200000 -> unmapped
+0000000000000000 -> unmapped
+ffffffff80001000 -> 0000000001234000 r-x global A
+ffffffff80004000 -> 0000000001237000 rw- global A D
+leaf table of the branch 0000000000400000, of an empty one 0000000000000000, of a large page 0000000000000000
+under an entry the process has: mapped
+ffffffff80008000 -> 000000000123c000 rw- global A D
+new top entry after a process: kernel half sealed
+ffffa00000000000 -> unmapped
+new top entry after init: mapped
 done

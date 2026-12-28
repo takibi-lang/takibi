@@ -14,10 +14,14 @@
 // Current limitations (2026-12-28). Keep this list current as call sites
 // change.
 // - Loaded by QEMU's CPU only. linux_user/amd64_tables and the boot path
-//   (`make amd64-boot-qemu`) are the callers.
+//   (`make amd64-boot-qemu`) are the callers. user_root.tkb, the tables of a
+//   process, has linux_user/amd64_tables alone.
 // - Only the canonical upper half, and only 4 KiB pages. There is no unmap.
 // - One thread builds a table set that no CPU uses yet: there is no lock and
 //   no TLB flush.
+// - Once a process's root holds a copy of the top table's upper half
+//   (user_root.tkb), no new entry of it is made. That is a test at run time,
+//   and `words` is a public field that a caller can write past it.
 // - A refused amd64_pt_map leaves the pages it had mapped before the refusal.
 // - W^X holds for one address at a time: nothing refuses a second mapping
 //   that makes the frames of the text writable.
@@ -50,6 +54,8 @@ struct Amd64PageTables align(4096) {
     physical: u64;
     // Table pages handed out.
     used: usize;
+    // A process's root holds a copy of the top table's upper half.
+    kernel_half_sealed: bool;
 }
 
 variant Amd64PageKind {
@@ -73,12 +79,16 @@ must_use variant Amd64MapResult {
     OutOfTables;
     // An entry names a table that is not one of these.
     ForeignTable;
+    // The mapping needs a new entry of the top table, which the processes
+    // that have a root would not see.
+    KernelHalfSealed;
 }
 
 must_use variant Amd64TableStep {
     Table({0..<64 as usize});
     OutOfTables;
     ForeignTable;
+    KernelHalfSealed;
 }
 
 private fn amd64_pt_clear_page(tables: &mut Amd64PageTables,
@@ -91,6 +101,7 @@ private fn amd64_pt_clear_page(tables: &mut Amd64PageTables,
 fn amd64_pt_init(tables: &mut Amd64PageTables, physical: u64) {
     tables.physical = physical;
     tables.used = 1;
+    tables.kernel_half_sealed = false;
     amd64_pt_clear_page(tables, 0);
 }
 
@@ -123,6 +134,10 @@ private fn amd64_pt_child(tables: &mut Amd64PageTables,
                           word: {0..<32768 as usize}) -> Amd64TableStep {
     let entry: u64 = tables.words[word];
     if ((entry & AMD64_PTE_PRESENT) == 0) {
+        // The top table is page 0.
+        if (word < 512 && tables.kernel_half_sealed) {
+            return Amd64TableStep::KernelHalfSealed;
+        }
         let free: usize = tables.used;
         if (free >= AMD64_PT_POOL_PAGES) { return Amd64TableStep::OutOfTables; }
         amd64_pt_clear_page(tables, free);
@@ -156,6 +171,9 @@ private fn amd64_pt_map_page(tables: &mut Amd64PageTables, address: u64,
             }
             Amd64TableStep::ForeignTable => {
                 return Amd64MapResult::ForeignTable;
+            }
+            Amd64TableStep::KernelHalfSealed => {
+                return Amd64MapResult::KernelHalfSealed;
             }
         }
         shift = shift - 9;
@@ -206,6 +224,9 @@ fn amd64_pt_map(tables: &mut Amd64PageTables, address: u64, physical: u64,
             }
             Amd64MapResult::ForeignTable => {
                 return Amd64MapResult::ForeignTable;
+            }
+            Amd64MapResult::KernelHalfSealed => {
+                return Amd64MapResult::KernelHalfSealed;
             }
         }
         done = done + AMD64_PT_PAGE_BYTES;

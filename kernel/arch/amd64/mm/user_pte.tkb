@@ -1,0 +1,140 @@
+// The user page entries of AMD64 (GitHub issue #2803), under the names that
+// kernel/mm gives the architecture (kernel/arch/arm64/mm/user_pte.tkb).
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual, volume 3A, "4-Level Paging". The software bits and the frame of an
+// entry that is not present follow Linux v6.12
+// (arch/x86/include/asm/pgtable_types.h and pgtable-invert.h).
+//
+// An entry of a user leaf is one of: empty (0); present, with one of the
+// three protections of UserProtection; or PROT_NONE, which is not present,
+// keeps its frame and is not 0. No protection is both writable and
+// executable, none is global, and each has the user bit. The accessed bit is
+// set when an entry is made, and the dirty bit too on a writable one, so the
+// CPU has nothing to write back; a read-only entry has no dirty bit, which
+// with CR4.CET would name a shadow stack.
+//
+// An entry that is not present holds its frame's bits inverted. A CPU with
+// the L1 terminal fault reads the frame bits of such an entry, and inverted
+// they name no memory that is there.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - No kernel compiles this yet: linux_user/amd64_tables is the caller.
+// - The inversion protects nothing on a machine that has memory up to the
+//   top of its physical address width.
+// - No leaf for a device frame, as on arm64.
+// - Nothing checks that the RX, RW and R words are what the decode expects,
+//   other than linux_user/amd64_tables.
+// - The word travels through kernel/mm as a usize.
+
+use "kernel/mm/user_protection.tkb";
+
+private const AMD64_UPTE_PRESENT: usize = 0x1;
+private const AMD64_UPTE_WRITABLE: usize = 0x2;
+private const AMD64_UPTE_USER: usize = 0x4;
+private const AMD64_UPTE_ACCESSED: usize = 0x20;
+private const AMD64_UPTE_DIRTY: usize = 0x40;
+// PROT_NONE, meaningful while the present bit is clear: Linux's
+// _PAGE_PROTNONE, the bit that is "global" in a present entry.
+private const AMD64_UPTE_PROTNONE: usize = 0x100;
+// Bits 9 and 10 are the software's. COW is meaningful only on a read-only
+// entry; SHARED marks a page of MAP_SHARED|MAP_ANONYMOUS (GitHub issue
+// #1147).
+private const AMD64_UPTE_COW: usize = 0x200;
+private const AMD64_UPTE_SHARED: usize = 0x400;
+private const AMD64_UPTE_FRAME: usize = 0x000FFFFFFFFFF000;
+private const AMD64_UPTE_NO_EXECUTE: usize = 0x8000000000000000;
+
+// The words of the three protections (a const takes no `|`).
+private inline fn amd64_upte_rx() -> usize {
+    return AMD64_UPTE_PRESENT | AMD64_UPTE_USER | AMD64_UPTE_ACCESSED;
+}
+
+private inline fn amd64_upte_r() -> usize {
+    return amd64_upte_rx() | AMD64_UPTE_NO_EXECUTE;
+}
+
+private inline fn amd64_upte_rw() -> usize {
+    return amd64_upte_r() | AMD64_UPTE_WRITABLE | AMD64_UPTE_DIRTY;
+}
+
+// What the protection is read from: every bit but the frame, what the CPU
+// may set and what is the software's.
+private inline fn amd64_upte_permissions(pte: usize) -> usize {
+    return pte & ~(AMD64_UPTE_FRAME | AMD64_UPTE_ACCESSED | AMD64_UPTE_DIRTY |
+                   AMD64_UPTE_COW | AMD64_UPTE_SHARED);
+}
+
+// vm_get_page_prot(): the attribute word for a user protection.
+inline fn user_protection_pte_flags(protection: UserProtection) -> usize {
+    match protection {
+        UserProtection::Rx => { return amd64_upte_rx(); }
+        UserProtection::R => { return amd64_upte_r(); }
+        UserProtection::RwXn => { return amd64_upte_rw(); }
+    }
+}
+
+// The protection an entry grants; Invalid for an empty, a PROT_NONE or a
+// foreign one, a supervisor page among these.
+inline fn user_pte_protection(pte: usize) -> UserPteProtection {
+    let masked: usize = amd64_upte_permissions(pte);
+    if (masked == amd64_upte_permissions(amd64_upte_rw())) {
+        return UserPteProtection::RwXn;
+    }
+    if (masked == amd64_upte_permissions(amd64_upte_rx())) {
+        return UserPteProtection::Rx;
+    }
+    if (masked == amd64_upte_permissions(amd64_upte_r())) {
+        return UserPteProtection::R;
+    }
+    return UserPteProtection::Invalid;
+}
+
+// The attributes of a page that is mapped and that nothing may touch.
+inline fn user_pte_none_flags() -> usize {
+    return AMD64_UPTE_PROTNONE;
+}
+
+// The frame a user leaf names, 0 for an empty one.
+inline fn user_pte_physical(pte: usize) -> usize {
+    if (pte == 0) { return 0; }
+    if ((pte & AMD64_UPTE_PRESENT) != 0) { return pte & AMD64_UPTE_FRAME; }
+    return ~pte & AMD64_UPTE_FRAME;
+}
+
+// The leaf for a frame with an attribute word.
+inline fn user_pte_compose(physical: usize, flags: usize) -> usize {
+    let attributes: usize = flags & ~(AMD64_UPTE_FRAME as usize);
+    if ((flags & AMD64_UPTE_PRESENT) != 0) {
+        return (physical & AMD64_UPTE_FRAME) | attributes;
+    }
+    return (~physical & AMD64_UPTE_FRAME) | attributes;
+}
+
+inline fn user_pte_is_cow(pte: usize) -> bool {
+    return (pte & AMD64_UPTE_COW) != 0;
+}
+
+// The read-only COW view of a writable leaf: same frame, R plus COW.
+inline fn user_pte_make_cow(pte: usize) -> usize {
+    return user_pte_compose(user_pte_physical(pte), amd64_upte_r()) |
+        AMD64_UPTE_COW;
+}
+
+inline fn user_pte_is_shared(pte: usize) -> bool {
+    return (pte & AMD64_UPTE_SHARED) != 0;
+}
+
+inline fn user_pte_make_shared(pte: usize) -> usize {
+    return pte | AMD64_UPTE_SHARED;
+}
+
+// GitHub issue #1563: no user leaf for a device frame. The words above are
+// write-back memory's, and no AMD64 machine of this kernel has a device
+// frame to map.
+inline fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags {
+    return UserDevicePteFlags::NoMemoryType;
+}
+
+inline fn user_pte_is_device(pte: usize) -> bool { return false; }

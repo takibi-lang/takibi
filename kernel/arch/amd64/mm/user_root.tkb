@@ -1,0 +1,112 @@
+// The tables of one AMD64 process (GitHub issue #2803): a PML4 whose upper
+// half is the kernel's and whose lower half holds one window of the program's,
+// and the page directory of that window, which is the "branch table" of
+// kernel/mm: its 512 entries name the leaf tables that user_pte.tkb's words
+// go into.
+//
+// Written from the Intel 64 and IA-32 Architectures Software Developer's
+// Manual, volume 3A, "4-Level Paging".
+//
+// The upper half is copied from the kernel's top table, as Linux's pgd_alloc
+// copies swapper_pg_dir's: the tables below those 256 entries are shared, so
+// a later kernel mapping under one of them is seen by every process. A new
+// top entry would not be, so copying seals the kernel's tables and
+// amd64_pt_map refuses to make one.
+//
+// Current limitations (2026-12-28). Keep this list current as call sites
+// change.
+// - No kernel calls this yet, and no CPU has loaded such a table:
+//   linux_user/amd64_tables is the caller.
+// - One window of 1 GiB, 1 GiB aligned, which is what kernel/mm's one branch
+//   table covers. Where it is, is the caller's.
+// - Ring 0 and ring 3 run on the same tables: no page table isolation.
+// - No unmap of the whole, and no TLB flush: nothing here changes a table a
+//   CPU uses.
+// - Trusted: `physical` is where `root` really is in physical memory.
+
+use "kernel/arch/@/kernel/syscall.tkb";
+use "kernel/arch/@/mm/page_table.tkb";
+
+// The pages of a root's run: the top table, the page directory pointer table
+// and the branch table, in this order.
+const AMD64_USER_ROOT_PAGES: usize = 3;
+const AMD64_USER_WINDOW_BYTES: u64 = 0x40000000;
+
+private const AMD64_UTABLE_PRESENT: u64 = 0x1;
+private const AMD64_UTABLE_WRITABLE: u64 = 0x2;
+private const AMD64_UTABLE_USER: u64 = 0x4;
+private const AMD64_UTABLE_ACCESSED: u64 = 0x20;
+// In a page directory entry: it names a 2 MiB page and no table.
+private const AMD64_UTABLE_LARGE: u64 = 0x80;
+private const AMD64_UTABLE_FRAME: u64 = 0x000FFFFFFFFFF000;
+private const AMD64_UTABLE_PHYSICAL_END: u64 = 0x10000000000000;
+
+struct Amd64UserRoot align(4096) {
+    top: [u64; 512];
+    pointers: [u64; 512];
+    branch: [u64; 512];
+}
+
+must_use variant Amd64UserRootResult {
+    Built;
+    // The run is not on a page, or the window not on 1 GiB.
+    Unaligned;
+    // The window is not wholly below the last page of the lower half.
+    OutsideUser;
+    // The run ends past the 52 bits of a physical address.
+    BadPhysical;
+    // An entry of the kernel's half would let ring 3 in.
+    UserInKernelHalf;
+}
+
+// The entry above a user page that names the table at `physical`: writable
+// and for ring 3, so that the leaf decides.
+fn amd64_user_table_entry(physical: u64) -> u64 {
+    return (physical & AMD64_UTABLE_FRAME) | AMD64_UTABLE_PRESENT |
+        AMD64_UTABLE_WRITABLE | AMD64_UTABLE_USER | AMD64_UTABLE_ACCESSED;
+}
+
+// The table that such an entry names, 0 for none.
+fn amd64_user_table_physical(entry: u64) -> u64 {
+    if ((entry & AMD64_UTABLE_PRESENT) == 0 ||
+        (entry & AMD64_UTABLE_LARGE) != 0) {
+        return 0;
+    }
+    return entry & AMD64_UTABLE_FRAME;
+}
+
+// The root of a process with nothing mapped in its window. A refusal writes
+// neither `root` nor `kernel`.
+fn amd64_user_root_init(root: &mut Amd64UserRoot, physical: u64, window: u64,
+                        kernel: &mut Amd64PageTables)
+        -> Amd64UserRootResult {
+    static_assert(sizeof(Amd64UserRoot) == AMD64_USER_ROOT_PAGES * 4096,
+                  "a root is its pages and nothing else");
+    if ((physical & 0xFFF) != 0 ||
+        (window & (AMD64_USER_WINDOW_BYTES - 1)) != 0) {
+        return Amd64UserRootResult::Unaligned;
+    }
+    if (window > (AMD64_USER_END as u64) - AMD64_USER_WINDOW_BYTES) {
+        return Amd64UserRootResult::OutsideUser;
+    }
+    if (physical >
+        AMD64_UTABLE_PHYSICAL_END - (sizeof(Amd64UserRoot) as u64)) {
+        return Amd64UserRootResult::BadPhysical;
+    }
+    for i: usize in 256..<512 {
+        if ((kernel.words[i] & (AMD64_UTABLE_PRESENT | AMD64_UTABLE_USER)) ==
+            (AMD64_UTABLE_PRESENT | AMD64_UTABLE_USER)) {
+            return Amd64UserRootResult::UserInKernelHalf;
+        }
+    }
+    zero_fill(root);
+    for i: usize in 256..<512 { root.top[i] = kernel.words[i]; }
+    // From here on the top table's entries stay as they are.
+    kernel.kernel_half_sealed = true;
+    // The window is in the lower half, so its top entry is below 256.
+    let top: usize = (window >> 39) as usize % 256;
+    let pointer: usize = (window >> 30) as usize % 512;
+    root.top[top] = amd64_user_table_entry(physical + 4096);
+    root.pointers[pointer] = amd64_user_table_entry(physical + 8192);
+    return Amd64UserRootResult::Built;
+}

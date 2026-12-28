@@ -108,6 +108,9 @@ fn amd64_map(tables: &mut Amd64PageTables, start: usize, physical: usize,
         Amd64MapResult::AlreadyMapped => { amd64_refuse(bs"mapped twice"); }
         Amd64MapResult::OutOfTables => { amd64_refuse(bs"out of tables"); }
         Amd64MapResult::ForeignTable => { amd64_refuse(bs"foreign table"); }
+        Amd64MapResult::KernelHalfSealed => {
+            amd64_refuse(bs"the kernel half is sealed");
+        }
     }
 }
 
