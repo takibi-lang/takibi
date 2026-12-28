@@ -5644,17 +5644,6 @@ targets"): a hosted program cannot execute them.
   (`pushfq` and a pop) and `write_rflags` (a push and `popfq`). There is no
   `hlt` alone, so no source can halt after a separate `sti` (#2700). In the interrupt mask rules `read_rflags` is the save that `mrs_daif`
   is on AArch64, and `write_cr8` is judged as a write of `sie` is.
-- The preempt word of a kernel stack (GitHub issue #2803), 16 bytes below the
-  end of the 32 KiB aligned run that holds the stack, so at
-  `(address | 0x7fff) - 15` for any address on it:
-  `preempt_word_add(delta: usize) -> usize` adds to the word of the stack that
-  `rsp` is on and gives the count before, by one `xadd`;
-  `preempt_word_at(sp: usize) -> usize` reads the word of the run that holds
-  `sp`; `preempt_word_reset()` clears the word of the stack that `rsp` is on.
-  All three count as an `unsafe fn`: nothing says that a stack keeps the word
-  there, and code relies on the count. They are the AMD64 forms of the assembly
-  helpers that arm64 and riscv32 declare `preempt_count_add`, `_at` and
-  `_reset`.
 - `invlpg(va)`, `lgdt(address)` and `lidt(address)` (the address of the limit
   and base in memory), `ltr(selector)`, `stac`, `clac`. `stac` counts as an
   `unsafe fn`: until a `clac`, ring 0 may read and write user pages under SMAP.

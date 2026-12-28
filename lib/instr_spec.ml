@@ -15,7 +15,6 @@
 (* What the call looks like to the type rule and to the emitter. *)
 type shape =
   | Read          (* f() -> usize: `mrs $0, <reg>`, result through "=r" *)
-  | Read1         (* f(v) -> usize: one "r" input, one result *)
   | Read2         (* f(a, b) -> usize: two "r" inputs, one result (cpuid) *)
   | Bare          (* f() -> void *)
   | Write1        (* f(v) -> void: the value through one "r" input *)
@@ -161,25 +160,6 @@ let amd64_wrmsr name msr safety =
           "movq $0, %%rax; movq $0, %%rdx; shrq $$32, %%rdx; \
            movl $$%s, %%ecx; wrmsr" msr))
     with safety }
-
-(* The preempt word of a kernel stack (GitHub issue #2803, as the assembly
-   leaves of arm64 and riscv32 reach it, #638): 16 bytes below the end of the
-   32 KiB aligned run that holds the stack, so (address | 0x7fff) - 15 from
-   any address on it. One row does a whole step, from rsp to the word, so no
-   source holds the word's address. *)
-let amd64_preempt_word_add =
-  Builtin_safety.Needs
-    "the stack that rsp is on keeps its preempt word 16 bytes below the end \
-     of its 32 KiB run, and the code that relies on the count stays right \
-     after the change"
-let amd64_preempt_word_at =
-  Builtin_safety.Needs
-    "the address is on a live stack that keeps its preempt word 16 bytes \
-     below the end of its 32 KiB run"
-let amd64_preempt_word_reset =
-  Builtin_safety.Needs
-    "the stack that rsp is on keeps its preempt word 16 bytes below the end \
-     of its 32 KiB run, and nothing relies on the count that it had"
 
 (* One register of cpuid's four. The leaf and subleaf are data the
    instruction answers about, not a choice of register or instruction. *)
@@ -331,18 +311,6 @@ let all = [
   { (amd64 "write_rflags" Write1 "r,~{dirflag},~{flags},~{memory}"
        "pushq $0; popfq") with role = Irq_write; safety = flags_state };
   { (amd64_bare "cli_hlt" "cli; hlt") with role = Irq_mask };
-  (* The preempt word of the stack that rsp is on: `xadd` adds and gives the
-     count before in one instruction, so no interrupt lands inside. *)
-  { (amd64 "preempt_word_add" Read1 "={ax},r,~{cx},~{flags},~{memory}"
-       "movq %rsp, %rcx; orq $$0x7fff, %rcx; movq $1, %rax; \
-        xaddq %rax, -15(%rcx)")
-    with safety = amd64_preempt_word_add };
-  { (amd64 "preempt_word_at" Read1 "={ax},r,~{flags},~{memory}"
-       "movq $1, %rax; orq $$0x7fff, %rax; movq -15(%rax), %rax")
-    with safety = amd64_preempt_word_at };
-  { (amd64 "preempt_word_reset" Bare "~{ax},~{flags},~{memory}"
-       "movq %rsp, %rax; orq $$0x7fff, %rax; movq $$0, -15(%rax)")
-    with safety = amd64_preempt_word_reset };
   (* One page's translation by address, and the descriptor tables: lgdt and
      lidt take the address of the 10-byte limit and base, ltr a selector. *)
   { (amd64_write "invlpg" "invlpg ($0)" Safe) with raw_site = true };
@@ -417,13 +385,13 @@ let names = List.map (fun spec -> spec.name) all
 
 let arity = function
   | Read | Bare -> 0
-  | Write1 | Read1 -> 1
+  | Write1 -> 1
   | Read2 -> 2
   | Trap4 -> 4
   | Trap6 -> 6
 
 let returns_value = function
-  | Read | Read1 | Read2 | Trap4 | Trap6 -> true
+  | Read | Read2 | Trap4 | Trap6 -> true
   | Bare | Write1 -> false
 
 (* The type rule's message for a call with the wrong number of arguments. *)
@@ -431,7 +399,7 @@ let arity_message spec =
   let f = spec.name in
   match spec.shape with
   | Read | Bare -> Printf.sprintf "%s expects no arguments: %s()" f f
-  | Write1 | Read1 -> Printf.sprintf "%s expects one argument: %s(v)" f f
+  | Write1 -> Printf.sprintf "%s expects one argument: %s(v)" f f
   | Read2 -> Printf.sprintf "%s expects two arguments: %s(a, b)" f f
   | Trap4 -> Printf.sprintf "%s expects four arguments: %s(x0, x1, x2, x3)" f f
   | Trap6 ->

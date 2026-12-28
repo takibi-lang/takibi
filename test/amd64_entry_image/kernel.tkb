@@ -10,8 +10,8 @@
 // GitHub issue #2803: before the traps it runs the leaves that neutral code
 // takes from kernel/arch/amd64: the interrupt mask through the lock's
 // mutex_irq_save, the CPU index, the 64-bit counter, the process stack slots
-// and the barrier, and the three instructions that reach the preempt word of
-// the boot stack. The invariant stop is compiled and not run: it halts. So
+// and the barrier, the assembly helpers of the preempt word
+// (kernel/cpu_stop.S) and a preempt_off block of each CPU. The invariant stop is compiled and not run: it halts. So
 // is cpu_id's stop on a GS base of no block.
 //
 // GitHub issue #2761: traps also arrive in ring 0 while the GS base is the
@@ -694,11 +694,44 @@ fn check_mask() {
     check(interrupts_open() == false, "disable_irq left interrupts open");
 }
 
+fn boot_preempt_word_value() -> usize {
+    return unsafe { *(boot_preempt_word as *usize) };
+}
+
+// kmain runs on the boot stack, whose run ends 16 bytes past the word.
+fn check_preempt_word() {
+    // Nothing on this stack relies on the count here.
+    unsafe { preempt_count_reset(); }
+    check(boot_preempt_word_value() == 0, "the reset left the preempt word");
+    // Nor on either change of it.
+    check(unsafe { preempt_count_add(2) } == 0, "the count before a raise");
+    check(unsafe { preempt_count_add(~(0 as usize)) } == 2,
+          "the count before a lower");
+    check(boot_preempt_word_value() == 1, "the preempt word of this stack");
+    // Any address of the run names the same word, both ends included.
+    let low: usize = boot_preempt_word + 16 - 0x8000;
+    let high: usize = boot_preempt_word + 15;
+    check(unsafe { preempt_count_at(low) } == 1,
+          "the count from the run's start");
+    check(unsafe { preempt_count_at(high) } == 1,
+          "the count from the run's end");
+    unsafe { preempt_count_reset(); }
+    check(unsafe { preempt_count_at(low) } == 0, "the count after a reset");
+}
+
 fn check_cpu_index() {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         // No code of this image addresses memory through GS here.
         unsafe { wrmsr_gs_base(amd64_cpu_block_address(cpu)); }
         check(cpu_id() == cpu, "cpu_id of a CPU's block");
+        check(unsafe { kernel_cpu_offset() } == cpu << PERCPU_STACK_GROUP_SHIFT,
+              "the offset in a CPU's block");
+        // The region stops the image if the offset and the index differ.
+        preempt_off (here) {
+            check(cpu_here_index(here) == cpu, "the CPU of a region");
+            check(boot_preempt_word_value() == 1, "the count in a region");
+        }
+        check(boot_preempt_word_value() == 0, "the count after a region");
     }
 }
 
@@ -757,29 +790,6 @@ fn check_stack_slots() {
             stack_slot_free(again);
         }
     }
-}
-
-fn boot_preempt_word_value() -> usize {
-    return unsafe { *(boot_preempt_word as *usize) };
-}
-
-// kmain runs on the boot stack, whose run ends 16 bytes past the word.
-fn check_preempt_word() {
-    // Nothing on this stack relies on the count here.
-    unsafe { preempt_word_reset(); }
-    check(boot_preempt_word_value() == 0, "the reset left the preempt word");
-    // Nor on either change of it.
-    check(unsafe { preempt_word_add(2) } == 0, "the count before a raise");
-    check(unsafe { preempt_word_add(~(0 as usize)) } == 2,
-          "the count before a lower");
-    check(boot_preempt_word_value() == 1, "the preempt word of this stack");
-    // Any address of the run names the same word, both ends included.
-    let low: usize = boot_preempt_word + 16 - 0x8000;
-    let high: usize = boot_preempt_word + 15;
-    check(unsafe { preempt_word_at(low) } == 1, "the count from the run's start");
-    check(unsafe { preempt_word_at(high) } == 1, "the count from the run's end");
-    unsafe { preempt_word_reset(); }
-    check(unsafe { preempt_word_at(low) } == 0, "the count after a reset");
 }
 
 fn check_leaves() {

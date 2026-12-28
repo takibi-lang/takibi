@@ -213,9 +213,6 @@ A call of a builtin with a condition needs `unsafe`, as a call of an `unsafe fn`
 | `read_rflags` | instruction | - |
 | `write_rflags` | instruction | the value keeps DF and AC as the code that runs next relies on |
 | `cli_hlt` | instruction | - |
-| `preempt_word_add` | instruction | the stack that rsp is on keeps its preempt word 16 bytes below the end of its 32 KiB run, and the code that relies on the count stays right after the change |
-| `preempt_word_at` | instruction | the address is on a live stack that keeps its preempt word 16 bytes below the end of its 32 KiB run |
-| `preempt_word_reset` | instruction | the stack that rsp is on keeps its preempt word 16 bytes below the end of its 32 KiB run, and nothing relies on the count that it had |
 | `invlpg` | instruction | - |
 | `lgdt` | instruction | the next trap entry or return finds a valid address or stack there |
 | `lidt` | instruction | the next trap entry or return finds a valid address or stack there |

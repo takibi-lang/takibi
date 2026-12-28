@@ -4413,7 +4413,10 @@ $(AMD64_ENTRY_BUILD)/kernel.o: $(AMD64_ENTRY_DIR)/kernel.tkb kernel/printk/numbe
 $(AMD64_ENTRY_BUILD)/boot.o: $(AMD64_ENTRY_DIR)/boot.S
 	@mkdir -p $(AMD64_ENTRY_BUILD)
 	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
-$(AMD64_ENTRY_IMAGE): $(AMD64_ENTRY_DIR)/link.ld $(AMD64_ENTRY_BUILD)/boot.o $(AMD64_ENTRY_BUILD)/kernel.o
+$(AMD64_ENTRY_BUILD)/cpu_stop.o: kernel/arch/amd64/kernel/cpu_stop.S
+	@mkdir -p $(AMD64_ENTRY_BUILD)
+	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
+$(AMD64_ENTRY_IMAGE): $(AMD64_ENTRY_DIR)/link.ld $(AMD64_ENTRY_BUILD)/boot.o $(AMD64_ENTRY_BUILD)/kernel.o $(AMD64_ENTRY_BUILD)/cpu_stop.o
 	$(LLD) -static -nostdlib -T $< -o $@ $(filter %.o,$^)
 
 .PHONY: amd64-entry-image amd64-entry-qemu

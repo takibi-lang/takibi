@@ -309,6 +309,8 @@ ARCH_COVERED = {
     "kernel/kernel/online_cores.tkb": (),
     ARCH + "/kernel/atomic_u64.tkb": (),
     ARCH + "/kernel/cpu_stop_extern.tkb": (),
+    # With kernel/kernel/cpu_authority.tkb, which it uses.
+    ARCH + "/boot/cpu.tkb": (),
     ARCH + "/mm/stack_slot.tkb": (),
 }
 

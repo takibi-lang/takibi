@@ -6,7 +6,9 @@
 // on irq_save here.
 //
 // The kernel's GS base of CPU n is amd64_cpu_block_address(n). cpu_id reads
-// it back, and stops the CPU on any other value.
+// it back, and stops the CPU on any other value. The same call fills the
+// block's third word, which kernel_cpu_offset (kernel/cpu_stop.S) reads
+// through GS for kernel/kernel/cpu_authority.tkb.
 //
 // Current limitations (2026-12-28). Keep this list current as call sites
 // change.
@@ -23,6 +25,7 @@
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/kernel/com1.tkb";
 
 private const AMD64_RFLAGS_IF: usize = 0x200;
@@ -33,9 +36,12 @@ private const AMD64_RFLAGS_IF: usize = 0x200;
 struct Amd64CpuBlock align(64) {
     kernel_rsp: AtomicWord;
     user_rsp: AtomicWord;
+    // This CPU's index, shifted as cpu_authority.tkb's stack groups are.
+    cpu_offset: AtomicWord;
 }
 
 private const AMD64_CPU_BLOCK_BYTES: usize = 64;
+private const AMD64_CPU_OFFSET_SHIFT: usize = 16;
 
 private let mut amd64_cpu_blocks: [Amd64CpuBlock; KERNEL_MAX_CORES];
 
@@ -64,6 +70,11 @@ private fn amd64_cpu_blocks_address() -> usize {
 
 // What CPU `cpu`'s kernel writes to its GS base before it asks cpu_id.
 fn amd64_cpu_block_address(cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize {
+    static_assert(offsetof(Amd64CpuBlock, cpu_offset) == 16 &&
+                  AMD64_CPU_OFFSET_SHIFT == PERCPU_STACK_GROUP_SHIFT,
+                  "cpu_stop.S reads this word, and cpu_authority.tkb counts its groups");
+    atomic_word_store(&amd64_cpu_blocks[cpu].cpu_offset,
+                      cpu << AMD64_CPU_OFFSET_SHIFT);
     return amd64_cpu_blocks_address() + cpu * AMD64_CPU_BLOCK_BYTES;
 }
 

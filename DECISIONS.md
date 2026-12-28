@@ -1375,9 +1375,15 @@ condition below applies, and reports the land afterwards.
   stays unchecked, and its `unsafe` asserts that the bytes were written.
   Rejected: naming slices and arrays as unchecked (B), and waiting for #2363
   (C). [active] #2564 #2363
-- 2026-12-28 #2803 the preempt word and the stop on AMD64 (maintainer, option A
-  for both): an instruction built-in does each whole step from rsp to the
-  stack's preempt word, as `sti_hlt` is one row, and the `nmi` mask rule skips
-  a function that declares `kernel_stop`, while an unmask stays refused.
-  Rejected: a `read_rsp` built-in with a raw access of the word, an assembly
-  leaf, and a trusted declaration for the stop. [active] #2803 #2703
+- 2026-12-28 #2803 the stop on AMD64 (maintainer): the `nmi` mask rule skips a
+  function that declares `kernel_stop`, while an unmask stays refused.
+  Rejected: a trusted declaration or an assembly leaf for the stop. [active]
+  #2803 #2703
+- 2026-12-28 #2803 instructions on AMD64 (maintainer): the 2026-10-19 rule (a
+  small .S helper with no logic, not a new intrinsic) holds for AMD64 too, so
+  the preempt word and the CPU offset are leaves in
+  arch/amd64/kernel/cpu_stop.S. A compiler primitive is added only if (a)
+  knowing it lets the compiler refuse more errors, or (b) it cannot be written
+  correctly behind a call, or its cost as a call is a measured problem; and
+  never if it would put a layout or convention of this kernel into the
+  compiler. Rejected: built-ins for the preempt word. [active] #2803 #759 #811
