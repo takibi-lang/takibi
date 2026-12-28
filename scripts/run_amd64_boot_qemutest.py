@@ -185,7 +185,7 @@ def expected_pages(sym: dict[str, int]) -> dict[int, tuple[bool, bool]]:
 
 def check_tables(listing: str, sym: dict[str, int]) -> None:
     """`info tlb`: exactly the image's pages and the local APIC's, W^X, none
-    for ring 3."""
+    for ring 3, and the APIC's uncached."""
     found = {}
     for line in listing.splitlines():
         match = re.match(r"([0-9a-f]{16}): [0-9a-f]{16} (\S{9})", line)
@@ -194,6 +194,9 @@ def check_tables(listing: str, sym: dict[str, int]) -> None:
         flags = match[2]
         if flags[7] == "U":
             raise LaneError(f"a page of ring 3: {line!r}")
+        # PCD and PWT: PAT entry 3, uncached.
+        if int(match[1], 16) == LAPIC_ADDRESS and flags[5:7] != "CT":
+            raise LaneError(f"the local APIC's page is cached: {line!r}")
         found[int(match[1], 16)] = (flags[0] == "X", flags[8] == "W")
     expected = expected_pages(sym)
     differ = sorted(page for page in found.keys() | expected.keys()
