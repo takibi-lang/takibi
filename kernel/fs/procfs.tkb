@@ -1,6 +1,9 @@
 use "kernel/kernel/process.tkb";
 use "kernel/lib/byte_slice.tkb";
 use "kernel/kernel/security_floor.tkb";
+use "kernel/arch/@/kernel/root_medium.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/lib/wall_clock.tkb";
 
 // Kernel timer ticks as the USER_HZ of 100 that /proc/<pid>/stat is in.
 private fn procfs_clock_ticks(ticks: usize) -> usize {
@@ -8,10 +11,11 @@ private fn procfs_clock_ticks(ticks: usize) -> usize {
         (ticks % PROCESS_CPU_TICKS_PER_SECOND) * 100 / PROCESS_CPU_TICKS_PER_SECOND;
 }
 
-// Read-only Linux-shaped process diagnostics for the pinned BusyBox ps
-// applet. This is intentionally not a general virtual-filesystem registry.
-// A node is reconstructed from its path and PID; no procfs object retains a
-// ProcessRecord pointer across syscalls.
+// Read-only Linux-shaped process and system diagnostics for the pinned
+// BusyBox ps, free, mount and df applets (GitHub issue #2394 added the
+// system files). This is intentionally not a general virtual-filesystem
+// registry. A node is reconstructed from its path and PID; no procfs object
+// retains a ProcessRecord pointer across syscalls.
 //
 // Policy (maintainer, 2026-10-12, GitHub issue #497): every Takibi-specific
 // interface that Linux does not have lives under /proc/takibi/, so the rest
@@ -20,7 +24,7 @@ private fn procfs_clock_ticks(ticks: usize) -> usize {
 // one writable node. /proc/takibi/security lists every security property
 // this boot took degraded through security_floor (GitHub issue #1245).
 
-enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; TakibiDirectory; TakibiProfile; TakibiSecurity; TakibiFan; TakibiThermal; TakibiFanRpm; TakibiClock; }
+enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; Meminfo; Mounts; Uptime; SystemStat; Loadavg; Version; TakibiDirectory; TakibiProfile; TakibiSecurity; TakibiFan; TakibiThermal; TakibiFanRpm; TakibiClock; }
 
 // GitHub issue #1666: the platform's fan and temperature sensor, answered by
 // kernel/platform/rpi5/fan.tkb or kernel/platform/qemu/fan_absent.tkb.
@@ -65,11 +69,18 @@ const PROCFS_TAKIBI_FAN_INODE: usize = 0xF0000004;
 const PROCFS_TAKIBI_THERMAL_INODE: usize = 0xF0000005;
 const PROCFS_TAKIBI_FAN_RPM_INODE: usize = 0xF0000006;
 const PROCFS_TAKIBI_CLOCK_INODE: usize = 0xF0000007;
-// The /proc root's getdents offset after "takibi" and before any pid; a
-// pid offset carries this bit too, so 0 still means "nothing yet". Bit 31
+const PROCFS_MEMINFO_INODE: usize = 0xF0000008;
+const PROCFS_MOUNTS_INODE: usize = 0xF0000009;
+const PROCFS_UPTIME_INODE: usize = 0xF000000A;
+const PROCFS_SYSTEM_STAT_INODE: usize = 0xF000000B;
+const PROCFS_LOADAVG_INODE: usize = 0xF000000C;
+const PROCFS_VERSION_INODE: usize = 0xF000000D;
+// The /proc root's getdents offset after its fixed names and before any pid;
+// a pid offset carries this bit too, so 0 still means "nothing yet". Bit 31
 // exists at both usize widths and sits above PID_MAX (32768) (GitHub issue
 // #1559, D13).
-const PROCFS_ROOT_AFTER_TAKIBI: usize = 0x80000000;
+const PROCFS_ROOT_PID_BIT: usize = 0x80000000;
+const PROCFS_ROOT_FIXED_COUNT: usize = 7;
 const PROCFS_PID_INODE_BASE: usize = 0xF1000000;
 
 fn procfs_inode(pid: usize, suffix: usize) -> usize {
@@ -175,6 +186,42 @@ private fn procfs_lookup_name(path: borrow []const u8) -> ProcfsLookupResult !{u
             };
             return ProcfsLookupResult::Found(clock);
         }
+        bs"meminfo" => {
+            let mut meminfo: ProcfsNode = {
+                ProcfsNodeKind::Meminfo, 0, PROCFS_MEMINFO_INODE
+            };
+            return ProcfsLookupResult::Found(meminfo);
+        }
+        bs"mounts" => {
+            let mut mounts: ProcfsNode = {
+                ProcfsNodeKind::Mounts, 0, PROCFS_MOUNTS_INODE
+            };
+            return ProcfsLookupResult::Found(mounts);
+        }
+        bs"uptime" => {
+            let mut uptime: ProcfsNode = {
+                ProcfsNodeKind::Uptime, 0, PROCFS_UPTIME_INODE
+            };
+            return ProcfsLookupResult::Found(uptime);
+        }
+        bs"stat" => {
+            let mut stat: ProcfsNode = {
+                ProcfsNodeKind::SystemStat, 0, PROCFS_SYSTEM_STAT_INODE
+            };
+            return ProcfsLookupResult::Found(stat);
+        }
+        bs"loadavg" => {
+            let mut loadavg: ProcfsNode = {
+                ProcfsNodeKind::Loadavg, 0, PROCFS_LOADAVG_INODE
+            };
+            return ProcfsLookupResult::Found(loadavg);
+        }
+        bs"version" => {
+            let mut version: ProcfsNode = {
+                ProcfsNodeKind::Version, 0, PROCFS_VERSION_INODE
+            };
+            return ProcfsLookupResult::Found(version);
+        }
         _ => {}
     }
     let mut leaf: []const u8 = bs"";
@@ -231,6 +278,12 @@ fn procfs_inode_is_ours(inode: usize) -> bool {
            inode == PROCFS_TAKIBI_THERMAL_INODE ||
            inode == PROCFS_TAKIBI_FAN_RPM_INODE ||
            inode == PROCFS_TAKIBI_CLOCK_INODE ||
+           inode == PROCFS_MEMINFO_INODE ||
+           inode == PROCFS_MOUNTS_INODE ||
+           inode == PROCFS_UPTIME_INODE ||
+           inode == PROCFS_SYSTEM_STAT_INODE ||
+           inode == PROCFS_LOADAVG_INODE ||
+           inode == PROCFS_VERSION_INODE ||
            inode >= PROCFS_PID_INODE_BASE;
 }
 
@@ -250,6 +303,12 @@ fn procfs_inode_kind(inode: usize) -> ProcfsNodeKind {
     if (inode == PROCFS_TAKIBI_THERMAL_INODE) { return ProcfsNodeKind::TakibiThermal; }
     if (inode == PROCFS_TAKIBI_FAN_RPM_INODE) { return ProcfsNodeKind::TakibiFanRpm; }
     if (inode == PROCFS_TAKIBI_CLOCK_INODE) { return ProcfsNodeKind::TakibiClock; }
+    if (inode == PROCFS_MEMINFO_INODE) { return ProcfsNodeKind::Meminfo; }
+    if (inode == PROCFS_MOUNTS_INODE) { return ProcfsNodeKind::Mounts; }
+    if (inode == PROCFS_UPTIME_INODE) { return ProcfsNodeKind::Uptime; }
+    if (inode == PROCFS_SYSTEM_STAT_INODE) { return ProcfsNodeKind::SystemStat; }
+    if (inode == PROCFS_LOADAVG_INODE) { return ProcfsNodeKind::Loadavg; }
+    if (inode == PROCFS_VERSION_INODE) { return ProcfsNodeKind::Version; }
     let suffix: usize = (inode - PROCFS_PID_INODE_BASE) % 4;
     if (suffix == 0) { return ProcfsNodeKind::ProcessDirectory; }
     if (suffix == 1) { return ProcfsNodeKind::Stat; }
@@ -526,12 +585,158 @@ private fn procfs_render_clock(output: borrow uninit [u8; 1024..]) -> usize !{un
     }
 }
 
+// Two decimal digits, zero padded: the fractional part of /proc/uptime.
+private fn procfs_put_2digits(output: borrow uninit [u8; 1024..], offset_in: usize,
+                              value_in: usize) -> usize
+        requires init(output[0..<offset_in])
+        ensures init(output[0..<result]) {
+    let value: usize = value_in % 100;
+    let tens: u8 = (0x30 + value / 10) as u8;
+    let ones: u8 = (0x30 + value % 10) as u8;
+    let mut offset: usize = procfs_put_byte(output, offset_in, tens);
+    offset = procfs_put_byte(output, offset, ones);
+    return offset;
+}
+
+// /proc/meminfo (GitHub issue #2394): the pinned BusyBox free reads
+// Cached, MemAvailable and SReclaimable from here; its totals come from
+// sysinfo. The allocator reports total and live pages, so MemFree and
+// MemAvailable are the free pages. The kernel keeps no buffer, cache, swap
+// or shared-memory accounting, and those fields are 0.
+private fn procfs_render_meminfo(output: borrow uninit [u8; 1024..]) -> usize
+        !{unsafe} ensures init(output[0..<result]) {
+    let (live, total) = page_allocator_counts_walk();
+    let mut free: usize = 0;
+    if (total > live) { free = total - live; }
+    let page_bytes: usize = page_allocator_page_bytes();
+    let page_kb: usize = page_bytes / 1024;
+    let total_kb: usize = total * page_kb;
+    let free_kb: usize = free * page_kb;
+    let mut offset: usize = 0;
+    offset = procfs_put_text(output, offset, bs"MemTotal:       ");
+    offset = procfs_put_usize(output, offset, total_kb);
+    offset = procfs_put_text(output, offset, bs" kB\n");
+    offset = procfs_put_text(output, offset, bs"MemFree:        ");
+    offset = procfs_put_usize(output, offset, free_kb);
+    offset = procfs_put_text(output, offset, bs" kB\n");
+    offset = procfs_put_text(output, offset, bs"MemAvailable:   ");
+    offset = procfs_put_usize(output, offset, free_kb);
+    offset = procfs_put_text(output, offset, bs" kB\n");
+    offset = procfs_put_text(output, offset, bs"Buffers:               0 kB\n");
+    offset = procfs_put_text(output, offset, bs"Cached:                0 kB\n");
+    offset = procfs_put_text(output, offset, bs"SwapCached:            0 kB\n");
+    offset = procfs_put_text(output, offset, bs"SwapTotal:             0 kB\n");
+    offset = procfs_put_text(output, offset, bs"SwapFree:              0 kB\n");
+    offset = procfs_put_text(output, offset, bs"SReclaimable:          0 kB\n");
+    offset = procfs_put_text(output, offset, bs"Shmem:                 0 kB\n");
+    return offset;
+}
+
+// /proc/mounts (GitHub issue #2394): the two filesystems this kernel
+// serves. The root has no /dev node name, so its source is Linux's
+// conventional /dev/root; its options follow the medium's read-only answer.
+private fn procfs_render_mounts(output: borrow uninit [u8; 1024..]) -> usize
+        ensures init(output[0..<result]) {
+    let mut offset: usize = procfs_put_text(output, 0, bs"/dev/root / ext2 ");
+    if (root_medium_read_only()) {
+        offset = procfs_put_text(output, offset, bs"ro 0 0\n");
+    } else {
+        offset = procfs_put_text(output, offset, bs"rw 0 0\n");
+    }
+    offset = procfs_put_text(output, offset, bs"proc /proc proc rw 0 0\n");
+    return offset;
+}
+
+// /proc/uptime (GitHub issue #2394): seconds and centiseconds from the
+// generic counter. The kernel tracks no idle time, so the second field is
+// 0.00, which Linux allows on a freshly booted machine.
+private fn procfs_render_uptime(output: borrow uninit [u8; 1024..]) -> usize
+        ensures init(output[0..<result]) {
+    let frequency: u64 = counter_frequency();
+    let mut seconds: u64 = 0;
+    let mut centis: usize = 0;
+    if (frequency != 0) {
+        let cycles: u64 = counter_read();
+        seconds = cycles / frequency;
+        let remainder: u64 = cycles % frequency;
+        centis = ((remainder * 100) / frequency) as usize;
+    }
+    let mut offset: usize = procfs_put_u64(output, 0, seconds);
+    offset = procfs_put_byte(output, offset, 0x2E);
+    offset = procfs_put_2digits(output, offset, centis);
+    offset = procfs_put_text(output, offset, bs" 0.00\n");
+    return offset;
+}
+
+// /proc/stat (GitHub issue #2394): Linux's line shape for the online
+// cores, with all CPU-time and interrupt counters 0 because this kernel
+// keeps only per-process CPU times. btime is the fixed wall-clock epoch and
+// processes counts the pids minted since boot.
+private fn procfs_render_system_stat(output: borrow uninit [u8; 1024..]) -> usize
+        ensures init(output[0..<result]) {
+    let mut offset: usize = procfs_put_text(output, 0,
+        bs"cpu  0 0 0 0 0 0 0 0 0 0\n");
+    let online: usize = kernel_online_core_count();
+    for cpu: usize in 0..<KERNEL_MAX_CORES {
+        if (cpu < online) {
+            offset = procfs_put_text(output, offset, bs"cpu");
+            offset = procfs_put_usize(output, offset, cpu);
+            offset = procfs_put_text(output, offset,
+                bs" 0 0 0 0 0 0 0 0 0 0\n");
+        }
+    }
+    offset = procfs_put_text(output, offset, bs"intr 0\nctxt 0\nbtime ");
+    offset = procfs_put_u64(output, offset, WALL_CLOCK_EPOCH);
+    offset = procfs_put_text(output, offset, bs"\nprocesses ");
+    offset = procfs_put_usize(output, offset, scheduled_process_pid_counter());
+    offset = procfs_put_text(output, offset,
+        bs"\nprocs_running 0\nprocs_blocked 0\nsoftirq 0 0 0 0 0 0 0 0 0 0\n");
+    return offset;
+}
+
+// /proc/loadavg (GitHub issue #2394): the kernel keeps no load average, so
+// the three averages and the running count are 0; the thread count is the
+// live process-pool records and the last field is the last minted pid.
+private fn procfs_render_loadavg(output: borrow uninit [u8; 1024..]) -> usize
+        !{unsafe} ensures init(output[0..<result]) {
+    let mut offset: usize = procfs_put_text(output, 0, bs"0.00 0.00 0.00 0/");
+    offset = procfs_put_usize(output, offset, scheduled_process_pool_live_count());
+    offset = procfs_put_byte(output, offset, 0x20);
+    offset = procfs_put_usize(output, offset, scheduled_process_pid_counter());
+    offset = procfs_put_byte(output, offset, 0x0A);
+    return offset;
+}
+
+// /proc/version (GitHub issue #2394): the same identity uname(2) answers.
+private fn procfs_render_version(output: borrow uninit [u8; 1024..]) -> usize
+        ensures init(output[0..<result]) {
+    return procfs_put_text(output, 0, bs"Linux version 6.1.0-takibi (takibi) #1\n");
+}
+
 // Renders a procfs file's text into output and answers its length. The
 // bytes before that length are initialized (GitHub issue #977); the rest
 // are left as they were.
 fn procfs_render_file(inode: usize, output: borrow uninit [u8; 1024..])
         -> usize !{unsafe}
         ensures init(output[0..<result]) {
+    if (inode == PROCFS_MEMINFO_INODE) {
+        return procfs_render_meminfo(output);
+    }
+    if (inode == PROCFS_MOUNTS_INODE) {
+        return procfs_render_mounts(output);
+    }
+    if (inode == PROCFS_UPTIME_INODE) {
+        return procfs_render_uptime(output);
+    }
+    if (inode == PROCFS_SYSTEM_STAT_INODE) {
+        return procfs_render_system_stat(output);
+    }
+    if (inode == PROCFS_LOADAVG_INODE) {
+        return procfs_render_loadavg(output);
+    }
+    if (inode == PROCFS_VERSION_INODE) {
+        return procfs_render_version(output);
+    }
     if (inode == PROCFS_TAKIBI_PROFILE_INODE) {
         return procfs_render_profile(output);
     }
@@ -674,7 +879,37 @@ private fn procfs_write_fan(bytes: []const u8) -> usize {
     }
 }
 
-// The fixed names a Takibi-owned procfs directory lists, by getdents
-// offset: /proc's own "takibi" entry, and /proc/takibi's "profile" and
-// "security".
-fn procfs_root_takibi_offset() -> usize { return PROCFS_ROOT_AFTER_TAKIBI; }
+// The fixed names the /proc root lists before any pid, by getdents offset.
+// "takibi" stays first for the affinity fixture's first-record check.
+fn procfs_root_fixed_count() -> usize { return PROCFS_ROOT_FIXED_COUNT; }
+
+fn procfs_root_fixed_name(index: usize) -> []const u8 {
+    if (index == 0) { return bs"takibi"; }
+    if (index == 1) { return bs"meminfo"; }
+    if (index == 2) { return bs"mounts"; }
+    if (index == 3) { return bs"uptime"; }
+    if (index == 4) { return bs"stat"; }
+    if (index == 5) { return bs"loadavg"; }
+    if (index == 6) { return bs"version"; }
+    return bs"";
+}
+
+fn procfs_root_fixed_inode(index: usize) -> usize {
+    if (index == 0) { return PROCFS_TAKIBI_INODE; }
+    if (index == 1) { return PROCFS_MEMINFO_INODE; }
+    if (index == 2) { return PROCFS_MOUNTS_INODE; }
+    if (index == 3) { return PROCFS_UPTIME_INODE; }
+    if (index == 4) { return PROCFS_SYSTEM_STAT_INODE; }
+    if (index == 5) { return PROCFS_LOADAVG_INODE; }
+    if (index == 6) { return PROCFS_VERSION_INODE; }
+    return 0;
+}
+
+// d_type: DT_DIR for "takibi", DT_REG for the read-only files.
+fn procfs_root_fixed_kind(index: usize) -> u8 {
+    if (index == 0) { return 4; }
+    return 8;
+}
+
+// The bit a /proc root pid offset carries, above the fixed name offsets.
+fn procfs_root_pid_bit() -> usize { return PROCFS_ROOT_PID_BIT; }

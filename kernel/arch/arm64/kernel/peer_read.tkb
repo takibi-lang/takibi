@@ -48,8 +48,8 @@ const PEER_TTY_LINE_MAX: usize = 64;
 const UNAME_SYSCALL: usize = 160;
 const SYSINFO_SYSCALL: usize = 179;
 // struct utsname is six 65-byte fields; `machine` is the fifth, so it starts
-// at 4 * 65. struct sysinfo is 112 bytes on aarch64 and this kernel fills
-// only its first word, the uptime.
+// at 4 * 65. struct sysinfo is 112 bytes on aarch64; the kernel fills
+// uptime, totalram, freeram, procs and mem_unit (GitHub issue #2394).
 const UTSNAME_FIELD_BYTES: usize = 65;
 const PEER_IDENT_UTSNAME_BYTES: usize = 6 * UTSNAME_FIELD_BYTES;
 const PEER_IDENT_UTSNAME_SENTINEL_BYTES: usize = 8;
@@ -400,8 +400,8 @@ private fn peer_uname_field_tail_zero(
 // on exactly the defect that would matter: uname answers out of a per-CPU
 // scratch buffer, and a buffer that turned out to be shared would show up
 // as a `machine` field holding another core's half-written fill. sysinfo's
-// tail is checked for the same reason -- it is the zero fill its own
-// handler wrote through the user-memory boundary from this CPU.
+// memory fields and zero tail are checked for the same reason -- they are
+// what its own handler wrote through the user-memory boundary from this CPU.
 //
 // Returns the position-weighted sum of `machine`, or 0 for any failure, so
 // one number carries the whole verdict to the kernel.
@@ -438,13 +438,28 @@ private fn peer_identity(peer_cpu: usize)
         return 0;
     }
     if (peer_read_cpu() != peer_cpu) { return 0; }
+    // struct sysinfo on aarch64: uptime at 0, loads at 8..32, totalram at
+    // 32, freeram at 40, sharedram/bufferram/totalswap/freeswap at 48..80,
+    // procs at 80, padding at 82..88, totalhigh/freehigh at 88..104,
+    // mem_unit at 104 and padding at 108..112. loads and the untracked
+    // memory fields are zero; totalram is nonzero; mem_unit is 1.
     let mut tail_clean: bool = true;
     for index: usize in 0..<PEER_IDENT_SYSINFO_BYTES {
-        if (index >= PEER_IDENT_SYSINFO_UPTIME_BYTES && info[index] != 0) {
-            tail_clean = false;
-        }
+        if (index < PEER_IDENT_SYSINFO_UPTIME_BYTES) { continue; }
+        if (index >= 32 && index < 40) { continue; }
+        if (index >= 40 && index < 48) { continue; }
+        if (index >= 80 && index < 82) { continue; }
+        if (index >= 104 && index < 108) { continue; }
+        if (info[index] != 0) { tail_clean = false; }
     }
-    if (tail_clean == false) { return 0; }
+    let mut totalram_nonzero: bool = false;
+    for index: usize in 32..<40 {
+        if (info[index] != 0) { totalram_nonzero = true; }
+    }
+    if (tail_clean == false || totalram_nonzero == false ||
+        info[104] != 1 || info[105] != 0 || info[106] != 0 || info[107] != 0) {
+        return 0;
+    }
     // GitHub issue #9 phase B entry 6, second increment: the per-process
     // reads. Each is checked for CONTENT, not only for a return code, and
     // each is followed by getcpu, so an answer that came from core 0 after a

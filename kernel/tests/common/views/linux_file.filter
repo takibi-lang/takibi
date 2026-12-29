@@ -10,6 +10,7 @@
 ^userspace sigaltstack SS_AUTODISARM:
 ^userspace shared mmap:
 ^userspace statfs and umask:
+^userspace procfs:
 ^userspace getpeername:
 ^userspace getcwd:
 ^userspace mmap region: 
