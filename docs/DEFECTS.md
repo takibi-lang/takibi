@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3145 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3147 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 435 |
+| class `worker-slip` (a slip in a worker's own procedure) | 437 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 172 |
 
@@ -1228,3 +1228,5 @@ every total and trend below leaves them out.
 | D6592 | 2026-12-28 | worker-slip | a dry run (make -n) of the aggregate targets ran their recipe lines, since GNU make executes a recipe line that names MAKE even under -n; no build or lane ran | none | #2781 |
 | D6593 | 2026-12-28 | worker-slip | the coordinator started a land while three workers ran heavy gates; the allcheck spent 16660 lane CPU seconds against 15000 and was refused (the second time, after D6261) | none | #2802 |
 | D6594 | 2026-12-29 | docs | the first pass of the BusyBox survey listed no gap for personality(2), so linux32 and linux64, both class A, had no issue for their failure | build check | #2625,#2853 |
+| D6595 | 2026-12-29 | worker-slip | the first draft of scripts/qemu.sh gave QEMU another RTC date and no clock=vm instead of the default that the issue states | test | #2656 |
+| D6596 | 2026-12-29 | worker-slip | the first implementation of the boot epoch had no floor, did not subtract the uptime and left shells and canaries on the fixed lane date; the subtraction added for it still has no effect at boot | none | #2656 |
