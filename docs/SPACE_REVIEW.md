@@ -4114,3 +4114,11 @@ Follow-up commit 8c025e234 aligned scripts/qemu.sh's default RTC to
 base=2023-11-14T22:13:20,clock=vm (epoch 1700000000) and the QEMU test-root
 epoch range constant to 1700000000. scripts/space_delta.py against
 origin/main e6f841bee gives the same section and symbol table.
+
+Follow-up 2 (73f09563b) floors the RTC epoch at 1700000000, subtracts the
+uptime noted at the read, and gives the interactive shell/canary runner
+-rtc base=utc. Against origin/main e6f841bee, scripts/space_delta.py measures
+test text 1,000,980 bytes on QEMU (was 1,000,708) and 4,470,060 on RPi5 (was
+4,469,932); production text 755,308 on QEMU (was 755,036) and 4,223,684 on
+RPi5 (was 4,223,556). Data, BSS, usable_ram_start and read-only symbols are
+unchanged from the first review.
