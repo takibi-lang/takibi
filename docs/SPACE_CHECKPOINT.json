@@ -1,12 +1,12 @@
 {
   "date": "2026-12-29",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "1977e70c4cd61a8e562f14a5e3829fa0be5802ac8dced41b644e665ef50c6d59",
-  "workload": "Re-recorded after the merge of pull request #2859 onto 606e0dd32: this branch's review, rebound to the merged sources (upstream's record was 2026-12-29 incremental/measured, #2656). Issue #2260 getppid on top of e6f841bee: no storage, allocation class, lifetime, stack frame, record, global or device-window changes; the new getppid path reads the existing process family link under ProcessRunGuard and returns the parent or init pid.",
+  "decision": "measured",
+  "source_sha256": "2bc3772987b63d3dd7f0dc79b4d27334f371852c846abf74332ea898e74d4cb7",
+  "workload": "Re-recorded after the merge of pull request #2856 onto 0e1b3a61a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-29 incremental/reuse). The symbolic link path lookup of #2627 on origin/main e6f841bee: both QEMU and RPi5 ordinary and production linked kernels, the two fixture images, and the Ext2Scratch static buffers.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reused: the measured #2656 entry and the #2816 figures stand. No pool, allocation class, lifetime or stack frame changes; production text grows only by the new helper and its call, not separately measured in this reuse review.",
-  "next_trigger": "Slice 2 of #2656 (clock_settime and clock_getres), the RPi5 clock source (#2651), a new resource or lifetime, or a changed allocation workload."
+  "assessment": "Measured: ext2_scratch grows from 8192 to 40960 bytes (+32768 BSS) for the two per-slot 4096-byte walker buffers; both usable RAM starts move +0x8000. Test text grows by 4740 bytes on QEMU and 8316 on RPi5; production text by 5020 and 8628. Data is unchanged; RPi5 read-only data grows by 3491 bytes from the fixture image. The production image bytes differ; the memory-map check passes.",
+  "next_trigger": "The next kernel feature, layout or allocation change, or the next BusyBox/Debian image growth that changes the embedded fixture."
 }
