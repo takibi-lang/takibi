@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-28",
+  "date": "2026-12-29",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "3169609914b22aed5889cfaaf98bdc6b485d276b06a2c56509d634760f9c7724",
-  "workload": "The page walk fix of #2816 with the dispatch role rule of #2808 on top: the rule is a compiler check; the QEMU and RPi5 ordinary and production kernels built from d9aa64f35 and from 0e98e0993 have the same allocated ELF sections.",
+  "source_sha256": "7c0b97a9f38ff0fe9d8be86e5cf2f7c840f5793e473fb93c06084861de7ee2b3",
+  "workload": "The read-only /proc files and sysinfo memory fields of #2394 add no global, pool, slot, header, allocation class or retained page; they render existing allocator and process values through the existing page lock and user-write boundary.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reused: the measured figures of the #2816 entry stand. No section of the four linked kernels differs.",
-  "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
+  "assessment": "Reused: storage and allocation behaviour is unchanged, so the measured figures of the #2816/#2808 entry stand. The QEMU and RPi5 production links measure text 758624 and 4232976 bytes, data 3320 and 4368, BSS 18460672 and 19054592; linked stack depth still has 160 B left on both targets.",
+  "next_trigger": "A new storage class, allocator workload, retained pool, a block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage or an allocation class."
 }

@@ -4095,3 +4095,18 @@ the kernel memory map check passes. No record, pool or allocation class is
 added. Adopted: the count is the only sign of a lost page. Not run on a board.
 #2577 (compiler refusals and facts) and #2781 (the land builds the AMD64 entry
 image), published with it, leave the four images as they are.
+
+## #2394 read-only /proc files (incremental, reuse)
+
+GitHub issue #2394 adds read-only `/proc/meminfo`, `/proc/mounts`,
+`/proc/uptime`, `/proc/stat`, `/proc/loadavg` and `/proc/version`, lists
+them from the `/proc` root, and fills `sysinfo(2)`'s allocator totalram and
+freeram fields for BusyBox `free`. The change adds no global, pool, slot,
+header, allocation class or retained page, and uses the existing page
+allocator count walk under its lock. The QEMU and RPi5 production links at
+`a24b1b351` measure text 758624 and 4232976 bytes, data 3320 and 4368, and
+BSS 18460672 and 19054592. The existing storage and allocation measurements
+are reused because none of those behaviours changes; the linked stack
+budgets also pass with 160 B left on both targets. RPi5 hardware was not
+run, and a fresh `space_delta.py` base comparison was not run in this
+checkout because its build target name contains rpi5.
