@@ -1,5 +1,16 @@
 # Maintainer decisions
 
+- 2026-12-29 Lean, refining 2026-11-27: the compiler and the kernel are both
+  products. Dedicated Lean work starts after the milestone "apt install
+  takibi-kernel" and is not brought forward; the one exception is the
+  condition in the defect-followup skill, item 8. Reason: proofs are
+  expensive, the Lean ecosystem is expected to grow by then, and users do not
+  choose a product by its proofs; features, time and space benchmarks and
+  recurrence prevention come first. When the work starts, each component has
+  one original, every connection to the real code answers freshness,
+  fidelity, premises and use, kernel definitions are generated from the
+  common IR, people review theorem statements, and machine code is out of
+  scope. [active] #2867 #955 #1054 #1515
 - 2026-12-22 #2131: a normative memory model, docs/MEMORY_MODEL.md, defines a
   correct access. Claim: if every `unsafe` site upholds its obligations, an
   accepted program has no out-of-bounds access, use after free, uninitialized

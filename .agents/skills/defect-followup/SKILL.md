@@ -38,6 +38,12 @@ answer on the diff and the tests actually run.
    once, or a property of the .tkb program? If yes, add a comment on #955
    with the defect, the level, what would have been proved, and a rough proof
    size. Say "no" with the reason otherwise. Record only; do not implement.
+   Dedicated Lean work starts after the milestone "apt install
+   takibi-kernel". Propose an earlier start to the maintainer only when all
+   three hold: a real defect, or a hole that breaks a current guarantee; the
+   same class recurred after its cheap prevention, or types, Z3, model
+   checks, tests and build checks cannot prevent it; and a closable first
+   step can be stated.
 9. **Rust baseline.** Would the Rust toolchain as a kernel uses it have
    caught the defect, and by what: safe Rust's type system (R-type), a
    run-time panic only when the path executes (R-panic), a lint outside
