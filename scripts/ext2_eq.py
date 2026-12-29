@@ -370,13 +370,21 @@ def debugfs(image, commands, write=False):
     return done.stdout.decode("latin-1"), done.stderr.decode("latin-1")
 
 
-def replay(host_tree, pristine, out):
+def replay(host_tree, pristine, out, root=None):
     """Write the tree host Linux left onto a copy of the pristine image."""
+    root = ROOT if root is None else root
     shutil.copyfile(pristine, out)
     commands = []
+    existing = walk(pristine, "/")
+    parts = root.split("/")
+    for depth in range(1, len(parts)):
+        ancestor = "/".join(parts[:depth])
+        if "/" + ancestor not in existing:
+            commands.append(f"mkdir /{ancestor}")
+            commands.append(f"set_inode_field /{ancestor} mode 040755")
     seen = {}
     links = {}
-    base = os.path.join(host_tree, ROOT)
+    base = os.path.join(host_tree, root)
 
     def visit(rel):
         directory = os.path.join(host_tree, rel)
@@ -404,7 +412,7 @@ def replay(host_tree, pristine, out):
                 commands.append(
                     f"set_inode_field {target} mode 0100{stat.S_IMODE(info.st_mode):03o}")
 
-    visit(ROOT)
+    visit(root)
     for target, count in links.items():
         commands.append(f"set_inode_field {target} links_count {count}")
     _out, err = debugfs(out, commands, write=True)

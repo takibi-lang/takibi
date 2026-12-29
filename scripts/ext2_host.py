@@ -310,7 +310,7 @@ def linux_apply(tree, op, kernel=None, injected=False):
 
 
 def oracle_image(tree, pristine, out):
-    ext2_eq.replay(tree, pristine, out)
+    ext2_eq.replay(tree, pristine, out, root=ROOT)
 
 
 # --------------------------------------------------------------- compare
@@ -446,7 +446,13 @@ def eq_lines(rows):
                 # kept across another open's truncate, which is syscall.tkb's
                 # and not run here. The row's file is then absent on both
                 # sides, and the row reports so.
-                skipped.append(name)
+                if name not in skipped:
+                    skipped.append(name)
+            elif op in ("cat", "lstat", "stat", "readlink", "run"):
+                # Read-only path lookups (#2627): ext2_eq's guest and host
+                # shell oracle covers them; this driver compares mutations.
+                if name not in skipped:
+                    skipped.append(name)
             elif op == "adopt":
                 # mv of the doubly-indirect fixture (#1021): run_eq plants
                 # the same sparse file on the pristine image and in the
@@ -495,7 +501,7 @@ def run_eq(ops_path):
         raise HostError("ops.eq rows: " + "; ".join(problems))
     report_pass("ext2-host eq", f"{len(rows)} ops.eq rows as the QEMU lane records them, "
                 f"{len(lines)} operations through the kernel's ext2 on the host"
-                + (f" (descriptor-only operations not run: rows {', '.join(skipped)})"
+                + (f" (read-only or descriptor-only operations not run: rows {', '.join(skipped)})"
                    if skipped else ""),
                 rows=len(rows), operations=len(lines))
 
@@ -1366,6 +1372,8 @@ def self_test():
     copy = ext2_eq.parse("row r match -\ncopy r/dst r/src\n")
     assert eq_lines(copy) == ([f"trunc {ROOT}/r/dst",
                                f"overwrite {ROOT}/r/dst {ROOT}/r/src"], [(0, 2)], [])
+    lookup = ext2_eq.parse("row r match -\nwrite r/f x\ncat r/f\nreadlink r/f\n")
+    assert eq_lines(lookup) == ([f"write {ROOT}/r/f x"], [(0, 1)], ["r"])
     report_pass("ext2-host self-test", "result parser, pattern, generator, Linux oracle, "
                 "ENOSPC justification and ops.eq translation", cases=8)
 
