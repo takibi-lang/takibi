@@ -13,6 +13,6 @@ fixture syscall-einval: ok
 fixture syscall-enomem: ok
 fixture dev-null: ok
 fixture dev-zero: ok
-fixture read-directory: ok
 fixture symlink: ok
+fixture read-directory: ok
 fixtures: end 17 ok

@@ -130,8 +130,8 @@ case "$EXT2_EQ" in
         fi
         # GitHub issue #2627: the symlink row's planted links.
         python3 "$REPO_ROOT/scripts/ext2_eq.py" fixture-links "$QEMU_EXT2_IMAGE"
-        if ! debugfs -R 'stat /eq/links/lf' "$QEMU_EXT2_IMAGE" 2>/dev/null | grep 'Type: symlink' >/dev/null; then
-            echo "FAIL $RUN_LABEL: could not plant the /eq/links symlinks on the guest's disk" >&2
+        if ! debugfs -R 'stat /lib/eq/links/lf' "$QEMU_EXT2_IMAGE" 2>/dev/null | grep 'Type: symlink' >/dev/null; then
+            echo "FAIL $RUN_LABEL: could not plant the /lib/eq/links symlinks on the guest's disk" >&2
             exit 1
         fi ;;
     off) ;;

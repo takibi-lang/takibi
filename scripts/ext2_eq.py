@@ -57,7 +57,7 @@ import tempfile
 
 from pass_line import report_pass
 
-ROOT = "eq"          # the subtree every row lives under, on both sides
+ROOT = "lib/eq"      # the subtree every row lives under, on both sides
 LOG = "eq-log"       # the guest's log, beside ROOT in the image root
 FAKE_TIME = "1700000000"
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")
@@ -112,14 +112,14 @@ OPS = {
 # GitHub issue #2627: the symlinks the symlink row needs. The guest image
 # cannot create them (symlinkat is #2628), so the runner plants them on its
 # disk copy and the host oracle creates the same tree in its scratch root.
-LINKS_DIR = "eq/links"
+LINKS_DIR = ROOT + "/links"
 PLANTED_LINKS = {
     "lf": "target",
     "ldir": "subdir",
     "dang": "missing",
     "loop1": "loop2",
     "loop2": "loop1",
-    "bin": "../../bin",
+    "bin": "../../../bin",
 }
 # Linux's 40-link limit: c40/l0 follows 40 links to ../target; c41/l0
 # follows 41 and must answer ELOOP.
@@ -320,7 +320,7 @@ def plant_links(root, busybox=None):
 
 def write_links(image):
     """Plant the symlink tree on a guest disk copy with debugfs."""
-    commands = ["mkdir /eq", "mkdir /" + LINKS_DIR]
+    commands = ["mkdir /lib", "mkdir /lib/eq", "mkdir /" + LINKS_DIR]
     for name, target in PLANTED_LINKS.items():
         commands.append(f"symlink /{LINKS_DIR}/{name} {target}")
     for directory in ("c40", "c41"):
@@ -340,7 +340,7 @@ def run_host(rows, busybox, workdir):
     os.mkdir(tree)
     plant_links(tree, busybox_path)
     if adopted(rows):
-        os.makedirs(os.path.join(tree, os.path.dirname(DIND_FIXTURE)))
+        os.makedirs(os.path.join(tree, os.path.dirname(DIND_FIXTURE)), exist_ok=True)
         write_fixture(os.path.join(tree, DIND_FIXTURE))
     done = subprocess.run([qemu_user(), busybox_path, "ash", script, tree,
                            busybox_path, busybox_path],
@@ -675,7 +675,7 @@ def progress_controls():
             result = subprocess.run(
                 ["sh", "-c", 'exec sh "$1" "$2" "$3" "$3" 4>&1 >"$4" 2>&1',
                  "progress-control", script, tree, writer, log],
-                text=True, capture_output=True, check=True,
+                cwd=tree, text=True, capture_output=True, check=True,
                 env=dict(os.environ, FAIL_WRITES=failed),
             )
             with open(log) as handle:
@@ -763,17 +763,17 @@ def self_test():
         except EqError:
             continue
         raise AssertionError(f"accepted invalid completion record: {incomplete!r}")
-    files = {"/eq/a": ("dir", 0o755, None, 2, None, ("f",), None),
-             "/eq/a/f": ("reg", 0o644, 1, 1, 2, None, b"x")}
+    files = {f"/{ROOT}/a": ("dir", 0o755, None, 2, None, ("f",), None),
+             f"/{ROOT}/a/f": ("reg", 0o644, 1, 1, 2, None, b"x")}
     other = dict(files)
-    other["/eq/a/f"] = ("reg", 0o644, 2, 1, 2, None, b"xy")
+    other[f"/{ROOT}/a/f"] = ("reg", 0o644, 2, 1, 2, None, b"xy")
     assert row_differences("a", files, files, {}, {}) == []
     assert len(row_differences("a", files, other, {}, {})) == 1
     assert row_differences("b", files, other, {}, {}) == []
     # A copy must match its exit status and bytes independently. Equal sizes
     # and a successful log cannot hide incorrect destination contents.
-    source = "/eq/cat_copy/src"
-    destination = "/eq/cat_copy/dst"
+    source = f"/{ROOT}/cat_copy/src"
+    destination = f"/{ROOT}/cat_copy/dst"
     contents = ("reg", 0o644, 13, 1, 2, None, b"correct-bytes")
     expected = {source: contents, destination: contents}
     wrong = {**expected, destination: contents[:-1] + (b"changed-bytes",)}
@@ -790,9 +790,10 @@ def self_test():
 
     def directory_snapshot(names):
         entries = {
-            "/": "/12/040755/0/0/eq//",
-            "/eq": "/13/040755/0/0/order//",
-            "/eq/order": "\n".join(
+            "/": "/12/040755/0/0/lib//",
+            "/lib": "/13/040755/0/0/eq//",
+            "/lib/eq": "/14/040755/0/0/order//",
+            "/lib/eq/order": "\n".join(
                 f"/{inode}/100644/0/0/{name}/1/"
                 for inode, name in names),
         }
@@ -817,11 +818,11 @@ def self_test():
     missing = directory_snapshot([(14, "a")])
     errors = row_differences("order", ordered, missing, {}, {})
     assert [error.split(": ", 1)[0] for error in errors] == [
-        "/eq/order", "/eq/order/b"], errors
+        f"/{ROOT}/order", f"/{ROOT}/order/b"], errors
 
     renamed = directory_snapshot([(14, "a"), (15, "c")])
     errors = row_differences("order", ordered, renamed, {}, {})
-    assert errors[0].startswith("/eq/order: "), errors
+    assert errors[0].startswith(f"/{ROOT}/order: "), errors
     assert "kernel-only names ['b'] (1 total); host-only names ['c'] (1 total)" in errors[0], errors
 
     report_pass("ext2-eq self-test",
