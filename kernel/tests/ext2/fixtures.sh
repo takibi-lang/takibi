@@ -262,6 +262,41 @@ fixture_dev_zero() {
 fixture_dev_zero
 report dev-zero $?
 
+# GitHub issue #2627: path lookup follows symbolic links, readlinkat reads
+# an ext2 link, lstat reports the link itself, and a loop and a dangling
+# link give Linux's errno.
+fixture_symlinks() {
+    [ "$(cat /lib/symlink-file)" = "hello from ext2" ] || return 1
+    [ "$(cat /lib/abslink)" = "hello from ext2" ] || return 1
+    [ "$(cat /lib/symlink-root/hello.txt)" = "hello from ext2" ] || return 1
+    [ "$(busybox readlink /lib/symlink-file)" = "../hello.txt" ] || return 1
+    [ "$(busybox readlink /lib/symlink-dir)" = "../bin" ] || return 1
+    [ "$(busybox readlink /lib/abslink)" = "/hello.txt" ] || return 1
+    [ "$(busybox readlink /lib/dangling)" = "missing" ] || return 1
+    [ "$(busybox readlink /lib/loop-a)" = "loop-b" ] || return 1
+    [ "$(busybox stat -c '%F %s' /lib/symlink-file)" = "symbolic link 12" ] || return 1
+    [ "$(busybox stat -L -c '%F %s' /lib/symlink-file)" = "regular file 16" ] || return 1
+    err=$(busybox cat /lib/dangling 2>&1)
+    status=$?
+    echo "fixture-detail symlink-dangling: status=$status [$err]"
+    [ "$status" -ne 0 ] || return 1
+    case "$err" in
+        *"No such file or directory"*) ;;
+        *) return 1 ;;
+    esac
+    err=$(busybox cat /lib/loop-a 2>&1)
+    status=$?
+    echo "fixture-detail symlink-loop: status=$status [$err]"
+    [ "$status" -ne 0 ] || return 1
+    case "$err" in
+        *"Symbolic link loop"*|*"Too many levels of symbolic links"*) ;;
+        *) return 1 ;;
+    esac
+    [ "$(/lib/symlink-dir/echo through-symlink-dir)" = "through-symlink-dir" ] || return 1
+}
+fixture_symlinks
+report symlink $?
+
 # GitHub issue #1980: read(2) of a directory descriptor is EISDIR, as
 # Linux's generic_read_dir (fs/libfs.c) answers; it was EBADF.
 fixture_read_directory() {

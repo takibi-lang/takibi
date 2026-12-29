@@ -84,9 +84,12 @@ must_use variant Ext2ExhaustionMode { Invalid; Interactive; Integration; }
 private fn ext2_exhaustion_mode(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> Ext2ExhaustionMode {
     let mut inode: usize = 0;
     match ext2_lookup_path(mount, bs"etc/inittab") {
-        Ext2LookupResult::Invalid => { return Ext2ExhaustionMode::Invalid; }
-        Ext2LookupResult::NotFound => { return Ext2ExhaustionMode::Invalid; }
-        Ext2LookupResult::Found(found) => { inode = found; }
+        Ext2PathResult::Invalid => { return Ext2ExhaustionMode::Invalid; }
+        Ext2PathResult::NotDirectory => { return Ext2ExhaustionMode::Invalid; }
+        Ext2PathResult::NotFound => { return Ext2ExhaustionMode::Invalid; }
+        Ext2PathResult::Loop => { return Ext2ExhaustionMode::Invalid; }
+        Ext2PathResult::TooLong => { return Ext2ExhaustionMode::Invalid; }
+        Ext2PathResult::Found(found) => { inode = found; }
     }
     let mut length: usize = 0;
     match ext2_read_small_file(mount, inode,
@@ -1475,12 +1478,15 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
                     if (target_length == 9 &&
                         slice_eq(guarded_ref(guard, ext2_fixture_state.symlink)[0..<9],
                                  bs"hello.txt")) {
-                        match ext2_lookup_root(
+                        match ext2_lookup_path(
                                 mount,
                                 guarded_ref(guard, ext2_fixture_state.symlink)[0..<9]) {
-                            Ext2LookupResult::Invalid => { }
-                            Ext2LookupResult::NotFound => { }
-                            Ext2LookupResult::Found(_target_inode) => {
+                            Ext2PathResult::Invalid => { }
+                            Ext2PathResult::NotDirectory => { }
+                            Ext2PathResult::NotFound => { }
+                            Ext2PathResult::Loop => { }
+                            Ext2PathResult::TooLong => { }
+                            Ext2PathResult::Found(_target_inode) => {
                                 kernel_boot_log("ext2 symlink: /latest -> hello.txt ok\n");
                             }
                         }

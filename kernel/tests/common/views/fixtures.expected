@@ -15,5 +15,6 @@ fixture shell-ppid: ok
 fixture timeout: ok
 fixture dev-null: ok
 fixture dev-zero: ok
+fixture symlink: ok
 fixture read-directory: ok
-fixtures: end 18 ok
+fixtures: end 19 ok

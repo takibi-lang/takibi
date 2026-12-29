@@ -29,6 +29,11 @@ const EXT2_MAX_SINGLE_FILE_BLOCKS: usize =
     EXT2_MAX_DIRECT_BLOCKS + KERNEL_BLOCK_SIZE / 4;
 const EXT2_MAX_WRITE_ALLOCATIONS: usize =
     EXT2_MAX_SINGLE_FILE_BLOCKS + 1;
+// A resolved path, including symlink expansion, stays below Linux's 4096-byte
+// path limit. A chain of more than Linux's 40 symlinks is ELOOP.
+const EXT2_PATH_MAX: usize = 4096;
+const EXT2_SYMLINK_MAX: usize = 40;
+const EXT2_FAST_SYMLINK_MAX: usize = 60;
 
 fn ext2_pointer_count() -> usize { return KERNEL_BLOCK_SIZE / 4; }
 fn ext2_direct_file_size() -> usize {
@@ -77,6 +82,10 @@ fn ext2_max_regular_file_size() -> usize {
 struct Ext2Scratch {
     metadata: [u8; KERNEL_BLOCK_SIZE];
     file: [u8; KERNEL_BLOCK_SIZE];
+    // The path the walker is resolving, and the buffer a symlink expansion
+    // builds the next path in. Both are per-slot, not kernel-stack arrays.
+    lookup_path: [u8; EXT2_PATH_MAX];
+    lookup_expanded: [u8; EXT2_PATH_MAX];
 }
 
 // Owned by the Ext2Slot that indexes them (GitHub issue #1159): an element is
@@ -310,6 +319,47 @@ must_use variant Ext2LookupResult { Invalid; NotFound; Found(usize); }
 // Only mutation parent resolution needs to distinguish a regular file in
 // the path from an invalid walk. Other lookup entry points keep their result.
 must_use variant Ext2DetailedLookupResult { Invalid; NotDirectory; NotFound; Found(usize); }
+
+// A path walker says whether the last component is followed. The closed
+// variant keeps a caller from passing a bool whose meaning a reader has to
+// reconstruct.
+variant Ext2LastLink { Follow; NoFollow; }
+
+// One walker's answer for a path lookup. Loop is ELOOP; TooLong is
+// ENAMETOOLONG. Missing is internal: it names the parent and the final
+// component's span in the walker's path buffer so a create can use it.
+must_use variant Ext2WalkOutcome {
+    Invalid;
+    NotDirectory;
+    NotFound;
+    Loop;
+    TooLong;
+    Found(usize);
+    Missing((usize, usize, usize));
+}
+
+// The public path lookup answer. Missing is NotFound here; a create uses
+// Ext2CreatePathResult below.
+must_use variant Ext2PathResult {
+    Invalid;
+    NotDirectory;
+    NotFound;
+    Loop;
+    TooLong;
+    Found(usize);
+}
+
+// The create lookup's answer: Missing carries the parent inode and the
+// final component's length, its bytes copied into the caller's leaf buffer.
+must_use variant Ext2CreatePathResult {
+    Invalid;
+    NotDirectory;
+    NotFound;
+    Loop;
+    TooLong;
+    Found(usize);
+    Missing((usize, usize));
+}
 
 // One directory entry: its inode, and where its name lies in the slot's file
 // block, which stays readable until the slot's next block read.
@@ -900,7 +950,7 @@ private fn ext2_inode_parse(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
          (direct_block0 >= mount.filesystem_blocks ||
           indirect_block >= mount.filesystem_blocks ||
           double_indirect_block >= mount.filesystem_blocks)) ||
-        (file_type == 0xA000 && size > 60)) {
+        (file_type == 0xA000 && size > EXT2_FAST_SYMLINK_MAX)) {
         return Ext2InodeResult::Invalid;
     }
     let mut inode: Ext2Inode = {
@@ -1109,97 +1159,297 @@ private inline fn ext2_lookup_root_with(slot: borrow Ext2Slot[0], mount: borrow 
     return ext2_lookup_directory_with(slot, mount, 2, name);
 }
 
+private fn ext2_path_result(outcome: Ext2WalkOutcome) -> Ext2PathResult {
+    match outcome {
+        Ext2WalkOutcome::Invalid => { return Ext2PathResult::Invalid; }
+        Ext2WalkOutcome::NotDirectory => { return Ext2PathResult::NotDirectory; }
+        Ext2WalkOutcome::NotFound => { return Ext2PathResult::NotFound; }
+        Ext2WalkOutcome::Missing(_span) => {
+            return Ext2PathResult::NotFound;
+        }
+        Ext2WalkOutcome::Loop => { return Ext2PathResult::Loop; }
+        Ext2WalkOutcome::TooLong => { return Ext2PathResult::TooLong; }
+        Ext2WalkOutcome::Found(inode) => { return Ext2PathResult::Found(inode); }
+    }
+}
+
 // The mutation adapters' parent prefix, which can end midway through a run
 // of separators.
 fn ext2_lookup_mutation_parent_from(mount: borrow &Ext2Mount, start_inode: usize,
-        name: borrow []const u8) -> Ext2DetailedLookupResult !{unsafe} {
+        name: borrow []const u8) -> Ext2PathResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result: Ext2DetailedLookupResult = ext2_lookup_path_detailed_with(
-        slot, mount, start_inode, name);
+    let outcome: Ext2WalkOutcome = ext2_walk_path_with(slot, mount, 2,
+            start_inode, name, Ext2LastLink::Follow);
     ext2_slot_release(slot);
-    return result;
+    return ext2_path_result(outcome);
 }
 
-fn ext2_lookup_path_from(mount: borrow &Ext2Mount, start_inode: usize, name: borrow []const u8)
-        -> Ext2LookupResult !{unsafe} {
+fn ext2_lookup_path_last_from(mount: borrow &Ext2Mount, root_inode: usize,
+        start_inode: usize, name: borrow []const u8, last: Ext2LastLink)
+        -> Ext2PathResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result = ext2_lookup_path_detailed_with(slot, mount, start_inode, name);
+    let outcome: Ext2WalkOutcome = ext2_walk_path_with(slot, mount,
+            root_inode, start_inode, name, last);
     ext2_slot_release(slot);
-    return ext2_lookup_result(result);
+    return ext2_path_result(outcome);
 }
 
+fn ext2_lookup_path_from(mount: borrow &Ext2Mount, start_inode: usize,
+        name: borrow []const u8) -> Ext2PathResult !{unsafe} {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let outcome: Ext2WalkOutcome = ext2_walk_path_with(slot, mount, 2,
+            start_inode, name, Ext2LastLink::Follow);
+    ext2_slot_release(slot);
+    return ext2_path_result(outcome);
+}
+
+fn ext2_lookup_path(mount: borrow &Ext2Mount, name: borrow []const u8)
+        -> Ext2PathResult !{unsafe} {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let outcome: Ext2WalkOutcome = ext2_walk_path_with(slot, mount, 2, 2,
+            name, Ext2LastLink::Follow);
+    ext2_slot_release(slot);
+    return ext2_path_result(outcome);
+}
+
+// The same walker, for openat(O_CREAT): when the final component is missing
+// it copies that component into LEAF and returns the parent it belongs to.
+fn ext2_lookup_create_path_from(mount: borrow &Ext2Mount, root_inode: usize,
+        start_inode: usize, name: borrow []const u8, last: Ext2LastLink,
+        leaf: borrow []u8) -> Ext2CreatePathResult !{unsafe} {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let outcome: Ext2WalkOutcome = ext2_walk_path_with(slot, mount,
+            root_inode, start_inode, name, last);
+    let answer: Ext2CreatePathResult = match outcome {
+        Ext2WalkOutcome::Invalid => { Ext2CreatePathResult::Invalid }
+        Ext2WalkOutcome::NotDirectory => { Ext2CreatePathResult::NotDirectory }
+        Ext2WalkOutcome::NotFound => { Ext2CreatePathResult::NotFound }
+        Ext2WalkOutcome::Loop => { Ext2CreatePathResult::Loop }
+        Ext2WalkOutcome::TooLong => { Ext2CreatePathResult::TooLong }
+        Ext2WalkOutcome::Found(inode) => { Ext2CreatePathResult::Found(inode) }
+        Ext2WalkOutcome::Missing(span) => {
+            ext2_copy_missing_leaf(slot, span, leaf)
+        }
+    };
+    ext2_slot_release(slot);
+    return answer;
+}
+
+private inline fn ext2_path_get(slot: borrow Ext2Slot[0], index: usize) -> u8 {
+    if (index < EXT2_PATH_MAX) {
+        return ext2_scratch[slot.index].lookup_path[index];
+    }
+    return 0;
+}
+
+private inline fn ext2_path_set(slot: borrow Ext2Slot[0], index: usize, value: u8) {
+    if (index < EXT2_PATH_MAX) {
+        ext2_scratch[slot.index].lookup_path[index] = value;
+    }
+}
+
+private inline fn ext2_expanded_get(slot: borrow Ext2Slot[0], index: usize) -> u8 {
+    if (index < EXT2_PATH_MAX) {
+        return ext2_scratch[slot.index].lookup_expanded[index];
+    }
+    return 0;
+}
+
+private inline fn ext2_expanded_set(slot: borrow Ext2Slot[0], index: usize, value: u8) {
+    if (index < EXT2_PATH_MAX) {
+        ext2_scratch[slot.index].lookup_expanded[index] = value;
+    }
+}
+
+private fn ext2_copy_missing_leaf(slot: borrow Ext2Slot[0],
+        span: (usize, usize, usize), leaf: borrow []u8) -> Ext2CreatePathResult {
+    let (parent, start, end) = span;
+    if (start > end || end > EXT2_PATH_MAX) {
+        return Ext2CreatePathResult::Invalid;
+    }
+    let length: usize = end - start;
+    if (length > leaf.len) { return Ext2CreatePathResult::Invalid; }
+    let mut copied: usize = 0;
+    for index: usize in 0..<EXT2_PATH_MAX {
+        if (index >= start && index < end) {
+            let at: usize = index - start;
+            if (at < leaf.len) {
+                leaf[at] = ext2_path_get(slot, index);
+                copied = copied + 1;
+            }
+        }
+    }
+    if (copied != length) { return Ext2CreatePathResult::Invalid; }
+    return Ext2CreatePathResult::Missing((parent, length));
+}
+
+// One path walker for every caller: it follows symlinks in every middle
+// component and, when LAST is Follow, at the end. A symlink target is
+// expanded into the slot's path buffer with a loop counter, never recursion.
 // A run of slashes separates as one does, and a name with a slash at its
 // end is a directory's (GitHub issue #2094).
-private fn ext2_lookup_path_detailed_with(slot: borrow Ext2Slot[0],
-        mount: borrow &Ext2Mount, start_inode: usize, name: borrow []const u8)
-        -> Ext2DetailedLookupResult !{unsafe} {
+private fn ext2_walk_path_with(slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, root_inode: usize, start_inode: usize,
+        name: borrow []const u8, last: Ext2LastLink)
+        -> Ext2WalkOutcome !{unsafe} {
     if (name.len == 0) {
-        return Ext2DetailedLookupResult::Invalid;
+        return Ext2WalkOutcome::Invalid;
+    }
+    if (name.len >= EXT2_PATH_MAX) {
+        return Ext2WalkOutcome::TooLong;
     }
     if (name.len == 1) {
         if (name[0] == 0x2E) {
-            return Ext2DetailedLookupResult::Found(start_inode);
+            return Ext2WalkOutcome::Found(start_inode);
         }
     }
+    for index: usize in 0..<EXT2_PATH_MAX {
+        if (index < name.len) {
+            ext2_path_set(slot, index, name[index]);
+        }
+    }
+    let mut length: usize = name.len;
     let mut current_inode: usize = start_inode;
     let mut cursor: usize = 0;
-    while (cursor < name.len) {
-        let component_start: usize = cursor;
-        if (component_start > name.len) {
-            return Ext2DetailedLookupResult::Invalid;
-        }
-        let name_tail = name[component_start..<name.len];
-        let mut component_length: usize = name_tail.len;
-        match byte_slice_find_first(name_tail, 0x2F) {
-            ByteSliceFindResult::Absent => {}
-            ByteSliceFindResult::Found(position) => {
-                component_length = position;
-            }
-        }
-        if (component_length == 0) {
+    let mut followed: usize = 0;
+    while (true) {
+        while (cursor < length && cursor < EXT2_PATH_MAX &&
+               ext2_path_get(slot, cursor) == 0x2F) {
             cursor = cursor + 1;
-            continue;
         }
-        if (component_length > name_tail.len) {
-            return Ext2DetailedLookupResult::Invalid;
+        if (cursor >= length) { break; }
+        let component_start: usize = cursor;
+        let mut component_end: usize = component_start;
+        while (component_end < length && component_end < EXT2_PATH_MAX &&
+               ext2_path_get(slot, component_end) != 0x2F) {
+            component_end = component_end + 1;
         }
-        let component = name_tail[0..<component_length];
-        cursor = component_start + component_length;
-        if (component.len == 1) {
-            if (component[0] == 0x2E) {
-                if (cursor < name.len) { cursor = cursor + 1; }
+        if (component_end <= component_start || component_end > length) {
+            return Ext2WalkOutcome::Invalid;
+        }
+        let component_length: usize = component_end - component_start;
+        if (component_length > 255) {
+            return Ext2WalkOutcome::Invalid;
+        }
+        if (component_length == 1) {
+            if (ext2_path_get(slot, component_start) == 0x2E) {
+                cursor = component_end;
                 continue;
             }
         }
+        let mut component: [u8; 256];
+        zero_fill(component as []u8);
+        for index: usize in 0..<EXT2_PATH_MAX {
+            if (index >= component_start && index < component_end) {
+                let at: usize = index - component_start;
+                if (at < 256) {
+                    component[at] = ext2_path_get(slot, index);
+                }
+            }
+        }
+        let bounded_component: {0..<256 as usize} = component_length;
+        let component_view = component[0..<bounded_component];
+        let is_final: bool = component_end == length;
         // `..` is not special-cased: every ext2 directory carries its own
         // `..` entry naming its parent, and the root's names the root. This
         // used to answer the root for every `..`, which was right only while
         // no directory was nested deeper than one level (GitHub issue #537).
-        match ext2_lookup_directory_detailed_with(slot, mount, current_inode,
-                component) {
-            Ext2DetailedLookupResult::Invalid => { return Ext2DetailedLookupResult::Invalid; }
-            Ext2DetailedLookupResult::NotDirectory => {
-                return Ext2DetailedLookupResult::NotDirectory;
+        let mut found_inode: usize = 0;
+        match ext2_lookup_directory_detailed_with(slot, mount,
+                current_inode, component_view) {
+            Ext2DetailedLookupResult::Invalid => {
+                return Ext2WalkOutcome::Invalid;
             }
-            Ext2DetailedLookupResult::NotFound => { return Ext2DetailedLookupResult::NotFound; }
-            Ext2DetailedLookupResult::Found(inode) => { current_inode = inode; }
+            Ext2DetailedLookupResult::NotDirectory => {
+                return Ext2WalkOutcome::NotDirectory;
+            }
+            Ext2DetailedLookupResult::NotFound => {
+                if (is_final) {
+                    return Ext2WalkOutcome::Missing((current_inode,
+                            component_start, component_end));
+                }
+                return Ext2WalkOutcome::NotFound;
+            }
+            Ext2DetailedLookupResult::Found(inode) => {
+                found_inode = inode;
+            }
         }
-        if (cursor < name.len) { cursor = cursor + 1; }
+        let kind: usize = ext2_inode_mode_with(slot, mount, found_inode) &
+                          0xF000;
+        if (kind == 0xA000) {
+            let mut follow_this: bool = true;
+            if (is_final) {
+                match last {
+                    Ext2LastLink::Follow => { follow_this = true; }
+                    Ext2LastLink::NoFollow => { follow_this = false; }
+                }
+            }
+            if (follow_this) {
+                if (followed >= EXT2_SYMLINK_MAX) {
+                    return Ext2WalkOutcome::Loop;
+                }
+                followed = followed + 1;
+                let mut target: [u8; EXT2_FAST_SYMLINK_MAX + 4];
+                zero_fill(target as []u8);
+                let target_length: usize = match
+                    ext2_read_fast_symlink_with(slot, mount, found_inode,
+                            target as []u8) {
+                    Ext2SymlinkResult::Invalid => {
+                        return Ext2WalkOutcome::Invalid;
+                    }
+                    Ext2SymlinkResult::Read(count) => { count }
+                };
+                if (target_length == 0 ||
+                    target_length > EXT2_FAST_SYMLINK_MAX) {
+                    return Ext2WalkOutcome::Invalid;
+                }
+                let rest_length: usize = length - component_end;
+                let new_length: usize = target_length + rest_length;
+                if (new_length >= EXT2_PATH_MAX) {
+                    return Ext2WalkOutcome::TooLong;
+                }
+                for index: usize in 0..<64 {
+                    if (index < target_length) {
+                        ext2_expanded_set(slot, index, target[index]);
+                    }
+                }
+                for index: usize in 0..<EXT2_PATH_MAX {
+                    if (index >= component_end && index < length) {
+                        let at: usize = target_length +
+                            (index - component_end);
+                        if (at < EXT2_PATH_MAX) {
+                            ext2_expanded_set(slot, at,
+                                ext2_path_get(slot, index));
+                        }
+                    }
+                }
+                for index: usize in 0..<EXT2_PATH_MAX {
+                    if (index < new_length) {
+                        ext2_path_set(slot, index,
+                            ext2_expanded_get(slot, index));
+                    }
+                }
+                length = new_length;
+                cursor = 0;
+                if (target[0] == 0x2F) { current_inode = root_inode; }
+                continue;
+            }
+            current_inode = found_inode;
+            cursor = component_end;
+            continue;
+        }
+        current_inode = found_inode;
+        cursor = component_end;
     }
-    let last: usize = name.len - 1;
-    if (last < name.len && name[last] == 0x2F &&
-        (ext2_inode_mode_with(slot, mount, current_inode) & 0xF000) != 0x4000) {
-        return Ext2DetailedLookupResult::NotDirectory;
+    if (length > 0 && length <= EXT2_PATH_MAX) {
+        let last_byte: usize = length - 1;
+        if (last_byte < EXT2_PATH_MAX &&
+            ext2_path_get(slot, last_byte) == 0x2F &&
+            (ext2_inode_mode_with(slot, mount, current_inode) & 0xF000) != 0x4000) {
+            return Ext2WalkOutcome::NotDirectory;
+        }
     }
-    return Ext2DetailedLookupResult::Found(current_inode);
-}
-
-fn ext2_lookup_path(mount: borrow &Ext2Mount, name: borrow []const u8)
-        -> Ext2LookupResult !{unsafe} {
-    let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result = ext2_lookup_path_detailed_with(slot, mount, 2, name);
-    ext2_slot_release(slot);
-    return ext2_lookup_result(result);
+    return Ext2WalkOutcome::Found(current_inode);
 }
 
 // GitHub issue #1087: a pointer of 0 is a hole, which reads as zeros, and
@@ -1765,7 +2015,6 @@ private inline fn ext2_resize_small_file_with(guard: borrow Ext2MutationGuard[&e
                                      EXT2_MAX_WRITE_ALLOCATIONS);
 }
 
-#[test_only]
 fn ext2_read_fast_symlink(mount: borrow &Ext2Mount, inode_number: usize,
                           destination: borrow []u8)
         -> Ext2SymlinkResult !{unsafe} {
@@ -1776,7 +2025,6 @@ fn ext2_read_fast_symlink(mount: borrow &Ext2Mount, inode_number: usize,
     return result;
 }
 
-#[test_only]
 private inline fn ext2_read_fast_symlink_with(slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount, inode_number: usize,
                           destination: borrow []u8)
@@ -1784,7 +2032,8 @@ private inline fn ext2_read_fast_symlink_with(slot: borrow Ext2Slot[0],
     match ext2_read_inode(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return Ext2SymlinkResult::Invalid; }
         Ext2InodeResult::Inode(inode) => {
-            if ((inode.mode & 0xF000) != 0xA000 || inode.size > 60 ||
+            if ((inode.mode & 0xF000) != 0xA000 ||
+                inode.size > EXT2_FAST_SYMLINK_MAX ||
                 inode.size > destination.len) {
                 return Ext2SymlinkResult::Invalid;
             }

@@ -16,3 +16,5 @@ inline fn user_elf_machine() -> u16 {
 // of its own for the four open flags from O_DIRECTORY on, so this is not a
 // matter of the word size.
 const LINUX_O_LARGEFILE: u32 = 0x20000;
+// O_NOFOLLOW, from Linux's arch/arm64/include/uapi/asm/fcntl.h.
+const LINUX_O_NOFOLLOW: usize = 0x8000;

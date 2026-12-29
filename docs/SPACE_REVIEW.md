@@ -152,6 +152,40 @@ starts. No pool, slot, header or allocation class changes. The riscv32 images
 were not measured, no stack watermark or timing was measured, and no board
 was run.
 
+## Symbolic link path lookup review (2026-12-29)
+
+#2627 adds the shared ext2 path walker, symlink following, readlinkat and
+the lstat/O_NOFOLLOW handling. The walker uses two 4096-byte path buffers
+in each `Ext2Scratch` slot, so `ext2_scratch` grows from 8192 to 40960
+bytes on both targets (+32768 bytes of static BSS). Against origin/main
+at e6f841bee, the test-root linked kernels change as follows:
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| --- | --- | --- | --- | --- |
+| text | 999732 | 1004472 | 4469740 | 4478056 |
+| data | 4984 | 4984 | 6032 | 6032 |
+| bss | 18493440 | 18526208 | 19107840 | 19132416 |
+| usable_ram_start | 0x412a0000 | 0x412a8000 | 0x1880000 | 0x1888000 |
+
+The production kernels change as follows:
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| --- | --- | --- | --- | --- |
+| text | 754252 | 759272 | 4223364 | 4231992 |
+| data | 3320 | 3320 | 4368 | 4368 |
+| bss | 18460672 | 18493440 | 19058688 | 19087360 |
+
+`ext2_scratch` is the only data/BSS symbol that changes size (8192 to
+40960 on both targets). QEMU production image bytes differ (761144 to
+765512 bytes), and RPi5 production image bytes differ (4231448 to
+4239312 bytes). RPi5 read-only data's `usb_provision_container` grows from
+3404462 to 3407953 bytes because the fixture image gains the /lib symlinks
+and the ext2-eq script changes; the QEMU test-root image similarly embeds
+the fixture. Both usable RAM starts move by 0x8000 (32 KiB), which the
+memory-map check accepts with its rendered allocator expectations. The
+workload, pool and allocation classes are otherwise unchanged; no stack
+watermark or runtime timing was measured.
+
 ## Current baseline
 
 Address-space backing publication now takes the retained process owner in

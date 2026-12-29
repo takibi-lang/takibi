@@ -159,9 +159,12 @@ fn kernel_exec_resolve_ext2_name_at(mount: borrow &Ext2Mount, name: borrow []con
                                     metadata: [u8; EXEC_METADATA_SIZE..])
         -> ExecResolveResult !{unsafe} borrows(metadata -> metadata) {
     match ext2_lookup_path(mount, name) {
-        Ext2LookupResult::Invalid => { return ExecResolveResult::Unreadable; }
-        Ext2LookupResult::NotFound => { return ExecResolveResult::NotFound; }
-        Ext2LookupResult::Found(inode) => {
+        Ext2PathResult::Invalid => { return ExecResolveResult::Unreadable; }
+        Ext2PathResult::NotDirectory => { return ExecResolveResult::NotFound; }
+        Ext2PathResult::NotFound => { return ExecResolveResult::NotFound; }
+        Ext2PathResult::Loop => { return ExecResolveResult::Unreadable; }
+        Ext2PathResult::TooLong => { return ExecResolveResult::Unreadable; }
+        Ext2PathResult::Found(inode) => {
             return kernel_exec_resolve_ext2_inode_at(mount, inode, metadata);
         }
     }
@@ -327,9 +330,12 @@ fn kernel_exec_resolve_ext2_exec(mount: borrow &Ext2Mount,
 fn kernel_exec_primary_is_busybox_extras(mount: borrow &Ext2Mount, inode: usize)
         -> bool !{unsafe} {
     match ext2_lookup_path(mount, bs"bin/busybox-extras") {
-        Ext2LookupResult::Invalid => { return false; }
-        Ext2LookupResult::NotFound => { return false; }
-        Ext2LookupResult::Found(found) => { return found == inode; }
+        Ext2PathResult::Invalid => { return false; }
+        Ext2PathResult::NotDirectory => { return false; }
+        Ext2PathResult::NotFound => { return false; }
+        Ext2PathResult::Loop => { return false; }
+        Ext2PathResult::TooLong => { return false; }
+        Ext2PathResult::Found(found) => { return found == inode; }
     }
 }
 

@@ -88,6 +88,7 @@ const ENOSPC_RC: usize = 0xFFFFFFFFFFFFFFE4;
 const ENOENT_RC: usize = 0xFFFFFFFFFFFFFFFE;
 const EEXIST_RC: usize = 0xFFFFFFFFFFFFFFEF;
 const EISDIR_RC: usize = 0xFFFFFFFFFFFFFFEB;
+const ELOOP_RC: usize = 0xFFFFFFFFFFFFFFD8;
 // openat flags (GitHub issue #967): O_CREAT is 0x40, O_EXCL 0x80.
 const O_CREAT_RDONLY: usize = 0x40;
 const O_CREAT_WRONLY: usize = 0x41;
@@ -259,7 +260,35 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), unsafe { svc5(21, hello_path, 8, 0, 0, 0) } != EINVAL_RC);
     fail_if(src_loc(), unsafe { svc5(48, 0xFFFFFFFFFFFFFF9C, hello_path, 1, 0, 0) } != EACCES_RC);
     fail_if(src_loc(), unsafe { svc5(439, 0xFFFFFFFFFFFFFF9C, hello_path, 1, 0x200, 0) } != EACCES_RC);
-    fail_if(src_loc(), unsafe { svc5(439, 0xFFFFFFFFFFFFFF9C, hello_path, 0, 0x100, 0) } != EINVAL_RC);
+    fail_if(src_loc(), unsafe { svc5(439, 0xFFFFFFFFFFFFFF9C, hello_path, 0, 0x100, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(439, 0xFFFFFFFFFFFFFF9C, hello_path, 0, 0x1000, 0) } != EINVAL_RC);
+    let latest_path: usize = "/latest" as *u8 as usize;
+    fail_if(src_loc(), unsafe { svc5(439, 0xFFFFFFFFFFFFFF9C, latest_path, 0, 0x100, 0) } != 0);
+    fail_if(src_loc(), el0_openat(0xFFFFFFFFFFFFFF9C, bs"/latest\0", 0x8000, 0) != ELOOP_RC);
+    let link_fd: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs"/lib/symlink-file\0", 0, 0);
+    fail_if(src_loc(), link_fd >= 64);
+    fail_if(src_loc(), svc5_plain(57, link_fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), el0_openat(0xFFFFFFFFFFFFFF9C, bs"/lib/dangling\0", 0, 0) != ENOENT_RC);
+    fail_if(src_loc(), el0_openat(0xFFFFFFFFFFFFFF9C, bs"/lib/loop-a\0", 0, 0) != ELOOP_RC);
+    let mut link_out: [u8; 32];
+    for index: usize in 0..<32 { link_out[index] = 0xA5; }
+    fail_if(src_loc(), unsafe { svc5(78, 0xFFFFFFFFFFFFFF9C,
+        "/lib/symlink-file" as *u8 as usize, link_out as *u8 as usize, 32, 0) } != 12);
+    fail_if(src_loc(), link_out[0] != 0x2E || link_out[1] != 0x2E ||
+        link_out[2] != 0x2F || link_out[3] != 0x68);
+    fail_if(src_loc(), unsafe { svc5(78, 0xFFFFFFFFFFFFFF9C,
+        "/lib/dangling" as *u8 as usize, link_out as *u8 as usize, 32, 0) } != 7);
+    let mut link_stat: [u8; 128];
+    for index: usize in 0..<128 { link_stat[index] = 0; }
+    fail_if(src_loc(), unsafe { svc5(79, 0xFFFFFFFFFFFFFF9C,
+        "/latest" as *u8 as usize, link_stat as *u8 as usize, 0x100, 0) } != 0);
+    let link_base: *u8 = link_stat as *u8;
+    fail_if(src_loc(), (payload_read_u64(link_base, 16) & 0xF000) != 0xA000);
+    fail_if(src_loc(), payload_read_u64(link_base, 48) != 9);
+    fail_if(src_loc(), unsafe { svc5(79, 0xFFFFFFFFFFFFFF9C,
+        "/latest" as *u8 as usize, link_stat as *u8 as usize, 0, 0) } != 0);
+    fail_if(src_loc(), (payload_read_u64(link_base, 16) & 0xF000) != 0x8000);
+    fail_if(src_loc(), payload_read_u64(link_base, 48) != 16);
     let etc_fd: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs"/etc\0", 0, 0);
     let hello_fd: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs"/hello.txt\0", 0, 0);
     let relative_program: usize = "not-a-program" as *u8 as usize;
