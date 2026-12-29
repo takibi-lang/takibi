@@ -27,6 +27,7 @@ use "kernel/init/secondary_boot.tkb";
 use "kernel/kernel/idle.tkb";
 use "kernel/kernel/tick.tkb";
 use "kernel/kernel/random.tkb";
+use "kernel/lib/wall_clock.tkb";
 
 // GitHub issue #445: which core is asking, as a callable function.
 //
@@ -249,6 +250,10 @@ private noinline fn rpi5_boot_memory_apply() !{logs, unsafe} {
 // Everything main() did before its first test fixture, for both roots.
 fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
     kernel_boot_prologue(phase);
+
+    // GitHub issue #2656: the RPi5 clock source is a separate check (#2651),
+    // so this platform keeps the fixed fallback epoch.
+    wall_clock_set_epoch(WALL_CLOCK_EPOCH);
 
     // The firmware-resolved DTB is part of the arm64 boot contract on this
     // platform. Memory discovery failing means that contract is broken; do

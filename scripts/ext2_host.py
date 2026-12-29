@@ -1115,7 +1115,7 @@ def run_holes():
                 "Linux's bytes and i_blocks (#1087)", cases=len(lines))
 
 
-WALL_CLOCK_EPOCH = 1700000000   # kernel/lib/wall_clock.tkb
+WALL_CLOCK_EPOCH = 1700000000   # kernel/lib/wall_clock.tkb fallback epoch
 TIMES_SPACING = 0.012           # past the tick host Linux stamps files with
 TIMES_OPS = (
     f"mkdir {ROOT}/d", f"trunc {ROOT}/f", f"pwrite {ROOT}/f 0 1000 1",

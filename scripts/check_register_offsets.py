@@ -110,6 +110,9 @@ SOURCES = {
     "bcm2835-mailbox": ("linux", "drivers/mailbox/bcm2835-mailbox.c at "
                         + LINUX + " (MAIL0_RD, MAIL0_STA, MAIL1_WRT, "
                         "MAIL1_STA)"),
+    # GitHub issue #2656: the QEMU virt PL031 RTC's data register.
+    "pl031": ("spec", "ARM PrimeCell Real Time Clock (PL031) TRM and QEMU "
+              "hw/rtc/pl031.c: RTCDR data register at 0x000"),
 }
 
 # struct -> {field: (offset, element count or None for a scalar, source)}
@@ -197,6 +200,7 @@ TABLES = {
         "queue_device_high": 0xA4,
     }.items()},
     "Rpi5SystemTimerRegs": {"clo": (0x04, None, "bcm2835-timer")},
+    "Pl031Regs": {"dr": (0x00, None, "pl031")},
     "Rp1GemRegs": {name: (offset, None, "gem") for name, offset in {
         "ncr": 0x00, "ncfgr": 0x04, "nsr": 0x08, "ur": 0x0C, "dmacfg": 0x10,
         "tsr": 0x14, "rbqp": 0x18, "tbqp": 0x1C, "rsr": 0x20, "isr": 0x24,

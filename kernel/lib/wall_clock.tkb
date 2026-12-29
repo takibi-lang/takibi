@@ -1,27 +1,52 @@
 use "kernel/lib/atomic_word.tkb";
 
 // The wall clock in whole seconds, for the times a file system keeps
-// (GitHub issue #2165). There is no RTC, so the epoch is a constant and only
-// the time since boot is measured (#1166).
+// (GitHub issue #2165). The epoch is read once at boot from the platform's
+// RTC when it has one (GitHub issue #2656); a machine without one keeps the
+// fixed epoch below. Only the time since boot is measured (#1166).
 //
-// Current limitations (2026-12-24):
+// Current limitations (2026-12-29):
 // - NOTHING HERE READS THE COUNTER. The word is as late as its last note: at
 //   most a tick, which notes on every CPU (kernel/kernel/tick.tkb).
-// - THE CLOCK CANNOT BE SET. Every boot starts again at the epoch, so a file
-//   written in an earlier boot can carry a later time than now.
+// - THE CLOCK CANNOT BE SET. Every boot starts again at the boot epoch, so a
+//   file written in an earlier boot can carry a later time than now.
+// - THE EPOCH IS WRITTEN ONCE DURING BOOT. The boot core sets it before
+//   secondaries start; a later setter would race with readers. Setting the
+//   clock at run time is a later step of GitHub issue #2656.
 const WALL_CLOCK_EPOCH: u64 = 1700000000;
+
+// Seconds since 1970 at boot. Initialised to the fallback; a platform with an
+// RTC replaces it during boot. One AtomicWord because every CPU reads it after
+// the boot write.
+private let mut wall_clock_epoch: AtomicWord =
+    atomic_word_initial(WALL_CLOCK_EPOCH as usize);
 
 // Seconds of uptime last noted. A reader takes this word and not the counter,
 // as Linux's file times take the time of the last tick; a program that is
 // not a kernel sets it by hand (linux_user/ext2_host).
 private let mut wall_clock_uptime: AtomicWord;
 
+// Set the epoch once during boot, before any secondary or process exists.
+fn wall_clock_set_epoch(seconds: u64) {
+    if (seconds > 0xFFFFFFFF) {
+        atomic_word_store(&wall_clock_epoch, 0xFFFFFFFF as usize);
+    } else {
+        atomic_word_store(&wall_clock_epoch, seconds as usize);
+    }
+}
+
+// The boot epoch in seconds since 1970.
+fn wall_clock_epoch_seconds() -> u64 {
+    return atomic_word_load(&wall_clock_epoch) as u64;
+}
+
 // Note that UPTIME_SECONDS have passed. Never moves back, so CPUs may note in
 // any order. Every timer tick notes, and so does each read of
 // CLOCK_REALTIME: a file changed after a program read the clock never
 // carries an earlier second than the one it read.
 fn wall_clock_note(uptime_seconds: u64) {
-    if (uptime_seconds > 0xFFFFFFFF - WALL_CLOCK_EPOCH) { return; }
+    let epoch: u64 = wall_clock_epoch_seconds();
+    if (uptime_seconds > 0xFFFFFFFF - epoch) { return; }
     let seconds: usize = uptime_seconds as usize;
     let mut seen: usize = atomic_word_load(&wall_clock_uptime);
     while (seen < seconds) {
@@ -34,7 +59,8 @@ fn wall_clock_note(uptime_seconds: u64) {
 
 // Seconds since 1970, in the 32 bits an ext2 inode has for a time.
 fn wall_clock_seconds() -> u32 {
+    let epoch: u64 = wall_clock_epoch_seconds();
     let uptime: u64 = atomic_word_load(&wall_clock_uptime) as u64;
-    if (uptime > 0xFFFFFFFF - WALL_CLOCK_EPOCH) { return 0xFFFFFFFF; }
-    return (WALL_CLOCK_EPOCH + uptime) as u32;
+    if (uptime > 0xFFFFFFFF - epoch) { return 0xFFFFFFFF; }
+    return (epoch + uptime) as u32;
 }

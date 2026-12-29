@@ -703,14 +703,11 @@ ref	kernel/net/tcp.tkb	net_tx_keep_slot	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	net_tx_keep_slot	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp_isn.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/platform/qemu/boot.tkb	NetInitResult	type	kernel/drivers/net/virtio_net.tkb
-ref	kernel/platform/qemu/boot.tkb	QemuBootDevicesResult	type	kernel/platform/qemu/device_map.tkb
 ref	kernel/platform/qemu/boot.tkb	net_init	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/boot.tkb	net_shutdown	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/boot.tkb	platform_irq_init	fn	kernel/platform/qemu/intc.tkb
-ref	kernel/platform/qemu/boot.tkb	qemu_boot_devices_apply_dtb	fn	kernel/platform/qemu/device_map.tkb
 ref	kernel/platform/qemu/boot.tkb	qemu_gicc_base	global	kernel/platform/qemu/intc.tkb
 ref	kernel/platform/qemu/boot.tkb	qemu_gicd_base	global	kernel/platform/qemu/intc.tkb
-ref	kernel/platform/qemu/boot.tkb	qemu_psci_use_hvc	global	kernel/platform/qemu/device_map.tkb
 ref	kernel/platform/qemu/boot.tkb	qemu_timer_gic_intid	global	kernel/platform/qemu/timer_irq.tkb
 ref	kernel/platform/qemu/boot.tkb	qemu_uart_gic_intid	global	kernel/platform/qemu/intc.tkb
 ref	kernel/platform/qemu/boot.tkb	uart_base	global	kernel/platform/qemu/uart.tkb

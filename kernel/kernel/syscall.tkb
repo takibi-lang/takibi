@@ -13515,12 +13515,13 @@ private noinline fn syscall_clock_gettime(current_authority: borrow ProcessCurre
     match user_range_check_write(current_authority, tp, 16) {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
-            // GitHub issue #1166: CLOCK_REALTIME is the fixed epoch
+            // GitHub issue #1166: CLOCK_REALTIME is the boot epoch
             // plus CLOCK_MONOTONIC, so it advances as Linux's does. It
             // used to be the epoch alone, and stress-ng's
             // stress_yield_sleep_ms -- sleep 1 ms until the realtime
-            // clock has moved 1 ms -- slept forever. There is no RTC,
-            // so the epoch is still the fixed WALL_CLOCK_EPOCH (2023-11-14).
+            // clock has moved 1 ms -- slept forever. GitHub issue #2656:
+            // the epoch is read from the PL031 RTC at boot on QEMU, with
+            // the fixed WALL_CLOCK_EPOCH (2023-11-14) fallback elsewhere.
             if (which_clock != 0 && which_clock != 1) {
                 return LINUX_EINVAL;
             }
@@ -13534,7 +13535,7 @@ private noinline fn syscall_clock_gettime(current_authority: borrow ProcessCurre
             let nanos: u64 = (remainder * 1000000000) / frequency;
             if (which_clock == 0) {
                 wall_clock_note(whole);
-                match u64_checked_add(whole, WALL_CLOCK_EPOCH) {
+                match u64_checked_add(whole, wall_clock_epoch_seconds()) {
                     CheckedU64::Overflow => {
                         return LINUX_EINVAL;
                     }
@@ -15615,8 +15616,9 @@ private fn syscall_futex_deadline_at(current: borrow ProcessCurrent[process, Pro
             if (read_ok == false || nanoseconds >= 1000000000) { return SyscallPpollDeadline::Invalid; }
             let mut whole: u64 = seconds;
             if (realtime) {
-                if (whole < WALL_CLOCK_EPOCH) { return SyscallPpollDeadline::At((1, false)); }
-                whole = whole - WALL_CLOCK_EPOCH;
+                let epoch: u64 = wall_clock_epoch_seconds();
+                if (whole < epoch) { return SyscallPpollDeadline::At((1, false)); }
+                whole = whole - epoch;
             }
             match syscall_timespec_ticks(whole, nanoseconds) {
                 CheckedU64::Overflow => { return SyscallPpollDeadline::Invalid; }
