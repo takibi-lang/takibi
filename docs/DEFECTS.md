@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3149 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3159 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 437 |
+| class `worker-slip` (a slip in a worker's own procedure) | 442 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 172 |
 
@@ -80,10 +80,10 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 669 |
-| kernel | 798 |
+| kernel | 800 |
 | linux_user | 26 |
 | model | 55 |
-| test | 574 |
+| test | 577 |
 | tooling | 683 |
 | docs | 110 |
 | hardware | 14 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 77 |
 | compiler-lint | 38 |
 | runtime-check | 11 |
-| test | 894 |
+| test | 897 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1807 |
+| review | 1809 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 33 |
 | model check | 70 |
 | build check | 871 |
-| test | 755 |
+| test | 760 |
 | none | 669 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 416 | 249 | 8 | 12 | 173 | 309 | 34 | 6 | 11 | 0 | 0 | 1218 |
+| 2026-12 | 416 | 251 | 8 | 12 | 176 | 309 | 34 | 6 | 11 | 0 | 0 | 1223 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 281 | 19 | 27 | 852 | 1 | 1218 |
+| 2026-12 | 14 | 22 | 2 | 284 | 19 | 27 | 854 | 1 | 1223 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 301 | 22 | 13 | 321 | 376 | 185 | 1218 |
+| 2026-12 | 301 | 22 | 13 | 321 | 381 | 185 | 1223 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1232,3 +1232,13 @@ every total and trend below leaves them out.
 | D6596 | 2026-12-29 | worker-slip | the first implementation of the boot epoch had no floor, did not subtract the uptime and left shells and canaries on the fixed lane date; the subtraction added for it still has no effect at boot | none | #2656 |
 | D6597 | 2026-12-29 | kernel | getppid answered a literal 0 instead of reading the parent link, so BusyBox timeout never stopped its command and reported success | test | #2260 |
 | D6598 | 2026-12-29 | docs | the wait4 row of the syscall table said that an orphan is not handed to init as on Linux, although Linux does hand it to init | none | #2260 |
+| D6599 | 2026-12-29 | kernel | stat of an ext2 symbolic link reported an executable regular file of size 0, a special case left from before the BusyBox applets were hard links | test | #2627 |
+| D6600 | 2026-12-29 | kernel | the dispatcher dropped the flags argument of newfstatat, so AT_SYMLINK_NOFOLLOW had no effect | test | #2627 |
+| D6601 | 2026-12-29 | test | the host oracle of ext2_eq ran other BusyBox entry points than the guest, so error messages differed | test | #2627 |
+| D6602 | 2026-12-29 | worker-slip | new ext2_eq rows used cd in the guest, which chdir refuses | test | #2627 |
+| D6603 | 2026-12-29 | worker-slip | the planted ext2_eq tree at the top of the image changed the root listing that the ash view compares | test | #2627 |
+| D6604 | 2026-12-29 | worker-slip | fixtures.expected listed the symbolic link and read-directory lines in the other order than the script runs them | test | #2627 |
+| D6605 | 2026-12-29 | worker-slip | ext2_host took the new root of ext2_eq, although its own fixture image has no such parent | test | #2627 |
+| D6606 | 2026-12-29 | worker-slip | ext2_host had no host form for the new lookup-only rows of ops.eq | test | #2627 |
+| D6607 | 2026-12-29 | test | the image replay of ext2_eq assumed a root of one component whose parents exist | test | #2627 |
+| D6608 | 2026-12-29 | test | the host oracle of ext2_eq executed the aarch64 BusyBox file directly, which works only where binfmt_misc is registered | test | #2627 |
