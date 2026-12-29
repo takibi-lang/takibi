@@ -21,24 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-<<<<<<< HEAD
-<<<<<<< HEAD
-| `audit` | 3212 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
-=======
-=======
->>>>>>> 900511311 (Defect ledger D6890: a land beside other worktrees' first builds (Refs #2802, #2816))
-<<<<<<< HEAD
-| `audit` | 3194 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
-=======
-| `audit` | 3195 | 2026-10-12 .. 2026-12-28 | a row of a session audit's defect table (complete from 2026-10-11) |
->>>>>>> f89d2c88d (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
-<<<<<<< HEAD
->>>>>>> 12100deff (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
-=======
-=======
-| `audit` | 3145 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
->>>>>>> 2fdb8b182 (Defect ledger D6890: a land beside other worktrees' first builds (Refs #2802, #2816))
->>>>>>> 900511311 (Defect ledger D6890: a land beside other worktrees' first builds (Refs #2802, #2816))
+| `audit` | 3219 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -86,15 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-<<<<<<< HEAD
-| class `worker-slip` (a slip in a worker's own procedure) | 467 |
-=======
-<<<<<<< HEAD
-| class `worker-slip` (a slip in a worker's own procedure) | 460 |
-=======
-| class `worker-slip` (a slip in a worker's own procedure) | 436 |
->>>>>>> 2fdb8b182 (Defect ledger D6890: a land beside other worktrees' first builds (Refs #2802, #2816))
->>>>>>> 900511311 (Defect ledger D6890: a land beside other worktrees' first builds (Refs #2802, #2816))
+| class `worker-slip` (a slip in a worker's own procedure) | 472 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
@@ -108,15 +83,9 @@ every total and trend below leaves them out.
 | kernel | 805 |
 | linux_user | 27 |
 | model | 55 |
-<<<<<<< HEAD
 | test | 583 |
-| tooling | 691 |
-| docs | 114 |
-=======
-| test | 579 |
 | tooling | 693 |
-| docs | 111 |
->>>>>>> 12100deff (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
+| docs | 114 |
 | hardware | 14 |
 | other | 36 |
 | worker-slip | 0 |
@@ -129,17 +98,10 @@ every total and trend below leaves them out.
 | type-error | 78 |
 | compiler-lint | 39 |
 | runtime-check | 11 |
-<<<<<<< HEAD
-| test | 904 |
+| test | 905 |
 | qemu | 65 |
 | hardware | 63 |
-| review | 1826 |
-=======
-| test | 902 |
-| qemu | 65 |
-| hardware | 63 |
-| review | 1819 |
->>>>>>> 12100deff (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
+| review | 1827 |
 | design | 11 |
 
 ### Prevention rung
@@ -149,14 +111,9 @@ every total and trend below leaves them out.
 | type system | 570 |
 | compiler lint | 33 |
 | model check | 70 |
-<<<<<<< HEAD
-| build check | 881 |
+| build check | 882 |
 | test | 765 |
-=======
-| build check | 880 |
-| test | 758 |
->>>>>>> 12100deff (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
-| none | 678 |
+| none | 679 |
 
 ## Trends by month (counted rows)
 
@@ -169,11 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-<<<<<<< HEAD
-| 2026-12 | 419 | 256 | 9 | 12 | 182 | 317 | 38 | 6 | 11 | 0 | 0 | 1250 |
-=======
-| 2026-12 | 419 | 252 | 9 | 12 | 178 | 319 | 35 | 6 | 11 | 0 | 0 | 1241 |
->>>>>>> 12100deff (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
+| 2026-12 | 419 | 256 | 9 | 12 | 182 | 319 | 38 | 6 | 11 | 0 | 0 | 1252 |
 
 ### Found by
 
@@ -184,11 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-<<<<<<< HEAD
-| 2026-12 | 15 | 23 | 2 | 291 | 20 | 27 | 871 | 1 | 1250 |
-=======
-| 2026-12 | 15 | 23 | 2 | 289 | 20 | 27 | 864 | 1 | 1241 |
->>>>>>> 12100deff (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
+| 2026-12 | 15 | 23 | 2 | 292 | 20 | 27 | 872 | 1 | 1252 |
 
 ### Prevention rung
 
@@ -199,11 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-<<<<<<< HEAD
-| 2026-12 | 304 | 22 | 13 | 331 | 386 | 194 | 1250 |
-=======
-| 2026-12 | 303 | 22 | 13 | 330 | 379 | 194 | 1241 |
->>>>>>> 12100deff (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
+| 2026-12 | 304 | 22 | 13 | 332 | 386 | 195 | 1252 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1320,7 +1265,6 @@ every total and trend below leaves them out.
 | D6482 | 2026-12-28 | tooling | five kernel files listed in KERNEL_UNUSED_NO_FUNCTIONS defined functions, so the unused-function check never judged them | build check | #2810 |
 | D6580 | 2026-12-28 | tooling | the use-closure facts took no notice of a function declared without a body, so a call of it was reported as a missing use of each file that implements it, and each platform needed its own inventory row | test | #2799,#2811 |
 | D6581 | 2026-12-28 | tooling | the use-closure facts did not read the signature of a function declared without a body, so a type that it named from outside the closure of its file was not listed | test | #2799,#2811 |
-<<<<<<< HEAD
 | D6582 | 2026-12-28 | kernel | a page walk in a running kernel lent the allocator tables with place_borrow under a guard taken without the lock; a place_borrow takes the table out of its place, so a page_free on another CPU found none and dropped the page, and some boots ended one kernel stack run short | type system | #2816 |
 | D6583 | 2026-12-28 | worker-slip | a boot loop copied the capture of the previous boot when its run never booted, so a run without a boot read as a passing one | none | #2816 |
 | D6584 | 2026-12-28 | worker-slip | the first fix was committed before kernelbuild ran, and its test was over the test-only text ceiling | build check | #2816 |
@@ -1333,8 +1277,6 @@ every total and trend below leaves them out.
 | D6591 | 2026-12-28 | tooling | allcheck did not build the AMD64 entry image of test/amd64_entry_image; only make allbuild did, and a land runs allcheck, so a commit that broke the image could be published | build check | #2781,#2698 |
 | D6592 | 2026-12-28 | worker-slip | a dry run (make -n) of the aggregate targets ran their recipe lines, since GNU make executes a recipe line that names MAKE even under -n; no build or lane ran | none | #2781 |
 | D6593 | 2026-12-28 | worker-slip | the coordinator started a land while three workers ran heavy gates; the allcheck spent 16660 lane CPU seconds against 15000 and was refused (the second time, after D6261) | none | #2802 |
-<<<<<<< HEAD
-<<<<<<< HEAD
 | D6594 | 2026-12-29 | docs | the first pass of the BusyBox survey listed no gap for personality(2), so linux32 and linux64, both class A, had no issue for their failure | build check | #2625,#2853 |
 | D6595 | 2026-12-29 | worker-slip | the first draft of scripts/qemu.sh gave QEMU another RTC date and no clock=vm instead of the default that the issue states | test | #2656 |
 | D6596 | 2026-12-29 | worker-slip | the first implementation of the boot epoch had no floor, did not subtract the uptime and left shells and canaries on the fixed lane date; the subtraction added for it still has no effect at boot | none | #2656 |
@@ -1353,23 +1295,10 @@ every total and trend below leaves them out.
 | D6609 | 2026-12-29 | docs | the getdents64 row of kernel/SYSCALLS.md listed only profile and security under /proc/takibi, which lists six names | build check | #2394 |
 | D6610 | 2026-12-29 | kernel | /proc/stat reported the fixed fallback epoch as btime while the wall clock took its boot epoch from the RTC | type system | #2394 |
 | D6611 | 2026-12-29 | test | the ash view compared the used-block count of df, which changes with any content of the disk image | test | #2394 |
-=======
-=======
->>>>>>> 900511311 (Defect ledger D6890: a land beside other worktrees' first builds (Refs #2802, #2816))
-=======
-| D6620 | 2026-12-28 | compiler | the initialization analysis counted every modifying AtomicWord operation, and the built-ins that only compute a value, as a write to anything, so a call with one dropped link certificates about memory it does not touch | test | #2577 |
-| D6621 | 2026-12-28 | compiler | the initialization analysis took a cast of a stored number or pointer as naming the field that holds it, so a write through the cast kept link certificates and padding facts about the storage that it reaches | test | #2577 |
-| D6622 | 2026-12-28 | worker-slip | a new compiler test reused a fixture that has a plain mutable global, which only the older listed tests may have | build check | #2577 |
-| D6623 | 2026-12-28 | worker-slip | new match arms of the compiler answered for forms that they did not name, so compiler-matches refused the counts | build check | #2577 |
-| D6640 | 2026-12-28 | tooling | allcheck did not build the AMD64 entry image of test/amd64_entry_image; only make allbuild did, and a land runs allcheck, so a commit that broke the image could be published | build check | #2781,#2698 |
-| D6641 | 2026-12-28 | worker-slip | a dry run (make -n) of the aggregate targets ran their recipe lines, since GNU make executes a recipe line that names MAKE even under -n; no build or lane ran | none | #2781 |
-| D6700 | 2026-12-28 | tooling | two controls of check_ci_parts.py planted their change in the allbuild goal list of one branch, and the joined Makefile, where kernelbuild builds the AMD64 entry image, has no such line, so langcheck failed | build check | #2781 |
-| D6701 | 2026-12-28 | tooling | after the join both langcheck and kernelbuild built the AMD64 entry image, the second in a locked sub-make, so make allbuild with parallel jobs could write its object files from two processes at once | none | #2781 |
->>>>>>> f89d2c88d (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
-<<<<<<< HEAD
->>>>>>> 12100deff (Defect ledger D6700, D6701: two interactions of the join with the page walk branch (Refs #2781))
-=======
-=======
+| D6700 | 2026-12-29 | tooling | two controls of check_ci_parts.py planted their change in the allbuild goal list of one branch, and the joined Makefile, where kernelbuild builds the AMD64 entry image, has no such line, so langcheck failed | build check | #2781 |
+| D6701 | 2026-12-29 | tooling | after the join both langcheck and kernelbuild built the AMD64 entry image, the second in a locked sub-make, so make allbuild with parallel jobs could write its object files from two processes at once | none | #2781 |
+| D6702 | 2026-12-29 | worker-slip | a replayed commit lost 244 lines of tests from main: rerere staged an earlier resolution and git checkout --theirs then took the whole file of the picked commit | none | #2781 |
+| D6703 | 2026-12-29 | worker-slip | a ledger row cited a commit that a later rebase of the same session rewrote | build check | #2739 |
+| D6704 | 2026-12-29 | worker-slip | the replay driver compared its continue argument with the whole argument list and picked a commit again over a hand resolution | none | #51 |
+| D6705 | 2026-12-29 | worker-slip | a worker was assigned #2764 on 2026-12-29 although the unlanded branch join-nine-2 already held its closing commit (4ce8b93e6, 19801c6cc before the rebase) | none | #2764 |
 | D6890 | 2026-12-29 | worker-slip | a land ran its QEMU lanes while five worktrees created during the land made their first builds; the green allcheck of e6f841bee spent 14921 lane CPU seconds against 15000, and the rise from 13841 was first read as a cost of the page walk change of #2816, but the trees before and after spend the same CPU when booted one at a time | none | #2802 |
->>>>>>> 2fdb8b182 (Defect ledger D6890: a land beside other worktrees' first builds (Refs #2802, #2816))
->>>>>>> 900511311 (Defect ledger D6890: a land beside other worktrees' first builds (Refs #2802, #2816))
