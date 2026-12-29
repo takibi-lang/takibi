@@ -4109,3 +4109,8 @@ in their code and data bytes. No record, pool, allocation class or lifetime is
 added; the new state is one boot-written epoch word and the PL031 register
 window. Adopted. Slice 2 (clock_settime and clock_getres) and the RPi5 clock
 source (#2651) are not in this measurement.
+
+Follow-up commit 8c025e234 aligned scripts/qemu.sh's default RTC to
+base=2023-11-14T22:13:20,clock=vm (epoch 1700000000) and the QEMU test-root
+epoch range constant to 1700000000. scripts/space_delta.py against
+origin/main e6f841bee gives the same section and symbol table.

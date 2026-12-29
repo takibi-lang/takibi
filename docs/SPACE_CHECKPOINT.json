@@ -2,11 +2,11 @@
   "date": "2026-12-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e4d2b23a0d994f4994a661ce3d6e792e89ba97716d5889c824f49f7b096c9c5b",
-  "workload": "Linked QEMU and RPi5 test and production kernels compared with scripts/space_delta.py against origin/main e6f841bee; the boot DTB PL031 read and wall-clock epoch word are exercised by the QEMU test boot, and no allocation workload changes.",
+  "source_sha256": "4a54c58322367ac7f9c765f7ce6aeb8dd6f22fa740708e1d25def868814d4020",
+  "workload": "Linked QEMU and RPi5 test and production kernels compared with scripts/space_delta.py against origin/main e6f841bee, including the follow-up aligning the fixed QEMU RTC base to 2023-11-14T22:13:20,clock=vm (1700000000) and the QEMU test-root epoch range check; no allocation workload changes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured: QEMU test text +976 bytes and data +24 bytes, RPi5 test text +192 and data +16; production text +784 (QEMU) and +192 (RPi5), data +24 and +16. BSS and usable_ram_start are unchanged, no read-only data symbol changes size, and no pool, allocation class or lifetime is added.",
+  "assessment": "Measured: QEMU test text +976 bytes and data +24 bytes, RPi5 test text +192 and data +16; production text +784 (QEMU) and +192 (RPi5), data +24 and +16. BSS and usable_ram_start are unchanged, no read-only data symbol changes size, and no pool, allocation class or lifetime is added; the follow-up date alignment leaves every figure unchanged.",
   "next_trigger": "Slice 2 of #2656 (clock_settime and clock_getres), the RPi5 clock source (#2651), a new resource or lifetime, or a changed allocation workload."
 }
