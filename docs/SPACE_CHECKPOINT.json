@@ -2,8 +2,8 @@
   "date": "2026-12-28",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "efd88d0f05535f70830bd42b25c7de3089464840c807439a2ac4870a581b5cbf",
-  "workload": "The join of nine finished branches (#51), replayed on the branch that holds #2816, #2577 and #2781, measured against that branch's head d9aa64f3: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf, and the stack depth check of the arm64 and AMD64 objects. No workload was run and riscv32 image sizes were not measured. Rebound after a change of the root Makefile that only adds a prerequisite to kernelbuild; no linked image can change.",
+  "source_sha256": "62334d0c47f5b615a6e8385d94bf14e2e2c902ee819bf83c029dd9de5cb60d9e",
+  "workload": "The join of nine finished branches (#51), replayed on the branch that holds #2816, #2577 and #2781, measured against that branch's head d9aa64f3: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf, and the stack depth check of the arm64 and AMD64 objects. No workload was run and riscv32 image sizes were not measured. Rebound after a change of the root Makefile that only adds a prerequisite to kernelbuild; no linked image can change. Re-recorded after a rebase onto e6f841be: #2808 changes the compiler's rule for a dispatch role and no code that it writes, and the added prune-worktrees option changes the root Makefile and no image.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
