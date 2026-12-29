@@ -54,6 +54,7 @@ REVIEWED = {
     "check_lane_budget": "reads the Makefile and the lane timing receipts, no source scan",
     "check_model_jvm_pin": "reads a few fixed runner files; controls pass inline text",
     "check_ash_bin_inventory": "reads five fixed files, no tree walk",
+    "check_busybox_applet_table": "reads one TSV, one name list and one Markdown table, not sources; controls pass temp files",
     "check_wall_clock_bounds": "controls walk small synthetic trees; production runs once",
     "check_legacy_dma_rx_scope": "controls pass small synthetic source maps",
     "check_kernel_log_expectations": "controls call line_expectations on planted lines only",
