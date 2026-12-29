@@ -48,7 +48,11 @@ transcript is in the audit evidence.
 | Result on Takibi | Applets |
 | --- | --- |
 | worked | `vi`, `less`, `more`, `watch`, `nc -l`, `tail -f`, `yes`, `nologin`, `ps`, `pgrep`, `pidof`, `killall`, `pkill`, `killall5 -l`, `dmesg`, `uptime`, `date`, `ls`, `readlink /proc/self/exe`, `getty` (stopped by a signal), `sync`, `readahead` |
-| failed with a gap | `top` and `crond` (`chdir` to `/proc` or `/etc`, #2630); `free` and `df` (`/proc/meminfo`, `/proc/mounts`, #2394); `nc` connect (`bind` port 0, #2170, then `connect`, #2380); `nslookup` (`socket` `SOCK_DGRAM`, #2633); `wget`, `sendmail` and `pscan` (`connect`, #2380); `ln` and `ln -s` (#2628); `inotifyd` (#2718); `fallocate` (#2654); `nice` (`setpriority`, #2606); `chroot` (#2641) |
+| failed with a gap | `top` and `crond` (`chdir` to `/proc` or `/etc`, #2630); `nc` connect (`bind` port 0, #2170, then `connect`, #2380); `nslookup` (`socket` `SOCK_DGRAM`, #2633); `wget`, `sendmail` and `pscan` (`connect`, #2380); `ln` and `ln -s` (#2628); `inotifyd` (#2718); `fallocate` (#2654); `nice` (`setpriority`, #2606); `chroot` (#2641) |
+
+`free` and `df` also failed in that run, for want of `/proc/meminfo` and
+`/proc/mounts`. Both files were added on 2026-12-29, and the ash transcript
+under `kernel/tests/common/ash/` runs `free`, `mount` and `df`.
 
 ## Class A gaps and their issues
 
@@ -56,7 +60,6 @@ transcript is in the audit evidence.
 | --- | --- | --- |
 | `fchownat`, `fchown` | `chown`, `chgrp`, `cp -a`, `tar x`, `dos2unix`, `unix2dos` | #2632, #2376 |
 | `linkat`, `symlinkat` | `ln`, `link`, `cp -a` | #2628 |
-| Symbolic-link path lookup and `readlinkat` on ext2 | `readlink`, `realpath`, `ls`, `tree`, `cp`, `tar`, `dos2unix`, `unix2dos` | #2627 |
 | Symbolic links longer than 60 bytes | symbolic-link applets | #539 |
 | `mknodat` and FIFO behavior | `mkfifo`, `mknod` | #2121 |
 | `connect`, `getsockname` | `nc`, `wget`, `sendmail`, `pscan`, `whois` | #2380 |
@@ -73,11 +76,9 @@ transcript is in the audit evidence.
 | `truncate`/`ftruncate` to a length other than 0; `dd seek=` | `truncate`, `dd` | #2631 |
 | Large file writes past the singly-indirect range | `cp` (512 KiB) and other writers | #1099 |
 | A working directory other than `/` (`chdir`, `cd`) | `ash`, `top`, `crond` | #2630 |
-| `/proc/meminfo` and `/proc/mounts` | `free`, `df` | #2394 |
 | Release of large files, symbolic links and grown directories | `rm`, `unlink`, `rmdir` | #2629 |
 | File-system permission checks and the login/privilege survey | `chmod`, `chown`, `chgrp`, `install`, `touch`, `su`, `passwd`, `chpasswd`, `adduser`, `addgroup`, `deluser`, `delgroup` | #2266, #2690 |
-| The real date (`CLOCK_REALTIME` fixed epoch) | `date` | #2656 |
-| `getppid` always 0 (`timeout` never stops its command) | `timeout` | #2260 |
+| Setting the clock; the real date on the Raspberry Pi 5 | `date` | #2656, #2651 |
 
 Every class A gap in this table names an issue. #2853 was filed while turning
 the survey into this table; the other issues already existed.

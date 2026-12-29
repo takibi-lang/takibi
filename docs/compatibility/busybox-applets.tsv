@@ -49,12 +49,12 @@ deallocvt	C	no virtual console allocation	-	-	-
 delgroup	A	must work	#2266 #2690	delgroup testgrp	exit_group geteuid getgid getuid rt_sigprocmask set_tid_address setgid setuid write
 deluser	A	must work	#2266 #2690	deluser testuser	exit_group geteuid getgid getuid rt_sigprocmask set_tid_address setgid setuid write
 depmod	C	no kernel modules	-	-	-
-df	A	must work	#2394	df	brk close exit_group getgid getuid ioctl mmap munmap openat read rt_sigprocmask set_tid_address setgid setuid statfs writev
+df	A	must work		df	brk close exit_group getgid getuid ioctl mmap munmap openat read rt_sigprocmask set_tid_address setgid setuid statfs writev
 diff	A	must work	-	diff hello.txt hello.txt	brk exit_group getgid getuid mmap newfstatat rt_sigprocmask set_tid_address setgid setuid
 dirname	A	must work	-	dirname /a/b.txt	exit_group getgid getuid ioctl rt_sigprocmask set_tid_address setgid setuid writev
 dmesg	A	must work	-	dmesg	brk exit_group getgid getuid mmap rt_sigprocmask set_tid_address setgid setuid syslog write
 dnsdomainname	A	must work	-	dnsdomainname	brk close exit_group fcntl getgid getuid ioctl mmap openat read rt_sigprocmask set_tid_address setgid setuid uname writev
-dos2unix	A	must work	#2632 #2376 #2627	dos2unix unix.txt	brk clock_gettime close exit_group fchmod fchown fstat getgid getuid ioctl mmap munmap openat read readlinkat renameat rt_sigprocmask set_tid_address setgid setuid writev
+dos2unix	A	must work	#2632 #2376	dos2unix unix.txt	brk clock_gettime close exit_group fchmod fchown fstat getgid getuid ioctl mmap munmap openat read readlinkat renameat rt_sigprocmask set_tid_address setgid setuid writev
 du	A	must work	-	du hello.txt	brk exit_group getgid getuid ioctl mmap newfstatat rt_sigprocmask set_tid_address setgid setuid writev
 dumpkmap	C	no console keyboard map	-	-	-
 echo	A	must work	-	echo hi	brk exit_group getgid getuid mmap munmap rt_sigprocmask set_tid_address setgid setuid write
@@ -77,7 +77,7 @@ find	A	must work	-	find . -name hello.txt	brk close exit_group fcntl getdents64 
 findfs	B	file systems and block devices as files	#2851	findfs LABEL=x	brk close exit_group fcntl getdents64 getgid getuid mmap munmap newfstatat openat set_tid_address
 flock	A	must work	#2652	flock -n out.lock -c true	brk clone close execve exit_group fcntl flock getgid getuid lseek mmap munmap openat read rt_sigprocmask set_tid_address setgid setuid
 fold	A	must work	-	fold -w 5 hello.txt	brk close exit_group getgid getuid ioctl mmap munmap openat read rt_sigprocmask set_tid_address setgid setuid writev
-free	A	must work	#2394	free	brk close exit_group getgid getuid ioctl lseek mmap munmap openat read rt_sigprocmask set_tid_address setgid setuid sysinfo writev
+free	A	must work		free	brk close exit_group getgid getuid ioctl lseek mmap munmap openat read rt_sigprocmask set_tid_address setgid setuid sysinfo writev
 fsck	B	mounts and namespaces	#2851 #2717	fsck -N fs.img	brk close exit_group getgid getuid mmap munmap openat read rt_sigaction rt_sigprocmask set_tid_address setgid setuid writev
 fstrim	C	no block-device discard or mounted-filesystem discard	-	-	-
 fsync	A	must work	-	fsync hello.txt	close exit_group fsync getgid getuid openat rt_sigprocmask set_tid_address setgid setuid
@@ -123,17 +123,17 @@ killall5	A	must work	-	killall5 -l	exit_group getgid getuid ioctl rt_sigprocmask
 klogd	B	AF_UNIX datagrams (syslog) or login records	#2384	klogd -n	clock_gettime connect exit_group getgid getuid openat rt_sigaction rt_sigprocmask sendto set_tid_address setgid setuid socket syslog
 last	B	AF_UNIX datagrams (syslog) or login records	#2849	last	exit_group getgid getuid ioctl lseek openat read rt_sigprocmask set_tid_address setgid setuid writev
 less	A	must work	-	less hello.txt	brk close dup3 exit_group fcntl fstat getgid getuid ioctl mmap newfstatat openat ppoll read readlinkat rt_sigaction rt_sigprocmask set_tid_address setgid setuid writev
-link	A	must work	#2628 #2627	link hello.txt hardlink.txt	exit_group getgid getuid linkat rt_sigprocmask set_tid_address setgid setuid
+link	A	must work	#2628	link hello.txt hardlink.txt	exit_group getgid getuid linkat rt_sigprocmask set_tid_address setgid setuid
 linux32	A	must work	#2853	linux32 uname -m	execve getgid getuid personality rt_sigprocmask set_tid_address setgid setuid
 linux64	A	must work	#2853	linux64 uname -m	execve getgid getuid personality rt_sigprocmask set_tid_address setgid setuid
-ln	A	must work	#2628 #2627	ln -s hello.txt symlink.txt	exit_group getgid getuid newfstatat rt_sigprocmask set_tid_address setgid setuid symlinkat
+ln	A	must work	#2628	ln -s hello.txt symlink.txt	exit_group getgid getuid newfstatat rt_sigprocmask set_tid_address setgid setuid symlinkat
 loadfont	C	no console font support	-	-	-
 loadkmap	C	no console keyboard map	-	-	-
 logger	B	AF_UNIX datagrams (syslog) or login records	#2384	logger hi	brk clock_gettime close connect exit_group fcntl geteuid getgid getuid lseek mmap munmap openat read rt_sigprocmask sendto set_tid_address setgid setuid socket
 login	B	job control or sessions on a terminal	#1001 #2690 #2849	login	exit_group geteuid getgid getuid set_tid_address write
 logread	B	AF_UNIX datagrams (syslog) or login records	#2850 #2384	logread	exit_group getgid getuid rt_sigprocmask set_tid_address setgid setuid shmget write
 losetup	C	no loop block devices	-	-	-
-ls	A	must work	#2627	ls -la .	brk clock_gettime close exit_group fcntl fstat getdents64 getgid getuid ioctl lseek mmap munmap newfstatat openat read readlinkat rt_sigprocmask set_tid_address setgid setuid writev
+ls	A	must work		ls -la .	brk clock_gettime close exit_group fcntl fstat getdents64 getgid getuid ioctl lseek mmap munmap newfstatat openat read readlinkat rt_sigprocmask set_tid_address setgid setuid writev
 lsattr	B	file systems and block devices as files	#2657	lsattr hello.txt	close exit_group getgid getuid ioctl newfstatat openat rt_sigprocmask set_tid_address setgid setuid writev
 lsmod	C	no kernel modules	-	-	-
 lsof	B	more of /proc, SysV IPC, inotify, other	#2719	lsof	brk close exit_group fcntl getdents64 getgid getpid getuid ioctl mmap munmap openat readlinkat rt_sigprocmask set_tid_address setgid setuid writev
@@ -202,8 +202,8 @@ raidautorun	C	no MD RAID driver	-	-	-
 rdate	B	more of /proc, SysV IPC, inotify, other	#2380 #2656	rdate -p 127.0.0.1	brk connect exit_group getgid getuid mmap rt_sigaction rt_sigprocmask set_tid_address setgid setitimer setsockopt setuid socket write
 rdev	B	mounts and namespaces	#2851 #2717	rdev /dev/null	brk close exit_group fcntl getdents64 getgid getuid mmap mprotect munmap newfstatat openat rt_sigprocmask set_tid_address setgid setuid
 readahead	A	must work	#2654	readahead hello.txt	close exit_group getgid getuid lseek openat readahead rt_sigprocmask set_tid_address setgid setuid
-readlink	A	must work	#2627	readlink link.txt	brk exit_group getgid getuid ioctl mmap munmap readlinkat rt_sigprocmask set_tid_address setgid setuid writev
-realpath	A	must work	#2627	realpath hello.txt	brk exit_group getcwd getgid getuid ioctl mmap munmap readlinkat rt_sigprocmask set_tid_address setgid setuid writev
+readlink	A	must work		readlink link.txt	brk exit_group getgid getuid ioctl mmap munmap readlinkat rt_sigprocmask set_tid_address setgid setuid writev
+realpath	A	must work		realpath hello.txt	brk exit_group getcwd getgid getuid ioctl mmap munmap readlinkat rt_sigprocmask set_tid_address setgid setuid writev
 reboot	A	must work	#2380 #2633 #2384	reboot -n -f	clock_gettime close connect exit_group getgid getuid nanosleep reboot rt_sigprocmask set_tid_address setgid setuid socket uname write
 reformime	A	must work	-	reformime	brk clock_gettime close exit_group getgid getpid getuid ioctl mmap munmap openat read rt_sigprocmask set_tid_address setgid setuid writev
 remove-shell	A	must work	-	remove-shell /bin/sh	brk exit_group fstat getgid getuid mmap openat readlinkat rt_sigprocmask set_tid_address setgid setuid write
@@ -253,17 +253,17 @@ sysctl	B	more of /proc, SysV IPC, inotify, other	#2719	sysctl kernel.ostype	brk 
 syslogd	B	AF_UNIX datagrams (syslog) or login records	#2384	syslogd -n -O -	bind brk exit_group getgid getuid mmap openat readlinkat rt_sigprocmask set_tid_address setgid setuid socket uname unlinkat write
 tac	A	must work	-	tac hello.txt	brk exit_group getgid getuid mmap openat read rt_sigprocmask set_tid_address setgid setuid write
 tail	A	must work	-	tail -n 1 hello.txt	brk exit_group getgid getuid lseek mmap openat read rt_sigprocmask set_tid_address setgid setuid write
-tar	A	must work	#2632 #2376 #2628 #2627	tar -cf out.tar hello.txt	brk close exit_group fcntl fstat getgid getuid lseek mmap munmap newfstatat openat read rt_sigprocmask sendfile set_tid_address setgid setuid write
+tar	A	must work	#2632 #2376 #2628	tar -cf out.tar hello.txt	brk close exit_group fcntl fstat getgid getuid lseek mmap munmap newfstatat openat read rt_sigprocmask sendfile set_tid_address setgid setuid write
 tee	A	must work	-	tee out.txt	brk exit_group getgid getuid ioctl mmap openat read rt_sigprocmask set_tid_address setgid setuid writev
 test	A	must work	-	test 1 = 1	brk exit_group getgid getuid mmap munmap rt_sigprocmask set_tid_address setgid setuid
 time	A	must work	-	time true	clock_gettime clone dup3 exit_group getgid getuid ioctl rt_sigaction rt_sigprocmask set_tid_address setgid setuid wait4 writev
-timeout	A	must work	#2260	timeout 1 true	clone dup3 execve exit_group getgid getuid openat rt_sigprocmask set_tid_address setgid setsid setuid wait4
+timeout	A	must work		timeout 1 true	clone dup3 execve exit_group getgid getuid openat rt_sigprocmask set_tid_address setgid setsid setuid wait4
 top	A	must work	#2630	top -bn1 ; top	brk chdir close exit_group fcntl getdents64 getgid getuid ioctl lseek mmap munmap nanosleep newfstatat openat ppoll read rt_sigaction rt_sigprocmask set_tid_address setgid setuid writev
 touch	A	must work	#2266	touch newfile.txt	close exit_group getgid getuid openat rt_sigprocmask set_tid_address setgid setuid utimensat
 tr	A	must work	-	tr a-z A-Z	brk exit_group getgid getuid mmap read rt_sigprocmask set_tid_address setgid setuid write
 traceroute	B	interface setup, raw or packet sockets, netlink	#2852 #2653	traceroute -m 1 -w 1 127.0.0.1	brk close exit_group getgid getuid mmap openat set_tid_address socket write
 traceroute6	B	interface setup, raw or packet sockets, netlink	#2852 #2653	traceroute6 -m 1 -w 1 ::1	brk close exit_group getgid getuid mmap mprotect openat set_tid_address socket write
-tree	A	must work	#2627	tree .	brk chdir close exit_group fcntl getdents64 getgid getuid ioctl mmap munmap newfstatat openat readlinkat rt_sigprocmask set_tid_address setgid setuid writev
+tree	A	must work		tree .	brk chdir close exit_group fcntl getdents64 getgid getuid ioctl mmap munmap newfstatat openat readlinkat rt_sigprocmask set_tid_address setgid setuid writev
 true	A	must work	-	true	exit_group getgid getuid rt_sigprocmask set_tid_address setgid setuid
 truncate	A	must work	#2631	truncate -s 5 hello.txt	close exit_group ftruncate getgid getuid openat rt_sigprocmask set_tid_address setgid setuid
 tty	A	must work	-	tty	exit_group getgid getuid ioctl rt_sigprocmask set_tid_address setgid setuid writev
@@ -275,7 +275,7 @@ umount	B	mounts and namespaces	#2717	umount /nonexistent	brk close exit_group ge
 uname	A	must work	-	uname -a	exit_group getgid getuid ioctl rt_sigprocmask set_tid_address setgid setuid uname writev
 unexpand	A	must work	-	unexpand hello.txt	brk close exit_group getgid getuid ioctl mmap munmap openat read rt_sigprocmask set_tid_address setgid setuid writev
 uniq	A	must work	-	uniq hello.txt	brk close exit_group getgid getuid ioctl mmap munmap openat read rt_sigprocmask set_tid_address setgid setuid writev
-unix2dos	A	must work	#2632 #2376 #2627	unix2dos dos.txt	brk clock_gettime close exit_group fchmod fchown fstat getgid getuid ioctl mmap munmap openat read readlinkat renameat rt_sigprocmask set_tid_address setgid setuid writev
+unix2dos	A	must work	#2632 #2376	unix2dos dos.txt	brk clock_gettime close exit_group fchmod fchown fstat getgid getuid ioctl mmap munmap openat read readlinkat renameat rt_sigprocmask set_tid_address setgid setuid writev
 unlink	A	must work	#2629	unlink copy.txt	exit_group getgid getuid rt_sigprocmask set_tid_address setgid setuid unlinkat
 unlzma	A	must work	-	unlzma -c hello.lzma	brk close dup3 exit_group getgid getuid ioctl mmap munmap newfstatat openat read rt_sigprocmask set_tid_address setgid setuid write
 unlzop	A	must work	-	unlzop -c hello.lzo	brk close dup3 exit_group getgid getuid ioctl mmap munmap newfstatat openat read rt_sigprocmask set_tid_address setgid setuid write
