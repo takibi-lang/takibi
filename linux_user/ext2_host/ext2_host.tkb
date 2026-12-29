@@ -197,15 +197,17 @@ fn host_parent(mount: borrow &Ext2Mount, path: borrow []const u8) -> HostParent 
     if (slash == path.len) { return HostParent::Found((EXT2_ROOT_INODE, 0)); }
     if (slash == 0 || slash >= path.len) { return HostParent::Missing; }
     match ext2_lookup_mutation_parent_from(mount, EXT2_ROOT_INODE, path[0..<slash]) {
-        Ext2DetailedLookupResult::Found(inode) => {
+        Ext2PathResult::Found(inode) => {
             let mode: usize = ext2_inode_mode(mount, inode);
             if (mode == 0) { return HostParent::Missing; }
             if ((mode & 0xF000) != 0x4000) { return HostParent::NotDirectory; }
             return HostParent::Found((inode, slash + 1));
         }
-        Ext2DetailedLookupResult::NotDirectory => { return HostParent::NotDirectory; }
-        Ext2DetailedLookupResult::NotFound => { return HostParent::Missing; }
-        Ext2DetailedLookupResult::Invalid => { return HostParent::Missing; }
+        Ext2PathResult::NotDirectory => { return HostParent::NotDirectory; }
+        Ext2PathResult::NotFound => { return HostParent::Missing; }
+        Ext2PathResult::Invalid => { return HostParent::Missing; }
+        Ext2PathResult::Loop => { return HostParent::Missing; }
+        Ext2PathResult::TooLong => { return HostParent::Missing; }
     }
 }
 
@@ -328,9 +330,12 @@ fn host_pwrite(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_m
 fn host_overwrite(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
                   inode: usize, source_path: borrow []const u8) -> usize !{unsafe} {
     let source: usize = match ext2_lookup_path(mount, source_path) {
-        Ext2LookupResult::Found(found) => { found }
-        Ext2LookupResult::NotFound => { return LINUX_ENOENT; }
-        Ext2LookupResult::Invalid => { return LINUX_EIO; }
+        Ext2PathResult::Found(found) => { found }
+        Ext2PathResult::NotFound => { return LINUX_ENOENT; }
+        Ext2PathResult::Invalid => { return LINUX_EIO; }
+        Ext2PathResult::NotDirectory => { return LINUX_ENOTDIR; }
+        Ext2PathResult::Loop => { return LINUX_EIO; }
+        Ext2PathResult::TooLong => { return LINUX_EINVAL; }
     };
     let buffer = chunk();
     let mut offset: usize = 0;
@@ -394,7 +399,7 @@ fn host_read_cost(mount: borrow &Ext2Mount, path: borrow []const u8) !{unsafe} {
     uart_puts("readcost ");
     put_slice(path);
     match ext2_lookup_path(mount, path) {
-        Ext2LookupResult::Found(inode) => {
+        Ext2PathResult::Found(inode) => {
             let before: usize = host_block_reads();
             walk_read_file(mount, inode);
             let copied: usize = host_block_reads() - before;
@@ -404,8 +409,11 @@ fn host_read_cost(mount: borrow &Ext2Mount, path: borrow []const u8) !{unsafe} {
             uart_puts(" errors="); uart_print(atomic_word_load(&walk_errors));
             uart_puts("\n");
         }
-        Ext2LookupResult::NotFound => { uart_puts(" absent\n"); }
-        Ext2LookupResult::Invalid => { uart_puts(" invalid\n"); }
+        Ext2PathResult::NotFound => { uart_puts(" absent\n"); }
+        Ext2PathResult::Invalid => { uart_puts(" invalid\n"); }
+        Ext2PathResult::NotDirectory => { uart_puts(" invalid\n"); }
+        Ext2PathResult::Loop => { uart_puts(" invalid\n"); }
+        Ext2PathResult::TooLong => { uart_puts(" invalid\n"); }
     }
 }
 

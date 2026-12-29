@@ -298,7 +298,8 @@ root"). `kernel/tests/riscv32_core/root_files.tkb` and `production_boot.tkb` use
 pinned BusyBox `ps`. Nodes are rebuilt from their path on every lookup.
 
 `readlinkat` accepts the absolute path `/proc/self/exe` and returns the
-executable path selected by the last successful `execve`. It returns at
+executable path selected by the last successful `execve`. It also reads
+an ext2 fast symlink without following its final component. It returns at
 most the caller's buffer size in bytes, without a terminating NUL. A
 forked child inherits the path. The result is a snapshot taken at exec,
 so a later filesystem rename or unlink does not update it.
@@ -627,7 +628,8 @@ The downloaded packages are kept outside the tree
 (`~/.takibi-sessions/cache/cpython-canary`, or `~/.cache/takibi/cpython-canary`;
 `TAKIBI_CPYTHON_CANARY_CACHE` overrides both), so neither `make clean` nor a
 version that Alpine removes stops a later build. Symbolic links are hard links
-in this image, because the ext2 path lookup does not follow symbolic links.
+in this image; path lookup now follows symbolic links, and this recipe keeps
+the older hard-link layout.
 
 The pins are in `scripts/cpython_canary_packages.mk`, and `scripts/fetch_pinned.sh`
 fetches them as it does the Makefile's own (#1533). The project's release
@@ -2074,7 +2076,11 @@ run, not a specification.
   `..` entry. Userspace reaches it through `mkdirat` and `unlinkat`, which
   is BusyBox `mkdir`, `rmdir` and `rm`; `unlinkat` releases a regular file's
   direct blocks and refuses a symlink or a file reaching an indirect block.
-  Symlinks remain fast symlinks.
+  Path lookup follows fast symlinks in middle and final components, absolute
+  or relative, up to Linux's 40 links; a loop is `ELOOP`, a dangling link
+  `ENOENT`, and `O_NOFOLLOW`/`AT_SYMLINK_NOFOLLOW`/`readlinkat` act on the
+  link itself. Symlinks remain fast symlinks (targets over 60 bytes are
+  not read).
   Every QEMU runner that gives the guest a writable disk runs
   `scripts/ext2_postcheck.py` over it once QEMU has stopped (#1033): the
   host's `e2fsck -fn`, the superblock and group-descriptor free counts

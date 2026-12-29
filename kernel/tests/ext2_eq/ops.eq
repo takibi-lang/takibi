@@ -102,3 +102,27 @@ write rename_over_indirect/src replacement
 fill rename_over_indirect/dst 14
 rename rename_over_indirect/src rename_over_indirect/dst
 rename rename_over_indirect/src rename_over_indirect/dst
+
+# GitHub issue #2627: the planted symlink tree under /eq/links (the runner
+# plants it on the guest disk, the host oracle in its scratch root). Lookup
+# follows links in middle and final components, lstat/readlink see the link,
+# a dangling link is ENOENT and a loop is ELOOP, and a program runs through
+# a symlinked directory.
+row links match #2627
+write links/target hello
+mkdir links/subdir
+write links/subdir/inner nested
+cat links/lf
+cat links/ldir/inner
+lstat links/lf
+stat links/lf
+readlink links/lf
+readlink links/dang
+lstat links/dang
+cat links/dang
+stat links/dang
+cat links/loop1
+lstat links/loop1
+run links/bin/busybox through-link
+cat links/c40/l0
+cat links/c41/l0

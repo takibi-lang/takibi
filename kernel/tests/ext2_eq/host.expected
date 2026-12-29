@@ -117,4 +117,49 @@ row rename_over_indirect
 5 rename rename_over_indirect/src rename_over_indirect/dst -> 1
   rename_over_indirect/src absent
   rename_over_indirect/dst file size=11
+row links
+1 write links/target hello -> 0
+  links/target file size=5
+2 mkdir links/subdir -> 0
+  links/subdir dir
+3 write links/subdir/inner nested -> 0
+  links/subdir/inner file size=6
+hello4 cat links/lf -> 0
+  links/lf link
+nested5 cat links/ldir/inner -> 0
+  links/ldir/inner file size=6
+symbolic link 6
+6 lstat links/lf -> 0
+  links/lf link
+regular file 5
+7 stat links/lf -> 0
+  links/lf link
+target
+8 readlink links/lf -> 0
+  links/lf link
+missing
+9 readlink links/dang -> 0
+  links/dang link
+symbolic link 7
+10 lstat links/dang -> 0
+  links/dang link
+cat: can't open 'links/dang': No such file or directory
+11 cat links/dang -> 1
+  links/dang link
+12 stat links/dang -> 1
+  links/dang link
+cat: can't open 'links/loop1': Symbolic link loop
+13 cat links/loop1 -> 1
+  links/loop1 link
+symbolic link 5
+14 lstat links/loop1 -> 0
+  links/loop1 link
+through-link
+15 run links/bin/busybox through-link -> 0
+  links/bin/busybox file size=1116408
+hello16 cat links/c40/l0 -> 0
+  links/c40/l0 link
+cat: can't open 'links/c41/l0': Symbolic link loop
+17 cat links/c41/l0 -> 1
+  links/c41/l0 link
 eq done

@@ -42,6 +42,7 @@ Usage:
   ext2_eq.py replay OPS BUSYBOX PRISTINE OUT
   ext2_eq.py compare OPS EXPECTED KERNEL_IMAGE HOST_IMAGE
   ext2_eq.py fixture OUT                    the sparse doubly-indirect fixture
+  ext2_eq.py fixture-links IMAGE            plant the symlink row's links
   ext2_eq.py self-test
 """
 
@@ -100,7 +101,33 @@ OPS = {
     "peer": (("path",), None),
     # mv the planted doubly-indirect fixture to P (#1021)
     "adopt": (("path",), 'mv "$F/' + DIND_FIXTURE + '" "$R/{0}"'),
+    # GitHub issue #2627: symbolic link reads and lookups.
+    "readlink": (("path",), '$B readlink "$R/{0}"'),
+    "lstat": (("path",), '$B stat -c "%F %s" "$R/{0}"'),
+    "stat": (("path",), '$B stat -L -c "%F %s" "$R/{0}"'),
+    "cat": (("path",), '(cd "$R" && $B cat "{0}") 2>&1'),
+    "run": (("path", "text"), '"$R/{0}" echo {1}'),
 }
+
+# GitHub issue #2627: the symlinks the symlink row needs. The guest image
+# cannot create them (symlinkat is #2628), so the runner plants them on its
+# disk copy and the host oracle creates the same tree in its scratch root.
+LINKS_DIR = "eq/links"
+PLANTED_LINKS = {
+    "lf": "target",
+    "ldir": "subdir",
+    "dang": "missing",
+    "loop1": "loop2",
+    "loop2": "loop1",
+    "bin": "../../bin",
+}
+# Linux's 40-link limit: c40/l0 follows 40 links to ../target; c41/l0
+# follows 41 and must answer ELOOP.
+CHAIN_LINKS = {}
+for _depth, _dir in ((40, "c40"), (41, "c41")):
+    for _i in range(_depth):
+        CHAIN_LINKS[f"{_dir}/l{_i}"] = (
+            f"l{_i + 1}" if _i + 1 < _depth else "../target")
 
 
 def adopted(rows):
@@ -196,8 +223,9 @@ def gen_sh(rows):
         'PROGRESS=no',
         'if [ -e "$F/lib/ext2-eq.enable" ]; then PROGRESS=yes; fi',
         'progress() { if [ "$PROGRESS" = yes ]; then echo "$*" >&4; fi; }',
-        'mkdir "$R"',
-        "t() { if [ -d \"$1\" ]; then echo \"  $2 dir\"; elif [ -f \"$1\" ]; "
+        'mkdir -p "$R"',
+        "t() { if [ -L \"$1\" ]; then echo \"  $2 link\"; "
+        "elif [ -d \"$1\" ]; then echo \"  $2 dir\"; elif [ -f \"$1\" ]; "
         "then $B stat -c \"  $2 file size=%s\" \"$1\"; else echo \"  $2 absent\"; fi; }",
     ]
     for name, _expect, _issue, ops in rows:
@@ -235,7 +263,10 @@ def gen_sh(rows):
                 continue
             else:
                 cmd = OPS[op][1].format(*args)
-            out.append(f"{cmd} 2>/dev/null")
+            if op == "cat":
+                out.append(cmd)
+            else:
+                out.append(f"{cmd} 2>/dev/null")
             out.append(f'echo "{label} -> $?"')
             for arg, kind in zip(args, OPS[op][0]):
                 if kind == "path":
@@ -262,6 +293,43 @@ def host_child_setup():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
+def plant_links(root, busybox=None):
+    """Create the planted symlink tree under ROOT; BUSYBOX also seeds root/bin."""
+    links_dir = os.path.join(root, LINKS_DIR)
+    os.makedirs(links_dir, exist_ok=True)
+    if busybox is not None:
+        bin_dir = os.path.join(root, "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        target = os.path.join(bin_dir, "busybox")
+        if not os.path.exists(target):
+            shutil.copyfile(busybox, target)
+            os.chmod(target, 0o755)
+    for name, target in PLANTED_LINKS.items():
+        path = os.path.join(links_dir, name)
+        if os.path.lexists(path):
+            os.unlink(path)
+        os.symlink(target, path)
+    for directory in ("c40", "c41"):
+        os.makedirs(os.path.join(links_dir, directory), exist_ok=True)
+    for name, target in CHAIN_LINKS.items():
+        path = os.path.join(links_dir, name)
+        if os.path.lexists(path):
+            os.unlink(path)
+        os.symlink(target, path)
+
+
+def write_links(image):
+    """Plant the symlink tree on a guest disk copy with debugfs."""
+    commands = ["mkdir /eq", "mkdir /" + LINKS_DIR]
+    for name, target in PLANTED_LINKS.items():
+        commands.append(f"symlink /{LINKS_DIR}/{name} {target}")
+    for directory in ("c40", "c41"):
+        commands.append(f"mkdir /{LINKS_DIR}/{directory}")
+    for name, target in CHAIN_LINKS.items():
+        commands.append(f"symlink /{LINKS_DIR}/{name} {target}")
+    debugfs(image, commands, write=True)
+
+
 def run_host(rows, busybox, workdir):
     """Run the script on host Linux in WORKDIR; return the log."""
     script = os.path.join(workdir, "ext2-eq.sh")
@@ -269,11 +337,12 @@ def run_host(rows, busybox, workdir):
         handle.write(gen_sh(rows))
     tree = os.path.join(workdir, "root")
     os.mkdir(tree)
+    plant_links(tree, os.path.abspath(busybox))
     if adopted(rows):
         os.makedirs(os.path.join(tree, os.path.dirname(DIND_FIXTURE)))
         write_fixture(os.path.join(tree, DIND_FIXTURE))
-    done = subprocess.run([qemu_user(), busybox, "ash", script, tree, "",
-                           os.path.abspath(busybox)],
+    done = subprocess.run([qemu_user(), busybox, "ash", script, tree,
+                           os.path.abspath(busybox), os.path.abspath(busybox)],
                           preexec_fn=host_child_setup,
                           capture_output=True, text=True, timeout=120)
     if done.returncode != 0 or not done.stdout.endswith("eq done\n"):
@@ -307,26 +376,34 @@ def replay(host_tree, pristine, out):
     seen = {}
     links = {}
     base = os.path.join(host_tree, ROOT)
-    for dirpath, dirnames, filenames in os.walk(base):
-        dirnames.sort()
-        rel = os.path.relpath(dirpath, host_tree)
+
+    def visit(rel):
+        directory = os.path.join(host_tree, rel)
+        info = os.lstat(directory)
         commands.append(f"mkdir /{rel}")
-        mode = stat.S_IMODE(os.lstat(dirpath).st_mode)
+        mode = stat.S_IMODE(info.st_mode)
         commands.append(f"set_inode_field /{rel} mode 040{mode:03o}")
-        for filename in sorted(filenames):
-            path = os.path.join(dirpath, filename)
-            info = os.lstat(path)
-            target = f"/{rel}/{filename}"
-            if not stat.S_ISREG(info.st_mode):
-                raise EqError(f"host tree holds a non-regular file {path}")
-            if info.st_ino in seen:
-                commands.append(f"link {seen[info.st_ino]} {target}")
-                links[seen[info.st_ino]] = info.st_nlink
-                continue
-            seen[info.st_ino] = target
-            commands.append(f"write {path} {target}")
-            commands.append(
-                f"set_inode_field {target} mode 0100{stat.S_IMODE(info.st_mode):03o}")
+        for entry in sorted(os.scandir(directory), key=lambda item: item.name):
+            path = entry.path
+            target = f"/{rel}/{entry.name}"
+            if entry.is_symlink():
+                commands.append(f"symlink {target} {os.readlink(path)}")
+            elif entry.is_dir(follow_symlinks=False):
+                visit(f"{rel}/{entry.name}")
+            else:
+                info = os.lstat(path)
+                if not stat.S_ISREG(info.st_mode):
+                    raise EqError(f"host tree holds a non-regular file {path}")
+                if info.st_ino in seen:
+                    commands.append(f"link {seen[info.st_ino]} {target}")
+                    links[seen[info.st_ino]] = info.st_nlink
+                    continue
+                seen[info.st_ino] = target
+                commands.append(f"write {path} {target}")
+                commands.append(
+                    f"set_inode_field {target} mode 0100{stat.S_IMODE(info.st_mode):03o}")
+
+    visit(ROOT)
     for target, count in links.items():
         commands.append(f"set_inode_field {target} links_count {count}")
     _out, err = debugfs(out, commands, write=True)
@@ -758,6 +835,9 @@ def main(argv):
             return 0
         if len(argv) == 3 and argv[1] == "fixture":
             write_fixture(argv[2])
+            return 0
+        if len(argv) == 3 and argv[1] == "fixture-links":
+            write_links(argv[2])
             return 0
         command, args = argv[1], argv[2:]
         rows = parse(open(args[0]).read())

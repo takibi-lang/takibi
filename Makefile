@@ -1975,6 +1975,14 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	debugfs -w -R 'set_inode_field /bin/signal-terminal mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /bin/signal-terminal-skip mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	E2FSPROGS_FAKE_TIME=1700000000 debugfs -w -R 'symlink /latest hello.txt' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	# GitHub issue #2627: symlink fixtures for path lookup, readlinkat and lstat.
+	E2FSPROGS_FAKE_TIME=1700000000 debugfs -w -R 'symlink /lib/symlink-file ../hello.txt' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	E2FSPROGS_FAKE_TIME=1700000000 debugfs -w -R 'symlink /lib/symlink-dir ../bin' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	E2FSPROGS_FAKE_TIME=1700000000 debugfs -w -R 'symlink /lib/symlink-root ..' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	E2FSPROGS_FAKE_TIME=1700000000 debugfs -w -R 'symlink /lib/abslink /hello.txt' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	E2FSPROGS_FAKE_TIME=1700000000 debugfs -w -R 'symlink /lib/dangling missing' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	E2FSPROGS_FAKE_TIME=1700000000 debugfs -w -R 'symlink /lib/loop-a loop-b' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	E2FSPROGS_FAKE_TIME=1700000000 debugfs -w -R 'symlink /lib/loop-b loop-a' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	# /bin outgrew its one block with /bin/pipe-probe (GitHub issue #1042), and
 	# debugfs's link does not grow a directory. Grown here, after every file
 	# is in place, so no earlier allocation moves.

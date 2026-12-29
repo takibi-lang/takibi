@@ -14,3 +14,5 @@ inline fn user_elf_machine() -> u16 {
 // GitHub issue #2708: O_LARGEFILE as F_GETFL reports it, riscv's by
 // asm-generic/fcntl.h.
 const LINUX_O_LARGEFILE: u32 = 0x8000;
+// O_NOFOLLOW, from asm-generic/fcntl.h.
+const LINUX_O_NOFOLLOW: usize = 0x20000;
