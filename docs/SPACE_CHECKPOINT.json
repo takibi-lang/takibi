@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-28",
+  "date": "2026-12-29",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "3169609914b22aed5889cfaaf98bdc6b485d276b06a2c56509d634760f9c7724",
-  "workload": "The page walk fix of #2816 with the dispatch role rule of #2808 on top: the rule is a compiler check; the QEMU and RPi5 ordinary and production kernels built from d9aa64f35 and from 0e98e0993 have the same allocated ELF sections.",
+  "decision": "measured",
+  "source_sha256": "87f373e2b5349bc76460d1d9ef949bd4ed1cd5489e5a6508dfcb92dff147786a",
+  "workload": "The symbolic link path lookup of #2627 on origin/main e6f841bee: both QEMU and RPi5 ordinary and production linked kernels, the two fixture images, and the Ext2Scratch static buffers.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reused: the measured figures of the #2816 entry stand. No section of the four linked kernels differs.",
-  "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
+  "assessment": "Measured: ext2_scratch grows from 8192 to 40960 bytes (+32768 BSS) for the two per-slot 4096-byte walker buffers; both usable RAM starts move +0x8000. Test text grows by 4740 bytes on QEMU and 8316 on RPi5; production text by 5020 and 8628. Data is unchanged; RPi5 read-only data grows by 3491 bytes from the fixture image. The production image bytes differ; the memory-map check passes.",
+  "next_trigger": "The next kernel feature, layout or allocation change, or the next BusyBox/Debian image growth that changes the embedded fixture."
 }
