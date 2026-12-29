@@ -8,6 +8,9 @@ permissions:
   - action: edit
     resource: "*"
     effect: deny
+  - action: shell
+    resource: "*scripts/land.sh*"
+    effect: deny
 ---
 
 You get a worktree path, an exact commit, an ordered list of commands and a

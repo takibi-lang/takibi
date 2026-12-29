@@ -1,5 +1,12 @@
 # Maintainer decisions
 
+- 2026-12-29 OpenCode lands (maintainer): an OpenCode session publishes as a
+  Claude Code session does, through `scripts/land.sh` with or without
+  `--queue`; its settings deny other spellings, a direct
+  `scripts/land_queue.py land` among them, and worker agents and hardware
+  publishing stay denied. A checkout that cannot publish still ends with a pull
+  request, a direct clone through `scripts/pr_submit.sh`. The maintainer wants
+  one workflow under both. [active] #753
 - 2026-12-29 Lean, refining 2026-11-27: the compiler and the kernel are both
   products. Dedicated Lean work starts after the milestone "apt install
   takibi-kernel" and is not brought forward; the one exception is the
@@ -1068,7 +1075,7 @@ condition below applies, and reports the land afterwards.
   cannot land, such as OpenCode's, ends with a pull request in every checkout;
   in a direct clone with write permission `scripts/pr_submit.sh` pushes a
   work branch to takibi-lang/takibi, never `main` and never forced. OpenCode
-  may be let publish directly later. [active] #753
+  may be let publish directly later. [superseded by 2026-12-29] #753
 - 2026-12-28 models of agents (maintainer): no skill, agent definition or
   agent instruction file in the repository names a model or an effort level.
   Every subagent inherits both from the session that starts it, so the person

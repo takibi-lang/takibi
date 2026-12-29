@@ -1,9 +1,15 @@
 // Permissions for OpenCode in this repository. The deny rules match the text
 // of a command, so they stop slips and not a determined workaround. Policies
-// apply after the rules of an agent, which therefore cannot lift them.
-// A bare push and a land are denied: an OpenCode session ends at a pull
-// request, which scripts/pr_submit.sh pushes to origin (a fork, or a branch of
-// upstream in a direct clone) and opens (the coordinate and contribute skills).
+// apply after the rules of an agent, which therefore cannot lift them; an allow
+// here only lifts the broader deny above it, so an agent's own rules still
+// decide.
+// A bare push is denied. An OpenCode session lands as a Claude Code session
+// does (maintainer, 2026-12-29): scripts/land.sh, with or without --queue, is
+// allowed in the spellings listed below and denied in every other, and so is a
+// direct run of the queue, scripts/land_queue.py land. The worker agents deny
+// the land themselves. A checkout that cannot publish ends at a pull request,
+// which scripts/pr_submit.sh pushes to origin (a fork, or a branch of upstream
+// in a direct clone) and opens (the coordinate and contribute skills).
 {
   "$schema": "https://opencode.ai/config.json",
   "permissions": [
@@ -21,6 +27,15 @@
     { "action": "tool.use", "resource": "shell:rm -rf *", "effect": "deny" },
     { "action": "tool.use", "resource": "shell:gh pr merge *", "effect": "deny" },
     { "action": "tool.use", "resource": "shell:*scripts/land.sh*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:scripts/land.sh", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:scripts/land.sh --queue", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:./scripts/land.sh", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:./scripts/land.sh --queue", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:bash scripts/land.sh", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:bash scripts/land.sh --queue", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:TAKIBI_LAND_FULL=1 scripts/land.sh", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:TAKIBI_LAND_FULL=1 scripts/land.sh --queue", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:*land_queue.py land *", "effect": "deny" },
     { "action": "tool.use", "resource": "shell:*scripts/hardware_publish.sh*", "effect": "deny" }
   ]
 }

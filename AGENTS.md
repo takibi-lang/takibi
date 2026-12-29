@@ -296,7 +296,7 @@ rebasing onto origin main. Ready branches land through the land queue
 (`scripts/land_queue.py`, `scripts/land.sh --queue`, #1852): one allcheck per
 stack, and a plain single-branch land refuses while others are queued.
 In a checkout that cannot publish (a fork, a clone without write permission,
-or a runtime whose settings deny the land, as OpenCode's do), an agent offers
+or a runtime whose settings deny the land), an agent offers
 a branch only with `scripts/pr_submit.sh`, which pushes it to `origin` (the
 fork, or in a direct clone a branch of takibi-lang/takibi other than `main`)
 and opens the pull request (maintainer, 2026-12-28).

@@ -5,6 +5,9 @@ permissions:
   - action: subagent
     resource: "*"
     effect: deny
+  - action: shell
+    resource: "*scripts/land.sh*"
+    effect: deny
 ---
 
 Read `.agents/skills/coordinate/references/territory-worker.md` completely

@@ -80,9 +80,12 @@ model, so each inherits the model of the coordinator session.
 The `shell` tool stops a foreground command after two minutes unless
 `timeout` says otherwise; `background: true` returns at once and notifies.
 
-`.opencode/opencode.jsonc` denies a bare push, publishing and destructive
-commands (a pull request goes through `scripts/pr_submit.sh`), and `.opencode/plugins/` runs the two policies of `scripts/hooks/`
-before a shell command. The deny rules match command text only, and OpenCode
+`.opencode/opencode.jsonc` denies a bare push, hardware publishing and
+destructive commands. It allows a land only in the spellings it lists, such as
+`scripts/land.sh --queue`, never `scripts/land_queue.py land`; run it with
+`background: true`. The worker agents deny the land, and a pull request goes
+through `scripts/pr_submit.sh`. `.opencode/plugins/` runs the two policies of
+`scripts/hooks/` before a shell command. The deny rules match command text only, and OpenCode
 has no classifier that judges what a command does. So before a branch is
 offered, read its diff of `scripts/`, the `Makefile` and the registries for a
 check that was weakened or exempted, or a budget that was raised.

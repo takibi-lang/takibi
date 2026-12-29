@@ -230,8 +230,8 @@ with an agent. A session publishes through `land` only when all three hold:
 `origin` is `takibi-lang/takibi`; the person can write to it (`gh repo view
 takibi-lang/takibi --json viewerPermission -q .viewerPermission` says `ADMIN`,
 `MAINTAIN` or `WRITE`); and the runtime's settings allow `scripts/land.sh`.
-OpenCode's deny it (`.opencode/opencode.jsonc`), so an OpenCode session ends
-with pull requests in every checkout. So does every other case:
+OpenCode's allow it in the spellings `.opencode/opencode.jsonc` lists
+(maintainer, 2026-12-29). Every other case ends with a pull request:
 
 - a fork;
 - a direct clone without the permission, which first runs `gh repo fork
