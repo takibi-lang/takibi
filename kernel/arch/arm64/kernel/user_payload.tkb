@@ -3308,7 +3308,8 @@ fn procfs_kernel_probe() !{unsafe} {
     if (n_stat > 1024) { fail_halt_at(src_loc()); }
     fail_if(src_loc(), procfs_text_starts(text as [u8; 1024..], n_stat,
         bs"cpu  0 0 0 0 0 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\n") == false);
-    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_stat, bs"\nbtime 1700000000\n") == false);
+    // The boot epoch: the fixed one, or QEMU's RTC a few seconds after it.
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_stat, bs"\nbtime 1700000") == false);
     fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_stat, bs"\nprocesses ") == false);
     fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_stat, bs"\nsoftirq ") == false);
 

@@ -13,7 +13,10 @@ use "kernel/lib/atomic_word.tkb";
 // - THE EPOCH IS WRITTEN ONCE DURING BOOT. The boot core sets it before
 //   secondaries start; a later setter would race with readers. Setting the
 //   clock at run time is a later step of GitHub issue #2656.
-const WALL_CLOCK_EPOCH: u64 = 1700000000;
+//
+// The constant is private: it is the boot epoch only where no RTC answered,
+// so a reader takes wall_clock_epoch_seconds().
+private const WALL_CLOCK_EPOCH: u64 = 1700000000;
 
 // Seconds since 1970 at boot. Initialised to the fallback; a platform with an
 // RTC replaces it during boot. One AtomicWord because every CPU reads it after

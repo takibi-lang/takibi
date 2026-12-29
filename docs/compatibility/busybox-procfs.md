@@ -137,7 +137,7 @@ swap and shared fields are 0 because it keeps no accounting for them.
 and `proc /proc proc rw`; BusyBox `mount` and `df` read it, and `df` uses
 `statfs(2)`, which already answers ext2 and procfs. `/proc/uptime` reports
 counter seconds and centiseconds with idle time 0.00; `/proc/stat` reports
-the online CPU lines, the fixed boot epoch as `btime`, the minted pid count
+the online CPU lines, the boot epoch as `btime`, the minted pid count
 as `processes`, and 0 for CPU-time, interrupt, context-switch and softirq
 counters. `/proc/loadavg` reports 0.00 averages and running count, the live
 process-pool record count and the last minted pid; `/proc/version` reports

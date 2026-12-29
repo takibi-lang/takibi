@@ -252,8 +252,9 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
     kernel_boot_prologue(phase);
 
     // GitHub issue #2656: the RPi5 clock source is a separate check (#2651),
-    // so this platform keeps the fixed fallback epoch.
-    match wall_clock_set_epoch(WALL_CLOCK_EPOCH) {
+    // so this platform passes no reading: 0 is below the floor, which keeps the
+    // fixed fallback epoch.
+    match wall_clock_set_epoch(0) {
         WallClockEpochResult::Set => {}
         WallClockEpochResult::BeforeFloor => {}
         WallClockEpochResult::Underflow => {}

@@ -308,8 +308,8 @@ and freeram in bytes with mem_unit 1, and 0 for the untracked fields.
 `/proc/mounts` lists `/dev/root / ext2` (ro on the riscv32 image, rw
 elsewhere) and `proc /proc proc rw`, with the access mode as the only option.
 `/proc/uptime` reports generic-counter seconds and centiseconds and 0.00
-idle time; `/proc/stat` reports the online CPU lines, `btime` as the fixed
-wall-clock epoch and `processes` as pids minted since boot, with CPU time,
+idle time; `/proc/stat` reports the online CPU lines, `btime` as the
+wall-clock boot epoch and `processes` as pids minted since boot, with CPU time,
 interrupt, context-switch and softirq counters 0. `/proc/loadavg` reports
 0.00 for the three averages and 0 for the running count, the live
 process-pool records as the thread count and the last minted pid;

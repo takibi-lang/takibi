@@ -135,7 +135,7 @@ Swap:             0           0           0
 /dev/root on / type ext2 (rw)
 proc on /proc type proc (rw)
 Filesystem           1K-blocks      Used Available Use% Mounted on
-/dev/root                 8059      8046         0 100% /
+df-root-ok
 shebang: /etc/script-shebang.sh
 shebang: args one two
 shebang: status 7

@@ -670,7 +670,7 @@ private fn procfs_render_uptime(output: borrow uninit [u8; 1024..]) -> usize
 
 // /proc/stat (GitHub issue #2394): Linux's line shape for the online
 // cores, with all CPU-time and interrupt counters 0 because this kernel
-// keeps only per-process CPU times. btime is the fixed wall-clock epoch and
+// keeps only per-process CPU times. btime is the wall clock's boot epoch and
 // processes counts the pids minted since boot.
 private fn procfs_render_system_stat(output: borrow uninit [u8; 1024..]) -> usize
         ensures init(output[0..<result]) {
@@ -686,7 +686,7 @@ private fn procfs_render_system_stat(output: borrow uninit [u8; 1024..]) -> usiz
         }
     }
     offset = procfs_put_text(output, offset, bs"intr 0\nctxt 0\nbtime ");
-    offset = procfs_put_u64(output, offset, WALL_CLOCK_EPOCH);
+    offset = procfs_put_u64(output, offset, wall_clock_epoch_seconds());
     offset = procfs_put_text(output, offset, bs"\nprocesses ");
     offset = procfs_put_usize(output, offset, scheduled_process_pid_counter());
     offset = procfs_put_text(output, offset,

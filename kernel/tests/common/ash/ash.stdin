@@ -10,7 +10,7 @@ ps
 /bin/busybox free | /bin/busybox awk '/^Mem:/ { if ($2 > 0 && $3 >= 0 && $4 >= 0 && $4 <= $2 && $6 >= 0 && $7 >= 0 && $7 <= $2) print "free-mem-ok" }'
 /bin/busybox free | /bin/busybox tail -n 1
 /bin/busybox mount
-/bin/busybox df
+/bin/busybox df | /bin/busybox awk 'NR == 1; /^\/dev\/root/ { if ($2 > 0 && $3 > 0 && $3 <= $2 && $4 >= 0 && $4 <= $2 && $6 == "/") print "df-root-ok" }'
 /etc/script-shebang.sh one two
 echo "shebang: status $?"
 script-interpreter-argument.sh three
