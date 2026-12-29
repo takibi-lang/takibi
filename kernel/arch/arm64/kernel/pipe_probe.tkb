@@ -620,6 +620,8 @@ private fn pipe_probe_times() !{unsafe} {
         pipe_probe_field(parent as []const u8, 64, 8) != 2) {
         pipe_probe_fail(bs"file-times: directory blocks\n");
     }
+    // The image was built at E2FSPROGS_FAKE_TIME, independent of the boot
+    // RTC epoch (#2656); the image's file keeps its build time.
     if (pipe_probe_field(image as []const u8, 88, 8) != 1700000000) {
         pipe_probe_fail(bs"file-times: a file of the image\n");
     }

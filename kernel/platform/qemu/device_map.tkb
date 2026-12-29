@@ -71,6 +71,56 @@ unsafe fn qemu_uart_attach_window(phase: borrow BootPhase[boot], base: usize, by
     }
 }
 
+// The PL031 real-time clock's data register (GitHub issue #2656).
+const PL031_WINDOW_BYTES: usize = 0x04;
+
+io struct Pl031Regs {
+    dr: u32 at 0x00;
+}
+
+let mut pl031: IoHandle(Pl031Regs);
+
+must_use variant QemuRtcResult {
+    Invalid;
+    Missing;
+    Found((u32, usize));
+}
+
+// Unsafe: the caller shows that [base, base + bytes) is the PL031's register
+// window, which only its handle reaches.
+unsafe fn qemu_rtc_attach(phase: borrow BootPhase[boot], base: usize, bytes: usize)
+        -> QemuAttach !{unsafe} {
+    let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
+    match io_handle_attach(&pl031, window) {
+        IoAttach::TooSmall => { return QemuAttach::Refused; }
+        IoAttach::Attached => { return QemuAttach::Attached; }
+    }
+}
+
+// The RTC's current time from the boot DTB's PL031 node, or why there is none.
+fn qemu_rtc_read_boot_dtb(phase: borrow BootPhase[boot]) -> QemuRtcResult !{unsafe} {
+    let mut dtb: FdtBlob = boot_dtb();
+    match fdt_find_compatible_reg(dtb, bs"arm,pl031") {
+        FdtDeviceRegionResult::Invalid => { return QemuRtcResult::Invalid; }
+        FdtDeviceRegionResult::NotFound => { return QemuRtcResult::Missing; }
+        FdtDeviceRegionResult::Found(region) => {
+            if (region.size < PL031_WINDOW_BYTES ||
+                region.base == 0 ||
+                (region.base & 3) != 0 ||
+                region.base > ~(0 as usize) - PL031_WINDOW_BYTES) {
+                return QemuRtcResult::Invalid;
+            }
+            // The device tree's window for this device.
+            match unsafe { qemu_rtc_attach(phase, region.base, PL031_WINDOW_BYTES) } {
+                QemuAttach::Refused => { return QemuRtcResult::Invalid; }
+                QemuAttach::Attached => {}
+            }
+            let seconds: u32 = pl031.dr;
+            return QemuRtcResult::Found((seconds, region.base));
+        }
+    }
+}
+
 must_use variant QemuBootDevicesResult {
     Invalid;
     Missing;

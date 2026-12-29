@@ -9,11 +9,15 @@ set -euo pipefail
 
 smp=1
 prev=
+has_rtc=0
 for arg in "$@"; do
     if [ "$prev" = "-smp" ]; then
         smp="${arg%%,*}"
         smp="${smp#cpus=}"
     fi
+    case "$arg" in
+        -rtc|-rtc=*) has_rtc=1 ;;
+    esac
     prev="$arg"
 done
 
@@ -38,10 +42,20 @@ qemu_lane_owner_claim || exit 1
 # GitHub issue #1946: without transparent huge pages, whose compaction inside
 # a page fault stops a vCPU for hundreds of milliseconds of guest time.
 no_thp="$(dirname "$0")/exec_without_thp.py"
+# GitHub issue #2656: every lane's guest wall clock starts from the fixed
+# RTC date 1700000000 (2023-11-14T22:13:20) with clock=vm, so output that
+# reads it stays repeatable and every lane keeps its old date. A caller that
+# passes its own -rtc keeps it. TZ=UTC makes the base independent of the host
+# timezone.
+rtc_args=()
+if [ "$has_rtc" -eq 0 ]; then
+    rtc_args=(-rtc "base=2023-11-14T22:13:20,clock=vm")
+fi
+export TZ=UTC
 case "${TAKIBI_QEMU_ARCH:-aarch64}" in
-    aarch64) exec python3 "$no_thp" qemu-system-aarch64 -global virtio-mmio.force-legacy=false "$@" ;;
-    riscv32) exec python3 "$no_thp" qemu-system-riscv32 -global virtio-mmio.force-legacy=false "$@" ;;
-    x86_64) exec python3 "$no_thp" qemu-system-x86_64 "$@" ;;
-    *) echo "error: TAKIBI_QEMU_ARCH=${TAKIBI_QEMU_ARCH} is not aarch64, riscv32 or x86_64" >&2
+    aarch64) exec python3 "$no_thp" qemu-system-aarch64 -global virtio-mmio.force-legacy=false ${rtc_args[@]+"${rtc_args[@]}"} "$@" ;;
+    riscv32) exec python3 "$no_thp" qemu-system-riscv32 -global virtio-mmio.force-legacy=false ${rtc_args[@]+"${rtc_args[@]}"} "$@" ;;
+    x86_64) exec python3 "$no_thp" qemu-system-x86_64 ${rtc_args[@]+"${rtc_args[@]}"} "$@" ;;
+    *) echo "error: TAKIBI_QEMU_ARCH=${TAKIBI_QEMU_ARCH:-aarch64} is not aarch64, riscv32 or x86_64" >&2
        exit 2 ;;
 esac

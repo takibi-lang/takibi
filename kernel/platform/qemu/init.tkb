@@ -5,8 +5,28 @@ use "kernel/platform/qemu/boot.tkb";
 use "kernel/init/test_driver.tkb";
 use "kernel/init/ext2_fixture.tkb";
 use "kernel/init/contention_probes.tkb";
+use "kernel/lib/wall_clock.tkb";
+
+// GitHub issue #2656: scripts/qemu.sh gives QEMU the fixed RTC base
+// 2023-11-14T22:13:20 with clock=vm, which is epoch 1700000000; the guest
+// clock must start there (plus boot time) rather than at the host's date.
+// The boot view's rtc: source=pl031 line distinguishes the RTC path from the
+// 1700000000 fallback, which is the same epoch.
+const QEMU_FIXED_RTC_EPOCH: u32 = 1700000000;
+const QEMU_FIXED_RTC_WINDOW_SECONDS: u32 = 3600;
+
+private fn qemu_test_rtc_epoch_check() {
+    let now: u32 = wall_clock_seconds();
+    if (now < QEMU_FIXED_RTC_EPOCH ||
+        now >= QEMU_FIXED_RTC_EPOCH + QEMU_FIXED_RTC_WINDOW_SECONDS) {
+        kernel_boot_log("rtc: qemu clock epoch outside fixed range\n");
+    } else {
+        kernel_boot_log("rtc: qemu clock epoch range ok\n");
+    }
+}
 
 fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
+    qemu_test_rtc_epoch_check();
     // GitHub issue #830: ARP and ICMP run with the NIC SPI pinned to one
     // non-zero core; the TCP echo after them runs with it rotating.
     match virtio_net_irq_line() {

@@ -132,7 +132,7 @@ exempt kernel/kernel/fd_table.tkb  pools are guard-required by typing, refcounts
 exempt kernel/kernel/futex.tkb  futex_order only gives each wait a number, by an atomic add; the waiters are in process records, read and written under the process-run lock (#2374)
 exempt kernel/kernel/thread_group.tkb  the pool is guard-required by typing and every group is read and written under the process-run lock; no per-CPU state (#2372)
 exempt kernel/kernel/random.tkb  GitHub issue #2368: the key words are BootOnce, written under the BootPhase token before CPU_ON and before the first process; the request count is one AtomicU64 that any CPU advances by compare-and-swap
-exempt kernel/lib/wall_clock.tkb  GitHub issue #2165: one AtomicWord that any CPU moves forward by compare-and-swap and no one moves back; no number in it depends on the core count or on preemption
+exempt kernel/lib/wall_clock.tkb  GitHub issue #2165: one AtomicWord that any CPU moves forward by compare-and-swap and no one moves back; GitHub issue #2656 adds the boot epoch as one more AtomicWord, written once by the boot core before secondaries start and only read afterwards; no number in it depends on the core count or on preemption
 exempt kernel/lib/occupancy.tkb  the world-stop controller's words are atomics, its generation is written only by the holder of the atomic claim, and KERNEL_ACTIVE_CORES is only its storage bound
 exempt kernel/mm/address_space.tkb  the backing pool is guard-required by typing, its ready flag settles on core 0 before PSCI starts core 1, fallback storage is per-core
 exempt kernel/mm/boot_root_storage.tkb  root 0's record is written on core 0 before PSCI starts core 1 and never after (#2138)

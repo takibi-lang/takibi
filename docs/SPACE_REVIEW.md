@@ -4095,3 +4095,30 @@ the kernel memory map check passes. No record, pool or allocation class is
 added. Adopted: the count is the only sign of a lost page. Not run on a board.
 #2577 (compiler refusals and facts) and #2781 (the land builds the AMD64 entry
 image), published with it, leave the four images as they are.
+
+## 2026-12-29 #2656: the PL031 RTC epoch at boot (linked images)
+
+Against origin/main e6f841bee, `scripts/space_delta.py`. Test text grows from
+999,732 to 1,000,708 bytes (QEMU) and from 4,469,740 to 4,469,932 (RPi5);
+production text from 754,252 to 755,036 and from 4,223,364 to 4,223,556.
+Data grows by 24 bytes on QEMU (`pl031` and `wall_clock_epoch`, 8 bytes each
+plus alignment) and by 16 bytes on RPi5 (`wall_clock_epoch` plus alignment).
+BSS and `usable_ram_start` are unchanged, no read-only data symbol changes
+size, and the kernel memory map check passes. Both production images differ
+in their code and data bytes. No record, pool, allocation class or lifetime is
+added; the new state is one boot-written epoch word and the PL031 register
+window. Adopted. Slice 2 (clock_settime and clock_getres) and the RPi5 clock
+source (#2651) are not in this measurement.
+
+Follow-up commit 8c025e234 aligned scripts/qemu.sh's default RTC to
+base=2023-11-14T22:13:20,clock=vm (epoch 1700000000) and the QEMU test-root
+epoch range constant to 1700000000. scripts/space_delta.py against
+origin/main e6f841bee gives the same section and symbol table.
+
+Follow-up 2 (73f09563b) floors the RTC epoch at 1700000000, subtracts the
+uptime noted at the read, and gives the interactive shell/canary runner
+-rtc base=utc. Against origin/main e6f841bee, scripts/space_delta.py measures
+test text 1,000,980 bytes on QEMU (was 1,000,708) and 4,470,060 on RPi5 (was
+4,469,932); production text 755,308 on QEMU (was 755,036) and 4,223,684 on
+RPi5 (was 4,223,556). Data, BSS, usable_ram_start and read-only symbols are
+unchanged from the first review.

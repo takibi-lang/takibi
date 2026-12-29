@@ -16,6 +16,8 @@ use "kernel/init/secondary_boot.tkb";
 use "kernel/kernel/idle.tkb";
 use "kernel/kernel/tick.tkb";
 use "kernel/kernel/random.tkb";
+use "kernel/lib/wall_clock.tkb";
+use "kernel/platform/qemu/device_map.tkb";
 
 // GitHub issue #237: QEMU `virt`'s own guest-visible PSCI conduit is HVC,
 // not RPi5's real-firmware SMC -- confirmed by dumping this machine's
@@ -174,6 +176,31 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
             kernel_boot_log(" block_base_bytes=");
             uart_put_udec(virtio_mmio_base(VirtioDevice::Block) as usize);
             kernel_boot_log("\n");
+        }
+    }
+
+    match qemu_rtc_read_boot_dtb(phase) {
+        QemuRtcResult::Invalid => {
+            kernel_boot_log("rtc: source=fallback reason=invalid\n");
+        }
+        QemuRtcResult::Missing => {
+            kernel_boot_log("rtc: source=fallback reason=missing\n");
+        }
+        QemuRtcResult::Found(reading) => {
+            let (seconds, base) = reading;
+            match wall_clock_set_epoch(seconds as u64) {
+                WallClockEpochResult::Set => {
+                    kernel_boot_log("rtc: source=pl031 base_bytes=");
+                    uart_put_udec(base);
+                    kernel_boot_log("\n");
+                }
+                WallClockEpochResult::BeforeFloor => {
+                    kernel_boot_log("rtc: source=fallback reason=before-floor\n");
+                }
+                WallClockEpochResult::Underflow => {
+                    kernel_boot_log("rtc: source=fallback reason=underflow\n");
+                }
+            }
         }
     }
 
