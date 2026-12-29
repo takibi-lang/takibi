@@ -143,12 +143,12 @@ missing
 symbolic link 7
 10 lstat links/dang -> 0
   links/dang link
-cat: can't open 'links/dang': No such file or directory
+cat: can't open 'eq/links/dang': No such file or directory
 11 cat links/dang -> 1
   links/dang link
 12 stat links/dang -> 1
   links/dang link
-cat: can't open 'links/loop1': Symbolic link loop
+cat: can't open 'eq/links/loop1': Symbolic link loop
 13 cat links/loop1 -> 1
   links/loop1 link
 symbolic link 5
@@ -159,7 +159,7 @@ through-link
   links/bin/busybox file size=1116408
 hello16 cat links/c40/l0 -> 0
   links/c40/l0 link
-cat: can't open 'links/c41/l0': Symbolic link loop
+cat: can't open 'eq/links/c41/l0': Symbolic link loop
 17 cat links/c41/l0 -> 1
   links/c41/l0 link
 eq done
