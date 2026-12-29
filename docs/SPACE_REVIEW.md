@@ -4095,3 +4095,17 @@ the kernel memory map check passes. No record, pool or allocation class is
 added. Adopted: the count is the only sign of a lost page. Not run on a board.
 #2577 (compiler refusals and facts) and #2781 (the land builds the AMD64 entry
 image), published with it, leave the four images as they are.
+
+## 2026-12-29 #2656: the PL031 RTC epoch at boot (linked images)
+
+Against origin/main e6f841bee, `scripts/space_delta.py`. Test text grows from
+999,732 to 1,000,708 bytes (QEMU) and from 4,469,740 to 4,469,932 (RPi5);
+production text from 754,252 to 755,036 and from 4,223,364 to 4,223,556.
+Data grows by 24 bytes on QEMU (`pl031` and `wall_clock_epoch`, 8 bytes each
+plus alignment) and by 16 bytes on RPi5 (`wall_clock_epoch` plus alignment).
+BSS and `usable_ram_start` are unchanged, no read-only data symbol changes
+size, and the kernel memory map check passes. Both production images differ
+in their code and data bytes. No record, pool, allocation class or lifetime is
+added; the new state is one boot-written epoch word and the PL031 register
+window. Adopted. Slice 2 (clock_settime and clock_getres) and the RPi5 clock
+source (#2651) are not in this measurement.

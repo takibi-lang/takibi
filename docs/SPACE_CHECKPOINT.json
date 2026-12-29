@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-28",
+  "date": "2026-12-29",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "3169609914b22aed5889cfaaf98bdc6b485d276b06a2c56509d634760f9c7724",
-  "workload": "The page walk fix of #2816 with the dispatch role rule of #2808 on top: the rule is a compiler check; the QEMU and RPi5 ordinary and production kernels built from d9aa64f35 and from 0e98e0993 have the same allocated ELF sections.",
+  "decision": "measured",
+  "source_sha256": "e4d2b23a0d994f4994a661ce3d6e792e89ba97716d5889c824f49f7b096c9c5b",
+  "workload": "Linked QEMU and RPi5 test and production kernels compared with scripts/space_delta.py against origin/main e6f841bee; the boot DTB PL031 read and wall-clock epoch word are exercised by the QEMU test boot, and no allocation workload changes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reused: the measured figures of the #2816 entry stand. No section of the four linked kernels differs.",
-  "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
+  "assessment": "Measured: QEMU test text +976 bytes and data +24 bytes, RPi5 test text +192 and data +16; production text +784 (QEMU) and +192 (RPi5), data +24 and +16. BSS and usable_ram_start are unchanged, no read-only data symbol changes size, and no pool, allocation class or lifetime is added.",
+  "next_trigger": "Slice 2 of #2656 (clock_settime and clock_getres), the RPi5 clock source (#2651), a new resource or lifetime, or a changed allocation workload."
 }
