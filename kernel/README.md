@@ -2282,6 +2282,11 @@ source edit of the event wait or of its check, which the case it names must
 report. There is no scheduler tick, page allocator, user mode, second CPU or
 PCI driver yet, and no interrupt of a device has been delivered.
 
+The page tables of a user process and the operations that change them
+(`arch/amd64/mm/mmu.tkb` over the typed layer of `mm/table.tkb`) are in no
+kernel yet. `make amd64-entry-qemu` loads one such root and changes its leaves;
+no aggregate runs it.
+
 The clock is the TSC where the CPU states an invariant one, and the count of
 timer ticks (1/64 s) where it does not; a CPU without one is not refused,
 as Linux does not refuse it. QEMU's TCG states none, so only the tick clock

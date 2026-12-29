@@ -5,7 +5,8 @@
 # the 256 IDT gates at the generated stubs, and calls kmain. It also holds the few instructions
 # that the Takibi side cannot write, and the programs that run in ring 3.
 #
-# Test code: every page is open to ring 3, and there is one CPU.
+# Test code: every page is open to ring 3 but through the direct map's entry,
+# and there is one CPU.
 
     .set KERNEL_CS, 0x08
     .set KERNEL_DS, 0x10
@@ -27,6 +28,11 @@ pvh_start:
     orl $7, %eax
     movl %eax, pml4
     movl %eax, pml4+256*8       # the same memory at 0xffff800000000000
+    # And, for ring 0 alone, at the base of the kernel's direct map
+    # (mm/phys_map.tkb, 0xffff888000000000), for kernel.tkb's user tables.
+    movl $pdpt, %eax
+    orl $3, %eax
+    movl %eax, pml4+273*8
     movl $pd, %eax
     orl $7, %eax
     movl %eax, pdpt
@@ -332,6 +338,7 @@ idt_pointer:
 
     .section .bss
     .balign 4096
+    .global pml4
 pml4:
     .skip 4096
 pdpt:

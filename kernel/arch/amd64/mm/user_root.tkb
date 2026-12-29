@@ -13,15 +13,15 @@
 // top entry would not be, so copying seals the kernel's tables and
 // amd64_pt_map refuses to make one.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-29). Keep this list current as call sites
 // change.
-// - No kernel calls this yet, and no CPU has loaded such a table:
-//   linux_user/amd64_tables is the caller.
+// - No kernel calls this yet: linux_user/amd64_tables and
+//   test/amd64_entry_image, which loads such a table, are the callers.
 // - One window of 1 GiB, 1 GiB aligned, which is what kernel/mm's one branch
 //   table covers. Where it is, is the caller's.
 // - Ring 0 and ring 3 run on the same tables: no page table isolation.
 // - No unmap of the whole, and no TLB flush: nothing here changes a table a
-//   CPU uses.
+//   CPU uses. mm/table.tkb changes the branch table and the leaf tables.
 // - Trusted: `physical` is where `root` really is in physical memory.
 
 use "kernel/arch/@/kernel/syscall.tkb";

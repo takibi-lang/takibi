@@ -14,6 +14,10 @@
 // (kernel/cpu_stop.S) and a preempt_off block of each CPU. The invariant stop is compiled and not run: it halts. So
 // is cpu_id's stop on a GS base of no block.
 //
+// It also builds the tables of one process and loads them: the user leaves of
+// kernel/arch/amd64/mm/mmu.tkb, reached through a direct map at its real base
+// (boot.S), in pages that the new tables map nowhere else.
+//
 // GitHub issue #2761: traps also arrive in ring 0 while the GS base is the
 // program's -- before the swapgs of the system call entry and of a trap from
 // ring 3, after the swapgs of a return, and by a fault of the iretq itself.
@@ -39,7 +43,13 @@ use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
 use "kernel/arch/@/kernel/syscall.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
+use "kernel/arch/@/mm/page_table.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
 use "kernel/arch/@/mm/stack_slot.tkb";
+use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/arch/@/mm/user_root.tkb";
+use "kernel/lib/phys_addr.tkb";
 use "kernel/printk/number.tkb";
 
 struct packed TrapFrame {
@@ -82,6 +92,8 @@ extern symbol boot_preempt_word;
 // link.ld: the generated system call entry, syscall_entry below.
 extern symbol syscall_entry_address;
 extern symbol trap_entry_address;
+// boot.S: the top table CR3 names, mapped one to one.
+extern symbol pml4;
 
 const KERNEL_CS: usize = 0x08;
 const KERNEL_SS: usize = 0x10;
@@ -792,6 +804,171 @@ fn check_stack_slots() {
     }
 }
 
+// What kernel/mm declares and mm/mmu.tkb's changes name; this image holds no
+// loan.
+private linear view CowMappingLoan[slot: usize];
+
+// Pages past the image, inside the machine's 128 MiB. The tables of the new
+// root map the first 16 MiB one to one and nothing above, so a table or a
+// frame here is reached through the direct map or through a user leaf alone.
+const USER_ROOT_AT: usize = 0x2000000;
+const LEAF_AT: usize = 0x2003000;
+const SECOND_LEAF_AT: usize = 0x2004000;
+const FRAME_A: usize = 0x2005000;
+const FRAME_B: usize = 0x2006000;
+const IDENTITY_DIRECTORY_AT: usize = 0x2007000;
+const USER_WINDOW: usize = 0x40000000;
+// Entry 5 of the window's first leaf table.
+const USER_PAGE: usize = 0x40005000;
+// The entry of the top table that holds the direct map.
+const DIRECT_MAP_SLOT: usize = 273;
+const EFER_NXE: usize = 0x800;
+
+// The table set that stands for the kernel's: the new root copies the upper
+// half of its top table.
+const KERNEL_HALF_AT: usize = 0x2100000;
+
+fn word_at(address: usize) -> usize {
+    return unsafe { *(address as *io usize) };
+}
+
+fn word_put(address: usize, value: usize) {
+    unsafe { *(address as *io usize) = value; }
+}
+
+// The word of the frame at `physical`, by the direct map.
+fn frame_word(physical: usize) -> usize {
+    return word_at(phys_to_kernel(physical as PhysAddr));
+}
+
+fn leaf_word(frame: usize, protection: UserProtection) -> usize {
+    return user_pte_compose(frame as PhysAddr,
+                            user_protection_pte_flags(protection));
+}
+
+// A build of the root of one process over pages that hold anything.
+fn build_user_root() {
+    let kernel_top: usize = word_at(pml4 + DIRECT_MAP_SLOT * 8);
+    let run: *Amd64UserRoot =
+        unsafe { phys_to_kernel(USER_ROOT_AT as PhysAddr) as *Amd64UserRoot };
+    // Nothing else names these three pages.
+    let root: &mut Amd64UserRoot = unsafe { run as &mut Amd64UserRoot };
+    let tables: *Amd64PageTables = unsafe {
+        phys_to_kernel(KERNEL_HALF_AT as PhysAddr) as *Amd64PageTables };
+    // Nor these.
+    let kernel_half: &mut Amd64PageTables =
+        unsafe { tables as &mut Amd64PageTables };
+    amd64_pt_init(kernel_half, 0);
+    kernel_half.words[DIRECT_MAP_SLOT] = kernel_top as u64;
+    match amd64_user_root_init(root, USER_ROOT_AT as u64, USER_WINDOW as u64,
+                               kernel_half) {
+        Amd64UserRootResult::Built => {}
+        Amd64UserRootResult::Unaligned => { fail("the root is unaligned"); }
+        Amd64UserRootResult::OutsideUser => { fail("the window is outside"); }
+        Amd64UserRootResult::BadPhysical => { fail("the root's address"); }
+        Amd64UserRootResult::UserInKernelHalf => {
+            fail("a user entry in the kernel half");
+        }
+    }
+    // The image's own memory, so that this code still runs under the root:
+    // eight 2 MiB pages.
+    let directory: usize = phys_to_kernel(IDENTITY_DIRECTORY_AT as PhysAddr);
+    for i: usize in 0..<512 { word_put(directory + i * 8, 0); }
+    for i: usize in 0..<8 { word_put(directory + i * 8, i * 0x200000 + 0x83); }
+    root.pointers[0] = (IDENTITY_DIRECTORY_AT | 3) as u64;
+}
+
+fn check_user_tables() {
+    // The user leaves use the no-execute bit.
+    unsafe { wrmsr_efer(rdmsr_efer() | EFER_NXE); }
+    word_put(phys_to_kernel(FRAME_A as PhysAddr), 0xA1);
+    word_put(phys_to_kernel(FRAME_B as PhysAddr), 0xB2);
+    build_user_root();
+    let root: PhysAddr = USER_ROOT_AT as PhysAddr;
+    let branch: PhysAddr = mmu_root_branch_table_of(root);
+    check(branch as usize == USER_ROOT_AT + 0x2000, "the branch table's page");
+    let leaf: PhysAddr = LEAF_AT as PhysAddr;
+    // A live root that maps this image as the current one does.
+    unsafe { mmu_activate_root(root, 1); }
+
+    check(unsafe { mmu_user_leaf_physical(branch, 0) } == PhysAddr::None,
+          "a branch of a new root holds a leaf table");
+    // Nothing reaches the two leaf tables yet.
+    unsafe { mmu_clear_user_table(leaf); }
+    unsafe { mmu_clear_user_table(SECOND_LEAF_AT as PhysAddr); }
+    // The branch is empty and both pages stay leaf tables.
+    unsafe { mmu_user_leaf_link(branch, 0, leaf); }
+    check(unsafe { mmu_user_leaf_physical(branch, 0) } == leaf,
+          "the leaf table of a linked branch");
+
+    // Each change below is seen at once, or a translation was kept.
+    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_A, UserProtection::RwXn),
+                           USER_PAGE); }
+    check(word_at(USER_PAGE) == 0xA1, "a new leaf does not reach its frame");
+    word_put(USER_PAGE, 0xA2);
+    check(frame_word(FRAME_A) == 0xA2, "a write through a leaf");
+    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_B, UserProtection::RwXn),
+                           USER_PAGE); }
+    check(word_at(USER_PAGE) == 0xB2, "a replaced leaf was not flushed");
+    unsafe { mmu_pte_clear(leaf, 5, 1, USER_PAGE); }
+    check(unsafe { mmu_pte_read(leaf, 5) } == 0, "a cleared leaf");
+    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_A, UserProtection::RwXn),
+                           USER_PAGE); }
+    check(word_at(USER_PAGE) == 0xA2, "a cleared leaf was not flushed");
+
+    // To PROT_NONE and back: the frame stays, held inverted in between.
+    match unsafe { mmu_pte_reprotect(leaf, 5, user_pte_none_flags(), 1,
+                                     USER_PAGE) } {
+        MmuPteReprotectResult::Absent => { fail("no entry to reprotect"); }
+        MmuPteReprotectResult::Reprotected => {}
+    }
+    check(user_pte_physical(unsafe { mmu_pte_read(leaf, 5) }) as usize ==
+          FRAME_A, "the frame of a PROT_NONE leaf");
+    match unsafe { mmu_pte_reprotect(leaf, 5,
+            user_protection_pte_flags(UserProtection::R), 1, USER_PAGE) } {
+        MmuPteReprotectResult::Absent => { fail("no PROT_NONE entry"); }
+        MmuPteReprotectResult::Reprotected => {}
+    }
+    check(unsafe { mmu_pte_read(leaf, 5) } ==
+          leaf_word(FRAME_A, UserProtection::R), "the word of a read-only leaf");
+    check(word_at(USER_PAGE) == 0xA2, "a reprotected leaf lost its frame");
+    match unsafe { mmu_pte_reprotect(leaf, 6, user_pte_none_flags(), 1,
+                                     USER_PAGE + 4096) } {
+        MmuPteReprotectResult::Absent => {}
+        MmuPteReprotectResult::Reprotected => { fail("an empty entry"); }
+    }
+
+    // A word that asks to be writable, executable and global goes in neither
+    // executable nor global.
+    let asked: usize = leaf_word(FRAME_B, UserProtection::RwXn);
+    unsafe { mmu_pte_write(leaf, 5,
+        (asked & ~(0x8000000000000000 as usize)) | 0x100, USER_PAGE); }
+    check(unsafe { mmu_pte_read(leaf, 5) } == asked,
+          "a writable leaf stayed executable or global");
+
+    // Another leaf table under the same branch: the old one must not be
+    // walked from a cache.
+    check(word_at(USER_PAGE) == 0xB2, "the frame before the branch changes");
+    unsafe { mmu_user_leaf_remove(branch, 0); }
+    check(unsafe { mmu_user_leaf_physical(branch, 0) } == PhysAddr::None,
+          "a removed branch holds a leaf table");
+    let second: PhysAddr = SECOND_LEAF_AT as PhysAddr;
+    unsafe { mmu_pte_write(second, 5, leaf_word(FRAME_A, UserProtection::RwXn),
+                           USER_PAGE); }
+    unsafe { mmu_user_leaf_link(branch, 0, second); }
+    check(word_at(USER_PAGE) == 0xA2, "a removed branch was not flushed");
+
+    // A change behind the layer's back, then the whole flush.
+    word_put(phys_to_kernel(second) + 5 * 8,
+             leaf_word(FRAME_B, UserProtection::RwXn));
+    mmu_tlb_invalidate_all();
+    check(word_at(USER_PAGE) == 0xB2, "the whole flush kept a translation");
+
+    // Back to the image's own tables.
+    unsafe { mmu_activate_root(mmu_root_table_of(pml4), 0); }
+    uart_puts("amd64 entry: user tables\r\n");
+}
+
 fn check_leaves() {
     check_preempt_word();
     check_mask();
@@ -805,6 +982,7 @@ fn check_leaves() {
 fn kmain() {
     uart_puts("amd64 entry: boot\r\n");
     check_leaves();
+    check_user_tables();
     // A GS base decides what a %gs address names (GitHub issue #2137). No
     // code of this image, the generated entry included, addresses memory
     // through GS: the two values only mark the bases for rdmsr to read back.

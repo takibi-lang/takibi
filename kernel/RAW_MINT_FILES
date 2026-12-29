@@ -18,6 +18,10 @@ kernel/arch/amd64/boot/fault.tkb
 # into bytes, after its memory map names it.
 kernel/arch/amd64/boot/firmware.tkb
 kernel/arch/amd64/boot/main.tkb
+# amd64 user tables (maintainer decision D5 of #2803, 2026-12-28; #2828): the
+# one file that reads and writes an entry of a live table, loads CR3 and calls
+# the TLB leaves. Its callers hold typed handles, not addresses.
+kernel/arch/amd64/mm/table.tkb
 # Audited output-only address exports to user_entry.S (10-word resume probe,
 # 4-word crash frame); checked uninit wrappers assert only the written range.
 kernel/arch/arm64/kernel/user_entry_extern.tkb
@@ -110,6 +114,7 @@ extern kernel/kernel/syscall.tkb
 # one, and nothing else. A built-in that turns a number into a region, an
 # atomic, and cache or translation work stay in the mint files. The reason
 # stands at each call.
+call kernel/arch/amd64/mm/mmu.tkb
 call kernel/arch/arm64/boot/boot_extern.tkb
 # rp1_dma_address: rp1_span_bus_address reads a span's address and adds
 # rp1_dma_pci_offset; split off dma_address.tkb so that a kernel without RP1

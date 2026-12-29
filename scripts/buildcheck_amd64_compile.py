@@ -29,7 +29,10 @@ invariant stop, the 64-bit counter, the process stack slots and the
 conversions between a physical address and the kernel's. So are the
 interrupt line (GitHub issue #2763), the neutral file that states its
 operations (GitHub issue #2788) and the one that routes a NIC's line, against
-stubs for the architecture files that AMD64 does not have yet.
+stubs for the architecture files that AMD64 does not have yet. So are the MMU
+operations and the typed table layer under them (GitHub issues #2803 and
+#2828), under confinement of raw authority to the layer, beside the
+declarations of kernel/mm that AMD64 implements so far.
 
 --controls plants an arm64 instruction and an arm64 `use` in a covered file
 and in a new file, in a tree of symlinks to this checkout, and requires each
@@ -38,9 +41,13 @@ requires each to be refused for its reason, beside one that uses it well, and
 changes the line in a copy of the AMD64 tree, which the neutral declarations
 must refuse. Programs that mix a physical address with a number or a kernel
 address must be refused. Changes of the I/O APIC driver that reach a register without its
-lock must be refused too.
+lock must be refused too. So must programs that pass the typed page table
+layer by: a handle or a leaf written by hand, one level for another, a change
+that is not flushed or a flush of another page, and a copy loan held across a
+change. So must an MMU operation that states less than kernel/mm declares.
 """
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -93,6 +100,9 @@ STUBS = {
         ("kernel/lib/boot_once.tkb",),
         "let mut rp1_dma_pci_offset: BootOnce(usize);"),
     "counter_read": ((), "fn counter_read() -> u64 { return 0; }"),
+    # kernel/mm's copy loan, which the changes of a leaf name. Only the name
+    # and that it is an indexed linear view count here.
+    "cow_mapping_loan": ((), "linear view CowMappingLoan[slot: usize];"),
     "cpu_id": (
         ("kernel/lib/execution_model.tkb",),
         "fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }"),
@@ -303,6 +313,29 @@ PHYS_MAP = ARCH + "/mm/phys_map.tkb"
 _LINE_STUBS = (_PCI_CONFIG + _DEVICE_MMIO + _MASK
                + ("task_mutex_wake", "boot_once_unwritten_stop"))
 
+# The MMU operations (GitHub issue #2803) and the typed table layer that they
+# are written over (GitHub issue #2828), the one file of the two that may reach
+# an entry.
+MMU = ARCH + "/mm/mmu.tkb"
+TABLE = ARCH + "/mm/table.tkb"
+_MMU_STUBS = ("cow_mapping_loan",)
+_MMU_FLAGS = ("--confine-raw-authority", "--raw-mint-file", TABLE,
+              "--unsafe-call-file", MMU)
+# The declarations of kernel/mm/address_space.tkb that AMD64 implements. The
+# others name types of kernel/mm that no AMD64 unit holds yet; once one does,
+# scripts/buildcheck_arch_interface.py holds all of them.
+DECLARING = "kernel/mm/address_space.tkb"
+MMU_DECLARED = """
+kernel_mmu_activate mmu_activate_root mmu_root_table_of
+mmu_root_branch_table_of mmu_asid_bits mmu_tlb_invalidate_all
+mmu_tlb_invalidate_asid mmu_user_leaf_physical mmu_user_leaf_remove
+mmu_clear_user_table mmu_pte_read mmu_pte_clear mmu_pte_reprotect
+user_protection_pte_flags user_pte_compose user_pte_physical
+user_pte_protection user_pte_none_flags user_pte_is_cow user_pte_make_cow
+user_pte_is_shared user_pte_make_shared user_device_pte_flags
+user_pte_is_device
+""".split()
+
 # Root compiled with --arch-dir -> the stubs compiled beside it.
 ARCH_COVERED = {
     LINE: _LINE_STUBS,
@@ -319,6 +352,7 @@ ARCH_COVERED = {
     ARCH + "/boot/cpu.tkb": (),
     ARCH + "/mm/stack_slot.tkb": (),
     PHYS_MAP: (),
+    MMU: _MMU_STUBS,
 }
 
 # What nic_irq_affinity.tkb takes from architecture files that AMD64 lacks.
@@ -348,16 +382,40 @@ def arch_tree(tmp):
                 f.write(text)
 
 
+def declarations():
+    """The text of MMU_DECLARED in DECLARING."""
+    with open(DECLARING) as f:
+        text = f.read()
+    found = []
+    for name in MMU_DECLARED:
+        matches = re.findall(r"^(?:unsafe )?fn %s\([^;]*;" % name, text, re.M)
+        if len(matches) != 1:
+            raise SystemExit("FAIL amd64-compile: %s declares %s %d times"
+                             % (DECLARING, name, len(matches)))
+        found.append(matches[0])
+    return "\n".join(found) + "\n"
+
+
 def compile_arch(takibi, source, stubs, tree, probe=None):
-    """compile_one in `tree` with --arch-dir; `probe` is one more root."""
+    """compile_one in `tree` with --arch-dir; `probe` is one more root. MMU is
+    compiled confined and beside the declarations it implements."""
     with tempfile.TemporaryDirectory(prefix="amd64-probe-") as tmp:
         roots = []
         if probe is not None:
             roots.append(os.path.join(tmp, "probe.tkb"))
             with open(roots[0], "w") as f:
                 f.write(probe)
+        flags = ["--arch-dir", ARCH]
+        if source == MMU:
+            flags += _MMU_FLAGS
+            # A probe calls an `unsafe fn` as the narrow kind of file may.
+            if probe is not None and "unsafe {" in probe:
+                flags += ["--unsafe-call-file", roots[0]]
+            roots.append(os.path.join(tmp, "declared.tkb"))
+            with open(roots[-1], "w") as f:
+                f.write(declarations())
         return compile_one(takibi, source, stubs, tree, roots=roots,
-                           flags=["--arch-dir", ARCH])
+                           flags=flags)
 
 
 def neutral_files(root="."):
@@ -659,6 +717,106 @@ LOCK_PLANTS = [
 ]
 
 
+def _changed(statement):
+    """A function that changes entry 0 of a leaf table and then `statement`."""
+    return ("fn p(t: Amd64LeafTable, va: usize, other: usize) {\n"
+            "    let mut table: Amd64LeafTable = t;\n"
+            "    match amd64_leaf_set(table, 0, amd64_user_leaf(0), va) {\n"
+            "        Amd64LeafChange::Clean => {}\n"
+            "        Amd64LeafChange::Stale(stale) => { %s }\n"
+            "    }\n}" % statement)
+
+
+def _unlinked(statement):
+    return ("fn p(t: Amd64BranchTable) {\n"
+            "    let mut table: Amd64BranchTable = t;\n"
+            "    match amd64_branch_unlink(table, 0) {\n"
+            "        Amd64TableChange::Clean => {}\n"
+            "        Amd64TableChange::Stale(stale) => { %s }\n"
+            "    }\n}" % statement)
+
+
+# A program beside MMU that uses the table layer or passes it by, as
+# LINE_PROBES.
+MMU_PROBES = [
+    ("a leaf and a branch changed and flushed",
+     _changed("amd64_flush_page(stale, va);") + "\n"
+     + _unlinked("amd64_flush_tables(stale);").replace("fn p(", "fn q("),
+     None),
+    ("a leaf table handle written by hand",
+     "fn p() { let mut table: Amd64LeafTable = { 4096 }; }",
+     "it has private fields"),
+    ("a leaf word written by hand",
+     "fn p() { let mut leaf: Amd64UserLeaf = { 7 }; }",
+     "it has private fields"),
+    ("a leaf read from a branch table",
+     "fn p(t: Amd64BranchTable) -> usize {\n"
+     "    let mut table: Amd64BranchTable = t;\n"
+     "    return amd64_leaf_read(table, 0);\n}",
+     "struct type mismatch: Amd64BranchTable vs Amd64LeafTable"),
+    ("a branch table linked below a branch table",
+     "fn p(t: Amd64BranchTable) {\n"
+     "    let mut table: Amd64BranchTable = t;\n"
+     "    match amd64_branch_link(table, 0, table) {\n"
+     "        Amd64TableChange::Clean => {}\n"
+     "        Amd64TableChange::Stale(stale) => "
+     "{ amd64_flush_tables(stale); }\n    }\n}",
+     "struct type mismatch: Amd64BranchTable vs Amd64LeafTable"),
+    ("a number written as a leaf",
+     "fn p(t: Amd64LeafTable, va: usize) {\n"
+     "    let mut table: Amd64LeafTable = t;\n"
+     "    match amd64_leaf_set(table, 0, 7, va) {\n"
+     "        Amd64LeafChange::Clean => {}\n"
+     "        Amd64LeafChange::Stale(stale) => "
+     "{ amd64_flush_page(stale, va); }\n    }\n}",
+     "where Amd64UserLeaf is expected"),
+    ("a changed leaf that is not flushed", _changed(""),
+     "linear value 'stale'"),
+    ("a flush of another page", _changed("amd64_flush_page(stale, other);"),
+     "static value mismatch"),
+    ("a removed branch that is not flushed", _unlinked(""),
+     "linear value 'stale'"),
+    ("a change whose answer is dropped",
+     "fn p(t: Amd64BranchTable) {\n"
+     "    let mut table: Amd64BranchTable = t;\n"
+     "    amd64_branch_unlink(table, 0);\n}",
+     "must be moved into an owning binding"),
+    ("a copy loan held across a change of a leaf",
+     "fn p(a: PhysAddr, loan: borrow CowMappingLoan[s]) {\n"
+     "    unsafe { mmu_pte_clear(a, 0, 0, 0); }\n}",
+     "CowMappingLoan"),
+]
+
+
+# The text of MMU that is changed to state less than kernel/mm declares, and
+# the replacement.
+MMU_PLANTS = [
+    ("an MMU change without its witness",
+     "index: {0..<USER_LEAF_ENTRY_COUNT as usize}, asid: usize, va: usize)\n"
+     "        !{changes_witness_CowMappingLoan} {",
+     "index: {0..<USER_LEAF_ENTRY_COUNT as usize}, asid: usize, va: usize) {"),
+    ("an MMU operation that asks its caller for nothing",
+     "unsafe fn mmu_activate_root(", "fn mmu_activate_root("),
+]
+
+
+def judge_mmu_plant(takibi, name, old, new):
+    """The failure for one of MMU_PLANTS, or None."""
+    with tempfile.TemporaryDirectory(prefix="amd64-mmu-") as tree:
+        arch_tree(tree)
+        path = os.path.join(tree, MMU)
+        with open(path) as f:
+            text = f.read()
+        if text.count(old) != 1:
+            return "%s: the planted text is not once in %s" % (name, MMU)
+        os.remove(path)  # the link, not the checkout's file
+        with open(path, "w") as f:
+            f.write(text.replace(old, new))
+        status, first, _ = compile_arch(takibi, MMU, _MMU_STUBS, tree)
+    return judge_probe(name, "does not state the interface declared", status,
+                       first)
+
+
 def judge_plant(takibi, root, name, file, old, new, want):
     """The failure for one of INTERFACE_PLANTS or LOCK_PLANTS, or None."""
     with tempfile.TemporaryDirectory(prefix="amd64-interface-") as tree:
@@ -733,6 +891,19 @@ def controls(takibi):
             if failure:
                 failures.append(failure)
             cases.note()
+        for name, program, want in MMU_PROBES:
+            status, first, _ = compile_arch(
+                takibi, MMU, _MMU_STUBS, tree,
+                probe='use "kernel/arch/@/mm/mmu.tkb";\n' + program + "\n")
+            failure = judge_probe(name, want, status, first)
+            if failure:
+                failures.append(failure)
+            cases.note()
+    for plant in MMU_PLANTS:
+        failure = judge_mmu_plant(takibi, *plant)
+        if failure:
+            failures.append(failure)
+        cases.note()
     for root, plants in ((INTERFACE, INTERFACE_PLANTS), (LINE, LOCK_PLANTS)):
         for plant in plants:
             failure = judge_plant(takibi, root, *plant)

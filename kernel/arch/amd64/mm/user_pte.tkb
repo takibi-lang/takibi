@@ -18,9 +18,10 @@
 // the L1 terminal fault reads the frame bits of such an entry, and inverted
 // they name no memory that is there.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-29). Keep this list current as call sites
 // change.
-// - No kernel compiles this yet: linux_user/amd64_tables is the caller.
+// - No kernel compiles this yet: linux_user/amd64_tables and
+//   test/amd64_entry_image (through mm/mmu.tkb) are the callers.
 // - The inversion protects nothing on a machine that has memory up to the
 //   top of its physical address width.
 // - No leaf for a device frame, as on arm64.

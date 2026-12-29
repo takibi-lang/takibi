@@ -15,7 +15,7 @@
 // change.
 // - Loaded by QEMU's CPU only. linux_user/amd64_tables and the boot path
 //   (`make amd64-boot-qemu`) are the callers. user_root.tkb, the tables of a
-//   process, has linux_user/amd64_tables alone.
+//   process, has linux_user/amd64_tables and test/amd64_entry_image.
 // - Only the canonical upper half, and only 4 KiB pages. There is no unmap.
 // - One thread builds a table set that no CPU uses yet: there is no lock and
 //   no TLB flush.

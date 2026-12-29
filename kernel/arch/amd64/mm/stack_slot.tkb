@@ -5,11 +5,13 @@
 // The base is where Linux's x86-64 map has its vmalloc area, in which
 // VMAP_STACK places kernel stacks.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-29). Keep this list current as call sites
 // change.
 // - The addresses alone: no leaf table is made and no page mapped, so
 //   mmu_process_stack_window_init and mmu_process_stack_map are not here and
-//   no slot is open. They write live tables (slice 5 of GitHub issue #2803).
+//   no slot is open. They take pages from the page allocator, which no AMD64
+//   unit holds yet, and need a kernel leaf, which mm/table.tkb does not make
+//   yet (GitHub issue #2803).
 // - The window needs an entry of the top table that exists before the first
 //   process root copies the kernel half (mm/user_root.tkb seals it).
 
