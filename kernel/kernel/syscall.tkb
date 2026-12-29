@@ -14999,7 +14999,8 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         return syscall_finish_current(frame, SyscallAction::Resume(kernel_process_current_pid()), current_authority);
     }
     if (number == 173) {
-        return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(kernel_process_current_ppid(current_authority)), current_authority);
     }
     if (number == 174 || number == 175 || number == 176 || number == 177 ||
         number == AARCH64_NR_SETREGID || number == AARCH64_NR_SETGID ||

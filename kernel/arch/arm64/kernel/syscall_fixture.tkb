@@ -1,5 +1,6 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
+use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
@@ -33,6 +34,8 @@ use "kernel/arch/arm64/kernel/el0_mkdirat.tkb";
  *     Also a process that wakes a ppoll sleeper and exits on the same CPU
  *     with nobody to wait for it (GitHub issue #1768): the kernel must not
  *     hand its CPU over to the sleeper before the exit's reap is done.
+ *     getppid names the forking parent, and a grandchild whose parent has
+ *     been reaped answers 1, the pid of init (GitHub issue #2260).
  *   64 exec-at: execveat(2) starts a relative path at its directory
  *     descriptor and answers Linux's errno for a bad descriptor or flag
  *     (GitHub issue #2007). The root holds a decoy of the same name.
@@ -574,6 +577,7 @@ private fn syscall_fixture_exec_at() -> bool !{unsafe} {
 }
 
 const GETPID_SYSCALL: usize = 172;
+const GETPPID_SYSCALL: usize = 173;
 const VHANGUP_SYSCALL: usize = 58;
 const TIMER_CREATE_SYSCALL: usize = 107;
 const CLONE3_SYSCALL: usize = 435;
@@ -581,6 +585,98 @@ const LINUX_ENOSYS: usize = 0xFFFFFFFFFFFFFFDA;
 // CLONE_ARGS_SIZE_VER0: struct clone_args with exit_signal as its fifth word.
 const CLONE_ARGS_WORDS: usize = 8;
 const CLONE_ARGS_EXIT_SIGNAL: usize = 4;
+
+// getppid names the forking parent, and an orphan answers init's pid.
+// The orphan writes its answer to /getppid-orphan after its parent is reaped,
+// so the fixture does not depend on a sleep to know the reap has happened.
+private fn syscall_fixture_getppid() -> bool !{unsafe} {
+    let mut ok: bool = true;
+    let own: usize = svc5_plain(GETPID_SYSCALL, 0, 0, 0, 0, 0);
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        if (svc5_plain(GETPPID_SYSCALL, 0, 0, 0, 0, 0) == own) {
+            svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        }
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    if (child >= LINUX_ERRNO_FLOOR) {
+        syscall_fixture_say(bs"syscall-fixture: getppid fork failed\n");
+        return false;
+    }
+    if (syscall_fixture_reap(child, 0) == false) {
+        syscall_fixture_say(bs"syscall-fixture: getppid did not name the forking parent\n");
+        ok = false;
+    }
+    let orphan_path: []const u8 = bs"/getppid-orphan\0";
+    syscall_fixture_unlink(orphan_path, 0);
+    let parent: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (parent == 0) {
+        let grandchild: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+        if (grandchild == 0) {
+            let mut answer: usize = 0;
+            let mut tries: usize = 0;
+            while (tries < 200) {
+                tries = tries + 1;
+                answer = svc5_plain(GETPPID_SYSCALL, 0, 0, 0, 0, 0);
+                if (answer == 1) { break; }
+                syscall_fixture_nap(10);
+            }
+            let fd: usize = syscall_fixture_open(orphan_path, O_WRONLY_CREAT_TRUNC,
+                MODE_EXECUTABLE);
+            if (fd < LINUX_ERRNO_FLOOR) {
+                let mut bytes: [u8; 8];
+                syscall_fixture_put_u64(bytes as []u8, answer);
+                el0_write(fd, bytes as []u8);
+                svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+            }
+            svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        }
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    if (parent >= LINUX_ERRNO_FLOOR) {
+        syscall_fixture_say(bs"syscall-fixture: getppid orphan fork failed\n");
+        return false;
+    }
+    if (syscall_fixture_reap(parent, 0) == false) {
+        syscall_fixture_say(bs"syscall-fixture: the orphan's parent did not exit 0\n");
+        ok = false;
+    }
+    let mut found: bool = false;
+    let mut observed: usize = 0;
+    let mut tries: usize = 0;
+    while (tries < 200 && found == false) {
+        tries = tries + 1;
+        let fd: usize = syscall_fixture_open(orphan_path, 0, 0);
+        if (fd < LINUX_ERRNO_FLOOR) {
+            let mut bytes: [u8; 8];
+            let mut count_ok: bool = false;
+            let mut value: usize = 0;
+            match el0_read(fd, bytes as []u8) {
+                El0ReadResult::Read(count) => {
+                    if (count == 8) { count_ok = true; }
+                    for index: usize in 0..<8 {
+                        if (index < count) {
+                            value = value | ((bytes[index] as usize) << (index * 8));
+                        }
+                    }
+                }
+                El0ReadResult::Failed(code) => {}
+            }
+            svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+            if (count_ok) {
+                observed = value;
+                found = true;
+            }
+        }
+        if (found == false) { syscall_fixture_nap(10); }
+    }
+    syscall_fixture_unlink(orphan_path, 0);
+    if (found == false || observed != 1) {
+        syscall_fixture_say(bs"syscall-fixture: an orphan's getppid was not 1\n");
+        ok = false;
+    }
+    return ok;
+}
 
 // One call of a number that the kernel does not serve. It must answer ENOSYS
 // and must not come back in a second process.
@@ -629,7 +725,8 @@ fn syscall_fixture() !{unsafe} {
     if (syscall_fixture_enomem() == false) { failed = failed | 8; }
     if (syscall_fixture_fanout() == false) { failed = failed | 16; }
     if (syscall_fixture_orphan() == false ||
-        syscall_fixture_exit_wakes() == false) { failed = failed | 32; }
+        syscall_fixture_exit_wakes() == false ||
+        syscall_fixture_getppid() == false) { failed = failed | 32; }
     if (syscall_fixture_exec_at() == false) { failed = failed | 64; }
     svc5_plain(EXIT_SYSCALL, failed, 0, 0, 0, 0);
 }

@@ -11,7 +11,9 @@ fixture fd-emfile: ok
 fixture syscall-efault: ok
 fixture syscall-einval: ok
 fixture syscall-enomem: ok
+fixture shell-ppid: ok
+fixture timeout: ok
 fixture dev-null: ok
 fixture dev-zero: ok
 fixture read-directory: ok
-fixtures: end 16 ok
+fixtures: end 18 ok
