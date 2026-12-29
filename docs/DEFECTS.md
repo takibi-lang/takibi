@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3159 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3162 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,12 +80,12 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 669 |
-| kernel | 800 |
+| kernel | 801 |
 | linux_user | 26 |
 | model | 55 |
-| test | 577 |
+| test | 578 |
 | tooling | 683 |
-| docs | 110 |
+| docs | 111 |
 | hardware | 14 |
 | other | 36 |
 | worker-slip | 0 |
@@ -101,18 +101,18 @@ every total and trend below leaves them out.
 | test | 897 |
 | qemu | 64 |
 | hardware | 63 |
-| review | 1809 |
+| review | 1812 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 567 |
+| type system | 568 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 871 |
-| test | 760 |
+| build check | 872 |
+| test | 761 |
 | none | 669 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 416 | 251 | 8 | 12 | 176 | 309 | 34 | 6 | 11 | 0 | 0 | 1223 |
+| 2026-12 | 416 | 252 | 8 | 12 | 177 | 309 | 35 | 6 | 11 | 0 | 0 | 1226 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 14 | 22 | 2 | 284 | 19 | 27 | 854 | 1 | 1223 |
+| 2026-12 | 14 | 22 | 2 | 284 | 19 | 27 | 857 | 1 | 1226 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 301 | 22 | 13 | 321 | 381 | 185 | 1223 |
+| 2026-12 | 302 | 22 | 13 | 322 | 382 | 185 | 1226 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1242,3 +1242,6 @@ every total and trend below leaves them out.
 | D6606 | 2026-12-29 | worker-slip | ext2_host had no host form for the new lookup-only rows of ops.eq | test | #2627 |
 | D6607 | 2026-12-29 | test | the image replay of ext2_eq assumed a root of one component whose parents exist | test | #2627 |
 | D6608 | 2026-12-29 | test | the host oracle of ext2_eq executed the aarch64 BusyBox file directly, which works only where binfmt_misc is registered | test | #2627 |
+| D6609 | 2026-12-29 | docs | the getdents64 row of kernel/SYSCALLS.md listed only profile and security under /proc/takibi, which lists six names | build check | #2394 |
+| D6610 | 2026-12-29 | kernel | /proc/stat reported the fixed fallback epoch as btime while the wall clock took its boot epoch from the RTC | type system | #2394 |
+| D6611 | 2026-12-29 | test | the ash view compared the used-block count of df, which changes with any content of the disk image | test | #2394 |
