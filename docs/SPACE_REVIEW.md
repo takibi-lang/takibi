@@ -4095,3 +4095,17 @@ the kernel memory map check passes. No record, pool or allocation class is
 added. Adopted: the count is the only sign of a lost page. Not run on a board.
 #2577 (compiler refusals and facts) and #2781 (the land builds the AMD64 entry
 image), published with it, leave the four images as they are.
+
+## #2260 getppid review (reuse)
+
+Incremental review for issue #2260 on top of e6f841bee. Syscall 173 now reads
+the process family parent link under ProcessRunGuard and returns the parent
+pid (0 for PID 1, 1 for a reaped-parent orphan) instead of returning 0. The
+change adds no record, pool, allocation class, lifetime, stack frame, global
+or device window; it only reads fields that already exist and calls the
+existing handle helpers. The linked-image storage and allocation figures of
+the #2816 entry stand. Production text grows only by the new helper and its
+call, which is not separately measured in this reuse review. The QEMU
+fixtures view checks the getppid, shell-ppid and timeout lines on the test
+kernel and the production fixture disk checks the same fixture lines.
+Adopted.

@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-28",
+  "date": "2026-12-29",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "3169609914b22aed5889cfaaf98bdc6b485d276b06a2c56509d634760f9c7724",
-  "workload": "The page walk fix of #2816 with the dispatch role rule of #2808 on top: the rule is a compiler check; the QEMU and RPi5 ordinary and production kernels built from d9aa64f35 and from 0e98e0993 have the same allocated ELF sections.",
+  "source_sha256": "890059fe959e5a26d1d948b80e7bd9ee3d47a7a5105c9718c1e6e84c0a2044a1",
+  "workload": "Issue #2260 getppid on top of e6f841bee: no storage, allocation class, lifetime, stack frame, record, global or device-window changes; the new getppid path reads the existing process family link under ProcessRunGuard and returns the parent or init pid.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reused: the measured figures of the #2816 entry stand. No section of the four linked kernels differs.",
+  "assessment": "Reused: the linked-image storage and allocation figures of the #2816 entry stand. No pool, allocation class, lifetime or stack frame changes; production text grows only by the new helper and its call, not separately measured in this reuse review.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
