@@ -221,7 +221,7 @@ kernel/arch/arm64/       EL2 entry, EL0 transition, exceptions, MMU, timer
 kernel/drivers/block/    block-device interfaces and memory adapter
 kernel/drivers/net/      RP1 Cadence GEM driver
 kernel/fs/ext2/          ext2 implementation
-kernel/fs/procfs.tkb     bounded BusyBox ps compatibility view, plus /proc/takibi
+kernel/fs/procfs.tkb     bounded BusyBox ps/free/mount/df view, plus /proc/takibi
 kernel/init/             top-level kernel initialization and integration flow
 kernel/kernel/           process and Linux syscall policy
 kernel/mm/               pages, address spaces, mappings, and ELF images
@@ -294,8 +294,26 @@ root"). `kernel/tests/riscv32_core/root_files.tkb` and `production_boot.tkb` use
 ## procfs and /proc/takibi
 
 `kernel/fs/procfs.tkb` serves a small, Linux-shaped `/proc`: the root,
-`/proc/<pid>`, `/proc/<pid>/stat` and `/proc/<pid>/cmdline`, enough for the
-pinned BusyBox `ps`. Nodes are rebuilt from their path on every lookup.
+`/proc/<pid>`, `/proc/<pid>/stat`, `/proc/<pid>/cmdline`, and the read-only
+files `/proc/meminfo`, `/proc/mounts`, `/proc/uptime`, `/proc/stat`,
+`/proc/loadavg` and `/proc/version`, enough for the pinned BusyBox `ps`,
+`free`, `mount` and `df`. Nodes are rebuilt from their path on every lookup.
+The root lists `takibi` first, then those files in that order, then the
+process ids.
+
+The files report real values where the kernel keeps them. `/proc/meminfo`'s
+MemTotal, MemFree and MemAvailable come from the page allocator; its buffer,
+cache, swap and shared fields are 0. `sysinfo(2)` reports the same totalram
+and freeram in bytes with mem_unit 1, and 0 for the untracked fields.
+`/proc/mounts` lists `/dev/root / ext2` (ro on the riscv32 image, rw
+elsewhere) and `proc /proc proc rw`, with the access mode as the only option.
+`/proc/uptime` reports generic-counter seconds and centiseconds and 0.00
+idle time; `/proc/stat` reports the online CPU lines, `btime` as the fixed
+wall-clock epoch and `processes` as pids minted since boot, with CPU time,
+interrupt, context-switch and softirq counters 0. `/proc/loadavg` reports
+0.00 for the three averages and 0 for the running count, the live
+process-pool records as the thread count and the last minted pid;
+`/proc/version` is uname's `Linux version 6.1.0-takibi (takibi) #1`.
 
 `readlinkat` accepts the absolute path `/proc/self/exe` and returns the
 executable path selected by the last successful `execve`. It returns at

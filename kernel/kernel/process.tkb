@@ -888,7 +888,7 @@ fn scheduled_process_mint_pid_probe_cancel(
 // with the count inside a LockedCell an unlocked read is not expressible.
 // The probe reads this WHILE the other core is minting, which is exactly
 // the shape that made the first ASID detector report an impossible number.
-#[test_only]
+// /proc/stat and /proc/loadavg read it too (GitHub issue #2394).
 fn scheduled_process_pid_counter() -> usize {
     let guard = locked_cell_take(&scheduled_process_pid_cell);
     let count: usize = locked_cell_load(guard, &scheduled_process_pid_cell);

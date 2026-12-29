@@ -243,7 +243,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 56 direct edges into
+The normal QEMU and RPi5 call graphs agree on 58 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
@@ -264,8 +264,8 @@ GitHub issue #1563: rt_sigaction's old-action copy-out moved into
 `syscall_sigaction_write`, which stores through the user-ABI word writer
 `user_write_word` (itself a `user_write_u32`/`user_write_u64` caller);
 `itimer_write_value` and `syscall_sigaltstack` store through
-`user_write_word` as well, and so do sysinfo's uptime, getrusage's times and
-statfs's fields that are words. llseek's loff_t result (ilp32) is stored by
+`user_write_word` as well, and so do sysinfo's uptime and memory fields,
+getrusage's times and statfs's fields that are words. llseek's loff_t result (ilp32) is stored by
 `syscall_seek_result` through `user_write_u64`.
 This source count excludes writers reached through helper calls, including
 delivery to a resumed wait4 caller.
@@ -1106,16 +1106,18 @@ For procfs it also checks that all 40 prefilled bytes of the five count
 fields become zero.
 
 For sysinfo, the dispatcher checks a writable 112-byte range for the
-current process, zero-fills it, then overwrites the first eight bytes with
-uptime through the checked writer, requiring both writes to report success
-through the common COW and PAN access path.
-The same view checks sysinfo. All 104 bytes after
-uptime overwrite a nonzero pattern with zero, while eight sentinel bytes on
-each side of the 112-byte result are preserved. For `getrusage(RUSAGE_SELF)`,
+current process, zero-fills it, then overwrites uptime, totalram, freeram,
+procs and mem_unit through the checked writers, requiring every write to
+report success through the common COW and PAN access path.
+The same view checks sysinfo. Its tracked memory fields replace the
+prefilled pattern with allocator totals and unit 1, the untracked fields
+and 104-byte tail are zero, and eight sentinel bytes on each side of the
+112-byte result are preserved. For `getrusage(RUSAGE_SELF)`,
 all 112 bytes after the two timevals overwrite a nonzero pattern with zero,
 while eight sentinel bytes on each side of the 144-byte result are preserved.
-These checks cover the observed tails and extents. They do not add any claim
-about uptime, CPU accounting, other fields, or faulting destinations.
+These checks cover the observed fields, tails and extents. They do not add
+any claim about uptime, CPU accounting, other fields, or faulting
+destinations.
 
 The existing successful `wait4` fixture checks all 144 bytes of Takibi's
 zero-filled rusage output and eight adjacent canary bytes on each side.

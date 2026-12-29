@@ -1474,20 +1474,22 @@ must_use variant ProcfsDirentWrite {
 
 private fn syscall_procfs_fixed_dirent(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process],
-                                       capacity: usize, name: []const u8,
+                                       start: usize, capacity: usize, name: []const u8,
                                        inode: usize, kind: u8,
                                        next_offset: usize)
         -> ProcfsDirentWrite !{unsafe} {
     let record_length: usize = (19 + name.len + 1 + 7) & ~(0x7 as usize);
-    if (record_length > capacity) { return ProcfsDirentWrite::TooSmall; }
-    let mut record = user_write_u64(current_authority, range, 0, inode as u64);
-    record = user_write_join(record, user_write_u64(current_authority, range, 8, next_offset as u64));
-    record = user_write_join(record, user_write_u16(current_authority, range, 16, record_length));
-    record = user_write_join(record, user_write_byte(current_authority, range, 18, kind));
-    for index: usize in 0..<name.len {
-        record = user_write_join(record, user_write_byte(current_authority, range, 19 + index, name[index]));
+    if (start > capacity || record_length > capacity - start) {
+        return ProcfsDirentWrite::TooSmall;
     }
-    record = user_write_join(record, user_write_byte(current_authority, range, 19 + name.len, 0));
+    let mut record = user_write_u64(current_authority, range, start, inode as u64);
+    record = user_write_join(record, user_write_u64(current_authority, range, start + 8, next_offset as u64));
+    record = user_write_join(record, user_write_u16(current_authority, range, start + 16, record_length));
+    record = user_write_join(record, user_write_byte(current_authority, range, start + 18, kind));
+    for index: usize in 0..<name.len {
+        record = user_write_join(record, user_write_byte(current_authority, range, start + 19 + index, name[index]));
+    }
+    record = user_write_join(record, user_write_byte(current_authority, range, start + 19 + name.len, 0));
     match record {
         UserWriteResult::Fault => { return ProcfsDirentWrite::Fault; }
         UserWriteResult::Written => { return ProcfsDirentWrite::Written(record_length); }
@@ -13554,21 +13556,46 @@ private noinline fn syscall_clock_gettime(current_authority: borrow ProcessCurre
 
 private noinline fn syscall_sysinfo(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         info: usize) -> usize !{unsafe} {
-    // struct sysinfo per user ABI. BusyBox ps consumes uptime; keep the
-    // rest zero until a concrete consumer needs accounted values.
+    // struct sysinfo per user ABI. BusyBox ps consumes uptime and BusyBox
+    // free consumes the memory fields (GitHub issue #2394): totalram and
+    // freeram are real allocator pages in bytes, mem_unit is 1, and fields
+    // the kernel does not track (loads, sharedram, bufferram, swap,
+    // totalhigh and freehigh) stay 0.
+    let abi: UserAbi = user_abi_current();
     match user_range_check_write(current_authority, info,
-                                 user_abi_sysinfo_bytes(user_abi_current())) {
+                                 user_abi_sysinfo_bytes(abi)) {
         UserWriteRangeResult::Fault => {
             return LINUX_EFAULT;
         }
         UserWriteRangeResult::Ok(range) => {
+            let word: usize = user_abi_word_bytes(abi);
             let frequency: u64 = counter_frequency();
             let mut uptime: usize = 0;
             if (frequency > 0) {
                 uptime = (counter_read() / frequency) as usize;
             }
-            match user_write_join(user_zero_fill(current_authority, range),
-                                  user_write_word(current_authority, range, 0, uptime)) {
+            let (live_pages, total_pages) = page_allocator_counts_walk();
+            let mut free_pages: usize = 0;
+            if (total_pages > live_pages) {
+                free_pages = total_pages - live_pages;
+            }
+            let page_bytes: usize = page_allocator_page_bytes();
+            let total_ram: usize = total_pages * page_bytes;
+            let free_ram: usize = free_pages * page_bytes;
+            let procs: usize = scheduled_process_pool_live_count() & 0xFFFF;
+            let mut written: UserWriteResult =
+                user_zero_fill(current_authority, range);
+            written = user_write_join(written,
+                user_write_word(current_authority, range, 0, uptime));
+            written = user_write_join(written,
+                user_write_word(current_authority, range, 4 * word, total_ram));
+            written = user_write_join(written,
+                user_write_word(current_authority, range, 5 * word, free_ram));
+            written = user_write_join(written,
+                user_write_u16(current_authority, range, 10 * word, procs));
+            written = user_write_join(written,
+                user_write_u32(current_authority, range, 13 * word, 1));
+            match written {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => {}
             }
@@ -15866,7 +15893,7 @@ private inline fn syscall_getdents64_current_with(reader: borrow &SyscallExt2Rea
                     entry_name = bs"clock";
                     entry_inode = PROCFS_TAKIBI_CLOCK_INODE;
                 }
-                match syscall_procfs_fixed_dirent(current_authority, range, x2, entry_name,
+                match syscall_procfs_fixed_dirent(current_authority, range, 0, x2, entry_name,
                                                   entry_inode, 8, directory_offset + 1) {
                     ProcfsDirentWrite::TooSmall => { return SyscallAction::Resume(LINUX_EINVAL); }
                     ProcfsDirentWrite::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
@@ -15879,71 +15906,99 @@ private inline fn syscall_getdents64_current_with(reader: borrow &SyscallExt2Rea
                 }
             }
             if (inode_number == PROCFS_ROOT_INODE) {
-                if (directory_offset == 0) {
-                    // GitHub issue #497: /proc/takibi, before the pids.
-                    match syscall_procfs_fixed_dirent(current_authority, range, x2, bs"takibi",
-                                                      PROCFS_TAKIBI_INODE, 4,
-                                                      procfs_root_takibi_offset()) {
-                        ProcfsDirentWrite::TooSmall => { return SyscallAction::Resume(LINUX_EINVAL); }
-                        ProcfsDirentWrite::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+                let fixed_count: usize = procfs_root_fixed_count();
+                let pid_bit: usize = procfs_root_pid_bit();
+                // GitHub issue #2394: the fixed root names first ("takibi"
+                // first, then the read-only files), each one record at
+                // offset `written`, until the buffer fills or the pid bit
+                // is set.
+                let mut listing_fixed: bool =
+                    (directory_offset & pid_bit) == 0 &&
+                    directory_offset < fixed_count;
+                while (listing_fixed) {
+                    let entry_name: []const u8 =
+                        procfs_root_fixed_name(directory_offset);
+                    let entry_inode: usize =
+                        procfs_root_fixed_inode(directory_offset);
+                    let entry_kind: u8 =
+                        procfs_root_fixed_kind(directory_offset);
+                    match syscall_procfs_fixed_dirent(current_authority, range,
+                                                      written, x2, entry_name,
+                                                      entry_inode, entry_kind,
+                                                      directory_offset + 1) {
+                        ProcfsDirentWrite::TooSmall => {
+                            if (written == 0) { return SyscallAction::Resume(LINUX_EINVAL); }
+                            listing_fixed = false;
+                        }
+                        ProcfsDirentWrite::Fault => {
+                            if (written == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
+                            listing_fixed = false;
+                        }
                         ProcfsDirentWrite::Written(size) => {
-                            written = size;
-                            directory_offset = procfs_root_takibi_offset();
+                            written = written + size;
+                            directory_offset = directory_offset + 1;
+                            listing_fixed = directory_offset < fixed_count;
                         }
                     }
                 }
-                let mut name_storage: [u8; 20];
-                let mut scanning: bool = true;
-                while (scanning) {
-                    let pid: usize = procfs_next_pid(
-                        directory_offset & (procfs_root_takibi_offset() - 1));
-                    if (pid == 0) {
-                        scanning = false;
-                    } else {
-                        let name_length: usize =
-                            procfs_pid_name(pid, name_storage as []u8);
-                        let mut record_length: usize =
-                            19 + name_length + 1;
-                        record_length = (record_length + 7) &
-                        ~(0x7 as usize);
-                        if (record_length > x2 - written) {
-                            if (written == 0) {
-                                return SyscallAction::Resume(LINUX_EINVAL);
-                            }
+                if ((directory_offset & pid_bit) == 0 &&
+                    directory_offset >= fixed_count) {
+                    directory_offset = pid_bit;
+                }
+                if ((directory_offset & pid_bit) != 0) {
+                    let mut name_storage: [u8; 20];
+                    let mut scanning: bool = true;
+                    while (scanning) {
+                        let pid: usize = procfs_next_pid(
+                            directory_offset & (pid_bit - 1));
+                        if (pid == 0) {
                             scanning = false;
                         } else {
-                            let mut record = user_write_u64(current_authority, range, written,
-                                procfs_inode(pid, 0) as u64);
-                            record = user_write_join(record,
-                                user_write_u64(current_authority, range, written + 8,
-                                    (pid | procfs_root_takibi_offset()) as u64));
-                            record = user_write_join(record,
-                                user_write_u16(current_authority, range, written + 16, record_length));
-                            record = user_write_join(record,
-                                user_write_byte(current_authority, range, written + 18, 4));
-                            for index: usize in 0..<20 {
-                                if (index < name_length) {
-                                    record = user_write_join(record,
-                                        user_write_byte(
-                                            current_authority, range, written + 19 + index,
-                                            name_storage[index]));
+                            let name_length: usize =
+                                procfs_pid_name(pid, name_storage as []u8);
+                            let mut record_length: usize =
+                                19 + name_length + 1;
+                            record_length = (record_length + 7) &
+                            ~(0x7 as usize);
+                            if (record_length > x2 - written) {
+                                if (written == 0) {
+                                    return SyscallAction::Resume(LINUX_EINVAL);
                                 }
-                            }
-                            record = user_write_join(record,
-                                user_write_byte(
-                                    current_authority, range, written + 19 + name_length, 0));
-                            match record {
-                                UserWriteResult::Fault => {
-                                    // Stop before this pid: the stream
-                                    // offset names the last delivered one.
-                                    if (written == 0) {
-                                        return SyscallAction::Resume(LINUX_EFAULT);
+                                scanning = false;
+                            } else {
+                                let mut record = user_write_u64(current_authority, range, written,
+                                    procfs_inode(pid, 0) as u64);
+                                record = user_write_join(record,
+                                    user_write_u64(current_authority, range, written + 8,
+                                        (pid | pid_bit) as u64));
+                                record = user_write_join(record,
+                                    user_write_u16(current_authority, range, written + 16, record_length));
+                                record = user_write_join(record,
+                                    user_write_byte(current_authority, range, written + 18, 4));
+                                for index: usize in 0..<20 {
+                                    if (index < name_length) {
+                                        record = user_write_join(record,
+                                            user_write_byte(
+                                                current_authority, range, written + 19 + index,
+                                                name_storage[index]));
                                     }
-                                    scanning = false;
                                 }
-                                UserWriteResult::Written => {
-                                    written = written + record_length;
-                                    directory_offset = pid | procfs_root_takibi_offset();
+                                record = user_write_join(record,
+                                    user_write_byte(
+                                        current_authority, range, written + 19 + name_length, 0));
+                                match record {
+                                    UserWriteResult::Fault => {
+                                        // Stop before this pid: the stream
+                                        // offset names the last delivered one.
+                                        if (written == 0) {
+                                            return SyscallAction::Resume(LINUX_EFAULT);
+                                        }
+                                        scanning = false;
+                                    }
+                                    UserWriteResult::Written => {
+                                        written = written + record_length;
+                                        directory_offset = pid | pid_bit;
+                                    }
                                 }
                             }
                         }

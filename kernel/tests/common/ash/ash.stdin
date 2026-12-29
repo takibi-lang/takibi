@@ -4,6 +4,13 @@ x=; /bin/ls
 /bin/ls /bin
 /bin/ls /many
 ps
+# GitHub issue #2394: the read-only /proc files used by free, mount and df.
+/bin/ls /proc | /bin/busybox grep -v '^[0-9]'
+/bin/busybox free | /bin/busybox head -n 1
+/bin/busybox free | /bin/busybox awk '/^Mem:/ { if ($2 > 0 && $3 >= 0 && $4 >= 0 && $4 <= $2 && $6 >= 0 && $7 >= 0 && $7 <= $2) print "free-mem-ok" }'
+/bin/busybox free | /bin/busybox tail -n 1
+/bin/busybox mount
+/bin/busybox df
 /etc/script-shebang.sh one two
 echo "shebang: status $?"
 script-interpreter-argument.sh three

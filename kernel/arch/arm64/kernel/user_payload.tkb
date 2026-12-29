@@ -1330,6 +1330,7 @@ fn initial_user_payload() !{unsafe} {
         rusage_kernel_probe();
         pipe_wrap_kernel_probe();
         statfs_umask_kernel_probe();
+        procfs_kernel_probe();
         mmap_region_probe();
         file_mmap_probe();
         maps_probe();
@@ -2982,15 +2983,28 @@ fn itimer_probe() !{unsafe} {
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 
-// The kernel reports uptime and clears the other fields. Keep sentinels
-// outside the 112-byte result to check the extent of that write.
+// The kernel reports uptime and the allocator's memory counts, and clears
+// the fields it does not track. Keep sentinels outside the 112-byte result
+// to check the extent of that write.
 fn sysinfo_kernel_probe() !{unsafe} {
     let mut output: [u8; 128];
     for index: usize in 0..<128 { output[index] = 0xFF; }
     let base: *u8 = output as *u8;
     fail_if(src_loc(), unsafe { svc5(SYSINFO_SYSCALL, ptr_of(base, 8), 0, 0, 0, 0) } != 0);
     for index: usize in 0..<8 { fail_if(src_loc(), output[index] != 0xFF); }
-    for index: usize in 16..<120 { fail_if(src_loc(), output[index] != 0); }
+    // loads[3] are not tracked.
+    for index: usize in 16..<40 { fail_if(src_loc(), output[index] != 0); }
+    let total_ram: usize = payload_get_u64(output[40..<48]);
+    let free_ram: usize = payload_get_u64(output[48..<56]);
+    fail_if(src_loc(), total_ram == 0 || free_ram > total_ram);
+    // sharedram, bufferram, totalswap, freeswap and the procs pad are 0.
+    for index: usize in 56..<88 { fail_if(src_loc(), output[index] != 0); }
+    for index: usize in 90..<96 { fail_if(src_loc(), output[index] != 0); }
+    // totalhigh and freehigh are 0; mem_unit is 1; the tail padding is 0.
+    for index: usize in 96..<112 { fail_if(src_loc(), output[index] != 0); }
+    fail_if(src_loc(), output[112] != 1 || output[113] != 0 ||
+                       output[114] != 0 || output[115] != 0);
+    for index: usize in 116..<120 { fail_if(src_loc(), output[index] != 0); }
     for index: usize in 120..<128 { fail_if(src_loc(), output[index] != 0xFF); }
 }
 
@@ -3157,6 +3171,130 @@ fn statfs_umask_kernel_probe() !{unsafe} {
     getcwd_kernel_probe();
     let message: []const u8 =
         bs"userspace statfs and umask: ext2 0xEF53 and procfs 0x9FA0, umask 077 gives 0600 and 0700 ok\nuserspace getpeername: a non-socket descriptor is ENOTSOCK and untouched\nuserspace getcwd: short capacity returns ERANGE, success returns two bytes\n";
+    fail_if(src_loc(), el0_write(1, message) != message.len);
+}
+
+// GitHub issue #2394: the read-only /proc files used by BusyBox free,
+// mount and df. Each is opened and read through the syscall boundary; the
+// content checks are Linux's shape and the values the kernel reports.
+private fn procfs_read_file(path: borrow []const u8, output: borrow uninit []u8) -> usize !{unsafe}
+        ensures init(output[0..<result]) {
+    let fd: usize = el0_openat(0xFFFFFFFFFFFFFF9C, path, 0, 0);
+    fail_if(src_loc(), fd >= 0x8000000000000000);
+    match el0_read(fd, output) {
+        El0ReadResult::Failed(code) => { fail_halt_at(src_loc()); }
+        El0ReadResult::Read(count) => {
+            fail_if(src_loc(), svc5_plain(57, fd, 0, 0, 0, 0) != 0);
+            return count;
+        }
+    }
+}
+
+private fn procfs_text_starts(text: borrow uninit [u8; 1024..], count: usize,
+                               prefix: borrow []const u8) -> bool
+        requires init(text[0..<count]) {
+    if (count < prefix.len) { return false; }
+    let mut index: usize = 0;
+    while (index < prefix.len && index < 1024) {
+        if (index < count && text[index] != prefix[index]) { return false; }
+        index = index + 1;
+    }
+    return true;
+}
+
+private fn procfs_text_contains(text: borrow uninit [u8; 1024..], count: usize,
+                                needle: borrow []const u8) -> bool
+        requires init(text[0..<count]) {
+    if (needle.len == 0) { return true; }
+    if (count < needle.len) { return false; }
+    let mut start: usize = 0;
+    while (start < 1024) {
+        if (start < count && needle.len <= count - start) {
+            let mut match_here: bool = true;
+            let mut index: usize = 0;
+            while (index < needle.len && index < 1024) {
+                let at: usize = start + index;
+                if (at < 1024 && at < count && text[at] != needle[index]) {
+                    match_here = false;
+                }
+                index = index + 1;
+            }
+            if (match_here) { return true; }
+        }
+        start = start + 1;
+    }
+    return false;
+}
+
+private fn procfs_text_equals(text: borrow uninit [u8; 1024..], count: usize,
+                              expected: borrow []const u8) -> bool
+        requires init(text[0..<count]) {
+    if (count != expected.len) { return false; }
+    let mut index: usize = 0;
+    while (index < expected.len && index < 1024) {
+        if (index < count && text[index] != expected[index]) { return false; }
+        index = index + 1;
+    }
+    return true;
+}
+
+private fn procfs_first_is_digit(text: borrow uninit [u8; 1024..], count: usize) -> bool
+        requires init(text[0..<count]) {
+    let mut index: usize = 0;
+    while (index < 1024) {
+        if (index == 0 && index < count) {
+            return text[index] >= 0x30 && text[index] <= 0x39;
+        }
+        index = index + 1;
+    }
+    return false;
+}
+
+fn procfs_kernel_probe() !{unsafe} {
+    let mut text: [u8; 1024];
+    let n_meminfo: usize = procfs_read_file(bs"/proc/meminfo\0", text as [u8; 1024..]);
+    if (n_meminfo > 1024) { fail_halt_at(src_loc()); }
+    fail_if(src_loc(), procfs_text_starts(text as [u8; 1024..], n_meminfo, bs"MemTotal:") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_meminfo, bs"\nMemFree:") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_meminfo, bs"\nMemAvailable:") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_meminfo, bs"\nCached:") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_meminfo, bs"\nSReclaimable:") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_meminfo, bs"\nSwapTotal:") == false);
+    // A read-only procfs node refuses a write open.
+    fail_if(src_loc(), el0_openat(0xFFFFFFFFFFFFFF9C, bs"/proc/meminfo\0", 1, 0) != EACCES_RC);
+
+    let n_mounts: usize = procfs_read_file(bs"/proc/mounts\0", text as [u8; 1024..]);
+    if (n_mounts > 1024) { fail_halt_at(src_loc()); }
+    fail_if(src_loc(), procfs_text_equals(text as [u8; 1024..], n_mounts,
+        bs"/dev/root / ext2 rw 0 0\nproc /proc proc rw 0 0\n") == false);
+
+    let n_uptime: usize = procfs_read_file(bs"/proc/uptime\0", text as [u8; 1024..]);
+    if (n_uptime > 1024) { fail_halt_at(src_loc()); }
+    if (n_uptime < 6) { fail_halt_at(src_loc()); }
+    fail_if(src_loc(), procfs_first_is_digit(text as [u8; 1024..], n_uptime) == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_uptime, bs".") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_uptime, bs" 0.00\n") == false);
+
+    let n_stat: usize = procfs_read_file(bs"/proc/stat\0", text as [u8; 1024..]);
+    if (n_stat > 1024) { fail_halt_at(src_loc()); }
+    fail_if(src_loc(), procfs_text_starts(text as [u8; 1024..], n_stat,
+        bs"cpu  0 0 0 0 0 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\n") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_stat, bs"\nbtime 1700000000\n") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_stat, bs"\nprocesses ") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_stat, bs"\nsoftirq ") == false);
+
+    let n_loadavg: usize = procfs_read_file(bs"/proc/loadavg\0", text as [u8; 1024..]);
+    if (n_loadavg > 1024) { fail_halt_at(src_loc()); }
+    fail_if(src_loc(), procfs_text_starts(text as [u8; 1024..], n_loadavg, bs"0.00 0.00 0.00 0/") == false);
+    fail_if(src_loc(), procfs_text_contains(text as [u8; 1024..], n_loadavg, bs"\n") == false);
+
+    let n_version: usize = procfs_read_file(bs"/proc/version\0", text as [u8; 1024..]);
+    if (n_version > 1024) { fail_halt_at(src_loc()); }
+    fail_if(src_loc(), procfs_text_equals(text as [u8; 1024..], n_version,
+        bs"Linux version 6.1.0-takibi (takibi) #1\n") == false);
+
+    let message: []const u8 =
+        bs"userspace procfs: meminfo, mounts, uptime, stat, loadavg and version read Linux-shaped, and writing one is EACCES ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 

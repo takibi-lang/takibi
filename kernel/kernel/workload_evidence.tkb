@@ -1365,7 +1365,7 @@ const PEER_TTY_LINE_BYTES: usize = 17;
 // position-weighted sum of uname's `machine` field, "aarch64":
 // 97*1 + 97*2 + 114*3 + 99*4 + 104*5 + 54*6 + 52*7 = 2237. The fixture
 // answers 0 for any failure, so a wrong placement, a wrong return, a
-// mismatched machine string and a sysinfo tail that is not zero all arrive
+// mismatched machine string and a sysinfo record with wrong fields all arrive
 // as the same refusal rather than as a number close to the right one.
 const PEER_TTY_IDENTITY_CALLS: usize = 9;
 const PEER_TTY_MACHINE_CHECKSUM: usize = 2237;

@@ -123,6 +123,27 @@ User and group name lookup may read `/etc/passwd` and `/etc/group`. BusyBox
 falls back to the decimal UID or GID when no name is found, so these files are
 not procfs prerequisites. They affect display quality, not process discovery.
 
+## Files for free, mount and df
+
+GitHub issue #2394 added read-only `/proc/meminfo`, `/proc/mounts`,
+`/proc/uptime`, `/proc/stat`, `/proc/loadavg` and `/proc/version`. BusyBox
+`free` reads `Cached`, `MemAvailable` and `SReclaimable` from
+`/proc/meminfo` and takes `totalram`, `freeram`, `sharedram`, `bufferram`,
+`totalswap` and `freeswap` from `sysinfo(2)`. The kernel reports allocator
+totals and free bytes for `totalram`/`freeram` and for meminfo's
+`MemTotal`/`MemFree`/`MemAvailable`, with `mem_unit` 1; the buffer, cache,
+swap and shared fields are 0 because it keeps no accounting for them.
+`/proc/mounts` lists `/dev/root / ext2` with the root medium's access mode
+and `proc /proc proc rw`; BusyBox `mount` and `df` read it, and `df` uses
+`statfs(2)`, which already answers ext2 and procfs. `/proc/uptime` reports
+counter seconds and centiseconds with idle time 0.00; `/proc/stat` reports
+the online CPU lines, the fixed boot epoch as `btime`, the minted pid count
+as `processes`, and 0 for CPU-time, interrupt, context-switch and softirq
+counters. `/proc/loadavg` reports 0.00 averages and running count, the live
+process-pool record count and the last minted pid; `/proc/version` reports
+the uname identity. These zero fields are the ones the kernel does not
+track.
+
 ## Evidence and audit boundary
 
 The contract was derived from the exact Alpine configuration and the BusyBox
