@@ -42,12 +42,14 @@ qemu_lane_owner_claim || exit 1
 # GitHub issue #1946: without transparent huge pages, whose compaction inside
 # a page fault stops a vCPU for hundreds of milliseconds of guest time.
 no_thp="$(dirname "$0")/exec_without_thp.py"
-# GitHub issue #2656: every lane's guest wall clock starts from one fixed
-# RTC date so output that reads it stays repeatable. A caller that passes its
-# own -rtc keeps it. TZ=UTC makes the date independent of the host timezone.
+# GitHub issue #2656: every lane's guest wall clock starts from the fixed
+# RTC date 1700000000 (2023-11-14T22:13:20) with clock=vm, so output that
+# reads it stays repeatable and every lane keeps its old date. A caller that
+# passes its own -rtc keeps it. TZ=UTC makes the base independent of the host
+# timezone.
 rtc_args=()
 if [ "$has_rtc" -eq 0 ]; then
-    rtc_args=(-rtc "base=2026-11-22T00:00:00")
+    rtc_args=(-rtc "base=2023-11-14T22:13:20,clock=vm")
 fi
 export TZ=UTC
 case "${TAKIBI_QEMU_ARCH:-aarch64}" in
