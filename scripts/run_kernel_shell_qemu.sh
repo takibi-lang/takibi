@@ -121,7 +121,10 @@ if [ -n "${TAKIBI_LOAD_BOOT_DIR:-}" ]; then
     ELF="$(kernel_elf_snapshot_for_load "$ELF" "$TAKIBI_LOAD_BOOT_DIR")"
 fi
 QEMU_COMMAND=(
-    "$REPO_ROOT/scripts/qemu.sh" -name debug-threads=on \
+    # GitHub issue #2656: interactive shells and the CPython/Debian canaries
+    # use the host's date, while comparison lanes keep scripts/qemu.sh's fixed
+    # default. A caller's -rtc wins in qemu.sh.
+    "$REPO_ROOT/scripts/qemu.sh" -rtc base=utc -name debug-threads=on \
     -machine virt -cpu cortex-a76 -smp "$QEMU_SMP" -m 1024 -display none -monitor none \
     -qmp "unix:$QMP_SOCKET,server=on,wait=off" \
     -chardev "socket,id=debug_uart,host=127.0.0.1,port=$QEMU_SERIAL_PORT,server=on,wait=off" \

@@ -26,13 +26,37 @@ private let mut wall_clock_epoch: AtomicWord =
 // not a kernel sets it by hand (linux_user/ext2_host).
 private let mut wall_clock_uptime: AtomicWord;
 
-// Set the epoch once during boot, before any secondary or process exists.
-fn wall_clock_set_epoch(seconds: u64) {
-    if (seconds > 0xFFFFFFFF) {
+must_use variant WallClockEpochResult {
+    Set;
+    BeforeFloor;
+    Underflow;
+}
+
+// Set the epoch once during boot from an RTC reading, before any secondary or
+// process exists. The RTC counts seconds since 1970; the epoch is that value
+// less the uptime already noted at the read. A reading before the fixed epoch,
+// or one that underflows the uptime, keeps the fixed epoch.
+fn wall_clock_set_epoch(rtc_seconds: u64) -> WallClockEpochResult {
+    if (rtc_seconds < WALL_CLOCK_EPOCH) {
+        atomic_word_store(&wall_clock_epoch, WALL_CLOCK_EPOCH as usize);
+        return WallClockEpochResult::BeforeFloor;
+    }
+    let uptime: u64 = atomic_word_load(&wall_clock_uptime) as u64;
+    if (rtc_seconds < uptime) {
+        atomic_word_store(&wall_clock_epoch, WALL_CLOCK_EPOCH as usize);
+        return WallClockEpochResult::Underflow;
+    }
+    let epoch: u64 = rtc_seconds - uptime;
+    if (epoch < WALL_CLOCK_EPOCH) {
+        atomic_word_store(&wall_clock_epoch, WALL_CLOCK_EPOCH as usize);
+        return WallClockEpochResult::BeforeFloor;
+    }
+    if (epoch > 0xFFFFFFFF) {
         atomic_word_store(&wall_clock_epoch, 0xFFFFFFFF as usize);
     } else {
-        atomic_word_store(&wall_clock_epoch, seconds as usize);
+        atomic_word_store(&wall_clock_epoch, epoch as usize);
     }
+    return WallClockEpochResult::Set;
 }
 
 // The boot epoch in seconds since 1970.

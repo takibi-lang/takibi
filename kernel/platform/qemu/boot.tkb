@@ -188,10 +188,19 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
         }
         QemuRtcResult::Found(reading) => {
             let (seconds, base) = reading;
-            wall_clock_set_epoch(seconds as u64);
-            kernel_boot_log("rtc: source=pl031 base_bytes=");
-            uart_put_udec(base);
-            kernel_boot_log("\n");
+            match wall_clock_set_epoch(seconds as u64) {
+                WallClockEpochResult::Set => {
+                    kernel_boot_log("rtc: source=pl031 base_bytes=");
+                    uart_put_udec(base);
+                    kernel_boot_log("\n");
+                }
+                WallClockEpochResult::BeforeFloor => {
+                    kernel_boot_log("rtc: source=fallback reason=before-floor\n");
+                }
+                WallClockEpochResult::Underflow => {
+                    kernel_boot_log("rtc: source=fallback reason=underflow\n");
+                }
+            }
         }
     }
 

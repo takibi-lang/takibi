@@ -253,7 +253,11 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
 
     // GitHub issue #2656: the RPi5 clock source is a separate check (#2651),
     // so this platform keeps the fixed fallback epoch.
-    wall_clock_set_epoch(WALL_CLOCK_EPOCH);
+    match wall_clock_set_epoch(WALL_CLOCK_EPOCH) {
+        WallClockEpochResult::Set => {}
+        WallClockEpochResult::BeforeFloor => {}
+        WallClockEpochResult::Underflow => {}
+    }
 
     // The firmware-resolved DTB is part of the arm64 boot contract on this
     // platform. Memory discovery failing means that contract is broken; do
