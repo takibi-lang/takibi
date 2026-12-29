@@ -1,12 +1,12 @@
 {
   "date": "2026-12-29",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "2bc3772987b63d3dd7f0dc79b4d27334f371852c846abf74332ea898e74d4cb7",
-  "workload": "Re-recorded after the merge of pull request #2856 onto 0e1b3a61a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-29 incremental/reuse). The symbolic link path lookup of #2627 on origin/main e6f841bee: both QEMU and RPi5 ordinary and production linked kernels, the two fixture images, and the Ext2Scratch static buffers.",
+  "decision": "reuse",
+  "source_sha256": "512c69a95d2c4a1c9c3b9e26896108f766e3f6f7a7de1d8bdbba397012f6f90d",
+  "workload": "Re-recorded after the merge of pull request #2860 onto 123dc385b: this branch's review, rebound to the merged sources (upstream's record was 2026-12-29 incremental/measured). The land branch also makes /proc/stat read the boot epoch word and makes the fallback constant private, which adds no storage. The read-only /proc files and sysinfo memory fields of #2394 add no global, pool, slot, header, allocation class or retained page; they render existing allocator and process values through the existing page lock and user-write boundary.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured: ext2_scratch grows from 8192 to 40960 bytes (+32768 BSS) for the two per-slot 4096-byte walker buffers; both usable RAM starts move +0x8000. Test text grows by 4740 bytes on QEMU and 8316 on RPi5; production text by 5020 and 8628. Data is unchanged; RPi5 read-only data grows by 3491 bytes from the fixture image. The production image bytes differ; the memory-map check passes.",
-  "next_trigger": "The next kernel feature, layout or allocation change, or the next BusyBox/Debian image growth that changes the embedded fixture."
+  "assessment": "Reused: storage and allocation behaviour is unchanged, so the measured figures of the #2816/#2808 entry stand. The QEMU and RPi5 production links measure text 758624 and 4232976 bytes, data 3320 and 4368, BSS 18460672 and 19054592; linked stack depth still has 160 B left on both targets.",
+  "next_trigger": "A new storage class, allocator workload, retained pool, a block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage or an allocation class."
 }
