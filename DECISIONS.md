@@ -7,6 +7,9 @@
   publishing stay denied. A checkout that cannot publish still ends with a pull
   request, a direct clone through `scripts/pr_submit.sh`. The maintainer wants
   one workflow under both. [active] #753
+- 2026-12-29 agents in use (maintainer): no agent other than Claude's is
+  planned before 2027-09; revisit how agents publish then. The settings do not
+  limit the model; the maintainer picks a capable one for a merge. [active] #753
 - 2026-12-29 Lean, refining 2026-11-27: the compiler and the kernel are both
   products. Dedicated Lean work starts after the milestone "apt install
   takibi-kernel" and is not brought forward; the one exception is the
