@@ -1,12 +1,12 @@
 {
   "date": "2026-12-29",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "52f2afa83155945bea5e47455e4b56f6e31524789041001b3e97e54f8219e691",
-  "workload": "Linked QEMU and RPi5 test and production kernels compared with scripts/space_delta.py against origin/main e6f841bee, including follow-up 2: the RTC epoch floor and uptime subtraction in wall_clock and the QEMU boot path, plus the host-date shell/canary runner; no allocation workload changes.",
+  "decision": "reuse",
+  "source_sha256": "1977e70c4cd61a8e562f14a5e3829fa0be5802ac8dced41b644e665ef50c6d59",
+  "workload": "Re-recorded after the merge of pull request #2859 onto 606e0dd32: this branch's review, rebound to the merged sources (upstream's record was 2026-12-29 incremental/measured, #2656). Issue #2260 getppid on top of e6f841bee: no storage, allocation class, lifetime, stack frame, record, global or device-window changes; the new getppid path reads the existing process family link under ProcessRunGuard and returns the parent or init pid.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured: QEMU test text +1,248 bytes and data +24 bytes, RPi5 test text +320 and data +16; production text +1,056 (QEMU) and +320 (RPi5), data +24 and +16. BSS and usable_ram_start are unchanged, no read-only data symbol changes size, and no pool, allocation class or lifetime is added.",
+  "assessment": "Reused: the measured #2656 entry and the #2816 figures stand. No pool, allocation class, lifetime or stack frame changes; production text grows only by the new helper and its call, not separately measured in this reuse review.",
   "next_trigger": "Slice 2 of #2656 (clock_settime and clock_getres), the RPi5 clock source (#2651), a new resource or lifetime, or a changed allocation workload."
 }
