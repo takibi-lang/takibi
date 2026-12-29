@@ -94,7 +94,10 @@ to a lowered RLIMIT_NOFILE and then EMFILE (`fd-emfile`), and the EFAULT,
 EINVAL and ENOMEM results an EL0 caller sees (`syscall-efault`,
 `syscall-einval`, `syscall-enomem`). `process-orphan` reaps a parent whose
 child is exiting (#2181), and `exec-at` runs programs under a directory
-descriptor (#2007). `/lib/syscall-unlisted`, a second program of that file
+descriptor (#2007). `process-orphan` also checks that `getppid` names the
+forking parent and answers 1 for an orphan whose parent was reaped (#2260);
+the shell runner checks `sh -c 'echo $PPID'` and BusyBox `timeout` stopping a
+longer command with status 143 (`shell-ppid`, `timeout`). `/lib/syscall-unlisted`, a second program of that file
 that only the production fixture disk has, checks that vhangup, timer_create
 and clone3 answer `ENOSYS` and make no process (`syscall-unlisted`, #1725).
 The socket echo has no EL0 complement:

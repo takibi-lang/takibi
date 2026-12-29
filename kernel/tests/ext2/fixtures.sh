@@ -188,7 +188,8 @@ report ext2-truncate-repeat $?
 # syscall_fixture.tkb). It exits with one bit per failed check: 1 descriptors
 # grow to RLIMIT_NOFILE then EMFILE, 2 EFAULT, 4 EINVAL, 8 ENOMEM, 16 fan-out
 # and wait4 by pid, 32 a parent reaped while its child exits (#2181)
-# and exits that wake a sleeper on their own CPU (#1768),
+# and exits that wake a sleeper on their own CPU (#1768), and getppid naming
+# the parent and answering 1 for an orphan (#2260),
 # 64 execveat's directory descriptor and flags (#2007). Any other status (it
 # did not run, or died) fails all seven.
 /lib/syscall-fixture
@@ -201,6 +202,25 @@ report fd-emfile $((syscall_status & 1))
 report syscall-efault $(((syscall_status >> 1) & 1))
 report syscall-einval $(((syscall_status >> 2) & 1))
 report syscall-enomem $(((syscall_status >> 3) & 1))
+# GitHub issue #2260: BusyBox timeout watches its command with getppid and
+# kill(ppid, 0); with getppid stuck at 0 it exits early and reports success.
+# The shell's PPID must be the pid of the shell that started it.
+fixture_shell_ppid() {
+    /bin/sh -c 'echo $PPID' > /fixture-ppid.txt || return 1
+    inner=$(cat /fixture-ppid.txt)
+    rm /fixture-ppid.txt
+    [ "$inner" = "$$" ]
+}
+fixture_shell_ppid
+report shell-ppid $?
+
+fixture_timeout() {
+    /bin/busybox timeout 0.2 /bin/busybox sleep 2 >/dev/null 2>&1
+    status=$?
+    [ "$status" -eq 143 ]
+}
+fixture_timeout
+report timeout $?
 # GitHub issue #1846: /dev/null is a device, not an ext2 file. A shell
 # redirection (O_CREAT|O_TRUNC) and a plain open both reach it; writes are
 # taken whole, reads are end of file, and ext2's free counts do not move.
