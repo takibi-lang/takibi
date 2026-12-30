@@ -20,8 +20,13 @@
 //   permit (mmu_user_leaf_link and mmu_pte_write are what they do to the
 //   tables), and the mmu_process_stack_* functions.
 // - One CPU: no flush reaches another (GitHub issue #2703).
+// - mmu_tlb_invalidate_all reloads CR3, which leaves global translations: the
+//   kernel leaves of mm/page_table.tkb are global and the boot image sets
+//   CR4.PGE. That serves kernel/mm's ASID rollover, since no leaf of this
+//   layer is global; a change of a kernel leaf needs invlpg (GitHub issue
+//   #2803).
 
-use "kernel/lib/phys_addr.tkb";
+use"kernel/lib/phys_addr.tkb";
 use "kernel/arch/@/mm/table.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
 use "kernel/arch/@/mm/user_root.tkb";
