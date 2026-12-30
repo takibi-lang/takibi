@@ -98,6 +98,15 @@ private fn reverted_control_603(
             "            kernel_process_terminal_settings_wake(guard, owed);\n", ""),
         ("linear value 'owed' is never consumed",)))
 
+    # The same defect spelled as ending the owed wake without doing it.
+    cases.append((
+        "635: a settings commit that ends the owed wake itself", syscall,
+        layout_replace_once(
+            read(syscall),
+            "            kernel_process_terminal_settings_wake(guard, owed);\n",
+            "            terminal_wake_owed_settle(owed);\n"),
+        ("terminal-wake-owed-settle-callers: kernel/kernel/syscall.tkb",)))
+
     def judge(case, result):
         name, _, _, expected = case
         output = result.stdout + result.stderr
