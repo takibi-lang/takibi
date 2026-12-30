@@ -26,7 +26,9 @@
 //
 // Current limitations (2026-12-30). Keep this list current as call sites
 // change.
-// - No kernel links this yet: test/amd64_entry_image runs it.
+// - The boot image publishes the kernel's top table and runs under one root
+//   built from it. No kernel changes a user table or the stack window yet:
+//   test/amd64_entry_image runs those.
 // - One CPU: a flush is of the CPU that asks. There is no shootdown (GitHub
 //   issue #2703).
 // - No handle of a top table or a page directory pointer table, and no kernel
@@ -63,7 +65,7 @@ private const AMD64_KERNEL_TABLE_BITS: usize = 0x23;
 // A page of kernel data: present, writable, accessed, dirty, global and never
 // executed, as Linux's kernel data pages.
 private const AMD64_KERNEL_DATA_BITS: usize = 0x8000000000000163;
-private const AMD64_CR4_PGE: usize = 0x80;
+private const AMD64_CR4_GLOBAL_PAGES: usize = 0x80;
 
 // The physical address of the kernel's top table, 0 until it is published.
 private let mut amd64_kernel_root: AtomicWord;
@@ -237,7 +239,7 @@ fn amd64_flush_global() {
     let cr4: usize = read_cr4();
     // The value that was there, after one that differs in PGE alone.
     unsafe {
-        write_cr4(cr4 ^ AMD64_CR4_PGE);
+        write_cr4(cr4 ^ AMD64_CR4_GLOBAL_PAGES);
         write_cr4(cr4);
     }
 }

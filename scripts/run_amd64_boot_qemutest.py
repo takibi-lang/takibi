@@ -2,7 +2,8 @@
 # qemu-tick-window: parallel its clock verdict compares 64 guest ticks and the TSC with this runner's clock, which -icount would cut apart; it is sensitive to host load (0.95 to 1.25) (#2699, #2672)
 """Boot the AMD64 image under OVMF and judge how far it gets (GitHub #2671,
 #2699), what it reads of the firmware's data (#2796, #2672) and which PCI
-functions it finds (#2701).
+functions it finds (#2701). The boot runs under a process root built from
+the published kernel tables (#2803, #2840), and CR3 must name it.
 
     run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi> -- <compiler> ...
 
@@ -95,12 +96,14 @@ FIRST_LINE = "takibi amd64: entered"
 LAST_LINE = "takibi amd64: halted"
 TIMING_LINE = "takibi amd64: timing 64 ticks"
 TABLES_LINE = "takibi amd64: kernel page tables loaded"
+ROOT_LINE = "takibi amd64: running under a process root"
 TSC_LINE = "takibi amd64: invariant TSC: no"
 # What the boot prints before the trap report, as patterns.
 BOOT_LINES = [re.compile(pattern) for pattern in (
     FIRST_LINE,
     "takibi amd64: GDT, TSS and IDT loaded",
     TABLES_LINE,
+    ROOT_LINE,
     TSC_LINE,
     r"takibi amd64: TSC (\d+) kHz, APIC timer (\d+) kHz, by the PIT",
     "takibi amd64: clock: timer ticks",
@@ -112,7 +115,7 @@ BOOT_LINES = [re.compile(pattern) for pattern in (
     "takibi amd64: writing to a guard page",
 )]
 EVENT_LINE = "takibi amd64: PASS event wait: "
-TIMING_REPORT = BOOT_LINES[7]
+TIMING_REPORT = BOOT_LINES[8]
 TICK_NS = 15625000
 # QEMU's local APIC timer counts at 1 GHz, divided by 16.
 APIC_TIMER_KHZ = 62500
@@ -240,10 +243,10 @@ def split_firmware(lines: list[str]) -> tuple[list[str], list[str]]:
 
 def split_pci(lines: list[str]) -> tuple[list[str], list[str]]:
     """LINES without the report of the PCI functions, and that report: it
-    stands between the page tables' line and the TSC's."""
-    if TABLES_LINE not in lines or TSC_LINE not in lines:
+    stands between the process root's line and the TSC's."""
+    if ROOT_LINE not in lines or TSC_LINE not in lines:
         return lines, []
-    start, end = lines.index(TABLES_LINE) + 1, lines.index(TSC_LINE)
+    start, end = lines.index(ROOT_LINE) + 1, lines.index(TSC_LINE)
     return lines[:start] + lines[end:], lines[start:end]
 
 
@@ -640,19 +643,19 @@ def judge_clock(serial: bytes, host_seconds: float) -> str | None:
     """Why the kernel's clock does not agree with the TSC and with
     HOST_SECONDS, the time this runner saw between the two timing lines."""
     lines = split_reports(serial)[0]
-    rates = BOOT_LINES[4].fullmatch(lines[4])
-    timed = TIMING_REPORT.fullmatch(lines[7])
+    rates = BOOT_LINES[5].fullmatch(lines[5])
+    timed = TIMING_REPORT.fullmatch(lines[8])
     assert rates and timed, "judge_boot matched these lines"
     if not APIC_TIMER_KHZ * 0.95 <= int(rates[2]) <= APIC_TIMER_KHZ * 1.05:
-        return f"the APIC timer is not {APIC_TIMER_KHZ} kHz: {lines[4]!r}"
+        return f"the APIC timer is not {APIC_TIMER_KHZ} kHz: {lines[5]!r}"
     ticks, clock, tsc = (int(timed[n]) for n in (1, 2, 3))
     if not 64 <= ticks <= 68:
-        return f"not 64 ticks: {lines[7]!r}"
+        return f"not 64 ticks: {lines[8]!r}"
     # A tick may arrive between the count and either read of the clock.
     if abs(clock - ticks * TICK_NS) > 2 * TICK_NS:
-        return f"the clock is not the tick count: {lines[7]!r}"
+        return f"the clock is not the tick count: {lines[8]!r}"
     if not CLOCK_LOW * clock <= tsc <= CLOCK_HIGH * clock:
-        return f"the TSC disagrees with the clock: {lines[7]!r}"
+        return f"the TSC disagrees with the clock: {lines[8]!r}"
     if not CLOCK_LOW * clock <= host_seconds * 1e9 <= CLOCK_HIGH * clock:
         return (f"this runner saw {host_seconds:.3f} s where the clock says "
                 f"{clock / 1e9:.3f} s")
@@ -851,6 +854,16 @@ def check_control_registers(registers: str) -> None:
         raise LaneError(f"CR4 is {value:#x}: bit 16 is set")
 
 
+def check_process_root(registers: str, sym: dict[str, int],
+                       firmware: Firmware) -> None:
+    """CR3 names the first process root, at its physical address (#2803)."""
+    root = (firmware.image[0] + sym["amd64_first_root"]
+            - sym["amd64_image_base"])
+    value = register(registers, "CR3")
+    if value != root:
+        raise LaneError(f"CR3 is {value:#x}, not the process root {root:#x}")
+
+
 def check_handler_stack(registers: str, sym: dict[str, int],
                         name: str) -> None:
     low, top = stack_of(sym, name)
@@ -991,13 +1004,23 @@ def run_boot(work: Path, image: bytes, sym: dict[str, int],
         if problem:
             raise LaneError(problem)
         lines = split_reports(guest.serial())[0]
-        print(f"amd64-boot-qemu: {lines[4]}")
-        print(f"amd64-boot-qemu: {lines[7]}, runner "
+        print(f"amd64-boot-qemu: {lines[5]}")
+        print(f"amd64-boot-qemu: {lines[8]}, runner "
               f"{guest.seen['end'] - guest.seen['begin']:.3f} s")
         check_firmware_controls(guest.serial(), sym, 1, None)
-        check_control_registers(guest.monitor("info registers"))
+        registers = guest.monitor("info registers")
+        check_control_registers(registers)
         listing = guest.monitor("info tlb")
         firmware = parse_firmware(split_reports(guest.serial())[1], 1, None)
+        check_process_root(registers, sym, firmware)
+        # The judge refuses the image reported a page higher.
+        try:
+            check_process_root(registers, sym, replace(
+                firmware, image=(firmware.image[0] + PAGE, firmware.image[1])))
+        except LaneError:
+            pass
+        else:
+            raise LaneError("another CR3 passed the process root check")
         check_tables(listing, sym, firmware)
         check_table_controls(listing, sym, firmware)
         check_firmware_memory(guest, guest.serial(), listing, sym, 1, None)

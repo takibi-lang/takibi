@@ -15,7 +15,7 @@
 //
 // Current limitations (2026-12-29). Keep this list current as call sites
 // change.
-// - No kernel calls this yet: linux_user/amd64_tables and
+// - No kernel calls amd64_user_root_init: linux_user/amd64_tables and
 //   test/amd64_entry_image, which loads such a table, are the callers.
 //   mm/table.tkb's amd64_root_build makes the same root from the published
 //   kernel table, for kernel/mm, which holds no handle of the kernel's tables;

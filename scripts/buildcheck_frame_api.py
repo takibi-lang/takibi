@@ -42,7 +42,8 @@ RATCHET = {
     ("kernel/arch/arm64/mm/mmu.tkb", "mmu_user_leaf_physical"):
         ("#637", "an L3 table's physical address; moves to a page-table owner"),
     ("kernel/arch/amd64/mm/table.tkb", "amd64_leaf_table_physical"):
-        ("#637", "a leaf table's physical address; moves to a page-table owner"),
+        ("#637", "the AMD64 leaf table's physical address, behind the same "
+                 "mmu_user_leaf_physical"),
 }
 
 ADDRESS_NAME = re.compile(

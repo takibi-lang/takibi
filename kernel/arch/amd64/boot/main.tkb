@@ -1,18 +1,19 @@
 // The AMD64 boot image after efi_entry.S has put it in the kernel half
 // (GitHub issue #2671): leave the firmware, load the GDT, TSS and IDT, read
 // what the firmware left (firmware.tkb), build the kernel's page tables and
-// switch to them, measure and start the timer and the clock (#2699), check
+// switch to them, publish their top table and go on under a process root
+// built from it (GitHub issue #2803), measure and start the timer and the clock (#2699), check
 // the event wait (#2700), then make one page fault on purpose.
 // `make amd64-boot-qemu` runs it under QEMU and OVMF.
 //
 // The descriptor tables go in while the first mapping is live, so that a
 // fault while the page tables change is still reported.
 //
-// The six objects the CPU reads are region backings: each is claimed once,
+// The seven objects the CPU reads are region backings: each is claimed once,
 // filled, handed to the CPU by address, and its region is given up, so no
 // later code of the program can reach it.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
 // - Run only under QEMU and OVMF, and no aggregate runs that lane.
 // - The raw sites stand here and in fault.tkb, and not yet in a small
@@ -26,6 +27,8 @@
 // - What firmware.tkb reads stays on this stack, but for the ACPI platform
 //   record (too large for the frame): the direct map is made from the memory
 //   map, and no allocator and no driver takes anything else yet.
+// - The process root has nothing in its user window, and no program runs:
+//   kernel/mm, which makes the roots of processes, is not linked.
 // - The boot CPU only. Interrupts are masked from ExitBootServices on, but
 //   for the second in which the clock is timed and for the event check.
 // - A CPU without NX, SMEP, SMAP or an APIC is refused, and so is one whose
@@ -53,6 +56,10 @@ use "kernel/arch/@/kernel/cpu_control.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/mm/device_space.tkb";
+use "kernel/arch/@/mm/table.tkb";
+use "kernel/arch/@/mm/user_root.tkb";
+use "kernel/lib/phys_addr.tkb";
+use "kernel/platform/pc/mmu_layout.tkb";
 
 extern fn amd64_load_segments();
 
@@ -80,6 +87,9 @@ private region let mut amd64_idt: [Amd64Idt; 1];
 private region let mut amd64_gdt_pointer: [Amd64TablePointer; 1];
 private region let mut amd64_idt_pointer: [Amd64TablePointer; 1];
 private region let mut amd64_acpi: [AcpiPlatform; 1];
+// The process root that the boot runs under: the CPU walks it from the load
+// of CR3 on.
+private region let mut amd64_first_root: [Amd64UserRoot; 1];
 
 fn amd64_image_layout(layout: borrow uninit &mut Amd64ImageLayout) {
     layout.image_base = amd64_image_base;
@@ -156,7 +166,61 @@ fn amd64_use_tables(root: u64, features: &Amd64CpuFeatures) {
         write_cr4(amd64_cr4_before_tables(read_cr4()));
         write_cr3(root as usize);
         write_cr4(amd64_cr4_for_kernel(read_cr4(), features));
+        // The same root is the one that every process root copies the
+        // kernel's half from (mm/table.tkb): its tables are boot/tables.tkb's,
+        // which stay, their region given up, and every top entry that the
+        // kernel has is made there.
+        amd64_kernel_root_publish((root as usize) as PhysAddr);
     }
+}
+
+// Build a process root from the published tables in `run` and go on under
+// it, at the physical address that the image's distance gives, so that the rest of the boot (the timer, the device space, the fault
+// report) shows that its kernel half maps what the kernel uses. Its window is
+// empty. CR3 keeps the root's address, so the region goes through.
+fn amd64_load_process_root(run: sink region(Amd64UserRoot)[r, 1],
+                           layout: &Amd64ImageLayout, load_physical: usize)
+        -> region(Amd64UserRoot)[r, 1] {
+    let physical: PhysAddr =
+        (((region_at(run, 0)) as usize) - layout.image_base +
+         load_physical) as PhysAddr;
+    // The pages are the region's, which nothing else names and no CPU uses
+    // yet.
+    match unsafe { amd64_root_build(physical, USER_TEXT_VA) } {
+        Amd64RootBuild::Built => {}
+        Amd64RootBuild::NoKernelRoot => { amd64_refuse(bs"no published root"); }
+        Amd64RootBuild::BadWindow => { amd64_refuse(bs"bad window"); }
+        Amd64RootBuild::UserInKernelHalf => {
+            amd64_refuse(bs"a user entry in the kernel half");
+        }
+    }
+    // The built root's kernel half is the published one, which maps this
+    // code, its data and its stack.
+    unsafe { amd64_root_load(physical); }
+    // The global translations of the old tables are dropped too, so that what
+    // runs from here on is walked in the new root.
+    amd64_flush_global();
+    // The words were written by the direct map; read at the image's address
+    // they show that the two name the same frames.
+    let built: &mut Amd64UserRoot = region_at(run, 0);
+    if (built.pointers[0] !=
+            amd64_user_table_entry((physical as usize) as u64 + 8192)) {
+        amd64_refuse(bs"the root is not at its physical address");
+    }
+    return run;
+}
+
+fn amd64_enter_process_root(layout: &Amd64ImageLayout,
+                            load_physical: usize) {
+    let RegionOf(Amd64UserRoot)::Taken(run) = region_of(amd64_first_root) else {
+        RegionOf(Amd64UserRoot)::Gone => {
+            amd64_refuse_claimed();
+            return;
+        }
+    };
+    let loaded = amd64_load_process_root(run, layout, load_physical);
+    region_release(loaded);
+    com1_print(bs"takibi amd64: running under a process root\r\n");
 }
 
 fn amd64_attach_lapic(phase: borrow BootPhase[boot]) {
@@ -254,6 +318,7 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
                                       &memory);
     amd64_use_tables(root, &features);
     com1_print(bs"takibi amd64: kernel page tables loaded\r\n");
+    amd64_enter_process_root(&layout, load_physical);
 
     // The one boot phase of this image, on the boot CPU alone.
     let mut phase = boot_phase_mint();

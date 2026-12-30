@@ -499,7 +499,11 @@ KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # platform has a device window; kernel/drivers/video/fbdev.tkb, on riscv32,
 # makes the one there is. kernel/arch/amd64/mm/phys_map.tkb (GitHub issue
 # #2803) has the two conversions every architecture has, and the AMD64 boot
-# image makes the direct map and reads nothing through it yet.
+# image makes the direct map and reads nothing through it. The boot image takes a
+# few functions of kernel/arch/amd64/mm/table.tkb, mm/user_root.tkb and
+# kernel/syscall.tkb to publish the kernel's top table and run under a process
+# root (GitHub issue #2803); test/amd64_entry_image and
+# linux_user/amd64_tables drive the rest, until kernel/mm is linked.
 KERNEL_UNUSED_EXEMPT := \
 	kernel/mm/device_window.tkb \
 	kernel/lib/private_syscall.tkb \
@@ -526,6 +530,9 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/arch/amd64/kernel/irq_line_id.tkb \
 	kernel/arch/amd64/kernel/msi_message.tkb \
 	kernel/arch/amd64/mm/phys_map.tkb \
+	kernel/arch/amd64/mm/table.tkb \
+	kernel/arch/amd64/mm/user_root.tkb \
+	kernel/arch/amd64/kernel/syscall.tkb \
 	kernel/tests/rpi5/gem_tx/fixture.tkb \
 	kernel/tests/rpi5/gem_tx/irq_fixture.tkb \
 	kernel/tests/qemu/invariant_stop/fixture.tkb \
@@ -556,6 +563,7 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/mm/user_fault_kind.tkb \
 	kernel/lib/phys_addr.tkb \
 	kernel/mm/user_protection.tkb \
+	kernel/platform/pc/mmu_layout.tkb \
 	kernel/drivers/video/framebuffer_answer.tkb \
 	kernel/arch/arm64/kernel/framebuffer.tkb
 KERNEL_UNUSED_CHECKED := \
@@ -4324,6 +4332,7 @@ endif
 # execution model of this compile.
 AMD64_BOOT_DIR := $(KERNEL_DIR)/arch/amd64/boot
 KERNEL_AMD64_BOOT_ENTRY_O := $(KERNEL_AMD64_BUILD_DIR)/efi_entry.o
+KERNEL_AMD64_BOOT_TLB_O := $(KERNEL_AMD64_BUILD_DIR)/tlb.o
 KERNEL_AMD64_BOOT_ELF := $(KERNEL_AMD64_BUILD_DIR)/kernel.elf
 KERNEL_AMD64_BOOT_EFI := $(KERNEL_AMD64_BUILD_DIR)/takibi.efi
 # The files that only this image compiles, checked for unused functions here;
@@ -4382,8 +4391,13 @@ $(KERNEL_AMD64_BOOT_ENTRY_O): $(AMD64_BOOT_DIR)/efi_entry.S | $(KERNEL_AMD64_BUI
 	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
 	$(record_inputs)
 
-$(KERNEL_AMD64_BOOT_ELF): $(AMD64_BOOT_DIR)/link.ld $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O)
-	$(LLD) -static -nostdlib -T $< $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) -o $@
+# The invlpg and CR3 reload leaves of the typed table layer (mm/table.tkb).
+$(KERNEL_AMD64_BOOT_TLB_O): kernel/arch/amd64/mm/tlb.S | $(KERNEL_AMD64_BUILD_DIR)
+	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
+	$(record_inputs)
+
+$(KERNEL_AMD64_BOOT_ELF): $(AMD64_BOOT_DIR)/link.ld $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_AMD64_BOOT_TLB_O)
+	$(LLD) -static -nostdlib -T $< $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_AMD64_BOOT_TLB_O) -o $@
 	$(record_inputs)
 
 $(KERNEL_AMD64_BOOT_EFI): $(KERNEL_AMD64_BOOT_ELF) scripts/build_amd64_boot_image.py scripts/buildcheck_amd64_boot_image.py

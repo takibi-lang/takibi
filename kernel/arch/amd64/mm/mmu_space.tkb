@@ -20,10 +20,10 @@ use "kernel/mm/address_space.tkb";
 //   (scripts/buildcheck_amd64_compile.py), and no page allocator runs on
 //   AMD64 yet.
 // - mmu_init_kernel_identity_tables makes no table. The kernel's half is the
-//   boot path's (mm/page_table.tkb), which has to publish its top table
-//   (amd64_kernel_root_publish). The boot image makes the direct map and the
-//   stack window's page directory and publishes nothing. Without that
-//   mmu_init_root stops the kernel.
+//   boot path's (mm/page_table.tkb), which makes the direct map and the stack
+//   window's page directory and publishes its top table
+//   (boot/main.tkb, amd64_kernel_root_publish). Without that mmu_init_root
+//   stops the kernel.
 // - The signatures are those that kernel/mm/address_space.tkb declares
 //   (GitHub issue #2209), and the compiler refuses any other. That a body
 //   does what its signature says is still trusted.

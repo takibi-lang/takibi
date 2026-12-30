@@ -12,7 +12,8 @@
 //
 // Current limitations (2026-12-30). Keep this list current as call sites
 // change.
-// - No kernel links this yet.
+// - The boot image takes the window's address alone, for the process root
+//   that it runs under: no kernel maps a page in the window.
 // - One window of 1 GiB at 0. A program linked above it, or a PIE, does not
 //   fit (GitHub issue #2825 widens it).
 // - kernel/mm takes `address < USER_TEXT_VA` for an address below the window.
