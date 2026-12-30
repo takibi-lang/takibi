@@ -454,8 +454,8 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # - arch/amd64/kernel/irq_line.tkb: the #2763 line operations, driven by
 #   linux_user/virtio_pci;
 # - drivers/virtio_pci_transport.tkb: the #2673 virtio-pci transport, with no
-#   kernel caller until the x86 boot (#2671); linux_user/virtio_pci drives it
-#   with the block driver;
+#   kernel caller until the x86 boot (#2671); linux_user/virtio_pci drives it,
+#   and drivers/virtio_pci_capability.tkb under it, with the block driver;
 # - lib/freelist.tkb: generic API the slotmap generics call, driven whole by
 #   linux_user;
 # - lib/task_mutex.tkb: linux_user/spinlock drives init and is_held, which

@@ -20,6 +20,7 @@ another vendor: other
 a block device as the network: other
 block, a bad structure first: attached
 block again: taken
+block of the modern id: taken
 present: yes
 capacity in sectors: 8
 command: 0x00100406 features: 0x00000000 0x00000001 status: 15
@@ -120,6 +121,14 @@ the I/O APIC was reached: yes
 I/O APIC accesses with interrupts unmasked: 0
 stray 0 wrong width 0 bad queue 0
 sweep: cases 576 usable 439 outside a BAR 0
+configuration bytes mapped: 8
+notify bytes mapped: 65536
+doorbell 0: at 0
+doorbell 15: at 61440
+doorbell 16, in the stated structure: outside
+doorbell 65535: outside
+writes past the mapped notify: 0
+stray 0 wrong width 0 bad queue 0
 status of a gone device: 255
 its queue entries: 0
 reset: no

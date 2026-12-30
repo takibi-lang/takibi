@@ -503,9 +503,21 @@ fn ioapic_word_write(value: u32) {
 
 // ---- the platform ----
 
+// What the platform's map was last asked for.
+private let mut mapped_base: AtomicWord;
+private let mut mapped_bytes: AtomicWord;
+
 fn platform_device_map(base: u64, bytes: u64, asker: DeviceRangeUse)
         -> DeviceMapResult {
+    atomic_word_store(&mapped_base, base as usize);
+    atomic_word_store(&mapped_bytes, bytes as usize);
     // The I/O APIC's registers are its driver's, and the BARs a device's.
+    // The notify structure of doorbells(), in a BAR larger than the registers
+    // that this machine answers. Nothing is accessed through it.
+    if (base == FAKE_BAR + (FAKE_NOTIFY as u64) && bytes == 0x10000) {
+        if (asker != DeviceRangeUse::Device) { return DeviceMapResult::Refused; }
+        return DeviceMapResult::Mapped(FAKE_MAPPED + FAKE_NOTIFY);
+    }
     if (base == FAKE_IOAPIC && bytes == 0x20) {
         if (asker != DeviceRangeUse::LineController) {
             return DeviceMapResult::Refused;
@@ -895,7 +907,8 @@ fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
     attach_case(bs"notify without a multiplier", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
-    fake_set(BLK, 22, (FAKE_NOTIFY as u32) + 1, 0);
+    // Odd, and still inside the BAR.
+    fake_set(BLK, 22, (FAKE_NOTIFY as u32) - 1, 0);
     attach_case(bs"notify at an odd address", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
     fake_blk();
@@ -929,18 +942,17 @@ fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
 
 // ---- every configuration word damaged ----
 
-// Whether a structure that was found lies in a memory BAR of the function,
-// aligned and long enough.
-fn range_inside(device: &PciDevice, range: &VirtioPciRange, step: u64,
-                bytes: u64) -> bool {
-    if ((range.base & (step - 1)) != 0 || range.bytes < bytes) {
-        return false;
-    }
+// Whether the range that was last asked of the platform's map lies in a
+// memory BAR of the function, aligned and long enough.
+fn mapped_inside(device: &PciDevice, step: u64, bytes: u64) -> bool {
+    let base: u64 = atomic_word_load(&mapped_base) as u64;
+    let length: u64 = atomic_word_load(&mapped_bytes) as u64;
+    if ((base & (step - 1)) != 0 || length < bytes) { return false; }
     for index: usize in 0..<6 {
         match pci_device_bar(device, index) {
             PciBar::Memory(mut bar) => {
-                if (range.base >= bar.base && range.bytes <= bar.bytes &&
-                    range.base - bar.base <= bar.bytes - range.bytes) {
+                if (base >= bar.base && length <= bar.bytes &&
+                    base - bar.base <= bar.bytes - length) {
                     return true;
                 }
             }
@@ -952,6 +964,33 @@ fn range_inside(device: &PciDevice, range: &VirtioPciRange, step: u64,
         }
     }
     return false;
+}
+
+// Each window that a complete layout opens, held to the function's BARs; the
+// number that are not. A layout that is not complete has no value to open.
+fn outside_bars(device: &PciDevice, layout: &VirtioPciLayout) -> usize {
+    let mut outside: usize = 0;
+    match virtio_pci_common_open(layout) {
+        DeviceWindowResult::Refused => {}
+        DeviceWindowResult::Opened(_) => {}
+    }
+    if (mapped_inside(device, 4, 0x38) == false) { outside = outside + 1; }
+    match virtio_pci_notify_open(layout) {
+        VirtioPciNotifyResult::Refused => {}
+        VirtioPciNotifyResult::Opened(_) => {}
+    }
+    if (mapped_inside(device, 2, 2) == false) { outside = outside + 1; }
+    match virtio_pci_isr_open(layout) {
+        DeviceWindowResult::Refused => {}
+        DeviceWindowResult::Opened(_) => {}
+    }
+    if (mapped_inside(device, 1, 1) == false) { outside = outside + 1; }
+    match virtio_pci_config_open(layout) {
+        DeviceWindowResult::Refused => {}
+        DeviceWindowResult::Opened(_) => {}
+    }
+    if (mapped_inside(device, 4, 8) == false) { outside = outside + 1; }
+    return outside;
 }
 
 fn damaged_word(case_number: usize, old: u32) -> u32 {
@@ -982,20 +1021,12 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
                 FakeRead::Read => {
                     let mut function: PciFunction =
                         pci_device_function(device);
-                    let mut layout: VirtioPciLayout;
-                    virtio_pci_layout(&function, device, 8, &layout);
-                    if (layout.found == 0xF) { complete = complete + 1; }
-                    if (((layout.found & 1) != 0 &&
-                         range_inside(device, &layout.common, 4, 0x38) ==
-                             false) ||
-                        ((layout.found & 2) != 0 &&
-                         range_inside(device, &layout.notify, 2, 2) == false) ||
-                        ((layout.found & 4) != 0 &&
-                         range_inside(device, &layout.isr, 1, 1) == false) ||
-                        ((layout.found & 8) != 0 &&
-                         range_inside(device, &layout.device, 4, 8) ==
-                             false)) {
-                        outside = outside + 1;
+                    match virtio_pci_layout(&function, device, 8) {
+                        VirtioPciLayoutResult::Incomplete => {}
+                        VirtioPciLayoutResult::Complete(mut layout) => {
+                            complete = complete + 1;
+                            outside = outside + outside_bars(device, &layout);
+                        }
                     }
                 }
             }
@@ -1008,6 +1039,76 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
     uart_puts(bs" outside a BAR ");
     print_dec(outside);
     uart_puts(bs"\n");
+}
+
+// ---- doorbells ----
+
+fn doorbell_case(name: *u8, notify: &VirtioPciNotify, notify_off: u16) {
+    uart_puts(name);
+    match virtio_pci_doorbell(notify, notify_off) {
+        VirtioPciDoorbell::Outside => { uart_puts(": outside\n"); }
+        VirtioPciDoorbell::At(at) => {
+            uart_puts(": at ");
+            print_dec(at);
+            uart_puts("\n");
+        }
+    }
+}
+
+// A queue's notify address is the device's notify offset times its
+// multiplier, inside what is mapped of the notify structure: 64 KiB at most,
+// whatever the function states.
+fn doorbells(hardware: &BootHardware, functions: &mut PciFunctions,
+             device: &mut PciDevice) {
+    fake_blk();
+    // A BAR of 256 KiB, a notify structure of 128 KiB, a multiplier of 4 KiB.
+    fake_set(BLK, 8, (FAKE_BAR & 0xFFFFFFFF) as u32 | 0x4, 0xFFFC0000);
+    fake_set(BLK, 23, 0x20000, 0);
+    fake_set(BLK, 24, 0x1000, 0);
+    // A device configuration of 4 KiB.
+    fake_set(BLK, 35, 0x1000, 0);
+    match read_function(hardware, functions, 4, device) {
+        FakeRead::Gone => { uart_puts("FAIL: absent\n"); }
+        FakeRead::Read => {
+            let mut function: PciFunction = pci_device_function(device);
+            match virtio_pci_layout(&function, device, 8) {
+                VirtioPciLayoutResult::Incomplete => {
+                    uart_puts("FAIL: incomplete\n");
+                }
+                VirtioPciLayoutResult::Complete(mut layout) => {
+                    match virtio_pci_config_open(&layout) {
+                        DeviceWindowResult::Refused => {
+                            uart_puts("FAIL: refused\n");
+                        }
+                        DeviceWindowResult::Opened(_) => {
+                            line("configuration bytes mapped: ",
+                                 atomic_word_load(&mapped_bytes));
+                        }
+                    }
+                    match virtio_pci_notify_open(&layout) {
+                        VirtioPciNotifyResult::Refused => {
+                            uart_puts("FAIL: refused\n");
+                        }
+                        VirtioPciNotifyResult::Opened(mut notify) => {
+                            line("notify bytes mapped: ",
+                                 atomic_word_load(&mapped_bytes));
+                            doorbell_case("doorbell 0", &notify, 0);
+                            doorbell_case("doorbell 15", &notify, 15);
+                            doorbell_case("doorbell 16, in the stated structure",
+                                          &notify, 16);
+                            doorbell_case("doorbell 65535", &notify, 0xFFFF);
+                            let sent: usize =
+                                atomic_word_load(&seen_notifies);
+                            virtio_pci_ring(&notify, 0x10000, 0);
+                            line("writes past the mapped notify: ",
+                                 atomic_word_load(&seen_notifies) - sent);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    print_faults();
 }
 
 // ---- the block driver ----
@@ -1067,6 +1168,12 @@ fn driver(phase: borrow BootPhase[boot], hardware: &BootHardware,
                 device, 4, VirtioDevice::Block);
     attach_case(bs"block again", phase, hardware, functions, device, 4,
                 VirtioDevice::Block);
+    // The function above has the transitional device id. The modern one is a
+    // block device too.
+    fake_set(BLK, 0, 0x10421AF4, 0);
+    attach_case("block of the modern id", phase, hardware, functions, device,
+                4, VirtioDevice::Block);
+    fake_set(BLK, 0, 0x10011AF4, 0);
     yes(bs"present: ", virtio_transport_present(VirtioDevice::Block));
     let guard = block_device_take_unaccounted();
     line(bs"capacity in sectors: ", virtio_blk_capacity_sectors(guard));
@@ -1476,6 +1583,7 @@ fn app_main() {
     message_lines(phase, &device);
     input_lines(phase, &hardware);
     sweep(&hardware, &functions, &device);
+    doorbells(&hardware, &functions, &device);
     gone();
     boot_phase_end(phase);
 }

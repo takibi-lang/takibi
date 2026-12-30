@@ -279,6 +279,7 @@ COVERED.update({
         ("platform_firmware_bytes", "platform_acpi_table"),
     "kernel/drivers/pci/pci.tkb": _PCI_CONFIG,
     "kernel/drivers/pci/pci_msi.tkb": _PCI_CONFIG + _DEVICE_MMIO,
+    "kernel/drivers/virtio_pci_capability.tkb": _PCI_CONFIG + _DEVICE_MMIO,
     "kernel/lib/device_mmio.tkb": _DEVICE_MMIO,
     "kernel/drivers/block/device_lock.tkb":
         ("task_mutex_wake", "task_mutex_acquire"),
