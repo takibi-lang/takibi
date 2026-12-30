@@ -869,7 +869,9 @@ fn pci_config_read(function: &PciFunction, register: {0..<1024 as usize})
             if (slot < SLOTS && register < WORDS) {
                 return fake_get(slot, register);
             }
-            return 0;
+            // Extended space. A capability is not read from here, and the
+            // value would pass as any field of one.
+            return 0x40;
         }
     }
 }
@@ -1072,6 +1074,17 @@ fn refusals(phase: borrow BootPhase[boot], hardware: &BootHardware,
     fake_set(BLK, 62, 4, 0);
     attach_case(bs"capability past the last place", phase, hardware, functions,
                 device, 4, VirtioDevice::Block);
+    fake_blk();
+    // The only usable notify capability, at 0xF0: its multiplier would be
+    // past the first 256 bytes.
+    fake_set(BLK, 20, 0x09 | (0xF0 << 8) | (20 << 16) | (2 << 24), 0);
+    fake_set(BLK, 21, 6, 0);
+    fake_set(BLK, 60, 0x09 | (0x70 << 8) | (20 << 16) | (2 << 24), 0);
+    fake_set(BLK, 61, 4, 0);
+    fake_set(BLK, 62, FAKE_NOTIFY as u32, 0);
+    fake_set(BLK, 63, 0x1000, 0);
+    attach_case("notify multiplier past the last place", phase, hardware,
+                functions, device, 4, VirtioDevice::Block);
     fake_blk();
     fake_set(BLK, 20, 0x09 | (0x70 << 8) | (16 << 16) | (2 << 24), 0);
     attach_case(bs"notify without a multiplier", phase, hardware, functions,

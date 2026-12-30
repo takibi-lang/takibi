@@ -9,6 +9,7 @@ a BAR the function lacks: unusable
 the upper half of a BAR: unusable
 capability too short: unusable
 capability past the last place: unusable
+notify multiplier past the last place: unusable
 notify without a multiplier: unusable
 notify at an odd address: unusable
 notify of one byte: unusable
