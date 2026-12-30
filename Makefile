@@ -3255,8 +3255,12 @@ ir-coverage-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_ir_coverage.py --control $(TAKIBI)
 
 FRAME_API_STAMP = $(KERNEL_DIR)/build/frame_api.ok
-$(FRAME_API_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_DIR)/RAW_MINT_FILES scripts/buildcheck_frame_api.py
-	python3 scripts/buildcheck_frame_api.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv $(KERNEL_AMD64_BOOT_O).facts/source-signatures.tsv
+# The entry image is the one program that compiles kernel/arch/amd64/mm/table.tkb
+# until the AMD64 kernel links (GitHub issue #2803). Its path stands here
+# because a prerequisite is expanded where its rule is read.
+AMD64_ENTRY_BUILD := _build/amd64-entry-image
+$(FRAME_API_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_AMD64_BOOT_O) $(AMD64_ENTRY_BUILD)/kernel.o $(KERNEL_DIR)/RAW_MINT_FILES scripts/buildcheck_frame_api.py
+	python3 scripts/buildcheck_frame_api.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv $(KERNEL_AMD64_BOOT_O).facts/source-signatures.tsv $(AMD64_ENTRY_BUILD)/kernel.o.facts/source-signatures.tsv
 	@touch $@
 
 .PHONY: _kernelbuild
@@ -4406,7 +4410,6 @@ amd64-boot-qemu: amd64-boot-image
 # not compile could be published (GitHub issue #2781). amd64-entry-qemu runs
 # it and is in no aggregate.
 AMD64_ENTRY_DIR   := test/amd64_entry_image
-AMD64_ENTRY_BUILD := _build/amd64-entry-image
 AMD64_ENTRY_IMAGE := $(AMD64_ENTRY_BUILD)/image.elf
 
 # A kernel target, but no kernel compile: it takes no kernel regions, device

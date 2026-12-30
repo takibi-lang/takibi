@@ -41,6 +41,8 @@ RATCHET = {
     # owners.
     ("kernel/arch/arm64/mm/mmu.tkb", "mmu_user_leaf_physical"):
         ("#637", "an L3 table's physical address; moves to a page-table owner"),
+    ("kernel/arch/amd64/mm/table.tkb", "amd64_leaf_table_physical"):
+        ("#637", "a leaf table's physical address; moves to a page-table owner"),
 }
 
 ADDRESS_NAME = re.compile(
@@ -104,9 +106,10 @@ def controls():
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) != 4:
         raise ValueError("usage: buildcheck_frame_api.py QEMU_SIGNATURES "
-                         "RPI5_SIGNATURES AMD64_BOOT_SIGNATURES")
+                         "RPI5_SIGNATURES AMD64_BOOT_SIGNATURES "
+                         "AMD64_ENTRY_SIGNATURES")
     files = set(policy_list(MINT_LIST, ROOT))  # module entries expanded (#1660)
     signatures = set(row for table in argv for row in read_signatures(table))
     failures = problems(sorted(signatures), files, RATCHET)
