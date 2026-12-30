@@ -4967,3 +4967,24 @@ production images are not byte for byte the same (32 bytes differ on QEMU,
 386,140 bytes (`llvm-size` of the object that the compile command of the
 Makefile gives; the image still fails its stack depth row, as at the base).
 No storage, allocation class or feature is added. No workload was run.
+
+## 2026-12-30 #2803: the AMD64 direct map, process root and stack window
+
+Against `8ef5256a4`. No workload was run.
+
+The AMD64 boot object (`llvm-size` of the object that the compile command of
+the Makefile gives, both sides; the image still fails its stack depth row, as
+at the base): text grows from 55,365 to 56,521 bytes (+1,156), data stays 0
+and BSS 386,140 bytes. The direct map takes its tables from the 64 static
+pages of the boot tables, so no storage is added: one page directory pointer
+table, a page directory for each GiB of RAM, a leaf table where a region of the
+memory map begins or ends off a 2 MiB boundary, and two pages above the
+process stack window. A map that needs more than the 64 pages stops the boot.
+A stack window leaf table will take one allocator page for 64 stack slots, and
+a process root the same three pages as before; no kernel links either yet.
+
+Neither arm64 kernel compiles a changed `.tkb` file. The Makefile's change is
+one AMD64 entry of the unused-check exemptions.
+
+Assessment: reuse of the arm64 figures; the AMD64 text growth is adopted. The
+stack depth row waits for the maintainer (#2672).
