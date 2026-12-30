@@ -4362,3 +4362,14 @@ until the next drain: the idle loop, a return to EL0 from an interrupt, or
 the making of a process. A process is made only after a drain, so listed
 stacks do not cost it its own stack pages. No workload was run for this
 measurement and no stack watermark was read. Adopted.
+
+## #2868 reverted fixes refused at compile time (incremental, reuse)
+
+GitHub issue #2868 adds `scripts/buildcheck_reverted_controls.py` to
+`kernelbuild-check`: four compiles of the kernel with a fixed defect put back,
+each of which the build refuses. It changes the `Makefile` and host scripts
+only. No kernel or compiler source, link script or image flag changes, so no
+production image, global, pool, slot, header, allocation class or retained
+page changes, and the measured figures of the entry above stand. The host
+cost, about 10 CPU seconds per `kernelbuild-check`, is not a figure of this
+page's images. Adopted.
