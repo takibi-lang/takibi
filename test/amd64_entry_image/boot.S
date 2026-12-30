@@ -315,6 +315,21 @@ syscall_return_2:
     syscall
     ud2
 
+# The program of a process's user window (GitHub issue #2803). kernel.tkb
+# copies these bytes to a page there, so it names no address of its own but by
+# rip and rsp: it uses its stack page, traps, writes its own text and reads the
+# kernel's image, which the kernel expects to be refused.
+    .global user_window_program
+user_window_program:
+    pushq $0x5e7
+    popq %rbx
+    int $0x80
+    movb $0, user_window_program(%rip)
+    movq 0x100000, %rax
+    ud2
+    .global user_window_program_end
+user_window_program_end:
+
     .section .data
     .balign 8
     .global user_tls

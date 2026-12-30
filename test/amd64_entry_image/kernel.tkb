@@ -26,7 +26,7 @@
 // Instruction breakpoints (#DB) and a bad selector (#GP) put them there; each
 // handler must run with the kernel's GS base and give the program's back.
 //
-// GitHub issue #2819: last, a second trap arrives on an IST stack while a
+// GitHub issue #2819: after the system calls, a second trap arrives on an IST stack while a
 // handler is on it: a #DB inside the #DB handler, a #DB from the NMI handler
 // that interrupted the #DB handler, and vector 18 inside its own handler. The
 // entry must not take it over the first one: it reports #UD with the second
@@ -36,6 +36,11 @@
 // an int3 inside the NMI handler, and at the iretq by which that handler
 // returns, where a breakpoint sends it. Each second run is printed with the
 // error code that the first one left in the frame both share.
+//
+// GitHub issue #2803: last, a third program runs in the user window of a
+// process's tables: from pages that the user leaves map, its code read-only and
+// its stack not executable. A write of its code and a read of the kernel's
+// image must be refused.
 
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/pool_lock.tkb";
@@ -87,6 +92,8 @@ extern symbol syscall_program;
 extern symbol syscall_return_1;
 extern symbol syscall_return_2;
 extern symbol user_tls;
+// The program of the user window, in boot.S.
+extern symbol user_window_program;
 extern symbol trap_stack_top;
 // link.ld: nest_next below, for the frame of a #UD.
 extern symbol nest_next_address;
@@ -148,6 +155,11 @@ let mut break_at: usize = 0;
 let mut debug_traps: usize = 0;
 let mut faulting_iretq: usize = 0;
 let mut iretq_faults: usize = 0;
+// How far the program of the user window has come, 0 before it.
+let mut window_step: usize = 0;
+// The image's first byte (link.ld), which the identity mapping of a process's
+// tables gives ring 0 alone.
+const KERNEL_IMAGE_AT: usize = 0x100000;
 
 // The case that runs, the traps its handlers have taken on the case's vector,
 // and the NMIs taken in all.
@@ -226,6 +238,58 @@ fn iretq_fault(frame_sp: usize) {
     check(unsafe { *ss_at } == BAD_SS, "not the words of the iretq");
     unsafe { *ss_at = USER_SS; }
     unsafe { iretq_faults = iretq_faults + 1; }
+}
+
+// The program of the user window (boot.S): its int $0x80, then its two
+// refused accesses.
+fn window_trap(frame_sp: usize) {
+    let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
+    let at: usize = unsafe { window_step };
+    let vector: usize = unsafe { f.vector };
+    let error: usize = unsafe { f.error_code };
+    check(unsafe { f.cs } == USER_CS, "a trap of the window's program");
+    check_gs(true);
+    let fault: usize = read_cr2();
+    if (at == 1) {
+        check(vector == 128 && unsafe { f.rbx } == 0x5E7,
+              "int 0x80 of the window's program");
+        check(unsafe { f.rsp } == USER_PAGE + 2 * 4096,
+              "the stack of the window's program");
+    } else if (at == 2) {
+        // Present, a write, from ring 3.
+        check(vector == 14 && error == 7 && fault == USER_PAGE,
+              "a write of a user's text was not refused");
+        // The movb of boot.S is 7 bytes long.
+        unsafe { f.rip = f.rip + 7; }
+    } else {
+        // Present, a read, from ring 3.
+        check(vector == 14 && error == 5 && fault == KERNEL_IMAGE_AT,
+              "a read of the kernel's image was not refused");
+        uart_puts("amd64 entry: user window\r\n");
+        uart_puts("amd64 entry: PASS\r\n");
+        unsafe { exit_qemu(EXIT_PASS); }
+    }
+    unsafe { window_step = at + 1; }
+}
+
+// Ring 3 in the user window of the root that check_user_tables built and left:
+// the program's bytes in a frame that a read-only executable leaf maps, and a
+// page of stack above it.
+fn enter_window_program() {
+    let text: PhysAddr = FRAME_A as PhysAddr;
+    let code: usize = phys_to_kernel(text);
+    let from: usize = user_window_program;
+    // More than the program's bytes: the rest is never run.
+    for i: usize in 0..<8 { word_put(code + i * 8, word_at(from + i * 8)); }
+    let root: PhysAddr = USER_ROOT_AT as PhysAddr;
+    let leaf: PhysAddr = SECOND_LEAF_AT as PhysAddr;
+    unsafe { mmu_activate_root(root, 1); }
+    unsafe { mmu_pte_write(leaf, 5, leaf_word(FRAME_A, UserProtection::Rx),
+                           USER_PAGE); }
+    unsafe { mmu_pte_write(leaf, 6, leaf_word(FRAME_B, UserProtection::RwXn),
+                           USER_PAGE + 4096); }
+    unsafe { window_step = 1; }
+    enter_user_at(USER_PAGE, USER_PAGE + 2 * 4096);
 }
 
 // -- GitHub issue #2819: a second trap on an IST stack that is in use -----
@@ -389,8 +453,9 @@ fn nest_next() {
     } else if (of == NEST_MACHINE_CHECK) {
         unsafe { raise_vector_18(); }
     } else {
-        uart_puts("amd64 entry: PASS\r\n");
-        unsafe { exit_qemu(EXIT_PASS); }
+        // The program of the user window runs last: its traps are no case's.
+        unsafe { nest = NEST_NONE; }
+        enter_window_program();
     }
     fail("a second trap was taken on a stack in use");
 }
@@ -423,6 +488,10 @@ fn trap_dispatch(frame_sp: usize) -> usize !{exception} {
     }
     if (cs == KERNEL_CS && unsafe { f.rip } == unsafe { faulting_iretq }) {
         iretq_fault(frame_sp);
+        return frame_sp;
+    }
+    if (unsafe { window_step } != 0) {
+        window_trap(frame_sp);
         return frame_sp;
     }
     check_gs(cs == USER_CS);
@@ -482,11 +551,10 @@ exception_restore resume_frame {
     frame: TrapFrame;
 }
 
-// Ring 3 at `rip`, on the program's stack.
-fn enter_user(rip: usize) {
+// Ring 3 at `rip`, on the stack below `rsp`.
+fn enter_user_at(rip: usize, rsp: usize) {
     let frame_sp: usize = unsafe { first_frame_address() };
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
-    let rsp: usize = unsafe { user_stack_address() };
     unsafe {
         f.rax = 0; f.rbx = 0; f.rcx = 0; f.rdx = 0; f.rsi = 0; f.rdi = 0;
         f.rbp = 0; f.r8 = 0; f.r9 = 0; f.r10 = 0; f.r11 = 0; f.r12 = 0;
@@ -498,6 +566,11 @@ fn enter_user(rip: usize) {
         f.ss = USER_SS;
         resume_frame(frame_sp);
     }
+}
+
+// Ring 3 at `rip`, on the program's stack.
+fn enter_user(rip: usize) {
+    enter_user_at(rip, unsafe { user_stack_address() });
 }
 
 // -- GitHub issue #2710: system calls -----------------------------------

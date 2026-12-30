@@ -40,4 +40,8 @@ amd64 entry: stack in use, second vector 1
 trap vector=18 error=0 cs=8
 trap vector=6 error=0 cs=8
 amd64 entry: stack in use, second vector 18
+trap vector=128 error=0 cs=51
+trap vector=14 error=7 cs=51
+trap vector=14 error=5 cs=51
+amd64 entry: user window
 amd64 entry: PASS
