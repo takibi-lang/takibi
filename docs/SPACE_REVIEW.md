@@ -5049,3 +5049,15 @@ structure's two bounds. Nothing else is added: no record, pool, stack or
 allocation class.
 
 Assessment: adopted. Reuse of the last measurement.
+
+## 2026-12-30 #2673: the AMD64 narrow device accesses
+
+The AMD64 boot image against 3d33f0006, compiled with the same compiler:
+`llvm-size-20 -A` of `kernel.elf`. `.text` (45,056 bytes), `.rodata` (8,192),
+`.data` (0) and `.bss` (716,800) are unchanged; the two new handles, one
+pointer each, and the four accesses with their helpers fit inside the pages
+already used. The boot stack depth is 3,216 bytes, within its row. No arm64
+image compiles a changed `.tkb` file; no arm64 image size was measured. The
+image was not booted.
+
+Assessment: adopted.
