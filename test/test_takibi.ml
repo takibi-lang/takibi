@@ -20936,10 +20936,11 @@ let amd64_ist_vectors = [1; 2; 8; 18]
 
 (* The vectors whose stub at [symbol] + 16 * vector is wrong: it must push a
    zero where the CPU pushes no error code, push its vector, and jump to the
-   code after the last stub -- the vectors above to a second body, which the
-   stub of vector 2 names, and the others to the first. The list of vectors
-   with an error code is the CPU's (Intel SDM volume 3; AMD APM volume 2 for
-   29 and 30). *)
+   code after the last stub -- the vectors above to bodies of their own, which
+   the stubs of vectors 11 (that of the GS base alone), 1 (that of a refused
+   second trap) and 2 (the NMI's, #2830) name, and the others to the first.
+   The list of vectors with an error code is the CPU's (Intel SDM volume 3;
+   AMD APM volume 2 for 29 and 30). *)
 let amd64_stub_faults instructions =
   let base = fst (List.hd instructions) in
   let common = base + 256 * 16 in
@@ -20953,14 +20954,15 @@ let amd64_stub_faults instructions =
     match String.split_on_char ' ' text with
     | "jmp" :: hex :: _ -> int_of_string hex
     | _ -> Alcotest.failf "stub of vector %d ends in %s" vector text in
-  let unknown = target 11 and ist = target 2 in
-  if unknown = common || ist = common || ist = unknown then
-    Alcotest.fail "the stubs of vectors 2 and 11 have no bodies of their own";
+  let unknown = target 11 and ist = target 1 and nmi = target 2 in
+  if List.length (List.sort_uniq compare [common; unknown; ist; nmi]) <> 4 then
+    Alcotest.fail "the stubs of vectors 1, 2 and 11 have no bodies of their own";
   List.filter (fun vector ->
     let at = base + 16 * vector in
     let stub = stub_of vector in
     let body =
-      if List.mem vector amd64_ist_vectors then ist
+      if vector = 2 then nmi
+      else if List.mem vector amd64_ist_vectors then ist
       else if List.mem vector amd64_gs_unknown_vectors then unknown
       else common in
     let pushes =
@@ -20980,6 +20982,10 @@ let amd64_without_targets (_, text) =
   if String.starts_with ~prefix:"je " text then "je"
   else if String.starts_with ~prefix:"js " text then "js"
   else if String.starts_with ~prefix:"jne " text then "jne"
+  else if String.starts_with ~prefix:"jb " text then "jb"
+  else if String.starts_with ~prefix:"jae " text then "jae"
+  else if String.starts_with ~prefix:"leaq " text
+          && Takibi.Text_search.contains text "(%rip)" then "leaq (%rip), %rax"
   else if String.starts_with ~prefix:"jmp " text then "jmp"
   else if String.starts_with ~prefix:"callq " text then "callq"
   else match String.index_opt text ':' with
@@ -20995,7 +21001,7 @@ let amd64_without_padding instructions =
        | rest -> rest in
      drop (List.rev instructions))
 
-(* The two bodies after the stubs and the restore of exception_restore, as
+(* The four bodies after the stubs and the restore of exception_restore, as
    the frame's offsets say. *)
 let amd64_frame_code () =
   let offset field =
@@ -21077,11 +21083,60 @@ let amd64_frame_code () =
   let entry_of_ist =
     ist_saves @ by_base_above ist_allocation @ test_of_mark @ body_above ist_allocation
     @ restore_of_ist @ refusal in
+  (* GitHub issue #2830: the fourth body, of the NMI, with the same 16 bytes.
+     An NMI that interrupted the return of another, from the reading of the
+     mark to the iretq, takes its place; one that finds the mark leaves
+     0x49535443 in it and returns at once. The words are copied into the
+     frame first, and the frame resumed is the one saved: nothing moves rsp
+     to what dispatch returned. *)
+  let marked = "$0x49535442" and latched = "$0x49535443" in
+  let imm value address =
+    Printf.sprintf "%s, %s # imm = 0x%s" value address
+      (String.sub value 3 (String.length value - 3)) in
+  let call =
+    ["xorl %ebp, %ebp"; "movq %rsp, %rdi"; "callq"; "R_X86_64_PLT32 d-0x4";
+     "cli"] in
+  let swap_by_base =
+    ["movl $0xc0000101, %ecx # imm = 0xC0000101"; "rdmsr"; "testl %edx, %edx";
+     "js"; "swapgs"; "movl $0x1, %ebx"; "lfence"] in
+  (* The mark as the stub's words see it, and as the frame and the five words
+     of the iretq do. *)
+  let at_entry = "-0x10(%rsp)" in
+  let entry_of_nmi =
+    ["pushq $0x2"; "popfq"; "testb $0x3, 0x18(%rsp)"; "jne"; "pushq %rax";
+     "leaq (%rip), %rax"; "cmpq %rax, 0x18(%rsp)"; "jb";
+     "leaq (%rip), %rax"; "cmpq %rax, 0x18(%rsp)"; "jae";
+     Printf.sprintf "subq $0x%x, %%rsp" (ist_allocation - 8); "jmp";
+     "popq %rax";
+     "cmpq " ^ imm marked at_entry; "je";
+     "cmpq " ^ imm latched at_entry; "jne";
+     "movq " ^ imm latched at_entry; "addq $0x10, %rsp"; "iretq";
+     "movq " ^ imm marked at_entry;
+     Printf.sprintf "subq $0x%x, %%rsp" ist_allocation]
+    @ List.map (fun r -> "movq %" ^ r ^ ", " ^ at (offset r)) registers
+    @ List.concat (List.mapi (fun i word ->
+        ["movq " ^ at (ist_allocation + 8 * i) ^ ", %rax";
+         "movq %rax, " ^ at (offset word)])
+        ["vector"; "error_code"; "rip"; "cs"; "rflags"; "rsp"; "ss"])
+    @ ["xorl %ebx, %ebx"; "testb $0x3, " ^ at (offset "cs"); "je"; "swapgs";
+       "jmp"]
+    @ swap_by_base
+    @ call
+    @ pushes
+    @ ["movq 0x8(%rsp), %rax"; "andl $0x3, %eax"; "orl %ebx, %eax"]
+    @ loads
+    @ ["je"; "swapgs";
+       "cmpq " ^ imm marked (at (mark + 40)); "jne";
+       "movq $0x0, " ^ at (mark + 40); "iretq";
+       "addq $0x28, %rsp";
+       "movq " ^ imm marked (at mark); "xorl %ebx, %ebx"]
+    @ swap_by_base
+    @ ["jmp"] in
   let resume =
     ["cli"; "movq %rdi, %rsp"; "movq %rsp, %rdi"; "callq";
      "R_X86_64_PLT32 hook-0x4"; "cli"]
     @ restore in
-  entry, entry_of_unknown, entry_of_ist, resume
+  entry, entry_of_unknown, entry_of_ist, entry_of_nmi, resume
 
 (* GitHub issue #2710: the system call entry. The slot's fields are not in
    the order of the SPEC's text: the offsets come from the declaration. *)
@@ -33696,7 +33751,7 @@ fn check() {
                  when String.starts_with ~prefix:"testb $0x3, 0x" test -> rest
                | first :: rest -> first :: without_test rest
                | [] -> Alcotest.fail "no test of cs in the trap entry" in
-             let entry, _, _, _ = amd64_frame_code () in
+             let entry, _, _, _, _ = amd64_frame_code () in
              without_test entry in
            Alcotest.(check (list string)) "the system call entry"
              (["swapgs"; "movq %rsp, %gs:0x0"; "movq %gs:0x8, %rsp";
@@ -33737,6 +33792,9 @@ fn check() {
          planted "vector 18 goes to the body that trusts cs"
            "\tpushq $18\n\tjmp .Le_ist_common\n"
            "\tpushq $18\n\tjmp .Le_common\n" [18];
+         planted "vector 8 goes to the body of the NMI"
+           "\tpushq $8\n\tjmp .Le_ist_common\n"
+           "\tpushq $8\n\tjmp .Le_nmi_common\n" [8];
          planted "vector 8 goes to the body that does not mark its stack"
            "\tpushq $8\n\tjmp .Le_ist_common\n"
            "\tpushq $8\n\tjmp .Le_gs_unknown_common\n" [8];
@@ -33753,7 +33811,7 @@ fn check() {
 
   Alcotest.test_case "issue #2698: the AMD64 object saves and restores each frame field at its offset" `Quick
     (fun () ->
-       let entry_code, unknown_code, ist_code, resume_code =
+       let entry_code, unknown_code, ist_code, nmi_code, resume_code =
          amd64_frame_code () in
        amd64_object ~source:amd64_entry_src ~triple:"x86_64-unknown-none-elf"
          ~frame_pointers:true (fun obj ->
@@ -33767,7 +33825,8 @@ fn check() {
              List.map amd64_without_targets
                (amd64_without_padding instructions) in
            Alcotest.(check (list string)) "entry"
-             (entry_code @ unknown_code @ ist_code) (code after_stubs);
+             (entry_code @ unknown_code @ ist_code @ nmi_code)
+             (code after_stubs);
            Alcotest.(check (list string)) "restore" resume_code
              (code (amd64_instructions text "r"))));
 

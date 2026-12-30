@@ -20,10 +20,15 @@
 // handler must run with the kernel's GS base and give the program's back.
 //
 // GitHub issue #2819: last, a second trap arrives on an IST stack while a
-// handler is on it: an NMI after an int3 inside the NMI handler, a #DB inside
-// the #DB handler, a #DB from the NMI handler that interrupted the #DB
-// handler, and vector 18 inside its own handler. The entry must not take it
-// over the first one: it reports #UD with the second vector in rdi.
+// handler is on it: a #DB inside the #DB handler, a #DB from the NMI handler
+// that interrupted the #DB handler, and vector 18 inside its own handler. The
+// entry must not take it over the first one: it reports #UD with the second
+// vector in rdi.
+//
+// GitHub issue #2830: a second NMI is run after the first one instead: after
+// an int3 inside the NMI handler, and at the iretq by which that handler
+// returns, where a breakpoint sends it. Each second run is printed with the
+// error code that the first one left in the frame both share.
 
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/pool_lock.tkb";
@@ -59,6 +64,7 @@ extern fn send_self_nmi();
 extern fn raise_vector_18();
 extern fn reset_ist_stacks();
 extern fn find_iretq(start: usize) -> usize;
+extern fn nmi_return_iretq() -> usize;
 extern fn breakpoint_target();
 extern fn breakpoint_target_address() -> usize;
 // The program in boot.S that makes system calls, where each call returns to,
@@ -98,9 +104,17 @@ const VECTOR_MACHINE_CHECK: usize = 18;
 const NEST_NONE: usize = 0;
 const NEST_RETURNED: usize = 1;
 const NEST_NMI: usize = 2;
-const NEST_DEBUG: usize = 3;
-const NEST_DEBUG_BY_NMI: usize = 4;
-const NEST_MACHINE_CHECK: usize = 5;
+const NEST_NMI_AT_RETURN: usize = 3;
+const NEST_DEBUG: usize = 4;
+const NEST_DEBUG_BY_NMI: usize = 5;
+const NEST_MACHINE_CHECK: usize = 6;
+// What the first run of a case of two NMIs leaves in the error code of its
+// frame, which a fresh trap would push as zero.
+const NMI_FIRST_RUN: usize = 0x2830;
+// The word above an IST frame that marks its stack, and what a second NMI
+// leaves in it (SPEC.md, "exception_entry").
+const NMI_MARK_ABOVE_FRAME: usize = 184;
+const NMI_MARK_LATCHED: usize = 0x49535443;
 // What a wait for an NMI gives up after.
 const NMI_WAIT: usize = 1000000;
 const EXIT_PASS: usize = 0x10;
@@ -199,7 +213,6 @@ fn iretq_fault(frame_sp: usize) {
 // -- GitHub issue #2819: a second trap on an IST stack that is in use -----
 
 fn second_vector(of: usize) -> usize {
-    if (of == NEST_NMI) { return VECTOR_NMI; }
     if (of == NEST_MACHINE_CHECK) { return VECTOR_MACHINE_CHECK; }
     return VECTOR_DEBUG;
 }
@@ -227,6 +240,13 @@ fn nested_debug(frame_sp: usize) {
     let rsp: usize = unsafe { f.rsp };
     unsafe { clear_breakpoint(); }
     let of: usize = unsafe { nest };
+    if (of == NEST_NMI_AT_RETURN) {
+        // The NMI's handler still masks NMIs: the next one is delivered after
+        // the iretq of this #DB, before that of the handler.
+        check(rip == unsafe { break_at }, "#DB at another address");
+        unsafe { send_self_nmi(); }
+        return;
+    }
     let taken: usize = unsafe { nest_taken };
     unsafe { nest_taken = taken + 1; }
     if (of == NEST_RETURNED || taken != 0) { return; }
@@ -241,6 +261,28 @@ fn nested_debug(frame_sp: usize) {
     check_frame_kept(frame_sp, rip, rsp);
 }
 
+// The iretq of the int3 lets the CPU deliver the next NMI inside this
+// handler. It runs nothing there: it leaves its mark and returns.
+fn nmi_inside_nmi(frame_sp: usize) {
+    let mark: *usize = unsafe { (frame_sp + NMI_MARK_ABOVE_FRAME) as *usize };
+    let before: usize = unsafe { nmis };
+    unsafe { trap_breakpoint(); }
+    unsafe { send_self_nmi(); }
+    let mut left: usize = NMI_WAIT;
+    while (unsafe { *mark } != NMI_MARK_LATCHED && left != 0) {
+        left = left - 1;
+    }
+    check(unsafe { *mark } == NMI_MARK_LATCHED, "no NMI inside the handler");
+    check(unsafe { nmis } == before, "a second NMI ran inside the first");
+}
+
+// Two runs of the handler for one NMI and the one that arrives during it.
+fn two_nmis() {
+    let before: usize = unsafe { nmis };
+    send_nmi_and_wait();
+    check(unsafe { nmis } == before + 2, "the second NMI did not run");
+}
+
 fn nested_nmi(frame_sp: usize) {
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
     let rip: usize = unsafe { f.rip };
@@ -250,13 +292,20 @@ fn nested_nmi(frame_sp: usize) {
     if (of == NEST_DEBUG_BY_NMI) {
         break_on(unsafe { breakpoint_target_address() });
         unsafe { breakpoint_target(); }
-    } else if (of == NEST_NMI) {
+    } else if (of == NEST_NMI || of == NEST_NMI_AT_RETURN) {
         let taken: usize = unsafe { nest_taken };
         unsafe { nest_taken = taken + 1; }
-        if (taken != 0) { return; }
-        // The iretq of this trap lets the CPU deliver the next NMI.
-        unsafe { trap_breakpoint(); }
-        send_nmi_and_wait();
+        if (taken != 0) {
+            check(unsafe { f.error_code } == NMI_FIRST_RUN,
+                  "the second NMI has not the first one's frame");
+            return;
+        }
+        unsafe { f.error_code = NMI_FIRST_RUN; }
+        if (of == NEST_NMI) {
+            nmi_inside_nmi(frame_sp);
+        } else {
+            break_on(unsafe { nmi_return_iretq() });
+        }
     } else {
         check(of == NEST_RETURNED, "an NMI in this case");
     }
@@ -313,8 +362,9 @@ fn nest_next() {
         break_on(unsafe { breakpoint_target_address() });
         unsafe { breakpoint_target(); }
         nest_next();
-    } else if (of == NEST_NMI) {
-        send_nmi_and_wait();
+    } else if (of == NEST_NMI || of == NEST_NMI_AT_RETURN) {
+        two_nmis();
+        nest_next();
     } else if (of == NEST_DEBUG || of == NEST_DEBUG_BY_NMI) {
         break_on(unsafe { breakpoint_target_address() });
         unsafe { breakpoint_target(); }

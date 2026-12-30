@@ -1236,10 +1236,14 @@ the seven vectors that can arrive next to a `swapgs` (SPEC.md,
 the kernel half and no program's is (CR4.FSGSBASE clear, `arch_prctl`), those
 vectors that can arrive while `rsp` is the program's have IST stacks, and the
 handlers of the seven resume what the entry's one saved decision fits. The
-entry of an IST vector refuses, with `#UD`, a second trap from ring 0 on a
-stack whose mark a handler left (SPEC.md, `exception_entry`); trusted there:
-the handlers of those vectors leave only by returning, and a second trap does
-not arrive before the mark is set or after it is cleared. That a
+entry of vectors 1, 8 and 18 refuses, with `#UD`, a second trap from ring 0 on
+a stack whose mark a handler left, and the entry of the NMI runs a second one
+after the first (SPEC.md, `exception_entry`). Trusted there, and typed by
+nothing: the four stacks are distinct, the handlers of those vectors leave
+only by returning, and no breakpoint stands on an instruction of the entries
+or of their returns; a second NMI does not arrive before the first has copied
+the CPU's words, nor a second trap of the other three before the mark is set
+or after it is cleared. That a
 CPU does not speculate past the `lfence` which the entry puts after its
 conditional `swapgs` (CVE-2019-1125) is the CPU vendor's statement; the tests
 see the emitted instructions, not speculation.

@@ -231,6 +231,21 @@ find_iretq:
 2:  incq %rax
     jmp 1b
 3:  ret
+# GitHub issue #2830: the iretq by which the NMI's handler returns. It is the
+# first one from the body that stub 2 names -- two pushes of 2 bytes, then
+# jmp rel32 -- which follows the four zero bytes of `movq $0` to the mark.
+    .global nmi_return_iretq
+nmi_return_iretq:
+    leaq trap_entry+2*16+4(%rip), %rax
+    movslq 1(%rax), %rcx
+    leaq 5(%rax,%rcx), %rax
+1:  cmpw $0xcf48, (%rax)
+    jne 2f
+    cmpl $0, -4(%rax)
+    je 3f
+2:  incq %rax
+    jmp 1b
+3:  ret
 # A kernel function to stop at, outside every window.
     .global breakpoint_target
 breakpoint_target:

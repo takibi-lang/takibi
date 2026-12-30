@@ -15,15 +15,15 @@
 // (GitHub issue #2761), and a kernel stack that ran off its end is still
 // reported.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
 // - Loaded by QEMU's CPU only. linux_user/amd64_tables and the boot path
 //   (`make amd64-boot-qemu`) are the callers.
 // - One CPU: one TSS. A second CPU takes a GDT, a TSS and stacks of its own.
 // - No gate that ring 3 may use by `int`, and no I/O permission map.
-// - A second NMI, #DB or machine check on a stack that one is being handled
-//   on overwrites its frame. A handler that returns must take no trap on the
-//   way that lets the next one in.
+// - A second #DB, double fault or machine check on a stack that one is being
+//   handled on is refused by the entry, which stops with #UD; a second NMI
+//   runs after the first (SPEC.md, "exception_entry").
 
 const AMD64_KERNEL_CS: u16 = 0x08;
 const AMD64_KERNEL_SS: u16 = 0x10;

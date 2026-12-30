@@ -7298,7 +7298,8 @@ moved across functions.
     `rbp`, and calls `dispatch` with the frame address in `rdi` on a stack
     aligned to 16 bytes. After `dispatch` it runs `cli` before `rsp` moves
     to the returned frame. With `after_switch`, it calls the hook with the
-    new `rsp` and runs `cli` again.
+    new `rsp` and runs `cli` again. Vector 2 does neither: its entry resumes
+    the frame it saved (below).
   - **The GS base of a trap from ring 0** (GitHub issue #2761). Ring 0 has
     the program's GS base from `syscall`, or from a trap out of ring 3, to the
     entry's `swapgs`, and from the restore's `swapgs` to its `iretq`, where
@@ -7350,30 +7351,62 @@ moved across functions.
     ring 3 or one whose context wants the GS base the trap found, and does not
     resume a ring 0 context by `exception_restore` that wants the other one;
     and no `int3` is put into an entry or a restore.
-  - **A second trap on an IST stack** (GitHub issue #2819). The CPU starts a
-    trap of an IST vector at the top of its stack even while a handler is on
-    it, over the first one's frame: an NMI after the `iretq` of an exception
-    inside the NMI handler, a breakpoint inside a #DB handler or inside an
-    NMI handler that interrupted one, a second machine check once
-    `MCG_STATUS.MCIP` is clear. The stubs of vectors 1, 2, 8 and 18 therefore
-    go to a third entry, which is the second one above with 16 bytes more on
-    the stack. The word 72 bytes below the stack's top marks the stack: from
-    ring 0 the entry refuses a marked one, it sets the mark before
-    `dispatch`, and its return clears it. A trap from ring 3 does not read
-    the mark. The refusal turns every breakpoint off (`DR7` = 0x400) and
-    raises `#UD` with the second trap's vector in `rdi` and its `rip` in
-    `rsi`; the handler of that `#UD` must not return to it (the entry halts
-    if it does). The first handler's frame is lost: this is a stop with a report,
-    not nested handling. (Linux runs the NMI handler again after the first
-    one, and keeps breakpoints off while an NMI, #DB or machine check handler
-    runs.) Not refused: a second trap before the entry has set the mark or
-    after its return has cleared it, which for an NMI needs an exception at
-    that instruction.
+  - **A second trap on an IST stack** (GitHub issues #2819 and #2830). The
+    CPU starts a trap of an IST vector at the top of its stack even while a
+    handler is on it, over the first one's frame: a breakpoint inside a #DB
+    handler or inside an NMI handler that interrupted one, a second machine
+    check once `MCG_STATUS.MCIP` is clear, and a second NMI once any `iretq`
+    has run. The CPU masks NMIs from the delivery of one to the next `iretq`,
+    so after an exception inside the NMI handler a second NMI can arrive at
+    any instruction of the rest of that handler and of its return. The stubs
+    of vectors 1, 8 and 18 therefore go to a third entry, which refuses the
+    second trap, and the stub of vector 2 to a fourth, which runs it after the
+    first. Both are the second entry above with 16 bytes more on the stack,
+    and both mark the stack in the word 72 bytes below its top while a handler
+    is on it. A trap from ring 3 does not read the mark.
+  - **The third entry** (vectors 1, 8, 18): from ring 0 it refuses a marked
+    stack, it sets the mark before `dispatch`, and its return clears it. The
+    refusal turns every breakpoint off (`DR7` = 0x400) and raises `#UD` with
+    the second trap's vector in `rdi` and its `rip` in `rsi`; the handler of
+    that `#UD` must not return to it (the entry halts if it does). The first
+    handler's frame is lost: this is a stop with a report, not nested
+    handling.
+  - **The entry of the NMI** (vector 2, #2830). It has no nesting and loses no
+    second NMI:
+    - A second NMI from ring 0 that finds the mark writes 0x49535443 into it
+      and returns at once by `iretq`. It runs no code of the program and
+      changes no word below the mark.
+    - The first one's return reads the mark after it has loaded every
+      register. With the second value in it, it takes the frame up again and
+      calls `dispatch` again, with the address of the frame it saved.
+    - A second NMI that arrives from the instruction that reads the mark to
+      the `iretq`, both included, takes the first one's place: the frame is
+      still whole, so it calls `dispatch` with it and does not return to the
+      interrupted return.
+    - Several NMIs that arrive before the return reads the mark are one more
+      run, as the CPU itself holds only one NMI pending.
+    - The frame resumed is the one saved at the first NMI: **what `dispatch`
+      returns for vector 2 is not used**, and `after_switch` is not run. An
+      NMI switches no context. A later run of `dispatch` sees the frame as the
+      earlier one left it.
+    - A second run reads `IA32_GS_BASE` again, since the return may already
+      have given the interrupted one back.
+  - Not handled: a second trap before the entry has marked the stack or, for
+    the third entry, after its return has cleared the mark. For the NMI, a
+    second one before the first has copied the CPU's words into its frame: its
+    delivery overwrites them. Either needs a breakpoint or a machine check on
+    exactly those instructions. No breakpoint may stand on an instruction of
+    these entries or of their returns: the handler of one that stands in the
+    NMI's return lets a second NMI in while the mark is gone.
   - What the program must hold for the mark, and the compiler does not check:
-    the `dispatch` of vectors 1, 2, 8 and 18 returns or never comes back at
-    all -- if it leaves by `exception_restore`, the mark stays and the next
-    trap from ring 0 on that stack is refused -- and the marked word of a new
-    stack is not 0x49535442, as in a zeroed one.
+    vectors 1, 2, 8 and 18 each have a stack of their own; their `dispatch`
+    returns or never comes back at all -- if it leaves by `exception_restore`,
+    the mark stays, and the next trap from ring 0 on that stack is refused, or
+    for the NMI marks the stack and returns, its handler never run -- and the
+    marked word of a new stack is neither 0x49535442 nor 0x49535443, as in a
+    zeroed one. The `dispatch` of vector 2 may be run again with the same
+    frame. An NMI handler that can fault on memory keeps `CR2` itself, and no
+    entry turns breakpoints off while a handler runs (Linux does both).
   - **The system call entry** (#2710). With `syscall_cpu: Slot; user_cs:
     CONST; user_ss: CONST;` -- all three or none -- the declaration defines
     no stubs: `name` is the one entry of the `syscall` instruction, the

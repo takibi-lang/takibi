@@ -9829,6 +9829,12 @@ let amd64_ist_vectors = [1; 2; 8; 18]
 (* What the word holds while a handler is on the stack ("ISTB"). *)
 let amd64_ist_in_use = 0x49535442
 
+(* GitHub issue #2830: and, on the NMI's stack, once another NMI has arrived
+   while the handler of one is there. *)
+let amd64_ist_latched = amd64_ist_in_use + 1
+
+let amd64_nmi_vector = 2
+
 (* DR7 with every breakpoint off: bit 10 is always set. *)
 let amd64_dr7_off = 0x400
 
@@ -9853,8 +9859,8 @@ let amd64_msr_gs_base = 0xc0000101
    are not zero, and after [Gs_by_base] swapped for ring 0, on the return that
    gives the program's GS base back. The registers are loaded between the test
    and the jump: a mov leaves the flags. *)
-let emit_amd64_exception_restore ?(leave_ist_stack = false) label off
-    ~swap_in_ebx =
+let emit_amd64_exception_restore ?(leave_ist_stack = false)
+    ?(before_iretq = fun () -> ()) label off ~swap_in_ebx =
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   List.iteri (fun pushed word -> a "\tpushq %d(%%rsp)\n" (off word + 8 * pushed))
     ["ss"; "rsp"; "rflags"; "cs"; "rip"];
@@ -9866,13 +9872,55 @@ let emit_amd64_exception_restore ?(leave_ist_stack = false) label off
   List.iter (fun reg -> a "\tmovq %d(%%rsp), %%%s\n" (off reg + 40) reg)
     amd64_general_registers;
   if not swap_in_ebx then a "\ttestb $3, 8(%%rsp)\n";
-  a "\tjz .L%s_to_kernel\n\tswapgs\n.L%s_to_kernel:\n\tiretq\n" label label
+  a "\tjz .L%s_to_kernel\n\tswapgs\n.L%s_to_kernel:\n" label label;
+  before_iretq ();
+  a "\tiretq\n"
 
 (* The after_switch hook, with rsp at the frame about to be restored. cli
    again: the restore's mask does not depend on what the hook reaches. *)
 let emit_amd64_after_switch after_switch =
   Option.iter (fun hook -> Printf.ksprintf (Buffer.add_string raw_asm_buf)
     "\tmovq %%rsp, %%rdi\n\tcall %s\n\tcli\n" hook) after_switch
+
+(* Where stub word [word] stands above an allocation of [allocation] bytes. *)
+let amd64_pushed allocation word =
+  let rec index i = function
+    | [] -> raise (Error (Printf.sprintf "BUG: '%s' is no stub word" word))
+    | w :: rest -> if w = word then i else index (i + 1) rest in
+  allocation + 8 * index 0 amd64_stub_words
+
+let emit_amd64_save off =
+  List.iter (fun reg -> Printf.ksprintf (Buffer.add_string raw_asm_buf)
+    "\tmovq %%%s, %d(%%rsp)\n" reg (off reg)) amd64_general_registers
+
+(* The seven words into the frame, through rax, which is saved by then. *)
+let emit_amd64_copy_stub_words allocation off =
+  List.iter (fun word -> Printf.ksprintf (Buffer.add_string raw_asm_buf)
+    "\tmovq %d(%%rsp), %%rax\n\tmovq %%rax, %d(%%rsp)\n"
+    (amd64_pushed allocation word) (off word)) amd64_stub_words
+
+(* [Gs_by_base] for a trap from ring 0, after %ebx is cleared: swapgs if the
+   GS base is the program's. *)
+let emit_amd64_swap_by_base label =
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\tmovl $0x%x, %%ecx\n\trdmsr\n\ttestl %%edx, %%edx\n\tjs .L%s_gs_done\n"
+    amd64_msr_gs_base label;
+  a "\tswapgs\n\tmovl $1, %%ebx\n"
+
+(* [Gs_by_base]: from ring 3, by the saved cs at [cs] bytes above rsp;
+   from ring 0, by the GS base. The paths join before the lfence. *)
+let emit_amd64_gs_by_base label cs =
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\txorl %%ebx, %%ebx\n\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n" cs label;
+  a "\tswapgs\n\tjmp .L%s_gs_done\n.L%s_from_kernel:\n" label label;
+  emit_amd64_swap_by_base label;
+  a ".L%s_gs_done:\n\tlfence\n" label
+
+(* Dispatch is a new call-chain root, as on AArch64. It may set IF, so cli
+   comes before rsp moves. *)
+let emit_amd64_call_dispatch dispatch =
+  Printf.ksprintf (Buffer.add_string raw_asm_buf)
+    "\txorl %%ebp, %%ebp\n\tmovq %%rsp, %%rdi\n\tcall %s\n\tcli\n" dispatch
 
 (* The code after the seven words are on the kernel stack, which a trap and
    a system call share. [gs] says how it finds the kernel's GS base, and
@@ -9906,24 +9954,13 @@ let emit_amd64_entry_body ?(ist_stack = false) label (off, total) dispatch
      both and IF, on a CPU with or without SMAP. A system call has them as
      SFMASK left them, and does not rely on it. *)
   a "\tpushq $2\n\tpopfq\n\tsubq $%d, %%rsp\n" allocation;
-  List.iter (fun reg -> a "\tmovq %%%s, %d(%%rsp)\n" reg (off reg))
-    amd64_general_registers;
-  let pushed word =
-    let rec index i = function
-      | [] -> raise (Error (Printf.sprintf "BUG: '%s' is no stub word" word))
-      | w :: rest -> if w = word then i else index (i + 1) rest in
-    allocation + 8 * index 0 amd64_stub_words in
+  emit_amd64_save off;
+  let pushed = amd64_pushed allocation in
   (match gs with
    | Gs_by_cs ->
        a "\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n\tswapgs\n.L%s_from_kernel:\n\tlfence\n"
          (pushed "cs") label label
-   | Gs_by_base ->
-       a "\txorl %%ebx, %%ebx\n\ttestb $3, %d(%%rsp)\n\tjz .L%s_from_kernel\n"
-         (pushed "cs") label;
-       a "\tswapgs\n\tjmp .L%s_gs_done\n.L%s_from_kernel:\n" label label;
-       a "\tmovl $0x%x, %%ecx\n\trdmsr\n\ttestl %%edx, %%edx\n\tjs .L%s_gs_done\n"
-         amd64_msr_gs_base label;
-       a "\tswapgs\n\tmovl $1, %%ebx\n.L%s_gs_done:\n\tlfence\n" label
+   | Gs_by_base -> emit_amd64_gs_by_base label (pushed "cs")
    | Gs_swapped -> ());
   if ist_stack then begin
     a "\ttestb $3, %d(%%rsp)\n\tjnz .L%s_stack_free\n" (pushed "cs") label;
@@ -9932,13 +9969,9 @@ let emit_amd64_entry_body ?(ist_stack = false) label (off, total) dispatch
     a "\tmovq $0x%x, %d(%%rsp)\n\tleaq %d(%%rsp), %%r12\n"
       amd64_ist_in_use mark mark
   end;
-  List.iter (fun word ->
-    a "\tmovq %d(%%rsp), %%rax\n\tmovq %%rax, %d(%%rsp)\n" (pushed word) (off word))
-    amd64_stub_words;
-  (* Dispatch is a new call-chain root, as on AArch64. It may set IF, so cli
-     comes before rsp moves to the returned frame. *)
-  a "\txorl %%ebp, %%ebp\n\tmovq %%rsp, %%rdi\n\tcall %s\n\tcli\n\tmovq %%rax, %%rsp\n"
-    dispatch;
+  emit_amd64_copy_stub_words allocation off;
+  emit_amd64_call_dispatch dispatch;
+  a "\tmovq %%rax, %%rsp\n";
   emit_amd64_after_switch after_switch;
   emit_amd64_exception_restore ~leave_ist_stack:ist_stack label off
     ~swap_in_ebx:(gs = Gs_by_base);
@@ -9949,6 +9982,73 @@ let emit_amd64_entry_body ?(ist_stack = false) label (off, total) dispatch
     a ".L%s_stack_halt:\n\tcli\n\thlt\n\tjmp .L%s_stack_halt\n" label label
   end
 
+(* GitHub issue #2830: the entry of the NMI, which is run again instead of
+   being taken over the one whose handler is on the stack. It is the body with
+   an IST stack above, with these differences. It is Linux's asm_exc_nmi with
+   the latch of exc_nmi, in one place.
+
+   The CPU masks NMIs from the delivery of one to the next iretq, which may be
+   that of an exception inside the handler: from there a second NMI can arrive
+   at any instruction, this entry's return included.
+
+   - A marked stack, from ring 0: the second NMI writes [latched] into the
+     mark and returns. It touches nothing below the mark, so the first one's
+     frame and the handler's stack are as they were. The first one's return
+     reads the mark, and calls dispatch again with its own frame.
+   - Between that reading and the iretq a mark would no longer be seen. An
+     NMI that interrupted there does not return: the frame is still whole, so
+     it takes the other's place and calls dispatch with it.
+   - The frame resumed is the one saved: what dispatch returns is not used,
+     so no NMI switches context, and after_switch is not run.
+
+   The words are copied into the frame before any other instruction that
+   could be left out, and the GS test reads that copy: a second NMI that only
+   marks overwrites the words at the top of the stack. *)
+let emit_amd64_nmi_body label (off, total) dispatch =
+  let allocation = total + 24 in
+  let mark = total + 8 in
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  (* Before the allocation: the mark is 16 bytes below the stub's words. *)
+  let mark_at_entry = mark - allocation in
+  a "\tpushq $2\n\tpopfq\n";
+  a "\ttestb $3, %d(%%rsp)\n\tjnz .L%s_first\n" (amd64_pushed 0 "cs") label;
+  (* The one scratch register goes where popfq read, below the mark. *)
+  a "\tpushq %%rax\n\tleaq .L%s_leaving(%%rip), %%rax\n" label;
+  a "\tcmpq %%rax, %d(%%rsp)\n\tjb .L%s_outside\n" (amd64_pushed 8 "rip") label;
+  a "\tleaq .L%s_left(%%rip), %%rax\n" label;
+  a "\tcmpq %%rax, %d(%%rsp)\n\tjae .L%s_outside\n" (amd64_pushed 8 "rip") label;
+  a "\tsubq $%d, %%rsp\n\tjmp .L%s_again\n" (allocation - 8) label;
+  a ".L%s_outside:\n\tpopq %%rax\n" label;
+  a "\tcmpq $0x%x, %d(%%rsp)\n\tje .L%s_latch\n" amd64_ist_in_use mark_at_entry
+    label;
+  a "\tcmpq $0x%x, %d(%%rsp)\n\tjne .L%s_first\n" amd64_ist_latched
+    mark_at_entry label;
+  a ".L%s_latch:\n\tmovq $0x%x, %d(%%rsp)\n\taddq $%d, %%rsp\n\tiretq\n" label
+    amd64_ist_latched mark_at_entry (amd64_pushed 0 "rip");
+  a ".L%s_first:\n\tmovq $0x%x, %d(%%rsp)\n\tsubq $%d, %%rsp\n" label
+    amd64_ist_in_use mark_at_entry allocation;
+  emit_amd64_save off;
+  emit_amd64_copy_stub_words allocation off;
+  emit_amd64_gs_by_base label (off "cs");
+  a ".L%s_run:\n" label;
+  emit_amd64_call_dispatch dispatch;
+  (* The 40 bytes pushed for iretq move the mark. The flags that cmpq leaves
+     are not those of the frame, which iretq loads. *)
+  let mark_at_return = 40 + mark in
+  emit_amd64_exception_restore label off ~swap_in_ebx:true
+    ~before_iretq:(fun () ->
+      a ".L%s_leaving:\n\tcmpq $0x%x, %d(%%rsp)\n\tjne .L%s_rerun\n" label
+        amd64_ist_in_use mark_at_return label;
+      a "\tmovq $0, %d(%%rsp)\n" mark_at_return);
+  a ".L%s_left:\n.L%s_rerun:\n\taddq $40, %%rsp\n" label label;
+  (* rsp is the frame, and the registers are all in it. The GS base may have
+     been given back already: it is read again, and %ebx says as before how
+     to give it back. *)
+  a ".L%s_again:\n\tmovq $0x%x, %d(%%rsp)\n\txorl %%ebx, %%ebx\n" label
+    amd64_ist_in_use mark;
+  emit_amd64_swap_by_base (label ^ "_again");
+  a ".L%s_again_gs_done:\n\tlfence\n\tjmp .L%s_run\n" label label
+
 let gen_amd64_exception_entry name frame dispatch after_switch =
   let layout = exception_frame_offsets "exception_entry" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
@@ -9956,10 +10056,12 @@ let gen_amd64_exception_entry name frame dispatch after_switch =
     amd64_stub_bytes name name;
   let unknown = name ^ "_gs_unknown" in
   let ist = name ^ "_ist" in
+  let nmi = name ^ "_nmi" in
   for vector = 0 to amd64_vector_count - 1 do
     if not (amd64_vector_has_error_code vector) then a "\tpushq $0\n";
     a "\tpushq $%d\n\tjmp .L%s_common\n\t.balign %d, 0xcc\n" vector
-      (if List.mem vector amd64_ist_vectors then ist
+      (if vector = amd64_nmi_vector then nmi
+       else if List.mem vector amd64_ist_vectors then ist
        else if List.mem vector amd64_gs_unknown_vectors then unknown
        else name)
       amd64_stub_bytes
@@ -9970,7 +10072,9 @@ let gen_amd64_exception_entry name frame dispatch after_switch =
   emit_amd64_entry_body unknown layout dispatch after_switch ~gs:Gs_by_base;
   a ".L%s_common:\n" ist;
   emit_amd64_entry_body ~ist_stack:true ist layout dispatch after_switch
-    ~gs:Gs_by_base
+    ~gs:Gs_by_base;
+  a ".L%s_common:\n" nmi;
+  emit_amd64_nmi_body nmi layout dispatch
 
 (* The vector that the frame of a system call holds: no CPU vector. *)
 let amd64_syscall_vector = amd64_vector_count

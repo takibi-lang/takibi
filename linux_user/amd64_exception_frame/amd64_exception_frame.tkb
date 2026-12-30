@@ -34,6 +34,14 @@ extern fn harness_kernel_stack_top_address() -> usize;
 extern fn harness_ist_trap(stub: usize, cs: usize, has_error: usize,
                            outer: usize);
 extern fn harness_fail();
+extern fn harness_step_plan(left: usize, next: usize, count: usize,
+                            stand_ins: usize, stub: usize);
+extern fn harness_step_arm();
+extern fn harness_step_disarm();
+extern fn harness_step_fired_count() -> usize;
+extern fn harness_step_answer() -> usize;
+extern fn harness_nmi_here(stub: usize);
+extern fn harness_ist_mark() -> usize;
 
 const WORD_RSP: usize = 15;
 const WORD_RFLAGS: usize = 16;
@@ -53,6 +61,10 @@ const WORD_DR7: usize = 28;
 const KERNEL_GS: usize = 0xffff800000004000;
 const USER_GS: usize = 0x5000;
 
+const VECTOR_NMI: usize = 2;
+// The mark of an IST stack with a second NMI noted, "ISTB" plus one.
+const MARK_LATCHED: usize = 0x49535443;
+
 const STUB_BYTES: usize = 16;
 const USER_CS: usize = 0x33;
 const USER_SS: usize = 0x2b;
@@ -71,6 +83,8 @@ enum Step: usize {
     ModifyUser; SwitchToUser; ModifyKernel; SwitchToKernel; OnlyNumbers;
     // Take expected.second on the stack that this handler is on (#2819).
     Nest;
+    // The handler of an NMI that a second one may arrive during (#2830).
+    Nmi;
 }
 
 // The slot of the system call entry (#2710), not in the order the SPEC names
@@ -88,6 +102,11 @@ struct Expected {
     hooked: usize;
     hook_frame: usize;
     second: usize;
+    // A handler of an NMI is running, and the NMIs that the first and the
+    // second run of it send by hand (#2830).
+    inside: usize;
+    by_hand_first: usize;
+    by_hand_second: usize;
     failures: usize;
 }
 
@@ -113,23 +132,23 @@ fn expect(what: []const u8, got: usize, want: usize) {
 
 // The caller shows that `f` is a whole frame that stays on a stack of this
 // program for the call.
-unsafe fn expect_interrupted_registers(f: *Frame) {
+unsafe fn expect_registers(f: *Frame, base: usize) {
     unsafe {
-        expect(bs"frame rax", f.rax, 0x1100);
-        expect(bs"frame rbx", f.rbx, 0x1101);
-        expect(bs"frame rcx", f.rcx, 0x1102);
-        expect(bs"frame rdx", f.rdx, 0x1103);
-        expect(bs"frame rsi", f.rsi, 0x1104);
-        expect(bs"frame rdi", f.rdi, 0x1105);
-        expect(bs"frame rbp", f.rbp, 0x1106);
-        expect(bs"frame r8", f.r8, 0x1107);
-        expect(bs"frame r9", f.r9, 0x1108);
-        expect(bs"frame r10", f.r10, 0x1109);
-        expect(bs"frame r11", f.r11, 0x110a);
-        expect(bs"frame r12", f.r12, 0x110b);
-        expect(bs"frame r13", f.r13, 0x110c);
-        expect(bs"frame r14", f.r14, 0x110d);
-        expect(bs"frame r15", f.r15, 0x110e);
+        expect("frame rax", f.rax, base);
+        expect("frame rbx", f.rbx, base + 1);
+        expect("frame rcx", f.rcx, base + 2);
+        expect("frame rdx", f.rdx, base + 3);
+        expect("frame rsi", f.rsi, base + 4);
+        expect("frame rdi", f.rdi, base + 5);
+        expect("frame rbp", f.rbp, base + 6);
+        expect("frame r8", f.r8, base + 7);
+        expect("frame r9", f.r9, base + 8);
+        expect("frame r10", f.r10, base + 9);
+        expect("frame r11", f.r11, base + 10);
+        expect("frame r12", f.r12, base + 11);
+        expect("frame r13", f.r13, base + 12);
+        expect("frame r14", f.r14, base + 13);
+        expect("frame r15", f.r15, base + 14);
     }
 }
 
@@ -175,7 +194,7 @@ fn check_interrupted_frame(frame_sp: usize) {
     expect(bs"DF and AC in dispatch", read_rflags() & DF_AND_AC, 0);
     expect(bs"swapgs before dispatch", word(WORD_SWAPGS),
            unsafe { expected.swapgs_at_dispatch });
-    unsafe { expect_interrupted_registers(f); }
+    unsafe { expect_registers(f, 0x1100); }
     expect(bs"frame rip", unsafe { f.rip }, resumed_address());
     expect(bs"frame cs", unsafe { f.cs }, cs);
     expect(bs"frame ss", unsafe { f.ss }, USER_SS);
@@ -198,7 +217,64 @@ fn take_second() {
     unsafe { harness_fail(); }
 }
 
+// GitHub issue #2830: a run of the NMI's handler. Run n finds what run n - 1
+// left in the frame, the last run's frame is the one resumed, and no run
+// starts inside another. Its end is where the single-stepping starts.
+fn on_nmi(frame_sp: usize) {
+    let f: *Frame = unsafe { frame_sp as *Frame };
+    let run: usize = unsafe { expected.dispatched };
+    expect("no NMI handler inside another", unsafe { expected.inside }, 0);
+    unsafe { expected.inside = 1; }
+    // This run answers every NMI delivered until now.
+    let waiting: usize = unsafe { harness_step_answer() };
+    expect("GS base in dispatch", word(WORD_GS_BASE), KERNEL_GS);
+    expect("DF and AC in dispatch", read_rflags() & DF_AND_AC, 0);
+    expect("frame alignment", frame_sp % 16, 0);
+    let mut found: usize = 0x1100;
+    if (run > 1) { found = 0x2200 + (run - 1) * 0x100; }
+    unsafe { expect_registers(f, found); }
+    // And the seven words: a second NMI writes its own at the top of the
+    // stack, which the entry must have copied into the frame before that.
+    let cs: usize = unsafe { expected.cs };
+    let mut ss: usize = KERNEL_SS;
+    if (cs == USER_CS) { ss = USER_SS; }
+    let mut rsp: usize = interrupted_address();
+    // harness_ist_trap pushes the selector of ring 3 for ss.
+    let mut found_ss: usize = USER_SS;
+    if (run > 1) {
+        rsp = rsp - 64;
+        found_ss = ss;
+    }
+    unsafe {
+        expect("frame vector", f.vector, VECTOR_NMI);
+        expect("frame rip", f.rip, resumed_address());
+        expect("frame cs", f.cs, cs);
+        expect("frame ss", f.ss, found_ss);
+        expect("frame rsp", f.rsp, rsp);
+    }
+    let left: usize = 0x2200 + run * 0x100;
+    unsafe { set_registers(f, left); }
+    if (run == 1) { unsafe { set_return(f, cs, ss); } }
+    let mut by_hand: usize = 0;
+    if (run == 1) { by_hand = unsafe { expected.by_hand_first }; }
+    if (run == 2) { by_hand = unsafe { expected.by_hand_second }; }
+    let mut sent: usize = 0;
+    while (sent < by_hand) {
+        unsafe { harness_nmi_here(harness_entry(0) + VECTOR_NMI * STUB_BYTES); }
+        sent = sent + 1;
+    }
+    if (by_hand != 0) {
+        // The second NMI took nothing of this run's: it left its mark.
+        unsafe { expect_registers(f, left); }
+        expect("the mark of a second NMI", unsafe { harness_ist_mark() },
+               MARK_LATCHED);
+    }
+    unsafe { expected.inside = 0; }
+    unsafe { harness_step_arm(); }
+}
+
 fn on_trap(frame_sp: usize) -> usize !{exception} {
+    unsafe { harness_step_disarm(); }
     let f: *Frame = unsafe { frame_sp as *Frame };
     unsafe { expected.dispatched = expected.dispatched + 1; }
     expect(bs"vector", unsafe { f.vector }, unsafe { expected.vector });
@@ -209,6 +285,10 @@ fn on_trap(frame_sp: usize) -> usize !{exception} {
         Step::OnlyNumbers => { return frame_sp; }
         Step::Nest => {
             take_second();
+            return frame_sp;
+        }
+        Step::Nmi => {
+            on_nmi(frame_sp);
             return frame_sp;
         }
         Step::ModifyUser => {
@@ -460,7 +540,7 @@ fn test_gs_frames() {
     expect_gs(2, USER_GS);
     report("a ring 0 trap with the program's GS base: registers and both bases");
 
-    gs_trap(0, 2, KERNEL_CS, USER_GS, Step::SwitchToKernel, 1);
+    gs_trap(0, 8, KERNEL_CS, USER_GS, Step::SwitchToKernel, 1);
     expect_resumed(0x3300);
     expect_gs(2, USER_GS);
     report("... and another ring 0 frame gets the program's GS base back");
@@ -477,7 +557,7 @@ fn test_gs_frames() {
     expect_resumed(0x2200);
     expect_gs(2, USER_GS);
     expect("rdmsr from ring 3", word(WORD_RDMSR), 0);
-    gs_trap(0, 2, USER_CS, USER_GS, Step::SwitchToKernel, 1);
+    gs_trap(0, 18, USER_CS, USER_GS, Step::SwitchToKernel, 1);
     expect_resumed(0x3300);
     expect_gs(1, KERNEL_GS);
     report("ring 3 on such a vector: judged by cs, no rdmsr");
@@ -551,9 +631,8 @@ fn test_ist_stack() {
     report("an IST stack is taken again after its handler returned");
 
     // Each refusal leaves the handler for good, and its mark with it: a trap
-    // from ring 3 is taken all the same, and clears it.
-    refused(2, 2);
-    taken(0, 2, USER_CS);
+    // from ring 3 is taken all the same, and clears it. A second NMI is not
+    // refused (test_nmi_again).
     refused(1, 1);
     taken(0, 1, USER_CS);
     refused(18, 18);
@@ -568,6 +647,156 @@ fn test_ist_stack() {
     taken(0, 2, USER_CS);
     taken(0, 2, KERNEL_CS);
     report("a second trap from ring 0 on an IST stack in use is refused");
+}
+
+// GitHub issue #2830: a second NMI runs after the first one.
+
+// The interrupted code of one NMI, and the NMIs that the handler sends by
+// hand. Whatever arrives, the last run's frame is resumed, with the GS base
+// that the NMI found and the stack's mark gone.
+fn nmi_trap(cs: usize, gs: usize, by_hand_first: usize,
+            by_hand_second: usize) {
+    let mut other: usize = USER_GS;
+    if (gs == USER_GS) { other = KERNEL_GS; }
+    unsafe {
+        expected.step = Step::Nmi;
+        expected.vector = VECTOR_NMI;
+        expected.cs = cs;
+        expected.error_code = 0;
+        expected.dispatched = 0;
+        expected.inside = 0;
+        expected.by_hand_first = by_hand_first;
+        expected.by_hand_second = by_hand_second;
+    }
+    unsafe { harness_reset(); harness_set_gs(gs, other); }
+    unsafe {
+        harness_ist_trap(harness_entry(0) + VECTOR_NMI * STUB_BYTES, cs, 0, 1);
+    }
+    let runs: usize = unsafe { expected.dispatched };
+    expect_resumed(0x2200 + runs * 0x100);
+    expect("resumed rsp", word(WORD_RSP), interrupted_address() - 64);
+    expect("the resumed GS base", word(WORD_GS_BASE), gs);
+    expect("refused", word(WORD_REFUSED), 0);
+    expect("the mark after the return", unsafe { harness_ist_mark() }, 0);
+    expect("an NMI that no handler run followed",
+           unsafe { harness_step_answer() }, 0);
+    if (cs == KERNEL_CS) { expect("iretq cs", word(WORD_IRET_CS), KERNEL_CS); }
+}
+
+fn nmi_plan(left: usize, next: usize, count: usize, stand_ins: usize) {
+    unsafe {
+        harness_step_plan(left, next, count, stand_ins,
+                          harness_entry(0) + VECTOR_NMI * STUB_BYTES);
+    }
+}
+
+// More than the instructions of two returns and a handler's end.
+const SWEEP_LIMIT: usize = 2000;
+// Fewer than the instructions from the end of the handler to the iretq.
+const RETURN_AT_LEAST: usize = 28;
+
+// A second NMI before each instruction from the end of the handler to the
+// iretq, the marking and the unmarking among them, and before each
+// instruction of the entry that the harness stands in for.
+fn sweep_one_nmi(cs: usize, gs: usize) {
+    let mut at: usize = 0;
+    let mut more: bool = true;
+    while (more && at < SWEEP_LIMIT) {
+        nmi_plan(at, 0, 1, 0);
+        nmi_trap(cs, gs, 0, 0);
+        if (unsafe { harness_step_fired_count() } == 0) {
+            more = false;
+        } else {
+            expect("handler runs", unsafe { expected.dispatched }, 2);
+            at = at + 1;
+        }
+    }
+    if (at < RETURN_AT_LEAST || more) {
+        expect("instructions that got a second NMI", at, RETURN_AT_LEAST);
+    }
+    let mut stood_in: usize = 0;
+    more = true;
+    while (more && stood_in < SWEEP_LIMIT) {
+        nmi_plan(stood_in, 0, 1, 1);
+        nmi_trap(cs, gs, 0, 0);
+        if (unsafe { harness_step_fired_count() } == 0) {
+            more = false;
+        } else {
+            expect("handler runs", unsafe { expected.dispatched }, 2);
+            stood_in = stood_in + 1;
+        }
+    }
+    // At least the entry's rdmsr or swapgs, and the cli after the handler.
+    if (stood_in < 2 || more) {
+        expect("stood-in instructions that got a second NMI", stood_in, 2);
+    }
+}
+
+// Two more: the first as above, the second that many instructions later, in
+// the rest of the first return or in the second one.
+fn sweep_two_nmis(cs: usize, gs: usize) {
+    let mut first: usize = 0;
+    let mut first_fired: bool = true;
+    let mut three_runs: usize = 0;
+    while (first_fired && first < SWEEP_LIMIT) {
+        let mut second: usize = 0;
+        let mut more: bool = true;
+        while (more && second < SWEEP_LIMIT) {
+            nmi_plan(first, second, 2, 0);
+            nmi_trap(cs, gs, 0, 0);
+            let fired: usize = unsafe { harness_step_fired_count() };
+            if (fired < 2) {
+                more = false;
+                if (fired == 0) { first_fired = false; }
+            } else {
+                if (unsafe { expected.dispatched } == 3) {
+                    three_runs = three_runs + 1;
+                } else {
+                    expect("handler runs", unsafe { expected.dispatched }, 2);
+                }
+                second = second + 1;
+            }
+        }
+        if (first_fired && (second < RETURN_AT_LEAST || more)) {
+            expect("places of a third NMI", second, RETURN_AT_LEAST);
+        }
+        first = first + 1;
+    }
+    if (three_runs == 0) { expect("a third run", three_runs, 1); }
+}
+
+fn test_nmi_again() {
+    nmi_plan(0, 0, 0, 0);
+    // One, two that are one run, and one during the run that follows.
+    nmi_trap(KERNEL_CS, KERNEL_GS, 1, 0);
+    expect("handler runs", unsafe { expected.dispatched }, 2);
+    nmi_trap(KERNEL_CS, KERNEL_GS, 2, 0);
+    expect("handler runs", unsafe { expected.dispatched }, 2);
+    nmi_trap(KERNEL_CS, KERNEL_GS, 1, 1);
+    expect("handler runs", unsafe { expected.dispatched }, 3);
+    nmi_trap(KERNEL_CS, USER_GS, 1, 1);
+    expect("handler runs", unsafe { expected.dispatched }, 3);
+    nmi_trap(USER_CS, USER_GS, 1, 1);
+    expect("handler runs", unsafe { expected.dispatched }, 3);
+    report("a second NMI during the handler runs after it, on its frame");
+
+    // The frame resumed is the NMI's own, and no switch is made.
+    trap(1, VECTOR_NMI, USER_CS, 0, Step::SwitchToUser);
+    for i: usize in 0..<15 {
+        expect("resumed register", word(i), 0x1100 + i);
+    }
+    expect("after_switch ran", unsafe { expected.hooked }, 0);
+    report("an NMI resumes its own frame: what dispatch returns is not used");
+
+    sweep_one_nmi(KERNEL_CS, KERNEL_GS);
+    sweep_one_nmi(KERNEL_CS, USER_GS);
+    sweep_one_nmi(USER_CS, USER_GS);
+    report("a second NMI at every instruction of the return runs, and not inside the first");
+    sweep_two_nmis(KERNEL_CS, KERNEL_GS);
+    sweep_two_nmis(KERNEL_CS, USER_GS);
+    sweep_two_nmis(USER_CS, USER_GS);
+    report("and a third one at every instruction that follows");
+    nmi_plan(0, 0, 0, 0);
 }
 
 // GitHub issue #2710: the system call entry. harness.S enters it as
@@ -628,6 +857,7 @@ fn on_syscall(frame_sp: usize) -> usize {
     match step {
         Step::SwitchToKernel => { return other_frame(KERNEL_CS, KERNEL_SS); }
         Step::Nest => { return frame_sp; }
+        Step::Nmi => { return frame_sp; }
         Step::ModifyUser => {}
         Step::ModifyKernel => {}
         Step::SwitchToUser => {}
@@ -740,6 +970,7 @@ fn app_main() {
     test_gs_from_ring_0();
     test_gs_frames();
     test_ist_stack();
+    test_nmi_again();
     test_system_call();
     test_syscall5();
 }
