@@ -11882,7 +11882,9 @@ fn kernel_process_terminal_reader(
 // asleep, without a new UART interrupt. Wake Linux retrying readers only;
 // the internal scalar waiter must receive a real byte from the RX handler.
 fn kernel_process_terminal_settings_wake(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owed: sink TerminalWakeOwed) {
+    terminal_wake_owed_settle(owed);
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {

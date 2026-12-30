@@ -88,6 +88,16 @@ private fn reverted_control_603(
         layout_replace_once(read(tick), NET_WAKE_BEFORE, without_expect(NET_WAKE_AFTER)),
         ("names a fixed core",)))
 
+    # GitHub issue #635: a terminal settings commit that drops the wake of a
+    # reader already asleep. The install owes the wake as a linear view.
+    syscall = Path("kernel/kernel/syscall.tkb")
+    cases.append((
+        "635: a settings commit that drops the reader wake", syscall,
+        layout_replace_once(
+            read(syscall),
+            "            kernel_process_terminal_settings_wake(guard, owed);\n", ""),
+        ("linear value 'owed' is never consumed",)))
+
     def judge(case, result):
         name, _, _, expected = case
         output = result.stdout + result.stderr

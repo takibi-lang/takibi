@@ -265,13 +265,14 @@ WINDOWS = {
     # settings change that makes queued bytes readable must wake a reader
     # already asleep in a read. The reverted kernel drops that wake, so the
     # reader sleeps on and the kernel's own bounded wait reports it. Only the
-    # reverted kernel is built or run for this entry.
+    # reverted kernel is built or run for this entry. The build refuses the
+    # wake simply removed (#2868), so the reverted kernel ends the owed wake
+    # without doing it.
     "635": {
         "spin": None,
         "check": ("kernel/syscall.tkb",
-                  "            if (pending) { "
-                  "kernel_process_terminal_settings_wake(guard); }\n",
-                  ""),
+                  "            kernel_process_terminal_settings_wake(guard, owed);\n",
+                  "            terminal_wake_owed_settle(owed);\n"),
     },
     # GitHub issue #633: wait4 has reaped a zombie and is about to return
     # its pid. A sibling exiting on another CPU meanwhile writes the

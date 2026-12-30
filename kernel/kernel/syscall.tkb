@@ -6862,16 +6862,18 @@ fn syscall_terminal_settings_commit(
         settings: borrow [u8; TERMINAL_TERMIOS_BYTES..], command: usize)
         -> TerminalSettingsResult {
     match terminal_settings_install(guard, settings, command == 0x5404) {
-        TerminalSettingsResult::Unsupported => {
+        TerminalSettingsInstall::Unsupported => {
             return TerminalSettingsResult::Unsupported;
         }
-        TerminalSettingsResult::Applied => {
-            let pending: bool = terminal_rx_pending(guard);
-            workload_settings_wake_note_commit(guard, command, pending);
-            if (pending) { kernel_process_terminal_settings_wake(guard); }
-            if (terminal_output_paused() == false) { kernel_process_uart_tx_wake_all(guard); }
+        TerminalSettingsInstall::Quiet => {
+            workload_settings_wake_note_commit(guard, command, false);
+        }
+        TerminalSettingsInstall::WakeReaders(owed) => {
+            workload_settings_wake_note_commit(guard, command, true);
+            kernel_process_terminal_settings_wake(guard, owed);
         }
     }
+    if (terminal_output_paused() == false) { kernel_process_uart_tx_wake_all(guard); }
     return TerminalSettingsResult::Applied;
 }
 
