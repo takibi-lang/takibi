@@ -8,6 +8,9 @@
 // - Every trap is fatal, a breakpoint too, and ring 3 is not set up.
 // - The report takes no lock, and a fault inside it reports again on the
 //   same stack.
+// - A non-maskable interrupt and a machine check come here too, although
+//   the dispatch declares `exception`: the compiler does not check the
+//   `nmi` rules for them, and `nmi` would refuse the cli_irq of the halt.
 
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
@@ -32,7 +35,7 @@ fn amd64_print_word(name: []const u8, value: usize) {
     uart_put_hex_digits(value);
 }
 
-fn amd64_trap_dispatch(frame_sp: usize) -> usize !{noreturn} {
+fn amd64_trap_dispatch(frame_sp: usize) -> usize !{exception, noreturn} {
     // The entry passes the address of the frame it has just saved.
     let frame: &Amd64TrapFrame =
         unsafe { (frame_sp as *Amd64TrapFrame) as &Amd64TrapFrame };
