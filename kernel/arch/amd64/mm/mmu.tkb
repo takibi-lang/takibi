@@ -1,7 +1,8 @@
 // The MMU operations of AMD64 that name no type of kernel/mm (GitHub issue
 // #2803), under the names of kernel/arch/arm64/mm/mmu.tkb, which kernel/mm
-// declares (kernel/mm/address_space.tkb). Every access to a live table is
-// mm/table.tkb's: nothing here holds a raw pointer.
+// declares (kernel/mm/address_space.tkb). The operations that name one are
+// mm/mmu_space.tkb's. Every access to a live table is mm/table.tkb's: nothing
+// here holds a raw pointer.
 //
 // No PCID (maintainer decision D3, 2026-12-28): the address space numbers of
 // kernel/mm are bookkeeping, a load of CR3 drops every translation of a user
@@ -11,20 +12,14 @@
 // here is loaded by kernel code and stays loaded in the kernel; nothing here
 // says what an entry path finds mapped.
 //
-// Current limitations (2026-12-29). Keep this list current as call sites
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
 // - No kernel links this yet: test/amd64_entry_image runs it.
-// - Not here, because they name types of kernel/mm that no AMD64 unit holds
-//   yet: mmu_init_root and mmu_init_kernel_identity_tables, the forms of
-//   mmu_user_leaf_install and mmu_pte_update over a page owner, a root and a
-//   permit (mmu_user_leaf_link and mmu_pte_write are what they do to the
-//   tables), and the mmu_process_stack_* functions.
 // - One CPU: no flush reaches another (GitHub issue #2703).
-// - mmu_tlb_invalidate_all reloads CR3, which leaves global translations: the
-//   kernel leaves of mm/page_table.tkb are global and the boot image sets
-//   CR4.PGE. That serves kernel/mm's ASID rollover, since no leaf of this
-//   layer is global; a change of a kernel leaf needs invlpg (GitHub issue
-//   #2803).
+// - mmu_tlb_invalidate_asid reloads CR3, which keeps global translations. No
+//   user leaf is global; mmu_tlb_invalidate_all drops the global ones too.
+// - QEMU drops every translation on a load of CR3, so no QEMU run shows the
+//   difference between the two.
 
 use"kernel/lib/phys_addr.tkb";
 use "kernel/arch/@/mm/table.tkb";
@@ -76,8 +71,10 @@ unsafe fn kernel_mmu_activate(root_physical: PhysAddr, asid: usize) {
     unsafe { amd64_root_load(root_physical); }
 }
 
+// The kernel's leaves are global, and this drops their translations too, as
+// `tlbi vmalle1` does on arm64.
 fn mmu_tlb_invalidate_all() {
-    amd64_flush_all();
+    amd64_flush_global();
 }
 
 // Without PCID a number has no translations of its own.

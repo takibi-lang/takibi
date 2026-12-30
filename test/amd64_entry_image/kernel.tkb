@@ -16,7 +16,9 @@
 //
 // It also builds the tables of one process and loads them: the user leaves of
 // kernel/arch/amd64/mm/mmu.tkb, reached through a direct map at its real base
-// (boot.S), in pages that the new tables map nowhere else.
+// (boot.S), in pages that the new tables map nowhere else. Under the same
+// root it builds another process's root from the published kernel tables, and
+// maps and unmaps a page of the process stack window.
 //
 // GitHub issue #2761: traps also arrive in ring 0 while the GS base is the
 // program's -- before the swapgs of the system call entry and of a trap from
@@ -47,6 +49,7 @@ use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/arch/@/mm/page_table.tkb";
 use "kernel/arch/@/mm/phys_map.tkb";
 use "kernel/arch/@/mm/stack_slot.tkb";
+use "kernel/arch/@/mm/table.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
 use "kernel/arch/@/mm/user_root.tkb";
 use "kernel/lib/phys_addr.tkb";
@@ -827,6 +830,9 @@ const EFER_NXE: usize = 0x800;
 // The table set that stands for the kernel's: the new root copies the upper
 // half of its top table.
 const KERNEL_HALF_AT: usize = 0x2100000;
+// The three pages of a second root, and a leaf table of the stack window.
+const BUILT_ROOT_AT: usize = 0x2008000;
+const WINDOW_LEAF_AT: usize = 0x200B000;
 
 fn word_at(address: usize) -> usize {
     return unsafe { *(address as *io usize) };
@@ -858,8 +864,20 @@ fn build_user_root() {
     // Nor these.
     let kernel_half: &mut Amd64PageTables =
         unsafe { tables as &mut Amd64PageTables };
-    amd64_pt_init(kernel_half, 0);
+    amd64_pt_init(kernel_half, KERNEL_HALF_AT as u64);
     kernel_half.words[DIRECT_MAP_SLOT] = kernel_top as u64;
+    // Before the root copies the top table: the window's entry is in it.
+    match amd64_pt_reserve_window(kernel_half,
+                                  AMD64_STACK_WINDOW_BASE as u64) {
+        Amd64MapResult::Mapped => {}
+        Amd64MapResult::Unaligned => { fail("the window is unaligned"); }
+        Amd64MapResult::OutsideKernel => { fail("the window is low"); }
+        Amd64MapResult::BadPhysical => { fail("the tables' address"); }
+        Amd64MapResult::AlreadyMapped => { fail("the window is mapped"); }
+        Amd64MapResult::OutOfTables => { fail("no table for the window"); }
+        Amd64MapResult::ForeignTable => { fail("a foreign table"); }
+        Amd64MapResult::KernelHalfSealed => { fail("sealed too early"); }
+    }
     match amd64_user_root_init(root, USER_ROOT_AT as u64, USER_WINDOW as u64,
                                kernel_half) {
         Amd64UserRootResult::Built => {}
@@ -964,9 +982,107 @@ fn check_user_tables() {
     mmu_tlb_invalidate_all();
     check(word_at(USER_PAGE) == 0xB2, "the whole flush kept a translation");
 
+    check_built_root();
+    check_stack_window();
+
     // Back to the image's own tables.
     unsafe { mmu_activate_root(mmu_root_table_of(pml4), 0); }
     uart_puts("amd64 entry: user tables\r\n");
+}
+
+// The words of a root that was built over pages that held anything, with the
+// window at 0 as on a PC platform.
+fn check_built_root() {
+    let at: PhysAddr = BUILT_ROOT_AT as PhysAddr;
+    for i: usize in 0..<1536 {
+        word_put(phys_to_kernel(at) + i * 8, 0x5A5A5A5A);
+    }
+    match unsafe { amd64_root_build(at, 0) } {
+        Amd64RootBuild::NoKernelRoot => {}
+        Amd64RootBuild::Built => { fail("built without the kernel's"); }
+        Amd64RootBuild::BadWindow => { fail("the window at 0"); }
+        Amd64RootBuild::UserInKernelHalf => { fail("no root to read"); }
+    }
+    // The tables of build_user_root, which stay.
+    unsafe { amd64_kernel_root_publish(KERNEL_HALF_AT as PhysAddr); }
+    match unsafe { amd64_root_build(at, 0x200000) } {
+        Amd64RootBuild::BadWindow => {}
+        Amd64RootBuild::Built => { fail("an unaligned window"); }
+        Amd64RootBuild::NoKernelRoot => { fail("the root was published"); }
+        Amd64RootBuild::UserInKernelHalf => { fail("a window first"); }
+    }
+    match unsafe { amd64_root_build(at, 0) } {
+        Amd64RootBuild::Built => {}
+        Amd64RootBuild::NoKernelRoot => { fail("the root was published"); }
+        Amd64RootBuild::BadWindow => { fail("the window at 0 is refused"); }
+        Amd64RootBuild::UserInKernelHalf => {
+            fail("a user entry in the kernel half");
+        }
+    }
+    let top: usize = phys_to_kernel(at);
+    let kernel: usize = phys_to_kernel(KERNEL_HALF_AT as PhysAddr);
+    for i: usize in 0..<512 {
+        let mut upper: usize = 0;
+        let mut pointer: usize = 0;
+        if (i == 0) {
+            upper = amd64_user_table_entry((BUILT_ROOT_AT + 4096) as u64)
+                as usize;
+            pointer = amd64_user_table_entry((BUILT_ROOT_AT + 8192) as u64)
+                as usize;
+        }
+        if (i >= 256) { upper = word_at(kernel + i * 8); }
+        check(word_at(top + i * 8) == upper, "the top table of a built root");
+        check(word_at(top + 4096 + i * 8) == pointer,
+              "the pointer table of a built root");
+        check(word_at(top + 8192 + i * 8) == 0, "a built branch is empty");
+    }
+}
+
+// A slot's page is mapped, moved to another frame and unmapped: each read
+// after a change sees the change, or a translation was kept.
+fn check_stack_window() {
+    let leaf: PhysAddr = WINDOW_LEAF_AT as PhysAddr;
+    for i: usize in 0..<512 { word_put(phys_to_kernel(leaf) + i * 8, 0); }
+    check(stack_window_readable(AMD64_STACK_WINDOW_BASE + 4096, 1) == false,
+          "a window with no leaf table");
+    // Cleared above, and never used for anything else.
+    check(unsafe { amd64_window_link(0, leaf) }, "the first leaf table");
+    check(unsafe { amd64_window_link(0, leaf) } == false,
+          "a leaf table linked twice");
+    let frame: PhysAddr = FRAME_A as PhysAddr;
+    let other: PhysAddr = FRAME_B as PhysAddr;
+    match stack_slot_alloc() {
+        StackSlotAlloc::NoneLeft => { fail("no stack slot to map"); }
+        StackSlotAlloc::Allocated(slot) => {
+            let page: usize = stack_slot_va(slot) + 4096;
+            check(stack_slot_guard_ok(slot), "the guard of an empty slot");
+            check(stack_slot_map_page(slot, 0, frame), "a page is not mapped");
+            check(stack_slot_map_page(slot, 0, other) == false,
+                  "a mapped entry was replaced");
+            check(stack_slot_entry_read(slot, 0) ==
+                  stack_slot_entry_expected(frame), "the leaf of a stack page");
+            check(word_at(page) == frame_word(FRAME_A), "the mapped frame");
+            word_put(page, 0xA3);
+            check(frame_word(FRAME_A) == 0xA3, "a write through the window");
+            check(stack_window_readable(page, 4096), "a mapped page");
+            check(stack_window_readable(page - 1, 2) == false, "its guard");
+            stack_slot_unmap_page(slot, 0);
+            check(stack_slot_entry_read(slot, 0) == 0, "an unmapped entry");
+            check(stack_slot_map_page(slot, 0, other), "the second frame");
+            check(word_at(page) == frame_word(FRAME_B),
+                  "an unmapped page was not flushed");
+            // A change behind the layer's back, then the whole flush, which
+            // the global leaf needs on a CPU.
+            word_put(phys_to_kernel(leaf) + 8,
+                     stack_slot_entry_expected(frame));
+            mmu_tlb_invalidate_all();
+            check(word_at(page) == frame_word(FRAME_A),
+                  "the whole flush kept a global translation");
+            stack_slot_unmap(slot);
+            check(stack_window_readable(page, 1) == false, "an unmapped slot");
+            stack_slot_free(slot);
+        }
+    }
 }
 
 fn check_leaves() {

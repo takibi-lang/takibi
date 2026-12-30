@@ -22,7 +22,9 @@
 //   the register values for `syscall` (#2710) and what arch_prctl asks; then
 //   the words of user pages and what each decodes to; the kind of each page
 //   fault; a process's tables, what they translate and the refused ones; and
-//   the kernel mappings that a sealed top table refuses.
+//   the kernel mappings that a sealed top table refuses; then the direct map
+//   of a range with one sealed page, which must not be writable there
+//   (GitHub issue #2806), and what the direct map refuses.
 
 use "kernel/arch/@/kernel/clock_math.tkb";
 use "kernel/arch/@/kernel/cpu_control.tkb";
@@ -107,6 +109,13 @@ fn translate(tables: &Amd64PageTables, address: u64) {
         if ((entry & 4) == 0) { user = false; }
         if ((entry >> 63) != 0) { no_execute = true; }
         table = entry & 0x000FFFFFFFFFF000;
+        // A page directory entry that maps 2 MiB itself.
+        if (level == 2 && (entry & 0x80) != 0) {
+            uart_puts("2 MiB page ");
+            print_leaf(table + (address & 0x1FFFFF), entry, writable,
+                       no_execute, user);
+            return;
+        }
         if (level < 3) { shift = shift - 9; }
     }
     print_leaf(table + (address & 0xFFF), entry, writable, no_execute, user);
@@ -141,7 +150,16 @@ fn count_under(tables: &Amd64PageTables, third: u64, count: &mut LeafCount) {
             let second: u64 = e3 & 0x000FFFFFFFFFF000;
             for b: usize in 0..<512 {
                 let e2: u64 = entry_at(tables, second, b);
-                if ((e2 & 1) != 0) {
+                if ((e2 & 1) != 0 && (e2 & 0x80) != 0) {
+                    count.leaves = count.leaves + 1;
+                    if ((e2 & 2) != 0 && (e2 >> 63) == 0) {
+                        count.written_and_executed =
+                            count.written_and_executed + 1;
+                    }
+                    if ((e2 & e3 & 4) != 0) {
+                        count.reachable_by_ring3 = count.reachable_by_ring3 + 1;
+                    }
+                } else if ((e2 & 1) != 0) {
                     let first: u64 = e2 & 0x000FFFFFFFFFF000;
                     for c: usize in 0..<512 {
                         let leaf: u64 = entry_at(tables, first, c);
@@ -291,6 +309,48 @@ fn exhaustion(tables: &mut Amd64PageTables) {
     amd64_pt_init(tables, 0xFFFFFFFFC0000);
     print_map(bs"tables past 52 bits", amd64_pt_map(tables, IMAGE_VA, IMAGE_PA,
         0x1000, Amd64PageKind::KernelData));
+}
+
+// ---- the direct map ----
+
+// RAM from 0x3FF000 to 0x801000, with one page at 0x400000 that stands for
+// the image's text (GitHub issue #2806): 4 KiB pages at both ends and in the
+// 2 MiB block of the sealed page, one 2 MiB page between.
+fn direct_cases(tables: &mut Amd64PageTables) {
+    let base: u64 = AMD64_DIRECT_MAP_BASE as u64;
+    amd64_pt_init(tables, POOL_PHYSICAL);
+    print_map("direct map", amd64_pt_map_direct(tables, 0x3FF000, 0x402000,
+                                                0x400000, 0x401000));
+    translate(tables, base + 0x3FE000);
+    translate(tables, base + 0x3FF008);
+    translate(tables, base + 0x400008);
+    translate(tables, base + 0x401000);
+    translate(tables, base + 0x5FF000);
+    translate(tables, base + 0x612345);
+    translate(tables, base + 0x7FFFF8);
+    translate(tables, base + 0x800000);
+    translate(tables, base + 0x801000);
+    count_leaves(tables);
+    print_map("over a 2 MiB page", amd64_pt_map_direct(tables, 0x600000,
+                                                       0x1000, 0, 0));
+    print_map("2 MiB over a table", amd64_pt_map_direct(tables, 0x400000,
+                                                        0x200000, 0, 0));
+    print_map("direct odd", amd64_pt_map_direct(tables, 0x900800, 0x1000,
+                                                0, 0));
+    print_map("direct empty", amd64_pt_map_direct(tables, 0x900000, 0, 0, 0));
+    print_map("past the direct map", amd64_pt_map_direct(tables,
+        (AMD64_DIRECT_MAP_BYTES as u64) - 0x1000, 0x2000, 0, 0));
+    // The tables above the process stack window, with no leaf: two more
+    // pages of the pool, and nothing mapped.
+    print_map("window", amd64_pt_reserve_window(tables, 0xFFFFC90000000000));
+    print_map("window again",
+              amd64_pt_reserve_window(tables, 0xFFFFC90000000000));
+    translate(tables, 0xFFFFC90000000000);
+    count_leaves(tables);
+    print_map("window in the low half",
+              amd64_pt_reserve_window(tables, 0x40000000));
+    print_map("window off 2 MiB",
+              amd64_pt_reserve_window(tables, 0xFFFFC90000001000));
 }
 
 // ---- descriptor tables ----
@@ -974,5 +1034,6 @@ fn app_main() {
     user_pte_cases();
     fault_cases();
     process_cases(&tables);
+    direct_cases(&tables);
     uart_puts(bs"done\r\n");
 }

@@ -9,11 +9,17 @@
 // takes the region and gives it back. Each table whose address the CPU keeps
 // goes through such a function here.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
 // - Run only under QEMU and OVMF, as main.tkb says.
 // - Trusted: load_physical is where the image is, and the layout's numbers are
 //   the linker's symbols, which bound the sections in the order of link.ld.
+// - Trusted: the regions of the memory map are RAM. The direct map makes each
+//   of them writable, but for the frames of the image's text and read-only
+//   data (GitHub issue #2806).
+// - Only the regions the map kept are mapped (kernel/lib/boot_facts.tkb keeps
+//   32), and the tables' 64 pages bound how scattered they may be: a map that
+//   needs more stops the boot.
 // - That a region is given back says nothing about the CPU: it keeps the
 //   address after region_release, and only the second claim's refusal keeps
 //   the program off the table.
@@ -25,6 +31,8 @@ use "kernel/arch/@/kernel/descriptors.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/mm/device_space.tkb";
 use "kernel/arch/@/mm/page_table.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
+use "kernel/lib/boot_facts.tkb";
 
 // Where the local APIC's page is mapped, above the image.
 const AMD64_LAPIC_ADDRESS: usize = 0xFFFFFFFFFEE00000;
@@ -127,6 +135,24 @@ fn amd64_check_mapping(result: Amd64MapResult) {
     }
 }
 
+// The direct map of every region of RAM (mm/phys_map.tkb): kernel/mm reaches
+// the pages it is given there. The frames in [sealed_start, sealed_end) are
+// the image's text and read-only data, which this second address must not
+// write (GitHub issue #2806).
+fn amd64_map_ram(tables: &mut Amd64PageTables, ram: borrow &BootMemoryMap,
+                 sealed_start: u64, sealed_end: u64) {
+    for i: usize in 0..<BOOT_MEMORY_REGIONS_MAX {
+        match boot_memory_map_region_at(ram, i) {
+            BootMemoryRangeResult::OutOfRange => {}
+            BootMemoryRangeResult::Found(range) => {
+                amd64_check_mapping(amd64_pt_map_direct(tables,
+                    range.base as u64, range.size as u64, sealed_start,
+                    sealed_end));
+            }
+        }
+    }
+}
+
 // Map `bytes` at `start` to the frames at `physical`.
 fn amd64_map(tables: &mut Amd64PageTables, start: usize, physical: usize,
              bytes: usize, kind: Amd64PageKind) {
@@ -143,12 +169,12 @@ fn amd64_map_image(tables: &mut Amd64PageTables, start: usize, end: usize,
               kind);
 }
 
-// The image, W^X and with no mapping of the guard pages, and the page of the
-// local APIC's registers, uncached. The tables keep their own physical
-// address, so the region goes through.
+// The image, W^X and with no mapping of the guard pages, the page of the
+// local APIC's registers, uncached, and the direct map of RAM. The tables
+// keep their own physical address, so the region goes through.
 fn amd64_build_tables(memory: sink region(Amd64PageTables)[b, 1],
                       layout: &Amd64ImageLayout, load_physical: usize,
-                      lapic_physical: usize)
+                      lapic_physical: usize, ram: borrow &BootMemoryMap)
         -> region(Amd64PageTables)[b, 1] {
     let tables: &mut Amd64PageTables = region_at(memory, 0);
     let physical: u64 =
@@ -178,12 +204,20 @@ fn amd64_build_tables(memory: sink region(Amd64PageTables)[b, 1],
     // Where device registers are mapped later, by their own directory.
     amd64_check_mapping(amd64_pt_link_directory(tables, AMD64_DEVICE_SPACE,
         amd64_device_directory(layout.image_base, load_physical)));
+    amd64_map_ram(tables, ram,
+        (layout.text_start - base + load_physical) as u64,
+        (layout.rodata_end - base + load_physical) as u64);
+    // The directory of the process stack window: its top entry is there
+    // before any process root copies the kernel's half.
+    amd64_check_mapping(amd64_pt_reserve_window(tables,
+        AMD64_STACK_WINDOW_BASE as u64));
     return memory;
 }
 
 // The boot CPU, once, before CR3 names the tables. Returns what CR3 takes.
 fn amd64_make_tables(layout: &Amd64ImageLayout, load_physical: usize,
-                     lapic_physical: usize) -> u64 {
+                     lapic_physical: usize, ram: borrow &BootMemoryMap)
+        -> u64 {
     let RegionOf(Amd64PageTables)::Taken(memory) =
         region_of(amd64_kernel_tables)
     else {
@@ -192,8 +226,8 @@ fn amd64_make_tables(layout: &Amd64ImageLayout, load_physical: usize,
             return 0;
         }
     };
-    let built =
-        amd64_build_tables(memory, layout, load_physical, lapic_physical);
+    let built = amd64_build_tables(memory, layout, load_physical,
+                                   lapic_physical, ram);
     let root: u64 = amd64_pt_root(region_at(built, 0));
     region_release(built);
     return root;

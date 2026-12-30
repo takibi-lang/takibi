@@ -1,24 +1,29 @@
 // The address window of the process kernel stacks on AMD64 (GitHub issue
 // #2803): the numbered slots of kernel/lib/stack_window.tkb, as on riscv32,
-// each with its guard page, from AMD64_STACK_WINDOW_BASE.
+// each with its guard page, from AMD64_STACK_WINDOW_BASE (mm/phys_map.tkb). A
+// slot's leaves are kernel data pages that mm/table.tkb writes and flushes.
 //
-// The base is where Linux's x86-64 map has its vmalloc area, in which
-// VMAP_STACK places kernel stacks.
+// The leaf tables are linked once, at boot, by mmu_process_stack_window_init
+// (mm/mmu_space.tkb), and stay: 64 slots each.
 //
-// Current limitations (2026-12-29). Keep this list current as call sites
+// This file names no kernel/mm type: test/amd64_entry_image runs it without
+// the page allocator.
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
-// - The addresses alone: no leaf table is made and no page mapped, so
-//   mmu_process_stack_window_init and mmu_process_stack_map are not here and
-//   no slot is open. They take pages from the page allocator, which no AMD64
-//   unit holds yet, and need a kernel leaf, which mm/table.tkb does not make
-//   yet (GitHub issue #2803).
-// - The window needs an entry of the top table that exists before the first
-//   process root copies the kernel half (mm/user_root.tkb seals it).
+// - No kernel links this yet: test/amd64_entry_image runs it.
+// - The window needs a page directory in the kernel's tables before the first
+//   process root copies the kernel's half (mm/page_table.tkb's
+//   amd64_pt_reserve_window, which the boot image calls).
+// - One CPU: a slot given back may still be cached by another until a
+//   shootdown exists (GitHub issue #2703).
 
+use "kernel/lib/phys_addr.tkb";
 use "kernel/lib/stack_window.tkb";
+use "kernel/arch/@/mm/phys_map.tkb";
+use "kernel/arch/@/mm/table.tkb";
 
-const AMD64_STACK_WINDOW_BASE: usize = 0xFFFFC90000000000;
-const AMD64_STACK_WINDOW_BYTES: usize = 0x20000000;
+private const STACK_SLOTS_PER_LEAF: usize = 64;
 
 // The slot's lowest address, its guard page. Page p of its seven is at
 // (p + 1) * 4096 above.
@@ -28,4 +33,73 @@ fn stack_slot_va(slot: borrow StackSlot[n]) -> usize {
                   (512 / STACK_SLOT_PAGES) * STACK_SLOT_PAGES == 512,
                   "whole slots fill whole leaf tables and the whole window");
     return AMD64_STACK_WINDOW_BASE + stack_slot_offset(slot);
+}
+
+fn stack_window_leaves_for(slots: usize) -> usize {
+    static_assert(STACK_SLOTS_PER_LEAF * STACK_SLOT_PAGES == 512 &&
+                  STACK_SLOT_MAX ==
+                      STACK_SLOTS_PER_LEAF * AMD64_STACK_WINDOW_TABLES,
+                  "a leaf table holds its slots and the window every slot");
+    return (slots + STACK_SLOTS_PER_LEAF - 1) / STACK_SLOTS_PER_LEAF;
+}
+
+// Page `page` of the slot's seven, counted from just above the guard.
+private fn stack_slot_page_va(slot: borrow StackSlot[n], page: usize) -> usize {
+    return stack_slot_va(slot) + (page + 1) * 4096;
+}
+
+fn stack_slot_entry_read(slot: borrow StackSlot[n],
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) -> usize {
+    return amd64_window_read(stack_slot_page_va(slot, page));
+}
+
+// Global, supervisor, read-write, never executable.
+fn stack_slot_entry_expected(physical: PhysAddr) -> usize {
+    return amd64_kernel_leaf_word(amd64_kernel_data_leaf(physical));
+}
+
+// Map one backing page. False when the slot has no leaf table or the entry is
+// in use; the caller then unmaps the pages it had mapped.
+fn stack_slot_map_page(slot: borrow StackSlot[n],
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}, physical: PhysAddr)
+        -> bool {
+    let va: usize = stack_slot_page_va(slot, page);
+    if ((physical as usize) % 4096 != 0 || amd64_window_read(va) != 0) {
+        return false;
+    }
+    return amd64_window_set(va, amd64_kernel_data_leaf(physical));
+}
+
+fn stack_slot_unmap_page(slot: borrow StackSlot[n],
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) {
+    // False only where no table is linked, and then nothing was mapped.
+    amd64_window_set(stack_slot_page_va(slot, page), amd64_kernel_no_leaf());
+}
+
+// The slot's pages may be reused once this returns (on this CPU).
+fn stack_slot_unmap(slot: borrow StackSlot[n]) {
+    for page: usize in 0..<STACK_SLOT_MAPPED_PAGES {
+        stack_slot_unmap_page(slot, page);
+    }
+}
+
+// Whether the guard page has a table and an empty entry in it.
+fn stack_slot_guard_ok(slot: borrow StackSlot[n]) -> bool {
+    let va: usize = stack_slot_va(slot);
+    return amd64_window_linked(va) && amd64_window_read(va) == 0;
+}
+
+// Whether every page of va ..< va + count is mapped in the window.
+fn stack_window_readable(va: usize, count: usize) -> bool {
+    if (count == 0 || va < AMD64_STACK_WINDOW_BASE ||
+        va - AMD64_STACK_WINDOW_BASE >= AMD64_STACK_WINDOW_BYTES ||
+        count > AMD64_STACK_WINDOW_BYTES - (va - AMD64_STACK_WINDOW_BASE)) {
+        return false;
+    }
+    let offset: usize = va % 4096;
+    let pages: usize = (offset + count - 1) / 4096 + 1;
+    for page: usize in 0..<pages {
+        if (amd64_window_read(va - offset + page * 4096) == 0) { return false; }
+    }
+    return true;
 }

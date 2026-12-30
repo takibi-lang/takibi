@@ -164,4 +164,26 @@ ffffffff80008000 -> 000000000123c000 rw- global A D
 new top entry after a process: kernel half sealed
 ffffa00000000000 -> unmapped
 new top entry after init: mapped
+direct map: mapped
+ffff8880003fe000 -> unmapped
+ffff8880003ff008 -> 00000000003ff008 rw- global A D
+ffff888000400008 -> 0000000000400008 r-- global A
+ffff888000401000 -> 0000000000401000 rw- global A D
+ffff8880005ff000 -> 00000000005ff000 rw- global A D
+ffff888000612345 -> 2 MiB page 0000000000612345 rw- global A D
+ffff8880007ffff8 -> 2 MiB page 00000000007ffff8 rw- global A D
+ffff888000800000 -> 0000000000800000 rw- global A D
+ffff888000801000 -> unmapped
+leaves 515, written and executed 0, reachable by ring 3 0, table pages 6
+over a 2 MiB page: already mapped
+2 MiB over a table: already mapped
+direct odd: unaligned
+direct empty: unaligned
+past the direct map: bad physical address
+window: mapped
+window again: mapped
+ffffc90000000000 -> unmapped
+leaves 515, written and executed 0, reachable by ring 3 0, table pages 8
+window in the low half: outside the kernel half
+window off 2 MiB: unaligned
 done

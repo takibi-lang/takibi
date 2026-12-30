@@ -14,7 +14,10 @@ run to the next.
 The first guest must print the lines of judge_boot, the last of them
 "takibi amd64: halted", with the fault at the guard page of the boot stack.
 Then, on the same guest, the page tables and control registers are read back
-through the monitor, and an injected NMI must be reported from its stack.
+through the monitor, and an injected NMI must be reported from its stack. The
+tables must hold the image, the local APIC's page and the direct map of the
+RAM that the guest reported, in which the image's text and read-only data
+cannot be written (#2806); changed copies of the listing must be refused.
 
 Of the first guest the runner also judges the clock (judge_clock): 64 ticks
 of the local APIC timer must be one second by the kernel's clock, by the TSC
@@ -122,6 +125,9 @@ LAPIC_ADDRESS = 0xFFFFFFFFFEE00000
 # Where the kernel maps device registers (mm/device_space.tkb).
 DEVICE_SPACE = 0xFFFFFFFF40000000
 DEVICE_SPACE_BYTES = 0x40000000
+# The direct map of RAM and the room for it (mm/phys_map.tkb).
+DIRECT_MAP = 0xFFFF888000000000
+DIRECT_MAP_BYTES = 0x408000000000
 LARGE_PAGE = 0x200000
 # Where OVMF puts q35's configuration window, 1 MiB for each of 256 buses.
 ECAM = 0xE0000000
@@ -741,47 +747,89 @@ def check_firmware_memory(guest: "Guest", serial: bytes, listing: str,
     raise LaneError("a wrong DSDT address passed the memory check")
 
 
-def expected_pages(sym: dict[str, int]) -> dict[int, tuple[bool, bool]]:
-    """(no-execute, writable) of every page the kernel's tables must map."""
-    pages = {LAPIC_ADDRESS: (True, True)}
+def expected_pages(sym: dict[str, int], firmware: Firmware) \
+        -> dict[int, tuple[bool, bool, bool]]:
+    """(no-execute, writable, 2 MiB) of every page the kernel's tables must
+    map: the image, the local APIC's page and the direct map of RAM."""
+    pages = {LAPIC_ADDRESS: (True, True, False)}
     guards = {sym[name] for name in GUARDS}
     for page in range(sym["amd64_text_start"], sym["amd64_image_end"], PAGE):
         if page in guards:
             continue
         if page < sym["amd64_text_end"]:
-            pages[page] = (False, False)
+            pages[page] = (False, False, False)
         else:
-            pages[page] = (True, page >= sym["amd64_rodata_end"])
+            pages[page] = (True, page >= sym["amd64_rodata_end"], False)
+    # The frames of text and read-only data: not writable by a second address.
+    load = firmware.image[0] - sym["amd64_image_base"]
+    low, high = (sym["amd64_text_start"] + load,
+                 sym["amd64_rodata_end"] + load)
+    for base, size in firmware.regions:
+        frame = base
+        while frame < base + size:
+            large = (frame % LARGE_PAGE == 0
+                     and base + size - frame >= LARGE_PAGE
+                     and (frame >= high or frame + LARGE_PAGE <= low))
+            pages[DIRECT_MAP + frame] = (True, not low <= frame < high, large)
+            frame += LARGE_PAGE if large else PAGE
     return pages
 
 
-def check_tables(listing: str, sym: dict[str, int]) -> None:
+def check_tables(listing: str, sym: dict[str, int],
+                 firmware: Firmware) -> None:
     """`info tlb` outside the device space, which check_device_pages judges:
-    exactly the image's pages and the local APIC's, W^X, none for ring 3, and
-    the APIC's uncached."""
+    exactly the pages of expected_pages, W^X, none for ring 3, the APIC's
+    uncached and each page of the direct map onto its own frame."""
     found = {}
     for line in listing.splitlines():
-        match = re.match(r"([0-9a-f]{16}): [0-9a-f]{16} (\S{9})", line)
+        match = re.match(r"([0-9a-f]{16}): ([0-9a-f]{16}) (\S{9})", line)
         if not match:
             raise LaneError(f"unknown `info tlb` line {line!r}")
-        flags = match[2]
-        if DEVICE_SPACE <= int(match[1], 16) < \
-                DEVICE_SPACE + DEVICE_SPACE_BYTES:
+        address, frame, flags = int(match[1], 16), int(match[2], 16), match[3]
+        if DEVICE_SPACE <= address < DEVICE_SPACE + DEVICE_SPACE_BYTES:
             continue
         if flags[7] == "U":
             raise LaneError(f"a page of ring 3: {line!r}")
         # PCD and PWT: PAT entry 3, uncached.
-        if int(match[1], 16) == LAPIC_ADDRESS and flags[5:7] != "CT":
+        if address == LAPIC_ADDRESS and flags[5:7] != "CT":
             raise LaneError(f"the local APIC's page is cached: {line!r}")
-        found[int(match[1], 16)] = (flags[0] == "X", flags[8] == "W")
-    expected = expected_pages(sym)
+        if DIRECT_MAP <= address < DIRECT_MAP + DIRECT_MAP_BYTES \
+                and frame != address - DIRECT_MAP:
+            raise LaneError(f"the direct map is not of this frame: {line!r}")
+        found[address] = (flags[0] == "X", flags[8] == "W", flags[2] == "P")
+    expected = expected_pages(sym, firmware)
     differ = sorted(page for page in found.keys() | expected.keys()
                     if found.get(page) != expected.get(page))
     if differ:
         shown = ", ".join(f"{page:#x} is {found.get(page)} not "
                           f"{expected.get(page)}" for page in differ[:4])
-        raise LaneError(f"{len(differ)} pages differ (no-execute, writable): "
-                        f"{shown}")
+        raise LaneError(f"{len(differ)} pages differ (no-execute, writable, "
+                        f"2 MiB): {shown}")
+
+
+def check_table_controls(listing: str, sym: dict[str, int],
+                         firmware: Firmware) -> None:
+    """check_tables refuses these changes of a listing it took."""
+    lines = listing.splitlines()
+    text = (sym["amd64_text_start"] - sym["amd64_image_base"]
+            + firmware.image[0])
+    alias = f"{DIRECT_MAP + text:016x}: "
+    at = next(n for n, line in enumerate(lines) if line.startswith(alias))
+    head, flags = lines[at].rsplit(" ", 1)
+    changes = {
+        "a writable second address of the text":
+            lines[:at] + [f"{head} {flags[:8]}W"] + lines[at + 1:],
+        "a page missing from the direct map": lines[:at] + lines[at + 1:],
+        "another frame in the direct map":
+            lines[:at]
+            + [f"{alias}{text + PAGE:016x} {flags}"] + lines[at + 1:],
+    }
+    for name, changed in changes.items():
+        try:
+            check_tables("\n".join(changed), sym, firmware)
+        except LaneError:
+            continue
+        raise LaneError(f"the table check passed {name}")
 
 
 def register(registers: str, name: str) -> int:
@@ -949,7 +997,9 @@ def run_boot(work: Path, image: bytes, sym: dict[str, int],
         check_firmware_controls(guest.serial(), sym, 1, None)
         check_control_registers(guest.monitor("info registers"))
         listing = guest.monitor("info tlb")
-        check_tables(listing, sym)
+        firmware = parse_firmware(split_reports(guest.serial())[1], 1, None)
+        check_tables(listing, sym, firmware)
+        check_table_controls(listing, sym, firmware)
         check_firmware_memory(guest, guest.serial(), listing, sym, 1, None)
         check_pci(guest, guest.serial(), listing)
         guest.command("inject-nmi")

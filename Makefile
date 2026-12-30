@@ -496,7 +496,9 @@ KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # kernel/lib/private_syscall.tkb (#1726) holds constants only, which the
 # unused check does not read. kernel/mm/device_window.tkb (#1563): no arm64
 # platform has a device window; kernel/drivers/video/fbdev.tkb, on riscv32,
-# makes the one there is.
+# makes the one there is. kernel/arch/amd64/mm/phys_map.tkb (GitHub issue
+# #2803) has the two conversions every architecture has, and the AMD64 boot
+# image makes the direct map and reads nothing through it yet.
 KERNEL_UNUSED_EXEMPT := \
 	kernel/mm/device_window.tkb \
 	kernel/lib/private_syscall.tkb \
@@ -522,6 +524,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/arch/amd64/kernel/irq_line.tkb \
 	kernel/arch/amd64/kernel/irq_line_id.tkb \
 	kernel/arch/amd64/kernel/msi_message.tkb \
+	kernel/arch/amd64/mm/phys_map.tkb \
 	kernel/tests/rpi5/gem_tx/fixture.tkb \
 	kernel/tests/rpi5/gem_tx/irq_fixture.tkb \
 	kernel/tests/qemu/invariant_stop/fixture.tkb \

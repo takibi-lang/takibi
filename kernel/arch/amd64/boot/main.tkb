@@ -21,9 +21,10 @@
 //   whose directory the tables name (mm/device_space.tkb). A second CPU
 //   needs an owner that is kept, not released.
 // - Nothing is mapped but the image, the local APIC's page, the PCI
-//   configuration windows and the BARs that a driver asks for.
-// - What firmware.tkb reads stays on this stack: no allocator and no driver
-//   takes it yet.
+//   configuration windows, the BARs that a driver asks for and the direct map
+//   of RAM, which nothing reads yet.
+// - What firmware.tkb reads stays on this stack: the direct map is made from
+//   the memory map, and no allocator and no driver takes anything else yet.
 // - The boot CPU only. Interrupts are masked from ExitBootServices on, but
 //   for the second in which the clock is timed and for the event check.
 // - A CPU without NX, SMEP, SMAP or an APIC is refused, and so is one whose
@@ -235,8 +236,8 @@ fn amd64_boot_main(image_handle: usize, system_table: usize,
         }
         Amd64LapicFrame::Frame(frame) => { lapic_physical = frame; }
     }
-    let root: u64 =
-        amd64_make_tables(&layout, load_physical, lapic_physical);
+    let root: u64 = amd64_make_tables(&layout, load_physical, lapic_physical,
+                                      &memory);
     amd64_use_tables(root, &features);
     com1_print(bs"takibi amd64: kernel page tables loaded\r\n");
 

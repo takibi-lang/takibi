@@ -2270,7 +2270,8 @@ The AMD64 port has a boot image only. `make amd64-boot-image` builds
 starts it from UEFI under OVMF: it loads its GDT, TSS and IDT, reports the
 UEFI memory map, the command line and what the static ACPI tables say about
 CPUs, interrupt controllers, PCI windows, power registers and the HPET, loads
-its page tables, lists the PCI functions and their BARs through the ECAM
+its page tables, which hold a direct map of RAM in which the image's text and
+read-only data are read-only, lists the PCI functions and their BARs through the ECAM
 windows and sets one masked MSI-X entry in each virtio function, measures its
 TSC and local APIC timer against the PIT, counts one second of timer ticks,
 writes to a guard page and reports that fault on COM1. The same target boots a
@@ -2282,10 +2283,11 @@ source edit of the event wait or of its check, which the case it names must
 report. There is no scheduler tick, page allocator, user mode, second CPU or
 PCI driver yet, and no interrupt of a device has been delivered.
 
-The page tables of a user process and the operations that change them
-(`arch/amd64/mm/mmu.tkb` over the typed layer of `mm/table.tkb`) are in no
-kernel yet. `make amd64-entry-qemu` loads one such root and changes its leaves;
-no aggregate runs it.
+The page tables of a user process, the process stack window and the
+operations that change them (`arch/amd64/mm/mmu.tkb` and `mm/stack_slot.tkb`
+over the typed layer of `mm/table.tkb`) are in no kernel yet. `make
+amd64-entry-qemu` loads one such root, changes its leaves and maps a stack
+page; no aggregate runs it.
 
 The clock is the TSC where the CPU states an invariant one, and the count of
 timer ticks (1/64 s) where it does not; a CPU without one is not refused,

@@ -17,6 +17,9 @@
 // change.
 // - No kernel calls this yet: linux_user/amd64_tables and
 //   test/amd64_entry_image, which loads such a table, are the callers.
+//   mm/table.tkb's amd64_root_build makes the same root from the published
+//   kernel table, for kernel/mm, which holds no handle of the kernel's tables;
+//   the two are held together by that image's check alone.
 // - One window of 1 GiB, 1 GiB aligned, which is what kernel/mm's one branch
 //   table covers. Where it is, is the caller's.
 // - Ring 0 and ring 3 run on the same tables: no page table isolation.
