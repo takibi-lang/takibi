@@ -2432,8 +2432,10 @@ $(KERNEL_PROTOCOL_TRACE_O): $(KERNEL_PROTOCOL_TRACE_TKB) $(TAKIBI) $(KERNEL_RAW_
 
 -include $(KERNEL_PROTOCOL_TRACE_O).facts/deps.d
 
+# No symbols: the fixture image holds this ELF, and its free blocks have a
+# floor (GitHub issue #658).
 $(KERNEL_PROTOCOL_TRACE_ELF): $(KERNEL_PROTOCOL_TRACE_O)
-	$(LLD) -pie --no-dynamic-linker -e protocol_trace_probe $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e protocol_trace_probe $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
