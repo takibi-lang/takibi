@@ -5033,3 +5033,19 @@ request's kind is a parameter, and nothing new is stored. The deepest static
 boot stack path goes from 3,072 to 3,104 bytes.
 
 Assessment: adopted. It refuses a mapping; nothing new is retained at run time.
+
+## 2026-12-30 #2673: the virtio-pci capabilities in a module of their own
+
+Against 3d33f0006. The changed production sources are
+`kernel/drivers/virtio_pci_capability.tkb` (new),
+`kernel/drivers/virtio_pci_transport.tkb` and linux_user rules and a comment
+of the Makefile. No arm64 or riscv32 kernel compiles the two driver files:
+the one `use` of the transport in the kernel tree is AMD64's
+`virtio_bus.tkb`, and no AMD64 image compiles that. No image was built for
+this review and no workload was run.
+
+A device's state on the future x86 image grows by the size of a notify
+structure's two bounds. Nothing else is added: no record, pool, stack or
+allocation class.
+
+Assessment: adopted. Reuse of the last measurement.
