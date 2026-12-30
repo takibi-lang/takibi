@@ -455,7 +455,8 @@ LINUX_UNUSED_CHECK       := --external-entry main
 #   linux_user/virtio_pci;
 # - drivers/virtio_pci_transport.tkb: the #2673 virtio-pci transport, with no
 #   kernel caller until the x86 boot (#2671); linux_user/virtio_pci drives it,
-#   and drivers/virtio_pci_capability.tkb under it, with the block driver;
+#   and drivers/virtio_pci_capability.tkb under it, with the block and network
+#   drivers;
 # - lib/freelist.tkb: generic API the slotmap generics call, driven whole by
 #   linux_user;
 # - lib/task_mutex.tkb: linux_user/spinlock drives init and is_held, which
@@ -1001,7 +1002,10 @@ $(LINUX_USER_DIR)/pci/pci_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
 $(LINUX_USER_DIR)/pci/pci_exe.o $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: LINUX_USER_EXTRA_FLAGS := $(foreach f,read8 read16 write8 write16,--external-entry platform_device_$(f))
 # GitHub issue #2673: the block driver over the virtio-pci transport.
 $(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
-$(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --device-semantics-file kernel/drivers/virtio_used.tkb --device-semantics-file kernel/drivers/virtio_queue.tkb --external-entry mutex_irq_save --external-entry mutex_irq_restore
+# The network driver is the copy of the MMIO fixtures, with its one allowed
+# caller of a retained receive.
+$(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: _build/virtio-net-native/driver.tkb
+$(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --device-semantics-file kernel/drivers/virtio_used.tkb --device-semantics-file kernel/drivers/virtio_queue.tkb --device-semantics-file kernel/drivers/net/virtio_net_tx_dma.tkb --dma-rx-allowed-callers $(LINUX_USER_DIR)/virtio_net_tx/rx_allowed_callers.tsv --external-entry mutex_irq_save --external-entry mutex_irq_restore
 
 # GitHub issues #1671, #1959: the riscv DTB readers (timebase, harts, PLIC S
 # context). A host test of an arch file builds with that arch dir and `use`s

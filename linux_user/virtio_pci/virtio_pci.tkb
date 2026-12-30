@@ -1,6 +1,8 @@
 // GitHub issue #2673: kernel/drivers/virtio_pci_transport.tkb against a fake
-// virtio-pci machine, with the maintained block driver on top of it. The
-// verdict does not depend on a PC: the transport only reads and writes
+// virtio-pci machine, with the maintained block and network drivers on top of
+// it. The network driver is the copy that the MMIO fixtures run
+// (scripts/build_virtio_net_native_fixture.py), so the ring code is the one of
+// both transports. The verdict does not depend on a PC: the transport only reads and writes
 // configuration words and device registers, and the ring code only memory.
 //
 // The fake has two functions, a block device and a network device. Each keeps
@@ -23,9 +25,12 @@
 //   and its MAC
 //   that message's line, opened and driven (kernel/arch/amd64's irq_line.tkb,
 //   GitHub issue #2763), then an input of a fake I/O APIC as a line
+//   the network driver: its queues, frames received by the message, frames
+//   sent, the MAC
 //   a sweep that damages every configuration word of the block function
 //   a device that is gone
 
+use "_build/virtio-net-native/driver.tkb";
 use "kernel/arch/@/kernel/irq_line.tkb";
 use "kernel/drivers/block/virtio_blk.tkb";
 use "kernel/drivers/pci/pci.tkb";
@@ -75,7 +80,7 @@ fn counter_read() -> u64 {
     return atomic_word_load(&fake_now) as u64;
 }
 fn counter_frequency() -> u64 { return 50; }
-fn kernel_invariant_stop() !{noreturn} {
+fn kernel_invariant_stop() !{noreturn, kernel_stop} {
     uart_puts(bs"FAIL: the driver stopped on an invariant\n");
     linux_exit(1);
     while (true) {}
@@ -88,6 +93,25 @@ fn set_once_unset_stop() {
     uart_puts(bs"FAIL: a set-once word read before its write\n");
     linux_exit(1);
 }
+// The network driver's needs beyond those: the stop authority that its DDB
+// look names, the profiler's notes, the log, and the wait of a transmit, which
+// this device never leaves unfinished.
+linear struct MachineStopped[stop: addr] { private owner: usize; }
+let mut kernel_world_stop: AtomicWord;
+fn workload_profile_note_network_rx(len: usize) {}
+fn workload_profile_note_network_tx(len: usize) {}
+private let mut seen_interrupts: AtomicWord;
+fn virtio_fixture_notify() {
+    atomic_word_store(&seen_interrupts,
+                      atomic_word_load(&seen_interrupts) + 1);
+}
+private let mut seen_waits: AtomicWord;
+fn workload_profile_interrupt_wait() !{may_block} {
+    atomic_word_store(&seen_waits, atomic_word_load(&seen_waits) + 1);
+}
+// The platform's route of the NIC's line: to core 1, whose APIC is 3.
+fn nic_irq_route(line: IrqLine) { irq_line_route(line, 1); }
+
 // ---- the fake machine ----
 
 const BLK: usize = 0;
@@ -146,6 +170,8 @@ private let mut knob_refuse_features: AtomicWord;
 // The status reads after a reset that do not yet show 0.
 private let mut knob_reset_reads: AtomicWord;
 private let mut knob_drop_requests: AtomicWord;
+// The network device moves frames: set for the network driver's scenario.
+private let mut knob_net_runs: AtomicWord;
 private let mut knob_gone: AtomicWord;
 
 // What the device saw.
@@ -254,9 +280,144 @@ fn device_complete(queue: {0..<4 as usize}, head: usize) {
     poke16(used + 2, (((index as u32) + 1) & 0xFFFF) as u16);
 }
 
+// ---- the network device's work ----
+
+// With VIRTIO_F_VERSION_1 a frame follows a header of 12 bytes.
+const NET_HEADER: usize = 12;
+
+// The frames that the device took from the transmit queue.
+private let mut seen_frames: AtomicWord;
+private let mut seen_frame_length: AtomicWord;
+private let mut seen_frame_sum: AtomicWord;
+private let mut seen_header_bytes: AtomicWord;
+
+private fn net_used_add(q: {0..<4 as usize}, head: usize, written: u32) {
+    let used: usize = atomic_word_load(&dev_queue_used[q]);
+    let index: u16 = peek16(used + 2);
+    let element: usize = used + 4 + ((index as usize) % 8) * 8;
+    poke32(element, head as u32);
+    poke32(element + 4, written);
+    poke16(used + 2, (((index as u32) + 1) & 0xFFFF) as u16);
+}
+
+must_use variant NetChain {
+    None;
+    // The head of the next chain that the driver offered, taken.
+    Head(usize);
+}
+
+private fn net_next(q: {0..<4 as usize}) -> NetChain {
+    let avail: usize = atomic_word_load(&dev_queue_avail[q]);
+    let last: u16 = atomic_word_load(&dev_last_avail[q]) as u16;
+    if (last == peek16(avail + 2)) { return NetChain::None; }
+    let head: usize = peek16(avail + 4 + ((last as usize) % 8) * 2) as usize;
+    if (head >= 8) {
+        count(&seen_bad_queue);
+        return NetChain::None;
+    }
+    atomic_word_store(&dev_last_avail[q], ((last as usize) + 1) & 0xFFFF);
+    return NetChain::Head(head);
+}
+
+// Every frame on the transmit queue.
+private fn net_transmitted() {
+    let q: {0..<4 as usize} = NET * 2 + 1;
+    for step: usize in 0..<8 {
+        match net_next(q) {
+            NetChain::None => { return; }
+            NetChain::Head(head) => {
+                let desc: usize =
+                    atomic_word_load(&dev_queue_desc[q]) + head * 16;
+                let address: usize = peek64(desc) as usize;
+                let length: usize = peek32(desc + 8) as usize;
+                if ((peek16(desc + 12) & 3) != 0 || length < NET_HEADER ||
+                    length > NET_HEADER + 1514) {
+                    count(&seen_bad_queue);
+                    return;
+                }
+                let mut header: usize = 0;
+                for i: usize in 0..<NET_HEADER {
+                    header = header + (peek8(address + i) as usize);
+                }
+                let mut sum: usize = 0;
+                for i: usize in 0..<1514 {
+                    if (i < length - NET_HEADER) {
+                        sum = sum + (peek8(address + NET_HEADER + i) as usize);
+                    }
+                }
+                atomic_word_store(&seen_header_bytes, header);
+                atomic_word_store(&seen_frame_length, length - NET_HEADER);
+                atomic_word_store(&seen_frame_sum, sum);
+                count(&seen_frames);
+                net_used_add(q, head, 0);
+            }
+        }
+    }
+}
+
+// The mask under which the platform's dispatch runs a handler.
+linear struct FakeMask[unit: usize] { private held: usize; }
+private fn fake_mask_take() -> FakeMask[0] !{irq_masking_guard} {
+    let mut mask: FakeMask[0] = { 1 };
+    return mask;
+}
+private fn fake_mask_give(mask: sink FakeMask[0]) !{restores_saved_irq} {}
+
+// The function writes its message: it arrives unless the entry is masked, and
+// the platform's dispatch calls the driver's handler for the net line.
+private fn net_message() {
+    if ((atomic_word_load(&fake_table[NET * TABLE_SLOT_WORDS + 3]) & 1) == 0) {
+        let mask = fake_mask_take();
+        virtio_net_irq_handler();
+        fake_mask_give(mask);
+    }
+}
+
+// A frame of `length` bytes from the wire, byte i being (seed + i) % 251, into
+// the next receive buffer.
+fn net_receive(seed: usize, length: {0..<1515 as usize}) -> bool {
+    let q: {0..<4 as usize} = NET * 2;
+    match net_next(q) {
+        NetChain::None => { return false; }
+        NetChain::Head(head) => {
+            let desc: usize =
+                atomic_word_load(&dev_queue_desc[q]) + head * 16;
+            let address: usize = peek64(desc) as usize;
+            if ((peek16(desc + 12) & 2) == 0 ||
+                (peek32(desc + 8) as usize) < NET_HEADER + length) {
+                count(&seen_bad_queue);
+                return false;
+            }
+            for i: usize in 0..<NET_HEADER { poke8(address + i, 0); }
+            for i: usize in 0..<1514 {
+                if (i < length) {
+                    poke8(address + NET_HEADER + i,
+                          ((seed + i) % 251) as u8);
+                }
+            }
+            net_used_add(q, head, (NET_HEADER + length) as u32);
+            net_message();
+            return true;
+        }
+    }
+}
+
 fn device_kick(slot: {0..<SLOTS as usize}, queue: {0..<2 as usize}) {
     let q: {0..<4 as usize} = slot * 2 + queue;
-    if (slot != BLK) { return; }
+    if (slot != BLK) {
+        if (atomic_word_load(&knob_net_runs) == 0) { return; }
+        if ((atomic_word_load(&dev_status[slot]) & 4) == 0 ||
+            atomic_word_load(&dev_queue_enabled[q]) == 0) {
+            count(&seen_bad_queue);
+            return;
+        }
+        // A kick of the receive queue only offers buffers.
+        if (queue == 1) {
+            net_transmitted();
+            net_message();
+        }
+        return;
+    }
     if ((atomic_word_load(&dev_status[slot]) & 4) == 0 ||
         atomic_word_load(&dev_queue_enabled[q]) == 0) {
         count(&seen_bad_queue);
@@ -456,6 +617,15 @@ fn register_write(slot: {0..<SLOTS as usize}, offset: usize, width: usize,
         return;
     }
     count(&seen_stray);
+}
+
+// The two that the driver copy asks of its fixture: where a queue's avail ring
+// is, read from the device's registers, and its index, read from memory as the
+// device does.
+fn virtio_fixture_note_avail(queue: {0..<2 as usize}) {}
+fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex {
+    let avail: usize = atomic_word_load(&dev_queue_avail[NET * 2 + queue]);
+    return peek16(avail + 2) as VirtioRingIndex;
 }
 
 // ---- an I/O APIC ----
@@ -1043,8 +1213,9 @@ fn sweep(hardware: &BootHardware, functions: &mut PciFunctions,
 
 // ---- doorbells ----
 
-fn doorbell_case(name: *u8, notify: &VirtioPciNotify, notify_off: u16) {
-    uart_puts(name);
+fn doorbell_case(name: []const u8, notify: &VirtioPciNotify,
+                 notify_off: u16) {
+    uart_put_text(name);
     match virtio_pci_doorbell(notify, notify_off) {
         VirtioPciDoorbell::Outside => { uart_puts(": outside\n"); }
         VirtioPciDoorbell::At(at) => {
@@ -1092,11 +1263,11 @@ fn doorbells(hardware: &BootHardware, functions: &mut PciFunctions,
                         VirtioPciNotifyResult::Opened(mut notify) => {
                             line("notify bytes mapped: ",
                                  atomic_word_load(&mapped_bytes));
-                            doorbell_case("doorbell 0", &notify, 0);
-                            doorbell_case("doorbell 15", &notify, 15);
-                            doorbell_case("doorbell 16, in the stated structure",
+                            doorbell_case(bs"doorbell 0", &notify, 0);
+                            doorbell_case(bs"doorbell 15", &notify, 15);
+                            doorbell_case(bs"doorbell 16, in the stated structure",
                                           &notify, 16);
-                            doorbell_case("doorbell 65535", &notify, 0xFFFF);
+                            doorbell_case(bs"doorbell 65535", &notify, 0xFFFF);
                             let sent: usize =
                                 atomic_word_load(&seen_notifies);
                             virtio_pci_ring(&notify, 0x10000, 0);
@@ -1542,6 +1713,132 @@ fn input_lines(phase: borrow BootPhase[boot], hardware: &mut BootHardware) {
     print_faults();
 }
 
+// ---- the network driver ----
+
+// How many frames arrived, or left, as they were given.
+struct NetTally { good: usize; }
+
+// One frame from the wire to the stack and back to the ring.
+private fn net_one_received(ready: sink NetRxCanAcquire[net], seed: usize,
+                            length: {0..<1515 as usize}, tally: &mut NetTally)
+        -> NetRxCanAcquire[net] {
+    if (net_receive(seed, length) == false) {
+        uart_puts("FAIL: no receive buffer\n");
+        return ready;
+    }
+    match net_rx_acquire(ready) {
+        NetRxAcquire::None(r) => {
+            uart_puts("FAIL: no frame\n");
+            return r;
+        }
+        NetRxAcquire::Acquired(packet) => {
+            let frame = net_rx_frame(packet);
+            let got: usize = net_rx_len(packet) as usize;
+            let mut same: bool = got == length;
+            for i: usize in 0..<1514 {
+                if (i < length && same) {
+                    if (frame[i] != ((seed + i) % 251) as u8) {
+                        same = false;
+                    }
+                }
+            }
+            if (same) { tally.good = tally.good + 1; }
+            return net_rx_release(packet);
+        }
+    }
+}
+
+private fn net_one_sent(ready: sink NetRxCanAcquire[net], seed: usize,
+                        length: {0..<1515 as usize}, tally: &mut NetTally)
+        -> NetRxCanAcquire[net] !{may_block} {
+    let mut frame: [u8; 1514];
+    let mut sum: usize = 0;
+    for i: usize in 0..<1514 {
+        frame[i] = ((seed + i * 3) % 251) as u8;
+        if (i < length) { sum = sum + (frame[i] as usize); }
+    }
+    let before: usize = atomic_word_load(&seen_frames);
+    let r = net_transmit_ready(ready, frame[0..<1514], length as i32);
+    if (atomic_word_load(&seen_frames) == before + 1 &&
+        atomic_word_load(&seen_frame_length) == length &&
+        atomic_word_load(&seen_frame_sum) == sum &&
+        atomic_word_load(&seen_header_bytes) == 0) {
+        tally.good = tally.good + 1;
+    }
+    return r;
+}
+
+private fn net_traffic(ready: sink NetRxCanAcquire[net]) !{may_block} {
+    let mut r = ready;
+    let mut tally: NetTally = { 0 };
+    // Past the eight entries of a ring, twice.
+    for i: usize in 0..<20 {
+        let length: {0..<1515 as usize} = 60 + i * 70;
+        r = net_one_received(r, i, length, &tally);
+    }
+    line("frames received as sent: ", tally.good);
+    line("interrupts the driver took: ",
+         atomic_word_load(&seen_interrupts));
+    tally.good = 0;
+    for i: usize in 0..<20 {
+        let length: {0..<1515 as usize} = 60 + i * 70;
+        r = net_one_sent(r, i, length, &tally);
+    }
+    line("frames sent as given: ", tally.good);
+    // Past the eight entries, the indices that both sides count.
+    let mut at: VirtioNetShadows = virtio_net_shadows(r);
+    line("receive used: ", at.rx_used_seen as u16 as usize);
+    line("receive offered: ", at.rx_avail_idx as u16 as usize);
+    line("transmit used: ", at.tx_used_seen as u16 as usize);
+    line("transmit offered: ", at.tx_avail_idx as u16 as usize);
+    line("notify offset of the last: ", atomic_word_load(&seen_notify_at));
+    line("transmit timeouts: ", net_tx_timeout_count());
+    line("transmit waits: ", atomic_word_load(&seen_waits));
+    line("log lines: ", atomic_word_load(&timeout_logs));
+    let mut mac: [u8; 6];
+    zero_fill(&mac);
+    net_read_mac(mac[0..<6]);
+    uart_puts("MAC:");
+    for i: usize in 0..<6 {
+        uart_puts(" ");
+        print_hex(mac[i] as u32);
+    }
+    uart_puts("\n");
+    net_shutdown(r);
+}
+
+// The maintained driver over the function that network() attached, with the
+// line that message_lines() opened.
+fn net_driver() !{may_block} {
+    atomic_word_store(&knob_queue_max, 256);
+    atomic_word_store(&knob_notify_off[0], 0);
+    atomic_word_store(&knob_notify_off[1], 2);
+    atomic_word_store(&knob_refuse_vector, 0);
+    atomic_word_store(&knob_reset_reads, 0);
+    atomic_word_store(&knob_net_runs, 1);
+    yes("found: ", virtio_net_find());
+    match net_init() {
+        NetInitResult::Failed => { uart_puts("FAIL: net_init\n"); }
+        NetInitResult::Ready(r) => {
+            uart_puts("features: ");
+            print_hex(atomic_word_load(&drv_features[2]) as u32);
+            uart_puts(" ");
+            print_hex(atomic_word_load(&drv_features[3]) as u32);
+            uart_puts(" status: ");
+            print_dec(atomic_word_load(&dev_status[NET]));
+            uart_puts("\n");
+            line("receive queue size: ",
+                 atomic_word_load(&dev_queue_size[NET * 2]));
+            line("transmit queue vector: ",
+                 atomic_word_load(&dev_queue_vector[NET * 2 + 1]));
+            print_message("the line after net_init", 0);
+            net_traffic(r);
+        }
+    }
+    atomic_word_store(&knob_net_runs, 0);
+    print_faults();
+}
+
 // Every register answers all ones and takes no write.
 fn gone() {
     let mut blocks: Blocks;
@@ -1560,7 +1857,7 @@ fn gone() {
     print_faults();
 }
 
-fn app_main() {
+fn app_main() !{may_block} {
     let mut hardware: BootHardware;
     zero_fill(&hardware);
     boot_hardware_clear_pci_windows(&hardware);
@@ -1582,6 +1879,7 @@ fn app_main() {
     network(phase, &hardware, &functions, &device);
     message_lines(phase, &device);
     input_lines(phase, &hardware);
+    net_driver();
     sweep(&hardware, &functions, &device);
     doorbells(&hardware, &functions, &device);
     gone();

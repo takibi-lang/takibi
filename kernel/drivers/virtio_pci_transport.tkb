@@ -21,7 +21,8 @@
 // Current limitations (2026-12-30). Keep this list current as call sites
 // change.
 // - No kernel target compiles this file yet (the x86 boot path is GitHub
-//   issue #2671). linux_user/virtio_pci is the caller, with a fake device.
+//   issue #2671). linux_user/virtio_pci is the caller, with a fake device
+//   and the block and network drivers.
 // - One block device and one network device, each attached once.
 // - No legacy (I/O port) interface; a transitional device is used through its
 //   modern capabilities.
