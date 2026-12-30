@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3221 | 2026-10-12 .. 2026-12-30 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3222 | 2026-10-12 .. 2026-12-30 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 27 |
 | model | 55 |
 | test | 584 |
-| tooling | 693 |
+| tooling | 694 |
 | docs | 114 |
 | hardware | 14 |
 | other | 36 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 79 |
 | compiler-lint | 39 |
 | runtime-check | 11 |
-| test | 906 |
+| test | 907 |
 | qemu | 65 |
 | hardware | 63 |
 | review | 1827 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 571 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 883 |
+| build check | 884 |
 | test | 765 |
 | none | 679 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 257 | 9 | 12 | 183 | 319 | 38 | 6 | 11 | 0 | 0 | 1254 |
+| 2026-12 | 419 | 257 | 9 | 12 | 183 | 320 | 38 | 6 | 11 | 0 | 0 | 1255 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 16 | 23 | 2 | 293 | 20 | 27 | 872 | 1 | 1254 |
+| 2026-12 | 16 | 23 | 2 | 294 | 20 | 27 | 872 | 1 | 1255 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 305 | 22 | 13 | 333 | 386 | 195 | 1254 |
+| 2026-12 | 305 | 22 | 13 | 334 | 386 | 195 | 1255 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1303,4 +1303,5 @@ every total and trend below leaves them out.
 | D6705 | 2026-12-29 | worker-slip | a worker was assigned #2764 on 2026-12-29 although the unlanded branch join-nine-2 already held its closing commit | none | #2764 |
 | D6706 | 2026-12-29 | kernel | the AMD64 boot image's exception_entry dispatch declared no role, which the rule of #2808 on main asks; the join's allbuild, kernelbuild and QEMU lanes were red | type system | #2671,#2808 |
 | D6707 | 2026-12-30 | test | the joined fixture image had 127 free blocks under its floor of 128: the descriptor test of #2612 grew /bin/protocol-trace by nine blocks and main's new programs had taken the slack | build check | #2612,#658 |
+| D6708 | 2026-12-30 | tooling | the join's allbuild was red at user-abi-linux because the container had lost linux-libc-dev-arm64-cross, which only the unlanded join's devcontainer.json lists | build check | #2739 |
 | D6890 | 2026-12-30 | worker-slip | a land ran its QEMU lanes while five worktrees created during the land made their first builds; the green allcheck of e6f841bee spent 14921 lane CPU seconds against 15000, and the rise from 13841 was first read as a cost of the page walk change of #2816, but the trees before and after spend the same CPU when booted one at a time | none | #2802 |
