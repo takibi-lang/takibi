@@ -214,10 +214,12 @@ check_model TickWake ListsMatchBlocked 6 \
 # forget is the kernel before #876, routesynrcvd the route path before #1371.
 # leak is the listener close before #1953, which left its queue in the pool.
 # steal is the abandoned handshake before #1961, which took any peer's SYN.
+# syndrop is the route path before #2030, which dropped a SYN.
 check_model TcpAccept Safety 10 \
     fixed:CInitFixed:pass:ok \
     forget:CInitForget:NoForgottenPeer:violated \
-    routesynrcvd:CInitRouteSynRcvd:DeliveredAckCompletes:violated \
+    routesynrcvd:CInitRouteSynRcvd:DeliveredFrameActs:violated \
+    syndrop:CInitSynDrop:DeliveredFrameActs:violated \
     busy:CInitBusy:pass:ok \
     busynoretx:CInitBusyNoRetx:temporal:ok \
     earlypoll:CInitEarlyPoll:PollMeansQueued:violated \

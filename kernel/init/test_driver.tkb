@@ -907,6 +907,7 @@ fn kernel_test_common_probes() {
     match network_capability_take_waiting() {
         NetworkCapabilityWaitResult::NeverInstalled => {
             kernel_boot_log("tcp connection pool: failed, no network capability\n");
+            kernel_boot_log("tcp listen route: failed, no network capability\n");
             kernel_boot_log("tcp retransmit queue: failed, no network capability\n");
         }
         NetworkCapabilityWaitResult::Ready(ready) => {
@@ -914,6 +915,11 @@ fn kernel_test_common_probes() {
                 kernel_boot_log("tcp connection pool: five concurrent connections past the old ceiling of 2, each its own storage, stale address refused, everything given back ok\n");
             } else {
                 kernel_boot_log("tcp connection pool: failed\n");
+            }
+            if (tcp_listen_route_probe(ready)) {
+                kernel_boot_log("tcp listen route: a SYN another waiter holds starts the handshake on the port's listener, a repeat and a second client are left to retransmission ok\n");
+            } else {
+                kernel_boot_log("tcp listen route: failed\n");
             }
             if (pending_tcp_chain_probe(ready)) {
                 kernel_boot_log("tcp retransmit queue: five outstanding segments past the old ceiling of 4, per-segment records intact and in order, one connection's reset leaves another's, the emptied queue keeps its chunk ok\n");

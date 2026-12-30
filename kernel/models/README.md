@@ -1118,7 +1118,7 @@ and routes it. `REMEMBER = FALSE` is the kernel before #876, whose give-up
 forgets the handshake (`forget` breaks `NoForgottenPeer`). `ROUTEABANDONED =
 FALSE` is the route path before #1371, which completes only `SynRcvd`: a late
 ACK another waiter takes while the handshake is abandoned is dropped, and the
-peer never sends it again (`routesynrcvd` breaks `DeliveredAckCompletes`).
+peer never sends it again (`routesynrcvd` breaks `DeliveredFrameActs`).
 Since #1399 a receive waiter that finds the connection Busy drops the frame
 (`BusyDrop`, at most once), and `ABANDONRETX` keeps retransmitting the
 abandoned SYN-ACK with backoff (`AbandonedRetry`). The `busy` and
@@ -1149,6 +1149,13 @@ handshake (the backlog is full) and is dropped. `steal`, the kernel before
 #1961 (`KEEPABANDON = FALSE`), whose abandoned handshake took any SYN, breaks
 `NoForgottenPeer`.
 
+Since #2030 a waiter that is not the accept step starts the handshake for a
+SYN the listener takes, as the accept step does. `syndrop`, the kernel before
+#2030 (`ROUTESYN = FALSE`), drops it and breaks `DeliveredFrameActs`. The
+drop mattered because it was not random: the NetRx waiters of one CPU run in
+the order they blocked, so a reader ahead of the acceptor takes every
+retransmitted SYN.
+
 When accept itself finds its pending connection Busy before receiving a
 frame, it returns RX and parks on NetRx with the listener's existing slot
 and generation. The model leaves that step out as stuttering: it changes
@@ -1157,8 +1164,8 @@ scheduler's eventual retry.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `StepRecv` | `kernel_tcp_accept_step`, `tcp_ack_completes_handshake` | one acquired frame for the listener's port: a SYN in Listen, or in an abandoned handshake from that handshake's own peer (#1961), starts a handshake and answers SYN-ACK; another peer's SYN with no Listen handshake is dropped; a matching final ACK in SynRcvd or abandoned completes it | sequence and tuple matching -- irrelevant to `DeliveredAckCompletes`: the model's one peer sends only matching segments, and the ISN is a function of the tuple, so a repeated SYN rebuilds the same numbers; data on the final ACK -- irrelevant to `NoForgottenPeer`: it is kept with the completion and changes no state; RST -- irrelevant to `NoForgottenPeer`: the model's peer never resets, and a reset peer is not connected; the injected SYN-ACK drop fixture -- irrelevant to `NoForgottenPeer`: it is one `LoseToP` | `3d552c7105c5` |
-| `OtherRecv` | `tcp_route_received_segment`, `tcp_ack_completes_handshake` | another waiter's frame: a matching final ACK completes a half-open (and, with `ROUTEABANDONED`, an abandoned) handshake for the parked accept; anything else for the listener is dropped | a target that is Busy, which leaves the frame unacknowledged -- modelled elsewhere: `BusyDrop`; FIN, RST (with or without ACK, #1793) and data for Established connections (#1121) -- irrelevant to `DeliveredAckCompletes`: the model's listener has no established reader before it completes | `da9ed9fa4735` |
+| `StepRecv` | `kernel_tcp_accept_step`, `tcp_listen_accepts_syn`, `tcp_listen_take_syn`, `tcp_ack_completes_handshake` | one acquired frame for the listener's port: a SYN in Listen, or in an abandoned handshake from that handshake's own peer (#1961), starts a handshake and answers SYN-ACK; another peer's SYN with no Listen handshake is dropped; a matching final ACK in SynRcvd or abandoned completes it | sequence and tuple matching -- irrelevant to `DeliveredFrameActs`: the model's one peer sends only matching segments, and the ISN is a function of the tuple, so a repeated SYN rebuilds the same numbers; data on the final ACK -- irrelevant to `NoForgottenPeer`: it is kept with the completion and changes no state; RST -- irrelevant to `NoForgottenPeer`: the model's peer never resets, and a reset peer is not connected; the injected SYN-ACK drop fixture -- irrelevant to `NoForgottenPeer`: it is one `LoseToP` | `0895400758ff` |
+| `OtherRecv` | `tcp_route_received_segment`, `tcp_route_syn`, `tcp_listen_accepts_syn`, `tcp_listen_take_syn`, `tcp_ack_completes_handshake` | another waiter's frame: a matching final ACK completes a half-open (and, with `ROUTEABANDONED`, an abandoned) handshake for the parked accept; with `ROUTESYN`, a SYN the listener takes starts its handshake (#2030); anything else for the listener is dropped | the walk that refuses a tuple another connection already holds -- irrelevant to `DeliveredFrameActs`: the model has one listener connection, and a repeated SYN of its own handshake finds it outside Listen; a target that is Busy, which leaves the frame unacknowledged -- modelled elsewhere: `BusyDrop`; FIN, RST (with or without ACK, #1793) and data for Established connections (#1121) -- irrelevant to `DeliveredFrameActs`: the model's listener has no established reader before it completes | `0b772f0378a0` |
 | `Retry` | `kernel_tcp_accept_step` | the retransmission timer: another SYN-ACK below the limit, past it the give-up to Listen that remembers the handshake (`TCP_ACCEPT_ABANDONED`) | the timer's period and the accept's 30 s deadline -- irrelevant to `NoForgottenPeer`: a period only reorders steps the model already interleaves, and the deadline ends the accept call, which this bounded model leaves out as Linux's request socket expiry | `3383584db2e6` |
 | `PeerSyn` | the peer's TCP stack, outside the kernel | connect()'s SYN and its retransmission while no SYN-ACK came | nothing | `e3b0c44298fc` |
 | `PeerSyn2` | a second peer's TCP stack, outside the kernel | one SYN from another tuple, never answered | its SYN-ACK, final ACK and retransmissions -- irrelevant to `NoForgottenPeer`: only whether its SYN takes the first peer's handshake matters | `e3b0c44298fc` |
@@ -1175,10 +1182,12 @@ Properties:
 
 - `NoForgottenPeer` (#876): a peer that counts itself connected is never
   forgotten: the listener holds its handshake or has completed it.
-- `DeliveredAckCompletes` (#1371): a final ACK that reaches either receiver
-  while the handshake can complete completes it. Only a loss, or a Busy
-  target, may lose it, and after the give-up nothing recovers that loss
-  until the peer sends data or a new SYN (as Linux's expired request socket).
+- `DeliveredFrameActs` (#1371, #2030): a final ACK that reaches either
+  receiver while the handshake can complete completes it, and a SYN that
+  reaches either while the listener takes it starts the handshake. Only a
+  loss, or a Busy target, may lose one; after the give-up nothing recovers a
+  lost ACK until the peer sends data or a new SYN (as Linux's expired request
+  socket).
 - `AckReachesListener` (liveness, TLC only, #1399): without network loss, a
   connected peer is eventually the listener's established connection, even
   after a Busy drop.

@@ -54,6 +54,12 @@
 (* KEEPABANDON = FALSE is the kernel before #1961, whose abandoned        *)
 (* handshake took any SYN: TLC must find NoForgottenPeer violated.        *)
 (*                                                                         *)
+(* GitHub issue #2030: a SYN another waiter holds starts the handshake on  *)
+(* the Listen handshake too. ROUTESYN = FALSE is the kernel before it,    *)
+(* whose route path dropped the SYN, so a waiter that the tick woke ahead *)
+(* of the acceptor took every retransmission: TLC must find               *)
+(* DeliveredFrameActs violated.                                           *)
+(*                                                                         *)
 (* Each action is one acquire of a received frame, or one pass of the     *)
 (* retransmission timer, in the kernel; kernel/models/README.md maps them. *)
 (***************************************************************************)
@@ -74,7 +80,9 @@ CONSTANT
     \* @type: Bool;
     TAKEQUEUE,
     \* @type: Bool;
-    KEEPABANDON
+    KEEPABANDON,
+    \* @type: Bool;
+    ROUTESYN
 
 \* TCP_RETRY_LIMIT.
 RETRIES == 2
@@ -91,7 +99,8 @@ VARIABLES
     \* @type: Set(Str);
     toP,     \* segments in flight to the peer: "SYNACK"
     \* @type: Bool;
-    dropped, \* a matching ACK reached a receiver and did not complete
+    dropped, \* a matching ACK, or a SYN the listener could take, reached a
+             \* receiver and did nothing
     \* @type: Int;
     synsent, \* SYNs the peer has sent, bounded
     \* @type: Int;
@@ -171,20 +180,28 @@ PeerSynAck ==
 ----------------------------------------------------------------------------
 (* The listener *)
 
+\* A SYN of peer p starts the listener's handshake and is answered SYN-ACK
+\* (tcp_listen_take_syn).
+\* @type: (Str) => Bool;
+StartsSyn(p) ==
+    /\ lst' = "SynRcvd"
+    /\ hs' = p
+    /\ retries' = 0
+    /\ aretries' = 0
+    \* P2 never answers; its SYN-ACK is left out.
+    /\ toP' = IF p = "P1" THEN toP \union {"SYNACK"} ELSE toP
+
+\* @type: (Str) => Str;
+PeerOf(s) == IF s = "SYN" THEN "P1" ELSE "P2"
+
 \* The accept step acquires one frame for its port.
 \* @type: (Str) => Bool;
 StepRecv(s) ==
     /\ s \in toL
     /\ toL' = toL \ {s}
     /\ IF s \in {"SYN", "SYN2"}
-         THEN LET p == IF s = "SYN" THEN "P1" ELSE "P2" IN
-              IF TakesSyn(p)
-                THEN /\ lst' = "SynRcvd"
-                     /\ hs' = p
-                     /\ retries' = 0
-                     /\ aretries' = 0
-                     \* P2 never answers; its SYN-ACK is left out.
-                     /\ toP' = IF p = "P1" THEN toP \union {"SYNACK"} ELSE toP
+         THEN IF TakesSyn(PeerOf(s))
+                THEN StartsSyn(PeerOf(s))
                 \* #1961: no Listen handshake (backlog full): dropped.
                 ELSE UNCHANGED <<lst, retries, toP, aretries, hs>>
          ELSE IF Completable /\ hs = "P1"
@@ -194,19 +211,26 @@ StepRecv(s) ==
     /\ UNCHANGED <<peer, dropped, synsent, busy, q, lsn, syn2>>
 
 \* Another receive waiter holds RX and routes the frame
-\* (tcp_route_received_segment): it completes a half-open handshake and
-\* drops anything else for this listener.
+\* (tcp_route_received_segment): it completes a half-open handshake, starts
+\* one for a SYN the listener takes (#2030), and drops anything else for
+\* this listener.
 \* @type: (Str) => Bool;
 OtherRecv(s) ==
     /\ s \in toL
     /\ toL' = toL \ {s}
-    /\ IF s = "ACK" /\ hs = "P1" /\
-          (lst = "SynRcvd" \/ (ROUTEABANDONED /\ lst = "Abandoned"))
-         THEN /\ lst' = "Established"
+    /\ IF ROUTESYN /\ s \in {"SYN", "SYN2"} /\ TakesSyn(PeerOf(s))
+         THEN /\ StartsSyn(PeerOf(s))
               /\ UNCHANGED dropped
-         ELSE /\ dropped' = (dropped \/ (s = "ACK" /\ Completable /\ hs = "P1"))
-              /\ UNCHANGED lst
-    /\ UNCHANGED <<retries, peer, toP, synsent, aretries, busy, q, lsn, hs, syn2>>
+         ELSE IF s = "ACK" /\ hs = "P1" /\
+                  (lst = "SynRcvd" \/ (ROUTEABANDONED /\ lst = "Abandoned"))
+                THEN /\ lst' = "Established"
+                     /\ UNCHANGED <<retries, toP, aretries, hs, dropped>>
+                ELSE /\ dropped' =
+                          (dropped \/
+                           (s = "ACK" /\ Completable /\ hs = "P1") \/
+                           (s \in {"SYN", "SYN2"} /\ TakesSyn(PeerOf(s))))
+                     /\ UNCHANGED <<lst, retries, toP, aretries, hs>>
+    /\ UNCHANGED <<peer, synsent, busy, q, lsn, syn2>>
 
 \* The retransmission timer: another SYN-ACK, or past the limit, give up.
 Retry ==
@@ -349,8 +373,10 @@ NoForgottenPeer ==
         (hs = "P1" /\ lst \in {"SynRcvd", "Abandoned", "Established"})
 
 \* #1371: a final ACK that reaches either receiver while the handshake can
-\* still complete completes it. Only the network may lose it.
-DeliveredAckCompletes == ~dropped
+\* still complete completes it. #2030: a SYN that reaches either receiver
+\* while the listener takes it starts the handshake. Only the network, or a
+\* Busy target, may lose one.
+DeliveredFrameActs == ~dropped
 
 \* #1399, liveness (TLC only), checked without network loss: a peer that
 \* is connected is eventually the listener's established connection,
@@ -372,27 +398,29 @@ PeerAccepted == (peer = "Connected") ~> (q = "Taken" \/ lsn = "Stopped")
 NoLeak == lsn = "Stopped" => (q = "Taken" \/ lst = "Gone")
 AbortResets == q = "Aborted" => peer = "Reset"
 
-Safety == TypeOK /\ NoForgottenPeer /\ DeliveredAckCompletes /\ PollMeansQueued
+Safety == TypeOK /\ NoForgottenPeer /\ DeliveredFrameActs /\ PollMeansQueued
     /\ NoLeak /\ AbortResets
 
 ----------------------------------------------------------------------------
 (* Constant initializers for Apalache (TLC reads the .cfg files instead). *)
 
 CInitFixed == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE /\ ROUTESYN = TRUE
 CInitForget == REMEMBER = FALSE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE /\ ROUTESYN = TRUE
 CInitRouteSynRcvd == REMEMBER = TRUE /\ ROUTEABANDONED = FALSE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE /\ ROUTESYN = TRUE
 CInitBusy == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = FALSE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE
+    ABANDONRETX = TRUE /\ NETLOSS = FALSE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE /\ ROUTESYN = TRUE
 CInitBusyNoRetx == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = FALSE /\ NETLOSS = FALSE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE
+    ABANDONRETX = FALSE /\ NETLOSS = FALSE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE /\ ROUTESYN = TRUE
 CInitLeak == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = FALSE /\ KEEPABANDON = TRUE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = FALSE /\ KEEPABANDON = TRUE /\ ROUTESYN = TRUE
 CInitEarlyPoll == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = TRUE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = TRUE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE /\ ROUTESYN = TRUE
 CInitSteal == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = FALSE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = FALSE /\ ROUTESYN = TRUE
+CInitSynDrop == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE /\ KEEPABANDON = TRUE /\ ROUTESYN = FALSE
 
 =============================================================================
