@@ -5020,3 +5020,16 @@ goes from 2,016 to 1,872 bytes and the deepest static boot stack path from
 
 Assessment: adopted. The record does not fit the frame (32 bytes were left).
 It stays allocated after boot, as the rest of the image does.
+
+## 2026-12-30 #2837: an I/O APIC's registers are asked for by their driver
+
+Against `a509c3039`, `llvm-size-20 -A` and `llvm-nm-20 -S` of the AMD64 boot
+image's `kernel.elf`, both built by the same compiler sources. No workload was
+run. No arm64 or riscv image compiles a changed file.
+
+The text, rodata and BSS section sizes are unchanged. Inside the same pages the
+text symbols grow by 85 bytes. The device space's one object is unchanged: the
+request's kind is a parameter, and nothing new is stored. The deepest static
+boot stack path goes from 3,072 to 3,104 bytes.
+
+Assessment: adopted. It refuses a mapping; nothing new is retained at run time.
