@@ -68,14 +68,6 @@ ref	kernel/drivers/net/virtio_net_tx_wait.tkb	counter_read	fn	linux_user/virtio_
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	virtio_net_tx_used_pending	fn	_build/virtio-net-native/driver.tkb
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	workload_profile_interrupt_wait	fn	linux_user/virtio_net_tx/support.tkb
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	workload_profile_interrupt_wait	fn	linux_user/virtio_pci/virtio_pci.tkb
-ref	kernel/drivers/pci/pci.tkb	pci_config_read	fn	linux_user/pci/pci.tkb
-ref	kernel/drivers/pci/pci.tkb	pci_config_read	fn	linux_user/virtio_pci/virtio_pci.tkb
-ref	kernel/drivers/pci/pci.tkb	pci_config_write	fn	linux_user/pci/pci.tkb
-ref	kernel/drivers/pci/pci.tkb	pci_config_write	fn	linux_user/virtio_pci/virtio_pci.tkb
-ref	kernel/drivers/pci/pci_msi.tkb	pci_config_read	fn	linux_user/pci/pci.tkb
-ref	kernel/drivers/pci/pci_msi.tkb	pci_config_read	fn	linux_user/virtio_pci/virtio_pci.tkb
-ref	kernel/drivers/pci/pci_msi.tkb	pci_config_write	fn	linux_user/pci/pci.tkb
-ref	kernel/drivers/pci/pci_msi.tkb	pci_config_write	fn	linux_user/virtio_pci/virtio_pci.tkb
 ref	kernel/drivers/rp1_dma_address.tkb	rp1_dma_pci_offset	global	linux_user/xhci_regs/xhci_regs.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	diagnostic_trace_record_uart_break	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_break_clear	fn	linux_user/pl011_rx/pl011_rx.tkb
@@ -86,7 +78,6 @@ ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_word	fn	linux_user/pl011_rx/pl011
 ref	kernel/drivers/serial/platform_uart_common.tkb	uart_isr_getc	fn	linux_user/pl011_rx/platform.tkb
 ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_discard	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_ready	fn	linux_user/pl011_rx/pl011_rx.tkb
-ref	kernel/drivers/virtio_pci_capability.tkb	pci_config_read	fn	linux_user/virtio_pci/virtio_pci.tkb
 ref	kernel/drivers/virtio_used.tkb	kernel_invariant_stop	fn	linux_user/virtio_net_tx/support.tkb
 ref	kernel/drivers/virtio_used.tkb	kernel_invariant_stop	fn	linux_user/virtio_pci/virtio_pci.tkb
 ref	kernel/kernel/spin_lock_class.tkb	PreemptOff	type	linux_user/virtio_net_tx/support.tkb
