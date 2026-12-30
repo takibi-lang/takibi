@@ -22,7 +22,7 @@ Case = TypeVar("Case")
 
 
 def overlay_jobs(case_count: int) -> int:
-    """How many cases compile at once. The three overlay buildchecks run
+    """How many cases compile at once. The overlay buildchecks run
     beside each other (#820), so one check takes at most a quarter of the
     host threads; TAKIBI_BUILDCHECK_JOBS overrides it, and 1 is the serial
     run."""

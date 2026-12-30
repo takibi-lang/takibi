@@ -3231,7 +3231,7 @@ _kernelbuild-images: _kernelbuild _kernelbuild-qemu-debug _kernelbuild-rpi5-debu
 kernelbuild-images: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-images
 
-# The three buildchecks run at the same time (GitHub issue #820): serially
+# The buildchecks run at the same time (GitHub issue #820): serially
 # they were about 12 minutes of every QEMU CI part, and CI's -j1 would not
 # overlap them as Make prerequisites. They compile into their own temporary
 # directories, and running them from this one recipe keeps them under the
@@ -3243,6 +3243,7 @@ _kernelbuild-check: _kernelbuild-images
 		buildcheck-process-current-phase 'python3 scripts/overlay_pass_cache.py buildcheck-process-current-phase -- python3 scripts/buildcheck_process_current_phase.py $(KERNELBUILD_CHECK_ARGS)' \
 		buildcheck-user-write-result 'python3 scripts/overlay_pass_cache.py buildcheck-user-write-result -- python3 scripts/buildcheck_user_write_result.py $(KERNELBUILD_CHECK_ARGS)' \
 		buildcheck-exception-cpu-access 'python3 scripts/overlay_pass_cache.py buildcheck-exception-cpu-access -- python3 scripts/buildcheck_exception_cpu_access.py $(KERNELBUILD_CHECK_ARGS)' \
+		buildcheck-reverted-controls 'python3 scripts/overlay_pass_cache.py buildcheck-reverted-controls -- python3 scripts/buildcheck_reverted_controls.py $(KERNELBUILD_CHECK_ARGS)' \
 		riscv32-compile-check '$(RISCV32_COMPILE_CHECK)'
 	MAKE='$(MAKE)' bash scripts/buildcheck_ext2_reproducible.sh $(KERNEL_USER_BUILD_DIR) $(KERNEL_EXT2_FAKE_TIME)
 	MAKE='$(MAKE)' bash scripts/buildcheck_kernel_reproducible.sh $(KERNEL_QEMU_MAIN_TKB)=$(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_TKB)=$(KERNEL_RPI5_MAIN_O)
