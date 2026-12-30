@@ -275,6 +275,9 @@ TABLES = {
                         "gpio32": (0x4014, None, "rp1-gpio"),
                         "gpio45": (0x8030, None, "rp1-gpio")},
     "Amd64DeviceRegisters": {"words": (0x0, 0x10000000, "pci-ecam")},
+    # The same space as 16-bit and 8-bit registers, for BARs alone (#2673).
+    "Amd64DeviceHalfRegisters": {"halves": (0x0, 0x20000000, "pci-ecam")},
+    "Amd64DeviceByteRegisters": {"bytes": (0x0, 0x40000000, "pci-ecam")},
 }
 
 # Checked against the xHCI specification by check_xhci_register_offsets.py.
