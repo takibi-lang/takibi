@@ -4373,3 +4373,16 @@ production image, global, pool, slot, header, allocation class or retained
 page changes, and the measured figures of the entry above stand. The host
 cost, about 10 CPU seconds per `kernelbuild-check`, is not a figure of this
 page's images. Adopted.
+
+## #2868 the owed reader wake of a settings change (incremental, measured)
+
+`terminal_settings_install` now returns the reader wake it owes as an erased
+linear view. `scripts/space_delta.py` against `origin/main` at `367b3a637`
+measures, on the test-root images, text 1009912 to 1010008 (QEMU) and 4484336
+to 4484400 (RPi5) bytes, and on the production images 764908 to 764996 and
+4238620 to 4238684 bytes. Data, BSS, `usable_ram_start` and every data and
+read-only data symbol are unchanged, and no pool, slot, header, allocation
+class or retained page is added. The growth is the out-of-line empty function
+that ends the view and the branches of the three-way result. The bytes of both
+production images change, so their behaviour is not covered by the base's
+board runs. Adopted.
