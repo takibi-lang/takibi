@@ -1000,7 +1000,8 @@ $(LINUX_USER_DIR)/pci/pci_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
 # GitHub issue #2673: device_mmio.tkb asks for narrow accesses too, which
 # these two programs never make.
 $(LINUX_USER_DIR)/pci/pci_exe.o $(LINUX_USER_DIR)/ioapic/ioapic_exe.o: LINUX_USER_EXTRA_FLAGS := $(foreach f,read8 read16 write8 write16,--external-entry platform_device_$(f))
-# GitHub issue #2673: the block driver over the virtio-pci transport.
+# GitHub issue #2673: the block and network drivers over the virtio-pci
+# transport.
 $(LINUX_USER_DIR)/virtio_pci/virtio_pci_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/amd64
 # The network driver is the copy of the MMIO fixtures, with its one allowed
 # caller of a retained receive.
