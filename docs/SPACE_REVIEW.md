@@ -4908,3 +4908,22 @@ Assessment: adopted. The stack depth row (288 + 256 bytes) still refuses the
 image: `amd64_boot_main`'s own frame is 2,016 bytes, of which the memory map,
 the hardware description and the platform record are 1,832. It waits for the
 maintainer (#2672).
+## 2026-12-30 the AMD64 NMI entry
+
+Vector 2 has an entry body of its own that runs a second NMI after the first,
+against a9a9f3a6d. No workload was run.
+
+An object of one `exception_entry` declaration and a one-line `dispatch`,
+compiled for `x86_64-unknown-none-elf` by the base compiler and by this one
+(`llvm-size-20 -A`): `.text` 5,309 to 5,857 bytes (548 more), every other
+section unchanged. No data or BSS is added. The entry's stack allocation is
+that of the other IST entries, and the mark is the word they already use; the
+handler runs as deep as before.
+
+Only the AMD64 lowering of the compiler changed, and the one kernel file that
+changed changed a comment, so no arm64 or riscv32 image is affected; they were
+not rebuilt for size. The AMD64 boot image was not rebuilt: it has one such
+declaration, and on this base it compiles only with the items that wait for
+the maintainer.
+
+Assessment: adopted, as the cost of not losing or nesting an NMI.
