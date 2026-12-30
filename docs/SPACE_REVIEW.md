@@ -90,6 +90,14 @@ is that image's. The `nmi` mask rule is a check of effects, with
 `lib/llvm_gen.ml` unchanged. So no image of the kernel gains code or storage.
 When a kernel links them: the leaves are 58 bytes of text, and the CPU block
 keeps its 64 bytes with a third word in its padding.
+## AMD64 typed page table layer (2026-12-30)
+
+Against `478d45424` (#2803, #2828): neither arm64 kernel compiles a changed
+file, and the AMD64 boot object compiles one, `mm/page_table.tkb`, where one
+comment line changes in place (read from each `main.o` dependency list). The
+new layer, its `mmu_` operations and `mm/tlb.S` are linked only into the
+stand-alone entry image under `test/`, so no kernel's text, data, BSS or
+usable RAM can move. No workload was run and no image was measured.
 
 ## AMD64 ring 0 GS base entry review (2026-12-28)
 
