@@ -552,7 +552,7 @@ fn answer_arch_prctl(frame_sp: usize) {
     unsafe { f.rax = result; }
 }
 
-fn syscall_dispatch(frame_sp: usize) -> usize {
+fn syscall_dispatch(frame_sp: usize) -> usize !{exception} {
     let f: *TrapFrame = unsafe { frame_sp as *TrapFrame };
     let slot_at: usize = unsafe { (&syscall_slot) as usize } + KERNEL_HALF;
     let number: usize = unsafe { f.error_code };

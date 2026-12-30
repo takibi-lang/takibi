@@ -4396,7 +4396,6 @@ amd64-boot-qemu: amd64-boot-image
 
 # -- test/amd64_entry_image: a freestanding AMD64 image (GitHub issue #2698) --
 # The generated exception_entry and exception_restore on a CPU: it traps from
-# The generated exception_entry and exception_restore on a CPU: it traps from
 # ring 0 and ring 3, returns and prints, then makes system calls (#2710).
 # amd64-entry-image only builds it: every kernelbuild, allcheck, CI (langcheck
 # is in cicheck-lang) and allbuild do. With allbuild alone, an image that did
