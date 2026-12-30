@@ -115,6 +115,7 @@ extern kernel/kernel/syscall.tkb
 # atomic, and cache or translation work stay in the mint files. The reason
 # stands at each call.
 call kernel/arch/amd64/mm/mmu.tkb
+call kernel/arch/amd64/mm/mmu_space.tkb
 call kernel/arch/arm64/boot/boot_extern.tkb
 # rp1_dma_address: rp1_span_bus_address reads a span's address and adds
 # rp1_dma_pci_offset; split off dma_address.tkb so that a kernel without RP1

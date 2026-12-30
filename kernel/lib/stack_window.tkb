@@ -23,8 +23,8 @@
 // - The slot holds nothing about what is mapped. The caller clears the slot's
 //   leaves and flushes them before stack_slot_free; nothing here checks it.
 // - No slot is available until stack_window_open, which one CPU calls at boot
-//   after the leaf tables are linked (riscv32's mm/mmu_space.tkb; no AMD64
-//   kernel caller yet, so an AMD64 kernel has no slot).
+//   after the leaf tables are linked (the mm/mmu_space.tkb of riscv32 and of
+//   AMD64; no AMD64 kernel links it yet, so an AMD64 kernel has no slot).
 // - stack_slot_alloc looks through the bitmap from the start: at most 512
 //   words, each with one atomic load.
 // - 32 slots in each word, whatever the word's width.

@@ -1,0 +1,171 @@
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
+use "kernel/arch/@/mm/table.tkb";
+use "kernel/arch/@/mm/stack_slot.tkb";
+use "kernel/lib/stack_window.tkb";
+use "kernel/platform/pc/mmu_layout.tkb";
+use "kernel/mm/page.tkb";
+use "kernel/mm/address_space.tkb";
+
+// GitHub issue #2803: the AMD64 operations that kernel/mm/address_space.tkb
+// calls and whose signatures name kernel/mm types, under the names
+// kernel/arch/arm64/mm/mmu.tkb gives them. They are apart from mm/mmu.tkb
+// because test/amd64_entry_image links that file without kernel/mm. This file
+// only picks the physical pages and addresses; the changes of live tables are
+// mm/table.tkb's.
+//
+// Current limitations (2026-12-30). Keep this list current as call sites
+// change.
+// - No kernel and no test image links or runs this file: it is compiled
+//   (scripts/buildcheck_amd64_compile.py), and no page allocator runs on
+//   AMD64 yet.
+// - mmu_init_kernel_identity_tables makes no table. The kernel's half is the
+//   boot path's (mm/page_table.tkb), which has to publish its top table
+//   (amd64_kernel_root_publish). The boot image makes the direct map and the
+//   stack window's page directory and publishes nothing. Without that
+//   mmu_init_root stops the kernel.
+// - The signatures are those that kernel/mm/address_space.tkb declares
+//   (GitHub issue #2209), and the compiler refuses any other. That a body
+//   does what its signature says is still trusted.
+// - One CPU: every flush is of the CPU that asks (GitHub issue #2703).
+
+// Nothing to make: the kernel's mappings are the boot path's, and the platform
+// publishes their top table before this.
+fn mmu_init_kernel_identity_tables() {}
+
+fn mmu_init_root(run: borrow PageRunOwner[root_run]) {
+    let physical: PhysAddr = page_run_physical_address(run);
+    // The pages of the run that the caller owns.
+    match unsafe { amd64_root_build(physical, USER_TEXT_VA) } {
+        Amd64RootBuild::Built => {}
+        // No published root, or a layout the layer refuses: no process runs
+        // on such a root.
+        _ => { kernel_invariant_stop(); }
+    }
+}
+
+// Unsafe: the caller shows that `branch_physical` is the live branch table of a
+// root, that the branch is empty, and that it keeps `leaf` until the branch is
+// removed.
+unsafe fn mmu_user_leaf_install(
+        branch_physical: PhysAddr, branch: {0..<USER_LEAF_TABLE_COUNT as usize},
+        leaf: borrow PageOwner[page]) -> PhysAddr
+        requires init(page_bytes(leaf)[0..<PAGE_SIZE]) {
+    let leaf_physical: PhysAddr = page_physical_address(leaf);
+    // The caller's branch; `leaf` is initialized and holds only user leaves.
+    unsafe { mmu_user_leaf_link(branch_physical, branch, leaf_physical); }
+    return leaf_physical;
+}
+
+// Unsafe: the caller shows that `leaf_physical` is the live leaf table of `root`
+// for `virtual_page`. The permit carries the rest.
+unsafe fn mmu_pte_update(leaf_physical: PhysAddr,
+        root: borrow &AddressSpaceRoot @ root_storage,
+        address: usize @ root_address, generation: usize @ root_generation,
+        virtual_page: usize @ page,
+        value: usize @ descriptor, asid: usize,
+        permit: sink LeafInstall[root_storage, root_address, root_generation, page, descriptor])
+        !{changes_witness_CowMappingLoan} {
+    static_assert(PAGE_SIZE == 4096, "a leaf maps one page of kernel/mm");
+    let number: usize = virtual_page;
+    let index: usize = number % USER_LEAF_ENTRY_COUNT;
+    let va: usize = USER_TEXT_VA + virtual_page * PAGE_SIZE;
+    // The caller's table; `va` is what its entry `index` maps.
+    unsafe { mmu_pte_write(leaf_physical, index, value, va); }
+}
+
+// The process kernel stacks (mm/stack_slot.tkb): the stack's address comes
+// from the slot its StackBacking owns, not from its pages.
+fn mmu_process_stack_va(run: borrow StackBacking[run_id]) -> usize {
+    return stack_slot_va(run.slot);
+}
+
+must_use variant ProcessStackMapResult {
+    Mapped;
+    Unavailable;
+}
+
+// Serialized with the release by the process stack cache guard, as on arm64.
+// The leaf table is there since boot, so nothing is allocated here.
+fn mmu_process_stack_map(run: borrow StackBacking[run_id])
+        -> ProcessStackMapResult {
+    static_assert(KERNEL_STACK_BACKING_PAGES == STACK_SLOT_MAPPED_PAGES,
+                  "a slot has one entry for every backing page");
+    let mut physical: StackBackingAddresses = page_stack_backing_addresses(run);
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        if (stack_slot_map_page(run.slot, i, physical.pages[i]) == false) {
+            // Only the pages this call mapped: an entry in use means the slot
+            // is not this stack's alone.
+            for j: usize in 0..<i { stack_slot_unmap_page(run.slot, j); }
+            return ProcessStackMapResult::Unavailable;
+        }
+    }
+    return ProcessStackMapResult::Mapped;
+}
+
+// The entries go and are flushed first; only then are the pages and the slot
+// free for another stack. Only for a mapped stack: it clears all seven
+// entries, so after ProcessStackMapResult::Unavailable the caller frees the
+// backing with page_stack_backing_free instead.
+fn mmu_process_stack_release(run: sink StackBacking[run_id]) {
+    stack_slot_unmap(run.slot);
+    page_stack_backing_free(run);
+}
+
+// A cached stack retains its pages only: the leaf tables are permanent.
+#[test_only]
+fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize {
+    return KERNEL_STACK_BACKING_PAGES;
+}
+
+#[test_only]
+fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool {
+    if (stack_slot_guard_ok(run.slot) == false) { return false; }
+    let mut physical: StackBackingAddresses = page_stack_backing_addresses(run);
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        if (stack_slot_entry_read(run.slot, i) !=
+                stack_slot_entry_expected(physical.pages[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn mmu_process_stack_readable(
+        stopped: borrow MachineStopped[&kernel_world_stop], va: usize,
+        count: usize) -> bool {
+    return stack_window_readable(va, count);
+}
+
+// Called once, when the memory map is applied: one slot for every stack that
+// the allocator's pages can back, and the leaf tables behind them. If a table
+// cannot be had, the window ends before it.
+fn mmu_process_stack_window_init() {
+    let slots: usize = stack_window_slots_for(page_allocator_total_count());
+    let tables: usize = stack_window_leaves_for(slots);
+    for table: usize in 0..<AMD64_STACK_WINDOW_TABLES {
+        if (table >= tables) { break; }
+        match page_alloc(PageOwnerTag::PageTable) {
+            PageAllocResult::OutOfMemory => {
+                stack_window_open(table * 64);
+                return;
+            }
+            PageAllocResult::Allocated(leaf) => {
+                let bytes = page_bytes(leaf);
+                zero_fill(bytes[0..<PAGE_SIZE]);
+                let leaf_physical: PhysAddr = page_physical_address(leaf);
+                // Just cleared, and page_owner_transfer below keeps it for
+                // ever.
+                if (unsafe { amd64_window_link(table, leaf_physical) }
+                        == false) {
+                    // No directory for the window: it ends before this table.
+                    page_free(leaf);
+                    stack_window_open(table * 64);
+                    return;
+                }
+                page_owner_transfer(leaf);
+            }
+        }
+    }
+    stack_window_open(slots);
+}

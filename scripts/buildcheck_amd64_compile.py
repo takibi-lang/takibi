@@ -32,7 +32,10 @@ operations (GitHub issue #2788) and the one that routes a NIC's line, against
 stubs for the architecture files that AMD64 does not have yet. So are the MMU
 operations and the typed table layer under them (GitHub issues #2803 and
 #2828), under confinement of raw authority to the layer, beside the
-declarations of kernel/mm that AMD64 implements so far.
+declarations of kernel/mm that AMD64 implements so far. The operations that
+name types of kernel/mm are compiled with the page allocator, under the
+kernel's confinement, with a file of their declarations in the place of
+kernel/mm/address_space.tkb, which no AMD64 unit holds.
 
 --controls plants an arm64 instruction and an arm64 `use` in a covered file
 and in a new file, in a tree of symlinks to this checkout, and requires each
@@ -103,6 +106,26 @@ STUBS = {
     # kernel/mm's copy loan, which the changes of a leaf name. Only the name
     # and that it is an indexed linear view count here.
     "cow_mapping_loan": ((), "linear view CowMappingLoan[slot: usize];"),
+    # What kernel/mm/page.tkb and the libraries under it take, for
+    # mmu_space.tkb's unit.
+    "cow_mapping_loan_page": (
+        (), "linear view CowMappingLoan[slot: usize, backing: usize, "
+        "table: usize,\n                           index: usize, pte: usize];"),
+    "occupancy_records": ((), "".join(
+        "struct %s { x: usize; }\n" % name for name in (
+            "ProcessRecord", "ThreadGroup", "AddressSpaceBacking",
+            "ProcessFdContext", "FdBlock", "ProcessImageRecord"))),
+    "platform_world_stop_notify": (
+        (), "fn platform_world_stop_notify(mask: usize, owner: usize, "
+        "debug: bool) {}"),
+    "counter_frequency": ((), "fn counter_frequency() -> u64 { return 1; }"),
+    "address_space_probes": (
+        (), "fn address_space_probe_root_acquire() -> usize { return 0; }\n"
+        "fn address_space_live_count() -> usize { return 0; }\n"
+        "fn address_space_probe_root_release(word: usize) {}"),
+    "kernel_boot_log_resource_exhausted": (
+        (), "fn kernel_boot_log_resource_exhausted(resource: *u8, "
+        "capacity: usize) {}"),
     "cpu_id": (
         ("kernel/lib/execution_model.tkb",),
         "fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }"),
@@ -321,9 +344,29 @@ TABLE = ARCH + "/mm/table.tkb"
 _MMU_STUBS = ("cow_mapping_loan",)
 _MMU_FLAGS = ("--confine-raw-authority", "--raw-mint-file", TABLE,
               "--unsafe-call-file", MMU)
-# The declarations of kernel/mm/address_space.tkb that AMD64 implements. The
-# others name types of kernel/mm that no AMD64 unit holds yet; once one does,
-# scripts/buildcheck_arch_interface.py holds all of them.
+# The operations that name types of kernel/mm (GitHub issue #2803), compiled
+# with the page allocator, under the confinement of kernel/RAW_MINT_FILES.
+MMU_SPACE = ARCH + "/mm/mmu_space.tkb"
+_GLUE_STUBS = (
+    _LOCKS + (
+        "task_mutex_wake", "cpu_id", "counter_read", "counter_frequency",
+        "kernel_boot_log", "kernel_boot_log_resource_exhausted",
+        "cow_mapping_loan_page", "occupancy_records",
+        "platform_world_stop_notify", "address_space_probes"))
+# kernel/mm/address_space.tkb needs most of the process core, which no AMD64
+# unit holds, so this unit reads a file in its place: the real declarations of
+# GLUE_DECLARED and the permit they take, and a root of no content.
+GLUE_DECLARED = """
+mmu_init_kernel_identity_tables mmu_init_root mmu_user_leaf_install
+mmu_pte_update mmu_process_stack_va mmu_process_stack_map
+mmu_process_stack_release mmu_process_stack_readable
+mmu_process_stack_window_init mmu_process_stack_cache_pages
+mmu_process_stack_layout_ok
+""".split()
+
+# The declarations of kernel/mm/address_space.tkb that AMD64's mmu.tkb
+# implements; GLUE_DECLARED are mmu_space.tkb's. Once that file compiles for
+# AMD64, scripts/buildcheck_arch_interface.py holds all of them.
 DECLARING = "kernel/mm/address_space.tkb"
 MMU_DECLARED = """
 kernel_mmu_activate mmu_activate_root mmu_root_table_of
@@ -353,6 +396,7 @@ ARCH_COVERED = {
     ARCH + "/mm/stack_slot.tkb": (),
     PHYS_MAP: (),
     MMU: _MMU_STUBS,
+    MMU_SPACE: _GLUE_STUBS,
 }
 
 # What nic_irq_affinity.tkb takes from architecture files that AMD64 lacks.
@@ -382,18 +426,60 @@ def arch_tree(tmp):
                 f.write(text)
 
 
-def declarations():
-    """The text of MMU_DECLARED in DECLARING."""
+def declared(pattern, name, text):
+    """The one match of `pattern` for `name` in DECLARING's text."""
+    matches = re.findall(pattern % name, text, re.M)
+    if len(matches) != 1:
+        raise SystemExit("FAIL amd64-compile: %s declares %s %d times"
+                         % (DECLARING, name, len(matches)))
+    return matches[0]
+
+
+def declarations(names=MMU_DECLARED):
+    """The text of `names` in DECLARING."""
     with open(DECLARING) as f:
         text = f.read()
-    found = []
-    for name in MMU_DECLARED:
-        matches = re.findall(r"^(?:unsafe )?fn %s\([^;]*;" % name, text, re.M)
-        if len(matches) != 1:
-            raise SystemExit("FAIL amd64-compile: %s declares %s %d times"
-                             % (DECLARING, name, len(matches)))
-        found.append(matches[0])
-    return "\n".join(found) + "\n"
+    pattern = r"^(?:#\[test_only\]\n)?(?:unsafe )?fn %s\([^;]*;"
+    return "\n".join(declared(pattern, name, text) for name in names) + "\n"
+
+
+def glue_tree(tmp):
+    """arch_tree with a DECLARING of its own, in a real directory."""
+    arch_tree(tmp)
+    directory = os.path.dirname(DECLARING)
+    into = os.path.join(tmp, directory)
+    if not os.path.islink(into):
+        raise SystemExit("FAIL amd64-compile: %s is not a link" % into)
+    os.unlink(into)
+    os.mkdir(into)
+    for name in os.listdir(directory):
+        if name != os.path.basename(DECLARING):
+            os.symlink(os.path.abspath(os.path.join(directory, name)),
+                       os.path.join(into, name))
+    with open(DECLARING) as f:
+        permit = declared(r"^private affine view %s\[[^\]]*\];",
+                          "LeafInstall", f.read())
+    with open(os.path.join(tmp, DECLARING), "x") as f:
+        f.write("struct AddressSpaceRoot { private x: usize; }\n" + permit
+                + "\n" + declarations(GLUE_DECLARED))
+
+
+def confine_flags():
+    """The kernel's flags from RAW_MINT_FILES, as the Makefile makes them,
+    without DECLARING, which the glue unit does not read."""
+    kinds = {"": "--raw-mint-file", "extern": "--extern-call-file",
+             "call": "--unsafe-call-file",
+             "authority": "--authority-mint-file"}
+    flags = ["--confine-raw-authority", "--dma-fixed-module", "dma"]
+    with open("kernel/RAW_MINT_FILES") as f:
+        for line in f:
+            row = line.strip()
+            if not row or row.startswith("#"):
+                continue
+            kind, _, path = row.rpartition(" ")
+            if path != DECLARING:
+                flags += [kinds[kind], path]
+    return flags
 
 
 def compile_arch(takibi, source, stubs, tree, probe=None):
@@ -406,6 +492,8 @@ def compile_arch(takibi, source, stubs, tree, probe=None):
             with open(roots[0], "w") as f:
                 f.write(probe)
         flags = ["--arch-dir", ARCH]
+        if source == MMU_SPACE:
+            flags += confine_flags()
         if source == MMU:
             flags += _MMU_FLAGS
             # A probe calls an `unsafe fn` as the narrow kind of file may.
@@ -512,7 +600,13 @@ def check(takibi):
     with tempfile.TemporaryDirectory(prefix="amd64-arch-") as tree:
         arch_tree(tree)
         for source, stubs in ARCH_COVERED.items():
-            status, first, bad = compile_arch(takibi, source, stubs, tree)
+            if source == MMU_SPACE:
+                with tempfile.TemporaryDirectory(prefix="amd64-glue-") as glue:
+                    glue_tree(glue)
+                    status, first, bad = compile_arch(takibi, source, stubs,
+                                                      glue)
+            else:
+                status, first, bad = compile_arch(takibi, source, stubs, tree)
             if status != 0 or bad:
                 failures.append("%s: does not compile with --arch-dir %s: %s"
                                 % (source, ARCH, bad or first))
@@ -800,6 +894,16 @@ MMU_PLANTS = [
 ]
 
 
+# The same for MMU_SPACE, whose operations name types of kernel/mm.
+GLUE_PLANTS = [
+    ("a leaf table installed without its initialization",
+     "-> PhysAddr\n        requires init(page_bytes(leaf)[0..<PAGE_SIZE]) {",
+     "-> PhysAddr {"),
+    ("a PTE update that keeps its permit",
+     "permit: sink LeafInstall[", "permit: borrow LeafInstall["),
+]
+
+
 def judge_mmu_plant(takibi, name, old, new):
     """The failure for one of MMU_PLANTS, or None."""
     with tempfile.TemporaryDirectory(prefix="amd64-mmu-") as tree:
@@ -813,6 +917,23 @@ def judge_mmu_plant(takibi, name, old, new):
         with open(path, "w") as f:
             f.write(text.replace(old, new))
         status, first, _ = compile_arch(takibi, MMU, _MMU_STUBS, tree)
+    return judge_probe(name, "does not state the interface declared", status,
+                       first)
+
+
+def judge_glue_plant(takibi, name, old, new):
+    """The failure for one of GLUE_PLANTS, or None."""
+    with tempfile.TemporaryDirectory(prefix="amd64-glue-") as tree:
+        glue_tree(tree)
+        path = os.path.join(tree, MMU_SPACE)
+        with open(path) as f:
+            text = f.read()
+        if text.count(old) != 1:
+            return "%s: the planted text is not once in %s" % (name, MMU_SPACE)
+        os.remove(path)  # the link, not the checkout's file
+        with open(path, "w") as f:
+            f.write(text.replace(old, new))
+        status, first, _ = compile_arch(takibi, MMU_SPACE, _GLUE_STUBS, tree)
     return judge_probe(name, "does not state the interface declared", status,
                        first)
 
@@ -899,11 +1020,13 @@ def controls(takibi):
             if failure:
                 failures.append(failure)
             cases.note()
-    for plant in MMU_PLANTS:
-        failure = judge_mmu_plant(takibi, *plant)
-        if failure:
-            failures.append(failure)
-        cases.note()
+    for judge_one, plants in ((judge_mmu_plant, MMU_PLANTS),
+                              (judge_glue_plant, GLUE_PLANTS)):
+        for plant in plants:
+            failure = judge_one(takibi, *plant)
+            if failure:
+                failures.append(failure)
+            cases.note()
     for root, plants in ((INTERFACE, INTERFACE_PLANTS), (LINE, LOCK_PLANTS)):
         for plant in plants:
             failure = judge_plant(takibi, root, *plant)
