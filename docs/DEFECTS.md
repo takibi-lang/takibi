@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3219 | 2026-10-12 .. 2026-12-29 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3221 | 2026-10-12 .. 2026-12-30 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,10 +80,10 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 672 |
-| kernel | 805 |
+| kernel | 806 |
 | linux_user | 27 |
 | model | 55 |
-| test | 583 |
+| test | 584 |
 | tooling | 693 |
 | docs | 114 |
 | hardware | 14 |
@@ -95,10 +95,10 @@ every total and trend below leaves them out.
 
 | found_by | counted rows |
 | --- | --- |
-| type-error | 78 |
+| type-error | 79 |
 | compiler-lint | 39 |
 | runtime-check | 11 |
-| test | 905 |
+| test | 906 |
 | qemu | 65 |
 | hardware | 63 |
 | review | 1827 |
@@ -108,10 +108,10 @@ every total and trend below leaves them out.
 
 | rung | counted rows |
 | --- | --- |
-| type system | 570 |
+| type system | 571 |
 | compiler lint | 33 |
 | model check | 70 |
-| build check | 882 |
+| build check | 883 |
 | test | 765 |
 | none | 679 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 256 | 9 | 12 | 182 | 319 | 38 | 6 | 11 | 0 | 0 | 1252 |
+| 2026-12 | 419 | 257 | 9 | 12 | 183 | 319 | 38 | 6 | 11 | 0 | 0 | 1254 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 15 | 23 | 2 | 292 | 20 | 27 | 872 | 1 | 1252 |
+| 2026-12 | 16 | 23 | 2 | 293 | 20 | 27 | 872 | 1 | 1254 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 304 | 22 | 13 | 332 | 386 | 195 | 1252 |
+| 2026-12 | 305 | 22 | 13 | 333 | 386 | 195 | 1254 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1300,5 +1300,7 @@ every total and trend below leaves them out.
 | D6702 | 2026-12-29 | worker-slip | a replayed commit lost 244 lines of tests from main: rerere staged an earlier resolution and git checkout --theirs then took the whole file of the picked commit | none | #2781 |
 | D6703 | 2026-12-29 | worker-slip | a ledger row cited a commit that a later rebase of the same session rewrote | build check | #2739 |
 | D6704 | 2026-12-29 | worker-slip | the replay driver compared its continue argument with the whole argument list and picked a commit again over a hand resolution | none | #51 |
-| D6705 | 2026-12-29 | worker-slip | a worker was assigned #2764 on 2026-12-29 although the unlanded branch join-nine-2 already held its closing commit (4ce8b93e6, 19801c6cc before the rebase) | none | #2764 |
-| D6890 | 2026-12-29 | worker-slip | a land ran its QEMU lanes while five worktrees created during the land made their first builds; the green allcheck of e6f841bee spent 14921 lane CPU seconds against 15000, and the rise from 13841 was first read as a cost of the page walk change of #2816, but the trees before and after spend the same CPU when booted one at a time | none | #2802 |
+| D6705 | 2026-12-29 | worker-slip | a worker was assigned #2764 on 2026-12-29 although the unlanded branch join-nine-2 already held its closing commit | none | #2764 |
+| D6706 | 2026-12-29 | kernel | the AMD64 boot image's exception_entry dispatch declared no role, which the rule of #2808 on main asks; the join's allbuild, kernelbuild and QEMU lanes were red | type system | #2671,#2808 |
+| D6707 | 2026-12-30 | test | the joined fixture image had 127 free blocks under its floor of 128: the descriptor test of #2612 grew /bin/protocol-trace by nine blocks and main's new programs had taken the slack | build check | #2612,#658 |
+| D6890 | 2026-12-30 | worker-slip | a land ran its QEMU lanes while five worktrees created during the land made their first builds; the green allcheck of e6f841bee spent 14921 lane CPU seconds against 15000, and the rise from 13841 was first read as a cost of the page walk change of #2816, but the trees before and after spend the same CPU when booted one at a time | none | #2802 |
