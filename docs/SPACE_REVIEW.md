@@ -5077,3 +5077,20 @@ the joined branches above measured each change on its own base.
 
 Assessment: adopted. No new record, pool, stack or allocation class in an
 arm64 image.
+## 2026-12-30 #2803: the AMD64 boot image runs under a process root
+
+Against `79f2bde5f`. No workload was run.
+
+The AMD64 boot object (`llvm-size` of the object that the compile command of
+the Makefile gives, both sides): text grows from 56,521 to 77,503 bytes
+(+20,982), data stays 0 and BSS grows from 386,140 to 398,444 bytes
+(+12,304). The text is the typed table layer and what it brings, linked for
+the first time, and `tlb.o` adds 11 bytes. The BSS is the first process root,
+three pages in a region of the boot image, the published kernel root and the
+region's claimed word. The page allocator does not run, so the root's pages
+are static.
+
+Neither arm64 kernel compiles a changed `.tkb` file.
+
+Assessment: the AMD64 growth is adopted. The three pages go when the page
+allocator gives a process its root.
