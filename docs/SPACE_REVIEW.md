@@ -4313,3 +4313,25 @@ bytes on QEMU and 7,088 on RPi5, 80 bytes within its budget on each, as
 before. Not run on a board; riscv32 image sizes were not measured.
 
 Adopted: the replay adds no storage and no code of its own.
+
+## 2026-12-30 #51: the join of nine branches, replayed on main 367b3a637 (linked images)
+
+The join above, replayed on main with its symlink path lookup, /proc files,
+getppid and RTC changes, measured against 367b3a637 with
+`scripts/space_delta.py`. Production text: QEMU 764,908 to 771,648 bytes
+(+6,740) and RPi5 4,238,620 to 4,245,648 (+7,028). Test text: QEMU 1,009,912 to
+1,018,220 (+8,308) and RPi5 4,484,336 to 4,492,980 (+8,644). Test data grows by
+40 bytes on both, production data is the same, QEMU's BSS is the same and
+RPi5's BSS span is shorter by 8,192 bytes in production and 4,096 in the test
+image. usable_ram_start does not move and the kernel memory map check passes.
+RPi5's embedded disk grows by 219 bytes, not by 3,572 as on the earlier base:
+`/bin/protocol-trace` is now linked without symbols, because the fixture image
+had 127 free blocks under its floor of 128 and has 132 with it. The deepest
+static stack path of the test kernel is 7,184 bytes on QEMU and 7,088 on RPi5,
+80 bytes within its budget on each and 80 more than main's; the debug image has
+320 bytes left and the AMD64 boot image 256. The QEMU compile allocates 1,063
+million words of a 1,100 million budget (main: 1,061). Not run on a board;
+riscv32 image sizes were not measured.
+
+Adopted: the growth is what #2612's review adopted. The fixture image has four
+free blocks over its floor, so the next program or larger script meets it.
