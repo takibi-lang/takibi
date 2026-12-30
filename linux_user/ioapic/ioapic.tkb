@@ -16,6 +16,7 @@ use "kernel/arch/@/kernel/irq_line_id.tkb";
 use "kernel/arch/@/kernel/msi_message.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_hardware.tkb";
+use "kernel/lib/device_mmio.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/print.tkb";
 use "linux_user/common_linux/uart.tkb";
@@ -55,8 +56,13 @@ fn fake_put(controller: {0..<FAKE_CONTROLLERS as usize},
         value as usize);
 }
 
-fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
-    if (base < FAKE_BASE || bytes != 0x20) { return DeviceMapResult::Refused; }
+// The registers are given to their driver's request alone, as on the PC.
+fn platform_device_map(base: u64, bytes: u64, asker: DeviceRangeUse)
+        -> DeviceMapResult {
+    if (asker != DeviceRangeUse::LineController ||
+        base < FAKE_BASE || bytes != 0x20) {
+        return DeviceMapResult::Refused;
+    }
     let offset: u64 = base - FAKE_BASE;
     if (offset >= 0x9000 || (offset & 0xFFF) != 0) {
         return DeviceMapResult::Refused;

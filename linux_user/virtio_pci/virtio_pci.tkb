@@ -32,6 +32,7 @@ use "kernel/drivers/pci/pci.tkb";
 use "kernel/drivers/pci/pci_message.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_hardware.tkb";
+use "kernel/lib/device_mmio.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/print.tkb";
 use "linux_user/common_linux/uart.tkb";
@@ -502,10 +503,16 @@ fn ioapic_word_write(value: u32) {
 
 // ---- the platform ----
 
-fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
+fn platform_device_map(base: u64, bytes: u64, asker: DeviceRangeUse)
+        -> DeviceMapResult {
+    // The I/O APIC's registers are its driver's, and the BARs a device's.
     if (base == FAKE_IOAPIC && bytes == 0x20) {
+        if (asker != DeviceRangeUse::LineController) {
+            return DeviceMapResult::Refused;
+        }
         return DeviceMapResult::Mapped(FAKE_MAPPED_IOAPIC);
     }
+    if (asker != DeviceRangeUse::Device) { return DeviceMapResult::Refused; }
     for slot: usize in 0..<SLOTS {
         let start: u64 = FAKE_BAR + (slot as u64) * FAKE_BAR_STEP;
         if (base >= start && bytes <= FAKE_BAR_BYTES &&

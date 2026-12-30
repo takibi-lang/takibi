@@ -3,13 +3,21 @@
 // reaches only inside it. The platform decides whether the range may be mapped, and
 // implements the platform_device_* functions below.
 //
+// An interrupt line controller's registers are asked for by another function
+// than a device's (device_window_open_line_controller), and the platform gives
+// them to no other request. So an address that a device states, however wrong,
+// does not reach a controller (GitHub issue #2837).
+//
 // The range comes from the device or from firmware, so it is untrusted. The
 // window holds the size the driver asked for, and no access goes outside it.
 // An access has the width of the register: some devices (virtio-pci) refuse
 // another.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
+// - Nothing stops another file from calling
+//   device_window_open_line_controller; ioapic_registers.tkb is its caller,
+//   and that it stays the one is by review.
 // - One kernel compiles this file: the AMD64 boot image, whose MSI-X report
 //   is the one caller there and whose narrow accesses stop the machine
 //   (kernel/arch/amd64/boot/devices.tkb). linux_user/pci, linux_user/ioapic
@@ -21,6 +29,12 @@
 // - Trusted: the platform refuses a range that is not device registers (RAM
 //   above all), and maps what it accepts uncached.
 
+// Who asks for a range.
+enum DeviceRangeUse: u8 {
+    Device = 0;             // a driver of a device that states the range
+    LineController = 1;     // the driver of an interrupt line controller
+}
+
 // Map [base, base + bytes) of physical addresses for accesses of 1, 2 and 4
 // bytes.
 must_use variant DeviceMapResult {
@@ -28,7 +42,8 @@ must_use variant DeviceMapResult {
     Mapped(usize);
 }
 
-fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult;
+fn platform_device_map(base: u64, bytes: u64, asker: DeviceRangeUse)
+        -> DeviceMapResult;
 // An access at a mapped address, or at an offset inside what was mapped with
 // it.
 fn platform_device_read32(address: usize) -> u32;
@@ -69,17 +84,30 @@ must_use variant DeviceHalf {
     Half(u16);
 }
 
-fn device_window_open(base: u64, bytes: u64) -> DeviceWindowResult {
+private fn device_window_open_for(base: u64, bytes: u64,
+                                  asker: DeviceRangeUse)
+        -> DeviceWindowResult {
     if (base == 0 || bytes == 0 || base > ~(0 as u64) - bytes) {
         return DeviceWindowResult::Refused;
     }
-    match platform_device_map(base, bytes) {
+    match platform_device_map(base, bytes, asker) {
         DeviceMapResult::Refused => { return DeviceWindowResult::Refused; }
         DeviceMapResult::Mapped(address) => {
             let mut window: DeviceWindow = { address, bytes as usize };
             return DeviceWindowResult::Opened(window);
         }
     }
+}
+
+fn device_window_open(base: u64, bytes: u64) -> DeviceWindowResult {
+    return device_window_open_for(base, bytes, DeviceRangeUse::Device);
+}
+
+// The registers of an interrupt line controller, at an address that the
+// firmware's tables give.
+fn device_window_open_line_controller(base: u64, bytes: u64)
+        -> DeviceWindowResult {
+    return device_window_open_for(base, bytes, DeviceRangeUse::LineController);
 }
 
 // Whether the 32-bit word at `offset` lies in the window, aligned.

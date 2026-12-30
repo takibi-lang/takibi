@@ -140,7 +140,8 @@ STUBS = {
         "                    value: u32) {}"),
     "platform_device_map": (
         ("kernel/lib/device_mmio.tkb",),
-        "fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {\n"
+        "fn platform_device_map(base: u64, bytes: u64,\n"
+        "                       asker: DeviceRangeUse) -> DeviceMapResult {\n"
         "    return DeviceMapResult::Refused;\n}"),
     "platform_device_read32": (
         (), "fn platform_device_read32(address: usize) -> u32 { return 0; }"),

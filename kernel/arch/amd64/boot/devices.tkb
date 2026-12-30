@@ -120,9 +120,11 @@ private fn amd64_device_report(mapped: Amd64DeviceMapping) -> DeviceMapResult {
 
 // Map [base, base + bytes).
 private fn amd64_device_map(space: &mut Amd64DeviceSpace, base: u64,
-                            bytes: u64) -> DeviceMapResult {
+                            bytes: u64, asker: DeviceRangeUse)
+        -> DeviceMapResult {
     return amd64_device_report(amd64_device_space_map(space,
-        amd64_efi_memory_map(), amd64_efi_descriptor_size(), base, bytes));
+        amd64_efi_memory_map(), amd64_efi_descriptor_size(), base, bytes,
+        asker));
 }
 
 // Map `window` and keep where it is as window `slot`.
@@ -247,7 +249,8 @@ fn pci_config_write(function: &PciFunction, register: {0..<1024 as usize},
     }
 }
 
-fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
+fn platform_device_map(base: u64, bytes: u64, asker: DeviceRangeUse)
+        -> DeviceMapResult {
     match claim_cell_take(&amd64_device_space) {
         ClaimTake::Busy => {
             return DeviceMapResult::Refused;
@@ -255,7 +258,7 @@ fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
         ClaimTake::Taken(held) => {
             let space: &mut Amd64DeviceSpace =
                 claim_cell_record(held, &amd64_device_space);
-            let mapped = amd64_device_map(space, base, bytes);
+            let mapped = amd64_device_map(space, base, bytes, asker);
             claim_cell_give(&amd64_device_space, held);
             return mapped;
         }

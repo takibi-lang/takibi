@@ -13,12 +13,14 @@
 //   the configuration windows, which only their own accesses reach, and the
 //   registers that the HPET and FADT tables put in memory
 //   (amd64_device_space_reserve_acpi). The registers of an I/O APIC are given
-//   out once. A range that cannot be reserved stops all later mappings.
+//   out once, to a request of its driver and never of a device
+//   (DeviceRangeUse), and that driver is given nothing else. A range that
+//   cannot be reserved stops all later mappings.
 //
 // An entry goes from not present to present and never back, so no TLB flush
 // is needed: the CPU keeps no translation of a page that was not present.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
 // - Nothing is unmapped, and a range mapped twice takes new addresses each
 //   time.
@@ -40,6 +42,7 @@ use "kernel/arch/@/mm/page_table.tkb";
 use "kernel/boot/acpi.tkb";
 use "kernel/boot/uefi.tkb";
 use "kernel/lib/boot_hardware.tkb";
+use "kernel/lib/device_mmio.tkb";
 
 const AMD64_DEVICE_SPACE: u64 = 0xFFFFFFFF40000000;
 const AMD64_DEVICE_SPACE_BYTES: usize = 0x40000000;
@@ -66,7 +69,7 @@ private const AMD64_DEVICE_PHYSICAL_END: u64 = 0x10000000000000;
 
 enum Amd64Reserved: u8 {
     Kernel = 0;
-    IoApic = 1;             // mapped once, for exactly its registers
+    IoApic = 1;             // mapped once, for its driver's registers
     IoApicTaken = 2;
 }
 
@@ -170,7 +173,8 @@ fn amd64_device_space_close_if_dropped(space: &mut Amd64DeviceSpace,
 // Whether the reserved ranges let [start, end) be mapped for a request of
 // `bytes` bytes at `base`. Takes the one opening of an I/O APIC.
 private fn amd64_device_allowed(space: &mut Amd64DeviceSpace, start: u64,
-                                end: u64, base: u64, bytes: u64) -> bool {
+                                end: u64, base: u64, bytes: u64,
+                                asker: DeviceRangeUse) -> bool {
     let mut opened: usize = AMD64_DEVICE_RESERVED;
     for i: usize in 0..<AMD64_DEVICE_RESERVED {
         if (i < space.reserved_count) {
@@ -178,7 +182,8 @@ private fn amd64_device_allowed(space: &mut Amd64DeviceSpace, start: u64,
             let length: u64 = space.reserved[i].bytes;
             // Written without from + length, which a table could wrap.
             if (from < end && (from >= start || length > start - from)) {
-                if (space.reserved[i].kind == Amd64Reserved::IoApic &&
+                if (asker == DeviceRangeUse::LineController &&
+                    space.reserved[i].kind == Amd64Reserved::IoApic &&
                     base == from && bytes == AMD64_IOAPIC_BYTES) {
                     opened = i;
                 } else {
@@ -189,8 +194,9 @@ private fn amd64_device_allowed(space: &mut Amd64DeviceSpace, start: u64,
     }
     if (opened < AMD64_DEVICE_RESERVED) {
         space.reserved[opened].kind = Amd64Reserved::IoApicTaken;
+        return true;
     }
-    return true;
+    return asker == DeviceRangeUse::Device;
 }
 
 private fn amd64_device_map_large(space: &mut Amd64DeviceSpace, start: u64,
@@ -254,7 +260,8 @@ private fn amd64_device_map_small(space: &mut Amd64DeviceSpace, start: u64,
 // memory map with descriptors of `descriptor_size` bytes.
 fn amd64_device_space_map(space: &mut Amd64DeviceSpace,
                           map: borrow []const u8, descriptor_size: usize,
-                          base: u64, bytes: u64) -> Amd64DeviceMapping {
+                          base: u64, bytes: u64, asker: DeviceRangeUse)
+        -> Amd64DeviceMapping {
     static_assert(offsetof(Amd64DeviceSpace, leaves) == 4096,
                   "the leaf tables follow the directory");
     if (base == 0 || bytes == 0 || base >= AMD64_DEVICE_PHYSICAL_END ||
@@ -277,7 +284,8 @@ fn amd64_device_space_map(space: &mut Amd64DeviceSpace,
         return Amd64DeviceMapping::Ram;
     }
     if (space.closed ||
-        amd64_device_allowed(space, start, end, base, bytes) == false) {
+        amd64_device_allowed(space, start, end, base, bytes,
+                             asker) == false) {
         return Amd64DeviceMapping::Reserved;
     }
     if (unit == AMD64_DEVICE_LARGE) {
@@ -293,7 +301,7 @@ fn amd64_device_space_map_own(space: &mut Amd64DeviceSpace,
                               map: borrow []const u8, descriptor_size: usize,
                               base: u64, bytes: u64) -> Amd64DeviceMapping {
     let mapped = amd64_device_space_map(space, map, descriptor_size, base,
-                                        bytes);
+                                        bytes, DeviceRangeUse::Device);
     amd64_device_space_reserve(space, base, bytes, Amd64Reserved::Kernel);
     return mapped;
 }

@@ -13,8 +13,9 @@
 //   the functions found, then each one's BARs and capabilities
 //   then damaged BARs, capability lists, MSI and MSI-X, one line each
 //   then a sweep that damages every configuration word of one function
-//   then, for each device range asked of the AMD64 device space, what was
-//   answered and what the first and last byte of a mapping reach, and the
+//   then, for each range asked of the AMD64 device space, by a device's
+//   driver or by an I/O APIC's, what was answered and what the first and last
+//   byte of a mapping reach, and the
 //   configuration offsets of functions of two windows and of windows that
 //   cannot be
 
@@ -25,6 +26,7 @@ use "kernel/drivers/pci/pci.tkb";
 use "kernel/drivers/pci/pci_msi.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_hardware.tkb";
+use "kernel/lib/device_mmio.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/print.tkb";
 use "linux_user/common_linux/uart.tkb";
@@ -198,7 +200,9 @@ fn pci_config_write(function: &PciFunction, register: {0..<1024 as usize},
     }
 }
 
-fn platform_device_map(base: u64, bytes: u64) -> DeviceMapResult {
+fn platform_device_map(base: u64, bytes: u64, asker: DeviceRangeUse)
+        -> DeviceMapResult {
+    if (asker != DeviceRangeUse::Device) { return DeviceMapResult::Refused; }
     if (base >= FAKE_HIGH && bytes <= FAKE_HIGH_BYTES &&
         base - FAKE_HIGH <= FAKE_HIGH_BYTES - bytes) {
         return DeviceMapResult::Mapped(FAKE_MAPPED +
@@ -1162,12 +1166,13 @@ fn print_reach(space: &Amd64DeviceSpace, offset: usize) {
     print_hex(leaf & 0x800000000000019F);
 }
 
-fn map_case(space: &mut Amd64DeviceSpace, name: []const u8,
-            image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64) {
+fn asked_case(space: &mut Amd64DeviceSpace, name: []const u8,
+              image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64,
+              asker: DeviceRangeUse) {
     uart_put_text(name);
     uart_puts(": ");
     let map: []const u8 = image as []const u8;
-    match amd64_device_space_map(space, map, STRIDE, base, bytes) {
+    match amd64_device_space_map(space, map, STRIDE, base, bytes, asker) {
         Amd64DeviceMapping::Mapped(offset) => {
             uart_puts("at ");
             print_hex(offset as u64);
@@ -1182,6 +1187,18 @@ fn map_case(space: &mut Amd64DeviceSpace, name: []const u8,
         Amd64DeviceMapping::Full => { uart_puts("full"); }
     }
     uart_puts("\n");
+}
+
+fn map_case(space: &mut Amd64DeviceSpace, name: []const u8,
+            image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64) {
+    asked_case(space, name, image, base, bytes, DeviceRangeUse::Device);
+}
+
+// What the I/O APIC's driver asks.
+fn line_case(space: &mut Amd64DeviceSpace, name: []const u8,
+             image: borrow [u8; MAP_BYTES..], base: u64, bytes: u64) {
+    asked_case(space, name, image, base, bytes,
+               DeviceRangeUse::LineController);
 }
 
 fn start(space: &mut Amd64DeviceSpace) {
@@ -1225,15 +1242,23 @@ fn mapping_cases(space: &mut Amd64DeviceSpace,
     map_case(space, bs"the configuration window again", image, 0xE0000000, 0x1000);
     map_case(space, bs"a range that ends in the I/O APIC", image, 0xFEBFF000, 0x1001);
     map_case(space, bs"the page of the I/O APIC", image, 0xFEC00800, 0x10);
-    map_case(space, bs"the I/O APIC with another size", image, 0xFEC00000, 0x40);
-    map_case(space, bs"the I/O APIC", image, 0xFEC00000, 0x20);
-    map_case(space, bs"the I/O APIC again", image, 0xFEC00000, 0x20);
+    // A BAR of the controller's own size at its base, asked before the
+    // driver (GitHub issue #2837).
+    map_case(space, bs"a BAR at the I/O APIC", image, 0xFEC00000, 0x20);
+    line_case(space, bs"the I/O APIC with another size", image, 0xFEC00000,
+              0x40);
+    line_case(space, bs"a controller's driver elsewhere", image, 0x81013000,
+              0x20);
+    line_case(space, bs"the I/O APIC", image, 0xFEC00000, 0x20);
+    line_case(space, bs"the I/O APIC again", image, 0xFEC00000, 0x20);
+    map_case(space, bs"a BAR at the I/O APIC, after", image, 0xFEC00000, 0x20);
     map_case(space, bs"a 2 MiB range over the local APIC", image, 0xFEE00000,
              0x200000);
     // A map that cannot be read names nothing as device registers.
     uart_puts("a damaged map: ");
     let map: []const u8 = image as []const u8;
-    match amd64_device_space_map(space, map, 39, 0x81010000, 0x1000) {
+    match amd64_device_space_map(space, map, 39, 0x81010000, 0x1000,
+                                 DeviceRangeUse::Device) {
         Amd64DeviceMapping::Mapped(offset) => { uart_puts("mapped"); }
         Amd64DeviceMapping::BadRange => { uart_puts("bad range"); }
         Amd64DeviceMapping::Ram => { uart_puts("ram"); }
@@ -1250,7 +1275,8 @@ fn fill(space: &mut Amd64DeviceSpace, map: []const u8, base: u64, bytes: u64,
     let mut mapped: usize = 0;
     for i: usize in 0..<count {
         match amd64_device_space_map(space, map, STRIDE,
-                                     base + (i as u64) * bytes, bytes) {
+                                     base + (i as u64) * bytes, bytes,
+                                     DeviceRangeUse::Device) {
             Amd64DeviceMapping::Mapped(offset) => { mapped = mapped + 1; }
             Amd64DeviceMapping::BadRange => {}
             Amd64DeviceMapping::Ram => {}

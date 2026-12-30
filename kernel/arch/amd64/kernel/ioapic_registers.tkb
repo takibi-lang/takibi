@@ -9,12 +9,12 @@
 // reference into that table ends with the lock's guard. So an access that
 // does not hold the lock does not compile.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
 // - This file asks for no lock: the protection is where a pair is kept. A
 //   caller that keeps a pair elsewhere protects it by its own means.
-// - Trusted: nothing else opens a window on a controller's address
-//   (device_mmio.tkb).
+// - Trusted: nothing else asks for a controller's registers as their driver
+//   (device_mmio.tkb); a device's own request for them is refused.
 
 use "kernel/lib/device_mmio.tkb";
 
@@ -30,7 +30,7 @@ struct no_copy IoApicRegisters {
 
 // False: the platform does not map the registers, and the pair is as it was.
 fn ioapic_registers_open(registers: &mut IoApicRegisters, base: u64) -> bool {
-    match device_window_open(base, IOAPIC_WINDOW_BYTES) {
+    match device_window_open_line_controller(base, IOAPIC_WINDOW_BYTES) {
         DeviceWindowResult::Refused => { return false; }
         DeviceWindowResult::Opened(mut window) => {
             registers.window = window;

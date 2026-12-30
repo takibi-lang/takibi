@@ -147,9 +147,12 @@ the MSI addresses: reserved
 the configuration window again: reserved
 a range that ends in the I/O APIC: reserved
 the page of the I/O APIC: reserved
+a BAR at the I/O APIC: reserved
 the I/O APIC with another size: reserved
+a controller's driver elsewhere: reserved
 the I/O APIC: at 0x1000a000, first 0xfec00000 page 0x800000000000011b, last 0xfec0001f page 0x800000000000011b
 the I/O APIC again: reserved
+a BAR at the I/O APIC, after: reserved
 a 2 MiB range over the local APIC: reserved
 a damaged map: ram
 the HPET: reserved
