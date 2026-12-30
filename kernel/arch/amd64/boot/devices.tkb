@@ -4,18 +4,18 @@
 // (kernel/lib/device_mmio.tkb).
 //
 // Both go through one set of addresses, the device space (mm/device_space.tkb),
-// where nothing but device registers is mapped: main.tkb makes one byte
-// window of all of it, the only trusted step, and an access here is a
-// register of that window, so no address a caller passes can reach other
-// memory.
+// where nothing but device registers is mapped: main.tkb makes a byte window
+// of all of it for each width of access, 32, 16 and 8 bits, the only trusted
+// step, and an access here is a register of one of them, so no address a
+// caller passes can reach other memory.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-30). Keep this list current as call sites
 // change.
 // - Run under QEMU and OVMF only (`make amd64-boot-qemu`).
-// - 32-bit accesses only. The narrow ones, which virtio over PCI needs, stop
-//   the machine: no file of this image calls them, and device_mmio.tkb asks
-//   every platform that compiles it to define them. A driver that needs them
-//   needs views of the space in bytes and half-words (GitHub issue #2673).
+// - Nothing in this image makes a narrow access yet: virtio over PCI, which
+//   needs them, is not in it (GitHub issue #2673), and no run has made one.
+//   Which registers take which width is stated by the caller's window
+//   offset, not by a type (GitHub issue #2874).
 // - A range is mapped during boot by the boot CPU. A second caller that meets
 //   one in progress is refused.
 // - A configuration access to a function of no mapped window answers all
@@ -38,8 +38,10 @@ use "kernel/lib/boot_once.tkb";
 use "kernel/lib/claim_cell.tkb";
 use "kernel/lib/device_mmio.tkb";
 
-// The whole device space as 32-bit registers.
+// The whole device space as 32-bit, 16-bit and 8-bit registers.
 const AMD64_DEVICE_WORDS: usize = 268435456;
+const AMD64_DEVICE_HALVES: usize = 536870912;
+const AMD64_DEVICE_BYTE_REGISTERS: usize = 1073741824;
 // The local APIC's registers and the addresses that a message-signalled
 // interrupt is written to.
 private const AMD64_APIC_RANGE: u64 = 0xFEE00000;
@@ -49,7 +51,21 @@ io struct Amd64DeviceRegisters {
     words: [u32; 268435456] at 0;
 }
 
+// A register is accessed with its own width (virtio-pci's are 8, 16 and 32
+// bits), and the registers of one io struct may not overlap: a view each.
+io struct Amd64DeviceHalfRegisters {
+    halves: [u16; 536870912] at 0;
+}
+
+io struct Amd64DeviceByteRegisters {
+    bytes: [u8; 1073741824] at 0;
+}
+
 private let mut amd64_device_registers: IoHandle(Amd64DeviceRegisters);
+private let mut amd64_device_half_registers:
+    IoHandle(Amd64DeviceHalfRegisters);
+private let mut amd64_device_byte_registers:
+    IoHandle(Amd64DeviceByteRegisters);
 private let mut amd64_device_space: ClaimCell(Amd64DeviceSpace);
 // One for each window that was mapped, in the order of the description.
 private let mut amd64_ecam: [BootOnce(Amd64EcamWindow); BOOT_PCI_WINDOWS_MAX];
@@ -75,10 +91,29 @@ fn amd64_device_directory(image_base: usize, load_physical: usize) -> u64 {
     }
 }
 
+// Each argument is the whole device space.
 fn amd64_devices_attach(phase: borrow BootPhase[boot],
+                        words: sink RegionBytes, halves: sink RegionBytes,
                         bytes: sink RegionBytes) -> IoAttach {
-    let RegionBytes::Assumed(window) = bytes else {};
-    return io_handle_attach(&amd64_device_registers, window);
+    let RegionBytes::Assumed(word_window) = words else {};
+    let RegionBytes::Assumed(half_window) = halves else {};
+    let RegionBytes::Assumed(byte_window) = bytes else {};
+    // All three are attached, whatever each answers: a window is linear.
+    let mut attached: bool = true;
+    match io_handle_attach(&amd64_device_registers, word_window) {
+        IoAttach::TooSmall => { attached = false; }
+        IoAttach::Attached => {}
+    }
+    match io_handle_attach(&amd64_device_half_registers, half_window) {
+        IoAttach::TooSmall => { attached = false; }
+        IoAttach::Attached => {}
+    }
+    match io_handle_attach(&amd64_device_byte_registers, byte_window) {
+        IoAttach::TooSmall => { attached = false; }
+        IoAttach::Attached => {}
+    }
+    if (attached == false) { return IoAttach::TooSmall; }
+    return IoAttach::Attached;
 }
 
 private fn amd64_device_word_read(offset: usize) -> u32 {
@@ -93,6 +128,28 @@ private fn amd64_device_word_write(offset: usize, value: u32) {
     let index: usize = offset / 4;
     if ((offset & 3) != 0 || index >= AMD64_DEVICE_WORDS) { return; }
     amd64_device_registers.words[index] = value;
+}
+
+private fn amd64_device_half_read(offset: usize) -> u16 {
+    let index: usize = offset / 2;
+    if ((offset & 1) != 0 || index >= AMD64_DEVICE_HALVES) { return 0xFFFF; }
+    return amd64_device_half_registers.halves[index];
+}
+
+private fn amd64_device_half_write(offset: usize, value: u16) {
+    let index: usize = offset / 2;
+    if ((offset & 1) != 0 || index >= AMD64_DEVICE_HALVES) { return; }
+    amd64_device_half_registers.halves[index] = value;
+}
+
+private fn amd64_device_byte_read(offset: usize) -> u8 {
+    if (offset >= AMD64_DEVICE_BYTE_REGISTERS) { return 0xFF; }
+    return amd64_device_byte_registers.bytes[offset];
+}
+
+private fn amd64_device_byte_write(offset: usize, value: u8) {
+    if (offset >= AMD64_DEVICE_BYTE_REGISTERS) { return; }
+    amd64_device_byte_registers.bytes[offset] = value;
 }
 
 // The address of a mapping that was made, and a report where there is none.
@@ -275,27 +332,22 @@ fn platform_device_write32(address: usize, value: u32) {
     amd64_device_word_write(address - (AMD64_DEVICE_SPACE as usize), value);
 }
 
-// The narrow accesses that device_mmio.tkb declares. Delete these four, and
-// their --external-entry, with the driver that gives them real ones.
-private fn amd64_refuse_narrow() {
-    com1_print(bs"takibi amd64: cannot do a narrow device access\r\n");
-    amd64_halt();
-}
-
 fn platform_device_read8(address: usize) -> u8 {
-    amd64_refuse_narrow();
-    return 0xFF;
+    if (address < (AMD64_DEVICE_SPACE as usize)) { return 0xFF; }
+    return amd64_device_byte_read(address - (AMD64_DEVICE_SPACE as usize));
 }
 
 fn platform_device_write8(address: usize, value: u8) {
-    amd64_refuse_narrow();
+    if (address < (AMD64_DEVICE_SPACE as usize)) { return; }
+    amd64_device_byte_write(address - (AMD64_DEVICE_SPACE as usize), value);
 }
 
 fn platform_device_read16(address: usize) -> u16 {
-    amd64_refuse_narrow();
-    return 0xFFFF;
+    if (address < (AMD64_DEVICE_SPACE as usize)) { return 0xFFFF; }
+    return amd64_device_half_read(address - (AMD64_DEVICE_SPACE as usize));
 }
 
 fn platform_device_write16(address: usize, value: u16) {
-    amd64_refuse_narrow();
+    if (address < (AMD64_DEVICE_SPACE as usize)) { return; }
+    amd64_device_half_write(address - (AMD64_DEVICE_SPACE as usize), value);
 }

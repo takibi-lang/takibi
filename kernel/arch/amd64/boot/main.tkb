@@ -174,11 +174,20 @@ fn amd64_attach_lapic(phase: borrow BootPhase[boot]) {
 fn amd64_attach_devices(phase: borrow BootPhase[boot]) {
     // The device space, which amd64_build_tables linked and where only
     // device registers are mapped.
-    let window: RegionBytes = unsafe {
+    // One window for each width of access (devices.tkb).
+    let words: RegionBytes = unsafe {
         region_bytes_assume(AMD64_DEVICE_SPACE as usize,
                             AMD64_DEVICE_SPACE_BYTES)
     };
-    match amd64_devices_attach(phase, window) {
+    let halves: RegionBytes = unsafe {
+        region_bytes_assume(AMD64_DEVICE_SPACE as usize,
+                            AMD64_DEVICE_SPACE_BYTES)
+    };
+    let bytes: RegionBytes = unsafe {
+        region_bytes_assume(AMD64_DEVICE_SPACE as usize,
+                            AMD64_DEVICE_SPACE_BYTES)
+    };
+    match amd64_devices_attach(phase, words, halves, bytes) {
         IoAttach::TooSmall => { amd64_refuse(bs"the device space"); }
         IoAttach::Attached => {}
     }

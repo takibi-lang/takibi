@@ -4,8 +4,9 @@ compile that bypasses KERNEL_COMPILE_FLAGS, one that respells a shared flag
 beside it, a flags variable that respells one, and a kernel-compiling script
 that spells its own flags, and an opt-out of a strict default (#1027) in
 a kernel recipe, flags variable or unlisted script are each refused; an
-x86_64 kernel compile without confinement or without the execution model
-(#2671) is refused, also through a flags variable; the EL0 define and a
+x86_64 kernel compile without confinement, without the execution model
+(#2671) or without the allowed callers (#2673) is refused, also through a
+flags variable; the EL0 define and a
 prerequisite line are not invocations; each raw-dereference ratchet line of
 the real Makefile removed, made harmless or pointed at another object, and
 each of its prerequisites removed, is refused (#2784); a check run on an
@@ -37,6 +38,7 @@ OPT_OUT = ("\nplanted.o: kernel/kernel/main.tkb\n"
 OPT_OUT_VAR = "\nKERNEL_PLANTED_FLAGS := $(KERNEL_QEMU_COMPILE_FLAGS) --no-frame-pointers\n"
 AMD64 = ("\nplanted.o: kernel/arch/amd64/boot/main.tkb\n"
          "\t$(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) {} -o $@\n")
+CALLERS = "--kernel-allowed-callers scripts/allowed_callers.tsv"
 AMD64_VAR = ("\nKERNEL_PLANTED_FLAGS := $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE)\n"
              "planted.o: kernel/arch/amd64/boot/main.tkb\n"
              "\t$(TAKIBI) $< $(KERNEL_PLANTED_FLAGS) -o $@\n")
@@ -140,13 +142,19 @@ def main():
         "an opt-out in a kernel flags variable is refused": (True, makefile + OPT_OUT_VAR, scripts),
         "an opt-out in an unlisted kernel script is refused": (True, makefile, unlisted),
         "an x86_64 kernel compile without confinement is refused":
-            (True, makefile + AMD64.format("$(KERNEL_EXECUTION_MODEL)"), scripts),
+            (True, makefile + AMD64.format(
+                "$(KERNEL_EXECUTION_MODEL) " + CALLERS), scripts),
         "an x86_64 kernel compile without the execution model is refused":
-            (True, makefile + AMD64.format("$(KERNEL_RAW_CONFINE)"), scripts),
-        "the same through a flags variable is refused": (True, makefile + AMD64_VAR, scripts),
-        "an x86_64 kernel compile with both is accepted":
-            (False, makefile + AMD64.format(
+            (True, makefile + AMD64.format(
+                "$(KERNEL_RAW_CONFINE) " + CALLERS), scripts),
+        "an x86_64 kernel compile without the allowed callers is refused":
+            (True, makefile + AMD64.format(
                 "$(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL)"), scripts),
+        "the same through a flags variable is refused": (True, makefile + AMD64_VAR, scripts),
+        "an x86_64 kernel compile with all three is accepted":
+            (False, makefile + AMD64.format(
+                "$(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) " + CALLERS),
+             scripts),
         "the EL0 define is exempt": (False, exempt_el0, scripts),
         "a prerequisite line is not an invocation": (False, makefile + PREREQ, scripts),
         "the real Makefile and scripts are accepted": (False, makefile, scripts),

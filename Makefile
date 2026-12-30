@@ -4352,9 +4352,8 @@ KERNEL_UNUSED_CHECKED_AMD64 := \
 # files by scripts/buildcheck_kernel_asm_entries.py.
 KERNEL_AMD64_ASM_ENTRIES := amd64_boot_main
 # The narrow device accesses that kernel/lib/device_mmio.tkb asks every
-# platform for and that nothing in the image calls yet (GitHub issue #2701):
-# they stop the machine (boot/devices.tkb). Not in the list above, since no
-# assembly names them.
+# platform for (GitHub issues #2701, #2673) and that nothing in the image calls
+# yet. Not in the list above, since no assembly names them.
 KERNEL_AMD64_NARROW_ENTRIES := platform_device_read8 platform_device_write8 \
 	platform_device_read16 platform_device_write16
 KERNEL_AMD64_UNUSED_CHECK = \
@@ -4364,8 +4363,8 @@ KERNEL_AMD64_UNUSED_CHECK = \
 $(KERNEL_AMD64_BUILD_DIR):
 	mkdir -p $@
 
-$(KERNEL_AMD64_BOOT_O): $(AMD64_BOOT_DIR)/main.tkb $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) kernel/RAW_MINT_FILES kernel/EXECUTION_MODEL scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/call_graph_table.py | $(KERNEL_AMD64_BUILD_DIR)
-	$(NICE_HEAVY) $(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_AMD64_UNUSED_CHECK) --facts $@.facts --require-ir -o $@
+$(KERNEL_AMD64_BOOT_O): $(AMD64_BOOT_DIR)/main.tkb $(TAKIBI) scripts/allowed_callers.tsv $(KERNEL_RAW_DEREF_DEPS) kernel/RAW_MINT_FILES kernel/EXECUTION_MODEL scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/call_graph_table.py | $(KERNEL_AMD64_BUILD_DIR)
+	$(NICE_HEAVY) $(TAKIBI) $< $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_AMD64_UNUSED_CHECK) --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts --require-ir -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py amd64 $@.facts/deps.d
 	python3 scripts/buildcheck_frame_size.py $@

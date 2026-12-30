@@ -13,7 +13,9 @@ boot image (#2671) in KERNEL_AMD64_COMPILE_FLAGS. This check refuses:
   through a KERNEL_*_FLAGS variable defined from one;
 - such an invocation for x86_64, once its KERNEL_* variables are expanded,
   without --confine-raw-authority or --require-execution-model (reviewed
-  decision on #637, 2026-12-27: the AMD64 boot image is built with both);
+  decision on #637, 2026-12-27: the AMD64 boot image is built with both), or
+  without --kernel-allowed-callers (GitHub issue #2673: it is the compile
+  that holds the platform's device accesses to device_mmio.tkb);
 - such an invocation that spells one of the shared flags itself, which is
   how a second, drifting copy starts;
 - a script the Makefile runs with $(KERNELBUILD_CHECK_ARGS) (it compiles
@@ -54,7 +56,8 @@ PLATFORM_VARS = ("$(KERNEL_QEMU_COMPILE_FLAGS)", "$(KERNEL_RPI5_COMPILE_FLAGS)",
                  "$(KERNEL_AMD64_COMPILE_FLAGS)")
 # What an x86_64 kernel compile must carry, after its variables are expanded.
 AMD64_TARGET_RE = re.compile(r"--target[\s=]+x86_64")
-AMD64_REQUIRED = ("--confine-raw-authority", "--require-execution-model")
+AMD64_REQUIRED = ("--confine-raw-authority", "--require-execution-model",
+                  "--kernel-allowed-callers")
 SHARED_FLAGS = ("--target", "--cpu", "--regions", "--device-semantics-file",
                 "$(KERNEL_DEVICE_SEMANTICS)")
 OPT_OUTS = ("--allow-trap", "--no-frame-pointers", "--no-function-sections",
