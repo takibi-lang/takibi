@@ -54,7 +54,7 @@ linear struct RetiredStack[anchor: usize] {
 fn kernel_stack_arena_lock() -> SpinLockGuard[&kernel_stack_arena]
         !{no_handler_lock, acquires_lock_30_stack_arena} {
     static_assert(KERNEL_ACTIVE_CORES >= 1,
-                  "the only global here is a lock word, so no core count is assumed");
+                  "the globals here are a lock word and two atomic counts, so no core count is assumed");
     let held = spinlock_acquire(&kernel_stack_arena);
     return held;
 }

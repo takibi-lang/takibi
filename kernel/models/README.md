@@ -191,6 +191,7 @@ The kernel state behind the model, checked against the compiled kernels
 | `scheduled_process_alloc_finish` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `3da7095ef351` |
 | `scheduled_process_alloc_unpublished` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `6238be707268` |
 | `scheduled_process_reap_remove_record` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `a8e2011723f4` |
+| `scheduled_process_retired_stack_take` | `state`, `wait`, `sig`, `target` | irrelevant to `NoLostWakeup`: it zeroes the record that only held a listed stack (#2738), which stands for no process of the model | `000000000000` |
 | `process_signal_state_reset` | `sig` | irrelevant to `NoSleepWithSignal`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `c7e11b067440` |
 | `thread_group_hold` | `sig` | irrelevant to `NoSleepWithSignal`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `2fe1fa8e43a3` |
 | `kernel_process_clone_begin` | `state`, `current`, `sig` | irrelevant to `NoLostWakeup`: it creates a child outside the processes `Init` starts with and hands it the core, from a caller in its clone syscall and not in wait4 | `0d171c03f4eb` |
@@ -449,6 +450,7 @@ These write that state and perform no action of the model:
 | `scheduled_process_alloc_finish` | `state`, `owner` | irrelevant to `StackSafety`: it creates, rolls back or removes a record that no core runs and no stack owner names, outside the processes `Init` starts with | `3da7095ef351` |
 | `scheduled_process_alloc_abandon` | `state`, `owner` | irrelevant to `StackSafety`: it creates, rolls back or removes a record that no core runs and no stack owner names, outside the processes `Init` starts with | `7493fdbf8bd2` |
 | `scheduled_process_reap_remove_record` | `state`, `owner` | irrelevant to `StackSafety`: it removes a record already taken for its reap (`Wait4Reap`), which no model action reads | `a8e2011723f4` |
+| `scheduled_process_retired_stack_take` | `state`, `owner` | irrelevant to `StackSafety`: it zeroes the record that only held a listed stack (#2738), which stands for no process of the model | `000000000000` |
 | `scheduled_process_alloc_boot_thread` | `state`, `owner` | irrelevant to `StackSafety`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `adcd39408830` |
 | `kernel_process_init_publish` | `state`, `owner` | irrelevant to `StackSafety`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `4222a0700063` |
 | `kernel_process_boot_handoff` | `state`, `current`, `stands`, `owner` | irrelevant to `StackSafety`: boot or the reset between workloads, before peers dispatch, and the model starts at `Init` | `1e984858b048` |
@@ -679,6 +681,7 @@ The kernel state behind the model, checked against the compiled kernels
 | `scheduled_process_alloc_finish` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `3da7095ef351` |
 | `scheduled_process_alloc_unpublished` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `6238be707268` |
 | `scheduled_process_reap_remove_record` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `a8e2011723f4` |
+| `scheduled_process_retired_stack_take` | `state`, `home`, `list`, `due` | irrelevant to `ListsMatchBlocked`: it zeroes the record that only held a listed stack (#2738), which stands for no process of the model | `000000000000` |
 | `kernel_process_reap_claim` | `state` | irrelevant to `ListsMatchBlocked`: it takes an exited record, which is on no list | `880876847af0` |
 | `kernel_process_child_exit` | `state` | irrelevant to `ListsMatchBlocked`: the exiting process and a parent Blocked in wait4 are on no list | `65ece652b38f` |
 | `kernel_process_schedule_reserved` | `state` | irrelevant to `ListsMatchBlocked`: it moves a process between Running and Ready, neither of which is on a list | `9653a79b6d14` |
@@ -1912,6 +1915,7 @@ The kernel state behind the model, checked against the compiled kernels
 | `scheduled_process_alloc_finish` | `st`, `marked`, `woken` | irrelevant to `Alone`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `3da7095ef351` |
 | `scheduled_process_alloc_unpublished` | `st`, `marked`, `woken` | irrelevant to `Alone`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `6238be707268` |
 | `scheduled_process_reap_remove_record` | `st`, `marked`, `woken` | irrelevant to `Alone`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `a8e2011723f4` |
+| `scheduled_process_retired_stack_take` | `st`, `marked`, `woken` | irrelevant to `Alone`: it zeroes the record that only held a listed stack (#2738), which stands for no process of the model | `000000000000` |
 | `process_signal_state_reset` | `marked` | irrelevant to `MarkedOk`: it creates, rolls back or removes a record that no core runs, outside the processes `Init` starts with | `c7e11b067440` |
 | `thread_group_hold` | `members`, `ending` | irrelevant to `Alone`: it sets up the group of a process that has one thread, before any other names it | `2fe1fa8e43a3` |
 | `kernel_process_block_current` | `st` | irrelevant to `Alone`: it moves a live thread between Ready, Running and Blocked, which the model holds as one state | `dec7046a3f5e` |

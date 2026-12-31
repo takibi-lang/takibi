@@ -73,13 +73,5 @@ flush	kernel/mm/asid.tkb:asid_rollover	mmu_tlb_invalidate_all	kernel/platform/rp
 # The landing of a close park, which runs under the mask that close_depart_idle
 # comes back with. Seen since GitHub issue #2740; no place here is new. GitHub
 # issue #2738 removes them with the same rows of the ordinary park above.
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/process.tkb:kernel_process_task_mutex_park_reserved	TrialCloseLanding
-flush	kernel/kernel/process.tkb:scheduled_process_park_stack_run	mmu_process_stack_release	kernel/kernel/syscall.tkb:syscall_finish_inode_retirement	TrialCloseLanding
-flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_task_mutex_park_reserved	TrialCloseLanding
-flush	kernel/mm/address_space.tkb:address_space_leaf_table_flush_batch	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:syscall_finish_inode_retirement	TrialCloseLanding
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/process.tkb:kernel_process_task_mutex_park_reserved	TrialCloseLanding
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_pte_clear	kernel/kernel/syscall.tkb:syscall_finish_inode_retirement	TrialCloseLanding
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/process.tkb:kernel_process_task_mutex_park_reserved	TrialCloseLanding
-flush	kernel/mm/address_space.tkb:address_space_release_user_mappings	mmu_tlb_invalidate_asid	kernel/kernel/syscall.tkb:syscall_finish_inode_retirement	TrialCloseLanding
 flush	kernel/mm/asid.tkb:asid_rollover	mmu_tlb_invalidate_all	kernel/kernel/process.tkb:kernel_process_task_mutex_park_reserved	TrialCloseLanding
 flush	kernel/mm/asid.tkb:asid_rollover	mmu_tlb_invalidate_all	kernel/kernel/syscall.tkb:syscall_finish_inode_retirement	TrialCloseLanding
