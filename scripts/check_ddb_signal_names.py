@@ -16,6 +16,9 @@ A signal the kernel accepts and does not name would print as a bare hex
 remainder where a word should be, which is the opacity the rendering exists
 to remove, reintroduced silently and only visible to whoever is mid-stall.
 
+The three signals above 31 that kill accepts, 32 to 34 (GitHub issue #2602),
+are a C library's own and have no name in Linux. They are in the remainder.
+
 The word is DERIVED, not merely present: each number must be spelled with
 its Linux name (the ABI table below). That is what makes this a check
 rather than a count -- a word beside the wrong number fails, and so does an
@@ -51,6 +54,8 @@ LINUX_NAMES = {
     20: "tstp", 21: "ttin", 22: "ttou", 23: "urg", 24: "xcpu", 25: "xfsz",
     26: "vtalrm", 27: "prof", 28: "winch", 29: "io", 30: "pwr", 31: "sys",
 }
+# GitHub issue #2602: numbers that Linux gives no name.
+UNNAMED = {32, 33, 34}
 
 
 def accepted(text: str) -> set[int]:
@@ -68,7 +73,7 @@ def accepted(text: str) -> set[int]:
             "kill_signal_accepted is no longer one refusing arm and a "
             "`signum <= N` default; the accepted set cannot be derived")
     numbers = {int(n) for n in refused.group(1).split("|")}
-    return set(range(1, int(bound.group(1)) + 1)) - numbers
+    return set(range(1, int(bound.group(1)) + 1)) - numbers - UNNAMED
 
 
 def vocabulary(text: str) -> tuple[int, int, dict[int, str], str]:

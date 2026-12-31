@@ -2035,7 +2035,7 @@ private fn ddb_render_fds(stopped: borrow MachineStopped[&kernel_world_stop]) {
 
 // GitHub issue #629: kill accepts every standard signal 1..31 but the job
 // control ones, so the view names all 31 by their Linux names, in number
-// order. The DDB_SIGNAL_ constants are what scripts/kernel_state.gdb reads
+// order. The C library's own 32 to 34 have none, and print as hex (#2602). The DDB_SIGNAL_ constants are what scripts/kernel_state.gdb reads
 // from the debug metadata to spell the same words; the match below spells
 // them for DDB. scripts/check_ddb_signal_names.py holds the two, and both to
 // the Linux numbers, in step.

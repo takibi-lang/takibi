@@ -29,6 +29,13 @@ struct ProcessTimePart {
     cpu_system_ticks: usize;
     cpu_children_user_ticks: usize;
     cpu_children_system_ticks: usize;
+    // GitHub issue #2603: how long it has been a CPU's current, in ticks of
+    // the counter, and when it became that, 0 while it is not. Not sampled,
+    // as Linux's sum_exec_runtime. The leader keeps that of the threads that
+    // have ended apart, since its own clock does not have it.
+    cpu_run_time: u64;
+    cpu_run_since: u64;
+    cpu_run_ended: u64;
     // GitHub issue #1172: setitimer's ITIMER_REAL. itimer_real_due is the
     // absolute generic-counter time of the next SIGALRM, 0 while disarmed;
     // the interval is kept in ticks for the rearm and in microseconds for
@@ -92,6 +99,14 @@ inline fn process_children_cpu_time_locked(
     return time;
 }
 
+// How long the thread has run until now. Whoever has the part had the guard.
+fn process_time_run_time(part: borrow &ProcessTimePart) -> u64 {
+    if (part.cpu_run_since == 0) { return part.cpu_run_time; }
+    let now: u64 = counter_read();
+    if (now <= part.cpu_run_since) { return part.cpu_run_time; }
+    return part.cpu_run_time + (now - part.cpu_run_since);
+}
+
 // The part as a zeroed record has it, for a record that is removed in this
 // hold.
 fn process_time_reset(
@@ -101,6 +116,9 @@ fn process_time_reset(
     cell.part.cpu_system_ticks = 0;
     cell.part.cpu_children_user_ticks = 0;
     cell.part.cpu_children_system_ticks = 0;
+    cell.part.cpu_run_time = 0;
+    cell.part.cpu_run_since = 0;
+    cell.part.cpu_run_ended = 0;
     cell.part.itimer_real_due = 0;
     cell.part.itimer_real_interval_ticks = 0;
     cell.part.itimer_real_interval_us = 0;

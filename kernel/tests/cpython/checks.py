@@ -7,6 +7,7 @@ of them passed. Work that the kernel does not serve yet (sockets, epoll) is
 absent: it joins with the change that makes it work.
 """
 
+import ctypes
 import fcntl
 import glob
 import mmap
@@ -137,12 +138,76 @@ def file_locks():
     assert pathlib.Path(path).read_text() == "30"
 
 
+def growing_memory():
+    data = bytearray(b"ab" * 100000)
+    for _ in range(20):
+        data += b"x" * 100000
+    child_pid = os.fork()
+    if child_pid == 0:
+        data += b"y" * 3000000
+        os._exit(data[:2] != b"ab" or data.count(b"x") != 2000000)
+    assert os.waitpid(child_pid, 0)[1] == 0
+    assert (data[:2], len(data), data.count(b"y")) == (b"ab", 2200000, 0)
+
+
+def cpu_clocks():
+    thread_start, process_start = time.thread_time(), time.process_time()
+    time.sleep(0.3)
+    assert time.thread_time() - thread_start < 0.2
+
+    def spin():
+        end = time.thread_time() + 0.3
+        while time.thread_time() < end:
+            pass
+    main_start = time.thread_time()
+    thread = threading.Thread(target=spin)
+    thread.start()
+    thread.join()
+    assert time.thread_time() - main_start < 0.2
+    assert time.process_time() - process_start >= 0.3
+    assert time.clock_gettime(time.pthread_getcpuclockid(threading.get_ident())) > 0
+
+
+def all_threads_drop_root():
+    # Before every check that starts a thread: under qemu-aarch64 user mode, the
+    # reference, a thread of a fork's child may hang once its parent had one.
+    child_pid = os.fork()
+    if child_pid == 0:
+        seen, ready, dropped = [], threading.Event(), threading.Event()
+
+        def look():
+            ready.set()
+            dropped.wait()
+            seen.append(os.getresuid())
+        thread = threading.Thread(target=look)
+        thread.start()
+        ready.wait()
+        os.setgid(3)
+        os.setuid(1)
+        dropped.set()
+        thread.join()
+        os._exit(seen != [(1, 1, 1)] or os.getresuid() != (1, 1, 1) or os.getgid() != 3)
+    assert os.waitpid(child_pid, 0)[1] == 0
+
+
+def cancelled_thread():
+    libc = ctypes.CDLL(None)
+    handle, result = ctypes.c_ulong(), ctypes.c_long()
+    pause = ctypes.cast(libc.pause, ctypes.c_void_p)
+    assert libc.pthread_create(ctypes.byref(handle), None, pause, None) == 0
+    time.sleep(0.1)
+    assert libc.pthread_cancel(handle) == 0
+    assert libc.pthread_join(handle, ctypes.byref(result)) == 0
+    assert result.value == -1
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
-CHECKS = (files, map_file, child, no_child, broken_pipe, threads, thread_children,
-          signals, database, file_locks, randomness)
+CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root, threads,
+          thread_children, signals, database, file_locks, growing_memory, cpu_clocks,
+          cancelled_thread, randomness)
 
 
 def main():

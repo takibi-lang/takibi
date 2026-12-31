@@ -121,9 +121,9 @@ def main() -> int:
 
     # kill(2) widened past what the view names.
     failures += case(
-        "kill accepting real-time signals",
-        edit(SYSCALL, "_ => { return signum <= 31; }",
-             "_ => { return signum <= 33; }"),
+        "kill accepting more real-time signals",
+        edit(SYSCALL, "_ => { return signum <= 34; }",
+             "_ => { return signum <= 35; }"),
         "renderer names only 1..31")
 
     # A remainder mask one bit short prints that signal twice; one bit over

@@ -2268,6 +2268,77 @@ private fn maps_probe_child(child: usize, status: usize) {
     fail_if(src_loc(), (payload_read_u64(base, 0) & 0xFFFFFF7F) != status);
 }
 
+const MREMAP_SYSCALL: usize = 216;
+const MREMAP_MAY_MOVE: usize = 1;
+
+private fn maps_probe_remap(address: usize, old: usize, new: usize, flags: usize) -> usize {
+    return unsafe { svc5(MREMAP_SYSCALL, address, old * MAPS_PAGE, new * MAPS_PAGE, flags, 0) };
+}
+
+// Whether `count` pages at `address` hold what maps_probe_fill put there.
+private fn maps_probe_filled(address: usize, count: usize) -> bool {
+    let base: *u8 = unsafe { address as *u8 };
+    for page: usize in 0..<count {
+        if (payload_read_u64(base, page * MAPS_PAGE + 8) != 0x26190 + page) { return false; }
+    }
+    return true;
+}
+
+// #2619: mremap, inside a reservation, so that no other map is next to it.
+fn maps_probe_remaps() {
+    let around: usize = shared_probe_mmap(16 * MAPS_PAGE, 0, MAP_PRIVATE_ANONYMOUS);
+    fail_if(src_loc(), around >= 0xFFFFFFFFFFFFF000);
+    let own: usize = around + MAPS_PAGE;
+    fail_if(src_loc(), unsafe { svc5(MPROTECT_SYSCALL, own, 8 * MAPS_PAGE, PROT_READ_WRITE, 0, 0) } != 0);
+    let base: *u8 = unsafe { own as *u8 };
+    for page: usize in 0..<8 { payload_write_u64(base, page * MAPS_PAGE + 8, 0x26190 + page); }
+
+    // Shrunk, and grown where it is into what it gave up, now zeros.
+    fail_if(src_loc(), maps_probe_remap(own, 8, 4, 0) != own);
+    fail_if(src_loc(), maps_probe_allows(own + 4 * MAPS_PAGE, false));
+    fail_if(src_loc(), maps_probe_remap(own, 4, 4, 0) != own);
+    fail_if(src_loc(), maps_probe_remap(own, 4, 8, 0) != own);
+    fail_if(src_loc(), maps_probe_filled(own, 4) == false);
+    fail_if(src_loc(), payload_read_u64(base, 4 * MAPS_PAGE + 8) != 0);
+
+    // The reservation is above it: no room, unless it may move. A child does
+    // it to its own copy first.
+    fail_if(src_loc(), maps_probe_remap(own, 8, 32, 0) != ENOMEM_RC);
+    let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let moved: usize = maps_probe_remap(own, 8, 32, MREMAP_MAY_MOVE);
+        let mut wrong: usize = (maps_probe_filled(moved, 4) == false) as usize;
+        payload_write_u64(unsafe { moved as *u8 }, 8, 0);
+        wrong = wrong + (maps_probe_allows(own, false) as usize);
+        svc5_plain(93, wrong, 0, 0, 0, 0);
+    }
+    maps_probe_child(child, 0);
+    fail_if(src_loc(), maps_probe_filled(own, 4) == false);
+    let moved: usize = maps_probe_remap(own, 8, 32, MREMAP_MAY_MOVE);
+    fail_if(src_loc(), moved >= 0xFFFFFFFFFFFFF000 || moved == own);
+    fail_if(src_loc(), maps_probe_allows(own, false) || maps_probe_allows(own + 7 * MAPS_PAGE, false));
+    let there: *u8 = unsafe { moved as *u8 };
+    fail_if(src_loc(), maps_probe_filled(moved, 4) == false);
+    fail_if(src_loc(), payload_read_u64(there, 31 * MAPS_PAGE) != 0);
+    payload_write_u64(there, 31 * MAPS_PAGE, 0x26191);
+
+    // Part of a map leaves the rest, and takes its protection along.
+    fail_if(src_loc(), unsafe { svc5(MPROTECT_SYSCALL, moved, 4 * MAPS_PAGE, PROT_READ_ONLY, 0, 0) } != 0);
+    let part: usize = maps_probe_remap(moved, 2, 3, MREMAP_MAY_MOVE);
+    fail_if(src_loc(), part >= 0xFFFFFFFFFFFFF000 || part == moved);
+    fail_if(src_loc(), maps_probe_filled(part, 2) == false);
+    fail_if(src_loc(), maps_probe_allows(part, true) || maps_probe_allows(moved, false));
+    fail_if(src_loc(), payload_read_u64(there, 3 * MAPS_PAGE + 8) != 0x26193);
+
+    fail_if(src_loc(), maps_probe_remap(moved, 1, 1, 0) != EFAULT_RC);
+    fail_if(src_loc(), maps_probe_remap(part, 3, 3, 2) != EINVAL_RC);
+    fail_if(src_loc(), maps_probe_remap(part, 3, 3, 8) != EINVAL_RC);
+    fail_if(src_loc(), maps_probe_remap(part + 8, 3, 3, 0) != EINVAL_RC);
+    fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, part, 3 * MAPS_PAGE, 0, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, moved, 32 * MAPS_PAGE, 0, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, around, 16 * MAPS_PAGE, 0, 0, 0) } != 0);
+}
+
 fn maps_probe() {
     // A thread's stack: a reservation, and all of it but the first page made
     // usable before anything touches it.
@@ -2345,13 +2416,15 @@ fn maps_probe() {
     fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, elsewhere, 2 * MAPS_PAGE, 0, 0, 0) } != 0);
     fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, own, MAPS_LENGTH, 0, 0, 0) } != 0);
 
+    maps_probe_remaps();
+
     // clock_gettime is the first to touch the stack 256 KiB below.
     let mut here: [u8; 8];
     payload_put_u64(here[0..<8], 0);
     let below: usize = ptr_of(here as *u8, 0) - 0x40000;
     fail_if(src_loc(), maps_probe_allows(below & ~(7 as usize), true) == false);
     let message: []const u8 =
-        bs"userspace maps: mprotect NONE, R and RW on parts, bytes kept, copies stay private and shared pages shared, a hole ENOMEM, hints and fixed shared mappings, a syscall grows the stack ok\n";
+        bs"userspace maps: mprotect NONE, R and RW on parts, bytes kept, copies stay private and shared pages shared, a hole ENOMEM, hints and fixed shared mappings, mremap shrinks, grows in place and moves, a syscall grows the stack ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 
@@ -2393,7 +2466,11 @@ const SI_TKILL: usize = 0xFFFFFFFA;
 const THREAD_BROKEN_PIPE: usize = 8;
 const THREAD_SIGNAL_WAITS: usize = 9;
 const THREAD_IGNORED: usize = 10;
+const THREAD_SPIN: usize = 11;
+const THREAD_PAUSE: usize = 12;
+const SIGUSR2: usize = 12;
 const SIGPIPE: usize = 13;
+const SIGSYNCCALL: usize = 34;
 
 private inline fn thread_word(address: usize) -> usize {
     return payload_read_u64(unsafe { address as *u8 }, 0) & 0xFFFFFFFF;
@@ -2484,6 +2561,10 @@ fn thread_probe_run(block: usize) -> usize {
         thread_put(block, THREAD_RESULT, 1);
         while (thread_word(word) == 0) { unsafe { svc5(FUTEX_SYSCALL, word, FUTEX_WAIT_PRIVATE, 0, 0, 0) }; }
         el0_sigmask_set(1, set[0..<8]);
+    } else if (operation == THREAD_PAUSE) {
+        thread_put(block, THREAD_RESULT, unsafe { svc5(73, 0, 0, 0, 0, 0) });
+    } else if (operation == THREAD_SPIN) {
+        clock_probe_spin(CLOCK_PROBE_SPIN_NS);
     } else if (operation == THREAD_NAME) {
         thread_put(block, THREAD_RESULT, unsafe { svc5(167, 16, block + 80, 0, 0, 0) });
         thread_put(block, 104, unsafe { svc5(167, 15, block + 72, 0, 0, 0) });
@@ -2688,6 +2769,25 @@ fn thread_signal_probe() {
     fail_if(src_loc(), thread_get(shared, 0) != 0 || thread_get(shared + THREAD_BLOCK, 0) != 1);
     fail_if(src_loc(), thread_get(shared + THREAD_BLOCK, 16) != SI_TKILL ||
                        thread_get(shared + THREAD_BLOCK, 24) != my_pid);
+    // 34 is musl's, for a function that every thread is to run (#2602).
+    fail_if(src_loc(), svc5_buffer(134, SIGSYNCCALL, action[0..<32], 0, 8, 0) != 0);
+    let third: usize = thread_probe_start(shared, 2, THREAD_WAIT);
+    fail_if(src_loc(), svc5_plain(130, third, SIGSYNCCALL, 0, 0, 0) != 0);
+    while (thread_word(shared + THREAD_TID_WORDS + 16) != 0) {
+        thread_nap(1);
+        unsafe { svc5(FUTEX_SYSCALL, word, FUTEX_WAKE_PRIVATE, 1, 0, 0) };
+    }
+    fail_if(src_loc(), thread_get(shared + 2 * THREAD_BLOCK, 0) != 1 ||
+                       thread_get(shared + 2 * THREAD_BLOCK, 8) != SIGSYNCCALL);
+    // A handler that a thread gets while it is in pause ends the pause, as
+    // musl's pthread_cancel needs (#2602).
+    let paused: usize = thread_probe_start(shared, 3, THREAD_PAUSE);
+    thread_nap(60);
+    fail_if(src_loc(), svc5_buffer(134, SIGUSR2, action[0..<32], 0, 8, 0) != 0);
+    fail_if(src_loc(), svc5_plain(130, paused, SIGUSR2, 0, 0, 0) != 0);
+    thread_probe_join(shared, 3);
+    fail_if(src_loc(), thread_get(shared + 3 * THREAD_BLOCK, THREAD_RESULT) != EINTR_RC ||
+                       thread_get(shared + 3 * THREAD_BLOCK, 0) != 1);
     // The end of a timed futex wait is not that of the next wait.
     thread_put(shared, THREAD_RESULT, THREAD_COUNT);
     let waiter: usize = thread_probe_start(shared, 0, THREAD_SIGNAL_WAITS);
@@ -2733,13 +2833,22 @@ fn thread_signal_probe() {
     fail_if(src_loc(), thread_get(shared, 80) != 0x742D6962696B6174);
     fail_if(src_loc(), unsafe { svc5(167, 16, 0, 0, 0, 0) } != EFAULT_RC);
 
+    // #2603: what a thread has used stays in the process's clock.
+    let process_before: usize = realtime_probe_read_ns(CLOCK_PROBE_PROCESS);
+    let own_before: usize = realtime_probe_read_ns(CLOCK_PROBE_THREAD);
+    thread_probe_start(shared, 0, THREAD_SPIN);
+    thread_probe_join(shared, 0);
+    let own_used: usize = realtime_probe_read_ns(CLOCK_PROBE_THREAD) - own_before;
+    let process_used: usize = realtime_probe_read_ns(CLOCK_PROBE_PROCESS) - process_before;
+    fail_if(src_loc(), process_used < own_used + CLOCK_PROBE_SPIN_NS);
+
     // GLOBAL, PRIVATE_EXPEDITED and its registration.
     fail_if(src_loc(), (svc5_plain(283, 0, 0, 0, 0, 0) & 25) != 25);
     fail_if(src_loc(), svc5_plain(283, 16, 0, 0, 0, 0) != 0 || svc5_plain(283, 8, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(283, 3, 0, 0, 0, 0) != EINVAL_RC);
     fail_if(src_loc(), unsafe { svc5(MUNMAP_SYSCALL, shared, THREAD_AREA, 0, 0, 0) } != 0);
     let message: []const u8 =
-        bs"userspace thread signals: tgkill ends one thread's wait with SI_TKILL, a timed futex wait leaves no deadline, SIGPIPE goes to the thread that wrote, tkill ESRCH and EINVAL, names of 15 bytes for each thread, membarrier ok\n";
+        bs"userspace thread signals: tgkill ends one thread's wait with SI_TKILL, signal 34 too, a handler set during a pause runs, a timed futex wait leaves no deadline, SIGPIPE goes to the thread that wrote, tkill ESRCH and EINVAL, names of 15 bytes for each thread, the CPU time of an ended one kept, membarrier ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 
@@ -2817,6 +2926,22 @@ const CLOCK_GETTIME_SYSCALL: usize = 113;
 const REALTIME_PROBE_SLEEP_NS: usize = 20000000;
 const REALTIME_PROBE_MIN_NS: usize = 10000000;
 
+const CLOCK_PROBE_PROCESS: usize = 2;
+const CLOCK_PROBE_THREAD: usize = 3;
+const CLOCK_PROBE_SPIN_NS: usize = 5000000;
+
+// Uses the CPU for `ns` of this thread's clock.
+private fn clock_probe_spin(ns: usize) {
+    let before: usize = realtime_probe_read_ns(CLOCK_PROBE_THREAD);
+    while (realtime_probe_read_ns(CLOCK_PROBE_THREAD) - before < ns) {}
+}
+
+// The clock id that clock_getcpuclockid (kind 2) or pthread_getcpuclockid
+// (kind 6) makes of `id`.
+private fn clock_probe_id(id: usize, kind: usize) -> usize {
+    return ((0xFFFFFFFF - id) * 8 + kind) & 0xFFFFFFFF;
+}
+
 fn realtime_clock_probe_alone() {
     realtime_clock_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
@@ -2839,6 +2964,7 @@ fn realtime_probe_read_ns(clock: usize) -> usize {
 fn realtime_clock_probe() {
     let real_before: usize = realtime_probe_read_ns(0);
     let mono_before: usize = realtime_probe_read_ns(1);
+    let thread_before: usize = realtime_probe_read_ns(CLOCK_PROBE_THREAD);
     fail_if(src_loc(), real_before < 1000000000 * 1000000000);
     let mut request: [u8; 16];
     payload_put_u64(request[0..<8], 0);
@@ -2849,14 +2975,27 @@ fn realtime_clock_probe() {
     let mono_after: usize = realtime_probe_read_ns(1);
     fail_if(src_loc(), real_after < real_before + REALTIME_PROBE_MIN_NS);
     fail_if(src_loc(), mono_after < mono_before + REALTIME_PROBE_MIN_NS);
+    // #2603: a sleep uses no CPU time, and work does.
+    let process_before: usize = realtime_probe_read_ns(CLOCK_PROBE_PROCESS);
+    let me: usize = svc5_plain(178, 0, 0, 0, 0, 0);
+    fail_if(src_loc(), realtime_probe_read_ns(clock_probe_id(me, 6)) - thread_before >=
+                       REALTIME_PROBE_MIN_NS);
+    clock_probe_spin(CLOCK_PROBE_SPIN_NS);
+    fail_if(src_loc(), realtime_probe_read_ns(clock_probe_id(me, 2)) <
+                       process_before + CLOCK_PROBE_SPIN_NS);
     // An unknown clock is EINVAL.
     let mut ts: [u8; 16];
     match payload_clock_output(0x7FFF, ts as []u8) {
         PayloadClockResult::Ready => { fail_halt_at(src_loc()); }
         PayloadClockResult::Failed(code) => { fail_if(src_loc(), code != EINVAL_RC); }
     }
+    // So is the clock of a thread that is not there.
+    match payload_clock_output(clock_probe_id(0x0FFFFFFF, 6), ts as []u8) {
+        PayloadClockResult::Ready => { fail_halt_at(src_loc()); }
+        PayloadClockResult::Failed(code) => { fail_if(src_loc(), code != EINVAL_RC); }
+    }
     let message: []const u8 =
-        bs"userspace clocks: CLOCK_REALTIME and CLOCK_MONOTONIC advance across a 20 ms nanosleep, unknown clock EINVAL ok\n";
+        bs"userspace clocks: CLOCK_REALTIME and CLOCK_MONOTONIC advance across a 20 ms nanosleep, the CPU-time clocks do not and advance with work, unknown clock EINVAL ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 

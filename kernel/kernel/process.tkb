@@ -5589,6 +5589,7 @@ private fn execution_current_publish(guard: borrow ProcessRunGuard[&scheduled_pr
         tag = process_task_mutex_tag_of(execution_state[cpu].current_handle);
     }
     atomic_word_store_relaxed(&execution_observation.current[index], shown);
+    execution_current_clock(guard, cpu, true);
     task_mutex_cpu_owner_publish(index, tag);
 }
 
@@ -5618,14 +5619,34 @@ private fn execution_stack_publish(guard: borrow ProcessRunGuard[&scheduled_proc
     atomic_word_store_relaxed(&execution_observation.stack[index], shown);
 }
 
+// GitHub issue #2603: the time of the current process ends here, or starts.
+private fn execution_current_clock(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cpu: CpuHere, starts: bool) {
+    if (execution_state[cpu].current_live == false ||
+        scheduled_process_handle_matches(execution_state[cpu].current_handle) == false) { return; }
+    let mut current: ProcessHandle = execution_state[cpu].current_handle;
+    // A thread that ends has handed its time over.
+    let ending: bool = scheduled_process_run_live_locked(guard, current).ending;
+    let time: &mut ProcessTimePart = scheduled_process_time_live_locked(guard, current);
+    if (starts) {
+        // A current that is published again goes on.
+        if (ending == false && time.cpu_run_since == 0) { time.cpu_run_since = counter_read(); }
+    } else {
+        time.cpu_run_time = process_time_run_time(time);
+        time.cpu_run_since = 0;
+    }
+}
+
 private fn execution_current_set_handle(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere, handle: ProcessHandle) !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
+    execution_current_clock(guard, cpu, false);
     execution_state[cpu].current_handle = handle;
     execution_current_publish(guard, cpu);
 }
 
 private fn execution_current_set_live(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere, live: bool) !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
+    execution_current_clock(guard, cpu, false);
     execution_state[cpu].current_live = live;
     execution_current_publish(guard, cpu);
 }
@@ -9776,12 +9797,22 @@ private fn kernel_process_block_would_miss(
         // A signal is raised under this lock (#570); one raised inside the
         // window is pending here.
         ProcessWaitReason::Signal => {
-            let wait_set: u64 = scheduled_process_wait_live_locked(guard, from).sigwait_set;
+            let wait_set: u64 = kernel_process_sigwait_set(guard, from);
             let terminating: u64 = (1 << 1) | (1 << 2) | (1 << 14);
             let wanted: u64 = wait_set | (terminating & ~masked);
             return (pending & wanted) != 0;
         }
     }
+}
+
+// The signals that end a thread's Signal wait. rt_sigsuspend and pause wait
+// for one that has a handler, and another thread may have given it one since
+// the wait began, as musl's pthread_cancel does (GitHub issue #2602).
+private fn kernel_process_sigwait_set(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], thread: ProcessHandle) -> u64 {
+    let set: u64 = scheduled_process_wait_live_locked(guard, thread).sigwait_set;
+    if (scheduled_process_run_live_locked(guard, thread).sigwait_suspend == false) { return set; }
+    return set & process_signals_caught(thread_group_signals_locked(guard, thread));
 }
 
 // The selected frame address crosses the dedicated one-word assembly ABI.
@@ -10193,6 +10224,57 @@ fn kernel_process_current_cpu_time(current_authority: borrow ProcessCurrent[curr
     }
     process_run_unlock(guard);
     return time;
+}
+
+must_use variant CpuRunTime { Missing; Ticks(u64); }
+
+// The time that a thread, or all threads of a process, those that ended
+// included, have run (GitHub issue #2603). `id` 0 is the caller. Another
+// thread must be the caller's process's, and another process is named by its
+// pid, as in Linux's pid_for_clock.
+fn kernel_process_run_time(current: borrow ProcessCurrent[process, ProcessState::Running],
+                           id: usize, thread_alone: bool) -> CpuRunTime {
+    let guard = process_run_lock();
+    let mut member: ProcessHandle = process_current_handle(current);
+    let mut found: bool = id == 0;
+    if (id != 0) {
+        match scheduled_process_slot_for_pid_locked(guard, id) {
+            ProcessSlotForPidResult::Missing => {}
+            ProcessSlotForPidResult::Found(slot) => {
+                match scheduled_process_handle_of_slot(guard, slot) {
+                    ProcessHandleOfSlot::Absent => {}
+                    ProcessHandleOfSlot::Live(handle) => {
+                        let mut leader: ProcessHandle = thread_group_leader(guard, handle);
+                        let mut wanted: ProcessHandle = handle;
+                        if (thread_alone) { wanted = thread_group_leader(guard, member); }
+                        found = scheduled_process_same_slot(leader, wanted) &&
+                            scheduled_process_state_of_locked(guard, handle) != ProcessSlotState::Reaping;
+                        member = handle;
+                    }
+                }
+            }
+        }
+    }
+    let mut time: u64 = 0;
+    if (found && thread_alone) {
+        time = process_time_run_time(scheduled_process_time_live_locked(guard, member));
+    } else if (found) {
+        let mut cursor = ThreadGroupStep::At(thread_group_first(guard, member));
+        let mut walking: bool = true;
+        while (walking) {
+            match cursor {
+                ThreadGroupStep::End => { walking = false; }
+                ThreadGroupStep::At(thread) => {
+                    let part: &ProcessTimePart = scheduled_process_time_live_locked(guard, thread);
+                    time = time + process_time_run_time(part) + part.cpu_run_ended;
+                    cursor = thread_group_next(guard, thread);
+                }
+            }
+        }
+    }
+    process_run_unlock(guard);
+    if (found == false) { return CpuRunTime::Missing; }
+    return CpuRunTime::Ticks(time);
 }
 
 fn kernel_process_current_arm_deadline(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], deadline_ticks: u64,
@@ -10694,9 +10776,9 @@ fn signal_default_action(signum: usize) -> SignalDefault {
     }
 }
 
-// True when `signum` names a standard signal; a signal action index is then
+// True when `signum` names a signal with an action; its index is then
 // signum - 1.
-fn signal_is_standard(signum: usize) -> bool {
+fn signal_has_action(signum: usize) -> bool {
     return signum >= 1 && signum <= PROCESS_SIGNAL_ACTIONS;
 }
 
@@ -10704,7 +10786,7 @@ fn kernel_process_current_signal_action(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         signum: usize) -> SignalAction {
     let mut action: SignalAction = { 0, 0, 0, 0 };
-    if (signal_is_standard(signum) == false) { return action; }
+    if (signal_has_action(signum) == false) { return action; }
     let index: usize = signum - 1;
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return action; }
@@ -11006,7 +11088,7 @@ private fn kernel_process_signal_forget(
 fn kernel_process_current_set_signal_action(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         signum: usize, action: SignalAction) {
-    if (signal_is_standard(signum) == false) { return; }
+    if (signal_has_action(signum) == false) { return; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return; }
     };
@@ -11024,21 +11106,6 @@ fn kernel_process_current_set_signal_action(
         }
         process_run_unlock(guard);
     }
-}
-
-// The signals the current process has a handler for and does not mask, as
-// a Linux signal set; rt_sigsuspend waits for any of them.
-fn kernel_process_current_caught_set(mask: u64) -> u64 {
-    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
-        ProcessCurrentRead::Idle => {
-            return 0;
-        }
-    };
-    let guard = process_run_lock();
-    let caught: u64 = process_signals_caught(
-        thread_group_signals_locked(guard, current_task));
-    process_run_unlock(guard);
-    return caught & ~mask;
 }
 
 // Take the lowest pending signal the current process has a handler for and
@@ -11087,7 +11154,7 @@ fn kernel_process_current_caught_signal_take() -> ProcessSignalPendingResult {
 // True when `signum`, sent now, would end the current process by its
 // default action: kill's own-pid shortcut.
 fn kernel_process_current_signal_terminates(signum: usize) -> bool {
-    if (signal_is_standard(signum) == false) { return false; }
+    if (signal_has_action(signum) == false) { return false; }
     let index: usize = signum - 1;
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return false; }
@@ -11319,7 +11386,7 @@ private fn kernel_process_signal_thread(
                 let state: ProcessSlotState = scheduled_process_state_of_locked(guard, thread);
                 let waits: bool = state == ProcessSlotState::Blocked &&
                     scheduled_process_wait_reason_of_locked(guard, thread) == ProcessWaitReason::Signal &&
-                    (scheduled_process_wait_live_locked(guard, thread).sigwait_set & bit) != 0;
+                    (kernel_process_sigwait_set(guard, thread) & bit) != 0;
                 if (run.ending == false &&
                     (state == ProcessSlotState::Running || state == ProcessSlotState::Ready ||
                      state == ProcessSlotState::Blocked) &&
@@ -11438,7 +11505,7 @@ private fn kernel_process_signal_wake(
         return;
     }
     if (reason == ProcessWaitReason::Signal &&
-        (scheduled_process_wait_live_locked(guard, target).sigwait_set & bit) != 0) {
+        (kernel_process_sigwait_set(guard, target) & bit) != 0) {
         match scheduled_process_blocked_take(guard, target) {
             ScheduledProcessBlockedTakeResult::Missing => {}
             ScheduledProcessBlockedTakeResult::Blocked(resources) => {
@@ -13448,11 +13515,13 @@ private fn kernel_process_fork_signal_probe() -> bool
             let inherited_guard = process_run_lock();
             let mut inherited: SignalAction = process_signal_action(
                 thread_group_signals_locked(inherited_guard, child), 9);
+            let caught: u64 = process_signals_caught(
+                thread_group_signals_locked(inherited_guard, child));
             process_run_unlock(inherited_guard);
             if (inherited.handler != 0x1000 || inherited.flags != 4 ||
                 inherited.restorer != 0x2000 || inherited.mask != 8 ||
                 kernel_process_current_signal_mask() != kernel_process_signal_bit(1) ||
-                kernel_process_current_caught_set(0) != kernel_process_signal_bit(9)) {
+                caught != kernel_process_signal_bit(9)) {
                 ok = false;
             }
             // GitHub issue #2135: both copies of the child's backing handle.
@@ -15365,12 +15434,16 @@ private fn kernel_process_thread_exit_hand_over(
     let system: usize = from.cpu_system_ticks;
     let children_user: usize = from.cpu_children_user_ticks;
     let children_system: usize = from.cpu_children_system_ticks;
+    let run_time: u64 = process_time_run_time(from);
     // The record stays in the group until its reap, and is not counted twice.
+    from.cpu_run_time = 0;
+    from.cpu_run_since = 0;
     from.cpu_user_ticks = 0;
     from.cpu_system_ticks = 0;
     from.cpu_children_user_ticks = 0;
     from.cpu_children_system_ticks = 0;
     let to: &mut ProcessTimePart = scheduled_process_time_live_locked(guard, leader);
+    to.cpu_run_ended = to.cpu_run_ended + run_time;
     to.cpu_user_ticks = to.cpu_user_ticks + user;
     to.cpu_system_ticks = to.cpu_system_ticks + system;
     to.cpu_children_user_ticks = to.cpu_children_user_ticks + children_user;

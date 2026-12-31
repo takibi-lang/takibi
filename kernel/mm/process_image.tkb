@@ -3472,6 +3472,116 @@ private fn mmap_region_unmap_held(held: borrow AddressSpaceMapsHeld, target: Add
     return removed;
 }
 
+must_use variant MmapRegionRemap {
+    // The map's first page, as an index into the user window.
+    At(usize);
+    // The old range is not one map's.
+    Fault;
+    NoMemory;
+    // A map that this kernel does not grow: shared, a file's or a device's.
+    Refused;
+}
+
+// mremap (GitHub issue #2619) of the `old` region pages at `first`, which is
+// in the region, to `new` pages, in place or, when `move`, wherever they fit.
+// A moved page keeps its frame and its protection, copy-on-write included.
+// NoMemory changes nothing.
+fn mmap_region_remap(target: AddressSpaceRoot, first: usize, old: usize, new: usize,
+                     move: bool) -> MmapRegionRemap {
+    let held = address_space_hold(target);
+    let done = mmap_region_remap_held(held, target, first, old, new, move);
+    address_space_hold_end(held);
+    return done;
+}
+
+private fn mmap_region_remap_held(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+        first: usize, old: usize, new: usize, move: bool) -> MmapRegionRemap {
+    let mut map: Vma;
+    match mmap_region_find(held, target, first) {
+        VmaFound::Free => { return MmapRegionRemap::Fault; }
+        VmaFound::Map(found) => { map = found; }
+    }
+    if (old == 0) { return MmapRegionRemap::Refused; }
+    if (new < old) {
+        // A page above the region is not a map's.
+        if (old > USER_SPACE_PAGE_COUNT - first) { return MmapRegionRemap::Fault; }
+        if (mmap_region_unmap_held(held, target, first + new, first + old - 1) == false) {
+            return MmapRegionRemap::NoMemory;
+        }
+        return MmapRegionRemap::At(first);
+    }
+    if (old > (map.end as usize) - first) { return MmapRegionRemap::Fault; }
+    if (new == old) { return MmapRegionRemap::At(first); }
+    if (map.source != VmaSource::Zero) { return MmapRegionRemap::Refused; }
+    if (new > MMAP_REGION_PAGES) { return MmapRegionRemap::NoMemory; }
+    let mut words: ProcessPoolHandleWords = mmap_region_words_of(target);
+    let RegionPinned(VmaTable)::Pinned(pin) =
+            mmap_region_pin_words(&mmap_region_pool, words) else {
+        RegionPinned(VmaTable)::Stale => { return MmapRegionRemap::Fault; }
+    };
+    let done = mmap_region_grow(held, target, region_pin_record(pin), map, first, old, new, move);
+    mmap_region_unpin(pin);
+    return done;
+}
+
+private fn mmap_region_grow(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+        table: &mut VmaTable, map: Vma, first: usize, old: usize, new: usize, move: bool)
+        -> MmapRegionRemap {
+    let region_end: usize = MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES;
+    let end: usize = first + old;
+    if ((map.end as usize) == end && new <= region_end - first &&
+        vma_range_is_free(table, end, first + new)) {
+        let mut more: Vma = vma_new(table, end, first + new, map.protection, VmaSource::Zero);
+        if (vma_insert(table, more) == false) { return MmapRegionRemap::NoMemory; }
+        return MmapRegionRemap::At(first);
+    }
+    // Two for the new map and two for the old one's removal.
+    if (move == false || vma_has_room(table, 4) == false) { return MmapRegionRemap::NoMemory; }
+    let VmaGap::At(to) = vma_gap(table, MMAP_REGION_FIRST_PAGE, region_end, new) else {
+        VmaGap::None => { return MmapRegionRemap::NoMemory; }
+    };
+    let mut made: Vma = vma_new(table, to, to + new, map.protection, VmaSource::Zero);
+    if (vma_insert(table, made) == false) { return MmapRegionRemap::NoMemory; }
+    let moved: usize = mmap_region_move_pages(held, target, first, to, old);
+    if (moved < old) {
+        // No page for a page table. Those that went go back, to tables that
+        // are still there.
+        if (mmap_region_move_pages(held, target, to, first, moved) < moved ||
+            vma_remove(table, to, to + new) == false) { process_image_record_lost(); }
+        return MmapRegionRemap::NoMemory;
+    }
+    if (vma_remove(table, first, end) == false) { process_image_record_lost(); }
+    return MmapRegionRemap::At(to);
+}
+
+// Moves the PTEs of `count` pages at `from` to the empty ones at `to`, and says
+// how many it did before a page table could not be had. A frame has one
+// reference more while both name it.
+private fn mmap_region_move_pages(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+                                  from: usize, to: usize, count: usize) -> usize {
+    let mut walk: AddressSpaceWalk = address_space_walk_of(target);
+    for index: usize in 0..<count {
+        let pte: usize = address_space_walk_pte(walk, from + index);
+        if (pte == 0) { continue; }
+        let physical: usize = user_pte_physical(pte);
+        let retained = match page_mapping_retain_physical(physical, address_space_live_count() + 1) {
+            PageMappingRetainResult::Retained(reference) => { reference }
+            PageMappingRetainResult::NotMapped => { return index; }
+            PageMappingRetainResult::RefCeilingReached => {
+                page_mapping_ref_bound_break();
+                return index;
+            }
+        };
+        match address_space_map_retained(target, to + index, physical, pte, retained) {
+            AddressSpacePteWriteResult::Invalid => { return index; }
+            AddressSpacePteWriteResult::OutOfMemory => { return index; }
+            AddressSpacePteWriteResult::Written => {}
+        }
+        address_space_pte_clear(target, from + index);
+    }
+    return count;
+}
+
 must_use variant MmapRegionProtect {
     Protected;
     // The range has a page without a map; the pages before it are changed.

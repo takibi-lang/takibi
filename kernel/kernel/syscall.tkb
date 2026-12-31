@@ -130,6 +130,9 @@ const LINUX_MAP_SHARED: usize = 0x01;
 const LINUX_MAP_PRIVATE: usize = 0x02;
 const LINUX_MAP_TYPE: usize = 0x0F;
 const LINUX_MAP_FIXED: usize = 0x10;
+const LINUX_MREMAP_MAYMOVE: usize = 1;
+const LINUX_CLOCK_PROCESS_CPUTIME_ID: usize = 2;
+const LINUX_CLOCK_THREAD_CPUTIME_ID: usize = 3;
 const LINUX_MAP_ANONYMOUS: usize = 0x20;
 const AARCH64_NR_SET_TID_ADDRESS: usize = 96;
 const AARCH64_NR_FUTEX: usize = 98;
@@ -223,11 +226,11 @@ const LINUX_SIGKILL: usize = 9;
 const LINUX_SIGSTOP: usize = 19;
 
 // kill's accepted signal numbers (GitHub issue #629): the null signal and
-// the standard ones whose action this kernel can carry out.
+// the ones whose action this kernel can carry out.
 fn kill_signal_accepted(signum: usize) -> bool {
     match signum {
         18 | 19 | 21 | 22 => { return false; }
-        _ => { return signum <= 31; }
+        _ => { return signum <= 34; }
     }
 }
 // GitHub issue #295: distinct errno for fixed-pool exhaustion, previously
@@ -1580,6 +1583,25 @@ fn syscall_munmap_pages(current_authority: borrow ProcessCurrent[current_process
     if (span_ok == false) { return 0; }
     if (mmap_region_unmap(kernel_process_current_root(current_authority), first, last)) { return 0; }
     return LINUX_ENOMEM;
+}
+
+// mremap(2), GitHub issue #2619, of a mapping of the mmap region. Only
+// MREMAP_MAYMOVE is served.
+private noinline fn syscall_mremap(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, old_length: usize, new_length: usize, flags: usize) -> usize {
+    if ((flags & ~LINUX_MREMAP_MAYMOVE) != 0 || address % PAGE_SIZE != 0) { return LINUX_EINVAL; }
+    let old: usize = old_length / PAGE_SIZE + ((old_length % PAGE_SIZE != 0) as usize);
+    let new: usize = new_length / PAGE_SIZE + ((new_length % PAGE_SIZE != 0) as usize);
+    if (new == 0) { return LINUX_EINVAL; }
+    let (inside, first, last) = user_range_leaf_table_span(address, 1);
+    if (inside == false || mmap_region_contains(first) == false) { return LINUX_EFAULT; }
+    match mmap_region_remap(kernel_process_current_root(current_authority), first, old, new,
+                            flags != 0) {
+        MmapRegionRemap::At(page) => { return USER_TEXT_VA + page * PAGE_SIZE; }
+        MmapRegionRemap::Fault => { return LINUX_EFAULT; }
+        MmapRegionRemap::NoMemory => { return LINUX_ENOMEM; }
+        MmapRegionRemap::Refused => { return LINUX_EINVAL; }
+    }
 }
 
 // What mmap and mprotect ask for. Writable memory is readable, and as there
@@ -10934,8 +10956,7 @@ fn syscall_signal_suspend_under(current_authority: borrow ProcessCurrent[current
         ProcessSignalPendingResult::Missing => {}
     }
     kernel_process_current_suspend_mask_restore();
-    let wait_set: u64 = kernel_process_current_caught_set(mask);
-    kernel_process_current_prepare_signal_suspend(current_authority, wait_set);
+    kernel_process_current_prepare_signal_suspend(current_authority, ~mask);
     if (pause && syscall_terminal_ppoll_probe() &&
         syscall_test_evidence_record_ppoll_pause_block()) {
         kernel_boot_log("ppoll: pause blocked until a signal\n");
@@ -14024,14 +14045,14 @@ fn syscall_probe_ext2_position_holder(fd: usize, waiter: usize) -> usize {
 // exec's in the call path, and a debug build gives each local a slot of its
 // own there, so an arm with locals is a function.
 
-// rt_sigaction(sig, act, oact, sigsetsize). Every standard
-// signal keeps its action (GitHub issue #629); SIGKILL and SIGSTOP
-// cannot have one, and real-time signals have no table here.
+// rt_sigaction(sig, act, oact, sigsetsize). Every signal up to
+// PROCESS_SIGNAL_ACTIONS keeps its action (GitHub issue #629); SIGKILL and
+// SIGSTOP cannot have one.
 // SIGCHLD=SIG_IGN is not merely a handler choice on Linux: children
 // must not remain as zombies (kernel_process_child_exit reads it).
 private noinline fn syscall_rt_sigaction(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         sig: usize, act: usize, oact: usize) -> usize {
-    if (signal_is_standard(sig) == false ||
+    if (signal_has_action(sig) == false ||
         sig == LINUX_SIGKILL || sig == LINUX_SIGSTOP) {
         return LINUX_EINVAL;
     }
@@ -14188,6 +14209,32 @@ fn syscall_fcntl(fd: usize, cmd: usize, arg: usize) -> usize {
     return LINUX_ENOSYS;
 }
 
+must_use variant SyscallClockTicks { Invalid; Ticks(u64); }
+
+// What a clock says, in ticks of the counter (Linux's kernel/time and
+// posix-cpu-timers.c). A negative id is a CPU-time clock of another thread or
+// process: its complement holds the id above three bits, of which bit 2 says a
+// thread and the two below which time. 2 is the time it has run; the sampled
+// ones, 0 and 1, are not served.
+private fn syscall_clock_ticks(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+                               which_clock: usize) -> SyscallClockTicks {
+    let clock: usize = which_clock & 0xFFFFFFFF;
+    let mut id: usize = 0;
+    let mut thread_alone: bool = clock == LINUX_CLOCK_THREAD_CPUTIME_ID;
+    if (clock == 0 || clock == 1) { return SyscallClockTicks::Ticks(counter_read()); }
+    if (clock >= 0x80000000) {
+        if ((clock & 3) != 2) { return SyscallClockTicks::Invalid; }
+        id = (0xFFFFFFFF - clock) >> 3;
+        thread_alone = (clock & 4) != 0;
+    } else if (clock != LINUX_CLOCK_PROCESS_CPUTIME_ID && thread_alone == false) {
+        return SyscallClockTicks::Invalid;
+    }
+    match kernel_process_run_time(current_authority, id, thread_alone) {
+        CpuRunTime::Missing => { return SyscallClockTicks::Invalid; }
+        CpuRunTime::Ticks(ticks) => { return SyscallClockTicks::Ticks(ticks); }
+    }
+}
+
 private noinline fn syscall_clock_gettime(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         which_clock: usize, tp: usize) -> usize {
     match user_range_check_write(current_authority, tp, 16) {
@@ -14200,18 +14247,18 @@ private noinline fn syscall_clock_gettime(current_authority: borrow ProcessCurre
             // clock has moved 1 ms -- slept forever. GitHub issue #2656:
             // the epoch is read from the PL031 RTC at boot on QEMU, with
             // the fixed WALL_CLOCK_EPOCH (2023-11-14) fallback elsewhere.
-            if (which_clock != 0 && which_clock != 1) {
-                return LINUX_EINVAL;
-            }
+            let ticks: u64 = match syscall_clock_ticks(current_authority, which_clock) {
+                SyscallClockTicks::Invalid => { return LINUX_EINVAL; }
+                SyscallClockTicks::Ticks(found) => { found }
+            };
             let frequency: u64 = counter_frequency();
             if (frequency == 0) {
                 return LINUX_EINVAL;
             }
-            let ticks: u64 = counter_read();
             let mut whole: u64 = ticks / frequency;
             let remainder: u64 = ticks % frequency;
             let nanos: u64 = (remainder * 1000000000) / frequency;
-            if (which_clock == 0) {
+            if ((which_clock & 0xFFFFFFFF) == 0) {
                 wall_clock_note(whole);
                 match u64_checked_add(whole, wall_clock_epoch_seconds()) {
                     CheckedU64::Overflow => {
@@ -15494,7 +15541,7 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
                                      current_authority);
     }
     if (number == AARCH64_NR_KILL) {
-        // GitHub issue #629: 0 and the standard signals, except SIGCONT
+        // GitHub issue #629: 0 and the signals with an action, except SIGCONT
         // and the stop signals other than SIGTSTP, which need job control
         // this kernel does not have. Refused rather than mishandled.
         if (x0 == 0 || kill_signal_accepted(x1) == false) {
@@ -15727,6 +15774,14 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         }
         let unmapped: usize = syscall_munmap_pages(current_authority, x0, (x1 + PAGE_SIZE - 1) & ~(0xFFF as usize));
         return syscall_finish_current(frame, SyscallAction::Resume(unmapped), current_authority);
+    }
+    if (number == 216) {
+        let addr: usize = x0;
+        let old_len: usize = x1;
+        let new_len: usize = x2;
+        let flags: usize = x3;
+        return syscall_finish_current(frame, SyscallAction::Resume(
+            syscall_mremap(current_authority, addr, old_len, new_len, flags)), current_authority);
     }
     if (number == 226) {
         return syscall_finish_current(frame, syscall_mprotect_current(current_authority, x0, x1, x2), current_authority);
