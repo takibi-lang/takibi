@@ -130,6 +130,9 @@ jobs:
       # restored here; ci_apt_cache.py admits a file only when its SHA-256 is
       # the signed index's. The key never exists, so restore-keys picks the
       # newest set; the save after setup-ocaml names each set by its content.
+      # Only main saves (#2910): a pull request reads main's set and fetches
+      # what that lacks. Its own copy of about 330 MB served it alone, and 28
+      # such copies took the repository past its 10 GB cache limit.
       - name: Package cache
         uses: actions/cache/restore@v4
         with:
@@ -211,7 +214,7 @@ jobs:
         run: python3 scripts/ci_apt_cache.py collect /var/cache/apt/archives /home/runner/apt-debs
 
       - name: Save the package cache (new packages only)
-        if: steps.apt-debs.outputs.changed == 'true'
+        if: steps.apt-debs.outputs.changed == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: /home/runner/apt-debs

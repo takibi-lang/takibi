@@ -27,7 +27,8 @@ parts seven minutes each in run 39108650565). So:
     pinned hashes before they are fetched, and saved after a fetch that
     passed, where fetch_pinned looks for them (#1533);
   - cached packages are admitted to apt after the index update and before
-    the first install, and collected after setup-ocaml (#2233);
+    the first install, and collected after setup-ocaml (#2233); main alone
+    saves them (#2910);
   - the OCaml switch with the dependencies is restored after setup-ocaml,
     which makes no pin, and before the install, keyed on the release, LLVM,
     OCaml and takibi.opam, and saved by main alone (#2910);
@@ -102,6 +103,10 @@ APT_ORDER = ("key: apt-debs-newest", "sudo apt-get update",
              "scripts/ci_apt_cache.py admit", "sudo apt-get install",
              "uses: ocaml/setup-ocaml@", "scripts/ci_apt_cache.py collect",
              "key: apt-debs-${{ steps.apt-debs.outputs.key }}")
+# #2910: a copy of the packages under a pull request's ref is read by that
+# pull request alone, and the copies filled the repository's cache limit.
+APT_SAVE = ("        if: steps.apt-debs.outputs.changed == 'true' && github.ref == 'refs/heads/main'\n"
+            "        uses: actions/cache/save@v4\n")
 # #1533: Alpine removes superseded packages, so CI keeps the pinned ones. The
 # key is the pins, a changed pin restores the newest older set (a file is
 # named by its sha256, so an old one never stands in for a new pin), and
@@ -355,6 +360,8 @@ def problems(makefile, ci, part_lanes, qemu_lanes):
     places = [ci.find(needle) for needle in APT_ORDER]
     if -1 in places or places != sorted(places):
         found.append(f"{CI}: the package cache steps must be, in order: {', '.join(APT_ORDER)}")
+    if APT_SAVE not in ci:
+        found.append(f"{CI}: main alone must save the package cache (no step text {APT_SAVE!r})")
     if FIXTURE_CACHE_ENV not in ci:
         found.append(f"{CI}: the job does not name the fixture cache (`{FIXTURE_CACHE_ENV.strip()}`)")
     places = [ci.find(needle) for needle in FIXTURE_CACHE_ORDER]
@@ -422,6 +429,8 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
             ci, "            retry sudo apt-get update\n", ""),
             "            retry sudo apt-get install", "            retry sudo apt-get update\n"
             "            retry sudo apt-get install"), part_lanes),
+        "package cache saved by every ref": (makefile, swap(
+            ci, APT_SAVE, APT_SAVE.replace(" && github.ref == 'refs/heads/main'", "")), part_lanes),
         "evidence on failure only": (makefile, swap(ci, "failure() || cancelled()",
                                                     "failure()"), part_lanes),
         "model failure skips remaining lanes": (swap(
