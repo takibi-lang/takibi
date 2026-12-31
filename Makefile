@@ -4777,7 +4777,9 @@ $(KERNEL_BUILD_DIR)/kernel-gem-tx-fixture-%.elf: $(KERNEL_BUILD_DIR)/gem-tx-fixt
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_RPI5_LINK_LD) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py --pan-leaves-only $@
-_kernelbuild-gem-tx-rpi5: $(KERNEL_GEM_TX_ELFS)
+# The reset of both lanes reads the maintained kernel's symbols
+# (scripts/rpi5_jtag_reset.sh), so a fresh tree needs that ELF too.
+_kernelbuild-gem-tx-rpi5: $(KERNEL_GEM_TX_ELFS) $(KERNEL_RPI5_ELF)
 kernelbuild-gem-tx-rpi5: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-gem-tx-rpi5
 _kernelbuild: _kernelbuild-gem-tx-rpi5

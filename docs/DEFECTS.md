@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3258 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3259 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 27 |
 | model | 55 |
 | test | 589 |
-| tooling | 698 |
+| tooling | 699 |
 | docs | 115 |
 | hardware | 14 |
 | other | 36 |
@@ -100,7 +100,7 @@ every total and trend below leaves them out.
 | runtime-check | 11 |
 | test | 912 |
 | qemu | 68 |
-| hardware | 64 |
+| hardware | 65 |
 | review | 1835 |
 | design | 11 |
 
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 574 |
 | compiler lint | 33 |
 | model check | 71 |
-| build check | 889 |
+| build check | 890 |
 | test | 771 |
 | none | 682 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 265 | 9 | 12 | 188 | 324 | 39 | 6 | 11 | 0 | 0 | 1273 |
+| 2026-12 | 419 | 265 | 9 | 12 | 188 | 325 | 39 | 6 | 11 | 0 | 0 | 1274 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 16 | 24 | 2 | 299 | 23 | 28 | 880 | 1 | 1273 |
+| 2026-12 | 16 | 24 | 2 | 299 | 23 | 29 | 880 | 1 | 1274 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 308 | 22 | 14 | 339 | 392 | 198 | 1273 |
+| 2026-12 | 308 | 22 | 14 | 340 | 392 | 198 | 1274 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1341,3 +1341,4 @@ every total and trend below leaves them out.
 | D7114 | 2026-12-31 | tooling | runner scripts asked date for %s.%3N; uutils date drops the leading zeros of the nanoseconds before it applies a width, so vCPU grant order, lease wait records and lane timing could read a time wrong | build check | #2910 |
 | D7115 | 2026-12-31 | tooling | the CI workflow saved the apt package cache from every ref; 28 copies of about 330 MB under pull request refs took the repository past its 10 GB cache limit | build check | #2910 |
 | D7116 | 2026-12-31 | worker-slip | the timestamp change edited two timing-sensitive controls and was committed without their run beside the CPU hog; langcheck and slowcheck were red on it | none | #2910 |
+| D7117 | 2026-12-31 | tooling | the gem-tx lanes' prerequisites did not build kernel.elf, which the SWD reset reads, so a fresh tree failed at reset | build check | - |
