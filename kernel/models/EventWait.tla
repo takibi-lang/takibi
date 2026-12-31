@@ -49,6 +49,10 @@
 (* that a second CPU needs.                                                *)
 (*   hltsplit   sti and hlt are two steps: an interrupt taken between them *)
 (*              is over when the CPU halts                                 *)
+(*                                                                         *)
+(* No NMI is modelled. On a CPU that does not hold one off between sti     *)
+(* and hlt, a pending interrupt can then be taken before the hlt (the      *)
+(* limitation of kernel/arch/amd64/kernel/event_wait.tkb).                 *)
 (***************************************************************************)
 EXTENDS Integers
 

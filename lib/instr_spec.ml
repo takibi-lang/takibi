@@ -286,8 +286,9 @@ let all = [
   { (amd64_write "write_cr3" "movq $0, %cr3" translation) with raw_site = true };
   amd64_read "read_cr4" "movq %cr4, $0";
   { (amd64_write "write_cr4" "movq $0, %cr4" translation) with raw_site = true };
-  (* The interrupt flag. `sti; hlt` is one row: an interrupt is not taken
-     between sti and the next instruction, so a wakeup that arrives before
+  (* The interrupt flag. `sti; hlt` is one row: a maskable interrupt is not
+     taken between sti and the next instruction (an NMI only may be held off
+     there, which the SDM leaves open), so a wakeup that arrives before
      the hlt ends it, and two rows could be moved apart. No row is hlt alone
      (#2700): no source can halt after a separate sti. The other row with
      hlt masks first, for a CPU that stops. *)

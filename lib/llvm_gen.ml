@@ -9929,9 +9929,10 @@ let emit_amd64_call_dispatch dispatch =
    GitHub issue #2820, CVE-2019-1125: the CPU may run either path of a
    conditional swapgs before the test is settled, and then reach memory
    through the wrong GS base. lfence stands where the paths join, before any
-   instruction that could. The restore needs none: only iretq, which
-   serializes, follows its swapgs, and the system call entry's swapgs has no
-   condition.
+   instruction that could. The restore needs none: iretq, which serializes,
+   follows its swapgs. The NMI's return reads its mark and branches between
+   the two, and neither way reaches memory through GS before the iretq or the
+   next run's own decision. The system call entry's swapgs has no condition.
 
    The stack: rsp was 16-byte aligned before the seven words, so the
    allocation is the frame plus 8 and dispatch is called on an aligned stack

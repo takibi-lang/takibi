@@ -13,11 +13,12 @@
 // timer ticks: the kernel does what Linux does and goes on with another
 // clock (DECISIONS.md 2026-12-10, "Linux first").
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-31). Keep this list current as call sites
 // change.
 // - A tick count stands for the clock only while no tick is lost, and its
 //   resolution is one tick. Linux prefers the HPET or the ACPI PM timer;
-//   neither is read, since no ACPI table is.
+//   neither is read: the boot reads ACPI tables, and no clock is taken from
+//   them.
 // - The TSC's rate is measured, never taken from CPUID leaf 0x15 or 0x16.
 // - The kernel's tick is 1/64 s, as on arm64.
 

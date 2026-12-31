@@ -5638,7 +5638,8 @@ targets"): a hosted program cannot execute them.
 - Control registers: `read_cr0`, `read_cr2`, `read_cr4` and `write_cr0`,
   `write_cr3`, `write_cr4`.
 - The interrupt flag: `cli_irq` and `sti_irq` (no argument); `sti_hlt`, the one
-  instruction pair `sti; hlt`, so that no interrupt is taken between them;
+  instruction pair `sti; hlt`, so that no maskable interrupt is taken between
+  them (an NMI is not held off there on every CPU);
   `cli_hlt`, the pair `cli; hlt`, for a CPU that stops; and `read_rflags`
   (`pushfq` and a pop). There is no `hlt` alone, so no source can halt after a
   separate `sti` (#2700). In the interrupt mask rules `read_rflags` is the save
@@ -7326,8 +7327,11 @@ moved across functions.
     FSGSBASE is on: on the path that skips `swapgs` for every CPU with
     Spectre v1, and on the path that takes it only for CPUs that also
     speculate through `swapgs` (not AMD) and run without page table
-    isolation. The restore's `swapgs` is followed by `iretq` alone, which
-    serializes, and the system call entry's `swapgs` has no condition. Where
+    isolation. The restore's `swapgs` is followed by `iretq`, which
+    serializes; in the return of an NMI (below) the read of its mark and a
+    branch stand between the two, and neither way from that branch reaches
+    memory through GS before the `iretq` or the next run's own decision. The
+    system call entry's `swapgs` has no condition. Where
     `lfence` serializes only with `DE_CFG` bit 1 (AMD), the program sets it.
   - The restore pushes `ss`, `rsp`, `rflags`, `cs` and `rip` below the frame,
     reloads the registers, runs `swapgs` if the low two bits of that `cs`
@@ -7370,7 +7374,9 @@ moved across functions.
     stack, it sets the mark before `dispatch`, and its return clears it. The
     refusal turns every breakpoint off (`DR7` = 0x400) and raises `#UD` with
     the second trap's vector in `rdi` and its `rip` in `rsi`; the handler of
-    that `#UD` must not return to it (the entry halts if it does). The first
+    that `#UD` must not resume it. The saved `rip` is the `ud2` itself, so a
+    frame resumed unchanged raises `#UD` again without end; one whose `rip`
+    was moved past the `ud2` reaches a `cli; hlt` loop. The first
     handler's frame is lost: this is a stop with a report, not nested
     handling.
   - **The entry of the NMI** (vector 2, #2830). It has no nesting and loses no
@@ -7409,6 +7415,13 @@ moved across functions.
     zeroed one. The `dispatch` of vector 2 may be run again with the same
     frame. An NMI handler that can fault on memory keeps `CR2` itself, and no
     entry turns breakpoints off while a handler runs (Linux does both).
+  - **A ring 3 trap on an IST vector** (GitHub issue #2898). Its frame is at
+    the top of that vector's IST stack too, and a ring 3 trap neither tests
+    the mark nor moves the frame. What the program must hold, and the compiler
+    does not check: the `dispatch` of vector 1, 8 or 18 taken from ring 3
+    returns the frame it was given and keeps no address of it, since the next
+    such trap, of any task, is saved over it. So no context is switched there.
+    Linux moves these frames to the task's stack.
   - **The system call entry** (#2710). With `syscall_cpu: Slot; user_cs:
     CONST; user_ss: CONST;` -- all three or none -- the declaration defines
     no stubs: `name` is the one entry of the `syscall` instruction, the

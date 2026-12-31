@@ -6,14 +6,14 @@
 // and WFE consumes. x86-64 has none, so `amd64_event_pending` is one: set by a
 // notify and by every trap return, cleared by a wait.
 //
-// ORDER. No wake is lost (kernel/models/EventWait.tla, variants hltfixed and
-// hltsplit):
+// ORDER. No wake is lost while no NMI arrives between sti and hlt
+// (kernel/models/EventWait.tla, variants hltfixed and hltsplit):
 //   notify: pending = 1
 //   wait:   cli; unless pending is 1: sti; hlt, then cli; pending = 0; sti
 // - An interrupt before the cli set `pending` when its trap returned, so the
 //   wait does not halt.
 // - An interrupt after the cli stays pending. sti_hlt is one instruction
-//   pair, and the CPU takes no interrupt between them: the interrupt is taken
+//   pair, and the CPU takes no maskable interrupt between them: it is taken
 //   once the CPU has halted, and ends the halt. No source can write the pair
 //   as two steps: there is no `hlt` alone.
 // - The clear comes before the caller's next look at its predicate.
@@ -23,8 +23,14 @@
 // section. requires_irq_unmasked refuses such a call. This differs from
 // riscv32, where a wait may be called masked (the park loops).
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-31). Keep this list current as call sites
 // change.
+// - NO NMI BETWEEN STI AND HLT. The SDM says only that an NMI MAY be held off
+//   there. On a CPU that does not hold it off, the NMI's iretq ends the
+//   shadow of sti, a pending interrupt is taken before the hlt, and the CPU
+//   halts with `amd64_event_pending` set. The one NMI handler of the boot
+//   image halts the machine, and the periodic tick bounds the loss. The model
+//   has no NMI.
 // - ONE CPU. The design's sleeping mask, its two fences and the interrupt
 //   sent to a halted CPU are not built: AMD64 starts no second CPU (#2674).
 //   With a second CPU, a notify would not reach a wait halted there before

@@ -3,7 +3,7 @@
 // is counted and returned from, a spurious interrupt is returned from
 // (#2699), and anything else is reported on COM1 and halts.
 //
-// Current limitations (2026-12-28). Keep this list current as call sites
+// Current limitations (2026-12-31). Keep this list current as call sites
 // change.
 // - Run under QEMU only: a page fault, an NMI, a double fault and the timer.
 //   No spurious interrupt has been taken.
@@ -12,7 +12,9 @@
 //   same stack.
 // - A non-maskable interrupt and a machine check come here too, although
 //   the dispatch declares `exception`: the compiler does not check the
-//   `nmi` rules for them, and `nmi` would refuse the cli_irq of the halt.
+//   `nmi` rules for them. The halt is a kernel_stop function, which the mask
+//   rule of `nmi` leaves out; whether the dispatch passes the `nmi` rules
+//   has not been tried (GitHub issue #2830).
 
 use "kernel/arch/@/kernel/com1.tkb";
 use "kernel/arch/@/kernel/descriptors.tkb";
