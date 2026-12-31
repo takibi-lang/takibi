@@ -4,16 +4,17 @@
 # profiling; postCreateCommand does not run it (it takes tens of minutes).
 #
 # The switch is a local (directory) switch in the host-bound session
-# directory, beside the model tools (scripts/fetch_model_tools.sh), so it
-# survives container rebuilds and every clone shares one copy. ~/.opam does
-# not survive: it is part of the container and postCreateCommand rebuilds the
-# default switch. It lives outside the workspace so dune never walks into its
-# _opam. An opam switch embeds its absolute path, so the path stays fixed.
+# directory, beside the default switch's opam root (opam-switch.sh), so it
+# survives container rebuilds and every clone shares one copy. One per
+# distribution release, whose libraries its programs link. It lives outside
+# the workspace so dune never walks into its _opam. An opam switch embeds its
+# absolute path, so the path stays fixed.
 #
-# Use:  eval $(opam env --switch=/home/vscode/.takibi-sessions/cache/opam-fp --set-switch)
+# Use:  eval $(opam env --switch=<the directory this script prints> --set-switch)
 set -euo pipefail
 
-dir=/home/vscode/.takibi-sessions/cache/opam-fp
+. /etc/os-release
+dir=/home/vscode/.takibi-sessions/cache/opam-fp-$ID-$VERSION_ID
 # The project's own dependencies come from dune-project (as in ci.yml); the
 # rest are the profilers.
 packages=(landmarks landmarks-ppx memtrace runtime_events_tools)
@@ -26,3 +27,4 @@ cd "$(dirname "$0")/.."
 opam install --switch="$dir" -y --deps-only --with-test .
 opam install --switch="$dir" -y "${packages[@]}"
 opam exec --switch="$dir" -- ocamlopt -config | grep '^with_frame_pointers: true'
+echo "frame-pointer switch: $dir"
