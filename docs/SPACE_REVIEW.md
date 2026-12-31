@@ -5156,3 +5156,18 @@ No arm64 source changes.
 
 Assessment: adopted. 176 KiB more in the boot image file on the ESP buys a
 double fault, not a write into data, when the boot stack overflows.
+
+## 2026-12-31 #51: the AMD64 join on main 460dd28f
+
+Measured again after the rebase, against main `460dd28f7` with
+`scripts/space_delta.py`. `kernel.elf` text grows by 236 bytes on QEMU and 228
+on RPi5. Production text grows 164 bytes on QEMU and 180 on RPi5, and both
+production images differ byte for byte. Data, BSS, the end of the usable RAM
+reservation and every data and read-only data symbol are unchanged. The AMD64
+boot object is still 82,566 bytes of text and 399,052 of BSS. The test-only
+text of each arm64 production comparison is 8 bytes over main's ceiling, which
+`scripts/test_production_delta.tsv` now states. No workload was run, no image
+was booted for measurement and riscv32 image sizes were not measured.
+
+Assessment: adopted. No new record, pool, stack or allocation class in an
+arm64 image.
