@@ -1,7 +1,10 @@
 {
-  // GitHub issue #2910: the Microsoft Ubuntu 26.04 base (user vscode, sudo,
-  // zsh, git). OCaml, LLVM 20 and the tools are installed by the commands below.
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu26.04",
+  // GitHub issue #2910: the image is the Dockerfile beside this file, the
+  // system packages of apt-packages.txt on the Ubuntu 26.04 base. OCaml,
+  // LLVM 20 bindings and the tools are installed by the commands below.
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
   "features": {
     // Node before Claude Code, whose feature would otherwise install its own.
     "ghcr.io/devcontainers/features/node:2": {
@@ -55,10 +58,9 @@
     "--security-opt=seccomp=unconfined"
   ],
   // The three commands run in this order when the container is created:
-  // system packages, the OCaml switch (compiled once and kept on the bind
-  // mount, opam-switch.sh), then the user tools. opam goes in
-  // without its recommends, which are a second OCaml, darcs and mercurial.
-  "onCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo chown vscode:vscode /home/vscode/.takibi-hardware /home/vscode/.config /home/vscode/.local /home/vscode/.local/share /home/vscode/.local/state && sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends opam && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential pkg-config m4 autoconf automake libtool cmake libffi-dev libgmp-dev libssl-dev zlib1g-dev libzstd-dev libunwind-dev llvm-20-dev lld-20 linux-libc-dev-arm64-cross flex bison qemu-system-arm qemu-system-misc qemu-system-riscv qemu-system-x86 ipxe-qemu ovmf grub-efi-amd64-bin qemu-user gdb gdb-multiarch lldb openocd stlink-tools bubblewrap mtools cpio e2fsprogs e2tools iputils-arping ethtool tshark tcpdump python3-serial python3-pip graphviz openjdk-21-jre-headless ripgrep unzip time hyperfine valgrind strace ltrace rr bpftrace linux-perf bc jq file rsync wget openssh-client vim neovim emacs-nox picocom usbutils v4l-utils ffmpeg && sudo usermod -aG plugdev,dialout vscode",
+  // ownership, the OCaml switch (compiled once and kept on the bind mount,
+  // opam-switch.sh), then the user tools.
+  "onCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo chown vscode:vscode /home/vscode/.takibi-hardware /home/vscode/.config /home/vscode/.local /home/vscode/.local/share /home/vscode/.local/state",
   "updateContentCommand": "bash .devcontainer/opam-switch.sh 5.4.0 ppx_deriving llvm.20-static bisect_ppx_ng herdtools7.7.58 landmarks landmarks-ppx memtrace runtime_events_tools dune menhir dune-build-info ocaml-lsp-server ocamlformat merlin utop alcotest ppx_inline_test ppx_expect qcheck dscheck qcheck-stm qcheck-lin base backoff printbox",
   "postCreateCommand": "npm install -g @openai/codex @opencode/cli @github/copilot && git clone --depth 1 https://github.com/brendangregg/FlameGraph /home/vscode/FlameGraph && gh auth setup-git && git config --global url.https://github.com/.insteadOf git@github.com: && git config rerere.enabled true && git config pull.rebase merges && bash scripts/fetch_model_tools.sh",
   "containerEnv": {

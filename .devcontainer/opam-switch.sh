@@ -66,6 +66,8 @@ if [ ! -e "$complete" ]; then
     if has_switch; then opam switch remove "$switch"; fi
     rm -rf "${root:?}/${switch:?}"
 
+    # opam installs missing system packages itself; the image has no lists.
+    sudo apt-get update
     opam update
     opam switch create "$switch" "ocaml-base-compiler.$version" --no-switch
     # What dune-project asks for, then the tools of devcontainer.json.
@@ -82,6 +84,7 @@ for package in $depexts; do
     dpkg -s "$package" >/dev/null 2>&1 || missing+=("$package")
 done
 if [ "${#missing[@]}" -gt 0 ]; then
+    sudo apt-get update
     sudo apt-get install -y --no-install-recommends "${missing[@]}"
 fi
 
