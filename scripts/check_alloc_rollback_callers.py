@@ -28,24 +28,7 @@ def function_bodies(sources):
     return bodies
 
 
-def inline_names(sources):
-    """Functions declared inline: the debug info records no inlined frame, so
-    a chain names the function they are inlined into."""
-    return {name for text in sources
-            for name in re.findall(r"\binline\s+fn\s+(\w+)\s*\(", code_only(text))}
-
-
-def calls(bodies, inline, caller, callee):
-    """CALLER calls CALLEE, itself or through one inline function."""
-    called = re.compile(rf"\b{callee}\(")
-    if called.search(bodies[caller]):
-        return True
-    return any(re.search(rf"\b{name}\(", bodies[caller])
-               and called.search(bodies[name])
-               for name in inline if name != caller and name in bodies)
-
-
-def problems(bodies, inline, gdb_text):
+def problems(bodies, gdb_text):
     found = []
     for point, chain in EXPECTED_CALLERS.items():
         for name in chain:
@@ -53,7 +36,7 @@ def problems(bodies, inline, gdb_text):
                 found.append(f"point {point}: {name} is not a kernel function")
         for callee, caller in zip(chain, chain[1:]):
             if caller in bodies and \
-                    not calls(bodies, inline, caller, callee):
+                    not re.search(rf"\b{callee}\(", bodies[caller]):
                 found.append(f"point {point}: {caller} no longer calls {callee}")
         block = gdb_text.split(f"$alloc_rollback_point == {point}\n", 1)
         before_force = block[1].split("takibi-force-variant-return", 1)[0] \
@@ -68,8 +51,7 @@ def main():
     sources = [p.read_text() for p in kernel_tree(".", "*.tkb")]
     bodies = function_bodies(sources)
     gdb_text = Path("scripts/kernel_alloc_rollback.gdb").read_text()
-    inline = inline_names(sources)
-    found = problems(bodies, inline, gdb_text)
+    found = problems(bodies, gdb_text)
     chain = EXPECTED_CALLERS[6]
     controls = 0
     # The live comparison: the right chain passes, the red land's refused.
@@ -79,20 +61,20 @@ def main():
     controls += 1
     # A kernel whose caller was swapped back to the old function.
     swapped = dict(bodies)
-    for name in (chain[1], *inline):
-        if name in swapped:
-            swapped[name] = swapped[name].replace(
-                chain[0] + "(", "address_space_ensure_root(")
-    assert problems(swapped, inline, gdb_text), "a swapped caller passed"
+    swapped[chain[1]] = swapped[chain[1]].replace(
+        chain[0] + "(", "address_space_ensure_root(")
+    assert problems(swapped, gdb_text), "a swapped caller passed"
     controls += 1
-    # An intermediate caller with a frame of its own is not the chain.
-    planted = dict(bodies)
-    planted[chain[1]] = f"fn {chain[1]}() {{ planted_frame(); }}"
-    planted["planted_frame"] = f"fn planted_frame() {{ {chain[0]}(); }}"
-    assert problems(planted, inline, gdb_text), "a framed intermediate passed"
+    # An inline caller keeps its frame in the debug image, so a chain that
+    # skips it is not the chain the lane stops under.
+    skipped = dict(bodies)
+    skipped[chain[1]] = f"fn {chain[1]}() {{ planted_wrapper(); }}"
+    skipped["planted_wrapper"] = \
+        f"private inline fn planted_wrapper() {{ {chain[0]}(); }}"
+    assert problems(skipped, gdb_text), "a skipped inline frame passed"
     controls += 1
     # A GDB script that forces without asserting.
-    assert problems(bodies, inline, gdb_text.replace(
+    assert problems(bodies, gdb_text.replace(
         "alloc-rollback-expect-callers", "echo")), "a missing assertion passed"
     controls += 1
     if found:
