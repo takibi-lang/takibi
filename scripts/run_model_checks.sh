@@ -214,10 +214,12 @@ check_model TickWake ListsMatchBlocked 6 \
 # forget is the kernel before #876, routesynrcvd the route path before #1371.
 # leak is the listener close before #1953, which left its queue in the pool.
 # steal is the abandoned handshake before #1961, which took any peer's SYN.
+# syndrop is the route path before #2030, which dropped a SYN.
 check_model TcpAccept Safety 10 \
     fixed:CInitFixed:pass:ok \
     forget:CInitForget:NoForgottenPeer:violated \
-    routesynrcvd:CInitRouteSynRcvd:DeliveredAckCompletes:violated \
+    routesynrcvd:CInitRouteSynRcvd:DeliveredFrameActs:violated \
+    syndrop:CInitSynDrop:DeliveredFrameActs:violated \
     busy:CInitBusy:pass:ok \
     busynoretx:CInitBusyNoRetx:temporal:ok \
     earlypoll:CInitEarlyPoll:PollMeansQueued:violated \
@@ -478,16 +480,36 @@ check_model SharedAddressSpace Safety 6 \
     freefirst:CInitFreeFirst:TlbOk:violated:7
 
 # GitHub issue #2738: a TLB flush that other CPUs serve in an interrupt, as
-# AMD64's, under cli masking. The four masked waits deadlock, which is TLC's
-# to find. earlyfree's violation is 5 steps deep; the others run at 3 (5
-# took 17 to 53 s a variant).
+# AMD64's, under cli masking: one place of the issue per control. The masked
+# waits deadlock, which is TLC's to find. earlyfree's violation is 4 steps
+# deep; the others run at 3 (5 took 17 to 53 s a variant).
 check_model TlbShootdown Safety 3 \
     fixed:CInitFixed:pass:ok \
+    localreap:CInitLocalReap:pass:ok \
     maskedfault:CInitMaskedFault:deadlock:ok \
-    maskedtaker:CInitMaskedTaker:deadlock:ok \
+    maskeddeliver:CInitMaskedDeliver:deadlock:ok \
+    maskedgrow:CInitMaskedGrow:deadlock:ok \
     flushlocked:CInitFlushLocked:deadlock:ok \
+    maskedreleaser:CInitMaskedReleaser:deadlock:ok \
+    maskedreap:CInitMaskedReap:deadlock:ok \
     lockhandler:CInitLockHandler:deadlock:ok \
-    earlyfree:CInitEarlyFree:TlbOk:violated:5
+    loadedroot:CInitLoadedRoot:RootOk:violated \
+    earlyfree:CInitEarlyFrame:TlbOk:violated:4 \
+    earlystack:CInitEarlyStack:StackOk:violated
+
+# GitHub issue #2738: a reaped process's kernel stack is listed where
+# interrupts are masked and flushed where they are open. The stack's address
+# is used again, so an early give back is a reuse under a stale TLB. The
+# early variants are 5 and 7 steps deep; nodrain's liveness violation and the
+# deadlocks are TLC's to find.
+check_model StackRetire Safety 3 \
+    fixed:CInitFixed:pass:ok \
+    earlyreuse:CInitEarlyReuse:ReuseOk:violated:8 \
+    earlyfree:CInitEarlyReuse:NoStale:violated:8 \
+    maskeddrain:CInitMaskedDrain:deadlock:ok \
+    drainlocked:CInitDrainLocked:deadlock:ok \
+    maskedmapper:CInitMaskedMapper:deadlock:ok \
+    nodrain:CInitNoDrain:temporal:ok
 
 # GitHub issues #2373 and #2374: how the threads of a process end, and futex
 # waits. The bounds are the lengths of TLC's traces.

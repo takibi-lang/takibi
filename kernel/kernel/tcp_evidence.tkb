@@ -68,6 +68,127 @@ private fn tcp_ready_hint_after(address: usize, generation: usize, buffered: u16
     return tcp_ready_hint_is(address, generation, read, write);
 }
 
+// The port the listen-route probe listens on. Nothing else runs yet.
+const TCP_ROUTE_PROBE_PORT: u16 = 8081;
+
+// A SYN from 192.168.20.55:`src_port` to `dst_port`, with a client's header
+// length (40 bytes of TCP header, the options zero) and correct checksums.
+private fn tcp_route_probe_syn(frame: borrow [u8; 1514..], src_port: u16,
+                               dst_port: u16) {
+    for index: usize in 0..<74 { frame[index] = 0; }
+    let eth: &mut EthHdr = frame as &mut EthHdr;
+    eth.ethertype = ETHERTYPE_IPV4;
+    let ip = frame[14..<34];
+    ip[IP_SRC] = 192;
+    ip[IP_SRC + 1] = 168;
+    ip[IP_SRC + 2] = 20;
+    ip[IP_SRC + 3] = 55;
+    slice_copy(ip[IP_DST..<20], OUR_IP as []u8);
+    let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+    ip_hdr.version_ihl = 0x45;
+    ip_hdr.ttl = 64;
+    ip_hdr.protocol = PROTO_TCP;
+    ip_hdr.total_len = 60;
+    let ip_sum: i32 = inet_checksum(ip[0..<20]);
+    let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+    ip_out.checksum = (ip_sum as u16) as u16be;
+    let tcp_hdr: &mut TcpHdr = frame[34..<54] as &mut TcpHdr;
+    tcp_hdr.src_port = src_port as u16be;
+    tcp_hdr.dst_port = dst_port as u16be;
+    tcp_hdr.seq = 1000;
+    tcp_hdr.data_offset = (10 << 4) as u8;
+    tcp_hdr.flags = TCP_FLAG_SYN;
+    tcp_hdr.window = 1024;
+    fix_tcp_checksum(ip, frame[34..<74]);
+}
+
+// Hands one SYN to the router as the waiter owning `taker` would.
+private fn tcp_route_probe_answer(
+        taker: borrow TcpConnectionOwner[connection_pool, connection],
+        frame: borrow [u8; 1514..], src_port: u16, dst_port: u16)
+        -> TcpReceiveRouteResult {
+    tcp_route_probe_syn(frame, src_port, dst_port);
+    match tcp_parse_segment(frame, 74) {
+        TcpSegmentParseResult::Reject => {
+            return TcpReceiveRouteResult::NoReceiver;
+        }
+        TcpSegmentParseResult::Parsed(header) => {
+            return tcp_route_received_segment(
+                tcp_connection_of(taker), frame, header);
+        }
+    }
+}
+
+// GitHub issue #2030: a SYN another waiter holds starts the listener's
+// handshake. `taker` stands for a read, a close or another port's accept: it
+// does not listen on the SYN's port. Before the fix every one of these SYNs
+// was dropped, so which waiter the tick woke first decided whether a client
+// ever connected.
+fn tcp_listen_route_probe(ready: borrow NetRxCanAcquire[net]) -> bool {
+    let taker: exists t_pool: addr. exists t: usize. TcpConnectionOwner[t_pool, t] =
+            match tcp_connection_alloc() {
+        TcpConnectionAllocResult::Full => { return false; }
+        TcpConnectionAllocResult::Allocated(owner) => { owner }
+    };
+    let listener: exists l_pool: addr. exists l: usize. TcpConnectionOwner[l_pool, l] =
+            match tcp_connection_alloc() {
+        TcpConnectionAllocResult::Full => {
+            tcp_connection_free(ready, taker);
+            return false;
+        }
+        TcpConnectionAllocResult::Allocated(owner) => { owner }
+    };
+    kernel_tcp_accept_begin(ready, listener, TCP_ROUTE_PROBE_PORT);
+    let address: usize = tcp_connection_slot(listener);
+    let generation: usize = tcp_connection_identity(listener);
+    tcp_connection_put(listener);
+
+    let mut frame: [u8; 1514];
+    for index: usize in 0..<1514 { frame[index] = 0; }
+    let bytes: [u8; 1514..] = frame as [u8; 1514..];
+    // No listener on that port: nothing to answer.
+    let mut ok: bool = match tcp_route_probe_answer(taker, bytes, 40001, 8082) {
+        TcpReceiveRouteResult::NoReceiver => { true }
+        TcpReceiveRouteResult::Routed => { false }
+        TcpReceiveRouteResult::Ack => { false }
+    };
+    // The listener's port: the frame becomes its SYN-ACK.
+    match tcp_route_probe_answer(taker, bytes, 40001, TCP_ROUTE_PROBE_PORT) {
+        TcpReceiveRouteResult::NoReceiver => { ok = false; }
+        TcpReceiveRouteResult::Routed => { ok = false; }
+        TcpReceiveRouteResult::Ack => {
+            let reply: &mut TcpHdr = bytes[34..<54] as &mut TcpHdr;
+            if (reply.flags != (TCP_FLAG_SYN | TCP_FLAG_ACK) ||
+                (reply.dst_port as u16) != 40001 ||
+                (reply.ack as u32) != 1001) {
+                ok = false;
+            }
+        }
+    }
+    // The same SYN again, and a second client while this handshake is half
+    // open with no other Listen connection: both are left to retransmission.
+    for src_port: u16 in 40001..<40003 {
+        match tcp_route_probe_answer(taker, bytes, src_port,
+                                     TCP_ROUTE_PROBE_PORT) {
+            TcpReceiveRouteResult::NoReceiver => {}
+            TcpReceiveRouteResult::Routed => { ok = false; }
+            TcpReceiveRouteResult::Ack => { ok = false; }
+        }
+    }
+    match tcp_connection_take(address, generation) {
+        TcpConnectionTakeResult::Missing => { ok = false; }
+        TcpConnectionTakeResult::Ready(owner) => {
+            if (tcp_connection_of(owner).state != ConnState::SynRcvd ||
+                tcp_connection_of(owner).remote_port != 40001) {
+                ok = false;
+            }
+            tcp_connection_free(ready, owner);
+        }
+    }
+    tcp_connection_free(ready, taker);
+    return ok;
+}
+
 // GitHub issue #257: what this probe used to prove was that the pool
 // reported Full at exactly TCP_CONNECTION_MAX = 2 concurrently held
 // connections (issue #295's boundary test). There is no such number to

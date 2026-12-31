@@ -3174,7 +3174,7 @@ fn pending_tcp_service_once(conn: borrow &mut TcpConnection,
                 }
                 TcpSegmentParseResult::Parsed(header) => {
                     match tcp_route_received_segment(
-                            conn.self_address, frame, header) {
+                            conn, frame, header) {
                         TcpReceiveRouteResult::NoReceiver => {
                             ready = net_rx_release(acquired);
                         }
@@ -3501,47 +3501,25 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                                 // peer. Another peer's SYN is dropped here
                                 // and, with no Listen handshake left (the
                                 // backlog full), by every step.
-                                if (conn.state == ConnState::Listen &&
-                                    (header.flags & TCP_FLAG_SYN) != 0 &&
-                                    ((syn_ack_retries as usize) < TCP_ACCEPT_ABANDONED ||
-                                     (header.src_port == conn.remote_port &&
-                                      slice_eq(ip[IP_SRC..<IP_DST],
-                                          conn.remote_ip[0..<4]))) &&
+                                if (tcp_listen_accepts_syn(
+                                        conn, syn_ack_retries as usize,
+                                        ip, header) &&
                                     tcp_tuple_held_elsewhere(
                                         own_slot, port,
                                         ip[IP_SRC..<IP_DST],
                                         header.src_port) == false) {
                                     handled_current = true;
-                                    slice_copy(conn.remote_ip[0..<4],
-                                        ip[IP_SRC..<IP_DST]);
-                                    slice_copy(conn.remote_mac[0..<6],
-                                        frame[6..<12]);
-                                    conn.remote_port = header.src_port;
-                                    conn.rcv_nxt = header.seq + 1;
-                                    conn.snd_nxt =
-                                        tcp_isn_for_syn(ip, conn.local_port,
-                                                        header.src_port) + 1;
-                                    build_syn_ack(conn, frame, header.ihl);
-                                    slice_copy(stream_frames[0..<54],
-                                               frame[0..<54]);
-                                    if (tcp_fixture_syn_ack_claim()) {
-                                        atomic_word_store(&tcp_injected_syn_pending, 1);
-                                        plan = TcpRxPlan::ProtocolDrop;
-                                    } else {
-                                        atomic_word_store(&tcp_injected_syn_pending, 0);
+                                    if (tcp_listen_take_syn(
+                                            conn, stream_frames,
+                                            frame, header)) {
                                         plan = TcpRxPlan::Send(
                                             14 + (header.ihl as i32) + 20);
+                                    } else {
+                                        plan = TcpRxPlan::ProtocolDrop;
                                     }
                                     syn_ack_sent_at =
-                                        counter_read();
+                                        conn.accept_syn_ack_sent_at;
                                     syn_ack_retries = 0;
-                                    // GitHub issue #1961: the deadline
-                                    // that frees an abandoned handshake
-                                    // runs from its SYN, not from the
-                                    // entry's begin.
-                                    conn.accept_start_at = syn_ack_sent_at;
-                                    conn.state =
-                                        ConnState::SynRcvd;
                                 } else if (
                                     conn.state == ConnState::SynRcvd &&
                                     header.src_port == conn.remote_port &&
@@ -3593,7 +3571,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                             }
                             if (handled_current == false) {
                                 match tcp_route_received_segment(
-                                        own_slot,
+                                        tcp_connection_of(owner),
                                         frame, header) {
                                     TcpReceiveRouteResult::NoReceiver => {
                                         let source_ip =
@@ -3813,16 +3791,146 @@ fn tcp_connection_take_reset(conn: borrow &mut TcpConnection) {
     }
 }
 
-// The physical receiver may not own the socket named by a valid data frame.
+// Whether `conn` takes this SYN: a Listen handshake on its port, or one the
+// accept step abandoned (#876), which holds its queue entry and takes only a
+// SYN of its own peer (#1961). `retries` is the accept step's live count.
+private fn tcp_listen_accepts_syn(conn: borrow &mut TcpConnection,
+                                  retries: usize, ip: borrow [u8; 20..],
+                                  header: TcpSegmentHeader) -> bool {
+    if (conn.state != ConnState::Listen) { return false; }
+    if (conn.local_port != header.dst_port) { return false; }
+    if ((header.flags & TCP_FLAG_SYN) == 0) { return false; }
+    if (retries < TCP_ACCEPT_ABANDONED) { return true; }
+    return header.src_port == conn.remote_port &&
+        slice_eq(ip[IP_SRC..<IP_DST], conn.remote_ip[0..<4]);
+}
+
+// The SYN half of the listener's step. `conn` accepts this SYN, the caller
+// holds its lock, and `stream_frames` is its own frame. `frame` becomes the
+// SYN-ACK, of which a copy is kept for the retransmission timer. False when
+// the boot fixture drops this one.
+private fn tcp_listen_take_syn(conn: borrow &mut TcpConnection,
+                               stream_frames: borrow [u8; 1514..],
+                               frame: borrow [u8; 1514..],
+                               header: TcpSegmentHeader) -> bool {
+    let ip = frame[14..<34];
+    slice_copy(conn.remote_ip[0..<4], ip[IP_SRC..<IP_DST]);
+    slice_copy(conn.remote_mac[0..<6], frame[6..<12]);
+    conn.remote_port = header.src_port;
+    conn.rcv_nxt = header.seq + 1;
+    conn.snd_nxt =
+        tcp_isn_for_syn(ip, conn.local_port, header.src_port) + 1;
+    build_syn_ack(conn, frame, header.ihl);
+    slice_copy(stream_frames[0..<54], frame[0..<54]);
+    conn.accept_syn_ack_sent_at = counter_read();
+    conn.accept_syn_ack_retries = 0;
+    // GitHub issue #1961: the deadline that frees an abandoned handshake
+    // runs from its SYN, not from the entry's begin.
+    conn.accept_start_at = conn.accept_syn_ack_sent_at;
+    conn.state = ConnState::SynRcvd;
+    if (tcp_fixture_syn_ack_claim()) {
+        atomic_word_store(&tcp_injected_syn_pending, 1);
+        return false;
+    }
+    atomic_word_store(&tcp_injected_syn_pending, 0);
+    return true;
+}
+
+// GitHub issue #2030: a SYN is for the listener on its port, whichever
+// waiter took it: a read, a write, a close, or an accept step for another
+// port or entry. Before this it was dropped, and a reader woken ahead of the
+// acceptor on the same tick took every retransmission. The handshake starts
+// on the port's Listen connection; with none (the backlog is full), or with
+// that one Busy, the SYN is dropped and the peer retransmits it. `current`
+// is the caller's own connection, whose lock the walk cannot take.
+private fn tcp_route_syn(current: borrow &mut TcpConnection,
+                         frame: borrow [u8; 1514..],
+                         header: TcpSegmentHeader)
+        -> TcpReceiveRouteResult {
+    let ip = frame[14..<34];
+    let own_ip: []u8 = current.remote_ip as []u8;
+    if (current.state != ConnState::Listen &&
+        current.remote_port == header.src_port &&
+        current.local_port == header.dst_port &&
+        slice_eq(ip[IP_SRC..<IP_DST], own_ip[0..<4])) {
+        return TcpReceiveRouteResult::NoReceiver;
+    }
+    let current_address: usize = current.self_address;
+    if (tcp_tuple_held_elsewhere(current_address, header.dst_port,
+                                 ip[IP_SRC..<IP_DST], header.src_port)) {
+        return TcpReceiveRouteResult::NoReceiver;
+    }
+    let start = tcp_connection_pool_lock(&tcp_connection_pool);
+    let mut cursor: RegionHandle(TcpRecord) = region_handle_from(start, 0, 0);
+    tcp_connection_pool_unlock(start);
+    let mut walking: bool = true;
+    while (walking) {
+        let step = tcp_connection_pool_lock(&tcp_connection_pool);
+        let next = region_pool_next(step, cursor);
+        tcp_connection_pool_unlock(step);
+        match next {
+            RegionNext(TcpRecord)::End => { walking = false; }
+            RegionNext(TcpRecord)::Next(handle) => {
+                cursor = handle;
+                let generation: usize = region_handle_generation(handle);
+                let address: usize = region_handle_address(handle);
+                if (address != current_address) {
+                    match tcp_connection_try_take(address, generation) {
+                        TcpConnectionTryTakeResult::Missing => {}
+                        TcpConnectionTryTakeResult::Busy => {}
+                        TcpConnectionTryTakeResult::Ready(listener_owner) => {
+                            let listener: &mut TcpConnection =
+                                tcp_connection_of(listener_owner);
+                            let takes: bool = tcp_listen_accepts_syn(
+                                listener,
+                                listener.accept_syn_ack_retries as usize,
+                                ip, header);
+                            if (takes) {
+                                let Place::Full(tx) =
+                                        tcp_connection_frame_hold(listener_owner) else {
+                                    Place::Empty => {
+                                        tcp_frame_missing();
+                                        tcp_connection_put(listener_owner);
+                                        return TcpReceiveRouteResult::NoReceiver;
+                                    }
+                                };
+                                let send: bool = tcp_listen_take_syn(
+                                    tcp_connection_of(listener_owner),
+                                    tcp_frame_bytes(tx), frame, header);
+                                tcp_connection_frame_unhold(listener_owner, tx);
+                                tcp_connection_put(listener_owner);
+                                if (send) {
+                                    // build_syn_ack leaves 14 + 20 + 20 bytes.
+                                    return TcpReceiveRouteResult::Ack;
+                                }
+                                return TcpReceiveRouteResult::Routed;
+                            }
+                            tcp_connection_put(listener_owner);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return TcpReceiveRouteResult::NoReceiver;
+}
+
+// The physical receiver may not own the socket named by a valid frame.
 // Route only after checksum and IP/TCP shape validation, then take the target
 // connection's owner before touching its sequence or read-buffer state. The
 // RX token serializes hardware acquisition; it is returned by the caller
 // after this function has either delivered the payload or built a cumulative
 // ACK that leaves it for TCP retransmission.
-fn tcp_route_received_segment(current_address: usize,
+fn tcp_route_received_segment(current: borrow &mut TcpConnection,
                               frame: borrow [u8; 1514..],
                               header: TcpSegmentHeader)
         -> TcpReceiveRouteResult {
+    // Before the header length test: a client's SYN carries options.
+    if ((header.flags & (TCP_FLAG_SYN | TCP_FLAG_ACK | TCP_FLAG_RST)) ==
+        TCP_FLAG_SYN) {
+        return tcp_route_syn(current, frame, header);
+    }
+    let current_address: usize = current.self_address;
     if (header.tcp_hdr_len != 20) {
         return TcpReceiveRouteResult::NoReceiver;
     }
@@ -4159,7 +4267,7 @@ fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, con
                         }
                     } else {
                         match tcp_route_received_segment(
-                                own_slot, frame, header) {
+                                conn, frame, header) {
                             TcpReceiveRouteResult::NoReceiver => {}
                             TcpReceiveRouteResult::Routed => {
                                 disposition = TcpReceiveDisposition::Routed;

@@ -1,0 +1,87 @@
+// GitHub issue #2738: the lock of the process stack arena's descriptors, and
+// the kernel stacks that wait for their TLB flush.
+//
+// A TLB flush that other CPUs serve in an interrupt, as AMD64's, cannot be
+// sent or awaited with interrupts masked. A process is reaped under the
+// process-run lock, which masks, so the reap only lists the dead process's
+// stack (RetiredStack, kernel/kernel/process.tkb). A later point with
+// interrupts open unmaps it, flushes and frees it
+// (kernel/models/StackRetire.tla).
+//
+// The types hold the order. A RetiredStack is linear and its backing is
+// private to this file, and nothing here gives the backing back: the only way
+// to end one is kernel_stack_retired_flush, which frees the pages after the
+// invalidation. So a retired stack is neither used again nor freed before the
+// flush, and forgetting to list it does not compile.
+//
+// Current limitations (2026-12-28). Keep this list current.
+// - THAT A LISTED STACK IS FLUSHED AT ALL IS NOT TYPED. A Place that holds
+//   one and is never taken compiles. The drain points are what end it, and
+//   the model states the property under fairness.
+// - THE FLUSH IS SENT UNDER THE ARENA LOCK, because a few stacks share one
+//   leaf table and its removal flushes too. The lock masks nothing, so the
+//   holder and its waiters serve a remote flush.
+// - THE ARENA GUARD IS NOT COUNTED AS HELD by the lock-order check: it is the
+//   bare SpinLockGuard, since a guard type of its own would be an authority
+//   made in an unsafe block, and this file is not a trusted module. A second
+//   acquire on one CPU, or a lower-ranked lock taken under it, compiles.
+use "kernel/kernel/spin_lock_class.tkb";
+use "kernel/mm/page.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
+use "kernel/lib/execution_model.tkb";
+
+// The arch's: unlink, invalidate, free. Declared here, as
+// kernel/mm/address_space.tkb declares it, so that this file does not join
+// the cycle of files that use the process table.
+fn mmu_process_stack_release(run: sink StackBacking[run_id]);
+
+private let mut kernel_stack_arena: SpinLock;
+
+// Stacks retired, and stacks given back after their flush. Both only grow. A
+// RetiredStack is made and ended only in this file, so the two differ from
+// before one exists until its pages are back.
+private let mut kernel_stack_retired_count: AtomicWord;
+private let mut kernel_stack_flushed_count: AtomicWord;
+
+// A kernel stack that nothing runs on any more, still mapped.
+linear struct RetiredStack[anchor: usize] {
+    private backing: StackBacking[anchor];
+}
+
+// The descriptors of the arena are the holder's. The lock is private to this
+// file, so its guard is had from here alone. Rank 30 of the unmasked class:
+// taking it under a masking guard does not compile.
+fn kernel_stack_arena_lock() -> SpinLockGuard[&kernel_stack_arena]
+        !{no_handler_lock, acquires_lock_30_stack_arena} {
+    static_assert(KERNEL_ACTIVE_CORES >= 1,
+                  "the globals here are a lock word and two atomic counts, so no core count is assumed");
+    let held = spinlock_acquire(&kernel_stack_arena);
+    return held;
+}
+
+fn kernel_stack_arena_unlock(guard: sink SpinLockGuard[&kernel_stack_arena]) {
+    spinlock_release(guard, &kernel_stack_arena);
+}
+
+// Whether a retired stack is not yet given back.
+fn kernel_stack_retired_owed() -> bool {
+    return atomic_word_load(&kernel_stack_retired_count) !=
+        atomic_word_load(&kernel_stack_flushed_count);
+}
+
+// Counted here, before the caller can tell anything that would let another
+// CPU believe the stack is given back.
+fn kernel_stack_retire(run: sink StackBacking[anchor]) -> RetiredStack[anchor] {
+    atomic_word_fetch_add(&kernel_stack_retired_count, 1);
+    let mut retired: RetiredStack[anchor] = { run };
+    return retired;
+}
+
+// Unmap, invalidate on every CPU, and only then give the pages back.
+fn kernel_stack_retired_flush(
+        run: sink RetiredStack[anchor],
+        arena: borrow SpinLockGuard[&kernel_stack_arena]) !{requires_irq_unmasked} {
+    let backing = field_take(run.backing);
+    mmu_process_stack_release(backing);
+    atomic_word_fetch_add(&kernel_stack_flushed_count, 1);
+}
