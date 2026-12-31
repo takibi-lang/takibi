@@ -4590,3 +4590,12 @@ for byte. Not run on a board.
 no pool, slot, header, allocation class or retained page is added. A fork now
 copies the command line element by element under the run lock; its time was not
 measured. riscv32 and AMD64 image sizes were not measured. Adopted.
+
+## 2026-12-31 #2135 slice 3: the reservation, rebased on slices 1 to 2b (linked images)
+
+`scripts/space_delta.py` against the rebased slice 2b head, both arm64
+kernels. Production text grows 112 bytes on QEMU and 144 on RPi5; test text
+falls 220 and 180 bytes. Data, BSS, `usable_ram_start` and every data and
+read-only data symbol are unchanged; the reservation has no size and nothing
+that allocates is added. riscv32 and AMD64 image sizes were not measured.
+Adopted.
