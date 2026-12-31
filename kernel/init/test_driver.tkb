@@ -534,6 +534,8 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     kernel_log_ring_report();
     // The stacks that reaps listed are pages that are owed (#2738).
     kernel_process_retired_stacks_drain();
+    // So are the pages of connections in TIME_WAIT (#1957).
+    tcp_lingering_end();
     let process_pool_pages: usize = kernel_retained_process_pool_pages();
     let live_pages: usize = page_allocator_live_count();
     let spare_pages: usize = kernel_process_spare_stack_run_pages();
