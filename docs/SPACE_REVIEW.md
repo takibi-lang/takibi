@@ -4399,3 +4399,27 @@ and size of every data and read-only data symbol are unchanged, and no pool,
 slot, header, allocation class or retained page is added. The growth is not
 attributed symbol by symbol. The bytes of the production images change, so
 the board runs of the base do not cover them. Adopted.
+
+## 2026-12-31 run 1: #2868 and #2137 C1 on main 76cae8aaf (linked images)
+
+The #2868 refusals, evidence views and allocation claims, #2519 and the #2137
+C1 printer slices, measured together against `origin/main` at `76cae8aaf` with
+`scripts/space_delta.py`. Production text: QEMU 771,648 to 775,248 bytes
+(+3,600) and RPi5 4,245,648 to 4,249,760 (+4,112). Test text: QEMU 1,018,220
+to 1,027,008 (+8,788) and RPi5 4,492,980 to 4,502,096 (+9,116). The bytes of
+both production images differ. Data and production BSS are unchanged, and so
+is `usable_ram_start`. The RPi5 test image's BSS span is 12,288 bytes shorter
+with no data or BSS symbol changing size, so it is read here as padding before
+an aligned object; that was not checked address by address. No read-only data
+symbol changes size and the kernel memory map check passes. No pool, slot,
+header, allocation class or retained page is added. The deepest static stack
+path of the test kernel is 7,184 bytes on QEMU and 7,088 on RPi5, 80 bytes
+within its budget on each, as on main. The fixture image keeps 132 free blocks
+over a floor of 128. The test-only text of the test image grew, and its
+ceilings in `scripts/test_production_delta.tsv` are raised by 3,584 bytes on
+QEMU and 3,508 on RPi5. Production growth is not attributed change by change;
+DECISIONS.md records 3,316 and 3,852 bytes for C1 alone on an earlier base.
+Not run on a board; riscv32 and AMD64 image sizes were not measured.
+
+Adopted: most of the production growth is the slice printers, whose price the
+maintainer adopted with #2137 C1; the rest is the #2868 views and claims.
