@@ -136,6 +136,11 @@ enum UnifiedFdKind: u8 {
     // GitHub issue #2381: an epoll instance (kernel/kernel/epoll.tkb), in
     // pipe_address and pipe_generation.
     Epoll;
+    // GitHub issue #2385: an eventfd or a timerfd, whose number is a pipe record
+    // (kernel/kernel/pipe.tkb), and a process, whose pid is in pipe_address.
+    EventFd;
+    TimerFd;
+    PidFd;
     ZeroDevice;
     // GitHub issue #1846: /dev/null, path-matched as /dev/zero is; the
     // ext2 image holds no inode for it.
@@ -1342,6 +1347,10 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
             if (locked != 0) { file_lock_drop(handle.generation, file_lock_flock(locked)); }
             if (kind == UnifiedFdKind::Epoll) { epoll_close(pipe_address, pipe_generation); }
             // The peer's poll sees both gone at the second.
+            if (kind == UnifiedFdKind::EventFd || kind == UnifiedFdKind::TimerFd) {
+                pipe_end_close(pipe_address, pipe_generation, true);
+                pipe_end_close(pipe_address, pipe_generation, false);
+            }
             if (kind == UnifiedFdKind::SocketPair) {
                 pipe_end_close(pipe_address, pipe_generation, true);
                 pipe_end_close(write_address, write_generation, false);
@@ -2083,6 +2092,9 @@ private fn unified_object_alloc_blocking(kind: UnifiedFdKind, nonblocking: bool)
         UnifiedFdKind::Socket => { FD_STATUS_RDWR }
         UnifiedFdKind::SocketPair => { FD_STATUS_RDWR }
         UnifiedFdKind::Epoll => { FD_STATUS_RDWR }
+        UnifiedFdKind::EventFd => { FD_STATUS_RDWR }
+        UnifiedFdKind::TimerFd => { FD_STATUS_RDWR }
+        UnifiedFdKind::PidFd => { FD_STATUS_RDWR }
         UnifiedFdKind::PipeWrite => { FD_STATUS_WRONLY }
         UnifiedFdKind::PipeRead => { 0 }
         UnifiedFdKind::OpenFile => { fd_status_largefile() }
@@ -2451,6 +2463,28 @@ fn unified_epoll_create(place: sink FdPlace[number], epoll: (usize, usize)) -> U
 }
 
 // The instance's (address, generation), or zeros.
+// GitHub issue #2385: a descriptor of an eventfd, a timerfd or a process, whose
+// record, if it has one, the caller still owns on anything but Ok.
+fn unified_event_create(place: sink FdPlace[number], kind: UnifiedFdKind, record: (usize, usize),
+                        nonblocking: bool) -> UnifiedOpenResult {
+    return pipe_object_install(place, kind, record, (0, 0), nonblocking);
+}
+
+// The record of an open file that is a KIND, or the pid of a PidFd; (0, 0) for
+// any other.
+fn unified_object_event(file: UnifiedObjectHandle, wanted: UnifiedFdKind) -> (usize, usize) {
+    let (kind, address, generation) = unified_object_pipe_of(file, false);
+    if (kind != wanted) { return (0, 0); }
+    return (address, generation);
+}
+
+fn unified_event_lookup(process: usize, fd: usize, wanted: UnifiedFdKind) -> (usize, usize) {
+    let mut entry: FdEntry = fd_entry_read(process, fd);
+    let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
+    if (entry.kind != wanted) { return (0, 0); }
+    return unified_object_event(handle, wanted);
+}
+
 fn unified_epoll_lookup(process: usize, fd: usize) -> (usize, usize) {
     let mut entry: FdEntry = fd_entry_read(process, fd);
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };

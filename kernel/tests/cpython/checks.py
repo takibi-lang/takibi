@@ -16,6 +16,7 @@ import http.server
 import mmap
 import os
 import pathlib
+import select
 import shutil
 import signal
 import socket
@@ -433,6 +434,56 @@ def event_loop():
     assert all(answers), answers
 
 
+def events():
+    """eventfd, timerfd and pidfd, alone and in an epoll instance."""
+    count = os.eventfd(3)
+    assert select.select([count], [count], [], 0) == ([count], [count], [])
+    assert os.eventfd_read(count) == 3
+    reader = threading.Thread(target=lambda: os.eventfd_write(count, os.eventfd_read(count) + 1))
+    reader.start()
+    os.eventfd_write(count, 5)
+    reader.join()
+    assert os.eventfd_read(count) == 6
+    steps = os.eventfd(2, os.EFD_SEMAPHORE | os.EFD_NONBLOCK)
+    assert [os.eventfd_read(steps), os.eventfd_read(steps)] == [1, 1]
+    try:
+        os.eventfd_read(steps)
+        raise AssertionError("an empty eventfd was read")
+    except BlockingIOError:
+        pass
+
+    timer = os.timerfd_create(time.CLOCK_MONOTONIC)
+    os.timerfd_settime(timer, initial=0.05, interval=0.02)
+    before = time.monotonic()
+    first = int.from_bytes(os.read(timer, 8), sys.byteorder)
+    assert first >= 1 and time.monotonic() - before > 0.03
+    time.sleep(0.1)
+    assert int.from_bytes(os.read(timer, 8), sys.byteorder) >= 4
+    left, interval = os.timerfd_gettime(timer)
+    assert 0 <= left <= 0.02 and interval == 0.02
+    os.timerfd_settime(timer, initial=0.05)
+
+    child_pid = os.fork()
+    if child_pid == 0:
+        time.sleep(0.2)
+        os._exit(7)
+    process = os.pidfd_open(child_pid)
+    with select.epoll() as poll:
+        for fd in (steps, timer, process):
+            poll.register(fd, select.EPOLLIN)
+        assert poll.poll(5) == [(timer, select.EPOLLIN)]
+        poll.unregister(timer)
+        assert poll.poll(5) == [(process, select.EPOLLIN)]
+    assert os.waitid(os.P_PIDFD, process, os.WEXITED).si_status == 7
+    try:
+        signal.pidfd_send_signal(process, 0)
+        raise AssertionError("a process that is gone took a signal")
+    except ProcessLookupError:
+        pass
+    for fd in (count, steps, timer, process):
+        os.close(fd)
+
+
 def closed_by_another_thread():
     """A blocked read keeps the file it began with, whatever becomes of the number."""
     def blocked(work):
@@ -527,7 +578,7 @@ CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           exec_from_thread, threads, thread_probe, thread_children, signals,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,
-          web_server, socket_pair, wait_and_keep, event_loop,
+          web_server, socket_pair, wait_and_keep, event_loop, events,
           closed_by_another_thread, randomness)
 
 

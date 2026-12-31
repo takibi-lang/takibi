@@ -112,6 +112,12 @@ const AARCH64_NR_PPOLL: usize = 73;
 const AARCH64_NR_NANOSLEEP: usize = 101;
 const AARCH64_NR_CLOCK_NANOSLEEP: usize = 115;
 const AARCH64_NR_KILL: usize = 129;
+const AARCH64_NR_EVENTFD2: usize = 19;
+const AARCH64_NR_TIMERFD_CREATE: usize = 85;
+const AARCH64_NR_TIMERFD_SETTIME: usize = 86;
+const AARCH64_NR_TIMERFD_GETTIME: usize = 87;
+const AARCH64_NR_PIDFD_SEND_SIGNAL: usize = 424;
+const AARCH64_NR_PIDFD_OPEN: usize = 434;
 const AARCH64_NR_RT_SIGTIMEDWAIT: usize = 137;
 const AARCH64_NR_RT_SIGSUSPEND: usize = 133;
 const AARCH64_NR_RT_SIGRETURN: usize = 139;
@@ -1752,6 +1758,9 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
         UnifiedFdKind::PipeWrite => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::SocketPair => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::Epoll => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::EventFd => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::TimerFd => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::PidFd => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::ZeroDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::NullDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
         // syscall_mmap_framebuffer maps it, on a machine that has one.
@@ -3050,10 +3059,12 @@ fn kernel_syscall_pipe_is_open(fd: usize) -> bool {
     }
 }
 
-// What syscall_pipe_io serves: an end of a pipe or of a socketpair.
+// What syscall_pipe_io serves: an end of a pipe or of a socketpair, an eventfd
+// or a timerfd.
 private inline fn syscall_kind_is_pipe(kind: UnifiedFdKind) -> bool {
     return kind == UnifiedFdKind::PipeRead || kind == UnifiedFdKind::PipeWrite ||
-           kind == UnifiedFdKind::SocketPair;
+           kind == UnifiedFdKind::SocketPair || kind == UnifiedFdKind::EventFd ||
+           kind == UnifiedFdKind::TimerFd;
 }
 
 // The caller's side of a read, readv, write or writev of a pipe or a socket:
@@ -3194,7 +3205,7 @@ private fn syscall_ring_copy(current: borrow ProcessCurrent[current_process, Pro
     return copied;
 }
 
-// One read, readv, write or writev of a pipe. It sleeps in place, so a write
+// One read, readv, write or writev of a pipe, an eventfd or a timerfd. It sleeps in place, so a write
 // goes on where it stopped until all of it is in, as Linux's pipe_write does
 // (GitHub issue #1625).
 private noinline fn syscall_pipe_io(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
@@ -3238,7 +3249,9 @@ private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, Process
         file: UnifiedObjectHandle, buffers: borrow &SyscallBuffers, write: bool, wait: SyscallIoWait)
         -> (usize, bool) !{may_block} {
     let UnifiedPipeResult::Found(found) = unified_object_pipe(file, write) else {
-        UnifiedPipeResult::Missing => { return (LINUX_EBADF, false); }
+        UnifiedPipeResult::Missing => {
+            return (syscall_event_transfer(current, file, buffers, write, wait), false);
+        }
     };
     let (pipe_address, pipe_generation, read_end) = found;
     if (read_end == write) { return (LINUX_EBADF, false); }
@@ -3308,6 +3321,360 @@ private fn syscall_pipe_transfer(current: borrow ProcessCurrent[process, Process
         if (done >= total) { return (done, false); }
     }
     return (done, false);
+}
+
+// ---- eventfd, timerfd and pidfd (GitHub issue #2385) ----
+
+private fn syscall_kind_is_event(kind: UnifiedFdKind) -> bool {
+    return kind == UnifiedFdKind::EventFd || kind == UnifiedFdKind::TimerFd ||
+        kind == UnifiedFdKind::PidFd;
+}
+
+// The pipe record of an eventfd or a timerfd; (0, 0) for any other file.
+private fn syscall_event_record(process: usize, fd: usize) -> (usize, usize) {
+    let (address, generation) = unified_event_lookup(process, fd, UnifiedFdKind::EventFd);
+    if (address != 0) { return (address, generation); }
+    return unified_event_lookup(process, fd, UnifiedFdKind::TimerFd);
+}
+
+private fn syscall_event_state_bits(state: usize) -> usize {
+    let mut bits: usize = 0;
+    if (pipe_poll_readable(state)) { bits = POLLIN; }
+    if (pipe_poll_writable(state)) { bits = bits | POLLOUT; }
+    return bits;
+}
+
+// What a pidfd's process is now. Its number may have a later process, which is
+// not this one.
+private fn syscall_pidfd_state(pid: usize, generation: usize) -> ProcessPidState {
+    let (state, now) = kernel_process_pid_look(pid);
+    if (now != generation) { return ProcessPidState::Missing; }
+    return state;
+}
+
+private fn syscall_event_bits(records: borrow &UnifiedPollRecords) -> usize {
+    if (records.kind != UnifiedFdKind::PidFd) {
+        return syscall_event_state_bits(syscall_pipe_state_now(records.address, records.generation));
+    }
+    match syscall_pidfd_state(records.address, records.generation) {
+        ProcessPidState::Runs => { return 0; }
+        ProcessPidState::Thread => { return 0; }
+        ProcessPidState::Ended => { return POLLIN; }
+        // Its parent has waited for it.
+        ProcessPidState::Missing => { return POLLIN | POLLHUP; }
+    }
+}
+
+private fn syscall_event_fd_bits(process: usize, fd: usize) -> usize {
+    let kind: UnifiedFdKind = unified_fd_kind(process, fd);
+    let (address, generation) = unified_event_lookup(process, fd, kind);
+    let mut records: UnifiedPollRecords = { kind, address, generation, 0, 0 };
+    return syscall_event_bits(&records);
+}
+
+// One read or write of the number, which is 8 bytes. A read may give more room.
+private fn syscall_event_transfer(current: borrow ProcessCurrent[process, ProcessState::Running],
+        file: UnifiedObjectHandle, buffers: borrow &SyscallBuffers, write: bool, wait: SyscallIoWait)
+        -> usize !{may_block} {
+    let mut timer: bool = false;
+    let (event, event_generation) = unified_object_event(file, UnifiedFdKind::EventFd);
+    let mut address: usize = event;
+    let mut generation: usize = event_generation;
+    if (address == 0) {
+        let (record, record_generation) = unified_object_event(file, UnifiedFdKind::TimerFd);
+        address = record;
+        generation = record_generation;
+        timer = true;
+    }
+    if (address == 0) { return LINUX_EBADF; }
+    if (timer && write) { return LINUX_EINVAL; }
+    let total: usize = match syscall_buffer_total(current, buffers) {
+        SyscallBufferTotal::Errno(errno) => { return errno; }
+        SyscallBufferTotal::Total(sum) => { sum }
+    };
+    if (total < 8 || (write && total != 8)) { return LINUX_EINVAL; }
+    let mut bytes: [u8; 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut cursor: SyscallBufferCursor = { 0, 0 };
+    let mut more: u64 = 0;
+    if (write) {
+        if (syscall_buffer_copy(current, buffers, &cursor, bytes as []u8, 0, 8, true) != 8) {
+            return LINUX_EFAULT;
+        }
+        for index: usize in 0..<8 { more = (more << 8) | (bytes[7 - index] as u64); }
+        if (more > PIPE_COUNT_MAX) { return LINUX_EINVAL; }
+    }
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return LINUX_EAGAIN; }
+    };
+    let waits: bool = syscall_io_wait_refused(wait) == false;
+    while (true) {
+        let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+            PipeTakeResult::Missing => { return LINUX_EBADF; }
+        };
+        let mut taken: u64 = 0;
+        let mut done: bool = false;
+        if (write) { done = pipe_count_add(owner, more); }
+        else {
+            taken = pipe_number_take(owner);
+            done = taken != 0;
+        }
+        if (done) {
+            let changed = pipe_number_changed(owner);
+            pipe_put_changed(owner, changed);
+            if (write) { return 8; }
+            for index: usize in 0..<8 { bytes[index] = ((taken >> ((index * 8) as u64)) & 0xFF) as u8; }
+            if (syscall_buffer_copy(current, buffers, &cursor, bytes as []u8, 0, 8, false) != 8) {
+                return LINUX_EFAULT;
+            }
+            return 8;
+        }
+        if (waits == false) {
+            pipe_put(owner);
+            return LINUX_EAGAIN;
+        }
+        if (timer) {
+            let due: u64 = pipe_timer_due(owner);
+            pipe_put(owner);
+            if (syscall_timer_sleep(current, original, address, generation, due) == false) {
+                return LINUX_EINTR;
+            }
+            continue;
+        }
+        pipe_put_waiting(owner);
+        if (kernel_process_current_poll_signal_pending()) { return LINUX_EINTR; }
+        match kernel_process_pipe_park(original) {
+            ProcessExt2Park::RetryAcquire => {}
+            ProcessExt2Park::NoOrdinaryStack => { return LINUX_EAGAIN; }
+        }
+    }
+    return LINUX_EAGAIN;
+}
+
+// A wait for a timer: until `due`, or until timerfd_settime wakes it. False: a
+// signal came first.
+private fn syscall_timer_sleep(current: borrow ProcessCurrent[process, ProcessState::Running],
+        original: ProcessWaitIdentity, address: usize, generation: usize, due: u64) -> bool
+        !{may_block} {
+    let mut deadline: u64 = 0;
+    if (due != 0) {
+        let frequency: u64 = counter_frequency();
+        deadline = (due / 1000000000) * frequency +
+            ((due % 1000000000) * frequency + 999999999) / 1000000000;
+    }
+    futex_queue(current, futex_key_record(address), FUTEX_EVERY_WAITER, deadline);
+    // A timer set since the look has woken nobody here.
+    let mut same: bool = false;
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => {}
+        PipeTakeResult::Ready(owner) => {
+            same = pipe_timer_due(owner) == due;
+            pipe_put(owner);
+        }
+    }
+    let mut signal: bool = false;
+    #[expect(wall_clock_hold, reason = "the timer's own expiry (#2385): the thread sleeps Blocked until the tick at it, a wake or a signal")]
+    while (same && signal == false && futex_is_queued(current) &&
+           (deadline == 0 || counter_read() < deadline)) {
+        if (kernel_process_current_poll_signal_pending()) { signal = true; }
+        else {
+            match kernel_process_futex_park(original) {
+                ProcessExt2Park::RetryAcquire => {}
+                ProcessExt2Park::NoOrdinaryStack => {}
+            }
+        }
+    }
+    let queued: bool = futex_unqueue(current);
+    return signal == false;
+}
+
+// A new descriptor of the kind, of a new record that holds `count`.
+private fn syscall_event_open(kind: UnifiedFdKind, content: PipeContent, count: u64,
+                              flags: usize) -> usize {
+    let PipeAllocResult::Allocated(made) = pipe_alloc() else {
+        PipeAllocResult::Full => { return LINUX_ENFILE; }
+    };
+    let (address, generation) = made;
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => { return LINUX_ENFILE; }
+        PipeTakeResult::Ready(owner) => {
+            pipe_number_begin(owner, content, count);
+            pipe_put(owner);
+        }
+    }
+    let answer: usize = syscall_event_install(kind, made, flags);
+    if (syscall_ppoll_errno(answer)) {
+        pipe_end_close(address, generation, true);
+        pipe_end_close(address, generation, false);
+    }
+    return answer;
+}
+
+private fn syscall_event_install(kind: UnifiedFdKind, record: (usize, usize), flags: usize)
+        -> usize {
+    let UnifiedFdAllocResult::Allocated(place) =
+            unified_fd_alloc(kernel_syscall_process_key(), 0, (flags & LINUX_O_CLOEXEC) != 0) else {
+        UnifiedFdAllocResult::Refused(why) => { return syscall_fd_refused(why); }
+    };
+    let fd: usize = unified_fd_place_number(place);
+    match unified_event_create(place, kind, record, (flags & LINUX_O_NONBLOCK) != 0) {
+        UnifiedOpenResult::Ok => { return fd; }
+        UnifiedOpenResult::Invalid => { return LINUX_EMFILE; }
+        UnifiedOpenResult::Full => {
+            kernel_boot_log_resource_exhausted("shared object pool", unified_object_max_files());
+            return LINUX_ENFILE;
+        }
+    }
+}
+
+private const LINUX_EFD_SEMAPHORE: usize = 1;
+
+private noinline fn syscall_eventfd2(count: usize, flags: usize) -> usize {
+    if ((flags & 0xFFFFFFFF & ~(LINUX_EFD_SEMAPHORE | LINUX_O_CLOEXEC | LINUX_O_NONBLOCK)) != 0) {
+        return LINUX_EINVAL;
+    }
+    let mut content = PipeContent::Count;
+    if ((flags & LINUX_EFD_SEMAPHORE) != 0) { content = PipeContent::Semaphore; }
+    return syscall_event_open(UnifiedFdKind::EventFd, content, (count & 0xFFFFFFFF) as u64, flags);
+}
+
+// The clocks are CLOCK_REALTIME, CLOCK_MONOTONIC and CLOCK_BOOTTIME, which is
+// the second one here: nothing suspends this kernel. Those that wake a machine
+// up are refused.
+private noinline fn syscall_timerfd_create(clock: usize, flags: usize) -> usize {
+    let id: usize = clock & 0xFFFFFFFF;
+    if ((flags & 0xFFFFFFFF & ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK)) != 0 ||
+        (id != 0 && id != 1 && id != 7)) {
+        return LINUX_EINVAL;
+    }
+    // The clock is kept in the count, which a timer does not use.
+    return syscall_event_open(UnifiedFdKind::TimerFd, PipeContent::Timer, id as u64, flags);
+}
+
+must_use variant SyscallTimerSpec { Fault; Invalid; Nanoseconds(u64); }
+
+// A time of at most 2^63 - 1 nanoseconds; a longer one is that long, as Linux's
+// timespec64_to_ktime has it.
+private fn syscall_timer_spec(current: borrow ProcessCurrent[process, ProcessState::Running],
+                              address: usize) -> SyscallTimerSpec {
+    let UserReadRangeResult::Ok(range) = user_range_check_read(current, address, 16) else {
+        UserReadRangeResult::Fault => { return SyscallTimerSpec::Fault; }
+    };
+    let (read, seconds, nanoseconds) = syscall_timespec_read(range);
+    if (read == false) { return SyscallTimerSpec::Fault; }
+    if (nanoseconds >= 1000000000 || seconds > 0x7FFFFFFFFFFFFFFF) { return SyscallTimerSpec::Invalid; }
+    if (seconds >= 9223372036) { return SyscallTimerSpec::Nanoseconds(0x7FFFFFFFFFFFFFFF); }
+    return SyscallTimerSpec::Nanoseconds(seconds * 1000000000 + nanoseconds);
+}
+
+private fn syscall_timer_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+                               address: usize, left: u64, interval: u64) -> usize {
+    let UserWriteRangeResult::Ok(range) = user_range_check_write(current, address, 32) else {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+    };
+    let mut written = user_write_u64(current, range, 0, interval / 1000000000);
+    written = user_write_join(written, user_write_u64(current, range, 8, interval % 1000000000));
+    written = user_write_join(written, user_write_u64(current, range, 16, left / 1000000000));
+    written = user_write_join(written, user_write_u64(current, range, 24, left % 1000000000));
+    match written {
+        UserWriteResult::Fault => { return LINUX_EFAULT; }
+        UserWriteResult::Written => { return 0; }
+    }
+}
+
+private fn syscall_timer_missing(fd: usize) -> usize {
+    if (unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Empty) { return LINUX_EBADF; }
+    return LINUX_EINVAL;
+}
+
+// timerfd_settime, in the order of Linux's checks. TFD_TIMER_CANCEL_ON_SET (2)
+// has nothing to do: no call sets the clock.
+private noinline fn syscall_timerfd_settime(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        fd: usize, flags: usize, wanted: usize, old: usize) -> usize {
+    let interval: u64 = match syscall_timer_spec(current, wanted) {
+        SyscallTimerSpec::Fault => { return LINUX_EFAULT; }
+        SyscallTimerSpec::Invalid => { ~(0 as u64) }
+        SyscallTimerSpec::Nanoseconds(found) => { found }
+    };
+    let CheckedUsize::Value(value_address) = checked_add_usize(wanted, 16) else {
+        CheckedUsize::Overflow => { return LINUX_EFAULT; }
+    };
+    let value: u64 = match syscall_timer_spec(current, value_address) {
+        SyscallTimerSpec::Fault => { return LINUX_EFAULT; }
+        SyscallTimerSpec::Invalid => { ~(0 as u64) }
+        SyscallTimerSpec::Nanoseconds(found) => { found }
+    };
+    if (interval == ~(0 as u64) || value == ~(0 as u64) || (flags & 0xFFFFFFFC) != 0) { return LINUX_EINVAL; }
+    let (address, generation) =
+        unified_event_lookup(kernel_syscall_process_key(), fd, UnifiedFdKind::TimerFd);
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return syscall_timer_missing(fd); }
+    };
+    let (left, repeat) = pipe_timer_left(owner);
+    let mut due: u64 = 0;
+    if (value != 0) {
+        let now: u64 = pipe_clock_now();
+        let boot: u64 = wall_clock_epoch_seconds() * 1000000000;
+        if ((flags & 1) == 0) { due = now + value; }
+        else if (pipe_timer_clock(owner) != 0) { due = value; }
+        // CLOCK_REALTIME; a time before this boot is its start.
+        else if (value > boot) { due = value - boot; }
+        else { due = 1; }
+    }
+    pipe_timer_set(owner, due, interval);
+    let changed = pipe_number_changed(owner);
+    pipe_put_changed(owner, changed);
+    futex_wake_shared(futex_key_record(address));
+    if (old == 0) { return 0; }
+    return syscall_timer_write(current, old, left, repeat);
+}
+
+private noinline fn syscall_timerfd_gettime(
+        current: borrow ProcessCurrent[process, ProcessState::Running], fd: usize, answer: usize)
+        -> usize {
+    let (address, generation) =
+        unified_event_lookup(kernel_syscall_process_key(), fd, UnifiedFdKind::TimerFd);
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return syscall_timer_missing(fd); }
+    };
+    let (left, interval) = pipe_timer_left(owner);
+    pipe_put(owner);
+    return syscall_timer_write(current, answer, left, interval);
+}
+
+// PIDFD_NONBLOCK is O_NONBLOCK. PIDFD_THREAD is refused.
+private noinline fn syscall_pidfd_open(pid: usize, flags: usize) -> usize {
+    let id: usize = pid & 0xFFFFFFFF;
+    if ((flags & 0xFFFFFFFF & ~LINUX_O_NONBLOCK) != 0 || id == 0 || id > 0x7FFFFFFF) { return LINUX_EINVAL; }
+    let (state, generation) = kernel_process_pid_look(id);
+    match state {
+        ProcessPidState::Missing => { return LINUX_ESRCH; }
+        ProcessPidState::Thread => { return LINUX_ENOENT; }
+        ProcessPidState::Runs => {}
+        ProcessPidState::Ended => {}
+    }
+    return syscall_event_install(UnifiedFdKind::PidFd, (id, generation), flags | LINUX_O_CLOEXEC);
+}
+
+private fn syscall_pidfd_process(fd: usize) -> (usize, usize) {
+    return unified_event_lookup(kernel_syscall_process_key(), fd, UnifiedFdKind::PidFd);
+}
+
+// The process that pidfd_send_signal names, or the errno. No siginfo is taken
+// from the caller, and of the scopes only the default, the process.
+must_use variant SyscallPidfdSignal { Errno(usize); Process(usize); }
+
+private fn syscall_pidfd_signal_target(fd: usize, sig: usize, info: usize, flags: usize)
+        -> SyscallPidfdSignal {
+    let scope: usize = flags & 0xFFFFFFFF;
+    if (scope != 0 && scope != 2) { return SyscallPidfdSignal::Errno(LINUX_EINVAL); }
+    let (pid, generation) = syscall_pidfd_process(fd);
+    if (pid == 0) { return SyscallPidfdSignal::Errno(LINUX_EBADF); }
+    if (info != 0 || kill_signal_accepted(sig) == false) { return SyscallPidfdSignal::Errno(LINUX_EINVAL); }
+    if (syscall_pidfd_state(pid, generation) == ProcessPidState::Missing) {
+        return SyscallPidfdSignal::Errno(LINUX_ESRCH);
+    }
+    return SyscallPidfdSignal::Process(pid);
 }
 
 // GitHub issue #2600: the open file for a call that may sleep.
@@ -3984,6 +4351,9 @@ fn syscall_lseek(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, wh
         UnifiedFdKind::PipeWrite => { return LINUX_ESPIPE; }
         UnifiedFdKind::SocketPair => { return LINUX_ESPIPE; }
         UnifiedFdKind::Epoll => { return 0; }
+        UnifiedFdKind::EventFd => { return 0; }
+        UnifiedFdKind::TimerFd => { return 0; }
+        UnifiedFdKind::PidFd => { return LINUX_ESPIPE; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
         UnifiedFdKind::Framebuffer => { return LINUX_ESPIPE; }
@@ -4003,6 +4373,9 @@ private fn syscall_lseek_unheld(kind: UnifiedFdKind) -> usize {
         UnifiedFdKind::PipeWrite => { return LINUX_ESPIPE; }
         UnifiedFdKind::SocketPair => { return LINUX_ESPIPE; }
         UnifiedFdKind::Epoll => { return 0; }
+        UnifiedFdKind::EventFd => { return 0; }
+        UnifiedFdKind::TimerFd => { return 0; }
+        UnifiedFdKind::PidFd => { return LINUX_ESPIPE; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
         UnifiedFdKind::Framebuffer => { return LINUX_ESPIPE; }
@@ -4281,6 +4654,9 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
                 return syscall_write_pipe_end(current_authority, process, fd, address, length);
             }
             UnifiedFdKind::Epoll => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::EventFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::TimerFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::PidFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::SocketPair => {
                 return syscall_write_pipe_end(current_authority, process, fd, address, length);
             }
@@ -4608,6 +4984,9 @@ fn syscall_read_segment_with(reader: borrow &SyscallExt2Reader, slot: borrow Sys
                 return syscall_read_pipe_end(current_authority, process, fd, address, requested);
             }
             UnifiedFdKind::Epoll => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::EventFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::TimerFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
+            UnifiedFdKind::PidFd => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::SocketPair => {
                 return syscall_read_pipe_end(current_authority, process, fd, address, requested);
             }
@@ -4753,6 +5132,9 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
             if (syscall_epoll_ready(address, generation)) { return (true, POLLIN); }
             return (true, 0);
         }
+        UnifiedFdKind::EventFd => { return (true, syscall_event_fd_bits(process, fd)); }
+        UnifiedFdKind::TimerFd => { return (true, syscall_event_fd_bits(process, fd)); }
+        UnifiedFdKind::PidFd => { return (true, syscall_event_fd_bits(process, fd)); }
     }
 }
 
@@ -5272,6 +5654,8 @@ const PPOLL_NOTE_SOCKET: usize = 0x20000;
 // One direction of a socketpair; the one to write follows the one to read.
 const PPOLL_NOTE_PAIR: usize = 0x40000;
 const PPOLL_NOTE_EPOLL: usize = 0x80000;
+// An eventfd or a timerfd, which is both ends of its record.
+const PPOLL_NOTE_EVENT: usize = 0x100000;
 
 // GitHub issue #1957 slice 2b: one pipe or socket of an in-place ppoll's set,
 // for its registration: (address, generation, events | PPOLL_NOTE_*).
@@ -5286,6 +5670,11 @@ private fn syscall_ppoll_note(out: &mut SyscallPpollPipeWait,
     let (epoll, epoll_generation) = unified_epoll_lookup(kernel_syscall_process_key(), fd);
     if (epoll != 0) {
         syscall_ppoll_note_add(out, polled, (epoll, epoll_generation), word | PPOLL_NOTE_EPOLL);
+        return;
+    }
+    let (event, event_generation) = syscall_event_record(kernel_syscall_process_key(), fd);
+    if (event != 0) {
+        syscall_ppoll_note_add(out, polled, (event, event_generation), word | PPOLL_NOTE_EVENT);
         return;
     }
     let mut kind: usize = 0;
@@ -5404,6 +5793,9 @@ private fn syscall_ppoll_register(table: sink PollTable[waiter],
     let after = pipe_poll_register(owner, table, entries, address, generation);
     let mut mask: usize = syscall_pipe_poll_mask_owned(owner, reader);
     pipe_put(owner);
+    if ((word & PPOLL_NOTE_EVENT) != 0) {
+        mask = syscall_event_state_bits(syscall_pipe_state_now(address, generation));
+    }
     if ((word & PPOLL_NOTE_PAIR) != 0) {
         // Both directions are looked at once both can wake this call.
         if (reader) { return (after, false); }
@@ -5921,6 +6313,7 @@ private fn syscall_poll_records_bits(records: borrow &UnifiedPollRecords) -> usi
             syscall_pipe_state_now(records.address, records.generation),
             syscall_pipe_state_now(records.write_address, records.write_generation));
     }
+    if (syscall_kind_is_event(records.kind)) { return syscall_event_bits(records); }
     let (open, bits) = syscall_pipe_poll_mask(records.address, records.generation,
                                               records.kind == UnifiedFdKind::PipeRead);
     return bits;
@@ -5948,6 +6341,8 @@ private fn syscall_epoll_item_bits(owner: borrow EpollOwner[p, epoll],
     }
     let mut record: usize = records.address;
     if (record != 0 && records.kind == UnifiedFdKind::Socket) { record = record | EPOLL_WATCH_SOCKET; }
+    // A process has no record that wakes; the next tick sees its end.
+    if (records.kind == UnifiedFdKind::PidFd) { record = 0; }
     item.first = epoll_watch_move(owner, item.first, record, records.generation);
     item.second = epoll_watch_move(owner, item.second, records.write_address, records.write_generation);
     epoll_item_set(owner, index, item);
@@ -6073,6 +6468,9 @@ private noinline fn syscall_epoll_ctl(
         UnifiedFdKind::PipeRead => {}
         UnifiedFdKind::PipeWrite => {}
         UnifiedFdKind::SocketPair => {}
+        UnifiedFdKind::EventFd => {}
+        UnifiedFdKind::TimerFd => {}
+        UnifiedFdKind::PidFd => {}
         // Linux nests instances up to five deep; this one does not.
         UnifiedFdKind::Epoll => { return LINUX_EINVAL; }
         // A file that has no poll operation.
@@ -6233,7 +6631,8 @@ private fn syscall_ppoll_in_place_wanted(
             let (address, generation) = kernel_socket_transport(fd_raw as usize);
             let (epoll, epoll_generation) =
                 unified_epoll_lookup(kernel_syscall_process_key(), fd_raw as usize);
-            return address != 0 || epoll != 0 || kernel_syscall_pipe_is_open(fd_raw as usize);
+            return address != 0 || epoll != 0 || kernel_syscall_pipe_is_open(fd_raw as usize) ||
+                syscall_kind_is_event(unified_fd_kind(kernel_syscall_process_key(), fd_raw as usize));
         }
     }
 }
@@ -6777,6 +7176,7 @@ inline fn syscall_is_statx(number: usize) -> bool {
 
 const LINUX_P_ALL: usize = 0;
 const LINUX_P_PID: usize = 1;
+const LINUX_P_PIDFD: usize = 3;
 const LINUX_WEXITED: usize = 4;
 const LINUX_WNOWAIT: usize = 0x1000000;
 // Up to si_status.
@@ -7065,7 +7465,25 @@ private fn syscall_waitid(frame: MaybeFrame,
         current_authority: ProcessCurrent[process, ProcessState::Running],
         which: usize, upid: usize, infop: usize, options: usize,
         ru: usize) -> SyscallAction {
-    match syscall_waitid_request(which, upid, options) {
+    let mut kind: usize = which;
+    let mut id: usize = upid;
+    if (which == LINUX_P_PIDFD) {
+        kind = LINUX_P_PID;
+        let (pid, generation) = syscall_pidfd_process(upid);
+        id = pid;
+        if (id == 0) { return syscall_wait4_resume(frame, LINUX_EBADF, current_authority, 0); }
+        let state: ProcessPidState = syscall_pidfd_state(pid, generation);
+        if (state == ProcessPidState::Missing) {
+            return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
+        }
+        // A pidfd with O_NONBLOCK does not wait.
+        if ((options & LINUX_WNOHANG) == 0 && syscall_io_wait_refused(SyscallIoWait::Descriptor(upid)) &&
+            kernel_process_current_has_child_pid(id) &&
+            state == ProcessPidState::Runs) {
+            return syscall_wait4_resume(frame, LINUX_EAGAIN, current_authority, 0);
+        }
+    }
+    match syscall_waitid_request(kind, id, options) {
         SyscallWaitidRequest::Refused => {
             return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
         }
@@ -9466,6 +9884,9 @@ fn syscall_fcntl_admits(fd: usize, cmd: usize) -> usize {
         UnifiedFdKind::Socket => { return syscall_fcntl_socket_admits(cmd); }
         UnifiedFdKind::SocketPair => { return syscall_fcntl_socket_admits(cmd); }
         UnifiedFdKind::Epoll => { return 0; }
+        UnifiedFdKind::EventFd => { return 0; }
+        UnifiedFdKind::TimerFd => { return 0; }
+        UnifiedFdKind::PidFd => { return 0; }
         UnifiedFdKind::PipeRead => { return 0; }
         UnifiedFdKind::PipeWrite => { return 0; }
         UnifiedFdKind::ZeroDevice => { return 0; }
@@ -12098,6 +12519,15 @@ private fn syscall_fstat_unheld(current_authority: borrow ProcessCurrent[process
         UnifiedFdKind::Epoll => {
             return syscall_stat_write_special(current_authority, address, 0x180, 0);
         }
+        UnifiedFdKind::EventFd => {
+            return syscall_stat_write_special(current_authority, address, 0x180, 0);
+        }
+        UnifiedFdKind::TimerFd => {
+            return syscall_stat_write_special(current_authority, address, 0x180, 0);
+        }
+        UnifiedFdKind::PidFd => {
+            return syscall_stat_write_special(current_authority, address, 0x1C0, 0);
+        }
         UnifiedFdKind::PipeRead => {
             return syscall_stat_write_special(current_authority, address, 0x1180, 0);
         }
@@ -12393,6 +12823,9 @@ private fn syscall_attributes_fd_target(fd: usize) -> SyscallAttributeTarget {
         UnifiedFdKind::PipeWrite => { 0 }
         UnifiedFdKind::SocketPair => { 0 }
         UnifiedFdKind::Epoll => { 0 }
+        UnifiedFdKind::EventFd => { 0 }
+        UnifiedFdKind::TimerFd => { 0 }
+        UnifiedFdKind::PidFd => { 0 }
         UnifiedFdKind::ZeroDevice => { 0 }
         UnifiedFdKind::NullDevice => { 0 }
         UnifiedFdKind::Framebuffer => { 0 }
@@ -13289,6 +13722,9 @@ private noinline fn syscall_positioned_target(facts: UnifiedCallFacts, pos: usiz
         UnifiedFdKind::PipeWrite => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::SocketPair => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
         UnifiedFdKind::Epoll => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::EventFd => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::TimerFd => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::PidFd => { return SyscallPositioned::Refused(LINUX_EINVAL); }
         UnifiedFdKind::Directory => {
             if (read) { return SyscallPositioned::Refused(LINUX_EISDIR); }
             return SyscallPositioned::Refused(LINUX_EBADF);
@@ -13780,6 +14216,9 @@ private fn syscall_fsync(fd: usize) -> usize {
         UnifiedFdKind::PipeWrite => { return LINUX_EINVAL; }
         UnifiedFdKind::SocketPair => { return LINUX_EINVAL; }
         UnifiedFdKind::Epoll => { return LINUX_EINVAL; }
+        UnifiedFdKind::EventFd => { return LINUX_EINVAL; }
+        UnifiedFdKind::TimerFd => { return LINUX_EINVAL; }
+        UnifiedFdKind::PidFd => { return LINUX_EINVAL; }
         UnifiedFdKind::ZeroDevice => { return LINUX_EINVAL; }
         UnifiedFdKind::NullDevice => { return LINUX_EINVAL; }
         UnifiedFdKind::Framebuffer => { return LINUX_EINVAL; }
@@ -14283,6 +14722,17 @@ private noinline fn syscall_kill_send(current: borrow ProcessCurrent[process, Pr
             return 0;
         }
     }
+}
+
+// The rest of kill and pidfd_send_signal: a signal that ends the caller ends it
+// here.
+private noinline fn syscall_kill_finish(frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running], pid: usize, sig: usize)
+        -> SyscallAction !{may_block, changes_witness_ProcessCurrent} {
+    if (pid == kernel_process_current_pid() && kernel_process_current_signal_terminates(sig)) {
+        return kernel_syscall_exit_current_process(current, process_end_signaled(sig));
+    }
+    return syscall_finish_current(frame, SyscallAction::Resume(syscall_kill_send(current, pid, sig)), current);
 }
 
 // tkill(tid, sig) and tgkill(tgid, tid, sig), GitHub issue #2375. The signals
@@ -15021,6 +15471,15 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
             UnifiedFdKind::Epoll => {
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
+            UnifiedFdKind::EventFd => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::TimerFd => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::PidFd => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
             UnifiedFdKind::ZeroDevice => {
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
@@ -15393,11 +15852,53 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         if (x0 == 0 || kill_signal_accepted(x1) == false) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        if (x0 == kernel_process_current_pid() &&
-            kernel_process_current_signal_terminates(x1)) {
-            return kernel_syscall_exit_current_process(current_authority, process_end_signaled(x1));
+        return syscall_kill_finish(frame, current_authority, x0, x1);
+    }
+    if (number == AARCH64_NR_PIDFD_SEND_SIGNAL) {
+        let pidfd: usize = x0;
+        let sig: usize = x1;
+        let info: usize = x2;
+        let flags: usize = x3;
+        match syscall_pidfd_signal_target(pidfd, sig, info, flags) {
+            SyscallPidfdSignal::Errno(errno) => {
+                return syscall_finish_current(frame, SyscallAction::Resume(errno), current_authority);
+            }
+            SyscallPidfdSignal::Process(pid) => {
+                return syscall_kill_finish(frame, current_authority, pid, sig);
+            }
         }
-        return syscall_finish_current(frame, SyscallAction::Resume(syscall_kill_send(current_authority, x0, x1)), current_authority);
+    }
+    if (number == AARCH64_NR_EVENTFD2) {
+        let count: usize = x0;
+        let flags: usize = x1;
+        return syscall_finish_current(frame, SyscallAction::Resume(syscall_eventfd2(count, flags)),
+                                      current_authority);
+    }
+    if (number == AARCH64_NR_TIMERFD_CREATE) {
+        let clockid: usize = x0;
+        let flags: usize = x1;
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(syscall_timerfd_create(clockid, flags)), current_authority);
+    }
+    if (number == AARCH64_NR_TIMERFD_SETTIME) {
+        let ufd: usize = x0;
+        let flags: usize = x1;
+        let utmr: usize = x2;
+        let otmr: usize = x3;
+        return syscall_finish_current(frame, SyscallAction::Resume(
+            syscall_timerfd_settime(current_authority, ufd, flags, utmr, otmr)), current_authority);
+    }
+    if (number == AARCH64_NR_TIMERFD_GETTIME) {
+        let ufd: usize = x0;
+        let otmr: usize = x1;
+        return syscall_finish_current(frame, SyscallAction::Resume(
+            syscall_timerfd_gettime(current_authority, ufd, otmr)), current_authority);
+    }
+    if (number == AARCH64_NR_PIDFD_OPEN) {
+        let pid: usize = x0;
+        let flags: usize = x1;
+        return syscall_finish_current(frame, SyscallAction::Resume(syscall_pidfd_open(pid, flags)),
+                                      current_authority);
     }
     if (number == 205) {
         let fd: usize = x0;

@@ -11960,6 +11960,37 @@ fn kernel_process_kill(sender: borrow &ProcessCredentials, pid: usize,
     }
 }
 
+// What a pid names (GitHub issue #2385). A process that has ended keeps its pid
+// until it is waited for; a later one may have it then, with another generation.
+enum ProcessPidState { Missing; Thread; Runs; Ended; }
+
+fn kernel_process_pid_look(pid: usize) -> (ProcessPidState, usize) {
+    let guard = process_run_lock();
+    let mut generation: usize = 0;
+    let mut answer = ProcessPidState::Missing;
+    match scheduled_process_slot_for_pid_locked(guard, pid) {
+        ProcessSlotForPidResult::Missing => {}
+        ProcessSlotForPidResult::Found(slot) => {
+            match scheduled_process_handle_of_slot(guard, slot) {
+                ProcessHandleOfSlot::Absent => {}
+                ProcessHandleOfSlot::Live(handle) => {
+                    generation = handle.generation;
+                    let state: ProcessSlotState = scheduled_process_state_of_locked(guard, handle);
+                    if (scheduled_process_pid_of_handle(thread_group_leader(guard, handle)) != pid) {
+                        answer = ProcessPidState::Thread;
+                    } else if (state == ProcessSlotState::Exited) {
+                        answer = ProcessPidState::Ended;
+                    } else if (state != ProcessSlotState::Reaping) {
+                        answer = ProcessPidState::Runs;
+                    }
+                }
+            }
+        }
+    }
+    process_run_unlock(guard);
+    return (answer, generation);
+}
+
 // A signal that the running thread's own call raises, Linux's
 // send_sig(signum, current, 0).
 fn kernel_process_current_signal(current: borrow ProcessCurrent[process, ProcessState::Running],

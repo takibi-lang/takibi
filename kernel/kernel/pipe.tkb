@@ -12,6 +12,10 @@
 // PIPE_ATOMIC_BYTES, which is PIPE_BUF, is atomic: it waits until the whole of
 // it fits, as POSIX requires.
 //
+// An eventfd and a timerfd (GitHub issue #2385) are records of this pool too,
+// with a number in place of the bytes: they have a pipe's lock, waiters,
+// pollers and epoll entries. One descriptor is both of its ends.
+//
 // Current limitations (2026-12-27). Keep this list current as call sites
 // change; a limitation that goes stale here is worse than none.
 // - EVERY FIELD IS UNDER THE PIPE'S OWN TaskMutex, through a linear
@@ -50,6 +54,20 @@ use "kernel/lib/wait_queue.tkb";
 // Linux's PIPE_BUF.
 const PIPE_ATOMIC_BYTES: usize = 4096;
 
+// What a record holds. Set before anyone can name it, and never changed.
+enum PipeContent: u8 {
+    Bytes;
+    // An eventfd: a count, which a read takes whole, or one of under
+    // EFD_SEMAPHORE.
+    Count;
+    Semaphore;
+    // A timerfd: how often `due` and its repeats have come.
+    Timer;
+}
+
+// The largest count of an eventfd.
+const PIPE_COUNT_MAX: u64 = 0xFFFFFFFFFFFFFFFE;
+
 struct Pipe {
     // Set by the free before it lets go of the lock, so a taker that waited
     // for the lock gives up instead of minting an owner for a freed pipe.
@@ -64,6 +82,12 @@ struct Pipe {
     // (pipe_put_changed). A change nobody waits for walks no process.
     waiting: bool;
     ring: ByteRing;
+    private content: PipeContent;
+    private count: u64;
+    // A timerfd's next expiry, 0 for none, and its repeat, 0 for once, in
+    // nanoseconds since the start of the counter.
+    private due: u64;
+    private interval: u64;
     // GitHub issue #1957 slice 2b: the pollers sleeping on this pipe
     // (kernel/lib/wait_queue.tkb), under the pipe lock like every field
     // above. pipe_put_changed walks it. Zeroed is empty.
@@ -93,6 +117,8 @@ const PIPE_POLL_READABLE: usize = 1;
 const PIPE_POLL_WRITER_CLOSED: usize = 2;
 const PIPE_POLL_FULL: usize = 4;
 const PIPE_POLL_READER_CLOSED: usize = 8;
+// A timerfd, for pipe_poll_state alone.
+const PIPE_POLL_TIMER: usize = 16;
 private let mut pipe_pool: RegionPool(PipeRecord);
 
 const PIPE_CHUNK_PAGES: usize = 1;
@@ -298,6 +324,13 @@ private inline fn pipe_owner_release(owner: sink PipeOwner[p, k]) -> RegionPin(P
 private fn pipe_poll_publish(record: borrow &mut PipeRecord) {
     let pipe: &Pipe = &record.pipe;
     let mut state: usize = 0;
+    if (pipe.content != PipeContent::Bytes) {
+        if (pipe_number_waits(pipe)) { state = PIPE_POLL_READABLE; }
+        if (pipe.content == PipeContent::Timer) { state = state | PIPE_POLL_FULL | PIPE_POLL_TIMER; }
+        else if (pipe.count == PIPE_COUNT_MAX) { state = state | PIPE_POLL_FULL; }
+        atomic_word_store(&record.poll_state, state);
+        return;
+    }
     if (byte_ring_length(&pipe.ring) != 0) { state = state | PIPE_POLL_READABLE; }
     if (pipe_writer_gone(pipe)) { state = state | PIPE_POLL_WRITER_CLOSED; }
     if (pipe_writable(pipe) == false) { state = state | PIPE_POLL_FULL; }
@@ -320,7 +353,23 @@ fn pipe_poll_state(address: usize, generation: usize) -> PipePollState {
     };
     let state: usize = atomic_word_load(&region_pin_record(pin).poll_state);
     pipe_unpin(pin);
+    // Nobody publishes that a timer's time has come.
+    if ((state & (PIPE_POLL_TIMER | PIPE_POLL_READABLE)) == PIPE_POLL_TIMER) {
+        return pipe_timer_poll_state(address, generation);
+    }
     return PipePollState::State(state);
+}
+
+private fn pipe_timer_poll_state(address: usize, generation: usize) -> PipePollState {
+    match pipe_take(address, generation) {
+        PipeTakeResult::Missing => { return PipePollState::Missing; }
+        PipeTakeResult::Ready(owner) => {
+            let mut state: usize = PIPE_POLL_FULL;
+            if (pipe_number_waits(pipe_of(owner))) { state = state | PIPE_POLL_READABLE; }
+            pipe_put(owner);
+            return PipePollState::State(state);
+        }
+    }
 }
 
 fn pipe_poll_readable(state: usize) -> bool { return (state & PIPE_POLL_READABLE) != 0; }
@@ -521,6 +570,94 @@ private fn pipe_shut_mark(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] 
     pipe_of(owner).shut = true;
     let mut ended: PipeChange[pipe] = { true };
     return ended;
+}
+
+// ---- Numbers: eventfd and timerfd (GitHub issue #2385) ----
+
+// Nanoseconds since the start of the counter, which is CLOCK_MONOTONIC.
+fn pipe_clock_now() -> u64 {
+    let ticks: u64 = counter_read();
+    let frequency: u64 = counter_frequency();
+    if (frequency == 0) { return 0; }
+    return (ticks / frequency) * 1000000000 + ((ticks % frequency) * 1000000000) / frequency;
+}
+
+// The content of a new record, before it has a descriptor.
+fn pipe_number_begin(owner: borrow PipeOwner[p, pipe], content: PipeContent, count: u64) {
+    pipe_of(owner).content = content;
+    pipe_of(owner).count = count;
+}
+
+// How often a timer's time has come since the last read.
+private fn pipe_timer_expiries(pipe: borrow &Pipe) -> u64 {
+    if (pipe.due == 0) { return 0; }
+    let now: u64 = pipe_clock_now();
+    if (now < pipe.due) { return 0; }
+    let interval: u64 = pipe.interval;
+    if (interval == 0) { return 1; }
+    return 1 + (now - pipe.due) / interval;
+}
+
+private fn pipe_number_waits(pipe: borrow &Pipe) -> bool {
+    if (pipe.content == PipeContent::Timer) { return pipe_timer_expiries(pipe) != 0; }
+    return pipe.count != 0;
+}
+
+// What a read gets, 0 when it has to wait.
+fn pipe_number_take(owner: borrow PipeOwner[p, pipe]) -> u64 {
+    let record: &mut Pipe = pipe_of(owner);
+    if (record.content == PipeContent::Timer) {
+        let expiries: u64 = pipe_timer_expiries(record);
+        if (expiries == 0) { return 0; }
+        if (record.interval == 0) { record.due = 0; }
+        else { record.due = record.due + expiries * record.interval; }
+        return expiries;
+    }
+    let count: u64 = record.count;
+    if (count == 0) { return 0; }
+    if (record.content == PipeContent::Semaphore) {
+        record.count = count - 1;
+        return 1;
+    }
+    record.count = 0;
+    return count;
+}
+
+// Whether the count has room for `more`, which it then takes.
+fn pipe_count_add(owner: borrow PipeOwner[p, pipe], more: u64) -> bool {
+    let record: &mut Pipe = pipe_of(owner);
+    if (more > PIPE_COUNT_MAX - record.count) { return false; }
+    record.count = record.count + more;
+    return true;
+}
+
+fn pipe_number_changed(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
+    let mut changed: PipeChange[pipe] = { true };
+    return changed;
+}
+
+// A timer's next expiry, 0 for none.
+fn pipe_timer_due(owner: borrow PipeOwner[p, pipe]) -> u64 { return pipe_of(owner).due; }
+
+// The time until the next expiry, 0 for none, and the repeat.
+fn pipe_timer_left(owner: borrow PipeOwner[p, pipe]) -> (u64, u64) {
+    let record: &mut Pipe = pipe_of(owner);
+    let interval: u64 = record.interval;
+    let expiries: u64 = pipe_timer_expiries(record);
+    if (record.due == 0 || (expiries != 0 && interval == 0)) { return (0, interval); }
+    let next: u64 = record.due + expiries * interval;
+    let now: u64 = pipe_clock_now();
+    if (next <= now) { return (0, interval); }
+    return (next - now, interval);
+}
+
+// The clock that timerfd_create named, in the count, which a timer does not use.
+fn pipe_timer_clock(owner: borrow PipeOwner[p, pipe]) -> u64 { return pipe_of(owner).count; }
+
+// Expiries that nobody has read are forgotten.
+fn pipe_timer_set(owner: borrow PipeOwner[p, pipe], due: u64, interval: u64) {
+    pipe_of(owner).due = due;
+    pipe_of(owner).interval = interval;
 }
 
 // Nothing more will come in, and nobody will read what does.

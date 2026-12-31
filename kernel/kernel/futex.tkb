@@ -175,6 +175,12 @@ fn futex_key_file_lock(file: usize) -> FutexKey {
     return key;
 }
 
+// The key of a wait for a record of the kernel, by its address.
+fn futex_key_record(record: usize) -> FutexKey {
+    let mut key: FutexKey = { true, record + 2 };
+    return key;
+}
+
 // Every waiter for a key that is not one process's own, by any caller.
 fn futex_wake_shared(key: FutexKey) {
     let guard = process_run_lock();

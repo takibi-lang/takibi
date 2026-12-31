@@ -2799,6 +2799,9 @@ private fn diagnostic_fd_kind_code(kind: UnifiedFdKind) -> usize {
         UnifiedFdKind::Framebuffer => { return 10; }
         UnifiedFdKind::SocketPair => { return 11; }
         UnifiedFdKind::Epoll => { return 12; }
+        UnifiedFdKind::EventFd => { return 13; }
+        UnifiedFdKind::TimerFd => { return 14; }
+        UnifiedFdKind::PidFd => { return 15; }
     }
 }
 

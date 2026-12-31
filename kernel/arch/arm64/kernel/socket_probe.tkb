@@ -17,7 +17,8 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
  *   - IPv6: `::` keeps the port from IPv4 unless IPV6_V6ONLY is set;
  *   - options: what getsockopt answers;
  *   - connect: to a listener of the same process, refused, not waited for, and
- *     what each end sees of the other's data, shutdown, close and reset.
+ *     what each end sees of the other's data, shutdown, close and reset;
+ *   - events: eventfd, timerfd and pidfd.
  * A check that fails prints its group and its number and exits 1, so the
  * transcript differs.
  */
@@ -32,6 +33,15 @@ const EPOLL_CREATE1_SYSCALL: usize = 20;
 const EPOLL_CTL_SYSCALL: usize = 21;
 const EPOLL_PWAIT_SYSCALL: usize = 22;
 const DUP_SYSCALL: usize = 23;
+const EVENTFD2_SYSCALL: usize = 19;
+const TIMERFD_CREATE_SYSCALL: usize = 85;
+const TIMERFD_SETTIME_SYSCALL: usize = 86;
+const TIMERFD_GETTIME_SYSCALL: usize = 87;
+const WAITID_SYSCALL: usize = 95;
+const CLOCK_GETTIME_SYSCALL: usize = 113;
+const GETPID_SYSCALL: usize = 172;
+const PIDFD_SEND_SIGNAL_SYSCALL: usize = 424;
+const PIDFD_OPEN_SYSCALL: usize = 434;
 const NANOSLEEP_SYSCALL: usize = 101;
 const CLONE_SYSCALL: usize = 220;
 const WAIT4_SYSCALL: usize = 260;
@@ -50,6 +60,8 @@ const SHUTDOWN_SYSCALL: usize = 210;
 const EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
 const EFAULT: usize = 0xFFFFFFFFFFFFFFF2;
 const EBADF: usize = 0xFFFFFFFFFFFFFFF7;
+const ESRCH: usize = 0xFFFFFFFFFFFFFFFD;
+const ECHILD: usize = 0xFFFFFFFFFFFFFFF6;
 const ENOENT: usize = 0xFFFFFFFFFFFFFFFE;
 const EEXIST: usize = 0xFFFFFFFFFFFFFFEF;
 const ENOPROTOOPT: usize = 0xFFFFFFFFFFFFFFA4;
@@ -718,6 +730,198 @@ private fn socket_probe_epoll_listens(epoll: usize) {
     socket_probe_close(listener);
 }
 
+// GitHub issue #2385: eventfd, timerfd and pidfd.
+private fn event_probe_read(fd: usize) -> (usize, u64) {
+    let mut number: [u64; 1] = { 0 };
+    let count: usize = unsafe { svc5(READ_SYSCALL, fd, number as *u64 as usize, 8, 0, 0) };
+    return (count, number[0]);
+}
+
+private fn event_probe_reads(fd: usize, wanted: u64) -> bool {
+    let (count, number) = event_probe_read(fd);
+    return count == 8 && number == wanted;
+}
+
+private fn event_probe_write(fd: usize, number: u64, length: usize) -> usize {
+    let mut numbers: [u64; 2] = { number, 0 };
+    return unsafe { svc5(WRITE_SYSCALL, fd, numbers as *u64 as usize, length, 0, 0) };
+}
+
+private fn event_probe_nap(milliseconds: u64) {
+    let mut pause: [u64; 2] = { 0, milliseconds * 1000000 };
+    unsafe { svc5(NANOSLEEP_SYSCALL, pause as *u64 as usize, 0, 0, 0, 0) };
+}
+
+// The bits now, without a wait.
+private fn event_probe_poll(fd: usize, events: u32) -> u32 {
+    let mut entry: [u32; 2] = { fd as u32, events };
+    let mut limit: [u64; 2] = { 0, 0 };
+    if (unsafe { svc5(PPOLL_SYSCALL, entry as *u32 as usize, 1, limit as *u64 as usize, 0, 0) } != 1) { return 0; }
+    return entry[1] >> 16;
+}
+
+private fn event_probe_counts() {
+    let group = bs"events";
+    let count: usize = unsafe { svc5(EVENTFD2_SYSCALL, 3, 0x800, 0, 0, 0) };
+    socket_probe_check(group, 1, unsafe { svc5(EVENTFD2_SYSCALL, 0, 2, 0, 0, 0) } == EINVAL && count < 1000);
+    socket_probe_check(group, 2, event_probe_poll(count, POLLIN | POLLOUT) == (POLLIN | POLLOUT) &&
+        event_probe_reads(count, 3) && event_probe_poll(count, POLLIN | POLLOUT) == POLLOUT);
+    let (empty, nothing) = event_probe_read(count);
+    let mut short: [u64; 1] = { 0 };
+    socket_probe_check(group, 3, empty == EAGAIN &&
+        unsafe { svc5(READ_SYSCALL, count, short as *u64 as usize, 7, 0, 0) } == EINVAL);
+    socket_probe_check(group, 4, event_probe_write(count, 1, 7) == EINVAL &&
+        event_probe_write(count, 1, 16) == EINVAL && event_probe_write(count, 1, 0) == EINVAL &&
+        unsafe { svc5(WRITE_SYSCALL, count, 8, 8, 0, 0) } == EFAULT &&
+        event_probe_write(count, 0xFFFFFFFFFFFFFFFF, 8) == EINVAL);
+    socket_probe_check(group, 5, event_probe_write(count, 5, 8) == 8 &&
+        event_probe_write(count, 0xFFFFFFFFFFFFFFF9, 8) == 8 &&
+        event_probe_write(count, 1, 8) == EAGAIN && event_probe_write(count, 0, 8) == 8 &&
+        event_probe_poll(count, POLLIN | POLLOUT) == POLLIN &&
+        event_probe_reads(count, 0xFFFFFFFFFFFFFFFE));
+    socket_probe_close(count);
+    let steps: usize = unsafe { svc5(EVENTFD2_SYSCALL, 2, 0x801, 0, 0, 0) };
+    socket_probe_check(group, 6, event_probe_reads(steps, 1) && event_probe_reads(steps, 1) &&
+        event_probe_poll(steps, POLLIN) == 0);
+    socket_probe_close(steps);
+    // A read waits for a write, and a write for a read.
+    let waits: usize = unsafe { svc5(EVENTFD2_SYSCALL, 0, 0, 0, 0, 0) };
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        event_probe_nap(20);
+        event_probe_write(waits, 0xFFFFFFFFFFFFFFFE, 8);
+        event_probe_write(waits, 9, 8);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    socket_probe_check(group, 7, event_probe_reads(waits, 0xFFFFFFFFFFFFFFFE) && event_probe_reads(waits, 9) &&
+        svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) == child);
+    socket_probe_close(waits);
+}
+
+private fn event_probe_timer_set(fd: usize, flags: usize, interval: u64, value: u64) -> usize {
+    let mut wanted: [u64; 4] = { 0, interval, 0, value };
+    return unsafe { svc5(TIMERFD_SETTIME_SYSCALL, fd, flags, wanted as *u64 as usize, 0, 0) };
+}
+
+private fn event_probe_timers() {
+    let group = bs"events";
+    let timer: usize = unsafe { svc5(TIMERFD_CREATE_SYSCALL, 1, 0, 0, 0, 0) };
+    socket_probe_check(group, 11, timer < 1000 && unsafe { svc5(TIMERFD_CREATE_SYSCALL, 2, 0, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(TIMERFD_CREATE_SYSCALL, 1, 1, 0, 0, 0) } == EINVAL);
+    let other: usize = unsafe { svc5(EVENTFD2_SYSCALL, 0, 0, 0, 0, 0) };
+    let mut before: [u64; 4] = { 9, 9, 9, 9 };
+    socket_probe_check(group, 12, event_probe_timer_set(timer, 0, 0, 1000000000) == EINVAL &&
+        event_probe_timer_set(timer, 0, 1000000000, 0) == EINVAL &&
+        event_probe_timer_set(timer, 4, 0, 0) == EINVAL && event_probe_timer_set(other, 0, 0, 0) == EINVAL &&
+        event_probe_timer_set(999, 0, 0, 0) == EBADF &&
+        unsafe { svc5(TIMERFD_SETTIME_SYSCALL, 999, 0, 8, 0, 0) } == EFAULT &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, timer, 8, 0, 0, 0) } == EFAULT &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, other, before as *u64 as usize, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, 999, before as *u64 as usize, 0, 0, 0) } == EBADF);
+    socket_probe_close(other);
+    socket_probe_check(group, 13, event_probe_write(timer, 1, 8) == EINVAL &&
+        unsafe { svc5(READ_SYSCALL, timer, before as *u64 as usize, 7, 0, 0) } == EINVAL && event_probe_poll(timer, POLLIN | POLLOUT) == 0);
+    // 30 ms, then each 10 ms. A read tells how many times have come.
+    socket_probe_check(group, 14, event_probe_timer_set(timer, 0, 10000000, 30000000) == 0 &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, timer, before as *u64 as usize, 0, 0, 0) } == 0 &&
+        before[0] == 0 && before[1] == 10000000 && before[2] == 0 && before[3] != 0 &&
+        before[3] <= 30000000);
+    let (first, once) = event_probe_read(timer);
+    event_probe_nap(50);
+    let (second, more) = event_probe_read(timer);
+    socket_probe_check(group, 15, first == 8 && once >= 1 && second == 8 && more >= 4);
+    // A set gives the old time back and forgets what came.
+    event_probe_nap(20);
+    let mut wanted: [u64; 4] = { 0, 0, 3, 0 };
+    let mut old: [u64; 4] = { 9, 9, 9, 9 };
+    socket_probe_check(group, 16, unsafe { svc5(TIMERFD_SETTIME_SYSCALL, timer, 0, wanted as *u64 as usize,
+                                       old as *u64 as usize, 0) } == 0 &&
+        old[0] == 0 && old[1] == 10000000 && old[2] == 0 && old[3] <= 10000000 &&
+        event_probe_poll(timer, POLLIN) == 0);
+    // A time that is past has come, once. Then there is none.
+    socket_probe_check(group, 17, event_probe_timer_set(timer, 1, 0, 1) == 0);
+    event_probe_nap(1);
+    socket_probe_check(group, 18, event_probe_poll(timer, POLLIN | POLLOUT) == POLLIN &&
+        event_probe_reads(timer, 1) && event_probe_poll(timer, POLLIN) == 0 &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, timer, old as *u64 as usize, 0, 0, 0) } == 0 &&
+        old[1] == 0 && old[2] == 0 && old[3] == 0);
+    // Another process sets the timer that this one waits for.
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        event_probe_nap(20);
+        event_probe_timer_set(timer, 0, 0, 1000000);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    socket_probe_check(group, 19, event_probe_reads(timer, 1) &&
+        svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) == child);
+    socket_probe_close(timer);
+    // The time of day.
+    let day: usize = unsafe { svc5(TIMERFD_CREATE_SYSCALL, 0, 0x800, 0, 0, 0) };
+    let mut now: [u64; 2] = { 0, 0 };
+    unsafe { svc5(CLOCK_GETTIME_SYSCALL, 0, now as *u64 as usize, 0, 0, 0) };
+    wanted[2] = now[0] + 100;
+    socket_probe_check(group, 20, unsafe { svc5(TIMERFD_SETTIME_SYSCALL, day, 1, wanted as *u64 as usize, 0, 0) } == 0 &&
+        unsafe { svc5(TIMERFD_GETTIME_SYSCALL, day, old as *u64 as usize, 0, 0, 0) } == 0 && old[2] >= 90 &&
+        old[2] <= 100);
+    socket_probe_close(day);
+}
+
+private fn event_probe_processes() {
+    let group = bs"events";
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        event_probe_nap(30);
+        svc5_plain(EXIT_SYSCALL, 5, 0, 0, 0, 0);
+    }
+    let process: usize = unsafe { svc5(PIDFD_OPEN_SYSCALL, child, 0x800, 0, 0, 0) };
+    socket_probe_check(group, 21, process < 1000 && unsafe { svc5(PIDFD_OPEN_SYSCALL, 0, 0, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(PIDFD_OPEN_SYSCALL, child, 1, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(PIDFD_OPEN_SYSCALL, 0x3FFFFFFF, 0, 0, 0, 0) } == ESRCH &&
+        svc5_plain(FCNTL_SYSCALL, process, 1, 0, 0, 0) == 1);
+    let mut info: [u64; 16];
+    for index: usize in 0..<16 { info[index] = 0; }
+    let at: usize = info as *u64 as usize;
+    socket_probe_check(group, 22, unsafe { svc5(READ_SYSCALL, process, at, 8, 0, 0) } == EINVAL &&
+        event_probe_poll(process, POLLIN) == 0 && unsafe { svc5(WAITID_SYSCALL, 3, process, at, 4, 0) } == EAGAIN &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 0, 0, 0, 0) } == 0 &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 99, 0, 0, 0) } == EINVAL &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 0, 0, 1 << 20, 0) } == EINVAL);
+    let epoll: usize = unsafe { svc5(EPOLL_CREATE1_SYSCALL, 0, 0, 0, 0, 0) };
+    let added: usize = socket_probe_epoll_ctl(epoll, EPOLL_ADD, process, POLLIN, 23);
+    let (one, bits, data) = socket_probe_epoll_wait(epoll, 5000);
+    socket_probe_check(group, 23, added == 0 && one == 1 && bits == 1 && data == 23);
+    socket_probe_close(epoll);
+    // si_signo, si_code, then si_pid, si_uid and si_status.
+    socket_probe_check(group, 24, unsafe { svc5(WAITID_SYSCALL, 3, process, at, 4, 0) } == 0 &&
+        (info[0] & 0xFFFFFFFF) == 17 && (info[1] & 0xFFFFFFFF) == 1 &&
+        (info[2] & 0xFFFFFFFF) == child as u64 && (info[3] & 0xFFFFFFFF) == 5);
+    socket_probe_check(group, 25, event_probe_poll(process, POLLIN) == (POLLIN | POLLHUP) &&
+        unsafe { svc5(WAITID_SYSCALL, 3, process, at, 4, 0) } == ECHILD &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 0, 0, 0, 0) } == ESRCH &&
+        unsafe { svc5(PIDFD_OPEN_SYSCALL, child, 0, 0, 0, 0) } == ESRCH);
+    socket_probe_close(process);
+    socket_probe_check(group, 26, unsafe { svc5(WAITID_SYSCALL, 3, process, at, 4, 0) } == EBADF &&
+        unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, process, 0, 0, 0, 0) } == EBADF);
+    // A signal through the descriptor ends the process.
+    let sleeper: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (sleeper == 0) {
+        for round: usize in 0..<100 { event_probe_nap(100); }
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    let ended: usize = unsafe { svc5(PIDFD_OPEN_SYSCALL, sleeper, 0, 0, 0, 0) };
+    socket_probe_check(group, 27, unsafe { svc5(PIDFD_SEND_SIGNAL_SYSCALL, ended, 15, 0, 0, 0) } == 0 &&
+        unsafe { svc5(WAITID_SYSCALL, 3, ended, at, 4, 0) } == 0 && (info[1] & 0xFFFFFFFF) == 2 &&
+        (info[3] & 0xFFFFFFFF) == 15);
+    socket_probe_close(ended);
+}
+
+private fn socket_probe_events() {
+    event_probe_counts();
+    event_probe_timers();
+    event_probe_processes();
+    socket_probe_write(bs"socket-probe: an eventfd counts, a timerfd tells its times and a pidfd tells that its process has ended, to read, poll, epoll and waitid\n");
+}
+
 fn socket_probe() {
     socket_probe_names();
     socket_probe_sharing();
@@ -729,5 +933,6 @@ fn socket_probe() {
     socket_probe_unwaited();
     socket_probe_pairs();
     socket_probe_epolls();
+    socket_probe_events();
     svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
