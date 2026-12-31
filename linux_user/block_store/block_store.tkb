@@ -18,10 +18,10 @@ fn task_mutex_acquire(m: &TaskMutex @ id)
     task_mutex_spin(m, 0);
 }
 
-fn check(label: *u8, ok: bool) {
-    if (ok) { uart_puts("ok     "); } else { uart_puts("FAILED "); }
+fn check(label: []const u8, ok: bool) {
+    if (ok) { uart_puts(bs"ok     "); } else { uart_puts(bs"FAILED "); }
     uart_puts(label);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 struct Bytes { given: [u8; 1024]; got: [u8; 1024]; }
@@ -56,11 +56,11 @@ fn app_main() {
 }
 
 fn store_checks(guard: borrow BlockDeviceGuard[&block_device_lock], bytes: borrow &mut Bytes) {
-    check("an empty store holds nothing, block 0 included",
+    check(bs"an empty store holds nothing, block 0 included",
           missing(guard, bytes, 1, 0) && missing(guard, bytes, 2, 0));
     fill(guard, bytes, 2, 7, 0x11);
-    check("a kept block reads back its bytes", read_is(guard, bytes, 2, 7, 0x11));
-    check("the backend is part of the name", missing(guard, bytes, 1, 7));
+    check(bs"a kept block reads back its bytes", read_is(guard, bytes, 2, 7, 0x11));
+    check(bs"the backend is part of the name", missing(guard, bytes, 1, 7));
 
     // Seven more blocks of block 7's set: all eight stay.
     for index: usize in 1..<8 { fill(guard, bytes, 2, 7 + index * 2048, (0x11 + index) as u8); }
@@ -68,32 +68,32 @@ fn store_checks(guard: borrow BlockDeviceGuard[&block_device_lock], bytes: borro
     for index: usize in 0..<8 {
         if (read_is(guard, bytes, 2, 7 + index * 2048, (0x11 + index) as u8) == false) { held = false; }
     }
-    check("eight blocks of one set are held at once", held);
+    check(bs"eight blocks of one set are held at once", held);
     // Block 7 is read again, so the ninth takes the place of the second.
     held = read_is(guard, bytes, 2, 7, 0x11);
     fill(guard, bytes, 2, 7 + 8 * 2048, 0x19);
-    check("a ninth takes the place of the one used longest ago",
+    check(bs"a ninth takes the place of the one used longest ago",
           held && missing(guard, bytes, 2, 7 + 2048) && read_is(guard, bytes, 2, 7, 0x11) &&
           read_is(guard, bytes, 2, 7 + 2 * 2048, 0x13) &&
           read_is(guard, bytes, 2, 7 + 8 * 2048, 0x19));
-    check("a block of another set took nobody's place", missing(guard, bytes, 2, 8));
+    check(bs"a block of another set took nobody's place", missing(guard, bytes, 2, 8));
 
     block_store_drop(guard, 2, 7);
-    check("a dropped block is gone", missing(guard, bytes, 2, 7));
+    check(bs"a dropped block is gone", missing(guard, bytes, 2, 7));
     fill(guard, bytes, 2, 7, 0x21);
-    check("and comes back with the bytes that were written", read_is(guard, bytes, 2, 7, 0x21));
+    check(bs"and comes back with the bytes that were written", read_is(guard, bytes, 2, 7, 0x21));
     // A run read brings blocks in that are held already. A second entry for
     // one would answer with the old bytes after the next write.
     fill(guard, bytes, 2, 9, 0x31);
     fill(guard, bytes, 2, 9, 0x32);
     held = read_is(guard, bytes, 2, 9, 0x32);
     block_store_drop(guard, 2, 9);
-    check("a block kept twice has one entry", held && missing(guard, bytes, 2, 9));
+    check(bs"a block kept twice has one entry", held && missing(guard, bytes, 2, 9));
 
     block_store_drop_all(guard);
     held = false;
     for index: usize in 0..<9 {
         if (missing(guard, bytes, 2, 7 + index * 2048) == false) { held = true; }
     }
-    check("dropping all leaves nothing", held == false);
+    check(bs"dropping all leaves nothing", held == false);
 }

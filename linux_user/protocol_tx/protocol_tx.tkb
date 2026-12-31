@@ -49,9 +49,9 @@ fn submit(s: borrow TxRing_InFlight[b, o, 4, r], tail: u32) {
     atomic_word_store(&rung_base, unsafe { dma_span_address(whole) });
     atomic_word_store(&rung_length, dma_span_length(whole));
     atomic_word_store(&rung_third, unsafe { dma_span_address(third) } - atomic_word_load(&rung_base));
-    uart_puts("doorbell tail ");
+    uart_puts(bs"doorbell tail ");
     uart_print(tail as usize);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 fn completion(s: borrow TxRing_InFlight[b, o, 4, r], every: usize)
         -> TxRing_completion_Raw {
@@ -59,7 +59,7 @@ fn completion(s: borrow TxRing_InFlight[b, o, 4, r], every: usize)
     if (every > 0 && atomic_word_load(&polls) % every == 0) { return TxRing_completion_Raw::Done; }
     return TxRing_completion_Raw::Pending;
 }
-fn reclaim(s: borrow TxRing_InFlight[b, o, 4, r]) { uart_puts("reclaimed\n"); }
+fn reclaim(s: borrow TxRing_InFlight[b, o, 4, r]) { uart_puts(bs"reclaimed\n"); }
 
 // The ring's owner between requests lives in a global place; its region
 // identity is existential (the slot type closes it).
@@ -84,7 +84,7 @@ fn park(ready: TxRing_Ready[b, o, 4]) {
     match old {
         Place::Empty => {}
         Place::Full(other) => {
-            uart_puts("slot: displaced an owner\n");
+            uart_puts(bs"slot: displaced an owner\n");
             region_release(TxRing_release(other));
         }
     }
@@ -96,7 +96,7 @@ fn step(value: u64) {
     let taken = place_take(guard, &slot.mutex, slot.value);
     slot_unlock(&slot.mutex, guard);
     match taken {
-        Place::Empty => { uart_puts("slot: empty\n"); }
+        Place::Empty => { uart_puts(bs"slot: empty\n"); }
         Place::Full(ready) => {
             let mut desc: Desc = { value, 64, 1 };
             TxRing_Ready_write(ready, 2, desc);
@@ -115,7 +115,7 @@ fn wait(flight: TxRing_InFlight[b, o, 4, r]) -> TxRing_Ready[b, o, 4] {
             return TxRing_reclaim(flight, done);
         }
         TxRing_completion_Outcome::Pending => {
-            uart_puts("pending\n");
+            uart_puts(bs"pending\n");
             return wait(flight);
         }
     }
@@ -125,32 +125,32 @@ private region let mut ring: [Desc; 4] align(64);
 
 fn app_main() {
     let RegionOf(Desc)::Taken(memory) = region_of(ring) else {
-        RegionOf(Desc)::Gone => { uart_puts("ring: already taken\n"); return; }
+        RegionOf(Desc)::Gone => { uart_puts(bs"ring: already taken\n"); return; }
     };
     park(TxRing_init(memory));
     step(7);
-    uart_puts("span bytes: ");
+    uart_puts(bs"span bytes: ");
     uart_print(atomic_word_load(&rung_length));
-    uart_puts(", element 2 at +");
+    uart_puts(bs", element 2 at +");
     uart_print(atomic_word_load(&rung_third));
-    uart_puts(", line aligned: ");
+    uart_puts(bs", line aligned: ");
     uart_print(atomic_word_load(&rung_base) % 64);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     step(9);
     let guard = slot_lock(&slot.mutex);
     let taken = place_take(guard, &slot.mutex, slot.value);
     slot_unlock(&slot.mutex, guard);
     match taken {
-        Place::Empty => { uart_puts("slot: empty at the end\n"); }
+        Place::Empty => { uart_puts(bs"slot: empty at the end\n"); }
         Place::Full(ready) => {
             let mut last: Desc = TxRing_Ready_read(ready, 2);
-            uart_puts("ring[2].address: ");
+            uart_puts(bs"ring[2].address: ");
             uart_print(last.address as usize);
-            uart_puts("\n");
+            uart_puts(bs"\n");
             let back = TxRing_release(ready);
-            uart_puts("ring: ");
+            uart_puts(bs"ring: ");
             uart_print(region_count(back));
-            uart_puts(" descriptors back\n");
+            uart_puts(bs" descriptors back\n");
             region_release(back);
         }
     }

@@ -167,7 +167,7 @@ fn thread_group_join(creating: borrow ScheduledProcessOwner[process], source: Pr
 fn thread_group_create(creating: borrow ScheduledProcessOwner[process]) -> ThreadGroupCreated {
     let mut words: ProcessPoolHandleWords = thread_group_alloc();
     if (words.address == 0) {
-        kernel_boot_log_resource_exhausted("thread group pool (out of pages)", 0);
+        kernel_boot_log_resource_exhausted(bs"thread group pool (out of pages)", 0);
         return ThreadGroupCreated::OutOfMemory;
     }
     let guard = process_run_lock();

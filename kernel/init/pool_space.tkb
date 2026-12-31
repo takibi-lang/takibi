@@ -9,97 +9,97 @@ use "kernel/kernel/pipe.tkb";
 use "kernel/kernel/thread_group.tkb";
 use "kernel/printk/log.tkb";
 
-private fn kernel_pool_space_row(name: *u8, object_bytes: usize,
+private fn kernel_pool_space_row(name: []const u8, object_bytes: usize,
                                 pool_bytes: usize, slot_bytes: usize,
                                 chunk_bytes: usize, chunks: usize,
                                 capacity: usize, nonfree: usize, bytes: usize) {
-    kernel_boot_log("pool space: name=");
+    kernel_boot_log(bs"pool space: name=");
     kernel_boot_log(name);
-    kernel_boot_log(" object="); uart_put_udec(object_bytes);
-    kernel_boot_log(" pool="); uart_put_udec(pool_bytes);
-    kernel_boot_log(" slot="); uart_put_udec(slot_bytes);
-    kernel_boot_log(" chunk="); uart_put_udec(chunk_bytes);
-    kernel_boot_log(" chunks="); uart_put_udec(chunks);
-    kernel_boot_log(" capacity="); uart_put_udec(capacity);
-    kernel_boot_log(" nonfree="); uart_put_udec(nonfree);
-    kernel_boot_log(" bytes="); uart_put_udec(bytes);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs" object="); uart_put_udec(object_bytes);
+    kernel_boot_log(bs" pool="); uart_put_udec(pool_bytes);
+    kernel_boot_log(bs" slot="); uart_put_udec(slot_bytes);
+    kernel_boot_log(bs" chunk="); uart_put_udec(chunk_bytes);
+    kernel_boot_log(bs" chunks="); uart_put_udec(chunks);
+    kernel_boot_log(bs" capacity="); uart_put_udec(capacity);
+    kernel_boot_log(bs" nonfree="); uart_put_udec(nonfree);
+    kernel_boot_log(bs" bytes="); uart_put_udec(bytes);
+    kernel_boot_log(bs"\n");
 }
 
-fn kernel_pool_space_report(phase: *u8) {
-    kernel_boot_log("pool space: begin="); kernel_boot_log(phase);
-    kernel_boot_log("\n");
+fn kernel_pool_space_report(phase: []const u8) {
+    kernel_boot_log(bs"pool space: begin="); kernel_boot_log(phase);
+    kernel_boot_log(bs"\n");
     let (chunks, capacity, live, bytes, stride, chunk_bytes) =
         scheduled_process_pool_space_stats();
-    kernel_pool_space_row("process", sizeof(ProcessRecord),
+    kernel_pool_space_row(bs"process", sizeof(ProcessRecord),
         sizeof(RegionPool(ProcessRecord)), stride, chunk_bytes,
         chunks, capacity, live, bytes);
     {
         let (chunks, capacity, live, bytes) = tcp_connection_pool_space_stats();
-        kernel_pool_space_row("tcp", sizeof(TcpRecord),
+        kernel_pool_space_row(bs"tcp", sizeof(TcpRecord),
             sizeof(RegionPool(TcpRecord)), sizeof(TcpRecord), TCP_CONNECTION_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = tcp_retx_pool_space_stats();
-        kernel_pool_space_row("retx", sizeof(RetxEntry),
+        kernel_pool_space_row(bs"retx", sizeof(RetxEntry),
             sizeof(RegionPool(RetxEntry)), sizeof(RetxEntry), TCP_RETX_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = tcp_frame_pool_space_stats();
-        kernel_pool_space_row("frame", sizeof(NetFrame),
+        kernel_pool_space_row(bs"frame", sizeof(NetFrame),
             sizeof(RegionPool(NetFrame)), sizeof(NetFrame), TCP_FRAME_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = address_space_pool_space_stats();
-        kernel_pool_space_row("backing", sizeof(AddressSpaceBacking),
+        kernel_pool_space_row(bs"backing", sizeof(AddressSpaceBacking),
             sizeof(RegionPool(AddressSpaceBacking)), sizeof(AddressSpaceBacking), ADDRESS_SPACE_BACKING_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = process_image_pool_space_stats();
-        kernel_pool_space_row("image", sizeof(ProcessImageRecord),
+        kernel_pool_space_row(bs"image", sizeof(ProcessImageRecord),
             sizeof(RegionPool(ProcessImageRecord)), sizeof(ProcessImageRecord), PROCESS_IMAGE_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = fd_context_pool_space_stats();
-        kernel_pool_space_row("fd_context", sizeof(ProcessFdContext),
+        kernel_pool_space_row(bs"fd_context", sizeof(ProcessFdContext),
             sizeof(RegionPool(ProcessFdContext)), sizeof(ProcessFdContext), FD_CONTEXT_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = fd_block_pool_space_stats();
-        kernel_pool_space_row("fd_block", sizeof(FdBlock),
+        kernel_pool_space_row(bs"fd_block", sizeof(FdBlock),
             sizeof(RegionPool(FdBlock)), sizeof(FdBlock), FD_BLOCK_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = object_pool_space_stats();
-        kernel_pool_space_row("object", sizeof(SharedObject),
+        kernel_pool_space_row(bs"object", sizeof(SharedObject),
             sizeof(RegionPool(SharedObject)), sizeof(SharedObject), OBJECT_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = pipe_pool_space_stats();
-        kernel_pool_space_row("pipe", sizeof(PipeRecord),
+        kernel_pool_space_row(bs"pipe", sizeof(PipeRecord),
             sizeof(RegionPool(PipeRecord)), sizeof(PipeRecord), PIPE_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = mmap_region_pool_space_stats();
-        kernel_pool_space_row("mmap_region", sizeof(VmaTable),
+        kernel_pool_space_row(bs"mmap_region", sizeof(VmaTable),
             sizeof(RegionPool(VmaTable)), sizeof(VmaTable), MMAP_REGION_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
     {
         let (chunks, capacity, live, bytes) = thread_group_pool_space_stats();
-        kernel_pool_space_row("thread_group", sizeof(ThreadGroup),
+        kernel_pool_space_row(bs"thread_group", sizeof(ThreadGroup),
             sizeof(RegionPool(ThreadGroup)), sizeof(ThreadGroup), THREAD_GROUP_CHUNK_PAGES * PAGE_SIZE,
             chunks, capacity, live, bytes);
     }
-    kernel_boot_log("pool space: end="); kernel_boot_log(phase);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"pool space: end="); kernel_boot_log(phase);
+    kernel_boot_log(bs"\n");
 }

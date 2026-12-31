@@ -34,7 +34,7 @@ fn root_files_program_run() {
     let mut driver_phase =
         test_driver_phase_begin(kernel_test_driver_phase_premise());
     if (root_files_mount(driver_phase) == false) {
-        kernel_boot_log("FAIL riscv32 core: no root file system\n");
+        kernel_boot_log(bs"FAIL riscv32 core: no root file system\n");
     }
     core_program_handoff(driver_phase);
 }

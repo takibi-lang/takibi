@@ -47,7 +47,7 @@ private fn listener_queue_abort_one(slot: usize, generation: usize) {
                 NetworkCapabilityWaitResult::NeverInstalled => {
                     // Unreachable: the connection was allocated under the
                     // capability. Kept, named, rather than freed without it.
-                    kernel_boot_log("tcp: queued connection kept, no network capability\n");
+                    kernel_boot_log(bs"tcp: queued connection kept, no network capability\n");
                     tcp_connection_put(owner);
                 }
                 NetworkCapabilityWaitResult::Ready(taken) => {

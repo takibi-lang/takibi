@@ -121,12 +121,12 @@ private fn kernel_production_init_run() {
     };
     match ext2_mount_driver(device, driver_phase) {
         Ext2MountDriverResult::Busy => {
-            kernel_boot_log("ext2 mount: busy\n");
+            kernel_boot_log(bs"ext2 mount: busy\n");
             test_driver_phase_end(driver_phase);
             return;
         }
         Ext2MountDriverResult::Invalid => {
-            kernel_boot_log("ext2 mount: invalid\n");
+            kernel_boot_log(bs"ext2 mount: invalid\n");
             test_driver_phase_end(driver_phase);
             return;
         }

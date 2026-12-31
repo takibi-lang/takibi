@@ -790,7 +790,7 @@ private fn virtio_net_tx_finish(r: borrow mut NetRxCanAcquire[net], slot: usize,
     }
     atomic_word_store(&virtio_net_ready, 0);
     atomic_word_fetch_add(&virtio_net_tx_timeouts, 1);
-    kernel_boot_log("virtio net: tx completion unconfirmed; queues disabled\n");
+    kernel_boot_log(bs"virtio net: tx completion unconfirmed; queues disabled\n");
     return false;
 }
 

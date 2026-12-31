@@ -523,7 +523,7 @@ private fn fd_block_free(address: usize, generation: usize) {
     let RegionPinned(FdBlock)::Pinned(pin) =
             fd_block_pin(&fd_block_pool, address, generation) else {
         RegionPinned(FdBlock)::Stale => {
-            kernel_boot_log("fd table: releasing a stale descriptor block\n");
+            kernel_boot_log(bs"fd table: releasing a stale descriptor block\n");
             return;
         }
     };
@@ -540,7 +540,7 @@ private fn fd_block_free(address: usize, generation: usize) {
     }
     object_refcount_give(count_guard);
     if (count_valid == false) {
-        kernel_boot_log("fd table: descriptor slot count underflow\n");
+        kernel_boot_log(bs"fd table: descriptor slot count underflow\n");
     }
 }
 
@@ -1199,7 +1199,7 @@ private fn unified_object_free_in(cleanup: borrow mut Ext2InodeCleanup[scope],
     let mut handle: UnifiedObjectHandle = unified_object_handle_new(slot, generation);
     let RegionPinned(SharedObject)::Pinned(pin) = object_pin_handle(&object_pool, handle) else {
         RegionPinned(SharedObject)::Stale => {
-            kernel_boot_log("fd table: releasing a stale shared object\n");
+            kernel_boot_log(bs"fd table: releasing a stale shared object\n");
             return;
         }
     };
@@ -3530,11 +3530,11 @@ fn unified_object_ref_bound_breaks_count() -> usize {
 
 private fn unified_object_ref_bound_break(object: usize) {
     atomic_word_fetch_add(&unified_object_ref_bound_breaks, 1);
-    kernel_boot_log("fd table: INVARIANT BREAK -- shared object at ");
+    kernel_boot_log(bs"fd table: INVARIANT BREAK -- shared object at ");
     uart_put_udec(object);
-    kernel_boot_log(" has more references than there are descriptor slots (");
+    kernel_boot_log(bs" has more references than there are descriptor slots (");
     uart_put_udec(unified_object_ref_bound());
-    kernel_boot_log(")\n");
+    kernel_boot_log(bs")\n");
 }
 
 // What a new descriptor refers to: an object the caller made, or the object

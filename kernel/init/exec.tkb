@@ -702,7 +702,7 @@ fn kernel_init_process_start(mount: borrow &Ext2Mount)
     let init: ProcessHandle = match kernel_process_init_create() {
         InitProcessCreateResult::Full => {
             exec_window_slot_release(window);
-            kernel_boot_log("init: no process record\n");
+            kernel_boot_log(bs"init: no process record\n");
             return KernelInitStartResult::NotStarted;
         }
         InitProcessCreateResult::Created(created) => { created }
@@ -714,27 +714,27 @@ fn kernel_init_process_start(mount: borrow &Ext2Mount)
             mount, bs"bin/busybox.static", metadata) {
         ExecResolveResult::NotFound => {
             exec_window_slot_release(window);
-            kernel_boot_log("rootfs image: /bin/busybox.static not found\n");
+            kernel_boot_log(bs"rootfs image: /bin/busybox.static not found\n");
             return KernelInitStartResult::NotStarted;
         }
         ExecResolveResult::Unreadable => {
             exec_window_slot_release(window);
-            kernel_boot_log("rootfs image: /bin/busybox.static unreadable\n");
+            kernel_boot_log(bs"rootfs image: /bin/busybox.static unreadable\n");
             return KernelInitStartResult::NotStarted;
         }
         ExecResolveResult::Invalid => {
             exec_window_slot_release(window);
-            kernel_boot_log("rootfs image: /bin/busybox.static invalid\n");
+            kernel_boot_log(bs"rootfs image: /bin/busybox.static invalid\n");
             return KernelInitStartResult::NotStarted;
         }
         ExecResolveResult::Resolved(found) => { found }
     };
-    kernel_boot_log("rootfs image: ext2 /bin/busybox.static ready\n");
+    kernel_boot_log(bs"rootfs image: ext2 /bin/busybox.static ready\n");
     let mut init_slot: ProcessSlot = kernel_process_init_slot(init);
     let mut args = match exec_args_of_strings(bs"bin/busybox.static\0init\0", 2) {
         ExecArgsAlloc::OutOfMemory => {
             exec_window_slot_release(window);
-            kernel_boot_log("init: no page for argv\n");
+            kernel_boot_log(bs"init: no page for argv\n");
             return KernelInitStartResult::NotStarted;
         }
         ExecArgsAlloc::Allocated(made) => { made }
@@ -753,24 +753,24 @@ fn kernel_init_process_start(mount: borrow &Ext2Mount)
     page_allocation_ordinary_end(ordinary_reservation);
     match mapped {
         ProcessImageMapResult::InvalidImage => {
-            kernel_boot_log("script map: invalid image\n");
+            kernel_boot_log(bs"script map: invalid image\n");
         }
         ProcessImageMapResult::OutOfMemory => {
-            kernel_boot_log("script map: out of memory\n");
+            kernel_boot_log(bs"script map: out of memory\n");
         }
         ProcessImageMapResult::Mapped(script_pages) => {
             if (process_image_page_count(script_pages) == 401) {
-                kernel_boot_log("distro map: pages=401 rx+rw-xn heap+stack=rw+xn\n");
+                kernel_boot_log(bs"distro map: pages=401 rx+rw-xn heap+stack=rw+xn\n");
             }
             if (process_image_gap_is_unmapped(script_pages)) {
-                kernel_boot_log("distro load: file bytes match bss=zero gap=unmapped\n");
+                kernel_boot_log(bs"distro load: file bytes match bss=zero gap=unmapped\n");
             }
             let entry: usize = process_image_entry(script_pages);
             let stack: usize = process_image_stack_pointer(script_pages);
             if (entry == USER_TEXT_VA + 0x4524 &&
                 stack == USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE - 224) {
                 // 23 words, the 16 random bytes and the two strings.
-                kernel_boot_log("distro stack: argc=2 argv auxv ready\n");
+                kernel_boot_log(bs"distro stack: argc=2 argv auxv ready\n");
                 kernel_ddb_breakpoint_test_checkpoint();
             }
             return kernel_init_image_publish(init, script_pages);

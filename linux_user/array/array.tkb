@@ -9,7 +9,7 @@ unsafe fn fill(p: *u8, val: u8, n: isize) {
 }
 
 fn test_array() {
-    uart_puts("=== array test ===\r\n");
+    uart_puts(bs"=== array test ===\r\n");
 
     let mut buf: [u8; 8];
 
@@ -17,26 +17,26 @@ fn test_array() {
         buf[i] = 'A';
     }
 
-    uart_puts("write: ");
+    uart_puts(bs"write: ");
     for i: usize in 0..<8 {
         uart_putc(buf[i]);
     }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     buf[3] = 'X';
-    uart_puts("index: ");
+    uart_puts(bs"index: ");
     uart_putc(buf[3]);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // The array has 8 bytes.
     unsafe { fill(buf, 'Z', 8); }
-    uart_puts("fill:  ");
+    uart_puts(bs"fill:  ");
     for i: usize in 0..<8 {
         uart_putc(buf[i]);
     }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

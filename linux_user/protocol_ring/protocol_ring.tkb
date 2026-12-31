@@ -45,19 +45,19 @@ fn submit(s: borrow Ring_Reserved[b, o, 64, r]) {
     atomic_word_fetch_add(&submitted, 1);
     Ring_Reserved_write(s, 0, atomic_word_load(&submitted) as u8);
     Ring_Reserved_write(s, 63, 0x5a);
-    uart_puts("submit\n");
+    uart_puts(bs"submit\n");
 }
 fn completion(s: borrow Ring_InFlight[b, o, 64, r]) -> Ring_completion_Raw {
     if (atomic_word_load(&submitted) == 1) { return Ring_completion_Raw::Matching; }
     return Ring_completion_Raw::Foreign;
 }
-fn resume(s: borrow Ring_InFlight[b, o, 64, r]) { uart_puts("completed\n"); }
-fn expire(s: borrow Ring_InFlight[b, o, 64, r]) { uart_puts("timed out\n"); }
+fn resume(s: borrow Ring_InFlight[b, o, 64, r]) { uart_puts(bs"completed\n"); }
+fn expire(s: borrow Ring_InFlight[b, o, 64, r]) { uart_puts(bs"timed out\n"); }
 fn reset(s: borrow Ring_Unconfirmed[b, o, 64, r]) -> Ring_reset_Raw {
     return Ring_reset_Raw::Confirmed;
 }
-fn halt(s: borrow Ring_Unconfirmed[b, o, 64, r]) { uart_puts("reset confirmed\n"); }
-fn restart(s: borrow Ring_Halted[b, o, 64]) { uart_puts("restart\n"); }
+fn halt(s: borrow Ring_Unconfirmed[b, o, 64, r]) { uart_puts(bs"reset confirmed\n"); }
+fn restart(s: borrow Ring_Halted[b, o, 64]) { uart_puts(bs"restart\n"); }
 
 // One request from Ready back to Ready, whichever way it ends.
 fn one_request(ready: Ring_Ready[b, o, 64]) -> Ring_Ready[b, o, 64] {
@@ -86,17 +86,17 @@ private region let mut ring_bytes: [u8; 64];
 
 fn app_main() {
     let RegionOf(u8)::Taken(memory) = region_of(ring_bytes) else {
-        RegionOf(u8)::Gone => { uart_puts("ring: already taken\n"); return; }
+        RegionOf(u8)::Gone => { uart_puts(bs"ring: already taken\n"); return; }
     };
     let ready = one_request(one_request(Ring_init(memory)));
-    uart_puts("ring[0]: ");
+    uart_puts(bs"ring[0]: ");
     uart_print(Ring_Ready_read(ready, 0) as usize);
-    uart_puts(", ring[63]: ");
+    uart_puts(bs", ring[63]: ");
     uart_print(Ring_Ready_read(ready, 63) as usize);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     let back = Ring_release(ready);
-    uart_puts("ring: ");
+    uart_puts(bs"ring: ");
     uart_print(region_count(back));
-    uart_puts(" bytes back\n");
+    uart_puts(bs" bytes back\n");
     region_release(back);
 }

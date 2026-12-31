@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as temporary:
     needle = 'if (ddb_command_is(line as []u8, length, bs"continue")) {'
     changed.write_text(
         replace_once(source, needle, 'if (ddb_command_is(line as []u8, length, bs"staleprobe")) {\n'
-            '            ddb_puts("stale probe\\n");\n'
+            '            ddb_puts(bs"stale probe\\n");\n'
             '        } else '
             + needle),
         encoding="ascii",

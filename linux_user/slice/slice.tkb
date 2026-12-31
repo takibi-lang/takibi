@@ -61,18 +61,18 @@ fn test_slice() {
     zero_fill(&buf);
     let s = buf as []u8;    // [u8; 16..]
     fill8(s);
-    uart_puts("len=");
+    uart_puts(bs"len=");
     uart_print(s.len);
-    uart_puts(" data=");
+    uart_puts(bs" data=");
     print4(s[0..<4]);
     print4(s[4..<8]);
-    uart_puts(" sub=");
+    uart_puts(bs" sub=");
     print4(s[4..<8]);
-    uart_puts(" head=");
+    uart_puts(bs" head=");
     uart_putc(head_or_zero(s));
-    uart_puts(" sum=");
+    uart_puts(bs" sum=");
     uart_print(sum8(s));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {
