@@ -516,10 +516,11 @@ fn initial_user_payload() {
     peer[2] = 0x1f;
     peer[3] = 0x90;
     // GitHub issue #1910: socket() takes SOCK_CLOEXEC and marks the
-    // descriptor; SOCK_NONBLOCK and any other type bit are EINVAL, since
-    // no socket here is non-blocking (#1901 decision A).
-    fail_if(src_loc(), svc5_plain(198, 2, 0x801, 0, 0, 0) != EINVAL_RC);
-    fail_if(src_loc(), svc5_plain(198, 2, 0x80801, 0, 0, 0) != EINVAL_RC);
+    // descriptor. SOCK_NONBLOCK is the open file's O_NONBLOCK (#2378), and
+    // any other type bit is EINVAL.
+    fail_if(src_loc(), svc5_plain(198, 2, 0x801, 0, 0, 0) != 4);
+    fail_if(src_loc(), svc5_plain(25, 4, F_GETFL_COMMAND, 0, 0, 0) != 0x802 || svc5_plain(25, 4, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5_plain(57, 4, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(198, 2, 0x101, 0, 0, 0) != EINVAL_RC);
     fail_if(src_loc(), svc5_plain(198, 2, 0x80001, 0, 0, 0) != 4);
     fail_if(src_loc(), svc5_plain(25, 4, 1, 0, 0, 0) != 1);
@@ -732,6 +733,13 @@ fn initial_user_payload() {
     for i in 0..<RX_STALE_LONG_LEN {
         fail_if(src_loc(), user_payload_large_buf[i] != (0x40 + i % 31) as u8);
     }
+    // GitHub issues #1122, #2378: the peer has nothing more to send yet, so a
+    // read that may not sleep is EAGAIN, by the call or by the open file.
+    fail_if(src_loc(), svc5_buffer(207, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 0x40, 0) != EAGAIN_RC);
+    fail_if(src_loc(), svc5_buffer(207, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 2, 0) != EOPNOTSUPP_RC);
+    fail_if(src_loc(), descriptor_fionbio(6, 1) != 0);
+    fail_if(src_loc(), svc5_buffer(63, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 0, 0) != EAGAIN_RC);
+    fail_if(src_loc(), descriptor_fionbio(6, 0) != 0);
     fail_if(src_loc(), el0_write(6, rx_stale_ready) != 1);
     for i in 0..<LARGE_LEN {
         user_payload_large_buf[i] = 0x5a;
@@ -759,7 +767,7 @@ fn initial_user_payload() {
     let unread_byte: []const u8 = bs"p";
     fail_if(src_loc(), el0_write(5, unread_byte) != 1);
     user_payload_rx_buf[0] = 0;
-    fail_if(src_loc(), svc5_buffer(63, 6, user_payload_rx_buf[0..<8], 1, 0, 0) != 1);
+    fail_if(src_loc(), svc5_buffer(207, 6, user_payload_rx_buf[0..<8], 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x71);
     let unread_success: []const u8 =
         bs"userspace socket retransmit: a connection nobody reads resends its dropped segment ok\n";
@@ -844,14 +852,18 @@ fn initial_user_payload() {
     fail_if(src_loc(), svc5_plain(57, 6, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(57, 5, 0, 0, 0, 0) != 0);
 
-    // GitHub issue #1901: accept4 refuses SOCK_NONBLOCK and any unknown
-    // flag with EINVAL before a handshake, and takes SOCK_CLOEXEC.
-    fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 0x800, 0) != EINVAL_RC);
-    fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 0x80800, 0) != EINVAL_RC);
+    // GitHub issues #1901, #2378: accept4 refuses an unknown flag with
+    // EINVAL before a handshake, and takes SOCK_CLOEXEC and SOCK_NONBLOCK.
     fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 1, 0) != EINVAL_RC);
     // Reuse fd 5, read one byte, then close with the second byte still queued.
-    fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 0x80000, 0) != 5);
+    fail_if(src_loc(), svc5_plain(242, 4, 0, 0, 0x80800, 0) != 5);
     accept4_cloexec_flag_probe();
+    // The listener's own flag stays off, and F_SETFL takes the new one's off
+    // before a read that has to sleep.
+    fail_if(src_loc(), svc5_plain(25, 4, F_GETFL_COMMAND, 0, 0, 0) != 2 ||
+                       svc5_plain(25, 5, F_GETFL_COMMAND, 0, 0, 0) != 0x802);
+    fail_if(src_loc(), svc5_plain(25, 5, F_SETFL_COMMAND, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5_plain(25, 5, F_GETFL_COMMAND, 0, 0, 0) != 2);
     fail_if(src_loc(), svc5_buffer(63, 5, user_payload_rx_buf[0..<8], 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x75);
     // GitHub issue #1901: the close is exec's. A forked child holds the
@@ -4504,6 +4516,11 @@ const DUP3_SYSCALL: usize = 24;
 const O_CLOEXEC_FLAG: usize = 0x80000;
 const O_NONBLOCK_FLAG: usize = 0x800;
 
+const F_GETFL_COMMAND: usize = 3;
+const F_SETFL_COMMAND: usize = 4;
+const FIONBIO_REQUEST: usize = 0x5421;
+const EOPNOTSUPP_RC: usize = 0xFFFFFFFFFFFFFFA1;
+
 fn descriptor_flags_probe_alone() {
     descriptor_flags_probe();
     svc5_plain(93, 0, 0, 0, 0, 0);
@@ -4537,7 +4554,83 @@ private fn descriptor_probe_survives_exec() -> bool {
     return status == 0;
 }
 
+private fn descriptor_fionbio(fd: usize, on: usize) -> usize {
+    let mut word: [u8; 8];
+    payload_put_u64(word[0..<8], on);
+    return unsafe { svc5(29, fd, FIONBIO_REQUEST, ptr_of(word as *u8, 0), 0, 0) };
+}
+
+// The access mode and O_NONBLOCK. qemu-user adds a flag to those of a pipe.
+private fn descriptor_status(fd: usize) -> usize {
+    return svc5_plain(25, fd, F_GETFL_COMMAND, 0, 0, 0) & 0x803;
+}
+
+// GitHub issue #2378: O_NONBLOCK, from pipe2, F_SETFL, FIONBIO and socket. It
+// is the open file's, so a dup and a fork child share it.
+private fn descriptor_nonblocking_probe() {
+    let mut area: [u8; 32];
+    for index: usize in 0..<32 { area[index] = 0; }
+    let base: usize = ptr_of(area as *u8, 0);
+    fail_if(src_loc(), unsafe { svc5(59, base, O_NONBLOCK_FLAG, 0, 0, 0) } != 0);
+    let read_fd: usize = payload_get_u64(area[0..<8]) & 0xFFFFFFFF;
+    let write_fd: usize = payload_get_u64(area[0..<8]) >> 32;
+    fail_if(src_loc(), descriptor_status(read_fd) != 0x800 ||
+                       descriptor_status(write_fd) != 0x801);
+    // One vector of 8 bytes at 16, whose array is at 0.
+    payload_put_u64(area[0..<8], base + 16);
+    payload_put_u64(area[8..<16], 8);
+    payload_put_u64(area[16..<24], 0x3837363534333231);
+    fail_if(src_loc(), unsafe { svc5(63, read_fd, base + 24, 8, 0, 0) } != EAGAIN_RC);
+    fail_if(src_loc(), unsafe { svc5(65, read_fd, base, 1, 0, 0) } != EAGAIN_RC);
+    let mut wrote: usize = 8;
+    let mut held: usize = 0;
+    while (wrote == 8) {
+        wrote = unsafe { svc5(64, write_fd, base + 16, 8, 0, 0) };
+        if (wrote == 8) { held = held + 8; }
+    }
+    fail_if(src_loc(), wrote != EAGAIN_RC || held < 4096);
+    fail_if(src_loc(), unsafe { svc5(66, write_fd, base, 1, 0, 0) } != EAGAIN_RC);
+    payload_put_u64(area[24..<32], 0);
+    fail_if(src_loc(), unsafe { svc5(63, read_fd, base + 24, 8, 0, 0) } != 8);
+    fail_if(src_loc(), payload_get_u64(area[24..<32]) != 0x3837363534333231);
+
+    // Off by a child's F_SETFL and on by a dup's FIONBIO. The access mode and
+    // the flags of the open change nothing.
+    let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        svc5_plain(93, (svc5_plain(25, read_fd, F_SETFL_COMMAND, 0x80042, 0, 0) != 0) as usize, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), unsafe { svc5(260, child, base + 24, 0, 0, 0) } != child);
+    fail_if(src_loc(), (payload_get_u64(area[24..<32]) & 0xFFFFFFFF) != 0);
+    fail_if(src_loc(), descriptor_status(read_fd) != 0);
+    fail_if(src_loc(), svc5_plain(DUP3_SYSCALL, read_fd, 9, 0, 0, 0) != 9);
+    fail_if(src_loc(), descriptor_fionbio(9, 1) != 0);
+    fail_if(src_loc(), descriptor_status(read_fd) != 0x800);
+    fail_if(src_loc(), descriptor_fionbio(9, 0) != 0);
+    fail_if(src_loc(), descriptor_status(read_fd) != 0);
+    fail_if(src_loc(), svc5_plain(57, 9, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), descriptor_fionbio(9, 1) != EBADF_RC);
+    fail_if(src_loc(), svc5_plain(25, 9, F_SETFL_COMMAND, 0, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), unsafe { svc5(29, read_fd, FIONBIO_REQUEST, 0, 0, 0) } != EFAULT_RC);
+    fail_if(src_loc(), unsafe { svc5(207, read_fd, base, 8, 0, 0) } != ENOTSOCK_RC);
+    fail_if(src_loc(), unsafe { svc5(207, 9, base, 8, 0, 0) } != EBADF_RC);
+    fail_if(src_loc(), svc5_plain(57, read_fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5_plain(57, write_fd, 0, 0, 0, 0) != 0);
+
+    let sock: usize = svc5_plain(198, 2, 0x80801, 0, 0, 0);
+    fail_if(src_loc(), descriptor_status(sock) != 0x802 || svc5_plain(25, sock, 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), unsafe { svc5(207, sock, base, 8, 0, 0) } != ENOTCONN_RC);
+    // Every address, port 28378, which nobody connects to.
+    payload_put_u64(area[0..<8], 0xDA6E0002);
+    payload_put_u64(area[8..<16], 0);
+    fail_if(src_loc(), unsafe { svc5(200, sock, base, 16, 0, 0) } != 0);
+    fail_if(src_loc(), svc5_plain(201, sock, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5_plain(202, sock, 0, 0, 0, 0) != EAGAIN_RC);
+    fail_if(src_loc(), svc5_plain(57, sock, 0, 0, 0, 0) != 0);
+}
+
 fn descriptor_flags_probe() {
+    descriptor_nonblocking_probe();
     let mut fds: [u8; 8];
     payload_pipe(src_loc(), fds as []u8);
     let read_fd: usize = payload_get_u64(fds[0..<8]) & 0xFFFFFFFF;
@@ -4556,7 +4649,7 @@ fn descriptor_flags_probe() {
     fail_if(src_loc(), svc5_plain(57, read_fd, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5_plain(57, write_fd, 0, 0, 0, 0) != 0);
     let message: []const u8 =
-        bs"userspace descriptor flags: dup3 with O_CLOEXEC is closed by an exec and without it stays open, EINVAL for other flags ok\n";
+        bs"userspace descriptor flags: dup3 with O_CLOEXEC is closed by an exec and without it stays open, EINVAL for other flags, O_NONBLOCK of an open file by pipe2, F_SETFL, FIONBIO and socket ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 

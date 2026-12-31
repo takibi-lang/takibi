@@ -958,6 +958,9 @@ private inline fn fd_status_largefile() -> u32 {
 }
 const FD_STATUS_WRONLY: u32 = 1;
 const FD_STATUS_RDWR: u32 = 2;
+// GitHub issue #2378: a transfer that would sleep is EAGAIN. Changed after the
+// open too, under the refcount lock.
+const FD_STATUS_NONBLOCK: u32 = 0x800;
 
 struct SharedObject {
     kind: UnifiedFdKind;
@@ -1900,9 +1903,9 @@ fn unified_ext2_open_rollback_prepare(process: usize, fd: usize)
     }
 }
 
-fn unified_directory_open(place: sink FdPlace[number], inode: usize)
+fn unified_directory_open(place: sink FdPlace[number], inode: usize, nonblocking: bool)
         -> UnifiedOpenResult {
-    match unified_object_alloc_first(UnifiedFdKind::Directory) {
+    match unified_object_alloc_blocking(UnifiedFdKind::Directory, nonblocking) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -2103,7 +2106,12 @@ fn unified_fd_kind(process: usize, fd: usize) -> UnifiedFdKind {
 // every other field starts at 0/false. Only the two that differ from
 // zero for a fresh object are written below.
 fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult {
-    let flags: u32 = match kind {
+    return unified_object_alloc_blocking(kind, false);
+}
+
+private fn unified_object_alloc_blocking(kind: UnifiedFdKind, nonblocking: bool)
+        -> UnifiedObjectResult {
+    let mut flags: u32 = match kind {
         UnifiedFdKind::Terminal => { FD_STATUS_RDWR }
         UnifiedFdKind::Listener => { FD_STATUS_RDWR }
         UnifiedFdKind::Connection => { FD_STATUS_RDWR }
@@ -2116,6 +2124,7 @@ fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult {
         UnifiedFdKind::Framebuffer => { fd_status_largefile() }
         UnifiedFdKind::Empty => { 0 }
     };
+    if (nonblocking) { flags = flags | FD_STATUS_NONBLOCK; }
     return unified_object_alloc_with_status(kind, flags);
 }
 
@@ -2364,8 +2373,8 @@ fn unified_socket_lookup(process: usize, fd: usize,
     return UnifiedSocketResult::Missing;
 }
 
-fn unified_listener_create(place: sink FdPlace[number]) -> UnifiedOpenResult {
-    match unified_object_alloc_first(UnifiedFdKind::Listener) {
+fn unified_listener_create(place: sink FdPlace[number], nonblocking: bool) -> UnifiedOpenResult {
+    match unified_object_alloc_blocking(UnifiedFdKind::Listener, nonblocking) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -2412,9 +2421,9 @@ fn unified_listener_create(place: sink FdPlace[number]) -> UnifiedOpenResult {
 
 fn unified_connection_create(place: sink FdPlace[number],
                              transport_slot: usize,
-                             transport_generation: usize)
+                             transport_generation: usize, nonblocking: bool)
         -> UnifiedOpenResult {
-    match unified_object_alloc_first(UnifiedFdKind::Connection) {
+    match unified_object_alloc_blocking(UnifiedFdKind::Connection, nonblocking) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -2455,11 +2464,11 @@ fn unified_connection_create(place: sink FdPlace[number],
 // caller still owns that end of the pipe and closes it (pipe_end_close), as
 // it closes the other end when that one fails.
 fn unified_pipe_end_create(place: sink FdPlace[number], pipe_address: usize,
-                           pipe_generation: usize, reader: bool)
+                           pipe_generation: usize, reader: bool, nonblocking: bool)
         -> UnifiedOpenResult {
     let mut kind: UnifiedFdKind = UnifiedFdKind::PipeWrite;
     if (reader) { kind = UnifiedFdKind::PipeRead; }
-    match unified_object_alloc_first(kind) {
+    match unified_object_alloc_blocking(kind, nonblocking) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -2627,6 +2636,29 @@ fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus {
         UnifiedFdSnapshot::Missing => { return UnifiedFdStatus::Missing; }
         UnifiedFdSnapshot::Found(fields) => {
             return UnifiedFdStatus::Found(fields.status_flags);
+        }
+    }
+}
+
+// O_NONBLOCK of the open file, which every descriptor of it shares. The
+// refcount lock keeps one change of the flags from losing another.
+fn unified_fd_set_nonblocking(process: usize, fd: usize, on: bool) -> UnifiedFdResult {
+    let mut entry: FdEntry = fd_entry_read(process, fd);
+    match object_pin_handle(&object_pool,
+            unified_object_handle_new(entry.object, entry.generation)) {
+        RegionPinned(SharedObject)::Stale => { return UnifiedFdResult::Invalid; }
+        RegionPinned(SharedObject)::Pinned(object_pin) => {
+            let object: &mut SharedObject = region_pin_record(object_pin);
+            let guard = object_refcount_take();
+            let found: bool = entry.kind != UnifiedFdKind::Empty && object.kind == entry.kind;
+            if (found) {
+                object.status_flags = object.status_flags & ~FD_STATUS_NONBLOCK;
+                if (on) { object.status_flags = object.status_flags | FD_STATUS_NONBLOCK; }
+            }
+            object_refcount_give(guard);
+            object_unpin(object_pin);
+            if (found == false) { return UnifiedFdResult::Invalid; }
+            return UnifiedFdResult::Ok;
         }
     }
 }

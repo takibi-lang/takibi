@@ -120,8 +120,10 @@ EXPRESSION = {
     "LINUX_O_CREAT_WRONLY": "O_CREAT | O_WRONLY",
     "LINUX_O_MUTATING": "O_CREAT | O_TRUNC",
     "LINUX_PROT_READ_WRITE": "PROT_READ | PROT_WRITE",
+    "LINUX_SETFL_UNSERVED": "O_APPEND | FASYNC | O_DIRECT | O_NOATIME",
     # An int of siginfo, written as a 32-bit word.
     "LINUX_SI_TKILL": "(unsigned int)SI_TKILL",
+    "LINUX_SOCK_FLAGS": "O_CLOEXEC | O_NONBLOCK",
     "SI_TKILL": "(unsigned int)SI_TKILL",
     "LINUX_STATX_RESERVED": "STATX__RESERVED",
     "ELF32_EM_RISCV": "EM_RISCV",
@@ -155,6 +157,7 @@ EXPRESSION = {
 }
 NOT_IN_UAPI = {
     "LINUX_ERRNO_FLOOR": "MAX_ERRNO, include/linux/err.h",
+    "LINUX_MSG_DONTWAIT": "include/linux/socket.h",
     "LINUX_MSG_NOSIGNAL": "include/linux/socket.h",
     "LINUX_R_OK": "unistd.h of the C library",
     "LINUX_ST_VALID": "include/linux/statfs.h",

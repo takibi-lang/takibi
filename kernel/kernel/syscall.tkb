@@ -189,6 +189,9 @@ const AARCH64_NR_FCNTL: usize = 25;
 // pipe2(fds, 0).
 const AARCH64_NR_PIPE2: usize = 59;
 const LINUX_O_CLOEXEC: usize = 0x80000;
+const LINUX_O_NONBLOCK: usize = 0x800;
+// SOCK_CLOEXEC and SOCK_NONBLOCK, by their values.
+const LINUX_SOCK_FLAGS: usize = 0x80800;
 // Negated errnos are immutable globals `0 - errno`, not `const` literals, so
 // they mean the same at either pointer width (GitHub issue #1559): a `const`
 // takes only a literal. Write a negated value inside an expression as
@@ -205,6 +208,7 @@ let LINUX_ECONNRESET: usize = 0 - 104;
 const LINUX_SIGPIPE: usize = 13;
 // GitHub issue #1113: send/sendto's flag for EPIPE without SIGPIPE.
 const LINUX_MSG_NOSIGNAL: usize = 0x4000;
+const LINUX_MSG_DONTWAIT: usize = 0x40;
 // lseek: BusyBox head gives back the input it read past its last line with
 // lseek(0, -n, SEEK_CUR), which on a pipe is ESPIPE (GitHub issue #1042).
 const AARCH64_NR_LSEEK: usize = 62;
@@ -298,12 +302,14 @@ const LINUX_F_GETFD: usize = 1;
 const LINUX_F_SETFD: usize = 2;
 const LINUX_FIONCLEX: usize = 0x5450;
 const LINUX_FIOCLEX: usize = 0x5451;
+const LINUX_FIONBIO: usize = 0x5421;
 const LINUX_GRND_NONBLOCK: usize = 1;
 const LINUX_GRND_RANDOM: usize = 2;
 const LINUX_GRND_INSECURE: usize = 4;
 // The most one getrandom gives, as getrandom(2) documents.
 const GETRANDOM_BYTES_MAX: usize = 33554431;
 const LINUX_F_GETFL: usize = 3;
+const LINUX_F_SETFL: usize = 4;
 const LINUX_F_DUPFD_CLOEXEC: usize = 1030;
 const LINUX_F_GETLK: usize = 5;
 const LINUX_F_SETLK: usize = 6;
@@ -1537,7 +1543,7 @@ fn kernel_syscall_procfs_open(node: ProcfsNode, place: sink FdPlace[number], acc
         -> SyscallAction {
     let fd: usize = unified_fd_place_number(place);
     if (procfs_node_is_directory(node)) {
-        match unified_directory_open(place, node.inode) {
+        match unified_directory_open(place, node.inode, (access & FD_STATUS_NONBLOCK) != 0) {
             UnifiedOpenResult::Invalid => {
                 return SyscallAction::Resume(LINUX_EBADF);
             }
@@ -3392,9 +3398,10 @@ fn kernel_syscall_socket_evidence() -> bool {
     // that never connects never reaches any of them, so the shape being
     // asserted here is unchanged in strength.
     let valid: bool = syscall_test_evidence_socket_calls() >= 1 &&
-           syscall_test_evidence_bind_calls() == 1 &&
+           // #2378: one bind and one listen more, of the non-blocking accept.
+           syscall_test_evidence_bind_calls() == 2 &&
            // GitHub issue #1953: the second listen, after SHUT_RD.
-           syscall_test_evidence_listen_calls() == 2 &&
+           syscall_test_evidence_listen_calls() == 3 &&
            syscall_test_evidence_accept_calls() == 3 &&
            syscall_test_evidence_accept_capability_roundtrips() == 3 &&
            tcp_any_connection_open() == false &&
@@ -3426,8 +3433,9 @@ fn kernel_syscall_socket_evidence() -> bool {
            syscall_test_evidence_connected_write_calls() == 12 &&
            // Count the bound/listening endpoint, not unrelated Created
            // sockets closed by descriptor-error probes before this fixture.
-           // #1986: the listener closes twice, its duplicate last.
-           syscall_test_evidence_socket_close_calls() == 2 &&
+           // #1986: the listener closes twice, its duplicate last. #2378:
+           // the non-blocking one closes too.
+           syscall_test_evidence_socket_close_calls() == 3 &&
            kernel_listener_state(4) == UnifiedListenerState::Closed;
     syscall_test_evidence_finish_socket_fixture();
     return valid;
@@ -3774,17 +3782,35 @@ must_use variant SyscallIoResult {
     PipeBroken;
 }
 
+// Who may sleep in a transfer (GitHub issue #2378): one on this descriptor,
+// unless its open file has O_NONBLOCK, or none, for MSG_DONTWAIT.
+variant SyscallIoWait { Descriptor(usize); Refused; }
+
+private fn syscall_io_wait_refused(wait: SyscallIoWait) -> bool {
+    match wait {
+        SyscallIoWait::Refused => { return true; }
+        SyscallIoWait::Descriptor(fd) => {
+            match unified_fd_status(kernel_syscall_process_key(), fd) {
+                UnifiedFdStatus::Missing => { return false; }
+                UnifiedFdStatus::Found(flags) => { return (flags & FD_STATUS_NONBLOCK) != 0; }
+            }
+        }
+    }
+}
+
 // Install a wait only when the syscall has transferred no bytes. A vectored
 // call with a completed prefix returns that prefix instead of replaying it.
-fn syscall_io_action(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], result: SyscallIoResult) -> SyscallAction {
+fn syscall_io_action(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait: SyscallIoWait, result: SyscallIoResult) -> SyscallAction {
     match result {
         SyscallIoResult::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallIoResult::Transferred(count) => { return SyscallAction::Resume(count); }
         SyscallIoResult::NetWait => {
+            if (syscall_io_wait_refused(wait)) { return SyscallAction::Resume(LINUX_EAGAIN); }
             kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::NetRx);
             return SyscallAction::Block;
         }
         SyscallIoResult::UartWait => {
+            if (syscall_io_wait_refused(wait)) { return SyscallAction::Resume(LINUX_EAGAIN); }
             let mut process_slot: ProcessSlot = kernel_syscall_process_slot();
             let delivery_guard = process_run_lock();
             scheduled_process_set_uart_block_delivery(
@@ -3793,9 +3819,16 @@ fn syscall_io_action(current_authority: borrow ProcessCurrent[current_process, P
             kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::UartRx);
             return SyscallAction::Block;
         }
-        SyscallIoResult::InterruptWait => { return SyscallAction::WaitInterrupt; }
-        SyscallIoResult::TerminalWait => { return syscall_terminal_write_wait(current_authority); }
+        SyscallIoResult::InterruptWait => {
+            if (syscall_io_wait_refused(wait)) { return SyscallAction::Resume(LINUX_EAGAIN); }
+            return SyscallAction::WaitInterrupt;
+        }
+        SyscallIoResult::TerminalWait => {
+            if (syscall_io_wait_refused(wait)) { return SyscallAction::Resume(LINUX_EAGAIN); }
+            return syscall_terminal_write_wait(current_authority);
+        }
         SyscallIoResult::PipeWait => {
+            if (syscall_io_wait_refused(wait)) { return SyscallAction::Resume(LINUX_EAGAIN); }
             kernel_process_current_set_pending_block(current_authority, ProcessWaitReason::Pipe);
             return SyscallAction::Block;
         }
@@ -3812,16 +3845,16 @@ fn syscall_io_action(current_authority: borrow ProcessCurrent[current_process, P
 // GitHub issue #1113: syscall_io_action for send/sendto with MSG_NOSIGNAL:
 // a broken socket answers EPIPE and raises no SIGPIPE (Linux's
 // sk_stream_error); every other result is mapped as for write.
-fn syscall_io_action_nosignal(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], result: SyscallIoResult) -> SyscallAction {
+fn syscall_io_action_nosignal(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait: SyscallIoWait, result: SyscallIoResult) -> SyscallAction {
     match result {
         SyscallIoResult::PipeBroken => { return SyscallAction::Resume(LINUX_EPIPE); }
         SyscallIoResult::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallIoResult::Transferred(count) => { return SyscallAction::Resume(count); }
-        SyscallIoResult::NetWait => { return syscall_io_action(current_authority, SyscallIoResult::NetWait); }
-        SyscallIoResult::UartWait => { return syscall_io_action(current_authority, SyscallIoResult::UartWait); }
-        SyscallIoResult::InterruptWait => { return syscall_io_action(current_authority, SyscallIoResult::InterruptWait); }
-        SyscallIoResult::TerminalWait => { return syscall_io_action(current_authority, SyscallIoResult::TerminalWait); }
-        SyscallIoResult::PipeWait => { return syscall_io_action(current_authority, SyscallIoResult::PipeWait); }
+        SyscallIoResult::NetWait => { return syscall_io_action(current_authority, wait, SyscallIoResult::NetWait); }
+        SyscallIoResult::UartWait => { return syscall_io_action(current_authority, wait, SyscallIoResult::UartWait); }
+        SyscallIoResult::InterruptWait => { return syscall_io_action(current_authority, wait, SyscallIoResult::InterruptWait); }
+        SyscallIoResult::TerminalWait => { return syscall_io_action(current_authority, wait, SyscallIoResult::TerminalWait); }
+        SyscallIoResult::PipeWait => { return syscall_io_action(current_authority, wait, SyscallIoResult::PipeWait); }
     }
 }
 
@@ -4046,14 +4079,15 @@ private fn syscall_pipe_poll_wait_owned(current_authority: borrow ProcessCurrent
 }
 
 // pipe2(fds, flags): a pipe, its read end at the lowest free descriptor and
-// its write end at the next, both close-on-exec under O_CLOEXEC. The array
+// its write end at the next, both with O_CLOEXEC and O_NONBLOCK. The array
 // is checked before anything is made; a store into it that still faults
 // closes both descriptors again, as Linux's does.
 fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                  fds_address: usize, flags: usize) -> SyscallAction {
-    if ((flags | LINUX_O_CLOEXEC) != LINUX_O_CLOEXEC) {
+    if ((flags & 0xFFFFFFFF & ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK)) != 0) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
+    let nonblocking: bool = (flags & LINUX_O_NONBLOCK) != 0;
     let UserWriteRangeResult::Ok(range) = user_range_check_write(current_authority, fds_address, 8) else {
         UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
     };
@@ -4072,7 +4106,7 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
         }
     };
     let read_fd: usize = unified_fd_place_number(read_place);
-    match unified_pipe_end_create(read_place, pipe_address, pipe_generation, true) {
+    match unified_pipe_end_create(read_place, pipe_address, pipe_generation, true, nonblocking) {
         UnifiedOpenResult::Ok => {}
         UnifiedOpenResult::Invalid => {
             pipe_end_close(pipe_address, pipe_generation, true);
@@ -4098,7 +4132,7 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
         }
     };
     let write_fd: usize = unified_fd_place_number(write_place);
-    match unified_pipe_end_create(write_place, pipe_address, pipe_generation, false) {
+    match unified_pipe_end_create(write_place, pipe_address, pipe_generation, false, nonblocking) {
         UnifiedOpenResult::Ok => {}
         UnifiedOpenResult::Invalid => {
             syscall_pipe2_close(process, read_fd);
@@ -5032,7 +5066,7 @@ private fn syscall_pipe_parked(reader: borrow &mut SyscallExt2Reader,
                     SyscallAction::Resume(0), resumed);
             }
             return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
-                syscall_pipe_io_action(resumed, operation, SyscallIoResult::Errno(LINUX_EBADF)),
+                syscall_pipe_io_action(resumed, fd, SyscallIoResult::Errno(LINUX_EBADF)),
                 resumed);
         }
     };
@@ -5044,12 +5078,12 @@ private fn syscall_pipe_parked(reader: borrow &mut SyscallExt2Reader,
         SyscallPipeIo::Read => {
             let read = syscall_pipe_read_owned(resumed, owner, address, length);
             return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
-                syscall_pipe_io_action(resumed, operation, read), resumed);
+                syscall_pipe_io_action(resumed, fd, read), resumed);
         }
         SyscallPipeIo::Write => {
             let written = syscall_pipe_write_owned(resumed, owner, address, length);
             return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
-                syscall_pipe_io_action(resumed, operation, written), resumed);
+                syscall_pipe_io_action(resumed, fd, written), resumed);
         }
     }
 }
@@ -5066,30 +5100,30 @@ private fn syscall_pipe_frameless(current_authority: borrow ProcessCurrent[curre
     let UnifiedPipeResult::Found(found) =
             unified_pipe_lookup(kernel_syscall_process_key(), fd) else {
         UnifiedPipeResult::Missing => {
-            return syscall_pipe_io_action(current_authority, operation,
+            return syscall_pipe_io_action(current_authority, fd,
                 SyscallIoResult::Errno(LINUX_EBADF));
         }
     };
     let (pipe_address, pipe_generation, read_end) = found;
     if (operation == SyscallPipeIo::Read) {
         if (read_end == false) {
-            return syscall_pipe_io_action(current_authority, operation,
+            return syscall_pipe_io_action(current_authority, fd,
                 SyscallIoResult::Errno(LINUX_EBADF));
         }
-        return syscall_pipe_io_action(current_authority, operation,
+        return syscall_pipe_io_action(current_authority, fd,
             syscall_pipe_read(current_authority, address, length, pipe_address, pipe_generation));
     }
     if (read_end) {
-        return syscall_pipe_io_action(current_authority, operation,
+        return syscall_pipe_io_action(current_authority, fd,
             SyscallIoResult::Errno(LINUX_EBADF));
     }
-    return syscall_pipe_io_action(current_authority, operation,
+    return syscall_pipe_io_action(current_authority, fd,
         syscall_pipe_write(current_authority, address, length, pipe_address, pipe_generation));
 }
 
 private fn syscall_pipe_io_action(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        operation: SyscallPipeIo, result: SyscallIoResult) -> SyscallAction {
-    return syscall_io_action(current_authority, result);
+        fd: usize, result: SyscallIoResult) -> SyscallAction {
+    return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), result);
 }
 
 private fn syscall_pipe_finish(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
@@ -5106,23 +5140,25 @@ enum SyscallConnectedIo: u8 { Read; Write; WriteNoSignal; }
 
 private fn syscall_finish_connected_io(
         frame: MaybeFrame, current: sink ProcessCurrent[process, ProcessState::Running],
-        operation: SyscallConnectedIo, result: SyscallIoResult) -> SyscallAction {
+        operation: SyscallConnectedIo, wait: SyscallIoWait, result: SyscallIoResult)
+        -> SyscallAction {
     match operation {
         SyscallConnectedIo::Read => {
-            return syscall_finish_current(frame, syscall_io_action(current, result), current);
+            return syscall_finish_current(frame, syscall_io_action(current, wait, result), current);
         }
         SyscallConnectedIo::Write => {
-            return syscall_finish_write(frame, syscall_io_action(current, result), current);
+            return syscall_finish_write(frame, syscall_io_action(current, wait, result), current);
         }
         SyscallConnectedIo::WriteNoSignal => {
-            return syscall_finish_current(frame, syscall_io_action_nosignal(current, result), current);
+            return syscall_finish_current(frame, syscall_io_action_nosignal(current, wait, result), current);
         }
     }
 }
 
 private fn syscall_connected_parked(
         frame: MaybeFrame, current: sink ProcessCurrent[process, ProcessState::Running],
-        fd: usize, address: usize, length: usize, operation: SyscallConnectedIo) -> SyscallAction
+        fd: usize, address: usize, length: usize, operation: SyscallConnectedIo,
+        wait: SyscallIoWait) -> SyscallAction
         !{may_block, requires_irq_unmasked} {
     let MaybeFrame::Frame(entry) = frame else {
         MaybeFrame::NoFrame => {
@@ -5131,7 +5167,7 @@ private fn syscall_connected_parked(
                 SyscallConnectedIo::Write => { syscall_write_connected(current, fd, address, length) }
                 SyscallConnectedIo::WriteNoSignal => { syscall_write_connected(current, fd, address, length) }
             };
-            return syscall_finish_connected_io(MaybeFrame::NoFrame, current, operation, result);
+            return syscall_finish_connected_io(MaybeFrame::NoFrame, current, operation, wait, result);
         }
     };
     if (operation != SyscallConnectedIo::Read) {
@@ -5184,10 +5220,10 @@ private fn syscall_connected_parked(
             if (operation == SyscallConnectedIo::Read) {
                 // GitHub issue #1908: shut down and released: EOF.
                 return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
-                    operation, SyscallIoResult::Transferred(0));
+                    operation, wait, SyscallIoResult::Transferred(0));
             }
             return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
-                operation, SyscallIoResult::PipeBroken);
+                operation, wait, SyscallIoResult::PipeBroken);
         }
         TcpConnectionTakeResult::Ready(owner) => {
             let result = match operation {
@@ -5195,9 +5231,38 @@ private fn syscall_connected_parked(
                 SyscallConnectedIo::Write => { syscall_write_connected_owned(resumed, owner, address, length) }
                 SyscallConnectedIo::WriteNoSignal => { syscall_write_connected_owned(resumed, owner, address, length) }
             };
-            return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed, operation, result);
+            return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed, operation, wait, result);
         }
     }
+}
+
+// recvfrom(fd, buf, len, flags, src_addr, addrlen) with no address is
+// read(fd, buf, len), and is what musl's recv() calls (GitHub issue #1122).
+// MSG_NOSIGNAL says nothing here, as on Linux. A flag that would change what
+// a read does is refused, not ignored, and an address is ENOSYS, as sendto's.
+private noinline fn syscall_recvfrom(reader: borrow &SyscallExt2Reader, frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        fd: usize, ubuf: usize, size: usize, flags: usize, addr: usize) -> SyscallAction
+        !{may_block, requires_irq_unmasked} {
+    let mut refused: usize = syscall_socket_fd_errno(fd);
+    if (refused == 0 && addr != 0) {
+        refused = LINUX_ENOSYS;
+    } else if (refused == 0 &&
+               (flags & 0xFFFFFFFF & ~(LINUX_MSG_DONTWAIT | LINUX_MSG_NOSIGNAL)) != 0) {
+        refused = LINUX_EOPNOTSUPP;
+    } else if (refused == 0 &&
+               unified_fd_kind(kernel_syscall_process_key(), fd) != UnifiedFdKind::Connection) {
+        refused = LINUX_ENOTCONN;
+    }
+    if (refused != 0) { return syscall_finish_current(frame, SyscallAction::Resume(refused), current); }
+    let mut wait: SyscallIoWait = SyscallIoWait::Descriptor(fd);
+    if ((flags & LINUX_MSG_DONTWAIT) != 0) { wait = SyscallIoWait::Refused; }
+    if (kernel_connected_fd_is_open(fd)) {
+        return syscall_connected_parked(frame, current, fd, ubuf, size, SyscallConnectedIo::Read, wait);
+    }
+    // One that is gone answers what read says.
+    return syscall_finish_current(frame,
+        syscall_io_action(current, wait, syscall_read_segment(reader, current, fd, ubuf, size)), current);
 }
 
 must_use variant SyscallConnectedIovec {
@@ -5229,7 +5294,7 @@ private fn syscall_connected_iovec(
 private fn syscall_finish_connected_vector_stop(
         entry: sink FrameRef[frame_process, ExceptionLevel::El0],
         current: sink ProcessCurrent[process, ProcessState::Running],
-        operation: SyscallConnectedIo, total: usize, result: SyscallIoResult) -> SyscallAction {
+        operation: SyscallConnectedIo, fd: usize, total: usize, result: SyscallIoResult) -> SyscallAction {
     if (total != 0) {
         match result {
             SyscallIoResult::Errno(e) => {}
@@ -5243,7 +5308,8 @@ private fn syscall_finish_connected_vector_stop(
         }
         return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(total), current);
     }
-    return syscall_finish_connected_io(MaybeFrame::Frame(entry), current, operation, result);
+    return syscall_finish_connected_io(MaybeFrame::Frame(entry), current, operation,
+        SyscallIoWait::Descriptor(fd), result);
 }
 
 private fn syscall_connected_vector_parked(
@@ -5326,10 +5392,10 @@ private fn syscall_connected_vector_parked(
                     if (operation == SyscallConnectedIo::Read) {
                         // GitHub issue #1908: shut down and released: EOF.
                         return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
-                            operation, SyscallIoResult::Transferred(0));
+                            operation, SyscallIoWait::Descriptor(fd), SyscallIoResult::Transferred(0));
                     }
                     return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
-                        operation, SyscallIoResult::PipeBroken);
+                        operation, SyscallIoWait::Descriptor(fd), SyscallIoResult::PipeBroken);
                 }
                 TcpConnectionTakeResult::Ready(owner) => {
                     let segment_result = match operation {
@@ -5359,31 +5425,31 @@ private fn syscall_connected_vector_parked(
                             active = ProcessRunningHere::Running(resumed);
                         }
                         SyscallIoResult::Errno(e) => {
-                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, fd, total,
                                 SyscallIoResult::Errno(e));
                         }
                         SyscallIoResult::NetWait => {
-                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, fd, total,
                                 SyscallIoResult::NetWait);
                         }
                         SyscallIoResult::UartWait => {
-                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, fd, total,
                                 SyscallIoResult::UartWait);
                         }
                         SyscallIoResult::InterruptWait => {
-                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, fd, total,
                                 SyscallIoResult::InterruptWait);
                         }
                         SyscallIoResult::TerminalWait => {
-                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, fd, total,
                                 SyscallIoResult::TerminalWait);
                         }
                         SyscallIoResult::PipeWait => {
-                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, fd, total,
                                 SyscallIoResult::PipeWait);
                         }
                         SyscallIoResult::PipeBroken => {
-                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, fd, total,
                                 SyscallIoResult::PipeBroken);
                         }
                     }
@@ -9239,10 +9305,10 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
         };
     if (kernel_listener_state(accept_listener_fd) !=
             UnifiedListenerState::Listening ||
-        (number == 242 && (x3 | LINUX_O_CLOEXEC) != LINUX_O_CLOEXEC)) {
-        // GitHub issue #1901: accept4 takes SOCK_CLOEXEC (O_CLOEXEC's
-        // value); SOCK_NONBLOCK and any other bit stay EINVAL, decided
-        // before the handshake, since no socket here is non-blocking.
+        (number == 242 && (x3 & ~LINUX_SOCK_FLAGS) != 0)) {
+        // accept4 takes SOCK_CLOEXEC (#1901) and SOCK_NONBLOCK (#2378), the
+        // values of O_CLOEXEC and O_NONBLOCK. Any other bit is EINVAL, before
+        // the handshake. The new socket does not take the listener's flag.
         return SyscallAction::Resume(LINUX_EINVAL);
     }
     // GitHub issue #1945: accept(2) takes the oldest established
@@ -9266,9 +9332,8 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                                     AcceptEntryState::Free, slot, generation);
                             }
                             TcpConnectionTryTakeResult::Busy => {
-                                kernel_process_current_set_pending_block(current_authority,
-                                    ProcessWaitReason::NetRx);
-                                return SyscallAction::Block;
+                                return syscall_io_action(current_authority, SyscallIoWait::Descriptor(x0),
+                    SyscallIoResult::NetWait);
                             }
                             TcpConnectionTryTakeResult::Ready(owner) => {
                                 // GitHub issue #1953: taken out of the queue
@@ -9296,9 +9361,8 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
             }
             ListenerOldestReady::None => {
                 if (serviced) {
-                    kernel_process_current_set_pending_block(current_authority,
-                        ProcessWaitReason::NetRx);
-                    return SyscallAction::Block;
+                    return syscall_io_action(current_authority, SyscallIoWait::Descriptor(x0),
+                    SyscallIoResult::NetWait);
                 }
                 serviced = true;
                 // GitHub issue #866: with the capability elsewhere, block on
@@ -9308,9 +9372,8 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                     KernelListenerService::Served => {}
                     KernelListenerService::PoolFull => { pool_full = true; }
                     KernelListenerService::NoCapability => {
-                        kernel_process_current_set_pending_block(current_authority,
-                            ProcessWaitReason::NetRx);
-                        return SyscallAction::Block;
+                        return syscall_io_action(current_authority, SyscallIoWait::Descriptor(x0),
+                    SyscallIoResult::NetWait);
                     }
                     KernelListenerService::Conflict => {
                         return SyscallAction::Resume(LINUX_EINVAL);
@@ -9329,9 +9392,8 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
             }
         }
     }
-    kernel_process_current_set_pending_block(current_authority,
-        ProcessWaitReason::NetRx);
-    return SyscallAction::Block;
+    return syscall_io_action(current_authority, SyscallIoWait::Descriptor(x0),
+                    SyscallIoResult::NetWait);
 }
 
 // GitHub issue #469/#1945: hand an established connection to the caller:
@@ -9357,7 +9419,7 @@ tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
             // descriptor; exec releases it through
             // kernel_connected_close_exec_descriptors.
             let connected_place =
-                match unified_fd_alloc(kernel_syscall_process_key(), 5, number == 242 && x3 != 0) {
+                match unified_fd_alloc(kernel_syscall_process_key(), 5, number == 242 && (x3 & LINUX_O_CLOEXEC) != 0) {
                     UnifiedFdAllocResult::Refused(why) => {
                         // EAGAIN whichever it is (#2164).
                         let reported: usize = syscall_fd_refused(why);
@@ -9383,7 +9445,8 @@ tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
             tcp_connection_of(owner).socket_buffer_offset = 0;
             tcp_connection_put(owner);
             let connected_fd: usize = unified_fd_place_number(connected_place);
-            match unified_connection_create(connected_place, slot, generation) {
+            match unified_connection_create(connected_place, slot, generation,
+                number == 242 && (x3 & LINUX_O_NONBLOCK) != 0) {
                 UnifiedOpenResult::Invalid => {
                     return SyscallAction::Resume(LINUX_EAGAIN);
                 }
@@ -9419,10 +9482,12 @@ private inline fn syscall_is_file_call(number: usize) -> bool {
 }
 
 // FIOCLEX and FIONCLEX act on the number, not on the file, and hold nothing.
+// FIONBIO sets the open file's flag by the number, as F_SETFL does.
 private inline fn syscall_holds_file(number: usize, x1: usize) -> bool {
     if (number == AARCH64_NR_IOCTL) {
         let request: usize = x1 & 0xFFFFFFFF;
-        return request != LINUX_FIOCLEX && request != LINUX_FIONCLEX;
+        return request != LINUX_FIOCLEX && request != LINUX_FIONCLEX &&
+               request != LINUX_FIONBIO;
     }
     return syscall_is_file_call(number);
 }
@@ -11252,7 +11317,7 @@ private fn syscall_openat_procfs(node: ProcfsNode, flags: usize)
             kernel_syscall_process_key(), 0, (flags & LINUX_O_CLOEXEC) != 0) else {
         UnifiedFdAllocResult::Refused(why) => { return SyscallAction::Resume(syscall_fd_refused(why)); }
     };
-    return kernel_syscall_procfs_open(node, place, access_mode as u32);
+    return kernel_syscall_procfs_open(node, place, syscall_open_status(flags));
 }
 
 // GitHub issue #1563: what Linux answers to an open for writing of an inode on
@@ -11261,6 +11326,12 @@ private fn syscall_read_only_errno(mount: borrow &Ext2Mount, inode_number: usize
         -> usize {
     if ((ext2_inode_mode(mount, inode_number) & 0xF000) == 0x4000) { return LINUX_EISDIR; }
     return LINUX_EROFS;
+}
+
+// The status flags of an open: its access mode, and O_NONBLOCK (GitHub issue
+// #2378), which F_GETFL reports. No path opens a file whose transfers sleep.
+private inline fn syscall_open_status(flags: usize) -> u32 {
+    return (flags & (3 | LINUX_O_NONBLOCK)) as u32;
 }
 
 // The descriptor half of openat, once the path has named an ext2 inode --
@@ -11279,7 +11350,7 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
             let inode_mode: usize = ext2_inode_mode(
                 mount, inode_number);
             if ((inode_mode & 0xF000) == 0x4000) {
-                match unified_directory_open(place, inode_number) {
+                match unified_directory_open(place, inode_number, (flags & LINUX_O_NONBLOCK) != 0) {
                     UnifiedOpenResult::Invalid => {
                         return SyscallAction::Resume(LINUX_EBADF);
                     }
@@ -11296,7 +11367,7 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
             }
             if ((inode_mode & 0xF000) == 0x8000) {
                 match unified_ext2_file_open(place, inode_number,
-                        access_mode != 1, access_mode != 0, access_mode as u32) {
+                        access_mode != 1, access_mode != 0, syscall_open_status(flags)) {
                     UnifiedExt2OpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
                     UnifiedExt2OpenResult::NoMemory => { return SyscallAction::Resume(LINUX_ENOMEM); }
                     UnifiedExt2OpenResult::Full => {
@@ -11308,7 +11379,7 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
                 }
             }
             match unified_file_open_status(place, inode_number,
-                    access_mode != 1, access_mode != 0, access_mode as u32) {
+                    access_mode != 1, access_mode != 0, syscall_open_status(flags)) {
                 UnifiedOpenResult::Invalid => {
                     return SyscallAction::Resume(LINUX_EBADF);
                 }
@@ -11338,7 +11409,7 @@ private fn syscall_open_device(kind: UnifiedFdKind, flags: usize)
         UnifiedFdAllocResult::Refused(why) => { return SyscallAction::Resume(syscall_fd_refused(why)); }
     };
     let fd: usize = unified_fd_place_number(place);
-    match unified_device_open(place, kind, access_mode as u32) {
+    match unified_device_open(place, kind, syscall_open_status(flags)) {
         UnifiedOpenResult::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
         UnifiedOpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
         UnifiedOpenResult::Ok => {}
@@ -13517,8 +13588,8 @@ private noinline fn syscall_positioned_device(reader: borrow &SyscallExt2Reader,
         fd: usize, facts: UnifiedCallFacts, address: usize, length: usize)
         -> SyscallAction {
     if (read) {
-        return syscall_io_action(current, syscall_read_segment_slotted(reader, current, fd,
-                facts, address, length));
+        return syscall_io_action(current, SyscallIoWait::Descriptor(fd),
+                syscall_read_segment_slotted(reader, current, fd, facts, address, length));
     }
     if (unified_status_allows(facts.status_flags, true)) {
         return SyscallAction::Resume(length);
@@ -13567,7 +13638,7 @@ private noinline fn syscall_unheld_call(reader: borrow &mut SyscallExt2Reader,
     if (number == 63) {
         if (facts.kind == UnifiedFdKind::Connection) {
             return syscall_connected_parked(frame, current, x0, x1, x2,
-                SyscallConnectedIo::Read);
+                SyscallConnectedIo::Read, SyscallIoWait::Descriptor(x0));
         }
         if (facts.kind == UnifiedFdKind::PipeRead || facts.kind == UnifiedFdKind::PipeWrite) {
             return syscall_pipe_parked(reader, frame, current, x0, x1, x2,
@@ -13576,7 +13647,7 @@ private noinline fn syscall_unheld_call(reader: borrow &mut SyscallExt2Reader,
         let got: SyscallIoResult =
             syscall_read_segment_slotted(reader, current, x0, facts, x1, x2);
         return syscall_finish_ext2_reader(reader, frame,
-            syscall_io_action(current, got), current);
+            syscall_io_action(current, SyscallIoWait::Descriptor(x0), got), current);
     }
     if (number == AARCH64_NR_READV) {
         if (x2 > 0 && x2 < IOV_MAX) {
@@ -13879,7 +13950,7 @@ private noinline fn syscall_ext2_rest_call(reader: borrow &mut SyscallExt2Reader
             return syscall_finish_write(frame, SyscallAction::Resume(0), current);
         }
         return syscall_finish_write(frame,
-            syscall_io_action(current, syscall_write_segment(current, x0, x1, x2)), current);
+            syscall_io_action(current, SyscallIoWait::Descriptor(x0), syscall_write_segment(current, x0, x1, x2)), current);
     }
     if (number == AARCH64_NR_WRITEV) {
         return syscall_finish_write(frame, syscall_writev_current(current, x0, x1, x2), current);
@@ -13899,7 +13970,7 @@ private noinline fn syscall_ext2_rest_call(reader: borrow &mut SyscallExt2Reader
     }
     if (number == 63) {
         return syscall_finish_ext2_reader(reader, frame,
-            syscall_io_action(current,
+            syscall_io_action(current, SyscallIoWait::Descriptor(x0),
                 syscall_read_segment(reader, current, x0, x1, x2)), current);
     }
     if (number == AARCH64_NR_READV) {
@@ -13947,7 +14018,7 @@ private noinline fn syscall_unheld_write_call(reader: borrow &mut SyscallExt2Rea
     if (number == AARCH64_NR_WRITE) {
         if (facts.kind == UnifiedFdKind::Connection) {
             return syscall_connected_parked(frame, current, x0, x1, x2,
-                SyscallConnectedIo::Write);
+                SyscallConnectedIo::Write, SyscallIoWait::Descriptor(x0));
         }
         if (facts.kind == UnifiedFdKind::PipeRead || facts.kind == UnifiedFdKind::PipeWrite) {
             return syscall_pipe_parked(reader, frame, current, x0, x1, x2,
@@ -13955,7 +14026,7 @@ private noinline fn syscall_unheld_write_call(reader: borrow &mut SyscallExt2Rea
         }
         let sent: SyscallIoResult =
             syscall_write_segment_facts(current, x0, facts, x1, x2);
-        return syscall_finish_write(frame, syscall_io_action(current, sent), current);
+        return syscall_finish_write(frame, syscall_io_action(current, SyscallIoWait::Descriptor(x0), sent), current);
     }
     if (x2 > 0 && x2 < IOV_MAX) {
         match frame {
@@ -14131,9 +14202,8 @@ private fn syscall_action_delivered(taken: sink TakenSignal[signal], action: Sys
 fn syscall_socket(family: usize, type_: usize, protocol: usize)
         -> usize {
     // socket(AF_INET, SOCK_STREAM, 0). GitHub issue #1910: of the type
-    // flags only SOCK_CLOEXEC (O_CLOEXEC's value) is taken, as accept4
-    // takes it (#1901); SOCK_NONBLOCK and any other bit are EINVAL,
-    // since no socket here is non-blocking (#1901 decision A).
+    // flags SOCK_CLOEXEC and SOCK_NONBLOCK (#2378) are taken, as accept4
+    // takes them, and any other bit is EINVAL.
     syscall_test_evidence_record_socket();
     // GitHub issue #1176: a family this kernel has no socket layer for
     // is EAFNOSUPPORT, as Linux answers one it was built without. musl's
@@ -14142,10 +14212,10 @@ fn syscall_socket(family: usize, type_: usize, protocol: usize)
     if (family != 2 && family != 10) {
         return LINUX_EAFNOSUPPORT;
     }
-    if ((type_ | LINUX_O_CLOEXEC) != (1 | LINUX_O_CLOEXEC) || protocol != 0) {
+    if ((type_ & ~LINUX_SOCK_FLAGS) != 1 || protocol != 0) {
         return LINUX_EINVAL;
     }
-    match unified_fd_alloc(kernel_syscall_process_key(), 4, type_ != 1) {
+    match unified_fd_alloc(kernel_syscall_process_key(), 4, (type_ & LINUX_O_CLOEXEC) != 0) {
       UnifiedFdAllocResult::Refused(why) => {
         // EAGAIN whichever it is (#2164).
         let reported: usize = syscall_fd_refused(why);
@@ -14153,7 +14223,7 @@ fn syscall_socket(family: usize, type_: usize, protocol: usize)
       }
       UnifiedFdAllocResult::Allocated(place) => {
         let created_socket_fd: usize = unified_fd_place_number(place);
-        match unified_listener_create(place) {
+        match unified_listener_create(place, (type_ & LINUX_O_NONBLOCK) != 0) {
             UnifiedOpenResult::Invalid => { return LINUX_EAGAIN; }
             UnifiedOpenResult::Full => {
                 kernel_boot_log_resource_exhausted(
@@ -14163,6 +14233,29 @@ fn syscall_socket(family: usize, type_: usize, protocol: usize)
             UnifiedOpenResult::Ok => { return created_socket_fd; }
         }
       }
+    }
+}
+
+// O_NONBLOCK of the open file, on or off.
+private fn syscall_fd_nonblocking_set(fd: usize, on: bool) -> usize {
+    match unified_fd_set_nonblocking(kernel_syscall_process_key(), fd, on) {
+        UnifiedFdResult::Invalid => { return LINUX_EBADF; }
+        UnifiedFdResult::Ok => { return 0; }
+    }
+}
+
+// ioctl(FIONBIO), which do_vfs_ioctl answers for every kind of descriptor
+// (GitHub issue #2378).
+private noinline fn syscall_fionbio(current: borrow ProcessCurrent[process, ProcessState::Running],
+        fd: usize, address: usize) -> usize {
+    if (unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Empty) { return LINUX_EBADF; }
+    match user_range_check_read(current, address, 4) {
+        UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+        UserReadRangeResult::Ok(range) => {
+            let (read, on) = user_read_u32(range, 0);
+            if (read == false) { return LINUX_EFAULT; }
+            return syscall_fd_nonblocking_set(fd, on != 0);
+        }
     }
 }
 
@@ -14180,6 +14273,13 @@ fn syscall_fcntl(fd: usize, cmd: usize, arg: usize) -> usize {
             UnifiedFdStatus::Found(flags) => { flags as usize }
         };
         return answer;
+    }
+    if (cmd == LINUX_F_SETFL) {
+        // As Linux's setfl: the access mode and the flags of the open are
+        // ignored. The other flags that it can change are refused.
+        if (unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Empty) { return LINUX_EBADF; }
+        if ((arg & LINUX_SETFL_UNSERVED) != 0) { return LINUX_EINVAL; }
+        return syscall_fd_nonblocking_set(fd, (arg & LINUX_O_NONBLOCK) != 0);
     }
     // GitHub issue #1901: F_SETFD also edits a connected socket's flag,
     // which accept4's SOCK_CLOEXEC sets; exec closes such a socket
@@ -14792,7 +14892,7 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINTR),
                                       current_authority);
     }
-    // FIOCLEX and FIONCLEX (syscall_holds_file). A framebuffer descriptor
+    // FIOCLEX, FIONCLEX and FIONBIO (syscall_holds_file). A framebuffer descriptor
     // hands them to its own ioctl, as before #2612. GitHub issue #2368:
     // do_vfs_ioctl (fs/ioctl.c) answers them for every kind of descriptor
     // before the file's own ioctl.
@@ -14802,6 +14902,10 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
             unified_fd_kind(kernel_syscall_process_key(), x0) == UnifiedFdKind::Framebuffer) {
             return syscall_finish_current(frame,
                 syscall_framebuffer_ioctl(current_authority, x1, x2), current_authority);
+        }
+        if ((x1 & 0xFFFFFFFF) == LINUX_FIONBIO) {
+            return syscall_finish_current(frame,
+                SyscallAction::Resume(syscall_fionbio(current_authority, x0, x2)), current_authority);
         }
         let answer: usize = match unified_fd_set_close_on_exec(
                 kernel_syscall_process_key(), x0,
@@ -14936,16 +15040,27 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         }
     }
     if (number == 206 && x4 == 0) {
+        let mut wait: SyscallIoWait = SyscallIoWait::Descriptor(x0);
+        if ((x3 & LINUX_MSG_DONTWAIT) != 0) { wait = SyscallIoWait::Refused; }
         if (kernel_connected_fd_is_open(x0)) {
             let mut operation = SyscallConnectedIo::Write;
             if ((x3 & LINUX_MSG_NOSIGNAL) != 0) { operation = SyscallConnectedIo::WriteNoSignal; }
-            return syscall_connected_parked(frame, current_authority, x0, x1, x2, operation);
+            return syscall_connected_parked(frame, current_authority, x0, x1, x2, operation, wait);
         }
         let sent: SyscallIoResult = syscall_write_segment(current_authority, x0, x1, x2);
         if ((x3 & LINUX_MSG_NOSIGNAL) != 0) {
-            return syscall_finish_current(frame, syscall_io_action_nosignal(current_authority, sent), current_authority);
+            return syscall_finish_current(frame, syscall_io_action_nosignal(current_authority, wait, sent), current_authority);
         }
-        return syscall_finish_write(frame, syscall_io_action(current_authority, sent), current_authority);
+        return syscall_finish_write(frame, syscall_io_action(current_authority, wait, sent), current_authority);
+    }
+
+    if (number == 207) {
+        let fd: usize = x0;
+        let ubuf: usize = x1;
+        let size: usize = x2;
+        let flags: usize = x3;
+        let addr: usize = x4;
+        return syscall_recvfrom(ext2_reader, frame, current_authority, fd, ubuf, size, flags, addr);
     }
 
     let mutating_open: bool = number == 56 && (x2 & LINUX_O_MUTATING) != 0;
@@ -17551,7 +17666,7 @@ private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
                         let (pipe_address, pipe_generation, read_end) = found;
                         if (read_end == false) { return SyscallAction::Resume(LINUX_EBADF); }
                         return syscall_pipe_readv(current_authority, array_range, iovcnt,
-                            pipe_address, pipe_generation);
+                            pipe_address, pipe_generation, fd);
                     }
                 }
                 let mut total: usize = 0;
@@ -17575,27 +17690,27 @@ private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
                         }
                         SyscallIoResult::NetWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::NetWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::NetWait);
                         }
                         SyscallIoResult::UartWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::UartWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::UartWait);
                         }
                         SyscallIoResult::InterruptWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::InterruptWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::InterruptWait);
                         }
                         SyscallIoResult::TerminalWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::TerminalWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::TerminalWait);
                         }
                         SyscallIoResult::PipeWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::PipeWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::PipeWait);
                         }
                         SyscallIoResult::PipeBroken => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::PipeBroken);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::PipeBroken);
                         }
                         SyscallIoResult::Transferred(n) => {
                             match checked_add_usize(total, n) {
@@ -17621,7 +17736,7 @@ private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
 // #1586): this path holds only a borrowed current.
 private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         array_range: borrow UserReadRange[process], iovcnt: {0..<IOV_MAX as usize},
-        pipe_address: usize, pipe_generation: usize) -> SyscallAction {
+        pipe_address: usize, pipe_generation: usize, fd: usize) -> SyscallAction {
     let PipeTakeResult::Ready(owner) = pipe_take(pipe_address, pipe_generation) else {
         PipeTakeResult::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
     };
@@ -17641,7 +17756,7 @@ private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_p
             if (pipe_of(owner).length == 0) {
                 if (total == 0 && pipe_of(owner).writer_open) {
                     if (pipe_put_waiting_unchanged(owner, change)) {
-                        return syscall_io_action(current_authority, SyscallIoResult::PipeWait);
+                        return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::PipeWait);
                     }
                     return SyscallAction::Resume(0);
                 }
@@ -17681,7 +17796,7 @@ private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_p
 // moved nothing waits. Frameless, as syscall_pipe_readv.
 private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         array_range: borrow UserReadRange[process], iovcnt: {0..<IOV_MAX as usize},
-        pipe_address: usize, pipe_generation: usize) -> SyscallAction {
+        pipe_address: usize, pipe_generation: usize, fd: usize) -> SyscallAction {
     let PipeTakeResult::Ready(owner) = pipe_take(pipe_address, pipe_generation) else {
         PipeTakeResult::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
     };
@@ -17701,13 +17816,13 @@ private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_
             if (pipe_of(owner).reader_open == false) {
                 pipe_put_changed(owner, change);
                 if (total != 0) { return SyscallAction::Resume(total); }
-                return syscall_io_action(current_authority, SyscallIoResult::PipeBroken);
+                return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::PipeBroken);
             }
             let amount: usize = pipe_write_amount(pipe_of(owner), iov_len);
             if (amount == 0) {
                 if (total == 0) {
                     if (pipe_put_waiting_unchanged(owner, change)) {
-                        return syscall_io_action(current_authority, SyscallIoResult::PipeWait);
+                        return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::PipeWait);
                     }
                     return SyscallAction::Resume(0);
                 }
@@ -17766,7 +17881,7 @@ private inline fn syscall_writev_current(
                         let (pipe_address, pipe_generation, read_end) = found;
                         if (read_end) { return SyscallAction::Resume(LINUX_EBADF); }
                         return syscall_pipe_writev(current_authority, array_range, iovcnt,
-                            pipe_address, pipe_generation);
+                            pipe_address, pipe_generation, fd);
                     }
                 }
                 let mut total: usize = 0;
@@ -17790,27 +17905,27 @@ private inline fn syscall_writev_current(
                         }
                         SyscallIoResult::NetWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::NetWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::NetWait);
                         }
                         SyscallIoResult::UartWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::UartWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::UartWait);
                         }
                         SyscallIoResult::InterruptWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::InterruptWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::InterruptWait);
                         }
                         SyscallIoResult::TerminalWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::TerminalWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::TerminalWait);
                         }
                         SyscallIoResult::PipeWait => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::PipeWait);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::PipeWait);
                         }
                         SyscallIoResult::PipeBroken => {
                             if (total != 0) { return SyscallAction::Resume(total); }
-                            return syscall_io_action(current_authority, SyscallIoResult::PipeBroken);
+                            return syscall_io_action(current_authority, SyscallIoWait::Descriptor(fd), SyscallIoResult::PipeBroken);
                         }
                         SyscallIoResult::Transferred(n) => {
                             match checked_add_usize(total, n) {

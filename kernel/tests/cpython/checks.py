@@ -3,7 +3,7 @@
 scripts/run_cpython_canary.py runs this from the image of
 scripts/cpython_canary_image.py, and under qemu-aarch64 user mode as the
 reference. Each check prints one line, and the exit status is 0 only when all
-of them passed. Work that the kernel does not serve yet (sockets, epoll) is
+of them passed. Work that the kernel does not serve yet (connect, epoll) is
 absent: it joins with the change that makes it work.
 """
 
@@ -15,6 +15,7 @@ import os
 import pathlib
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -201,13 +202,34 @@ def cancelled_thread():
     assert result.value == -1
 
 
+def nonblocking():
+    reader, writer = os.pipe()
+    os.set_blocking(reader, False)
+    os.set_blocking(writer, False)
+    for call in (lambda: os.read(reader, 1), lambda: [os.write(writer, bytes(4096)) for _ in range(99)]):
+        try:
+            call()
+        except BlockingIOError:
+            continue
+        raise AssertionError("a call that has to wait returned")
+    os.close(reader)
+    os.close(writer)
+    with socket.create_server(("", 28377)) as server:
+        server.settimeout(0.05)
+        try:
+            server.accept()
+        except TimeoutError:
+            return
+    raise AssertionError("accept with no client returned")
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
 CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root, threads,
           thread_children, signals, database, file_locks, growing_memory, cpu_clocks,
-          cancelled_thread, randomness)
+          cancelled_thread, nonblocking, randomness)
 
 
 def main():

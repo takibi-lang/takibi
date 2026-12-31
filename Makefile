@@ -1942,9 +1942,9 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	# The 8 MiB extent is one full block group (#1998). /pad holds what the content does not need, because the boot
 	# fixture fills every free block before its ENOSPC checks: it refuses more
 	# than 540, and each one costs boot time. /pad is the room for new
-	# programs: shrink it by the blocks that one takes. Its 2122 data blocks
+	# programs: shrink it by the blocks that one takes. Its 2114 data blocks
 	# need 10 pointer blocks.
-	head -c 2172928 /dev/zero >$@.$(MAKE_PID).pad.tmp
+	head -c 2164736 /dev/zero >$@.$(MAKE_PID).pad.tmp
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).pad.tmp $@.$(MAKE_PID).tmp:/pad
 	rm -f $@.$(MAKE_PID).pad.tmp
 	# Execute-only file for the maintained access/faccessat R_OK and W_OK checks.

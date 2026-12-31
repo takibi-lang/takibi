@@ -19,3 +19,5 @@ inline fn user_elf_machine() -> u16 {
 const LINUX_O_LARGEFILE: u32 = 0x20000;
 // O_NOFOLLOW, from Linux's arch/arm64/include/uapi/asm/fcntl.h.
 const LINUX_O_NOFOLLOW: usize = 0x8000;
+// O_APPEND, O_ASYNC, O_DIRECT and O_NOATIME, which no open file here has.
+const LINUX_SETFL_UNSERVED: usize = 0x52400;
