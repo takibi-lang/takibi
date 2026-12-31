@@ -32,29 +32,29 @@ enum Direction {
     West;
 }
 
-fn color_name(c: Color) -> *u8 {
+fn color_name(c: Color) -> []const u8 {
     match c {
-        Color::Red   => { return "Red\r\n"; }
-        Color::Green => { return "Green\r\n"; }
-        Color::Blue  => { return "Blue\r\n"; }
+        Color::Red   => { return bs"Red\r\n"; }
+        Color::Green => { return bs"Green\r\n"; }
+        Color::Blue  => { return bs"Blue\r\n"; }
         // Required because Color is non-exhaustive: a byte outside
         // {0,1,2} is a legal Color value (round-trip guaranteed), so this
         // arm is reachable in principle, not dead code the compiler could
         // assume away (contrast with an exhaustive enum's match, whose
         // uncovered case compiles to `unreachable`, not a wildcard).
-        _ => { return "(unknown color)\r\n"; }
+        _ => { return bs"(unknown color)\r\n"; }
     }
-    return "";
+    return bs"";
 }
 
-fn direction_name(d: Direction) -> *u8 {
+fn direction_name(d: Direction) -> []const u8 {
     match d {
-        Direction::North => { return "North\r\n"; }
-        Direction::East  => { return "East\r\n"; }
-        Direction::South => { return "South\r\n"; }
-        Direction::West  => { return "West\r\n"; }
+        Direction::North => { return bs"North\r\n"; }
+        Direction::East  => { return bs"East\r\n"; }
+        Direction::South => { return bs"South\r\n"; }
+        Direction::West  => { return bs"West\r\n"; }
     }
-    return "";
+    return bs"";
 }
 
 // GitHub issue #608: checked integer-to-enum match. Opcode's values are
@@ -66,14 +66,14 @@ enum Opcode: u8 {
     Store = 200;
 }
 
-fn opcode_name_for_code(code: usize) -> *u8 {
+fn opcode_name_for_code(code: usize) -> []const u8 {
     match code as Opcode {
-        Opcode::Nop   => { return "decode: Nop\r\n"; }
-        Opcode::Load  => { return "decode: Load\r\n"; }
-        Opcode::Store => { return "decode: Store\r\n"; }
-        miss          => { return "decode: miss\r\n"; }
+        Opcode::Nop   => { return bs"decode: Nop\r\n"; }
+        Opcode::Load  => { return bs"decode: Load\r\n"; }
+        Opcode::Store => { return bs"decode: Store\r\n"; }
+        miss          => { return bs"decode: miss\r\n"; }
     }
-    return "";
+    return bs"";
 }
 
 fn test_enum_decode() {
@@ -85,7 +85,7 @@ fn test_enum_decode() {
     // The outbound direction: an exhaustive enum widens straight to usize.
     uart_puts(opcode_name_for_code(Opcode::Store as usize));
     uart_print((Direction::South as usize) as u8);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn test_enum() {
@@ -97,7 +97,7 @@ fn test_enum() {
 
     let raw: u8 = c as u8;
     uart_print(raw);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     let c2: Color = raw as Color;
     uart_puts(color_name(c2));
@@ -110,34 +110,34 @@ fn test_enum() {
     // enum == / != : result type is bool, exactly like integer comparison.
     // LLVM emits: icmp eq i8 %val1, %val2
     if (c == Color::Green) {
-        uart_puts("c is Green\r\n");
+        uart_puts(bs"c is Green\r\n");
     }
     if (c != Color::Red) {
-        uart_puts("c is not Red\r\n");
+        uart_puts(bs"c is not Red\r\n");
     }
 
     // comparing two enum variables of the same type
     let r: Color = Color::Red;
     if (r != c) {
-        uart_puts("r != c\r\n");
+        uart_puts(bs"r != c\r\n");
     }
     if (r == Color::Red) {
-        uart_puts("r is Red\r\n");
+        uart_puts(bs"r is Red\r\n");
     }
 
     // match and if are both valid; use whichever fits:
     //   match  -- when you need to handle every variant (exhaustiveness enforced)
     //   if     -- when you only care about one or two specific values
     if (d == Direction::West) {
-        uart_puts("d is West\r\n");
+        uart_puts(bs"d is West\r\n");
     }
 
     // _ wildcard: catches any variant not listed above it.
     // Useful when you only care about a subset of variants.
     // Unlike an exhaustive match, _ silences the exhaustiveness check.
     match c {
-        Color::Red => { uart_puts("wildcard: red\r\n"); }
-        _ => { uart_puts("wildcard: not red\r\n"); }
+        Color::Red => { uart_puts(bs"wildcard: red\r\n"); }
+        _ => { uart_puts(bs"wildcard: not red\r\n"); }
     }
 }
 

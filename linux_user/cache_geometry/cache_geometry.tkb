@@ -7,9 +7,9 @@
 
 use "kernel/arch/@/kernel/cache_geometry.tkb";
 
-fn check(ok: bool, label: *u8) {
+fn check(ok: bool, label: []const u8) {
     if (ok == false) {
-        uart_puts("FAIL cache-geometry: "); uart_puts(label); uart_puts("\r\n");
+        uart_puts(bs"FAIL cache-geometry: "); uart_puts(label); uart_puts(bs"\r\n");
         linux_exit(1);
     }
 }
@@ -27,18 +27,18 @@ fn verdict(ctr: usize) -> usize {
 
 fn app_main() {
     // Cortex-A76 (RPi5) and QEMU's cortex-a53: DminLine 4, CWG 4 (64 bytes).
-    check(verdict(0x8444c004) == 0, "Cortex-A76 value fits");
-    check(verdict(0x84448004) == 0, "Cortex-A53 value fits");
+    check(verdict(0x8444c004) == 0, bs"Cortex-A76 value fits");
+    check(verdict(0x84448004) == 0, bs"Cortex-A53 value fits");
     // Smaller than the limit is fine: the loop steps finer.
-    check(verdict(0x84438004) == 0, "32-byte DminLine fits");
-    check(verdict(0x83448004) == 0, "32-byte CWG fits");
+    check(verdict(0x84438004) == 0, bs"32-byte DminLine fits");
+    check(verdict(0x83448004) == 0, bs"32-byte CWG fits");
     // One step past the boundary, each field alone.
-    check(verdict(0x84458004) == 129, "128-byte DminLine refused");
-    check(verdict(0x85448004) == 128, "128-byte CWG refused");
-    check(verdict(0x8f448004) == 131072, "largest CWG encoding refused");
+    check(verdict(0x84458004) == 129, bs"128-byte DminLine refused");
+    check(verdict(0x85448004) == 128, bs"128-byte CWG refused");
+    check(verdict(0x8f448004) == 131072, bs"largest CWG encoding refused");
     // CWG 0: the architecture says assume the 2 KiB maximum.
-    check(verdict(0x80448004) == 1, "unreported CWG refused");
+    check(verdict(0x80448004) == 1, bs"unreported CWG refused");
     // DminLine is reported first when both are wrong.
-    check(verdict(0x80458004) == 129, "DminLine reported first");
-    uart_puts("cache-geometry: 64-byte lines fit, 128-byte DminLine/CWG and unreported CWG refused\r\n");
+    check(verdict(0x80458004) == 129, bs"DminLine reported first");
+    uart_puts(bs"cache-geometry: 64-byte lines fit, 128-byte DminLine/CWG and unreported CWG refused\r\n");
 }

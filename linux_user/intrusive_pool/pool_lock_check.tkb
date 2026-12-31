@@ -256,20 +256,20 @@ fn pool_lock_untracked_too_deep_count() -> usize {
 // they need different fixes.
 fn pool_lock_check_verdict() {
     if (pool_lock_untracked_count() == 0) {
-        uart_puts("lock checker: every acquire tracked, so the counts above ");
-        uart_puts("are about the whole program\n");
+        uart_puts(bs"lock checker: every acquire tracked, so the counts above ");
+        uart_puts(bs"are about the whole program\n");
         return;
     }
-    uart_puts("lock checker: COULD NOT TRACK ");
+    uart_puts(bs"lock checker: COULD NOT TRACK ");
     uart_print(pool_lock_untracked_count());
-    uart_puts(" acquire(s), so the counts above are about less than the ");
-    uart_puts("whole program (tag-zero, table-full, too-deep): ");
+    uart_puts(bs" acquire(s), so the counts above are about less than the ");
+    uart_puts(bs"whole program (tag-zero, table-full, too-deep): ");
     uart_print(pool_lock_untracked_tag_zero_count());
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(pool_lock_untracked_table_full_count());
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(pool_lock_untracked_too_deep_count());
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 fn pool_lock_unbalanced_count() -> usize { return atomic_word_load(&pool_lock_unbalanced); }
 

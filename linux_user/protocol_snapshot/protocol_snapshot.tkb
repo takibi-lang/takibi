@@ -36,24 +36,24 @@ private let mut polls: AtomicWord;
 private let mut resets: AtomicWord;
 private let mut released: AtomicWord;
 
-fn evt_publish(s: borrow Evt_Live[b, o, 4, r]) { uart_puts("published\n"); }
+fn evt_publish(s: borrow Evt_Live[b, o, 4, r]) { uart_puts(bs"published\n"); }
 // The stand-in device has written an entry on every third poll.
 fn evt_poll(s: borrow Evt_Live[b, o, 4, r], first: u32) -> Evt_evt_poll_Raw {
     atomic_word_fetch_add(&polls, 1);
     if (atomic_word_load(&polls) % 3 == 0) { return Evt_evt_poll_Raw::Entry; }
-    uart_puts("empty\n");
+    uart_puts(bs"empty\n");
     return Evt_evt_poll_Raw::Empty;
 }
 fn evt_poll_release(s: borrow Evt_Live[b, o, 4, r]) {
     atomic_word_fetch_add(&released, 1);
-    uart_puts("entry released\n");
+    uart_puts(bs"entry released\n");
 }
 fn evt_reset(s: borrow Evt_Live[b, o, 4, r]) -> Evt_evt_reset_Raw {
     atomic_word_fetch_add(&resets, 1);
-    if (atomic_word_load(&resets) < 2) { uart_puts("busy\n"); return Evt_evt_reset_Raw::Busy; }
+    if (atomic_word_load(&resets) < 2) { uart_puts(bs"busy\n"); return Evt_evt_reset_Raw::Busy; }
     return Evt_evt_reset_Raw::Quiet;
 }
-fn evt_reclaim(s: borrow Evt_Live[b, o, 4, r]) { uart_puts("reclaimed\n"); }
+fn evt_reclaim(s: borrow Evt_Live[b, o, 4, r]) { uart_puts(bs"reclaimed\n"); }
 
 // Poll index i until an entry is there; the owner is only borrowed, so the
 // not-ready branch simply polls again with the same owner.
@@ -83,22 +83,22 @@ private region let mut ring: [Ev; 4] align(64);
 
 fn app_main() {
     let RegionOf(Ev)::Taken(memory) = region_of(ring) else {
-        RegionOf(Ev)::Gone => { uart_puts("ring: already taken\n"); return; }
+        RegionOf(Ev)::Gone => { uart_puts(bs"ring: already taken\n"); return; }
     };
     match Evt_evt_publish(Evt_init(memory)) {
         Evt_evt_publish_Result::Live(live) => {
             let first = take_entry(live, 0);
             let second = take_entry(live, 1);
-            uart_puts("entries: ");
+            uart_puts(bs"entries: ");
             uart_print(atomic_word_load(&released));
-            uart_puts(", polls: ");
+            uart_puts(bs", polls: ");
             uart_print(atomic_word_load(&polls));
-            uart_puts("\n");
+            uart_puts(bs"\n");
             let ready = drain(live);
             let back = Evt_release(ready);
-            uart_puts("ring: ");
+            uart_puts(bs"ring: ");
             uart_print(region_count(back));
-            uart_puts(" entries back\n");
+            uart_puts(bs" entries back\n");
             region_release(back);
         }
     }

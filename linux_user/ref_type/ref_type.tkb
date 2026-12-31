@@ -49,22 +49,22 @@ fn test_ref_type() {
     let mut pool: Pool = {0};
     bump(&pool);
     bump(&pool);
-    uart_puts("after two bumps: ");
+    uart_puts(bs"after two bumps: ");
     uart_print(peek(&pool));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("legacy *T callee still works: ");
+    uart_puts(bs"legacy *T callee still works: ");
     uart_print(legacy_peek(&pool));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
-    uart_puts("mut reborrows as shared: ");
+    uart_puts(bs"mut reborrows as shared: ");
     uart_print(peek_via_mut(&pool));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     let mut outer: Outer = {{5}};
-    uart_puts("nested field &mut via let: ");
+    uart_puts(bs"nested field &mut via let: ");
     uart_print(outer_bump(&outer));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {

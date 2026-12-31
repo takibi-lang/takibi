@@ -28,11 +28,11 @@ fn acquire() -> *Lease {
 }
 
 fn release(t: sink *Lease) {
-    uart_puts("released\r\n");
+    uart_puts(bs"released\r\n");
 }
 
 fn inspect(t: borrow *Lease) {
-    uart_puts("inspected\r\n");
+    uart_puts(bs"inspected\r\n");
 }
 
 struct Holder {
@@ -60,7 +60,7 @@ fn test_field_lease() {
         release(h3.t);
     }
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

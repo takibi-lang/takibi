@@ -20,14 +20,14 @@ fn slot_pool_wait_arm(pool: SlotPoolWaitPool) -> bool { return false; }
 fn slot_pool_wait_finish(pool: SlotPoolWaitPool, armed: bool, held: bool) !{may_block} {}
 fn slot_pool_wait_release(pool: SlotPoolWaitPool) {}
 
-fn check(label: *u8, ok: bool) {
+fn check(label: []const u8, ok: bool) {
     if (ok) {
-        uart_puts("ok     ");
+        uart_puts(bs"ok     ");
     } else {
-        uart_puts("FAILED ");
+        uart_puts(bs"FAILED ");
     }
     uart_puts(label);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 // The bytes a fill or a write gives, and the bytes a read gives back.
@@ -73,7 +73,7 @@ fn app_main() {
     // cache's sets are owned_by(BlockSlot.index, ...) (GitHub issue #1159).
     let core0: BlockSlot[0] = block_slot_acquire_from(0);
     let core1: BlockSlot[0] = block_slot_acquire_from(0);
-    check("the second operation is given the other slot",
+    check(bs"the second operation is given the other slot",
           block_slot_number(core0) != block_slot_number(core1));
     let mut blocks: Blocks;
     zero_fill(&blocks);
@@ -84,13 +84,13 @@ fn app_main() {
 
 fn cache_checks(blocks: borrow &mut Blocks, core0: borrow BlockSlot[0],
                 core1: borrow BlockSlot[0]) {
-    check("a block never filled misses", misses(blocks, core0, 0, 7));
+    check(bs"a block never filled misses", misses(blocks, core0, 0, 7));
     fill_pattern(blocks, 0x11);
     fill(blocks, core0, 0, 7);
-    check("a filled block hits with the bytes it was filled with",
+    check(bs"a filled block hits with the bytes it was filled with",
           read_is(blocks, core0, 0, 7, 0x11));
-    check("the backend is part of the key", misses(blocks, core0, 1, 7));
-    check("each core has its own slots", misses(blocks, core1, 0, 7));
+    check(bs"the backend is part of the key", misses(blocks, core0, 1, 7));
+    check(bs"each core has its own slots", misses(blocks, core1, 0, 7));
 
     // A streamed file: its metadata block is touched between every data
     // block, and each data block once. Twenty data blocks through sixteen
@@ -103,22 +103,22 @@ fn cache_checks(blocks: borrow &mut Blocks, core0: borrow BlockSlot[0],
         fill_pattern(blocks, (0x30 + data) as u8);
         fill(blocks, core0, 0, 200 + data);
     }
-    check("the least recently used block goes, not the one read every step",
+    check(bs"the least recently used block goes, not the one read every step",
           hot_kept && read_is(blocks, core0, 0, 100, 0x22));
     let oldest_missing: bool = misses(blocks, core0, 0, 200);
     let newest_present: bool = read_is(blocks, core0, 0, 219, 0x43);
-    check("the oldest data block was the one given up",
+    check(bs"the oldest data block was the one given up",
           oldest_missing && newest_present);
 
     // A write on core 1 retires core 0's copy of the block it wrote, and
     // only that block's; core 1 keeps the bytes it wrote (GitHub issue #553).
     fill_pattern(blocks, 0x55);
     write(blocks, core1, 0, 100, true);
-    check("a write on another core retires this core's copy of the block",
+    check(bs"a write on another core retires this core's copy of the block",
           misses(blocks, core0, 0, 100));
-    check("a write on another core leaves this core's other blocks valid",
+    check(bs"a write on another core leaves this core's other blocks valid",
           read_is(blocks, core0, 0, 219, 0x43));
-    check("the core that wrote keeps what it wrote", read_is(blocks, core1, 0, 100, 0x55));
+    check(bs"the core that wrote keeps what it wrote", read_is(blocks, core1, 0, 100, 0x55));
 
     // The epoch a fill is held to is the one before its device read. A
     // peer's write that lands during the read leaves the filled copy stale.
@@ -126,7 +126,7 @@ fn cache_checks(blocks: borrow &mut Blocks, core0: borrow BlockSlot[0],
     let mut before_read: BlockCacheEpoch = block_cache_epoch_of(0, 500);
     write(blocks, core1, 0, 500, true);
     block_cache_fill(core0, 0, 500, blocks.given as []u8, before_read);
-    check("a write during a read leaves the read's copy stale",
+    check(bs"a write during a read leaves the read's copy stale",
           misses(blocks, core0, 0, 500));
 
     // Likewise a write's own copy: a peer's write to the block between this
@@ -135,29 +135,29 @@ fn cache_checks(blocks: borrow &mut Blocks, core0: borrow BlockSlot[0],
     let mut before_write: BlockCacheEpoch = block_cache_epoch_of(0, 600);
     write(blocks, core1, 0, 600, true);
     block_cache_note_write(core0, 0, 600, blocks.given as []u8, true, before_write);
-    check("a peer's write during this write leaves this copy stale",
+    check(bs"a peer's write during this write leaves this copy stale",
           misses(blocks, core0, 0, 600));
 
     // A write the device refused keeps nothing: what the device holds is
     // not known.
     fill_pattern(blocks, 0x66);
     write(blocks, core1, 0, 100, false);
-    check("a failed write retires the block and keeps no copy",
+    check(bs"a failed write retires the block and keeps no copy",
           misses(blocks, core1, 0, 100));
 
     fill_pattern(blocks, 0x77);
     fill(blocks, core0, 0, 300);
     block_cache_forget_all();
-    check("a write around the cache retires every copy", misses(blocks, core0, 0, 300));
+    check(bs"a write around the cache retires every copy", misses(blocks, core0, 0, 300));
 
     // GitHub issue #545: a copy kept outside the cache -- memory.tkb's
     // read-ahead run -- is held to the same epoch, so every kind of write
     // must move it, a refused one included.
     let epoch_before: usize = block_cache_epoch_now();
     write(blocks, core0, 0, 400, false);
-    check("a write moves the epoch a copy outside the cache is held to",
+    check(bs"a write moves the epoch a copy outside the cache is held to",
           block_cache_epoch_now() != epoch_before);
 
     // Hits so far: 0x11 once, 0x22 twenty-one times, 0x43 twice, 0x55 once.
-    check("every hit is counted", block_cache_hit_total() == 25);
+    check(bs"every hit is counted", block_cache_hit_total() == 25);
 }

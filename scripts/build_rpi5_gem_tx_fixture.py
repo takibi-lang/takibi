@@ -35,19 +35,19 @@ fn gem_fixture_close_window() {
     pcie2.rc_bar2_lo = moved | RP1_DMA_ARENA_SIZE_ENCODING;
     pcie2.ubus_bar2_remap_lo = moved | 1;
     let settled: u32 = pcie2.ubus_bar2_remap_lo;
-    kernel_boot_log("gem-tx fixture: window moved to ");
+    kernel_boot_log(bs"gem-tx fixture: window moved to ");
     uart_put_udec(settled as usize);
-    kernel_boot_log("\\n");
+    kernel_boot_log(bs"\\n");
 }
 
 fn gem_fixture_print_bar(bar: usize, lo: u32, remap: u32) {
-    kernel_boot_log("gem-tx fixture: inbound bar ");
+    kernel_boot_log(bs"gem-tx fixture: inbound bar ");
     uart_put_udec(bar);
-    kernel_boot_log(" lo=");
+    kernel_boot_log(bs" lo=");
     uart_put_udec(lo as usize);
-    kernel_boot_log(" remap=");
+    kernel_boot_log(bs" remap=");
     uart_put_udec(remap as usize);
-    kernel_boot_log("\\n");
+    kernel_boot_log(bs"\\n");
 }
 
 // Slots 1..3 sit in the first register bank, 4..10 in the second, each slot
@@ -100,7 +100,7 @@ fn gem_fixture_sentinel_changed(buffer: usize) -> usize {
 
 // One receive with RX re-enabled by hand: the MAC is halted and this control
 // is the last thing the image does, so no driver owner is live on the path.
-fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) {
+fn gem_fixture_rx_stage(name: []const u8, desc: usize, buffer: usize) {
     gem.ncr = 1 << 4;
     for offset: usize in 0..<256 {
         gem_fixture_store(buffer + offset * 8, 0xA5A5A5A5A5A5A5A5);
@@ -135,21 +135,21 @@ fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) {
             changed = changed + 1;
         }
     }
-    kernel_boot_log("gem-tx fixture: rx stage ");
+    kernel_boot_log(bs"gem-tx fixture: rx stage ");
     uart_puts(name);
-    kernel_boot_log(" frames=");
+    kernel_boot_log(bs" frames=");
     uart_put_udec(frames as usize);
-    kernel_boot_log(" own=");
+    kernel_boot_log(bs" own=");
     uart_put_udec(own);
-    kernel_boot_log(" rsr=");
+    kernel_boot_log(bs" rsr=");
     uart_put_udec(rsr as usize);
-    kernel_boot_log(" isr=");
+    kernel_boot_log(bs" isr=");
     uart_put_udec(isr as usize);
-    kernel_boot_log(" changed=");
+    kernel_boot_log(bs" changed=");
     uart_put_udec(changed);
-    kernel_boot_log(" word1=");
+    kernel_boot_log(bs" word1=");
     uart_put_udec(gem_fixture_load(buffer + 8));
-    kernel_boot_log("\\n");
+    kernel_boot_log(bs"\\n");
 }
 
 fn gem_fixture_rx_control() {
@@ -162,11 +162,11 @@ fn gem_fixture_rx_control() {
     let outside: usize = (&gem_fixture_rx_outside[0]) as usize;
     let arena: usize = rp1_dma_arena_start as usize;
     gem_fixture_require(inside >= arena && inside + 2048 <= arena + 0x40000,
-                        "RX buffer inside the arena");
+                        bs"RX buffer inside the arena");
     gem_fixture_require(outside + 2048 <= arena || outside >= arena + 0x40000,
-                        "sentinel outside the arena");
-    gem_fixture_rx_stage("inside", desc, inside);
-    gem_fixture_rx_stage("outside", desc, outside);
+                        bs"sentinel outside the arena");
+    gem_fixture_rx_stage(bs"inside", desc, inside);
+    gem_fixture_rx_stage(bs"outside", desc, outside);
 }
 """
 
@@ -262,23 +262,23 @@ fn gem_fixture_xhci_cbw_out(guard: borrow BlockDeviceGuard[&block_device_lock]) 
     return sent;
 }
 
-fn gem_fixture_xhci_stage(guard: borrow BlockDeviceGuard[&block_device_lock], name: *u8, buffer: usize) {
+fn gem_fixture_xhci_stage(guard: borrow BlockDeviceGuard[&block_device_lock], name: []const u8, buffer: usize) {
     gem_fixture_sentinel_arm(buffer);
     let cbw: u32 = gem_fixture_xhci_cbw_out(guard);
     let data: u32 = usb_bulk_xfer(guard, true, gem_fixture_xhci_bus(buffer), 512) >> 24;
     let csw: u32 = usb_bulk_xfer(guard, true, gem_fixture_xhci_csw_bus(), 13) >> 24;
     let changed: usize = gem_fixture_sentinel_changed(buffer);
-    kernel_boot_log("gem-tx fixture: xhci stage ");
+    kernel_boot_log(bs"gem-tx fixture: xhci stage ");
     uart_puts(name);
-    kernel_boot_log(" cbw=");
+    kernel_boot_log(bs" cbw=");
     uart_put_udec(cbw as usize);
-    kernel_boot_log(" data=");
+    kernel_boot_log(bs" data=");
     uart_put_udec(data as usize);
-    kernel_boot_log(" csw=");
+    kernel_boot_log(bs" csw=");
     uart_put_udec(csw as usize);
-    kernel_boot_log(" changed=");
+    kernel_boot_log(bs" changed=");
     uart_put_udec(changed);
-    kernel_boot_log("\\n");
+    kernel_boot_log(bs"\\n");
 }
 
 fn gem_fixture_xhci_control() {
@@ -292,7 +292,7 @@ fn gem_fixture_xhci_control() {
 fn gem_fixture_xhci_control_locked(guard: borrow BlockDeviceGuard[&block_device_lock]) {
     match disk_initialize(guard) {
         DiskIoResult::Err(error) => {
-            gem_fixture_require(false, "xHCI initialization");
+            gem_fixture_require(false, bs"xHCI initialization");
             return;
         }
         DiskIoResult::Ok => { }
@@ -302,16 +302,16 @@ fn gem_fixture_xhci_control_locked(guard: borrow BlockDeviceGuard[&block_device_
     let outside: usize = (&gem_fixture_xhci_outside[0]) as usize;
     let arena: usize = rp1_dma_arena_start as usize;
     gem_fixture_require(inside >= arena && inside + 512 <= arena + 0x40000,
-                        "xHCI buffer inside the arena");
+                        bs"xHCI buffer inside the arena");
     gem_fixture_require(outside + 512 <= arena || outside >= arena + 0x40000,
-                        "xHCI sentinel outside the arena");
-    gem_fixture_xhci_stage(guard, "inside", inside);
-    gem_fixture_xhci_stage(guard, "outside", outside);
+                        bs"xHCI sentinel outside the arena");
+    gem_fixture_xhci_stage(guard, bs"inside", inside);
+    gem_fixture_xhci_stage(guard, bs"outside", outside);
     gem_fixture_close_window();
     let cbw: u32 = gem_fixture_xhci_cbw_out(guard);
-    kernel_boot_log("gem-tx fixture: xhci stage moved cbw=");
+    kernel_boot_log(bs"gem-tx fixture: xhci stage moved cbw=");
     uart_put_udec(cbw as usize);
-    kernel_boot_log("\\n");
+    kernel_boot_log(bs"\\n");
 }
 """
 
@@ -360,9 +360,9 @@ def main():
         end = text.index("\n}\n", start) + 3
         body = """fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
     match network_capability_take() {
-        NetworkCapabilityTakeResult::Empty => { kernel_boot_log("FAIL gem-probe: init\\n"); }
+        NetworkCapabilityTakeResult::Empty => { kernel_boot_log(bs"FAIL gem-probe: init\\n"); }
         NetworkCapabilityTakeResult::Ready(ready) => {
-            kernel_boot_log("gem-probe: mode MODE\\n");
+            kernel_boot_log(bs"gem-probe: mode MODE\\n");
             gem_probe_run(ready, phase);
         }
     }
@@ -411,10 +411,10 @@ def main():
     body = """fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
     match network_capability_take() {
         NetworkCapabilityTakeResult::Empty => {
-            gem_fixture_require(false, "physical GEM initialization");
+            gem_fixture_require(false, bs"physical GEM initialization");
         }
         NetworkCapabilityTakeResult::Ready(ready) => {
-            kernel_boot_log("gem-tx fixture: mode MODE\\n");
+            kernel_boot_log(bs"gem-tx fixture: mode MODE\\n");
             atomic_word_store(&gem_fixture_hide_halt, UNCONFIRMED);
             atomic_word_store(&gem_fixture_reply_path, REPLY);
             gem_fixture_run(ready, phase);
@@ -454,9 +454,9 @@ def main():
         replace_once(fixture, "    atomic_word_store(&gem_fixture_hide_completion, 1);\n",
                      "    gem_fixture_close_window();\n")
         replace_once(fixture, """    gem_fixture_require(atomic_word_load(&gem_fixture_observed_used) != 0,
-                        "a real USED observation was hidden");
+                        bs"a real USED observation was hidden");
 """, """    gem_fixture_require(atomic_word_load(&gem_fixture_observed_used) == 0,
-                        "TX completed through a closed window");
+                        bs"TX completed through a closed window");
 """)
         # RX cannot deliver through a closed window either.
         replace_once(fixture, "    ready = gem_fixture_reply(ready, true);\n", "")

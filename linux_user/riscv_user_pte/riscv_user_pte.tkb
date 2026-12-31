@@ -11,33 +11,33 @@ use "kernel/arch/@/mm/user_fault.tkb";
 
 fn show_protection(protection: UserPteProtection) {
     match protection {
-        UserPteProtection::Rx => { uart_puts("Rx"); }
-        UserPteProtection::R => { uart_puts("R"); }
-        UserPteProtection::RwXn => { uart_puts("RwXn"); }
-        UserPteProtection::Invalid => { uart_puts("Invalid"); }
+        UserPteProtection::Rx => { uart_puts(bs"Rx"); }
+        UserPteProtection::R => { uart_puts(bs"R"); }
+        UserPteProtection::RwXn => { uart_puts(bs"RwXn"); }
+        UserPteProtection::Invalid => { uart_puts(bs"Invalid"); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn show_kind(kind: UserFaultKind) {
     match kind {
-        UserFaultKind::MissingLeaf => { uart_puts("MissingLeaf"); }
-        UserFaultKind::MissingBranch => { uart_puts("MissingBranch"); }
-        UserFaultKind::WriteProtect => { uart_puts("WriteProtect"); }
-        UserFaultKind::Other => { uart_puts("Other"); }
+        UserFaultKind::MissingLeaf => { uart_puts(bs"MissingLeaf"); }
+        UserFaultKind::MissingBranch => { uart_puts(bs"MissingBranch"); }
+        UserFaultKind::WriteProtect => { uart_puts(bs"WriteProtect"); }
+        UserFaultKind::Other => { uart_puts(bs"Other"); }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn show_bool(value: bool) {
-    if (value) { uart_puts("true\n"); } else { uart_puts("false\n"); }
+    if (value) { uart_puts(bs"true\n"); } else { uart_puts(bs"false\n"); }
 }
 
 // A leaf for a device frame (GitHub issue #1563): its protection, then
 // whether it is device, copy-on-write, shared, and still on its frame.
 fn show_device(writable: bool) {
     match user_device_pte_flags(writable) {
-        UserDevicePteFlags::NoMemoryType => { uart_puts("NoMemoryType\n"); }
+        UserDevicePteFlags::NoMemoryType => { uart_puts(bs"NoMemoryType\n"); }
         UserDevicePteFlags::Flags(flags) => {
             let pte: usize = user_pte_compose(0x30025000, flags);
             show_protection(user_pte_protection(pte));

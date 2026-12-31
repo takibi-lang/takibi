@@ -78,19 +78,19 @@ fn contention_probes() {
 
 private fn contention_probes_run() {
     if (peer_console_probe() == false) {
-        kernel_boot_log("peer console probe: failed\n");
+        kernel_boot_log(bs"peer console probe: failed\n");
     }
     // GitHub issue #613 slice 5: every online CPU writes the log ring at
     // once and every sequence is accounted for.
     if (log_storm_probe()) {
-        kernel_boot_log("log storm: every online core's records committed and read back by sequence ok\n");
+        kernel_boot_log(bs"log storm: every online core's records committed and read back by sequence ok\n");
     } else {
-        kernel_boot_log("log storm: failed\n");
+        kernel_boot_log(bs"log storm: failed\n");
     }
     if (console_contention_probe()) {
-        kernel_boot_log("console contention: every peer's entry observed with bypass, excluded while held and completed after release ok\n");
+        kernel_boot_log(bs"console contention: every peer's entry observed with bypass, excluded while held and completed after release ok\n");
     } else {
-        kernel_boot_log("console contention: failed\n");
+        kernel_boot_log(bs"console contention: failed\n");
     }
     // GitHub issue #445: the first evidence that this kernel's
     // spinlock EXCLUDES. Everything before it was single-threaded
@@ -105,75 +105,75 @@ private fn contention_probes_run() {
     // after removing that lock changed nothing any lane could
     // see -- an audit is not evidence.
     if (schedule_contention_probe()) {
-        kernel_boot_log("schedule contention: every online core claiming one Ready process, the race shown without the lock and gone with it ok\n");
+        kernel_boot_log(bs"schedule contention: every online core claiming one Ready process, the race shown without the lock and gone with it ok\n");
     } else {
-        kernel_boot_log("schedule contention: failed\n");
+        kernel_boot_log(bs"schedule contention: failed\n");
     }
     if (pid_contention_probe()) {
-        kernel_boot_log("pid contention: every online core minting, the counter advanced once per round unlocked and once per call locked ok\n");
+        kernel_boot_log(bs"pid contention: every online core minting, the counter advanced once per round unlocked and once per call locked ok\n");
     } else {
-        kernel_boot_log("pid contention: failed\n");
+        kernel_boot_log(bs"pid contention: failed\n");
     }
     if (fd_refcount_contention_probe()) {
-        kernel_boot_log("fd refcount contention: every online core retaining and releasing one object, count back to baseline ok\n");
+        kernel_boot_log(bs"fd refcount contention: every online core retaining and releasing one object, count back to baseline ok\n");
     } else {
-        kernel_boot_log("fd refcount contention: failed\n");
+        kernel_boot_log(bs"fd refcount contention: failed\n");
     }
     if (asid_contention_probe()) {
-        kernel_boot_log("asid contention: every online core assigning, every number advanced the counter once ok\n");
+        kernel_boot_log(bs"asid contention: every online core assigning, every number advanced the counter once ok\n");
     } else {
-        kernel_boot_log("asid contention: failed\n");
+        kernel_boot_log(bs"asid contention: failed\n");
     }
     if (page_contention_probe()) {
-        kernel_boot_log("page contention: every online core allocating and freeing, every page back, none freed twice ok\n");
+        kernel_boot_log(bs"page contention: every online core allocating and freeing, every page back, none freed twice ok\n");
     } else {
-        kernel_boot_log("page contention: failed\n");
+        kernel_boot_log(bs"page contention: failed\n");
     }
     if (freelist_contention_probe()) {
-        kernel_boot_log("freelist contention: unlocked hands one index to every online core, a caller's lock stops it ok\n");
+        kernel_boot_log(bs"freelist contention: unlocked hands one index to every online core, a caller's lock stops it ok\n");
     } else {
-        kernel_boot_log("freelist contention: failed\n");
+        kernel_boot_log(bs"freelist contention: failed\n");
     }
     if (pool_contention_probe()) {
-        kernel_boot_log("pool contention: every online core cycling one pool, every allocation given back, no handle refused ok\n");
+        kernel_boot_log(bs"pool contention: every online core cycling one pool, every allocation given back, no handle refused ok\n");
     } else {
-        kernel_boot_log("pool contention: failed\n");
+        kernel_boot_log(bs"pool contention: failed\n");
     }
     // GitHub issue #508: the give-up path of the token every probe
     // above ends with, exercised on purpose rather than only in the
     // emergency it exists for.
     if (occupancy_drain_probe()) {
-        kernel_boot_log("occupancy drain: every online peer held the region and each bounded drain gave up until the last had left, then the same drain handed over a proof ok\n");
+        kernel_boot_log(bs"occupancy drain: every online peer held the region and each bounded drain gave up until the last had left, then the same drain handed over a proof ok\n");
     } else {
-        kernel_boot_log("occupancy drain: failed\n");
+        kernel_boot_log(bs"occupancy drain: failed\n");
     }
     // GitHub issue #504: stop and resume the booted secondary through a
     // real IPI, then suppress that notification in a negative control to
     // prove that incomplete acknowledgement returns a partial token.
     if (world_stop_probe()) {
-        kernel_boot_log("world stop: full token stopped and resumed every online peer, partial token refused non-acknowledging peers ok\n");
+        kernel_boot_log(bs"world stop: full token stopped and resumed every online peer, partial token refused non-acknowledging peers ok\n");
     } else {
-        kernel_boot_log("world stop: failed\n");
+        kernel_boot_log(bs"world stop: failed\n");
     }
     if (kernel_ddb_stopped_roots_probe()) {
-        kernel_boot_log("stopped root publication: consecutive stop captures retain usable roots ok\n");
+        kernel_boot_log(bs"stopped root publication: consecutive stop captures retain usable roots ok\n");
     } else {
-        kernel_boot_log("stopped root publication: failed\n");
+        kernel_boot_log(bs"stopped root publication: failed\n");
     }
     if (address_space_stopped_pool_busy_probe() && kernel_fd_table_stopped_pool_busy_probe() && process_image_stopped_pool_busy_probe()) {
-        kernel_boot_log("stopped pool inspection: VM, image, FD context and descriptor metadata refused while their guards were held ok\n");
+        kernel_boot_log(bs"stopped pool inspection: VM, image, FD context and descriptor metadata refused while their guards were held ok\n");
     } else {
-        kernel_boot_log("stopped pool inspection: failed\n");
+        kernel_boot_log(bs"stopped pool inspection: failed\n");
     }
     if (init_once_contention_probe()) {
-        kernel_boot_log("network init contention: unlocked check-set minted on every online core, typed one-shot gate admitted one initializer ok\n");
+        kernel_boot_log(bs"network init contention: unlocked check-set minted on every online core, typed one-shot gate admitted one initializer ok\n");
     } else {
-        kernel_boot_log("network init contention: failed\n");
+        kernel_boot_log(bs"network init contention: failed\n");
     }
     if (tcp_fixture_claim_contention_probe()) {
-        kernel_boot_log("tcp fixture claim contention: unlocked check-clear taken on every online core, each armed drop claimed once per round ok\n");
+        kernel_boot_log(bs"tcp fixture claim contention: unlocked check-clear taken on every online core, each armed drop claimed once per round ok\n");
     } else {
-        kernel_boot_log("tcp fixture claim contention: failed\n");
+        kernel_boot_log(bs"tcp fixture claim contention: failed\n");
     }
     // GitHub issue #837: these three free TCP connections, and a free
     // walks the stack-wide retransmit chain, which takes a borrow of the
@@ -183,69 +183,69 @@ private fn contention_probes_run() {
     // needs none.
     match network_capability_take_waiting() {
         NetworkCapabilityWaitResult::NeverInstalled => {
-            kernel_boot_log("tcp owner contention: failed, no network capability\n");
+            kernel_boot_log(bs"tcp owner contention: failed, no network capability\n");
         }
         NetworkCapabilityWaitResult::Ready(ready) => {
             if (tcp_connection_contention_probe(ready)) {
-                kernel_boot_log("tcp owner contention: every peer excluded while held and each completed one state transition after release ok\n");
+                kernel_boot_log(bs"tcp owner contention: every peer excluded while held and each completed one state transition after release ok\n");
             } else {
-                kernel_boot_log("tcp owner contention: failed\n");
+                kernel_boot_log(bs"tcp owner contention: failed\n");
             }
             match tcp_pin_cost_evidence(ready) {
                 TcpPinCostEvidence::Complete => {
-                    kernel_boot_log("tcp pin cost evidence: 7 samples of 4096 operations and checksums consumed ok\n");
+                    kernel_boot_log(bs"tcp pin cost evidence: 7 samples of 4096 operations and checksums consumed ok\n");
                 }
-                TcpPinCostEvidence::Failed => { kernel_boot_log("tcp pin cost evidence: failed\n"); }
+                TcpPinCostEvidence::Failed => { kernel_boot_log(bs"tcp pin cost evidence: failed\n"); }
             }
             match tcp_pool_cost_evidence(ready) {
                 TcpPinCostEvidence::Complete => {
-                    kernel_boot_log("tcp pool cost evidence: all online cores completed every lock and owner sample ok\n");
+                    kernel_boot_log(bs"tcp pool cost evidence: all online cores completed every lock and owner sample ok\n");
                 }
-                TcpPinCostEvidence::Failed => { kernel_boot_log("tcp pool cost evidence: failed\n"); }
+                TcpPinCostEvidence::Failed => { kernel_boot_log(bs"tcp pool cost evidence: failed\n"); }
             }
             match network_capability_put(ready) {
                 NetworkCapabilityPutResult::Stored => {}
                 NetworkCapabilityPutResult::Conflict => {
-                    kernel_boot_log("tcp owner contention: network capability conflict\n");
+                    kernel_boot_log(bs"tcp owner contention: network capability conflict\n");
                 }
             }
         }
     }
     match pin_sharing_evidence() {
         TcpPinCostEvidence::Complete => {
-            kernel_boot_log("pin sharing evidence: same-chunk layouts checked, every online core completed and the page returned ok\n");
+            kernel_boot_log(bs"pin sharing evidence: same-chunk layouts checked, every online core completed and the page returned ok\n");
         }
-        TcpPinCostEvidence::Failed => { kernel_boot_log("pin sharing evidence: failed\n"); }
+        TcpPinCostEvidence::Failed => { kernel_boot_log(bs"pin sharing evidence: failed\n"); }
     }
     // GitHub issues #482 and #745: a walk with no lock holds a record's
     // reference while core 0 frees it, and the probe under the lock
     // refuses it.
     if (pool_walk_contention_probe()) {
-        kernel_boot_log("pool walk: a walk's reference to a record freed under it is refused, and the floor reads back ok\n");
+        kernel_boot_log(bs"pool walk: a walk's reference to a record freed under it is refused, and the floor reads back ok\n");
     } else {
-        kernel_boot_log("pool walk: failed\n");
+        kernel_boot_log(bs"pool walk: failed\n");
     }
     // GitHub issue #533: the filesystem lock that replaced an admission
     // claim. Its production reader asks rather than waits, so what a peer
     // is TOLD is the property, measured with core 0 holding and not holding.
     if (ext2_mutation_contention_probe()) {
-        kernel_boot_log("ext2 mutation contention: peers told none in flight while core 0 holds nothing and one while it holds the guard, a mutation waits for other cores' readers ok\n");
+        kernel_boot_log(bs"ext2 mutation contention: peers told none in flight while core 0 holds nothing and one while it holds the guard, a mutation waits for other cores' readers ok\n");
     } else {
-        kernel_boot_log("ext2 mutation contention: failed\n");
+        kernel_boot_log(bs"ext2 mutation contention: failed\n");
     }
     // GitHub issue #570: the signal words, which a sender on one CPU and
     // the target on another both read-modify-write.
     if (signal_contention_probe()) {
-        kernel_boot_log("signal contention: every online core setting and clearing pending signal bits lost updates with a forged guard and none under the process-run lock ok\n");
+        kernel_boot_log(bs"signal contention: every online core setting and clearing pending signal bits lost updates with a forged guard and none under the process-run lock ok\n");
     } else {
-        kernel_boot_log("signal contention: failed\n");
+        kernel_boot_log(bs"signal contention: failed\n");
     }
     // GitHub issue #632: the same stop begun on the peer, which core 0 must
     // recognise although the IPI's acknowledge word names core 1 as its sender.
     if (world_stop_peer_probe()) {
-        kernel_boot_log("world stop from a peer: every peer in turn began a stop of every online core and the others acknowledged it ok\n");
+        kernel_boot_log(bs"world stop from a peer: every peer in turn began a stop of every online core and the others acknowledged it ok\n");
     } else {
-        kernel_boot_log("world stop from a peer: failed\n");
+        kernel_boot_log(bs"world stop from a peer: failed\n");
     }
 }
 

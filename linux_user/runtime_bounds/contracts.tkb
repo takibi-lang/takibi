@@ -82,9 +82,9 @@ fn bounds_extent_size(meta: borrow region(BoundsPageMeta)[b, n]) -> usize {
 
 fn bounds_layout(table: borrow RegionTable(BoundsPageMeta)[b, n],
                  slot: borrow RegionSlot(BoundsPageMeta)[b, k], extent_size: usize) {
-    uart_puts("layout: meta="); uart_print(sizeof(BoundsPageMeta));
-    uart_puts(" extent="); uart_print(extent_size);
-    uart_puts(" slot="); uart_print(sizeof(RegionSlot(BoundsPageMeta)[b, k]));
-    uart_puts(" stored="); uart_print(sizeof(Place(RegionSlot(BoundsPageMeta)[b, k])));
-    uart_puts("\n");
+    uart_puts(bs"layout: meta="); uart_print(sizeof(BoundsPageMeta));
+    uart_puts(bs" extent="); uart_print(extent_size);
+    uart_puts(bs" slot="); uart_print(sizeof(RegionSlot(BoundsPageMeta)[b, k]));
+    uart_puts(bs" stored="); uart_print(sizeof(Place(RegionSlot(BoundsPageMeta)[b, k])));
+    uart_puts(bs"\n");
 }

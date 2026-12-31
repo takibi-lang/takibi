@@ -1051,8 +1051,8 @@ condition below applies, and reports the land afterwards.
   old name and the assembly symbol is renamed (`_asm`); `kernel/RAW_MINT_FILES`
   has a second kind of entry, `extern <file>`, for files whose `unsafe` only
   calls an extern function. [active] #2137
-- 2026-12-26 #2137 form of `unsafe fn` (implementation note, proposal until the
-  maintainer confirms it): spelled as in Rust, `unsafe` directly before `fn`, in
+- 2026-12-26 #2137 form of `unsafe fn` (decided by the maintainer on 2026-12-27,
+  first written as a proposal): spelled as in Rust, `unsafe` directly before `fn`, in
   a declaration and in a function type. An ordinary function may stand where an
   `unsafe fn(...)` is expected and not the reverse. An `extern fn` takes no word.
   Whether a built-in counts as an `unsafe fn` is a field of its row in the
@@ -1345,3 +1345,15 @@ condition below applies, and reports the land afterwards.
   mask the table entry, route rewrites the message. Drivers and arm64 stay.
   Rejected: a message case in `VirtioNetIrq`, and enable and route as
   virtio transport operations. [active] #2763 #2671
+- 2026-12-27 #2519 constants as indices (maintainer): the name of a constant in
+  a static index list means the value of the constant, as in an array size.
+  Replaces the first step of the 2026-12-24 entry, which refused the name. The
+  second step, an index name declared with its type, stays open. Where a
+  declaration binds a static name, a constant's name is still refused. [active] #2519
+- 2026-12-27 #2137 literal text, C1 (maintainer): a printer takes `[]const u8`
+  and a call site writes `bs"..."`, so no printer walks to a NUL. Reverses D73
+  of #1696, which kept literals as `*u8` because the call is smaller. Measured
+  price in the production kernels: 3,316 bytes of text on QEMU, 3,852 on RPi5
+  (about 5 KB was expected). Text for assembly, a system call or the debugger
+  still ends in a NUL. Passing a slice in one register stays open in #1700.
+  [active] #2137 #1883 #1700

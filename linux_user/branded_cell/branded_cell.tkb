@@ -38,31 +38,31 @@ unsafe fn cell_exchange(cell: borrow *Cell[p], next: CellLink[p]) -> CellLink[p]
 }
 fn report_empty(link: CellLink[p]) {
     match link {
-        CellLink::Empty => { uart_puts("empty\n"); }
+        CellLink::Empty => { uart_puts(bs"empty\n"); }
         CellLink::Held(owner) => {
-            uart_puts("unexpected occupied cell\n");
+            uart_puts(bs"unexpected occupied cell\n");
             intrusive_owner_drop(owner);
         }
     }
 }
 fn report_remove(result: IntrusivePoolRemoveResult) {
     match result {
-        IntrusivePoolRemoveResult::Removed => { uart_puts("removed\n"); }
-        IntrusivePoolRemoveResult::ForeignAddress => { uart_puts("foreign owner\n"); }
-        IntrusivePoolRemoveResult::StaleHandle => { uart_puts("stale owner\n"); }
+        IntrusivePoolRemoveResult::Removed => { uart_puts(bs"removed\n"); }
+        IntrusivePoolRemoveResult::ForeignAddress => { uart_puts(bs"foreign owner\n"); }
+        IntrusivePoolRemoveResult::StaleHandle => { uart_puts(bs"stale owner\n"); }
     }
 }
 fn app_main() {
     page_allocator_init();
     intrusive_pool_init(&connections);
     intrusive_pool_init(&cells);
-    uart_puts("branded_cell\n");
+    uart_puts(bs"branded_cell\n");
     let guard = intrusive_pool_lock(&connections);
     let result = intrusive_pool_insert_zeroed(&connections, guard);
     intrusive_pool_unlock(&connections, guard);
     match result {
-        IntrusivePoolInsertResult::OutOfMemory => { uart_puts("connection allocation failed\n"); }
-        IntrusivePoolInsertResult::Exhausted => { uart_puts("connection allocation failed\n"); }
+        IntrusivePoolInsertResult::OutOfMemory => { uart_puts(bs"connection allocation failed\n"); }
+        IntrusivePoolInsertResult::Exhausted => { uart_puts(bs"connection allocation failed\n"); }
         IntrusivePoolInsertResult::Allocated(owner) => {
             let connection: *Connection = intrusive_pool_ref(&connections, owner);
             unsafe { connection.value = 42; }
@@ -71,40 +71,40 @@ fn app_main() {
             intrusive_pool_unlock(&cells, guard);
             match result {
                 IntrusivePoolInsertResult::OutOfMemory => {
-                    uart_puts("cell allocation failed\n");
+                    uart_puts(bs"cell allocation failed\n");
                     intrusive_owner_drop(owner);
                 }
                 IntrusivePoolInsertResult::Exhausted => {
-                    uart_puts("cell allocation failed\n");
+                    uart_puts(bs"cell allocation failed\n");
                     intrusive_owner_drop(owner);
                 }
                 IntrusivePoolInsertResult::Allocated(cell_owner) => {
                     let cell: *Cell[&connections] = intrusive_pool_ref(&cells, cell_owner);
-                    uart_puts("displaced: ");
+                    uart_puts(bs"displaced: ");
                     // cell_owner keeps the slot live, here and in the two calls below.
                     report_empty(unsafe { cell_exchange(cell, CellLink::Held(owner)) });
                     let recovered = unsafe { cell_exchange(cell, CellLink::Empty) };
                     match recovered {
-                        CellLink::Empty => { uart_puts("recovery failed\n"); }
+                        CellLink::Empty => { uart_puts(bs"recovery failed\n"); }
                         CellLink::Held(recovered_owner) => {
                             let connection: *Connection = intrusive_pool_ref(&connections, recovered_owner);
-                            uart_puts("recovered payload: ");
+                            uart_puts(bs"recovered payload: ");
                             // The owner keeps its payload live.
                             uart_print(unsafe { connection.value });
-                            uart_puts("\n");
+                            uart_puts(bs"\n");
                             let guard = intrusive_pool_lock(&connections);
                             let result = intrusive_pool_remove(&connections, guard, recovered_owner);
                             intrusive_pool_unlock(&connections, guard);
-                            uart_puts("connection: ");
+                            uart_puts(bs"connection: ");
                             report_remove(result);
                         }
                     }
-                    uart_puts("second recovery: ");
+                    uart_puts(bs"second recovery: ");
                     report_empty(unsafe { cell_exchange(cell, CellLink::Empty) });
                     let guard = intrusive_pool_lock(&cells);
                     let result = intrusive_pool_remove(&cells, guard, cell_owner);
                     intrusive_pool_unlock(&cells, guard);
-                    uart_puts("cell: ");
+                    uart_puts(bs"cell: ");
                     report_remove(result);
                 }
             }
