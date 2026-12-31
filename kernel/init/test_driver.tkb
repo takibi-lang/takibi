@@ -532,6 +532,8 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     kernel_boot_log("\n");
     kernel_console_measure_report();
     kernel_log_ring_report();
+    // The stacks that reaps listed are pages that are owed (#2738).
+    kernel_process_retired_stacks_drain();
     let process_pool_pages: usize = kernel_retained_process_pool_pages();
     let live_pages: usize = page_allocator_live_count();
     let spare_pages: usize = kernel_process_spare_stack_run_pages();
@@ -822,7 +824,7 @@ fn kernel_test_common_probes() {
         // longer exists. What this probe proves is what it says now: two
         // processes, one of each descriptor kind installed, an offset
         // shared across a clone, and every reference given back.
-        kernel_boot_log("fd table: processes=2 kinds=terminal+file+listener+connection, rollback after 1 install leaves child empty and refs restored, clone retry+offset sharing ok, refs clean\n");
+        kernel_boot_log("fd table: processes=2 kinds=terminal+file+listener+connection, 1-install rollback leaves child empty, refs restored, clone retry+offset sharing ok, refs clean\n");
     } else {
         kernel_boot_log("fd table: failed\n");
     }
@@ -1100,12 +1102,13 @@ fn kernel_test_driver_run(kernel_test_init_script: bool) {
     // conclusion survived, which is worth saying because the two look the
     // same from here. A stack run used to be retained PER SLOT for the life
     // of the kernel; runs are recycled now through a single parked spare
-    // (scheduled_process_park_stack_run), so what this baseline absorbs is
+    // (scheduled_process_exchange_spare_run), so what this baseline absorbs is
     // at most ONE run rather than one per slot. Since #831 that run is left
     // out on both sides instead (kernel_process_spare_stack_run_pages): PID 1
     // is a pooled process and takes the run the probes parked, and a child
     // reaped later parks another, so whether one is parked differs between
     // the two points. `pages=0` still does NOT mean nothing is held.
+    kernel_process_retired_stacks_drain();
     atomic_word_store(&page_baseline, page_allocator_live_count() -
         kernel_process_spare_stack_run_pages() - kernel_retained_process_pool_pages() -
         fd_pools_empty_pages());
@@ -1222,6 +1225,7 @@ irq_uart_rx_unmask();
                     // in them, which PID 1's replace; PID 1's root and
                     // image record are its own (the boot thread runs on
                     // root 0), so one of each is added.
+                    kernel_process_retired_stacks_drain();
                     atomic_word_store(&page_baseline, page_allocator_live_count() -
                         kernel_process_spare_stack_run_pages() -
                         kernel_retained_process_pool_pages() -
