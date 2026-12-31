@@ -80,9 +80,6 @@ ALLOWED = {
     "syscall_finish_write": (
         1, "pass-through: hands a write's own WaitInterrupt on unchanged "
            "(#1042)", PASS_THROUGH),
-    "syscall_io_action_nosignal": (
-        1, "pass-through: hands a send's own InterruptWait to "
-           "syscall_io_action unchanged (#1113)", PASS_THROUGH),
     "syscall_readv_current": (
         1, "pass-through: hands a segment's own InterruptWait to "
            "syscall_io_action unchanged", PASS_THROUGH),

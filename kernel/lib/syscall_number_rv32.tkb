@@ -58,10 +58,10 @@
 //   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 114;
+const SYSCALL_RV32_ENTRIES: usize = 116;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 228] = {
+let SYSCALL_RV32_TABLE: [u16; 232] = {
     17, 17,      // getcwd
     19, 19,      // eventfd2
     20, 20,      // epoll_create1
@@ -151,6 +151,8 @@ let SYSCALL_RV32_TABLE: [u16; 228] = {
     208, 208,    // setsockopt
     209, 209,    // getsockopt, whose answers are ints
     210, 210,    // shutdown
+    211, 211,    // sendmsg
+    212, 212,    // recvmsg
     214, 214,    // brk
     215, 215,    // munmap
     216, 216,    // mremap

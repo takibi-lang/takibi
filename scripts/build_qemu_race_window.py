@@ -157,11 +157,13 @@ WINDOWS = {
         "check": [("kernel/syscall.tkb",
                    "                pumped = false;\n"
                    "                if (moved != 0) { workload_peer_socket_served(write); }\n"
-                   "                if (write == false || done >= total) { return (done, false); }\n",
+                   "                let once: bool = write == false && operation != SyscallSocketIo::ReadAll;\n"
+                   "                if (once || moved == 0 || done >= total) { return (done, false); }\n",
                    "                pumped = false;\n"
                    "                if (moved != 0) { workload_peer_socket_served(write); }\n"
-                   "                if (write == false) { return (total, false); }\n"
-                   "                if (done >= total) { return (done, false); }\n")],
+                   "                let once: bool = write == false && operation != SyscallSocketIo::ReadAll;\n"
+                   "                if (once) { return (total, false); }\n"
+                   "                if (moved == 0 || done >= total) { return (done, false); }\n")],
     },
     # Deliberately never open CPU 0. The finite child may finish on CPU 1,
     # but its parent must refuse wait4 without a timer leave observation.

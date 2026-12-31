@@ -165,8 +165,11 @@ NOT_IN_UAPI = {
     "LINUX_AF_UNIX": "include/linux/socket.h",
     "LINUX_EPOLL_MAXEVENTS": "EP_MAX_EVENTS, fs/eventpoll.c",
     "LINUX_ERRNO_FLOOR": "MAX_ERRNO, include/linux/err.h",
+    "LINUX_MSG_CMSG_CLOEXEC": "include/linux/socket.h",
     "LINUX_MSG_DONTWAIT": "include/linux/socket.h",
     "LINUX_MSG_NOSIGNAL": "include/linux/socket.h",
+    "LINUX_MSG_PEEK": "include/linux/socket.h",
+    "LINUX_MSG_WAITALL": "include/linux/socket.h",
     "LINUX_R_OK": "unistd.h of the C library",
     "LINUX_SOMAXCONN": "include/linux/socket.h",
     "LINUX_ST_VALID": "include/linux/statfs.h",
@@ -176,6 +179,7 @@ NOT_IN_UAPI = {
 }
 # A name of a Linux macro that the kernel uses for something else.
 NOT_LINUX = {
+    "LINUX_MSG_RECEIVE_SERVED": "the flags that a receive takes here",
     "IP_TTL": "an offset in the IPv4 header, not the socket option",
     "IP_PROTOCOL": "an offset in the IPv4 header, not the socket option",
     "IP_CHECKSUM": "an offset in the IPv4 header, not the socket option",

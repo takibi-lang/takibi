@@ -398,6 +398,27 @@ def socket_pair():
     assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
 
 
+def messages():
+    """Several buffers in one call, a look ahead, and a read of a whole message."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    client = socket.create_connection(listener.getsockname())
+    server, _ = listener.accept()
+    listener.close()
+    for one, other in (socket.socketpair(), (client, server)):
+        with one, other, ThreadPoolExecutor(1) as pool:
+            assert one.sendmsg([b"head ", b"", b"body"]) == 9
+            assert other.recv(4, socket.MSG_PEEK) == b"head"
+            head, body = bytearray(5), bytearray(64)
+            assert other.recvmsg_into([head, body], 64) == (9, [], 0, None)
+            assert head == b"head " and body[:4] == b"body"
+            whole = pool.submit(other.recv, 150_000, socket.MSG_WAITALL)
+            for part in range(3):
+                one.sendall(bytes([part]) * 50_000)
+            assert whole.result() == b"".join(bytes([part]) * 50_000 for part in range(3))
+            one.sendall(b"last")
+            assert other.recvfrom(64) == (b"last", None)
+
+
 def event_loop():
     """asyncio: a server and its clients, a timer, a thread and a child."""
     async def serve(reader, writer):
@@ -578,8 +599,8 @@ CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           exec_from_thread, threads, thread_probe, thread_children, signals,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,
-          web_server, socket_pair, wait_and_keep, event_loop, events,
-          closed_by_another_thread, randomness)
+          web_server, socket_pair, messages, wait_and_keep, event_loop,
+          events, closed_by_another_thread, randomness)
 
 
 def main():

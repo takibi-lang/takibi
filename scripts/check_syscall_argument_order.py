@@ -98,7 +98,6 @@ UNBOUND_ARMS: dict = {
     "sched_getaffinity": "#1925",
     "sched_setaffinity": "#1925",
     "sendfile": "#1925",
-    "sendto": "#1925",
     "setitimer": "#1925",
     "sigaltstack": "#1925",
     "statfs": "#1925",

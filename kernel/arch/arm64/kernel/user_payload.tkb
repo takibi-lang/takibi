@@ -734,9 +734,10 @@ fn initial_user_payload() {
         fail_if(src_loc(), user_payload_large_buf[i] != (0x40 + i % 31) as u8);
     }
     // GitHub issues #1122, #2378: the peer has nothing more to send yet, so a
-    // read that may not sleep is EAGAIN, by the call or by the open file.
+    // read that may not sleep is EAGAIN, by the call (with MSG_PEEK too, #2384) or
+    // by the open file.
     fail_if(src_loc(), svc5_buffer(207, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 0x40, 0) != EAGAIN_RC);
-    fail_if(src_loc(), svc5_buffer(207, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 2, 0) != EOPNOTSUPP_RC);
+    fail_if(src_loc(), svc5_buffer(207, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 0x42, 0) != EAGAIN_RC);
     fail_if(src_loc(), descriptor_fionbio(6, 1) != 0);
     fail_if(src_loc(), svc5_buffer(63, 6, user_payload_large_buf[0..<LARGE_LEN], 8, 0, 0) != EAGAIN_RC);
     fail_if(src_loc(), descriptor_fionbio(6, 0) != 0);
@@ -4653,7 +4654,6 @@ const O_NONBLOCK_FLAG: usize = 0x800;
 const F_GETFL_COMMAND: usize = 3;
 const F_SETFL_COMMAND: usize = 4;
 const FIONBIO_REQUEST: usize = 0x5421;
-const EOPNOTSUPP_RC: usize = 0xFFFFFFFFFFFFFFA1;
 
 fn descriptor_flags_probe_alone() {
     descriptor_flags_probe();

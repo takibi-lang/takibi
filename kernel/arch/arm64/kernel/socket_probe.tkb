@@ -18,6 +18,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
  *   - options: what getsockopt answers;
  *   - connect: to a listener of the same process, refused, not waited for, and
  *     what each end sees of the other's data, shutdown, close and reset;
+ *   - messages: sendmsg, recvmsg and the flags of a receive, on both kinds;
  *   - events: eventfd, timerfd and pidfd.
  * A check that fails prints its group and its number and exits 1, so the
  * transcript differs.
@@ -57,6 +58,8 @@ const GETSOCKOPT_SYSCALL: usize = 209;
 const SENDTO_SYSCALL: usize = 206;
 const RECVFROM_SYSCALL: usize = 207;
 const SHUTDOWN_SYSCALL: usize = 210;
+const SENDMSG_SYSCALL: usize = 211;
+const RECVMSG_SYSCALL: usize = 212;
 const EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
 const EFAULT: usize = 0xFFFFFFFFFFFFFFF2;
 const EBADF: usize = 0xFFFFFFFFFFFFFFF7;
@@ -76,6 +79,7 @@ const EAGAIN: usize = 0xFFFFFFFFFFFFFFF5;
 const ENOTSOCK: usize = 0xFFFFFFFFFFFFFFA8;
 const ENETUNREACH: usize = 0xFFFFFFFFFFFFFF9B;
 const ECONNRESET: usize = 0xFFFFFFFFFFFFFF98;
+const EMSGSIZE: usize = 0xFFFFFFFFFFFFFFA6;
 const EISCONN: usize = 0xFFFFFFFFFFFFFF96;
 const ENOTCONN: usize = 0xFFFFFFFFFFFFFF95;
 const ECONNREFUSED: usize = 0xFFFFFFFFFFFFFF91;
@@ -107,7 +111,10 @@ const POLLIN: u32 = 1;
 const POLLOUT: u32 = 4;
 const POLLHUP: u32 = 16;
 const POLLRDHUP: u32 = 0x2000;
+const MSG_PEEK: usize = 2;
 const MSG_DONTWAIT: usize = 0x40;
+const MSG_WAITALL: usize = 0x100;
+const MSG_CMSG_CLOEXEC: usize = 0x40000000;
 const MSG_NOSIGNAL: usize = 0x4000;
 
 private fn socket_probe_write(bytes: borrow []const u8) {
@@ -589,6 +596,182 @@ const EPOLLONESHOT: u32 = 0x40000000;
 const EPOLL_PAIRS: usize = 40;
 const EPOLL_TAKEN: usize = 10;
 
+// A message in two buffers: the first ten bytes, then `second` more. `named` and
+// `controls` say whether the header has a name and control messages.
+struct SocketProbeMessage {
+    named: bool;
+    controls: bool;
+    name_length: u64;
+    count: u64;
+    control_length: u64;
+    flags: u64;
+    second: u64;
+    bytes: [u8; 32];
+    control: [u64; 4];
+}
+
+private fn socket_probe_message_new(second: u64) -> SocketProbeMessage {
+    let mut message: SocketProbeMessage;
+    message.named = false;
+    message.controls = false;
+    message.name_length = 0;
+    message.count = 2;
+    message.control_length = 0;
+    message.flags = 0;
+    message.second = second;
+    for index: usize in 0..<32 { message.bytes[index] = 0; }
+    for index: usize in 0..<4 { message.control[index] = 0; }
+    return message;
+}
+
+private fn socket_probe_message(sends: bool, fd: usize, message: &mut SocketProbeMessage, flags: usize)
+        -> usize {
+    let mut name: [u8; 16] = { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut area: [u8; 32];
+    let mut control: [u64; 4];
+    for index: usize in 0..<32 { area[index] = message.bytes[index]; }
+    for index: usize in 0..<4 { control[index] = message.control[index]; }
+    let bytes: usize = area as *u8 as usize;
+    let mut vector: [u64; 4] = { bytes as u64, 10, (bytes + 10) as u64, message.second };
+    let mut header: [u64; 7] = { 0, message.name_length, vector as *u64 as usize as u64, message.count,
+                                 0, message.control_length, 0 };
+    if (message.named) { header[0] = name as *u8 as usize as u64; }
+    if (message.controls) { header[4] = control as *u64 as usize as u64; }
+    let mut answer: usize = 0;
+    if (sends) { answer = unsafe { svc5(SENDMSG_SYSCALL, fd, header as *u64 as usize, flags, 0, 0) }; }
+    else { answer = unsafe { svc5(RECVMSG_SYSCALL, fd, header as *u64 as usize, flags, 0, 0) }; }
+    for index: usize in 0..<32 { message.bytes[index] = area[index]; }
+    message.name_length = header[1];
+    message.count = header[3];
+    message.control_length = header[5];
+    message.flags = header[6] & 0xFFFFFFFF;
+    return answer;
+}
+
+private fn socket_probe_message_has(message: &mut SocketProbeMessage, bytes: borrow []const u8) -> bool {
+    if (bytes.len > 32) { return false; }
+    for index: usize in 0..<32 {
+        if (index < bytes.len && message.bytes[index] != bytes[index]) { return false; }
+        if (index >= bytes.len && message.bytes[index] != 0) { return false; }
+    }
+    return true;
+}
+
+// A send of the twelve bytes "0123456789ab" in two pieces.
+private fn socket_probe_message_send(fd: usize) -> usize {
+    let mut message: SocketProbeMessage = socket_probe_message_new(2);
+    slice_copy(message.bytes[0..<12], bs"0123456789ab");
+    return socket_probe_message(true, fd, &message, 0);
+}
+
+// Two ends of one connection, by sendmsg and recvmsg.
+private fn socket_probe_message_ends(number: usize, one: usize, other: usize, unix: bool) {
+    let group = bs"messages";
+    let mut message: SocketProbeMessage = socket_probe_message_new(22);
+    socket_probe_check(group, number, socket_probe_message_send(one) == 12);
+    // The name's length, the control length and the flags are answers, and the
+    // rest of the header stays.
+    message.named = true;
+    message.controls = true;
+    message.name_length = 16;
+    message.control_length = 32;
+    socket_probe_check(group, number + 1,
+        socket_probe_message(false, other, &message, MSG_PEEK | MSG_CMSG_CLOEXEC) == 12 &&
+        socket_probe_message_has(&message, bs"0123456789ab") &&
+        message.name_length == 0 && message.count == 2 && message.control_length == 0 &&
+        message.flags == 0x40000000);
+    // It is still there: seven of it, then the rest by MSG_WAITALL, which waits
+    // for what a child sends later.
+    let mut name_length: u32 = 16;
+    let mut byte: [u8; 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    socket_probe_check(group, number + 2,
+        unsafe { svc5(RECVFROM_SYSCALL, other, byte as *u8 as usize, 7, 0, 0) } == 7 && byte[6] == 54);
+    let child: usize = svc5_plain(CLONE_SYSCALL, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        event_probe_nap(30);
+        socket_probe_message_send(one);
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    message = socket_probe_message_new(7);
+    socket_probe_check(group, number + 3,
+        socket_probe_message(false, other, &message, MSG_WAITALL) == 17 &&
+        socket_probe_message_has(&message, bs"789ab0123456789ab") &&
+        svc5_plain(WAIT4_SYSCALL, child, 0, 0, 0, 0) == child);
+    // Nothing more, and a header that is not touched by a call that fails.
+    message.name_length = 16;
+    message.control_length = 32;
+    socket_probe_check(group, number + 4,
+        socket_probe_message(false, other, &message, MSG_DONTWAIT) == EAGAIN &&
+        message.name_length == 16 && message.control_length == 32);
+    // MSG_WAITALL gives what there is at the end of the stream.
+    socket_probe_check(group, number + 5, socket_probe_message_send(one) == 12 &&
+        svc5_plain(SHUTDOWN_SYSCALL, one, 1, 0, 0, 0) == 0);
+    message = socket_probe_message_new(22);
+    socket_probe_check(group, number + 6,
+        socket_probe_message(false, other, &message, MSG_WAITALL) == 12 &&
+        socket_probe_message(false, other, &message, MSG_WAITALL) == 0);
+    message = socket_probe_message_new(2);
+    socket_probe_check(group, number + 7,
+        socket_probe_message(true, one, &message, MSG_NOSIGNAL) == EPIPE);
+    socket_probe_message_refusals(number + 8, other, unix);
+}
+
+// Not here, for qemu-user does its own work on them: a name or control messages
+// of 2 GiB, and a control message that is longer than what holds it.
+private fn socket_probe_message_refusals(number: usize, fd: usize, unix: bool) {
+    let group = bs"messages";
+    let mut message: SocketProbeMessage = socket_probe_message_new(0);
+    message.count = 1025;
+    socket_probe_check(group, number,
+        socket_probe_message(true, fd, &message, 0) == EMSGSIZE &&
+        socket_probe_message(false, fd, &message, 0) == EMSGSIZE);
+    message.count = 0;
+    message.named = true;
+    // A name is nothing to a connected TCP socket.
+    message.name_length = 16;
+    let mut named: usize = 0;
+    if (unix) { named = EISCONN; }
+    socket_probe_check(group, number + 1, socket_probe_message(true, fd, &message, 0) == named);
+    message.name_length = 0;
+    // A control message of no known type, one of another
+    // level, and one with no room for its head.
+    message.controls = true;
+    message.control_length = 24;
+    message.control[0] = 20;
+    message.control[1] = 0x6300000001;
+    socket_probe_check(group, number + 2, socket_probe_message(true, fd, &message, 0) == EINVAL);
+    message.control[1] = 0x6300000006;
+    socket_probe_check(group, number + 3, socket_probe_message(true, fd, &message, 0) == 0);
+    message.control_length = 15;
+    message.control[0] = 99;
+    socket_probe_check(group, number + 4, socket_probe_message(true, fd, &message, 0) == 0);
+}
+
+private fn socket_probe_messages() {
+    let group = bs"messages";
+    let (left, right) = socket_probe_pair(AF_UNIX, 1, 0);
+    socket_probe_message_ends(1, left, right, true);
+    socket_probe_close(left);
+    socket_probe_close(right);
+    let (listener, port) = socket_probe_listener(group, 20);
+    let client: usize = socket_probe_socket(AF_INET);
+    socket_probe_check(group, 21, socket_probe_connect(client, LOOPBACK, port) == 0);
+    let server: usize = svc5_plain(ACCEPT_SYSCALL, listener, 0, 0, 0, 0);
+    socket_probe_message_ends(22, client, server, false);
+    socket_probe_close(client);
+    socket_probe_close(server);
+    socket_probe_close(listener);
+    // What is not connected, and what is not a socket.
+    let lone: usize = socket_probe_socket(AF_INET);
+    let mut message: SocketProbeMessage = socket_probe_message_new(2);
+    socket_probe_check(group, 41, socket_probe_message(false, lone, &message, 0) == ENOTCONN &&
+        socket_probe_message(true, lone, &message, MSG_NOSIGNAL) == EPIPE);
+    socket_probe_close(lone);
+    socket_probe_check(group, 42, socket_probe_message(false, lone, &message, 0) == EBADF &&
+        socket_probe_message(true, 1, &message, 0) == ENOTSOCK);
+    socket_probe_write(bs"socket-probe: sendmsg and recvmsg move what several buffers hold, MSG_PEEK leaves it, MSG_WAITALL waits for all of it, and a message that is not one is refused\n");
+}
+
 private fn socket_probe_epoll_ctl(epoll: usize, operation: usize, fd: usize, events: u32, data: u64)
         -> usize {
     let mut event: [u64; 2] = { events as u64, data };
@@ -932,6 +1115,7 @@ fn socket_probe() {
     socket_probe_refused();
     socket_probe_unwaited();
     socket_probe_pairs();
+    socket_probe_messages();
     socket_probe_epolls();
     socket_probe_events();
     svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
