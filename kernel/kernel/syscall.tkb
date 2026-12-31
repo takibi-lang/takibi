@@ -192,6 +192,7 @@ const AARCH64_NR_EXECVEAT: usize = 281;
 const AARCH64_NR_WAIT4: usize = 260;
 const AARCH64_NR_WAITID: usize = 95;
 const AARCH64_NR_FCNTL: usize = 25;
+const AARCH64_NR_FLOCK: usize = 32;
 // GitHub issue #1042: pipe2. AArch64 has no pipe(2); musl's pipe() is
 // pipe2(fds, 0).
 const AARCH64_NR_PIPE2: usize = 59;
@@ -9595,6 +9596,7 @@ private fn syscall_lock_call(reader: borrow &SyscallExt2Reader,
     };
     let (first, last) = bytes;
     let owner: usize = unified_fd_table_identity(kernel_syscall_process_key());
+    let file: usize = file_lock_records(inode);
     if (cmd == LINUX_F_GETLK) {
         if (kind != FLOCK_READ && kind != FLOCK_WRITE) { return SyscallLockCall::Answer(LINUX_EINVAL); }
         let UserWriteRangeResult::Ok(answer) =
@@ -9602,7 +9604,7 @@ private fn syscall_lock_call(reader: borrow &SyscallExt2Reader,
             UserWriteRangeResult::Fault => { return SyscallLockCall::Answer(LINUX_EFAULT); }
         };
         // With no lock in the way l_type is F_UNLCK and the rest as it was.
-        let written: UserWriteResult = match file_lock_test(owner, inode, first, last,
+        let written: UserWriteResult = match file_lock_test(owner, file, first, last,
                                                             kind == FLOCK_WRITE) {
             FileLockTest::Free => {
                 user_write_u32(current, answer, 0, (kind_word & 0xFFFF0000) | FLOCK_UNLOCK)
@@ -9625,7 +9627,7 @@ private fn syscall_lock_call(reader: borrow &SyscallExt2Reader,
         return SyscallLockCall::Answer(LINUX_EINVAL);
     }
     let mut request: FileLockRequest = {
-        owner, kernel_process_current_group_pid(current), inode, first, last, wanted
+        owner, kernel_process_current_group_pid(current), file, first, last, wanted
     };
     let mut asked: SyscallLockWanted = { request, opened };
     return SyscallLockCall::Set(asked);
@@ -9647,17 +9649,61 @@ private noinline fn syscall_lock_finish(
             // here too (fcntl_setlk).
             if (answer == 0 && wanted.lock.kind != FileLockKind::Unlock &&
                 syscall_file_is(fd, wanted.file) == false) {
-                file_lock_drop(wanted.lock.owner, wanted.lock.inode);
+                file_lock_drop(wanted.lock.owner, wanted.lock.file);
                 answer = LINUX_EBADF;
             }
         }
     }
+    return syscall_lock_answer(current, frame, answer);
+}
+
+private fn syscall_lock_answer(
+        current: sink ProcessCurrent[process, ProcessState::Running], frame: MaybeFrame,
+        answer: usize) -> SyscallAction !{changes_witness_ProcessCurrent} {
     let MaybeFrame::Frame(entry) = frame else {
         MaybeFrame::NoFrame => {
             return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(answer), current);
         }
     };
     return syscall_finish_wait(current, entry, answer, 0);
+}
+
+// flock(2)'s operations; 4 is LOCK_NB.
+private const LOCK_SH: usize = 1;
+private const LOCK_EX: usize = 2;
+private const LOCK_UN: usize = 8;
+
+// GitHub issue #2652: flock(fd, operation), with Linux's order of checks. The
+// lock is the open file's, which the call holds while it waits.
+private noinline fn syscall_flock(
+        current: sink ProcessCurrent[process, ProcessState::Running], frame: MaybeFrame,
+        fd: usize, operation: usize) -> SyscallAction
+        !{may_block, changes_witness_ProcessCurrent} {
+    // LOCK_MAND, which Linux dropped: it answers 0 and locks nothing.
+    if ((operation & 32) != 0) { return syscall_lock_answer(current, frame, 0); }
+    let asked: usize = operation & 0xFFFFFFFB;
+    if (asked != LOCK_SH && asked != LOCK_EX && asked != LOCK_UN) {
+        return syscall_lock_answer(current, frame, LINUX_EINVAL);
+    }
+    let mut kind = FileLockKind::Unlock;
+    if (asked == LOCK_SH) { kind = FileLockKind::Read; }
+    if (asked == LOCK_EX) { kind = FileLockKind::Write; }
+    let mut answer: usize = LINUX_EBADF;
+    match syscall_fd_hold(current, fd) {
+        FdHeld::Missing => {}
+        FdHeld::Held(hold) => {
+            match unified_object_flock(unified_fd_hold_file(hold)) {
+                UnifiedFlockResult::NoFile => { answer = LINUX_EOPNOTSUPP; }
+                UnifiedFlockResult::Found(found) => {
+                    let (owner, file) = found;
+                    let mut request: FileLockRequest = { owner, 0, file, 0, file_lock_end(), kind };
+                    answer = syscall_lock_set(current, &request, (operation & 4) == 0);
+                }
+            }
+            syscall_fd_hold_end(hold);
+        }
+    }
+    return syscall_lock_answer(current, frame, answer);
 }
 
 private fn syscall_file_is(fd: usize, before: UnifiedObjectHandle) -> bool {
@@ -9682,7 +9728,7 @@ private fn syscall_lock_set(current: borrow ProcessCurrent[process, ProcessState
     };
     while (true) {
         // On the queue first, then the try, as in kernel/models/Futex.tla.
-        futex_queue(current, futex_key_file_lock(request.inode), FUTEX_EVERY_WAITER, 0);
+        futex_queue(current, futex_key_file_lock(request.file), FUTEX_EVERY_WAITER, 0);
         let mut waits: usize = 0;
         let mut answer: usize = 0;
         match file_lock_set(request, true) {
@@ -14886,6 +14932,12 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         }
         return syscall_finish_current(frame,
             SyscallAction::Resume(syscall_fcntl(fd, cmd, arg)), current_authority);
+    }
+
+    if (number == AARCH64_NR_FLOCK) {
+        let fd: usize = x0;
+        let cmd: usize = x1;
+        return syscall_flock(current_authority, frame, fd, cmd);
     }
 
     if (number == 23) {

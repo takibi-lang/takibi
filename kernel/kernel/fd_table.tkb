@@ -1321,6 +1321,7 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
     // record; written once at creation, so it cannot change in between.
     let (kind, pipe_address, pipe_generation) = unified_object_pipe_of(handle, false);
     let (same_kind, write_address, write_generation) = unified_object_pipe_of(handle, true);
+    let locked: usize = unified_object_file_inode(handle);
     let guard = object_refcount_take();
     let result: UnifiedObjectReleaseResult =
         unified_object_release_locked(guard, cleanup, handle);
@@ -1337,6 +1338,8 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
                 pipe_end_close(pipe_address, pipe_generation,
                                kind == UnifiedFdKind::PipeRead);
             }
+            // GitHub issue #2652: a flock goes with the last copy.
+            if (locked != 0) { file_lock_drop(handle.generation, file_lock_flock(locked)); }
             if (kind == UnifiedFdKind::Epoll) { epoll_close(pipe_address, pipe_generation); }
             // The peer's poll sees both gone at the second.
             if (kind == UnifiedFdKind::SocketPair) {
@@ -1346,6 +1349,31 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
             return UnifiedObjectReleaseResult::Freed;
         }
     }
+}
+
+// The inode of an open file or directory; 0 for any other kind.
+private fn unified_object_file_inode(handle: UnifiedObjectHandle) -> usize {
+    match object_pin_handle(&object_pool, handle) {
+        RegionPinned(SharedObject)::Stale => { return 0; }
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            let mut inode: usize = 0;
+            if (object.kind == UnifiedFdKind::OpenFile || object.kind == UnifiedFdKind::Directory) {
+                inode = object.inode;
+            }
+            object_unpin(pin);
+            return inode;
+        }
+    }
+}
+
+// What flock(2) locks, and as whom (kernel/kernel/file_lock.tkb).
+must_use variant UnifiedFlockResult { NoFile; Found((usize, usize)); }
+
+fn unified_object_flock(handle: UnifiedObjectHandle) -> UnifiedFlockResult {
+    let inode: usize = unified_object_file_inode(handle);
+    if (inode == 0) { return UnifiedFlockResult::NoFile; }
+    return UnifiedFlockResult::Found((handle.generation, file_lock_flock(inode)));
 }
 
 // An object's kind and, for a pipe end, its pipe; (Empty, 0, 0) when stale. A
@@ -3491,7 +3519,7 @@ private fn fd_entry_release(cleanup: borrow mut Ext2InodeCleanup[scope], owner: 
     // process's record locks on it, also when a copy stays open (POSIX).
     // The reference still holds the inode, so its number is no other's.
     if (entry.kind == UnifiedFdKind::OpenFile) {
-        file_lock_drop(owner, unified_file_inode(handle));
+        file_lock_drop(owner, file_lock_records(unified_file_inode(handle)));
     }
     match unified_object_release_in(cleanup, handle) {
         UnifiedObjectReleaseResult::Invalid => { return UnifiedFdResult::Invalid; }

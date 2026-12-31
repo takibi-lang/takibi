@@ -638,7 +638,7 @@ A futex waiter is a bit and a key in the thread's record
 (`kernel/kernel/futex.tkb`, #2374), and there is no queue beside it: a wake
 walks the threads of the group, or for a word in a shared page every record,
 under the run lock. `kernel/models/Futex.tla` is the model.
-A wait for a record lock (`F_SETLKW`, #2377) is the same wait with a key for
+A wait for a record lock (`F_SETLKW`, #2377) or a flock (#2652) is the same wait with a key for
 the file: the thread queues, then tries the lock under the table's lock, then
 sleeps, and whoever gives a lock of the file up wakes all of its waiters.
 

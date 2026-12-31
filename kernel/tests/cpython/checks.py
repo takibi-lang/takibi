@@ -127,17 +127,22 @@ def database():
 
 
 def file_locks():
+    for lock in (fcntl.lockf, fcntl.flock):
+        count_with(lock)
+
+
+def count_with(lock):
     path = os.path.join(TMP, "count")
     pathlib.Path(path).write_text("0")
 
     def add():
         with open(path, "r+", encoding="ascii") as file:
             for _ in range(10):
-                fcntl.lockf(file, fcntl.LOCK_EX)
+                lock(file, fcntl.LOCK_EX)
                 value = int(os.pread(file.fileno(), 9, 0))
                 os.sched_yield()
                 os.pwrite(file.fileno(), str(value + 1).encode(), 0)
-                fcntl.lockf(file, fcntl.LOCK_UN)
+                lock(file, fcntl.LOCK_UN)
     children = []
     for _ in range(3):
         child_pid = os.fork()

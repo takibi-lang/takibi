@@ -58,10 +58,10 @@
 //   number means the same call in both ABIs is checked by no one.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 107;
+const SYSCALL_RV32_ENTRIES: usize = 108;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 214] = {
+let SYSCALL_RV32_TABLE: [u16; 216] = {
     17, 17,      // getcwd
     20, 20,      // epoll_create1
     21, 21,      // epoll_ctl: epoll_event has 16 bytes on both ABIs
@@ -71,6 +71,7 @@ let SYSCALL_RV32_TABLE: [u16; 214] = {
     25, 25,      // fcntl64: fcntl's commands but the locks, 5 to 7 and
                  // F_GETLK64 to F_SETLKW64, 12 to 14 (user_abi_fcntl_locks)
     29, 29,      // ioctl (termios and winsize: same layout on both ABIs)
+    32, 32,      // flock
     34, 34,      // mkdirat
     35, 35,      // unlinkat
     43, 43,      // statfs64 (the record's size, then its address)
