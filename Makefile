@@ -2394,7 +2394,7 @@ $(KERNEL_SYSCALL_FIXTURE_O): $(KERNEL_SYSCALL_FIXTURE_TKB) $(TAKIBI) $(KERNEL_RA
 -include $(KERNEL_SYSCALL_FIXTURE_O).facts/deps.d
 
 $(KERNEL_SYSCALL_FIXTURE_ELF): $(KERNEL_SYSCALL_FIXTURE_O)
-	$(LLD) -pie --no-dynamic-linker -e syscall_fixture $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e syscall_fixture $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
@@ -2411,7 +2411,7 @@ $(KERNEL_AFFINITY_O): $(KERNEL_AFFINITY_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) 
 -include $(KERNEL_AFFINITY_O).facts/deps.d
 
 $(KERNEL_AFFINITY_ELF): $(KERNEL_AFFINITY_O)
-	$(LLD) -pie --no-dynamic-linker -e affinity_probe $< -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e affinity_probe $< -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
@@ -2478,7 +2478,7 @@ $(KERNEL_TERMINAL_O): $(KERNEL_TERMINAL_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) 
 -include $(KERNEL_TERMINAL_O).facts/deps.d
 
 $(KERNEL_TERMINAL_ELF): $(KERNEL_TERMINAL_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O)
-	$(LLD) -pie --no-dynamic-linker -e terminal_probe $^ -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e terminal_probe $^ -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 

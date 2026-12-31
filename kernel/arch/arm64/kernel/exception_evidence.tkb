@@ -2791,8 +2791,7 @@ private fn diagnostic_fd_kind_code(kind: UnifiedFdKind) -> usize {
         UnifiedFdKind::Terminal => { return 1; }
         UnifiedFdKind::OpenFile => { return 2; }
         UnifiedFdKind::Directory => { return 3; }
-        UnifiedFdKind::Listener => { return 4; }
-        UnifiedFdKind::Connection => { return 5; }
+        UnifiedFdKind::Socket => { return 4; }
         UnifiedFdKind::PipeRead => { return 6; }
         UnifiedFdKind::PipeWrite => { return 7; }
         UnifiedFdKind::ZeroDevice => { return 8; }

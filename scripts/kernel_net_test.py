@@ -384,11 +384,11 @@ def check_icmp_reply(reply: bytes, payload: bytes, ident: int, seq: int) -> bool
 
 def build_tcp_frame(client_port: int, seq: int, ack: int, flags: int,
                     data: bytes = b"", server_port: int = SERVER_PORT,
-                    corrupt_tcp_checksum: bool = False,
+                    corrupt_tcp_checksum: bool = False, client_ip: bytes = CLIENT_IP,
                     window: int = 65535) -> bytes:
     tcp_no_csum = struct.pack("!HHIIBBHHH", client_port, server_port, seq, ack,
                               (5 << 4), flags, window, 0, 0) + data
-    pseudo = CLIENT_IP + SERVER_IP + bytes([0, 6]) + struct.pack("!H", len(tcp_no_csum))
+    pseudo = client_ip + SERVER_IP + bytes([0, 6]) + struct.pack("!H", len(tcp_no_csum))
     csum = checksum_fold(checksum_add(pseudo + tcp_no_csum))
     if corrupt_tcp_checksum:
         csum ^= 0xffff
@@ -397,10 +397,10 @@ def build_tcp_frame(client_port: int, seq: int, ack: int, flags: int,
 
     total_len = 20 + len(tcp)
     ip_no_csum = struct.pack("!BBHHHBBH4s4s", 0x45, 0, total_len, 0, 0, 64, 6, 0,
-                             CLIENT_IP, SERVER_IP)
+                             client_ip, SERVER_IP)
     ip_csum = checksum_fold(checksum_add(ip_no_csum))
     ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, total_len, 0, 0, 64, 6, ip_csum,
-                     CLIENT_IP, SERVER_IP)
+                     client_ip, SERVER_IP)
 
     eth = SERVER_MAC + CLIENT_MAC + IPV4_ETHERTYPE
     return eth + ip + tcp
@@ -736,7 +736,44 @@ def init_listener_queue_reset(sock: socket.socket) -> bool:
         timeout=10.0) is not None
     print("  listener close resets queued C3: %s" %
           ("PASS" if c3_reset else "FAIL"))
-    return c3_reset and not c2_answered
+    return c3_reset and not c2_answered and init_guest_connects(sock)
+
+
+# GitHub issue #2379: what the guest's connect names, the host's address and a
+# port of it that nobody listens on.
+INIT_REFUSED_IP = bytes([192, 168, 20, 1])
+INIT_REFUSED_PORT = 7
+
+
+def init_guest_connects(sock: socket.socket) -> bool:
+    """The guest asks by ARP who has this machine's address, sends a SYN to
+    the hardware address it is told, and gets a reset: its connect is
+    ECONNREFUSED, which /bin/user_payload checks."""
+    asked = False
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        sock.settimeout(0.5)
+        try:
+            frame = sock.recvfrom(2000)[0]
+        except socket.timeout:
+            continue
+        if frame[12:14] == ARP_ETHERTYPE and frame[20:22] == b"\x00\x01" and frame[38:42] == INIT_REFUSED_IP:
+            asked = frame[0:6] == BROADCAST_MAC and frame[28:32] == SERVER_IP and len(frame) >= 60
+            sock.sendto(frame[6:12] + CLIENT_MAC + ARP_ETHERTYPE + frame[14:20] + b"\x00\x02" +
+                        CLIENT_MAC + INIT_REFUSED_IP + frame[22:32], (QEMU_HOST, QEMU_PORT))
+            continue
+        if len(frame) < 54 or frame[36:38] != struct.pack("!H", INIT_REFUSED_PORT):
+            continue
+        port, _dst, seq, _ack, _doff, flags = struct.unpack("!HHIIBB", frame[34:48])
+        sock.sendto(build_tcp_frame(INIT_REFUSED_PORT, 0, seq_add(seq, 1), FLAG_RST | FLAG_ACK,
+                                    server_port=port, client_ip=INIT_REFUSED_IP),
+                    (QEMU_HOST, QEMU_PORT))
+        good = asked and flags == FLAG_SYN and frame[0:6] == CLIENT_MAC and \
+            frame[26:30] == SERVER_IP and frame[30:34] == INIT_REFUSED_IP
+        print("  the guest's connect asks ARP and sends a SYN: %s" % ("PASS" if good else "FAIL"))
+        return good
+    print("  the guest's connect: no SYN came")
+    return False
 
 
 def init_script_fixture(sock: socket.socket) -> bool:

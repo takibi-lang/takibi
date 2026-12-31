@@ -125,7 +125,7 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool {
     syscall_probe_fd_close(process, 1);
     let mut ok: bool = true;
     let mut unnamed: SocketName = { 0, {0, 0, 0, 0}, false, false };
-    match unified_connection_create(unified_fd_place(process, 1), slot, generation, false,
+    match unified_socket_accepted(unified_fd_place(process, 1), slot, generation, false,
                                     unnamed, false) {
         UnifiedOpenResult::Invalid => { ok = false; }
         UnifiedOpenResult::Full => { ok = false; }

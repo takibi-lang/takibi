@@ -120,6 +120,7 @@ const WNOHANG: usize = 1;
 const EINTR_RC: usize = 0xFFFFFFFFFFFFFFFC;
 const EPIPE_RC: usize = 0xFFFFFFFFFFFFFFE0;
 const ENOTCONN_RC: usize = 0xFFFFFFFFFFFFFF95;
+const ECONNREFUSED_RC: usize = 0xFFFFFFFFFFFFFF91;
 const ENOTSOCK_RC: usize = 0xFFFFFFFFFFFFFFA8;
 const ECONNRESET_RC: usize = 0xFFFFFFFFFFFFFF98;
 const SIGCHLD: usize = 17;
@@ -916,6 +917,16 @@ fn initial_user_payload() {
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
     payload_write_u64(signal_base, 0, 0);
     fail_if(src_loc(), svc5_plain(57, 7, 0, 0, 0, 0) != 0);
+    // GitHub issue #2379: a connect over the wire, to a port of the machine at
+    // the other end of the link (192.168.20.1) where nobody listens. ARP finds
+    // its hardware address, and its reset is ECONNREFUSED. The names within
+    // this machine are /bin/socket-probe's.
+    let caller: usize = svc5_plain(198, 2, 1, 0, 0, 0);
+    payload_write_u64(signal_base, 0, 0x0114A8C007000002);
+    payload_write_u64(signal_base, 8, 0);
+    fail_if(src_loc(), unsafe { svc5(203, caller, ptr_of(signal_base, 0), 16, 0, 0) } != ECONNREFUSED_RC);
+    payload_write_u64(signal_base, 0, 0);
+    fail_if(src_loc(), svc5_plain(57, caller, 0, 0, 0, 0) != 0);
 
 
     /* GitHub issue #241 hardware finding: SCHEDULER_PROBE_VA used to be

@@ -3,14 +3,15 @@
 scripts/run_cpython_canary.py runs this from the image of
 scripts/cpython_canary_image.py, and under qemu-aarch64 user mode as the
 reference. Each check prints one line, and the exit status is 0 only when all
-of them passed. Work that the kernel does not serve yet (connect, epoll) is
-absent: it joins with the change that makes it work.
+of them passed. Work that the kernel does not serve yet (epoll) is absent: it
+joins with the change that makes it work.
 """
 
 import ctypes
 import errno
 import fcntl
 import glob
+import http.server
 import mmap
 import os
 import pathlib
@@ -23,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 TMP = tempfile.mkdtemp(prefix="canary-")
@@ -252,13 +254,118 @@ def free_port():
     raise AssertionError("two servers have one port")
 
 
+def loopback():
+    """Both ends in one process, with more than the connection holds."""
+    data = bytes(i * 7 & 0xFF for i in range(1 << 20))
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+
+        def echo():
+            peer, _ = server.accept()
+            with peer:
+                while piece := peer.recv(65536):
+                    peer.sendall(piece)
+
+        with ThreadPoolExecutor(2) as pool, socket.create_connection(("127.0.0.1", port)) as client:
+            answer = pool.submit(echo)
+            sent = pool.submit(lambda: (client.sendall(data), client.shutdown(socket.SHUT_WR)))
+            got = bytearray()
+            while piece := client.recv(65536):
+                got += piece
+            sent.result()
+            answer.result()
+        assert got == data
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=5)
+    except ConnectionRefusedError:
+        return
+    raise AssertionError("a connect to a closed port returned")
+
+
+def connection_ends():
+    """Resets, a full window's end and the use of the same port again."""
+    def client(port, own=0):
+        end = socket.socket()
+        end.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        end.settimeout(30)
+        end.bind(("127.0.0.1", own))
+        end.connect(("127.0.0.1", port))
+        return end
+
+    with socket.create_server(("127.0.0.1", 0)) as server, ThreadPoolExecutor(1) as pool:
+        server.settimeout(30)
+        port = server.getsockname()[1]
+        # A write that a reset cuts short says how much went, and the next one why.
+        ours, (theirs, _) = client(port), server.accept()
+        ours.settimeout(None)
+        sent = pool.submit(ours.send, bytes(20 << 20))
+        time.sleep(0.3)
+        theirs.close()
+        assert 0 < sent.result() < 20 << 20
+        try:
+            ours.send(b"x")
+        except ConnectionResetError:
+            pass
+        else:
+            raise AssertionError("the reset was lost")
+        ours.close()
+        # An end behind a window's worth of bytes closes nothing for the answer.
+        ours, (theirs, _) = client(port), server.accept()
+        with ours, theirs:
+            ours.sendall(bytes(65535))
+            ours.shutdown(socket.SHUT_WR)
+            answered = pool.submit(theirs.sendall, bytes(300000))
+            assert len(ours.makefile("rb").read(300000)) == 300000
+            answered.result()
+            assert len(theirs.makefile("rb").read()) == 65535
+        # The server still has a connection that was reset, and later one in TIME_WAIT.
+        ours, (theirs, _) = client(port), server.accept()
+        theirs.send(b"unread")
+        own = ours.getsockname()[1]
+        time.sleep(0.1)
+        ours.close()
+        with client(port, own) as again, server.accept()[0] as peer:
+            peer.shutdown(socket.SHUT_WR)
+            assert again.recv(1) == b""
+        theirs.close()
+        time.sleep(0.1)
+        began = time.monotonic()
+        with client(port, own), server.accept()[0]:
+            assert time.monotonic() - began < 0.8, "the port was not free at once"
+
+
+def web_server():
+    """http.server, asked by urllib from three threads at once."""
+    pathlib.Path(TMP, "page.txt").write_text("page\n" * 20000)
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args):
+            super().__init__(*args, directory=TMP)
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        serving = threading.Thread(target=server.serve_forever)
+        serving.start()
+        url = f"http://127.0.0.1:{server.server_port}/page.txt"
+        try:
+            with ThreadPoolExecutor(3) as pool:
+                for body in pool.map(lambda _: urllib.request.urlopen(url, timeout=60).read(), range(6)):
+                    assert body == b"page\n" * 20000
+        finally:
+            server.shutdown()
+            serving.join()
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
 CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root, threads,
           thread_children, signals, database, file_locks, growing_memory, cpu_clocks,
-          cancelled_thread, nonblocking, long_pipe, free_port, randomness)
+          cancelled_thread, nonblocking, long_pipe, free_port, loopback,
+          connection_ends, web_server, randomness)
 
 
 def main():

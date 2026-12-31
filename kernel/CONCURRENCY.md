@@ -861,7 +861,7 @@ The rest of the group, and what each relies on (GitHub issue #598):
   write does. A holder that closes afterwards finds the connection gone
   and only clears its descriptor.
 - **`bind`, `listen`, `accept`, `accept4`** run while holding the
-  listener's claim (`unified_listener_claim` in
+  listener's claim (`unified_socket_claim` in
   `kernel/kernel/fd_table.tkb`): one call at a time per listener, for one
   syscall and never across a Block. A second CPU that finds the claim held
   waits for an interrupt and reruns. The claim covers the listener's port,

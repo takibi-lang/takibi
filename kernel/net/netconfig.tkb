@@ -17,3 +17,7 @@ fn net_pending_state_code(state: NetPendingState) -> usize {
 
 let OUR_MAC: [u8; 6] = {0x02, 0x00, 0x20, 0x00, 0x00, 0x02};
 let OUR_IP: [u8; 4] = {192, 168, 20, 2};
+// The interface's net is /24: the addresses that begin with these bytes of
+// OUR_IP are on the link. There is no gateway.
+const NET_PREFIX_BYTES: usize = 3;
+let LOOPBACK_IP: [u8; 4] = {127, 0, 0, 1};

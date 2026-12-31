@@ -58,6 +58,11 @@ ALLOWED = {
            "or another thread reaped the child first (#2373)",
         "zombie stack: released at the owning CPU's switch before this CPU "
         "runs the parent; zombie pick race and lost child: wait on nothing"),
+    "syscall_connect": (
+        1, "transient: another call has the socket claimed for a moment, as "
+           "at bind (#2379)",
+        "socket claim: its holder's claimed call has no may_block and "
+        "releases on its own CPU"),
     "syscall_ppoll_rewound": (
         1, "pass-through: hands syscall_ppoll_dispatch's own WaitInterrupt "
            "on unchanged (#1957 slice 2b moved it out of "

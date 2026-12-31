@@ -25,7 +25,12 @@
 // Current limitations (2026-12-27). Keep this list current as the code
 // changes; a limitation that goes stale here is worse than none.
 // - One pump for all connections: two CPUs do not process TCP side by side.
-// - The hardware address of a peer is the one its SYN came from.
+// - The hardware address of a peer is the one its SYN came from, or, of one
+//   that we connect to, what ARP answered then: there is no table of them. An
+//   answer that comes while a system call holds the connection is lost, and
+//   asked for again a second later.
+// - Two ends that connect to each other at once (RFC 9293 3.5) do not meet:
+//   a SYN for a connection that has sent its own is dropped.
 // - IPv4 only, no IP options or fragments; a frame from 127.0.0.0/8 on the
 //   wire is dropped.
 // - Other than TCP, only an ARP request for our address is answered.
@@ -53,6 +58,10 @@ const TCP_SYN_ACK_RETRIES: u8 = 5;
 const TCP_DATA_RETRIES: u8 = 15;
 const TCP_ORPHAN_RETRIES: u8 = 8;
 const TCP_ACK_DELAY_MS: u64 = 40;
+// How often to ask who has the peer's address (Linux: mcast_solicit).
+const TCP_ARP_TRIES: u8 = 3;
+// The shortest frame that Ethernet has, less its checksum.
+const ARP_FRAME_BYTES: usize = 60;
 const TCP_LINGER_MS: u64 = 60000;
 // Segments kept for one connection whose lock is held.
 const TCP_ARRIVED_MAX: usize = 64;
@@ -172,6 +181,7 @@ private fn tcp_loopback_one() -> bool {
 private fn tcp_frame_input(frame: borrow [u8; TCP_FRAME_BYTES..], len: usize, loopback: bool) -> usize {
     if (loopback == false && len >= 42) {
         if (arp_prepare_reply(frame)) { return len; }
+        if (arp_is_answer(frame)) { tcp_arp_input(frame); return 0; }
     }
     let TcpSegmentParseResult::Parsed(header) = tcp_segment_parse(frame, len, loopback) else {
         TcpSegmentParseResult::Reject => { return 0; }
@@ -204,6 +214,49 @@ private fn tcp_frame_input(frame: borrow [u8; TCP_FRAME_BYTES..], len: usize, lo
         }
         TcpFound::None => { return tcp_reset_reply(frame, header, loopback); }
     }
+}
+
+// The hardware address that connections wait for: they send their SYN now.
+private fn tcp_arp_input(frame: borrow [const u8; TCP_FRAME_BYTES..]) {
+    let mut cursor: TcpWalkCursor = tcp_due_first();
+    while (true) {
+        match tcp_arp_next(&cursor, frame[ARP_FRAME_SENDER_IP..<ARP_FRAME_SENDER_IP + 4]) {
+            TcpArpNext::None => { return; }
+            TcpArpNext::Found(found) => {
+                let (address, generation) = found;
+                match tcp_connection_try_take(address, generation) {
+                    TcpConnectionTryTakeResult::Missing => {}
+                    TcpConnectionTryTakeResult::Busy => {}
+                    TcpConnectionTryTakeResult::Ready(owner) => {
+                        let conn: &mut TcpConnection = tcp_connection_of(owner);
+                        slice_copy(conn.remote_mac as []u8,
+                            frame[ARP_FRAME_SENDER_MAC..<ARP_FRAME_SENDER_MAC + 6]);
+                        conn.peer_known = true;
+                        conn.retry_at = 0;
+                        conn.retries = 0;
+                        if (conn.state == ConnState::SynSent) { conn.control_unsent = true; }
+                        tcp_connection_release(owner);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// connect(2)'s SYN, for the pump to send. The caller has just made `owner`
+// under its name.
+fn tcp_connection_start(owner: borrow TcpConnectionOwner[p, connection]) {
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    conn.snd_una = tcp_isn_for(tcp_ip_word(conn.local_ip as [const u8; 4..]), conn.local_port,
+                               tcp_ip_word(conn.remote_ip as [const u8; 4..]), conn.remote_port);
+    conn.snd_nxt = conn.snd_una + 1;
+    conn.control_unsent = true;
+    conn.connecting = true;
+    conn.connection_open = true;
+}
+
+private fn tcp_ip_word(ip: borrow [const u8; 4..]) -> u32 {
+    return ((ip[0] as u32) << 24) | ((ip[1] as u32) << 16) | ((ip[2] as u32) << 8) | (ip[3] as u32);
 }
 
 // A SYN for a listener: a connection that answers it, or nothing, when the
@@ -709,6 +762,7 @@ private fn tcp_retry_interval(conn: borrow &mut TcpConnection) -> u64 {
 }
 
 private fn tcp_retry_limit(conn: borrow &mut TcpConnection) -> u8 {
+    if (conn.peer_known == false) { return TCP_ARP_TRIES - 1; }
     if (conn.state == ConnState::SynSent) { return TCP_SYN_RETRIES; }
     if (conn.state == ConnState::SynRcvd) { return TCP_SYN_ACK_RETRIES; }
     if (conn.orphan) { return TCP_ORPHAN_RETRIES; }
@@ -737,7 +791,9 @@ private fn tcp_output(nic_in: sink TcpNic, owner: borrow TcpConnectionOwner[p, c
     let mut probe: bool = false;
     if (conn.retry_at != 0 && now >= conn.retry_at) {
         if (conn.retries >= tcp_retry_limit(conn)) {
-            tcp_connection_end(owner, TcpError::TimedOut);
+            let mut error: TcpError = TcpError::TimedOut;
+            if (conn.peer_known == false) { error = TcpError::Unreachable; }
+            tcp_connection_end(owner, error);
             return nic;
         }
         if (conn.retries < 255) { conn.retries = conn.retries + 1; }
@@ -836,9 +892,18 @@ private fn tcp_resend_first(nic: sink TcpNic, owner: borrow TcpConnectionOwner[p
 
 private fn tcp_send_syn(nic: sink TcpNic, conn: borrow &mut TcpConnection)
         -> TcpNic !{may_block} {
+    if (conn.peer_known == false) { return tcp_send_arp(nic, conn); }
     let mut flags: u8 = TCP_FLAG_SYN;
     if (conn.state == ConnState::SynRcvd) { flags = TCP_FLAG_SYN | TCP_FLAG_ACK; }
     return tcp_send_bare(nic, conn, conn.snd_una, flags);
+}
+
+private fn tcp_send_arp(nic: sink TcpNic, conn: borrow &mut TcpConnection)
+        -> TcpNic !{may_block} {
+    let Place::Full(slot) = tcp_segment_new() else { Place::Empty => { return nic; } };
+    arp_request_write(tcp_segment_of(slot).frame as [u8; TCP_FRAME_BYTES..],
+                      conn.remote_ip as [const u8; 4..]);
+    return tcp_send_segment(nic, false, slot, ARP_FRAME_BYTES);
 }
 
 // A segment without data, in a frame of its own. Without memory for it, it is
@@ -953,8 +1018,14 @@ private fn tcp_header_write(frame: borrow [u8; TCP_FRAME_BYTES..], out: borrow &
     if (options != 0) { payload = 0; }
     let tcp_length: usize = 20 + options + payload;
     slice_copy(frame[0..<6], out.remote_mac as []const u8);
-    let mut frame_mac: TcpMacAddress = boot_once_get(&our_mac);
-    slice_copy(frame[6..<12], frame_mac.bytes as []u8);
+    // A machine without a network has no address of its own (Linux's lo has
+    // zeros).
+    if (out.loopback) {
+        for index: usize in 6..<12 { frame[index] = 0; }
+    } else {
+        let mut frame_mac: TcpMacAddress = boot_once_get(&our_mac);
+        slice_copy(frame[6..<12], frame_mac.bytes as []u8);
+    }
     let eth_hdr: &mut EthHdr = frame as &mut EthHdr;
     eth_hdr.ethertype = ETHERTYPE_IPV4;
     let ip = frame[14..<34];

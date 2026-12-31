@@ -291,6 +291,9 @@ socket-probe: a port and an address have one socket, EADDRINUSE for the next; SO
 socket-probe: listen gives a socket a port, a second one a backlog, and a close gives the port back
 socket-probe: an IPv6 socket has IPv4's port too, unless IPV6_V6ONLY is set before bind
 socket-probe: getsockopt gives the type, the domain, the protocol, no error and the options set, ENOPROTOOPT for one it does not know
+socket-probe: connect reaches a listener of the same process; data, shutdown and close cross, and a listener's close resets who waits
+socket-probe: connect is ECONNREFUSED where nobody listens, and the socket may try again
+socket-probe: a connect that does not wait is EINPROGRESS; poll and SO_ERROR tell how it ended, and a full connection is EAGAIN
 3000
 y
 y

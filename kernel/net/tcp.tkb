@@ -127,7 +127,13 @@ struct TcpConnection {
     remote_ip: [u8; 4];
     local_port: u16;
     remote_port: u16;
+    // Of a peer that we connect to, asked for by ARP: peer_known says that it
+    // has come. Written under the lock.
     remote_mac: [u8; 6];
+    peer_known: bool;
+    // GitHub issue #2379: a connect(2) that has not reported its outcome yet
+    // (Linux's SS_CONNECTING).
+    connecting: bool;
     // This connection's own pool address, by which a reference to it is named.
     self_address: usize;
 
@@ -213,6 +219,8 @@ struct TcpRecord {
     // TCP_ENDED once the connection is Closed and TCP_FREED once it is freed:
     // written by the holder as it lets go.
     private ended: AtomicWord;
+    // It waits for the answer to an ARP request for its peer: the same.
+    private peer_asked: AtomicWord;
 
     // A connection that came through a listener names it until accept takes
     // it: the holder puts a 0 here then. `completed` is 0 until its handshake
@@ -866,6 +874,7 @@ private fn tcp_connection_open_slot(pool: &RegionPool(TcpRecord) @ conns,
     slice_copy(conn.local_ip as []u8, name.local_ip as []u8);
     slice_copy(conn.remote_ip as []u8, name.remote_ip as []u8);
     slice_copy(conn.remote_mac as []u8, name.remote_mac as []u8);
+    conn.peer_known = conn.loopback || name.state != ConnState::SynSent;
     conn.local_port = name.local_port;
     conn.remote_port = name.remote_port;
     // Until the peer says what it takes: RFC 9293 3.7.1.
@@ -1046,6 +1055,7 @@ fn tcp_connection_release_due(owner: sink TcpConnectionOwner[p, connection]) -> 
     atomic_word_store(&record.ready_state, after);
     let conn: &mut TcpConnection = &record.conn;
     if (conn.state == ConnState::Closed) { atomic_word_store(&record.ended, TCP_ENDED); }
+    atomic_word_store(&record.peer_asked, (conn.peer_known == false) as usize);
     // Whoever polls while there is no room has the peer asked for its window
     // when no acknowledgement will bring it, as a writer that sleeps does.
     if ((conn.state == ConnState::Established || conn.state == ConnState::CloseWait) &&
@@ -1343,6 +1353,31 @@ fn tcp_find(local_ip: borrow [const u8; 4..], local_port: u16,
     }
     if (listener == 0) { return TcpFound::None; }
     return TcpFound::Listener((listener, listener_generation));
+}
+
+// Where an ARP answer from `ip` is waited for, from `cursor` on.
+must_use variant TcpArpNext { None; Found((usize, usize)); }
+
+fn tcp_arp_next(cursor: borrow &mut TcpWalkCursor, ip: borrow [const u8; 4..])
+        -> TcpArpNext {
+    while (true) {
+        match tcp_walk_next(cursor) {
+            TcpWalk::End => { return TcpArpNext::None; }
+            TcpWalk::Gone => {}
+            TcpWalk::At(pin) => {
+                let record: &TcpRecord = region_pin_record(pin);
+                let waits: bool = atomic_word_load(&record.peer_asked) != 0 &&
+                    atomic_word_load(&record.ended) != TCP_FREED &&
+                    slice_eq(record.remote_ip as []const u8, ip[0..<4]);
+                tcp_connection_unpin(pin);
+                if (waits) {
+                    return TcpArpNext::Found((region_handle_address(cursor.at),
+                                              region_handle_generation(cursor.at)));
+                }
+            }
+        }
+    }
+    return TcpArpNext::None;
 }
 
 // Does TCP still have a connection from this port? Linux's bind refuses such a

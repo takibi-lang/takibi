@@ -19,6 +19,7 @@
 //
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
+use "kernel/lib/atomic_word.tkb";
 use "kernel/net/netconfig.tkb";
 
 struct NetworkCapabilityStore {
@@ -27,6 +28,10 @@ struct NetworkCapabilityStore {
 }
 
 private let mut network_capability_store: NetworkCapabilityStore;
+
+// Has this machine a network? The capability itself may be out for a while.
+private let mut network_installed: AtomicWord;
+fn network_present() -> bool { return atomic_word_load(&network_installed) != 0; }
 // GitHub issue #1416: the capability is indexed by its device; the store
 // holds whichever device's one capability was installed.
 // GitHub issue #451: a linear STRUCT, not an erased view any more.
@@ -103,6 +108,7 @@ fn network_capability_install(ready: sink NetRxCanAcquire[net])
         Place::Empty => {
             network_capability_unlock(
                 guard, &network_capability_store.mutex);
+            atomic_word_store(&network_installed, 1);
             return NetworkCapabilityInstallResult::Installed;
         }
         Place::Full(stale) => {

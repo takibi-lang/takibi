@@ -1715,6 +1715,8 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
 // table refused before GitHub issue #581.
 fn workload_peer_socket_served(is_write: bool) {
     if (cpu_id() != SECONDARY_CORE_ID) { return; }
+    // The socket probe talks to itself before there is an httpd (#2379).
+    if (atomic_word_load(&workload_busy_pair.peer_daemon_handoff_reported) == 0) { return; }
     let guard = process_run_lock();
     if (is_write) {
         atomic_word_store(&workload_busy_pair.peer_socket_write, 1);
@@ -1742,6 +1744,7 @@ fn workload_peer_socket_served(is_write: bool) {
 // both have been seen on the secondary, after the read-and-write line.
 fn workload_peer_socket_teardown(is_shutdown: bool) {
     if (cpu_id() != SECONDARY_CORE_ID) { return; }
+    if (atomic_word_load(&workload_busy_pair.peer_daemon_handoff_reported) == 0) { return; }
     let guard = process_run_lock();
     if (is_shutdown) {
         atomic_word_store(&workload_busy_pair.peer_socket_shut_down, 1);

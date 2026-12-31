@@ -124,8 +124,8 @@ enum UnifiedFdKind: u8 {
     Terminal;
     OpenFile;
     Directory;
-    Listener;
-    Connection;
+    // Any socket; what it does now is its SocketState (GitHub issue #2380).
+    Socket;
     // GitHub issue #1042: the two ends of a pipe (kernel/kernel/pipe.tkb).
     PipeRead;
     PipeWrite;
@@ -136,7 +136,9 @@ enum UnifiedFdKind: u8 {
     // GitHub issue #1563: /dev/fb0, on a machine that has a framebuffer.
     Framebuffer;
 }
-enum UnifiedListenerState: u8 { Closed; Created; Bound; Listening; }
+// GitHub issue #2380: a socket that connect made, or accept, is Connected, and
+// TCP says how far it is; the others are Linux's TCP_CLOSE and TCP_LISTEN.
+enum SocketState: u8 { None; Created; Bound; Listening; Connected; }
 // GitHub issue #393: one descriptor. What used to be four parallel arrays
 // indexed in lockstep by fd is one record per descriptor, for the same
 // reason issue #305 gave for SharedObject -- the arrays could disagree and
@@ -945,10 +947,10 @@ struct SharedObject {
     inode: usize;
     readable: bool;
     writable: bool;
-    listener_state: UnifiedListenerState;
+    socket_state: SocketState;
     // GitHub issue #2170: a socket's own name, zero until it has one. A
     // connection has its listener's. Port 0 is no name. Written, with
-    // listener_state, under the refcount lock once a descriptor names the
+    // socket_state, under the refcount lock once a descriptor names the
     // object, so that no two sockets take one port (socket_port_mask).
     port: u16;
     local_ip: [u8; 4];
@@ -957,6 +959,9 @@ struct SharedObject {
     ipv6: bool;
     ipv6_only: bool;
     reuse_address: bool;
+    // GitHub issue #2379: connect chose the port, and gives it back when it
+    // fails.
+    port_lent: bool;
     // The TCP record (kernel/net/tcp.tkb) of a connection, or of a listener
     // that listens, as the (address, generation) that its pool minted; zero
     // for none. The pool checks the pair on every use, so one that names a
@@ -993,7 +998,7 @@ struct SharedObject {
     // a listener through fork, and on two CPUs their calls would otherwise
     // interleave on port, state and the pending handshake above, which
     // core 0's non-preemptible dispatch used to serialize for free.
-    private listener_busy: usize guarded_by(object_refcount_lock);
+    private socket_busy: usize guarded_by(object_refcount_lock);
 }
 private let mut object_pool: RegionPool(SharedObject);
 
@@ -1245,7 +1250,7 @@ private fn object_refcount_give(guard: sink GuardedFieldGuard[&object_refcount_l
     unsafe { preempt_lock_lower(); }
 }
 
-// The field declarations bind refs and listener_busy to object_refcount_lock.
+// The field declarations bind refs and socket_busy to object_refcount_lock.
 // guarded_ref enforces that identity even in this declaring file. Whole-record
 // copies and typed bulk accesses cannot bypass it. The guard's mint and lock
 // implementation remain trusted; pool authority keeps the object live.
@@ -1405,7 +1410,7 @@ private fn unified_object_pool_drain() {
 must_use variant UnifiedFdResult { Invalid; Ok; }
 // GitHub issue #295: a narrower result for the object-creating entry points
 // below (unified_file_open/unified_directory_open/unified_terminal_stdio_open/
-// unified_listener_create/unified_connection_create) whose only source of
+// unified_socket_create/unified_socket_accepted) whose only source of
 // failure beyond a bad argument is UnifiedObjectResult::Full -- the shared
 // object pool being exhausted. Kept distinct from UnifiedFdResult
 // (used by ~40 other call sites with no such distinction to make) so this
@@ -2015,7 +2020,7 @@ fn unified_fd_kind(process: usize, fd: usize) -> UnifiedFdKind {
 //
 // insert_zeroed, not insert: a zeroed SharedObject is the empty record
 // this function used to write field by field -- UnifiedFdKind::Empty and
-// UnifiedListenerState::Closed are both declaration-order tag zero, and
+// SocketState::None are both declaration-order tag zero, and
 // every other field starts at 0/false. Only the two that differ from
 // zero for a fresh object are written below.
 fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult {
@@ -2026,8 +2031,7 @@ private fn unified_object_alloc_blocking(kind: UnifiedFdKind, nonblocking: bool)
         -> UnifiedObjectResult {
     let mut flags: u32 = match kind {
         UnifiedFdKind::Terminal => { FD_STATUS_RDWR }
-        UnifiedFdKind::Listener => { FD_STATUS_RDWR }
-        UnifiedFdKind::Connection => { FD_STATUS_RDWR }
+        UnifiedFdKind::Socket => { FD_STATUS_RDWR }
         UnifiedFdKind::PipeWrite => { FD_STATUS_WRONLY }
         UnifiedFdKind::PipeRead => { 0 }
         UnifiedFdKind::OpenFile => { fd_status_largefile() }
@@ -2073,7 +2077,7 @@ private fn unified_object_alloc_with_status(kind: UnifiedFdKind, flags: u32)
 }
 
 // A fresh, zeroed object of `kind`, made Live. Zeroed is the empty record:
-// UnifiedFdKind::Empty and UnifiedListenerState::Closed are tag zero.
+// UnifiedFdKind::Empty and SocketState::None are tag zero.
 private fn unified_object_publish(pool: &RegionPool(SharedObject) @ objects,
                                   kind: UnifiedFdKind, flags: u32,
                                   fresh: sink RegionSlot(SharedObject)[objects, k])
@@ -2276,19 +2280,18 @@ fn unified_process_fd_limit_configure(process: usize, soft: usize, hard: usize)
     }
 }
 
-fn unified_socket_lookup(process: usize, fd: usize,
-                         kind: UnifiedFdKind) -> UnifiedSocketResult {
+fn unified_socket_lookup(process: usize, fd: usize) -> UnifiedSocketResult {
     let mut entry: FdEntry = fd_entry_read(process, fd);
     let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
-    if (kind != UnifiedFdKind::Empty && fd_entry_object_kind(entry) == kind) {
+    if (fd_entry_object_kind(entry) == UnifiedFdKind::Socket) {
         return UnifiedSocketResult::Found(handle);
     }
     return UnifiedSocketResult::Missing;
 }
 
-fn unified_listener_create(place: sink FdPlace[number], nonblocking: bool, ipv6: bool)
+fn unified_socket_create(place: sink FdPlace[number], nonblocking: bool, ipv6: bool)
         -> UnifiedOpenResult {
-    match unified_object_alloc_blocking(UnifiedFdKind::Listener, nonblocking) {
+    match unified_object_alloc_blocking(UnifiedFdKind::Socket, nonblocking) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -2297,7 +2300,7 @@ fn unified_listener_create(place: sink FdPlace[number], nonblocking: bool, ipv6:
                 RegionPinned(SharedObject)::Stale => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
             };
             let object: &mut SharedObject = region_pin_record(object_pin);
-            object.listener_state = UnifiedListenerState::Created;
+            object.socket_state = SocketState::Created;
             let mut unnamed: SocketName = { 0, {0, 0, 0, 0}, ipv6, false };
             socket_name_set(object, unnamed);
             object.reuse_address = false;
@@ -2326,12 +2329,12 @@ fn unified_listener_create(place: sink FdPlace[number], nonblocking: bool, ipv6:
     }
 }
 
-fn unified_connection_create(place: sink FdPlace[number],
+fn unified_socket_accepted(place: sink FdPlace[number],
                              transport_slot: usize,
                              transport_generation: usize, nonblocking: bool,
                              name: SocketName, reuse_address: bool)
         -> UnifiedOpenResult {
-    match unified_object_alloc_blocking(UnifiedFdKind::Connection, nonblocking) {
+    match unified_object_alloc_blocking(UnifiedFdKind::Socket, nonblocking) {
         UnifiedObjectResult::Invalid => { unified_fd_place_cancel(place); return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { unified_fd_place_cancel(place); return UnifiedOpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -2342,7 +2345,7 @@ fn unified_connection_create(place: sink FdPlace[number],
             let object: &mut SharedObject = region_pin_record(object_pin);
             object.transport_slot = transport_slot;
             object.transport_generation = transport_generation;
-            object.listener_state = UnifiedListenerState::Closed;
+            object.socket_state = SocketState::Connected;
             socket_name_set(object, name);
             object.reuse_address = reuse_address;
             match unified_fd_install(place, handle.slot, handle.generation) {
@@ -2633,48 +2636,48 @@ fn unified_object_references(handle: UnifiedObjectHandle) -> usize {
 // GitHub issue #598: one call at a time on a listener. Linear, so every
 // path out of the call that claimed it gives it back; held only for the
 // length of one syscall, never across a Block.
-linear struct ListenerClaim[object: usize] {
+linear struct SocketClaim[object: usize] {
     private address: usize;
     private generation: usize;
 }
 
-must_use variant ListenerClaimResult {
+must_use variant SocketClaimResult {
     Missing;
     Busy;
-    Claimed(exists object: usize. ListenerClaim[object]);
+    Claimed(exists object: usize. SocketClaim[object]);
 }
 
-private fn listener_claim_new(address: usize, generation: usize @ object)
-        -> ListenerClaim[object] {
-    let mut claim: ListenerClaim[object] = { address, generation };
+private fn socket_claim_new(address: usize, generation: usize @ object)
+        -> SocketClaim[object] {
+    let mut claim: SocketClaim[object] = { address, generation };
     return claim;
 }
 
-fn unified_listener_claim(handle: UnifiedObjectHandle) -> ListenerClaimResult {
+fn unified_socket_claim(handle: UnifiedObjectHandle) -> SocketClaimResult {
     if (unified_object_matches(handle) == false) {
-        return ListenerClaimResult::Missing;
+        return SocketClaimResult::Missing;
     }
-    if (unified_object_kind(handle) != UnifiedFdKind::Listener) {
-        return ListenerClaimResult::Missing;
+    if (unified_object_kind(handle) != UnifiedFdKind::Socket) {
+        return SocketClaimResult::Missing;
     }
     let guard = object_refcount_take();
     let RegionPinned(SharedObject)::Pinned(held_object_pin) =
             object_pin_handle(&object_pool, handle) else {
-        RegionPinned(SharedObject)::Stale => { object_refcount_give(guard); return ListenerClaimResult::Missing; }
+        RegionPinned(SharedObject)::Stale => { object_refcount_give(guard); return SocketClaimResult::Missing; }
     };
     let held_object: &mut SharedObject = region_pin_record(held_object_pin);
-    let busy = guarded_ref(guard, held_object.listener_busy);
+    let busy = guarded_ref(guard, held_object.socket_busy);
     if (busy != 0) {
         object_refcount_give(guard);
-        { let __held_object_result: ListenerClaimResult = ListenerClaimResult::Busy; object_unpin(held_object_pin); return __held_object_result; }
+        { let __held_object_result: SocketClaimResult = SocketClaimResult::Busy; object_unpin(held_object_pin); return __held_object_result; }
     }
-    guarded_ref(guard, held_object.listener_busy) = 1;
+    guarded_ref(guard, held_object.socket_busy) = 1;
     object_refcount_give(guard);
-    { let __held_object_result: ListenerClaimResult = ListenerClaimResult::Claimed(
-        listener_claim_new(handle.slot, handle.generation)); object_unpin(held_object_pin); return __held_object_result; }
+    { let __held_object_result: SocketClaimResult = SocketClaimResult::Claimed(
+        socket_claim_new(handle.slot, handle.generation)); object_unpin(held_object_pin); return __held_object_result; }
 }
 
-fn unified_listener_release(claim: sink ListenerClaim[object]) {
+fn unified_socket_release(claim: sink SocketClaim[object]) {
     let mut handle: UnifiedObjectHandle =
         unified_object_handle_new(claim.address, claim.generation);
     if (unified_object_matches(handle) == false) { return; }
@@ -2684,24 +2687,24 @@ fn unified_listener_release(claim: sink ListenerClaim[object]) {
         RegionPinned(SharedObject)::Stale => { object_refcount_give(guard); return; }
     };
     let held_object: &mut SharedObject = region_pin_record(held_object_pin);
-    guarded_ref(guard, held_object.listener_busy) = 0;
+    guarded_ref(guard, held_object.socket_busy) = 0;
     object_refcount_give(guard);
     object_unpin(held_object_pin);
 }
 
-fn unified_listener_state(handle: UnifiedObjectHandle) -> UnifiedListenerState {
+fn unified_socket_state(handle: UnifiedObjectHandle) -> SocketState {
     if (unified_object_matches(handle)) {
         let RegionPinned(SharedObject)::Pinned(object_pin) =
                 object_pin_handle(&object_pool, handle) else {
-            RegionPinned(SharedObject)::Stale => { return UnifiedListenerState::Closed; }
+            RegionPinned(SharedObject)::Stale => { return SocketState::None; }
         };
         let object: &mut SharedObject = region_pin_record(object_pin);
-        if (object.kind == UnifiedFdKind::Listener) {
-            { let __object_result: UnifiedListenerState = object.listener_state; object_unpin(object_pin); return __object_result; }
+        if (object.kind == UnifiedFdKind::Socket) {
+            { let __object_result: SocketState = object.socket_state; object_unpin(object_pin); return __object_result; }
         }
         object_unpin(object_pin);
     }
-    return UnifiedListenerState::Closed;
+    return SocketState::None;
 }
 
 // GitHub issue #2170: the name of a socket, and with it the ports in use.
@@ -2777,12 +2780,11 @@ private fn socket_port_mask(guard: borrow GuardedFieldGuard[&object_refcount_loc
                         let port: usize = object.port as usize;
                         let bit: u64 = (port as u64) - (first as u64);
                         if (bit < 64 &&
-                            (object.kind == UnifiedFdKind::Listener ||
-                             object.kind == UnifiedFdKind::Connection) &&
+                            object.kind == UnifiedFdKind::Socket &&
                             region_handle_address(handle) != own &&
                             port != 0 && port >= first &&
                             (reuse && object.reuse_address &&
-                             object.listener_state != UnifiedListenerState::Listening) == false &&
+                             object.socket_state != SocketState::Listening) == false &&
                             socket_names_meet(socket_name_of(object), name)) {
                             mask = mask | ((1 as u64) << bit);
                         }
@@ -2821,15 +2823,15 @@ enum UnifiedNameResult: u8 { Ok; Invalid; InUse; }
 
 // bind(2): `name` to a socket that has none. Port 0 asks for any, looked for
 // from `start` on.
-fn unified_listener_bind(handle: UnifiedObjectHandle, name: SocketName, start: usize)
+fn unified_socket_bind(handle: UnifiedObjectHandle, name: SocketName, start: usize)
         -> UnifiedNameResult {
     let guard = object_refcount_take();
-    let answer: UnifiedNameResult = listener_bind_locked(guard, handle, name, start);
+    let answer: UnifiedNameResult = socket_bind_locked(guard, handle, name, start);
     object_refcount_give(guard);
     return answer;
 }
 
-private fn listener_bind_locked(guard: borrow GuardedFieldGuard[&object_refcount_lock],
+private fn socket_bind_locked(guard: borrow GuardedFieldGuard[&object_refcount_lock],
                                 handle: UnifiedObjectHandle, name: SocketName, start: usize)
         -> UnifiedNameResult {
     let RegionPinned(SharedObject)::Pinned(pin) = object_pin_handle(&object_pool, handle) else {
@@ -2837,8 +2839,8 @@ private fn listener_bind_locked(guard: borrow GuardedFieldGuard[&object_refcount
     };
     let object: &mut SharedObject = region_pin_record(pin);
     let mut answer: UnifiedNameResult = UnifiedNameResult::Invalid;
-    if (object.kind == UnifiedFdKind::Listener &&
-        object.listener_state == UnifiedListenerState::Created) {
+    if (object.kind == UnifiedFdKind::Socket &&
+        object.socket_state == SocketState::Created) {
         let mut taken: SocketName = name;
         taken.ipv6 = object.ipv6;
         taken.ipv6_only = object.ipv6_only;
@@ -2853,7 +2855,7 @@ private fn listener_bind_locked(guard: borrow GuardedFieldGuard[&object_refcount
         }
         if (answer == UnifiedNameResult::Ok) {
             socket_name_set(object, taken);
-            object.listener_state = UnifiedListenerState::Bound;
+            object.socket_state = SocketState::Bound;
         }
     }
     object_unpin(pin);
@@ -2863,23 +2865,23 @@ private fn listener_bind_locked(guard: borrow GuardedFieldGuard[&object_refcount
 // listen(2): a socket with no name gets a port, looked for from `start` on.
 // The port is asked for again, since sockets that share it may not both
 // listen. One that listens already takes the new backlog.
-fn unified_listener_listen(handle: UnifiedObjectHandle, start: usize)
+fn unified_socket_listen(handle: UnifiedObjectHandle, start: usize)
         -> UnifiedNameResult {
     let mut any: SocketName = { 0, {0, 0, 0, 0}, false, false };
     let guard = object_refcount_take();
-    let mut answer: UnifiedNameResult = listener_bind_locked(guard, handle, any, start);
+    let mut answer: UnifiedNameResult = socket_bind_locked(guard, handle, any, start);
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => {}
         RegionPinned(SharedObject)::Pinned(pin) => {
             let object: &mut SharedObject = region_pin_record(pin);
-            if (object.kind == UnifiedFdKind::Listener) {
-                if (object.listener_state == UnifiedListenerState::Listening) {
+            if (object.kind == UnifiedFdKind::Socket) {
+                if (object.socket_state == SocketState::Listening) {
                     answer = UnifiedNameResult::Ok;
-                } else if (object.listener_state == UnifiedListenerState::Bound) {
+                } else if (object.socket_state == SocketState::Bound) {
                     answer = UnifiedNameResult::InUse;
                     if ((socket_port_mask(guard, handle.slot, object.port as usize,
                             socket_name_of(object), object.reuse_address) & 1) == 0) {
-                        object.listener_state = UnifiedListenerState::Listening;
+                        object.socket_state = SocketState::Listening;
                         answer = UnifiedNameResult::Ok;
                     }
                 }
@@ -2894,7 +2896,7 @@ fn unified_listener_listen(handle: UnifiedObjectHandle, start: usize)
 // The options and the state that getsockopt reports.
 struct SocketView {
     name: SocketName;
-    listening: bool;
+    state: SocketState;
     reuse_address: bool;
 }
 
@@ -2907,11 +2909,10 @@ fn unified_socket_view(handle: UnifiedObjectHandle) -> SocketViewResult {
         RegionPinned(SharedObject)::Stale => {}
         RegionPinned(SharedObject)::Pinned(pin) => {
             let object: &mut SharedObject = region_pin_record(pin);
-            if (object.kind == UnifiedFdKind::Listener || object.kind == UnifiedFdKind::Connection) {
+            if (object.kind == UnifiedFdKind::Socket) {
                 let mut facts: SocketView = {
                     socket_name_of(object),
-                    object.kind == UnifiedFdKind::Listener &&
-                        object.listener_state == UnifiedListenerState::Listening,
+                    object.socket_state,
                     object.reuse_address };
                 answer = SocketViewResult::Found(facts);
             }
@@ -2953,10 +2954,57 @@ fn unified_socket_option_set(handle: UnifiedObjectHandle, option: SocketOption, 
     return answer;
 }
 
-// Gives a listener that listens its TCP record. False when the last descriptor
-// went meanwhile, or it listens no more: the record is still the caller's.
-fn unified_listener_transport_set(handle: UnifiedObjectHandle, slot: usize, generation: usize)
-        -> bool {
+// GitHub issue #2379: a name for a socket that is to connect: its own, or
+// `name` with any port, looked for from `start` on.
+fn unified_socket_connect_name(handle: UnifiedObjectHandle, name: SocketName, start: usize)
+        -> UnifiedNameResult {
+    let guard = object_refcount_take();
+    let mut answer: UnifiedNameResult = socket_bind_locked(guard, handle, name, start);
+    match object_pin_handle(&object_pool, handle) {
+        RegionPinned(SharedObject)::Stale => {}
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            if (answer == UnifiedNameResult::Ok) { object.port_lent = true; }
+            else if (object.socket_state == SocketState::Bound) { answer = UnifiedNameResult::Ok; }
+            object_unpin(pin);
+        }
+    }
+    object_refcount_give(guard);
+    return answer;
+}
+
+// A connection that did not come about: the socket is as it was before
+// connect, unless another thread has done this already.
+fn unified_socket_disconnect(handle: UnifiedObjectHandle, slot: usize, generation: usize) {
+    let guard = object_refcount_take();
+    match object_pin_handle(&object_pool, handle) {
+        RegionPinned(SharedObject)::Stale => {}
+        RegionPinned(SharedObject)::Pinned(pin) => {
+            let object: &mut SharedObject = region_pin_record(pin);
+            if (object.socket_state == SocketState::Connected && object.transport_slot == slot &&
+                object.transport_generation == generation) {
+                tcp_connection_close_ask(slot, generation);
+                object.transport_slot = 0;
+                object.transport_generation = 0;
+                object.socket_state = SocketState::Bound;
+                if (object.port_lent) {
+                    let mut none: SocketName = { 0, {0, 0, 0, 0}, object.ipv6, object.ipv6_only };
+                    socket_name_set(object, none);
+                    object.socket_state = SocketState::Created;
+                    object.port_lent = false;
+                }
+            }
+            object_unpin(pin);
+        }
+    }
+    object_refcount_give(guard);
+}
+
+// Gives a socket its TCP record: one that listens, or a bound one, which is
+// Connected from now on. False when the last descriptor went meanwhile, or the
+// socket is no more what it was: the record is still the caller's.
+fn unified_socket_transport_set(handle: UnifiedObjectHandle, slot: usize, generation: usize,
+                                from: SocketState) -> bool {
     let guard = object_refcount_take();
     let mut stored: bool = false;
     match object_pin_handle(&object_pool, handle) {
@@ -2964,9 +3012,10 @@ fn unified_listener_transport_set(handle: UnifiedObjectHandle, slot: usize, gene
         RegionPinned(SharedObject)::Pinned(pin) => {
             let object: &mut SharedObject = region_pin_record(pin);
             let refs = guarded_ref(guard, object.refs);
-            stored = refs != 0 && object.kind == UnifiedFdKind::Listener &&
-                object.listener_state == UnifiedListenerState::Listening && object.transport_slot == 0;
+            stored = refs != 0 && object.kind == UnifiedFdKind::Socket &&
+                object.socket_state == from && object.transport_slot == 0;
             if (stored) {
+                if (from == SocketState::Bound) { object.socket_state = SocketState::Connected; }
                 object.transport_slot = slot;
                 object.transport_generation = generation;
             }
@@ -2985,9 +3034,9 @@ fn unified_listener_stop(handle: UnifiedObjectHandle) {
         RegionPinned(SharedObject)::Stale => {}
         RegionPinned(SharedObject)::Pinned(pin) => {
             let object: &mut SharedObject = region_pin_record(pin);
-            if (object.kind == UnifiedFdKind::Listener &&
-                object.listener_state == UnifiedListenerState::Listening) {
-                object.listener_state = UnifiedListenerState::Bound;
+            if (object.kind == UnifiedFdKind::Socket &&
+                object.socket_state == SocketState::Listening) {
+                object.socket_state = SocketState::Bound;
                 if (object.transport_slot != 0) {
                     tcp_connection_close_ask(object.transport_slot, object.transport_generation);
                 }
@@ -3002,12 +3051,12 @@ fn unified_listener_stop(handle: UnifiedObjectHandle) {
 
 // A socket's TCP record, (0, 0) for none: both words under one pin of the exact
 // descriptor object.
-fn unified_connection_key(handle: UnifiedObjectHandle) -> (usize, usize) {
+fn unified_socket_transport(handle: UnifiedObjectHandle) -> (usize, usize) {
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => { return (0, 0); }
         RegionPinned(SharedObject)::Pinned(object_pin) => {
             let object: &mut SharedObject = region_pin_record(object_pin);
-            if (object.kind == UnifiedFdKind::Connection || object.kind == UnifiedFdKind::Listener) {
+            if (object.kind == UnifiedFdKind::Socket) {
                 let result = (object.transport_slot, object.transport_generation);
                 object_unpin(object_pin);
                 return result;
@@ -3767,9 +3816,9 @@ fn unified_fd_table_probe() -> bool {
     let file_installed: bool = unified_fd_probe_install(
         3, unified_object_alloc_first(UnifiedFdKind::OpenFile));
     let listener_installed: bool = unified_fd_probe_install(
-        4, unified_object_alloc_first(UnifiedFdKind::Listener));
+        4, unified_object_alloc_first(UnifiedFdKind::Socket));
     let connection_installed: bool = unified_fd_probe_install(
-        5, unified_object_alloc_first(UnifiedFdKind::Connection));
+        5, unified_object_alloc_first(UnifiedFdKind::Socket));
     if (file_installed == false || listener_installed == false ||
         connection_installed == false) {
         scheduled_process_probe_slot_release(child_slot);
