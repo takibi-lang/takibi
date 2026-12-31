@@ -652,6 +652,37 @@ private fn tcp_serve_due(nic_in: sink TcpNic, wire: bool) -> (TcpNic, usize) !{m
     return (nic, served);
 }
 
+// For the page count at the end of the boot fixtures: closed connections that
+// only wait out TCP_LINGER_MS end now. How much of the minute the rest of the
+// boot takes depends on the host. One that waits for anything else stays, so a
+// leak still shows.
+#[test_only]
+fn tcp_lingering_end() !{may_block} {
+    let mut cursor: TcpWalkCursor = tcp_due_first();
+    let mut more: bool = true;
+    while (more) {
+        match tcp_due_next(&cursor, ~(0 as u64), 0) {
+            TcpDueNext::None(soonest) => { more = false; }
+            TcpDueNext::Found(found) => {
+                let (address, generation, soonest) = found;
+                match tcp_connection_take(address, generation) {
+                    TcpConnectionTakeResult::Missing => {}
+                    TcpConnectionTakeResult::Ready(owner) => {
+                        let conn: &mut TcpConnection = tcp_connection_of(owner);
+                        if (conn.orphan && conn.connection_open == false &&
+                            (conn.state == ConnState::FinWait2 || conn.state == ConnState::TimeWait)) {
+                            tcp_connection_end(owner, TcpError::None);
+                            tcp_connection_free(owner);
+                        } else {
+                            tcp_connection_put(owner);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fn tcp_serve(nic_in: sink TcpNic, owner: sink TcpConnectionOwner[p, connection])
         -> (TcpNic, u64) !{may_block} {
     let mut nic: TcpNic = nic_in;
