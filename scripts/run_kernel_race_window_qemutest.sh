@@ -22,7 +22,14 @@ trap 'takibi_status=$?; echo "[$(basename "$0")] aborted at line $LINENO with ex
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WINDOW="${KERNEL_QEMU_RACE_WINDOW:?KERNEL_QEMU_RACE_WINDOW names the window}"
-SIGNATURE="${KERNEL_QEMU_RACE_WINDOW_SIGNATURE:?KERNEL_QEMU_RACE_WINDOW_SIGNATURE names the reverted signature}"
+# skip: no reverted kernel here, because the build refuses the defect on every
+# land; the weekly lane boots it (#2868).
+REVERTED="${KERNEL_QEMU_RACE_WINDOW_REVERTED:-run}"
+SIGNATURE="${KERNEL_QEMU_RACE_WINDOW_SIGNATURE:-}"
+if [ "$REVERTED" != skip ] && [ -z "$SIGNATURE" ]; then
+    echo "FAIL kernel/qemu race-window $WINDOW: KERNEL_QEMU_RACE_WINDOW_SIGNATURE names the reverted signature" >&2
+    exit 1
+fi
 ARTIFACT_DIR="${KERNEL_QEMU_RACE_WINDOW_ARTIFACT_DIR:-${TAKIBI_LANE_ARTIFACT_ROOT:-$REPO_ROOT/_build}/kernel-race-window-qemu}"
 ROOT="$ARTIFACT_DIR/$WINDOW"
 LABEL="kernel/qemu race-window $WINDOW"

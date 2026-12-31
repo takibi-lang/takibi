@@ -50,12 +50,12 @@ private region let mut ring_dma: [VirtqDesc; 4] align(4096);
 // Array of Odd structs -- each element must be 16-byte aligned thanks to tail padding.
 private region let mut odds: [Odd; 4];
 
-fn print_aligned(label: *u8, addr: usize, mask: usize) {
+fn print_aligned(label: []const u8, addr: usize, mask: usize) {
     uart_puts(label);
     if ((addr & mask) == 0) {
-        uart_puts("aligned\r\n");
+        uart_puts(bs"aligned\r\n");
     } else {
-        uart_puts("NOT aligned\r\n");
+        uart_puts(bs"NOT aligned\r\n");
     }
 }
 
@@ -67,14 +67,14 @@ fn test_struct_align() {
     let RegionBytes::Assumed(vector_raw) = region_into_bytes(vector) else {};
     let gaddr: usize = region_bytes_address(vector_raw);
     region_release(vector_raw);
-    print_aligned("global Vec4:     ", gaddr, 15);
+    print_aligned(bs"global Vec4:     ", gaddr, 15);
 
     // Local struct variable
     let mut v: Vec4;
     zero_fill(&v);
     v.x = 1;
     let vaddr: usize = (&v) as usize;
-    print_aligned("local  Vec4:     ", vaddr, 15);
+    print_aligned(bs"local  Vec4:     ", vaddr, 15);
 
     // Global array of aligned struct -- alignment propagated from element type
     let RegionOf(VirtqDesc)::Taken(plain) = region_of(ring) else {
@@ -83,7 +83,7 @@ fn test_struct_align() {
     let RegionBytes::Assumed(plain_raw) = region_into_bytes(plain) else {};
     let raddr: usize = region_bytes_address(plain_raw);
     region_release(plain_raw);
-    print_aligned("global ring:     ", raddr, 15);
+    print_aligned(bs"global ring:     ", raddr, 15);
 
     // Page-aligned ring -- variable-level align(4096) overrides struct-level align(16)
     let RegionOf(VirtqDesc)::Taken(dma) = region_of(ring_dma) else {
@@ -92,7 +92,7 @@ fn test_struct_align() {
     let RegionBytes::Assumed(dma_raw) = region_into_bytes(dma) else {};
     let daddr: usize = region_bytes_address(dma_raw);
     region_release(dma_raw);
-    print_aligned("global ring_dma: ", daddr, 4095);
+    print_aligned(bs"global ring_dma: ", daddr, 4095);
 
     // Tail-padded array: element 0, 1, 2, 3 each 16-byte aligned
     let RegionOf(Odd)::Taken(padded) = region_of(odds) else {
@@ -101,11 +101,11 @@ fn test_struct_align() {
     let RegionBytes::Assumed(padded_raw) = region_into_bytes(padded) else {};
     let p: usize = region_bytes_address(padded_raw);
     region_release(padded_raw);
-    print_aligned("odds[0]:         ", p, 15);
-    print_aligned("odds[1]:         ", p + 16, 15);
-    print_aligned("odds[2]:         ", p + 32, 15);
+    print_aligned(bs"odds[0]:         ", p, 15);
+    print_aligned(bs"odds[1]:         ", p + 16, 15);
+    print_aligned(bs"odds[2]:         ", p + 32, 15);
 
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 // GitHub issue #2282: zero_fill clears the bytes between and after the fields
@@ -118,11 +118,11 @@ noinline fn dirty(v: borrow []u8) {
     for i in 0..<v.len { v[i] = 0x5a; }
 }
 
-noinline fn print_zero(label: *u8, v: borrow []u8) {
+noinline fn print_zero(label: []const u8, v: borrow []u8) {
     let mut sum: usize = 0;
     for i in 0..<v.len { sum = sum + (v[i] as usize); }
     uart_puts(label);
-    if (sum == 0) { uart_puts("zero\r\n"); } else { uart_puts("NOT zero\r\n"); }
+    if (sum == 0) { uart_puts(bs"zero\r\n"); } else { uart_puts(bs"NOT zero\r\n"); }
 }
 
 noinline fn clear_gap(p: borrow uninit &mut Gap) { zero_fill(p); }
@@ -132,35 +132,35 @@ fn test_zero_fill_padding() {
     zero_fill(&gap as []u8);
     dirty(&gap as []u8);
     zero_fill(&gap);
-    print_zero("zero_fill gap:   ", &gap as []u8);
+    print_zero(bs"zero_fill gap:   ", &gap as []u8);
 
     zero_fill(&gap as []u8);
     dirty(&gap as []u8);
     clear_gap(&gap);
-    print_zero("zero_fill out:   ", &gap as []u8);
+    print_zero(bs"zero_fill out:   ", &gap as []u8);
 
     let mut tail: Tail;
     zero_fill(&tail as []u8);
     dirty(&tail as []u8);
     zero_fill(&tail);
-    print_zero("zero_fill tail:  ", &tail as []u8);
+    print_zero(bs"zero_fill tail:  ", &tail as []u8);
 
     let mut wide: Wide;
     zero_fill(&wide as []u8);
     dirty(&wide as []u8);
     zero_fill(&wide);
-    print_zero("zero_fill wide:  ", &wide as []u8);
+    print_zero(bs"zero_fill wide:  ", &wide as []u8);
 
     let mut many: [Gap; 4];
     zero_fill(&many as []u8);
     dirty(&many as []u8);
     zero_fill(many as []Gap);
-    print_zero("zero_fill slice: ", &many as []u8);
+    print_zero(bs"zero_fill slice: ", &many as []u8);
 
     zero_fill(&many as []u8);
     dirty(&many as []u8);
     zero_fill(&many);
-    print_zero("zero_fill array: ", &many as []u8);
+    print_zero(bs"zero_fill array: ", &many as []u8);
 }
 
 fn app_main() {

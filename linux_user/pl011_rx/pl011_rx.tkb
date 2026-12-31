@@ -74,35 +74,35 @@ fn reregister_received(c: u8) !{locks} {
 
 fn registration_checks() {
     uart_rx_deliver(0);
-    check("initial registration discards input", atomic_word_load(&old_callback_calls) == 0 && atomic_word_load(&new_callback_calls) == 0);
+    check(bs"initial registration discards input", atomic_word_load(&old_callback_calls) == 0 && atomic_word_load(&new_callback_calls) == 0);
     uart_set_rx_handler(reregister_received);
     let mut old: UartRxHandler = uart_rx_handler_snapshot();
     uart_set_rx_handler(replacement_received);
     let old_handler = old.call;
     old_handler(0);
-    check("a replaced snapshot can finish", atomic_word_load(&old_callback_calls) == 1);
+    check(bs"a replaced snapshot can finish", atomic_word_load(&old_callback_calls) == 1);
     uart_rx_deliver(0);
-    check("delivery selects the replacement", atomic_word_load(&new_callback_calls) == 1);
+    check(bs"delivery selects the replacement", atomic_word_load(&new_callback_calls) == 1);
 
     uart_set_rx_handler(reregister_received);
     uart_rx_deliver(0);
-    check("a callback registers after guard release", atomic_word_load(&old_callback_calls) == 2);
+    check(bs"a callback registers after guard release", atomic_word_load(&old_callback_calls) == 2);
     uart_rx_deliver(0);
-    check("callback registration selects its successor", atomic_word_load(&new_callback_calls) == 2);
+    check(bs"callback registration selects its successor", atomic_word_load(&new_callback_calls) == 2);
     uart_set_rx_handler(uart_rx_discard);
     uart_rx_deliver(0);
-    check("postboot discard replaces the handler", atomic_word_load(&old_callback_calls) == 2 && atomic_word_load(&new_callback_calls) == 2);
+    check(bs"postboot discard replaces the handler", atomic_word_load(&old_callback_calls) == 2 && atomic_word_load(&new_callback_calls) == 2);
     uart_set_rx_handler(record_received);
 }
 
-fn check(label: *u8, ok: bool) {
+fn check(label: []const u8, ok: bool) {
     if (ok) {
-        uart_puts("ok     ");
+        uart_puts(bs"ok     ");
     } else {
-        uart_puts("FAILED ");
+        uart_puts(bs"FAILED ");
     }
     uart_puts(label);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 private fn load(count: usize) {
@@ -140,37 +140,37 @@ fn main() !{interrupt} {
     // Three bytes: below the 1/8 trigger (4 of 32), the burst #868 stranded.
     load(3);
     let first: bool = drain_once();
-    check("a 3-byte burst is all delivered by one interrupt",
+    check(bs"a 3-byte burst is all delivered by one interrupt",
           first == false && atomic_word_load(&delivered_len) == 3 && atomic_word_load(&fifo_next) == 3);
-    check("the burst arrives in order", delivered_in_order());
+    check(bs"the burst arrives in order", delivered_in_order());
 
     load(1);
     let single: bool = drain_once();
-    check("a single byte is delivered", single == false && atomic_word_load(&delivered_len) == 1);
+    check(bs"a single byte is delivered", single == false && atomic_word_load(&delivered_len) == 1);
 
     load(0);
     let empty: bool = drain_once();
-    check("an empty FIFO delivers nothing", empty == false && atomic_word_load(&delivered_len) == 0);
+    check(bs"an empty FIFO delivers nothing", empty == false && atomic_word_load(&delivered_len) == 0);
 
     // A flood larger than the FIFO: one interrupt takes one FIFO's worth and
     // the rest is left for the next, so IRQ-masked time stays bounded.
     load(40);
     let flood: bool = drain_once();
-    check("one interrupt reads at most the 32-word FIFO depth",
+    check(bs"one interrupt reads at most the 32-word FIFO depth",
           flood == false && atomic_word_load(&delivered_len) == 32 && atomic_word_load(&fifo_next) == 32);
-    check("the flood arrives in order", delivered_in_order());
+    check(bs"the flood arrives in order", delivered_in_order());
 
     // A BREAK word (DR.BE) mid-burst ends the drain and enters the debugger.
     load(5);
     atomic_word_store(&fifo[2], 1 << 10);
     let brk: bool = drain_once();
-    check("a BREAK word stops the drain and reports the debugger",
+    check(bs"a BREAK word stops the drain and reports the debugger",
           brk && atomic_word_load(&delivered_len) == 2 && atomic_word_load(&fifo_next) == 3 && atomic_word_load(&break_cleared) != 0);
 
     // BEMIS latched with the FIFO empty, as the board reports a BREAK.
     load(0);
     atomic_word_store(&break_latched, 1);
     let latched: bool = drain_once();
-    check("a latched BREAK with an empty FIFO reports the debugger",
+    check(bs"a latched BREAK with an empty FIFO reports the debugger",
           latched && atomic_word_load(&break_cleared) != 0 && atomic_word_load(&break_latched) == 0);
 }

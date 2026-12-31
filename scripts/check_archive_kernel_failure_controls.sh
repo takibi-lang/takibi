@@ -41,12 +41,12 @@ grep -q "^commit: " "$one/MANIFEST" && claim || fail "MANIFEST lost the commit"
 # GitHub issue #665: the capture names the lane and the kernel, so a reverted
 # control's designed failure cannot be read as an armed failure.
 root_named="$tmp_dir/failures-named"
-KERNEL_QEMU_LABEL=qemu-race-603-reverted \
-KERNEL_QEMU_ELF=/x/kernel-race-603-reverted.elf \
+KERNEL_QEMU_LABEL=qemu-race-633-reverted \
+KERNEL_QEMU_ELF=/x/kernel-race-633-reverted.elf \
     bash "$archiver" "$src" "$root_named" "named" >/dev/null 2>&1 && claim ||
     fail "archiver exited non-zero with a lane named"
 named="$(find "$root_named" -mindepth 1 -maxdepth 1 -type d | head -1)"
-grep -q "^lane: qemu-race-603-reverted$" "$named/MANIFEST" && claim ||
+grep -q "^lane: qemu-race-633-reverted$" "$named/MANIFEST" && claim ||
     fail "MANIFEST lost the lane"
 grep -q "^load: " "$named/MANIFEST" && claim || fail "MANIFEST lost the host load"
 # GitHub issues #854 and #876: whose load, not only how much.
@@ -56,7 +56,7 @@ if command -v top >/dev/null 2>&1; then
     grep -q "^host cpu: %Cpu" "$named/MANIFEST" && claim ||
         fail "MANIFEST lost the host CPU split"
 fi
-grep -q "^kernel: kernel-race-603-reverted.elf$" "$named/MANIFEST" && claim ||
+grep -q "^kernel: kernel-race-633-reverted.elf$" "$named/MANIFEST" && claim ||
     fail "MANIFEST lost the kernel"
 
 grep -q '^console snapshot: console-state.log$' "$one/MANIFEST" && claim ||

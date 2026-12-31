@@ -92,17 +92,17 @@ fn pool_lock_wait_contended(tag: PoolLockWaitPool) {
 // every slot held.
 #[test_only]
 fn slot_pool_wait_log() {
-    kernel_boot_log("RECORDED slot pool wait: ext2=");
+    kernel_boot_log(bs"RECORDED slot pool wait: ext2=");
     uart_put_udec(slot_pool_wait_count(SlotPoolWaitPool::Ext2));
-    kernel_boot_log(" block=");
+    kernel_boot_log(bs" block=");
     uart_put_udec(slot_pool_wait_count(SlotPoolWaitPool::Block));
-    kernel_boot_log(" process_image=");
+    kernel_boot_log(bs" process_image=");
     uart_put_udec(slot_pool_wait_count(SlotPoolWaitPool::ProcessImage));
-    kernel_boot_log(" syscall=");
+    kernel_boot_log(bs" syscall=");
     uart_put_udec(slot_pool_wait_count(SlotPoolWaitPool::Syscall));
-    kernel_boot_log(" exec_window=");
+    kernel_boot_log(bs" exec_window=");
     uart_put_udec(slot_pool_wait_count(SlotPoolWaitPool::ExecWindow));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 #[test_only]
@@ -118,24 +118,24 @@ fn pool_lock_wait_pause(paused: bool) {
 // here; the verdict is scripts/check_parked_triggers.py's.
 #[test_only]
 fn pool_lock_wait_log() {
-    kernel_boot_log("RECORDED pool lock wait:");
-    pool_lock_wait_log_one(" process=", PoolLockWaitPool::Process);
-    pool_lock_wait_log_one(" fd_block=", PoolLockWaitPool::FdBlock);
-    pool_lock_wait_log_one(" fd_context=", PoolLockWaitPool::FdContext);
-    pool_lock_wait_log_one(" object=", PoolLockWaitPool::Object);
-    pool_lock_wait_log_one(" address_space=", PoolLockWaitPool::AddressSpace);
-    pool_lock_wait_log_one(" process_image=", PoolLockWaitPool::ProcessImage);
-    pool_lock_wait_log_one(" tcp_connection=", PoolLockWaitPool::TcpConnection);
-    pool_lock_wait_log_one(" tcp_frame=", PoolLockWaitPool::TcpFrame);
-    pool_lock_wait_log_one(" tcp_retx=", PoolLockWaitPool::TcpRetx);
-    pool_lock_wait_log_one(" pipe=", PoolLockWaitPool::Pipe);
-    pool_lock_wait_log_one(" mmap_region=", PoolLockWaitPool::MmapRegion);
-    pool_lock_wait_log_one(" thread_group=", PoolLockWaitPool::ThreadGroup);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"RECORDED pool lock wait:");
+    pool_lock_wait_log_one(bs" process=", PoolLockWaitPool::Process);
+    pool_lock_wait_log_one(bs" fd_block=", PoolLockWaitPool::FdBlock);
+    pool_lock_wait_log_one(bs" fd_context=", PoolLockWaitPool::FdContext);
+    pool_lock_wait_log_one(bs" object=", PoolLockWaitPool::Object);
+    pool_lock_wait_log_one(bs" address_space=", PoolLockWaitPool::AddressSpace);
+    pool_lock_wait_log_one(bs" process_image=", PoolLockWaitPool::ProcessImage);
+    pool_lock_wait_log_one(bs" tcp_connection=", PoolLockWaitPool::TcpConnection);
+    pool_lock_wait_log_one(bs" tcp_frame=", PoolLockWaitPool::TcpFrame);
+    pool_lock_wait_log_one(bs" tcp_retx=", PoolLockWaitPool::TcpRetx);
+    pool_lock_wait_log_one(bs" pipe=", PoolLockWaitPool::Pipe);
+    pool_lock_wait_log_one(bs" mmap_region=", PoolLockWaitPool::MmapRegion);
+    pool_lock_wait_log_one(bs" thread_group=", PoolLockWaitPool::ThreadGroup);
+    kernel_boot_log(bs"\n");
 }
 
 #[test_only]
-private fn pool_lock_wait_log_one(label: *u8, tag: PoolLockWaitPool) {
+private fn pool_lock_wait_log_one(label: []const u8, tag: PoolLockWaitPool) {
     let at: {0..<POOL_LOCK_WAIT_POOLS as usize} = pool_lock_wait_index(tag);
     let mut contended: usize = 0;
     for core: usize in 0..<KERNEL_MAX_CORES {

@@ -54,15 +54,15 @@ fn xhci_irq_evidence_report() !{logs} {
         if (atomic_word_load(&xhci_irq_taken[core]) > 0) { cores = cores + 1; }
     }
     if (cores >= 2) {
-        kernel_boot_log("usb xhci: irq rotating, taken on at least two cpus\n");
+        kernel_boot_log(bs"usb xhci: irq rotating, taken on at least two cpus\n");
         return;
     }
-    kernel_boot_log("usb xhci: irq rotation FAILED: taken");
+    kernel_boot_log(bs"usb xhci: irq rotation FAILED: taken");
     for core: usize in 0..<KERNEL_MAX_CORES {
         if (core < kernel_online_core_count()) {
-            kernel_boot_log(" ");
+            kernel_boot_log(bs" ");
             uart_put_udec(atomic_word_load(&xhci_irq_taken[core]));
         }
     }
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }

@@ -43,8 +43,12 @@ set -u
 TIMING_DIR="${TAKIBI_LANE_TIMING_DIR:-}"
 
 now() {
-    # `date +%s.%3N` is GNU-specific and this repository's runners are Linux.
-    date +%s.%3N
+    # %N is GNU-specific and this repository's runners are Linux. Cut in the
+    # shell: uutils date 0.10.0 (Ubuntu 26.04) prints %3N of 007123456 ns as
+    # 712 (GitHub issue #2910).
+    local t
+    t="$(date +%s.%N)"
+    printf '%s\n' "${t%??????}"
 }
 
 sanitize() {

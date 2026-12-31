@@ -156,19 +156,19 @@ fn put_slice(text: borrow []const u8) {
     }
 }
 
-fn errno_name(answer: usize) -> *u8 {
-    if (answer == 0) { return "0"; }
-    if (answer == LINUX_ENOENT) { return "ENOENT"; }
-    if (answer == LINUX_EINVAL) { return "EINVAL"; }
-    if (answer == LINUX_ENOSPC) { return "ENOSPC"; }
-    if (answer == LINUX_EIO) { return "EIO"; }
-    if (answer == LINUX_EROFS) { return "EROFS"; }
-    if (answer == LINUX_EEXIST) { return "EEXIST"; }
-    if (answer == LINUX_ENOTDIR) { return "ENOTDIR"; }
-    if (answer == LINUX_ENOTEMPTY) { return "ENOTEMPTY"; }
-    if (answer == LINUX_EISDIR) { return "EISDIR"; }
-    if (answer == LINUX_EPERM) { return "EPERM"; }
-    return "EUNKNOWN";
+fn errno_name(answer: usize) -> []const u8 {
+    if (answer == 0) { return bs"0"; }
+    if (answer == LINUX_ENOENT) { return bs"ENOENT"; }
+    if (answer == LINUX_EINVAL) { return bs"EINVAL"; }
+    if (answer == LINUX_ENOSPC) { return bs"ENOSPC"; }
+    if (answer == LINUX_EIO) { return bs"EIO"; }
+    if (answer == LINUX_EROFS) { return bs"EROFS"; }
+    if (answer == LINUX_EEXIST) { return bs"EEXIST"; }
+    if (answer == LINUX_ENOTDIR) { return bs"ENOTDIR"; }
+    if (answer == LINUX_ENOTEMPTY) { return bs"ENOTEMPTY"; }
+    if (answer == LINUX_EISDIR) { return bs"EISDIR"; }
+    if (answer == LINUX_EPERM) { return bs"EPERM"; }
+    return bs"EUNKNOWN";
 }
 
 fn parse_number(word: borrow []const u8) -> usize {
@@ -396,24 +396,24 @@ fn host_block_reads() -> usize {
 // GitHub issue #2521: what one sequential read of a file costs the block layer.
 fn host_read_cost(mount: borrow &Ext2Mount, path: borrow []const u8) {
     atomic_word_store(&walk_errors, 0); atomic_word_store(&walk_bytes, 0); atomic_word_store(&walk_sum, 0);
-    uart_puts("readcost ");
+    uart_puts(bs"readcost ");
     put_slice(path);
     match ext2_lookup_path(mount, path) {
         Ext2PathResult::Found(inode) => {
             let before: usize = host_block_reads();
             walk_read_file(mount, inode);
             let copied: usize = host_block_reads() - before;
-            uart_puts(" bytes="); uart_print(atomic_word_load(&walk_bytes));
-            uart_puts(" sum="); uart_print(atomic_word_load(&walk_sum));
-            uart_puts(" reads="); uart_print(copied);
-            uart_puts(" errors="); uart_print(atomic_word_load(&walk_errors));
-            uart_puts("\n");
+            uart_puts(bs" bytes="); uart_print(atomic_word_load(&walk_bytes));
+            uart_puts(bs" sum="); uart_print(atomic_word_load(&walk_sum));
+            uart_puts(bs" reads="); uart_print(copied);
+            uart_puts(bs" errors="); uart_print(atomic_word_load(&walk_errors));
+            uart_puts(bs"\n");
         }
-        Ext2PathResult::NotFound => { uart_puts(" absent\n"); }
-        Ext2PathResult::Invalid => { uart_puts(" invalid\n"); }
-        Ext2PathResult::NotDirectory => { uart_puts(" invalid\n"); }
-        Ext2PathResult::Loop => { uart_puts(" invalid\n"); }
-        Ext2PathResult::TooLong => { uart_puts(" invalid\n"); }
+        Ext2PathResult::NotFound => { uart_puts(bs" absent\n"); }
+        Ext2PathResult::Invalid => { uart_puts(bs" invalid\n"); }
+        Ext2PathResult::NotDirectory => { uart_puts(bs" invalid\n"); }
+        Ext2PathResult::Loop => { uart_puts(bs" invalid\n"); }
+        Ext2PathResult::TooLong => { uart_puts(bs" invalid\n"); }
     }
 }
 
@@ -556,12 +556,12 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) {
     match op {
         bs"walk" => {
             host_walk(mount);
-            uart_puts("walk dirs="); uart_print(atomic_word_load(&walk_dirs));
-            uart_puts(" files="); uart_print(atomic_word_load(&walk_files));
-            uart_puts(" errors="); uart_print(atomic_word_load(&walk_errors));
-            uart_puts(" bytes="); uart_print(atomic_word_load(&walk_bytes));
-            uart_puts(" sum="); uart_print(atomic_word_load(&walk_sum));
-            uart_puts("\n");
+            uart_puts(bs"walk dirs="); uart_print(atomic_word_load(&walk_dirs));
+            uart_puts(bs" files="); uart_print(atomic_word_load(&walk_files));
+            uart_puts(bs" errors="); uart_print(atomic_word_load(&walk_errors));
+            uart_puts(bs" bytes="); uart_print(atomic_word_load(&walk_bytes));
+            uart_puts(bs" sum="); uart_print(atomic_word_load(&walk_sum));
+            uart_puts(bs"\n");
             return;
         }
         bs"readcost" => {
@@ -569,7 +569,7 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) {
             return;
         }
         bs"sync" => {
-            if (store_image()) { uart_puts("sync ok\n"); } else { uart_puts("sync failed\n"); }
+            if (store_image()) { uart_puts(bs"sync ok\n"); } else { uart_puts(bs"sync failed\n"); }
             return;
         }
         bs"clock" => {
@@ -580,7 +580,7 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) {
             let mut torn: bool = false;
             if (slice_eq(b, bs"torn")) { torn = true; }
             ram_disk_fault_arm(parse_number(a), torn);
-            uart_puts("fault armed\n");
+            uart_puts(bs"fault armed\n");
             return;
         }
         _ => { }
@@ -655,37 +655,37 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) {
         _ => { answer = LINUX_EINVAL; }
     }
     uart_print(number);
-    uart_puts(" ");
+    uart_puts(bs" ");
     put_slice(line);
-    uart_puts(" -> ");
+    uart_puts(bs" -> ");
     uart_puts(errno_name(answer));
     if (atomic_word_load(&host_opened) != 0) {
-        uart_puts(" written="); uart_print(atomic_word_load(&host_written));
+        uart_puts(bs" written="); uart_print(atomic_word_load(&host_written));
     }
     match ext2_free_counts(mount) {
-        Ext2FreeCountsResult::Invalid => { uart_puts(" free=invalid"); }
+        Ext2FreeCountsResult::Invalid => { uart_puts(bs" free=invalid"); }
         Ext2FreeCountsResult::Counts(counts) => {
             let (blocks, inodes) = counts;
-            uart_puts(" free="); uart_print(blocks);
-            uart_puts("/"); uart_print(inodes);
+            uart_puts(bs" free="); uart_print(blocks);
+            uart_puts(bs"/"); uart_print(inodes);
         }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
     let injected: usize = ram_disk_fault_disarm();
     if (slice_eq(op, bs"fault") == false && injected > 0) {
-        uart_puts("fault injected="); uart_print(injected);
+        uart_puts(bs"fault injected="); uart_print(injected);
         // A failure the operation could not undo fences the mount (the
         // counters on disk may then disagree with the bitmaps); recovering
         // it, as kernel/init/ext2_fixture.tkb does, must leave the image
         // clean, so the script compares the image after the recovery.
         if (ext2_is_fenced()) {
-            uart_puts(" fenced recover=");
+            uart_puts(bs" fenced recover=");
             match ext2_recover(guard, mount) {
-                Ext2RecoverResult::Recovered => { uart_puts("ok"); }
-                Ext2RecoverResult::Failed => { uart_puts("failed"); }
+                Ext2RecoverResult::Recovered => { uart_puts(bs"ok"); }
+                Ext2RecoverResult::Failed => { uart_puts(bs"failed"); }
             }
         }
-        uart_puts("\n");
+        uart_puts(bs"\n");
     }
     // GitHub issue #1159: the recovery above mutates under the same guard.
     ext2_mutation_give(guard);
@@ -786,16 +786,16 @@ fn app_main() {
     ram_disk_backing_claim();
     host_backing_claim();
     if (load_image() == false) {
-        uart_puts("ext2-host: cannot read the image on fd 3\n");
+        uart_puts(bs"ext2-host: cannot read the image on fd 3\n");
         linux_exit(2);
     }
     if (load_script() == false) {
-        uart_puts("ext2-host: cannot read the script on stdin\n");
+        uart_puts(bs"ext2-host: cannot read the script on stdin\n");
         linux_exit(2);
     }
     let device: KernelBlockDevice = match usb_mass_storage_block_device() {
         KernelBlockDeviceResult::Invalid => {
-            uart_puts("ext2-host: no device\n");
+            uart_puts(bs"ext2-host: no device\n");
             linux_exit(2);
             return;
         }
@@ -807,30 +807,30 @@ fn app_main() {
     };
     if (driver_control) {
         if (host_driver_mount_controls(device)) {
-            uart_puts("mount-driver: verified cold/warm/busy/fallback/invalid\n");
+            uart_puts(bs"mount-driver: verified cold/warm/busy/fallback/invalid\n");
         } else {
-            uart_puts("mount-driver: FAILED\n"); linux_exit(4);
+            uart_puts(bs"mount-driver: FAILED\n"); linux_exit(4);
         }
         return;
     }
     let mut mount: Ext2Mount = match ext2_mount(device) {
         Ext2MountResult::Invalid => {
-            uart_puts("mount invalid\n");
+            uart_puts(bs"mount invalid\n");
             linux_exit(3);
             return;
         }
         Ext2MountResult::Mounted(found) => { found }
     };
-    uart_puts("mounted");
+    uart_puts(bs"mounted");
     match ext2_free_counts(&mount) {
-        Ext2FreeCountsResult::Invalid => { uart_puts(" free=invalid"); }
+        Ext2FreeCountsResult::Invalid => { uart_puts(bs" free=invalid"); }
         Ext2FreeCountsResult::Counts(counts) => {
             let (blocks, inodes) = counts;
-            uart_puts(" free="); uart_print(blocks);
-            uart_puts("/"); uart_print(inodes);
+            uart_puts(bs" free="); uart_print(blocks);
+            uart_puts(bs"/"); uart_print(inodes);
         }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
     let all: []const u8 = match host_span(script(), 0, atomic_word_load(&script_len)) {
         HostSpan::Outside => { return; }
         HostSpan::Inside(span) => { span }
@@ -850,5 +850,5 @@ fn app_main() {
         }
         number = number + 1;
     }
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

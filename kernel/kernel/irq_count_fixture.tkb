@@ -42,9 +42,9 @@ fn irq_count_fixture() !{logs} {
             counted = irq_count_banked_of(core, number) - start_count;
         }
     }
-    kernel_boot_log("irq counts: cpu1 test ipi raised=");
+    kernel_boot_log(bs"irq counts: cpu1 test ipi raised=");
     uart_put_udec(IRQ_COUNT_FIXTURE_ROUNDS);
-    kernel_boot_log(" counted=");
+    kernel_boot_log(bs" counted=");
     uart_put_udec(counted);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }

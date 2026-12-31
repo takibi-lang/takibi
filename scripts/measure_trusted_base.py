@@ -382,7 +382,7 @@ def measure(paths: list[Path]) -> dict:
 # GitHub issue #1696, maintainer D73 (c): a string literal is already *u8,
 # NUL-terminated by the compiler, so a cast `"..." as *u8` only hides where a
 # string leaves the checked forms. The production images reached zero; a
-# name that is not a literal travels as []const u8 (log.tkb's uart_write).
+# text for a printer travels as []const u8 (log.tkb's uart_puts, #2137).
 # `as *u8 as T` (an EL0 syscall argument) is not this cast.
 STRING_CAST_RE = re.compile(r'(?<![A-Za-z0-9_])"(?:\\.|[^"\\])*"\s*as\s*\*u8\b(?!\s*as\b)')
 

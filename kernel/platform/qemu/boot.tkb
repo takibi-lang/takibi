@@ -86,7 +86,7 @@ fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) {
     random_key_init(phase, platform_boot_seed());
     match net_init() {
         NetInitResult::Failed => {
-            kernel_boot_log("virtio net: link failed\n");
+            kernel_boot_log(bs"virtio net: link failed\n");
         }
         NetInitResult::Ready(link_ready) => {
             tcp_our_mac_set(phase);
@@ -106,11 +106,11 @@ fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) {
 fn kernel_platform_root_device() -> KernelBlockDeviceResult {
     match virtio_block_device_ext2() {
         KernelBlockDeviceResult::Invalid => {
-            kernel_boot_log("virtio blk: unavailable, no root filesystem\n");
+            kernel_boot_log(bs"virtio blk: unavailable, no root filesystem\n");
             return KernelBlockDeviceResult::Invalid;
         }
         KernelBlockDeviceResult::Ready(device) => {
-            kernel_boot_log("virtio blk: ext2 backend ready\n");
+            kernel_boot_log(bs"virtio blk: ext2 backend ready\n");
             return KernelBlockDeviceResult::Ready(device);
         }
     }
@@ -132,73 +132,73 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) {
     match page_discontiguous_extent_probe() {
         PageDiscontiguousProbeResult::Invalid => {
             kernel_boot_log(
-                "memory: discontiguous extent probe failed; halting\n");
+                bs"memory: discontiguous extent probe failed; halting\n");
             while (true) { }
         }
         PageDiscontiguousProbeResult::NotDiscontiguous => { }
         PageDiscontiguousProbeResult::Verified => {
             kernel_boot_log(
-                "memory: physical hole excluded and both extent boundaries round-trip\n");
+                bs"memory: physical hole excluded and both extent boundaries round-trip\n");
         }
     }
 
     match qemu_boot_devices_apply_dtb(phase) {
         QemuBootDevicesResult::Invalid => {
-            kernel_boot_log("devices: invalid UART/GIC/timer/PSCI/virtio description in boot DTB; halting\n");
+            kernel_boot_log(bs"devices: invalid UART/GIC/timer/PSCI/virtio description in boot DTB; halting\n");
             while (true) { }
         }
         QemuBootDevicesResult::Missing => {
-            kernel_boot_log("devices: boot DTB lacks enabled UART/GIC/timer/PSCI; halting\n");
+            kernel_boot_log(bs"devices: boot DTB lacks enabled UART/GIC/timer/PSCI; halting\n");
             while (true) { }
         }
         QemuBootDevicesResult::Applied => {
-            kernel_boot_log("uart: source=dtb base_bytes=");
+            kernel_boot_log(bs"uart: source=dtb base_bytes=");
             uart_put_udec(boot_once_get(&uart_base));
-            kernel_boot_log(" intid=");
+            kernel_boot_log(bs" intid=");
             uart_put_udec(boot_once_get(&qemu_uart_gic_intid) as usize);
-            kernel_boot_log(" gicd_bytes=");
+            kernel_boot_log(bs" gicd_bytes=");
             uart_put_udec(boot_once_get(&qemu_gicd_base));
-            kernel_boot_log(" gicc_bytes=");
+            kernel_boot_log(bs" gicc_bytes=");
             uart_put_udec(boot_once_get(&qemu_gicc_base));
-            kernel_boot_log(" timer_intid=");
+            kernel_boot_log(bs" timer_intid=");
             uart_put_udec(boot_once_get(&qemu_timer_gic_intid) as usize);
-            kernel_boot_log("\n");
-            kernel_boot_log("psci: source=dtb method=hvc applied_to_cpu_on=yes\n");
-            kernel_boot_log("virtio: source=dtb net_base_bytes=");
+            kernel_boot_log(bs"\n");
+            kernel_boot_log(bs"psci: source=dtb method=hvc applied_to_cpu_on=yes\n");
+            kernel_boot_log(bs"virtio: source=dtb net_base_bytes=");
             uart_put_udec(virtio_mmio_base(VirtioDevice::Net) as usize);
-            kernel_boot_log(" net_intid=");
+            kernel_boot_log(bs" net_intid=");
             match virtio_net_irq_line() {
-                VirtioNetIrq::None => { kernel_boot_log("none"); }
+                VirtioNetIrq::None => { kernel_boot_log(bs"none"); }
                 VirtioNetIrq::Line(line) => {
                     uart_put_udec(irq_line_intid(line) as usize);
                 }
             }
-            kernel_boot_log(" block_base_bytes=");
+            kernel_boot_log(bs" block_base_bytes=");
             uart_put_udec(virtio_mmio_base(VirtioDevice::Block) as usize);
-            kernel_boot_log("\n");
+            kernel_boot_log(bs"\n");
         }
     }
 
     match qemu_rtc_read_boot_dtb(phase) {
         QemuRtcResult::Invalid => {
-            kernel_boot_log("rtc: source=fallback reason=invalid\n");
+            kernel_boot_log(bs"rtc: source=fallback reason=invalid\n");
         }
         QemuRtcResult::Missing => {
-            kernel_boot_log("rtc: source=fallback reason=missing\n");
+            kernel_boot_log(bs"rtc: source=fallback reason=missing\n");
         }
         QemuRtcResult::Found(reading) => {
             let (seconds, base) = reading;
             match wall_clock_set_epoch(seconds as u64) {
                 WallClockEpochResult::Set => {
-                    kernel_boot_log("rtc: source=pl031 base_bytes=");
+                    kernel_boot_log(bs"rtc: source=pl031 base_bytes=");
                     uart_put_udec(base);
-                    kernel_boot_log("\n");
+                    kernel_boot_log(bs"\n");
                 }
                 WallClockEpochResult::BeforeFloor => {
-                    kernel_boot_log("rtc: source=fallback reason=before-floor\n");
+                    kernel_boot_log(bs"rtc: source=fallback reason=before-floor\n");
                 }
                 WallClockEpochResult::Underflow => {
-                    kernel_boot_log("rtc: source=fallback reason=underflow\n");
+                    kernel_boot_log(bs"rtc: source=fallback reason=underflow\n");
                 }
             }
         }

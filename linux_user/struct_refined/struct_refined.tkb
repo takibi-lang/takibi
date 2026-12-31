@@ -65,7 +65,7 @@ fn test_struct_refined() {
     uart_putc(buffer.bytes[1]);
     uart_putc(buffer.bytes[2]);
     uart_putc(d);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn app_main() {

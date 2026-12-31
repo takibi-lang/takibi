@@ -299,13 +299,13 @@ private fn signal_contention_run_phase(locked: usize) -> SignalProbePhase {
     }
     let SignalProbeDrain::Drained(drained) = signal_probe_close() else {
         SignalProbeDrain::TimedOut => {
-            kernel_boot_log("signal contention stage: secondary-never-left\n");
+            kernel_boot_log(bs"signal contention stage: secondary-never-left\n");
             return SignalProbePhase::Failed;
         }
     };
     signal_probe_reset(drained);
     if (missed) {
-        kernel_boot_log("signal contention stage: secondary-missed-round\n");
+        kernel_boot_log(bs"signal contention stage: secondary-missed-round\n");
         return SignalProbePhase::Failed;
     }
     return SignalProbePhase::Complete(lost);
@@ -328,7 +328,7 @@ fn signal_contention_probe() -> bool {
     kernel_process_execution_reset();
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {
-            kernel_boot_log("signal contention stage: no-boot-thread\n");
+            kernel_boot_log(bs"signal contention stage: no-boot-thread\n");
             return false;
         }
         ProcessCurrentRead::Running(boot_thread) => {}
@@ -337,15 +337,15 @@ fn signal_contention_probe() -> bool {
         SignalProbePhase::Failed => { return false; }
     };
     let reset: bool = kernel_process_probe_action_set(0);
-    kernel_boot_log("signal contention counts: unlocked-lost=");
+    kernel_boot_log(bs"signal contention counts: unlocked-lost=");
     uart_put_udec(unlocked_lost);
-    kernel_boot_log(" locked-lost=");
+    kernel_boot_log(bs" locked-lost=");
     uart_put_udec(locked_lost);
-    kernel_boot_log(" left-pending=");
+    kernel_boot_log(bs" left-pending=");
     uart_put_udec(left_pending);
-    kernel_boot_log(" rounds=");
+    kernel_boot_log(bs" rounds=");
     uart_put_udec(SIGNAL_CONTENTION_ROUNDS);
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     return unlocked_lost == SIGNAL_CONTENTION_ROUNDS && locked_lost == 0 &&
            left_pending == 0 && reset == false;
 }

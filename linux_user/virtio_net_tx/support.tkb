@@ -61,7 +61,7 @@ fn preempt_span_begin() -> PreemptOff[0] {
     return span;
 }
 fn preempt_span_end(span: sink PreemptOff[0]) {
-    check(atomic_word_load(&fixture_preempt_depth) > 0, "preemption span underflow");
+    check(atomic_word_load(&fixture_preempt_depth) > 0, bs"preemption span underflow");
     atomic_word_store(&fixture_preempt_depth, atomic_word_load(&fixture_preempt_depth) - 1);
 }
 // The driver's DDB look names the stop authority (#1164); nothing here calls it.
@@ -69,8 +69,8 @@ linear struct MachineStopped[stop: addr] { private owner: usize; }
 let mut kernel_world_stop: AtomicWord;
 fn workload_profile_note_network_rx(len: usize) {}
 fn workload_profile_note_network_tx(len: usize) {}
-fn kernel_boot_log(message: *u8) { atomic_word_fetch_add(&timeout_logs, 1); }
-fn kernel_invariant_stop() { check(false, "driver stopped on an invariant"); }
+fn kernel_boot_log(message: []const u8) { atomic_word_fetch_add(&timeout_logs, 1); }
+fn kernel_invariant_stop() { check(false, bs"driver stopped on an invariant"); }
 fn now() -> i64 { return atomic_word_load(&fake_now) as i64; }
 fn counter_read() -> u64 { atomic_word_fetch_add(&fake_now, 1); return atomic_word_load(&fake_now) as u64; }
 // GitHub issue #1642: the TX deadline is VIRTIO_NET_TX_SECONDS (20 s). A
@@ -78,9 +78,9 @@ fn counter_read() -> u64 { atomic_word_fetch_add(&fake_now, 1); return atomic_wo
 // the boundary cases below are written against.
 fn counter_frequency() -> u64 { return 50000; }
 
-fn check(ok: bool, label: *u8) {
+fn check(ok: bool, label: []const u8) {
     if (ok == false) {
-        uart_puts("FAIL virtio-net-tx: "); uart_puts(label); uart_puts("\r\n");
+        uart_puts(bs"FAIL virtio-net-tx: "); uart_puts(label); uart_puts(bs"\r\n");
         linux_exit(1);
     }
 }
@@ -117,11 +117,11 @@ fn packet_tx_used(p: borrow NetPacket[pb, po, net]) -> VirtioRingIndex {
 }
 
 fn workload_profile_interrupt_wait() !{may_block} {
-    check(atomic_word_load(&fixture_preempt_depth) == 0, "completion wait retained preemption span");
-    check(task_mutex_is_held(&block_device_lock) == false, "completion wait retained queue guard");
+    check(atomic_word_load(&fixture_preempt_depth) == 0, bs"completion wait retained preemption span");
+    check(task_mutex_is_held(&block_device_lock) == false, bs"completion wait retained queue guard");
     atomic_word_fetch_add(&waits, 1);
     // An old unbounded wait fails quickly rather than hanging the host suite.
-    check(atomic_word_load(&waits) < 40000, "wait did not return after the elapsed deadline");
+    check(atomic_word_load(&waits) < 40000, bs"wait did not return after the elapsed deadline");
     atomic_word_fetch_add(&fake_now, atomic_word_load(&wake_ticks));
     let done: i64 = atomic_word_load(&done_at) as i64;
     if (done >= 0 && now() >= done) {
@@ -141,13 +141,13 @@ fn reset_clock(completion: i64, step: i64, seen: VirtioRingIndex) {
 fn expect_completed(seen: VirtioRingIndex) !{may_block} {
     match virtio_net_tx_wait(seen) {
         VirtioNetTxCompletion::Completed => {}
-        VirtioNetTxCompletion::Unconfirmed => { check(false, "completion not observed"); }
+        VirtioNetTxCompletion::Unconfirmed => { check(false, bs"completion not observed"); }
     }
 }
 
 fn expect_unconfirmed(seen: VirtioRingIndex) !{may_block} {
     match virtio_net_tx_wait(seen) {
-        VirtioNetTxCompletion::Completed => { check(false, "wake falsely proves completion"); }
+        VirtioNetTxCompletion::Completed => { check(false, bs"wake falsely proves completion"); }
         VirtioNetTxCompletion::Unconfirmed => {}
     }
 }
@@ -183,29 +183,29 @@ fn queue_contention_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[ne
         NetRxAcquire::None(cap) => { cap }
         NetRxAcquire::Acquired(frame) => {
             let cap = net_rx_release(frame);
-            check(false, "RX progressed while the real guard was held");
+            check(false, bs"RX progressed while the real guard was held");
             cap
         }
     };
     let mut after: VirtioNetShadows = virtio_net_shadows(ready);
     check(before.rx_used_seen == after.rx_used_seen && before.tx_used_seen == after.tx_used_seen &&
           before.rx_avail_idx == after.rx_avail_idx && before.tx_avail_idx == after.tx_avail_idx,
-          "Busy changed queue shadows");
+          bs"Busy changed queue shadows");
     for i: usize in 0..<8 {
-        check(slots[i] == virtio_net_rx_slot(ready, i), "Busy changed descriptor ownership");
+        check(slots[i] == virtio_net_rx_slot(ready, i), bs"Busy changed descriptor ownership");
     }
     check(free_before == virtio_pkt_free_index(),
-          "Busy changed packet pool ownership");
-    check(atomic_word_load(&virtio_rx_irq_flag) == 1, "Busy lost pending RX indication");
+          bs"Busy changed packet pool ownership");
+    check(atomic_word_load(&virtio_rx_irq_flag) == 1, bs"Busy lost pending RX indication");
     let waits_before: usize = atomic_word_load(&waits);
     net_rx_wait();
-    check(atomic_word_load(&waits) == waits_before, "pending RX slept after Busy");
+    check(atomic_word_load(&waits) == waits_before, bs"pending RX slept after Busy");
     block_device_give(guard);
     let result = match net_rx_acquire(ready) {
-        NetRxAcquire::None(cap) => { check(false, "release did not drain the same entry"); cap }
+        NetRxAcquire::None(cap) => { check(false, bs"release did not drain the same entry"); cap }
         NetRxAcquire::Acquired(frame) => {
             let cap = net_rx_release(frame);
-            check(rx_used(cap) == virtio_ring_index_next(before.rx_used_seen), "wrong entry drained");
+            check(rx_used(cap) == virtio_ring_index_next(before.rx_used_seen), bs"wrong entry drained");
             cap
         }
     };
@@ -218,26 +218,26 @@ fn queue_contention_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[ne
 fn drain_pool_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] {
     let a: usize = virtio_pkt_free_index();
     let Place::Full(held_a) = virtio_pkt_take(a) else {
-        Place::Empty => { check(false, "no first Free buffer"); return ready; }
+        Place::Empty => { check(false, bs"no first Free buffer"); return ready; }
     };
     let b: usize = virtio_pkt_free_index();
     let Place::Full(held_b) = virtio_pkt_take(b) else {
-        Place::Empty => { check(false, "no second Free buffer"); virtio_pkt_park(a, held_a); return ready; }
+        Place::Empty => { check(false, bs"no second Free buffer"); virtio_pkt_park(a, held_a); return ready; }
     };
-    check(virtio_pkt_free_index() == VIRTIO_PKT_NONE, "the fixture emptied the pool");
+    check(virtio_pkt_free_index() == VIRTIO_PKT_NONE, bs"the fixture emptied the pool");
     let before: VirtioRingIndex = rx_avail(ready);
     let NetRxAcquire::Acquired(packet) = receive(ready) else {
         NetRxAcquire::None(cap) => {
-            check(false, "oracle RX frame was refused");
+            check(false, bs"oracle RX frame was refused");
             virtio_pkt_park(a, held_a);
             virtio_pkt_park(b, held_b);
             return cap;
         }
     };
-    check(packet_rx_avail(packet) == before, "an empty pool leaves the RX descriptor empty");
+    check(packet_rx_avail(packet) == before, bs"an empty pool leaves the RX descriptor empty");
     let again = net_rx_release(packet);
     check(rx_avail(again) == virtio_ring_index_next(before),
-          "the next release refills the empty RX descriptor");
+          bs"the next release refills the empty RX descriptor");
     virtio_pkt_park(a, held_a);
     virtio_pkt_park(b, held_b);
     return again;
@@ -249,32 +249,32 @@ fn drain_pool_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] {
 fn drain_pool_busy_release_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{may_block} {
     let a: usize = virtio_pkt_free_index();
     let Place::Full(held_a) = virtio_pkt_take(a) else {
-        Place::Empty => { check(false, "no first Free buffer"); return ready; }
+        Place::Empty => { check(false, bs"no first Free buffer"); return ready; }
     };
     let b: usize = virtio_pkt_free_index();
     let Place::Full(held_b) = virtio_pkt_take(b) else {
-        Place::Empty => { check(false, "no second Free buffer"); virtio_pkt_park(a, held_a); return ready; }
+        Place::Empty => { check(false, bs"no second Free buffer"); virtio_pkt_park(a, held_a); return ready; }
     };
-    check(virtio_pkt_free_index() == VIRTIO_PKT_NONE, "the fixture emptied the pool");
+    check(virtio_pkt_free_index() == VIRTIO_PKT_NONE, bs"the fixture emptied the pool");
     let before: VirtioRingIndex = rx_avail(ready);
     let NetRxAcquire::Acquired(packet) = receive(ready) else {
         NetRxAcquire::None(cap) => {
-            check(false, "oracle RX frame was refused");
+            check(false, bs"oracle RX frame was refused");
             virtio_pkt_park(a, held_a);
             virtio_pkt_park(b, held_b);
             return cap;
         }
     };
-    check(packet_rx_avail(packet) == before, "an empty pool leaves the RX descriptor empty");
+    check(packet_rx_avail(packet) == before, bs"an empty pool leaves the RX descriptor empty");
     // Successful acquire currently leaves the flag set. Clear it here
     // deliberately to exercise the conservative no-more-device-IRQ case.
     atomic_word_store(&virtio_rx_irq_flag, 0);
     let guard = block_device_take_unaccounted();
     let again = net_rx_release(packet);
     check(rx_avail(again) == before && virtio_net_rx_slot(again, 0) == VIRTIO_PKT_NONE,
-          "Busy release changed the empty RX descriptor");
-    check(virtio_pkt_free_index() != VIRTIO_PKT_NONE, "release did not return the Free buffer");
-    check(atomic_word_load(&virtio_rx_irq_flag) == 0, "release invented an IRQ indication");
+          bs"Busy release changed the empty RX descriptor");
+    check(virtio_pkt_free_index() != VIRTIO_PKT_NONE, bs"release did not return the Free buffer");
+    check(atomic_word_load(&virtio_rx_irq_flag) == 0, bs"release invented an IRQ indication");
     let used_before: VirtioRingIndex = rx_used(again);
     block_device_give(guard);
     atomic_word_store(&done_at, (-1 as i64) as usize);
@@ -282,18 +282,18 @@ fn drain_pool_busy_release_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcq
     let waited_before: usize = atomic_word_load(&waits);
     net_rx_wait();
     check(atomic_word_load(&waits) == waited_before + 1 && atomic_word_load(&virtio_rx_irq_flag) == 0,
-          "no-IRQ refill retry must return on one timer-style wake");
+          bs"no-IRQ refill retry must return on one timer-style wake");
     let again = match net_rx_acquire(again) {
         NetRxAcquire::None(cap) => { cap }
         NetRxAcquire::Acquired(frame) => {
             let cap = net_rx_release(frame);
-            check(false, "refill retry invented another used entry");
+            check(false, bs"refill retry invented another used entry");
             cap
         }
     };
     check(rx_avail(again) == virtio_ring_index_next(before) &&
           virtio_net_rx_slot(again, 0) != VIRTIO_PKT_NONE && rx_used(again) == used_before,
-          "timer-style retry did not repost the empty descriptor");
+          bs"timer-style retry did not repost the empty descriptor");
     virtio_pkt_park(a, held_a);
     virtio_pkt_park(b, held_b);
     return again;
@@ -306,26 +306,26 @@ fn drain_pool_busy_release_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcq
 fn drain_pool_tx_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{may_block} {
     let a: usize = virtio_pkt_free_index();
     let Place::Full(held_a) = virtio_pkt_take(a) else {
-        Place::Empty => { check(false, "no first Free buffer"); return ready; }
+        Place::Empty => { check(false, bs"no first Free buffer"); return ready; }
     };
     let b: usize = virtio_pkt_free_index();
     let Place::Full(held_b) = virtio_pkt_take(b) else {
-        Place::Empty => { check(false, "no second Free buffer"); virtio_pkt_park(a, held_a); return ready; }
+        Place::Empty => { check(false, bs"no second Free buffer"); virtio_pkt_park(a, held_a); return ready; }
     };
     let before: VirtioRingIndex = rx_avail(ready);
     let NetRxAcquire::Acquired(packet) = receive(ready) else {
         NetRxAcquire::None(cap) => {
-            check(false, "oracle RX frame was refused");
+            check(false, bs"oracle RX frame was refused");
             virtio_pkt_park(a, held_a);
             virtio_pkt_park(b, held_b);
             return cap;
         }
     };
-    check(packet_rx_avail(packet) == before, "an empty pool leaves the RX descriptor empty before a reply");
+    check(packet_rx_avail(packet) == before, bs"an empty pool leaves the RX descriptor empty before a reply");
     reset_clock(500, 100, packet_tx_used(packet));
     let ready = net_rx_send_reply(net_rx_reply_ready(packet, 64));
     check(rx_avail(ready) == virtio_ring_index_next(before),
-          "the reply's TX completion refills the empty RX descriptor");
+          bs"the reply's TX completion refills the empty RX descriptor");
     virtio_pkt_park(a, held_a);
     virtio_pkt_park(b, held_b);
     return ready;
@@ -337,7 +337,7 @@ fn send_reply(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{may_bl
             return net_rx_send_reply(net_rx_reply_ready(frame, 64));
         }
         NetRxAcquire::None(again) => {
-            check(false, "oracle RX frame was refused");
+            check(false, bs"oracle RX frame was refused");
             return again;
         }
     }
@@ -356,13 +356,13 @@ fn virtio_fixture_attach_registers(phase: borrow BootPhase[boot], address: usize
     match virtio_mmio_attach(phase, VirtioDevice::Net,
             unsafe { region_bytes_assume(address, 128 * 4) }, address as i32) {
         IoAttach::Attached => {}
-        IoAttach::TooSmall => { check(false, "native fake MMIO window refused"); }
+        IoAttach::TooSmall => { check(false, bs"native fake MMIO window refused"); }
     }
 }
 
 fn run_driver_case(reply_timeout: bool) !{may_block} {
     let address: usize = fake_registers_claim();
-    check(address > 0 && address < 0x80000000, "native fake MMIO must fit the legacy i32 base");
+    check(address > 0 && address < 0x80000000, bs"native fake MMIO must fit the legacy i32 base");
     let phase = boot_phase_mint();
     virtio_fixture_attach_registers(phase, address);
     // The kernel's boot DTB walk sets this under the boot phase.
@@ -375,7 +375,7 @@ fn run_driver_case(reply_timeout: bool) !{may_block} {
     }
     match net_init() {
         NetInitResult::Ready(cap) => { run_initialized_case(cap, reply_timeout); }
-        NetInitResult::Failed => { check(false, "fake transport initialization failed"); }
+        NetInitResult::Failed => { check(false, bs"fake transport initialization failed"); }
     }
 }
 
@@ -388,43 +388,43 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     reset_clock(-1, 100000, seen0);
     unsafe { (*tx_used()).idx = virtio_ring_index_next(seen0); }
     expect_completed(seen0);
-    check(atomic_word_load(&waits) == 0, "already-complete needs no wake");
+    check(atomic_word_load(&waits) == 0, bs"already-complete needs no wake");
     reset_clock(12000, 1, seen0);
     expect_completed(seen0);
-    check(atomic_word_load(&waits) > 1000 && now() < 1000001, "frequent wakes cannot exhaust the time budget");
+    check(atomic_word_load(&waits) > 1000 && now() < 1000001, bs"frequent wakes cannot exhaust the time budget");
     reset_clock(-1, 100000, seen0);
     expect_unconfirmed(seen0);
-    check(atomic_word_load(&waits) == 10 && now() >= 1000001 && now() < 1100000, "absent completion expires at the deadline");
+    check(atomic_word_load(&waits) == 10 && now() >= 1000001 && now() < 1100000, bs"absent completion expires at the deadline");
     reset_clock(1000001, 1000000, seen0);
     expect_completed(seen0);
-    check(atomic_word_load(&waits) == 1, "completion at the boundary wins");
+    check(atomic_word_load(&waits) == 1, bs"completion at the boundary wins");
     reset_clock(-1, 1100000, seen0);
     expect_unconfirmed(seen0);
-    check(atomic_word_load(&waits) == 1, "late unrelated wake reports expiry");
+    check(atomic_word_load(&waits) == 1, bs"late unrelated wake reports expiry");
 
     packet.bytes[0] = 42;
     reset_clock(500, 100, seen0);
     let ready = net_transmit_ready(ready, packet.bytes as []u8, 64);
-    check(atomic_word_load(&waits) > 1 && atomic_word_load(&timeout_logs) == 0, "normal standalone send completes after unrelated wakes");
+    check(atomic_word_load(&waits) > 1 && atomic_word_load(&timeout_logs) == 0, bs"normal standalone send completes after unrelated wakes");
     // #740: the packet the stack holds names no descriptor; acquire has
     // already given descriptor 0 a fresh buffer, so release posts nothing.
     let rx_avail_held: VirtioRingIndex = rx_avail(ready);
     let ready = match receive(ready) {
-        NetRxAcquire::None(cap) => { check(false, "oracle RX frame was refused"); cap }
+        NetRxAcquire::None(cap) => { check(false, bs"oracle RX frame was refused"); cap }
         NetRxAcquire::Acquired(frame) => {
             check(packet_rx_avail(frame) == virtio_ring_index_next(rx_avail_held),
-                  "acquire refills the RX descriptor while the stack holds the packet");
+                  bs"acquire refills the RX descriptor while the stack holds the packet");
             net_rx_release(frame)
         }
     };
     check(rx_avail(ready) == virtio_ring_index_next(rx_avail_held),
-          "release of a held packet reposts no descriptor twice");
+          bs"release of a held packet reposts no descriptor twice");
     let ready = drain_pool_case(ready);
     let ready = drain_pool_busy_release_case(ready);
     let ready = drain_pool_tx_case(ready);
     reset_clock(500, 100, tx_used_shadow(ready));
     let ready = send_reply(ready);
-    check(atomic_word_load(&waits) > 1 && atomic_word_load(&timeout_logs) == 0, "normal reply completes and reposts RX");
+    check(atomic_word_load(&waits) > 1 && atomic_word_load(&timeout_logs) == 0, bs"normal reply completes and reposts RX");
 
     reset_clock(-1, 100000, tx_used_shadow(ready));
     let used_before: VirtioRingIndex = tx_used_shadow(ready);
@@ -434,9 +434,9 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     let mut rx_avail_expected: VirtioRingIndex = rx_avail(ready);
     if (reply_timeout) { rx_avail_expected = virtio_ring_index_next(rx_avail(ready)); }
     let ready = send_timeout_case(ready, reply_timeout, &packet);
-    check(atomic_word_load(&waits) == 10 && atomic_word_load(&timeout_logs) == 1, "driver returns and logs once on expiry");
+    check(atomic_word_load(&waits) == 10 && atomic_word_load(&timeout_logs) == 1, bs"driver returns and logs once on expiry");
     check(tx_used_shadow(ready) == used_before && rx_avail(ready) == rx_avail_expected,
-          "unconfirmed completion neither consumes TX nor reposts RX");
+          bs"unconfirmed completion neither consumes TX nor reposts RX");
     let tx_avail_before: VirtioRingIndex = tx_avail(ready);
     // The registers live as long as the program.
     let notify_before: i32 = unsafe { fake_registers().words[20] };
@@ -446,7 +446,7 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     let ready = net_transmit_ready(ready, packet.bytes as []u8, 64);
     check(tx_avail(ready) == tx_avail_before &&
           unsafe { fake_registers().words[20] } == notify_before && atomic_word_load(&timeout_logs) == 1,
-          "later standalone sends leave descriptor, payload and notification unchanged");
+          bs"later standalone sends leave descriptor, payload and notification unchanged");
     // Even a late used entry and IRQ cannot revive the disabled queues.
     unsafe { (*tx_used()).idx = virtio_ring_index_next(tx_used_shadow(ready)); }
     let late_rx: *VirtqUsedRing = unsafe { atomic_word_load(&virtio_net_used_addr[0]) as *VirtqUsedRing };
@@ -461,21 +461,21 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     let ready = match net_rx_acquire(ready) {
         NetRxAcquire::None(cap) => { cap }
         NetRxAcquire::Acquired(frame) => {
-            check(false, "late interrupt revived RX after timeout");
+            check(false, bs"late interrupt revived RX after timeout");
             net_rx_release(frame)
         }
     };
     let wakes_before: usize = atomic_word_load(&waits);
     net_rx_wait();
     check(atomic_word_load(&waits) == wakes_before + 1 && atomic_word_load(&timeout_logs) == 1,
-          "disabled RX wait still yields to periodic deadline checks");
+          bs"disabled RX wait still yields to periodic deadline checks");
     net_shutdown(ready);
-    check(atomic_word_load(&fixture_preempt_depth) == 0, "driver teardown retained preemption span");
+    check(atomic_word_load(&fixture_preempt_depth) == 0, bs"driver teardown retained preemption span");
 }
 
 // The kernel's stop for a BootOnce read before its write (boot_prologue.tkb).
 fn boot_once_unwritten_stop() {
-    check(false, "a BootOnce cell read before its boot write");
+    check(false, bs"a BootOnce cell read before its boot write");
 }
 
 // The kernel's TaskMutex waker (kernel/kernel/task_mutex_wait.tkb) wakes
