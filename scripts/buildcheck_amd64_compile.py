@@ -377,7 +377,7 @@ _GLUE_STUBS = (
 GLUE_DECLARED = """
 mmu_init_kernel_identity_tables mmu_init_root mmu_user_leaf_install
 mmu_pte_update mmu_process_stack_va mmu_process_stack_map
-mmu_process_stack_release mmu_process_stack_readable
+mmu_process_stack_readable
 mmu_process_stack_window_init mmu_process_stack_cache_pages
 mmu_process_stack_layout_ok
 """.split()
@@ -386,6 +386,9 @@ mmu_process_stack_layout_ok
 # implements; GLUE_DECLARED are mmu_space.tkb's. Once that file compiles for
 # AMD64, scripts/buildcheck_arch_interface.py holds all of them.
 DECLARING = "kernel/mm/address_space.tkb"
+# The one that kernel/kernel/stack_arena.tkb declares instead (#2738).
+STACK_DECLARING = "kernel/kernel/stack_arena.tkb"
+STACK_DECLARED = ["mmu_process_stack_release"]
 MMU_DECLARED = """
 kernel_mmu_activate mmu_activate_root mmu_root_table_of
 mmu_root_branch_table_of mmu_asid_bits mmu_tlb_invalidate_all
@@ -453,9 +456,9 @@ def declared(pattern, name, text):
     return matches[0]
 
 
-def declarations(names=MMU_DECLARED):
-    """The text of `names` in DECLARING."""
-    with open(DECLARING) as f:
+def declarations(names=MMU_DECLARED, source=DECLARING):
+    """The text of `names` in `source`."""
+    with open(source) as f:
         text = f.read()
     pattern = r"^(?:#\[test_only\]\n)?(?:unsafe )?fn %s\([^;]*;"
     return "\n".join(declared(pattern, name, text) for name in names) + "\n"
@@ -479,7 +482,8 @@ def glue_tree(tmp):
                           "LeafInstall", f.read())
     with open(os.path.join(tmp, DECLARING), "x") as f:
         f.write("struct AddressSpaceRoot { private x: usize; }\n" + permit
-                + "\n" + declarations(GLUE_DECLARED))
+                + "\n" + declarations(GLUE_DECLARED)
+                + declarations(STACK_DECLARED, STACK_DECLARING))
 
 
 def confine_flags():
