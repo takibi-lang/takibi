@@ -1353,7 +1353,7 @@ condition below applies, and reports the land afterwards.
 - 2026-12-27 #2137 literal text, C1 (maintainer): a printer takes `[]const u8`
   and a call site writes `bs"..."`, so no printer walks to a NUL. Reverses D73
   of #1696, which kept literals as `*u8` because the call is smaller. Measured
-  price in the production kernels: 3,324 bytes of text on QEMU, 3,844 on RPi5
+  price in the production kernels: 3,316 bytes of text on QEMU, 3,852 on RPi5
   (about 5 KB was expected). Text for assembly, a system call or the debugger
   still ends in a NUL. Passing a slice in one register stays open in #1700.
   [active] #2137 #1883 #1700
