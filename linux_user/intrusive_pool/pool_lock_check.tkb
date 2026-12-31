@@ -54,6 +54,8 @@
 // corrupted chains -- and keeping the suite free of trap sites under
 // the trap-site rejection.
 
+use "linux_user/common/boot_once_stop.tkb";
+
 use "kernel/lib/atomic_word.tkb";
 
 // Enough for far more pools than any exerciser creates; a pool beyond it
@@ -277,8 +279,6 @@ fn pool_lock_unbalanced_count() -> usize { return atomic_word_load(&pool_lock_un
 // mutex.tkb asks the file list for its interrupt mask; this tier has none,
 // so these do nothing -- and say so with the real signatures, because a
 // stand-in whose shape differs from the real thing stops catching drift.
-use "linux_user/common/boot_once_stop.tkb";
-
 fn mutex_irq_save() -> usize {
     return 0;
 }

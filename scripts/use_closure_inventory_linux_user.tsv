@@ -390,7 +390,6 @@ ref	linux_user/intrusive_pool/intrusive_pool_lib.tkb	pool_lock_release	fn	linux_
 ref	linux_user/intrusive_pool/intrusive_pool_lib.tkb	pool_lock_release_address	fn	linux_user/intrusive_pool/pool_lock_check.tkb
 ref	linux_user/intrusive_pool/pool_lock_check.tkb	Mutex	type	kernel/lib/mutex.tkb
 ref	linux_user/intrusive_pool/pool_lock_check.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
-ref	linux_user/intrusive_pool/pool_lock_check.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/intrusive_pool_portable/intrusive_pool_portable.tkb	page_allocator_init	fn	linux_user/growable_pool/fake_page_provider.tkb
 ref	linux_user/intrusive_pool_portable/intrusive_pool_portable.tkb	page_allocator_live_count	fn	linux_user/growable_pool/fake_page_provider.tkb
 ref	linux_user/intrusive_pool_portable/intrusive_pool_portable.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
@@ -540,7 +539,6 @@ ref	linux_user/spinlock/spinlock.tkb	block_device_give	fn	kernel/drivers/block/d
 ref	linux_user/spinlock/spinlock.tkb	block_device_lock	global	kernel/drivers/block/device_lock.tkb
 ref	linux_user/spinlock/spinlock.tkb	block_device_take_unaccounted	fn	kernel/drivers/block/device_lock.tkb
 ref	linux_user/spinlock/spinlock.tkb	block_device_try_take	fn	kernel/drivers/block/device_lock.tkb
-ref	linux_user/spinlock/spinlock.tkb	linux_exit	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/spinlock/spinlock.tkb	spin_lock	fn	kernel/lib/spinlock.tkb
 ref	linux_user/spinlock/spinlock.tkb	spin_lock_is_held	fn	kernel/lib/spinlock.tkb
 ref	linux_user/spinlock/spinlock.tkb	spin_trylock	fn	kernel/lib/spinlock.tkb
@@ -552,7 +550,6 @@ ref	linux_user/spinlock/spinlock.tkb	task_mutex_release	fn	kernel/lib/task_mutex
 ref	linux_user/spinlock/spinlock.tkb	task_mutex_spin	fn	kernel/lib/task_mutex.tkb
 ref	linux_user/spinlock/spinlock.tkb	task_mutex_trylock	fn	kernel/lib/task_mutex.tkb
 ref	linux_user/spinlock/spinlock.tkb	uart_println_hex	fn	linux_user/common/print.tkb
-ref	linux_user/spinlock/spinlock.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/src_loc/src_loc.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
 ref	linux_user/src_loc/src_loc.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/start/start.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
