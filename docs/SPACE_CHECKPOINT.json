@@ -1,12 +1,12 @@
 {
   "date": "2026-12-30",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "a9bb01e0b38dd04433add5c1776b7d14caa0e1ef1cf25d31323819517ce6b95b",
-  "workload": "The join of nine finished branches (#51), replayed on main 367b3a637, measured against it: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf, the stack depth check of the arm64 and AMD64 objects and the fixture image's free blocks. No workload was run and riscv32 image sizes were not measured. Upstream's reviews of the symlink, /proc, getppid and RTC changes are in docs/SPACE_REVIEW.md.",
+  "decision": "reuse",
+  "source_sha256": "fe602f053df35f88edbbe7737f076708ecd19564d117811f6e88bf0c824d316d",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 76cae8aa: this branch's review, rebound to the merged sources (upstream's record was 2026-12-30 incremental/measured). #2030: a SYN taken by any TCP waiter starts the handshake on the port's listening connection. It uses the existing connection pool, TX frame and listener queue: no global, pool, slot, header, allocation class or retained page is added. Production links against 367b3a637 (scripts/space_delta.py): text grows from 764908 to 766236 bytes on QEMU and from 4238620 to 4239756 on RPi5; data and BSS are unchanged.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted. Production text grows 6,740 bytes on QEMU and 7,028 on RPi5, mostly the held-file handlers of #2612; production data and QEMU BSS are unchanged. 80 bytes are left in each arm64 release stack budget, and the fixture image has 132 free blocks over a floor of 128.",
-  "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
+  "assessment": "Reused: storage and allocation behaviour is unchanged, so the measured figures of the #2816/#2808 entry stand. The test links grow by 2912 and 2704 bytes of text, including the boot probe whose frame lives on the boot stack. The deepest static call path on QEMU leaves 144 B of its budget (160 B before; kernel_test_common_probes, which calls the probe, grows by 16 B) and 160 B on RPi5; no budget changes.",
+  "next_trigger": "A new storage class, allocator workload, retained pool, a block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage or an allocation class."
 }
