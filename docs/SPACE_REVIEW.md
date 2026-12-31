@@ -4818,7 +4818,7 @@ arm64 image. riscv32 image sizes were not measured.
 The AMD64 image does not pass two of its space checks on this line: the frame
 of `amd64_report_command_line` is 2,112 bytes against the ceiling of 2,048,
 and the deepest static stack path is 4,544 bytes against a row of 544, on a
-boot stack of 128 KiB. Both come from #2672's firmware read (D6726).
+boot stack of 128 KiB. Both come from #2672's firmware read (D7152).
 
 Adopted for the arm64 images. The AMD64 frame and stack path are not adopted:
 they wait for the maintainer's decision.
