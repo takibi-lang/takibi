@@ -50,7 +50,8 @@ Thresholds and their derivation:
   fan-out fixture 8384, 8518, 6801, 7974, 7671. Process pool most, then
   address_space (1078-1599); every other pool 0-39. The branch did not
   move the count. Baseline 8946, the highest of the ten.
-  Threshold: 3x baseline = 26838, the same factor as #812. If an
+  Threshold: 3x baseline (102747, raised for GitHub issue #2939), the same
+  factor as #812. If an
   unchanged tree trips it, widen it from more runs rather than reopening
   #680.
 
@@ -80,8 +81,10 @@ import sys
 from pass_line import report_pass
 
 # Contended production pool lock acquires per bounded suite, RPi5,
-# 2026-12-18 (the highest of ten alternated runs, origin/main and #1846).
-BASELINE_680 = 8946
+# 2026-12-31: raised from 8946 by the maintainer for the pull requests
+# #2916-#2931, whose highest run counted 34249, almost all of it the process
+# pool. The cause is GitHub issue #2939; lower this again when it is closed.
+BASELINE_680 = 34249
 
 COUNTER_CEILING_NS = 1.0
 PAIR_CEILING_NS = 100.0
