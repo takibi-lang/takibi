@@ -55,7 +55,7 @@ RELEASERS = (
     "syscall_dispatch_finish", "kernel_syscall_child_exec_return",
     "kernel_syscall_dispatch_action", "syscall_finish_ext2_reader",
     "syscall_execve", "syscall_pipe_io", "syscall_socket_io", "syscall_accept",
-    "syscall_connect",
+    "syscall_connect", "syscall_fcntl_lock",
 )
 
 # The typed retirement cut is one caller-to-drain edge. These body digests

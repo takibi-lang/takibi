@@ -297,7 +297,9 @@ root"). `kernel/tests/riscv32_core/root_files.tkb` and `production_boot.tkb` use
 `/proc/<pid>`, `/proc/<pid>/stat`, `/proc/<pid>/cmdline`, and the read-only
 files `/proc/meminfo`, `/proc/mounts`, `/proc/uptime`, `/proc/stat`,
 `/proc/loadavg` and `/proc/version`, enough for the pinned BusyBox `ps`,
-`free`, `mount` and `df`. Nodes are rebuilt from their path on every lookup.
+`free`, `mount` and `df`. `self` in place of a pid is the caller's process,
+though it is not listed and is no link. Nodes are rebuilt from their path on
+every lookup.
 The root lists `takibi` first, then those files in that order, then the
 process ids.
 

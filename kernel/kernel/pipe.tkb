@@ -38,7 +38,9 @@
 //   that it may wait for wakes the pipe's waiters after it
 //   (kernel_process_pipe_wake). The decisive re-check is in the Blocked
 //   publication (kernel/models/PipeWait.tla).
-// - F_SETPIPE_SZ, splice, FIONREAD and O_DIRECT are not implemented; the
+// - A pipe holds at most BYTE_RING_BYTES: F_SETPIPE_SZ only makes it smaller
+//   and back.
+// - splice, FIONREAD and O_DIRECT are not implemented; the
 //   syscall layer refuses the flag with EINVAL.
 
 use "kernel/kernel/epoll.tkb";
@@ -82,6 +84,8 @@ struct Pipe {
     // (pipe_put_changed). A change nobody waits for walks no process.
     waiting: bool;
     ring: ByteRing;
+    // F_SETPIPE_SZ's size: at most what the ring holds, which is 0 here.
+    private size: usize;
     private content: PipeContent;
     private count: u64;
     // A timerfd's next expiry, 0 for none, and its repeat, 0 for once, in
@@ -666,10 +670,33 @@ fn pipe_reader_gone(pipe: borrow &Pipe) -> bool { return pipe.shut || pipe.reade
 
 fn pipe_length(pipe: borrow &Pipe) -> usize { return byte_ring_length(&pipe.ring); }
 
+fn pipe_size(pipe: borrow &Pipe) -> usize {
+    if (pipe.size == 0) { return BYTE_RING_BYTES; }
+    return pipe.size;
+}
+
+private fn pipe_room(pipe: borrow &Pipe) -> usize {
+    let room: usize = byte_ring_room(&pipe.ring);
+    let kept: usize = BYTE_RING_BYTES - min(pipe_size(pipe), BYTE_RING_BYTES);
+    if (room <= kept) { return 0; }
+    return room - kept;
+}
+
+// F_SETPIPE_SZ (Linux's pipe_set_size, fs/pipe.c): no less than what the pipe
+// has in it. Answers whether it is so now, and the change for the writers.
+fn pipe_resize(owner: borrow PipeOwner[p, pipe], size: usize) -> (bool, PipeChange[pipe]) {
+    let record: &mut Pipe = pipe_of(owner);
+    let before: bool = pipe_writable(record);
+    let fits: bool = size <= BYTE_RING_BYTES && byte_ring_length(&record.ring) <= size;
+    if (fits) { record.size = size; }
+    let mut change: PipeChange[pipe] = { before == false && pipe_writable(record) };
+    return (fits, change);
+}
+
 // POLLOUT, and what ends a writer's wait: a write of PIPE_ATOMIC_BYTES would
 // not wait. Linux's is that a page of the pipe is free (GitHub issue #2149).
 fn pipe_writable(pipe: borrow &Pipe) -> bool {
-    return byte_ring_room(&pipe.ring) >= PIPE_ATOMIC_BYTES;
+    return pipe_room(pipe) >= PIPE_ATOMIC_BYTES;
 }
 
 // The first `amount` bytes were copied out: drop them. Only writers can be
@@ -685,7 +712,7 @@ fn pipe_consume(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[p
 // How much of a write to do now, with `left` bytes to go: all of it when it
 // fits, else what fits once that is PIPE_ATOMIC_BYTES, else none of it.
 fn pipe_write_amount(pipe: borrow &Pipe, left: usize) -> usize {
-    let room: usize = byte_ring_room(&pipe.ring);
+    let room: usize = pipe_room(pipe);
     if (left <= room) { return left; }
     if (left <= PIPE_ATOMIC_BYTES || room < PIPE_ATOMIC_BYTES) { return 0; }
     return room;

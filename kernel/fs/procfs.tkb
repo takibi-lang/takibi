@@ -90,8 +90,13 @@ fn procfs_inode(pid: usize, suffix: usize) -> usize {
     return PROCFS_PID_INODE_BASE + pid * 4 + suffix;
 }
 
+// The caller's own process for `self`, which is no link here and in no listing.
 private fn procfs_parse_pid(component: borrow []const u8) -> ProcfsPidResult {
     if (component.len == 0) { return ProcfsPidResult::Invalid; }
+    match component[0..<component.len] {
+        bs"self" => { return ProcfsPidResult::Parsed(kernel_process_self_pid()); }
+        _ => {}
+    }
     let mut pid: usize = 0;
     for index: usize in 0..<component.len {
         let byte: u8 = component[index];
@@ -795,7 +800,10 @@ fn procfs_render_file(inode: usize, output: borrow uninit [u8; 1024..])
     offset = procfs_put_byte(output, offset, 0x20);
     offset = procfs_put_usize(output, offset, procfs_clock_ticks(snapshot.cpu_children.system_ticks));
     offset = procfs_put_text(output, offset,
-        bs" 0 0 1 0 ");
+        bs" 0 0 ");
+    offset = procfs_put_usize(output, offset, snapshot.threads);
+    offset = procfs_put_text(output, offset,
+        bs" 0 ");
     offset = procfs_put_u64(output, offset, snapshot.start_time_ticks);
     offset = procfs_put_byte(output, offset, 0x20);
     offset = procfs_put_usize(output, offset,

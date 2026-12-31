@@ -125,6 +125,7 @@ EXPRESSION = {
     "LINUX_O_MUTATING": "O_CREAT | O_TRUNC",
     "LINUX_PROT_READ_WRITE": "PROT_READ | PROT_WRITE",
     "LINUX_SETFL_UNSERVED": "O_APPEND | FASYNC | O_DIRECT | O_NOATIME",
+    "LINUX_SIGINFO_BYTES": "sizeof(siginfo_t)",
     # An int of siginfo, written as a 32-bit word.
     "LINUX_SI_TKILL": "(unsigned int)SI_TKILL",
     "LINUX_SOCK_FLAGS": "O_CLOEXEC | O_NONBLOCK",
@@ -171,6 +172,8 @@ NOT_IN_UAPI = {
     "LINUX_MSG_PEEK": "include/linux/socket.h",
     "LINUX_MSG_WAITALL": "include/linux/socket.h",
     "LINUX_R_OK": "unistd.h of the C library",
+    "LINUX_SOCK_DGRAM": "include/linux/net.h",
+    "LINUX_SOCK_MAX": "include/linux/net.h",
     "LINUX_SOMAXCONN": "include/linux/socket.h",
     "LINUX_ST_VALID": "include/linux/statfs.h",
     "LINUX_SYSLOG_ACTION_READ_ALL": "include/linux/syslog.h",

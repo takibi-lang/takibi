@@ -16,6 +16,7 @@ import http.server
 import mmap
 import os
 import pathlib
+import resource
 import select
 import shutil
 import signal
@@ -57,11 +58,16 @@ def child():
 
 
 def no_child():
+    """waitpid says so, also about the child that was waited for last."""
     try:
         os.waitpid(1, 0)
     except ChildProcessError:
-        return
-    raise AssertionError("waitpid of a process that is no child returned")
+        pass
+    else:
+        raise AssertionError("waitpid of a process that is no child returned")
+    child = subprocess.Popen([sys.executable, "-S", "-c", ""])
+    os.waitpid(child.pid, 0)
+    assert child.poll() is not None, "poll waits for a child that is gone"
 
 
 def broken_pipe():
@@ -269,6 +275,7 @@ def free_port():
 
 def loopback():
     """Both ends in one process, with more than the connection holds."""
+    assert socket.gethostbyname("localhost") == "127.0.0.1"
     data = bytes(i * 7 & 0xFF for i in range(1 << 20))
     with socket.create_server(("127.0.0.1", 0)) as server:
         port = server.getsockname()[1]
@@ -591,6 +598,94 @@ def exec_from_thread():
         assert (output, status) == (f"{child} {os.getpid()}\n", 7), (output, status, child)
 
 
+def thread_count():
+    """/proc/self/stat says how many threads there are, by which os.fork warns."""
+    def threads():
+        with open("/proc/self/stat", encoding="ascii") as stat:
+            return int(stat.read().rpartition(")")[2].split()[17])
+
+    before = threads()
+    done = threading.Event()
+    helpers = [threading.Thread(target=done.wait) for _ in range(3)]
+    for helper in helpers:
+        helper.start()
+    during = threads()
+    done.set()
+    for helper in helpers:
+        helper.join()
+    assert during == before + 3, (before, during)
+
+
+def pipe_size():
+    """A pipe has 64 KiB of room, or as many pages as F_SETPIPE_SZ says."""
+    reader, writer = os.pipe()
+    sizes = (fcntl.fcntl(writer, fcntl.F_GETPIPE_SZ), fcntl.fcntl(reader, fcntl.F_SETPIPE_SZ, 5000),
+             fcntl.fcntl(writer, fcntl.F_GETPIPE_SZ))
+    os.set_blocking(writer, False)
+    room = os.write(writer, bytes(65536))
+    # What is in it does not fit in one page.
+    try:
+        fcntl.fcntl(writer, fcntl.F_SETPIPE_SZ, 4096)
+    except OSError as error:
+        sizes += (error.errno,)
+    os.close(reader)
+    os.close(writer)
+    assert (sizes, room) == ((65536, 8192, 8192, errno.EBUSY), 8192), (sizes, room)
+
+
+def cpu_timers():
+    """A timer of the CPU time that the process uses, not of the time that passes."""
+    hits = []
+    for timer, number in ((signal.ITIMER_VIRTUAL, signal.SIGVTALRM),
+                          (signal.ITIMER_PROF, signal.SIGPROF)):
+        before = signal.signal(number, lambda got, frame: hits.append(got))
+        assert signal.setitimer(timer, 0.05, 0.05) == (0.0, 0.0)
+        left, interval = signal.getitimer(timer)
+        assert 0 < left < 1 and interval == 0.05, (left, interval)
+        end = time.monotonic() + 30
+        while hits.count(number) < 2:
+            assert time.monotonic() < end, hits
+            sum(range(1000))
+        assert signal.setitimer(timer, 0)[1] == 0.05
+        assert signal.getitimer(timer) == (0.0, 0.0)
+        signal.signal(number, before)
+
+
+def awaited_signals():
+    """sigwaitinfo says who sent it, and an open /proc/<pid> is a pidfd to send one with."""
+    wanted = {signal.SIGUSR1}
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, wanted)
+    os.kill(os.getpid(), signal.SIGUSR1)
+    info = signal.sigwaitinfo(wanted)
+    assert (info.si_signo, info.si_pid, info.si_code) == (signal.SIGUSR1, os.getpid(), 0), info
+    assert signal.sigtimedwait(wanted, 0) is None
+    place = os.open(f"/proc/{os.getpid()}", os.O_DIRECTORY)
+    signal.pidfd_send_signal(place, signal.SIGUSR1)
+    os.close(place)
+    assert signal.sigtimedwait(wanted, 5).si_signo == signal.SIGUSR1
+    signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+
+def lowered_limit():
+    """A child has the descriptors above a limit that was lowered after they were opened."""
+    limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+    reader, writer = os.pipe()
+    high = fcntl.fcntl(writer, fcntl.F_DUPFD, 40)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (20, limits[1]))
+    try:
+        child = os.fork()
+        if child == 0:
+            os.write(high, b"%d" % resource.getrlimit(resource.RLIMIT_NOFILE)[0])
+            os._exit(0)
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, limits)
+    status = os.waitpid(child, 0)[1]
+    for descriptor in (writer, high):
+        os.close(descriptor)
+    with open(reader, "rb") as told:
+        assert (told.read(), status) == (b"20", 0), status
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
@@ -600,7 +695,8 @@ CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root,
           database, file_locks, growing_memory, cpu_clocks, cancelled_thread,
           nonblocking, long_pipe, free_port, loopback, connection_ends,
           web_server, socket_pair, messages, wait_and_keep, event_loop,
-          events, closed_by_another_thread, randomness)
+          events, closed_by_another_thread, thread_count, pipe_size,
+          lowered_limit, cpu_timers, awaited_signals, randomness)
 
 
 def main():

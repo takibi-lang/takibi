@@ -333,7 +333,9 @@ private fn socket_probe_options() {
     socket_probe_check(group, 6, socket_probe_get(fd, SOL_SOCKET, 999) == ENOPROTOOPT);
     let named: usize = svc5_plain(SOCKET_SYSCALL, AF_INET, 1, 6, 0, 0);
     socket_probe_check(group, 12, named < ERROR_FLOOR &&
-        svc5_plain(SOCKET_SYSCALL, AF_INET, 1, 17, 0, 0) == EPROTONOSUPPORT);
+        svc5_plain(SOCKET_SYSCALL, AF_INET, 1, 17, 0, 0) == EPROTONOSUPPORT &&
+        svc5_plain(SOCKET_SYSCALL, AF_INET, 2, 6, 0, 0) == EPROTONOSUPPORT &&
+        svc5_plain(SOCKET_SYSCALL, AF_INET, 11, 0, 0, 0) == EINVAL);
     socket_probe_close(named);
     let mut value: [u32; 1];
     let mut capacity: [u32; 1];

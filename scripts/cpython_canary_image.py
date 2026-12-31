@@ -71,6 +71,7 @@ ETC = {
     "etc/inittab": INITTAB,
     "etc/passwd": "root:x:0:0:root:/:/bin/sh\n",
     "etc/group": "root:x:0:\n",
+    "etc/hosts": "127.0.0.1 localhost\n",
 }
 EMPTY_DIRECTORIES = ("dev", "tmp")
 

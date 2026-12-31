@@ -3569,7 +3569,9 @@ kernelcheck-race-window-633-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-633-qemu
 
 _kernelcheck-race-window-633-qemu:
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=633 KERNEL_QEMU_RACE_WINDOW_WORKLOAD=churn KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^ddb: wait pid=([3-9]|[1-9][0-9]+) state=blocked waits-for event=signal' KERNEL_QEMU_SERIAL_PORT=18636 KERNEL_QEMU_QMP_PORT=18637 KERNEL_QEMU_NETDEV_LOCAL_PORT=18638 KERNEL_QEMU_NETDEV_REMOTE_PORT=18639 bash scripts/run_kernel_race_window_qemutest.sh
+	@# The shell that lost a child asks for it for good, and wait4 answers ECHILD
+	@# (the trace's peer), as on Linux (#2150). While WNOHANG answered 0 it slept.
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=633 KERNEL_QEMU_RACE_WINDOW_WORKLOAD=churn KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^ddb: trace seq=[0-9]+ cpu=[0-9]+ event=13 pid=[0-9]+ gen=[0-9]+ peer=18446744073709551606 ' KERNEL_QEMU_SERIAL_PORT=18636 KERNEL_QEMU_QMP_PORT=18637 KERNEL_QEMU_NETDEV_LOCAL_PORT=18638 KERNEL_QEMU_NETDEV_REMOTE_PORT=18639 bash scripts/run_kernel_race_window_qemutest.sh
 
 kernelcheck-race-window-635-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-635-qemu

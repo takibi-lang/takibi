@@ -205,6 +205,9 @@ const AARCH64_NR_PIPE2: usize = 59;
 const LINUX_O_CLOEXEC: usize = 0x80000;
 const LINUX_O_NONBLOCK: usize = 0x800;
 // SOCK_CLOEXEC and SOCK_NONBLOCK, by their values.
+const LINUX_SOCK_MAX: usize = 11;
+const LINUX_SOCK_DGRAM: usize = 2;
+const LINUX_IPPROTO_UDP: usize = 17;
 const LINUX_SOCK_FLAGS: usize = 0x80800;
 // Negated errnos are immutable globals `0 - errno`, not `const` literals, so
 // they mean the same at either pointer width (GitHub issue #1559): a `const`
@@ -341,6 +344,8 @@ const LINUX_F_DUPFD_CLOEXEC: usize = 1030;
 const LINUX_F_GETLK: usize = 5;
 const LINUX_F_SETLK: usize = 6;
 const LINUX_F_SETLKW: usize = 7;
+const LINUX_F_SETPIPE_SZ: usize = 1031;
+const LINUX_F_GETPIPE_SZ: usize = 1032;
 const LINUX_WNOHANG: usize = 1;
 
 const LINUX_PROT_READ: usize = 1;
@@ -3690,7 +3695,19 @@ private fn syscall_pidfd_signal_target(fd: usize, sig: usize, info: usize, flags
         -> SyscallPidfdSignal {
     let scope: usize = flags & 0xFFFFFFFF;
     if (scope != 0 && scope != 2) { return SyscallPidfdSignal::Errno(LINUX_EINVAL); }
-    let (pid, generation) = syscall_pidfd_process(fd);
+    let (named, named_generation) = syscall_pidfd_process(fd);
+    let mut pid: usize = named;
+    let mut generation: usize = named_generation;
+    // Linux takes an open /proc/<pid> as well. Here that is the number alone.
+    if (pid == 0) {
+        let directory: usize = kernel_syscall_directory_inode(fd);
+        if (procfs_inode_is_ours(directory) &&
+            procfs_inode_kind(directory) == ProcfsNodeKind::ProcessDirectory) {
+            pid = procfs_inode_pid(directory);
+            let (state, now) = kernel_process_pid_look(pid);
+            generation = now;
+        }
+    }
     if (pid == 0) { return SyscallPidfdSignal::Errno(LINUX_EBADF); }
     if (info != 0 || kill_signal_accepted(sig) == false) { return SyscallPidfdSignal::Errno(LINUX_EINVAL); }
     if (syscall_pidfd_state(pid, generation) == ProcessPidState::Missing) {
@@ -5564,11 +5581,33 @@ fn syscall_deadline_wait(current_authority: borrow ProcessCurrent[current_proces
     return SyscallDeadlineResult::Block;
 }
 
-fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait_set: u64, timeout_address: usize)
-        -> SyscallAction {
+// What a signal wait took, for its caller: false where it cannot be written.
+// The signal is taken all the same, as on Linux.
+private fn syscall_signal_wait_info(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, taken: borrow TakenSignal[signal]) -> bool {
+    if (address == 0) { return true; }
+    let UserWriteRangeResult::Ok(range) =
+            user_range_check_write(current, address, LINUX_SIGINFO_BYTES) else {
+        UserWriteRangeResult::Fault => { return false; }
+    };
+    let written = user_write_join(user_zero_fill(current, range),
+        syscall_siginfo_write(current, range, 0, taken_signal_number(taken),
+            taken_signal_child_pid(taken), taken_signal_child_status(taken),
+            taken_signal_sender_pid(taken), taken_signal_by_tkill(taken)));
+    match written {
+        UserWriteResult::Fault => { return false; }
+        UserWriteResult::Written => { return true; }
+    }
+}
+
+fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait_set: u64, timeout_address: usize,
+                       info_address: usize) -> SyscallAction {
     match kernel_process_current_signal_take(wait_set) {
         ProcessSignalPendingResult::Pending(taken) => {
             kernel_process_current_clear_deadline(current_authority);
+            if (syscall_signal_wait_info(current_authority, info_address, taken) == false) {
+                return syscall_action_delivered(taken, SyscallAction::Resume(LINUX_EFAULT));
+            }
             return SyscallAction::Resume(taken_signal_delivered(taken));
         }
         ProcessSignalPendingResult::Missing => {}
@@ -7534,7 +7573,11 @@ private fn syscall_wait_rusage_clear(current: borrow ProcessCurrent[process, Pro
 private fn syscall_wait4_resume(frame: MaybeFrame, value: usize,
         current_authority: ProcessCurrent[process, ProcessState::Running],
         status: usize) -> SyscallAction {
-    kernel_process_trace_wait4_return(value, status);
+    if (value == LINUX_ECHILD) {
+        kernel_process_trace_wait4_no_child(value);
+    } else {
+        kernel_process_trace_wait4_return(value, status);
+    }
     return syscall_finish_current(frame, SyscallAction::Resume(value),
                                   current_authority);
 }
@@ -7677,7 +7720,12 @@ private fn syscall_wait_child(frame: MaybeFrame,
                 syscall_waitid_none_ended(current_authority, stat_addr, has_live_child),
                 current_authority, 0);
         }
-        return syscall_wait4_resume(frame, 0, current_authority, 0);
+        // Without a child to wait for the answer is ECHILD, the pid reaped last
+        // included, by which subprocess learns that another call has its child
+        // (GitHub issue #2150).
+        let mut none_ended: usize = 0;
+        if (has_live_child == false) { none_ended = LINUX_ECHILD; }
+        return syscall_wait4_resume(frame, none_ended, current_authority, 0);
     }
     // GitHub issue #244: block for real instead of returning
     // -ECHILD immediately -- only reached when the scheduler
@@ -10130,35 +10178,6 @@ fn syscall_ext2_reader_counted(number: usize, fd: usize, flags: usize) -> bool {
     }
 }
 
-// GitHub issue #1980: whether an fcntl command reaches a descriptor, one
-// arm per kind (0, or the errno). A socket takes F_SETFD (#1901, #1913) and,
-// since #1986, F_DUPFD: Linux's f_dupfd (fs/fcntl.c) duplicates any open file.
-fn syscall_fcntl_admits(fd: usize, cmd: usize) -> usize {
-    match unified_fd_kind(kernel_syscall_process_key(), fd) {
-        UnifiedFdKind::Empty => { return LINUX_EBADF; }
-        UnifiedFdKind::Terminal => { return 0; }
-        UnifiedFdKind::OpenFile => { return 0; }
-        UnifiedFdKind::Directory => { return 0; }
-        UnifiedFdKind::Socket => { return syscall_fcntl_socket_admits(cmd); }
-        UnifiedFdKind::SocketPair => { return syscall_fcntl_socket_admits(cmd); }
-        UnifiedFdKind::Epoll => { return 0; }
-        UnifiedFdKind::EventFd => { return 0; }
-        UnifiedFdKind::TimerFd => { return 0; }
-        UnifiedFdKind::PidFd => { return 0; }
-        UnifiedFdKind::PipeRead => { return 0; }
-        UnifiedFdKind::PipeWrite => { return 0; }
-        UnifiedFdKind::ZeroDevice => { return 0; }
-        UnifiedFdKind::NullDevice => { return 0; }
-        UnifiedFdKind::Framebuffer => { return 0; }
-    }
-}
-
-private fn syscall_fcntl_socket_admits(cmd: usize) -> usize {
-    if (cmd == LINUX_F_SETFD || cmd == LINUX_F_DUPFD ||
-        cmd == LINUX_F_DUPFD_CLOEXEC) { return 0; }
-    return LINUX_EBADF;
-}
-
 // F_DUPFD and dup(2): the lowest free descriptor at or above `first`, sharing
 // the open file of `fd`, or the errno.
 private fn syscall_fd_duplicate_from(fd: usize, first: usize, close_on_exec: bool)
@@ -10336,6 +10355,18 @@ private noinline fn syscall_lock_finish(
     return syscall_lock_answer(current, frame, answer);
 }
 
+// The request is kept out of the dispatcher's frame, which every other system
+// call runs under.
+private noinline fn syscall_fcntl_lock(reader: borrow &mut SyscallExt2Reader,
+        current: sink ProcessCurrent[process, ProcessState::Running], frame: MaybeFrame,
+        fd: usize, cmd: usize, arg: usize) -> SyscallAction
+        !{may_block, changes_witness_ProcessCurrent} {
+    let call = syscall_lock_call(reader, current, fd, cmd, arg);
+    // A wait for a lock must not keep a writer of the file system out.
+    if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+    return syscall_lock_finish(current, frame, fd, cmd == LINUX_F_SETLKW, call);
+}
+
 private fn syscall_lock_answer(
         current: sink ProcessCurrent[process, ProcessState::Running], frame: MaybeFrame,
         answer: usize) -> SyscallAction !{changes_witness_ProcessCurrent} {
@@ -10496,7 +10527,10 @@ const LINUX_SS_AUTODISARM: usize = 0x80000000;
 // the tick (kernel_process_itimer_fire_if_due). ITIMER_VIRTUAL and
 // ITIMER_PROF would need per-process CPU-time accounting this kernel does
 // not keep, so they are EINVAL, as is any other `which`.
+const LINUX_SIGINFO_BYTES: usize = 128;
 const LINUX_ITIMER_REAL: usize = 0;
+const LINUX_ITIMER_VIRTUAL: usize = 1;
+const LINUX_ITIMER_PROF: usize = 2;
 // Microseconds and counter ticks are u64 at every pointer width: 32 bits of
 // microseconds end after 4294 s (#2206, #1560).
 const MICROS_PER_SECOND: u64 = 1000000;
@@ -10596,6 +10630,32 @@ fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, 
     }
 }
 
+// The caller's timer `which`, as the time of its next expiry, replaced with
+// `timer`, whose `due` is the span until then.
+private fn syscall_itimer_swap(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        which: usize, timer: ProcessItimerReal, replace: bool) -> ProcessItimerReal {
+    let mut wanted: ProcessItimerReal = timer;
+    if (which == LINUX_ITIMER_REAL) {
+        wanted.due = itimer_time_after(timer.due);
+        return kernel_process_current_itimer_real_swap(current_authority, wanted, replace);
+    }
+    let mut kind: {0..<CPU_TIMERS as usize} = CPU_TIMER_VIRTUAL;
+    if (which == LINUX_ITIMER_PROF) { kind = CPU_TIMER_PROFILE; }
+    let mut old: ProcessItimerReal =
+        kernel_process_current_itimer_cpu_swap(current_authority, kind, wanted, replace);
+    old.due = itimer_time_after(old.due);
+    return old;
+}
+
+// The counter's value after `span`, saturated; 0, no time, for no span.
+private fn itimer_time_after(span: u64) -> u64 {
+    if (span == 0) { return 0; }
+    match u64_checked_add(counter_read(), span) {
+        CheckedU64::Overflow => { return ITIMER_NEVER; }
+        CheckedU64::Value(value) => { return value; }
+    }
+}
+
 // Linux's setitimer: the new value is read and validated first (a NULL one
 // disarms, as Linux has accepted since 2.6.x), the timer replaced, and only
 // then the old value written, so an unwritable old_value is EFAULT after
@@ -10603,7 +10663,7 @@ fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, 
 fn syscall_setitimer(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                      which: usize, value_address: usize, old_address: usize)
         -> SyscallAction {
-    if (which != LINUX_ITIMER_REAL) { return SyscallAction::Resume(LINUX_EINVAL); }
+    if (which > LINUX_ITIMER_PROF) { return SyscallAction::Resume(LINUX_EINVAL); }
     let mut interval_us: u64 = 0;
     let mut value_us: u64 = 0;
     if (value_address != 0) {
@@ -10625,16 +10685,11 @@ fn syscall_setitimer(current_authority: borrow ProcessCurrent[current_process, P
     }
     let mut timer: ProcessItimerReal = { 0, 0, 0 };
     if (value_us != 0) {
-        timer.due = ITIMER_NEVER;
-        match u64_checked_add(counter_read(), itimer_us_ticks(value_us)) {
-            CheckedU64::Overflow => {}
-            CheckedU64::Value(value) => { timer.due = value; }
-        }
+        timer.due = itimer_us_ticks(value_us);
         timer.interval_us = interval_us;
         if (interval_us != 0) { timer.interval_ticks = itimer_us_ticks(interval_us); }
     }
-    let mut old: ProcessItimerReal =
-        kernel_process_current_itimer_real_swap(current_authority, timer, true);
+    let mut old: ProcessItimerReal = syscall_itimer_swap(current_authority, which, timer, true);
     if (old_address != 0 && itimer_write_value(current_authority, old_address, old) == false) {
         return SyscallAction::Resume(LINUX_EFAULT);
     }
@@ -10643,10 +10698,10 @@ fn syscall_setitimer(current_authority: borrow ProcessCurrent[current_process, P
 
 fn syscall_getitimer(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                      which: usize, value_address: usize) -> SyscallAction {
-    if (which != LINUX_ITIMER_REAL) { return SyscallAction::Resume(LINUX_EINVAL); }
+    if (which > LINUX_ITIMER_PROF) { return SyscallAction::Resume(LINUX_EINVAL); }
     let mut none: ProcessItimerReal = { 0, 0, 0 };
     let mut current: ProcessItimerReal =
-        kernel_process_current_itimer_real_swap(current_authority, none, false);
+        syscall_itimer_swap(current_authority, which, none, false);
     if (itimer_write_value(current_authority, value_address, current) == false) {
         return SyscallAction::Resume(LINUX_EFAULT);
     }
@@ -10745,6 +10800,46 @@ fn syscall_sigaltstack(
     return 0;
 }
 
+// The siginfo_t of a taken signal, at `info` in zeroed `range`: where
+// the architecture puts it in a signal's frame (#2704), or 0.
+private fn syscall_siginfo_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process], info: usize, signum: usize, child_pid: usize,
+        child_status: ProcessEnd, sender_pid: usize, own: bool) -> UserWriteResult {
+    // siginfo: si_signo, si_errno, si_code. SIGCHLD carries the
+    // child it was queued for: si_pid (16), si_code CLD_EXITED or
+    // CLD_KILLED, si_status (24) the exit code or the signal (GitHub
+    // issue #885; si_uid, si_utime and si_stime stay 0). Any other
+    // signal, and a SIGCHLD kill sent, is SI_USER (0) with si_pid
+    // the kill(2) sender and si_uid (20) 0, not yet the
+    // sender's real uid (GitHub issues #894, #1176). Sender pid 0 means the kernel raised
+    // it (the terminal's ^C, ^\ and ^Z; no process has pid 0), which
+    // Linux reports as SI_KERNEL with si_pid and si_uid 0 (GitHub
+    // issue #895).
+    // The offsets are lp64's; ilp32's lie 4 lower (#1563).
+    let mut written = UserWriteResult::Written;
+    let pid_at: usize = user_abi_siginfo_pid_offset(user_abi_current());
+    written = user_write_join(written, user_write_u32(current, range, info, signum as u32));
+    if (signum == LINUX_SIGCHLD && child_pid != 0) {
+        written = user_write_join(written, user_write_u32(current, range, info + 8,
+            syscall_sigchld_code(child_status)));
+        written = user_write_join(written, user_write_u32(current, range, info + pid_at,
+            child_pid as u32));
+        written = user_write_join(written, user_write_u32(current, range, info + pid_at + 8,
+            syscall_sigchld_status(child_status)));
+    } else if (sender_pid == 0) {
+        written = user_write_join(written, user_write_u32(current, range, info + 8,
+            LINUX_SI_KERNEL));
+    } else {
+        if (own) {
+            written = user_write_join(written, user_write_u32(current, range, info + 8,
+                LINUX_SI_TKILL));
+        }
+        written = user_write_join(written, user_write_u32(current, range, info + pid_at,
+            sender_pid as u32));
+    }
+    return written;
+}
+
 // Write the frame for `signum` below `top`: the interrupted user stack, or
 // the top of the alternate stack (GitHub issue #1138). The frame records the
 // result register as `value`, what the interrupted syscall returns once the
@@ -10774,39 +10869,8 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
         UserWriteRangeResult::Fault => { return (false, 0); }
         UserWriteRangeResult::Ok(range) => {
             let mut written = user_zero_fill(current_authority, range);
-            // siginfo: si_signo, si_errno, si_code. SIGCHLD carries the
-            // child it was queued for: si_pid (16), si_code CLD_EXITED or
-            // CLD_KILLED, si_status (24) the exit code or the signal (GitHub
-            // issue #885; si_uid, si_utime and si_stime stay 0). Any other
-            // signal, and a SIGCHLD kill sent, is SI_USER (0) with si_pid
-            // the kill(2) sender and si_uid (20) 0, not yet the
-            // sender's real uid (GitHub issues #894, #1176). Sender pid 0 means the kernel raised
-            // it (the terminal's ^C, ^\ and ^Z; no process has pid 0), which
-            // Linux reports as SI_KERNEL with si_pid and si_uid 0 (GitHub
-            // issue #895).
-            // The offsets are lp64's; ilp32's lie 4 lower (#1563). The
-            // record is where the architecture puts it in the frame (#2704).
-            let info: usize = SIGFRAME_SIGINFO;
-            let pid_at: usize = user_abi_siginfo_pid_offset(user_abi_current());
-            written = user_write_join(written, user_write_u32(current_authority, range, info, signum as u32));
-            if (signum == LINUX_SIGCHLD && child_pid != 0) {
-                written = user_write_join(written, user_write_u32(current_authority, range, info + 8,
-                    syscall_sigchld_code(child_status)));
-                written = user_write_join(written, user_write_u32(current_authority, range, info + pid_at,
-                    child_pid as u32));
-                written = user_write_join(written, user_write_u32(current_authority, range, info + pid_at + 8,
-                    syscall_sigchld_status(child_status)));
-            } else if (sender_pid == 0) {
-                written = user_write_join(written, user_write_u32(current_authority, range, info + 8,
-                    LINUX_SI_KERNEL));
-            } else {
-                if (own) {
-                    written = user_write_join(written, user_write_u32(current_authority, range, info + 8,
-                        LINUX_SI_TKILL));
-                }
-                written = user_write_join(written, user_write_u32(current_authority, range, info + pid_at,
-                    sender_pid as u32));
-            }
+            written = user_write_join(written, syscall_siginfo_write(current_authority, range,
+                SIGFRAME_SIGINFO, signum, child_pid, child_status, sender_pid, own));
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_SIGMASK,
                                       restore_mask));
             // uc_stack, as Linux's __save_altstack: the stack as set, which
@@ -11084,8 +11148,7 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
                                 taken: borrow TakenSignal[signal])
         -> (bool, usize) {
     let signum: usize = taken_signal_number(taken);
-    let mut handler: SignalAction =
-        kernel_process_current_signal_action(current_authority, signum);
+    let mut handler: SignalAction = taken_signal_action(taken);
     let restore_mask: u64 = kernel_process_current_frame_mask_take();
     // GitHub issue #1138, Linux's sigsp: an SA_ONSTACK handler runs from
     // the top of an enabled alternate stack the process is not already on;
@@ -14615,8 +14678,10 @@ fn syscall_socket(family: usize, type_: usize, protocol: usize)
         -> usize {
     // A stream socket. GitHub issue #1910: of the type
     // flags SOCK_CLOEXEC and SOCK_NONBLOCK (#2378) are taken, as accept4
-    // takes them, and any other bit is EINVAL.
+    // takes them, and any other bit is EINVAL, as is a type past Linux's.
     syscall_test_evidence_record_socket();
+    let kind: usize = type_ & ~LINUX_SOCK_FLAGS;
+    if (kind >= LINUX_SOCK_MAX) { return LINUX_EINVAL; }
     // GitHub issue #1176: a family this kernel has no socket layer for
     // is EAFNOSUPPORT, as Linux answers one it was built without. musl's
     // nscd lookup (getpwnam, initgroups) treats exactly that error as
@@ -14624,7 +14689,13 @@ fn syscall_socket(family: usize, type_: usize, protocol: usize)
     if (family != LINUX_AF_INET && family != LINUX_AF_INET6) {
         return LINUX_EAFNOSUPPORT;
     }
-    if ((type_ & ~LINUX_SOCK_FLAGS) != 1) { return LINUX_EINVAL; }
+    // There is no UDP yet (#2633). A protocol that a datagram socket never has
+    // is EPROTONOSUPPORT all the same: test_socket asks for UDP-Lite, which
+    // Linux 7.1 dropped, and takes no other error for "not there" (#2386).
+    if (kind == LINUX_SOCK_DGRAM && protocol != 0 && protocol != LINUX_IPPROTO_UDP) {
+        return LINUX_EPROTONOSUPPORT;
+    }
+    if (kind != 1) { return LINUX_ESOCKTNOSUPPORT; }
     // The one protocol that a stream has, by its number or as the default.
     if (protocol != 0 && protocol != LINUX_IPPROTO_TCP) { return LINUX_EPROTONOSUPPORT; }
     match unified_fd_alloc(kernel_syscall_process_key(), 4, (type_ & LINUX_O_CLOEXEC) != 0) {
@@ -14700,10 +14771,7 @@ fn syscall_fcntl(fd: usize, cmd: usize, arg: usize) -> usize {
     // listening (or not yet listening) socket's, as Linux; exec's
     // generic pass closes a listener as close(2), the same as for
     // socket()'s SOCK_CLOEXEC (#1910).
-    let admitted: usize = syscall_fcntl_admits(fd, cmd);
-    if (admitted != 0) {
-        return admitted;
-    }
+    if (unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Empty) { return LINUX_EBADF; }
     if (cmd == LINUX_F_SETFD) {
         // F_SETFD only consumes the FD_CLOEXEC bit.
         match unified_fd_set_close_on_exec(
@@ -14719,7 +14787,43 @@ fn syscall_fcntl(fd: usize, cmd: usize, arg: usize) -> usize {
         }
         return syscall_fd_duplicate_from(fd, arg, cmd == LINUX_F_DUPFD_CLOEXEC);
     }
-    return LINUX_ENOSYS;
+    if (cmd == LINUX_F_GETPIPE_SZ || cmd == LINUX_F_SETPIPE_SZ) {
+        return syscall_pipe_size(fd, cmd == LINUX_F_SETPIPE_SZ, arg & 0xFFFFFFFF);
+    }
+    // A lock on what is not an ext2 file, or rv32's, whose numbers go to 14.
+    if ((cmd >= LINUX_F_GETLK && cmd <= LINUX_F_SETLKW) || (cmd >= 12 && cmd <= 14)) {
+        return LINUX_ENOSYS;
+    }
+    return LINUX_EINVAL;
+}
+
+// F_GETPIPE_SZ and F_SETPIPE_SZ, of either end. A size goes up to a power of
+// two of pages, as Linux's round_pipe_size. More than a pipe can have here is
+// EPERM, as it is to a Linux process past pipe-max-size.
+private fn syscall_pipe_size(fd: usize, set: bool, wanted: usize) -> usize {
+    let kind: UnifiedFdKind = unified_fd_kind(kernel_syscall_process_key(), fd);
+    if (kind != UnifiedFdKind::PipeRead && kind != UnifiedFdKind::PipeWrite) { return LINUX_EBADF; }
+    let UnifiedPipeResult::Found(found) =
+            unified_pipe_lookup(kernel_syscall_process_key(), fd, kind == UnifiedFdKind::PipeWrite) else {
+        UnifiedPipeResult::Missing => { return LINUX_EBADF; }
+    };
+    let (address, generation, read_end) = found;
+    let mut size: usize = PAGE_SIZE;
+    while (size < wanted && size < BYTE_RING_BYTES) { size = size * 2; }
+    if (set && wanted > 0x80000000) { return LINUX_EINVAL; }
+    if (set && wanted > size) { return LINUX_EPERM; }
+    let PipeTakeResult::Ready(owner) = pipe_take(address, generation) else {
+        PipeTakeResult::Missing => { return LINUX_EBADF; }
+    };
+    if (set == false) {
+        size = pipe_size(pipe_of(owner));
+        pipe_put(owner);
+        return size;
+    }
+    let (fits, change) = pipe_resize(owner, size);
+    pipe_put_changed(owner, change);
+    if (fits == false) { return LINUX_EBUSY; }
+    return size;
 }
 
 must_use variant SyscallClockTicks { Invalid; Ticks(u64); }
@@ -15111,10 +15215,6 @@ private noinline fn syscall_finish_answer(frame: MaybeFrame, answer: usize,
 private noinline fn syscall_rt_sigtimedwait(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         uthese: usize, uinfo: usize, uts: usize, sigsetsize: usize) -> SyscallAction {
     if (sigsetsize != 8) { return SyscallAction::Resume(LINUX_EINVAL); }
-    // The maintained BusyBox path passes NULL siginfo. Refuse a shape
-    // whose output this kernel cannot yet fill instead of returning a
-    // signal number beside untouched userspace memory.
-    if (uinfo != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
     match user_range_check_read(current_authority, uthese, 8) {
         UserReadRangeResult::Fault => {
             return SyscallAction::Resume(LINUX_EFAULT);
@@ -15124,7 +15224,7 @@ private noinline fn syscall_rt_sigtimedwait(current_authority: borrow ProcessCur
             if (read_ok == false) {
                 return SyscallAction::Resume(LINUX_EFAULT);
             }
-            return syscall_signal_wait(current_authority, wait_set, uts);
+            return syscall_signal_wait(current_authority, wait_set, uts, uinfo);
         }
     }
 }
@@ -15622,10 +15722,7 @@ fn kernel_syscall_dispatch_action(is_syscall: bool, call: borrow &SyscallCall, f
         let cmd: usize = x1;
         let arg: usize = x2;
         if (syscall_fcntl_is_lock(fd, cmd)) {
-            let call = syscall_lock_call(ext2_reader, current_authority, fd, cmd, arg);
-            // A wait for a lock must not keep a writer of the file system out.
-            if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
-            return syscall_lock_finish(current_authority, frame, fd, cmd == LINUX_F_SETLKW, call);
+            return syscall_fcntl_lock(ext2_reader, current_authority, frame, fd, cmd, arg);
         }
         return syscall_finish_current(frame,
             SyscallAction::Resume(syscall_fcntl(fd, cmd, arg)), current_authority);

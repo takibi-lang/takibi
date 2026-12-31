@@ -324,6 +324,8 @@ inline fn kernel_process_signal_bit(index: {0..<64 as usize}) -> u64 {
     return (1 as u64) << (index as u64);
 }
 const PROCESS_SIGALRM: usize = 14; // ITIMER_REAL's signal (#1172)
+const PROCESS_SIGVTALRM: usize = 26; // ITIMER_VIRTUAL's
+const PROCESS_SIGPROF: usize = 27; // ITIMER_PROF's
 
 // GitHub issue #1138: sigaltstack(2)'s alternate signal stack, as Linux's
 // task_struct sas_ss_sp, sas_ss_size and sas_ss_flags. `flags` is what the
@@ -1592,6 +1594,8 @@ struct ProcessDiagnosticSnapshot {
     start_time_ticks: u64;
     cpu: ProcessCpuTime;
     cpu_children: ProcessCpuTime;
+    // How many threads the process has. The stopped copy leaves it 0.
+    threads: usize;
     command_line: [u8; 512];
     command_line_length: usize;
 }
@@ -2684,6 +2688,7 @@ fn scheduled_process_diagnostic_snapshot(pid: usize)
                         ProcessHandleOfSlot::Absent => {}
                         ProcessHandleOfSlot::Live(member) => {
                             snapshot.cpu = process_group_cpu_time(guard, member);
+                            snapshot.threads = thread_group_members(guard, member);
                         }
                     }
                     filled
@@ -6368,7 +6373,7 @@ const ProcessTraceAddressSpaceActivate: usize = 10;
 // its handler at a return to EL0; aux the same encoding. Wait4Return: the
 // value a wait4 hands EL0 (peer word: the pid, 0 for WNOHANG, or the
 // negative errno as a two's-complement word; aux the status word written,
-// 0 when none).
+// 0 when none). ECHILD is there once for a process that asks again and again.
 const ProcessTraceSignalRaise: usize = 11;
 const ProcessTraceSignalTake: usize = 12;
 const ProcessTraceWait4Return: usize = 13;
@@ -6501,6 +6506,8 @@ private let mut kernel_process_trace_omit_events: AtomicWord;
 // The omitted pid plus one, so one load sees both whether a pid is omitted and
 // which; zero omits none.
 private let mut kernel_process_trace_omit_pid_word: AtomicWord;
+// The process whose wait4 said ECHILD last, 0 after any other answer.
+private let mut kernel_process_trace_childless_pid: AtomicWord;
 
 // Layout: sequence, cpu, kind, subject pid/generation, peer
 // pid/generation, state, wait reason, root, saved SP, event-specific aux.
@@ -6690,6 +6697,7 @@ fn kernel_process_trace_signal_take(signum: usize, outcome: usize) {
 // from the syscall itself (a zombie found, WNOHANG, or an error).
 fn kernel_process_trace_wait4_return(value: usize, status: usize) {
     if (kernel_process_trace_is_enabled() == false) { return; }
+    atomic_word_store(&kernel_process_trace_childless_pid, 0);
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return;
@@ -6700,11 +6708,30 @@ fn kernel_process_trace_wait4_return(value: usize, status: usize) {
         value, status);
 }
 
+// The same for ECHILD, `value`, once in a row for one process: a shell that lost
+// a child asks for ever (GitHub issue #633), and would push out the records
+// that say why. As trace_omit_pid_word, one word for the machine.
+fn kernel_process_trace_wait4_no_child(value: usize) {
+    if (kernel_process_trace_is_enabled() == false) { return; }
+    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => {
+            return;
+        }
+    };
+    let mut current: ProcessHandle = current_task;
+    let pid: usize = scheduled_process_pid_of_handle(current);
+    if (atomic_word_load(&kernel_process_trace_childless_pid) == pid) { return; }
+    atomic_word_store(&kernel_process_trace_childless_pid, pid);
+    kernel_process_trace_handle_peer_pid(ProcessTraceWait4Return, current,
+        value, 0);
+}
+
 // The same for a wait4 that blocked and is completed by a child's exit:
 // `parent` is the blocked parent whose saved frame receives `value`.
 fn kernel_process_trace_wait4_deliver(parent: borrow ScheduledProcessOwner[process],
                                       value: usize, status: usize) {
     if (kernel_process_trace_is_enabled() == false) { return; }
+    atomic_word_store(&kernel_process_trace_childless_pid, 0);
     kernel_process_trace_record(
         ProcessTraceWait4Return,
         scheduled_process_pid_of_slot(process_slot_of(parent.pool_index)),
@@ -10168,9 +10195,43 @@ fn kernel_process_tick_charge(user: bool) !{interrupt} {
             } else {
                 time.cpu_system_ticks = time.cpu_system_ticks + 1;
             }
+            kernel_process_itimer_cpu_fire(guard, current);
         }
         process_run_unlock(guard);
     }
+}
+
+// The process's own CPU-time timers after a tick was charged to one of its
+// threads (GitHub issue #2386): Linux's SIGVTALRM and SIGPROF, with the
+// interval's rearm or the disarm.
+private fn kernel_process_itimer_cpu_fire(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        current: ProcessHandle) !{interrupt} {
+    let mut leader: ProcessHandle = thread_group_leader(guard, current);
+    let armed: &ProcessTimePart = scheduled_process_time_live_locked(guard, leader);
+    if (armed.itimer_cpu[CPU_TIMER_VIRTUAL].due == 0 &&
+        armed.itimer_cpu[CPU_TIMER_PROFILE].due == 0) { return; }
+    let mut time: ProcessCpuTime = process_group_cpu_time(guard, current);
+    for which: usize in 0..<CPU_TIMERS {
+        let timers: &mut ProcessTimePart = scheduled_process_time_live_locked(guard, leader);
+        let due: usize = timers.itimer_cpu[which].due;
+        let used: usize = process_itimer_cpu_clock(time, which);
+        if (due == 0 || used < due) { continue; }
+        let interval: usize = timers.itimer_cpu[which].interval;
+        timers.itimer_cpu[which].due = 0;
+        if (interval != 0) { timers.itimer_cpu[which].due = used + interval; }
+        let mut signum: usize = PROCESS_SIGVTALRM;
+        if (which == CPU_TIMER_PROFILE) { signum = PROCESS_SIGPROF; }
+        match kernel_process_signal_deliver_to(guard, leader, signum, 0) {
+            ProcessSignalSendResult::Missing => {}
+            ProcessSignalSendResult::Delivered => {}
+        }
+    }
+}
+
+private fn process_itimer_cpu_clock(time: ProcessCpuTime, which: usize) -> usize {
+    if (which == CPU_TIMER_VIRTUAL) { return time.user_ticks; }
+    return time.user_ticks + time.system_ticks;
 }
 
 enum CpuTimeOf: u8 { Process; Thread; Children; }
@@ -10441,6 +10502,10 @@ linear struct TakenSignal[signal: usize] {
     // It was the thread's own (ProcessRunPart.own_pending).
     private own: bool;
     private by_tkill: bool;
+    // What the process does about it, as it was when the signal was taken:
+    // another thread can ignore the signal before the handler is entered, and
+    // SIG_IGN is no address (GitHub issue #2386, test_signal).
+    private action: SignalAction;
 }
 
 must_use variant ProcessSignalPendingResult {
@@ -10483,10 +10548,12 @@ private fn taken_signal_take(signals: borrow &mut ProcessSignals,
                              handle: ProcessHandle,
                              signum: usize @ signal) -> TakenSignal[signal] {
     let mut sender_pid: usize = 0;
+    let mut action: SignalAction = { 0, 0, 0, 0 };
     let number: usize = signum;
     if (number >= 1 && number <= PROCESS_SIGNAL_ACTIONS) {
         let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = number - 1;
         sender_pid = signals.signal_sender[index] as usize;
+        action = process_signal_action(signals, index);
     }
     let child_pid: usize = signals.sigchld_pid;
     let child_status: ProcessEnd = signals.sigchld_status;
@@ -10499,9 +10566,11 @@ private fn taken_signal_take(signals: borrow &mut ProcessSignals,
     }
     let mut taken: TakenSignal[signal] = { handle.pool_index, handle.generation,
                                            signum, child_pid, child_status,
-                                           sender_pid, own, by_tkill };
+                                           sender_pid, own, by_tkill, action };
     return taken;
 }
+
+fn taken_signal_action(taken: borrow TakenSignal[signal]) -> SignalAction { return taken.action; }
 
 // The kill(2) sender of a taken signal, 0 when the kernel raised it.
 fn taken_signal_sender_pid(taken: borrow TakenSignal[signal]) -> usize {
@@ -10913,7 +10982,6 @@ fn kernel_process_current_set_signal_altstack(
 // - The armed timers wait on their own wheel (process_queues, GitHub issue
 //   #2154), so a tick looks at those of the present period and not at every
 //   process. Resolution is the tick (1/64 s).
-// - ITIMER_VIRTUAL and ITIMER_PROF do not exist (setitimer answers EINVAL).
 private let mut kernel_process_itimer_due: AtomicU64Cell;
 
 struct ProcessItimerReal {
@@ -10951,6 +11019,42 @@ fn kernel_process_current_itimer_real_swap(
     }
     process_run_unlock(guard);
     return old;
+}
+
+// The same for a timer of CPU time. `timer.due` is a span here, and in the
+// answer what is left: the clock runs only while the process does.
+fn kernel_process_current_itimer_cpu_swap(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        which: {0..<CPU_TIMERS as usize}, timer: ProcessItimerReal, replace: bool)
+        -> ProcessItimerReal {
+    let mut left: ProcessItimerReal = { 0, 0, 0 };
+    let period: u64 = timer_tick_period();
+    if (period == 0) { return left; }
+    let mut wanted: ProcessItimerCpu = { 0, 0, 0 };
+    if (timer.due != 0) { wanted.due = (timer.due / period) as usize + 1; }
+    if (timer.interval_ticks != 0) { wanted.interval = (timer.interval_ticks / period) as usize + 1; }
+    wanted.interval_us = timer.interval_us;
+    let mut leader: ProcessHandle = kernel_process_leader_of_current(current_authority);
+    let guard = process_run_lock();
+    let used: usize = process_itimer_cpu_clock(process_group_cpu_time(guard, leader), which);
+    let timers: &mut ProcessTimePart = scheduled_process_time_live_locked(guard, leader);
+    let mut old: ProcessItimerCpu = timers.itimer_cpu[which];
+    if (old.due != 0) {
+        // At least a tick, as Linux never says 0 of a timer that is armed.
+        let mut ticks: usize = 1;
+        if (old.due > used) { ticks = old.due - used; }
+        match u64_checked_mul(ticks as u64, period) {
+            CheckedU64::Overflow => { left.due = ~(0 as u64); }
+            CheckedU64::Value(value) => { left.due = value; }
+        }
+    }
+    left.interval_us = old.interval_us;
+    if (replace) {
+        if (wanted.due != 0) { wanted.due = used + wanted.due; }
+        timers.itimer_cpu[which] = wanted;
+    }
+    process_run_unlock(guard);
+    return left;
 }
 
 // Fire every armed timer that is due: SIGALRM through the ordinary signal
@@ -11514,22 +11618,26 @@ private fn kernel_process_signal_wake(
                     // rt_sigsuspend: the frame was rewound, and the rerun
                     // finds the signal still pending and delivers it.
                     waited.sigwait_suspend = false;
+                    let ended: &mut ProcessRecord =
+                        scheduled_process_record_live_locked(guard, target);
+                    process_wait_decision_set_deadline_ticks_locked(guard, &ended.decision, 0);
+                    process_wait_decision_set_deadline_result_locked(guard, &ended.decision, 0);
+                    scheduled_process_wait_live_locked(guard, target).sigwait_set = 0;
+                    let ready = scheduled_process_wake(guard, owner, blocked);
+                    scheduled_process_release_locked(owner, ready);
                 } else {
+                    // rt_sigtimedwait: the rerun takes the signal and writes
+                    // its siginfo (#2386). Another thread that takes it first
+                    // leaves the rest of the wait.
                     let parked = scheduled_process_parked_frame(owner);
-                    el0_context_set_result(parked, signum);
-                    if ((waited.own_pending & bit) != 0) {
-                        waited.own_pending = waited.own_pending & ~bit;
-                    } else {
-                        process_signal_pending_clear(thread_group_signals_locked(guard, target), bit);
-                    }
+                    el0_context_retry_syscall(parked);
+                    let ready = scheduled_process_wake(guard, owner, blocked);
+                    let ended: &mut ProcessRecord =
+                        scheduled_process_record_live_locked(guard, target);
+                    process_wait_decision_set_reason_locked(guard, &ended.decision,
+                                                            ProcessWaitReason::Signal);
+                    scheduled_process_release_locked(owner, ready);
                 }
-                scheduled_process_wait_live_locked(guard, target).sigwait_set = 0;
-                let ended: &mut ProcessRecord =
-                    scheduled_process_record_live_locked(guard, target);
-                process_wait_decision_set_deadline_ticks_locked(guard, &ended.decision, 0);
-                process_wait_decision_set_deadline_result_locked(guard, &ended.decision, 0);
-                let ready = scheduled_process_wake(guard, owner, blocked);
-                scheduled_process_release_locked(owner, ready);
             }
         }
         return;
@@ -15632,6 +15740,20 @@ fn kernel_process_current_has_threads(
 fn kernel_process_current_group_pid(
         current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> usize {
     return scheduled_process_pid_of_handle(kernel_process_leader_of_current(current_authority));
+}
+
+// The same for a caller that has no authority at hand; 0 when nothing runs.
+fn kernel_process_self_pid() -> usize {
+    let guard = process_run_lock();
+    let mut pid: usize = 0;
+    match kernel_process_current_read() {
+        ProcessCurrentRead::Idle => {}
+        ProcessCurrentRead::Running(current_task) => {
+            pid = scheduled_process_pid_of_handle(thread_group_leader(guard, current_task));
+        }
+    }
+    process_run_unlock(guard);
+    return pid;
 }
 
 fn kernel_process_handle_of_current(

@@ -31,7 +31,6 @@ userspace file attributes: fchmodat and fchmod set the mode, utimensat the times
 userspace descriptor flags: dup3 with O_CLOEXEC is closed by an exec and without it stays open, EINVAL for other flags, O_NONBLOCK of an open file by pipe2, F_SETFL, FIONBIO and socket ok
 userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, rt_sigpending of the process and the thread, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok
 userspace signal xfail #946: fault SIGSEGV killed without running the handler
-userspace signal xfail #911: rt_sigtimedwait did not fill siginfo
 resource exhausted: ext2 blocks capacity=8192
 resource exhausted: ext2 blocks capacity=8192
 resource exhausted: ext2 blocks capacity=8192

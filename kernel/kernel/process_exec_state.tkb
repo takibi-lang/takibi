@@ -155,6 +155,7 @@ private fn scheduled_process_diagnostic_record_fill(
         snapshot: borrow uninit &mut ProcessDiagnosticSnapshot)
         ensures init_fields(snapshot) {
     let exec: &ProcessExecPart = &record.exec.part;
+    snapshot.threads = 0;
     snapshot.pid = process_fixed_pid(&record.fixed);
     snapshot.session_id = exec.session_id;
     snapshot.ppid = parent_pid;

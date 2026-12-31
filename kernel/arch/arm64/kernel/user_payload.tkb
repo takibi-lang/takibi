@@ -4983,6 +4983,7 @@ fn signal_conformance_probe() {
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(2)) & 0x7F) != SIGILL);
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(3)) & 0x7F) != SIGBUS);
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(4)) & 0x7F) != SIGTRAP);
+    fail_if(src_loc(), signal_conformance_timedwait_filled() == false);
     let message: []const u8 =
         bs"userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, rt_sigpending of the process and the thread, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
@@ -5050,7 +5051,7 @@ fn signal_xfail_fault_handled() -> bool {
 // sent itself while blocked. Linux fills si_signo, si_code SI_USER and
 // si_pid the sender. The signal is then drained with no buffer and a zero
 // timeout, whichever answer the first call gave.
-fn signal_xfail_timedwait_filled() -> bool {
+fn signal_conformance_timedwait_filled() -> bool {
     let mut set: [u8; 8];
     payload_put_u64(set[0..<8], 1 << (SIGUSR1 - 1));
     let set_base: *u8 = set as *u8;
@@ -5084,11 +5085,6 @@ fn signal_xfail_probe(run_fault: bool) {
         signal_xfail_line(bs"userspace signal xfail #946: fault SIGSEGV ran the SA_SIGINFO handler with SEGV_MAPERR and si_addr\n");
     } else {
         signal_xfail_line(bs"userspace signal xfail #946: fault SIGSEGV killed without running the handler\n");
-    }
-    if (signal_xfail_timedwait_filled()) {
-        signal_xfail_line(bs"userspace signal xfail #911: rt_sigtimedwait filled siginfo with SI_USER and the sender\n");
-    } else {
-        signal_xfail_line(bs"userspace signal xfail #911: rt_sigtimedwait did not fill siginfo\n");
     }
 }
 

@@ -3773,8 +3773,10 @@ private fn unified_fd_clone_copy(parent_ctx: borrow &mut ProcessFdContext,
     // per-open-table -- a child that inherited descriptors but not the
     // limit that admits them would be a different process than the one
     // fork promises.
-    child_ctx.fd_limit_soft = parent_ctx.fd_limit_soft;
-    child_ctx.fd_limit_hard = parent_ctx.fd_limit_hard;
+    // A descriptor above the soft limit is copied too: the parent opened it
+    // before it lowered the limit (#2386, test_subprocess). So the child has
+    // the limit only once the copy is done.
+    child_ctx.fd_limit_soft = unified_process_fd_limit_max();
     // The copy pass goes through fd_install_in rather than writing the
     // child's entries directly: it is the one place that retains, and
     // routing through it is what keeps the retain and the descriptor it
@@ -3819,6 +3821,8 @@ private fn unified_fd_clone_copy(parent_ctx: borrow &mut ProcessFdContext,
         }
     }
     unified_fd_clone_commit(transaction);
+    child_ctx.fd_limit_soft = parent_ctx.fd_limit_soft;
+    child_ctx.fd_limit_hard = parent_ctx.fd_limit_hard;
     return UnifiedFdCloneRunResult::Ok;
 }
 
