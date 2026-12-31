@@ -630,6 +630,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/cpu_authority.tkb \
 	kernel/kernel/user_count_zero.tkb \
 	kernel/kernel/spin_lock_class.tkb \
+	kernel/kernel/stack_arena.tkb \
 	kernel/kernel/ext2_file_position.tkb \
 	kernel/kernel/file_lock.tkb \
 	kernel/kernel/ext2_inode_cache.tkb \

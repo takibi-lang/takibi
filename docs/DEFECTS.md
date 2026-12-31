@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3222 | 2026-10-12 .. 2026-12-30 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3241 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 472 |
+| class `worker-slip` (a slip in a worker's own procedure) | 479 |
 | class `not-a-defect` (the row records no defect) | 84 |
 | `duplicate_of` set (a later copy of an earlier row) | 173 |
 
@@ -80,12 +80,12 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 672 |
-| kernel | 806 |
+| kernel | 814 |
 | linux_user | 27 |
 | model | 55 |
-| test | 584 |
-| tooling | 694 |
-| docs | 114 |
+| test | 586 |
+| tooling | 695 |
+| docs | 115 |
 | hardware | 14 |
 | other | 36 |
 | worker-slip | 0 |
@@ -96,24 +96,24 @@ every total and trend below leaves them out.
 | found_by | counted rows |
 | --- | --- |
 | type-error | 79 |
-| compiler-lint | 39 |
+| compiler-lint | 40 |
 | runtime-check | 11 |
-| test | 907 |
+| test | 910 |
 | qemu | 65 |
-| hardware | 63 |
-| review | 1827 |
+| hardware | 64 |
+| review | 1834 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 571 |
+| type system | 574 |
 | compiler lint | 33 |
-| model check | 70 |
-| build check | 884 |
-| test | 765 |
-| none | 679 |
+| model check | 71 |
+| build check | 887 |
+| test | 767 |
+| none | 682 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 257 | 9 | 12 | 183 | 320 | 38 | 6 | 11 | 0 | 0 | 1255 |
+| 2026-12 | 419 | 265 | 9 | 12 | 185 | 321 | 39 | 6 | 11 | 0 | 0 | 1267 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 16 | 23 | 2 | 294 | 20 | 27 | 872 | 1 | 1255 |
+| 2026-12 | 16 | 24 | 2 | 297 | 20 | 28 | 879 | 1 | 1267 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 305 | 22 | 13 | 334 | 386 | 195 | 1255 |
+| 2026-12 | 308 | 22 | 14 | 337 | 388 | 198 | 1267 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1305,3 +1305,22 @@ every total and trend below leaves them out.
 | D6669 | 2026-12-30 | test | the joined fixture image had 127 free blocks under its floor of 128: the descriptor test of #2612 grew /bin/protocol-trace by nine blocks and main's new programs had taken the slack | build check | #2612,#658 |
 | D6670 | 2026-12-30 | tooling | the join's allbuild was red at user-abi-linux because the container had lost linux-libc-dev-arm64-cross, which only the unlanded join's devcontainer.json lists | build check | #2739 |
 | D6671 | 2026-12-30 | worker-slip | a land ran its QEMU lanes while five worktrees created during the land made their first builds; the green allcheck of e6f841bee spent 14921 lane CPU seconds against 15000, and the rise from 13841 was first read as a cost of the page walk change of #2816, but the trees before and after spend the same CPU when booted one at a time | none | #2802 |
+| D6672 | 2026-12-30 | kernel | the stack growth for a signal frame masked interrupts around the fault handler, which takes the address space's maps lock, on a system call path that runs open | build check | #2738 |
+| D6673 | 2026-12-30 | kernel | both return hooks delivered a caught signal with IRQs masked, so a user read or a signal frame write could wait for the maps lock masked, which deadlocks against an AMD64 TLB flush | build check | #2738 |
+| D6674 | 2026-12-30 | worker-slip | a probe with a new raw pointer parameter and cast was committed after its targeted tests without make langcheck | none | #2738 |
+| D6675 | 2026-12-30 | tooling | the trust ledger append stores a reason given for a category whose count did not change | none | #2798 |
+| D6676 | 2026-12-30 | kernel | a removed process kernel stack was unmapped and its remote TLB entries flushed under the spare-stack lock, at slot removal also under the run lock, both masking; with AMD64's interrupt-served flush that shape deadlocks | type system | #2738 |
+| D6677 | 2026-12-30 | kernel | the reap of an exited process cleared its user entries and flushed with interrupts masked, at a switch completion, at idle re-entry and after a park, though no CPU had the dead root loaded | type system | #2738 |
+| D6678 | 2026-12-30 | worker-slip | the Apalache bounds of two violating StackRetire variants were left at the depth of an earlier shape of the model, too short to reach the violation | none | #2738 |
+| D6679 | 2026-12-30 | worker-slip | the reap slice was first committed after make kernelbuild only: the linked L3 retirement check refused the debug kernels, which keep the shared walk steps as calls, and the per-CPU carried-field inventory did not name the new reader of the loaded root | none | #2738 |
+| D6680 | 2026-12-30 | kernel | the record made to hold a listed stack takes the slot that the removed record gave back, under the same hold, so a stale handle of the removed process was counted as a recycled read and failed the boot views | test | #2738 |
+| D6681 | 2026-12-30 | kernel | the count of stacks owed was published when a stack was listed, after its record had been given back, so a drain that had seen the record gone could answer that nothing was owed | type system | #2738 |
+| D6682 | 2026-12-30 | kernel | a SYN received by any TCP waiter other than an accept step of its port was dropped, and waiters of one CPU are woken in the order they blocked, so a reader ahead of the acceptor took every retransmission | model check | #2030 |
+| D6683 | 2026-12-30 | test | a host Linux oracle took the end of a 4-level user address space for the end of the user's addresses, and on a host with 5-level paging the program at that address runs | test | #2495 |
+| D6684 | 2026-12-30 | worker-slip | a QEMU view was added without updating the view count that kernel/README.md states; make langcheck refused it before any publication | build check | #2030 |
+| D6685 | 2026-12-31 | worker-slip | a control of the new boot probe edited the TCP router and ran the QEMU lane without building the edited kernel, then read the log of an earlier run; the lane refused the stale kernel, and the second run built it first | build check | #2030 |
+| D6686 | 2026-12-31 | test | a RPi5 boot wrote as many records as the log ring holds before init.sh read it, so the line of one new boot probe evicted the first boot marker | none | #2030 |
+| D6687 | 2026-12-31 | docs | the static_assert message of the stack arena lock said that the only global of the file is a lock word after two atomic counts had been added to it | none | #2738 |
+| D6688 | 2026-12-31 | worker-slip | the two slot-proof allowance entries were committed before the controls of that check ran; the controls build a tree without process.tkb and needed stand-ins | none | #2738 |
+| D6689 | 2026-12-31 | worker-slip | the gate script of the join ran the five cicheck suites in a worker worktree, where they are refused; no result was taken from them | none | #2738 |
+| D6690 | 2026-12-31 | kernel | the second lock that a test-only stack page reader takes made the test-only text 8 and 40 bytes larger than the ceilings once the branch was joined with one that had set them to its own size | build check | #2738 |
