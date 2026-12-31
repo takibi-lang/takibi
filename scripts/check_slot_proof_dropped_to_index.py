@@ -102,6 +102,12 @@ INDEX_ONLY_ALLOWED = {
         "a write through the record's own stack-run permission under the "
         "pool lock (#672, #831): it fills one witness byte and returns "
         "nothing, so it hands on no index or pointer",
+    "process_pool_mark_retired_host":
+        "a write through the record that was just held, under the same pool "
+        "lock hold; returns nothing",
+    "process_pool_is_retired_host":
+        "a bool about the record at a held reference, read under the pool "
+        "lock; hands on no index",
 }
 
 # These consume a stored pool proof after the compiler checked loan_transfer.
