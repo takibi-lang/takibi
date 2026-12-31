@@ -4581,3 +4581,12 @@ compiler refuses more programs; it takes no part in code generation. Test and
 production images of QEMU and RPi5 have the same text, data and BSS sizes,
 `usable_ram_start` is unchanged, and both production images are identical byte
 for byte. Not run on a board.
+
+## 2026-12-31 #2135 slices 1, 2 and 2b rebased on main 460dd28f7 (linked images)
+
+`scripts/space_delta.py origin/main`, both arm64 kernels. Production text grows
+184 bytes on QEMU and 216 on RPi5; test text 200 and 216 bytes. Data, BSS,
+`usable_ram_start` and every data and read-only data symbol are unchanged, and
+no pool, slot, header, allocation class or retained page is added. A fork now
+copies the command line element by element under the run lock; its time was not
+measured. riscv32 and AMD64 image sizes were not measured. Adopted.
