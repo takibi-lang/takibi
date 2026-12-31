@@ -18,6 +18,11 @@ import gdb
 for name in ("DebugAbiDirect", "DebugAbiEightLeaves", "DebugAbiNineLeaves",
              "DebugAbiShared"):
     gdb.execute("continue")
+    if name == "DebugAbiDirect":
+        # This callee returns in registers, so x8 at its entry means nothing.
+        # The c-size-rule counterfactual calls it indirect and writes through
+        # x8, which must then be memory: unused RAM above the image.
+        gdb.execute("set $x8 = 0x40100000")
     gdb.execute(f"takibi-force-variant-return {name} Forced")
 gdb.execute("continue")
 gdb.execute("takibi-force-variant-return DebugAbiShared Wide 0x5A5A0077")
