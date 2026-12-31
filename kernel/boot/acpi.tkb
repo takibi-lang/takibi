@@ -927,8 +927,9 @@ private fn acpi_ivrs_entry(entry: borrow []const u8,
     }
     let fields: &AcpiIvrsUnit = entry as &AcpiIvrsUnit;
     let address: u64 = fields.address;
-    // 16 KiB, or 512 KiB with performance counters, whose base is aligned to
-    // that (AMD I/O Virtualization Technology specification).
+    // 16 KiB of registers, or 512 KiB with performance counters. The block is
+    // not asked which: a base aligned to 512 KiB, as one with counters has to
+    // be, is given the larger size.
     let mut bytes: u64 = 0x4000;
     if ((address & 0x7FFFF) == 0) { bytes = 0x80000; }
     acpi_iommu_note(platform, address, bytes);
