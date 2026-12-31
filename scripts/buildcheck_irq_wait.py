@@ -12,7 +12,9 @@ Two kinds of place are listed, each with where the mask starts:
   flush  a broadcast TLB invalidation that is reached with interrupts maybe
          masked. The place is the call into kernel/arch/*/mm/ from outside it
          that leads to a `tlbi ...is`, and also a call inside that directory
-         under a mask that the code there took itself.
+         under a mask that the code there took itself. A call of an
+         invalidation of NO_REMOTE, of an address space that no CPU has
+         loaded, is none.
   wait   the acquire of a lock below the masking rank (< 40) whose holder may
          be flushing, or waiting for such a lock: the address space's maps
          lock, and the sleeping locks above it. A lock is told from another of
@@ -57,6 +59,11 @@ MASKING_RANK = 40
 
 # Declare an acquisition and never wait.
 NO_WAIT = {"task_mutex_trylock"}
+
+# Invalidate an address space that no CPU has loaded, so a port that flushes
+# other CPUs by interrupting them sends nothing: a call is no wait (maintainer
+# decision on #2738). The premise is kernel/mm/address_space.tkb's RootLeft.
+NO_REMOTE = {"mmu_tlb_invalidate_unloaded_asid"}
 
 # Entries from outside are taken as masked: the hardware masks on every
 # exception, and boot starts masked. These are not; each is a claim about
@@ -226,7 +233,8 @@ class Program:
         flush = {c["to"] for c in self.calls if FLUSH.fullmatch(c["to"])}
         holding = self.holding(flush)
         roots, stale = self.roots()
-        masked_edge = lambda call: call["state"] != "-"
+        masked_edge = lambda call: (call["state"] != "-"
+                                    and self.name(call["to"]) not in NO_REMOTE)
         flushing = self.reaching(flush, masked_edge)
 
         # Which functions may be entered masked.
@@ -249,6 +257,7 @@ class Program:
         places = [("flush", c) for c in self.calls
                   if c["to"] in flushing
                   and (not arch(c["from"]) or "masked" in words(c["state"]))
+                  and self.name(c["to"]) not in NO_REMOTE
                   and (arch(c["to"]) or c["to"] in flush)]
         places += [("wait", c) for c in self.wait_calls(holding)]
 
@@ -331,6 +340,8 @@ def planted(calls, entries=("root_open_entry",), values=(), held=()):
         function("handler", "interrupt"),
         function("maps_wrapper", "acquires_lock_30_maps", "Maps"),
         function("masking_wrapper", "acquires_lock_40_outer", "Run"),
+        function("mmu_tlb_invalidate_unloaded_asid",
+                 path="kernel/arch/arm64/mm/mmu.tkb"),
     ]
     rows += [{"kind": "call", "from": a, "to": b, "state": s, "guards": "-",
               "file": "-", "line": "1", "effects": "-"} for a, b, s in calls]
@@ -371,6 +382,9 @@ def controls():
         ("an entry that the table does not name is masked",
          [("root_entry", "maps_hold", "entry"), flush_under_maps],
          {"entries": ("root_entry",)}, {("wait", "root_entry", "root_entry")}),
+        ("an invalidation of a root no CPU has loaded waits for none",
+         [("masker", "mmu_tlb_invalidate_unloaded_asid", "masked"),
+          ("mmu_tlb_invalidate_unloaded_asid", "mm_change", "entry")], {}, set()),
         ("an interrupt function is masked",
          [("handler", "maps_hold", "entry"), flush_under_maps], {},
          {("wait", "handler", "handler")}),

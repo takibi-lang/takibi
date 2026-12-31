@@ -88,6 +88,17 @@ private fn kernel_stack_witness_fill(slot: usize, value: u8) {
     fill(payload(slot_view), value);
     region_held_view_drop(slot_view);
 }
+private fn process_pool_mark_retired_host(slot: usize) {
+    let slot_view = probe(slot);
+    mark(payload(slot_view));
+    region_held_view_drop(slot_view);
+}
+private fn process_pool_is_retired_host(slot: usize) -> bool {
+    let slot_view = probe(slot);
+    let host = read_mark(payload(slot_view));
+    region_held_view_drop(slot_view);
+    return host;
+}
 private inline fn scheduled_process_locked_view_drop(source: sink ProcessRecordLockedView[l, p]) {
     region_held_view_drop(source.live);
 }

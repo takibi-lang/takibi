@@ -6,6 +6,11 @@ Takibi's execve differs from Linux for such a file. This asks the host's own
 kernel, so the files are x86-64: fs/binfmt_elf.c is one source for every
 architecture. qemu-aarch64 would show qemu's loader instead.
 
+Where the user's addresses end depends on the host: 47 bits with 4-level
+paging, 56 with 5-level (the CPU flag la57, which Linux clears when it does
+not use it). Some GitHub runners have it, and there 0x7FFFFFFFF000 is an
+ordinary user address.
+
 Each case is one small file, run once. The program exits with 0 when AT_PHDR
 and AT_ENTRY are what the case says and the heap starts at or above the first
 page after the image (Linux may move it up at random).
@@ -88,20 +93,29 @@ def image(address: int, flags: int = 5, size: int | None = None,
 
 RUNS = "runs"
 KILLED = "killed"
-CASES = (
-    ("at the usual address", image(USUAL), RUNS),
-    ("a heap after a zero-filled segment", image(USUAL, second=(0x500000, 0x2345)), RUNS),
-    ("no segment holds the table: AT_PHDR is 0",
-     image(USUAL + CODE, headers_loaded=False), RUNS),
-    ("writable and executable", image(USUAL, flags=7), RUNS),
-    ("two segments in the same page", image(USUAL, twice=True), RUNS),
-    ("at address 0", image(0), KILLED),
-    # The first address that no x86-64 program has with 5-level page tables; with
-    # 4 levels they end at 2^47, and a machine may have either.
-    ("past the user's addresses", image((1 << 56) - 4096), KILLED),
-    ("in the kernel's half", image(0xFFFF800000000000), KILLED),
-    ("a size past 2^64", image(USUAL, size=0xFFFFFFFFFFFFFFF0), KILLED),
-)
+def user_address_end(cpuinfo: str) -> int:
+    """The host's TASK_SIZE_MAX (arch/x86/include/asm/page_64.h): the first
+    address that is no user's."""
+    for line in cpuinfo.splitlines():
+        name, _, value = line.partition(":")
+        if name.strip() == "flags":
+            return (1 << (56 if "la57" in value.split() else 47)) - 4096
+    raise SystemExit("elf-fixed-linux: FAIL /proc/cpuinfo has no flags line")
+
+
+def cases(end: int):
+    return (
+        ("at the usual address", image(USUAL), RUNS),
+        ("a heap after a zero-filled segment", image(USUAL, second=(0x500000, 0x2345)), RUNS),
+        ("no segment holds the table: AT_PHDR is 0",
+         image(USUAL + CODE, headers_loaded=False), RUNS),
+        ("writable and executable", image(USUAL, flags=7), RUNS),
+        ("two segments in the same page", image(USUAL, twice=True), RUNS),
+        ("at address 0", image(0), KILLED),
+        ("past the user's addresses", image(end), KILLED),
+        ("in the kernel's half", image(0xFFFF800000000000), KILLED),
+        ("a size past 2^64", image(USUAL, size=0xFFFFFFFFFFFFFFF0), KILLED),
+    )
 
 
 def run(path: Path) -> str:
@@ -120,19 +134,24 @@ def main() -> int:
     if platform.machine() != "x86_64" or platform.system() != "Linux":
         print("elf-fixed-linux: FAIL needs an x86-64 Linux host")
         return 1
+    end = user_address_end(Path("/proc/cpuinfo").read_text())
+    checked = cases(end)
     failed = 0
     with tempfile.TemporaryDirectory() as directory:
-        for number, (name, content, expected) in enumerate(CASES):
+        for number, (name, content, expected) in enumerate(checked):
             path = Path(directory) / str(number)
             path.write_bytes(content)
             path.chmod(0o755)
             found = run(path)
             if found != expected:
-                print(f"elf-fixed-linux: FAIL {name}: {found}, expected {expected}")
+                print(f"elf-fixed-linux: FAIL {name}: {found}, expected {expected} "
+                      f"(user addresses end at {end:#x}, "
+                      f"Linux {platform.release()})")
                 failed += 1
     if failed:
         return 1
-    print(f"PASS  elf-fixed-linux: {len(CASES)} programs at fixed addresses (host Linux)")
+    print(f"PASS  elf-fixed-linux: {len(checked)} programs at fixed addresses "
+          f"(host Linux, user addresses end at {end:#x})")
     return 0
 
 
