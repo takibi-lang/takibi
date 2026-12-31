@@ -1,12 +1,12 @@
 {
   "date": "2026-12-31",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "1a088bf40508c5c5a2b3f2b294b0421a79a1ed9ad6f4f052b1f5bbc6e2ee7bd9",
-  "workload": "Run 1 (#2868, #2519, #2137 C1) rebased on main 8a7edc7b, measured against it: scripts/space_delta.py over both arm64 kernel.elf and kernel-production.elf, the stack depth check of the arm64 objects and the fixture image's free blocks. No workload was run; riscv32 and AMD64 image sizes were not measured.",
+  "decision": "reuse",
+  "source_sha256": "854103af4651e56cf27c701692843c85915f5de86a601c4e14291b39681242a1",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4992885a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-31 incremental/measured). No new workload. The one production-scope change is the mmu_off declaration on the entry of kernel/tests/debug_return_abi/fixture.tkb (#2910), a QEMU test image that is linked into no kernel.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted. Production text grows 3,600 bytes on QEMU and 4,176 on RPi5, mostly the slice printers of #2137 C1; data and usable_ram_start of the production images are unchanged. The QEMU test image's usable_ram_start moves 32 KiB up across a stack alignment boundary. 64 bytes are left in the QEMU stack budget and 80 in the RPi5 one, and the fixture image has 131 free blocks over a floor of 128, all as on main.",
+  "assessment": "The #2738 measurement stands: no kernel source, layout, allocation or code generation changes.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
