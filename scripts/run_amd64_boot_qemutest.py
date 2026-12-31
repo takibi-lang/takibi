@@ -5,7 +5,8 @@
 functions it finds (#2701). The boot runs under a process root built from
 the published kernel tables (#2803, #2840), and CR3 must name it.
 
-    run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi> -- <compiler> ...
+    run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi> <assembly object>...
+        -- <compiler> ...
 
 The image is EFI/BOOT/BOOTX64.EFI on a FAT disk that QEMU makes from a
 directory, so the firmware starts it as it would from a removable medium.
@@ -38,7 +39,8 @@ The first guest also checks interrupt_wait and interrupt_notify (GitHub
 a wait that loses the pending interrupt hangs until TIMEOUT_SECONDS. That each
 case can fail is shown by one more guest for each plant of amd64_boot_plants
 (#2809), built with the command after "--", the image's compile command by an
-absolute path: the planted image's case prints FAIL, or the CPU stays halted
+absolute path, and linked with the assembly objects of the unplanted image,
+the entry first: the planted image's case prints FAIL, or the CPU stays halted
 in it.
 
 The second guest runs the image with one instruction replaced: the store to
@@ -1121,10 +1123,10 @@ def judge_planted_failure(guest: "Guest", plant: amd64_boot_plants.Plant,
         raise LaneError("the boot judge passed a failed case")
 
 
-def run_plant(work: Path, plant: amd64_boot_plants.Plant, entry_object: Path,
-              compiler: list[str], log: Path) -> None:
+def run_plant(work: Path, plant: amd64_boot_plants.Plant,
+              assembled: list[Path], compiler: list[str], log: Path) -> None:
     try:
-        elf, efi = amd64_boot_plants.build(plant, work, entry_object, compiler)
+        elf, efi = amd64_boot_plants.build(plant, work, assembled, compiler)
     except ValueError as error:
         raise LaneError(str(error)) from error
     sym = symbols(str(elf))
@@ -1139,11 +1141,13 @@ def run_plant(work: Path, plant: amd64_boot_plants.Plant, entry_object: Path,
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 5 or argv[3] != "--":
+    split = argv.index("--") if "--" in argv else 0
+    if split < 4 or split + 1 >= len(argv):
         print("usage: run_amd64_boot_qemutest.py <kernel.elf> <takibi.efi> "
-              "-- <compiler> ...", file=sys.stderr)
+              "<assembly object>... -- <compiler> ...", file=sys.stderr)
         return 2
-    compiler = argv[4:]
+    compiler = argv[split + 1:]
+    assembled = [Path(name).resolve() for name in argv[3:split]]
     lease(COMMAND_LINE_CPUS)
     missing = [str(path) for path in (FIRMWARE, VARIABLES)
                if not path.is_file()]
@@ -1158,8 +1162,7 @@ def main(argv: list[str]) -> int:
               for name, run in (("boot", run_boot), ("overflow", run_overflow),
                                 ("command-line", run_command_line))]
     guests += [(f"plant-{plant.name}",
-                partial(run_plant, plant=plant,
-                        entry_object=(logs / "efi_entry.o").resolve(),
+                partial(run_plant, plant=plant, assembled=assembled,
                         compiler=compiler))
                for plant in amd64_boot_plants.PLANTS]
     for name, run in guests:

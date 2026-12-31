@@ -4329,6 +4329,9 @@ endif
 AMD64_BOOT_DIR := $(KERNEL_DIR)/arch/amd64/boot
 KERNEL_AMD64_BOOT_ENTRY_O := $(KERNEL_AMD64_BUILD_DIR)/efi_entry.o
 KERNEL_AMD64_BOOT_TLB_O := $(KERNEL_AMD64_BUILD_DIR)/tlb.o
+# The assembly objects that the image links beside its entry. amd64-boot-qemu
+# links its planted images with the same ones.
+KERNEL_AMD64_BOOT_LEAF_OBJS := $(KERNEL_AMD64_BOOT_TLB_O)
 KERNEL_AMD64_BOOT_ELF := $(KERNEL_AMD64_BUILD_DIR)/kernel.elf
 KERNEL_AMD64_BOOT_EFI := $(KERNEL_AMD64_BUILD_DIR)/takibi.efi
 # The files that only this image compiles, checked for unused functions here;
@@ -4392,8 +4395,8 @@ $(KERNEL_AMD64_BOOT_TLB_O): kernel/arch/amd64/mm/tlb.S | $(KERNEL_AMD64_BUILD_DI
 	$(LLVM_MC) --triple=x86_64-unknown-none-elf --filetype=obj $< -o $@
 	$(record_inputs)
 
-$(KERNEL_AMD64_BOOT_ELF): $(AMD64_BOOT_DIR)/link.ld $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_AMD64_BOOT_TLB_O)
-	$(LLD) -static -nostdlib -T $< $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_AMD64_BOOT_TLB_O) -o $@
+$(KERNEL_AMD64_BOOT_ELF): $(AMD64_BOOT_DIR)/link.ld $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_AMD64_BOOT_LEAF_OBJS)
+	$(LLD) -static -nostdlib -T $< $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_O) $(KERNEL_AMD64_BOOT_LEAF_OBJS) -o $@
 	$(record_inputs)
 
 $(KERNEL_AMD64_BOOT_EFI): $(KERNEL_AMD64_BOOT_ELF) scripts/build_amd64_boot_image.py scripts/buildcheck_amd64_boot_image.py
@@ -4410,7 +4413,7 @@ amd64-boot-image: build
 .PHONY: amd64-boot-qemu
 ## amd64-boot-qemu: boot the AMD64 image under OVMF (needs qemu-system-x86_64 and ovmf)
 amd64-boot-qemu: amd64-boot-image
-	python3 scripts/run_amd64_boot_qemutest.py $(KERNEL_AMD64_BOOT_ELF) $(KERNEL_AMD64_BOOT_EFI) -- $(NICE_HEAVY) $(abspath $(TAKIBI)) $(AMD64_BOOT_DIR)/main.tkb $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_AMD64_UNUSED_CHECK) --kernel-allowed-callers $(abspath scripts/allowed_callers.tsv)
+	python3 scripts/run_amd64_boot_qemutest.py $(KERNEL_AMD64_BOOT_ELF) $(KERNEL_AMD64_BOOT_EFI) $(KERNEL_AMD64_BOOT_ENTRY_O) $(KERNEL_AMD64_BOOT_LEAF_OBJS) -- $(NICE_HEAVY) $(abspath $(TAKIBI)) $(AMD64_BOOT_DIR)/main.tkb $(KERNEL_AMD64_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_AMD64_UNUSED_CHECK) --kernel-allowed-callers $(abspath scripts/allowed_callers.tsv)
 
 # -- test/amd64_entry_image: a freestanding AMD64 image (GitHub issue #2698) --
 # The generated exception_entry and exception_restore on a CPU: it traps from

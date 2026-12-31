@@ -86,18 +86,19 @@ def planted_tree(plant: Plant, root: Path) -> None:
     source.write_text(planted_text(source.read_text(), plant))
 
 
-def build(plant: Plant, work: Path, entry_object: Path,
+def build(plant: Plant, work: Path, assembled: list[Path],
           compiler: list[str]) -> tuple[Path, Path]:
-    """The ELF file and the EFI image of PLANT, below WORK. ENTRY_OBJECT and
-    COMPILER are those of the unplanted image: its assembled entry, and its
-    compile command without -o, the compiler by an absolute path."""
+    """The ELF file and the EFI image of PLANT, below WORK. ASSEMBLED and
+    COMPILER are those of the unplanted image: its assembly objects, the
+    entry first, and its compile command without -o, the compiler by an
+    absolute path."""
     root = work / "root"
     planted_tree(plant, root)
     obj, elf, efi = work / "main.o", work / "kernel.elf", work / "takibi.efi"
     run([*compiler, "-o", str(obj)], cwd=root)
     run(["ld.lld-20", "-static", "-nostdlib", "-T",
-         str(root / ARCH / "boot" / "link.ld"), str(entry_object), str(obj),
-         "-o", str(elf)])
+         str(root / ARCH / "boot" / "link.ld"), str(assembled[0]), str(obj),
+         *map(str, assembled[1:]), "-o", str(elf)])
     run([sys.executable, "scripts/build_amd64_boot_image.py", str(elf),
          str(efi)])
     return elf, efi
