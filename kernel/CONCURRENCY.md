@@ -293,6 +293,22 @@ no current process and makes the process Ready under the run lock. It
 acknowledges the interrupt, and only then leaves the IRQ stack for the
 idle loop (`kernel_timer_tick_leave`).
 
+## An idle core and a process that becomes Ready
+
+A core in the idle loop looks for a process it may run, masks its interrupts,
+looks once more and waits. The second look also marks the core as one that waits,
+in the same hold of the run lock (`kernel_process_idle_wait_begin`). Whoever makes
+a process Ready sends one core that waits and may run it an SGI, whose handler does
+nothing: that the wait ends is all (GitHub issue #2321). Before it, the core saw the
+process after its next tick, 7.8 ms later on average.
+
+The core that makes the process Ready keeps it when it may run it itself and has no
+other Ready process. Whoever writes to a pipe, unlocks or forks mostly waits next, and
+its core then takes the process. Sending each of these to another core made a hand-over
+between two CPython threads take twice as long on QEMU. A process kept by a core that
+computes on instead waits for the next tick, its own or an idle core's, as before.
+`kernel/models/IdleKick.tla` is the model.
+
 ## Core roles
 
 Every core's role should be as equal as possible, and wherever one core

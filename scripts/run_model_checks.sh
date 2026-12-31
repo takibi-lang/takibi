@@ -202,6 +202,16 @@ check_model EventWait Safety 6 \
     nopublish:CInitNoPublish:NoLostWake:ok:4 \
     setsie:CInitSetSie:SieKept:violated:10
 
+# GitHub issue #2321: a wake sends an idle core that waits an interrupt. Each
+# control lacks one part, and a core then waits beside a Ready process.
+check_model IdleKick Safety 9 \
+    fixed:CInitFixed:pass:ok \
+    nokick:CInitNoKick:NoSleepBeside:violated \
+    nolook:CInitNoLook:NoSleepBeside:violated \
+    nomask:CInitNoMask:NoSleepBeside:violated \
+    nochain:CInitNoChain:NoSleepBeside:violated \
+    keepsall:CInitKeepsAll:NoSleepBeside:violated
+
 # GitHub issue #829: per-CPU tick-wake lists. Liveness is TLC's; the
 # core0only variant loses PeerSleeperWakes, which Apalache does not check,
 # so its shallow run shows only that it runs.

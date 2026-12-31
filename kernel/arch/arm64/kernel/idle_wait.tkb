@@ -1,9 +1,30 @@
 // How an idle CPU waits (kernel/kernel/idle.tkb): wfi, not interrupt_wait's
 // wfe, because a core waiting on wfe is woken by any core's SEV, and an idle
-// core wakes for its own interrupt and nothing else. An interrupt between the
-// loop's look and the wfi is served at the next tick.
+// core wakes for its own interrupt and nothing else.
+//
+// The caller looks for work under the ordinary mask, by priority, which a stop
+// for the debugger gets through while the look spins on a lock. DAIF.I then
+// takes over from it: a wfi returns for an interrupt that is pending behind
+// DAIF.I, but not for one that the priority mask holds back. So one that arrived
+// since the look ends the wait, and is taken when the caller opens the mask.
+//
+// Current limitations: none known.
+use "kernel/lib/execution_model.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/arch/@/kernel/gicv2.tkb";
+
+fn idle_look_mask() !{masks_irq} { disable_irq(); }
+
+fn idle_wait_mask() !{masks_irq} { irq_mask_to_cpu(); }
+
 inline fn idle_wait() {
     wfi();
+}
+
+// Ends the wait of another core (GitHub issue #2321). The interrupt's handler
+// has nothing to do: the core looks for work on its way back to the wait.
+fn idle_kick(core: {0..<KERNEL_MAX_CORES as usize}) {
+    platform_gic_sgi_send((1 << core) as u32, GIC_IDLE_KICK_SGI);
 }
 
 // What core 0 does once at the end of its boot, before the idle loop: nothing.

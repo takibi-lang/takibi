@@ -498,14 +498,37 @@ private fn pipe_probe_stream() {
     pipe_probe_say(bs"pipe-probe: 12000 bytes written on cpu 1 in 100-byte writes were read on cpu 0 whole and in order\n");
 }
 
+const PIPE_PROBE_AFTER_TICK_NS: usize = 5000000;
+
+// 50 ms, long enough that the parent's ppoll is asleep by then, and a third
+// of a tick more. The tick that ends the sleep also has the parent look at
+// its set once (#1970's floor), and an idle core runs this child at once
+// (#2321): a write then would meet the parent awake.
+private fn pipe_probe_wake_delay() {
+    let mut time: [u8; 16];
+    for index: usize in 0..<16 { time[index] = 0; }
+    time[8] = 0x80; time[9] = 0xF0; time[10] = 0xFA; time[11] = 0x02;
+    el0_nanosleep(time as []u8);
+    let address: usize = time as *u8 as usize;
+    let mut begin: usize = 0;
+    let mut now: usize = 0;
+    while (now - begin < PIPE_PROBE_AFTER_TICK_NS) {
+        unsafe { svc5(CLOCK_GETTIME_SYSCALL, 1, address, 0, 0, 0) };
+        let mut seconds: usize = 0;
+        let mut nanoseconds: usize = 0;
+        for index: usize in 0..<8 {
+            seconds = seconds | ((time[index] as usize) << (index * 8));
+            nanoseconds = nanoseconds | ((time[8 + index] as usize) << (index * 8));
+        }
+        now = seconds * 1000000000 + nanoseconds;
+        if (begin == 0) { begin = now; }
+    }
+}
+
 private fn pipe_probe_wake_child(read_end: usize, write_end: usize) {
     pipe_probe_close(read_end);
     pipe_probe_move_to(1);
-    // 50 ms, long enough that the parent's ppoll is asleep by then.
-    let mut delay: [u8; 16];
-    for index: usize in 0..<16 { delay[index] = 0; }
-    delay[8] = 0x80; delay[9] = 0xF0; delay[10] = 0xFA; delay[11] = 0x02;
-    el0_nanosleep(delay as []u8);
+    pipe_probe_wake_delay();
     if (pipe_probe_write(write_end, bs"R") != 1) {
         svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
     }

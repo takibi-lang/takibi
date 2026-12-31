@@ -7,8 +7,10 @@
 // and in its user_entry.S the kernel_idle_*_enter leaves, which move sp to
 // this CPU's idle stack and come here.
 //
-// Current limitations (2026-12-25):
+// Current limitations (2026-12-27):
 // - On riscv32 hart 0 alone idles here.
+// - A process that became Ready on a core which computes on waits for a tick
+//   when it is the only one there (process_wake_spreads in process.tkb).
 use "kernel/lib/execution_model.tkb";
 use "kernel/arch/@/kernel/idle_wait.tkb";
 use "kernel/arch/@/boot/cpu.tkb";
@@ -25,7 +27,8 @@ use "kernel/printk/log.tkb";
 // An arm64 secondary reaches it from its PSCI boot; any core reaches it from
 // the reenters below once it has left a process's stack for its idle stack
 // (user_entry.S, .Lidle_stack). It leaves as soon as a process this core may
-// run is Ready: every IRQ still arrives here, and each wake re-asks.
+// run is Ready: every IRQ still arrives here, and each wake re-asks. A wake on
+// another core sends this one an interrupt while it waits (GitHub issue #2321).
 fn kernel_idle_loop(clean: sink IdleStackClean[0]) {
     idle_stack_clean_enter(clean);
     let core_id: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
@@ -69,8 +72,16 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) {
         // be logged; nothing left costs a load, and nothing on QEMU.
         platform_fan_report_pass();
         kernel_activity_set(KernelActivity::IdleLoop);
-        if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_WFI); }
-        idle_wait();
+        // GitHub issue #2321: from the last look until the wait, an
+        // interrupt only becomes pending, which ends the wait at once.
+        idle_look_mask();
+        let waits: bool = kernel_process_idle_wait_begin();
+        idle_wait_mask();
+        if (waits) {
+            if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_WFI); }
+            idle_wait();
+        }
+        enable_irq();
     }
 }
 

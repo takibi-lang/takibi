@@ -48,6 +48,7 @@ use "kernel/lib/mutex.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/lib/claim_cell.tkb";
 use "kernel/arch/@/kernel/debug_uart.tkb";
+use "kernel/arch/@/kernel/idle_wait.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/printk/number.tkb";
 use "kernel/kernel/workload_profile.tkb";
@@ -4583,6 +4584,10 @@ struct ProcessQueues {
     private wheel_used: [u64; PROCESS_WHEELS] guarded_by(scheduled_process_run_lock);
     private wheel_last: [u64; PROCESS_WHEELS] guarded_by(scheduled_process_run_lock);
     private ready_stamp: u64 guarded_by(scheduled_process_run_lock);
+    // The cores in the idle loop, and those of them that wait for an
+    // interrupt, one bit each (GitHub issue #2321).
+    private idle_cores: usize guarded_by(scheduled_process_run_lock);
+    private idle_waiting: usize guarded_by(scheduled_process_run_lock);
 }
 private let mut process_queues: ProcessQueues;
 
@@ -4737,7 +4742,40 @@ private fn process_ready_enqueue(guard: borrow ProcessRunGuard[&scheduled_proces
     guarded_ref(guard, process_queues.ready_stamp) = stamp;
     process_schedule_set_ready_stamp(guard, &record.schedule, stamp);
     let mask: usize = process_schedule_affinity(guard, &record.schedule);
+    let spread: bool = process_wake_spreads(guard, mask);
     process_ready_place(guard, slot, mask);
+    if (spread) { process_idle_kick(guard, mask); }
+}
+
+// Is a process of `mask` that becomes Ready here for a core that waits? Not the
+// only one that this core has: whoever wakes it, by a pipe, a lock or a fork,
+// mostly waits next, and another core costs more than that wait. An idle core
+// looks for work itself before it waits. Asked before the process is placed.
+private fn process_wake_spreads(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                mask: usize) -> bool {
+    if (guarded_ref(guard, process_queues.idle_waiting) == 0) { return false; }
+    let here: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
+    if (kernel_process_mask_allows(mask, here) == false) { return true; }
+    if ((guarded_ref(guard, process_queues.idle_cores) & (1 << here)) != 0) { return false; }
+    match kernel_process_next_ready(guard, process_slot_none(), here) {
+        ProcessNextReadyResult::Missing => { return false; }
+        ProcessNextReadyResult::Next(_) => { return true; }
+    }
+}
+
+// GitHub issue #2321: a core that waits in the idle loop and may run a process
+// of `mask` goes to look for it. One core for one process.
+private fn process_idle_kick(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                             mask: usize) {
+    let waiting: usize = guarded_ref(guard, process_queues.idle_waiting);
+    if (waiting == 0) { return; }
+    for core: usize in 0..<KERNEL_MAX_CORES {
+        if ((waiting & (1 << core)) != 0 && kernel_process_mask_allows(mask, core)) {
+            guarded_ref(guard, process_queues.idle_waiting) = waiting & ~(1 << core);
+            idle_kick(core);
+            return;
+        }
+    }
 }
 
 // On the queue of `mask`, or on none when it names no CPU that exists.
@@ -8224,6 +8262,56 @@ fn kernel_process_claimed_pid_or_zero() -> usize {
     preempt_off (cpu) { return atomic_word_load_relaxed(&kernel_process_claim[cpu].pid); }
 }
 
+// The idle loop's last look before it waits, with this core's interrupts masked
+// (GitHub issue #2321). False: there is a process to start. True: from here on
+// a process that becomes Ready sends this core an interrupt.
+fn kernel_process_idle_wait_begin() -> bool {
+    let core: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
+    if (core >= KERNEL_ACTIVE_CORES) { return true; }
+    let guard = process_run_lock();
+    let mut waits: bool = true;
+    if (atomic_word_load(&scheduled_process_peer_dispatch_enabled) != 0) {
+        match kernel_process_next_ready(guard, process_slot_none(), core) {
+            ProcessNextReadyResult::Missing => {
+                guarded_ref(guard, process_queues.idle_waiting) =
+                    guarded_ref(guard, process_queues.idle_waiting) | (1 << core);
+            }
+            ProcessNextReadyResult::Next(_) => { waits = false; }
+        }
+    }
+    process_run_unlock(guard);
+    return waits;
+}
+
+// This core looks for a process to start, and does not wait.
+private fn process_idle_look(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                             core: {0..<KERNEL_MAX_CORES as usize}) {
+    guarded_ref(guard, process_queues.idle_cores) =
+        guarded_ref(guard, process_queues.idle_cores) | (1 << core);
+    guarded_ref(guard, process_queues.idle_waiting) =
+        guarded_ref(guard, process_queues.idle_waiting) & ~(1 << core);
+}
+
+// This core has taken a process. What else became Ready while it looked was
+// left to it, so a core that waits is told now.
+private fn process_idle_leave(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                              core: {0..<KERNEL_MAX_CORES as usize}) {
+    guarded_ref(guard, process_queues.idle_cores) =
+        guarded_ref(guard, process_queues.idle_cores) & ~(1 << core);
+    let waiting: usize = guarded_ref(guard, process_queues.idle_waiting);
+    for other: usize in 0..<KERNEL_MAX_CORES {
+        if ((waiting & (1 << other)) != 0) {
+            match kernel_process_next_ready(guard, process_slot_none(), other) {
+                ProcessNextReadyResult::Missing => {}
+                ProcessNextReadyResult::Next(_) => {
+                    process_idle_kick(guard, 1 << other);
+                    return;
+                }
+            }
+        }
+    }
+}
+
 // Called by a secondary CPU's architectural idle loop. Idle means no admitted
 // Ready process exists yet; Frame carries a complete saved EL0 context.
 fn kernel_process_secondary_start() -> ProcessSecondaryStart {
@@ -8248,6 +8336,8 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
     }
     let activity_before: KernelActivity =
         kernel_activity_enter(KernelActivity::SecondaryStart);
+    let core: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
+    process_idle_look(guard, core);
     // The same choice as an ordinary switch makes (GitHub issue #2513), PID 1
     // included (#775, #831): an idle core 0 has to take init when a child's
     // exit on a peer left it Ready.
@@ -8268,6 +8358,7 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
                     preempt_off (cpu) {
                         let (reserved, running) =
                             scheduled_process_start_observed(guard, owner, ready, cpu);
+                        process_idle_leave(guard, core);
                         if (first_start) {
                             atomic_word_store(&scheduled_process_peer_dispatch_enabled, 1);
                         }

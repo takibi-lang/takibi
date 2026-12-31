@@ -196,6 +196,18 @@ fn irq_nest_interrupted_masked_here() -> bool {
     return masked;
 }
 
+// From the priority mask to DAIF.I, with no moment between them in which an
+// interrupt is taken: a wfi ends for one that is pending behind DAIF.I alone.
+fn irq_mask_to_cpu() !{masks_irq} {
+    msr_daifset_irq();
+    preempt_off (cpu) {
+        if (atomic_word_load_relaxed(&irq_pmr[cpu].ready) != 0) {
+            atomic_word_store_relaxed(&irq_pmr[cpu].masked, 0);
+            irq_priority_mask_write(false);
+        }
+    } else { }
+}
+
 // Every return to EL0, with DAIF.I set: EL0 runs unmasked, whatever the
 // kernel path before it left in the priority mask.
 fn irq_mask_reset_el0() {

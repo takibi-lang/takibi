@@ -72,6 +72,14 @@ const AFFINITY_PIN_ATTEMPTS: usize = 200000;
 const AFFINITY_SPINNER_NS: usize = 20000000000;
 const CLOCK_GETTIME_SYSCALL: usize = 113;
 const CLOCK_MONOTONIC: usize = 1;
+const PIPE2_SYSCALL: usize = 59;
+// GitHub issue #2321: this many bytes there and back between two CPUs that
+// both sleep, within this time. A wake seen only at the next tick takes 15.6 ms,
+// and a byte's way there and back has two of them. The best of a few rounds,
+// so that a host that stops a vCPU for a while does not fail it.
+const AFFINITY_WAKE_BYTES: usize = 32;
+const AFFINITY_WAKE_NS: usize = 350000000;
+const AFFINITY_WAKE_ROUNDS: usize = 8;
 // wait4's status word for a process SIGTERM ended (GitHub issue #563):
 // Linux's form, the signal in the low byte and 0 above it. It was
 // 128 + SIGTERM in the exit byte until GitHub issue #882.
@@ -244,6 +252,64 @@ private fn affinity_remote_target() {
         }
     }
     svc5_plain(EXIT_SYSCALL, 5, 0, 0, 0, 0);
+}
+
+// Four ends of two pipes: the parent, on CPU 0, writes to [1] and reads [2]; its
+// child, on CPU 1, reads `reader` and writes to `writer`, [0] and [3].
+private fn affinity_wake_child(reader: usize, writer: usize) {
+    let mut mask: [u8; 8];
+    affinity_mask_fill(mask as []u8, 2, 0);
+    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+        svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    let mut byte: [u8; 1];
+    byte[0] = 0;
+    let address: usize = byte as *u8 as usize;
+    while (unsafe { svc5(READ_SYSCALL, reader, address, 1, 0, 0) } == 1) {
+        el0_write(writer, byte as []const u8);
+    }
+    svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+}
+
+private fn affinity_wake_probe() {
+    let mut ends: [u32; 4];
+    for index: usize in 0..<4 { ends[index] = 0; }
+    let ends_address: usize = ends as *u32 as usize;
+    if (unsafe { svc5(PIPE2_SYSCALL, ends_address, 0, 0, 0, 0) } != 0 ||
+        unsafe { svc5(PIPE2_SYSCALL, ends_address + 8, 0, 0, 0, 0) } != 0) {
+        affinity_fail(bs"affinity: no pipes\n");
+    }
+    let child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        svc5_plain(CLOSE_SYSCALL, ends[1] as usize, 0, 0, 0, 0);
+        affinity_wake_child(ends[0] as usize, ends[3] as usize);
+    }
+    if (child >= AFFINITY_ERROR_FLOOR) { affinity_fail(bs"affinity: fork failed\n"); }
+    let mut byte: [u8; 1];
+    byte[0] = 0;
+    let address: usize = byte as *u8 as usize;
+    let mut quick: bool = false;
+    for round: usize in 0..<AFFINITY_WAKE_ROUNDS {
+        if (quick) { break; }
+        let began: usize = affinity_clock_ns();
+        for count: usize in 0..<AFFINITY_WAKE_BYTES {
+            if (el0_write(ends[1] as usize, byte as []const u8) != 1 ||
+                unsafe { svc5(READ_SYSCALL, ends[2] as usize, address, 1, 0, 0) } != 1) {
+                affinity_fail(bs"affinity: a byte between two cpus was lost\n");
+            }
+        }
+        if (affinity_clock_ns() - began < AFFINITY_WAKE_NS) { quick = true; }
+    }
+    if (quick == false) {
+        affinity_fail(bs"affinity: a wake waited for the idle cpu's next tick\n");
+    }
+    for index: usize in 0..<4 { svc5_plain(CLOSE_SYSCALL, ends[index] as usize, 0, 0, 0, 0); }
+    let mut status: [u8; 4];
+    for index: usize in 0..<4 { status[index] = 0; }
+    if (el0_wait4(child, status as [u8; 4..], 0) != child) {
+        affinity_fail(bs"affinity: the child on cpu 1 did not end\n");
+    }
+    affinity_say(bs"affinity: a wake reaches an idle cpu before its next tick\n");
 }
 
 fn affinity_probe() {
@@ -741,5 +807,8 @@ fn affinity_probe() {
     }
     affinity_say(
         bs"affinity: a process on cpu 1 whose mask another process narrowed to cpu 0 was handed back at its next syscall\n");
+    // Last, on core 0: scripts/kernel_affinity_gdb_check.py stops the machine
+    // at every system call until the pinned line above.
+    affinity_wake_probe();
     svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

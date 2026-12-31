@@ -116,3 +116,4 @@ FdCall fixed Look: only variant pinlater separates the lookup from the hold
 FdCall fixed Pin: only variant pinlater takes the hold in a step of its own
 FdCall fixed LookFirst: only variant perlookup looks the number up per question
 FdCall fixed LookSecond: only variant perlookup looks the number up per question
+IdleKick fixed Taken: a kick goes to a core behind its mask, so only nomask takes one before the wfi ends

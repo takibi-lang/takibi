@@ -101,6 +101,8 @@ fn platform_gic_sgi_send(targets: u32, sgi: u32) {
 // running ordinary handler.
 const GIC_WORLD_STOP_SGI: u32 = 1;
 const GIC_DEBUG_STOP_SGI: u32 = 2;
+// Ends another core's idle wait and does nothing else (#2321).
+const GIC_IDLE_KICK_SGI: u32 = 4;
 // GICv2 INTIDs 1020..1023 are not interrupts: the CPU interface answers
 // GICC_IAR with one of them when nothing it may signal is pending.
 const GIC_SPURIOUS_INTID_FIRST: u32 = 1020;
@@ -214,6 +216,10 @@ fn gic_irq_dispatch_after_open(frame: sink FrameRef[process, level],
         iar: u32, id: {0..<1020 as u32}) -> IrqResume !{interrupt} {
     if (id == GIC_WORLD_STOP_SGI) {
         kernel_world_stop_serve(frame);
+        gicc.eoir = iar;
+        return IrqResume::Exception(frame);
+    }
+    if (id == GIC_IDLE_KICK_SGI) {
         gicc.eoir = iar;
         return IrqResume::Exception(frame);
     }
