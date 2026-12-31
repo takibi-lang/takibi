@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 3226 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 3227 | 2026-10-12 .. 2026-12-31 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 485 | 2026-08-27 .. 2026-12-27 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 807 |
 | linux_user | 27 |
 | model | 55 |
-| test | 585 |
+| test | 586 |
 | tooling | 694 |
 | docs | 114 |
 | hardware | 14 |
@@ -100,7 +100,7 @@ every total and trend below leaves them out.
 | runtime-check | 11 |
 | test | 909 |
 | qemu | 65 |
-| hardware | 63 |
+| hardware | 64 |
 | review | 1827 |
 | design | 11 |
 
@@ -113,7 +113,7 @@ every total and trend below leaves them out.
 | model check | 71 |
 | build check | 884 |
 | test | 766 |
-| none | 679 |
+| none | 680 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 419 | 258 | 9 | 12 | 184 | 320 | 38 | 6 | 11 | 0 | 0 | 1257 |
+| 2026-12 | 419 | 258 | 9 | 12 | 185 | 320 | 38 | 6 | 11 | 0 | 0 | 1258 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 16 | 23 | 2 | 296 | 20 | 27 | 872 | 1 | 1257 |
+| 2026-12 | 16 | 23 | 2 | 296 | 20 | 28 | 872 | 1 | 1258 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 305 | 22 | 14 | 334 | 387 | 195 | 1257 |
+| 2026-12 | 305 | 22 | 14 | 334 | 387 | 196 | 1258 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1309,3 +1309,4 @@ every total and trend below leaves them out.
 | D7181 | 2026-12-30 | test | a host Linux oracle took the end of a 4-level user address space for the end of the user's addresses, and on a host with 5-level paging the program at that address runs | test | #2495 |
 | D7182 | 2026-12-30 | worker-slip | a QEMU view was added without updating the view count that kernel/README.md states; make langcheck refused it before any publication | build check | #2030 |
 | D7183 | 2026-12-31 | worker-slip | a control of the new boot probe edited the TCP router and ran the QEMU lane without building the edited kernel, then read the log of an earlier run; the lane refused the stale kernel, and the second run built it first | build check | #2030 |
+| D7184 | 2026-12-31 | test | a RPi5 boot wrote as many records as the log ring holds before init.sh read it, so the line of one new boot probe evicted the first boot marker | none | #2030 |
