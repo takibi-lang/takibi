@@ -5122,3 +5122,11 @@ its figures against main `76cae8aaf` stand. The images were not compared byte
 for byte, and no workload was run.
 
 Assessment: adopted. No record, pool, stack or allocation class changes.
+
+## 2026-12-31 #2836: a comment on the unread ACPI tables
+
+`kernel/arch/amd64/mm/device_space.tkb` says in a comment that the further
+tables to read are decided from the target's own. No code changes, so the
+figures of the two sections above stand.
+
+Assessment: adopted.
