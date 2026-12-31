@@ -5144,3 +5144,15 @@ booted for measurement and riscv32 image sizes were not measured.
 
 Assessment: adopted. No new record, pool, stack or allocation class in an
 arm64 image.
+
+## 2026-12-31 #2671: the AMD64 boot stacks come first in the writable segment
+
+`kernel/arch/amd64/boot/link.ld` places the boot stacks at the start of the
+writable segment, so that only read-only data lies below the first guard. They
+share an output section with `.data`, so they are zeros in the image file: by
+the measurement of that change, the file grows from 102,400 to 278,528 bytes.
+The stacks have the same size in memory as before, and no object file changes.
+No arm64 source changes.
+
+Assessment: adopted. 176 KiB more in the boot image file on the ESP buys a
+double fault, not a write into data, when the boot stack overflows.
