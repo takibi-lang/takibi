@@ -4454,3 +4454,57 @@ Issue #2910 declares `mmu_off` on the entry of
 `kernel/tests/debug_return_abi/fixture.tkb`, a QEMU test image of its own that
 is linked into no kernel. No kernel source, layout or allocation changes, so
 the #2738 measurement above is reused.
+
+## 2026-12-31 pull request #2931: byte rings, epoll, pty and one TCP engine (linked images and RPi5 pool samples)
+
+Pull requests #2916 to #2931, measured with `scripts/space_delta.py` against
+`origin/main` at `460dd28f7`. No follow-up commit on them changes a kernel
+source.
+
+Linked images, production: text QEMU 780,916 to 828,988 bytes (+48,072) and
+RPi5 4,256,948 to 4,343,876 (+86,928), of which the embedded
+`usb_provision_container` is 37,369. Data grows by 24 and 32 bytes. QEMU's BSS
+is unchanged and RPi5's BSS span is 86,016 bytes shorter. Test images: text
++43,960 (QEMU) and +83,312 (RPi5), BSS +4,096 and -77,824, and
+`usable_ram_start` 32,768 bytes up on the QEMU test image and unchanged on the
+RPi5 one. The largest new symbols are `pty_addresses` and `pty_generations`,
+2,048 bytes each. riscv32 and AMD64 image sizes were not measured.
+
+New allocation classes, all from the page allocator and none taken at boot:
+
+- `ByteRing` pages (`kernel/mm/byte_ring.tkb`), the buffer of a pipe, a
+  socketpair direction, a TCP connection's received bytes and a pty's output:
+  up to 64 KiB per ring, taken as bytes are written and returned as they are
+  read; an empty ring keeps one page. A pipe record was 4,200 bytes with its
+  buffer inside and is now 512, so an idle pipe holds less and a full one up to
+  64 KiB instead of 4 KiB.
+- An open pty takes four pages (three input arrays and the echo page) until
+  its last close, and there are at most 256.
+- An epoll instance is a pooled record of 3,448 bytes, with up to 31 further
+  blocks of 32 items.
+- TCP keeps what was sent and not acknowledged in one `segment` pool (1,560
+  bytes each, 8 KiB chunks) in place of the `retx` and `frame` pools, up to
+  64 KiB of payload per connection.
+
+No limit on the sum of these over all processes is added; each take that finds
+no page fails the call that made it.
+
+Pool samples, RPi5, from one `make kernelcheck-rpi5` on `617cd3d93`. That run
+ended red afterwards on the parked trigger #680 (34,249 contended pool lock
+acquires, threshold 26,840), so these are samples of a run that did not pass.
+At boot the pools hold what they held before: `process` one 16 KiB chunk and
+`image`, `fd_context`, `fd_block`, `object` and `thread_group` one 4 KiB chunk
+each; `tcp`, `segment`, `pipe`, `epoll`, `backing` and `mmap_region` hold
+nothing. At the end of the bounded phase: `process` 64 KiB, `mmap_region`
+16 KiB, `segment`, `fd_block` and `object` 8 KiB, `backing`, `image`,
+`fd_context` and `thread_group` 4 KiB. Record sizes against an earlier RPi5
+sample (tree `37d728a5f`, not the merge base): `tcp` 192 to 640, `object` 224
+to 120, `thread_group` 1,248 to 1,440 (2 slots per chunk instead of 3) and
+`process` 2,248 to 2,328, part of which may be newer main.
+
+Not measured: ring, pty and epoll memory under a workload that fills them, peak
+page use, and QEMU pool samples.
+
+Adopted: Linux's 64 KiB pipe size (#2320) and the storage of the new pty and
+epoll features, both taken only by the programs that use them. The text growth
+is the features; it is not attributed change by change.

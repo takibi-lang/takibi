@@ -1,12 +1,12 @@
 {
   "date": "2026-12-31",
-  "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "854103af4651e56cf27c701692843c85915f5de86a601c4e14291b39681242a1",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4992885a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-31 incremental/measured). No new workload. The one production-scope change is the mmu_off declaration on the entry of kernel/tests/debug_return_abi/fixture.tkb (#2910), a QEMU test image that is linked into no kernel.",
+  "event": "milestone",
+  "decision": "measured",
+  "source_sha256": "b0e889393d098eca38a2a370a895b82d469a6d20aee93342a5e3b9713e9d23a7",
+  "workload": "Pull request #2931 against origin/main 460dd28f7: linked images with scripts/space_delta.py, and RPi5 pool samples at boot and at the end of the bounded phase of one kernelcheck-rpi5 on 617cd3d93 (the run ended red afterwards on parked trigger #680).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The #2738 measurement stands: no kernel source, layout, allocation or code generation changes.",
+  "assessment": "Production text grows 48,072 bytes on QEMU and 86,928 on RPi5; no boot-time storage of note is added. Pipes, sockets, ptys and epoll take pages on use, with per-object bounds and no new bound on their sum. Memory under a filling workload was not measured.",
   "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
