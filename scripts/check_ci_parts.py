@@ -28,6 +28,9 @@ parts seven minutes each in run 39108650565). So:
     passed, where fetch_pinned looks for them (#1533);
   - cached packages are admitted to apt after the index update and before
     the first install, and collected after setup-ocaml (#2233);
+  - the OCaml switch with the dependencies is restored after setup-ocaml,
+    which makes no pin, and before the install, keyed on the release, LLVM,
+    OCaml and takibi.opam, and saved by main alone (#2910);
   - each part uploads its source-coverage export, and the source-coverage
     job, after every part, checks the exports of exactly the matrix's parts
     (#1975);
@@ -117,6 +120,22 @@ FIXTURE_CACHE_ORDER = (
     "        uses: actions/cache/save@v4\n        with:\n"
     "          path: /home/runner/fixture-apks\n"
     "          key: ${{ steps.fixture-pins.outputs.key }}\n")
+# #2910: setup-ocaml's cache holds no dependency, so the switch is cached
+# with them. Restored before setup-ocaml it would be overwritten by that
+# one's; a pin made there would be lost under the restored state.
+SWITCH_CACHE_ORDER = (
+    "uses: ocaml/setup-ocaml@",
+    "          opam-pin: false\n",
+    'key=opam-switch-$VERSION_ID-llvm$(llvm-config-20 --version)-ocaml5.4.0-$(sha256sum takibi.opam | cut -c1-32)',
+    "      - id: opam-switch\n",
+    "        uses: actions/cache/restore@v4\n        with:\n"
+    "          path: _opam\n"
+    "          key: ${{ steps.opam-switch-key.outputs.key }}\n",
+    "opam install -y --deps-only",
+    "        if: steps.opam-switch.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'\n"
+    "        uses: actions/cache/save@v4\n        with:\n"
+    "          path: _opam\n"
+    "          key: ${{ steps.opam-switch-key.outputs.key }}\n")
 UPLOAD = "      - name: Preserve failure evidence\n        if: failure() || cancelled()\n"
 COVERAGE_UPLOAD = "path: _build/source-coverage/cicheck-${{ matrix.part }}.covered"
 COVERAGE_JOB = re.compile(
@@ -344,6 +363,13 @@ def problems(makefile, ci, part_lanes, qemu_lanes):
             found.append(f"{CI}: no fixture cache step text {needle!r}")
     if -1 not in places and places != sorted(places):
         found.append(f"{CI}: the fixture cache must be keyed, restored, fetched, then saved")
+    places = [ci.find(needle) for needle in SWITCH_CACHE_ORDER]
+    for needle, place in zip(SWITCH_CACHE_ORDER, places):
+        if place < 0:
+            found.append(f"{CI}: no OCaml switch cache step text {needle!r}")
+    if -1 not in places and places != sorted(places):
+        found.append(f"{CI}: the OCaml switch cache must be restored after setup-ocaml, "
+                     "filled by the install, then saved")
     found += tool_problems(ci, {p: part_lanes.get(p, []) for p in parts})
     return found
 
@@ -451,6 +477,16 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
         "fixture cache saved after a failed fetch": (makefile, swap(
             ci, "if: steps.fixture-cache.outputs.cache-hit != 'true'\n",
             "if: always() && steps.fixture-cache.outputs.cache-hit != 'true'\n"), part_lanes),
+        "switch cache not restored": (makefile, swap(
+            ci, SWITCH_CACHE_ORDER[4], ""), part_lanes),
+        "switch cache restored before setup-ocaml": (makefile, swap(swap(
+            ci, SWITCH_CACHE_ORDER[4], ""), "      - uses: ocaml/setup-ocaml@",
+            SWITCH_CACHE_ORDER[4] + "      - uses: ocaml/setup-ocaml@"), part_lanes),
+        "setup-ocaml left to pin": (makefile, swap(ci, SWITCH_CACHE_ORDER[1], ""), part_lanes),
+        "switch cache key without takibi.opam": (makefile, swap(
+            ci, "$(sha256sum takibi.opam | cut -c1-32)", "x"), part_lanes),
+        "switch cache saved by every ref": (makefile, swap(
+            ci, " && github.ref == 'refs/heads/main'\n", "\n"), part_lanes),
         "fetch_pinned not told of the cache": (makefile, swap(
             ci, FIXTURE_CACHE_ENV, ""), part_lanes),
         "extra static preflight": (makefile, swap(

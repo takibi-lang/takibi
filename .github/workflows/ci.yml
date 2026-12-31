@@ -197,9 +197,13 @@ jobs:
           path: /home/runner/model-tools
           key: model-tools-${{ hashFiles('scripts/fetch_model_tools.sh') }}
 
+      # No pin of this package: the switch restored below replaces the state
+      # that records it, and `opam install --deps-only .` reads takibi.opam
+      # from the checkout without one.
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4.0"
+          opam-pin: false
 
       # After setup-ocaml, whose own apt-get install is the larger half.
       - id: apt-debs
@@ -213,12 +217,40 @@ jobs:
           path: /home/runner/apt-debs
           key: apt-debs-${{ steps.apt-debs.outputs.key }}
 
+      # GitHub issue #2910: setup-ocaml saves its cache when it creates the
+      # switch, before any dependency is installed, and not again after a
+      # hit, so every part of every run compiled them (91 to 154 s in run
+      # 52634363669). This entry is the switch with them, restored over
+      # setup-ocaml's. Its key names what they are built against; their
+      # versions stay those of the run that saved it until the key changes.
+      # Only main saves: a pull request reads main's entry, and a copy under
+      # its own ref would use the repository's cache space for no reader.
+      - id: opam-switch-key
+        name: OCaml switch cache key
+        run: |
+          . /etc/os-release
+          echo "key=opam-switch-$VERSION_ID-llvm$(llvm-config-20 --version)-ocaml5.4.0-$(sha256sum takibi.opam | cut -c1-32)" >> "$GITHUB_OUTPUT"
+
+      - id: opam-switch
+        name: OCaml switch cache
+        uses: actions/cache/restore@v4
+        with:
+          path: _opam
+          key: ${{ steps.opam-switch-key.outputs.key }}
+
       - name: OCaml dependencies
         run: |
           bash scripts/run_lane.sh ci-opam bash -euo pipefail -c '
             # dune-project is the dependency source; Dune generates takibi.opam.
             opam install -y --deps-only --with-test .
           '
+
+      - name: Save the OCaml switch cache
+        if: steps.opam-switch.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: _opam
+          key: ${{ steps.opam-switch-key.outputs.key }}
 
       # GitHub issue #645: herd7 for the litmus tests in make modelcheck
       # (part of cicheck). Built once by scripts/build_herd7.sh, outside the
