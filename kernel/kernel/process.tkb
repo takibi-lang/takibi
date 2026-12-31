@@ -1700,6 +1700,7 @@ private fn scheduled_process_ddb_record(
         ProcessWaitReason::TaskMutex => { result.wait_reason = 15; }
         ProcessWaitReason::PollTable => { result.wait_reason = 16; }
         ProcessWaitReason::Futex => { result.wait_reason = 17; }
+        ProcessWaitReason::PipeIo => { result.wait_reason = 18; }
     }
     result.saved_sp = process_saved_frame_sp(&record.saved_frame);
     result.stack_bottom = 0;
@@ -1876,6 +1877,7 @@ private fn kernel_process_protocol_reason(reason: ProcessWaitReason)
         ProcessWaitReason::TaskMutex => { return 15; }
         ProcessWaitReason::PollTable => { return 16; }
         ProcessWaitReason::Futex => { return 17; }
+        ProcessWaitReason::PipeIo => { return 18; }
     }
 }
 
@@ -2909,6 +2911,7 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
         ProcessWaitReason::TaskMutex => { ddb_put_udec(15); }
         ProcessWaitReason::PollTable => { ddb_put_udec(16); }
         ProcessWaitReason::Futex => { ddb_put_udec(17); }
+        ProcessWaitReason::PipeIo => { ddb_put_udec(18); }
     }
     ddb_puts(" saved_sp=");
     ddb_put_hex(saved_sp);
@@ -9753,6 +9756,9 @@ private fn kernel_process_block_would_miss(
         ProcessWaitReason::Pipe => {
             return scheduled_process_wait_live_locked(guard, from).pipe_wait == 0;
         }
+        ProcessWaitReason::PipeIo => {
+            return scheduled_process_wait_live_locked(guard, from).pipe_wait == 0;
+        }
         ProcessWaitReason::Ext2Mutation => { return ext2_mutation_in_flight() == false; }
         ProcessWaitReason::Ext2GuardedMutation => { return ext2_mutation_in_flight() == false; }
         ProcessWaitReason::Ext2ReaderDrain => { return ext2_readers_drained(); }
@@ -11547,14 +11553,15 @@ private fn kernel_process_signal_wake(
     // so the rerun resumes that wait rather than starting a new one, and
     // nanosleep can report the time that was left.
     if (interrupts) {
-        // PollTable sleeps in place: its frame is the one it entered on, and
-        // the woken ppoll answers EINTR itself (#1957 slice 2b).
+        // PollTable, Futex and PipeIo sleep in place: their frame is the one
+        // they entered on, and the woken call answers EINTR itself.
         let rewound: bool =
             reason == ProcessWaitReason::NetRx ||
             reason == ProcessWaitReason::UartTx ||
             reason == ProcessWaitReason::Pipe ||
             reason == ProcessWaitReason::PollTable ||
             reason == ProcessWaitReason::Futex ||
+            reason == ProcessWaitReason::PipeIo ||
             (reason == ProcessWaitReason::UartRx &&
              scheduled_process_wait_live_locked(guard, target).uart_block_delivery ==
                  UartBlockDelivery::Read);
@@ -12653,9 +12660,11 @@ fn kernel_process_pipe_wake(pipe: usize) {
                             state != ProcessSlotState::Constructing &&
                             wait.pipe_wait == pipe) {
                             wait.pipe_wait = 0;
+                            let reason: ProcessWaitReason =
+                                scheduled_process_record_wait_reason_locked(guard, slot);
                             if (state == ProcessSlotState::Blocked &&
-                                scheduled_process_record_wait_reason_locked(guard, slot) ==
-                                    ProcessWaitReason::Pipe) {
+                                (reason == ProcessWaitReason::Pipe ||
+                                 reason == ProcessWaitReason::PipeIo)) {
                                 match scheduled_process_blocked_take_slot(guard, slot) {
                                     ScheduledProcessBlockedTakeResult::Missing => {}
                                     ScheduledProcessBlockedTakeResult::Blocked(resources) => {
@@ -15123,6 +15132,7 @@ fn kernel_process_crash_wait_reason() -> usize {
         ProcessWaitReason::TaskMutex => { return 15; }
         ProcessWaitReason::PollTable => { return 16; }
         ProcessWaitReason::Futex => { return 17; }
+        ProcessWaitReason::PipeIo => { return 18; }
     }
 }
 
@@ -17604,6 +17614,13 @@ fn kernel_process_poll_park(frame: borrow FrameRef[process, ExceptionLevel::El0]
 // that a deadline (ProcessRecord.deadline_ticks, 0 for none) or a signal ends.
 fn kernel_process_futex_park(original: ProcessWaitIdentity) -> ProcessExt2Park !{may_block} {
     return kernel_process_sleep_in_place(original, ProcessWaitReason::Futex, 17);
+}
+
+// The sleep of a read or write of a pipe that has named the pipe in its record
+// (kernel_process_pipe_wait_prepare), by the same means. A change of the pipe
+// or a signal ends it.
+fn kernel_process_pipe_park(original: ProcessWaitIdentity) -> ProcessExt2Park !{may_block} {
+    return kernel_process_sleep_in_place(original, ProcessWaitReason::PipeIo, 18);
 }
 
 // The waiter has been taken off already, so one that does not sleep yet will

@@ -48,10 +48,13 @@
 // signal the poll's mask lets through ends it (kernel_process_poll_park).
 // Futex (code 17, GitHub issue #2374) sleeps in place too, until a waker, its
 // deadline or a signal ends it (kernel/kernel/futex.tkb).
+// PipeIo (code 18, GitHub issue #1625) is a read or a write of a pipe asleep
+// in place, on the pipe that pipe_wait names. Pipe is the same wait for a
+// call that runs again instead: a ppoll without a frame, and sendfile.
 enum ProcessWaitReason: u8 {
     None; UartRx; ChildExit; NetRx; Deadline; Signal; UartTx; Pipe; Ext2Mutation; Ext2ReaderDrain; Ext2ReaderAdmission;
     Ext2KeyedWrite; Ext2KeyedRead; Ext2GuardedMutation; Ext2GuardedReaderAdmission; TaskMutex;
-    PollTable; Futex;
+    PollTable; Futex; PipeIo;
 }
 
 fn process_wait_uses_ext2_limited_resume(reason: ProcessWaitReason) -> bool {

@@ -54,7 +54,7 @@ REGISTRARS = (REGISTRAR, POSITION, POSITION_SEEK)
 RELEASERS = (
     "syscall_dispatch_finish", "kernel_syscall_child_exec_return",
     "kernel_syscall_dispatch_action", "syscall_finish_ext2_reader",
-    "syscall_execve",
+    "syscall_execve", "syscall_pipe_io",
 )
 
 # The typed retirement cut is one caller-to-drain edge. These body digests

@@ -100,6 +100,7 @@ kernel/mm/page.tkb	page_extent_at	ladder	1	-	#216	an index past the extent regio
 kernel/mm/page.tkb	page_allocator_init	unmodelled	1	-	#799	the memory map's empty extent region is misaligned: a linker and memory-map layout fact
 kernel/mm/page.tkb	page_allocator_init_frames	unmodelled	4	-	#799	the bootstrap frame tags gone, frames misaligned, too few places, extent slots misaligned: boot layout facts
 kernel/mm/page.tkb	page_allocator_apply_memory	unmodelled	4	handler	#799	extent slots misaligned, frame build failed, empty frames misaligned or too few: boot layout facts; the function returns PageAllocatorMemoryResult::Invalid on one path already
+kernel/mm/byte_ring.tkb	byte_ring_bytes	ladder	1	-	#216	a written or reserved byte of the ring has no page: a refined index type would make it static
 kernel/platform/qemu/device_map.tkb	qemu_uart_attach_bootstrap	ladder	1	-	#1049	the fixed UART window is refused (too small): constant base and size against sizeof, decidable at compile time
 kernel/platform/rpi5/device_map.tkb	rpi5_uart_attach_bootstrap	ladder	1	-	#1049	the fixed UART window is refused: constant size against sizeof
 kernel/platform/rpi5/device_map.tkb	rpi5_gem_attach_bootstrap	ladder	5	-	#1049	the fixed GEM window, or the RP1 clock or GPIO ctrl, RIO or pads window (#1163), is too small: constant size against sizeof (the four RP1 windows are exactly sizeof, so TooSmall cannot fire)

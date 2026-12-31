@@ -145,6 +145,7 @@ call kernel/lib/locked_cell.tkb
 call kernel/lib/refcount_slotmap.tkb
 call kernel/mm/address_space.tkb
 call kernel/mm/asid.tkb
+call kernel/mm/byte_ring.tkb
 call kernel/mm/page.tkb
 call kernel/mm/process_image.tkb
 call kernel/net/tcp.tkb

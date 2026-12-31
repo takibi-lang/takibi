@@ -2520,6 +2520,7 @@ private fn ddb_wait_reason_name(reason: usize) -> []const u8 {
         15 => { return bs"task-mutex"; }
         16 => { return bs"poll-table"; }
         17 => { return bs"futex"; }
+        18 => { return bs"pipe-io"; }
         _ => { return bs"unknown"; }
     }
 }

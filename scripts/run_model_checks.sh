@@ -230,6 +230,7 @@ check_model PipeWait NoLostWakeup 10 \
     fixed:CInitFixed:pass:ok \
     unlocked:CInitUnlocked:NoLostWakeup:violated \
     norecheck:CInitNoRecheck:NoLostWakeup:violated \
+    flaglost:CInitFlagLost:NoLostWakeup:violated \
     poll:CInitPoll:pass:ok \
     pollnorecheck:CInitPollNoRecheck:NoLostWakeup:violated
 

@@ -243,6 +243,8 @@ enum PageOwnerTag: u8 {
     // A path that a syscall looks up again after a wait
     // (kernel/kernel/syscall.tkb, GitHub issue #2120).
     PathName;
+    // Bytes on their way through a pipe (kernel/mm/byte_ring.tkb).
+    ByteRing;
 }
 
 struct PageMeta {
@@ -3438,6 +3440,9 @@ private fn page_owner_description_locked(pool: borrow &mut BootPagePool, metas: 
     }
     if (owner == PageOwnerTag::PathName) {
         return "a path name that a syscall holds across a wait";
+    }
+    if (owner == PageOwnerTag::ByteRing) {
+        return "bytes in a pipe";
     }
     if (owner == PageOwnerTag::BootFixture) {
         return "a boot fixture's scratch page";

@@ -22,14 +22,16 @@ use "kernel/arch/arm64/kernel/el0_mkdirat.tkb";
  *   - the broken pipe: with SIGPIPE ignored a write after the last reader
  *     closed is EPIPE and the write end reports POLLERR; a child that does
  *     not ignore it is ended by SIGPIPE, as wait4 reports;
+ *   - the capacity: a pipe holds 64 KiB, and POLLOUT needs a page of it free;
+ *     a child on CPU 1 writes PIPE_PROBE_LONG bytes with one writev, which
+ *     sleeps and goes on until all of them are in (#1625); a writev of
+ *     nothing leaves the wake of a reader that sleeps (#2270);
  *   - two CPUs: a child pinned to CPU 1 writes PIPE_PROBE_STREAM bytes in
  *     100-byte writes (hackbench's message size) while this process, pinned
- *     to CPU 0, reads them; three times the buffer (no more: the stream's two
- *     cores contend on the global pool locks every pipe syscall looks up,
- *     and at 40000 bytes it was half of the #680 wait count, #1287), so the
- *     writer waits for
- *     room and the reader for bytes, and the ring wraps. Every byte is
- *     checked in order;
+ *     to CPU 0, reads them (no more: the stream's two cores contend on the
+ *     global pool locks every pipe syscall looks up, and at 40000 bytes it
+ *     was half of the #680 wait count, #1287). Every byte is checked in
+ *     order;
  *   - a ppoll with no timeout on an empty pipe sleeps until a child on
  *     CPU 1 writes, hackbench's wait for its start signal;
  *   - the same wait on two pipes, untimed and woken by the write's
@@ -46,6 +48,7 @@ use "kernel/arch/arm64/kernel/el0_mkdirat.tkb";
  */
 
 const READ_SYSCALL: usize = 63;
+const WRITEV_SYSCALL: usize = 66;
 const CLOSE_SYSCALL: usize = 57;
 const PIPE2_SYSCALL: usize = 59;
 const FCNTL_SYSCALL: usize = 25;
@@ -95,6 +98,10 @@ const PIPE_PROBE_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
 const PIPE_PROBE_STREAM: usize = 12000;
 const PIPE_PROBE_MESSAGE: usize = 100;
 const PIPE_PROBE_READ: usize = 512;
+const PIPE_PROBE_CAPACITY: usize = 65536;
+const PIPE_PROBE_PART: usize = 4096;
+const PIPE_PROBE_PARTS: usize = 26;
+const PIPE_PROBE_LONG: usize = 102500;
 const PIPE_PROBE_ARRIVAL_POLLS: usize = 1000000;
 const PIPE_PROBE_HIGHEST_FD: usize = 63;
 
@@ -334,6 +341,103 @@ private fn pipe_probe_broken() {
         pipe_probe_fail(bs"pipe-probe: a writer that did not ignore SIGPIPE was not ended by it\n");
     }
     pipe_probe_say(bs"pipe-probe: EPIPE and POLLERR with no reader, and SIGPIPE ends a writer that does not ignore it\n");
+}
+
+// Writes `length` bytes with one writev, the same PIPE_PROBE_PART bytes over
+// and over.
+private fn pipe_probe_writev(write_end: usize, length: usize) -> usize {
+    let mut part: [u8; PIPE_PROBE_PART];
+    for index: usize in 0..<PIPE_PROBE_PART { part[index] = pipe_probe_byte(index); }
+    let mut vector: [usize; PIPE_PROBE_PARTS * 2];
+    for index: usize in 0..<PIPE_PROBE_PARTS * 2 { vector[index] = 0; }
+    for index: usize in 0..<PIPE_PROBE_PARTS {
+        vector[index * 2] = part as *u8 as usize;
+        let mut size: usize = 0;
+        if (length > index * PIPE_PROBE_PART) { size = length - index * PIPE_PROBE_PART; }
+        if (size > PIPE_PROBE_PART) { size = PIPE_PROBE_PART; }
+        vector[index * 2 + 1] = size;
+    }
+    return unsafe { svc5(WRITEV_SYSCALL, write_end, vector as *usize as usize, PIPE_PROBE_PARTS, 0, 0) };
+}
+
+// Reads `wanted` bytes that pipe_probe_writev wrote, from its byte `from` on.
+private fn pipe_probe_take(read_end: usize, from: usize, wanted: usize) -> bool {
+    let mut buffer: [u8; PIPE_PROBE_READ];
+    for index: usize in 0..<PIPE_PROBE_READ { buffer[index] = 0; }
+    let mut taken: usize = 0;
+    while (taken < wanted) {
+        let mut size: usize = wanted - taken;
+        if (size > PIPE_PROBE_READ) { size = PIPE_PROBE_READ; }
+        let got: usize = unsafe { svc5(READ_SYSCALL, read_end, buffer as *u8 as usize, size, 0, 0) };
+        if (got == 0 || got > PIPE_PROBE_READ) { return false; }
+        for index: usize in 0..<PIPE_PROBE_READ {
+            if (index < got && buffer[index] !=
+                    pipe_probe_byte((from + taken + index) % PIPE_PROBE_PART)) {
+                return false;
+            }
+        }
+        taken = taken + got;
+    }
+    return true;
+}
+
+private fn pipe_probe_reaped(child: usize) -> bool {
+    let mut status: [u8; 4];
+    for index: usize in 0..<4 { status[index] = 0xFF; }
+    let reaped: usize = el0_wait4(child, status as []u8, 0);
+    return reaped == child && status[0] == 0 && status[1] == 0;
+}
+
+private fn pipe_probe_capacity() {
+    let (read_end, write_end) = pipe_probe_pipe(0);
+    // The last 100 bytes go behind the page that the first 100 left.
+    if (pipe_probe_writev(write_end, PIPE_PROBE_CAPACITY) != PIPE_PROBE_CAPACITY ||
+        pipe_probe_take(read_end, 0, PIPE_PROBE_MESSAGE) == false ||
+        pipe_probe_writev(write_end, PIPE_PROBE_MESSAGE) != PIPE_PROBE_MESSAGE) {
+        pipe_probe_fail(bs"pipe-probe: 64 KiB did not fit\n");
+    }
+    let (full, unused_a) = pipe_probe_poll(write_end, POLLOUT, true);
+    let first: bool = pipe_probe_take(read_end, PIPE_PROBE_MESSAGE, PIPE_PROBE_PART - 1);
+    let (short, unused_b) = pipe_probe_poll(write_end, POLLOUT, true);
+    let last: bool = pipe_probe_take(read_end, PIPE_PROBE_MESSAGE + PIPE_PROBE_PART - 1, 1);
+    let (page, unused_c) = pipe_probe_poll(write_end, POLLOUT, true);
+    if (first == false || last == false || full != 0 || short != 0 || page != 1) {
+        pipe_probe_fail(bs"pipe-probe: POLLOUT is not a free page\n");
+    }
+    let mut child: usize = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        pipe_probe_move_to(1);
+        if (pipe_probe_writev(write_end, PIPE_PROBE_LONG) != PIPE_PROBE_LONG) {
+            svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
+        }
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    pipe_probe_forked(child);
+    if (pipe_probe_take(read_end, PIPE_PROBE_MESSAGE, PIPE_PROBE_CAPACITY - PIPE_PROBE_PART) == false ||
+        pipe_probe_take(read_end, 0, PIPE_PROBE_LONG) == false ||
+        pipe_probe_reaped(child) == false) {
+        pipe_probe_fail(bs"pipe-probe: a writev longer than the pipe was not whole\n");
+    }
+    child = svc5_plain(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        pipe_probe_move_to(1);
+        if (pipe_probe_take(read_end, 0, 1) == false) { svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0); }
+        svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    pipe_probe_forked(child);
+    // 50 ms, long enough that the child is asleep by then.
+    let mut delay: [u8; 16];
+    for index: usize in 0..<16 { delay[index] = 0; }
+    delay[8] = 0x80; delay[9] = 0xF0; delay[10] = 0xFA; delay[11] = 0x02;
+    el0_nanosleep(delay as []u8);
+    let mut nothing: [usize; 2] = { 0, 0 };
+    if (unsafe { svc5(WRITEV_SYSCALL, write_end, nothing as *usize as usize, 1, 0, 0) } != 0 ||
+        pipe_probe_write(write_end, bs"\0") != 1 || pipe_probe_reaped(child) == false) {
+        pipe_probe_fail(bs"pipe-probe: a writev of nothing took a reader's wake\n");
+    }
+    pipe_probe_close(read_end);
+    pipe_probe_close(write_end);
+    pipe_probe_say(bs"pipe-probe: 64 KiB fit, POLLOUT is a free page, a longer writev is whole, one of nothing takes no wake\n");
 }
 
 private fn pipe_probe_stream_child(read_end: usize, write_end: usize) {
@@ -682,6 +786,7 @@ fn pipe_probe() {
     pipe_probe_refusals();
     pipe_probe_alone();
     pipe_probe_broken();
+    pipe_probe_capacity();
     pipe_probe_stream();
     pipe_probe_wake();
     pipe_probe_mixed_wake();

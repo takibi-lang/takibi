@@ -165,7 +165,7 @@ the two bulk copy-out entries. `copy_to_user` is reached from
 `copy_to_user_span`, `syscall_prlimit64_with`, `syscall_syslog_copy`,
 `syscall_terminal_ioctl`, `syscall_uname_with`, `syscall_getrandom`,
 `linux_stat_write` and the `getcwd` arm of `kernel_syscall_dispatch_action`.
-`copy_to_user_span` is reached from `syscall_pipe_copy_out`,
+`copy_to_user_span` is reached from `syscall_pipe_copy`,
 `syscall_read_procfs`, `syscall_ext2_read_chunk`,
 `syscall_readlinkat_with`, `syscall_write_sockaddr_in`,
 `net_rx_retained_copy_span`, `tcp_rx_copy`.

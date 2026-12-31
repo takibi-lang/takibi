@@ -724,6 +724,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/mm/boot_root_storage.tkb \
 	kernel/mm/process_image.tkb \
 	kernel/mm/exec_args.tkb \
+	kernel/mm/byte_ring.tkb \
 	kernel/mm/vma.tkb \
 	kernel/mm/memory_map.tkb \
 	kernel/mm/user_access.tkb \

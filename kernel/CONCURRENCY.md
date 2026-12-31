@@ -887,28 +887,33 @@ from any CPU, and a pipeline's reader and writer usually run on two. Every
 field of a pipe -- the ring, both ends' open flags and the waiting flag -- is
 read and written under the pipe's own `TaskMutex`, taken through a linear
 `PipeOwner` that a pin and the lock make together, and held across the user
-copy. A readv or writev holds it once for the whole vector and waits only
-when nothing has moved, as Linux's pipe_read and pipe_write (#638 R2,
-maintainer D31). ppoll's scan reads no field: it loads `poll_state`, a
+copy. A readv or writev holds it for all that it moves at once, as Linux's
+pipe_read and pipe_write (#638 R2, maintainer D31). A read waits only while
+the pipe is empty; a write longer than the room goes on after each wait until
+all of it is in (#1625). ppoll's scan reads no field: it loads `poll_state`, a
 word every holder publishes before it lets go, as Linux's pipe_poll reads
 head and tail; a scan that finds the pipe not ready waits only through the
 locked look (`PipeWait.tla`, variant `poll`). The wait is the decide-then-sleep shape of #550, closed the same way:
 
 - A read that finds nothing, or a write that finds no room, names the pipe in
   its own process record and sets the pipe's waiting flag while it still
-  holds the pipe lock (`pipe_put_waiting`), then lets go and blocks on
-  `ProcessWaitReason::Pipe`.
+  holds the pipe lock (`pipe_put_waiting`), then lets go and sleeps in place
+  (`kernel_process_pipe_park`, `ProcessWaitReason::PipeIo`). A ppoll without
+  a frame blocks on `ProcessWaitReason::Pipe` and runs again instead.
 - Every change -- bytes consumed or produced, an end closed -- returns a
   linear `PipeChange` that only `pipe_put_changed` discharges, so a change
-  that skips its wake does not compile. It reads and clears the waiting flag
-  under the pipe lock and, when it was set, walks the process records under
-  the run lock (`kernel_process_pipe_wake`): each record naming the pipe
-  loses the name, and one Blocked on it becomes Ready and reruns its call.
+  that skips its wake does not compile. The changes that end a wait are the
+  first byte into an empty pipe, a page of room in one that had less, and a
+  close. Such a change reads and clears the waiting flag under the pipe lock
+  and, when it was set, walks the process records under the run lock
+  (`kernel_process_pipe_wake`): each record naming the pipe loses the name,
+  and one Blocked on it becomes Ready and looks again. Another change leaves
+  the flag alone (#2270).
 - The Blocked publication asks whether a wake already took the name
-  (`kernel_process_block_would_miss`); if it did, the call reruns instead of
-  sleeping. `kernel/models/PipeWait.tla` checks this, and each of the two
-  defects -- naming after the lock is let go, and no re-check -- loses a
-  wake there.
+  (`kernel_process_block_would_miss`); if it did, the call looks again
+  instead of sleeping. `kernel/models/PipeWait.tla` checks this, and each of
+  the three defects -- naming after the lock is let go, no re-check, and a
+  flag that another change clears -- loses a wake there.
 
 Lock order: the pipe lock (rank 30, the TaskMutex class) is taken before the
 run lock and the pool locks (the IRQ level, 40), never under them, and no interrupt handler

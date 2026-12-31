@@ -7,13 +7,12 @@
 // reader and writer counts Linux keeps are never kept twice: an end is open
 // while its SharedObject exists.
 //
-// The buffer is PIPE_BUFFER_BYTES, which is PIPE_BUF: a write of at most that
-// many bytes is atomic (it waits until the whole of it fits), as POSIX
-// requires. Linux's default capacity is sixteen pages; one is the least that
-// keeps PIPE_BUF atomic, and the measured users (an ash pipeline, hackbench's
-// 100-byte messages) never fill more.
+// The buffer is a ByteRing (kernel/mm/byte_ring.tkb): 64 KiB, Linux's
+// default, of pages that are taken as bytes are written. A write of at most
+// PIPE_ATOMIC_BYTES, which is PIPE_BUF, is atomic: it waits until the whole of
+// it fits, as POSIX requires.
 //
-// Current limitations (2026-10-25). Keep this list current as call sites
+// Current limitations (2026-12-27). Keep this list current as call sites
 // change; a limitation that goes stale here is worse than none.
 // - EVERY FIELD IS UNDER THE PIPE'S OWN TaskMutex, through a linear
 //   PipeOwner minted by pipe_take and discharged by pipe_put or the free in
@@ -22,33 +21,33 @@
 //   take it, and nothing here is reached from one. A preempted holder and a
 //   same-core waiter both make progress under preemption: since #1586 the
 //   waiter sleeps instead of spinning (the review at the end, #1626 S5).
-// - A WRITE LARGER THAN THE ROOM IS SHORT. A write of more than
-//   PIPE_BUFFER_BYTES writes what fits and returns that count, where Linux
-//   blocks until the whole of it is written; musl's stdio, BusyBox's
-//   full_write and hackbench all loop on a short count. A write of at most
-//   PIPE_BUFFER_BYTES that does not fit waits instead, as Linux's does.
+// - WRITERS ARE WOKEN AT PIPE_ATOMIC_BYTES OF ROOM, as Linux wakes them when a
+//   page of the pipe is free: not for each byte that a reader takes.
 // - ppoll's in-place sleep (#1957 slice 2b) registers in poll_head under
 //   the lock (pipe_poll_register) and removes its entry under it again
-//   (pipe_poll_unregister); every change walks the head and wakes the
-//   pollers before it lets the lock go (pipe_put_changed).
-// - THE WAIT IS THE CALLER'S. Nothing here sleeps: a read or write that must
-//   wait names the pipe in its process record under the pipe lock
-//   (kernel_process_pipe_wait_prepare) and the syscall blocks on
-//   ProcessWaitReason::Pipe after letting go; every change wakes the pipe's
-//   waiters after it (kernel_process_pipe_wake). The decisive re-check is in
-//   the Blocked publication (kernel/models/PipeWait.tla).
-// - O_NONBLOCK, F_SETPIPE_SZ, splice and FIONREAD are not implemented; the
+//   (pipe_poll_unregister); every change that can make an end ready walks
+//   the head and wakes the pollers before it lets the lock go
+//   (pipe_put_changed).
+// - THE WAIT IS THE CALLER'S. Nothing here sleeps: a call that must wait
+//   names the pipe in its process record under the pipe lock
+//   (kernel_process_pipe_wait_prepare) and sleeps after letting go; a change
+//   that it may wait for wakes the pipe's waiters after it
+//   (kernel_process_pipe_wake). The decisive re-check is in the Blocked
+//   publication (kernel/models/PipeWait.tla).
+// - F_SETPIPE_SZ, splice, FIONREAD and O_DIRECT are not implemented; the
 //   syscall layer refuses the flag with EINVAL.
 
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/mm/byte_ring.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/lib/wait_queue.tkb";
 
-const PIPE_BUFFER_BYTES: usize = 4096;
+// Linux's PIPE_BUF.
+const PIPE_ATOMIC_BYTES: usize = 4096;
 
 struct Pipe {
     // Set by the free before it lets go of the lock, so a taker that waited
@@ -60,13 +59,10 @@ struct Pipe {
     // change (pipe_put_waiting); the change that finds it set wakes them
     // (pipe_put_changed). A change nobody waits for walks no process.
     waiting: bool;
-    // The ring: `length` bytes starting at `start`, wrapping at the end.
-    start: {0..<PIPE_BUFFER_BYTES as usize};
-    length: {0..<PIPE_BUFFER_BYTES + 1 as usize};
-    buffer: [u8; PIPE_BUFFER_BYTES];
+    ring: ByteRing;
     // GitHub issue #1957 slice 2b: the pollers sleeping on this pipe
     // (kernel/lib/wait_queue.tkb), under the pipe lock like every field
-    // above. Every change walks it (pipe_put_changed). Zeroed is empty.
+    // above. pipe_put_changed walks it. Zeroed is empty.
     poll_head: WaitQueueHead;
 }
 
@@ -95,23 +91,21 @@ const PIPE_POLL_FULL: usize = 4;
 const PIPE_POLL_READER_CLOSED: usize = 8;
 private let mut pipe_pool: RegionPool(PipeRecord);
 
-// Three pages hold two pipes, where two pages would hold one: a pipe is a
-// page of buffer plus a few words, so a chunk of two pages leaves most of
-// its second page empty.
-const PIPE_CHUNK_PAGES: usize = 3;
+const PIPE_CHUNK_PAGES: usize = 1;
 
 linear struct PipeOwner[pool: addr, pipe: usize] {
     private pin: RegionPin(PipeRecord)[pool, pipe] owns_lock(region_pin_record, lock);
 }
 
-// A change a reader or writer may be waiting for: bytes consumed, bytes
-// produced, an end closed. Minted only by the changes below and discharged
-// only by pipe_put_changed, which wakes the pipe's waiters, so a change that
-// forgot its wake does not compile: the token cannot be dropped, and
-// pipe_put does not take it. Indexed by the pipe, so a change to one pipe
-// cannot be discharged by releasing another.
+// Bytes consumed, bytes produced, an end closed: a change that a reader or a
+// writer may be waiting for, and whether it is one that ends their wait.
+// Minted only by the changes below and discharged only by pipe_put_changed,
+// which wakes the pipe's waiters, so a change that forgot its wake does not
+// compile: the token cannot be dropped, and pipe_put does not take it.
+// Indexed by the pipe, so a change to one pipe cannot be discharged by
+// releasing another.
 linear struct PipeChange[pipe: usize] {
-    private changed: bool;
+    private wakes: bool;
 }
 
 must_use variant PipeTakeResult {
@@ -269,7 +263,7 @@ private inline fn pipe_lock(mutex: &TaskMutex @ id)
 }
 
 // The parking take (maintainer D31): read, write and the ppoll
-// wait with a frame, reached through syscall_pipe_parked.
+// wait with a frame, reached through syscall_pipe_io.
 private inline fn pipe_lock_parked(mutex: &TaskMutex @ id,
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
         !{locks, may_block, requires_irq_unmasked, acquires_lock_30_connection,
@@ -300,9 +294,9 @@ private inline fn pipe_owner_release(owner: sink PipeOwner[p, k]) -> RegionPin(P
 private fn pipe_poll_publish(record: borrow &mut PipeRecord) {
     let pipe: &Pipe = &record.pipe;
     let mut state: usize = 0;
-    if (pipe.length != 0) { state = state | PIPE_POLL_READABLE; }
+    if (byte_ring_length(&pipe.ring) != 0) { state = state | PIPE_POLL_READABLE; }
     if (pipe.writer_open == false) { state = state | PIPE_POLL_WRITER_CLOSED; }
-    if (pipe.length >= PIPE_BUFFER_BYTES) { state = state | PIPE_POLL_FULL; }
+    if (pipe_writable(pipe) == false) { state = state | PIPE_POLL_FULL; }
     if (pipe.reader_open == false) { state = state | PIPE_POLL_READER_CLOSED; }
     atomic_word_store(&record.poll_state, state);
 }
@@ -375,38 +369,41 @@ fn pipe_put(owner: sink PipeOwner[p, pipe]) {
     pipe_unpin(pin);
 }
 
-// The release after a change: whoever waited on this pipe looks again. The
-// waiting flag is read and cleared under the lock, so a waiter that named
-// the pipe before this change is woken by this call, and one that names it
-// after is seen by the next change.
+// The release after a change. When the change ends a wait, whoever waited on
+// this pipe looks again. The waiting flag is read and cleared under the lock,
+// so a waiter that named the pipe before this change is woken by this call,
+// and one that names it after is seen by the next change. A change that ends
+// no wait leaves the flag as it is (GitHub issue #2270).
 //
-// GitHub issue #1957 slice 2b: a change also walks poll_head and wakes each
-// poller it names, under the pipe lock as Linux's pipe_write wakes
-// pipe->rd_wait under the queue's lock (the run lock nests inside the pipe
-// lock, as kernel_process_pipe_wait_prepare's does). A poller that
-// registered before this change is found; one that registers after looks
-// at the pipe under the lock first.
+// GitHub issue #1957 slice 2b: it also walks poll_head and wakes each poller
+// it names, under the pipe lock as Linux's pipe_write wakes pipe->rd_wait
+// under the queue's lock (the run lock nests inside the pipe lock, as
+// kernel_process_pipe_wait_prepare's does). A poller that registered before
+// this change is found; one that registers after looks at the pipe under the
+// lock first.
 fn pipe_put_changed(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) {
-    let changed: bool = change.changed;
+    let wakes: bool = change.wakes;
+    if (wakes == false) {
+        pipe_put(owner);
+        return;
+    }
     let address: usize = region_pin_address(owner.pin);
-    let wake: bool = changed && pipe_of(owner).waiting;
+    let named: bool = pipe_of(owner).waiting;
     pipe_of(owner).waiting = false;
-    if (changed) {
-        let record: &mut Pipe = pipe_of(owner);
-        let mut from: usize = 0;
-        for step: usize in 0..<WAIT_QUEUE_ENTRIES {
-            match wait_queue_wake_from(&record.poll_head, from) {
-                WaitQueueWakeStep::Done => { from = WAIT_QUEUE_ENTRIES; }
-                WaitQueueWakeStep::Wake(found) => {
-                    let (waiter, next) = found;
-                    kernel_process_poll_wake(waiter);
-                    from = next;
-                }
+    let record: &mut Pipe = pipe_of(owner);
+    let mut from: usize = 0;
+    for step: usize in 0..<WAIT_QUEUE_ENTRIES {
+        match wait_queue_wake_from(&record.poll_head, from) {
+            WaitQueueWakeStep::Done => { from = WAIT_QUEUE_ENTRIES; }
+            WaitQueueWakeStep::Wake(found) => {
+                let (waiter, next) = found;
+                kernel_process_poll_wake(waiter);
+                from = next;
             }
         }
     }
     pipe_put(owner);
-    if (wake) { kernel_process_pipe_wake(address); }
+    if (named) { kernel_process_pipe_wake(address); }
 }
 
 // GitHub issue #1957 slice 2b: ppoll's registration on this pipe, under its
@@ -442,27 +439,11 @@ fn pipe_poll_unregister(table: sink PollTable[waiter], entries: borrow [usize; P
 
 // The release after a look that must wait: this process names the pipe in
 // its record while the lock is still held, so any change after the look
-// finds the name (kernel/models/PipeWait.tla). The syscall then blocks on
-// ProcessWaitReason::Pipe.
+// finds the name (kernel/models/PipeWait.tla). The caller then sleeps.
 fn pipe_put_waiting(owner: sink PipeOwner[p, pipe]) {
     pipe_of(owner).waiting = true;
     kernel_process_pipe_wait_prepare(region_pin_address(owner.pin));
     pipe_put(owner);
-}
-
-// The release of a readv or writev that found nothing to move: when no
-// segment before changed the pipe, this is pipe_put_waiting and answers
-// true; otherwise it is pipe_put_changed and answers false -- a vector
-// never waits after a partial transfer (maintainer D31).
-fn pipe_put_waiting_unchanged(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe])
-        -> bool {
-    if (change.changed) {
-        pipe_put_changed(owner, change);
-        return false;
-    }
-    let unchanged: bool = change.changed;
-    pipe_put_waiting(owner);
-    return true;
 }
 
 // The release after a look that found what a ppoll asked for after all:
@@ -473,7 +454,8 @@ fn pipe_put_ready(owner: sink PipeOwner[p, pipe]) {
 }
 
 private fn pipe_free(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) {
-    let changed: bool = change.changed;
+    let wakes: bool = change.wakes;
+    byte_ring_free(&pipe_of(owner).ring);
     pipe_of(owner).retired = true;
     let pin = pipe_owner_release(owner);
     match region_retire(pin) {
@@ -509,85 +491,41 @@ private fn pipe_end_mark(owner: borrow PipeOwner[p, pipe], reader: bool)
     return closed;
 }
 
-// Where the next `wanted` bytes to read are: the offset of the first run,
-// its length, and the length of the wrapped second run from offset 0.
-// `wanted` is clamped to what is buffered.
-fn pipe_read_plan(pipe: borrow &mut Pipe, wanted: usize) -> (usize, usize, usize) {
-    let mut amount: usize = wanted;
-    if (amount > pipe.length) { amount = pipe.length; }
-    let start: usize = pipe.start;
-    if (start >= PIPE_BUFFER_BYTES) { return (0, 0, 0); }
-    let to_end: usize = PIPE_BUFFER_BYTES - start;
-    if (amount <= to_end) { return (start, amount, 0); }
-    return (start, to_end, amount - to_end);
+fn pipe_length(pipe: borrow &Pipe) -> usize { return byte_ring_length(&pipe.ring); }
+
+// POLLOUT, and what ends a writer's wait: a write of PIPE_ATOMIC_BYTES would
+// not wait. Linux's is that a page of the pipe is free (GitHub issue #2149).
+fn pipe_writable(pipe: borrow &Pipe) -> bool {
+    return byte_ring_room(&pipe.ring) >= PIPE_ATOMIC_BYTES;
 }
 
-// The bytes the plan above named were copied out: drop them.
+// The first `amount` bytes were copied out: drop them. Only writers can be
+// waiting on a pipe that has bytes in it.
 fn pipe_consume(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[pipe] {
     let record: &mut Pipe = pipe_of(owner);
-    let mut change: PipeChange[pipe] = { amount != 0 };
-    let length = record.length;
-    let head = record.start;
-    if (amount > length) { return change; }
-    record.length = length - amount;
-    let moved: usize = head + amount;
-    if (moved >= PIPE_BUFFER_BYTES) {
-        record.start = moved - PIPE_BUFFER_BYTES;
-    } else {
-        record.start = moved;
-    }
-    if (record.length == 0) { record.start = 0; }
+    let before: bool = pipe_writable(record);
+    byte_ring_consume(&record.ring, amount);
+    let mut change: PipeChange[pipe] = { before == false && pipe_writable(record) };
     return change;
 }
 
-// No change yet: the start of a readv or writev, which merges the change
-// of each segment it moves under the one lock (maintainer D31).
-fn pipe_change_none(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
-    let mut change: PipeChange[pipe] = { false };
-    return change;
+// How much of a write to do now, with `left` bytes to go: all of it when it
+// fits, else what fits once that is PIPE_ATOMIC_BYTES, else none of it.
+fn pipe_write_amount(pipe: borrow &Pipe, left: usize) -> usize {
+    let room: usize = byte_ring_room(&pipe.ring);
+    if (left <= room) { return left; }
+    if (left <= PIPE_ATOMIC_BYTES || room < PIPE_ATOMIC_BYTES) { return 0; }
+    return room;
 }
 
-fn pipe_change_merge(first: sink PipeChange[pipe], second: sink PipeChange[pipe])
-        -> PipeChange[pipe] {
-    let mut change: PipeChange[pipe] = { first.changed || second.changed };
-    return change;
-}
-
-fn pipe_room(pipe: borrow &mut Pipe) -> usize {
-    if (pipe.length >= PIPE_BUFFER_BYTES) { return 0; }
-    return PIPE_BUFFER_BYTES - pipe.length;
-}
-
-// Where `amount` new bytes go, as pipe_read_plan's three numbers. The caller
-// has already clamped `amount` to pipe_room.
-fn pipe_write_plan(pipe: borrow &mut Pipe, amount: usize) -> (usize, usize, usize) {
-    if (amount > pipe_room(pipe)) { return (0, 0, 0); }
-    let mut tail: usize = pipe.start + pipe.length;
-    if (tail >= PIPE_BUFFER_BYTES) { tail = tail - PIPE_BUFFER_BYTES; }
-    if (tail >= PIPE_BUFFER_BYTES) { return (0, 0, 0); }
-    let to_end: usize = PIPE_BUFFER_BYTES - tail;
-    if (amount <= to_end) { return (tail, amount, 0); }
-    return (tail, to_end, amount - to_end);
-}
-
-// The bytes the plan above named were copied in: keep them.
+// `amount` bytes, which pipe_write_amount allowed and which were copied in
+// behind the others: keep them. Only readers can be waiting on an empty pipe.
 fn pipe_produce(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[pipe] {
     let record: &mut Pipe = pipe_of(owner);
-    let mut change: PipeChange[pipe] = { amount != 0 };
-    let length = record.length;
-    if (amount > PIPE_BUFFER_BYTES - length) { return change; }
-    record.length = length + amount;
+    let before: usize = byte_ring_length(&record.ring);
+    byte_ring_produce(&record.ring, amount);
+    let mut change: PipeChange[pipe] = { before == 0 && amount != 0 };
     return change;
-}
-
-// How much of a write of `requested` bytes to do now: all of it, none of it
-// (a write of at most PIPE_BUFFER_BYTES that does not fit waits whole), or
-// what fits of a larger one.
-fn pipe_write_amount(pipe: borrow &mut Pipe, requested: usize) -> usize {
-    let room: usize = pipe_room(pipe);
-    if (requested <= room) { return requested; }
-    if (requested <= PIPE_BUFFER_BYTES) { return 0; }
-    return room;
 }
 
 // GitHub issue #1626 S5 (2026-12-13): the preemption review the #638 stage 9

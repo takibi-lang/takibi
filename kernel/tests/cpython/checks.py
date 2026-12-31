@@ -223,13 +223,28 @@ def nonblocking():
     raise AssertionError("accept with no client returned")
 
 
+def long_pipe():
+    data = bytes(range(256)) * 1200
+    assert subprocess.run(["/bin/cat"], input=data, capture_output=True, check=True).stdout == data
+    reader, writer = os.pipe()
+    sizes, parts = [], []
+    thread = threading.Thread(target=lambda: sizes.append(os.write(writer, data)))
+    thread.start()
+    while sum(map(len, parts)) < len(data):
+        parts.append(os.read(reader, 9999))
+    thread.join()
+    os.close(reader)
+    os.close(writer)
+    assert (sizes, b"".join(parts)) == ([len(data)], data)
+
+
 def randomness():
     assert len(os.urandom(64)) == 64 and os.urandom(16) != os.urandom(16)
 
 
 CHECKS = (files, map_file, child, no_child, broken_pipe, all_threads_drop_root, threads,
           thread_children, signals, database, file_locks, growing_memory, cpu_clocks,
-          cancelled_thread, nonblocking, randomness)
+          cancelled_thread, nonblocking, long_pipe, randomness)
 
 
 def main():
