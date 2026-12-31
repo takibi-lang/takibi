@@ -149,7 +149,8 @@ the change is reported as never woken.
 - Window 609 opens, on a peer only, where the peer has published its process
   Blocked in wait4 but still stands on its stack. Its reverted kernel drops
   `kernel_process_child_exit`'s stack-owner test on the direct start, and
-  fail-stops with `start-on-owned-stack`.
+  fail-stops with `start-on-owned-stack`. `check_stack_proof_states.py`
+  refuses that edit on every land, and the reverted kernel boots weekly (#2868).
   The hold is for a wait4 sleeper only. It outlasts a tick, and every tick wakes
   an in-place ppoll, so a held poller kept its core from the process it waited
   for.
@@ -162,7 +163,8 @@ the change is reported as never woken.
   CPU: `sched: STARVED ... idled beside Ready`. The compiler refuses the
   write that this needs on every land, so the reverted kernel boots only
   weekly (`kernelcheck-reverted-boots-qemu` in `make fullcheck`, #2868), with
-  those of 651 and 638-no-consult and the #829 NetRx control.
+  those of 609, 651, 638-no-consult and the three 1481 windows, and the #829
+  NetRx control.
 - Window 633 opens in wait4 between reaping a zombie and returning its
   pid, where a sibling exiting on another CPU used to write the parent's
   `last_child_pid`. Only concurrent siblings reach it, so this window runs

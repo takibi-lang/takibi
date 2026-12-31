@@ -22,7 +22,8 @@ trap 'takibi_status=$?; echo "[$(basename "$0")] aborted at line $LINENO with ex
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WINDOW="${KERNEL_QEMU_RACE_WINDOW:?KERNEL_QEMU_RACE_WINDOW names the window}"
-# skip: no reverted kernel, because the compiler refuses the defect (#2868).
+# skip: no reverted kernel here, because the build refuses the defect on every
+# land; the weekly lane boots it (#2868).
 REVERTED="${KERNEL_QEMU_RACE_WINDOW_REVERTED:-run}"
 SIGNATURE="${KERNEL_QEMU_RACE_WINDOW_SIGNATURE:-}"
 if [ "$REVERTED" != skip ] && [ -z "$SIGNATURE" ]; then
@@ -217,7 +218,7 @@ fi
 # GitHub issue #1481: the armed kernel must also have crossed the window --
 # the peer held the connection, the reaping task saw it Busy, parked on the
 # reserved continuation, was released and landed -- not merely passed.
-if [ "$WINDOW" = 1481-selected-busy ] &&
+if [ "$WINDOW" = 1481-selected-busy ] && [ "${KERNEL_QEMU_RACE_WINDOW_ARMED:-run}" != skip ] &&
         ! grep -aEq '^race-window 1481: selected fatal reap busy=[1-9][0-9]* resumed=[1-9][0-9]* released=1 landed same task$' \
             "$ROOT/armed/uart.log"; then
     echo "FAIL $LABEL: the armed kernel did not report a Busy park, release and same-task landing" >&2
@@ -227,6 +228,7 @@ fi
 # GitHub issue #1481 (D1): the armed kernel must have refused once and
 # found the fatal signal pending and the fd attached.
 if { [ "$WINDOW" = 1481-selected-refused ] || [ "$WINDOW" = 1481-landed-refused ]; } &&
+        [ "${KERNEL_QEMU_RACE_WINDOW_ARMED:-run}" != skip ] &&
         ! grep -aEq '^race-window 1481: refused registration left signal 9 pending, fd attached=1$' \
             "$ROOT/armed/uart.log"; then
     echo "FAIL $LABEL: the armed kernel did not report a refused registration with SIGKILL pending and the fd attached" >&2
@@ -234,7 +236,7 @@ if { [ "$WINDOW" = 1481-selected-refused ] || [ "$WINDOW" = 1481-landed-refused 
     exit 1
 fi
 if [ "$REVERTED" = skip ]; then
-    echo "PASS $LABEL: armed${ARMED_WITH:+ together with $ARMED_WITH}, the $WORKLOAD passed and every hold ran; no reverted kernel (#2868)"
+    echo "PASS $LABEL: armed${ARMED_WITH:+ together with $ARMED_WITH}, the $WORKLOAD passed and every hold ran; the reverted kernel boots weekly (#2868)"
     exit 0
 fi
 # The verdict below reads the signature from this file. A run that fails
