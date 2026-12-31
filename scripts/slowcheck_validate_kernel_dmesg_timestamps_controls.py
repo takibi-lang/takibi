@@ -147,6 +147,11 @@ def main() -> int:
         ("a healthy boot's ring margin", HEALTHY, True,
          "log ring margin at most 250 of 256 slots"),
 
+        # GitHub issue #2030: the newline counts, so 159 characters are one
+        # slot and 160 are two (6 + 1 + 2 slots used).
+        ("records at the slot size", HEALTHY + [(17.5, "a" * 159), (17.6, "b" * 160)],
+         True, "log ring margin at most 247 of 256 slots"),
+
         # ...and a boot past the ring says so rather than only "absent".
         ("a boot that overwrote the first marker",
          [r for r in HEALTHY if "takibi kernel" not in r[1]]

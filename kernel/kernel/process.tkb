@@ -12,6 +12,7 @@ use "kernel/arch/@/mm/user_pte.tkb";
 use "kernel/arch/@/mm/user_fault.tkb";
 use "kernel/arch/@/kernel/el1_resume_probe.tkb";
 use "kernel/kernel/stack_poison.tkb";
+use "kernel/kernel/stack_arena.tkb";
 use "kernel/kernel/stack_symbols.tkb";
 use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/mm/page.tkb";
@@ -422,6 +423,15 @@ struct ProcessRecord {
     // stack-pointer comparisons and diagnostics that only compare addresses.
     private stack: Place(exists run: usize. StackBacking[run])
         guarded_by(scheduled_process_pool);
+    // GitHub issue #2738: a removed process's stack that waits for its TLB
+    // flush. Empty in a process's record: the record that holds one is made
+    // for it by scheduled_process_slot_remove, is in no lifecycle state, and
+    // is on the retiring queue until a drain takes it.
+    private retired: Place(exists run: usize. RetiredStack[run])
+        guarded_by(scheduled_process_run_lock);
+    // Set in the record that was made to hold `retired`, so that a handle of
+    // the removed process does not count that record as a later occupant.
+    private retired_host: bool guarded_by(scheduled_process_pool);
     // GitHub issue #392: this process's fd context, as the pooled slot
     // address and the occupant generation that says the slot is still
     // ours. 0 means none yet.
@@ -505,13 +515,43 @@ private fn process_pool_held_at(slot: usize) -> RegionHeld(ProcessRecord) {
     return held;
 }
 
+// Marks the record that will hold a removed process's stack (#2738). The
+// caller has held the slot under this same hold of the pool lock.
+private fn process_pool_mark_retired_host(
+        guard: borrow RegionPoolGuard(ProcessRecord)[&scheduled_process_pool],
+        held: RegionHeld(ProcessRecord)) {
+    match region_probe_held(guard, held) {
+        RegionHeldProbe(ProcessRecord)::Stale => {}
+        RegionHeldProbe(ProcessRecord)::Held(slot_view) => {
+            guarded_ref(guard, region_held_record(slot_view).retired_host) = true;
+            region_held_view_drop(slot_view);
+        }
+    }
+}
+
+private fn process_pool_is_retired_host(
+        guard: borrow RegionPoolGuard(ProcessRecord)[&scheduled_process_pool],
+        held: RegionHeld(ProcessRecord)) -> bool {
+    let mut host: bool = false;
+    match region_probe_held(guard, held) {
+        RegionHeldProbe(ProcessRecord)::Stale => {}
+        RegionHeldProbe(ProcessRecord)::Held(slot_view) => {
+            host = guarded_ref(guard, region_held_record(slot_view).retired_host);
+            region_held_view_drop(slot_view);
+        }
+    }
+    return host;
+}
+
 // Whether a reference still names the record it was made for. A slot now
-// Held by a later occupant is counted as a recycled read.
+// Held by a later occupant is counted as a recycled read. A record that only
+// holds a removed process's stack is no occupant: the slot reads as free.
 private fn process_pool_matches(held: RegionHeld(ProcessRecord)) -> bool {
     let guard = process_pool_lock();
     let mut now: RegionHeld(ProcessRecord) = region_held_at(guard, region_held_address(held));
     let same: bool = region_held_equal(now, held);
-    if (same == false && region_held_address(now) != 0) {
+    if (same == false && region_held_address(now) != 0 &&
+        process_pool_is_retired_host(guard, now) == false) {
         atomic_word_fetch_add(&scheduled_process_recycled_reads, 1);
     }
     process_pool_unlock(guard);
@@ -3472,6 +3512,8 @@ private fn scheduled_process_release_every_process() !{changes_witness_ProcessCu
     let activity_before: KernelActivity =
         kernel_activity_enter(KernelActivity::ReleaseEveryProcess);
     scheduled_process_pool_init();
+    // Records that only hold a listed stack are no processes (#2738).
+    kernel_process_retired_stacks_drain();
     let mut cursor = scheduled_process_first_pool_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -3483,6 +3525,9 @@ private fn scheduled_process_release_every_process() !{changes_witness_ProcessCu
                 let removal_guard = process_run_lock();
                 scheduled_process_slot_remove(removal_guard, slot);
                 process_run_unlock(removal_guard);
+                // The walk must not meet the record that holds the stack
+                // just listed (#2738).
+                kernel_process_retired_stacks_drain();
                 cursor = next;
             }
         }
@@ -3546,7 +3591,8 @@ private fn scheduled_process_slot_remove(
     process_queue_remove(guard, PROCESS_LANE_STATE, slot);
     process_queue_remove(guard, PROCESS_LANE_ITIMER, slot);
     thread_group_leave(guard, slot);
-    scheduled_process_park_stack_run(run);
+    let displaced: Place(exists run: usize. RetiredStack[run]) =
+        scheduled_process_retire_displaced(scheduled_process_exchange_spare_run(run));
     // The record's permission comes back out of its slot, once (#745): a
     // second removal of the same record finds it no longer Held.
     let pool_guard = process_pool_lock();
@@ -3554,24 +3600,68 @@ private fn scheduled_process_slot_remove(
         RegionTake(ProcessRecord)::Stale => {
             process_pool_unlock(pool_guard);
             kernel_boot_log("process table: releasing a record -- not held\n");
+            match displaced {
+                Place::Empty => {}
+                // The record was found under this run lock hold.
+                Place::Full(lost) => { kernel_invariant_stop(); }
+            }
         }
         RegionTake(ProcessRecord)::Taken(record_slot) => {
             region_slot_zero(record_slot);
             region_free(pool_guard, record_slot);
-            process_pool_unlock(pool_guard);
+            match displaced {
+                Place::Empty => { process_pool_unlock(pool_guard); }
+                Place::Full(retired) => {
+                    // A slot was freed under this hold, so one is free.
+                    match region_alloc(pool_guard) {
+                        RegionPoolAlloc(ProcessRecord)::Allocated(free_slot) => {
+                            region_slot_zero(free_slot);
+                            let mut host: RegionHeld(ProcessRecord) =
+                                region_hold(pool_guard, free_slot);
+                            process_pool_mark_retired_host(pool_guard, host);
+                            atomic_word_fetch_add(&scheduled_process_retired_hosts, 1);
+                            process_pool_unlock(pool_guard);
+                            scheduled_process_retired_stack_list(
+                                guard, process_slot_from_pool(region_held_address(host)),
+                                retired);
+                        }
+                        RegionPoolAlloc(ProcessRecord)::Exhausted => { kernel_invariant_stop(); }
+                        RegionPoolAlloc(ProcessRecord)::Full => { kernel_invariant_stop(); }
+                    }
+                }
+            }
         }
     }
 }
 
 // Parking, not freeing: see scheduled_process_spare's own note
-// for the measurement that says why. Parking a second run gives the first
-// one back, which is safe because it belonged to a process reaped before
-// this one -- checked anyway, since the cost of being wrong is the
-// allocator handing out memory a live stack is standing on.
-private fn scheduled_process_park_stack_run(
-        incoming_place: Place(exists run: usize. StackBacking[run])) {
+// for the measurement that says why. Parking a second run displaces one,
+// which is safe to drop because it belonged to a process reaped before this
+// one -- checked anyway, since the cost of being wrong is the allocator
+// handing out memory a live stack is standing on. The displaced run is not
+// released here (GitHub issue #2738): scheduled_process_retire_displaced
+// retires it and the caller lists it. Two calls, not one function around
+// both, for the depth of the stack (#1081).
+private fn scheduled_process_retire_displaced(
+        displaced: Place(exists run: usize. StackBacking[run]))
+        -> Place(exists run: usize. RetiredStack[run]) {
+    match displaced {
+        Place::Empty => { return Place::Empty; }
+        // Retiring counts the stack as owed. The caller does this before it
+        // gives the record back and holds the run lock until the stack is
+        // listed: a drain that follows whoever saw the record gone sees one
+        // owed, and its take waits on that lock for the listing.
+        Place::Full(run) => { return Place::Full(kernel_stack_retire(run)); }
+    }
+}
+
+// Parks, and answers what the parking displaced, still mapped. Its one
+// caller retires that at once.
+private fn scheduled_process_exchange_spare_run(
+        incoming_place: Place(exists run: usize. StackBacking[run]))
+        -> Place(exists run: usize. StackBacking[run]) {
     match incoming_place {
-        Place::Empty => { return; }
+        Place::Empty => { return Place::Empty; }
         Place::Full(incoming) => {
             let guard = scheduled_process_spare_lock(
                 &scheduled_process_spare.mutex);
@@ -3583,6 +3673,9 @@ private fn scheduled_process_park_stack_run(
                     let Place::Empty = place_put(
                         guard, &scheduled_process_spare.mutex,
                         scheduled_process_spare.value, incoming);
+                    scheduled_process_spare_unlock(
+                        guard, &scheduled_process_spare.mutex);
+                    return Place::Empty;
                 }
                 Place::Full(old) => {
                     let old_base: usize = mmu_process_stack_va(old);
@@ -3590,22 +3683,106 @@ private fn scheduled_process_park_stack_run(
                     if (sp >= old_base &&
                         sp < old_base + KERNEL_STACK_RUN_BYTES) {
                         // The calling CPU still stands on the parked run:
-                        // keep it, and give the incoming one back.
+                        // keep it, and displace the incoming one.
                         let Place::Empty = place_put(
                             guard, &scheduled_process_spare.mutex,
                             scheduled_process_spare.value, old);
-                        mmu_process_stack_release(incoming);
+                        scheduled_process_spare_unlock(
+                            guard, &scheduled_process_spare.mutex);
+                        return Place::Full(incoming);
                     } else {
                         let Place::Empty = place_put(
                             guard, &scheduled_process_spare.mutex,
                             scheduled_process_spare.value, incoming);
-                        mmu_process_stack_release(old);
+                        scheduled_process_spare_unlock(
+                            guard, &scheduled_process_spare.mutex);
+                        return Place::Full(old);
                     }
                 }
             }
-            scheduled_process_spare_unlock(
-                guard, &scheduled_process_spare.mutex);
         }
+    }
+}
+
+// GitHub issue #2738: the retiring queue. Its links are those of a record
+// (lane 0), so a record holds each listed stack. That record is made from the
+// slot that the removed one has just given back, under the same hold of the
+// pool lock, so listing never fails and needs no page. Counted under the pool
+// lock, and left out of scheduled_process_pool_live_count.
+private let mut scheduled_process_retired_hosts: AtomicWord;
+
+// A cheap look for a drain point.
+fn kernel_process_retired_stacks_pending() -> bool {
+    return kernel_stack_retired_owed();
+}
+
+private fn scheduled_process_retired_stack_list(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        host: ProcessSlot,
+        retired: sink RetiredStack[run_id]) {
+    let record: &mut ProcessRecord = process_queue_record(guard, host.word | 1);
+    let previous: Place(exists run: usize. RetiredStack[run]) = place_put(
+        guard, record.retired, retired);
+    process_queue_append(guard, PROCESS_RETIRED_QUEUE, PROCESS_LANE_STATE, host);
+    match previous {
+        Place::Empty => {}
+        Place::Full(other) => { kernel_invariant_stop(); }
+    }
+}
+
+// The stack that has waited longest, off the queue, and its record given back.
+private fn scheduled_process_retired_stack_take()
+        -> Place(exists run: usize. RetiredStack[run])
+        !{changes_witness_RegionInspection__ProcessRecord} {
+    let guard = process_run_lock();
+    let head: usize = guarded_ref(guard, process_queues.heads)[PROCESS_RETIRED_QUEUE];
+    if (head == 0) {
+        process_run_unlock(guard);
+        return Place::Empty;
+    }
+    let mut host: ProcessSlot = process_slot_from_pool(head ^ 1);
+    let mut held: RegionHeld(ProcessRecord) = process_pool_held_at(host.word);
+    let record: &mut ProcessRecord = process_queue_record(guard, head);
+    let retired: Place(exists run: usize. RetiredStack[run]) = place_take(
+        guard, record.retired);
+    process_queue_remove(guard, PROCESS_LANE_STATE, host);
+    let pool_guard = process_pool_lock();
+    match region_take_held(pool_guard, held) {
+        RegionTake(ProcessRecord)::Stale => { kernel_invariant_stop(); }
+        RegionTake(ProcessRecord)::Taken(record_slot) => {
+            region_slot_zero(record_slot);
+            region_free(pool_guard, record_slot);
+            // Every writer holds the pool lock.
+            atomic_word_store(&scheduled_process_retired_hosts,
+                              atomic_word_load(&scheduled_process_retired_hosts) - 1);
+            process_pool_unlock(pool_guard);
+        }
+    }
+    process_run_unlock(guard);
+    match retired {
+        // A record on the retiring queue holds a stack.
+        Place::Empty => { kernel_invariant_stop(); }
+        Place::Full(run) => { return Place::Full(run); }
+    }
+}
+
+// Unmaps, flushes and frees every listed stack (GitHub issue #2738). Where
+// interrupts are open and no masking lock is held: the flush waits for the
+// other CPUs to take an interrupt. A stack is taken off the list under the
+// arena lock, which is kept until its pages are back, so when this returns
+// every stack listed before the call is given back, also one that another
+// CPU took.
+fn kernel_process_retired_stacks_drain() !{requires_irq_unmasked} {
+    while (kernel_process_retired_stacks_pending()) {
+        let arena = kernel_stack_arena_lock();
+        match scheduled_process_retired_stack_take() {
+            // Another CPU had the last one; taking the lock waited for it.
+            Place::Empty => {}
+            Place::Full(retired) => {
+                kernel_stack_retired_flush(retired, arena);
+            }
+        }
+        kernel_stack_arena_unlock(arena);
     }
 }
 
@@ -3614,6 +3791,7 @@ private fn scheduled_process_park_stack_run(
 // leave another when it is reaped.
 #[test_only]
 fn kernel_process_spare_stack_run_pages() -> usize {
+    let arena = kernel_stack_arena_lock();
     let guard = scheduled_process_spare_lock(
         &scheduled_process_spare.mutex);
     let pages: usize = match place_borrow(guard, &scheduled_process_spare.mutex,
@@ -3622,6 +3800,7 @@ fn kernel_process_spare_stack_run_pages() -> usize {
         Place::Full(run) => { mmu_process_stack_cache_pages(run) }
     };
     scheduled_process_spare_unlock(guard, &scheduled_process_spare.mutex);
+    kernel_stack_arena_unlock(arena);
     return pages;
 }
 
@@ -3689,12 +3868,8 @@ private fn scheduled_process_adopt_stack_run(
     process_pool_unlock(pool_guard);
     match previous {
         Place::Empty => {}
-        Place::Full(earlier) => {
-            // A record already holding a run would be a second adoption.
-            let cache_guard = scheduled_process_spare_lock(&scheduled_process_spare.mutex);
-            mmu_process_stack_release(earlier);
-            scheduled_process_spare_unlock(cache_guard, &scheduled_process_spare.mutex);
-        }
+        // A record already holding a run would be a second adoption.
+        Place::Full(earlier) => { kernel_invariant_stop(); }
     }
 }
 
@@ -4044,6 +4219,8 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
             scheduled_process_adopt_stack_run(creating, spare);
         }
         Place::Empty => {
+            // Not for want of the pages that a listed stack holds (#2738).
+            kernel_process_retired_stacks_drain();
             match page_stack_backing_alloc() {
                 StackBackingAlloc::OutOfMemory => {
                     kernel_boot_log_resource_exhausted(
@@ -4055,9 +4232,9 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                     { let mut __creating_result: ScheduledProcessAllocResult = ScheduledProcessAllocResult::Full; scheduled_process_owner_drop(creating); return __creating_result; }
                 }
                 StackBackingAlloc::Allocated(run) => {
-                    let cache_guard = scheduled_process_spare_lock(&scheduled_process_spare.mutex);
+                    let arena = kernel_stack_arena_lock();
                     let mapping: ProcessStackMapResult = mmu_process_stack_map(run);
-                    scheduled_process_spare_unlock(cache_guard, &scheduled_process_spare.mutex);
+                    kernel_stack_arena_unlock(arena);
                     match mapping {
                         ProcessStackMapResult::Mapped => {
                             scheduled_process_adopt_stack_run(creating, run);
@@ -4576,7 +4753,9 @@ const PROCESS_WHEELS: usize = 5;
 const PROCESS_WHEEL_ITIMER: usize = 4;
 const PROCESS_WHEEL_BASE: usize = 16;
 const PROCESS_EVERY_TICK_BASE: usize = 336;
-const PROCESS_QUEUES: usize = 340;
+// GitHub issue #2738: stacks that wait for their TLB flush.
+const PROCESS_RETIRED_QUEUE: usize = 340;
+const PROCESS_QUEUES: usize = 341;
 
 struct ProcessQueues {
     private heads: [usize; PROCESS_QUEUES] guarded_by(scheduled_process_run_lock);
@@ -4593,13 +4772,17 @@ private fn process_queue_layout_check() {
                   "one wheel per core and one for the interval timers");
     static_assert(PROCESS_WHEEL_BASE + PROCESS_WHEELS * TICK_WHEEL_BUCKETS == PROCESS_EVERY_TICK_BASE,
                   "the every-tick queues follow the wheels");
-    static_assert(PROCESS_EVERY_TICK_BASE + KERNEL_MAX_CORES == PROCESS_QUEUES,
+    static_assert(PROCESS_EVERY_TICK_BASE + KERNEL_MAX_CORES == PROCESS_RETIRED_QUEUE,
                   "one every-tick queue per core");
+    static_assert(PROCESS_RETIRED_QUEUE + 1 == PROCESS_QUEUES,
+                  "the retiring queue is the last");
 }
 
-// The core whose tick a queue belongs to, plus one; 0 for a Ready queue or
-// none. Takes a link's queue word, which is the number plus one.
+// The core whose tick a queue belongs to, plus one; 0 for a Ready queue, the
+// retiring queue or none. Takes a link's queue word, which is the number plus
+// one.
 private fn process_queue_core_plus_one(word: usize) -> usize {
+    if (word > PROCESS_RETIRED_QUEUE) { return 0; }
     if (word > PROCESS_EVERY_TICK_BASE) { return word - PROCESS_EVERY_TICK_BASE; }
     if (word <= PROCESS_WHEEL_BASE) { return 0; }
     return (word - 1 - PROCESS_WHEEL_BASE) / TICK_WHEEL_BUCKETS + 1;
@@ -5282,6 +5465,7 @@ private fn process_stack_fragmented_pair(held: sink PageOwner[held_id],
     let high: usize = page_physical_address(right);
     page_free(left);
     page_free(right);
+    kernel_process_retired_stacks_drain();
     let valid: bool = match page_stack_backing_alloc() {
         StackBackingAlloc::OutOfMemory => { false }
         StackBackingAlloc::Allocated(backing) => {
@@ -5292,7 +5476,7 @@ private fn process_stack_fragmented_pair(held: sink PageOwner[held_id],
                 if (addresses.pages[page] == low) { low_found = true; }
                 if (addresses.pages[page] == high) { high_found = true; }
             }
-            let guard = scheduled_process_spare_lock(&scheduled_process_spare.mutex);
+            let arena = kernel_stack_arena_lock();
             let ok: bool = match mmu_process_stack_map(backing) {
                 ProcessStackMapResult::Unavailable => {
                     page_stack_backing_free(backing);
@@ -5300,11 +5484,12 @@ private fn process_stack_fragmented_pair(held: sink PageOwner[held_id],
                 }
                 ProcessStackMapResult::Mapped => {
                     let layout: bool = mmu_process_stack_layout_ok(backing);
+                    // Never published, so it is released where it is.
                     mmu_process_stack_release(backing);
                     layout && low_found && high_found
                 }
             };
-            scheduled_process_spare_unlock(guard, &scheduled_process_spare.mutex);
+            kernel_stack_arena_unlock(arena);
             ok
         }
     };
@@ -5857,6 +6042,9 @@ unsafe fn kernel_process_stack_switch_complete(frame_sp: usize) {
             // GitHub issue #628: on the way back to EL0, a pending caught
             // signal's handler, whatever path reached this return.
             kernel_signal_return_deliver(frame);
+            // GitHub issue #2738: a delivery unmasks IRQs, and the restore
+            // that follows this hook needs DAIF.I set.
+            irq_cpu_mask();
             // Back to EL0: the kernel is doing nothing on this CPU's behalf.
             kernel_activity_set(KernelActivity::None);
             // GitHub issue #920: and EL0 runs with the priority mask
@@ -5891,6 +6079,8 @@ unsafe fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{m
     unsafe { preempt_count_after_switch(); }
     kernel_process_stack_switch_take(frame);
     kernel_signal_return_deliver_selected(frame, process_running_new(generation));
+    // As in kernel_process_stack_switch_complete (GitHub issue #2738).
+    irq_cpu_mask();
     kernel_activity_set(KernelActivity::None);
     irq_mask_reset_user();
 }
@@ -7205,7 +7395,9 @@ fn kernel_process_ddb_reschedule_pending(cpu: CpuHere) -> usize {
 // chunk keeps its page whether or not the record inside it was returned.
 fn scheduled_process_pool_live_count() -> usize {
     let guard = process_pool_lock();
-    let held: usize = region_pool_held_count(guard);
+    // A record that only holds a listed stack is no process (#2738).
+    let held: usize = region_pool_held_count(guard) -
+        atomic_word_load(&scheduled_process_retired_hosts);
     process_pool_unlock(guard);
     return held;
 }

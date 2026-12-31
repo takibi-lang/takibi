@@ -1601,6 +1601,8 @@ const SS_AUTODISARM: usize = 0x80000000;
 const ALTSTACK_PROBE_SIZE: usize = 16384;
 const ALTSTACK_FRAME_SIZE: usize = 4688;
 const EPERM_RC: usize = 0xFFFFFFFFFFFFFFFF;
+// Room for one signal frame and its handler.
+const SIGNAL_FRAME_STACK_SIZE: usize = 0x3000;
 const ENOMEM_RC: usize = 0xFFFFFFFFFFFFFFF4;
 
 fn sigaltstack_probe_alone() {
@@ -4822,6 +4824,66 @@ fn signal_conformance_alarm_action(flags: usize) {
     fail_if(src_loc(), unsafe { svc5(134, SIGALRM, ptr_of(action_base, 0), 0, 8, 0) } != 0);
 }
 
+// An alternate stack for a SIGALRM handler, or none when `size` is 0.
+fn signal_frame_altstack(base: usize, size: usize) {
+    let mut stack: [u8; 24];
+    let mut flags: usize = 0;
+    if (size == 0) { flags = SS_DISABLE; }
+    payload_altstack_build(stack as []u8, base, flags, size);
+    fail_if(src_loc(), altstack_probe_install(stack[0..<24]) != 0);
+}
+
+// GitHub issue #2738: a signal frame on a page that is not there yet. The
+// write of the frame takes the address space's maps lock, on the system call
+// path and at a return to user alike. The alternate stack is 1 MiB below this
+// frame, which is stack that nothing has touched, so the delivery as kill
+// returns grows the stack.
+// `record` is the handlers' words: byte 0 counts their runs and byte 8 holds
+// the last signal number. `stack` is an address on the current stack.
+fn signal_frame_page_probe(record: borrow [u8; 40..], stack: usize) {
+    signal_conformance_alarm_action(SA_ONSTACK);
+    let untouched: usize = (stack - 0x100000) & 0xFFFFFFFFFFFFF000;
+    signal_frame_altstack(untouched, SIGNAL_FRAME_STACK_SIZE);
+    let runs: u8 = record[0];
+    let me: usize = svc5_plain(172, 0, 0, 0, 0, 0);
+    fail_if(src_loc(), svc5_plain(129, me, SIGALRM, 0, 0, 0) != 0);
+    fail_if(src_loc(), record[0] != runs + 1 || (record[8] as usize) != SIGALRM);
+    signal_frame_altstack(0, 0);
+}
+
+// SIGALRM from a timer while the process computes, on an alternate stack at
+// `area`: the delivery is at an interrupt's return, and what it writes the
+// frame into is what the caller left there.
+fn signal_frame_at_interrupt(record: borrow [u8; 40..], area: usize) {
+    signal_frame_altstack(area, SIGNAL_FRAME_STACK_SIZE);
+    let runs: u8 = record[0];
+    signal_conformance_alarm(20000);
+    let mut spins: usize = 0;
+    while (record[0] == runs && spins < 100000) {
+        busy_spin(100000);
+        spins = spins + 1;
+    }
+    fail_if(src_loc(), record[0] != runs + 1 || (record[8] as usize) != SIGALRM);
+    signal_frame_altstack(0, 0);
+}
+
+// GitHub issue #2738: a delivery at an interrupt's return takes the maps lock.
+// The frame goes to pages that nothing has touched, and in a forked child to
+// the same pages shared copy-on-write. The mapping goes with the process.
+fn signal_frame_at_interrupt_probe(record: borrow [u8; 40..]) {
+    signal_conformance_alarm_action(SA_ONSTACK);
+    let area: usize = shared_probe_mmap(0x4000, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS);
+    fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000 || area % 4096 != 0);
+    signal_frame_at_interrupt(record, area);
+    let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        signal_frame_at_interrupt(record, area);
+        svc5_plain(93, 0, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), child >= 0x8000000000000000);
+    fail_if(src_loc(), signal_conformance_status(child) != 0);
+}
+
 // A one-shot ITIMER_REAL of `us` microseconds.
 fn signal_conformance_alarm(us: usize) {
     let mut value: [u8; 32];
@@ -4969,6 +5031,9 @@ fn signal_conformance_probe() {
                        mask[0] != (saved[0] | alarm_bit));
     fail_if(src_loc(), unsafe { svc5(135, 2, saved as *u64 as usize, 0, 8, 0) } != 0);
 
+    signal_frame_page_probe(record[0..<40], ptr_of(record_base, 0));
+    signal_frame_at_interrupt_probe(record[0..<40]);
+
     let mut action: [u8; 32];
     for index: usize in 0..<32 { action[index] = 0; }
     let action_base: *u8 = action as *u8;
@@ -4985,7 +5050,7 @@ fn signal_conformance_probe() {
     fail_if(src_loc(), (signal_conformance_status(signal_conformance_fault_child(4)) & 0x7F) != SIGTRAP);
     fail_if(src_loc(), signal_conformance_timedwait_filled() == false);
     let message: []const u8 =
-        bs"userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, rt_sigpending of the process and the thread, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok\n";
+        bs"userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, rt_sigpending of the process and the thread, a frame grows the stack, a frame at an interrupt's return and in a forked child, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok\n";
     fail_if(src_loc(), el0_write(1, message) != message.len);
 }
 
