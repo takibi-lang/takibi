@@ -37,9 +37,9 @@ fn kernel_boot_prologue(phase: borrow BootPhase[boot]) !{logs} {
     kernel_log_init(phase);
     kernel_boot_log(kernel_mode_boot_line());
     if (log_bounds_ok) {
-        kernel_boot_log("kernel log: overwrite+refusal+line split+flow requests reported\n");
+        kernel_boot_log(bs"kernel log: overwrite+refusal+line split+flow requests reported\n");
     } else {
-        kernel_boot_log("kernel log: bounds probe failed\n");
+        kernel_boot_log(bs"kernel log: bounds probe failed\n");
     }
     // Before any DMA: no driver has been probed yet.
     kernel_cache_geometry_require(0);
@@ -55,9 +55,9 @@ fn kernel_boot_prologue(phase: borrow BootPhase[boot]) !{logs} {
 // run unprotected. Silent on success.
 fn kernel_pan_require(core: usize) !{logs} {
     if (user_access_pan_enable() != 0) { return; }
-    kernel_boot_log("pan: FEAT_PAN absent (ID_AA64MMFR1_EL1.PAN == 0) core=");
+    kernel_boot_log(bs"pan: FEAT_PAN absent (ID_AA64MMFR1_EL1.PAN == 0) core=");
     uart_put_udec(core);
-    kernel_boot_log("; halting\n");
+    kernel_boot_log(bs"; halting\n");
     while (true) { }
 }
 
@@ -74,24 +74,24 @@ fn kernel_cache_geometry_require(core: usize) !{logs} {
     match cache_geometry_check(ctr, DMA_CACHE_LINE) {
         CacheGeometryCheck::Fits => { return; }
         CacheGeometryCheck::DminLineTooLarge(bytes) => {
-            kernel_boot_log("cache: DminLine exceeds DMA_CACHE_LINE bytes=");
+            kernel_boot_log(bs"cache: DminLine exceeds DMA_CACHE_LINE bytes=");
             uart_put_udec(bytes);
         }
         CacheGeometryCheck::WritebackGranuleTooLarge(bytes) => {
-            kernel_boot_log("cache: CWG exceeds DMA_CACHE_LINE bytes=");
+            kernel_boot_log(bs"cache: CWG exceeds DMA_CACHE_LINE bytes=");
             uart_put_udec(bytes);
         }
         CacheGeometryCheck::WritebackGranuleUnreported => {
-            kernel_boot_log("cache: CWG unreported (architectural 2 KiB) exceeds DMA_CACHE_LINE");
+            kernel_boot_log(bs"cache: CWG unreported (architectural 2 KiB) exceeds DMA_CACHE_LINE");
         }
     }
-    kernel_boot_log(" limit=");
+    kernel_boot_log(bs" limit=");
     uart_put_udec(DMA_CACHE_LINE);
-    kernel_boot_log(" core=");
+    kernel_boot_log(bs" core=");
     uart_put_udec(core);
-    kernel_boot_log(" ctr_el0=");
+    kernel_boot_log(bs" ctr_el0=");
     uart_put_hex(ctr);
-    kernel_boot_log("; halting\n");
+    kernel_boot_log(bs"; halting\n");
     while (true) { }
 }
 
@@ -102,13 +102,13 @@ fn kernel_cache_geometry_require(core: usize) !{logs} {
 // GitHub issue #1159: kernel/lib/set_once.tkb's refusal of a read of a
 // cell never set, through the same spinning path.
 fn set_once_unset_stop() {
-    ddb_puts("set once: read before it was set (#1159)\n");
+    ddb_puts(bs"set once: read before it was set (#1159)\n");
     kernel_invariant_stop();
 }
 
 fn boot_once_unwritten_stop() {
-    ddb_puts("boot once: read before its boot write (#1013) phase=");
-    if (boot_phase_is_ended()) { ddb_puts("ended\n"); }
-    else { ddb_puts("open\n"); }
+    ddb_puts(bs"boot once: read before its boot write (#1013) phase=");
+    if (boot_phase_is_ended()) { ddb_puts(bs"ended\n"); }
+    else { ddb_puts(bs"open\n"); }
     kernel_invariant_stop();
 }

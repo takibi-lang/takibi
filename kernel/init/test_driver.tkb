@@ -172,12 +172,12 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     // This is the shape #401 and #406 already use for their invariant breaks,
     // two lines further down, and it is the only one that catches anything.
     if (dead_slot_fallback_uses() == 0) {
-        kernel_boot_log("resources: every pooled record resolved to the slot its handle named\n");
+        kernel_boot_log(bs"resources: every pooled record resolved to the slot its handle named\n");
     }
     if (process_image_record_missing_uses() != 0) {
-        kernel_boot_log("process image: records MISSING uses=");
+        kernel_boot_log(bs"process image: records MISSING uses=");
         uart_put_udec(process_image_record_missing_uses());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     // The fourth fallback of this kind, and the only one that had a counter
     // and no reader. The fallback itself is gone (GitHub issue #516): a
@@ -191,9 +191,9 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     // nothing in the
     // boot would have said so.
     if (process_image_root_stale_fallback_uses() != 0) {
-        kernel_boot_log("process image: target root FELL BACK TO 0 uses=");
+        kernel_boot_log(bs"process image: target root FELL BACK TO 0 uses=");
         uart_put_udec(process_image_root_stale_fallback_uses());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     // The benign half of what used to share that counter, and the reason the
     // hazardous half could never be gated on zero while they were one number.
@@ -206,65 +206,65 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     // nothing else to turn it into seconds, the same convention the workload
     // evidence uses, and echoed by both lane runners so growth shows in a
     // diff rather than in somebody's memory.
-    kernel_boot_log("console: tx spin ticks=");
+    kernel_boot_log(bs"console: tx spin ticks=");
     uart_put_udec(kernel_log_tx_spin_ticks_total());
-    kernel_boot_log(" bytes=");
+    kernel_boot_log(bs" bytes=");
     uart_put_udec(kernel_log_tx_byte_total());
-    kernel_boot_log(" spun=");
+    kernel_boot_log(bs" spun=");
     uart_put_udec(kernel_log_tx_spun_total());
-    kernel_boot_log(" tickfreq=");
+    kernel_boot_log(bs" tickfreq=");
     uart_put_udec_u64(counter_frequency());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // GitHub issues #281/#208: the block layer's own boot total, so the two
     // proposals for making ext2 cheaper can be ordered against a number.
-    kernel_boot_log("block io: reads=");
+    kernel_boot_log(bs"block io: reads=");
     uart_put_udec(block_read_call_total());
-    kernel_boot_log(" writes=");
+    kernel_boot_log(bs" writes=");
     uart_put_udec(block_write_call_total());
-    kernel_boot_log(" block_bytes=");
+    kernel_boot_log(bs" block_bytes=");
     uart_put_udec(KERNEL_BLOCK_SIZE);
-    kernel_boot_log(" cache_hits=");
+    kernel_boot_log(bs" cache_hits=");
     uart_put_udec(block_cache_hit_total());
     // GitHub issue #545: the read-ahead runs issued, and the blocks they
     // answered that would each have been a device read of their own.
-    kernel_boot_log(" runs=");
+    kernel_boot_log(bs" runs=");
     uart_put_udec(block_run_read_total());
-    kernel_boot_log(" run_hits=");
+    kernel_boot_log(bs" run_hits=");
     uart_put_udec(block_run_hit_total());
     // GitHub issue #553: the reads that were neither read-ahead nor answered
     // by the cache, which per-block write retirement exists to reduce.
-    kernel_boot_log(" single_reads=");
+    kernel_boot_log(bs" single_reads=");
     uart_put_udec(block_single_read_total());
-    kernel_boot_log("\n");
-    kernel_boot_log("virtio-blk wait: completions=");
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"virtio-blk wait: completions=");
     uart_put_udec(virtio_blk_completion_count());
-    kernel_boot_log(" total_ticks=");
+    kernel_boot_log(bs" total_ticks=");
     uart_put_udec(virtio_blk_completion_total());
-    kernel_boot_log(" max_ticks=");
+    kernel_boot_log(bs" max_ticks=");
     uart_put_udec(virtio_blk_completion_max());
     // GitHub issue #1435: a timed-out request is counted by the caller as a
     // read or write but never as a completion; naming it here lets the dmesg
     // check tell a timeout from a request-per-sector reversion.
-    kernel_boot_log(" timeouts=");
+    kernel_boot_log(bs" timeouts=");
     uart_put_udec(virtio_blk_timeout_count());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // GitHub issue #1440: the USB mass-storage and network transmit request
     // paths in the same shape (both platforms print both; QEMU's USB disk is
     // absent), so the dmesg check names a timeout instead of a later symptom.
-    kernel_boot_log("usb-msc wait: commands=");
+    kernel_boot_log(bs"usb-msc wait: commands=");
     uart_put_udec(disk_command_count());
-    kernel_boot_log(" timeouts=");
+    kernel_boot_log(bs" timeouts=");
     uart_put_udec(disk_timeout_count());
-    kernel_boot_log("\n");
-    kernel_boot_log("net tx wait: submissions=");
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"net tx wait: submissions=");
     uart_put_udec(net_tx_submission_count());
-    kernel_boot_log(" timeouts=");
+    kernel_boot_log(bs" timeouts=");
     uart_put_udec(net_tx_timeout_count());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     if (address_space_backing_missing_uses() != 0) {
-        kernel_boot_log("address space: backings MISSING uses=");
+        kernel_boot_log(bs"address space: backings MISSING uses=");
         uart_put_udec(address_space_backing_missing_uses());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     // GitHub issue #492: the same report for the descriptor side, whose
     // three accessors began comparing the generation they were already
@@ -272,9 +272,9 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     // reader has is "did any descriptor lookup land on a record that was
     // not the one it named", not which of the three.
     if (unified_fd_record_missing_uses() != 0) {
-        kernel_boot_log("fd table: records MISSING uses=");
+        kernel_boot_log(bs"fd table: records MISSING uses=");
         uart_put_udec(unified_fd_record_missing_uses());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     // The same for the process record itself, whose
     // fallback is what an access to a REAPED process's
@@ -291,48 +291,48 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     // exhaustion. Positive report, same reasoning as the
     // shared-object line below.
     if (page_mapping_ref_bound_breaks_count() == 0) {
-        kernel_boot_log("resources: page mappings within the address spaces that exist\n");
+        kernel_boot_log(bs"resources: page mappings within the address spaces that exist\n");
     } else {
-        kernel_boot_log("resources: page mapping INVARIANT BREAKS=");
+        kernel_boot_log(bs"resources: page mapping INVARIANT BREAKS=");
         uart_put_udec(page_mapping_ref_bound_breaks_count());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     if (unified_object_ref_bound_breaks_count() == 0) {
-        kernel_boot_log("resources: shared-object refs within the descriptor slots that exist\n");
+        kernel_boot_log(bs"resources: shared-object refs within the descriptor slots that exist\n");
     } else {
-        kernel_boot_log("resources: shared-object ref INVARIANT BREAKS=");
+        kernel_boot_log(bs"resources: shared-object ref INVARIANT BREAKS=");
         uart_put_udec(unified_object_ref_bound_breaks_count());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     // GitHub issue #569: a walk that raced a reap, under a prefix no view
     // filter matches. It is a rate, not a violation -- the walk skips the
     // slot correctly -- so asserting it at zero is what turned an expected
     // race into a red lane.
     if (scheduled_process_freed_slot_count_value() != 0) {
-        kernel_boot_log("process walk: slot freed under a walk uses=");
+        kernel_boot_log(bs"process walk: slot freed under a walk uses=");
         uart_put_udec(scheduled_process_freed_slot_count_value());
-        kernel_boot_log(" first_slot=");
+        kernel_boot_log(bs" first_slot=");
         uart_put_hex(scheduled_process_freed_first_slot_value());
-        kernel_boot_log(" cpu=");
+        kernel_boot_log(bs" cpu=");
         uart_put_udec(scheduled_process_freed_cpu_value());
-        kernel_boot_log(" site=");
-        kernel_boot_log_text(kernel_activity_name(scheduled_process_freed_site_value()));
-        kernel_boot_log("\n");
+        kernel_boot_log(bs" site=");
+        kernel_boot_log(kernel_activity_name(scheduled_process_freed_site_value()));
+        kernel_boot_log(bs"\n");
     }
     if (scheduled_process_record_missing_uses() != 0) {
-        kernel_boot_log("process table: records MISSING uses=");
+        kernel_boot_log(bs"process table: records MISSING uses=");
         uart_put_udec(scheduled_process_record_missing_uses());
-        kernel_boot_log(" first_slot=");
+        kernel_boot_log(bs" first_slot=");
         uart_put_hex(scheduled_process_missing_first_slot_value());
-        kernel_boot_log(" reason=");
+        kernel_boot_log(bs" reason=");
         uart_put_udec(scheduled_process_missing_reason_value());
-        kernel_boot_log(" cpu=");
+        kernel_boot_log(bs" cpu=");
         uart_put_udec(scheduled_process_missing_cpu_value());
-        kernel_boot_log(" current=");
+        kernel_boot_log(bs" current=");
         uart_put_udec(scheduled_process_missing_current_value());
-        kernel_boot_log(" site=");
-        kernel_boot_log_text(kernel_activity_name(scheduled_process_missing_site_value()));
-        kernel_boot_log("\n");
+        kernel_boot_log(bs" site=");
+        kernel_boot_log(kernel_activity_name(scheduled_process_missing_site_value()));
+        kernel_boot_log(bs"\n");
     }
     // GitHub issue #488: a reap that took the record execution_here() still
     // called current. Printed only when it happens, because zero is the
@@ -340,9 +340,9 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     if (scheduled_process_reaped_current_count_value() != 0) {
         // The process-lifecycle view captures this prefix but expects no
         // matching line, enforcing the zero count on both targets.
-        kernel_boot_log("process invariant: REAPED THE CURRENT PROCESS count=");
+        kernel_boot_log(bs"process invariant: REAPED THE CURRENT PROCESS count=");
         uart_put_udec(scheduled_process_reaped_current_count_value());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     // GitHub issue #492: a record read through a handle whose generation no
     // longer matches the slot's occupant. Counted, not refused, until the
@@ -366,50 +366,50 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
         address_space_backing_recycled_handle_count() +
         process_image_recycled_handle_count();
     if (recycled_handle_total != 0) {
-        kernel_boot_log("process invariant: RECYCLED HANDLE READS count=");
+        kernel_boot_log(bs"process invariant: RECYCLED HANDLE READS count=");
         uart_put_udec(recycled_handle_total);
-        kernel_boot_log(" process=");
+        kernel_boot_log(bs" process=");
         uart_put_udec(scheduled_process_recycled_handle_count());
-        kernel_boot_log(" fd=");
+        kernel_boot_log(bs" fd=");
         uart_put_udec(unified_fd_recycled_handle_count());
-        kernel_boot_log(" tcp=");
+        kernel_boot_log(bs" tcp=");
         uart_put_udec(tcp_recycled_handle_count());
-        kernel_boot_log(" backing=");
+        kernel_boot_log(bs" backing=");
         uart_put_udec(address_space_backing_recycled_handle_count());
-        kernel_boot_log(" image=");
+        kernel_boot_log(bs" image=");
         uart_put_udec(process_image_recycled_handle_count());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     if (scheduled_process_stale_handle_reads_value() != 0) {
-        kernel_boot_log("process invariant: STALE HANDLE READS count=");
+        kernel_boot_log(bs"process invariant: STALE HANDLE READS count=");
         uart_put_udec(scheduled_process_stale_handle_reads_value());
-        kernel_boot_log(" first_slot=");
+        kernel_boot_log(bs" first_slot=");
         uart_put_hex(scheduled_process_stale_first_slot_value());
-        kernel_boot_log(" first_generation=");
+        kernel_boot_log(bs" first_generation=");
         uart_put_udec(scheduled_process_stale_first_generation_value());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     page_run_stats_log();
     pool_lock_wait_log();
     slot_pool_wait_log();
     // GitHub issue #1586 (D40 3 a): TaskMutex acquires that found no task.
-    kernel_boot_log("RECORDED task mutex spin without task: ");
+    kernel_boot_log(bs"RECORDED task mutex spin without task: ");
     uart_put_udec(task_mutex_no_task_spin_total());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // GitHub issue #958: the longest IRQ-masked spans per lock class since
     // boot; scripts/report_irqsoff_spans.py symbolizes them.
     irqsoff_standing_log();
     if (page_allocator_double_free_count() == 0) {
-        kernel_boot_log("resources: no double free\n");
+        kernel_boot_log(bs"resources: no double free\n");
     } else {
-        kernel_boot_log("resources: DOUBLE FREE\n");
+        kernel_boot_log(bs"resources: DOUBLE FREE\n");
     }
     // GitHub issue #771: after every fixture's churn, the doubly linked
     // free list still matches the metadata both ways.
     if (page_free_list_consistent()) {
-        kernel_boot_log("resources: page free list linked both ways, matching occupancy\n");
+        kernel_boot_log(bs"resources: page free list linked both ways, matching occupancy\n");
     } else {
-        kernel_boot_log("resources: PAGE FREE LIST INCONSISTENT\n");
+        kernel_boot_log(bs"resources: PAGE FREE LIST INCONSISTENT\n");
     }
     // All bounded-suite user images and fixtures have been
     // torn down at this point. The permanent root-0 pages
@@ -440,25 +440,25 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
         address_space_live_count() == atomic_word_load(&address_space_baseline) &&
         process_image_record_live_count() == atomic_word_load(&image_record_baseline) &&
         unified_fd_context_live_count() == atomic_word_load(&fd_context_baseline)) {
-        kernel_boot_log("resources: pooled per-process records back to the baseline\n");
+        kernel_boot_log(bs"resources: pooled per-process records back to the baseline\n");
     } else {
-        kernel_boot_log("resources: POOLED RECORDS LEAKED process=");
+        kernel_boot_log(bs"resources: POOLED RECORDS LEAKED process=");
         uart_put_udec(scheduled_process_pool_live_count());
-        kernel_boot_log("/");
+        kernel_boot_log(bs"/");
         uart_put_udec(atomic_word_load(&process_pool_baseline));
-        kernel_boot_log(" root=");
+        kernel_boot_log(bs" root=");
         uart_put_udec(address_space_live_count());
-        kernel_boot_log("/");
+        kernel_boot_log(bs"/");
         uart_put_udec(atomic_word_load(&address_space_baseline));
-        kernel_boot_log(" image=");
+        kernel_boot_log(bs" image=");
         uart_put_udec(process_image_record_live_count());
-        kernel_boot_log("/");
+        kernel_boot_log(bs"/");
         uart_put_udec(atomic_word_load(&image_record_baseline));
-        kernel_boot_log(" fdctx=");
+        kernel_boot_log(bs" fdctx=");
         uart_put_udec(unified_fd_context_live_count());
-        kernel_boot_log("/");
+        kernel_boot_log(bs"/");
         uart_put_udec(atomic_word_load(&fd_context_baseline));
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
     // GitHub issue #543: every byte the UART received this boot either
     // reached a process or is counted here. A view compares the line, so a
@@ -471,46 +471,46 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     // a writer sleeps when another process happens to be ready, and on
     // 2026-09-11 the same kernel slept once on one board run and not at all
     // on the next.
-    kernel_boot_log("uart tx: queue=");
+    kernel_boot_log(bs"uart tx: queue=");
     uart_put_udec(KERNEL_LOG_TX_QUEUE_BYTES);
-    kernel_boot_log(" low_water=");
+    kernel_boot_log(bs" low_water=");
     uart_put_udec(KERNEL_LOG_TX_WRITER_LOW_WATER);
-    kernel_boot_log(" writers_waited=");
+    kernel_boot_log(bs" writers_waited=");
     uart_put_udec(uart_user_write_wait_total());
-    kernel_boot_log(" writers_slept=");
+    kernel_boot_log(bs" writers_slept=");
     uart_put_udec(uart_user_write_sleep_total());
-    kernel_boot_log("\n");
-    kernel_boot_log("uart rx: capacity=");
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"uart rx: capacity=");
     uart_put_udec(KERNEL_UART_RX_CAPACITY);
-    kernel_boot_log(" dropped=");
+    kernel_boot_log(bs" dropped=");
     uart_put_udec(kernel_uart_rx_dropped_count());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // GitHub issue #830 (UART slice): the UART interrupt went to every
     // online core, and more than one took it during this boot.
     uart_irq_evidence_report();
-    kernel_boot_log("terminal echo: operations=");
+    kernel_boot_log(bs"terminal echo: operations=");
     uart_put_udec(TERMINAL_ECHO_OPERATIONS);
-    kernel_boot_log(" dropped=");
+    kernel_boot_log(bs" dropped=");
     uart_put_udec(terminal_echo_drop_count());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // GitHub issue #540: this counter was kept and never read. It answers
     // #448's open question: whether a reap handed a parent with no child
     // is one straggler at teardown or something that happens while the
     // system runs.
-    kernel_boot_log("process reap: unlinked=");
+    kernel_boot_log(bs"process reap: unlinked=");
     uart_put_udec(kernel_process_reap_unlinked_count_value());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // GitHub issue #1294: the table probe's second reaper, placed in the gap
     // between a take and its removal.
-    kernel_boot_log("process reap: second reaper refused=");
+    kernel_boot_log(bs"process reap: second reaper refused=");
     if (scheduled_process_second_reaper_refused_value() != 0) {
-        kernel_boot_log("yes");
+        kernel_boot_log(bs"yes");
     } else {
-        kernel_boot_log("no");
+        kernel_boot_log(bs"no");
     }
-    kernel_boot_log(" minted=");
+    kernel_boot_log(bs" minted=");
     uart_put_udec(scheduled_process_second_reaper_minted_value());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
     // GitHub issue #579: which cores carried an EL0 process this boot, under
     // the `smp bringup:` prefix its per-platform view already captures. That
     // view says which cores STARTED; a core that starts and runs nothing
@@ -518,18 +518,18 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     // in. Printed here because this point is reached after the interactive
     // shell has exited, so a fixture that pinned itself to a core during the
     // session is already counted.
-    kernel_boot_log("smp bringup: an EL0 process ran on cpus=");
+    kernel_boot_log(bs"smp bringup: an EL0 process ran on cpus=");
     let mut ran: usize = kernel_process_cpus_that_ran_value();
     let mut listed: bool = false;
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         if ((ran & (1 << cpu)) != 0) {
-            if (listed) { kernel_boot_log(","); }
+            if (listed) { kernel_boot_log(bs","); }
             uart_put_udec(cpu);
             listed = true;
         }
     }
-    if (listed == false) { kernel_boot_log("none"); }
-    kernel_boot_log("\n");
+    if (listed == false) { kernel_boot_log(bs"none"); }
+    kernel_boot_log(bs"\n");
     kernel_console_measure_report();
     kernel_log_ring_report();
     // The stacks that reaps listed are pages that are owed (#2738).
@@ -544,7 +544,7 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     let baseline_pages: usize = atomic_word_load(&page_baseline);
     if (live_pages == baseline_pages + spare_pages + init_mmap_pages +
             process_pool_pages + fd_block_pages) {
-        kernel_boot_log("resources: pages=0\n");
+        kernel_boot_log(bs"resources: pages=0\n");
         // GitHub issue #376: reported beside the other
         // end-of-run resource facts, and for the same
         // reason -- this is the point every scenario has
@@ -552,90 +552,90 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
         // by whichever fixture takes it.
         kernel_stack_watermark_report();
     } else {
-        kernel_boot_log("resources: pages leaked\n");
+        kernel_boot_log(bs"resources: pages leaked\n");
         // GitHub issue #1151: by how much, so a leak is sized before it is
         // looked for.
-        kernel_boot_log("resources: live=");
+        kernel_boot_log(bs"resources: live=");
         uart_put_udec(live_pages);
-        kernel_boot_log(" spare=");
+        kernel_boot_log(bs" spare=");
         uart_put_udec(spare_pages);
-        kernel_boot_log(" init_mmap=");
+        kernel_boot_log(bs" init_mmap=");
         uart_put_udec(init_mmap_pages);
-        kernel_boot_log(" process_pool=");
+        kernel_boot_log(bs" process_pool=");
         uart_put_udec(process_pool_pages);
-        kernel_boot_log(" fd_block_empty=");
+        kernel_boot_log(bs" fd_block_empty=");
         uart_put_udec(fd_block_pages);
-        kernel_boot_log(" baseline=");
+        kernel_boot_log(bs" baseline=");
         uart_put_udec(baseline_pages);
-        kernel_boot_log(" abandoned=");
+        kernel_boot_log(bs" abandoned=");
         uart_put_udec(page_allocator_abandoned_count());
-        kernel_boot_log("\n");
+        kernel_boot_log(bs"\n");
     }
-    kernel_pool_space_report("bounded_end");
+    kernel_pool_space_report(bs"bounded_end");
     kernel_syscall_persistent_shell_start();
     kernel_process_trace_enable();
 }
 
 fn kernel_init_script_socket_evidence() {
     if (kernel_syscall_socket_evidence()) {
-        kernel_boot_log("linux socket syscalls: two overlapping connections fd=5,6 independent ok port=8080\n");
+        kernel_boot_log(bs"linux socket syscalls: two overlapping connections fd=5,6 independent ok port=8080\n");
         return;
     }
-    kernel_boot_log("linux socket syscalls: FAILED listen=");
+    kernel_boot_log(bs"linux socket syscalls: FAILED listen=");
     uart_put_udec(syscall_test_evidence_listen_calls());
-    kernel_boot_log(" accept=");
+    kernel_boot_log(bs" accept=");
     uart_put_udec(syscall_test_evidence_accept_calls());
-    kernel_boot_log(" read=");
+    kernel_boot_log(bs" read=");
     uart_put_udec(syscall_test_evidence_connected_read_calls());
-    kernel_boot_log(" write=");
+    kernel_boot_log(bs" write=");
     uart_put_udec(syscall_test_evidence_connected_write_calls());
-    kernel_boot_log(" close=");
+    kernel_boot_log(bs" close=");
     uart_put_udec(syscall_test_evidence_connected_close_calls());
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 fn kernel_init_script_success_evidence(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
     // The status init.sh actually exited with, as a shell's $? shows it:
     // 128+signal when a signal ended it. This line said 0 unconditionally, which hid a script that
     // a stale signal had ended halfway (found in #629's session audit).
-    kernel_boot_log("init script exit: ");
+    kernel_boot_log(bs"init script exit: ");
     uart_put_udec(atomic_word_load(&init_boot_fixture_display_shell_code));
-    kernel_boot_log("\n");
-    kernel_boot_log("syscall write errors: ebadf efault\n");
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"syscall write errors: ebadf efault\n");
     if (kernel_process_clone_evidence(current_authority)) {
-        kernel_boot_log("process clone: parent+child exit=42 reaped\n");
+        kernel_boot_log(bs"process clone: parent+child exit=42 reaped\n");
     }
     if (kernel_process_scheduler_acceptance_evidence()) {
-        kernel_boot_log("scheduler preempt: parent+child gpr+sp+pc+simd asid deferred ok\n");
+        kernel_boot_log(bs"scheduler preempt: parent+child gpr+sp+pc+simd asid deferred ok\n");
     }
     if (kernel_process_uart_block_evidence()) {
-        kernel_boot_log("uart rx: scheduler block+wake ok\n");
+        kernel_boot_log(bs"uart rx: scheduler block+wake ok\n");
     }
     // The HTTPD children subsequently reuse the clone-VM reaper's latest
     // page-count slot. The earlier clone fixture is independently proved by
     // its own lifecycle evidence, so retain its already-completed result.
     if (kernel_process_clone_evidence(current_authority)) {
-        kernel_boot_log("vm fork: private pages=132 reclaimed\n");
+        kernel_boot_log(bs"vm fork: private pages=132 reclaimed\n");
     }
     if (atomic_word_load(&clone_growth_probe_ok) != 0) {
-        kernel_boot_log("vm fork: child stack growth ok\n");
+        kernel_boot_log(bs"vm fork: child stack growth ok\n");
     }
     let (exec_reaps, exec_reaps_clean, exec_stack_growths) =
         process_image_exec_reap_evidence();
     if (exec_reaps >= 1 && exec_reaps_clean == exec_reaps) {
-        kernel_boot_log("child exec unmap: clean\n");
+        kernel_boot_log(bs"child exec unmap: clean\n");
     }
     // GitHub issue #1079: every exec of the boot mapped within the pages
     // it reserved before its teardown, and none was refused or lost.
     let (exec_refused, exec_lost) = kernel_syscall_exec_reserve_evidence();
     if (exec_reaps >= 1 && kernel_exec_reserve_undercount_value() == 0 &&
         exec_refused == 0 && exec_lost == 0) {
-        kernel_boot_log("child exec reserve: every map within its pages\n");
+        kernel_boot_log(bs"child exec reserve: every map within its pages\n");
     }
     if (exec_stack_growths >= 1) {
-        kernel_boot_log("shell stack: demand-grown\n");
+        kernel_boot_log(bs"shell stack: demand-grown\n");
     }
-    kernel_boot_log("syscall exit: 0\n");
+    kernel_boot_log(bs"syscall exit: 0\n");
 }
 
 must_use variant HttpdImageMapCheckResult { Invalid; Verified; }
@@ -671,7 +671,7 @@ fn httpd_image_mapping_check(mount: borrow &Ext2Mount, httpd: Ext2ExecImage,
                     address_space_boot_root()) == false) {
                 return HttpdImageMapCheckResult::Invalid;
             }
-            kernel_boot_log("httpd map: pie pages=157 clean\n");
+            kernel_boot_log(bs"httpd map: pie pages=157 clean\n");
         }
     }
     match process_image_map_ext2(
@@ -692,7 +692,7 @@ fn httpd_image_mapping_check(mount: borrow &Ext2Mount, httpd: Ext2ExecImage,
                     address_space_boot_root()) == false) {
                 return HttpdImageMapCheckResult::Invalid;
             }
-            kernel_boot_log("httpd map: musl pages=296 clean\n");
+            kernel_boot_log(bs"httpd map: musl pages=296 clean\n");
         }
     }
     return HttpdImageMapCheckResult::Verified;
@@ -735,24 +735,24 @@ private fn kernel_boot_report_security_list() {
     let total: usize = procfs_render_file(PROCFS_TAKIBI_SECURITY_INODE,
                                           text as [u8; 1024..]);
     if (total == 5 && text[0] == 110) {
-        kernel_boot_log("security floor: /proc lists none\n");
+        kernel_boot_log(bs"security floor: /proc lists none\n");
     } else if (total == 41 && text[0] == 116 && text[21] == 114) {
-        kernel_boot_log("security floor: /proc lists tcp-isn-key and random-key degraded\n");
+        kernel_boot_log(bs"security floor: /proc lists tcp-isn-key and random-key degraded\n");
     } else {
-        kernel_boot_log("security floor: /proc list unexpected\n");
+        kernel_boot_log(bs"security floor: /proc list unexpected\n");
     }
 }
 
 fn kernel_test_common_probes() {
     if (kernel_syscall_filesystem_unconfigured_probe()) {
-        kernel_boot_log("filesystem context: unconfigured entries refused\n");
+        kernel_boot_log(bs"filesystem context: unconfigured entries refused\n");
     } else {
-        kernel_boot_log("filesystem context: unconfigured failed\n");
+        kernel_boot_log(bs"filesystem context: unconfigured failed\n");
     }
     if (kernel_record_existence_probe()) {
-        kernel_boot_log("record existence: invalid slots refused without allocation\n");
+        kernel_boot_log(bs"record existence: invalid slots refused without allocation\n");
     } else {
-        kernel_boot_log("record existence: failed\n");
+        kernel_boot_log(bs"record existence: failed\n");
     }
     let table_ok: bool = scheduled_process_table_probe();
     kernel_process_execution_reset();
@@ -762,63 +762,63 @@ fn kernel_test_common_probes() {
         // then went on saying it, which is the failure mode a view test
         // cannot catch by itself -- the expectation matched a line that
         // had become a lie.
-        kernel_boot_log("process table: ");
+        kernel_boot_log(bs"process table: ");
         uart_put_udec(PROCESS_TABLE_PROBE_COUNT);
-        kernel_boot_log(" concurrent processes past the old ceiling of 16, stacks=");
+        kernel_boot_log(bs" concurrent processes past the old ceiling of 16, stacks=");
         uart_put_udec(KERNEL_PROCESS_STACK_SIZE);
-        kernel_boot_log(" (upper half of an aligned run), every record given back\n");
+        kernel_boot_log(bs" (upper half of an aligned run), every record given back\n");
     } else {
-        kernel_boot_log("process table: failed\n");
+        kernel_boot_log(bs"process table: failed\n");
     }
     if (kernel_record_absent_publish_probe()) {
-        kernel_boot_log("record existence: a publish for a gone process keeps nothing\n");
+        kernel_boot_log(bs"record existence: a publish for a gone process keeps nothing\n");
     } else {
-        kernel_boot_log("record existence: absent publish failed\n");
+        kernel_boot_log(bs"record existence: absent publish failed\n");
     }
     // GitHub issue #1229: pids wrap inside pid_t and skip one in use.
     let pid_wrap_ok: bool = scheduled_process_pid_wrap_probe();
     kernel_process_execution_reset();
     if (pid_wrap_ok) {
-        kernel_boot_log("pid mint: wraps past ");
+        kernel_boot_log(bs"pid mint: wraps past ");
         uart_put_udec(PID_MAX);
-        kernel_boot_log(" to ");
+        kernel_boot_log(bs" to ");
         uart_put_udec(PID_WRAP_FLOOR);
-        kernel_boot_log(" and skips a pid still in use\n");
+        kernel_boot_log(bs" and skips a pid still in use\n");
     } else {
-        kernel_boot_log("pid mint: wrap failed\n");
+        kernel_boot_log(bs"pid mint: wrap failed\n");
     }
     if (process_address_space_probe()) {
-        kernel_boot_log("address spaces: root0 retained roots=2 dynamic-l3 boundary+isolation cleanup\n");
+        kernel_boot_log(bs"address spaces: root0 retained roots=2 dynamic-l3 boundary+isolation cleanup\n");
     } else {
-        kernel_boot_log("address spaces: failed\n");
+        kernel_boot_log(bs"address spaces: failed\n");
     }
     if (user_memory_boundary_probe()) {
-        kernel_boot_log("user memory: overflow+cross-page+permission+mprotect enforced\n");
+        kernel_boot_log(bs"user memory: overflow+cross-page+permission+mprotect enforced\n");
     } else {
-        kernel_boot_log("user memory: failed\n");
+        kernel_boot_log(bs"user memory: failed\n");
     }
     if (user_memory_root_isolation_probe()) {
-        kernel_boot_log("user memory root isolation: two roots, divergent same-index mappings, each validated against its own table; ASID 0 live-leaf bulk cleanup returned its pages\n");
+        kernel_boot_log(bs"user memory root isolation: two roots, divergent same-index mappings, each validated against its own table; ASID 0 live-leaf bulk cleanup returned its pages\n");
     } else {
-        kernel_boot_log("user memory root isolation: failed\n");
+        kernel_boot_log(bs"user memory root isolation: failed\n");
     }
     if (kernel_syscall_subset_probe() && syscall_ext2_reader_gate_probe()) {
-        kernel_boot_log("syscall subset: mmap prot+fd reject, clone invalid=EINVAL/exhausted=EAGAIN, sigaction signum+oldact ok\n");
-        kernel_boot_log("syscall subset: execve argv page refused=ENOMEM before the exec is recorded, granted=held for the prepare\n");
-        kernel_boot_log("syscall subset: overlapping CPU exec argv reservations returned their own pages and emptied every slot\n");
-        kernel_boot_log("syscall subset: vectored connected read short+wait ok\n");
+        kernel_boot_log(bs"syscall subset: mmap prot+fd reject, clone invalid=EINVAL/exhausted=EAGAIN, sigaction signum+oldact ok\n");
+        kernel_boot_log(bs"syscall subset: execve argv page refused=ENOMEM before the exec is recorded, granted=held for the prepare\n");
+        kernel_boot_log(bs"syscall subset: overlapping CPU exec argv reservations returned their own pages and emptied every slot\n");
+        kernel_boot_log(bs"syscall subset: vectored connected read short+wait ok\n");
     } else {
-        kernel_boot_log("syscall subset: failed\n");
+        kernel_boot_log(bs"syscall subset: failed\n");
     }
     match kernel_syscall_cow_read_probe() {
         SyscallCowReadReport::Failed => {
-            kernel_boot_log("syscall subset: cow read: failed\n");
+            kernel_boot_log(bs"syscall subset: cow read: failed\n");
         }
         SyscallCowReadReport::Delivered => {
-            kernel_boot_log("syscall subset: cow read: a shared page took its private copy, and the read delivered and advanced the offset\n");
+            kernel_boot_log(bs"syscall subset: cow read: a shared page took its private copy, and the read delivered and advanced the offset\n");
         }
         SyscallCowReadReport::RefusedThenDelivered => {
-            kernel_boot_log("syscall subset: cow read: the private copy was refused, so EFAULT with the offset kept and the shared page intact; the retry delivered the same bytes\n");
+            kernel_boot_log(bs"syscall subset: cow read: the private copy was refused, so EFAULT with the offset kept and the shared page intact; the retry delivered the same bytes\n");
         }
     }
     if (unified_fd_table_probe()) {
@@ -826,65 +826,65 @@ fn kernel_test_common_probes() {
         // longer exists. What this probe proves is what it says now: two
         // processes, one of each descriptor kind installed, an offset
         // shared across a clone, and every reference given back.
-        kernel_boot_log("fd table: processes=2 kinds=terminal+file+listener+connection, 1-install rollback leaves child empty, refs restored, clone retry+offset sharing ok, refs clean\n");
+        kernel_boot_log(bs"fd table: processes=2 kinds=terminal+file+listener+connection, 1-install rollback leaves child empty, refs restored, clone retry+offset sharing ok, refs clean\n");
     } else {
-        kernel_boot_log("fd table: failed\n");
+        kernel_boot_log(bs"fd table: failed\n");
     }
     if (unified_object_pool_probe()) {
-        kernel_boot_log("shared object pool: 24 concurrent objects past the old ceiling of 16, each its own storage, stale address refused, everything given back ok\n");
+        kernel_boot_log(bs"shared object pool: 24 concurrent objects past the old ceiling of 16, each its own storage, stale address refused, everything given back ok\n");
     } else {
-        kernel_boot_log("shared object pool: failed\n");
+        kernel_boot_log(bs"shared object pool: failed\n");
     }
     if (unified_object_ref_ceiling_probe()) {
-        kernel_boot_log("shared object refcount ceiling: bound tracks the descriptor slots that exist, refuses one past it ok\n");
+        kernel_boot_log(bs"shared object refcount ceiling: bound tracks the descriptor slots that exist, refuses one past it ok\n");
     } else {
-        kernel_boot_log("shared object refcount ceiling: failed\n");
+        kernel_boot_log(bs"shared object refcount ceiling: failed\n");
     }
     if (page_mapping_ref_ceiling_probe()) {
-        kernel_boot_log("page mapping refcount ceiling: bound tracks the address spaces that exist, refuses one past it ok\n");
+        kernel_boot_log(bs"page mapping refcount ceiling: bound tracks the address spaces that exist, refuses one past it ok\n");
     } else {
-        kernel_boot_log("page mapping refcount ceiling: failed\n");
+        kernel_boot_log(bs"page mapping refcount ceiling: failed\n");
     }
     if (page_generation_exhaustion_probe()) {
-        kernel_boot_log("page generations: the last one is issued once, then alloc and run refuse before any mutation ok\n");
+        kernel_boot_log(bs"page generations: the last one is issued once, then alloc and run refuse before any mutation ok\n");
     } else {
-        kernel_boot_log("page generations: failed\n");
+        kernel_boot_log(bs"page generations: failed\n");
     }
     if (fan_policy_probe()) {
-        kernel_boot_log("fan policy: both thresholds, the band between, a missing reading and the manual modes ok\n");
+        kernel_boot_log(bs"fan policy: both thresholds, the band between, a missing reading and the manual modes ok\n");
     } else {
-        kernel_boot_log("fan policy: failed\n");
+        kernel_boot_log(bs"fan policy: failed\n");
     }
     if (unified_fd_table_growth_probe()) {
-        kernel_boot_log("process fd table: 40 descriptors past the old ceiling of 16, refusal follows this process's own RLIMIT_NOFILE ok\n");
+        kernel_boot_log(bs"process fd table: 40 descriptors past the old ceiling of 16, refusal follows this process's own RLIMIT_NOFILE ok\n");
     } else {
-        kernel_boot_log("process fd table: failed\n");
+        kernel_boot_log(bs"process fd table: failed\n");
     }
     let scheduler_ok: bool = kernel_process_scheduler_probe();
     let block_wake_ok: bool = kernel_process_trace_block_wake_probe();
     if (scheduler_ok && block_wake_ok) {
-        kernel_boot_log("scheduler: rr immediate=2 deferred=1 staged\n");
-        kernel_boot_log("scheduler: el1 frame resumed by a real eret: pc, stack, level, registers as saved\n");
+        kernel_boot_log(bs"scheduler: rr immediate=2 deferred=1 staged\n");
+        kernel_boot_log(bs"scheduler: el1 frame resumed by a real eret: pc, stack, level, registers as saved\n");
     } else {
-        kernel_boot_log("scheduler: failed\n");
+        kernel_boot_log(bs"scheduler: failed\n");
     }
     // GitHub issue #437: the fan-out ceiling is gone, and nothing else in
     // this boot forks twice from one parent -- so without this the lifting
     // is a claim. Reports POSITIVELY, like its neighbours.
     if (kernel_process_fanout_probe()) {
-        kernel_boot_log("process fanout: 3 siblings, wait4 by pid collects the middle one, each status its own\n");
+        kernel_boot_log(bs"process fanout: 3 siblings, wait4 by pid collects the middle one, each status its own\n");
     } else {
-        kernel_boot_log("process fanout: failed\n");
+        kernel_boot_log(bs"process fanout: failed\n");
     }
     if (kernel_process_crash_trace_ring_probe()) {
-        kernel_boot_log("crash trace: ring wrap oldest-to-newest ok\n");
+        kernel_boot_log(bs"crash trace: ring wrap oldest-to-newest ok\n");
     } else {
-        kernel_boot_log("crash trace: failed\n");
+        kernel_boot_log(bs"crash trace: failed\n");
     }
     if (page_run_probe()) {
-        kernel_boot_log("page runs: 4 contiguous pages aligned to the run, withheld from page_alloc while live, returned exactly\n");
+        kernel_boot_log(bs"page runs: 4 contiguous pages aligned to the run, withheld from page_alloc while live, returned exactly\n");
     } else {
-        kernel_boot_log("page runs: failed\n");
+        kernel_boot_log(bs"page runs: failed\n");
     }
     page_allocator_timing_probe();
     // GitHub issue #270: this probe fabricates a synthetic image in ROOT 0
@@ -904,21 +904,21 @@ fn kernel_test_common_probes() {
         // fixture is what says this hardware reports 16, so a part that
         // reported 8 would fail the view rather than quietly log a claim
         // the probe never checked.
-        kernel_boot_log("asid pool: ");
+        kernel_boot_log(bs"asid pool: ");
         uart_put_udec(asid_width_bits());
-        kernel_boot_log("-bit width from the hardware, rollover past the last number advances the generation and reassigns, no process refused ok\n");
+        kernel_boot_log(bs"-bit width from the hardware, rollover past the last number advances the generation and reassigns, no process refused ok\n");
     } else {
-        kernel_boot_log("asid pool: failed\n");
+        kernel_boot_log(bs"asid pool: failed\n");
     }
     if (tcp_connection_pool_probe()) {
-        kernel_boot_log("tcp connection pool: five concurrent connections past the old ceiling of 2, each its own storage, stale address refused, everything given back ok\n");
+        kernel_boot_log(bs"tcp connection pool: five concurrent connections past the old ceiling of 2, each its own storage, stale address refused, everything given back ok\n");
     } else {
-        kernel_boot_log("tcp connection pool: failed\n");
+        kernel_boot_log(bs"tcp connection pool: failed\n");
     }
     if (tcp_segment_queue_probe()) {
-        kernel_boot_log("tcp segment queue: five segments past the old ceiling of 4 in order, one connection's end leaves another's, everything given back ok\n");
+        kernel_boot_log(bs"tcp segment queue: five segments past the old ceiling of 4 in order, one connection's end leaves another's, everything given back ok\n");
     } else {
-        kernel_boot_log("tcp segment queue: failed\n");
+        kernel_boot_log(bs"tcp segment queue: failed\n");
     }
 }
 
@@ -942,10 +942,10 @@ private noinline fn kernel_test_httpd_images_probe() {
                     &mount, exec_windows[boot_exec_slot.index].bytes as []u8) {
                 DynamicExecResolveResult::NotRequested => {}
                 DynamicExecResolveResult::Unreadable => {
-                    kernel_boot_log("httpd images: unreadable ext2 pair\n");
+                    kernel_boot_log(bs"httpd images: unreadable ext2 pair\n");
                 }
                 DynamicExecResolveResult::Invalid => {
-                    kernel_boot_log("httpd images: invalid ext2 pair\n");
+                    kernel_boot_log(bs"httpd images: invalid ext2 pair\n");
                 }
                 DynamicExecResolveResult::Resolved(mut images) => {
                     if (images.primary.plan.entry == HTTPD_BUSYBOX_ENTRY &&
@@ -954,11 +954,11 @@ private noinline fn kernel_test_httpd_images_probe() {
                         images.interpreter.plan.entry == HTTPD_MUSL_ENTRY &&
                         images.interpreter.plan.load_segments as usize == HTTPD_MUSL_LOADS &&
                         images.interpreter.plan.extent == HTTPD_MUSL_EXTENT) {
-                        kernel_boot_log("httpd images: busybox-extras+musl valid\n");
+                        kernel_boot_log(bs"httpd images: busybox-extras+musl valid\n");
                         match httpd_image_mapping_check(
                                 &mount, images.primary, images.interpreter) {
                             HttpdImageMapCheckResult::Invalid => {
-                                kernel_boot_log("httpd map: invalid\n");
+                                kernel_boot_log(bs"httpd map: invalid\n");
                             }
                             HttpdImageMapCheckResult::Verified => {}
                         }
@@ -968,15 +968,15 @@ private noinline fn kernel_test_httpd_images_probe() {
                                 kernel_exec_interpreter_bias(&images.primary.plan));
                         let stack_ok: bool = match stack_probe {
                             ProcessStackBootProbeResult::OutOfMemory => {
-                                kernel_boot_log("httpd map: auxv scratch allocation failed\n");
+                                kernel_boot_log(bs"httpd map: auxv scratch allocation failed\n");
                                 false
                             }
                             ProcessStackBootProbeResult::DynamicInvalid => {
-                                kernel_boot_log("httpd map: dynamic auxv stack check failed\n");
+                                kernel_boot_log(bs"httpd map: dynamic auxv stack check failed\n");
                                 false
                             }
                             ProcessStackBootProbeResult::StaticInvalid => {
-                                kernel_boot_log("httpd map: static auxv stack check failed\n");
+                                kernel_boot_log(bs"httpd map: static auxv stack check failed\n");
                                 false
                             }
                             ProcessStackBootProbeResult::Verified => { true }
@@ -1006,7 +1006,7 @@ private noinline fn kernel_test_httpd_images_probe() {
                         page_allocation_ordinary_end(ordinary_reservation);
                         match mapped {
                             ProcessImagePairProbeResult::Invalid => {
-                                kernel_boot_log("httpd map: combined invalid\n");
+                                kernel_boot_log(bs"httpd map: combined invalid\n");
                             }
                             ProcessImagePairProbeResult::Ready(dynamic_pages) => {
                                 // The mapper no longer asserts these numbers
@@ -1016,9 +1016,9 @@ private noinline fn kernel_test_httpd_images_probe() {
                                     kernel_exec_interpreter_bias(
                                         &images.primary.plan) == 0x40000 &&
                                     process_image_pair_stack_grows(dynamic_pages)) {
-                                    kernel_boot_log("httpd map: combined pages=331 musl-bias=0x40000 auxv ready, stack grows, clean\n");
+                                    kernel_boot_log(bs"httpd map: combined pages=331 musl-bias=0x40000 auxv ready, stack grows, clean\n");
                                 } else if (stack_ok) {
-                                    kernel_boot_log("httpd map: combined layout changed\n");
+                                    kernel_boot_log(bs"httpd map: combined layout changed\n");
                                 }
                                 let (dynamic_heap_start, dynamic_heap_limit) =
                                     process_image_heap_range(dynamic_pages);
@@ -1079,7 +1079,7 @@ fn kernel_test_driver_run(kernel_test_init_script: bool) {
         ProcessImageRecordReady::Ready(evidence) => { true }
     };
     if (fd_context_ready == false || image_record_ready == false) {
-        kernel_boot_log("resources: boot thread records unavailable at baseline\n");
+        kernel_boot_log(bs"resources: boot thread records unavailable at baseline\n");
     }
     atomic_word_store(&process_pool_baseline, scheduled_process_pool_live_count());
     atomic_word_store(&address_space_baseline, address_space_live_count());
@@ -1091,7 +1091,7 @@ fn kernel_test_driver_run(kernel_test_init_script: bool) {
     // this baseline is about -- and an open descriptor legitimately holds
     // one at the end of the run (the bootstrap opens its stdio after this
     // point), which would make an equality here mean nothing.
-    kernel_pool_space_report("boot");
+    kernel_pool_space_report(bs"boot");
     kernel_test_common_probes();
     // Root 0 permanently owns its root and branch-table pages, and the probes above
     // leave a kernel stack RUN parked for reuse -- measured: one is still
@@ -1118,14 +1118,14 @@ fn kernel_test_driver_run(kernel_test_init_script: bool) {
     nic_irq_evidence_unpin();
     kernel_test_platform_storage(driver_phase);
     if (virtio_blk_index_wrap_probe()) {
-        kernel_boot_log("virtio blk: used index wrap ok\n");
+        kernel_boot_log(bs"virtio blk: used index wrap ok\n");
     } else {
-        kernel_boot_log("virtio blk: used index wrap failed\n");
+        kernel_boot_log(bs"virtio blk: used index wrap failed\n");
     }
     if (virtio_blk_used_length_probe()) {
-        kernel_boot_log("virtio blk: used length bounds ok\n");
+        kernel_boot_log(bs"virtio blk: used length bounds ok\n");
     } else {
-        kernel_boot_log("virtio blk: used length bounds failed\n");
+        kernel_boot_log(bs"virtio blk: used length bounds failed\n");
     }
 // GitHub issue #241 hardware regression: shell_read (below) uses
 // ppoll()-based UART blocking that depends on the RX handler being
@@ -1274,9 +1274,9 @@ fn kernel_test_main() {
     // platform_irq_init() above and nothing later depends on it.
     // Safe: it fills registers, waits for one interrupt and compares.
     if (unsafe { fpsimd_irq_probe() } == 0) {
-        kernel_boot_log("fp/simd irq: q0-q31+fpsr preserved across current-el irq\n");
+        kernel_boot_log(bs"fp/simd irq: q0-q31+fpsr preserved across current-el irq\n");
     } else {
-        kernel_boot_log("fp/simd irq: failed\n");
+        kernel_boot_log(bs"fp/simd irq: failed\n");
     }
 
     kernel_platform_net_link_up(phase);

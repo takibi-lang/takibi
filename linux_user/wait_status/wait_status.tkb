@@ -131,13 +131,13 @@ fn host_kill_siginfo() -> u32 {
     return info[2];
 }
 
-fn compare(label: *u8, host: u32, kernel: u32) {
+fn compare(label: []const u8, host: u32, kernel: u32) {
     uart_puts(label);
-    uart_puts(": host ");
+    uart_puts(bs": host ");
     uart_print(host);
-    uart_puts(" kernel ");
+    uart_puts(bs" kernel ");
     uart_print(kernel);
-    if (host == kernel) { uart_puts(" ok\n"); } else { uart_puts(" MISMATCH\n"); }
+    if (host == kernel) { uart_puts(bs" ok\n"); } else { uart_puts(bs" MISMATCH\n"); }
 }
 
 fn app_main() {
@@ -147,43 +147,43 @@ fn app_main() {
     // kernel writes no cores, and a host core (SIGSEGV here) would set bit
     // 0x80 according to the host's core_pattern rather than to Linux's
     // encoding.
-    compare("SIGHUP", host_status(1, 0),
+    compare(bs"SIGHUP", host_status(1, 0),
             syscall_wait_status_word(process_end_signaled(1)));
-    compare("SIGKILL", host_status(9, 0),
+    compare(bs"SIGKILL", host_status(9, 0),
             syscall_wait_status_word(process_end_signaled(9)));
-    compare("SIGUSR1", host_status(10, 0),
+    compare(bs"SIGUSR1", host_status(10, 0),
             syscall_wait_status_word(process_end_signaled(10)));
-    compare("SIGTERM", host_status(15, 0),
+    compare(bs"SIGTERM", host_status(15, 0),
             syscall_wait_status_word(process_end_signaled(15)));
-    compare("exit 0", host_status(0, 0), syscall_wait_status_word(process_end_exited(0)));
-    compare("exit 143", host_status(0, 143), syscall_wait_status_word(process_end_exited(143)));
+    compare(bs"exit 0", host_status(0, 0), syscall_wait_status_word(process_end_exited(0)));
+    compare(bs"exit 143", host_status(0, 143), syscall_wait_status_word(process_end_exited(143)));
     // exit_group keeps the code's low byte, as Linux does.
-    compare("exit 300", host_status(0, 300),
+    compare(bs"exit 300", host_status(0, 300),
             syscall_wait_status_word(process_end_exited(300)));
     // GitHub issue #885: the SIGCHLD siginfo for the same ends. The
     // kernel side names the child itself; si_code and si_status are what
     // syscall_signal_frame_write takes from wait_status.tkb.
-    compare("SIGCHLD SIGHUP", host_sigchld(1, 0), kernel_sigchld(process_end_signaled(1)));
-    compare("SIGCHLD SIGKILL", host_sigchld(9, 0), kernel_sigchld(process_end_signaled(9)));
-    compare("SIGCHLD SIGTERM", host_sigchld(15, 0), kernel_sigchld(process_end_signaled(15)));
-    compare("SIGCHLD exit 0", host_sigchld(0, 0), kernel_sigchld(process_end_exited(0)));
-    compare("SIGCHLD exit 143", host_sigchld(0, 143), kernel_sigchld(process_end_exited(143)));
-    compare("SIGCHLD exit 300", host_sigchld(0, 300), kernel_sigchld(process_end_exited(300)));
+    compare(bs"SIGCHLD SIGHUP", host_sigchld(1, 0), kernel_sigchld(process_end_signaled(1)));
+    compare(bs"SIGCHLD SIGKILL", host_sigchld(9, 0), kernel_sigchld(process_end_signaled(9)));
+    compare(bs"SIGCHLD SIGTERM", host_sigchld(15, 0), kernel_sigchld(process_end_signaled(15)));
+    compare(bs"SIGCHLD exit 0", host_sigchld(0, 0), kernel_sigchld(process_end_exited(0)));
+    compare(bs"SIGCHLD exit 143", host_sigchld(0, 143), kernel_sigchld(process_end_exited(143)));
+    compare(bs"SIGCHLD exit 300", host_sigchld(0, 300), kernel_sigchld(process_end_exited(300)));
     // GitHub issue #886/#896: an end kept in storage (TakenSignal's field,
     // an ordinary variant global) comes back as the same end.
-    compare("stored SIGCHLD SIGKILL", host_sigchld(9, 0),
+    compare(bs"stored SIGCHLD SIGKILL", host_sigchld(9, 0),
             kernel_sigchld(stored(process_end_signaled(9))));
-    compare("stored SIGCHLD exit 0", host_sigchld(0, 0),
+    compare(bs"stored SIGCHLD exit 0", host_sigchld(0, 0),
             kernel_sigchld(stored(process_end_exited(0))));
     // host_status after the SIGCHLD cases: their children's SIGCHLD stays
     // pending and would be taken by a later host_sigchld.
-    compare("stored SIGTERM", host_status(15, 0),
+    compare(bs"stored SIGTERM", host_status(15, 0),
             syscall_wait_status_word(stored(process_end_signaled(15))));
-    compare("stored exit 143", host_status(0, 143),
+    compare(bs"stored exit 143", host_status(0, 143),
             syscall_wait_status_word(stored(process_end_exited(143))));
     // GitHub issue #894: a kill-sent signal is SI_USER (0) naming its
     // first sender.
-    compare("kill SIGUSR1 first sender", host_kill_siginfo(), 0);
+    compare(bs"kill SIGUSR1 first sender", host_kill_siginfo(), 0);
 }
 
 fn kernel_sigchld(end: ProcessEnd) -> u32 {
@@ -224,11 +224,11 @@ fn compare_shell_projection() {
             if (count < 512) { passed = count + 1; }
         }
     }
-    uart_puts("shell projection: ");
+    uart_puts(bs"shell projection: ");
     uart_print(passed);
     if (passed == 512) {
-        uart_puts(" typed ends preserve display and wait4/SIGCHLD cases ok\n");
+        uart_puts(bs" typed ends preserve display and wait4/SIGCHLD cases ok\n");
     } else {
-        uart_puts(" MISMATCH\n");
+        uart_puts(bs" MISMATCH\n");
     }
 }

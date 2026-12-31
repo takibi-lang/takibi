@@ -55,7 +55,7 @@ ACCEPTED = [
     ("kernel/mm/comment.tkb",
      '// use "kernel/boot/fdt.tkb"; fdt_detect_memory\nfn f() {}\n'),
     ("kernel/mm/literal.tkb",
-     'fn f() { kernel_boot_log("fdt_detect_memory\\n"); }\n'),
+     'fn f() { kernel_boot_log(bs"fdt_detect_memory\\n"); }\n'),
     ("kernel/mm/other.tkb", "fn f() { fdt_detect_memory_count(); }\n"),
     ("kernel/platform/wording.tkb",
      'fn f() { kernel_boot_log("psci: missing from boot DTB\\n"); }\n'),

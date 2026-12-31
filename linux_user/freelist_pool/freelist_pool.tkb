@@ -73,111 +73,111 @@ fn payload_get(owner: borrow FreelistOwner[allocation]) -> usize {
 fn check_generation_exhaustion() {
     let mut core: FreelistCore(4);
     freelist_core_init(&core);
-    uart_puts("lowering the counter refused: ");
+    uart_puts(bs"lowering the counter refused: ");
     uart_print(freelist_core_set_next_generation_for_test(&core, 0) == false);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     if (freelist_core_set_next_generation_for_test(
             &core, FREELIST_LAST_GENERATION) == false) {
-        uart_puts("generation injection failed\n");
+        uart_puts(bs"generation injection failed\n");
         return;
     }
     match freelist_core_insert(&core) {
-        FreelistPopResult::Empty => { uart_puts("last generation: empty\n"); }
-        FreelistPopResult::Exhausted => { uart_puts("last generation: refused\n"); }
+        FreelistPopResult::Empty => { uart_puts(bs"last generation: empty\n"); }
+        FreelistPopResult::Exhausted => { uart_puts(bs"last generation: refused\n"); }
         FreelistPopResult::Popped(owner) => {
-            uart_puts("last generation issued: ");
+            uart_puts(bs"last generation issued: ");
             uart_print(freelist_owner_generation(owner) == FREELIST_LAST_GENERATION);
-            uart_puts("\n");
+            uart_puts(bs"\n");
             freelist_core_remove(&core, owner);
         }
     }
     let head: usize = core.free_head;
     match freelist_core_insert(&core) {
-        FreelistPopResult::Empty => { uart_puts("after last: empty\n"); }
-        FreelistPopResult::Exhausted => { uart_puts("after last: exhausted\n"); }
+        FreelistPopResult::Empty => { uart_puts(bs"after last: empty\n"); }
+        FreelistPopResult::Exhausted => { uart_puts(bs"after last: exhausted\n"); }
         FreelistPopResult::Popped(owner) => {
-            uart_puts("after last: issued again\n");
+            uart_puts(bs"after last: issued again\n");
             freelist_core_remove(&core, owner);
         }
     }
-    uart_puts("free chain untouched: ");
+    uart_puts(bs"free chain untouched: ");
     uart_print(core.free_head == head);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 }
 
 fn app_main() {
     let mut pool: FreelistCore(POOL_COUNT);
     zero_fill(&pool);
     freelist_core_init(&pool);
-    uart_puts("freelist_pool\n");
+    uart_puts(bs"freelist_pool\n");
 
     let FreelistPopResult::Popped(a) = freelist_core_insert(&pool) else {
         FreelistPopResult::Empty => {
-            uart_puts("alloc a failed\n");
+            uart_puts(bs"alloc a failed\n");
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("alloc a failed\n");
+            uart_puts(bs"alloc a failed\n");
             return;
         }
     };
     let FreelistPopResult::Popped(b) = freelist_core_insert(&pool) else {
         FreelistPopResult::Empty => {
-            uart_puts("alloc b failed\n");
+            uart_puts(bs"alloc b failed\n");
             freelist_core_remove(&pool, a);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("alloc b failed\n");
+            uart_puts(bs"alloc b failed\n");
             freelist_core_remove(&pool, a);
             return;
         }
     };
     let FreelistPopResult::Popped(c) = freelist_core_insert(&pool) else {
         FreelistPopResult::Empty => {
-            uart_puts("alloc c failed\n");
+            uart_puts(bs"alloc c failed\n");
             freelist_core_remove(&pool, a);
             freelist_core_remove(&pool, b);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("alloc c failed\n");
+            uart_puts(bs"alloc c failed\n");
             freelist_core_remove(&pool, a);
             freelist_core_remove(&pool, b);
             return;
         }
     };
 
-    uart_puts("allocated: ");
+    uart_puts(bs"allocated: ");
     uart_print(freelist_owner_index(a));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_index(b));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_index(c));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     payload_set(a, 100);
     payload_set(b, 200);
     payload_set(c, 300);
-    uart_puts("payloads: ");
+    uart_puts(bs"payloads: ");
     uart_print(payload_get(a));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(payload_get(b));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(payload_get(c));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     freelist_core_remove(&pool, a);
     freelist_core_remove(&pool, b);
 
     let r1: exists s1: usize. FreelistOwner[s1] = match freelist_core_insert(&pool) {
         FreelistPopResult::Empty => {
-            uart_puts("reuse 1 failed\n");
+            uart_puts(bs"reuse 1 failed\n");
             freelist_core_remove(&pool, c);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("reuse 1 failed\n");
+            uart_puts(bs"reuse 1 failed\n");
             freelist_core_remove(&pool, c);
             return;
         }
@@ -185,13 +185,13 @@ fn app_main() {
     };
     let r2: exists s2: usize. FreelistOwner[s2] = match freelist_core_insert(&pool) {
         FreelistPopResult::Empty => {
-            uart_puts("reuse 2 failed\n");
+            uart_puts(bs"reuse 2 failed\n");
             freelist_core_remove(&pool, r1);
             freelist_core_remove(&pool, c);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("reuse 2 failed\n");
+            uart_puts(bs"reuse 2 failed\n");
             freelist_core_remove(&pool, r1);
             freelist_core_remove(&pool, c);
             return;
@@ -200,14 +200,14 @@ fn app_main() {
     };
     let r3: exists s3: usize. FreelistOwner[s3] = match freelist_core_insert(&pool) {
         FreelistPopResult::Empty => {
-            uart_puts("reuse 3 failed\n");
+            uart_puts(bs"reuse 3 failed\n");
             freelist_core_remove(&pool, r1);
             freelist_core_remove(&pool, r2);
             freelist_core_remove(&pool, c);
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("reuse 3 failed\n");
+            uart_puts(bs"reuse 3 failed\n");
             freelist_core_remove(&pool, r1);
             freelist_core_remove(&pool, r2);
             freelist_core_remove(&pool, c);
@@ -216,52 +216,52 @@ fn app_main() {
         FreelistPopResult::Popped(o) => { o }
     };
 
-    uart_puts("reused (LIFO order: b's slot, then a's slot, ");
-    uart_puts("then never-used slot): ");
+    uart_puts(bs"reused (LIFO order: b's slot, then a's slot, ");
+    uart_puts(bs"then never-used slot): ");
     uart_print(freelist_owner_index(r1));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_index(r2));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_index(r3));
-    uart_puts("\ngenerations: ");
+    uart_puts(bs"\ngenerations: ");
     uart_print(freelist_owner_generation(r1));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_generation(r2));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(freelist_owner_generation(r3));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("stale payloads (r1 sees b's old 200, r2 sees a's old 100, ");
-    uart_puts("r3 sees a never-set slot's 0): ");
+    uart_puts(bs"stale payloads (r1 sees b's old 200, r2 sees a's old 100, ");
+    uart_puts(bs"r3 sees a never-set slot's 0): ");
     uart_print(payload_get(r1));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(payload_get(r2));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(payload_get(r3));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     payload_set(r1, 111);
     payload_set(r2, 222);
     payload_set(r3, 333);
-    uart_puts("payloads after this caller resets them: ");
+    uart_puts(bs"payloads after this caller resets them: ");
     uart_print(payload_get(r1));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(payload_get(r2));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(payload_get(r3));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     match freelist_core_insert(&pool) {
         FreelistPopResult::Empty => {
-            uart_puts("pool exhausted as expected\n");
+            uart_puts(bs"pool exhausted as expected\n");
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("pool out of generations\n");
+            uart_puts(bs"pool out of generations\n");
         }
         FreelistPopResult::Popped(o) => {
-            uart_puts("unexpected extra allocation: ");
+            uart_puts(bs"unexpected extra allocation: ");
             uart_print(freelist_owner_index(o));
-            uart_puts("\n");
+            uart_puts(bs"\n");
             freelist_core_remove(&pool, o);
         }
     }
@@ -287,7 +287,7 @@ fn app_main() {
     freelist_core_remove(&pool, dup);
     let aliased: exists se: usize. FreelistOwner[se] = match freelist_core_insert(&pool) {
         FreelistPopResult::Empty => {
-            uart_puts("alias probe: unexpectedly empty\n");
+            uart_puts(bs"alias probe: unexpectedly empty\n");
             freelist_core_remove(&pool, r1);
             freelist_core_remove(&pool, r2);
             freelist_core_remove(&pool, r3);
@@ -295,7 +295,7 @@ fn app_main() {
             return;
         }
         FreelistPopResult::Exhausted => {
-            uart_puts("alias probe: unexpectedly empty\n");
+            uart_puts(bs"alias probe: unexpectedly empty\n");
             freelist_core_remove(&pool, r1);
             freelist_core_remove(&pool, r2);
             freelist_core_remove(&pool, r3);
@@ -304,9 +304,9 @@ fn app_main() {
         }
         FreelistPopResult::Popped(o) => { o }
     };
-    uart_puts("bare FreelistCore double free aliases c's index: ");
+    uart_puts(bs"bare FreelistCore double free aliases c's index: ");
     uart_print(freelist_owner_index(aliased) == freelist_owner_index(c));
-    uart_puts("\n");
+    uart_puts(bs"\n");
     freelist_core_remove(&pool, aliased);
 
     freelist_core_remove(&pool, r1);
@@ -314,5 +314,5 @@ fn app_main() {
     freelist_core_remove(&pool, r3);
     freelist_core_remove(&pool, c);
     check_generation_exhaustion();
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }

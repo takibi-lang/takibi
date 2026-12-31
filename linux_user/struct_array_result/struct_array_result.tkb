@@ -40,15 +40,15 @@ fn put_wide(w: Wide) {
     uart_putc(w.text[0]);
     uart_putc(w.text[25]);
     uart_putc(w.text[511]);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn show_wide(id: usize) {
     let w: Wide = match wide(id) {
-        WideLookup::Busy => { uart_puts("busy\r\n"); return; }
+        WideLookup::Busy => { uart_puts(bs"busy\r\n"); return; }
         WideLookup::Found(found) => { found }
     };
-    if (w.id == id) { uart_puts("wide id ok\r\n"); }
+    if (w.id == id) { uart_puts(bs"wide id ok\r\n"); }
     put_wide(w);
 }
 
@@ -100,7 +100,7 @@ fn put_name(n: Named) {
     for i: usize in 0..<6 {
         uart_putc(n.name[i]);
     }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 fn named(id: usize, first: u8) -> Named {
@@ -129,7 +129,7 @@ fn renamed(n: Named) -> Named {
 fn report(l: Lookup) {
     match l {
         Lookup::Found(n) => { put_name(n); }
-        Lookup::Missing => { uart_puts("missing\r\n"); }
+        Lookup::Missing => { uart_puts(bs"missing\r\n"); }
     }
 }
 
@@ -159,7 +159,7 @@ noinline fn set_after_call() -> Lookup {
 }
 
 fn test_struct_array_result() {
-    uart_puts("=== struct array result ===\r\n");
+    uart_puts(bs"=== struct array result ===\r\n");
     let mut a: Named = named(1, 'a');
     put_name(a);
     let mut b: Named = renamed(a);
@@ -192,25 +192,25 @@ fn test_struct_array_result() {
     let f: fn(Named) -> Named = renamed;
     put_name(f(a));
 
-    if (lookup_id(4) == 4 && lookup_id(0) == 99) { uart_puts("bound read ok\r\n"); }
+    if (lookup_id(4) == 4 && lookup_id(0) == 99) { uart_puts(bs"bound read ok\r\n"); }
     // k = 1, 2, 3 are found with id k and name[0] = 'a' + k: 11 * 6.
-    if (lookup_sum(4) == 66) { uart_puts("loop bound ok\r\n"); }
+    if (lookup_sum(4) == 66) { uart_puts(bs"loop bound ok\r\n"); }
 
     // k = 0..3: id k plus 'z' - 'a' = 25 each.
-    if (renamed_sum(4) == 106) { uart_puts("written slot ok\r\n"); }
+    if (renamed_sum(4) == 106) { uart_puts(bs"written slot ok\r\n"); }
     let mut name_table: [Named; 2];
     name_table[0] = named(5, 'a');
     name_table[1] = named(6, 'c');
-    if (table_pick(name_table as []const Named, 1) == 9 && name_table[1].name[5] == 'h') { uart_puts("short copy ok\r\n"); }
+    if (table_pick(name_table as []const Named, 1) == 9 && name_table[1].name[5] == 'h') { uart_puts(bs"short copy ok\r\n"); }
 
     let mut kept: Named = named(0, 'q');
-    if (saved_copy(&kept) == 9 && kept.id == 1 && kept.name[0] == 'a') { uart_puts("saved copy ok\r\n"); }
+    if (saved_copy(&kept) == 9 && kept.id == 1 && kept.name[0] == 'a') { uart_puts(bs"saved copy ok\r\n"); }
     report(saved_result());
     report(set_after_call());
 
     show_wide(4);
     show_wide(0);
-    uart_puts("done\r\n");
+    uart_puts(bs"done\r\n");
 }
 
 fn app_main() {

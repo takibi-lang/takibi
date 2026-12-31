@@ -9,9 +9,9 @@
 
 fn report_differs(value: u64, vector: u64) {
     if (value != vector) {
-        uart_puts("differs\n");
+        uart_puts(bs"differs\n");
     } else {
-        uart_puts("same\n");
+        uart_puts(bs"same\n");
     }
 }
 
@@ -20,9 +20,9 @@ fn app_main() {
     let k1: u64 = 0x0f0e0d0c0b0a0908;
     let vector: u64 = siphash24_two_words(k0, k1, k0, k1);
     uart_print_hex((vector >> 32) as i32);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print_hex((vector & 0xFFFFFFFF) as i32);
-    uart_puts("\n");
+    uart_puts(bs"\n");
     report_differs(siphash24_two_words(k0 ^ 1, k1, k0, k1), vector);
     report_differs(siphash24_two_words(k0, k1, k0, k1 ^ 1), vector);
     report_differs(siphash24_two_words(k0, k1, k1, k0), vector);

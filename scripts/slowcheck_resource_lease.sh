@@ -312,7 +312,7 @@ wait "$vcpu_d" && wait "$vcpu_e" \
 # comes before the rank in the order.
 order="lane-long"
 mkdir -p "$tmp_dir/timing"
-date +%s.%3N >"$tmp_dir/timing/run.origin"
+date +%s.%N >"$tmp_dir/timing/run.origin"
 vcpu lane-h 5 "resource_lease_vcpu_acquire 4 lane-h && : > '$tmp_dir/lane-h.held'; exec sleep 30" 2>/dev/null &
 vcpu_h=$!
 for _ in $(seq 1 300); do

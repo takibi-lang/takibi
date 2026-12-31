@@ -172,7 +172,7 @@ def check(paths: dict[str, Path]) -> int:
         fail("dispatcher", all_names, dispatched)
 
     expected_help = "commands: " + " ".join(usages) + r"\n"
-    help_lines = re.findall(r'ddb_puts\("(commands: [^\"]+\\n)"\)', source)
+    help_lines = re.findall(r'ddb_puts\(bs"(commands: [^\"]+\\n)"\)', source)
     # GitHub issue #920: the read-only crash console prints its own, smaller
     # help through the same lock-free ddb_puts; it is not DDB's inventory.
     help_lines = [line for line in help_lines

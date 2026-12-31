@@ -70,7 +70,7 @@ unsafe fn frame_byte(frame: *NetFrame, at: {0..<FRAME_MAX as usize}) -> usize {
 }
 
 fn app_main() {
-    uart_puts("slice_from_field\n");
+    uart_puts(bs"slice_from_field\n");
 
     let mut frame_a: NetFrame;
     let mut frame_b: NetFrame;
@@ -89,35 +89,35 @@ fn app_main() {
     unsafe { frame_fill(p0, 100, 8); }
     unsafe { frame_fill(p1, 200, 8); }
 
-    uart_puts("a frame written through *NetFrame reads back its own bytes ");
-    uart_puts("(first, last, len): ");
+    uart_puts(bs"a frame written through *NetFrame reads back its own bytes ");
+    uart_puts(bs"(first, last, len): ");
     uart_print(unsafe { frame_byte(p0, 0) });
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { frame_byte(p0, 7) });
-    uart_puts(" ");
+    uart_puts(bs" ");
     // A local of this function.
     uart_print(unsafe { p0.len });
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // The second frame must be untouched by the first. A field slice that
     // addressed the containing array's element 0 would make these equal.
-    uart_puts("two pooled frames are distinct storage: ");
+    uart_puts(bs"two pooled frames are distinct storage: ");
     uart_print(unsafe { frame_byte(p0, 0) } == 100 && unsafe { frame_byte(p1, 0) } == 200);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let copied: usize = unsafe { frame_write_header(p0, 2, header as []const u8) };
-    uart_puts("a subslice of a field slice writes at its offset, not at 0 ");
-    uart_puts("(copied, [1], [2], [5], [6]): ");
+    uart_puts(bs"a subslice of a field slice writes at its offset, not at 0 ");
+    uart_puts(bs"(copied, [1], [2], [5], [6]): ");
     uart_print(copied);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { frame_byte(p0, 1) });
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { frame_byte(p0, 2) });
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { frame_byte(p0, 5) });
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(unsafe { frame_byte(p0, 6) });
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // -- An array element's field, and a NESTED struct's field one level
     // down. Both are places; neither has a binding of its own.
@@ -136,24 +136,24 @@ fn app_main() {
     }
 
     let ip2 = conns[2].remote_ip as []u8;
-    uart_puts("each array element's field is its own storage ");
-    uart_puts("(len, conns[2].remote_ip): ");
+    uart_puts(bs"each array element's field is its own storage ");
+    uart_puts(bs"(len, conns[2].remote_ip): ");
     uart_print(ip2.len);
-    uart_puts(" ");
+    uart_puts(bs" ");
     for j: usize in 0..<4 {
         if (j < 4) {
             let cj: {0..<4 as usize} = j;
             uart_print(ip2[cj] as usize);
-            uart_puts(" ");
+            uart_puts(bs" ");
         }
     }
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     let ip0 = conns[0].remote_ip as []u8;
-    uart_puts("slice_eq over two element fields separates them: ");
+    uart_puts(bs"slice_eq over two element fields separates them: ");
     uart_print(slice_eq(ip0[0..<4], ip2[0..<4]) == false &&
                     slice_eq(ip2[0..<4], ip2[0..<4]));
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // A field of a field: the nested NetFrame inside a Conn, still with no
     // binding anywhere along the way.
@@ -162,39 +162,39 @@ fn app_main() {
     solo.port = 7;
     unsafe { frame_fill(&solo.frame, 1, 4); }
     let nested = solo.frame.bytes as []u8;
-    uart_puts("a field of a field is a place too (len, [0], [3]): ");
+    uart_puts(bs"a field of a field is a place too (len, [0], [3]): ");
     uart_print(nested.len);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(nested[0] as usize);
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(nested[3] as usize);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // Writing the nested frame must not have touched the sibling field
     // that sits right before it in the struct.
-    uart_puts("a sibling field is undisturbed by the nested write: ");
+    uart_puts(bs"a sibling field is undisturbed by the nested write: ");
     uart_print(ip_solo[0] == 0 && ip_solo[1] == 1 && ip_solo[2] == 2 &&
                     ip_solo[3] == 3 && solo.port == 7);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // -- The minimum length is the FIELD's declared length, so a [u8; 4..]
     // parameter is satisfied without a runtime check.
-    uart_puts("the slice's minimum is the field's own declared length: ");
+    uart_puts(bs"the slice's minimum is the field's own declared length: ");
     uart_print(needs_four(conns[2].remote_ip as [u8; 4..]) == 20 + 21 + 22 + 23);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
     // -- GitHub issue #724: a slice made through a shared &Conn is
     // readonly. The consumer's read operations -- index, iteration, a
     // subslice, slice_eq, and slice_copy's source side -- all still work,
     // and a writable slice of the same field widens into the same reader.
-    uart_puts("a shared-reference field slice reads back (sum, [1..<3] sum, eq, copied): ");
+    uart_puts(bs"a shared-reference field slice reads back (sum, [1..<3] sum, eq, copied): ");
     uart_print(shared_ip_report(&solo, header as []u8));
-    uart_puts("\n");
-    uart_puts("a writable field slice widens into the readonly reader: ");
+    uart_puts(bs"\n");
+    uart_puts(bs"a writable field slice widens into the readonly reader: ");
     uart_print(ip_sum(solo.remote_ip as []u8) == 6);
-    uart_puts("\n");
+    uart_puts(bs"\n");
 
-    uart_puts("done\n");
+    uart_puts(bs"done\n");
 }
 
 fn ip_sum(ip: []const u8) -> usize {
@@ -210,11 +210,11 @@ fn shared_ip_report(conn: borrow &Conn, header: borrow []u8) -> usize {
     let mut equal: usize = 0;
     if (slice_eq(header, conn.remote_ip as []const u8)) { equal = 1; }
     uart_print(ip_sum(ip));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(ip_sum(middle));
-    uart_puts(" ");
+    uart_puts(bs" ");
     uart_print(equal);
-    uart_puts(" ");
+    uart_puts(bs" ");
     return copied + (conn.remote_ip[3] as usize);
 }
 

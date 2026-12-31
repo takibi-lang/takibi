@@ -226,21 +226,21 @@ fn schedule_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     occupancy_leave(visit, &schedule_probe_occupancy);
 }
 
-private fn schedule_contention_report(stage: *u8) {
-    kernel_boot_log("schedule contention stage: ");
+private fn schedule_contention_report(stage: []const u8) {
+    kernel_boot_log(bs"schedule contention stage: ");
     kernel_boot_log(stage);
-    kernel_boot_log("\n");
-    kernel_boot_log("schedule contention counts:");
+    kernel_boot_log(bs"\n");
+    kernel_boot_log(bs"schedule contention counts:");
     peer_tally_put_counts(&schedule_probe_tally);
-    kernel_boot_log(" duplicates=");
+    kernel_boot_log(bs" duplicates=");
     uart_put_udec(atomic_word_load(&schedule_probe_duplicates));
-    kernel_boot_log(" missing=");
+    kernel_boot_log(bs" missing=");
     uart_put_udec(atomic_word_load(&schedule_probe_missing));
-    kernel_boot_log(" overlap=");
+    kernel_boot_log(bs" overlap=");
     uart_put_udec(atomic_word_load(&schedule_probe_overlap));
-    kernel_boot_log(" attempts=");
+    kernel_boot_log(bs" attempts=");
     uart_put_udec(atomic_word_load(&schedule_probe_attempts));
-    kernel_boot_log("\n");
+    kernel_boot_log(bs"\n");
 }
 
 // Run one phase to completion on every online core. Returns the duplicate count,
@@ -268,7 +268,7 @@ private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
         &schedule_probe_tally, 1, PeerTickPolicy::Entry);
     if (entered == false) {
         atomic_word_store(&schedule_probe_armed, 0);
-        schedule_contention_report("secondary-never-completed-a-round");
+        schedule_contention_report(bs"secondary-never-completed-a-round");
         return false;
     }
 
@@ -290,7 +290,7 @@ private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
     // that could not set itself up looked identical to one whose counter
     // raced.
     if (finished == false) {
-        schedule_contention_report("secondary-never-finished");
+        schedule_contention_report(bs"secondary-never-finished");
         return false;
     }
     return true;
@@ -322,7 +322,7 @@ fn schedule_contention_probe() -> bool {
         scheduled_process_table_init();
         match scheduled_process_alloc() {
             ScheduledPooledProcessAllocResult::Full => {
-                schedule_contention_report("no-process-to-race-for");
+                schedule_contention_report(bs"no-process-to-race-for");
                 return false;
             }
             ScheduledPooledProcessAllocResult::Allocated(pooled) => {
@@ -393,13 +393,13 @@ fn schedule_contention_probe() -> bool {
     if (unlocked_ran == false) {
         return false;
     }
-    schedule_contention_report("unlocked");
+    schedule_contention_report(bs"unlocked");
 
     // Phase 2: the real lock. Nothing may claim twice.
     if (schedule_contention_run_phase(1, handle) == false) {
         return false;
     }
-    schedule_contention_report("locked");
+    schedule_contention_report(bs"locked");
     let excluded: usize = schedule_contention_duplicate_count();
     // How much of the locked phase the second core was actually present
     // for. Asserted, because "no duplicates" from a phase the second core
@@ -427,7 +427,7 @@ fn schedule_contention_probe() -> bool {
     match occupancy_drain(&schedule_probe_occupancy,
                           SCHEDULE_CONTENTION_DRAIN_SPINS) {
         OccupancyDrainResult::Busy => {
-            schedule_contention_report("secondary-never-left");
+            schedule_contention_report(bs"secondary-never-left");
             return false;
         }
         OccupancyDrainResult::Empty(proof) => {
@@ -442,23 +442,23 @@ fn schedule_contention_probe() -> bool {
             // covered a broken lock, a race that did not reproduce and a
             // core that never ran, and only the first is about the kernel.
             if (raced == 0) {
-                kernel_boot_log("schedule contention: no lock and still no double claim, so the race this probe exists to show did not reproduce -- see attempts= and overlap= above\n");
+                kernel_boot_log(bs"schedule contention: no lock and still no double claim, so the race this probe exists to show did not reproduce -- see attempts= and overlap= above\n");
                 return false;
             }
             if (excluded != 0) {
-                kernel_boot_log("schedule contention: the run lock was held and one Ready process still reached two cores, which is the defect\n");
+                kernel_boot_log(bs"schedule contention: the run lock was held and one Ready process still reached two cores, which is the defect\n");
                 return false;
             }
             if (shared == 0) {
-                kernel_boot_log("schedule contention: some peer completed no round inside the locked phase, so its clean result excluded nothing\n");
+                kernel_boot_log(bs"schedule contention: some peer completed no round inside the locked phase, so its clean result excluded nothing\n");
                 return false;
             }
             if (cleaned == false) {
-                kernel_boot_log("schedule contention: the record this probe raced for was not given back\n");
+                kernel_boot_log(bs"schedule contention: the record this probe raced for was not given back\n");
                 return false;
             }
             if (admission_separated == false) {
-                kernel_boot_log("schedule contention: the explicit cpu admission policy did not separate core 0 from core 1\n");
+                kernel_boot_log(bs"schedule contention: the explicit cpu admission policy did not separate core 0 from core 1\n");
                 return false;
             }
             return true;

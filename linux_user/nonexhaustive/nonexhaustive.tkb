@@ -19,38 +19,38 @@ enum EtherType: u16 {
     _;
 }
 
-fn ethertype_name(et: EtherType) -> *u8 {
+fn ethertype_name(et: EtherType) -> []const u8 {
     match et {
-        EtherType::IPv4 => { return "IPv4"; }
-        EtherType::ARP  => { return "ARP"; }
-        _               => { return "unknown"; }
+        EtherType::IPv4 => { return bs"IPv4"; }
+        EtherType::ARP  => { return bs"ARP"; }
+        _               => { return bs"unknown"; }
     }
-    return "";
+    return bs"";
 }
 
 fn test_nonexhaustive() {
     // Known value: behaves exactly like exhaustive enum.
     let et: EtherType = EtherType::IPv4;
     uart_puts(ethertype_name(et));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // Unknown value: no trap. The integer passes through as-is.
     let raw: u16 = 0x86DD;
     let et2: EtherType = raw as EtherType;
     uart_puts(ethertype_name(et2));
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // Round-trip guarantee: unknown value is recovered intact.
     // (raw as EtherType) as u16 == raw, even for values not in the enum.
     let recovered: u16 = et2 as u16;
     if (recovered == raw) {
-        uart_puts("round-trip ok\r\n");
+        uart_puts(bs"round-trip ok\r\n");
     }
 
     // Known value also round-trips.
     let raw2: u16 = et as u16;
     if (raw2 == 0x0800) {
-        uart_puts("IPv4 round-trip ok\r\n");
+        uart_puts(bs"IPv4 round-trip ok\r\n");
     }
 }
 

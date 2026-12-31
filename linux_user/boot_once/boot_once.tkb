@@ -32,7 +32,7 @@ let mut mark_never: BootMark;
 
 // The kernel's stops the CPU (kernel/init/boot_prologue.tkb).
 fn boot_once_unwritten_stop() {
-    uart_puts("refused\r\n");
+    uart_puts(bs"refused\r\n");
     linux_exit(0);
 }
 

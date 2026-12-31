@@ -33,7 +33,7 @@ fn main(hartid: usize, dtb: usize) {
     // No report of this root reads the sampler.
     irqsoff_standing_stop();
     if (fb_standin_attach(phase) == false || fbdev_attach(phase) == false) {
-        kernel_boot_log("FAIL riscv32 core: no framebuffer\n");
+        kernel_boot_log(bs"FAIL riscv32 core: no framebuffer\n");
     }
     boot_phase_end(phase);
     kernel_process_execution_reset();

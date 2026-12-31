@@ -10,15 +10,8 @@ fn uart_putc(c: u8) {
     unsafe { linux_write(1, &byte, 1); }
 }
 
-fn uart_puts(s: *u8) {
-    let start: *u8 = s;
-    let mut len: usize = 0;
-    // The callers pass text that ends in a NUL.
-    while (unsafe { *s } != 0) {
-        len = len + 1;
-        s = s + 1;
-    }
-    unsafe { linux_write(1, start, len); }
+fn uart_puts(s: []const u8) {
+    unsafe { linux_write(1, s as *u8, s.len); }
 }
 
 fn platform_init() {

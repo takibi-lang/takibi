@@ -26,7 +26,7 @@ use "kernel/drivers/usb/xhci_trb.tkb";
 
 const WINDOW: usize = 0x100000;
 
-fn place(label: *u8, cap_word: u32, dboff_word: u32, rtsoff_word: u32) {
+fn place(label: []const u8, cap_word: u32, dboff_word: u32, rtsoff_word: u32) {
     uart_puts(label);
     let mut caps: XhciCapabilities =
         xhci_capabilities_of(cap_word, 0, 0, dboff_word, rtsoff_word);
@@ -35,38 +35,38 @@ fn place(label: *u8, cap_word: u32, dboff_word: u32, rtsoff_word: u32) {
                             sizeof(XhciRuntimeRegs),
                             sizeof(XhciDoorbellRegs)) {
         XhciBlockPlacement::Placed(placed) => {
-            uart_puts("placed op=");
+            uart_puts(bs"placed op=");
             uart_print(placed.caplength);
-            uart_puts(" rt=");
+            uart_puts(bs" rt=");
             uart_print(placed.rtsoff);
-            uart_puts(" db=");
+            uart_puts(bs" db=");
             uart_print(placed.dboff);
         }
         XhciBlockPlacement::Operational(offset) => {
-            uart_puts("refused caplength=");
+            uart_puts(bs"refused caplength=");
             uart_print(offset);
         }
         XhciBlockPlacement::Runtime(offset) => {
-            uart_puts("refused rtsoff=");
+            uart_puts(bs"refused rtsoff=");
             uart_print(offset);
         }
         XhciBlockPlacement::Doorbell(offset) => {
-            uart_puts("refused dboff=");
+            uart_puts(bs"refused dboff=");
             uart_print(offset);
         }
     }
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
-fn params(label: *u8, hcsparams1: u32, hccparams1: u32) {
+fn params(label: []const u8, hcsparams1: u32, hccparams1: u32) {
     let mut caps: XhciCapabilities =
         xhci_capabilities_of(0x20, hcsparams1, hccparams1, 0x500, 0x460);
     uart_puts(label);
-    uart_puts("max_ports=");
+    uart_puts(bs"max_ports=");
     uart_print(xhci_max_ports(caps));
-    uart_puts(" context_words=");
+    uart_puts(bs" context_words=");
     uart_print(xhci_context_words(caps) as u32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 // RP1's inbound offset, as the boot DTB's dma-ranges give it.
@@ -88,22 +88,22 @@ fn attach_runtime(phase: borrow BootPhase[boot]) {
     let address: usize = region_bytes_address(window);
     match io_handle_attach(&fake_xhci_rt, window) {
         IoAttach::Attached => {}
-        IoAttach::TooSmall => { uart_puts("runtime window refused\r\n"); }
+        IoAttach::TooSmall => { uart_puts(bs"runtime window refused\r\n"); }
     }
     let RegionBytes::Assumed(words) = unsafe { region_bytes_assume(address, 64) } else {};
     match io_handle_attach(&fake_xhci_words, words) {
         IoAttach::Attached => {}
-        IoAttach::TooSmall => { uart_puts("word window refused\r\n"); }
+        IoAttach::TooSmall => { uart_puts(bs"word window refused\r\n"); }
     }
 }
 
-fn pair(label: *u8, low: u32, high: u32) {
+fn pair(label: []const u8, low: u32, high: u32) {
     uart_puts(label);
-    uart_puts("low=");
+    uart_puts(bs"low=");
     uart_print(low);
-    uart_puts(" high=");
+    uart_puts(bs" high=");
     uart_print(high);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 }
 
 // A buffer that goes to a device, for the addresses a span gives.
@@ -165,7 +165,7 @@ fn span_words() -> i32 {
             attach_runtime(phase);
             boot_phase_end(phase);
             let posted = TestBuf_post(held);
-            pair("mailbox word ", atomic_word_load(&test_firmware) as u32, 0);
+            pair(bs"mailbox word ", atomic_word_load(&test_firmware) as u32, 0);
             linux_exit(0);
             stuck(posted);
         }
@@ -177,51 +177,51 @@ fn address_words(bus: Rp1DmaAddress) {
     let mut table: Rp1DmaAddress = bus;
     fake_xhci_rt.erstba_lo = rp1_dma_low(table);
     fake_xhci_rt.erstba_hi = rp1_dma_high(table);
-    pair("erstba      ", fake_xhci_words.words[12], fake_xhci_words.words[13]);
+    pair(bs"erstba      ", fake_xhci_words.words[12], fake_xhci_words.words[13]);
     fake_xhci_rt.erdp_lo = rp1_dma_low_flags(table, 1 << 3);
     fake_xhci_rt.erdp_hi = rp1_dma_high(table);
-    pair("erdp ehb    ", fake_xhci_words.words[14], fake_xhci_words.words[15]);
+    pair(bs"erdp ehb    ", fake_xhci_words.words[14], fake_xhci_words.words[15]);
     // A register word that is read keeps its type and its value.
     let mut read: Rp1DmaLow = fake_xhci_rt.erstba_lo;
     fake_xhci_rt.erdp_lo = read;
-    pair("erdp copied ", fake_xhci_words.words[14], fake_xhci_words.words[15]);
-    pair("none        ", rp1_dma_low_bits(rp1_dma_low(rp1_dma_none())),
+    pair(bs"erdp copied ", fake_xhci_words.words[14], fake_xhci_words.words[15]);
+    pair(bs"none        ", rp1_dma_low_bits(rp1_dma_low(rp1_dma_none())),
          rp1_dma_high_bits(rp1_dma_high(rp1_dma_none())));
 
     let mut link: Trb = xhci_trb_address(table, 1, 0, 0);
-    pair("trb pointer ", xhci_trb_dw0(link), xhci_trb_dw1(link));
+    pair(bs"trb pointer ", xhci_trb_dw0(link), xhci_trb_dw1(link));
     let mut setup: Trb = xhci_trb_setup(0x01000680, 0x00120000, 3, 7);
-    pair("trb packet  ", xhci_trb_dw0(setup), xhci_trb_dw1(setup));
-    pair("trb setup   ", setup.dw2, setup.dw3);
+    pair(bs"trb packet  ", xhci_trb_dw0(setup), xhci_trb_dw1(setup));
+    pair(bs"trb setup   ", setup.dw2, setup.dw3);
 }
 
 fn app_main() {
-    uart_puts("sizes cap=");
+    uart_puts(bs"sizes cap=");
     uart_print(sizeof(XhciCapabilityRegs) as u32);
-    uart_puts(" op=");
+    uart_puts(bs" op=");
     uart_print(sizeof(XhciOperationalRegs) as u32);
-    uart_puts(" rt=");
+    uart_puts(bs" rt=");
     uart_print(sizeof(XhciRuntimeRegs) as u32);
-    uart_puts(" db=");
+    uart_puts(bs" db=");
     uart_print(sizeof(XhciDoorbellRegs) as u32);
-    uart_puts("\r\n");
+    uart_puts(bs"\r\n");
 
     // RP1 as read on the board; HCIVERSION in the high half and reserved
     // low bits set must not move a block.
-    place("rp1         ", 0x01100020, 0x00000503, 0x0000047F);
+    place(bs"rp1         ", 0x01100020, 0x00000503, 0x0000047F);
     // Another revision: every block elsewhere, still inside the window.
-    place("moved       ", 0x01100040, 0x00002000, 0x00001000);
+    place(bs"moved       ", 0x01100040, 0x00002000, 0x00001000);
     // Refusals, each naming the register and the offset it reported.
-    place("overlap     ", 0x01100010, 0x00000500, 0x00000460);
-    place("misaligned  ", 0x01100022, 0x00000500, 0x00000460);
-    place("rt past end ", 0x01100020, 0x00000500, 0x000FFFE0);
-    place("db past end ", 0x01100020, 0x000FFF00, 0x00000460);
-    place("rt huge     ", 0x01100020, 0x00000500, 0xFFFFFFE0);
+    place(bs"overlap     ", 0x01100010, 0x00000500, 0x00000460);
+    place(bs"misaligned  ", 0x01100022, 0x00000500, 0x00000460);
+    place(bs"rt past end ", 0x01100020, 0x00000500, 0x000FFFE0);
+    place(bs"db past end ", 0x01100020, 0x000FFF00, 0x00000460);
+    place(bs"rt huge     ", 0x01100020, 0x00000500, 0xFFFFFFE0);
 
     // A 2-port part with HCCPARAMS1 0x0240fe6d (RP1 as read, CSZ set) and
     // a 4-port part with CSZ clear.
-    params("csz set     ", 0x02000140, 0x0240FE6D);
-    params("csz clear   ", 0x04000140, 0x0240FE69);
+    params(bs"csz set     ", 0x02000140, 0x0240FE6D);
+    params(bs"csz clear   ", 0x04000140, 0x0240FE69);
 
     span_words();
 }

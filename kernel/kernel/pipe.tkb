@@ -151,7 +151,7 @@ private fn pipe_slot_free(slot: sink RegionReleaseSlot(PipeRecord)[p, k]) {
     let guard = pipe_pool_lock(&pipe_pool);
     match region_slot_adopt(guard, slot) {
         RegionReleaseAdopt(PipeRecord)::Foreign(stray) => {
-            kernel_boot_log("pipe: a freed pipe is not this pool's\n");
+            kernel_boot_log(bs"pipe: a freed pipe is not this pool's\n");
             region_slot_abandon(stray);
         }
         RegionReleaseAdopt(PipeRecord)::Adopted(mine) => {
@@ -222,7 +222,7 @@ fn pipe_alloc() -> PipeAllocResult {
         }
     }
     pipe_pool_unlock(guard);
-    kernel_boot_log_resource_exhausted("pipe pool (out of pages)", 0);
+    kernel_boot_log_resource_exhausted(bs"pipe pool (out of pages)", 0);
     return PipeAllocResult::Full;
 }
 
@@ -473,7 +473,7 @@ private fn pipe_free(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pip
 fn pipe_end_close(address: usize, generation: usize, reader: bool) {
     match pipe_take(address, generation) {
         PipeTakeResult::Missing => {
-            kernel_boot_log("pipe: an end closed on a pipe already freed\n");
+            kernel_boot_log(bs"pipe: an end closed on a pipe already freed\n");
         }
         PipeTakeResult::Ready(owner) => {
             let closed = pipe_end_mark(owner, reader);
