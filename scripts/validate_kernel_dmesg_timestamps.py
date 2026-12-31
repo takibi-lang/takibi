@@ -41,7 +41,9 @@ def ring_slots_used(records: list[tuple[int, bytes]], slot_bytes: int) -> int:
     used = 0
     for _, text in records:
         stored = CPU_PREFIX.sub(b"", text)
-        used += max(1, (len(stored) + slot_bytes - 1) // slot_bytes)
+        # The kernel stores the newline too, so a text of slot_bytes
+        # characters takes two slots.
+        used += (len(stored) + 1 + slot_bytes - 1) // slot_bytes
     return used
 
 
